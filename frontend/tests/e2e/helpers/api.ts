@@ -104,10 +104,9 @@ export function authedHeaders(cookie: string): Record<string, string> {
 // ---- Hub requests ----
 
 /**
- * One RPC of the hub, as `<Service>/<Method>` in the `leapmux.v1` package. Each service name ends with `Service`,
- * except `UserCRDT`.
+ * One RPC of the hub, as `<Service>/<Method>` in the `leapmux.v1` package.
  */
-export type HubMethod = `${string}Service/${string}` | `UserCRDT/${string}`
+export type HubMethod = `${string}Service/${string}`
 
 export interface HubRequestOptions {
   /** The session cookie. An RPC that needs no session, such as Login, omits it. */
@@ -880,7 +879,7 @@ export async function openAgentViaAPI(
 
   if (resp.publication?.tab?.tabId !== resp.agent.id || resp.publication.workspaceId !== workspaceId)
     throw new Error('openAgentViaAPI: invalid publication receipt')
-  const { getUserEventsSubscription } = await import('./crdt')
+  const { getUserEventsSubscription } = await import('./layoutSync')
   const userEvents = await getUserEventsSubscription(hubUrl, cookie)
   await userEvents.awaitRootNodeId(workspaceId)
   return resp.agent.id
@@ -919,8 +918,8 @@ export async function createWorkspaceViaAPI(
   title: string,
 ): Promise<string> {
   // Wait for the subscription before CreateWorkspace.
-  // Its WebSocket must belong to the subscriber set before the lifecycle outbox publishes the initial operations.
-  const { getUserEventsSubscription } = await import('./crdt')
+  // Its WebSocket must belong to the subscriber set before the hub broadcasts the workspace delta.
+  const { getUserEventsSubscription } = await import('./layoutSync')
   await getUserEventsSubscription(hubUrl, cookie)
 
   const data = await callHub<{ workspaceId?: string, workspace?: { id?: string } }>(

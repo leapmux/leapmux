@@ -7,7 +7,7 @@ import "leapmux/v1/access.proto";
 import "leapmux/v1/channel.proto";
 import "leapmux/v1/common.proto";
 import "leapmux/v1/tab_creation.proto";
-import "leapmux/v1/user_ops.proto";
+import "leapmux/v1/layout.proto";
 
 // WorkerConnectorService is called BY Worker instances on Hub via ConnectRPC.
 // It handles registration, its recovery, self-deregistration, and the
@@ -46,7 +46,7 @@ service WorkerConnectorService {
     option (leapmux.v1.access) = { public: {} };
   }
   // Provides the periodic worker-side orphan reconciler with the
-  // authoritative `workspace_tab_owned` view filtered to the calling worker.
+  // authoritative `layout_tabs` rows filtered to the calling worker.
   //
   // Public: the same worker auth_token as the stream, on a plain unary RPC
   // rather than the stream, checked by the handler through
@@ -184,7 +184,7 @@ message ResolveTabPublicationResponse {
 }
 
 message RejectedTabPublication {
-  BatchRejectionReason reason = 1;
+  LayoutCommandRejectionReason reason = 1;
   string message = 2;
 }
 
@@ -204,7 +204,7 @@ message CheckPinRetirementResponse {
 message ListOwnedTabsForWorkerResponse {
   repeated WorkerTabState tab_states = 1;
   // The single owner this response is authoritative for -- the calling
-  // worker's registrant. The hub's query binds it (workspace_tab_owned is
+  // worker's registrant. The hub's query binds it (`layout_tabs` is
   // keyed by (user_id, tab_id), so worker_id alone selects across tenants),
   // which means `tab_states` is a COMPLETE list for this owner and says NOTHING
   // about any other owner's tabs.
@@ -450,7 +450,7 @@ message ConnectRequest {
 }
 
 // WorkerTabInventory is the whole-machine tab report a worker sends on connect,
-// reconciled against the hub's CRDT-derived workspace_tab_owned view. The hub
+// reconciled against the hub's authoritative `layout_tabs` table. The hub
 // replies with WorkerTabInventoryResponse, whose only effect is to trigger a
 // reconcile pass.
 //
@@ -508,18 +508,18 @@ message ConnectResponse {
 
 // ReconcileNudge asks a worker to run its orphan reconciler now.
 //
-// Sent when a CRDT batch tombstones a tab the worker hosts. Closing a tab is a
-// CRDT op, and the worker learns of it either through the close RPC or, when
-// that never arrives, through the reconciler -- which otherwise runs on an
-// hourly timer and is triggered only by the worker's own reconnect handshake. So
-// a close whose RPC failed against a still-CONNECTED worker, or one a peer
-// client or `leapmux control tab close` performed CRDT-only, left the agent
-// subprocess running (and, for an active agent, burning tokens) for up to an
-// hour, its worktree for up to two passes more.
+// Sent when a Hub layout command or workspace deletion closes a tab the worker
+// hosts. Closing a tab updates Hub layout state, and the worker learns of it
+// either through the close RPC or, when that never arrives, through the
+// reconciler -- which otherwise runs on an hourly timer and is triggered only
+// by the worker's own reconnect handshake. Without a nudge, a close whose RPC
+// failed against a still-CONNECTED worker, or one performed Hub-only, would
+// leave the agent subprocess running (and, for an active agent, burning tokens)
+// for up to an hour, and its worktree for up to two passes more.
 //
 // Carries no tab ids on purpose. The reconciler already re-reads the hub's
 // authoritative owned-tab list on every pass, so a nudge only has to say "now";
-// naming the tabs would add a second, staler source of truth for the same fact.
+// listing the tabs would add a second, staler source of truth for the same fact.
 message ReconcileNudge {}
 
 // WorkerIdentity tells a worker who owns it. The Hub enqueues it as the FIRST

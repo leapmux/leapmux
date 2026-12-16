@@ -96,6 +96,13 @@ type changedKeyCreatorStore struct {
 	creator string
 }
 
+func (s changedKeyCreatorStore) RunInTransaction(ctx context.Context, fn func(store.Store) error) error {
+	return s.Store.RunInTransaction(ctx, func(tx store.Store) error {
+		s.Store = tx
+		return fn(s)
+	})
+}
+
 func (s changedKeyCreatorStore) RunInUserAuthTransaction(ctx context.Context, owner userid.UserID, fn func(store.Store) error) error {
 	return s.Store.RunInUserAuthTransaction(ctx, owner, func(tx store.Store) error {
 		s.Store = tx

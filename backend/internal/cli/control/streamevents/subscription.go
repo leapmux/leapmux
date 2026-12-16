@@ -48,8 +48,7 @@ type Subscription struct {
 
 	// onAgent / onTerminal are user callbacks invoked for every
 	// AgentEvent / TerminalEvent the Transport delivers, except a message
-	// that repeats a seen seq, and a notification-class terminal frame
-	// without WithTerminalNotifications. They run on the Transport's frame
+	// that repeats a seen seq. They run on the Transport's frame
 	// goroutine; long-running work should dispatch to a separate goroutine
 	// to avoid back-pressuring the stream.
 	onAgent    func(*leapmuxv1.AgentEvent)
@@ -65,9 +64,6 @@ type Subscription struct {
 	// them. See WithUpdateAck.
 	onUpdateAck func(UpdateAcknowledgement)
 
-	// terminalNotifications passes the notification-class frames of a
-	// terminal to onTerminal. See WithTerminalNotifications.
-	terminalNotifications bool
 	terminalDataUntrimmed bool
 
 	lifecycleMu sync.Mutex
@@ -163,25 +159,11 @@ func WithClock(clock quartz.Clock) SubscriptionOption {
 // entities that it rejected. An acknowledgement of a revision that a newer
 // one replaced does not reach it.
 //
-// A NOTIFY watch carries changes only, never a level, so a consumer that
-// needs the current state reads it after this callback runs: every change
-// after that read reaches the consumer as an event. The callback runs on the
-// frame goroutine, so it must not wait for a call over the same transport.
-// Hand the work to another goroutine instead.
+// The callback runs on the frame goroutine, so it must not wait for a call
+// over the same transport. Hand the work to another goroutine instead.
 func WithUpdateAck(onUpdateAck func(UpdateAcknowledgement)) SubscriptionOption {
 	return func(s *Subscription) {
 		s.onUpdateAck = onUpdateAck
-	}
-}
-
-// WithTerminalNotifications passes the notification-class frames of a
-// terminal to onTerminal: a bell, a desktop notification, a title change and
-// a progress report. Without it, the subscription drops them, because a
-// consumer of the screen bytes has no use for them. These frames carry no
-// screen bytes, so they never move the terminal cursor.
-func WithTerminalNotifications() SubscriptionOption {
-	return func(s *Subscription) {
-		s.terminalNotifications = true
 	}
 }
 
@@ -267,21 +249,17 @@ func (s *Subscription) assignUpdateId(req *leapmuxv1.WatchEventsRequest) error {
 	return nil
 }
 
-// prepareReplayEntries preserves the fixed tuple of each unchanged FULL lifetime.
+// prepareReplayEntries preserves the fixed tuple of each unchanged agent lifetime.
 func prepareReplayEntries(req, previous *leapmuxv1.WatchEventsRequest, fresh bool) {
 	prior := make(map[string]*leapmuxv1.WatchAgentEntry)
 	if !fresh {
 		for _, entry := range previous.GetAgents() {
-			if entry.GetMode() == leapmuxv1.WatchMode_WATCH_MODE_FULL && entry.GetReplayId() > 0 {
+			if entry.GetReplayId() > 0 {
 				prior[entry.GetAgentId()] = entry
 			}
 		}
 	}
 	for index, entry := range req.GetAgents() {
-		if entry.GetMode() != leapmuxv1.WatchMode_WATCH_MODE_FULL {
-			entry.ReplayId = 0
-			continue
-		}
 		if retained, exists := prior[entry.GetAgentId()]; exists {
 			req.Agents[index] = proto.Clone(retained).(*leapmuxv1.WatchAgentEntry)
 		} else {
@@ -596,11 +574,8 @@ func (s *Subscription) dispatchUpdateAck(ack *leapmuxv1.WatchUpdateAck) {
 	}
 	current := proto.Clone(s.lastReq).(*leapmuxv1.WatchEventsRequest)
 	for _, entry := range current.GetAgents() {
-		if entry.GetMode() != leapmuxv1.WatchMode_WATCH_MODE_FULL {
-			continue
-		}
 		state := registered[entry.GetAgentId()]
-		if state.GetMode() != leapmuxv1.WatchMode_WATCH_MODE_FULL || state.GetReplayId() != entry.GetReplayId() {
+		if state.GetReplayId() != entry.GetReplayId() {
 			entry.ReplayId = 0
 		}
 	}
@@ -739,17 +714,6 @@ func (s *Subscription) dispatchAgentEvent(ae *leapmuxv1.AgentEvent) {
 func (s *Subscription) dispatchTerminalEvent(te *leapmuxv1.TerminalEvent) {
 	if te == nil {
 		return
-	}
-	switch te.GetEvent().(type) {
-	case *leapmuxv1.TerminalEvent_Bell,
-		*leapmuxv1.TerminalEvent_Notification,
-		*leapmuxv1.TerminalEvent_TitleChanged,
-		*leapmuxv1.TerminalEvent_Progress:
-		if !s.terminalNotifications {
-			slog.Debug("streamevents: ignoring terminal notify frame",
-				"terminal_id", te.GetTerminalId())
-			return
-		}
 	}
 	if data := te.GetData(); data != nil && !s.terminalDataUntrimmed {
 		te = s.acceptTerminalData(te, data)

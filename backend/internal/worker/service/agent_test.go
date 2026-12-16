@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -12,10 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/codex"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
@@ -245,4 +248,242 @@ func TestRestartMessagesStateTheirOwnCallersAction(t *testing.T) {
 		})
 	}
 	assert.NotEqual(t, settingsRestartMessages, forcedStopMessages)
+}
+
+func TestOption1b_AgentStateLevelTriggersAndClientMetaValidation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stopped UpdateAgentSettings sets and clears pending_permission_preset", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		createOfflineAgent(t, svc, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, map[string]string{
+			agent.OptionIDModel: "gpt-5.5",
+		})
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+
+		beforeSet := len(rec.snapshot())
+		w := &testResponseWriter{}
+		dispatch(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
+			AgentId:  "agent-1",
+			Settings: &leapmuxv1.AgentSettings{PermissionPreset: agent.PermissionPresetBypass},
+		}, w)
+		require.Empty(t, w.errors)
+
+		require.Eventually(t, func() bool {
+			for _, evt := range rec.snapshot()[beforeSet:] {
+				if st := evt.GetStateUpdate().GetAgentState(); st != nil &&
+					st.GetAgentId() == "agent-1" &&
+					st.GetPendingPermissionPreset() == agent.PermissionPresetBypass {
+					return true
+				}
+			}
+			return false
+		}, 2*time.Second, 5*time.Millisecond, "setting pending_permission_preset on stopped agent must publish AgentStateLevel")
+
+		beforeClear := len(rec.snapshot())
+		w = &testResponseWriter{}
+		dispatch(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
+			AgentId: "agent-1",
+			Settings: &leapmuxv1.AgentSettings{
+				Options: map[string]string{agent.OptionIDPermissionMode: codex.ModeAskForApproval},
+			},
+		}, w)
+		require.Empty(t, w.errors)
+
+		require.Eventually(t, func() bool {
+			for _, evt := range rec.snapshot()[beforeClear:] {
+				if st := evt.GetStateUpdate().GetAgentState(); st != nil &&
+					st.GetAgentId() == "agent-1" &&
+					st.GetPendingPermissionPreset() == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+					return true
+				}
+			}
+			return false
+		}, 2*time.Second, 5*time.Millisecond, "clearing pending_permission_preset on stopped agent must publish AgentStateLevel")
+	})
+
+	t.Run("live UpdateAgentSettings and CommitPendingPermissionPreset publish AgentStateLevel", func(t *testing.T) {
+		t.Parallel()
+		const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+		svc, d, _ := setupTestService(t)
+		defer drainAllInFlight(svc)
+		createOfflineAgent(t, svc, provider, OptionMap{
+			agent.OptionIDPermissionMode:           codex.ModeAskForApproval,
+			contracts.CodexOptionPermissionProfile: codex.ProfileWorkspace,
+		})
+
+		// Set pending_permission_preset while stopped.
+		w := &testResponseWriter{}
+		dispatch(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
+			AgentId:  "agent-1",
+			Settings: &leapmuxv1.AgentSettings{PermissionPreset: agent.PermissionPresetBypass},
+		}, w)
+		require.Empty(t, w.errors)
+
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+
+		// CommitPendingPermissionPreset clears pending_permission_preset and publishes AgentStateLevel.
+		row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
+		require.NoError(t, err)
+		opts := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.baseAgentOptions(row.ID, row.WorkingDir, provider), &row)
+		prepared, err := svc.preparePendingPermissionPreset(t.Context(), opts)
+		require.NoError(t, err)
+		require.NotNil(t, prepared.CommitPendingPermissionPreset)
+
+		beforeCommit := len(rec.snapshot())
+		require.NoError(t, prepared.CommitPendingPermissionPreset(t.Context()))
+		require.Eventually(t, func() bool {
+			for _, evt := range rec.snapshot()[beforeCommit:] {
+				if st := evt.GetStateUpdate().GetAgentState(); st != nil &&
+					st.GetAgentId() == "agent-1" &&
+					st.GetPendingPermissionPreset() == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+					return true
+				}
+			}
+			return false
+		}, 2*time.Second, 5*time.Millisecond, "CommitPendingPermissionPreset must publish AgentStateLevel with cleared preset")
+
+		// Live UpdateAgentSettings clearing pending_permission_preset also publishes AgentStateLevel.
+		_, err = svc.DB.ExecContext(t.Context(),
+			`UPDATE agents SET pending_permission_preset = ? WHERE id = ?`,
+			int64(agent.PermissionPresetBypass), "agent-1")
+		require.NoError(t, err)
+
+		sink := newTestRootOutputSink(t, svc.Output, "agent-1", provider)
+		liveAgent := &presetCatalogAgent{
+			RunningAgent: agenttest.NewRunningAgent("agent-1"),
+			groups: []*leapmuxv1.AvailableOptionGroup{
+				{Id: agent.OptionIDPermissionMode, CurrentValue: codex.ModeAskForApproval},
+				{Id: contracts.CodexOptionPermissionProfile, CurrentValue: codex.ProfileWorkspace},
+			},
+		}
+		_, err = svc.Agents.StartAgentWith(t.Context(), opts, sink, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+			return liveAgent, nil
+		})
+		require.NoError(t, err)
+		svc.updateAgentSettingsFn = func(string, OptionMap) agent.SettingsApplyResult {
+			return agent.SettingsApplyResult{AppliedLive: true}
+		}
+
+		beforeLive := len(rec.snapshot())
+		w = &testResponseWriter{}
+		dispatch(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
+			AgentId: "agent-1",
+			Settings: &leapmuxv1.AgentSettings{
+				Options: map[string]string{agent.OptionIDPermissionMode: codex.ModeAskForApproval},
+			},
+		}, w)
+		require.Empty(t, w.errors)
+
+		require.Eventually(t, func() bool {
+			for _, evt := range rec.snapshot()[beforeLive:] {
+				if st := evt.GetStateUpdate().GetAgentState(); st != nil &&
+					st.GetAgentId() == "agent-1" &&
+					st.GetPendingPermissionPreset() == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+					return true
+				}
+			}
+			return false
+		}, 2*time.Second, 5*time.Millisecond, "live UpdateAgentSettings clearing pending_permission_preset must publish AgentStateLevel")
+	})
+
+	t.Run("AdvanceAgentReadPosition publishes AgentStateLevel", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		seedAgent(t, svc, "agent-read")
+		_, err := svc.DB.ExecContext(t.Context(), `UPDATE agents SET message_seq_hwm = 20 WHERE id = ?`, "agent-read")
+		require.NoError(t, err)
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+
+		before := len(rec.snapshot())
+		w := &testResponseWriter{}
+		dispatch(d, leapmuxv1connect.WorkerAgentServiceAdvanceAgentReadPositionProcedure, &leapmuxv1.AdvanceAgentReadPositionRequest{
+			AgentId: "agent-read",
+			Seq:     10,
+		}, w)
+		require.Empty(t, w.errors)
+
+		require.Eventually(t, func() bool {
+			for _, evt := range rec.snapshot()[before:] {
+				if st := evt.GetStateUpdate().GetAgentState(); st != nil &&
+					st.GetAgentId() == "agent-read" &&
+					st.GetReadSeq() == 10 {
+					return true
+				}
+			}
+			return false
+		}, 2*time.Second, 5*time.Millisecond, "AdvanceAgentReadPosition must publish AgentStateLevel with updated read_seq")
+	})
+
+	t.Run("RenameAgent RenameTerminal RenameWorker AnswerControl reject invalid client metadata", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		seedAgent(t, svc, "agent-meta")
+		seedTerminal(t, svc, "term-meta")
+
+		tooLongID := strings.Repeat("c", 256)
+		nulID := "tab-1\x00worker-meta"
+		overflowSeq := uint64(math.MaxInt64) + 1
+
+		type badMeta struct {
+			name      string
+			clientID  string
+			clientSeq uint64
+		}
+		metaCases := []badMeta{
+			{"client_id > 255", tooLongID, 1},
+			{"client_id with NUL", nulID, 1},
+			{"client_seq > MaxInt64", "tab-1:worker-meta", overflowSeq},
+		}
+
+		for _, tc := range metaCases {
+			w := &testResponseWriter{}
+			dispatch(d, leapmuxv1connect.WorkerAgentServiceRenameAgentProcedure, &leapmuxv1.RenameAgentRequest{
+				AgentId:   "agent-meta",
+				Title:     "New Agent",
+				ClientId:  tc.clientID,
+				ClientSeq: tc.clientSeq,
+			}, w)
+			require.Lenf(t, w.errors, 1, "RenameAgent %s", tc.name)
+			assert.Equalf(t, codeInvalidArgument, w.errors[0].code, "RenameAgent %s", tc.name)
+
+			w = &testResponseWriter{}
+			dispatch(d, leapmuxv1connect.WorkerTerminalServiceRenameTerminalProcedure, &leapmuxv1.RenameTerminalRequest{
+				TerminalId: "term-meta",
+				Title:      "New Terminal",
+				ClientId:   tc.clientID,
+				ClientSeq:  tc.clientSeq,
+			}, w)
+			require.Lenf(t, w.errors, 1, "RenameTerminal %s", tc.name)
+			assert.Equalf(t, codeInvalidArgument, w.errors[0].code, "RenameTerminal %s", tc.name)
+
+			w = &testResponseWriter{}
+			dispatch(d, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{
+				Name:      "New Worker",
+				ClientId:  tc.clientID,
+				ClientSeq: tc.clientSeq,
+			}, w)
+			require.Lenf(t, w.errors, 1, "RenameWorker %s", tc.name)
+			assert.Equalf(t, codeInvalidArgument, w.errors[0].code, "RenameWorker %s", tc.name)
+		}
+
+		for _, tc := range []struct {
+			name     string
+			clientID string
+		}{
+			{"client_id > 255", tooLongID},
+			{"client_id with NUL", nulID},
+		} {
+			w := &testResponseWriter{}
+			dispatch(d, leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure, &leapmuxv1.AnswerControlRequest{
+				AgentId:        "agent-meta",
+				RequestId:      "req-1",
+				ClaimToken:     "claim-1",
+				ClientId:       tc.clientID,
+				NativeResponse: &leapmuxv1.NativeControlAnswer{Content: []byte(`{"ok":true}`)},
+			}, w)
+			require.Lenf(t, w.errors, 1, "AnswerControl %s", tc.name)
+			assert.Equalf(t, codeInvalidArgument, w.errors[0].code, "AnswerControl %s", tc.name)
+		}
+	})
 }

@@ -12,7 +12,6 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -63,7 +62,7 @@ func TestArtifactViewerCreationRecoversAfterDisconnectAndWorkerRestart(t *testin
 			attempted := make(chan string, 2)
 			cfg.PublishTab = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
 				if published && publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
-					result, err := hub.manager.PublishTab(ctx, hub.workerID, publication, nil)
+					result, err := hub.engine.PublishTab(ctx, hub.owner, hub.workerID, publication, nil)
 					if err != nil || result.GetPublished() == nil {
 						return result, err
 					}
@@ -155,7 +154,7 @@ func TestArtifactViewerCreationRecoversAfterDisconnectAndWorkerRestart(t *testin
 			require.NoError(t, fresh.ResolvePendingTabCreations(ctx))
 			fresh.TerminalStartup.WaitForInFlight()
 			require.EqualValues(t, 1, starts.Load())
-			require.Contains(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), otherID)
+			require.Contains(t, hub.tabs(t), otherID)
 			close(finishProof)
 			stopProofs()
 			<-proofDone
@@ -163,7 +162,7 @@ func TestArtifactViewerCreationRecoversAfterDisconnectAndWorkerRestart(t *testin
 			row, err = fresh.Queries.GetTabCreation(ctx, key)
 			require.NoError(t, err)
 			require.Equal(t, creationCommitted, row.State)
-			require.Contains(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), tabID)
+			require.Contains(t, hub.tabs(t), tabID)
 
 			payload, err := fresh.TabPayloads.Get(ctx, hub.owner.String(), tabID)
 			require.NoError(t, err)
@@ -176,11 +175,11 @@ func TestArtifactViewerCreationRecoversAfterDisconnectAndWorkerRestart(t *testin
 
 			// A stale Worker inventory can omit the Hub placement without
 			// granting permission to release its private bytes.
-			inventory, err := hub.manager.BeginWorkerTabInventory(ctx, hub.workerID)
+			inventory, err := hub.engine.BeginWorkerTabInventory(ctx, hub.owner, hub.workerID)
 			require.NoError(t, err)
 			inventory.RecordHostedTabs([]*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: otherID}})
-			require.NoError(t, hub.manager.FinishWorkerTabInventory(ctx, inventory))
-			require.NotContains(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), tabID)
+			require.NoError(t, hub.engine.FinishWorkerTabInventory(ctx, inventory))
+			require.NotContains(t, hub.tabs(t), tabID)
 			readProofs := func(ctx context.Context, ids []string, apply func(*leapmuxv1.CheckArtifactViewerRevocationsResponse) error) error {
 				confirmed, err := hub.store.ArtifactViewerLifetimes().ListRevoked(ctx, hub.owner, hub.workerID, ids)
 				if err != nil {
@@ -196,9 +195,8 @@ func TestArtifactViewerCreationRecoversAfterDisconnectAndWorkerRestart(t *testin
 
 			fresh.Shutdown()
 			require.NoError(t, freshDatabase.Close())
-			hub.manager.TickHousekeeping(ctx)
-			require.NotContains(t, hub.manager.State().GetTabs(), tabID)
-			require.NoError(t, hub.manager.CloseArtifactViewer(ctx, hub.workerID, tabID))
+			require.NotContains(t, hub.tabs(t), tabID)
+			require.NoError(t, hub.engine.CloseArtifactViewer(ctx, hub.owner, hub.workerID, tabID))
 			reconnected, _ := newRecoveryService(t, hub.config(openRecoveryDatabase(t, path), directory))
 			_, err = reconnected.TabPayloads.Get(ctx, hub.owner.String(), tabID)
 			require.NoError(t, err, "an offline close cannot remove the locally stored pin")
@@ -323,7 +321,7 @@ func TestArtifactViewerCancellationRecoversAfterWorkerRestart(t *testing.T) {
 	}
 	var cancelOnce sync.Once
 	cfg.CancelTabPublication = func(ctx context.Context, publication *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
-		outcome, err := hub.manager.CancelTabPublication(ctx, hub.workerID, publication, mode)
+		outcome, err := hub.engine.CancelTabPublication(ctx, hub.owner, hub.workerID, publication, mode)
 		cancelOnce.Do(func() { close(canceling) })
 		return outcome, err
 	}
@@ -423,7 +421,7 @@ func TestArtifactViewerCancellationRecoversAfterWorkerRestart(t *testing.T) {
 	row, err = fresh.Queries.GetTabCreation(ctx, key)
 	require.NoError(t, err)
 	require.Equal(t, creationCanceled, row.State)
-	require.NotContains(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), id)
+	require.NotContains(t, hub.tabs(t), id)
 	_, err = fresh.TabPayloads.Get(ctx, owner.UserID.String(), id)
 	require.ErrorIs(t, err, ErrTabPayloadNotFound)
 	replayed := startCloseAs(t, freshDispatcher, ctx, artifactTestCaller(t, fresh), closeRequest).wait(t, fresh)

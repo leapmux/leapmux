@@ -172,6 +172,7 @@ func (s *agentOutputSink) EnrichMessage(change agent.MessageEnrichment) (bool, e
 	mutation := s.h.transcriptMutationMutex(s.rootAgentID)
 	mutation.RLock()
 	var todoApplyError error
+	var todoChanged bool
 	defer func() {
 		mutation.RUnlock()
 		if todoApplyError != nil {
@@ -179,6 +180,9 @@ func (s *agentOutputSink) EnrichMessage(change agent.MessageEnrichment) (bool, e
 				"agent_id", s.agentID, "span_id", row.SpanID, "span_type", row.SpanType, "error", todoApplyError)
 		}
 		s.h.watcher.DrainAgentEvents(s.agentID)
+		if todoChanged && s.h.onAgentStateChanged != nil {
+			s.h.onAgentStateChanged(s.agentID)
+		}
 	}()
 	params := unchangedEnrichment(row)
 	params.PreviousRevision = change.PreviousRevision
@@ -200,7 +204,7 @@ func (s *agentOutputSink) EnrichMessage(change agent.MessageEnrichment) (bool, e
 		s.h.enqueueMessage(s.agentID, message)
 	}
 	if !row.TranscriptOnly && (owner == nil || owner.IsCurrent()) {
-		todoApplyError = s.applyTodoEventForEnrichment(row, todoEvent)
+		todoChanged, todoApplyError = s.applyTodoEventForEnrichment(row, todoEvent)
 	}
 	return true, nil
 }
@@ -241,18 +245,18 @@ func (s *agentOutputSink) prepareTodoEventForEnrichment(row db.Message, original
 }
 
 // applyTodoEventForEnrichment applies the frozen result under current-owner admission.
-// The caller reports a failure after it releases the mutation lease.
-func (s *agentOutputSink) applyTodoEventForEnrichment(row db.Message, event *todoevents.Event) error {
+// The caller reports a failure and notifies PrivateEvents after it releases the mutation lease.
+func (s *agentOutputSink) applyTodoEventForEnrichment(row db.Message, event *todoevents.Event) (bool, error) {
 	if event == nil {
-		return nil
+		return false, nil
 	}
 	// Apply the prepared event. Extracting it again would repeat parsing and the paired tool request read.
 	items, changed, err := s.h.applyTodoEvent(s.agentID, *event)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if changed {
 		s.h.enqueueTodoChange(s.agentID, items)
 	}
-	return nil
+	return changed, nil
 }

@@ -176,8 +176,8 @@ func TestResolve_WorkspaceID_NotFound(t *testing.T) {
 // unconfirmed and free.
 //
 // The workspace axis keeps its existence check because nothing
-// downstream catches a bogus workspace id (GetMaterialized answers with
-// an empty projection, not an error). The worker axis has no such gap,
+// downstream catches a bogus workspace id (GetLayoutSnapshot answers with
+// an empty snapshot, not an error). The worker axis has no such gap,
 // and a confirmation RPC there would be harmful. Every worker-spawned
 // agent inherits $LEAPMUX_CONTROL_WORKER_ID, and the only RPCs that could
 // serve the check (GetWorker / ListWorkers) need worker:read. The

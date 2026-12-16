@@ -469,7 +469,7 @@ func TestEnsureProvisionedRefreshesDescribeCache(t *testing.T) {
 // TestTuningBeforeFirstUseGetsItsSigningKeyFilled pins the order a
 // tuning-only `captcha set` on a data dir the hub never started on
 // produces: a customized altcha row with NO signing key. Because the row
-// is customized, neither SetIfAbsent nor the customized-row fast path
+// is customized, neither insert-if-absent nor the customized-row fast path
 // would ever add one -- provisioning must notice the missing key, fill it
 // with a partial-document update, and preserve the stored tuning, or
 // every Login would fail closed with the uniform captcha error forever.
@@ -1365,4 +1365,41 @@ func TestProviderSpecRegistryRoundTrips(t *testing.T) {
 	// enum) fails the lookup, and every caller fails closed on that path.
 	_, ok := specFor(Provider(99))
 	assert.False(t, ok)
+}
+
+func TestEnsureProvisionedConvergesAcrossTwoManagersOnTuningOnlyRow(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ks := hubtestutil.TestKeystore(t)
+	st, err := sqlite.OpenTestableWithKeystore(":memory:", ks)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+
+	// Seed a tuning-only captcha.altcha row without hmac_key (e.g. CLI tuning before first Hub boot).
+	setA := newSettingsManager(t, st)
+	require.NoError(t, setA.Update(ctx, AltchaKey, json.RawMessage(`{"algorithm":"SHA-256","cost":1000}`)))
+	setB := newSettingsManager(t, st)
+
+	// Both managers initially observe Customized == true and empty HMACKey.
+	require.True(t, setA.Snapshot(ctx).Customized(AltchaKey))
+	require.Empty(t, AltchaKey.Of(setA.Snapshot(ctx)).HMACKey)
+	require.True(t, setB.Snapshot(ctx).Customized(AltchaKey))
+	require.Empty(t, AltchaKey.Of(setB.Snapshot(ctx)).HMACKey)
+
+	mgrA := NewManager(st, setA, false)
+	mgrB := NewManager(st, setB, false)
+
+	// Hub A provisions the signing key; Hub B (still holding its stale empty-key snapshot)
+	// calls EnsureProvisioned next and must NOT overwrite Hub A's signing key.
+	require.NoError(t, mgrA.EnsureProvisioned(ctx))
+	rowAfterA := AltchaKey.Of(setA.Snapshot(ctx))
+	require.Len(t, rowAfterA.HMACKey, 32)
+	assert.Equal(t, "SHA-256", rowAfterA.Algorithm)
+	assert.EqualValues(t, 1000, rowAfterA.Cost)
+
+	require.NoError(t, mgrB.EnsureProvisioned(ctx))
+	rowAfterB := AltchaKey.Of(setB.Snapshot(ctx))
+	assert.Equal(t, rowAfterA.HMACKey, rowAfterB.HMACKey, "second Hub must adopt winner's HMACKey instead of overwriting it")
+	assert.Equal(t, "SHA-256", rowAfterB.Algorithm)
+	assert.EqualValues(t, 1000, rowAfterB.Cost)
 }

@@ -147,12 +147,18 @@ export interface BrowserPreferences {
    */
   showComposerStatusBar?: boolean
   /**
+   * Optional device override of the account `steer_on_send` tier.
    * Whether the composer's primary send chord also steers the message into a
    * running turn ("Send and steer"), with Alt (Option) added for a plain send.
    * Off swaps the two chords. Default on; toggled from the composer's `[+]`
    * menu.
    */
   steerOnSend?: boolean
+  /**
+   * Optional device override of the account `directory_picker_show_hidden` tier.
+   * Whether the working-directory picker lists hidden dotfiles. Default on.
+   */
+  directoryPickerShowHidden?: boolean
 }
 
 /** Load the consolidated browser preferences. */

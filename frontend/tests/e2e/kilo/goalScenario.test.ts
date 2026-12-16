@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   WatchEventsRequestSchema,
   WatchEventsResponseSchema,
-  WatchMode,
   WorkerWatchService,
 } from '../../../src/generated/proto/leapmux/v1/watch_pb'
 import { AGENT_WATCH_UPDATE_ID } from '../helpers/agentEventWatch'
@@ -124,7 +123,7 @@ describe('waitForKiloPromptEnd', () => {
             value: {
               updateId: AGENT_WATCH_UPDATE_ID,
               agentStates: [
-                { agentId, mode: WatchMode.FULL, replayId: AGENT_WATCH_UPDATE_ID },
+                { agentId, replayId: AGENT_WATCH_UPDATE_ID },
               ],
             },
           },

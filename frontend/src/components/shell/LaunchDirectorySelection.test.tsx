@@ -12,6 +12,27 @@ import { withPreferences } from '~/test-support/preferencesProvider'
 import { findTreeRowByName } from '~/test-support/treeTestHelpers'
 import { LaunchDirectories } from './LaunchDirectories'
 
+vi.mock('~/api/clients', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/api/clients')>()
+  return {
+    ...actual,
+    userClient: {
+      ...actual.userClient,
+      listUserSettings: vi.fn().mockResolvedValue({ descriptors: [], values: [] }),
+      updateUserSetting: vi.fn(async ({ key, partialJson }: { key: string, partialJson: string }) => ({
+        value: {
+          key,
+          effectiveJson: partialJson,
+          valueJson: partialJson,
+          customized: true,
+          secretSet: {},
+        },
+      })),
+      resetUserSetting: vi.fn().mockResolvedValue({}),
+    },
+  }
+})
+
 vi.mock('~/stores/workerInfo.store', () => ({
   workerInfoStore: {
     getOs: () => 'linux',

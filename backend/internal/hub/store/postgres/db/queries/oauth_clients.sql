@@ -67,6 +67,15 @@ WHERE client_id = sqlc.arg(client_id)
   AND revoked_at IS NULL
 FOR SHARE;
 
+-- name: GetOAuthClientPolicyForUpdate :one
+-- Locks and reads the live registration's policy columns so Update and
+-- SetElevationAllowed serialize against concurrent token mints/elevations and
+-- emit durable revocation_events atomically.
+SELECT scopes, elevation_allowed, policy_generation FROM oauth_clients
+WHERE client_id = sqlc.arg(client_id)
+  AND revoked_at IS NULL
+FOR UPDATE;
+
 -- name: GetOAuthClientIcon :one
 -- The icon bytes, their media type, and the three facts that gate serving
 -- them, for the /oauth/apps/<id>/icon asset
@@ -127,6 +136,7 @@ SET client_name = sqlc.arg(client_name),
     redirect_uris = sqlc.arg(redirect_uris),
     scopes = sqlc.arg(scopes),
     grant_types = sqlc.arg(grant_types),
+    policy_generation = policy_generation + 1,
     updated_at = NOW()
 WHERE client_id = sqlc.arg(client_id)
   AND revoked_at IS NULL
@@ -193,49 +203,46 @@ WHERE client_id = sqlc.arg(client_id)
       OR owner_user_id = sqlc.arg(caller_user_id)
   );
 
--- name: RevokeAPITokensForOAuthClient :execresult
+-- name: RevokeAPITokensForOAuthClient :many
 -- The cascade of an APP RETIREMENT: every credential the app holds, across
 -- every user. The per-user cascade of a disconnect lives in its own statement
 -- (RevokeUserAPITokensForOAuthClient) rather than in an EMPTY-string sentinel
 -- here, so a caller that forgets the user cannot widen one account's
--- disconnect into everybody's.
+-- disconnect into everybody's. Returns the revoked rows so the store adapter
+-- emits one durable revocation_events row per revoked credential atomically.
 UPDATE api_tokens
-SET revoked_at = NOW()
+SET revoked_at = sqlc.arg(now)
 WHERE client_id = sqlc.arg(client_id)
-  AND revoked_at IS NULL;
+  AND revoked_at IS NULL
+RETURNING id, user_id;
 
--- name: RevokeUserAPITokensForOAuthClient :execresult
+-- name: RevokeUserAPITokensForOAuthClient :many
 -- The cascade of a DISCONNECT: this one account's credentials for the app.
 -- The user bind is NOT optional here, which is the point of the split -- see
--- RevokeAPITokensForOAuthClient.
+-- RevokeAPITokensForOAuthClient. Returns the revoked rows so the store adapter
+-- emits one durable revocation_events row per revoked credential atomically.
 UPDATE api_tokens
-SET revoked_at = NOW()
+SET revoked_at = sqlc.arg(now)
 WHERE client_id = sqlc.arg(client_id)
   AND user_id = sqlc.arg(user_id)
+  AND revoked_at IS NULL
+RETURNING id, user_id;
+
+-- name: ListLiveAPITokenOwnersForOAuthClient :many
+-- Plaintext id and user_id of every live credential for an app, without
+-- reading granted_scopes ciphertext. Used by SetElevationAllowed so one
+-- token's undecryptable scope ciphertext cannot block disabling elevation.
+SELECT id, user_id FROM api_tokens
+WHERE client_id = sqlc.arg(client_id)
   AND revoked_at IS NULL;
 
 -- name: ListAPITokenIDsForOAuthClient :many
--- The ids the cascade above will revoke, read BEFORE it runs so the caller can
--- apply each row's lifecycle effects (cache eviction, lease drain, channel
--- close) after the transaction commits. Lifecycle effects ACCUMULATE, so they
--- must not run inside a transaction the store may retry.
---
--- granted_scopes rides along, because a caller that is NARROWING the app's
--- registered ceiling rather than retiring it needs to know which of these
--- credentials actually loses something: a scope removed from the registration
--- costs a channel teardown only for the credentials that held it, and closing
--- every one of a hub-wide app's channels would be an outage for accounts whose
--- grant never reached the removed permission.
+-- Live credentials and their encrypted granted_scopes for Update's per-token
+-- scope-ceiling diff: a scope removed from the registration tears down only
+-- the credentials that held it, sparing accounts whose grant never reached the
+-- removed permission.
 SELECT id, user_id, granted_scopes FROM api_tokens
 WHERE client_id = sqlc.arg(client_id)
-  AND revoked_at IS NULL;
-
--- name: ListUserAPITokenIDsForOAuthClient :many
--- The per-user form of the listing above, paired with
--- RevokeUserAPITokensForOAuthClient: the refs a DISCONNECT will revoke.
-SELECT id, user_id, granted_scopes FROM api_tokens
-WHERE client_id = sqlc.arg(client_id)
-  AND user_id = sqlc.arg(user_id)
   AND revoked_at IS NULL;
 
 -- name: CountLiveAPITokensForOAuthClient :one

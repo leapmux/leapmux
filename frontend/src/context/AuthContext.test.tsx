@@ -13,12 +13,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isRetiredDesktopSessionBinding, resetDesktopSessionBindingsForTests } from '~/api/desktopSessionBinding'
 import { elevationDeadlineInterceptor, sessionErrorInterceptor } from '~/api/transport'
 import { UserMenuItems } from '~/components/shell/UserMenuItems'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { BOOT_SPLASH_PHASE_ATTRIBUTE } from '~/lib/bootSplashTheme'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { accountStorageKey, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, localStorageSet, onStorageAccountChange, resetBrowserStorageForTests, resetStorageAccountForTests, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storedKeyFor } from '~/lib/browserStorage'
+import { clearAccountStateBusForTest, emitAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { deferred, settle, untilTrue } from '~/test-support/async'
-import { TEST_USER_ID } from '~/test-support/crdtBridge'
+import { TEST_USER_ID } from '~/test-support/testAccount'
 
 import { AuthProvider, useAuth } from './AuthContext'
 
@@ -2975,5 +2977,108 @@ describe('adoptBrowserSignIn', () => {
     await adoption
     expect(auth().storageAccount()).toBe(remoteAccount)
     expect(storageAccountId()).toBe(remoteAccount)
+  })
+})
+
+describe('AuthContext — AccountStateDomain.PROFILE sync', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearAccountStateBusForTest()
+    mockLoadSystemInfo.mockResolvedValue(undefined)
+    mockPasswordSetupGate.mockReturnValue(false)
+    mockDesktopHub.mockReturnValue(null)
+  })
+
+  afterEach(() => {
+    clearAccountStateBusForTest()
+    document.documentElement.removeAttribute(BOOT_SPLASH_PHASE_ATTRIBUTE)
+  })
+
+  it('refreshes user profile fields on AccountStateDomain.PROFILE while preserving session-local elevationExpiresAt', async () => {
+    const deadline = timestampFromDate(new Date(Date.now() + 2 * 60 * 60 * 1000))
+    mockGetCurrentUser.mockResolvedValue({
+      sessionReport: {
+        user: {
+          id: 'u1',
+          username: 'alice',
+          displayName: 'Alice Old',
+          email: 'old@example.com',
+          isAdmin: false,
+        },
+        elevationExpiresAt: deadline,
+      },
+    })
+
+    const { auth } = renderWithAuthCapture()
+    await untilTrue(() => !auth().loading())
+    expect(auth().user()?.displayName).toBe('Alice Old')
+    expect(auth().elevationExpiresAt()).toBe(deadline)
+
+    const accountKey = auth().storageAccount()!
+    mockGetCurrentUser.mockClear()
+    // Simulate a GetCurrentUser reply carrying updated profile fields and NO elevationExpiresAt
+    // (or a different elevationExpiresAt) — session-local elevationExpiresAt must NOT be overwritten.
+    mockGetCurrentUser.mockResolvedValue({
+      sessionReport: {
+        user: {
+          id: 'u1',
+          username: 'alice',
+          displayName: 'Alice Updated',
+          email: 'new@example.com',
+          isAdmin: true,
+        },
+        elevationExpiresAt: undefined,
+      },
+    })
+
+    emitAccountStateChanged({
+      accountKey,
+      domain: AccountStateDomain.PROFILE,
+    })
+
+    await vi.waitFor(() => {
+      expect(auth().user()?.displayName).toBe('Alice Updated')
+    })
+    expect(auth().user()?.email).toBe('new@example.com')
+    expect(auth().user()?.isAdmin).toBe(true)
+    expect(auth().elevationExpiresAt()).toBe(deadline)
+    expect(mockGetCurrentUser).toHaveBeenCalledOnce()
+  })
+
+  it('ignores PROFILE notifications for another accountKey and non-PROFILE domains', async () => {
+    mockGetCurrentUser.mockResolvedValue({
+      sessionReport: {
+        user: {
+          id: 'u1',
+          username: 'alice',
+          displayName: 'Alice',
+          isAdmin: false,
+        },
+      },
+    })
+    const { auth } = renderWithAuthCapture()
+    await untilTrue(() => !auth().loading())
+    const accountKey = auth().storageAccount()!
+    mockGetCurrentUser.mockClear()
+
+    emitAccountStateChanged({
+      accountKey: storageAccountFor(window.location.origin, 'u2'),
+      domain: AccountStateDomain.PROFILE,
+    })
+    emitAccountStateChanged({
+      accountKey,
+      domain: AccountStateDomain.CREDENTIALS,
+    })
+    emitAccountStateChanged({
+      accountKey,
+      domain: AccountStateDomain.APPS,
+    })
+    emitAccountStateChanged({
+      accountKey,
+      domain: AccountStateDomain.ADMIN_SETTINGS,
+    })
+
+    await settle()
+    expect(mockGetCurrentUser).not.toHaveBeenCalled()
   })
 })

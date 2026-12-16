@@ -9,12 +9,14 @@
  * every worker. Without a gate, a turn end on another worker costs one git RPC
  * plus one tree reload. That tree did not change.
  *
- * Three rules, and no test for "is this a subagent":
+ * Four rules, and no test for "is this a subagent":
  *
  *   1. A tab that closes has nothing to refresh for. Drop it. The turn-end
  *      sound drops a closing agent's settle for the same reason.
- *   2. A different worker changes nothing here. Drop it.
- *   3. Every other turn end refreshes, at most twice per window.
+ *   2. An agent outside the active workspace changes nothing in the active
+ *      workspace's file tree. Drop it.
+ *   3. A different worker changes nothing here. Drop it.
+ *   4. Every other turn end refreshes, at most twice per window.
  *
  * Rule 3 keeps the subagents deliberately. A subagent runs on its parent's
  * worker inside its parent's checkout, so its edits ARE in the tree the user
@@ -51,6 +53,12 @@ export interface TurnEndRefreshGateDeps {
   workerIdForAgent: (agentId: string) => string
   /** Whether this agent's tab closes now. */
   isAgentClosing: (agentId: string) => boolean
+  /**
+   * Whether `agentId` belongs to a tab placed in the active workspace.
+   * When provided, turns from background workspaces are dropped so they never
+   * thrash active-workspace git status or file tree refreshes.
+   */
+  isAgentInActiveWorkspace?: (agentId: string) => boolean
   /** Runs one refresh. */
   refresh: () => void
   /** Coalescing window. Defaults to {@link TURN_END_REFRESH_WINDOW_MS}. */
@@ -90,6 +98,8 @@ export function createTurnEndRefreshGate(deps: TurnEndRefreshGateDeps): TurnEndR
    */
   const admits = (agentId: string): boolean => {
     if (deps.isAgentClosing(agentId))
+      return false
+    if (deps.isAgentInActiveWorkspace && !deps.isAgentInActiveWorkspace(agentId))
       return false
     const shown = deps.shownWorkerId()
     const ending = deps.workerIdForAgent(agentId)

@@ -12,7 +12,6 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 )
 
 // TestCallingTabID_ReadsEnvAndTrims verifies the spawn anchor read
@@ -117,20 +116,18 @@ func TestGuardLayoutClose(t *testing.T) {
 		leafNode("right", "root", "b").
 		tab("tab-self", "left", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
 		tab("tab-other", "right", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		tombstonedTab("tab-closed", "left", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
-	tabsInRoot := crdt.LiveTabsInSubtree(state, "root")
+		indexed()
+	tabsInRoot := tabsInSubtree(state, "root")
 	for _, tc := range []struct {
 		name     string
 		caller   string
-		tabs     []crdt.TabRef
+		tabs     []layoutTabRef
 		override bool
 		refused  bool
 	}{
 		{name: "outside a tab", tabs: tabsInRoot},
 		{name: "missing caller", caller: "ghost", tabs: tabsInRoot},
-		{name: "closed caller", caller: "tab-closed", tabs: tabsInRoot},
-		{name: "caller on another tile", caller: "tab-self", tabs: crdt.TabsOnTile(state, "right")},
+		{name: "caller on another tile", caller: "tab-self", tabs: tabsOnTile(state, "right")},
 		{name: "empty close set", caller: "tab-self"},
 		{name: "caller included", caller: "tab-self", tabs: tabsInRoot, refused: true},
 		{name: "caller included with override", caller: "tab-self", tabs: tabsInRoot, override: true},

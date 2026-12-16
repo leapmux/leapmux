@@ -260,14 +260,13 @@ func TestRenameWorkerPersistsUpdatesSysInfoAndBroadcasts(t *testing.T) {
 	events := make(chan *leapmuxv1.WorkerPrivateEvent, 4)
 	subDone := make(chan error, 1)
 	go func() {
-		subDone <- svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, nil, nil, func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+		subDone <- svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, PrivateSubscribeOptions{}, nil, func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 			events <- evt
 			return nil
 		})
 	}()
-	require.Eventually(t, func() bool {
-		return svc.PrivateEvents.HasSubscribers(owner)
-	}, 2*time.Second, 5*time.Millisecond)
+	bootEvt := testutil.Receive(t, events, "BootstrapComplete private event")
+	require.NotNil(t, bootEvt.GetStateUpdate().GetBootstrapComplete())
 
 	renameWriter := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, &leapmuxv1.RenameWorkerRequest{
@@ -293,9 +292,9 @@ func TestRenameWorkerPersistsUpdatesSysInfoAndBroadcasts(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(infoWriter.responses[0].GetPayload(), &infoResp))
 	assert.Equal(t, "GPU Box", infoResp.GetName())
 
-	evt := testutil.Receive(t, events, "WorkerRenamed private event")
-	require.NotNil(t, evt.GetWorkerRenamed())
-	assert.Equal(t, "GPU Box", evt.GetWorkerRenamed().GetName())
+	evt := testutil.Receive(t, events, "WorkerIdentity private event")
+	require.NotNil(t, evt.GetStateUpdate().GetWorkerIdentity())
+	assert.Equal(t, "GPU Box", evt.GetStateUpdate().GetWorkerIdentity().GetName())
 
 	cancelSub()
 	require.NoError(t, testutil.Receive(t, subDone, "private event subscription exit"))

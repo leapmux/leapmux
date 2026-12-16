@@ -16,40 +16,25 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
-// watchedAgents lists the agents of a watch request, and requires that each
-// is a notify watch: the stream needs no content and no replay.
-func watchedAgents(t *testing.T, req *leapmuxv1.WatchEventsRequest) []string {
-	t.Helper()
-	var out []string
-	for _, entry := range req.GetAgents() {
-		assert.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, entry.GetMode())
-		out = append(out, entry.GetAgentId())
-	}
-	return out
-}
-
-// watchedTerminals lists the terminals of a watch request, each a notify
-// watch.
-func watchedTerminals(t *testing.T, req *leapmuxv1.WatchEventsRequest) []string {
-	t.Helper()
-	var out []string
-	for _, entry := range req.GetTerminals() {
-		assert.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, entry.GetMode())
-		out = append(out, entry.GetTerminalId())
-	}
-	return out
-}
-
-// bringLive acknowledges the newest watch of w and answers its read of the
-// agents with rows.
-func (h *streamHarness) bringLive(w *fakeWorkerSide, rows ...*leapmuxv1.AgentInfo) {
+// bringLive delivers initial bootstrap state updates and BootstrapComplete on
+// the newest WatchWorkerPrivateEvents stream of w.
+func (h *streamHarness) bringLive(w *fakeWorkerSide, updates ...*leapmuxv1.WorkerStateUpdate) {
 	h.t.Helper()
-	w.watch.ack()
-	if len(rows) == 0 {
-		return
+	for _, u := range updates {
+		w.priv.push(privateStateEvent(u))
 	}
-	receive(h.t, h.ctx, w.reads.started)
-	w.reads.answer(rows...)
+	w.priv.push(bootstrapCompleteEvent())
+}
+
+func terminalStateLevelUpdate(id string) *leapmuxv1.WorkerStateUpdate {
+	return &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TerminalState{
+			TerminalState: &leapmuxv1.TerminalStateLevel{
+				TerminalId: id,
+				Status:     leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY,
+			},
+		},
+	}
 }
 
 // requireReady reads stream.ready and returns its scope.
@@ -61,9 +46,9 @@ func (h *streamHarness) requireReady() *scopeCounts {
 	return ev.Scope
 }
 
-// The stream watches each Worker that hosts a tab of the scope, with a
-// notify watch of exactly its tabs, and prints the events of every Worker
-// in one stream after stream.ready.
+// The stream watches each Worker that hosts a tab of the scope over one
+// WatchWorkerPrivateEvents stream and prints the events of every Worker in one
+// stream after stream.ready.
 func TestEventStream_MergesTheEventsOfEveryWorker(t *testing.T) {
 	h := startStreamHarness(t, streamHarnessOptions{})
 	hub := h.session()
@@ -71,20 +56,18 @@ func TestEventStream_MergesTheEventsOfEveryWorker(t *testing.T) {
 		agentTabRecord("ag-1", "ws-1", "worker-A"), terminalTabRecord("tm-1", "ws-1", "worker-B")))
 	a, b := h.worker("worker-A"), h.worker("worker-B")
 
-	reqA := receive(t, h.ctx, a.watch.opened)
-	assert.Equal(t, []string{"ag-1"}, watchedAgents(t, reqA))
-	assert.Empty(t, reqA.GetTerminals())
-	reqB := receive(t, h.ctx, b.watch.opened)
-	assert.Empty(t, reqB.GetAgents())
-	assert.Equal(t, []string{"tm-1"}, watchedTerminals(t, reqB))
+	reqA := receive(t, h.ctx, a.priv.opened)
+	assert.Empty(t, reqA.GetDomains())
+	reqB := receive(t, h.ctx, b.priv.opened)
+	assert.Empty(t, reqB.GetDomains())
 
-	h.bringLive(a, agentLevelRow("ag-1", statusActive, idle))
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
 	h.requireQuiet()
-	h.bringLive(b)
+	h.bringLive(b, terminalStateLevelUpdate("tm-1"))
 	assert.Equal(t, &scopeCounts{Workspaces: 1, Tabs: 2, Workers: 2, WorkersLive: 2, HubLive: true}, h.requireReady(),
 		"stream.ready waits for every Worker, and the levels of the start print nothing")
 
-	a.watch.push(turnEndFrame("ag-1"))
+	a.priv.push(agentTurnEndPrivateEvent("ag-1"))
 	turnEnd := h.next()
 	assert.Equal(t, kindAgentTurnEnd, turnEnd.Kind)
 	assert.Equal(t, "ag-1", turnEnd.TabID)
@@ -92,32 +75,34 @@ func TestEventStream_MergesTheEventsOfEveryWorker(t *testing.T) {
 	assert.Equal(t, "worker-A", turnEnd.WorkerID)
 	assert.False(t, turnEnd.Time.IsZero())
 
-	b.watch.push(bellFrame("tm-1"))
+	b.priv.push(terminalBellPrivateEvent("tm-1"))
 	bell := h.next()
 	assert.Equal(t, kindTerminalBell, bell.Kind)
 	assert.Equal(t, "tm-1", bell.TabID)
 	assert.Equal(t, "worker-B", bell.WorkerID)
 
-	a.watch.push(activityChangedFrame("ag-1", idle))
-	a.watch.push(activityChangedFrame("ag-1", working))
+	a.priv.push(agentStateLevelEvent(&leapmuxv1.AgentStateLevel{AgentId: "ag-1", PublishedActivityState: idle}))
+	a.priv.push(agentStateLevelEvent(&leapmuxv1.AgentStateLevel{AgentId: "ag-1", PublishedActivityState: working}))
 	ev := h.next()
 	assert.Equal(t, "working", ev.State, "the level of the start makes a repeated idle no news")
 }
 
-// A tab that opens joins the stream: on the watch of its Worker when the
-// stream watches the Worker already, on a new watch otherwise. The stream
+// A tab that opens joins the stream: on the open stream of its Worker when the
+// stream watches the Worker already, on a new stream otherwise. The stream
 // prints the state of a new agent, which no reader of the state saw.
 func TestEventStream_ATabThatOpensJoinsTheStream(t *testing.T) {
 	h := startStreamHarness(t, streamHarnessOptions{})
 	hub := h.session()
 	hub.send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
-	receive(t, h.ctx, a.watch.opened)
-	h.bringLive(a, agentLevelRow("ag-1", statusActive, idle))
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
 	h.requireReady()
 
-	hub.send(materializedTab(agentTabRecord("ag-2", "ws-1", "worker-A")))
-	hub.send(batchEndEvent())
+	hub.send(layoutDeltaEvent([]string{"ws-1"},
+		agentTabRecord("ag-1", "ws-1", "worker-A"),
+		agentTabRecord("ag-2", "ws-1", "worker-A"),
+	))
 	opened := h.next()
 	assert.Equal(t, kindTabOpened, opened.Kind)
 	assert.Equal(t, "ag-2", opened.TabID)
@@ -125,11 +110,11 @@ func TestEventStream_ATabThatOpensJoinsTheStream(t *testing.T) {
 	assert.Equal(t, "worker-A", opened.WorkerID)
 	assert.False(t, opened.Reconciled)
 
-	revision := receive(t, h.ctx, a.watch.updated)
-	assert.Equal(t, []string{"ag-1", "ag-2"}, watchedAgents(t, revision), "the same stream carries the new tab")
-	a.watch.ack()
-	assert.Equal(t, []string{"ag-2"}, receive(t, h.ctx, a.reads.started), "only the new agent needs a read")
-	a.reads.answer(agentLevelRow("ag-2", statusStarting, working))
+	a.priv.push(agentStateLevelEvent(&leapmuxv1.AgentStateLevel{
+		AgentId:                "ag-2",
+		Status:                 statusStarting,
+		PublishedActivityState: working,
+	}))
 	status, activity := h.next(), h.next()
 	assert.Equal(t, kindAgentStatus, status.Kind)
 	assert.Equal(t, "starting", status.Status)
@@ -137,48 +122,51 @@ func TestEventStream_ATabThatOpensJoinsTheStream(t *testing.T) {
 	assert.Equal(t, "working", activity.State)
 	assert.False(t, activity.Reconciled, "the state of a new agent is no gap")
 
-	hub.send(materializedTab(terminalTabRecord("tm-9", "ws-1", "worker-C")))
-	hub.send(batchEndEvent())
+	hub.send(layoutDeltaEvent([]string{"ws-1"},
+		agentTabRecord("ag-1", "ws-1", "worker-A"),
+		agentTabRecord("ag-2", "ws-1", "worker-A"),
+		terminalTabRecord("tm-9", "ws-1", "worker-C"),
+	))
 	assert.Equal(t, "tm-9", h.next().TabID)
 	c := h.worker("worker-C")
-	assert.Equal(t, []string{"tm-9"}, watchedTerminals(t, receive(t, h.ctx, c.watch.opened)), "a new Worker gets a watch of its own")
-	h.bringLive(c)
-	c.watch.push(bellFrame("tm-9"))
-	assert.Equal(t, kindTerminalBell, h.next().Kind, "the new watch delivers, and stream.ready does not print again")
+	receive(t, h.ctx, c.priv.opened)
+	h.bringLive(c, terminalStateLevelUpdate("tm-9"))
+	c.priv.push(terminalBellPrivateEvent("tm-9"))
+	assert.Equal(t, kindTerminalBell, h.next().Kind, "the new stream delivers, and stream.ready does not print again")
 }
 
-// A tab that closes leaves the stream: the watch of its Worker drops it, an
-// event of it prints nothing, and the watch of a Worker with no tab left
-// stops.
+// A tab that closes leaves the stream: an event of it prints nothing, and the
+// stream of a Worker with no tab left stops.
 func TestEventStream_ATabThatClosesLeavesTheStream(t *testing.T) {
 	h := startStreamHarness(t, streamHarnessOptions{})
 	hub := h.session()
 	hub.send(snapshotEvent([]string{"ws-1"},
 		agentTabRecord("ag-1", "ws-1", "worker-A"), agentTabRecord("ag-2", "ws-1", "worker-A"), terminalTabRecord("tm-1", "ws-1", "worker-B")))
 	a, b := h.worker("worker-A"), h.worker("worker-B")
-	receive(t, h.ctx, a.watch.opened)
-	receive(t, h.ctx, b.watch.opened)
-	h.bringLive(a, agentLevelRow("ag-1", statusActive, idle), agentLevelRow("ag-2", statusActive, idle))
-	h.bringLive(b)
+	receive(t, h.ctx, a.priv.opened)
+	receive(t, h.ctx, b.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle), agentStateLevelUpdate("ag-2", statusActive, idle))
+	h.bringLive(b, terminalStateLevelUpdate("tm-1"))
 	h.requireReady()
 
-	hub.send(batchEvent(closeTabOp(leapmuxv1.TabType_TAB_TYPE_AGENT, "ag-2", 20)))
-	hub.send(batchEndEvent())
+	hub.send(layoutDeltaEvent([]string{"ws-1"},
+		agentTabRecord("ag-1", "ws-1", "worker-A"),
+		terminalTabRecord("tm-1", "ws-1", "worker-B"),
+	))
 	closed := h.next()
 	assert.Equal(t, kindTabClosed, closed.Kind)
 	assert.Equal(t, "ag-2", closed.TabID)
 	assert.Equal(t, "ws-1", closed.WorkspaceID)
-	assert.Equal(t, []string{"ag-1"}, watchedAgents(t, receive(t, h.ctx, a.watch.updated)))
-	a.watch.ack()
 
-	a.watch.push(turnEndFrame("ag-2"))
-	a.watch.push(turnEndFrame("ag-1"))
+	a.priv.push(agentTurnEndPrivateEvent("ag-2"))
+	a.priv.push(agentTurnEndPrivateEvent("ag-1"))
 	assert.Equal(t, "ag-1", h.next().TabID, "an event of a closed tab prints nothing")
 
-	hub.send(batchEvent(closeTabOp(leapmuxv1.TabType_TAB_TYPE_TERMINAL, "tm-1", 21)))
-	hub.send(batchEndEvent())
+	hub.send(layoutDeltaEvent([]string{"ws-1"},
+		agentTabRecord("ag-1", "ws-1", "worker-A"),
+	))
 	assert.Equal(t, "tm-1", h.next().TabID)
-	receive(t, h.ctx, b.watch.cancelled)
+	receive(t, h.ctx, b.priv.cancelled)
 	h.requireQuiet()
 }
 
@@ -192,18 +180,17 @@ func TestEventStream_ATabThatMoves(t *testing.T) {
 		hub := h.session()
 		hub.send(snapshotEvent([]string{"ws-1", "ws-2"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
 		a := h.worker("worker-A")
-		receive(t, h.ctx, a.watch.opened)
-		h.bringLive(a, agentLevelRow("ag-1", statusActive, idle))
+		receive(t, h.ctx, a.priv.opened)
+		h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
 		assert.Equal(t, 2, h.requireReady().Workspaces)
 
-		hub.send(batchEvent(moveTabOp(leapmuxv1.TabType_TAB_TYPE_AGENT, "ag-1", "ws-2", 20)))
-		hub.send(batchEndEvent())
+		hub.send(layoutDeltaEvent([]string{"ws-1", "ws-2"}, agentTabRecord("ag-1", "ws-2", "worker-A")))
 		moved := h.next()
 		assert.Equal(t, kindTabMoved, moved.Kind)
 		assert.Equal(t, "ws-1", moved.FromWorkspaceID)
 		assert.Equal(t, "ws-2", moved.WorkspaceID)
 		assert.Equal(t, "agent tab from workspace ws-1", moved.Summary)
-		a.watch.push(turnEndFrame("ag-1"))
+		a.priv.push(agentTurnEndPrivateEvent("ag-1"))
 		assert.Equal(t, "ws-2", h.next().WorkspaceID, "the tab stays in the stream, in its new workspace")
 	})
 	t.Run("out of the watched workspace", func(t *testing.T) {
@@ -211,18 +198,17 @@ func TestEventStream_ATabThatMoves(t *testing.T) {
 		hub := h.session()
 		hub.send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
 		a := h.worker("worker-A")
-		receive(t, h.ctx, a.watch.opened)
-		h.bringLive(a, agentLevelRow("ag-1", statusActive, idle))
+		receive(t, h.ctx, a.priv.opened)
+		h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
 		h.requireReady()
 
-		hub.send(removedTab(leapmuxv1.TabType_TAB_TYPE_AGENT, "ag-1"))
-		hub.send(batchEndEvent())
+		hub.send(layoutDeltaEvent([]string{"ws-1", "ws-2"}, agentTabRecord("ag-1", "ws-2", "worker-A")))
 		moved := h.next()
 		assert.Equal(t, kindTabMoved, moved.Kind)
 		assert.Equal(t, "ws-1", moved.FromWorkspaceID)
 		assert.Empty(t, moved.WorkspaceID)
 		assert.Equal(t, "agent tab left the watched workspace", moved.Summary)
-		receive(t, h.ctx, a.watch.cancelled)
+		receive(t, h.ctx, a.priv.cancelled)
 	})
 }
 
@@ -237,12 +223,12 @@ func TestEventStream_AWorkerStreamThatDropsPrintsAGap(t *testing.T) {
 	hub := h.session()
 	hub.send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-1", "ws-1", "worker-A"), agentTabRecord("ag-2", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
-	receive(t, h.ctx, a.watch.opened)
-	h.bringLive(a, agentLevelRow("ag-1", statusActive, idle), agentLevelRow("ag-2", statusActive, working))
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle), agentStateLevelUpdate("ag-2", statusActive, working))
 	h.requireReady()
 	dropped := h.clock.Now()
 
-	a.watch.endStreamWithErr(connect.NewError(connect.CodeUnavailable, "worker disconnected"))
+	a.priv.endStreamWithErr(connect.NewError(connect.CodeUnavailable, "worker disconnected"))
 	down := h.next()
 	assert.Equal(t, kindStreamUnavailable, down.Kind)
 	assert.Equal(t, "worker", down.Source)
@@ -256,10 +242,8 @@ func TestEventStream_AWorkerStreamThatDropsPrintsAGap(t *testing.T) {
 	assert.Equal(t, activityReconnectInitial, wait, "a stream that delivered reconnects after the shortest backoff")
 	h.clock.Advance(wait).MustWait(h.ctx)
 
-	assert.Equal(t, []string{"ag-1", "ag-2"}, watchedAgents(t, receive(t, h.ctx, a.watch.opened)))
-	a.watch.ack()
-	assert.Equal(t, []string{"ag-1", "ag-2"}, receive(t, h.ctx, a.reads.started), "a new session reads every agent again")
-	a.reads.answer(agentLevelRow("ag-1", statusActive, waiting), agentLevelRow("ag-2", statusActive, working))
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, waiting), agentStateLevelUpdate("ag-2", statusActive, working))
 
 	gap := h.next()
 	assert.Equal(t, kindStreamGap, gap.Kind)
@@ -276,37 +260,35 @@ func TestEventStream_AWorkerStreamThatDropsPrintsAGap(t *testing.T) {
 	assert.Equal(t, "waiting_for_user", reconciled.State)
 	assert.True(t, reconciled.Reconciled)
 
-	a.watch.push(activityChangedFrame("ag-2", idle))
+	a.priv.push(agentStateLevelEvent(&leapmuxv1.AgentStateLevel{AgentId: "ag-2", PublishedActivityState: idle}))
 	live := h.next()
 	assert.Equal(t, "ag-2", live.TabID, "ag-2 did not change during the gap, so nothing reconciled it")
 	assert.False(t, live.Reconciled)
 }
 
-// When the read of the agents fails after a gap, the stream cannot state
-// what changed, so the gap lists the activity and the status as lost too.
-func TestEventStream_AGapWhoseReadFailsLosesTheStateToo(t *testing.T) {
+// A Worker stream that ends without a reason reports errWatchEnded, reconnects,
+// emits stream.gap, and resumes delivering live updates.
+func TestEventStream_AStreamThatEndsWithoutErrorReportsEndedAndRecovers(t *testing.T) {
 	var reconnect *quartz.Trap
 	h := startStreamHarness(t, streamHarnessOptions{beforeRun: func(clock *quartz.Mock) {
 		reconnect = trapNewTimer(t, clock, feedReconnectTimerTag)
 	}})
 	h.session().send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
-	receive(t, h.ctx, a.watch.opened)
-	h.bringLive(a, agentLevelRow("ag-1", statusActive, idle))
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
 	h.requireReady()
 
-	a.watch.endStreamWithErr(nil)
+	a.priv.endStreamWithErr(nil)
 	assert.Equal(t, "the worker ended the watch", h.next().Message, "a stream that ended without a reason")
 	h.clock.Advance(testutil.WaitForTimer(t, h.ctx, reconnect)).MustWait(h.ctx)
-	receive(t, h.ctx, a.watch.opened)
-	a.watch.ack()
-	receive(t, h.ctx, a.reads.started)
-	a.reads.answers <- agentReadAnswer{err: errors.New("the worker cannot read its agents")}
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
 
 	gap := h.next()
 	assert.Equal(t, kindStreamGap, gap.Kind)
-	assert.Equal(t, lostKinds(sourceWorker, true), gap.Lost)
-	a.watch.push(activityChangedFrame("ag-1", working))
+	assert.Equal(t, lostKinds(sourceWorker, false), gap.Lost)
+	a.priv.push(agentStateLevelEvent(&leapmuxv1.AgentStateLevel{AgentId: "ag-1", PublishedActivityState: working}))
 	assert.Equal(t, "working", h.next().State, "the watch delivers again")
 }
 
@@ -322,8 +304,8 @@ func TestEventStream_TheHubStreamThatDropsPrintsAGap(t *testing.T) {
 	hub.send(snapshotEvent([]string{"ws-1", "ws-2"},
 		agentTabRecord("ag-1", "ws-1", "worker-A"), agentTabRecord("ag-2", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
-	receive(t, h.ctx, a.watch.opened)
-	h.bringLive(a, agentLevelRow("ag-1", statusActive, idle), agentLevelRow("ag-2", statusActive, idle))
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle), agentStateLevelUpdate("ag-2", statusActive, idle))
 	h.requireReady()
 
 	hub.end(errors.New("connection reset by peer"))
@@ -355,10 +337,11 @@ func TestEventStream_TheHubStreamThatDropsPrintsAGap(t *testing.T) {
 		"workspace.deleted ws-2 ",
 	}, got, "a workspace opens before its tabs, and closes after them")
 
-	assert.Equal(t, []string{"ag-1", "ag-3"}, watchedAgents(t, receive(t, h.ctx, a.watch.updated)))
-	a.watch.ack()
-	assert.Equal(t, []string{"ag-3"}, receive(t, h.ctx, a.reads.started))
-	a.reads.answer(agentLevelRow("ag-3", statusActive, waiting))
+	a.priv.push(agentStateLevelEvent(&leapmuxv1.AgentStateLevel{
+		AgentId:                "ag-3",
+		Status:                 statusActive,
+		PublishedActivityState: waiting,
+	}))
 	status, activity := h.next(), h.next()
 	assert.Equal(t, []string{"ag-3", "ag-3"}, []string{status.TabID, activity.TabID})
 	assert.Equal(t, "waiting_for_user", activity.State, "a tab that joined during the gap prints its state too")
@@ -401,12 +384,12 @@ func TestEventStream_AWorkerOutageOfSeveralSessionsPrintsOneUnavailable(t *testi
 	}})
 	h.session().send(snapshotEvent([]string{"ws-1"}, terminalTabRecord("tm-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
-	receive(t, h.ctx, a.watch.opened)
-	h.bringLive(a)
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 	h.requireReady()
 	dropped := h.clock.Now()
 
-	a.watch.endStreamWithErr(connect.NewError(connect.CodeUnavailable, "worker disconnected"))
+	a.priv.endStreamWithErr(connect.NewError(connect.CodeUnavailable, "worker disconnected"))
 	assert.Equal(t, kindStreamUnavailable, h.next().Kind)
 	a.mu.Lock()
 	a.openErr = errors.New("dial unix: connection refused")
@@ -418,8 +401,8 @@ func TestEventStream_AWorkerOutageOfSeveralSessionsPrintsOneUnavailable(t *testi
 	a.openErr = nil
 	a.mu.Unlock()
 	h.clock.Advance(second).MustWait(h.ctx)
-	receive(t, h.ctx, a.watch.opened)
-	h.bringLive(a)
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 
 	gap := h.next()
 	require.Equal(t, kindStreamGap, gap.Kind, "a session that fails during the outage prints nothing")
@@ -437,8 +420,8 @@ func TestEventStream_AWorkerThatRefusesIsAnEventNotTheEnd(t *testing.T) {
 	hub := h.session()
 	hub.send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-1", "ws-1", "worker-A"), agentTabRecord("ag-2", "ws-1", "worker-B")))
 	a := h.worker("worker-A")
-	receive(t, h.ctx, a.watch.opened)
-	h.bringLive(a, agentLevelRow("ag-1", statusActive, idle))
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
 
 	refused := h.next()
 	assert.Equal(t, kindStreamUnavailable, refused.Kind)
@@ -452,11 +435,14 @@ func TestEventStream_AWorkerThatRefusesIsAnEventNotTheEnd(t *testing.T) {
 	assert.Equal(t, 1, ready.Scope.WorkersLive)
 	assert.Contains(t, ready.Summary, "1 of them cannot deliver now")
 
-	a.watch.push(turnEndFrame("ag-1"))
+	a.priv.push(agentTurnEndPrivateEvent("ag-1"))
 	assert.Equal(t, kindAgentTurnEnd, h.next().Kind)
 	hub.send(workersChangedEvent())
-	hub.send(materializedTab(agentTabRecord("ag-3", "ws-1", "worker-A")))
-	hub.send(batchEndEvent())
+	hub.send(layoutDeltaEvent([]string{"ws-1"},
+		agentTabRecord("ag-1", "ws-1", "worker-A"),
+		agentTabRecord("ag-2", "ws-1", "worker-B"),
+		agentTabRecord("ag-3", "ws-1", "worker-A"),
+	))
 	assert.Equal(t, "ag-3", h.next().TabID, "a refused Worker is not woken, and the stream goes on")
 }
 
@@ -484,9 +470,8 @@ func TestEventStream_AWorkerThatIsOfflineIsWatchedOnceItComesOnline(t *testing.T
 	b.openErr = nil
 	b.mu.Unlock()
 	hub.send(workersChangedEvent())
-	assert.Equal(t, []string{"tm-1"}, watchedTerminals(t, receive(t, h.ctx, b.watch.opened)),
-		"the hub's word that a Worker changed ends the backoff at once")
-	h.bringLive(b)
+	receive(t, h.ctx, b.priv.opened)
+	h.bringLive(b, terminalStateLevelUpdate("tm-1"))
 	gap := h.next()
 	assert.Equal(t, kindStreamGap, gap.Kind)
 	require.NotNil(t, gap.Since)
@@ -494,28 +479,28 @@ func TestEventStream_AWorkerThatIsOfflineIsWatchedOnceItComesOnline(t *testing.T
 	assert.Equal(t, []string{"tm-1"}, gap.TabIDs)
 }
 
-// A Worker that does not acknowledge the watch is reported unavailable, so
-// stream.ready does not wait for ever. A late acknowledgement is a gap.
-func TestEventStream_AnAcknowledgementThatDoesNotArriveIsAnEvent(t *testing.T) {
-	var ackTimer *quartz.Trap
+// A Worker that does not complete bootstrap is reported unavailable, so
+// stream.ready does not wait for ever. A late BootstrapComplete is a gap.
+func TestEventStream_ABootstrapThatDoesNotArriveIsAnEvent(t *testing.T) {
+	var bootTimer *quartz.Trap
 	h := startStreamHarness(t, streamHarnessOptions{beforeRun: func(clock *quartz.Mock) {
-		ackTimer = trapNewTimer(t, clock, feedAckTimerTag)
+		bootTimer = trapNewTimer(t, clock, feedBootstrapTimerTag)
 	}})
 	h.session().send(snapshotEvent([]string{"ws-1"}, terminalTabRecord("tm-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
-	assert.Equal(t, watchAckTimeout, testutil.WaitForTimer(t, h.ctx, ackTimer))
-	receive(t, h.ctx, a.watch.opened)
+	assert.Equal(t, watchBootstrapTimeout, testutil.WaitForTimer(t, h.ctx, bootTimer))
+	receive(t, h.ctx, a.priv.opened)
 	h.requireQuiet()
-	h.clock.Advance(watchAckTimeout).MustWait(h.ctx)
+	h.clock.Advance(watchBootstrapTimeout).MustWait(h.ctx)
 
 	down := h.next()
 	assert.Equal(t, kindStreamUnavailable, down.Kind)
-	assert.Contains(t, down.Message, "did not acknowledge the watch")
+	assert.Contains(t, down.Message, "did not complete bootstrap")
 	h.requireReady()
 
-	a.watch.ack()
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 	assert.Equal(t, kindStreamGap, h.next().Kind)
-	a.watch.push(bellFrame("tm-1"))
+	a.priv.push(terminalBellPrivateEvent("tm-1"))
 	assert.Equal(t, kindTerminalBell, h.next().Kind)
 }
 
@@ -537,13 +522,17 @@ func TestEventStream_EndsWhenTheWatchedWorkspaceIsDeleted(t *testing.T) {
 	hub := h.session()
 	hub.send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
-	receive(t, h.ctx, a.watch.opened)
-	h.bringLive(a, agentLevelRow("ag-1", statusActive, idle))
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
 	h.requireReady()
 
-	hub.send(batchEvent(closeTabOp(leapmuxv1.TabType_TAB_TYPE_AGENT, "ag-1", 20)))
-	hub.send(batchEndEvent())
-	hub.send(workspaceDeletedEvent("ws-1"))
+	hub.send(&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Delta{
+		Delta: &leapmuxv1.UserSyncDelta{
+			Rev:        2,
+			Workspaces: workspacesDeltaFor(),
+			Layout:     layoutSnapshotFor(nil),
+		},
+	}})
 	assert.Equal(t, kindTabClosed, h.next().Kind)
 	assert.Equal(t, kindWorkspaceDeleted, h.next().Kind)
 	require.NoError(t, h.result(), "nothing can happen in a deleted workspace, so the stream ends cleanly")
@@ -563,13 +552,13 @@ func TestEventStream_EndsAfterTheLimit(t *testing.T) {
 	h := startStreamHarness(t, streamHarnessOptions{kinds: []string{"agent.turn_end"}, limit: 2})
 	h.session().send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
-	receive(t, h.ctx, a.watch.opened)
-	h.bringLive(a, agentLevelRow("ag-1", statusActive, idle))
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
 	assert.Contains(t, h.nextNotice(), " stream.ready ", "stream.ready goes to stderr, so it does not count")
 
-	a.watch.push(turnEndFrame("ag-1"))
-	a.watch.push(turnEndFrame("ag-1"))
-	a.watch.push(turnEndFrame("ag-1"))
+	a.priv.push(agentTurnEndPrivateEvent("ag-1"))
+	a.priv.push(agentTurnEndPrivateEvent("ag-1"))
+	a.priv.push(agentTurnEndPrivateEvent("ag-1"))
 	assert.Equal(t, kindAgentTurnEnd, h.next().Kind)
 	assert.Equal(t, kindAgentTurnEnd, h.next().Kind)
 	require.NoError(t, h.result())
@@ -583,15 +572,15 @@ func TestEventStream_AFilterSendsTheStreamEventsThatItDropsToStderr(t *testing.T
 	hub := h.session()
 	hub.send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-1", "ws-1", "worker-A"), terminalTabRecord("tm-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
-	req := receive(t, h.ctx, a.watch.opened)
-	assert.Empty(t, req.GetAgents(), "terminal-only filter does not watch agents")
-	assert.Equal(t, []string{"tm-1"}, watchedTerminals(t, req))
-	h.bringLive(a)
+	req := receive(t, h.ctx, a.priv.opened)
+	assert.Equal(t, []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS}, req.GetDomains(),
+		"terminal-only filter requests only the terminals domain")
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 	notice := h.nextNotice()
 	assert.Contains(t, notice, " stream.ready watching 1 workspace and 2 tabs on 1 worker")
 
-	a.watch.push(turnEndFrame("ag-1"))
-	a.watch.push(bellFrame("tm-1"))
+	a.priv.push(agentTurnEndPrivateEvent("ag-1"))
+	a.priv.push(terminalBellPrivateEvent("tm-1"))
 	assert.Equal(t, kindTerminalBell, h.next().Kind, "an agent event that --kind does not select prints nothing")
 	hub.end(errors.New("connection reset by peer"))
 	assert.Contains(t, h.nextNotice(), " stream.unavailable source=hub ")
@@ -630,8 +619,8 @@ func TestEventStream_StopsWithItsContext(t *testing.T) {
 	h := startStreamHarness(t, streamHarnessOptions{})
 	h.session().send(snapshotEvent([]string{"ws-1"}, terminalTabRecord("tm-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
-	receive(t, h.ctx, a.watch.opened)
-	h.bringLive(a)
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 	h.requireReady()
 
 	h.cancel()
@@ -641,14 +630,16 @@ func TestEventStream_StopsWithItsContext(t *testing.T) {
 	case <-testutil.DeadlineContext(t).Done():
 		t.Fatal("the stream did not end with its context")
 	}
-	receive(t, testutil.DeadlineContext(t), a.watch.cancelled)
+	receive(t, testutil.DeadlineContext(t), a.priv.cancelled)
 }
 
 // The text form prints one line per event, as TextLine states it.
 func TestEventStream_TheTextFormPrintsOneLinePerEvent(t *testing.T) {
 	d := newDirectStream(t)
 	d.cliPrinter.Format = cli.FormatText
-	d.agent(t, &leapmuxv1.AgentEvent{Event: &leapmuxv1.AgentEvent_TurnEnd{TurnEnd: &leapmuxv1.AgentTurnEnd{}}})
+	d.liveCommand(t, &leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_AgentTurnEnd{AgentTurnEnd: &leapmuxv1.AgentTurnEndEvent{AgentId: directAgent}},
+	})
 	line := strings.TrimSuffix(d.out.String(), "\n")
 	assert.NotContains(t, line, "\n")
 	fields := strings.Fields(line)
@@ -665,19 +656,18 @@ func TestEventStream_AWatchThatStopsBeforeItSettledDoesNotHoldReadyBack(t *testi
 	hub := h.session()
 	hub.send(snapshotEvent([]string{"ws-1"}, terminalTabRecord("tm-1", "ws-1", "worker-A"), terminalTabRecord("tm-2", "ws-1", "worker-B")))
 	a, b := h.worker("worker-A"), h.worker("worker-B")
-	receive(t, h.ctx, a.watch.opened)
-	receive(t, h.ctx, b.watch.opened)
-	h.bringLive(a)
-	// An event prints before stream.ready too. The watch sends its first
-	// levels before this bell, so the stream took them when the bell prints.
-	a.watch.push(bellFrame("tm-1"))
+	receive(t, h.ctx, a.priv.opened)
+	receive(t, h.ctx, b.priv.opened)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
+	// An event prints before stream.ready too. The watch sends BootstrapComplete
+	// before this bell, so the stream settled worker-A when the bell prints.
+	a.priv.push(terminalBellPrivateEvent("tm-1"))
 	assert.Equal(t, kindTerminalBell, h.next().Kind)
 	h.requireQuiet()
 
-	hub.send(batchEvent(closeTabOp(leapmuxv1.TabType_TAB_TYPE_TERMINAL, "tm-2", 20)))
-	hub.send(batchEndEvent())
+	hub.send(layoutDeltaEvent([]string{"ws-1"}, terminalTabRecord("tm-1", "ws-1", "worker-A")))
 	assert.Equal(t, kindTabClosed, h.next().Kind)
-	receive(t, h.ctx, b.watch.cancelled)
+	receive(t, h.ctx, b.priv.cancelled)
 	scope := h.requireReady()
 	assert.Equal(t, 1, scope.Workers)
 	assert.Equal(t, 1, scope.WorkersLive)
@@ -704,11 +694,11 @@ func TestEventStream_NoReconnectReportsRetryingFalseOnWorkerDisconnect(t *testin
 	h := startStreamHarness(t, streamHarnessOptions{noReconnect: true})
 	h.session().send(snapshotEvent([]string{"ws-1"}, terminalTabRecord("tm-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
-	receive(t, h.ctx, a.watch.opened)
-	h.bringLive(a)
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 	h.requireReady()
 
-	a.watch.endStreamWithErr(connect.NewError(connect.CodeUnavailable, "worker stopped"))
+	a.priv.endStreamWithErr(connect.NewError(connect.CodeUnavailable, "worker stopped"))
 	down := h.next()
 	assert.Equal(t, kindStreamUnavailable, down.Kind)
 	assert.Equal(t, "worker-A", down.WorkerID)
@@ -724,11 +714,12 @@ func TestEventStream_EarlyLiveAgentEventDoesNotSuppressOtherFieldInAgentLevel(t 
 		track.announceStatus = true
 		track.announceActivity = true
 
-		d.agent(t, &leapmuxv1.AgentEvent{
-			AgentId: "ag-2",
-			Event:   &leapmuxv1.AgentEvent_ActivityChanged{ActivityChanged: &leapmuxv1.AgentActivityChanged{State: working}},
-		})
-		require.NoError(t, d.agentLevel("ag-2", agentLevelRow("ag-2", statusActive, idle), false))
+		d.agentState(t, &leapmuxv1.AgentStateLevel{AgentId: "ag-2", PublishedActivityState: working})
+		require.NoError(t, d.onAgentStateLevel(d.feeds["worker-A"], &leapmuxv1.AgentStateLevel{
+			AgentId:                "ag-2",
+			Status:                 statusActive,
+			PublishedActivityState: idle,
+		}, true, false))
 
 		got := d.events(t)
 		require.Equal(t, []string{kindAgentActivity, kindAgentStatus}, kindsOf(got))
@@ -743,11 +734,12 @@ func TestEventStream_EarlyLiveAgentEventDoesNotSuppressOtherFieldInAgentLevel(t 
 		track.announceStatus = true
 		track.announceActivity = true
 
-		d.agent(t, &leapmuxv1.AgentEvent{
-			AgentId: "ag-2",
-			Event:   &leapmuxv1.AgentEvent_StatusChange{StatusChange: &leapmuxv1.AgentStatusChange{Status: statusStarting}},
-		})
-		require.NoError(t, d.agentLevel("ag-2", agentLevelRow("ag-2", statusActive, working), false))
+		d.agentState(t, &leapmuxv1.AgentStateLevel{AgentId: "ag-2", Status: statusStarting})
+		require.NoError(t, d.onAgentStateLevel(d.feeds["worker-A"], &leapmuxv1.AgentStateLevel{
+			AgentId:                "ag-2",
+			Status:                 statusActive,
+			PublishedActivityState: working,
+		}, true, false))
 
 		got := d.events(t)
 		require.Equal(t, []string{kindAgentStatus, kindAgentActivity}, kindsOf(got))
@@ -757,8 +749,8 @@ func TestEventStream_EarlyLiveAgentEventDoesNotSuppressOtherFieldInAgentLevel(t 
 }
 
 func TestEventStream_KindFilterSkipsUnneededWorkerFeeds(t *testing.T) {
-	t.Run("workspace-only opens no worker watch and emits ready immediately", func(t *testing.T) {
-		h := startStreamHarness(t, streamHarnessOptions{kinds: []string{"workspace"}, withPrivate: true})
+	t.Run("workspace-only opens no worker feed and emits ready immediately", func(t *testing.T) {
+		h := startStreamHarness(t, streamHarnessOptions{kinds: []string{"workspace"}})
 		h.session().send(snapshotEvent([]string{"ws-1"},
 			agentTabRecord("ag-1", "ws-1", "worker-A"),
 			terminalTabRecord("tm-1", "ws-1", "worker-B"),
@@ -766,62 +758,71 @@ func TestEventStream_KindFilterSkipsUnneededWorkerFeeds(t *testing.T) {
 		notice := h.nextNotice()
 		assert.Contains(t, notice, " stream.ready watching 1 workspace and 2 tabs on 0 workers")
 		select {
-		case <-h.worker("worker-A").watch.opened:
-			t.Fatal("workspace-only filter opened a worker watch")
-		case <-h.worker("worker-A").privateSessions:
-			t.Fatal("workspace-only filter opened a private stream")
+		case <-h.worker("worker-A").priv.opened:
+			t.Fatal("workspace-only filter opened a worker stream on worker-A")
+		case <-h.worker("worker-B").priv.opened:
+			t.Fatal("workspace-only filter opened a worker stream on worker-B")
 		default:
 		}
 	})
 
-	t.Run("agent-only skips private feed", func(t *testing.T) {
-		h := startStreamHarness(t, streamHarnessOptions{kinds: []string{"agent"}, withPrivate: true})
-		h.session().send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
+	t.Run("agent-only skips terminal-only worker and scopes domains", func(t *testing.T) {
+		h := startStreamHarness(t, streamHarnessOptions{kinds: []string{"agent"}})
+		h.session().send(snapshotEvent([]string{"ws-1"},
+			agentTabRecord("ag-1", "ws-1", "worker-A"),
+			terminalTabRecord("tm-1", "ws-1", "worker-B"),
+		))
 		a := h.worker("worker-A")
-		receive(t, h.ctx, a.watch.opened)
-		h.bringLive(a, agentLevelRow("ag-1", statusActive, idle))
+		req := receive(t, h.ctx, a.priv.opened)
+		assert.Equal(t, []leapmuxv1.WorkerStateDomain{
+			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS,
+			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS,
+		}, req.GetDomains())
+		h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
 		assert.Contains(t, h.nextNotice(), " stream.ready ")
 		select {
-		case <-a.privateSessions:
-			t.Fatal("agent-only filter opened a private stream")
+		case <-h.worker("worker-B").priv.opened:
+			t.Fatal("agent-only filter opened a stream on a terminal-only worker")
 		default:
 		}
 	})
 }
 
-func TestEventStream_PrivateFeedOnFileOnlyWorkerAndOutageRecovery(t *testing.T) {
+func TestEventStream_SingleFeedOnNonAgentWorkerAndOutageRecovery(t *testing.T) {
 	var reconnect *quartz.Trap
 	h := startStreamHarness(t, streamHarnessOptions{
-		withPrivate: true,
 		beforeRun: func(clock *quartz.Mock) {
-			reconnect = trapNewTimer(t, clock, privateReconnectTimerTag)
+			reconnect = trapNewTimer(t, clock, feedReconnectTimerTag)
 		},
 	})
 	hub := h.session()
-	hub.send(snapshotEvent([]string{"ws-1"}, fileTabRecord("file-1", "ws-1", "worker-F")))
+	hub.send(snapshotEvent([]string{"ws-1"}, browserTabRecord("br-1", "ws-1", "worker-F")))
 	f := h.worker("worker-F")
-	priv1 := receive(t, h.ctx, f.privateSessions)
-	scope := h.requireReady()
-	assert.Equal(t, &scopeCounts{Workspaces: 1, Tabs: 1, Workers: 1, WorkersLive: 1, HubLive: true}, scope)
-	select {
-	case <-f.watch.opened:
-		t.Fatal("file-only worker should not open WatchEvents")
-	default:
-	}
-
-	priv1.send(&leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_TabRenamed{
-			TabRenamed: &leapmuxv1.TabRenamed{TabId: "file-1", Title: "README.md"},
+	receive(t, h.ctx, f.priv.opened)
+	h.bringLive(f, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
+			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{
+				TabId: "br-1",
+				Payload: &leapmuxv1.TabPayload{
+					Kind: &leapmuxv1.TabPayload_Browser{
+						Browser: &leapmuxv1.BrowserTabPayload{Title: "Initial"},
+					},
+				},
+			},
 		},
 	})
+	scope := h.requireReady()
+	assert.Equal(t, &scopeCounts{Workspaces: 1, Tabs: 1, Workers: 1, WorkersLive: 1, HubLive: true}, scope)
+
+	f.priv.push(tabPayloadTitleEvent("br-1", "README.md"))
 	renamed := h.next()
 	assert.Equal(t, kindTabRenamed, renamed.Kind)
-	assert.Equal(t, "file-1", renamed.TabID)
+	assert.Equal(t, "br-1", renamed.TabID)
 	assert.Equal(t, "README.md", renamed.Title)
 
-	// Private stream outage emits stream.unavailable, backs off, wakes on
+	// Stream outage emits stream.unavailable, backs off, wakes on
 	// WorkersChanged, and emits stream.gap on recovery.
-	priv1.end(connect.NewError(connect.CodeUnavailable, "private stream lost"))
+	f.priv.endStreamWithErr(connect.NewError(connect.CodeUnavailable, "private stream lost"))
 	down := h.next()
 	assert.Equal(t, kindStreamUnavailable, down.Kind)
 	assert.Equal(t, "worker-F", down.WorkerID)
@@ -830,42 +831,116 @@ func TestEventStream_PrivateFeedOnFileOnlyWorkerAndOutageRecovery(t *testing.T) 
 
 	testutil.WaitForTimer(t, h.ctx, reconnect)
 	hub.send(workersChangedEvent())
-	priv2 := receive(t, h.ctx, f.privateSessions)
-	priv2.send(&leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_TabRenamed{
-			TabRenamed: &leapmuxv1.TabRenamed{TabId: "file-1", Title: "CHANGELOG.md"},
-		},
-	})
+	receive(t, h.ctx, f.priv.opened)
+	h.bringLive(f)
 	gap := h.next()
 	assert.Equal(t, kindStreamGap, gap.Kind)
 	assert.Equal(t, "worker-F", gap.WorkerID)
-	assert.Equal(t, privateLostKinds(), gap.Lost)
-	assert.Equal(t, []string{"file-1"}, gap.TabIDs)
+	assert.Equal(t, lostKinds(sourceWorker, false), gap.Lost)
+	assert.Equal(t, []string{"br-1"}, gap.TabIDs)
+
+	f.priv.push(tabPayloadTitleEvent("br-1", "CHANGELOG.md"))
 	assert.Equal(t, "CHANGELOG.md", h.next().Title)
 }
 
-func TestEventStream_LayoutOnlyBatchSkipsReprojection(t *testing.T) {
+func TestEventStream_LayoutOnlyDeltaSkipsTabEmission(t *testing.T) {
 	h := startStreamHarness(t, streamHarnessOptions{})
 	hub := h.session()
 	hub.send(snapshotEvent([]string{"ws-1"}, terminalTabRecord("tm-1", "ws-1", "worker-A")))
 	a := h.worker("worker-A")
-	receive(t, h.ctx, a.watch.opened)
-	h.bringLive(a)
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, terminalStateLevelUpdate("tm-1"))
 	h.requireReady()
 
-	ratioOp := &leapmuxv1.CrdtOp{
-		OpId:         "ratio-1",
-		CanonicalHlc: testHLC(20),
-		Body: &leapmuxv1.CrdtOp_SetNodeRegister{
-			SetNodeRegister: &leapmuxv1.SetNodeRegisterOp{
-				NodeId: rootOf("ws-1"),
-				Field:  &leapmuxv1.SetNodeRegisterOp_Ratios{Ratios: &leapmuxv1.DoubleList{Values: []float64{0.4, 0.6}}},
-			},
-		},
-	}
-	hub.send(batchEvent(ratioOp))
-	hub.send(batchEndEvent())
-	a.watch.push(bellFrame("tm-1"))
+	snap := layoutSnapshotFor([]string{"ws-1"}, terminalTabRecord("tm-1", "ws-1", "worker-A"))
+	snap.Nodes[0].Ratios = []float64{0.4, 0.6}
+	hub.send(&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Delta{
+		Delta: &leapmuxv1.UserSyncDelta{Rev: 2, Layout: snap},
+	}})
+	a.priv.push(terminalBellPrivateEvent("tm-1"))
 	assert.Equal(t, kindTerminalBell, h.next().Kind)
 	h.requireQuiet()
+}
+
+func TestEventStream_AbsentTabAtBootstrapEmitsPerTabUnavailable(t *testing.T) {
+	t.Parallel()
+	h := startStreamHarness(t, streamHarnessOptions{})
+	hub := h.session()
+	hub.send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-missing", "ws-1", "worker-A")))
+	a := h.worker("worker-A")
+	receive(t, h.ctx, a.priv.opened)
+	// Worker completes bootstrap without reporting ag-missing.
+	h.bringLive(a)
+
+	ev := h.next()
+	assert.Equal(t, kindStreamUnavailable, ev.Kind)
+	assert.Equal(t, "worker", ev.Source)
+	assert.Equal(t, "worker-A", ev.WorkerID)
+	assert.Equal(t, "ag-missing", ev.TabID)
+	require.NotNil(t, ev.Retrying)
+	assert.False(t, *ev.Retrying)
+	h.requireReady()
+}
+
+func TestEventStream_WorkspaceScopeReconnectMovedOutSetsReconciled(t *testing.T) {
+	t.Parallel()
+	var reconnect *quartz.Trap
+	h := startStreamHarness(t, streamHarnessOptions{
+		workspace: "ws-1",
+		beforeRun: func(clock *quartz.Mock) {
+			reconnect = trapNewTimer(t, clock, hubReconnectTimerTag)
+		},
+	})
+	hub := h.session()
+	hub.send(snapshotEvent([]string{"ws-1", "ws-2"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
+	a := h.worker("worker-A")
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
+	h.requireReady()
+
+	// Drop Hub and reconnect with ag-1 now in ws-2.
+	hub.end(errors.New("hub drop"))
+	assert.Equal(t, kindStreamUnavailable, h.next().Kind)
+	h.clock.Advance(testutil.WaitForTimer(t, h.ctx, reconnect)).MustWait(h.ctx)
+	hub2 := h.session()
+	hub2.send(snapshotEvent([]string{"ws-1", "ws-2"}, agentTabRecord("ag-1", "ws-2", "worker-A")))
+	assert.Equal(t, kindStreamGap, h.next().Kind)
+
+	moved := h.next()
+	assert.Equal(t, kindTabMoved, moved.Kind)
+	assert.Equal(t, "ag-1", moved.TabID)
+	assert.Equal(t, "ws-1", moved.FromWorkspaceID)
+	assert.True(t, moved.Reconciled, "tab moved out of watched workspace during gap must carry Reconciled=true")
+}
+
+func TestEventStream_TabScopeReconnectWorkspaceDeletedEmitsWorkspaceDeleted(t *testing.T) {
+	t.Parallel()
+	var reconnect *quartz.Trap
+	h := startStreamHarness(t, streamHarnessOptions{
+		tabID: "ag-1",
+		beforeRun: func(clock *quartz.Mock) {
+			reconnect = trapNewTimer(t, clock, hubReconnectTimerTag)
+		},
+	})
+	hub := h.session()
+	hub.send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
+	a := h.worker("worker-A")
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
+	h.requireReady()
+
+	// Drop Hub and reconnect with ws-1 deleted.
+	hub.end(errors.New("hub drop"))
+	assert.Equal(t, kindStreamUnavailable, h.next().Kind)
+	h.clock.Advance(testutil.WaitForTimer(t, h.ctx, reconnect)).MustWait(h.ctx)
+	hub2 := h.session()
+	hub2.send(snapshotEvent(nil))
+	assert.Equal(t, kindStreamGap, h.next().Kind)
+
+	closed := h.next()
+	assert.Equal(t, kindTabClosed, closed.Kind)
+	assert.Equal(t, "ag-1", closed.TabID)
+	assert.Equal(t, "ws-1", closed.WorkspaceID)
+	assert.Equal(t, "its workspace was deleted", closed.Summary)
+	assert.True(t, closed.Reconciled)
 }

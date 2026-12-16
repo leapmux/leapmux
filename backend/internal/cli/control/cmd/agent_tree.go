@@ -498,31 +498,29 @@ func runAgentOpenTab(inv *cli.Invocation) (any, error) {
 		wsID = ws.ID
 	}
 
-	cc, err := s.openCRDT(wsID)
+	lc, err := s.openLayout(wsID)
 	if err != nil {
 		return nil, err
 	}
 	if tileID == "" {
-		rec := cc.bs.State.GetWorkspaces()[wsID]
+		rec := lc.bs.State.Workspaces[wsID]
 		if rec == nil {
 			return nil, cli.Newf(cli.CodeNotFound, "no such workspace: %s", wsID)
 		}
-		tileID = firstLiveLeaf(cc.bs.State, rec.GetRootNodeId())
+		tileID = firstLiveLeaf(lc.bs.State, rec.GetRootNodeId())
 		if tileID == "" {
 			return nil, cli.Newf(cli.CodeNotFound, "workspace %s has no leaf tile", wsID)
 		}
 	}
 
-	existing := cc.bs.State.GetTabs()[subagentID]
-	if existing != nil && existing.GetTabType() != leapmuxv1.TabType_TAB_TYPE_AGENT {
+	existing := lc.bs.State.Tabs[subagentID]
+	if existing != nil && existing.GetTab().GetTabType() != leapmuxv1.TabType_TAB_TYPE_AGENT {
 		return nil, cli.Newf(cli.CodeInvalidArgument, "tab %s has type %s; expected %s",
-			subagentID, resolve.TabTypeWireName(existing.GetTabType()), resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_AGENT))
+			subagentID, resolve.TabTypeWireName(existing.GetTab().GetTabType()), resolve.TabTypeWireName(leapmuxv1.TabType_TAB_TYPE_AGENT))
 	}
 
-	// If workerID wasn't found via live descendant scan (e.g. tombstoned tab
-	// still present in CRDT), fall back to the existing CRDT record or --worker.
 	if workerID == "" && existing != nil {
-		workerID = existing.GetWorkerId().GetValue()
+		workerID = existing.GetWorkerId()
 	}
 	if workerID == "" {
 		if wk, werr := s.workerScope(); werr == nil {

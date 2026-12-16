@@ -6,7 +6,7 @@ import { flushStorageWrites, KEY_CHANNEL_RELAY_SEQ, localStorageGet, localStorag
 import { readKvRow } from '~/lib/browserStorageDb'
 import { createPersistedSeq } from '~/lib/persistedSeq'
 import { installBroadcastChannelIsolation } from './broadcastChannelIsolation'
-import { TEST_USER_ID } from './crdtBridge'
+import { TEST_USER_ID } from './testAccount'
 
 describe('installBroadcastChannelIsolation', () => {
   it.each(['', undefined])('refuses an absent file path: %s', (path) => {

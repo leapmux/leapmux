@@ -1,10 +1,13 @@
 import type { Component } from 'solid-js'
-import { createMemo, createSignal, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, Show, untrack } from 'solid-js'
 import { userClient } from '~/api/clients'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { StatusLine } from '~/components/common/StatusLine'
 import { UsernameField } from '~/components/common/UsernameField'
 import { useAuth } from '~/context/AuthContext'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountId } from '~/lib/browserStorage'
+import { useAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { sanitizeDisplayName, sanitizeName, sanitizeSlug } from '~/lib/validate'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './accountFields.css'
@@ -44,13 +47,32 @@ export const AccountProfile: Component = () => {
     return sanitizeName(dn).error
   })
 
-  onMount(() => {
+  let initialized = false
+  let syncedUsername = ''
+  let syncedDisplayName = ''
+
+  const syncFromUser = () => {
     const user = auth.user()
-    if (user) {
+    if (!user)
+      return
+    if (!initialized || (untrack(username) === syncedUsername && untrack(displayName) === syncedDisplayName)) {
+      initialized = true
+      syncedUsername = user.username
+      syncedDisplayName = user.displayName
       setUsername(user.username)
       setDisplayName(user.displayName)
     }
+  }
+
+  createEffect(() => {
+    syncFromUser()
   })
+
+  useAccountStateChanged(
+    [AccountStateDomain.PROFILE],
+    () => auth.storageAccount?.() ?? storageAccountId(),
+    () => syncFromUser(),
+  )
 
   const save = async () => {
     const [slug, slugErr] = sanitizeSlug('Username', username())
@@ -73,8 +95,12 @@ export const AccountProfile: Component = () => {
         // The hub sanitizes both fields again, so the form adopts the account
         // it STORED, as the reply reports it, rather than what the user typed.
         await adopt(resp.user)
-        setDisplayName(auth.user()?.displayName ?? '')
-        setUsername(auth.user()?.username ?? '')
+        const updated = auth.user()
+        initialized = true
+        syncedUsername = updated?.username ?? ''
+        syncedDisplayName = updated?.displayName ?? ''
+        setDisplayName(syncedDisplayName)
+        setUsername(syncedUsername)
         return 'Profile updated.'
       },
     })

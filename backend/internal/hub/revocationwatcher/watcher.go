@@ -515,7 +515,7 @@ func (w *Watcher) consumePageLocked(parentCtx context.Context, limit int32) (int
 	if len(events) == 0 {
 		return 0, true, w.lease.renewIfStale(parentCtx)
 	}
-	for _, event := range events {
+	for i := 0; i < len(events); {
 		if err := parentCtx.Err(); err != nil {
 			return 0, false, err
 		}
@@ -525,12 +525,48 @@ func (w *Watcher) consumePageLocked(parentCtx context.Context, limit int32) (int
 		if err := w.lease.ensure(parentCtx); err != nil {
 			return 0, false, err
 		}
+		event := events[i]
 		if event.Seq != w.lease.lastSeq+1 {
 			fatal := fmt.Errorf(
 				"%w: holder %s cannot replay from seq %d; the next published event is seq %d",
 				ErrLeaseLost, w.lease.holderID, w.lease.lastSeq, event.Seq)
 			w.lease.signalFatal(fatal)
 			return 0, false, fatal
+		}
+		// Coalesce contiguous API-token policy invalidations (or same-generation
+		// scope narrowings) into one batch so a hub-wide OAuth app update pays
+		// one auth-registry lock acquisition and generation bump instead of N.
+		if event.Event.Kind == store.RevocationEventKindAPITokenPolicy ||
+			event.Event.Kind == store.RevocationEventKindAPITokenNarrowed {
+			end := i + 1
+			for end < len(events) &&
+				events[end].Seq == events[end-1].Seq+1 &&
+				events[end].Event.Kind == event.Event.Kind &&
+				events[end].Event.PolicyGeneration == event.Event.PolicyGeneration {
+				end++
+			}
+			if end-i > 1 {
+				tokenIDs := make([]string, 0, end-i)
+				for _, batched := range events[i:end] {
+					tokenIDs = append(tokenIDs, batched.Event.SubjectID)
+				}
+				w.applyUnlocked(func() {
+					if event.Event.Kind == store.RevocationEventKindAPITokenNarrowed {
+						w.lifecycle.BearerPolicyNarrowedBatch(auth.BearerKindAPI, tokenIDs, event.Event.PolicyGeneration)
+					} else {
+						w.lifecycle.BearerPolicyInvalidatedBatch(auth.BearerKindAPI, tokenIDs)
+					}
+				})
+				w.lease.lastSeq = events[end-1].Seq
+				i = end
+				if err := parentCtx.Err(); err != nil {
+					return 0, false, err
+				}
+				if w.closed.Load() || !w.lease.seeded {
+					return 0, false, ErrClosed
+				}
+				continue
+			}
 		}
 		// Apply the event's teardown WITHOUT w.lease.mu so renewalLoop can keep the
 		// lease alive across a slow channel teardown -- a stalled worker or
@@ -548,6 +584,7 @@ func (w *Watcher) consumePageLocked(parentCtx context.Context, limit int32) (int
 		// re-applying it on the next sweep (harmless today only because every
 		// apply is idempotent, but the atomicity guarantee would be gone).
 		w.lease.lastSeq = event.Seq
+		i++
 		if err := parentCtx.Err(); err != nil {
 			return 0, false, err
 		}
@@ -687,11 +724,18 @@ func (w *Watcher) releaseSeededLease(ctx context.Context) error {
 // so returning from the unlocked window without re-locking -- as a panic through
 // a bare Unlock/apply/Lock sequence would -- would double-panic on that defer.
 // The deferred re-lock keeps the "held on entry, held on return" invariant.
-func (w *Watcher) applyEventUnlocked(event store.PublishedRevocationEvent) {
+func (w *Watcher) applyUnlocked(fn func()) {
 	w.lease.mu.Unlock()
 	// Unlimited (and therefore infallible) re-lock: see runtimeLease.runStoreUnlocked.
 	defer func() { _ = w.lease.mu.Lock(context.Background()) }()
-	w.applyEvent(event)
+	if w.closed.Load() {
+		return
+	}
+	fn()
+}
+
+func (w *Watcher) applyEventUnlocked(event store.PublishedRevocationEvent) {
+	w.applyUnlocked(func() { w.applyEvent(event) })
 }
 
 // applyEvent applies one revocation event's in-process effect. It has no
@@ -721,6 +765,10 @@ func (w *Watcher) applyEvent(event store.PublishedRevocationEvent) {
 		w.applyTokenEvent(auth.BearerKindAPI, event.Event)
 	case store.RevocationEventKindAPITokenRotation:
 		w.applyAPITokenRotationEvent(event.Event)
+	case store.RevocationEventKindAPITokenPolicy:
+		w.applyAPITokenPolicyEvent(event.Event)
+	case store.RevocationEventKindAPITokenNarrowed:
+		w.applyAPITokenNarrowedEvent(event.Event)
 	case store.RevocationEventKindDelegationToken:
 		w.applyTokenEvent(auth.BearerKindDelegation, event.Event)
 	case store.RevocationEventKindUserTokens:
@@ -746,6 +794,20 @@ func (w *Watcher) applyAPITokenRotationEvent(event store.RevocationEvent) {
 	// expiry means "do not reschedule leases/channels" -- those live on the Hub
 	// that performed the rotation, which already extended them in-process.
 	w.lifecycle.BearerRotatedCacheOnly(auth.BearerKindAPI, event.SubjectID)
+}
+
+func (w *Watcher) applyAPITokenPolicyEvent(event store.RevocationEvent) {
+	// Cross-process safeguard: drop cached bearer UserInfo after an app policy
+	// change (elevation_allowed toggled or effective scope ceiling widened)
+	// without closing open channels or canceling leases.
+	w.lifecycle.BearerPolicyInvalidated(auth.BearerKindAPI, event.SubjectID)
+}
+
+func (w *Watcher) applyAPITokenNarrowedEvent(event store.RevocationEvent) {
+	// Policy-generation-selective teardown: evict cached UserInfo, cancel
+	// leases, and close channels authenticated below PolicyGeneration, while
+	// sparing clients that already reconnected under the narrowed policy.
+	w.lifecycle.BearerPolicyNarrowed(auth.BearerKindAPI, event.SubjectID, event.PolicyGeneration)
 }
 
 // eventUserID resolves the user a user-scoped event targets. user_tokens and

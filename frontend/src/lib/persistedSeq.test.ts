@@ -1,6 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TEST_USER_ID } from '~/test-support/crdtBridge'
+import { TEST_USER_ID } from '~/test-support/testAccount'
 import { flushStorageWrites, KEY_CHANNEL_RELAY_SEQ, KEY_USER_EVENTS_RELAY_SEQ, localStorageGet, localStorageSet, resetBrowserStorageForTests, setStorageAccountForTests } from './browserStorage'
 import { readKvRow } from './browserStorageDb'
 import { createPersistedSeq } from './persistedSeq'
@@ -29,6 +29,11 @@ function installCryptoMock(): void {
     }
     return arr
   })
+}
+
+/** Extract the low bits below a power-of-two stride via BigInt bitmasking (exact past 32 bits). */
+function lowBits(value: number, stride: number): number {
+  return Number(BigInt(value) & BigInt(stride - 1))
 }
 
 describe('createPersistedSeq', () => {
@@ -60,9 +65,8 @@ describe('createPersistedSeq', () => {
     // Stride is exactly one power of two (the low-bits width).
     expect(stride & (stride - 1)).toBe(0)
     expect(stride).toBeGreaterThan(1)
-    // Same low bits across consecutive allocations within one allocator. Modulo,
-    // not &, because the id exceeds 32 bits and JS bitwise ops truncate.
-    expect(first % stride).toBe(second % stride)
+    // Same low bits across consecutive allocations within one allocator.
+    expect(lowBits(first, stride)).toBe(lowBits(second, stride))
   })
 
   // The counter continues from EXACTLY the persisted mark (then +1), not "some
@@ -138,7 +142,7 @@ describe('createPersistedSeq', () => {
     const a2 = nextA()
     const realStride = a2 - a
     expect(realStride).toBeGreaterThan(1)
-    expect(a % realStride).not.toBe(b % realStride)
+    expect(lowBits(a, realStride)).not.toBe(lowBits(b, realStride))
   })
 
   // Reload monotonicity: a fresh allocator (simulating a webview reload) reads
@@ -265,21 +269,25 @@ describe('createPersistedSeq', () => {
     it('warns once the write has settled', async () => {
       installCryptoMock()
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      // No `indexedDB` in this file, so every write is refused at the flush.
-      const next = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
-      next()
+      try {
+        // No `indexedDB` in this file, so every write is refused at the flush.
+        const next = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
+        next()
 
-      // NOTHING yet: the durability answer is a microtask away, and a warning
-      // raised before the write was even attempted would be a guess.
-      expect(warn).not.toHaveBeenCalled()
+        // NOTHING yet: the durability answer is a microtask away, and a warning
+        // raised before the write was even attempted would be a guess.
+        expect(warn).not.toHaveBeenCalled()
 
-      await flushStorageWrites()
-      expect(warn).toHaveBeenCalledWith(
-        '[persistedSeq]',
-        expect.stringContaining('did not persist'),
-        expect.objectContaining({ key: KEY_CHANNEL_RELAY_SEQ }),
-      )
-      warn.mockRestore()
+        await flushStorageWrites()
+        expect(warn).toHaveBeenCalledWith(
+          '[persistedSeq]',
+          expect.stringContaining('did not persist'),
+          expect.objectContaining({ key: KEY_CHANNEL_RELAY_SEQ }),
+        )
+      }
+      finally {
+        warn.mockRestore()
+      }
     })
 
     it('stays quiet when the write reaches disk', async () => {
@@ -288,16 +296,19 @@ describe('createPersistedSeq', () => {
       resetBrowserStorageForTests()
       setStorageAccountForTests(TEST_USER_ID)
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        const next = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
+        next()
+        await flushStorageWrites()
 
-      const next = createPersistedSeq(KEY_CHANNEL_RELAY_SEQ)
-      next()
-      await flushStorageWrites()
-
-      expect(warn).not.toHaveBeenCalled()
-      warn.mockRestore()
-      resetBrowserStorageForTests()
-      vi.unstubAllGlobals()
-      setStorageAccountForTests(TEST_USER_ID)
+        expect(warn).not.toHaveBeenCalled()
+      }
+      finally {
+        warn.mockRestore()
+        resetBrowserStorageForTests()
+        vi.unstubAllGlobals()
+        setStorageAccountForTests(TEST_USER_ID)
+      }
     })
   })
 

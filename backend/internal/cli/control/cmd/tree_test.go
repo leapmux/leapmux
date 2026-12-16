@@ -3,16 +3,20 @@ package cmd
 import (
 	"context"
 	"slices"
+	"sync"
 	"testing"
 
 	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
@@ -167,7 +171,7 @@ func TestTreeCommand_ListSectionsErrorsAndPermissionTolerance(t *testing.T) {
 	})
 }
 
-func TestTreeCommand_FlatSkipsGetMaterializedAndLabelsSubagents(t *testing.T) {
+func TestTreeCommand_FlatSkipsGetLayoutSnapshotAndLabelsSubagents(t *testing.T) {
 	wsID := fullTestID("ws-flat")
 	agParent := fullTestID("ag-p1")
 	agChild := fullTestID("ag-c1")
@@ -185,7 +189,7 @@ func TestTreeCommand_FlatSkipsGetMaterializedAndLabelsSubagents(t *testing.T) {
 			{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agParent, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
 			{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agChild, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
 		},
-		materialized: state,
+		layout: state,
 	}
 	worker := &phase2bWorkerDispatcher{
 		workerName: "devbox",
@@ -199,7 +203,7 @@ func TestTreeCommand_FlatSkipsGetMaterializedAndLabelsSubagents(t *testing.T) {
 	startSpawnIPC(t, hub, worker)
 
 	data := runControl(t, "tree", "--flat").Data(t)
-	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTGetMaterializedProcedure, "--flat must skip CRDT bootstrap")
+	assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure, "--flat must skip layout snapshot bootstrap")
 
 	rawTabs, ok := data["tabs"].([]any)
 	require.True(t, ok)
@@ -246,20 +250,9 @@ func TestCollectFloatingTiles_WalksNestedSubtreeOnce(t *testing.T) {
 		splitNode("fw-split", "", "n").
 		leafNode("fw-leaf-a", "fw-split", "b").
 		leafNode("fw-leaf-b", "fw-split", "n").
-		st
-	state.FloatingWindows = map[string]*leapmuxv1.FloatingWindowRecord{
-		"fw-1": {
-			WindowId:    "fw-1",
-			WorkspaceId: &leapmuxv1.LWWString{Value: "ws-1"},
-			RootNodeId:  "fw-split",
-		},
-		"fw-dead": {
-			WindowId:    "fw-dead",
-			WorkspaceId: &leapmuxv1.LWWString{Value: "ws-1"},
-			RootNodeId:  "main-root",
-			TombstoneAt: &leapmuxv1.HLC{Physical: 1, Logical: 0, ClientId: "x"},
-		},
-	}
+		floatingWindow("fw-1", "ws-1", "fw-split", 0, 0, 640, 420, 1).
+		floatingWindow("fw-empty", "ws-1", "", 0, 0, 640, 420, 1).
+		indexed()
 
 	got := collectFloatingTiles(state)
 	var keys []string
@@ -297,7 +290,7 @@ func TestTreeCommand_HidesFinishedUnopenedSubagentsByDefaultAndShowsTaskStatuses
 			{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agRoot, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
 			{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agOpenedDone, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
 		},
-		materialized: state,
+		layout: state,
 	}
 	worker := &phase2bWorkerDispatcher{
 		workerName: "devbox",
@@ -530,7 +523,7 @@ func TestFilterTreeAttention_PrunesEmptyAndKeepsBlockedChildAncestor(t *testing.
 		"child-waiting": {"req-1"},
 	}
 
-	got := filterTreeAttention(sections, details, pending)
+	got := filterTreeAttention(sections, details, pending, nil)
 	require.Len(t, got, 1, "sections with no attention tabs must be pruned")
 	require.Len(t, got[0].Workspaces, 1, "workspaces with no attention tabs must be pruned")
 	assert.Equal(t, "ws-active", got[0].Workspaces[0].ID)
@@ -544,4 +537,251 @@ func TestFilterTreeAttention_PrunesEmptyAndKeepsBlockedChildAncestor(t *testing.
 	assert.Equal(t, "request", tabs[0].Children[0].AttentionReason)
 	assert.Equal(t, "exited-term", tabs[1].ID)
 	assert.Equal(t, "exited", tabs[1].AttentionReason)
+}
+
+func TestFilterTreeAttention_PersistedAttentionAndAckedSuppression(t *testing.T) {
+	t.Parallel()
+	sections := []treeSection{
+		{
+			Name: "Workspaces",
+			Workspaces: []treeWorkspace{
+				{
+					ID: "ws-1", Title: "Main",
+					Tiles: []treeTile{
+						{
+							ID: "tile-1",
+							Tabs: []treeTab{
+								{
+									ID: "root", Type: "agent", State: "working",
+									Children: []treeTab{
+										{ID: "child-done", Type: "subagent", State: "idle"},
+									},
+								},
+								{ID: "acked-exit", Type: "terminal", State: "exited"},
+								{ID: "acked-req", Type: "agent", State: "waiting_for_user"},
+							},
+						},
+						{
+							ID: "tile-acked-only",
+							Tabs: []treeTab{
+								{ID: "acked-fail", Type: "agent", State: "startup_failed"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	details := map[string]tabDetail{
+		"root":       {State: "working", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING}},
+		"child-done": {State: "idle", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE}},
+		"acked-exit": {State: "exited", Terminal: &leapmuxv1.TerminalInfo{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED}},
+		"acked-req":  {State: "waiting_for_user", Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER}},
+		"acked-fail": {State: "startup_failed", Agent: &leapmuxv1.AgentInfo{Status: leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED}},
+	}
+	attention := map[string]*leapmuxv1.TabAttentionState{
+		"child-done": {AttentionSeq: 2, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED},
+		"acked-exit": {AttentionSeq: 4, AckSeq: 4, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT},
+		"acked-req":  {AttentionSeq: 1, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED},
+		"acked-fail": {AttentionSeq: 3, AckSeq: 3, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR},
+	}
+
+	got := filterTreeAttention(sections, details, nil, attention)
+	require.Len(t, got, 1)
+	require.Len(t, got[0].Workspaces, 1)
+	require.Len(t, got[0].Workspaces[0].Tiles, 1, "tile holding only an acked startup-failed tab must be pruned")
+	tabs := got[0].Workspaces[0].Tiles[0].Tabs
+	require.Len(t, tabs, 2, "acked exited terminal must be pruned while ancestor and live waiting agent remain")
+	assert.Equal(t, "root", tabs[0].ID)
+	assert.Empty(t, tabs[0].AttentionReason)
+	require.Len(t, tabs[0].Children, 1)
+	assert.Equal(t, "child-done", tabs[0].Children[0].ID)
+	assert.Equal(t, "completed", tabs[0].Children[0].AttentionReason)
+	assert.Equal(t, "acked-req", tabs[1].ID)
+	assert.Equal(t, "request", tabs[1].AttentionReason)
+}
+
+type treeAttentionTestWorker struct {
+	workerName       string
+	agents           []*leapmuxv1.AgentInfo
+	terminals        []*leapmuxv1.TerminalInfo
+	attentionItems   []*leapmuxv1.TabAttentionState
+	listAttentionErr codes.Code
+
+	mu              sync.Mutex
+	attentionReqIDs [][]string
+}
+
+func (w *treeAttentionTestWorker) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure:
+		writeProtoResponse(rw, &leapmuxv1.GetWorkerSystemInfoResponse{Name: w.workerName})
+	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
+		writeProtoResponse(rw, &leapmuxv1.ListAgentsResponse{Agents: w.agents})
+	case leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure:
+		writeProtoResponse(rw, &leapmuxv1.ListControlRequestsResponse{})
+	case leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure:
+		writeProtoResponse(rw, &leapmuxv1.ListTerminalsResponse{Terminals: w.terminals})
+	case leapmuxv1connect.WorkerTerminalServiceInspectTerminalProcessesProcedure:
+		writeProtoResponse(rw, &leapmuxv1.InspectTerminalProcessesResponse{})
+	case leapmuxv1connect.WorkerPrivateServiceListTabAttentionProcedure:
+		var in leapmuxv1.ListTabAttentionRequest
+		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+			_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		w.mu.Lock()
+		w.attentionReqIDs = append(w.attentionReqIDs, append([]string(nil), in.GetTabIds()...))
+		w.mu.Unlock()
+		if w.listAttentionErr != codes.OK {
+			_ = rw.SendError(int32(w.listAttentionErr), "list tab attention unavailable")
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.ListTabAttentionResponse{Items: w.attentionItems})
+	default:
+		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
+	}
+}
+
+func TestTreeCommand_AttentionUsesListTabAttentionAndDegradesBestEffort(t *testing.T) {
+	t.Run("persisted attention, acked suppression, and empty TabIds for descendants", func(t *testing.T) {
+		wsID := fullTestID("ws-att")
+		agRoot := fullTestID("ag-root")
+		agSubDone := fullTestID("ag-sub-done")
+		agWaiting := fullTestID("ag-wait")
+		tmActivity := fullTestID("tm-act")
+		tmAckedExit := fullTestID("tm-ack")
+
+		state := newStateBuilder().
+			workspace(wsID, "tile-1").
+			leafNode("tile-1", "", "n").
+			st
+		hub := &recordingHub{
+			workspaces: []*leapmuxv1.Workspace{{Id: wsID, Title: "Attention WS"}},
+			sections:   &leapmuxv1.ListSectionsResponse{},
+			tabs: []*leapmuxv1.WorkspaceTab{
+				{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: tmActivity, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}},
+				{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: tmAckedExit, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}},
+				{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agRoot, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agWaiting, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+			},
+			layout: state,
+		}
+		worker := &treeAttentionTestWorker{
+			workerName: "devbox",
+			agents: []*leapmuxv1.AgentInfo{
+				{Id: agRoot, Title: "Root", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING},
+				// Unopened active/paused subagent (not finished) carrying persisted COMPLETED attention.
+				{Id: agSubDone, Title: "Child Done", ParentAgentId: agRoot, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+				{Id: agWaiting, Title: "Needs Input", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER},
+			},
+			terminals: []*leapmuxv1.TerminalInfo{
+				{TerminalId: tmActivity, Title: "Active Term", Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY},
+				{TerminalId: tmAckedExit, Title: "Acked Exit", Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
+			},
+			attentionItems: []*leapmuxv1.TabAttentionState{
+				{Tab: &leapmuxv1.TabIdent{TabId: agSubDone, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 2, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED},
+				{Tab: &leapmuxv1.TabIdent{TabId: agWaiting, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 1, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED},
+				{Tab: &leapmuxv1.TabIdent{TabId: tmActivity, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}, AttentionSeq: 2, AckSeq: 0, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ACTIVITY},
+				{Tab: &leapmuxv1.TabIdent{TabId: tmAckedExit, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}, AttentionSeq: 4, AckSeq: 4, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT},
+			},
+		}
+		startSpawnIPC(t, hub, worker)
+
+		// Hierarchy mode keeps ancestor agRoot for agSubDone, retains tmActivity and
+		// agWaiting, and suppresses tmAckedExit.
+		hier := runControl(t, "tree", "--attention").Data(t)
+		sections := hier["sections"].([]any)
+		require.Len(t, sections, 1)
+		ws := sections[0].(map[string]any)["workspaces"].([]any)[0].(map[string]any)
+		tile := ws["tiles"].([]any)[0].(map[string]any)
+		tileTabs := tile["tabs"].([]any)
+		require.Len(t, tileTabs, 3, "acked exited terminal must be omitted from hierarchy")
+
+		byID := map[string]map[string]any{}
+		for _, raw := range tileTabs {
+			row := raw.(map[string]any)
+			byID[row["id"].(string)] = row
+		}
+		assert.NotContains(t, byID, tmAckedExit)
+		assert.Equal(t, "activity", byID[tmActivity]["attention_reason"])
+		assert.Equal(t, "request", byID[agWaiting]["attention_reason"])
+		require.Contains(t, byID, agRoot)
+		children := byID[agRoot]["children"].([]any)
+		require.Len(t, children, 1)
+		child := children[0].(map[string]any)
+		assert.Equal(t, agSubDone, child["id"])
+		assert.Equal(t, "completed", child["attention_reason"])
+
+		// Flat mode returns only the attention tabs sorted by priority tier.
+		flat := runControl(t, "tree", "--attention", "--flat").Data(t)["tabs"].([]any)
+		var flatOrder [][2]string
+		for _, raw := range flat {
+			row := raw.(map[string]any)
+			flatOrder = append(flatOrder, [2]string{row["id"].(string), row["attention_reason"].(string)})
+		}
+		assert.Equal(t, [][2]string{
+			{agWaiting, "request"},
+			{agSubDone, "completed"},
+			{tmActivity, "activity"},
+		}, flatOrder)
+
+		worker.mu.Lock()
+		require.Len(t, worker.attentionReqIDs, 2)
+		for _, ids := range worker.attentionReqIDs {
+			assert.Empty(t, ids, "tree includes descendants so ListTabAttention must query with empty TabIds")
+		}
+		worker.mu.Unlock()
+	})
+
+	t.Run("best-effort degradation when ListTabAttention fails", func(t *testing.T) {
+		wsID := fullTestID("ws-att-deg")
+		agWaiting := fullTestID("ag-wait-deg")
+		agIdle := fullTestID("ag-idle-deg")
+		tmExited := fullTestID("tm-exit-deg")
+
+		state := newStateBuilder().
+			workspace(wsID, "tile-1").
+			leafNode("tile-1", "", "n").
+			st
+		hub := &recordingHub{
+			workspaces: []*leapmuxv1.Workspace{{Id: wsID, Title: "Degraded WS"}},
+			sections:   &leapmuxv1.ListSectionsResponse{},
+			tabs: []*leapmuxv1.WorkspaceTab{
+				{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: tmExited, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}},
+				{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agIdle, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agWaiting, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+			},
+			layout: state,
+		}
+		worker := &treeAttentionTestWorker{
+			workerName:       "devbox",
+			listAttentionErr: codes.Unavailable,
+			agents: []*leapmuxv1.AgentInfo{
+				{Id: agWaiting, Title: "Waiting", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER},
+				{Id: agIdle, Title: "Idle", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+			},
+			terminals: []*leapmuxv1.TerminalInfo{
+				{TerminalId: tmExited, Title: "Exited", Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
+			},
+		}
+		startSpawnIPC(t, hub, worker)
+
+		hier := runControl(t, "tree", "--attention").Data(t)
+		sections := hier["sections"].([]any)
+		require.Len(t, sections, 1)
+		tileTabs := sections[0].(map[string]any)["workspaces"].([]any)[0].(map[string]any)["tiles"].([]any)[0].(map[string]any)["tabs"].([]any)
+		require.Len(t, tileTabs, 2)
+
+		flat := runControl(t, "tree", "--attention", "--flat").Data(t)["tabs"].([]any)
+		var flatOrder [][2]string
+		for _, raw := range flat {
+			row := raw.(map[string]any)
+			flatOrder = append(flatOrder, [2]string{row["id"].(string), row["attention_reason"].(string)})
+		}
+		assert.Equal(t, [][2]string{
+			{agWaiting, "request"},
+			{tmExited, "exited"},
+		}, flatOrder)
+	})
 }

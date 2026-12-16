@@ -2,26 +2,26 @@
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { setCRDTBridge } from '~/lib/crdt'
+import { setLayoutBridge } from '~/lib/layout'
 import { flush } from '~/test-support/async'
-import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { tabKey } from './tab.helpers'
-import { emitAddTab, emitMoveTabToTile, emitRemoveTab } from './tabOps'
+import { emitMoveTabToTile, emitRemoveTab } from './tabOps'
 import { createTabSelectionStore, useSelectionSweep } from './tabSelection.store'
 
-afterEach(() => setCRDTBridge(null))
+afterEach(() => setLayoutBridge(null))
 
 const WS = 'ws-test'
 
 function withStores<T>(
   body: (ctx: ReturnType<typeof createTestTabStores> & {
     rootTileId: string
-    harness: ReturnType<typeof installTestBridge>
+    harness: ReturnType<typeof installTestLayoutBridge>
   }) => T,
 ): T {
   return createRoot((dispose) => {
-    const harness = installTestBridge({ workspaceId: WS })
+    const harness = installTestLayoutBridge({ workspaceId: WS })
     try {
       return body({
         ...createTestTabStores(WS),
@@ -38,7 +38,7 @@ function withStores<T>(
 let seq = 0
 function add(id: string, tileId: string) {
   seq += 1
-  emitAddTab({
+  addTestTab({
     type: TabType.AGENT,
     id,
     tileId,
@@ -83,7 +83,7 @@ describe('tabSelection', () => {
       })
     })
 
-    it('clears attentionEvent and derived hasNotification when activating a tab', () => {
+    it('does not locally clear attention metadata when activating a tab (visible+focused auto-ack owns clearing)', () => {
       withStores(({ selection, metadata, view, rootTileId }) => {
         add('a', rootTileId)
         metadata.patch('a', {
@@ -94,8 +94,8 @@ describe('tabSelection', () => {
 
         selection.setActive(view.getById(TabType.AGENT, 'a')!)
 
-        expect(view.getAgentTab('a')?.hasNotification).toBe(false)
-        expect(view.getAgentTab('a')?.attentionEvent).toBeUndefined()
+        expect(view.getAgentTab('a')?.hasNotification).toBe(true)
+        expect(view.getAgentTab('a')?.attentionEvent).toEqual({ kind: 'completed', at: 42 })
       })
     })
   })
@@ -237,7 +237,7 @@ describe('tabSelection', () => {
       withStores(({ selection, harness }) => {
         seedWorkspace(harness, 'ws-other', 'other-root')
         seq += 1
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'moved',
           tileId: 'other-root',
@@ -316,7 +316,7 @@ describe('tabSelection', () => {
   describe('useSelectionSweep', () => {
     it('reclaims pointers for a workspace deleted on another device', async () => {
       await createRoot(async (dispose) => {
-        const harness = installTestBridge({ workspaceId: WS })
+        const harness = installTestLayoutBridge({ workspaceId: WS })
         const stores = createTestTabStores(WS)
         seedWorkspace(harness, 'ws-remote', 'remote-tile')
         useSelectionSweep(stores.projection, stores.selection, {
@@ -324,7 +324,7 @@ describe('tabSelection', () => {
           getAllTileIdsFor: wsId => stores.floatingWindowStore.getAllTileIdsFor(wsId),
         }, () => true)
 
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'r1',
           tileId: 'remote-tile',
@@ -335,11 +335,14 @@ describe('tabSelection', () => {
         expect(stores.selection.state.activeByWorkspace['ws-remote']).toBeDefined()
         expect(stores.selection.state.activeByTile['remote-tile']).toBeDefined()
 
-        // A peer deletes it. Nothing local runs; the tombstone just lands.
-        delete harness.pending.state.confirmedState.workspaces['ws-remote']
-        harness.pending.recomputeSpeculative()
+        // A peer deletes it. Nothing local runs; the deletion just lands.
+        harness.mutateConfirmed((state) => {
+          const workspaces = { ...state.workspaces }
+          delete workspaces['ws-remote']
+          return { ...state, workspaces }
+        })
         // Any op re-derives the projection, as a live client would see.
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'local',
           tileId: harness.rootTileId,
@@ -364,7 +367,7 @@ describe('tabSelection', () => {
      */
     it('keeps the pointer for a live FLOATING tile', async () => {
       await createRoot(async (dispose) => {
-        const harness = installTestBridge({ workspaceId: WS })
+        const harness = installTestLayoutBridge({ workspaceId: WS })
         const stores = createTestTabStores(WS)
         useSelectionSweep(stores.projection, stores.selection, {
           tileOrderFor: wsId => stores.layoutStore.tileOrderFor(wsId),
@@ -377,7 +380,7 @@ describe('tabSelection', () => {
           width: 0.3,
           height: 0.3,
         })!
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'fw',
           tileId: created.tileId,
@@ -387,7 +390,7 @@ describe('tabSelection', () => {
         await flush()
 
         // Churn the projection so the sweep actually runs.
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'main',
           tileId: harness.rootTileId,
@@ -406,7 +409,7 @@ describe('tabSelection', () => {
     it('does not sweep before the bootstrap lands', async () => {
       await createRoot(async (dispose) => {
         try {
-          setCRDTBridge(null)
+          setLayoutBridge(null)
           const stores = createTestTabStores(WS)
           useSelectionSweep(stores.projection, stores.selection, {
             tileOrderFor: wsId => stores.layoutStore.tileOrderFor(wsId),
@@ -432,7 +435,7 @@ describe('tabSelection', () => {
     it('preserves unseen tile pointers during a stale pre-bootstrap projection and sweeps dead tiles after bootstrap', async () => {
       await createRoot(async (dispose) => {
         try {
-          const harness = installTestBridge({ workspaceId: WS })
+          const harness = installTestLayoutBridge({ workspaceId: WS })
           const stores = createTestTabStores(WS)
           const [bootstrapped, setBootstrapped] = createSignal(false)
           useSelectionSweep(stores.projection, stores.selection, {
@@ -456,11 +459,6 @@ describe('tabSelection', () => {
 
           // Now deliver a new workspace containing futureTileId and flip bootstrapped.
           seedWorkspace(harness, 'ws-2', futureTileId)
-          const { maxHlc: _, ...confirmed } = harness.pending.state.confirmedState
-          harness.pending.bootstrap({
-            ...confirmed,
-            currentEpoch: 1n,
-          })
           setBootstrapped(true)
           await flush()
 
@@ -493,11 +491,10 @@ describe('tabSelection', () => {
   })
 
   /**
-   * Activating a tab is three writes, not one. The old store's activation paths
-   * each bumped MRU and cleared the notification dot alongside the pointer
-   * writes; splitting the store dropped both, leaving `mru` permanently
-   * undefined (so every MRU consumer silently fell back to position order) and
-   * no writer anywhere for `hasNotification: false`.
+   * Activating a tab stamps MRU alongside the workspace and tile pointers so
+   * every MRU consumer stays ordered. Needs Attention clearing is intentionally
+   * NOT performed here — `useVisibleFocusedAttentionAutoAck` owns cross-device
+   * clearing once the tab is visible in a focused window.
    */
   describe('setActive side effects', () => {
     it('stamps MRU so the most recently activated tab wins', () => {
@@ -530,36 +527,22 @@ describe('tabSelection', () => {
       })
     })
 
-    it('clears the notification dot on the tab it activates', () => {
+    it('leaves Worker attention metadata untouched when activating a tab in an unfocused selection call', () => {
       withStores(({ selection, metadata, view, rootTileId }) => {
         add('a', rootTileId)
         add('b', rootTileId)
         metadata.patch('a', {
-          attentionEvent: { kind: 'input', at: 1 },
+          attentionEvent: { kind: 'completed', at: 1 },
         })
         metadata.patch('b', {
-          attentionEvent: { kind: 'input', at: 2 },
+          attentionEvent: { kind: 'completed', at: 2 },
         })
 
         selection.setActiveById(TabType.AGENT, 'a')
 
-        expect(metadata.get('a')?.attentionEvent).toBeNull()
-        expect(view.getAgentTab('a')?.hasNotification).toBe(false)
-        expect(view.getAgentTab('b')?.hasNotification, 'other tabs keep their badge').toBe(true)
-      })
-    })
-
-    it('clears a completion event on the tab it activates', () => {
-      withStores(({ selection, metadata, view, rootTileId }) => {
-        add('a', rootTileId)
-        metadata.patch('a', {
-          attentionEvent: { kind: 'completed', at: 3 },
-        })
-
-        selection.setActiveById(TabType.AGENT, 'a')
-
-        expect(metadata.get('a')?.attentionEvent).toBeNull()
-        expect(view.getAgentTab('a')?.hasNotification).toBe(false)
+        expect(metadata.get('a')?.attentionEvent).toEqual({ kind: 'completed', at: 1 })
+        expect(view.getAgentTab('a')?.hasNotification).toBe(true)
+        expect(view.getAgentTab('b')?.hasNotification).toBe(true)
       })
     })
   })

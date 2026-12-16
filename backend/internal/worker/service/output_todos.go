@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -477,6 +478,54 @@ func (h *OutputHandler) LoadTodos(ctx context.Context, agentID string) ([]todoev
 		return nil, err
 	}
 	return todoItems(cache.Rows), nil
+}
+
+func accumulateTodoSummary(summary *todoCountSummary, item todoevents.Item) {
+	switch item.Status {
+	case todoevents.StatusDeleted:
+		return
+	case todoevents.StatusCompleted:
+		summary.completed++
+	case todoevents.StatusInProgress:
+		summary.inProgress++
+		if summary.current == "" {
+			if strings.TrimSpace(item.ActiveForm) != "" {
+				summary.current = item.ActiveForm
+			} else if strings.TrimSpace(item.Content) != "" {
+				summary.current = item.Content
+			}
+		}
+	case todoevents.StatusUnspecified, todoevents.StatusPending, todoevents.StatusBlocked:
+	}
+	summary.total++
+}
+
+func summarizeTodoItems(items []todoevents.Item) todoCountSummary {
+	var summary todoCountSummary
+	for i := range items {
+		accumulateTodoSummary(&summary, items[i])
+	}
+	return summary
+}
+
+// CachedTodoCounts returns the in-memory to-do summary for agentID when its
+// cache is already seeded, avoiding a SQLite read during bulk snapshots.
+func (h *OutputHandler) CachedTodoCounts(agentID string) (todoCountSummary, bool) {
+	v, loaded := h.todos.Load(agentID)
+	if !loaded {
+		return todoCountSummary{}, false
+	}
+	cache := v.(*agentTodoCache)
+	cache.Mu.Lock()
+	defer cache.Mu.Unlock()
+	if !cache.seeded {
+		return todoCountSummary{}, false
+	}
+	var summary todoCountSummary
+	for i := range cache.Rows {
+		accumulateTodoSummary(&summary, cache.Rows[i].item)
+	}
+	return summary, true
 }
 
 // todoItems projects the cache's rows into a freshly-allocated slice of the

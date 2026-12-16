@@ -86,6 +86,7 @@ func (svc *Service) preparePendingPermissionPreset(ctx context.Context, opts age
 		if err != nil {
 			return fmt.Errorf("confirm the pending permission preset: %w", err)
 		}
+		svc.publishAgentState(bgCtx(), agentID, "", 0)
 		return nil
 	}
 	return opts, nil

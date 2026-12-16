@@ -22,6 +22,22 @@ import (
 // userControlsBrowserMessage is the refusal of a delegated close under user control.
 const userControlsBrowserMessage = "the user controls this browser tab"
 
+func committedLayoutCommandsResponse(body []byte, rev uint64) (*leapmuxv1.ExecuteLayoutCommandsResponse, error) {
+	var req leapmuxv1.ExecuteLayoutCommandsRequest
+	if err := proto.Unmarshal(body, &req); err != nil {
+		return nil, err
+	}
+	results := make([]*leapmuxv1.LayoutCommandResult, len(req.GetCommands()))
+	for i, env := range req.GetCommands() {
+		results[i] = &leapmuxv1.LayoutCommandResult{
+			ClientSeq:      env.GetClientSeq(),
+			IdempotencyKey: env.GetIdempotencyKey(),
+			Outcome:        &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: rev}},
+		}
+	}
+	return &leapmuxv1.ExecuteLayoutCommandsResponse{Rev: rev, Results: results}, nil
+}
+
 // browserCloseRefusingWorker answers both close inspections as the Worker
 // does for an agent trying to close a user-controlled Browser tab. It returns FailedPrecondition for
 // any request that includes a BROWSER tab, and a clean inspection otherwise. It
@@ -106,13 +122,13 @@ func TestTabClose_StopsBeforeTheTombstoneWhenTheWorkerRefusesABrowserClose(t *te
 					return nil, connect.NewError(connect.CodeNotFound, "tab not found")
 				}
 				return &leapmuxv1.LocateTabResponse{Tab: row}, nil
-			case leapmuxv1connect.UserCRDTGetMaterializedProcedure:
-				return &leapmuxv1.GetMaterializedResponse{State: state}, nil
-			case leapmuxv1connect.UserCRDTSubmitOpsProcedure:
+			case leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure:
+				return &leapmuxv1.GetLayoutSnapshotResponse{Snapshot: state}, nil
+			case leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
 				mu.Lock()
 				submitCount++
 				mu.Unlock()
-				return &leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}}, nil
+				return committedLayoutCommandsResponse(body, 1)
 			default:
 				return &leapmuxv1.ListTabsResponse{Tabs: []*leapmuxv1.WorkspaceTab{row}}, nil
 			}
@@ -145,13 +161,13 @@ func TestBulkCloses_RunTheBrowserRuleEvenWithAllowBusy(t *testing.T) {
 			leafNode(rootID, "", "a0").
 			tabOnWorker(fullTestID("br-guard"), rootID, "worker-A", leapmuxv1.TabType_TAB_TYPE_BROWSER).
 			st
-		hub := &recordingHub{workers: workerRows("worker-A"), materialized: state}
+		hub := &recordingHub{workers: workerRows("worker-A"), layout: state}
 		startSpawnIPC(t, hub, &browserCloseRefusingWorker{})
 
 		f := runControl(t, "workspace", "delete", "ws-1", "--allow-busy").requireFailure(t, cli.CodeConflict)
 		assert.Contains(t, f.Message, userControlsBrowserMessage)
 		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
-		assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+		assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 	})
 
 	t.Run("tile close with its tabs", func(t *testing.T) {
@@ -162,7 +178,7 @@ func TestBulkCloses_RunTheBrowserRuleEvenWithAllowBusy(t *testing.T) {
 			leafNode("leaf-b", "root", "b").
 			tabOnWorker("br-tile", "leaf-a", "worker-A", leapmuxv1.TabType_TAB_TYPE_BROWSER).
 			st
-		hub := &opCaptureHub{recordingHub: &recordingHub{workers: workerRows("worker-A"), materialized: state}}
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{workers: workerRows("worker-A"), layout: state}}
 		startCustomSpawnIPC(t, hub, &browserCloseRefusingWorker{})
 
 		f := runControl(t, "tile", "close", "leaf-a", "--with-tabs", "close", "--allow-busy").requireFailure(t, cli.CodeConflict)
@@ -179,7 +195,7 @@ func TestBulkCloses_RunTheBrowserRuleEvenWithAllowBusy(t *testing.T) {
 			leafNode("cell-00", "grid-b", "0,0").
 			tabOnWorker("br-grid", "cell-00", "worker-A", leapmuxv1.TabType_TAB_TYPE_BROWSER).
 			st
-		hub := &opCaptureHub{recordingHub: &recordingHub{workers: workerRows("worker-A"), materialized: state}}
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{workers: workerRows("worker-A"), layout: state}}
 		startCustomSpawnIPC(t, hub, &browserCloseRefusingWorker{})
 
 		f := runControl(t, "tile", "remove-grid", "grid-b", "--with-tabs", "close", "--allow-busy").requireFailure(t, cli.CodeConflict)
@@ -188,9 +204,10 @@ func TestBulkCloses_RunTheBrowserRuleEvenWithAllowBusy(t *testing.T) {
 	})
 
 	t.Run("window close", func(t *testing.T) {
-		state := floatingWindowFixture()
-		state.Tabs["br-window"] = newStateBuilder().tabOnWorker("br-window", "fw-a", "worker-A", leapmuxv1.TabType_TAB_TYPE_BROWSER).st.Tabs["br-window"]
-		hub := &opCaptureHub{recordingHub: &recordingHub{materialized: state}}
+		state := (&stateBuilder{st: floatingWindowFixture()}).
+			tabOnWorker("br-window", "fw-a", "worker-A", leapmuxv1.TabType_TAB_TYPE_BROWSER).
+			st
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
 		startCustomSpawnIPC(t, hub, &browserCloseRefusingWorker{})
 
 		f := runControl(t, "window", "close", "win-1234", "--allow-busy").requireFailure(t, cli.CodeConflict)
@@ -200,7 +217,7 @@ func TestBulkCloses_RunTheBrowserRuleEvenWithAllowBusy(t *testing.T) {
 
 	t.Run("a set without a Browser tab closes under allow-busy", func(t *testing.T) {
 		state := floatingWindowFixture()
-		hub := &opCaptureHub{recordingHub: &recordingHub{materialized: state}}
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
 		startCustomSpawnIPC(t, hub, &browserCloseRefusingWorker{})
 
 		data := runControl(t, "window", "close", "win-1234", "--allow-busy").Data(t)
@@ -252,7 +269,7 @@ func checkedBrowserTabs(t *testing.T, w *fakeBrowserWorker) [][]string {
 
 // workspaceWithBrowserTabs is workspace ws-1 with an agent tab on worker-A
 // and one Browser tab on each Worker of workers.
-func workspaceWithBrowserTabs(workers ...string) *leapmuxv1.UserMaterialized {
+func workspaceWithBrowserTabs(workers ...string) *leapmuxv1.LayoutStateSnapshot {
 	rootID := fullTestID("root-ws")
 	b := newStateBuilder().
 		workspace("ws-1", rootID).
@@ -278,7 +295,7 @@ func TestBulkCloses_AskEachWorkerAboutItsBrowserTabs(t *testing.T) {
 			},
 			leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure: answerTabsClose,
 		}}
-		hub := &recordingHub{workers: workerRows("worker-A", "worker-B"), materialized: workspaceWithBrowserTabs("worker-A", "worker-B")}
+		hub := &recordingHub{workers: workerRows("worker-A", "worker-B"), layout: workspaceWithBrowserTabs("worker-A", "worker-B")}
 		startBrowserIPCWithSibling(t, hub, local, remote)
 
 		f := runControl(t, "workspace", "delete", "ws-1", "--allow-self", "--allow-busy").requireFailure(t, cli.CodeConflict)
@@ -296,7 +313,7 @@ func TestBulkCloses_AskEachWorkerAboutItsBrowserTabs(t *testing.T) {
 		local := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
 			leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure: answerTabsClose,
 		}}
-		hub := &recordingHub{workers: workerRows("worker-A", "worker-B", "worker-C"), materialized: workspaceWithBrowserTabs("worker-A", "worker-C")}
+		hub := &recordingHub{workers: workerRows("worker-A", "worker-B", "worker-C"), layout: workspaceWithBrowserTabs("worker-A", "worker-C")}
 		startBrowserIPCWithSibling(t, hub, local, &fakeBrowserWorker{})
 
 		// recordingHub refuses DeleteWorkspace, so reaching it shows that the
@@ -320,7 +337,7 @@ func TestBulkCloses_LeaveAFailedBrowserQuestionToAllowBusy(t *testing.T) {
 	}
 
 	t.Run("with --allow-busy", func(t *testing.T) {
-		hub := &recordingHub{workers: workerRows("worker-A"), materialized: workspaceWithBrowserTabs("worker-A")}
+		hub := &recordingHub{workers: workerRows("worker-A"), layout: workspaceWithBrowserTabs("worker-A")}
 		startBrowserIPC(t, hub, failing())
 		runControl(t, "workspace", "delete", "ws-1", "--allow-self", "--allow-busy").requireFailure(t, cli.CodePermissionDenied)
 		assert.Contains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
@@ -335,7 +352,7 @@ func TestBulkCloses_LeaveAFailedBrowserQuestionToAllowBusy(t *testing.T) {
 			leafNode(rootID, "", "a0").
 			tabOnWorker(fullTestID("br-worker-A"), rootID, "worker-A", leapmuxv1.TabType_TAB_TYPE_BROWSER).
 			st
-		hub := &recordingHub{workers: workerRows("worker-A"), materialized: state}
+		hub := &recordingHub{workers: workerRows("worker-A"), layout: state}
 		w := failing()
 		startBrowserIPC(t, hub, w)
 		f := runControl(t, "workspace", "delete", "ws-1", "--allow-self").Failure(t)
@@ -348,9 +365,10 @@ func TestBulkCloses_LeaveAFailedBrowserQuestionToAllowBusy(t *testing.T) {
 // Without --allow-busy, the Browser rule still runs first: its refusal is the
 // Worker's own, with no hint to pass --allow-busy, which cannot override it.
 func TestBulkCloses_RunTheBrowserRuleBeforeTheBusyProbes(t *testing.T) {
-	state := floatingWindowFixture()
-	state.Tabs["br-window"] = newStateBuilder().tabOnWorker("br-window", "fw-a", "worker-A", leapmuxv1.TabType_TAB_TYPE_BROWSER).st.Tabs["br-window"]
-	hub := &opCaptureHub{recordingHub: &recordingHub{materialized: state}}
+	state := (&stateBuilder{st: floatingWindowFixture()}).
+		tabOnWorker("br-window", "fw-a", "worker-A", leapmuxv1.TabType_TAB_TYPE_BROWSER).
+		st
+	hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
 	w := &browserCloseRefusingWorker{}
 	startCustomSpawnIPC(t, hub, w)
 
@@ -363,21 +381,21 @@ func TestBulkCloses_RunTheBrowserRuleBeforeTheBusyProbes(t *testing.T) {
 
 // The Browser rule needs the CRDT even under --allow-busy, so a delete whose
 // CRDT does not open fails before the hub deletes anything.
-func TestWorkspaceDelete_FailsUnderAllowBusyWhenTheCRDTDoesNotOpen(t *testing.T) {
+func TestWorkspaceDelete_FailsUnderAllowBusyWhenTheLayoutDoesNotOpen(t *testing.T) {
 	hub := &recordingHub{
-		workers:      workerRows("worker-A"),
-		materialized: workspaceWithBrowserTabs("worker-A"),
-		onGetMaterialized: func(context.Context) ([]byte, error) {
-			return nil, connect.NewError(connect.CodeUnavailable, "the CRDT store is down")
+		workers: workerRows("worker-A"),
+		layout:  workspaceWithBrowserTabs("worker-A"),
+		onGetLayoutSnapshot: func(context.Context) ([]byte, error) {
+			return nil, connect.NewError(connect.CodeUnavailable, "the layout store is down")
 		},
 	}
 	w := &fakeBrowserWorker{}
 	startBrowserIPC(t, hub, w)
 
 	f := runControl(t, "workspace", "delete", "ws-1", "--allow-self", "--allow-busy").Failure(t)
-	assert.Contains(t, f.Message, "the CRDT store is down")
+	assert.Contains(t, f.Message, "the layout store is down")
 	assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
-	assert.Empty(t, w.methods(), "no Worker is asked about a tab that the CRDT did not list")
+	assert.Empty(t, w.methods(), "no Worker is asked about a tab that the layout did not list")
 }
 
 // Under --worktree keep, closing a Browser tab calls CheckBrowserClose under
@@ -397,7 +415,7 @@ func TestTabClose_BrowserKeepDoesNotRequireGitReadScope(t *testing.T) {
 		assert.Equal(t, testBrowserTabID, data["id"])
 		assert.Equal(t, "ok", data["status"])
 		assert.NotContains(t, data, "inspect_hint")
-		assert.Equal(t, []string{"CheckBrowserClose", "SubmitOps", "CloseTab"}, env.closeSteps())
+		assert.Equal(t, []string{"CheckBrowserClose", "ExecuteLayoutCommands", "CloseTab"}, env.closeSteps())
 	})
 
 	t.Run("worktree keep still refuses before tombstone on browser:write denial", func(t *testing.T) {
@@ -429,13 +447,13 @@ func TestBulkCloses_RefusePermissionDeniedEvenWithAllowBusy(t *testing.T) {
 			return nil, connect.NewError(connect.CodePermissionDenied, denial)
 		},
 	}}
-	hub := &recordingHub{workers: workerRows("worker-A"), materialized: workspaceWithBrowserTabs("worker-A")}
+	hub := &recordingHub{workers: workerRows("worker-A"), layout: workspaceWithBrowserTabs("worker-A")}
 	startBrowserIPC(t, hub, w)
 
 	f := runControl(t, "workspace", "delete", "ws-1", "--allow-self", "--allow-busy").requireFailure(t, cli.CodePermissionDenied)
 	assert.Contains(t, f.Message, denial)
 	assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
-	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+	assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 }
 
 func TestTabClose_BrowserKeepStopsBeforeTombstoneWhenCheckBrowserCloseRefuses(t *testing.T) {
@@ -445,7 +463,7 @@ func TestTabClose_BrowserKeepStopsBeforeTombstoneWhenCheckBrowserCloseRefuses(t 
 
 	f := runControl(t, "tab", "close", testBrowserTabID, "--worktree", "keep").requireFailure(t, cli.CodeConflict)
 	assert.Contains(t, f.Message, userControlsBrowserMessage)
-	assert.Equal(t, []string{"CheckBrowserClose"}, env.closeSteps(), "refused CheckBrowserClose must stop before SubmitOps")
+	assert.Equal(t, []string{"CheckBrowserClose"}, env.closeSteps(), "refused CheckBrowserClose must stop before ExecuteLayoutCommands")
 }
 
 func TestWorkspaceDelete_AllowsArchivedBrowserTabUnderAllowBusy(t *testing.T) {
@@ -460,7 +478,7 @@ func TestWorkspaceDelete_AllowsArchivedBrowserTabUnderAllowBusy(t *testing.T) {
 	w := &fakeBrowserWorker{answers: map[string]func([]byte) (proto.Message, error){
 		leapmuxv1connect.WorkerBrowserServiceCheckBrowserCloseProcedure: archivedErr,
 	}}
-	hub := &recordingHub{workers: workerRows("worker-A"), materialized: workspaceWithBrowserTabs("worker-A")}
+	hub := &recordingHub{workers: workerRows("worker-A"), layout: workspaceWithBrowserTabs("worker-A")}
 	startBrowserIPC(t, hub, w)
 
 	// recordingHub refuses DeleteWorkspace with PermissionDenied, proving the
@@ -478,7 +496,7 @@ func TestBulkCloses_DoNotTreatGitReadDenialAsFatalBrowserRefusal(t *testing.T) {
 				return nil, connect.NewError(connect.CodePermissionDenied, gitReadDenial)
 			},
 		}}
-		hub := &recordingHub{workers: workerRows("worker-A"), materialized: workspaceWithBrowserTabs("worker-A")}
+		hub := &recordingHub{workers: workerRows("worker-A"), layout: workspaceWithBrowserTabs("worker-A")}
 		startBrowserIPC(t, hub, w)
 
 		runControl(t, "workspace", "delete", "ws-1", "--allow-self", "--allow-busy").requireFailure(t, cli.CodePermissionDenied)
@@ -520,10 +538,10 @@ func TestBulkCloses_DoNotTreatGitReadDenialAsFatalBrowserRefusal(t *testing.T) {
 						}
 					}
 					return nil, connect.NewError(connect.CodeNotFound, "tab not found")
-				case leapmuxv1connect.UserCRDTGetMaterializedProcedure:
-					return &leapmuxv1.GetMaterializedResponse{State: state}, nil
-				case leapmuxv1connect.UserCRDTSubmitOpsProcedure:
-					return &leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}}, nil
+				case leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure:
+					return &leapmuxv1.GetLayoutSnapshotResponse{Snapshot: state}, nil
+				case leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
+					return committedLayoutCommandsResponse(body, 1)
 				default:
 					return &leapmuxv1.ListTabsResponse{Tabs: rows}, nil
 				}

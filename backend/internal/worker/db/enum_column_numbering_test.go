@@ -92,6 +92,8 @@ func integerEnumColumns() []integerEnumColumn {
 		{"semantic_event_entries.gap_reason", "UPDATE semantic_event_entries SET gap_reason = ?1, fact = CASE WHEN ?1 IS NULL THEN X'01' ELSE X'' END", "SELECT typeof(gap_reason), gap_reason FROM semantic_event_entries", 2, 3, nil, true},
 		{"ssh_hosts.binary_source", "UPDATE ssh_hosts SET binary_source = ?", "SELECT typeof(binary_source), binary_source FROM ssh_hosts", 1, 4, nil, false},
 		{"ssh_hosts.transport_mode", "UPDATE ssh_hosts SET transport_mode = ?", "SELECT typeof(transport_mode), transport_mode FROM ssh_hosts", 1, 3, nil, false},
+		{"tab_attention.tab_type", "UPDATE tab_attention SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_attention", 1, 2, []int64{1, 2}, false},
+		{"tab_attention.attention_kind", "UPDATE tab_attention SET attention_kind = ?1, attention_seq = CASE WHEN ?1 IS NULL THEN 0 ELSE 1 END, ack_seq = 0, occurred_at = CASE WHEN ?1 IS NULL THEN NULL ELSE '2026-01-01T00:00:00.000Z' END", "SELECT typeof(attention_kind), attention_kind FROM tab_attention", 1, 4, nil, true},
 	}
 }
 
@@ -122,6 +124,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO semantic_event_entries (tab_type, tab_id, sequence, feed_sequence, observed_unix_millis, fact, gap_reason) VALUES (1, 'enum-tab', 1, 1, 1, X'', 2)",
 		"INSERT INTO ssh_hosts (id, owner_user_id, hub_url, target_hash, config_payload) VALUES ('enum-ssh', 'enum-user', 'https://hub.example', 'hash-1', '{}')",
 		"INSERT INTO provider_option_catalogs (agent_provider) VALUES (1)",
+		"INSERT INTO tab_attention (tab_id, tab_type, attention_seq, ack_seq, attention_kind, occurred_at) VALUES ('enum-attn', 1, 1, 0, 1, '2026-01-01T00:00:00.000Z')",
 	} {
 		_, err := store.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
@@ -578,6 +581,20 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			check:        "CHECK (capture_kind BETWEEN 1 AND 6)",
 			lastAccepted: int32(leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_VIEWPORT_MATRIX),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ArtifactBrowserCaptureKind_name),
+		},
+		{
+			column:       "tab_attention.tab_type",
+			check:        "CHECK (tab_type IN (1, 2))",
+			lastAccepted: int32(leapmuxv1.TabType_TAB_TYPE_TERMINAL),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TabType_name),
+			admitted:     []int32{int32(leapmuxv1.TabType_TAB_TYPE_AGENT), int32(leapmuxv1.TabType_TAB_TYPE_TERMINAL)},
+			narrower:     "Needs Attention applies only to AGENT and TERMINAL tabs",
+		},
+		{
+			column:       "tab_attention.attention_kind",
+			check:        "CHECK (attention_kind BETWEEN 1 AND 4)",
+			lastAccepted: int32(leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ACTIVITY),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TabAttentionKind_name),
 		},
 	} {
 		t.Run(c.column, func(t *testing.T) {

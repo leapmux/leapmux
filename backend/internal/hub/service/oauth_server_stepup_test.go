@@ -757,7 +757,7 @@ func TestAuthorizeStepUp_SessionOfAppWithoutElevationAllowed(t *testing.T) {
 	t.Parallel()
 	env := setupAPIAuth(t)
 	sess := desktopIssuedSession(t, env, env.userID, "LeapMux Desktop on alice@laptop")
-	rows, err := env.store.OAuthClients().SetElevationAllowed(context.Background(),
+	rows, _, err := env.store.OAuthClients().SetElevationAllowed(context.Background(),
 		store.SetOAuthClientElevationAllowedParams{
 			ClientID: oauthapp.DesktopClientID, ElevationAllowed: false,
 			CallerUserID: userid.MustNew(env.userID), CallerIsAdmin: true,
@@ -1525,7 +1525,7 @@ func TestStepUpCodeExchange_AnAppThatLosesElevationAllowedIsRefused(t *testing.T
 	require.NotEmpty(t, code, "the approval itself must succeed")
 
 	// The owner takes the right away before the CLI redeems.
-	rows, err := env.store.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+	rows, _, err := env.store.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 		ClientID: oauthapp.ControlCLIClientID, ElevationAllowed: false,
 		CallerUserID: userid.MustNew(env.userID), CallerIsAdmin: true,
 	})
@@ -1589,7 +1589,7 @@ func TestStepUpCodeExchange_DesktopLosesElevationAllowedBeforeLock(t *testing.T)
 	mux := stepUpHandlerOn(t, env, authorizationTransactionStore{
 		Store: env.store,
 		before: func() {
-			rows, err := env.store.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+			rows, _, err := env.store.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 				ClientID: oauthapp.DesktopClientID, CallerUserID: userid.MustNew(env.userID), CallerIsAdmin: true,
 				ElevationAllowed: false,
 			})

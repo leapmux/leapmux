@@ -11,8 +11,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
-	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -84,7 +83,7 @@ func TestAgentLaunchStatusThroughDispatcher(t *testing.T) {
 	var mistypeProof bool
 	cfg.CheckTabRetirement = func(ctx context.Context, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
 		proofReads++
-		proofs, err := hub.manager.CheckTabRetirement(ctx, hub.workerID, tabs)
+		proofs, err := hub.engine.CheckTabRetirement(ctx, hub.owner, hub.workerID, tabs)
 		if mistypeProof && len(proofs) > 0 {
 			proofs[0].TabType = leapmuxv1.TabType_TAB_TYPE_TERMINAL
 		}
@@ -165,16 +164,26 @@ func TestAgentLaunchStatusThroughDispatcher(t *testing.T) {
 	ready := check(attemptedID, leapmuxv1.AgentLaunchStatus_AGENT_LAUNCH_STATUS_READY)
 	tab := &leapmuxv1.TabIdent{TabId: attemptedID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}
 	assert.True(t, proto.Equal(tab, ready.GetPublication().GetTab()))
-	require.NoError(t, hub.store.WorkspaceTabIndex().BulkDelete(ctx, []store.TabIndexKey{{UserID: hub.owner, TabID: attemptedID}}))
-	check(attemptedID, leapmuxv1.AgentLaunchStatus_AGENT_LAUNCH_STATUS_UNKNOWN)
 	assert.Zero(t, proofReads)
 
-	results, err := hub.manager.SubmitInternal(ctx, crdt.SubmitInput{Batches: []*leapmuxv1.OpBatch{{BatchId: "retire-status-root", Ops: []*leapmuxv1.CrdtOp{{
-		OpId: "retire-status-root-op", Body: &leapmuxv1.CrdtOp_TombstoneTab{TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: tab}},
-	}}}}})
+	resp, err := hub.engine.ExecuteCommands(ctx, layout.ExecuteInput{
+		Owner:       hub.owner,
+		PrincipalID: hub.owner.String(),
+		Commands: []*leapmuxv1.LayoutCommandEnvelope{{
+			ClientSeq:      1,
+			IdempotencyKey: "retire-status-root",
+			Command: &leapmuxv1.LayoutCommand{
+				Kind: &leapmuxv1.LayoutCommand_CloseTabs{
+					CloseTabs: &leapmuxv1.CloseTabsCommand{
+						Tabs: []*leapmuxv1.TabIdent{tab},
+					},
+				},
+			},
+		}},
+	})
 	require.NoError(t, err)
-	require.Len(t, results, 1)
-	require.NotNil(t, results[0].GetCommitted())
+	require.Len(t, resp.GetResults(), 1)
+	require.NotNil(t, resp.GetResults()[0].GetCommitted(), resp.GetResults()[0])
 	mistypeProof = true
 	check(attemptedID, leapmuxv1.AgentLaunchStatus_AGENT_LAUNCH_STATUS_UNKNOWN)
 	mistypeProof = false

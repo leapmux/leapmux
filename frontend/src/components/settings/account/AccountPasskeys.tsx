@@ -13,6 +13,8 @@ import { Spinner } from '~/components/common/Spinner'
 import { StatusLine } from '~/components/common/StatusLine'
 import { Tooltip } from '~/components/common/Tooltip'
 import { useAuth } from '~/context/AuthContext'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountId } from '~/lib/browserStorage'
 import { elevationPrompting } from '~/lib/elevationPrompt'
 import { formatErrorMessage } from '~/lib/errors'
 import { openHubPage } from '~/lib/hubSite'
@@ -20,6 +22,7 @@ import {
   credentialIdFromRegistrationJson,
   loadPasskeys,
 } from '~/lib/passkeyManagement'
+import { useAccountStateChanged } from '~/lib/sync/accountStateBus'
 import { passkeyBlocker } from '~/lib/systemInfo'
 import { passkeyBlockerMessage, passkeyErrorMessage, registerForChallenge, signalAcceptedPasskeys, signalPasskeyRemoved } from '~/lib/webauthn'
 import { warningText } from '~/styles/shared.css'
@@ -139,6 +142,14 @@ export const AccountPasskeys: Component = () => {
 
   onMount(() => {
     void refresh()
+    useAccountStateChanged(
+      [AccountStateDomain.CREDENTIALS],
+      () => auth.storageAccount?.() ?? storageAccountId(),
+      () => {
+        void refresh({ preserveSuccess: true })
+        void auth.refreshProfile?.()
+      },
+    )
   })
 
   // A busy dialog is not dismissible; everything else is forceCloseModal.

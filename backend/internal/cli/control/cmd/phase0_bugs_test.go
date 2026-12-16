@@ -72,15 +72,12 @@ func TestCloseTabOnWorker_PreservesWorktreeAndFailureFields(t *testing.T) {
 	tileID := fullTestID("tile-wt-fail")
 	workerID := "worker-A"
 
-	state := newStateBuilder().workspace(wsID, tileID).leafNode(tileID, "", "").st
-	state.Tabs[tabID] = &leapmuxv1.TabRecord{
-		TabId:    tabID,
-		TabType:  leapmuxv1.TabType_TAB_TYPE_AGENT,
-		TileId:   &leapmuxv1.LWWString{Value: tileID},
-		WorkerId: &leapmuxv1.LWWString{Value: workerID},
-		Position: &leapmuxv1.LWWString{Value: "a0"},
-	}
-	hub := &recordingHub{materialized: state, onSubmitOps: tabCloseHub().onSubmitOps}
+	b := newStateBuilder().
+		workspace(wsID, tileID).
+		leafNode(tileID, "", "").
+		tabOnWorker(tabID, tileID, workerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
+	b.tabRecord(tabID).Position = "a0"
+	hub := &recordingHub{layout: b.st, onExecuteCommands: tabCloseHub().onExecuteCommands}
 	disp := &closeTabOutcomeDispatcher{tabID: tabID}
 	startSpawnIPC(t, hub, disp)
 
@@ -159,20 +156,13 @@ func TestLayoutTree_IsolatesWorkspaceTabsSortsAndRendersTabs(t *testing.T) {
 	state := newStateBuilder().
 		workspace(wsA, tileA).leafNode(tileA, "", "").
 		workspace(wsB, tileB).leafNode(tileB, "", "").
-		leafNode(floatLeaf, "", "").st
-	state.FloatingWindows = map[string]*leapmuxv1.FloatingWindowRecord{
-		floatWinID: {
-			WindowId:    floatWinID,
-			WorkspaceId: &leapmuxv1.LWWString{Value: wsA},
-			RootNodeId:  floatLeaf,
-		},
-	}
-	state.Tabs = map[string]*leapmuxv1.TabRecord{
-		tabA2:      {TabId: tabA2, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TileId: &leapmuxv1.LWWString{Value: tileA}, Position: &leapmuxv1.LWWString{Value: "b0"}},
-		tabA1:      {TabId: tabA1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TileId: &leapmuxv1.LWWString{Value: tileA}, Position: &leapmuxv1.LWWString{Value: "a0"}},
-		tabFloat:   {TabId: tabFloat, TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TileId: &leapmuxv1.LWWString{Value: floatLeaf}, Position: &leapmuxv1.LWWString{Value: "a0"}},
-		tabOtherWS: {TabId: tabOtherWS, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TileId: &leapmuxv1.LWWString{Value: tileB}, Position: &leapmuxv1.LWWString{Value: "a0"}},
-	}
+		leafNode(floatLeaf, "", "").
+		floatingWindow(floatWinID, wsA, floatLeaf, 0, 0, 640, 420, 1).
+		tabAt(tabA2, tileA, "b0", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		tabAt(tabA1, tileA, "a0", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabAt(tabFloat, floatLeaf, "a0", leapmuxv1.TabType_TAB_TYPE_FILE).
+		tabAt(tabOtherWS, tileB, "a0", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		indexed()
 
 	tree := buildLayoutTreeForWorkspace(state, wsA)
 	require.NotContains(t, tree.TabsByTile, tileB, "tabs from another workspace must not leak into layout get")
@@ -263,12 +253,14 @@ func TestRunTabMove_FirstAndLastWithoutTileFlag(t *testing.T) {
 	tileID := "root-1"
 	workerID := "worker-A"
 
-	state := newStateBuilder().workspace(wsID, tileID).leafNode(tileID, "", "").st
-	state.Tabs = map[string]*leapmuxv1.TabRecord{
-		tab1: {TabId: tab1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TileId: &leapmuxv1.LWWString{Value: tileID}, WorkerId: &leapmuxv1.LWWString{Value: workerID}, Position: &leapmuxv1.LWWString{Value: "a0"}},
-		tab2: {TabId: tab2, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TileId: &leapmuxv1.LWWString{Value: tileID}, WorkerId: &leapmuxv1.LWWString{Value: workerID}, Position: &leapmuxv1.LWWString{Value: "b0"}},
-	}
-	hub := &recordingHub{materialized: state, onSubmitOps: tabCloseHub().onSubmitOps}
+	b := newStateBuilder().
+		workspace(wsID, tileID).
+		leafNode(tileID, "", "").
+		tabOnWorker(tab1, tileID, workerID, leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(tab2, tileID, workerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
+	b.tabRecord(tab1).Position = "a0"
+	b.tabRecord(tab2).Position = "b0"
+	hub := &recordingHub{layout: b.st, onExecuteCommands: tabCloseHub().onExecuteCommands}
 	startSpawnIPC(t, hub, nil)
 
 	data := runControl(t, "tab", "move", tab2, "--first").Data(t)
@@ -401,11 +393,12 @@ func TestWorkspaceDelete_RefusesBusyTabWithoutAllowBusy(t *testing.T) {
 	tabID := fullTestID("agent-busy-del")
 	workerID := "worker-A"
 
-	state := newStateBuilder().workspace(wsID, tileID).leafNode(tileID, "", "").st
-	state.Tabs = map[string]*leapmuxv1.TabRecord{
-		tabID: {TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TileId: &leapmuxv1.LWWString{Value: tileID}, WorkerId: &leapmuxv1.LWWString{Value: workerID}, Position: &leapmuxv1.LWWString{Value: "a0"}},
-	}
-	hub := &recordingHub{materialized: state}
+	b := newStateBuilder().
+		workspace(wsID, tileID).
+		leafNode(tileID, "", "").
+		tabOnWorker(tabID, tileID, workerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
+	b.tabRecord(tabID).Position = "a0"
+	hub := &recordingHub{layout: b.st}
 	disp := &busyAgentDispatcher{agentID: tabID}
 	startSpawnIPC(t, hub, disp)
 

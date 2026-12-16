@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -627,41 +628,14 @@ func (m *Manager) Update(ctx context.Context, desc Descriptor, partial json.RawM
 	return m.UpdateMany(ctx, []KeyWrite{{Desc: desc, Public: partial}})
 }
 
-// SetValue writes a fully-merged typed value (wrapper helpers and the
-// captcha provisioning use this when they hold the complete value).
+// SetValue writes a fully-merged typed value (wrapper helpers use this when
+// they hold the complete value; captcha provisioning uses Key.EnsurePartial).
 //
 // Beyond the registration check it runs no pre-check of its own:
 // prepareRows inside the transaction applies the key's rules, the cross-key
 // rules, and the split, and it is the only place that can see the rest of
 // the table.
 func (m *Manager) SetValue(ctx context.Context, desc Descriptor, v any) error {
-	return m.setComplete(ctx, desc, v, upsertRows)
-}
-
-// SetIfAbsent writes the value only when the key has no row, making
-// first-use provisioning a one-winner race: racing provisioners each
-// generate a value, the insert-if-absent keeps whichever commits first,
-// and the loser's value is discarded rather than overwriting the winner's
-// (a mid-flight challenge signed with the loser's key must not be
-// invalidated by the race itself). The conditional insert is atomic in
-// the store, so this holds across processes and hub instances sharing
-// one database, under every dialect's isolation.
-//
-// It shares SetValue's whole tail. The conditional insert is the only
-// difference between the two.
-func (m *Manager) SetIfAbsent(ctx context.Context, desc Descriptor, v any) error {
-	return m.setComplete(ctx, desc, v, insertRowsIfAbsent)
-}
-
-// rowWriter is the one step the complete-value verbs do not share: the
-// unconditional upsert, or the conditional insert that makes first-use
-// provisioning a one-winner race.
-type rowWriter func(ctx context.Context, tx store.Store, params []store.UpsertSettingParams) error
-
-// setComplete is the write path both complete-value verbs share. Holding it
-// in ONE function is what keeps the registration check on both: a third such
-// verb cannot be written without it.
-func (m *Manager) setComplete(ctx context.Context, desc Descriptor, v any, write rowWriter) error {
 	if err := m.requireRegistered(desc); err != nil {
 		return err
 	}
@@ -670,8 +644,86 @@ func (m *Manager) setComplete(ctx context.Context, desc Descriptor, v any, write
 		if err != nil {
 			return err
 		}
-		return write(ctx, tx, params)
+		return upsertRows(ctx, tx, params)
 	})
+}
+
+var errEnsurePartialRetry = errors.New("retry settings ensure after concurrent insert")
+
+// ensurePartial atomically ensures a setting row exists and satisfies a
+// caller-supplied predicate. Under lockAll, it decodes the stored row (or the
+// descriptor's code default when absent) and evaluates shouldUpdate(current).
+// If shouldUpdate returns true, it merges updatePartial and writes the row via
+// InsertIfAbsent (when absent, retrying up to maxAttempts on a concurrent
+// insert) or Upsert (when present). Either way, the post-commit reload
+// refreshes this manager's cached snapshot with the winning row so concurrent
+// losers immediately observe the winner's value.
+//
+// Callers use Key[T].EnsurePartial rather than calling this method directly.
+func (m *Manager) ensurePartial(
+	ctx context.Context,
+	desc Descriptor,
+	updatePartial json.RawMessage,
+	shouldUpdate func(current any) bool,
+) (bool, error) {
+	if err := m.requireRegistered(desc); err != nil {
+		return false, err
+	}
+	if err := RequireNonEmptyPartial(desc.Name(), updatePartial); err != nil {
+		return false, err
+	}
+	if shouldUpdate == nil {
+		return false, Invalidf("settings key %q: shouldUpdate predicate is required", desc.Name())
+	}
+	w := KeyWrite{Desc: desc, Public: updatePartial}
+	const maxAttempts = 3
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		wrote := false
+		err := m.writeInTransaction(ctx, func(tx store.Store, locked lockedRows) error {
+			wrote = false
+			stored, exists := locked.byKey[desc.Name()]
+			current, err := m.decodeLockedForUpdate(stored, w)
+			if err != nil {
+				return err
+			}
+			if !shouldUpdate(current) {
+				return nil
+			}
+			params, err := m.prepareRows([]pendingWrite{{
+				desc: desc,
+				merge: func(lockedRows) (any, error) {
+					return applyPartials(desc, current, updatePartial)
+				},
+			}}, locked)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				inserted, err := tx.Settings().InsertIfAbsent(ctx, params[0])
+				if err != nil {
+					return fmt.Errorf("insert setting %q: %w", desc.Name(), err)
+				}
+				if !inserted {
+					return errEnsurePartialRetry
+				}
+				wrote = true
+				return nil
+			}
+			if err := upsertRows(ctx, tx, params); err != nil {
+				return err
+			}
+			wrote = true
+			return nil
+		})
+		if errors.Is(err, errEnsurePartialRetry) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		return wrote, nil
+	}
+	return false, fmt.Errorf("settings key %q: exceeded retry limit after concurrent inserts", desc.Name())
 }
 
 // requireRegistered refuses a key this manager never registered. EVERY write
@@ -944,9 +996,8 @@ type pendingWrite struct {
 }
 
 // completeWrite is the pendingWrite for a caller that already holds the
-// whole value. SetValue and SetIfAbsent never merge onto the stored row:
-// every field of their value is explicit, which is the same boundary
-// WithNormalize states.
+// whole value. SetValue never merges onto the stored row: every field of its
+// value is explicit, which is the same boundary WithNormalize states.
 func completeWrite(desc Descriptor, v any) pendingWrite {
 	return pendingWrite{desc: desc, merge: func(lockedRows) (any, error) { return v, nil }}
 }
@@ -960,10 +1011,8 @@ func completeWrite(desc Descriptor, v any) pendingWrite {
 // makes a multi-key write checkable: a rule that spans keys has to see the
 // whole result, not one candidate at a time.
 //
-// It returns the assembled row writes rather than storing them, because the
-// store call is the only thing the paths do not share — SetIfAbsent
-// substitutes the conditional insert that makes first-use provisioning a
-// one-winner race.
+// It returns the assembled row writes rather than storing them, because
+// ensurePartial substitutes InsertIfAbsent when the row does not exist yet.
 func (m *Manager) prepareRows(pending []pendingWrite, locked lockedRows) ([]store.UpsertSettingParams, error) {
 	candidate := make(map[string]any, len(pending))
 	for _, w := range pending {
@@ -1005,26 +1054,13 @@ func upsertRows(ctx context.Context, tx store.Store, params []store.UpsertSettin
 	return nil
 }
 
-// insertRowsIfAbsent stores every prepared row only when its key has no row
-// yet. SetIfAbsent is the one caller.
-func insertRowsIfAbsent(ctx context.Context, tx store.Store, params []store.UpsertSettingParams) error {
-	for _, p := range params {
-		if _, err := tx.Settings().InsertIfAbsent(ctx, p); err != nil {
-			return fmt.Errorf("insert setting %q: %w", p.Key, err)
-		}
-	}
-	return nil
-}
-
-// mergeForUpdate decodes one key's current row and overlays the write's
-// partial documents. It is the merge step of a pendingWrite, and every
-// partial-document verb reaches it through UpdateMany.
-//
-// The row comes from the caller's locked whole-table read (lockAll), never
-// from a second query. That lock is what makes the read-modify-write merge
-// safe, and taking it once per transaction is what keeps the lock order
-// acyclic.
-func (m *Manager) mergeForUpdate(stored store.SettingRow, w KeyWrite) (any, error) {
+// decodeLockedForUpdate decodes one key's current locked row (or its code
+// default when absent) for a partial-document update, refusing undecryptable
+// halves unless the write explicitly rotates an undecryptable secret and
+// degrading invalid stored values to the code default while preserving the
+// decrypted secret half. Both ensurePartial and mergeForUpdate call it with a
+// row from the caller's locked whole-table read (lockAll).
+func (m *Manager) decodeLockedForUpdate(stored store.SettingRow, w KeyWrite) (any, error) {
 	desc := w.Desc
 	if stored.ValueDecryptErr != nil {
 		// A partial write merges onto the stored public half, so proceeding
@@ -1080,16 +1116,35 @@ func (m *Manager) mergeForUpdate(stored store.SettingRow, w KeyWrite) (any, erro
 			return nil, Invalidf("decode default value of %q: %w", desc.Name(), err)
 		}
 	}
-	for _, partial := range []json.RawMessage{w.Public, w.Secret} {
+	return merged, nil
+}
+
+// applyPartials overlays one or more non-empty partial JSON documents onto
+// current using desc.ApplyPartial, wrapping decode/merge failures as
+// InvalidError.
+func applyPartials(desc Descriptor, current any, partials ...json.RawMessage) (any, error) {
+	merged := current
+	for _, partial := range partials {
 		if len(partial) == 0 {
 			continue
 		}
+		var err error
 		merged, err = desc.ApplyPartial(merged, partial)
 		if err != nil {
 			return nil, Invalidf("merge partial document for %q: %w", desc.Name(), err)
 		}
 	}
 	return merged, nil
+}
+
+// mergeForUpdate decodes one key's current row and overlays the write's
+// partial documents. It is the merge step of a pendingWrite for UpdateMany.
+func (m *Manager) mergeForUpdate(stored store.SettingRow, w KeyWrite) (any, error) {
+	merged, err := m.decodeLockedForUpdate(stored, w)
+	if err != nil {
+		return nil, err
+	}
+	return applyPartials(w.Desc, merged, w.Public, w.Secret)
 }
 
 // rowParams assembles one row write from the split halves, refusing a write

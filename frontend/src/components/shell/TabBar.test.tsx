@@ -14,7 +14,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SetupCapabilityState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
-import { localStorageClearForTests } from '~/lib/browserStorage'
+import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
@@ -64,6 +64,29 @@ vi.mock('@thisbeyond/solid-dnd', async () => {
     // The real helper answers `{}` for a no-op transform and never undefined;
     // the guarded row projects `transform` out of whatever it returns.
     maybeTransformStyle: () => ({}),
+  }
+})
+
+const updateUserSetting = vi.hoisted(() => vi.fn(async ({ key, partialJson }: { key: string, partialJson: string }) => ({
+  value: {
+    key,
+    effectiveJson: partialJson,
+    valueJson: partialJson,
+    customized: true,
+    secretSet: {},
+  },
+})))
+
+vi.mock('~/api/clients', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/api/clients')>()
+  return {
+    ...actual,
+    userClient: {
+      ...actual.userClient,
+      listUserSettings: vi.fn().mockResolvedValue({ descriptors: [], values: [] }),
+      updateUserSetting,
+      resetUserSetting: vi.fn().mockResolvedValue({}),
+    },
   }
 })
 
@@ -484,7 +507,8 @@ describe('tabBar archived prop', () => {
     expect(nthOf(expandItems, 0).compareDocumentPosition(nthOf(hiddenItems, 0)) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
   })
 
-  it('toggles Expand agent thoughts and persists the browser preference', () => {
+  it('toggles Expand agent thoughts via the active tier (account default when unoverridden, browser pref when overridden)', async () => {
+    updateUserSetting.mockClear()
     render(() => (
       <PreferencesProvider>
         <TabBar
@@ -503,14 +527,41 @@ describe('tabBar archived prop', () => {
     expect(checkbox.checked).toBe(true)
     expect(getBrowserPrefs().expandAgentThoughts).toBeUndefined()
 
+    // No browser override active: toggling writes the Hub account setting, not a device override.
     fireEvent.click(menuItem)
+    await waitFor(() => expect(updateUserSetting).toHaveBeenCalledWith(expect.objectContaining({
+      key: 'expand_agent_thoughts',
+      partialJson: 'false',
+    })))
     expect(checkbox.checked).toBe(false)
     expect(menuItem).toHaveAttribute('aria-checked', 'false')
-    expect(getBrowserPrefs().expandAgentThoughts).toBe(false)
+    expect(getBrowserPrefs().expandAgentThoughts).toBeUndefined()
 
     fireEvent.click(menuItem)
+    await waitFor(() => expect(updateUserSetting).toHaveBeenCalledWith(expect.objectContaining({
+      key: 'expand_agent_thoughts',
+      partialJson: 'true',
+    })))
     expect(checkbox.checked).toBe(true)
     expect(getBrowserPrefs().expandAgentThoughts).toBeUndefined()
+
+    // With a device override active: toggling writes the browser override without an account RPC.
+    updateUserSetting.mockClear()
+    localStorageSet(KEY_BROWSER_PREFS, { expandAgentThoughts: true })
+    render(() => (
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          newTab={{ ...defaultProps.newTab, availableProviders: [] }}
+        />
+      </PreferencesProvider>
+    ))
+    const overriddenItems = screen.getAllByRole('menuitemcheckbox', { name: /Expand agent thoughts/ })
+    const overriddenMenuItem = overriddenItems[overriddenItems.length - 1]!
+    fireEvent.click(overriddenMenuItem)
+    expect(overriddenMenuItem).toHaveAttribute('aria-checked', 'false')
+    expect(getBrowserPrefs().expandAgentThoughts).toBe(false)
+    expect(updateUserSetting).not.toHaveBeenCalled()
   })
 
   it('keeps About / Preferences out of the desktop more-options menu (titlebar owns them)', () => {

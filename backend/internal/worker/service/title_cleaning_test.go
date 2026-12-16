@@ -257,52 +257,84 @@ func TestOpenTerminal_PicksANameWhenTheClientSendsNoTitle(t *testing.T) {
 	assert.Equal(t, stored, reported)
 }
 
+type tabRenameEvent struct {
+	tabID   string
+	tabType leapmuxv1.TabType
+	title   string
+}
+
+func (e *tabRenameEvent) GetTabId() string              { return e.tabID }
+func (e *tabRenameEvent) GetTabType() leapmuxv1.TabType { return e.tabType }
+func (e *tabRenameEvent) GetTitle() string              { return e.title }
+
 // subscribeTabRenames registers a subscriber on the worker-private bus and
-// returns the channel that every TabRenamed event lands on.
-//
-// The seam is the snapshot callback: SnapshotAndSubscribe invokes it right
-// after it commits the registration, so waiting for it waits on the state that
-// ends the race. A sleep here would be a window sized by a real timer, which
-// holds on an idle laptop and misses under a loaded -race run.
-func subscribeTabRenames(t *testing.T, svc *Service) <-chan *leapmuxv1.TabRenamed {
+// returns the channel that every live AgentStateLevel / TerminalStateLevel
+// title update lands on after bootstrap completes.
+func subscribeTabRenames(t *testing.T, svc *Service) <-chan *tabRenameEvent {
 	t.Helper()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
 
-	renames := make(chan *leapmuxv1.TabRenamed, 8)
-	registered := make(chan struct{})
+	renames := make(chan *tabRenameEvent, 8)
+	bootstrapped := make(chan struct{})
+	var ready atomic.Bool
 	go func() {
-		_ = svc.PrivateEvents.SnapshotAndSubscribe(ctx, userid.MustNew("user-1"), nil,
-			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-				close(registered)
-				return nil
-			},
+		defer close(done)
+		_ = svc.PrivateEvents.SnapshotAndSubscribe(ctx, userid.MustNew("user-1"),
+			PrivateSubscribeOptions{Domains: map[leapmuxv1.WorkerStateDomain]bool{
+				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS:    true,
+				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS: true,
+			}},
+			nil,
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
-				if renamed := evt.GetTabRenamed(); renamed != nil {
-					renames <- renamed
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					if ready.CompareAndSwap(false, true) {
+						close(bootstrapped)
+					}
+					return nil
+				}
+				if !ready.Load() {
+					return nil
+				}
+				if agentSt := evt.GetStateUpdate().GetAgentState(); agentSt != nil {
+					renames <- &tabRenameEvent{
+						tabID:   agentSt.GetAgentId(),
+						tabType: leapmuxv1.TabType_TAB_TYPE_AGENT,
+						title:   agentSt.GetTitle(),
+					}
+				} else if termSt := evt.GetStateUpdate().GetTerminalState(); termSt != nil {
+					renames <- &tabRenameEvent{
+						tabID:   termSt.GetTerminalId(),
+						tabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL,
+						title:   termSt.GetTitle(),
+					}
 				}
 				return nil
 			})
 	}()
 	select {
-	case <-registered:
+	case <-bootstrapped:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the private-events subscriber never registered")
 	}
 	return renames
 }
 
-// nextRename returns the next TabRenamed event, failing the test if none
+// nextRename returns the next live rename state event, failing the test if none
 // arrives.
-func nextRename(t *testing.T, renames <-chan *leapmuxv1.TabRenamed) *leapmuxv1.TabRenamed {
+func nextRename(t *testing.T, renames <-chan *tabRenameEvent) *tabRenameEvent {
 	t.Helper()
 
 	select {
 	case renamed := <-renames:
 		return renamed
 	case <-time.After(10 * time.Second):
-		t.Fatal("no TabRenamed event arrived")
+		t.Fatal("no rename state event arrived")
 		return nil
 	}
 }
@@ -641,7 +673,7 @@ func spawnChildWithTitle(t *testing.T, title string) (*Service, *testResponseWri
 	t.Helper()
 
 	svc, w := newRegistryRoot(t)
-	registerAgentWatch(svc, w.channelID, "root-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
+	registerAgentWatch(svc, w.channelID, "root-1", w)
 
 	childID, err := registryRootSink(t, svc).EnsureChildAgent(agent.ChildAgentSpec{
 		RegistryRole: bgtask.RoleChildTask,
@@ -658,7 +690,7 @@ func upsertTaskWithTitle(t *testing.T, task bgtask.Upsert) (*Service, *testRespo
 	t.Helper()
 
 	svc, w := newRegistryRoot(t)
-	registerAgentWatch(svc, w.channelID, "root-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
+	registerAgentWatch(svc, w.channelID, "root-1", w)
 
 	require.NoError(t, registryRootSink(t, svc).UpsertBackgroundTask(task))
 	return svc, w
@@ -724,10 +756,9 @@ func TestEnsureChildAgent_CleansTheModelSuppliedTitle(t *testing.T) {
 
 // A model title that cleaning empties leaves the child's `agents` row with no
 // title at all, and that row IS the tab label once the user opens the subagent
-// transcript. Nothing rewrites it later -- a second EnsureChildAgent for the
-// same spawn resolves the existing row and only re-links the registry -- so a
-// blank written here is permanent. The row takes the same pooled "Agent <Name>"
-// OpenAgent takes when its own title empties.
+// transcript. The row takes the same pooled "Agent <Name>" OpenAgent takes
+// when its own title empties (and stays auto-generated so a later non-empty
+// EnsureChildAgent title can replace it unless the user renames the tab).
 //
 // The REGISTRY row is deliberately left blank instead. A blank title in a
 // bgtask.Upsert means "keep the title this row already holds"
@@ -785,6 +816,82 @@ func TestEnsureChildAgent_AnEmptiedTitleKeepsTheRegistryRowTitle(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(child.Title, "Agent "),
 		"the agent row takes the pooled fallback, got %q", child.Title)
+}
+
+func TestEnsureChildAgent_AutoTitleUpdatesHonorTitleAutoGenerated(t *testing.T) {
+	t.Parallel()
+
+	svc, d, _ := setupTestService(t)
+	ctx := context.Background()
+	seedAgent(t, svc, "root-1")
+	sink, err := svc.Output.NewRootSink("root-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	require.NoError(t, err)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+
+	// 1. Initial spawn with empty title gets pooled fallback with title_auto_generated = 1.
+	childID, err := sink.EnsureChildAgent(agent.ChildAgentSpec{
+		RegistryRole: bgtask.RoleChildTask,
+		SpawnSpanID:  "span-auto-1", ProviderChildKey: "task-auto-1", Title: "",
+	})
+	require.NoError(t, err)
+	child, err := svc.Queries.GetAgentByID(ctx, childID)
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(child.Title, "Agent "))
+	assert.Equal(t, int64(1), child.TitleAutoGenerated)
+
+	// 2. Later EnsureChildAgent with a provider title updates agents.title and publishes AgentStateLevel.
+	before := len(rec.snapshot())
+	gotID, err := sink.EnsureChildAgent(agent.ChildAgentSpec{
+		RegistryRole: bgtask.RoleChildTask,
+		SpawnSpanID:  "span-auto-1", ProviderChildKey: "task-auto-1", Title: "  Analyze\nauth\tflow  ",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, childID, gotID)
+
+	child, err = svc.Queries.GetAgentByID(ctx, childID)
+	require.NoError(t, err)
+	assert.Equal(t, "Analyze auth flow", child.Title)
+	assert.Equal(t, int64(1), child.TitleAutoGenerated)
+
+	require.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot()[before:] {
+			if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == childID && st.GetTitle() == "Analyze auth flow" {
+				return true
+			}
+		}
+		return false
+	}, 2*time.Second, 5*time.Millisecond, "subagent auto-title update must publish AgentStateLevel")
+
+	// 3. Subsequent EnsureChildAgent with blank or emptied title keeps the stored title.
+	for _, blank := range []string{"", emptyingTitle} {
+		_, err = sink.EnsureChildAgent(agent.ChildAgentSpec{
+			RegistryRole: bgtask.RoleChildTask,
+			SpawnSpanID:  "span-auto-1", ProviderChildKey: "task-auto-1", Title: blank,
+		})
+		require.NoError(t, err)
+		child, err = svc.Queries.GetAgentByID(ctx, childID)
+		require.NoError(t, err)
+		assert.Equal(t, "Analyze auth flow", child.Title)
+	}
+
+	// 4. Manual RenameAgent clears title_auto_generated = 0; later provider titles never overwrite it.
+	w := &testResponseWriter{}
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceRenameAgentProcedure, &leapmuxv1.RenameAgentRequest{
+		AgentId: childID,
+		Title:   "My custom subagent",
+	}, w)
+	require.Empty(t, w.errors)
+
+	_, err = sink.EnsureChildAgent(agent.ChildAgentSpec{
+		RegistryRole: bgtask.RoleChildTask,
+		SpawnSpanID:  "span-auto-1", ProviderChildKey: "task-auto-1", Title: "Provider overwrite attempt",
+	})
+	require.NoError(t, err)
+
+	child, err = svc.Queries.GetAgentByID(ctx, childID)
+	require.NoError(t, err)
+	assert.Equal(t, "My custom subagent", child.Title, "manual user rename must never be overwritten by later subagent auto-titles")
+	assert.Equal(t, int64(0), child.TitleAutoGenerated)
 }
 
 // --- UpsertBackgroundTask: the registry's own title write ---

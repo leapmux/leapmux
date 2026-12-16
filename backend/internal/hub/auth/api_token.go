@@ -560,14 +560,15 @@ func (v *TokenValidator) loadBearer(ctx context.Context, kind BearerKind, tokenI
 				// This is the API-token branch alone. AbsoluteTokenLifetime is
 				// a rule about a CLI credential's consent, and a worker mints a
 				// delegation token for one spawn.
-				Expired:        finite && IsExpired(v.now(), deadline),
-				SecretHash:     api.SecretHash,
-				UserID:         api.UserID,
-				RowID:          api.ID,
-				CreatedAt:      api.CreatedAt,
-				ExpiresAt:      deadline,
-				AuthGeneration: api.AuthGeneration,
-				Scopes:         scopes,
+				Expired:                finite && IsExpired(v.now(), deadline),
+				SecretHash:             api.SecretHash,
+				UserID:                 api.UserID,
+				RowID:                  api.ID,
+				CreatedAt:              api.CreatedAt,
+				ExpiresAt:              deadline,
+				AuthGeneration:         api.AuthGeneration,
+				ClientPolicyGeneration: api.ClientPolicyGeneration,
+				Scopes:                 scopes,
 				// Through NewElevation, which refuses half a stored pair --
 				// the same read the session path uses, so a repaired or
 				// restored row cannot admit a restricted action on a factor
@@ -660,8 +661,9 @@ type validateRowFields struct {
 	// Scopes is the credential's grant, already narrowed to its kind's
 	// ceiling by loadBearer. The zero value reaches nothing, so a branch that
 	// forgets to fill it denies rather than grants.
-	Scopes         authscope.ScopeSet
-	AuthGeneration int64
+	Scopes                 authscope.ScopeSet
+	AuthGeneration         int64
+	ClientPolicyGeneration int64
 	// Elevation is the api_tokens step-up window. A delegation row has no
 	// such pair and leaves it zero, which is the answer ElevationDeadline
 	// needs anyway: it refuses a delegation credential on the kind first.
@@ -704,6 +706,7 @@ func (v *TokenValidator) validateRow(ctx context.Context, f validateRowFields, s
 	user.CredentialExpiresAt = DeadlineAt(f.ExpiresAt.UTC())
 	user.Scopes = f.Scopes
 	user.Elevation = f.Elevation
+	user.ClientPolicyGeneration = f.ClientPolicyGeneration
 	return user, nil
 }
 

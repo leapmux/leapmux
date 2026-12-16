@@ -27,6 +27,12 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 	ctx := context.Background()
 	user := storetest.SeedUser(t, st, "enum-storage-user")
 	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "enum-storage-ws")
+	tileID := id.Generate()
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO layout_nodes (user_id, node_id, workspace_id, kind, parent_id, position)
+		 VALUES (?, ?, ?, ?, '', '')`,
+		user.ID, tileID, workspaceID, int32(leapmuxv1.NodeKind_NODE_KIND_LEAF))
+	require.NoError(t, err)
 
 	for _, c := range []struct {
 		column string
@@ -36,14 +42,74 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 		insert func(value any) error
 	}{
 		{
-			column: "workspace_tab_owned.tab_type",
+			column: "layout_nodes.kind",
+			valid:  int32(leapmuxv1.NodeKind_NODE_KIND_LEAF),
+			last:   int32(leapmuxv1.NodeKind_NODE_KIND_GRID),
+			insert: func(value any) error {
+				_, err := db.ExecContext(ctx,
+					`INSERT INTO layout_nodes (user_id, node_id, workspace_id, kind, parent_id, position)
+					 VALUES (?, ?, ?, ?, '', '')`,
+					user.ID, id.Generate(), workspaceID, value)
+				return err
+			},
+		},
+		{
+			column: "layout_nodes.direction",
+			valid:  int32(leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL),
+			last:   int32(leapmuxv1.SplitDirection_SPLIT_DIRECTION_VERTICAL),
+			insert: func(value any) error {
+				_, err := db.ExecContext(ctx,
+					`INSERT INTO layout_nodes (user_id, node_id, workspace_id, kind, parent_id, position, direction)
+					 VALUES (?, ?, ?, ?, '', '', ?)`,
+					user.ID, id.Generate(), workspaceID, int32(leapmuxv1.NodeKind_NODE_KIND_SPLIT), value)
+				return err
+			},
+		},
+		{
+			column: "layout_tabs.tab_type",
 			valid:  int32(leapmuxv1.TabType_TAB_TYPE_BROWSER),
 			last:   int32(leapmuxv1.TabType_TAB_TYPE_BROWSER),
 			insert: func(value any) error {
 				_, err := db.ExecContext(ctx,
-					`INSERT INTO workspace_tab_owned (user_id, workspace_id, tab_type, tab_id, worker_id, tile_id, position, native_root_agent_id, rendered)
-					 VALUES (?, ?, ?, ?, 'worker', 'tile', 'a', '', 0)`,
-					user.ID, workspaceID, value, id.Generate())
+					`INSERT INTO layout_tabs (user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position)
+					 VALUES (?, ?, ?, ?, ?, 'worker', 'a')`,
+					user.ID, id.Generate(), workspaceID, tileID, value)
+				return err
+			},
+		},
+		{
+			column: "layout_tabs.display_mode",
+			valid:  int32(leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_SPLIT),
+			last:   int32(leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_SPLIT),
+			insert: func(value any) error {
+				_, err := db.ExecContext(ctx,
+					`INSERT INTO layout_tabs (user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position, display_mode)
+					 VALUES (?, ?, ?, ?, ?, 'worker', 'a', ?)`,
+					user.ID, id.Generate(), workspaceID, tileID, int32(leapmuxv1.TabType_TAB_TYPE_FILE), value)
+				return err
+			},
+		},
+		{
+			column: "layout_tabs.file_view_mode",
+			valid:  int32(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_SPLIT_DIFF),
+			last:   int32(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_SPLIT_DIFF),
+			insert: func(value any) error {
+				_, err := db.ExecContext(ctx,
+					`INSERT INTO layout_tabs (user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position, file_view_mode)
+					 VALUES (?, ?, ?, ?, ?, 'worker', 'a', ?)`,
+					user.ID, id.Generate(), workspaceID, tileID, int32(leapmuxv1.TabType_TAB_TYPE_FILE), value)
+				return err
+			},
+		},
+		{
+			column: "layout_tabs.artifact_view_mode",
+			valid:  int32(leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_COMPARE),
+			last:   int32(leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_COMPARE),
+			insert: func(value any) error {
+				_, err := db.ExecContext(ctx,
+					`INSERT INTO layout_tabs (user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position, artifact_view_mode)
+					 VALUES (?, ?, ?, ?, ?, 'worker', 'a', ?)`,
+					user.ID, id.Generate(), workspaceID, tileID, int32(leapmuxv1.TabType_TAB_TYPE_ARTIFACT), value)
 				return err
 			},
 		},
@@ -69,6 +135,18 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 					`INSERT INTO workspace_sections (id, user_id, name, position, section_type, sidebar)
 					 VALUES (?, ?, 'section', 'a', ?, ?)`,
 					id.Generate(), user.ID, int32(leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM), value)
+				return err
+			},
+		},
+		{
+			column: "revocation_events.kind",
+			valid:  int32(leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_NARROWED),
+			last:   int32(leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_NARROWED),
+			insert: func(value any) error {
+				_, err := db.ExecContext(ctx,
+					`INSERT INTO revocation_events (id, kind, subject_id, user_id, user_auth_generation)
+					 VALUES (?, ?, 'sub', ?, 0)`,
+					id.Generate(), value, user.ID)
 				return err
 			},
 		},

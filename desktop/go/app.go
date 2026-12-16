@@ -294,7 +294,7 @@ func (a *App) acquireLifecycleRLock() (func(), error) {
 // lost a frame, and reports the close to the frontend so it reconnects.
 //
 // A relay stream tolerates no gap (Noise ciphertext advances a per-message nonce;
-// CRDT ops have no gap detection), so a frame the sidecar could not deliver
+// user-events sync deltas carry partial domain updates), so a frame the sidecar could not deliver
 // leaves the stream permanently desynced while still reporting healthy. Closing
 // the relay converts that into the one failure the frontend already recovers from
 // -- it reconnects, re-handshakes and re-bootstraps -- and scopes the damage to

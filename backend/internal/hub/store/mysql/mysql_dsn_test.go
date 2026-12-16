@@ -9,7 +9,7 @@ import (
 )
 
 func TestNormalizeMySQLDSNForcesUTCAndPreservesOtherParams(t *testing.T) {
-	normalized, err := normalizeMySQLDSN(
+	normalized, dbName, err := parseNormalizedMySQLDSN(
 		"user:pass@tcp(localhost:3306)/leapmux" +
 			"?parseTime=false" +
 			"&loc=Local" +
@@ -19,6 +19,7 @@ func TestNormalizeMySQLDSNForcesUTCAndPreservesOtherParams(t *testing.T) {
 			"&autocommit=1",
 	)
 	require.NoError(t, err)
+	require.Equal(t, "leapmux", dbName)
 
 	cfg, err := mysqldriver.ParseDSN(normalized)
 	require.NoError(t, err)

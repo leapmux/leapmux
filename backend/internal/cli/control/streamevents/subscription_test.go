@@ -233,13 +233,13 @@ func TestSubscription_TurnEndReachesOnAgentWithoutMovingTheCursor(t *testing.T) 
 	tr.pushFrame(&leapmuxv1.WatchEventsResponse{
 		Event: &leapmuxv1.WatchEventsResponse_AgentEvent{AgentEvent: &leapmuxv1.AgentEvent{
 			AgentId: "a-1",
-			Event:   &leapmuxv1.AgentEvent_TurnEnd{TurnEnd: &leapmuxv1.AgentTurnEnd{}},
+			Event:   &leapmuxv1.AgentEvent_CatchUpComplete{CatchUpComplete: &leapmuxv1.CatchUpComplete{}},
 		}},
 	})
 
-	require.Len(t, got, 1, "the turn end reaches onAgent")
-	assert.NotNil(t, got[0].GetTurnEnd())
-	assert.Equal(t, int64(0), agents.Get("a-1"), "a turn end does not advance the agent cursor")
+	require.Len(t, got, 1, "the catch-up completion reaches onAgent")
+	assert.NotNil(t, got[0].GetCatchUpComplete())
+	assert.Equal(t, int64(0), agents.Get("a-1"), "a non-message agent event does not advance the agent cursor")
 }
 
 // updateAck is the acknowledgement of updateID that rejects each id in
@@ -258,7 +258,7 @@ func updateAck(updateID uint64, notFound ...string) *leapmuxv1.WatchEventsRespon
 func notifyInterest(agentIDs ...string) *leapmuxv1.WatchEventsRequest {
 	req := &leapmuxv1.WatchEventsRequest{}
 	for _, id := range agentIDs {
-		req.Agents = append(req.Agents, &leapmuxv1.WatchAgentEntry{AgentId: id, Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY})
+		req.Agents = append(req.Agents, &leapmuxv1.WatchAgentEntry{AgentId: id})
 	}
 	return req
 }
@@ -622,14 +622,17 @@ func TestSubscription_UpdateRevisesSameStream(t *testing.T) {
 	})
 	assert.Equal(t, int64(9), agents.Get("a-1"))
 
+	agents.Track("a-2", 9)
 	require.NoError(t, sub.Update(context.Background(),
-		&leapmuxv1.WatchEventsRequest{Agents: agents.Snapshot(map[string]struct{}{"a-1": {}})}))
+		&leapmuxv1.WatchEventsRequest{Agents: agents.Snapshot(map[string]struct{}{"a-1": {}, "a-2": {}})}))
 	last := tr.lastUpdate()
 	require.NotNil(t, last)
-	require.Len(t, last.GetAgents(), 1)
+	require.Len(t, last.GetAgents(), 2)
 	assert.Equal(t, "a-1", last.GetAgents()[0].GetAgentId())
-	assert.Equal(t, leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_AFTER_CURSOR, last.GetAgents()[0].GetReplay())
-	assert.Equal(t, int64(9), last.GetAgents()[0].GetCursorSeq())
+	assert.Equal(t, uint64(1), last.GetAgents()[0].GetReplayId(), "an unchanged agent keeps its replay tuple")
+	assert.Equal(t, "a-2", last.GetAgents()[1].GetAgentId())
+	assert.Equal(t, leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_AFTER_CURSOR, last.GetAgents()[1].GetReplay())
+	assert.Equal(t, int64(9), last.GetAgents()[1].GetCursorSeq())
 	assert.Equal(t, int32(1), atomic.LoadInt32(&tr.callsOpened),
 		"Update should revise the open stream, not re-open")
 }
@@ -1763,15 +1766,14 @@ func TestSubscription_RapidSequentialUpdates(t *testing.T) {
 	assert.Equal(t, leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, last.GetAgents()[0].GetReplay())
 	assert.Zero(t, last.GetAgents()[0].GetCursorSeq())
 	assert.Equal(t, uint64(1), last.GetAgents()[0].GetReplayId())
-	assert.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_FULL, last.GetAgents()[0].GetMode())
-	// A new FULL lifetime uses the current resume cursor.
-	require.NoError(t, sub.Update(t.Context(), &leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "a-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}}))
+	// Unsubscribing and re-subscribing starts a new replay lifetime with the current cursor.
+	require.NoError(t, sub.Update(t.Context(), &leapmuxv1.WatchEventsRequest{}))
 	require.NoError(t, sub.Update(t.Context(), &leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{AgentWatchEntry("a-1", updates-1)}}))
 	last = tr.lastUpdate()
 	require.NotNil(t, last)
 	assert.Equal(t, leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_AFTER_CURSOR, last.GetAgents()[0].GetReplay())
 	assert.Equal(t, int64(updates-1), last.GetAgents()[0].GetCursorSeq())
-	assert.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_FULL, last.GetAgents()[0].GetMode())
+	assert.Greater(t, last.GetAgents()[0].GetReplayId(), uint64(1))
 }
 
 func TestSubscription_ConcurrentUpdatesAreLifecycleSingleFlight(t *testing.T) {
@@ -1928,18 +1930,18 @@ func TestSubscriptionReplayIdentityFreezesActualSerializedTuple(t *testing.T) {
 	first.CursorSeq = 7
 	first.WindowTailSeq = nil
 	next := AgentWatchEntry("agent", initialCursor+100)
-	require.NoError(t, subscription.Update(t.Context(), &leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{next, {AgentId: "notify", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}}))
+	require.NoError(t, subscription.Update(t.Context(), &leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{next, AgentWatchEntry("other", 0)}}))
 	revision := channel.requests(t, false)[0]
 	assert.Greater(t, revision.UpdateId, opening.UpdateId)
 	assert.True(t, proto.Equal(opening.Agents[0], revision.Agents[0]))
-	assert.Zero(t, revision.Agents[1].ReplayId)
+	assert.Equal(t, revision.UpdateId, revision.Agents[1].ReplayId)
 }
 
 func TestSubscriptionReplayIdentityStartsFreshAfterDemotionAndReconnect(t *testing.T) {
 	subscription, channel := replayIdentitySubscription(t)
 	require.NoError(t, subscription.Update(t.Context(), &leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{AgentWatchEntry("agent", 7)}}))
 	first := channel.requests(t, true)[0]
-	require.NoError(t, subscription.Update(t.Context(), &leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}}))
+	require.NoError(t, subscription.Update(t.Context(), &leapmuxv1.WatchEventsRequest{}))
 	require.NoError(t, subscription.Update(t.Context(), &leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{AgentWatchEntry("agent", 9)}}))
 	second := channel.requests(t, false)[1]
 	assert.Greater(t, second.Agents[0].ReplayId, first.Agents[0].ReplayId)
@@ -2031,7 +2033,7 @@ func TestSubscriptionReplayIdentityReportsExhaustionOutsideItsMutex(t *testing.T
 	transport := &fakeTransport{}
 	subscription, _ := newRetrySub(t, transport)
 	require.NoError(t, subscription.Update(t.Context(), &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent"}},
 	}))
 	subscription.mu.Lock()
 	for !subscription.retry.Done() {
@@ -2111,68 +2113,30 @@ func TestSubscriptionReplayIdentityKeepsAFreshOpeningRetryAfterAnOlderTimerRetir
 	assert.False(t, inFlight)
 }
 
-// terminalNotifyFrames lists one frame of each notification-class terminal
-// event: a bell, a notification, a title change and a progress report.
-func terminalNotifyFrames(terminalID string) []*leapmuxv1.WatchEventsResponse {
-	events := []*leapmuxv1.TerminalEvent{
-		{Event: &leapmuxv1.TerminalEvent_Bell{Bell: &leapmuxv1.TerminalBell{}}},
-		{Event: &leapmuxv1.TerminalEvent_Notification{Notification: &leapmuxv1.TerminalNotification{Title: "Build", Body: "done"}}},
-		{Event: &leapmuxv1.TerminalEvent_TitleChanged{TitleChanged: &leapmuxv1.TerminalTitleChanged{Title: "make test"}}},
-		{Event: &leapmuxv1.TerminalEvent_Progress{Progress: &leapmuxv1.TerminalProgress{State: leapmuxv1.TerminalProgress_STATE_NORMAL, Percent: 40}}},
-	}
-	out := make([]*leapmuxv1.WatchEventsResponse, len(events))
-	for i, te := range events {
-		te.TerminalId = terminalID
-		out[i] = &leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_TerminalEvent{TerminalEvent: te}}
-	}
-	return out
-}
-
-// A subscription drops the notification-class frames of a terminal unless
-// the consumer asks for them, so `agent messages --follow` and a screen
-// reader keep seeing only what moves the screen.
-func TestSubscription_DropsTerminalNotificationsByDefault(t *testing.T) {
+// A FULL WatchEvents subscription delivers terminal exit/status events without
+// moving the terminal screen offset cursor.
+func TestSubscription_TerminalClosedAndStatusChangeKeepCursor(t *testing.T) {
+	t.Parallel()
 	tr := &fakeTransport{}
+	terminals := NewTerminalCursor()
 	var got []*leapmuxv1.TerminalEvent
-	sub := NewSubscription(tr, NewAgentCursor(), NewTerminalCursor(), nil,
+	sub := NewSubscription(tr, NewAgentCursor(), terminals, nil,
 		func(te *leapmuxv1.TerminalEvent) { got = append(got, te) }, nil)
 	t.Cleanup(sub.Cancel)
 	require.NoError(t, sub.Update(context.Background(),
 		&leapmuxv1.WatchEventsRequest{Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "t-1"}}}))
 
-	for _, frame := range terminalNotifyFrames("t-1") {
-		tr.pushFrame(frame)
-	}
 	tr.pushFrame(&leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_TerminalEvent{TerminalEvent: &leapmuxv1.TerminalEvent{
 		TerminalId: "t-1", Event: &leapmuxv1.TerminalEvent_Closed{Closed: &leapmuxv1.TerminalClosed{ExitCode: proto.Int32(2)}},
 	}}})
+	tr.pushFrame(&leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_TerminalEvent{TerminalEvent: &leapmuxv1.TerminalEvent{
+		TerminalId: "t-1", Event: &leapmuxv1.TerminalEvent_StatusChange{StatusChange: &leapmuxv1.TerminalStatusChange{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED}},
+	}}})
 
-	require.Len(t, got, 1, "only the exit passes")
+	require.Len(t, got, 2)
 	assert.Equal(t, int32(2), got[0].GetClosed().GetExitCode())
-}
-
-// WithTerminalNotifications passes every notification-class frame to
-// onTerminal, in order, and none of them moves the terminal cursor.
-func TestSubscription_WithTerminalNotificationsDeliversThem(t *testing.T) {
-	tr := &fakeTransport{}
-	terminals := NewTerminalCursor()
-	var got []*leapmuxv1.TerminalEvent
-	sub := NewSubscription(tr, NewAgentCursor(), terminals, nil,
-		func(te *leapmuxv1.TerminalEvent) { got = append(got, te) }, nil, WithTerminalNotifications())
-	t.Cleanup(sub.Cancel)
-	require.NoError(t, sub.Update(context.Background(),
-		&leapmuxv1.WatchEventsRequest{Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "t-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}}))
-
-	frames := terminalNotifyFrames("t-1")
-	for _, frame := range frames {
-		tr.pushFrame(frame)
-	}
-
-	require.Len(t, got, len(frames))
-	for i, frame := range frames {
-		assert.True(t, proto.Equal(frame.GetTerminalEvent(), got[i]), "frame %d arrives as it was sent", i)
-	}
-	assert.Equal(t, int64(0), terminals.Get("t-1"), "a notification carries no screen bytes, so the cursor stays")
+	assert.Equal(t, leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED, got[1].GetStatusChange().GetStatus())
+	assert.Equal(t, int64(0), terminals.Get("t-1"), "terminal closed/status frames carry no screen bytes, so the cursor stays")
 }
 
 // endingHandle is a Handle that reports a reason for its end.

@@ -8,14 +8,13 @@ import (
 	"github.com/coder/websocket"
 	"github.com/leapmux/leapmux/channelwire"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
 // dialUserEvents opens the userevents WebSocket. A package var (mirroring
 // App.startSolo and TunnelManager.openCh) so tests can hold a dial open and drive
 // the concurrent-open fence below deterministically, which is otherwise a race no
 // test could pin down.
-var dialUserEvents = func(ctx context.Context, proxy *HubProxy, workspaceIDs []string, cursor *leapmuxv1.HLC, epoch int64) (*websocket.Conn, error) {
+var dialUserEvents = func(ctx context.Context, proxy *HubProxy, workspaceIDs []string, clientID string) (*websocket.Conn, error) {
 	// Fail closed on a missing WS client (see HubProxy.requireWSClient): a nil
 	// wsClient makes OpenUserEventsWS fall back to http.DefaultClient,
 	// which carries neither the cookie jar nor pinRedirectsToOrigin and would
@@ -30,8 +29,7 @@ var dialUserEvents = func(ctx context.Context, proxy *HubProxy, workspaceIDs []s
 	return channelwire.OpenUserEventsWS(
 		ctx, &client, proxy.baseURL, "", channelwire.UserEventsOptions{
 			WorkspaceIDs: workspaceIDs,
-			ResumeCursor: cursor,
-			ResumeEpoch:  epoch,
+			ClientID:     clientID,
 		},
 	)
 }
@@ -57,7 +55,7 @@ type UserEventsRelay struct {
 // I can read", non-empty narrows the filter at the hub.
 //
 // Always closes any existing relay first and opens a fresh one. The
-// hub sends `UserMaterialized` only at subscribe time — if we reused
+// hub sends `UserSyncBootstrap` only at subscribe time — if we reused
 // a still-live relay across a webview refresh, the freshly-loaded
 // page's event listeners would never see the initial bootstrap and
 // `awaitWorkspaceBootstrap` would hang for 30s before timing out.
@@ -75,7 +73,7 @@ type UserEventsRelay struct {
 // teardown cancels the relay context before its read loop can emit
 // a user-events relay close. So a stale open abandons itself instead:
 // last open dispatched wins, whatever order the sidecar runs them in.
-func (a *App) OpenUserEventsRelay(requestCtx context.Context, relayID uint64, workspaceIDs []string, cursor *leapmuxv1.HLC, epoch int64) error {
+func (a *App) OpenUserEventsRelay(requestCtx context.Context, relayID uint64, workspaceIDs []string, clientID string) error {
 	return a.openRelay(requestCtx, relayOpenSpec{
 		// Unlike the channel relay's adopt policy, a stale open here refuses
 		// itself outright -- before the dial (an open that ran entirely late
@@ -89,7 +87,7 @@ func (a *App) OpenUserEventsRelay(requestCtx context.Context, relayID uint64, wo
 		// lock) before we dial again.
 		closePrior: func() { _ = a.closeUserEventsRelay() },
 		dial: func(dialCtx context.Context, proxy *HubProxy) (*websocket.Conn, error) {
-			ws, err := dialUserEvents(dialCtx, proxy, workspaceIDs, cursor, epoch)
+			ws, err := dialUserEvents(dialCtx, proxy, workspaceIDs, clientID)
 			if err != nil {
 				return nil, fmt.Errorf("connect to userevents relay: %w", err)
 			}
@@ -126,7 +124,7 @@ func (a *App) rejectIfSuperseded(connection *desktopConnection, relayID uint64) 
 // close first, but the sidecar may run it second, and the resulting teardown is
 // SILENT (the relay context is cancelled before the read loop can emit an
 // user-events relay close), so the page would sit bootstrapped on a dead relay -- with the
-// hub's one-shot UserMaterialized never re-sent -- until a reload.
+// hub's one-shot UserSyncBootstrap never re-sent -- until a reload.
 func (a *App) CloseUserEventsRelay(relayID uint64) error {
 	return a.closeRelayIfOwner(relayID, func(c *desktopConnection) *wsRelay {
 		if c.userEventsRelay == nil {

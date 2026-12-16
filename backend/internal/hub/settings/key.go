@@ -214,13 +214,12 @@ func (k *Key[T]) WithValidate(fn func(T) error) *Key[T] {
 // value it cannot reconcile is one the validator refuses with its own
 // message.
 //
-// THE BOUNDARY: ApplyPartial is the only caller. SetValue and SetIfAbsent
-// do NOT reconcile, and must not: they take a COMPLETE value in which
-// every field is explicit, so the third argument would have to list every
-// field, which makes the reconciler a no-op -- and an empty set would
-// let it overwrite values the caller stated. A key whose fields
-// depend on each other therefore reconciles at the merge, and a whole-value
-// writer is responsible for handing over a coherent value.
+// THE BOUNDARY: ApplyPartial is the only caller. SetValue does NOT reconcile,
+// and must not: it takes a COMPLETE value in which every field is explicit, so
+// the third argument would have to list every field, which makes the reconciler
+// a no-op -- and an empty set would let it overwrite values the caller stated.
+// A key whose fields depend on each other therefore reconciles at the merge,
+// and a whole-value writer is responsible for handing over a coherent value.
 func (k *Key[T]) WithNormalize(fn func(prev, next T, specified map[string]bool) T) *Key[T] {
 	k.normalize = fn
 	return k
@@ -480,10 +479,21 @@ func (k *Key[T]) Set(ctx context.Context, m *Manager, v T) error {
 	return m.SetValue(ctx, k, v)
 }
 
-// SetIfAbsent writes the value only when the key has no row (the
-// first-use provisioning primitive).
-func (k *Key[T]) SetIfAbsent(ctx context.Context, m *Manager, v T) error {
-	return m.SetIfAbsent(ctx, k, v)
+// EnsurePartial atomically ensures the key's row exists and satisfies
+// shouldUpdate, applying updatePartial onto the current value (or the key's
+// default when absent) under lock.
+func (k *Key[T]) EnsurePartial(
+	ctx context.Context,
+	m *Manager,
+	updatePartial json.RawMessage,
+	shouldUpdate func(current T) bool,
+) (bool, error) {
+	if shouldUpdate == nil {
+		return m.ensurePartial(ctx, k, updatePartial, nil)
+	}
+	return m.ensurePartial(ctx, k, updatePartial, func(cur any) bool {
+		return shouldUpdate(cur.(T))
+	})
 }
 
 // toJSONDoc marshals v and re-decodes it into a generic object so secret

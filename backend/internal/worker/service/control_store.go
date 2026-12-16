@@ -348,3 +348,34 @@ func (s *controlRequestStore) list(ctx context.Context, queries *db.Queries, age
 	})
 	return out, nil
 }
+
+func (s *controlRequestStore) listByAgentIDs(ctx context.Context, queries *db.Queries, agentIDs []string) (map[string][]storedControlRequest, error) {
+	byAgent := make(map[string][]storedControlRequest)
+	if len(agentIDs) == 0 {
+		return byAgent, nil
+	}
+	for start := 0; start < len(agentIDs); start += privateSnapshotBatchSize {
+		end := min(start+privateSnapshotBatchSize, len(agentIDs))
+		rows, err := queries.ListControlRequestsByAgentIDs(ctx, agentIDs[start:end])
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			byAgent[row.AgentID] = append(byAgent[row.AgentID], storedControlFromDB(row))
+		}
+	}
+	s.mu.RLock()
+	for _, agentID := range agentIDs {
+		for _, rec := range s.blocking[agentID] {
+			byAgent[agentID] = append(byAgent[agentID], cloneBlockingControlRecord(rec).toStored())
+		}
+	}
+	s.mu.RUnlock()
+	for agentID, list := range byAgent {
+		slices.SortFunc(list, func(a, b storedControlRequest) int {
+			return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.RequestID, b.RequestID))
+		})
+		byAgent[agentID] = list
+	}
+	return byAgent, nil
+}

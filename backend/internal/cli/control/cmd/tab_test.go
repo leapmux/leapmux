@@ -163,7 +163,7 @@ func TestFirstLiveLeaf_RootIsLeafReturnsRoot(t *testing.T) {
 	state := newStateBuilder().
 		workspace("ws-1", "root-1").
 		leafNode("root-1", "", "").
-		st
+		indexed()
 	assert.Equal(t, "root-1", firstLiveLeaf(state, "root-1"))
 }
 
@@ -176,7 +176,7 @@ func TestFirstLiveLeaf_PrefersLowerPosition(t *testing.T) {
 		splitNode("root-1", "", "").
 		leafNode("leaf-z", "root-1", "0|aaaaaa:"). // smaller position
 		leafNode("leaf-a", "root-1", "0|bbbbbb:"). // node-id sorts earlier but position is later
-		st
+		indexed()
 	assert.Equal(t, "leaf-z", firstLiveLeaf(state, "root-1"))
 }
 
@@ -191,33 +191,32 @@ func TestFirstLiveLeaf_DescendsIntoSplits(t *testing.T) {
 		leafNode("leaf-a1", "split-a", "0|aaaaaa:").
 		leafNode("leaf-a2", "split-a", "0|bbbbbb:").
 		leafNode("leaf-b", "root-1", "0|bbbbbb:").
-		st
+		indexed()
 	assert.Equal(t, "leaf-a1", firstLiveLeaf(state, "root-1"))
 }
 
-// TestFirstLiveLeaf_SkipsTombstonedLeaves pins that tombstoned nodes
-// are filtered out of the DFS. The first live leaf wins, not the
-// first leaf in document order.
-func TestFirstLiveLeaf_SkipsTombstonedLeaves(t *testing.T) {
+// TestFirstLiveLeaf_SkipsEmptySplitSubtree pins that a split branch with no
+// leaves is skipped in DFS order so the first reachable leaf wins.
+func TestFirstLiveLeaf_SkipsEmptySplitSubtree(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "root-1").
 		splitNode("root-1", "", "").
-		tombstonedNode("leaf-dead", "root-1").
+		splitNode("split-empty", "root-1", "0|aaaaaa:").
 		leafNode("leaf-alive", "root-1", "0|bbbbbb:").
-		st
+		indexed()
 	assert.Equal(t, "leaf-alive", firstLiveLeaf(state, "root-1"))
 }
 
 // TestFirstLiveLeaf_NoLiveLeafReturnsEmpty covers the degenerate case
-// where every leaf under the root is tombstoned. `tab move` surfaces
+// where the root subtree holds no leaf nodes. `tab move` surfaces
 // this as `not_found` so a typo on --target-workspace-id (resolving
 // to an empty-tree workspace) doesn't silently misroute the tab.
 func TestFirstLiveLeaf_NoLiveLeafReturnsEmpty(t *testing.T) {
 	state := newStateBuilder().
 		workspace("ws-1", "root-1").
 		splitNode("root-1", "", "").
-		tombstonedNode("leaf-dead", "root-1").
-		st
+		indexed()
 	assert.Empty(t, firstLiveLeaf(state, "root-1"))
 }
 
@@ -225,7 +224,7 @@ func TestFirstLiveLeaf_NoLiveLeafReturnsEmpty(t *testing.T) {
 // guard: an empty rootNodeID (workspace not yet seeded with a root)
 // resolves to "" rather than panicking on the nil node lookup.
 func TestFirstLiveLeaf_EmptyRootReturnsEmpty(t *testing.T) {
-	state := newStateBuilder().st
+	state := newStateBuilder().indexed()
 	assert.Empty(t, firstLiveLeaf(state, ""))
 }
 
@@ -296,7 +295,7 @@ func TestParsePositionSpec_RejectsMutualExclusion(t *testing.T) {
 // resolvePositionSpec test helper that wraps captureEmit so test
 // authors can assert against the structured envelope instead of the
 // raw error.
-func runResolvePositionSpec(t *testing.T, state *leapmuxv1.UserMaterialized, destTileID, movingTabID string, spec positionSpec) (tileID, position, code, message string) {
+func runResolvePositionSpec(t *testing.T, state *layoutSnapshot, destTileID, movingTabID string, spec positionSpec) (tileID, position, code, message string) {
 	t.Helper()
 	code, message = captureEmit(t, func() error {
 		var rTile, rPos string
@@ -313,7 +312,7 @@ func runResolvePositionSpec(t *testing.T, state *leapmuxv1.UserMaterialized, des
 // `lexorank.First()` so the very first tab on a tile gets a
 // well-defined rank.
 func TestResolvePositionSpec_LastOnEmptyTileSeedsFirstRank(t *testing.T) {
-	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "").st
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "").indexed()
 	tile, pos, code, _ := runResolvePositionSpec(t, state, "root-1", "", positionSpec{kind: positionLast})
 	assert.Empty(t, code)
 	assert.Equal(t, "root-1", tile)
@@ -329,7 +328,7 @@ func TestResolvePositionSpec_LastAppendsAfterLastTab(t *testing.T) {
 		leafNode("root-1", "", "").
 		tabAt("a", "root-1", "b", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabAt("b", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
+		indexed()
 	_, pos, code, _ := runResolvePositionSpec(t, state, "root-1", "", positionSpec{kind: positionLast})
 	assert.Empty(t, code)
 	assert.Greater(t, pos, "n", "--last must produce a rank greater than the current max")
@@ -342,7 +341,7 @@ func TestResolvePositionSpec_FirstPrependsBeforeFirstTab(t *testing.T) {
 		workspace("ws-1", "root-1").
 		leafNode("root-1", "", "").
 		tabAt("a", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
+		indexed()
 	_, pos, code, _ := runResolvePositionSpec(t, state, "root-1", "", positionSpec{kind: positionFirst})
 	assert.Empty(t, code)
 	assert.Less(t, pos, "n", "--first must produce a rank less than the current min")
@@ -357,7 +356,7 @@ func TestResolvePositionSpec_BeforeDerivesTileFromRef(t *testing.T) {
 		workspace("ws-1", "root-1").
 		leafNode("root-1", "", "").
 		tabAt("ref", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
+		indexed()
 	tile, pos, code, _ := runResolvePositionSpec(t, state, "", "", positionSpec{kind: positionBefore, refID: "ref"})
 	assert.Empty(t, code)
 	assert.Equal(t, "root-1", tile)
@@ -373,7 +372,7 @@ func TestResolvePositionSpec_AfterBetweenSiblings(t *testing.T) {
 		leafNode("root-1", "", "").
 		tabAt("a", "root-1", "b", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabAt("b", "root-1", "x", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
+		indexed()
 	_, pos, code, _ := runResolvePositionSpec(t, state, "", "", positionSpec{kind: positionAfter, refID: "a"})
 	assert.Empty(t, code)
 	assert.Greater(t, pos, "b", "rank must be greater than ref tab a's position")
@@ -390,7 +389,7 @@ func TestResolvePositionSpec_BeforeRejectsCrossTileMismatch(t *testing.T) {
 		leafNode("root-1", "", "").
 		leafNode("other-tile", "", "").
 		tabAt("ref", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
+		indexed()
 	_, _, code, msg := runResolvePositionSpec(t, state, "other-tile", "", positionSpec{kind: positionBefore, refID: "ref"})
 	assert.Equal(t, "usage", code)
 	assert.Contains(t, msg, "other-tile")
@@ -399,36 +398,34 @@ func TestResolvePositionSpec_BeforeRejectsCrossTileMismatch(t *testing.T) {
 // TestResolvePositionSpec_BeforeRejectsMissingRef covers the simple
 // "typoed tab id" case.
 func TestResolvePositionSpec_BeforeRejectsMissingRef(t *testing.T) {
-	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "").st
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "").indexed()
 	_, _, code, msg := runResolvePositionSpec(t, state, "", "", positionSpec{kind: positionBefore, refID: "ghost"})
 	assert.Equal(t, "not_found", code)
 	assert.Contains(t, msg, "ghost")
 }
 
-// TestResolvePositionSpec_BeforeRejectsTombstonedRef pins that a
-// tombstoned ref is treated as "doesn't exist" rather than silently
-// landing the new tab next to a dead row.
-func TestResolvePositionSpec_BeforeRejectsTombstonedRef(t *testing.T) {
+// TestResolvePositionSpec_BeforeRejectsUnplacedRef pins that a ref tab
+// with no tile placement is rejected rather than landing at an empty tile.
+func TestResolvePositionSpec_BeforeRejectsUnplacedRef(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "root-1").
 		leafNode("root-1", "", "").
-		tombstonedTab("dead", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
-	_, _, code, msg := runResolvePositionSpec(t, state, "", "", positionSpec{kind: positionAfter, refID: "dead"})
+		tabAt("unplaced", "", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		indexed()
+	_, _, code, msg := runResolvePositionSpec(t, state, "", "", positionSpec{kind: positionAfter, refID: "unplaced"})
 	assert.Equal(t, "not_found", code)
-	assert.Contains(t, msg, "tombstoned")
+	assert.Contains(t, msg, "no tile placement")
 }
 
 // TestResolvePositionSpec_BeforeRejectsSelfMove pins that `tab move`
-// can't reference itself in --before / --after. The CRDT op would
-// overwrite the tab's own position mid-computation, which is more
-// likely a user error than an intended noop.
+// can't reference itself in --before / --after.
 func TestResolvePositionSpec_BeforeRejectsSelfMove(t *testing.T) {
 	state := newStateBuilder().
 		workspace("ws-1", "root-1").
 		leafNode("root-1", "", "").
 		tabAt("mover", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
+		indexed()
 	_, _, code, msg := runResolvePositionSpec(t, state, "", "mover", positionSpec{kind: positionBefore, refID: "mover"})
 	assert.Equal(t, "usage", code)
 	assert.Contains(t, msg, "tab being moved")
@@ -438,7 +435,7 @@ func TestResolvePositionSpec_BeforeRejectsSelfMove(t *testing.T) {
 // caller-side contract: --first / --last need a destination tile to
 // scan for siblings, and we error rather than guess.
 func TestResolvePositionSpec_LastWithoutDestTileErrors(t *testing.T) {
-	state := newStateBuilder().st
+	state := newStateBuilder().indexed()
 	_, _, code, _ := runResolvePositionSpec(t, state, "", "", positionSpec{kind: positionLast})
 	assert.Equal(t, "usage", code)
 }
@@ -455,7 +452,7 @@ func TestResolvePositionSpec_LastExcludesMovingTab(t *testing.T) {
 		tabAt("a", "root-1", "b", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabAt("b", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabAt("c", "root-1", "x", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
+		indexed()
 	_, pos, code, _ := runResolvePositionSpec(t, state, "root-1", "c", positionSpec{kind: positionLast})
 	assert.Empty(t, code)
 	// After excluding the moving tab "c" (at "x"), the surviving max
@@ -766,7 +763,7 @@ func (d *closeDispatcher) called() []string {
 // The removal runs after the tab is gone, so a refusal that arrives afterwards
 // reaches a command that already reported success and a tab that is already
 // destroyed. Only the ORDER prevents that, and only an end-to-end run can see
-// it: the CRDT tombstone (SubmitOps) and the worker teardown (CloseTab) must
+// it: the layout close (ExecuteLayoutCommands) and the worker teardown (CloseTab) must
 // both be absent from what the command issued.
 func TestRunTabClose_BlockedDiscardRefusesBeforeTheTombstone(t *testing.T) {
 	disp := &closeDispatcher{inspect: &leapmuxv1.InspectLastTabCloseResponse{
@@ -782,7 +779,7 @@ func TestRunTabClose_BlockedDiscardRefusesBeforeTheTombstone(t *testing.T) {
 	}}
 	hub := &recordingHub{
 		workers: workerRows("worker-A"),
-		materialized: newStateBuilder().
+		layout: newStateBuilder().
 			workspace("ws-1", "root-1").
 			leafNode("root-1", "", "m").
 			tab("agent-2", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
@@ -799,7 +796,7 @@ func TestRunTabClose_BlockedDiscardRefusesBeforeTheTombstone(t *testing.T) {
 	assert.Contains(t, env.Error["message"], "held for review",
 		"the worker's reason is the actionable half; the CLI only frames it")
 
-	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure,
+	assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,
 		"the refusal must land BEFORE the CRDT tombstone, or the tab is destroyed and the refusal has nowhere to go")
 	assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure}, disp.called(),
 		"the command must stop after the inspect: no CloseTab, no worktree teardown")
@@ -817,7 +814,7 @@ func TestRunTabClose_UnblockedDiscardProceedsToTheTombstone(t *testing.T) {
 	}}
 	hub := &recordingHub{
 		workers: workerRows("worker-A"),
-		materialized: newStateBuilder().
+		layout: newStateBuilder().
 			workspace("ws-1", "root-1").
 			leafNode("root-1", "", "m").
 			tab("agent-2", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
@@ -825,11 +822,11 @@ func TestRunTabClose_UnblockedDiscardProceedsToTheTombstone(t *testing.T) {
 	}
 	startSpawnIPC(t, hub, disp)
 
-	// The hub stub denies SubmitOps, so the command fails AFTER the gate.
+	// The hub stub denies ExecuteLayoutCommands, so the command fails AFTER the gate.
 	// What this pins is that it got that far at all.
 	_ = runControl(t, "tab", "close", "agent-2", "--worktree", "discard")
 
-	assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure,
+	assert.Contains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,
 		"an empty reason is not a refusal; the close must reach the tombstone")
 }
 
@@ -838,13 +835,13 @@ func TestRunTabClose_UnblockedDiscardProceedsToTheTombstone(t *testing.T) {
 func tabCloseHub() *recordingHub {
 	return &recordingHub{
 		workers: workerRows("worker-A"),
-		materialized: newStateBuilder().
+		layout: newStateBuilder().
 			workspace("ws-1", "root-1").
 			leafNode("root-1", "", "m").
 			tab("agent-2", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
 			st,
-		onSubmitOps: func(context.Context) ([]byte, error) {
-			return proto.Marshal(&leapmuxv1.SubmitOpsResponse{Results: []*leapmuxv1.BatchResult{{}}})
+		onExecuteCommands: func(context.Context) ([]byte, error) {
+			return proto.Marshal(&leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{{}}})
 		},
 	}
 }
@@ -874,7 +871,7 @@ func TestRunTabClose_HubClientRunsTheCloseOverOneChannel(t *testing.T) {
 	assert.Equal(t, true, data["tombstoned"])
 	assert.NotContains(t, data, "worker_close_error", "the teardown ran on the same live channel")
 
-	assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+	assert.Contains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 	called := disp.called()
 	require.Len(t, called, 4)
 	assert.Equal(t, []string{
@@ -900,7 +897,7 @@ func TestRunTabClose_HubClientKeepsTheTabWhenTheWorkerRefusesTheInspect(t *testi
 	require.Len(t, o.lines(), 1, "exactly one envelope: %s", o.Stdout)
 	f := o.requireFailure(t, "internal")
 	assert.Equal(t, "git failed", f.Message)
-	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+	assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 }
 
 // A tab whose worker is gone must still close. The shared channel fails to
@@ -918,7 +915,7 @@ func TestRunTabClose_HubClientTombstonesTheTabOfAnUnreachableWorker(t *testing.T
 	assert.Equal(t, true, data["tombstoned"])
 	assert.Contains(t, data["worker_close_error"], "worker is offline", "the operator learns that the teardown did not run")
 
-	assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+	assert.Contains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 	assert.Empty(t, disp.called(), "no call reached the worker")
 	assert.Zero(t, harness.channelOpens())
 }
@@ -929,14 +926,13 @@ func TestRunTabClose_HubClientTombstonesNativeCompanionsOfAnUnreachableWorker(t 
 	const root = "agent-2"
 	native := fullTestID("open-native-view")
 	hub := tabCloseHub()
-	hub.materialized = newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+	hub.layout = newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
 		tabOnWorker(root, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		nativeTabOnWorker(native, root, "root-1", "worker-A").st
-	hub.materialized.Tabs[root].ParentTabId = &leapmuxv1.LWWString{}
-	var submitted []*leapmuxv1.OpBatch
-	hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
-		submitted = append(submitted, batch)
-		return &leapmuxv1.BatchResult{}, nil
+	var submitted []*leapmuxv1.LayoutCommand
+	hub.onExecuteCommand = func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+		submitted = append(submitted, env.GetCommand())
+		return &leapmuxv1.LayoutCommandResult{}, nil
 	}
 	hub.refuseChannelOpen = connect.NewError(connect.CodeUnavailable, "worker is offline")
 	harness := startHubChannelHarness(t, hub, &closeDispatcher{})
@@ -950,8 +946,8 @@ func TestRunTabClose_HubClientTombstonesNativeCompanionsOfAnUnreachableWorker(t 
 	assert.Equal(t, []any{native}, data["closed_subagent_ids"])
 	require.Len(t, submitted, 1)
 	var closed []string
-	for _, op := range submitted[0].GetOps() {
-		if id := op.GetTombstoneTab().GetTab().GetTabId(); id != "" {
+	for _, ident := range submitted[0].GetCloseTabs().GetTabs() {
+		if id := ident.GetTabId(); id != "" {
 			closed = append(closed, id)
 		}
 	}
@@ -964,7 +960,7 @@ func TestRunTabClose_RequiresAnOverrideWhenTheWorkerIsUnreachable(t *testing.T) 
 	hub.refuseChannelOpen = connect.NewError(connect.CodeUnavailable, "worker is offline")
 	harness := startHubChannelHarness(t, hub, &closeDispatcher{})
 	out := runControl(t, tabCloseArgs(harness.url)...)
-	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+	assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 	failure := out.requireFailure(t, cli.CodeWorkerOffline)
 	assert.Contains(t, strings.Join(failure.Hints, "\n"), "--allow-busy")
 }
@@ -1116,132 +1112,66 @@ func TestDispatchWorkerClose_SendsEveryTabTypeThroughCloseTab(t *testing.T) {
 	}
 }
 
-// stateWithLiveTabs builds a snapshot holding one untombstoned AGENT tab per id.
-func stateWithLiveTabs(ids ...string) *leapmuxv1.UserMaterialized {
-	tabs := make(map[string]*leapmuxv1.TabRecord, len(ids))
-	for _, id := range ids {
-		tabs[id] = &leapmuxv1.TabRecord{TabId: id, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}
+// Closing a root agent tab retires both the root tab and every open native
+// subagent view rooted on it in one CloseTabsCommand, without touching
+// unrelated tabs or unopened subagents absent from the layout snapshot.
+func TestCloseTabsCommand_RetiresRootAndNativeSubagentViewsTogether(t *testing.T) {
+	t.Parallel()
+	b := newStateBuilder().
+		workspace("ws-1", "tile-1").
+		leafNode("tile-1", "", "m").
+		tabOnWorker("root-1", "tile-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		nativeTabOnWorker("child-1", "root-1", "tile-1", "worker-A").
+		nativeTabOnWorker("grandchild-1", "root-1", "tile-1", "worker-A").
+		tabOnWorker("unrelated-1", "tile-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
+
+	topology := freezeTabClose(b.indexed(), []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "root-1"}})
+	cmd := topology.closeTabsCommand()
+	closeTabs := cmd.GetCloseTabs()
+	require.NotNil(t, closeTabs)
+
+	ids := make([]string, 0, len(closeTabs.GetTabs()))
+	for _, ident := range closeTabs.GetTabs() {
+		assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, ident.GetTabType())
+		ids = append(ids, ident.GetTabId())
 	}
-	return &leapmuxv1.UserMaterialized{Tabs: tabs}
+	assert.ElementsMatch(t, []string{"root-1", "child-1", "grandchild-1"}, ids)
+
+	next := validateCommandsAgainstSnapshot(t, b.st, []*leapmuxv1.LayoutCommand{cmd})
+	assert.NotContains(t, next.Tabs, "root-1")
+	assert.NotContains(t, next.Tabs, "child-1")
+	assert.NotContains(t, next.Tabs, "grandchild-1")
+	assert.Contains(t, next.Tabs, "unrelated-1")
 }
 
-// The tabs a `tab close` retires under an agent are the worker's answer, turned
-// into one TombstoneTab op each.
-//
-// Every one is an AGENT tab: a subagent IS an agent, so its agent id is its tab
-// id. Taking the type from the tab being closed instead would tombstone a
-// terminal or file tab that happens to share the id.
-func TestSubagentTombstoneOps_TombstonesEachIdAsAnAgentTab(t *testing.T) {
-	bs := testBootstrap(stateWithLiveTabs("grandchild-1", "child-1"))
+// A tab with no subagents closes with just that single tab, keeping its own
+// TabType (e.g. TERMINAL).
+func TestCloseTabsCommand_PreservesTabTypeWhenNoSubagents(t *testing.T) {
+	t.Parallel()
+	b := newStateBuilder().
+		workspace("ws-1", "tile-1").
+		leafNode("tile-1", "", "m").
+		tabOnWorker("t-1", "tile-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 
-	ops := subagentTombstoneOps(bs, []string{"grandchild-1", "child-1"})
+	topology := freezeTabClose(b.indexed(), []layoutTabRef{{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabID: "t-1"}})
+	cmd := topology.closeTabsCommand()
+	closeTabs := cmd.GetCloseTabs()
+	require.NotNil(t, closeTabs)
+	require.Len(t, closeTabs.GetTabs(), 1)
+	assert.Equal(t, "t-1", closeTabs.GetTabs()[0].GetTabId())
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_TERMINAL, closeTabs.GetTabs()[0].GetTabType())
 
-	require.Len(t, ops, 2)
-	cases := make([]string, 0, len(ops))
-	for _, op := range ops {
-		cases = append(cases, opCase(op))
-		body, ok := op.GetBody().(*leapmuxv1.CrdtOp_TombstoneTab)
-		require.True(t, ok, "unexpected op body %T", op.GetBody())
-		assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, body.TombstoneTab.GetTab().GetTabType())
-	}
-	assert.Equal(t, []string{"tombstoneTab:grandchild-1", "tombstoneTab:child-1"}, cases,
-		"the worker's order rides through unchanged")
+	next := validateCommandsAgainstSnapshot(t, b.st, []*leapmuxv1.LayoutCommand{cmd})
+	assert.NotContains(t, next.Tabs, "t-1")
 }
 
-// The worker answers from the `agents` table, where a row exists for every
-// subagent the provider ever spawned -- `EnsureChildAgent` creates one on first
-// sight of a spawn, whether or not anyone opened that transcript as a tab.
-//
-// The hub resolves a tombstone's workspace THROUGH the tab record, so an id it
-// has no record for is rejected as UNKNOWN_WORKSPACE, and that rejection is
-// fatal for the WHOLE batch. Passing the list through unfiltered would
-// therefore not merely waste an op: one never-opened subagent would take every
-// real tombstone down with it, and `tab close` would leave every subagent tab
-// open while reporting a failure.
-func TestSubagentTombstoneOps_SkipsIdsThisAccountHasNoTabFor(t *testing.T) {
-	bs := testBootstrap(stateWithLiveTabs("child-1"))
-
-	ops := subagentTombstoneOps(bs, []string{"never-opened", "child-1"})
-
-	require.Len(t, ops, 1, "the id with no tab record is dropped, not batched")
-	assert.Equal(t, "tombstoneTab:child-1", opCase(ops[0]))
-}
-
-// An already-tombstoned tab fails the hub's workspace resolution the same way:
-// `applyTombstoneTab` strips the tile id, so the record no longer resolves to a
-// workspace. The browser's optimistic sweep retires these moments earlier, so
-// this is the common case, not an edge one.
-func TestSubagentTombstoneOps_SkipsAnAlreadyTombstonedTab(t *testing.T) {
-	state := stateWithLiveTabs("child-1", "child-2")
-	state.Tabs["child-2"].TombstoneAt = &leapmuxv1.HLC{Physical: 1, ClientId: "peer"}
-	bs := testBootstrap(state)
-
-	ops := subagentTombstoneOps(bs, []string{"child-1", "child-2"})
-
-	require.Len(t, ops, 1)
-	assert.Equal(t, "tombstoneTab:child-1", opCase(ops[0]))
-}
-
-// The tab a `tab close` retires goes LAST, behind its own subagents, in one
-// batch.
-//
-// Order and batching are both load-bearing. A parent tombstoned first -- which
-// is all a client could do if it learned the ids only from the CloseTab
-// response -- leaves every peer promoting the orphaned children to top-level
-// rows for the length of the worker teardown. Two batches would reopen the same
-// window, narrower.
-func TestCloseBatchOps_RetiresTheSubagentsBeforeTheTabItself(t *testing.T) {
-	bs := testBootstrap(stateWithLiveTabs("root-1", "child-1", "grandchild-1"))
-
-	ops := closeBatchOps(bs, leapmuxv1.TabType_TAB_TYPE_AGENT, "root-1", []string{"grandchild-1", "child-1"})
-
-	cases := make([]string, 0, len(ops))
-	for _, op := range ops {
-		cases = append(cases, opCase(op))
-	}
-	assert.Equal(t, []string{
-		"tombstoneTab:grandchild-1",
-		"tombstoneTab:child-1",
-		"tombstoneTab:root-1",
-	}, cases, "the tab the user closed is the last op in the batch")
-}
-
-// A tab with no subagents still closes -- the batch is just the one op. This is
-// every terminal and file close, and every agent that spawned nothing.
-func TestCloseBatchOps_IsJustTheTabWhenItOwnsNoSubagents(t *testing.T) {
-	bs := testBootstrap(stateWithLiveTabs("t-1"))
-
-	ops := closeBatchOps(bs, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "t-1", nil)
-
-	require.Len(t, ops, 1)
-	assert.Equal(t, "tombstoneTab:t-1", opCase(ops[0]))
-	body, ok := ops[0].GetBody().(*leapmuxv1.CrdtOp_TombstoneTab)
-	require.True(t, ok)
-	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_TERMINAL, body.TombstoneTab.GetTab().GetTabType(),
-		"the tab keeps its own type; only the subagents are forced to AGENT")
-}
-
-// A never-opened subagent must not take the parent's tombstone with it. The
-// hub cannot resolve a workspace for an id it has no record for and rejects the
-// WHOLE batch, so an unfiltered list would leave the tab the user closed open.
-func TestCloseBatchOps_DropsAnUnopenedSubagentWithoutLosingTheTab(t *testing.T) {
-	bs := testBootstrap(stateWithLiveTabs("root-1", "child-1"))
-
-	ops := closeBatchOps(bs, leapmuxv1.TabType_TAB_TYPE_AGENT, "root-1", []string{"never-opened", "child-1"})
-
-	cases := make([]string, 0, len(ops))
-	for _, op := range ops {
-		cases = append(cases, opCase(op))
-	}
-	assert.Equal(t, []string{"tombstoneTab:child-1", "tombstoneTab:root-1"}, cases)
-}
-
-// No subagents means no batch at all -- submitting an empty one would spend a
-// round-trip to say nothing, and the command's success does not depend on it.
-func TestSubagentTombstoneOps_BuildsNothingForAnEmptyList(t *testing.T) {
-	bs := testBootstrap(stateWithLiveTabs())
-	assert.Empty(t, subagentTombstoneOps(bs, nil))
-	assert.Empty(t, subagentTombstoneOps(bs, []string{}))
+// An empty selection produces an empty topology and an empty CloseTabsCommand.
+func TestFreezeTabClose_EmptySelectionProducesEmptyCommand(t *testing.T) {
+	t.Parallel()
+	state := newStateBuilder().workspace("ws-1", "tile-1").leafNode("tile-1", "", "m").indexed()
+	topology := freezeTabClose(state, nil)
+	assert.Empty(t, topology.all())
+	assert.Empty(t, topology.closeTabsCommand().GetCloseTabs().GetTabs())
 }
 
 // TestTerminalOpenRequest_CarriesTheTitle pins the field the CLI dropped.
@@ -1369,8 +1299,8 @@ func TestRunTabClose_NestedDiscardRefusesBeforeTombstone(t *testing.T) {
 		t.Run(fmt.Sprint(discard), func(t *testing.T) {
 			disp := &closeDispatcher{inspect: &leapmuxv1.InspectLastTabCloseResponse{}}
 			hub := &recordingHub{
-				workers:      workerRows("worker-A"),
-				materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").tab("agent-2", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).st,
+				workers: workerRows("worker-A"),
+				layout:  newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").tab("agent-2", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).st,
 			}
 			startSpawnIPC(t, hub, disp)
 			args := []string{"tab", "close", "agent-2"}
@@ -1379,10 +1309,10 @@ func TestRunTabClose_NestedDiscardRefusesBeforeTombstone(t *testing.T) {
 			}
 			_ = runControl(t, args...)
 			if discard {
-				assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+				assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 				assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure}, disp.called())
 			} else {
-				assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+				assert.Contains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 			}
 		})
 	}
@@ -1414,7 +1344,7 @@ func countOf(called []string, method string) int {
 // has nothing to print and answers not_found.
 func TestRunTabGet_AnswersNotFoundForATabTheHubCannotPlace(t *testing.T) {
 	hub := &recordingHub{
-		materialized:   newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
+		layout:         newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
 		unlocatableTab: true,
 	}
 	startSpawnIPC(t, hub, nil)
@@ -1436,7 +1366,7 @@ func TestRunTabGet_AnswersNotFoundForATabTheHubCannotPlace(t *testing.T) {
 // answers any second lookup with the moved row, so a second call would show.
 func TestRunTabGet_PrintsTheResolversRowFromOneLookup(t *testing.T) {
 	hub := &recordingHub{
-		materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
+		layout: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
 		relocatedTab: &leapmuxv1.WorkspaceTab{
 			Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-2"},
 			TileId:      "elsewhere",
@@ -1459,7 +1389,7 @@ func TestRunTabGet_PrintsTheResolversRowFromOneLookup(t *testing.T) {
 // dispatcher for answers nothing, so the title and the state stay empty.
 func TestRunTabGet_PrintsTheLocatedTab(t *testing.T) {
 	hub := &recordingHub{
-		materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
+		layout: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
 	}
 	startSpawnIPC(t, hub, nil)
 
@@ -1488,9 +1418,8 @@ func TestFindWorkerForWorkspaceInState_DeterministicOrder(t *testing.T) {
 		tabOnWorker("tab-a", "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabOnWorker("tab-m", "root-1", "worker-M", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabOnWorker("tab-0", "root-2", "worker-OTHER", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		tombstonedTab("tab-00", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
-	state.Tabs["tab-00"].WorkerId = &leapmuxv1.LWWString{Value: "worker-DEAD"}
+		tab("tab-00", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		indexed()
 
 	for range 20 {
 		assert.Equal(t, "worker-A", findWorkerForWorkspaceInState(state, "ws-1"))
@@ -1519,30 +1448,24 @@ func TestRunTabList_EmptyWorkspaceEncodesEmptyJSONArray(t *testing.T) {
 
 func TestTabSetParent_AttachesAndDetachesTheSameTab(t *testing.T) {
 	child, parent := fullTestID("reparent-file"), fullTestID("reparent-terminal")
-	state := newStateBuilder().workspace("ws-1", "root-1").splitNode("root-1", "", "m").
+	b := newStateBuilder().workspace("ws-1", "root-1").splitNode("root-1", "", "m").
 		leafNode("left", "root-1", "a").leafNode("right", "root-1", "b").
 		tabOnWorker(child, "left", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).
-		tabOnWorker(parent, "right", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).st
-	state.Tabs[child].ParentTabId = &leapmuxv1.LWWString{}
-	state.Tabs[parent].ParentTabId = &leapmuxv1.LWWString{}
-	hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A")}
+		tabOnWorker(parent, "right", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL)
+	hub := &recordingHub{layout: b.st, canonicalPlacement: true, workers: workerRows("worker-A")}
 	var mu sync.Mutex
 	var parents []string
-	hub.onSubmitBatch = func(batch *leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error) {
+	hub.onExecuteCommand = func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		if !assert.Len(t, batch.GetOps(), 1) {
+		cmd := env.GetCommand().GetSetTabParent()
+		if !assert.NotNil(t, cmd) {
 			return nil, assert.AnError
 		}
-		op := batch.GetOps()[0].GetSetTabRegister()
-		parentField, ok := op.GetField().(*leapmuxv1.SetTabRegisterOp_ParentTabId)
-		if !assert.True(t, ok) {
-			return nil, assert.AnError
-		}
-		assert.Equal(t, child, op.GetTab().GetTabId())
-		parents = append(parents, parentField.ParentTabId)
-		state.Tabs[child].ParentTabId.Value = parentField.ParentTabId
-		return &leapmuxv1.BatchResult{}, nil
+		assert.Equal(t, child, cmd.GetTab().GetTabId())
+		parents = append(parents, cmd.GetParentTabId())
+		b.tabRecord(child).ParentTabId = cmd.GetParentTabId()
+		return &leapmuxv1.LayoutCommandResult{}, nil
 	}
 	startSpawnIPC(t, hub, nil)
 	runControl(t, "tab", "set-parent", "id:"+child).requireFailure(t, cli.CodeUsage)
@@ -1555,7 +1478,7 @@ func TestTabSetParent_AttachesAndDetachesTheSameTab(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	require.Equal(t, []string{parent, ""}, parents)
-	assert.Equal(t, "left", state.Tabs[child].GetTileId().GetValue())
+	assert.Equal(t, "left", b.tabRecord(child).GetTileId())
 }
 
 func TestTabSetParentRejectsViewerParents(t *testing.T) {
@@ -1572,10 +1495,7 @@ func TestTabSetParentRejectsViewerParents(t *testing.T) {
 		tabOnWorker(imageParent, "root", "worker-A", leapmuxv1.TabType_TAB_TYPE_IMAGE).
 		tabOnWorker(artifactParent, "root", "worker-A", leapmuxv1.TabType_TAB_TYPE_ARTIFACT).
 		st
-	for _, tabID := range []string{child, fileParent, imageParent, artifactParent} {
-		state.Tabs[tabID].ParentTabId = &leapmuxv1.LWWString{}
-	}
-	hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A")}
+	hub := &recordingHub{layout: state, canonicalPlacement: true, workers: workerRows("worker-A")}
 	startSpawnIPC(t, hub, nil)
 
 	for _, viewerID := range []string{fileParent, imageParent, artifactParent} {
@@ -1593,38 +1513,243 @@ func TestTabListAttentionRejectsStateConflict(t *testing.T) {
 
 func TestTabAttentionReasonAndTierOrdering(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "request", tabAttentionReason(tabDetail{State: "working"}, []string{"req-1"}))
+	assert.Equal(t, "request", tabAttentionReason(tabDetail{State: "working"}, []string{"req-1"}, nil))
 	assert.Equal(t, "request", tabAttentionReason(tabDetail{
 		State: "waiting_for_user",
 		Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER},
-	}, nil))
+	}, nil, nil))
 	assert.Equal(t, "request", tabAttentionReason(tabDetail{
 		State: "idle",
 		Agent: &leapmuxv1.AgentInfo{
 			ActivityState:          leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE,
 			PendingControlRequests: 1,
 		},
-	}, nil), "child or post-turn pending control requests must surface even when activity_state is IDLE")
+	}, nil, nil), "child or post-turn pending control requests must surface even when activity_state is IDLE")
 	assert.Equal(t, "error", tabAttentionReason(tabDetail{
 		State: "idle",
 		Agent: &leapmuxv1.AgentInfo{Status: leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED},
-	}, nil))
+	}, nil, nil))
 	assert.Equal(t, "error", tabAttentionReason(tabDetail{
 		State:    "startup_failed",
 		Terminal: &leapmuxv1.TerminalInfo{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED},
-	}, nil))
+	}, nil, nil))
 	assert.Equal(t, "exited", tabAttentionReason(tabDetail{
 		State:    "exited",
 		Terminal: &leapmuxv1.TerminalInfo{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
-	}, nil))
+	}, nil, nil))
 	assert.Equal(t, "", tabAttentionReason(tabDetail{
 		State: "idle",
 		Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
-	}, nil))
+	}, nil, nil))
 	assert.Equal(t, "", tabAttentionReason(tabDetail{
 		State: "working",
 		Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING},
-	}, nil))
+	}, nil, nil))
+
+	// Persisted TabAttentionState kinds when unacked (attention_seq > ack_seq).
+	assert.Equal(t, "error", tabAttentionReason(tabDetail{State: "idle"}, nil, &leapmuxv1.TabAttentionState{
+		AttentionSeq: 2, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR,
+	}))
+	assert.Equal(t, "exited", tabAttentionReason(tabDetail{State: "exited"}, nil, &leapmuxv1.TabAttentionState{
+		AttentionSeq: 2, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT,
+	}))
+	assert.Equal(t, "completed", tabAttentionReason(tabDetail{State: "idle"}, nil, &leapmuxv1.TabAttentionState{
+		AttentionSeq: 2, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED,
+	}))
+	assert.Equal(t, "activity", tabAttentionReason(tabDetail{State: "ready"}, nil, &leapmuxv1.TabAttentionState{
+		AttentionSeq: 2, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ACTIVITY,
+	}))
+	assert.Equal(t, "", tabAttentionReason(tabDetail{State: "idle"}, nil, &leapmuxv1.TabAttentionState{
+		AttentionSeq: 2, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_UNSPECIFIED,
+	}))
+
+	// Acked persisted state (attention_seq <= ack_seq) suppresses exited and
+	// startup-failed fallback reasons, while live pending requests still win.
+	assert.Equal(t, "", tabAttentionReason(tabDetail{
+		State:    "exited",
+		Terminal: &leapmuxv1.TerminalInfo{Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
+	}, nil, &leapmuxv1.TabAttentionState{
+		AttentionSeq: 3, AckSeq: 3, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT,
+	}), "acked persisted attention must suppress exited terminal fallback")
+	assert.Equal(t, "", tabAttentionReason(tabDetail{
+		State: "idle",
+		Agent: &leapmuxv1.AgentInfo{Status: leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED},
+	}, nil, &leapmuxv1.TabAttentionState{
+		AttentionSeq: 3, AckSeq: 3, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR,
+	}), "acked persisted attention must suppress startup-failed fallback")
+	assert.Equal(t, "request", tabAttentionReason(tabDetail{
+		State: "waiting_for_user",
+		Agent: &leapmuxv1.AgentInfo{ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER},
+	}, []string{"req-1"}, &leapmuxv1.TabAttentionState{
+		AttentionSeq: 3, AckSeq: 3, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED,
+	}), "live pending requests must override acked attention")
+
 	assert.Less(t, attentionTier("request"), attentionTier("error"))
 	assert.Less(t, attentionTier("error"), attentionTier("exited"))
+	assert.Less(t, attentionTier("exited"), attentionTier("completed"))
+	assert.Less(t, attentionTier("completed"), attentionTier("activity"))
+	assert.Less(t, attentionTier("activity"), attentionTier(""))
+}
+
+type tabAttentionTestWorker struct {
+	workerName       string
+	agents           []*leapmuxv1.AgentInfo
+	terminals        []*leapmuxv1.TerminalInfo
+	controlRequests  map[string][]*leapmuxv1.AgentControlRequest
+	attentionItems   []*leapmuxv1.TabAttentionState
+	listAttentionErr codes.Code
+
+	mu              sync.Mutex
+	attentionReqIDs [][]string
+}
+
+func (w *tabAttentionTestWorker) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure:
+		writeProtoResponse(rw, &leapmuxv1.GetWorkerSystemInfoResponse{Name: w.workerName})
+	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
+		writeProtoResponse(rw, &leapmuxv1.ListAgentsResponse{Agents: w.agents})
+	case leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure:
+		var in leapmuxv1.ListControlRequestsRequest
+		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+			_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.ListControlRequestsResponse{Requests: w.controlRequests[in.GetAgentId()]})
+	case leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure:
+		writeProtoResponse(rw, &leapmuxv1.ListTerminalsResponse{Terminals: w.terminals})
+	case leapmuxv1connect.WorkerPrivateServiceListTabAttentionProcedure:
+		var in leapmuxv1.ListTabAttentionRequest
+		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+			_ = rw.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		w.mu.Lock()
+		w.attentionReqIDs = append(w.attentionReqIDs, append([]string(nil), in.GetTabIds()...))
+		w.mu.Unlock()
+		if w.listAttentionErr != codes.OK {
+			_ = rw.SendError(int32(w.listAttentionErr), "list tab attention failed")
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.ListTabAttentionResponse{Items: w.attentionItems})
+	default:
+		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
+	}
+}
+
+func TestTabListAttention_PersistedAttentionAckedSuppressionAndBestEffortDegradation(t *testing.T) {
+	t.Run("persisted attention, priority ordering, and acked suppression", func(t *testing.T) {
+		agReq := fullTestID("ag-req")
+		agErr := fullTestID("ag-err")
+		agComp := fullTestID("ag-comp")
+		tmExitUnacked := fullTestID("tm-exit-new")
+		tmExitAcked := fullTestID("tm-exit-ack")
+		tmActivity := fullTestID("tm-act")
+
+		hub := &recordingHub{
+			tabs: []*leapmuxv1.WorkspaceTab{
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: tmActivity, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agComp, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: tmExitAcked, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: tmExitUnacked, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+			},
+		}
+		worker := &tabAttentionTestWorker{
+			workerName: "devbox",
+			agents: []*leapmuxv1.AgentInfo{
+				{Id: agReq, Title: "Needs Approval", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER, PendingControlRequests: 1},
+				{Id: agErr, Title: "Errored Agent", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+				{Id: agComp, Title: "Finished Turn", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+			},
+			terminals: []*leapmuxv1.TerminalInfo{
+				{TerminalId: tmActivity, Title: "Bell Term", Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY},
+				{TerminalId: tmExitAcked, Title: "Acked Exit", Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
+				{TerminalId: tmExitUnacked, Title: "Fresh Exit", Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
+			},
+			controlRequests: map[string][]*leapmuxv1.AgentControlRequest{
+				agReq: {{RequestId: "r-1", ClaimToken: "claim-12345678"}},
+			},
+			attentionItems: []*leapmuxv1.TabAttentionState{
+				// Acked row on agReq must not hide its live pending control request.
+				{Tab: &leapmuxv1.TabIdent{TabId: agReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 1, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED},
+				{Tab: &leapmuxv1.TabIdent{TabId: agErr, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 2, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR},
+				{Tab: &leapmuxv1.TabIdent{TabId: agComp, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, AttentionSeq: 3, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED},
+				{Tab: &leapmuxv1.TabIdent{TabId: tmExitUnacked, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}, AttentionSeq: 4, AckSeq: 3, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT},
+				{Tab: &leapmuxv1.TabIdent{TabId: tmExitAcked, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}, AttentionSeq: 5, AckSeq: 5, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT},
+				{Tab: &leapmuxv1.TabIdent{TabId: tmActivity, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}, AttentionSeq: 2, AckSeq: 0, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ACTIVITY},
+			},
+		}
+		startSpawnIPC(t, hub, worker)
+
+		data := runControl(t, "tab", "list", "--attention").Data(t)
+		rawTabs, ok := data["tabs"].([]any)
+		require.True(t, ok)
+		require.Len(t, rawTabs, 5, "acked exited terminal must be suppressed")
+
+		var gotOrder [][2]string
+		for _, item := range rawTabs {
+			row := item.(map[string]any)
+			gotOrder = append(gotOrder, [2]string{row["id"].(string), row["attention_reason"].(string)})
+		}
+		assert.Equal(t, [][2]string{
+			{agReq, "request"},
+			{agErr, "error"},
+			{tmExitUnacked, "exited"},
+			{agComp, "completed"},
+			{tmActivity, "activity"},
+		}, gotOrder)
+		assert.Equal(t, []any{cli.ShortID("claim-12345678")}, rawTabs[0].(map[string]any)["pending_requests"])
+
+		worker.mu.Lock()
+		require.Len(t, worker.attentionReqIDs, 1)
+		assert.ElementsMatch(t, []string{agReq, agErr, agComp, tmActivity, tmExitAcked, tmExitUnacked}, worker.attentionReqIDs[0])
+		worker.mu.Unlock()
+	})
+
+	t.Run("best-effort degradation when ListTabAttention fails", func(t *testing.T) {
+		agReq := fullTestID("ag-req-deg")
+		agFailed := fullTestID("ag-fail-deg")
+		agIdle := fullTestID("ag-idle-deg")
+		tmExited := fullTestID("tm-exit-deg")
+
+		hub := &recordingHub{
+			tabs: []*leapmuxv1.WorkspaceTab{
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: tmExited, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agIdle, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agFailed, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+				{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agReq, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+			},
+		}
+		worker := &tabAttentionTestWorker{
+			workerName:       "devbox",
+			listAttentionErr: codes.Unavailable,
+			agents: []*leapmuxv1.AgentInfo{
+				{Id: agReq, Title: "Waiting", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER},
+				{Id: agFailed, Title: "Broken", Status: leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED},
+				{Id: agIdle, Title: "Quiet", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+			},
+			terminals: []*leapmuxv1.TerminalInfo{
+				{TerminalId: tmExited, Title: "Exited", Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED},
+			},
+		}
+		startSpawnIPC(t, hub, worker)
+
+		data := runControl(t, "tab", "list", "--attention").Data(t)
+		rawTabs, ok := data["tabs"].([]any)
+		require.True(t, ok)
+		require.Len(t, rawTabs, 3)
+
+		var gotOrder [][2]string
+		for _, item := range rawTabs {
+			row := item.(map[string]any)
+			gotOrder = append(gotOrder, [2]string{row["id"].(string), row["attention_reason"].(string)})
+		}
+		assert.Equal(t, [][2]string{
+			{agReq, "request"},
+			{agFailed, "error"},
+			{tmExited, "exited"},
+		}, gotOrder)
+	})
 }

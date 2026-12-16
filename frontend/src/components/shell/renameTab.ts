@@ -1,10 +1,12 @@
+import type { WorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
 import type { Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabView } from '~/stores/tabView'
-import { workerAgent, workerTerminal } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { storageAccountId } from '~/lib/browserStorage'
 import { cleanName } from '~/lib/validate'
+import { workerMetaSync } from '~/lib/workerMetaSync'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 
 /**
@@ -16,11 +18,13 @@ import { tabDisplayLabel } from '~/stores/tab.helpers'
 export interface RenameTabDeps {
   view: Pick<TabView, 'getAgentTab' | 'getTerminalTab'>
   metadata: Pick<TabMetadataStore, 'patch'>
+  /** Optional `worker-meta` SyncEngine registry (defaults to shared `workerMetaSync`). */
+  metaSync?: WorkerMetaSyncRegistry
 }
 
 /**
- * Applies a user-typed tab title: cleans it, patches the local metadata, and
- * tells the worker.
+ * Applies a user-typed tab title: cleans it and routes the mutation through the
+ * Worker's `worker-meta` `SyncEngine`.
  *
  * This is the ONE client-side write point for a tab title, so the tab strip and
  * the sidebar tree cannot rename a tab two different ways. Both used to inline
@@ -30,23 +34,22 @@ export interface RenameTabDeps {
  *
  * `cleanName` is the same rule the worker applies at `RenameAgent` and
  * `RenameTerminal` (see `testdata/title_cleaning_conformance.json`), so
- * the optimistic patch below holds exactly what the worker stores. Sending the
+ * the speculative overlay holds exactly what the worker stores. Sending the
  * raw string instead left the tab showing a 400-byte title the worker had cut
  * to 128, with no error to say so.
  *
- * Both replies now carry a `title` field holding what the worker stored, and
- * this module deliberately ignores it. The patch has to land BEFORE the round
- * trip, so the local rule is required either way; reading the reply could only
- * add a second, later patch. That later patch would undo a rename the user
- * typed before the first reply arrived, because it would restore the older
- * title. It would also correct nothing, because the shared conformance fixture
- * pins the two rules to the same answer. The field is for a client with no
- * local copy of the rule: the control CLI prints it, and a script reads it.
+ * Routing through `workerMetaSync.engineFor(workerId)` tags every `RenameAgent`
+ * and `RenameTerminal` call with `clientId: laneClientId('worker-meta')` and a
+ * monotonic `clientSeq`. `tabView` overlays the pending title at 0 ms (and
+ * masks `ptyTitle` for terminals while pending), stale Option 1b echoes stay
+ * masked until `ackedClientSeq` catches up, `tabMetadata` / IndexedDB only
+ * persists once the RPC commits, and a rejection drops the overlay
+ * automatically with no manual rollback.
  *
  * Two titles are dropped rather than sent:
  *
  * - One that cleaning empties. The worker keeps the current title for it, so
- *   patching the metadata would put the tab out of step with the row.
+ *   sending or overlaying it would put the tab out of step with the row.
  * - One that equals the label the tab already shows, which is what a commit
  *   after an untouched edit produces.
  */
@@ -55,22 +58,41 @@ export function renameTab(deps: RenameTabDeps, tab: Tab, typed: string): void {
   if (!title || title === tabDisplayLabel(tab))
     return
 
+  const metaSync = deps.metaSync ?? workerMetaSync
+  const account = storageAccountId()
+
   if (tab.type === TabType.AGENT) {
-    deps.metadata.patch(tab.id, { title })
     const workerId = deps.view.getAgentTab(tab.id)?.workerId ?? ''
-    workerAgent.renameAgent(workerId, { agentId: tab.id, title }).catch((err) => {
-      showWarnToast('Failed to rename agent', err)
+    if (!workerId)
+      return
+    const engine = metaSync.engineFor(workerId)
+    void engine.commit({ kind: 'renameAgent', agentId: tab.id, title }).then((outcome) => {
+      if (storageAccountId() !== account)
+        return
+      if (outcome.kind === 'committed') {
+        deps.metadata.patch(tab.id, { title: outcome.value || title })
+        return
+      }
+      showWarnToast('Failed to rename agent', outcome.reason)
     })
     return
   }
 
   if (tab.type === TabType.TERMINAL) {
-    // Clearing ptyTitle lets a manual rename stick: TitleChanged only patches
-    // ptyTitle, and tabDisplayLabel prefers title.
-    deps.metadata.patch(tab.id, { title, ptyTitle: '' })
     const workerId = deps.view.getTerminalTab(tab.id)?.workerId ?? ''
-    workerTerminal.renameTerminal(workerId, { terminalId: tab.id, title }).catch((err) => {
-      showWarnToast('Failed to rename terminal', err)
+    if (!workerId)
+      return
+    const engine = metaSync.engineFor(workerId)
+    void engine.commit({ kind: 'renameTerminal', terminalId: tab.id, title }).then((outcome) => {
+      if (storageAccountId() !== account)
+        return
+      if (outcome.kind === 'committed') {
+        // Clearing ptyTitle lets a manual rename stick: TitleChanged only
+        // patches ptyTitle, and tabDisplayLabel prefers title.
+        deps.metadata.patch(tab.id, { title: outcome.value || title, ptyTitle: '' })
+        return
+      }
+      showWarnToast('Failed to rename terminal', outcome.reason)
     })
   }
 

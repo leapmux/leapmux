@@ -28,10 +28,10 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
 	"github.com/leapmux/leapmux/internal/hub/cleanup"
 	"github.com/leapmux/leapmux/internal/hub/config"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/frontend"
 	"github.com/leapmux/leapmux/internal/hub/httpsec"
 	"github.com/leapmux/leapmux/internal/hub/keystore"
+	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/listenset"
 	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/notifier"
@@ -44,6 +44,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/settingsregistry"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/storeopen"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/hub/usernames"
 	hubwebauthn "github.com/leapmux/leapmux/internal/hub/webauthn"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
@@ -114,10 +115,6 @@ func ensureDatabaseHasNoEncryptedData(ctx context.Context, cfg *config.Config, k
 	return nil
 }
 
-// crdtShutdownTimeout caps the CRDT registry's drain, both on a construction
-// failure and on runtime shutdown -- one constant so the two paths cannot drift.
-const crdtShutdownTimeout = 10 * time.Second
-
 // handlerGrace is how long the server gives in-flight HTTP handlers to finish on
 // their own once shutdown begins, before it cancels their shared base context to
 // force unwinding. It must stay strictly below httpDrainTimeout (asserted in
@@ -137,27 +134,21 @@ const httpDrainTimeout = 10 * time.Second
 // surface. Per MESSAGE, not per stream -- see connecthttp.WithReadMaxBytes.
 // The budget is stated here rather than inherited, because connect v2's
 // own default is 4 MiB per message where v1 allowed any size: leaving it to
-// the default would move this number silently on a library upgrade. Without
-// a cap the hub buffers an authenticated SubmitOps body whole before the
-// handler ever sees it, and then applies it on that user's SINGLE-WRITER
-// manager goroutine, so one oversized batch serializes every other tab's
-// submits behind its own unmarshal + validate.
+// the default would move this number silently on a library upgrade.
 //
-// Sized from crdt.MaxResumeDeltaBytes, the budget a resume may read back out of
-// the journal, rather than from a round number: a batch bigger than that is one
-// whose OWN later resume is guaranteed to exceed the budget and force that client
-// onto a full snapshot, so accepting it buys nothing. It is far above any
-// ordinary layout batch on this surface. Worker inventories and encrypted
-// channel messages use the read limits of their own WebSocket routes.
+// Sized from contracts.MaxMessageSize so inbound Connect requests share the
+// same upper bound as /ws/userevents snapshots while preventing unbounded
+// memory buffering before unmarshal. Worker inventories and encrypted channel
+// messages use the read limits of their own WebSocket routes.
 //
 // READS only; mountConnect deliberately caps no response (no
-// connecthttp.WithSendMaxBytes), because GetMaterialized legitimately returns a multi-MB snapshot for a large
-// account.
+// connecthttp.WithSendMaxBytes), because GetLayoutSnapshot legitimately returns
+// a multi-MB snapshot for a large account.
 //
 // A constant rather than a setting. There is no operator-facing knob for it,
 // and max_message_size is a different layer and must not be reused: see
 // https://github.com/leapmux/leapmux/issues/554
-const maxConnectRequestBytes = crdt.MaxResumeDeltaBytes
+const maxConnectRequestBytes = contracts.MaxMessageSize
 
 // mountConnect mounts the hub's Connect services on mux with the
 // request-size cap applied.
@@ -334,15 +325,15 @@ type Server struct {
 	// backgroundLoops holds the stopped-channels of every periodic loop Serve
 	// started, so the shutdown joins a pass in flight before the store
 	// closes. The early SeedCursor failure path starts none.
-	backgroundLoops     []<-chan struct{}
-	lifecycleSweepClock quartz.Clock
-	authContexts        *auth.AuthContextRegistry
-	workerMgr           *workermgr.Manager
-	workerConnector     *service.WorkerConnectorService
-	authService         *service.AuthService
-	workspaceSvc        *service.WorkspaceService
-	crdtRegistry        *crdt.Registry
-	revocationWatcher   runtimeLeaseWatcher
+	backgroundLoops   []<-chan struct{}
+	authContexts      *auth.AuthContextRegistry
+	workerMgr         *workermgr.Manager
+	workerConnector   *service.WorkerConnectorService
+	authService       *service.AuthService
+	workspaceSvc      *service.WorkspaceService
+	broadcaster       syncbus.SyncBroadcaster
+	layoutEngine      *layout.Engine
+	revocationWatcher runtimeLeaseWatcher
 	// workerEffects runs the out-of-database half of a worker's removal, for
 	// the per-user and admin surfaces, the user-deletion cascade and
 	// RetireLocalWorker.
@@ -579,6 +570,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	}
 
 	shutdownCh := make(chan struct{})
+	ready := make(chan struct{})
 	leaseHeld := make(chan struct{})
 	webSockets := &drain.Gate{}
 
@@ -766,40 +758,33 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// Both mint surfaces and shutdown share one notice owner.
 	credentialNotices := service.NewCredentialNotices(mailSender, mailRenderer)
 
-	// Per-user CRDT manager registry. The factory constructs a fully
-	// bootstrapped manager (state loaded from disk, ops replayed) on
-	// first reference per user. Lifecycle outbox / regular submits
-	// route through the same registry. Built early so it can be
-	// passed by constructor to every service that drives it (no
-	// post-construction injection or initialization-order hazards).
+	// Stateless SQL-backed layout engine and post-commit sync broadcaster.
+	// Built early so every service receives them by constructor.
 	hubClock := quartz.NewReal()
-	crdtJournal := service.NewCRDTJournalWithClock(st, hubClock)
-	crdtAuth := service.NewCRDTAuthChecker(st)
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	acquired.broadcaster = broadcaster
+	layoutAuth := service.NewLayoutAuthChecker(st)
 	// wMgr is already built above, so the nudger can be constructed here and
-	// handed to every manager -- no post-construction injection.
+	// handed to the layout engine -- no post-construction injection.
 	reconcileNudger := service.NewReconcileNudger(wMgr, slog.Default())
-	crdtRegistry := crdt.NewRegistry(func(ctx context.Context, owner userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(owner, crdtJournal, crdtAuth, slog.Default(), func() time.Time { return hubClock.Now() },
-			crdt.WithReconcileNudger(reconcileNudger))
-		if err := mgr.Bootstrap(ctx); err != nil {
-			return nil, err
-		}
-		return mgr, nil
-	}, slog.Default(), crdt.WithLifecycleOutbox(service.NewLifecycleOutboxReader(st)))
-	acquired.crdtRegistry = crdtRegistry
+	layoutEngine := layout.NewEngine(st, broadcaster, layoutAuth,
+		layout.WithClock(func() time.Time { return hubClock.Now() }),
+		layout.WithReconcileNudger(reconcileNudger),
+	)
+	acquired.layoutEngine = layoutEngine
 
 	// A deletion the notifier completes tells the owner's /ws/userevents
 	// subscribers that its worker list changed.
 	notifierSvc := notifier.New(wMgr, pendingReqs, apiTimeout)
 
-	// One delegation-scope cache shared by SubmitOps (resolve) and worker
-	// deregistration (evict); see auth.DelegationScopeCache.
+	// One delegation-scope cache shared by ExecuteLayoutCommands (resolve) and
+	// worker deregistration (evict); see auth.DelegationScopeCache.
 	scopeCache := auth.NewDelegationScopeCache(st)
 	// The post-deregister effects, shared by the per-user and admin surfaces,
 	// the user-deletion cascade and Server.RetireLocalWorker -- so a worker
 	// torn down by any of the four is told to stop, loses its memoized
 	// delegation scope, and leaves its owner's client informed.
-	workerEffects := service.NewWorkerDeregisterEffects(scopeCache, notifierSvc, crdtRegistry.BroadcastWorkersChanged)
+	workerEffects := service.NewWorkerDeregisterEffects(scopeCache, notifierSvc, broadcaster)
 	hubAuthorityID, err := settings.EnsureHubAuthority(context.Background(), st.Settings())
 	if err != nil {
 		return nil, acquired.close(err)
@@ -812,7 +797,8 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		ChannelManager:    cMgr,
 		PendingRequests:   pendingReqs,
 		Notifier:          notifierSvc,
-		Registry:          crdtRegistry,
+		LayoutEngine:      layoutEngine,
+		Broadcaster:       broadcaster,
 		QueuePool:         workerQueuePool,
 		Clock:             hubClock,
 		DeregisterEffects: workerEffects,
@@ -918,6 +904,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		Config:              cfg,
 		Settings:            setMgr,
 		Lifecycle:           lifecycle,
+		Broadcaster:         broadcaster,
 		OAuthStates:         oauthStates,
 		PendingOAuthSignups: pendingSignups,
 	})
@@ -940,6 +927,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		Notices:              credentialNotices,
 		ServingCtx:           servingCtx,
 		DeviceAuthorizations: deviceAuths,
+		Broadcaster:          broadcaster,
 	})
 	oauthServer.RegisterRoutes(mux)
 
@@ -962,6 +950,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		Renderer:             mailRenderer,
 		WebAuthnSessions:     webauthnSessions,
 		DeviceAuthorizations: deviceAuths,
+		Broadcaster:          broadcaster,
 	})
 	leapmuxv1connect.RegisterUserServiceHandler(connectServer, userSvc)
 
@@ -1029,7 +1018,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	})
 	leapmuxv1connect.RegisterAdminNetworkServiceHandler(connectServer, adminNetworkSvc)
 
-	adminSettingsSvc := service.NewAdminSettingsService(setMgr, cfg, st)
+	adminSettingsSvc := service.NewAdminSettingsService(setMgr, cfg, st).WithBroadcaster(broadcaster)
 	leapmuxv1connect.RegisterAdminSettingsServiceHandler(connectServer, adminSettingsSvc)
 
 	bridgeListener := newPipeListener()
@@ -1042,6 +1031,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		Lifecycle:     lifecycle,
 		WorkerEffects: workerEffects,
 		Notices:       credentialNotices,
+		Broadcaster:   broadcaster,
 	})
 	leapmuxv1connect.RegisterAdminUserServiceHandler(connectServer, adminUserSvc)
 
@@ -1056,28 +1046,25 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// and the ownership rule -- not a role -- decides what each caller sees.
 	// The two verbs that do need an administrator (a hub-wide registration and
 	// a vouch) say so in their own handlers.
-	appSvc := service.NewAppService(st, setMgr, tokenValidator, lifecycle, deviceAuths)
+	appSvc := service.NewAppService(st, setMgr, tokenValidator, lifecycle, deviceAuths).WithBroadcaster(broadcaster)
 	leapmuxv1connect.RegisterAppServiceHandler(connectServer, appSvc)
 
-	sectionSvc := service.NewSectionService(st)
+	sectionSvc := service.NewSectionService(st).WithBroadcaster(broadcaster)
 	leapmuxv1connect.RegisterSectionServiceHandler(connectServer, sectionSvc)
 
-	workspaceSvc := service.NewWorkspaceService(st, crdtRegistry, reconcileNudger)
+	workspaceSvc := service.NewWorkspaceService(st, reconcileNudger).WithBroadcaster(broadcaster)
 	leapmuxv1connect.RegisterWorkspaceServiceHandler(connectServer, workspaceSvc)
 
-	crdtSvc := service.NewCRDTService(st, crdtRegistry, slog.Default(), scopeCache)
-	leapmuxv1connect.RegisterUserCRDTHandler(connectServer, crdtSvc)
+	layoutSvc := service.NewLayoutService(st, layoutEngine, slog.Default(), scopeCache)
+	leapmuxv1connect.RegisterLayoutServiceHandler(connectServer, layoutSvc)
 
-	// WebSocket endpoint for the CRDT event stream. Frontend opens a
-	// single `/ws/userevents?workspace_ids=...` connection per session
-	// and reads length-prefixed `WatchUserEvent` proto frames. This is
-	// the sole transport for user-event subscriptions — the UserCRDT
-	// ConnectRPC service exposes unary calls only (SubmitOps,
-	// UpdatePresence). The WS path bypasses HTTP/1.1 chunked-stream
-	// buffering hazards (some proxies / Tauri's buffered fetch) that
-	// motivated retiring the streaming RPC.
-	userEventsHandler := service.NewUserEventsHandler(st, hasher, crdtRegistry, authContexts, soloUser, secureCookies, userEventsQueuePool).
-		WithTokenValidator(tokenValidator)
+	// WebSocket endpoint for unified Hub state synchronization. Frontend opens
+	// a single `/ws/userevents` connection per session and reads length-prefixed
+	// `WatchUserEvent` proto frames (`UserSyncBootstrap`, `UserSyncDelta`,
+	// `PresenceUpdate`, `ReadLayoutEventsResponse`, `AccountStateChanged`).
+	userEventsHandler := service.NewUserEventsHandler(st, hasher, broadcaster, layoutEngine, authContexts, soloUser, secureCookies, userEventsQueuePool).
+		WithTokenValidator(tokenValidator).
+		WithWorkerSnapshotter(mgmtSvc.SnapshotWorkers)
 	mux.Handle(contracts.WSRouteUserEvents, trackWebSocket(webSockets, userEventsHandler))
 
 	// Every registered Connect procedure, mounted once, with the shared
@@ -1094,6 +1081,10 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// identity so `leapmux control version` can report both CLI and
 	// hub versions without needing an authenticated session.
 	mux.HandleFunc("/version", versionHandler)
+
+	// Unauthenticated Kubernetes-style liveness and readiness probes.
+	mux.HandleFunc("/livez", livezHandler)
+	mux.HandleFunc("/readyz", readyzHandler(ready, shutdownCh, st))
 
 	// Frontend handler.
 	frontendHandler, csp, frontendErr := resolveFrontend(so.frontendHandler, cfg.DevFrontend)
@@ -1293,12 +1284,13 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		workerConnector:   connectorSvc,
 		authService:       authSvc,
 		workspaceSvc:      workspaceSvc,
-		crdtRegistry:      crdtRegistry,
+		broadcaster:       broadcaster,
+		layoutEngine:      layoutEngine,
 		revocationWatcher: revWatcher,
 		workerEffects:     workerEffects,
 		directory:         directory,
 		shutdownDeadline:  shutdownDeadline,
-		ready:             make(chan struct{}),
+		ready:             ready,
 	}
 	// The lease is the Server's now; a failure below this point goes
 	// through Serve's teardown, not the construction close.
@@ -1416,16 +1408,36 @@ func (s *Server) RegisterWorker(ctx context.Context, registeredBy string, keys *
 	if !ok {
 		return nil, errors.New("register worker: registeredBy is required")
 	}
-	if err := s.store.RunInUserAuthTransaction(ctx, registrantUID, func(tx store.Store) error {
-		return tx.Workers().Create(ctx, store.CreateWorkerParams{
-			ID:             workerID,
-			AuthTokenHash:  s.hasher.Hash(authToken),
-			RegisteredBy:   registrantUID,
-			AutoRegistered: true,
-			PublicKeys:     store.WorkerPublicKeysFromProto(keys),
+	var rev uint64
+	if err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		// Acquire user_sync_heads before users (RunInUserAuthTransaction) to
+		// preserve strict global lock ordering across Hub services.
+		nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, registrantUID)
+		if err != nil {
+			return fmt.Errorf("bump user sync rev: %w", err)
+		}
+		return tx.RunInUserAuthTransaction(ctx, registrantUID, func(tx store.Store) error {
+			if err := tx.Workers().Create(ctx, store.CreateWorkerParams{
+				ID:             workerID,
+				AuthTokenHash:  s.hasher.Hash(authToken),
+				RegisteredBy:   registrantUID,
+				AutoRegistered: true,
+				PublicKeys:     store.WorkerPublicKeysFromProto(keys),
+			}); err != nil {
+				return err
+			}
+			rev = nextRev
+			return nil
 		})
 	}); err != nil {
 		return nil, fmt.Errorf("create worker: %w", err)
+	}
+
+	if s.broadcaster != nil {
+		s.broadcaster.Publish(registrantUID, syncbus.Notification{
+			Rev:     rev,
+			Domains: syncbus.DomainWorkers,
+		})
 	}
 
 	return &WorkerCredentials{
@@ -1528,10 +1540,20 @@ func (s *Server) RetireLocalWorker(ctx context.Context, workerID string) error {
 	if !w.AutoRegistered {
 		return fmt.Errorf("retire local worker %s: %w", workerID, ErrNotAutoRegistered)
 	}
-	if err := s.store.Workers().MarkDeleted(ctx, workerID); err != nil {
+	var rev uint64
+	if err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		if ownerUID, ok := userid.New(w.RegisteredBy); ok {
+			nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, ownerUID)
+			if err != nil {
+				return err
+			}
+			rev = nextRev
+		}
+		return tx.Workers().MarkDeleted(ctx, workerID)
+	}); err != nil {
 		return fmt.Errorf("retire local worker %s: %w", workerID, err)
 	}
-	s.workerEffects.Apply(ctx, workerID, w.RegisteredBy)
+	s.workerEffects.ApplyWithRev(ctx, workerID, w.RegisteredBy, rev)
 	return nil
 }
 
@@ -1584,8 +1606,9 @@ func (s *Server) Serve(ctx context.Context) error {
 		// as well, so the shutdown deadline limits its waits too.
 		s.shutdownDeadline.Start()
 		s.cancelServing()
+		s.broadcaster.Close()
 		s.authContexts.Stop()
-		s.crdtRegistry.Shutdown(s.shutdownDeadline.Cap(crdtShutdownTimeout))
+		s.layoutEngine.Close()
 		watcherCloseCtx, cancelWatcherClose := context.WithTimeout(context.Background(), s.shutdownDeadline.Cap(10*time.Second))
 		watcherCloseErr := s.revocationWatcher.Close(watcherCloseCtx)
 		cancelWatcherClose()
@@ -1617,8 +1640,6 @@ func (s *Server) Serve(ctx context.Context) error {
 	// ceremony state.
 	s.backgroundLoops = append(s.backgroundLoops,
 		cleanup.StartLoop(serveCtx, s.store),
-		periodic.Start(serveCtx, periodic.Schedule{Interval: 30 * time.Second, Clock: s.lifecycleSweepClock},
-			service.NewWorkspaceLifecycleSweep(s.store.LifecycleOutbox(), s.crdtRegistry, 64, slog.Default())),
 		periodic.Start(serveCtx, periodic.Schedule{
 			Interval:     5 * time.Minute,
 			SkipFirstRun: true,
@@ -1628,6 +1649,7 @@ func (s *Server) Serve(ctx context.Context) error {
 			s.pendingSignups.DeleteExpired(now)
 			s.webauthnSessions.DeleteExpired(now)
 			s.deviceAuths.DeleteExpired(now)
+			s.layoutEngine.Presence().SweepInactive(now.Add(-layout.PresenceClearGrace))
 		}),
 	)
 
@@ -1643,8 +1665,9 @@ func (s *Server) Serve(ctx context.Context) error {
 	// in-memory caches and channelmgr without IPC. Seed past events that
 	// predate this process so the first sweep only handles fresh work.
 	// WithoutCancel: renewal must keep running through the whole drain. A
-	// lease that stops renewing when shutdown begins lapses while the CRDT
-	// drain still writes. Watcher.Close ends the loop on every teardown path.
+	// lease that stops renewing when shutdown begins lapses while in-flight
+	// shutdown drains still write. Watcher.Close ends the loop on every
+	// teardown path.
 	s.revocationWatcher.StartLoop(context.WithoutCancel(serveCtx))
 
 	shutdownDone := make(chan serverTeardownErrors, 1)
@@ -1659,6 +1682,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		// 1. Reject all new RPCs and stop background tasks.
 		close(s.shutdownCh)
 		s.webSockets.Close(nil)
+		s.broadcaster.Close()
 		s.authContexts.Stop()
 
 		// 2. Notify connected workers to delay reconnection, then end their
@@ -1830,9 +1854,8 @@ func (s *Server) Serve(ctx context.Context) error {
 	// ends here, so none of it reads the store the steps below close.
 	s.cancelServing()
 
-	// 6. Stop CRDT lifecycle drains and managers while their journal store is
-	// still available.
-	s.crdtRegistry.Shutdown(s.shutdownDeadline.Cap(crdtShutdownTimeout))
+	// 6. Release ephemeral layout presence timers.
+	s.layoutEngine.Close()
 
 	// 7. Stop the watcher before removing its durable cursor, then close the
 	// store. A context with a deadline stops a broken backend from hanging shutdown.
@@ -1956,11 +1979,9 @@ func (e serverTeardownErrors) finalize() error {
 // sites below it; the accumulator can only ever describe what was actually
 // acquired. Nil fields are no-ops.
 //
-// It covers EVERY resource NewServer acquires, not just the cheap ones. The two
-// that hold goroutines -- the auth-context registry and the CRDT registry -- were
-// hand-closed at the one failure site that happened to sit below them, which is the
-// same "remember to extend the sites below" trap in miniature: a new acquired.close
-// site added after them would have leaked both.
+// It covers EVERY resource NewServer acquires, not just the cheap ones. The
+// subsystems that hold goroutines or timers -- the auth-context registry,
+// sync broadcaster, and layout engine -- are released here on any failure path.
 type acquiredResources struct {
 	// tcpLns are the base listeners BEFORE the listener set exists to own them.
 	// NewServer clears them and sets listeners at the handover, so the two are
@@ -1973,8 +1994,9 @@ type acquiredResources struct {
 	// A construction that never wrote removes nothing: see removeStateFile.
 	statePath      string
 	store          store.Store
+	broadcaster    syncbus.SyncBroadcaster
 	authContexts   *auth.AuthContextRegistry
-	crdtRegistry   *crdt.Registry
+	layoutEngine   *layout.Engine
 	cancelHandlers context.CancelFunc
 	cancelServing  context.CancelFunc
 	// directory is the data-directory lease the construction owns until
@@ -1990,8 +2012,11 @@ type acquiredResources struct {
 // live state come down before the store they read through, which comes down before
 // the listeners.
 func (r acquiredResources) close(primary error) error {
-	if r.crdtRegistry != nil {
-		r.crdtRegistry.Shutdown(crdtShutdownTimeout)
+	if r.layoutEngine != nil {
+		r.layoutEngine.Close()
+	}
+	if r.broadcaster != nil {
+		r.broadcaster.Close()
 	}
 	if r.authContexts != nil {
 		r.authContexts.Stop()

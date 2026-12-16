@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -23,7 +22,8 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/hub/layout"
+	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
@@ -37,166 +37,119 @@ import (
 // The logger is process-global, so concurrent tests could add unrelated
 // lines to the captured output. Other tests in this file may run in parallel.
 
-// tabSyncJournal is a minimal crdt.Journal that records, per user, the
-// tab ids every committed batch tombstoned. The worker tab-sync tests
-// assert tenancy by reading it: a tombstone that lands in the wrong
-// user's journal is exactly the cross-tenant bug under test.
-type tabSyncJournal struct {
-	publications map[string]*crdt.PublicationReceipt
-	mu           sync.Mutex
-	byUser       map[string][]string
-	batchIDs     []string
-	commitErr    error
+type inventoryTestEnv struct {
+	st          store.Store
+	engine      *layout.Engine
+	aliceID     userid.UserID
+	bobID       userid.UserID
+	aliceWS     string
+	bobWS       string
+	workerID    string
+	bobWorkerID string
 }
 
-func newTabSyncJournal() *tabSyncJournal {
-	return &tabSyncJournal{byUser: map[string][]string{}}
-}
-
-func (j *tabSyncJournal) LoadState(context.Context, string) (*leapmuxv1.UserCrdtState, []*leapmuxv1.OpBatch, error) {
-	return nil, nil, nil
-}
-
-func (j *tabSyncJournal) ListBatchesAfter(context.Context, string, *leapmuxv1.HLC, *leapmuxv1.HLC, int, int) ([]crdt.ResumeBatch, []crdt.CorruptRow, error) {
-	return nil, nil, nil
-}
-
-func (j *tabSyncJournal) CommitBatch(_ context.Context, c crdt.CommitBatch) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.commitErr != nil {
-		return j.commitErr
-	}
-	if c.Publication != nil {
-		j.recordPublication(c.UserID, *c.Publication)
-	}
-	j.batchIDs = append(j.batchIDs, c.Batch.GetBatchId())
-	for _, op := range c.Batch.GetOps() {
-		if body, ok := op.GetBody().(*leapmuxv1.CrdtOp_TombstoneTab); ok {
-			j.byUser[c.UserID] = append(j.byUser[c.UserID], body.TombstoneTab.GetTab().GetTabId())
-		}
-	}
-	return nil
-}
-
-func (j *tabSyncJournal) LookupRecentBatchID(context.Context, string, string) (*crdt.RecentBatchRecord, error) {
-	return nil, crdt.ErrNotFound
-}
-
-func (j *tabSyncJournal) CompactBatch(context.Context, crdt.CompactBatch) error { return nil }
-
-func (j *tabSyncJournal) CleanupExpiredRecentBatchIDs(context.Context, string, time.Time, int64) (int64, error) {
-	return 0, nil
-}
-
-func (j *tabSyncJournal) tombstonedTabs(userID string) []string {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return append([]string(nil), j.byUser[userID]...)
-}
-
-func (j *tabSyncJournal) committedBatchIDs() []string {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	return append([]string(nil), j.batchIDs...)
-}
-
-// tabSyncAuth allows every workspace/worker; the tab-sync tests are
-// about which tenant a tombstone is submitted to, not the auth matrix.
-type tabSyncAuth struct{}
-
-func (tabSyncAuth) CanAccessWorkspace(context.Context, string, string) (bool, error) {
-	return true, nil
-}
-func (tabSyncAuth) CanUseWorker(context.Context, string, string) (bool, error) { return true, nil }
-
-// recordingRegistry wraps a real crdt.Registry and records every user
-// id Get was asked for, in call order. It delegates to the wrapped
-// registry so the managers it hands out are genuinely running.
-type recordingRegistry struct {
-	mu         sync.Mutex
-	gotUserIDs []string
-	inner      *crdt.Registry
-	// failFor makes Get fail for one user, standing in for the tenants
-	// Registry.Get genuinely refuses (a blank owner) without needing a
-	// blank-owner row the users(id) FK forbids.
-	failFor string
-}
-
-func (r *recordingRegistry) Get(ctx context.Context, userID string) (*crdt.Manager, error) {
-	r.mu.Lock()
-	r.gotUserIDs = append(r.gotUserIDs, userID)
-	fail := r.failFor != "" && r.failFor == userID
-	r.mu.Unlock()
-	if fail {
-		return nil, fmt.Errorf("no manager for %q", userID)
-	}
-	return r.inner.Get(ctx, userID)
-}
-
-// BroadcastWorkersChanged forwards to the wrapped registry; it records nothing.
-func (r *recordingRegistry) BroadcastWorkersChanged(userID string) {
-	r.inner.BroadcastWorkersChanged(userID)
-}
-
-func (r *recordingRegistry) DrainLifecycle(ctx context.Context, userID string) error {
-	return r.inner.DrainLifecycle(ctx, userID)
-}
-
-func (r *recordingRegistry) seen() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]string(nil), r.gotUserIDs...)
-}
-
-func newRecordingRegistry(t *testing.T, j crdt.Journal) *recordingRegistry {
+func newInventoryTestEnv(t *testing.T) *inventoryTestEnv {
 	t.Helper()
-	inner := crdt.NewRegistry(func(ctx context.Context, userID userid.UserID) (*crdt.Manager, error) {
-		m := crdt.NewManager(userID, j, tabSyncAuth{}, slog.New(slog.DiscardHandler), time.Now)
-		if err := m.Bootstrap(ctx); err != nil {
-			return nil, err
-		}
-		return m, nil
-	}, slog.New(slog.DiscardHandler), crdt.WithManagerIdleTTL(0))
-	t.Cleanup(func() { inner.Shutdown(5 * time.Second) })
-	return &recordingRegistry{inner: inner}
+	st := hubtestutil.OpenTestStore(t)
+	alice := storetest.SeedUser(t, st, "alice")
+	bob := storetest.SeedUser(t, st, "bob")
+	aliceUID := userid.MustNew(alice.ID)
+	bobUID := userid.MustNew(bob.ID)
+	wAlice := storetest.SeedWorker(t, st, alice.ID)
+	wBob := storetest.SeedWorker(t, st, bob.ID)
+	aliceWS := storetest.SeedWorkspace(t, st, alice.ID, "alice-ws")
+	bobWS := storetest.SeedWorkspace(t, st, bob.ID, "bob-ws")
+	for _, item := range []struct {
+		uid userid.UserID
+		ws  string
+	}{{aliceUID, aliceWS}, {bobUID, bobWS}} {
+		require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
+			UserID: item.uid, NodeID: "root-" + item.ws, WorkspaceID: item.ws, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}))
+	}
+	engine := layout.NewEngine(st, nil, NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+	return &inventoryTestEnv{
+		st:          st,
+		engine:      engine,
+		aliceID:     aliceUID,
+		bobID:       bobUID,
+		aliceWS:     aliceWS,
+		bobWS:       bobWS,
+		workerID:    wAlice.ID,
+		bobWorkerID: wBob.ID,
+	}
 }
 
-func seedInventoryTab(t *testing.T, reg *recordingRegistry, owner, tabID string) *crdt.Manager {
+func (e *inventoryTestEnv) seedTab(t *testing.T, owner userid.UserID, wsID, workerID, tabID string, updatedRev uint64) {
 	t.Helper()
-	manager, err := reg.inner.Get(t.Context(), owner)
-	require.NoError(t, err)
-	manager.SeedStateForTest(func(state *leapmuxv1.UserCrdtState) {
-		state.Workspaces["ws"] = &leapmuxv1.WorkspaceContentsRecord{WorkspaceId: "ws", RootNodeId: "root"}
-		state.Nodes["root"] = &leapmuxv1.NodeRecord{NodeId: "root", Kind: &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF}}
-		state.Tabs[tabID] = &leapmuxv1.TabRecord{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TileId: &leapmuxv1.LWWString{Value: "root"}, WorkerId: &leapmuxv1.LWWString{Value: "w1"}, Position: &leapmuxv1.LWWString{Value: "a0"}}
-	})
-	return manager
+	require.NoError(t, e.st.Layout().UpsertTab(t.Context(), store.UpsertLayoutTabParams{
+		UserID: owner, WorkspaceID: wsID, TileID: "root-" + wsID,
+		TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tabID,
+		WorkerID: workerID, Position: "a0", UpdatedRev: updatedRev,
+	}))
 }
 
 func TestWorkerInventorySegments_ReconcilesOnlyOnCompletion(t *testing.T) {
 	t.Parallel()
-	journal := newTabSyncJournal()
-	reg := newRecordingRegistry(t, journal)
-	seedInventoryTab(t, reg, "alice", "present")
-	seedInventoryTab(t, reg, "alice", "stale")
-	seedInventoryTab(t, reg, "bob", "stale")
+	env := newInventoryTestEnv(t)
+	env.seedTab(t, env.aliceID, env.aliceWS, env.workerID, "present", 1)
+	env.seedTab(t, env.aliceID, env.aliceWS, env.workerID, "stale", 1)
+	env.seedTab(t, env.aliceID, env.aliceWS, env.workerID, "moved", 0)
+	env.seedTab(t, env.bobID, env.bobWS, env.bobWorkerID, "stale", 1)
 	svc := &WorkerConnectorService{
 		hasher:       hubtestutil.TestSecretHasher(),
-		crdtRegistry: reg}
-	inventory, err := svc.beginWorkerInventory(t.Context(), "w1", "alice")
+		store:        env.st,
+		layoutEngine: env.engine,
+	}
+	inventory, err := svc.beginWorkerInventory(t.Context(), env.workerID, env.aliceID.String())
 	require.NoError(t, err)
 	var sent atomic.Int32
-	conn := workermgrtest.NewConnWithWrite(t, "w1", func(*leapmuxv1.ConnectResponse) error { sent.Add(1); return nil })
+	conn := workermgrtest.NewConnWithWrite(t, env.workerID, func(*leapmuxv1.ConnectResponse) error { sent.Add(1); return nil })
 	require.NoError(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "", &leapmuxv1.WorkerTabInventory{Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "present"}}}, inventory))
-	require.Empty(t, journal.tombstonedTabs("alice"))
+	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "stale")
+	require.NoError(t, err)
 	require.Zero(t, sent.Load())
-	// This tab was not a candidate when the connection was admitted.
-	seedInventoryTab(t, reg, "alice", "new")
+	// This tab was added after admission; it must not be deleted.
+	env.seedTab(t, env.aliceID, env.aliceWS, env.workerID, "new", 2)
+	// This admission-time candidate was moved after admission, bumping its
+	// updated_rev; it must survive even when omitted from inventory.
+	moveResp, err := env.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{
+		Owner:       env.aliceID,
+		PrincipalID: env.aliceID.String(),
+		ClientID:    "inv-move:layout",
+		Commands: []*leapmuxv1.LayoutCommandEnvelope{{
+			ClientSeq:      1,
+			IdempotencyKey: "move-after-admission",
+			Command: &leapmuxv1.LayoutCommand{
+				Kind: &leapmuxv1.LayoutCommand_MoveTab{
+					MoveTab: &leapmuxv1.MoveTabCommand{
+						Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "moved"},
+						TargetTileId: "root-" + env.aliceWS,
+						Position:     "a1",
+					},
+				},
+			},
+		}},
+	})
+	require.NoError(t, err)
+	require.Len(t, moveResp.GetResults(), 1)
+	require.NotNil(t, moveResp.GetResults()[0].GetCommitted(), moveResp.GetResults()[0])
+	movedAfter, err := env.st.Layout().GetTab(t.Context(), env.aliceID, "moved")
+	require.NoError(t, err)
+	require.Greater(t, movedAfter.UpdatedRev, uint64(0), "MoveTab must advance updated_rev past admission snapshot")
+
 	require.NoError(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "", &leapmuxv1.WorkerTabInventory{Complete: true}, inventory))
-	assert.Equal(t, []string{"stale"}, journal.tombstonedTabs("alice"))
-	assert.Empty(t, journal.tombstonedTabs("bob"))
-	assert.Equal(t, []string{"alice", "alice"}, reg.seen())
+	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "stale")
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "present")
+	require.NoError(t, err)
+	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "new")
+	require.NoError(t, err)
+	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "moved")
+	require.NoError(t, err)
+	_, err = env.st.Layout().GetTab(t.Context(), env.bobID, "stale")
+	require.NoError(t, err)
 	testutil.AssertEventually(t, func() bool { return sent.Load() == 1 })
 	require.Error(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "", &leapmuxv1.WorkerTabInventory{Complete: true}, inventory))
 }
@@ -259,36 +212,36 @@ func TestWorkerInventorySegments_AcceptsEveryDeclaredTabType(t *testing.T) {
 	}
 }
 
-func TestWorkerInventoryAdmission_RefusesMissingOwnerOrManager(t *testing.T) {
+func TestWorkerInventoryAdmission_RefusesMissingOwner(t *testing.T) {
 	t.Parallel()
-	journal := newTabSyncJournal()
-	reg := newRecordingRegistry(t, journal)
-	reg.failFor = "alice"
+	env := newInventoryTestEnv(t)
 	svc := &WorkerConnectorService{
 		hasher:       hubtestutil.TestSecretHasher(),
-		crdtRegistry: reg}
-	_, err := svc.beginWorkerInventory(t.Context(), "w1", "")
+		store:        env.st,
+		layoutEngine: env.engine,
+	}
+	_, err := svc.beginWorkerInventory(t.Context(), env.workerID, "")
 	require.ErrorContains(t, err, "blank registrant")
-	_, err = svc.beginWorkerInventory(t.Context(), "w1", "alice")
-	require.ErrorContains(t, err, "no manager")
-	assert.Empty(t, journal.committedBatchIDs())
 }
 
 func TestWorkerInventorySegments_ForeignIdentityCollisionIsInvisible(t *testing.T) {
 	t.Parallel()
-	journal := newTabSyncJournal()
-	reg := newRecordingRegistry(t, journal)
-	seedInventoryTab(t, reg, "alice", "same")
-	seedInventoryTab(t, reg, "bob", "same")
+	env := newInventoryTestEnv(t)
+	env.seedTab(t, env.aliceID, env.aliceWS, env.workerID, "same", 1)
+	env.seedTab(t, env.bobID, env.bobWS, env.bobWorkerID, "same", 1)
 	svc := &WorkerConnectorService{
 		hasher:       hubtestutil.TestSecretHasher(),
-		crdtRegistry: reg}
-	inventory, err := svc.beginWorkerInventory(t.Context(), "w1", "alice")
+		store:        env.st,
+		layoutEngine: env.engine,
+	}
+	inventory, err := svc.beginWorkerInventory(t.Context(), env.workerID, env.aliceID.String())
 	require.NoError(t, err)
-	conn := workermgrtest.NewConnWithWrite(t, "w1", func(*leapmuxv1.ConnectResponse) error { return nil })
+	conn := workermgrtest.NewConnWithWrite(t, env.workerID, func(*leapmuxv1.ConnectResponse) error { return nil })
 	require.NoError(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "", &leapmuxv1.WorkerTabInventory{Complete: true, Tabs: []*leapmuxv1.TabIdent{{TabId: "same", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}}}, inventory))
-	assert.Empty(t, journal.tombstonedTabs("alice"))
-	assert.Empty(t, journal.tombstonedTabs("bob"))
+	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "same")
+	require.NoError(t, err)
+	_, err = env.st.Layout().GetTab(t.Context(), env.bobID, "same")
+	require.NoError(t, err)
 }
 
 // closeWorkerChannels used to branch on a shutdown channel and skip everything below
@@ -304,7 +257,7 @@ func TestCloseWorkerChannels_ClosesTheWorkersChannels(t *testing.T) {
 		ChannelManager:    cMgr,
 		PendingRequests:   nil,
 		Notifier:          nil,
-		Registry:          nil,
+		LayoutEngine:      nil,
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
@@ -462,7 +415,7 @@ func TestCloseWorkerChannels_IsSilentWhenThereIsNothingToClose(t *testing.T) {
 		ChannelManager:    cMgr,
 		PendingRequests:   nil,
 		Notifier:          nil,
-		Registry:          nil,
+		LayoutEngine:      nil,
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
@@ -596,7 +549,7 @@ func TestNewWorkerConnectorServiceRequiresAQueuePoolAndAClock(t *testing.T) {
 			ChannelManager:    nil,
 			PendingRequests:   nil,
 			Notifier:          nil,
-			Registry:          nil,
+			LayoutEngine:      nil,
 			QueuePool:         nil,
 			Clock:             quartz.NewReal(),
 			DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
@@ -609,7 +562,7 @@ func TestNewWorkerConnectorServiceRequiresAQueuePoolAndAClock(t *testing.T) {
 			ChannelManager:    nil,
 			PendingRequests:   nil,
 			Notifier:          nil,
-			Registry:          nil,
+			LayoutEngine:      nil,
 			QueuePool:         sendq.NewMaxBytesPoolForTest(),
 			Clock:             nil,
 			DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
@@ -792,7 +745,7 @@ func TestOwnerUsername_LogsWhyTheReadEnded(t *testing.T) {
 		ChannelManager:    nil,
 		PendingRequests:   nil,
 		Notifier:          nil,
-		Registry:          nil,
+		LayoutEngine:      nil,
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
@@ -816,7 +769,7 @@ func TestNewWorkerConnectorServiceRequiresDeregisterEffects(t *testing.T) {
 			ChannelManager:    nil,
 			PendingRequests:   nil,
 			Notifier:          nil,
-			Registry:          nil,
+			LayoutEngine:      nil,
 			QueuePool:         sendq.NewMaxBytesPoolForTest(),
 			Clock:             quartz.NewReal(),
 			DeregisterEffects: nil,
@@ -875,98 +828,39 @@ func TestWorkerClosedStream(t *testing.T) {
 	}
 }
 
+type failTxStore struct {
+	store.Store
+	fail atomic.Bool
+}
+
+func (s *failTxStore) RunInTransaction(ctx context.Context, fn func(store.Store) error) error {
+	if s.fail.Load() {
+		return errors.New("commit unavailable")
+	}
+	return s.Store.RunInTransaction(ctx, fn)
+}
+
 func TestWorkerInventory_FailedCommitIsNotAcknowledged(t *testing.T) {
 	t.Parallel()
-	journal := newTabSyncJournal()
-	reg := newRecordingRegistry(t, journal)
-	seedInventoryTab(t, reg, "alice", "stale")
+	env := newInventoryTestEnv(t)
+	env.seedTab(t, env.aliceID, env.aliceWS, env.workerID, "stale", 1)
+	faultStore := &failTxStore{Store: env.st}
+	engine := layout.NewEngine(faultStore, nil, NewLayoutAuthChecker(faultStore))
+	t.Cleanup(engine.Close)
 	svc := &WorkerConnectorService{
 		hasher:       hubtestutil.TestSecretHasher(),
-		crdtRegistry: reg}
-	inventory, err := svc.beginWorkerInventory(t.Context(), "w1", "alice")
+		store:        faultStore,
+		layoutEngine: engine,
+	}
+	inventory, err := svc.beginWorkerInventory(t.Context(), env.workerID, env.aliceID.String())
 	require.NoError(t, err)
-	journal.mu.Lock()
-	journal.commitErr = errors.New("commit unavailable")
-	journal.mu.Unlock()
+	faultStore.fail.Store(true)
 	var sent atomic.Int32
-	conn := workermgrtest.NewConnWithWrite(t, "w1", func(*leapmuxv1.ConnectResponse) error { sent.Add(1); return nil })
+	conn := workermgrtest.NewConnWithWrite(t, env.workerID, func(*leapmuxv1.ConnectResponse) error { sent.Add(1); return nil })
 	err = svc.handleWorkspaceTabsSync(t.Context(), conn, "", &leapmuxv1.WorkerTabInventory{Complete: true}, inventory)
 	var refusal *workerStreamRefusal
 	require.ErrorAs(t, err, &refusal)
 	assert.Zero(t, sent.Load())
-	assert.Empty(t, journal.tombstonedTabs("alice"))
-}
-
-func (j *tabSyncJournal) recordPublication(userID string, r crdt.PublicationReceipt) {
-	if j.publications == nil {
-		j.publications = make(map[string]*crdt.PublicationReceipt)
-	}
-	copy := r
-	copy.RequestHash = append([]byte(nil), r.RequestHash...)
-	copy.Response = proto.CloneOf(r.Response)
-	j.publications[userID+"/"+r.TabID] = &copy
-}
-func (j *tabSyncJournal) LookupTabPublication(ctx context.Context, userID, workerID, tabID string) (*crdt.PublicationReceipt, error) {
-	receipt, err := j.LookupTabPublicationByTabID(ctx, userID, tabID)
-	if err != nil {
-		return nil, err
-	}
-	if receipt.WorkerID != workerID {
-		return nil, crdt.ErrNotFound
-	}
-	return receipt, nil
-}
-
-func (j *tabSyncJournal) LookupTabPublicationByTabID(_ context.Context, userID, tabID string) (*crdt.PublicationReceipt, error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	r := j.publications[userID+"/"+tabID]
-	if r == nil {
-		return nil, crdt.ErrNotFound
-	}
-	copy := *r
-	copy.RequestHash = append([]byte(nil), r.RequestHash...)
-	copy.Response = proto.CloneOf(r.Response)
-	return &copy, nil
-}
-
-func (j *tabSyncJournal) LookupTabPublicationsByTabIDs(_ context.Context, userID string, tabIDs []string) (map[string]*crdt.PublicationReceipt, error) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	out := make(map[string]*crdt.PublicationReceipt, len(tabIDs))
-	for _, tabID := range tabIDs {
-		r := j.publications[userID+"/"+tabID]
-		if r == nil {
-			continue
-		}
-		copy := *r
-		copy.RequestHash = append([]byte(nil), r.RequestHash...)
-		copy.Response = proto.CloneOf(r.Response)
-		out[tabID] = &copy
-	}
-	return out, nil
-}
-func (j *tabSyncJournal) CommitRejectedTabPublication(_ context.Context, userID string, r crdt.PublicationReceipt) error {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if j.commitErr != nil {
-		return j.commitErr
-	}
-	j.recordPublication(userID, r)
-	return nil
-}
-
-func (*tabSyncJournal) LookupHostedTabState(_ context.Context, _, _, tabID string) (*leapmuxv1.WorkerTabState, error) {
-	return &leapmuxv1.WorkerTabState{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: tabID}, ArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE}, nil
-}
-func (*tabSyncJournal) ConfirmArtifactViewerClose(context.Context, string, string, string) error {
-	return crdt.ErrArtifactViewerDenied
-}
-
-func (*tabSyncJournal) LookupOwnedTabIdentity(context.Context, string, string) (crdt.TabRef, string, error) {
-	return crdt.TabRef{}, "", crdt.ErrNotFound
-}
-
-func (*tabSyncJournal) LookupOwnedTabIdentities(context.Context, string, []string) (map[string]crdt.OwnedTabIdentity, error) {
-	return nil, nil
+	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "stale")
+	require.NoError(t, err)
 }

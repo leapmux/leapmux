@@ -145,32 +145,39 @@ func TestReencryptAllMultiPageKeysetPagination(t *testing.T) {
 	// 1) Single string PK: workspaces
 	for i := range rowCount {
 		wsID := fmt.Sprintf("ws-%04d", i)
+		rootID := fmt.Sprintf("root-%04d", i)
 		titleCt, err := ksV1.Encrypt([]byte(fmt.Sprintf("title-%04d", i)), WorkspaceTitleAAD(wsID))
 		require.NoError(t, err)
-		_, err = db.ExecContext(ctx, `INSERT INTO workspaces (id, owner_user_id, title) VALUES (?, 'owner-1', ?)`, wsID, titleCt)
+		_, err = db.ExecContext(ctx, `INSERT INTO workspaces (id, owner_user_id, title, root_node_id) VALUES (?, 'owner-1', ?, ?)`, wsID, titleCt, rootID)
 		require.NoError(t, err)
 	}
 
-	// 2) Single int64 PK with separate AAD columns: lifecycle_outbox
+	// 2) Composite string PK (string, string): user_command_receipts
+	reqHash := make([]byte, 32)
 	for i := range rowCount {
-		opType := int32((i % 3) + 1)
-		payloadCt, err := ksV1.Encrypt([]byte(fmt.Sprintf("outbox-%04d", i)), LifecycleOutboxPayloadAAD("owner-1", opType))
-		require.NoError(t, err)
-		_, err = db.ExecContext(ctx, `INSERT INTO lifecycle_outbox (user_id, op_type, payload) VALUES ('owner-1', ?, ?)`, opType, payloadCt)
-		require.NoError(t, err)
-	}
-
-	// 3) Composite PK (string, int64, int64): user_op_batches
-	for i := range rowCount {
-		phys := int64(1000 + (i / 5))
-		logical := int64(i % 5)
-		batchCt, err := ksV1.Encrypt([]byte(fmt.Sprintf("batch-%04d", i)), UserOpBatchPayloadAAD("owner-1", phys, logical))
-		require.NoError(t, err)
-		transCt, err := ksV1.Encrypt([]byte(fmt.Sprintf("trans-%04d", i)), UserOpBatchTransitionsAAD("owner-1", phys, logical))
+		key := fmt.Sprintf("idem-%04d", i)
+		respCt, err := ksV1.Encrypt([]byte(fmt.Sprintf("receipt-%04d", i)), UserCommandReceiptResponseAAD("owner-1", key))
 		require.NoError(t, err)
 		_, err = db.ExecContext(ctx,
-			`INSERT INTO user_op_batches (user_id, physical_ms, logical, batch_id, batch_payload, transitions_payload, op_count) VALUES ('owner-1', ?, ?, ?, ?, ?, 1)`,
-			phys, logical, fmt.Sprintf("b-%04d", i), batchCt, transCt)
+			`INSERT INTO user_command_receipts (user_id, idempotency_key, principal_id, request_hash, response_payload, expires_at) VALUES ('owner-1', ?, 'owner-1', ?, ?, '2099-01-01T00:00:00.000Z')`,
+			key, reqHash, respCt)
+		require.NoError(t, err)
+	}
+
+	// 3) Composite PK (string, int64): layout_event_entries
+	cursorKeyV2, err := ksV12.Encrypt(make([]byte, 32), LayoutEventHeadCursorKeyAAD("owner-1"))
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO layout_event_heads (user_id, journal_id, cursor_key, high_sequence, floor_sequence) VALUES ('owner-1', 'j-1', ?, ?, 0)`,
+		cursorKeyV2, rowCount)
+	require.NoError(t, err)
+	for i := range rowCount {
+		seq := int64(i + 1)
+		factCt, err := ksV1.Encrypt([]byte(fmt.Sprintf("fact-%04d", i)), LayoutEventEntryFactAAD("owner-1", seq))
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx,
+			`INSERT INTO layout_event_entries (user_id, sequence, observed_unix_millis, fact) VALUES ('owner-1', ?, 1000, ?)`,
+			seq, factCt)
 		require.NoError(t, err)
 	}
 
@@ -195,35 +202,39 @@ func TestReencryptAllMultiPageKeysetPagination(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, fmt.Sprintf("title-%04d", idx), string(plain))
 
-		phys := int64(1000 + (idx / 5))
-		logical := int64(idx % 5)
-		var bCt, tCt []byte
+		key := fmt.Sprintf("idem-%04d", idx)
+		var rCt []byte
 		require.NoError(t, db.QueryRowContext(ctx,
-			`SELECT batch_payload, transitions_payload FROM user_op_batches WHERE user_id = 'owner-1' AND physical_ms = ? AND logical = ?`,
-			phys, logical).Scan(&bCt, &tCt))
-		bPlain, err := ksV2.Decrypt(bCt, UserOpBatchPayloadAAD("owner-1", phys, logical))
+			`SELECT response_payload FROM user_command_receipts WHERE user_id = 'owner-1' AND idempotency_key = ?`,
+			key).Scan(&rCt))
+		rPlain, err := ksV2.Decrypt(rCt, UserCommandReceiptResponseAAD("owner-1", key))
 		require.NoError(t, err)
-		assert.Equal(t, fmt.Sprintf("batch-%04d", idx), string(bPlain))
-		tPlain, err := ksV2.Decrypt(tCt, UserOpBatchTransitionsAAD("owner-1", phys, logical))
+		assert.Equal(t, fmt.Sprintf("receipt-%04d", idx), string(rPlain))
+
+		seq := int64(idx + 1)
+		var fCt []byte
+		require.NoError(t, db.QueryRowContext(ctx,
+			`SELECT fact FROM layout_event_entries WHERE user_id = 'owner-1' AND sequence = ?`,
+			seq).Scan(&fCt))
+		fPlain, err := ksV2.Decrypt(fCt, LayoutEventEntryFactAAD("owner-1", seq))
 		require.NoError(t, err)
-		assert.Equal(t, fmt.Sprintf("trans-%04d", idx), string(tPlain))
+		assert.Equal(t, fmt.Sprintf("fact-%04d", idx), string(fPlain))
 	}
 
-	var outboxCount int
-	rows, err := db.QueryContext(ctx, `SELECT user_id, op_type, payload FROM lifecycle_outbox`)
+	var receiptCount int
+	rows, err := db.QueryContext(ctx, `SELECT user_id, idempotency_key, response_payload FROM user_command_receipts`)
 	require.NoError(t, err)
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var uid string
-		var opType int32
+		var uid, key string
 		var ct []byte
-		require.NoError(t, rows.Scan(&uid, &opType, &ct))
-		_, err := ksV2.Decrypt(ct, LifecycleOutboxPayloadAAD(uid, opType))
+		require.NoError(t, rows.Scan(&uid, &key, &ct))
+		_, err := ksV2.Decrypt(ct, UserCommandReceiptResponseAAD(uid, key))
 		require.NoError(t, err)
-		outboxCount++
+		receiptCount++
 	}
 	require.NoError(t, rows.Err())
-	assert.Equal(t, rowCount, outboxCount)
+	assert.Equal(t, rowCount, receiptCount)
 }
 
 func TestReencryptAllReturnsErrorOnUndecryptableRow(t *testing.T) {

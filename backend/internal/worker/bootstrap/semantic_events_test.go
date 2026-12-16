@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/semanticevents"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -35,12 +36,12 @@ func TestWiringFinalizesTheEventJournalAfterAdmittedHandlersJoin(t *testing.T) {
 		func(context.Context, channel.Caller, *leapmuxv1.InnerRpcRequest, channel.ResponseWriter) {
 			close(entered)
 			<-release
-			w.Service.Watchers.BroadcastAgentEvent(agentID, &leapmuxv1.AgentEvent{
-				AgentId: agentID,
-				Event: &leapmuxv1.AgentEvent_ControlCancel{ControlCancel: &leapmuxv1.AgentControlCancelRequest{
-					RequestId: "finished answer", ClaimToken: "instance",
+			w.Service.Watchers.RecordAgentFact(agentID, semanticevents.AgentFactInput{
+				ControlCancel: &semanticevents.AgentControlCancelFact{
+					RequestID:     "finished answer",
+					ClaimToken:    "instance",
 					ResponseState: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
-				}},
+				},
 			})
 		})
 	w.dispatcher.DispatchAsync(ctx, channel.LocalAgentCaller(userid.MustNew(owner)),

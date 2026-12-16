@@ -375,18 +375,30 @@ func TestLiveStatusChangePublishesPreemptionCapability(t *testing.T) {
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(preemptAgentID) })
 	coldSink := newTestRootOutputSink(t, svc.Output, coldAgentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR)
 
-	preemptWatcher := newTestWriter()
-	coldWatcher := newTestWriter()
-	registerAgentWatch(svc, "browser-1", preemptAgentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, preemptWatcher)
-	registerAgentWatch(svc, "browser-2", coldAgentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, coldWatcher)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	before := len(rec.snapshot())
 
 	preemptSink.BroadcastStatusActive("session-preempt")
 	coldSink.BroadcastStatusActive("session-cold")
 
-	preempt := requireOneStatusChange(t, preemptWatcher, preemptAgentID)
+	var preempt, cold *leapmuxv1.AgentStateLevel
+	require.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot()[before:] {
+			st := evt.GetStateUpdate().GetAgentState()
+			if st == nil {
+				continue
+			}
+			switch st.GetAgentId() {
+			case preemptAgentID:
+				preempt = st
+			case coldAgentID:
+				cold = st
+			}
+		}
+		return preempt != nil && cold != nil
+	}, inputQueueWait, 10*time.Millisecond)
 	assert.Equal(t, queueHeadPreempt, preempt.GetQueuedInputDispatch(),
 		"a live status turned the Preempt action off for an interrupt-only agent")
-	cold := requireOneStatusChange(t, coldWatcher, coldAgentID)
 	assert.Equal(t, queueHeadNone, cold.GetQueuedInputDispatch(),
 		"a live status offered Preempt for an agent that owns no process")
 }
@@ -592,20 +604,30 @@ func TestLiveStatusChangePublishesSteeringCapability(t *testing.T) {
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(steeringAgentID) })
 	coldSink := newTestRootOutputSink(t, svc.Output, coldAgentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 
-	// Two channels, because one channel holds one watch set: a second
-	// registration on the same channel replaces the first.
-	steeringWatcher := newTestWriter()
-	coldWatcher := newTestWriter()
-	registerAgentWatch(svc, "browser-1", steeringAgentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, steeringWatcher)
-	registerAgentWatch(svc, "browser-2", coldAgentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, coldWatcher)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	before := len(rec.snapshot())
 
 	steeringSink.BroadcastStatusActive("session-steering")
 	coldSink.BroadcastStatusActive("session-cold")
 
-	steering := requireOneStatusChange(t, steeringWatcher, steeringAgentID)
+	var steering, cold *leapmuxv1.AgentStateLevel
+	require.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot()[before:] {
+			st := evt.GetStateUpdate().GetAgentState()
+			if st == nil {
+				continue
+			}
+			switch st.GetAgentId() {
+			case steeringAgentID:
+				steering = st
+			case coldAgentID:
+				cold = st
+			}
+		}
+		return steering != nil && cold != nil
+	}, inputQueueWait, 10*time.Millisecond)
 	assert.Equal(t, queueHeadSteer, steering.GetQueuedInputDispatch(),
 		"a live status for a steering agent turned the Steer action off")
-	cold := requireOneStatusChange(t, coldWatcher, coldAgentID)
 	assert.Equal(t, queueHeadNone, cold.GetQueuedInputDispatch(),
 		"a live status offered Steer for an agent that owns no process")
 }
@@ -856,8 +878,8 @@ func TestAgentInputQueueBroadcastsSnapshotToTwoClients(t *testing.T) {
 	}))
 	first := newTestWriter()
 	second := newTestWriter()
-	registerAgentWatch(svc, "browser-1", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, first)
-	registerAgentWatch(svc, "browser-2", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, second)
+	registerAgentWatch(svc, "browser-1", "agent-1", first)
+	registerAgentWatch(svc, "browser-2", "agent-1", second)
 	_, err := svc.InputQueue.SetPaused(ctx, "agent-1", true)
 	require.NoError(t, err)
 	_, err = svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
@@ -884,21 +906,27 @@ func TestAgentInputQueuePublishesARevisionWithoutThePreviewToNotifyClients(t *te
 	t.Parallel()
 	const agentID = "agent-1"
 	svc, _, _ := setupTestService(t)
-	full, notify := newTestWriter(), newTestWriter()
-	registerAgentWatch(svc, "browser", agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, full)
-	registerAgentWatch(svc, "cli", agentID, leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, notify)
+	full := newTestWriter()
+	registerAgentWatch(svc, "browser", agentID, full)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	adapter := &agentInputQueueAdapter{svc: svc}
 	adapter.QueueChanged(inputqueue.Snapshot{
 		AgentID: agentID, Revision: 7,
 		Items: []inputqueue.SnapshotItem{{TextPreview: "A queued message that requires a full subscription"}},
 	})
 
-	notifyStreams := notify.streamsSnapshot()
-	require.Len(t, notifyStreams, 1)
-	event := decodeWatchAgentEvent(t, notifyStreams[0])
-	assert.Equal(t, agentID, event.GetAgentId())
-	assert.Equal(t, uint64(7), event.GetInputQueueRevision())
-	assert.Nil(t, event.GetInputQueueChanged())
+	var revEvent *leapmuxv1.AgentInputQueueRevisionLevel
+	require.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot() {
+			if rev := evt.GetStateUpdate().GetAgentInputQueueRevision(); rev != nil && rev.GetAgentId() == agentID {
+				revEvent = rev
+				return true
+			}
+		}
+		return false
+	}, inputQueueWait, 10*time.Millisecond)
+	assert.Equal(t, agentID, revEvent.GetAgentId())
+	assert.Equal(t, uint64(7), revEvent.GetRevision())
 
 	var fullSnapshot *leapmuxv1.AgentInputQueueSnapshot
 	for _, stream := range full.streamsSnapshot() {
@@ -950,7 +978,7 @@ func TestQueuedClearCreatesBoundaryBeforeLaterInputRuns(t *testing.T) {
 	}))
 	svc.startAgentFn = startWith(svc.Agents, claudetest.StartEcho)
 	t.Cleanup(func() { svc.Agents.StopAgent("agent-1") })
-	registerAgentWatch(svc, writer.channelID, "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, "agent-1", writer)
 	_, err := svc.InputQueue.SetPaused(ctx, "agent-1", true)
 	require.NoError(t, err)
 	for _, input := range []inputqueue.NewItem{
@@ -3055,7 +3083,7 @@ func TestAtomicCloseSpanPreventsOrphanedBarOnQueuedInput(t *testing.T) {
 				return nil
 			},
 		}
-		registerAgentWatch(svc, hook.channelID, "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, hook)
+		registerAgentWatch(svc, hook.channelID, "agent-1", hook)
 
 		_, err := svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
 			ID:      "queued-1",

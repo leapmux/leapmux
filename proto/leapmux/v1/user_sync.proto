@@ -1,0 +1,93 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "google/protobuf/timestamp.proto";
+import "leapmux/v1/layout.proto";
+import "leapmux/v1/section.proto";
+import "leapmux/v1/settings.proto";
+import "leapmux/v1/worker.proto";
+import "leapmux/v1/workspace.proto";
+
+enum UserEventTopic {
+  USER_EVENT_TOPIC_UNSPECIFIED = 0;
+  USER_EVENT_TOPIC_STATE = 1;
+  USER_EVENT_TOPIC_WORKERS = 2;
+  USER_EVENT_TOPIC_LAYOUT_JOURNAL = 3;
+}
+
+enum AccountStateDomain {
+  ACCOUNT_STATE_DOMAIN_UNSPECIFIED = 0;
+  ACCOUNT_STATE_DOMAIN_PROFILE = 1;
+  ACCOUNT_STATE_DOMAIN_CREDENTIALS = 2;
+  ACCOUNT_STATE_DOMAIN_APPS = 3;
+  ACCOUNT_STATE_DOMAIN_ADMIN_SETTINGS = 4;
+}
+
+message WatchUserRequest {
+  repeated string workspace_ids = 1;
+  repeated UserEventTopic topics = 2;
+  bytes layout_after_cursor = 3;
+  string layout_workspace_id = 4;
+  string client_id = 5;
+}
+
+message WatchUserEvent {
+  oneof event {
+    UserSyncBootstrap bootstrap = 1;
+    UserSyncDelta delta = 2;
+    PresenceUpdate presence = 3;
+    ReadLayoutEventsResponse layout_events = 4;
+    AccountStateChanged account_state_changed = 5;
+  }
+}
+
+message UserSyncBootstrap {
+  string user_id = 1;
+  string subscriber_client_id = 2;
+  uint64 rev = 3;
+  map<string, uint64> acked_client_seqs = 4;
+  // Each optional domain wrapper is populated when authorized and included in topics.
+  optional WorkspacesDelta workspaces = 5;
+  optional SectionsDelta sections = 6;
+  optional LayoutStateSnapshot layout = 7;
+  optional UserSettingsDelta user_settings = 8;
+  optional WorkersDelta workers = 9;
+}
+
+message UserSyncDelta {
+  uint64 rev = 1;
+  map<string, uint64> acked_client_seqs = 2;
+  // Present only for domains that changed since the subscriber's last delivered rev.
+  optional WorkspacesDelta workspaces = 3;
+  optional SectionsDelta sections = 4;
+  optional LayoutStateSnapshot layout = 5;
+  optional UserSettingsDelta user_settings = 6;
+  optional WorkersDelta workers = 7;
+}
+
+message WorkspacesDelta {
+  repeated Workspace workspaces = 1;
+}
+
+message SectionsDelta {
+  repeated Section sections = 1;
+  repeated SectionItem items = 2;
+}
+
+message UserSettingsDelta {
+  repeated SettingValue values = 1;
+}
+
+message WorkersDelta {
+  repeated Worker workers = 1;
+}
+
+message AccountStateChanged {
+  AccountStateDomain domain = 1;
+}
+
+message PresenceUpdate {
+  string workspace_id = 1;
+  string active_client_id = 2;
+  google.protobuf.Timestamp updated_at = 3;
+}

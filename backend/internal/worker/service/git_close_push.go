@@ -294,6 +294,9 @@ func (svc *Service) pushReviewedCommit(ctx context.Context, caller channel.Calle
 			continue
 		}
 		if runErr == nil && (fields[0] == " " || fields[0] == "*" || fields[0] == "=") {
+			if svc.GitRepos != nil {
+				svc.GitRepos.TriggerRefresh(selection.workingDir)
+			}
 			return result(confirmed, "")
 		}
 		if fields[0] == "!" && strings.HasPrefix(fields[2], "[remote rejected]") {

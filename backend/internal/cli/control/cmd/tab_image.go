@@ -81,12 +81,12 @@ func runTabOpenImage(inv *cli.Invocation) (any, error) {
 		workerID = p.WorkerID
 	}
 
-	var cc *crdtCall
+	var lc *layoutCall
 	g, gctx := errgroup.WithContext(s.ctx)
 	g.Go(func() error {
-		var crdtErr error
-		cc, crdtErr = s.openCRDT(p.WorkspaceID)
-		return crdtErr
+		var layoutErr error
+		lc, layoutErr = s.openLayout(p.WorkspaceID)
+		return layoutErr
 	})
 	g.Go(func() error {
 		return maybePreflightWorker(gctx, s.c, workerID)
@@ -95,14 +95,14 @@ func runTabOpenImage(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 
-	resolvedTileID, err := resolvePlacementTile(cc.bs.State, p)
+	resolvedTileID, err := resolvePlacementTile(lc.bs.State, p)
 	if err != nil {
 		return nil, err
 	}
-	if err := preflightTile(cc.bs.State, p.WorkspaceID, resolvedTileID); err != nil {
+	if err := preflightTile(lc.bs.State, p.WorkspaceID, resolvedTileID); err != nil {
 		return nil, err
 	}
-	creation, err := resolveTabCreation(cc.ctx, cc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.ParentTabID, p.Position)
+	creation, err := resolveTabCreation(lc.ctx, lc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.ParentTabID, p.Position)
 	if err != nil {
 		return nil, err
 	}
@@ -118,9 +118,9 @@ func runTabOpenImage(inv *cli.Invocation) (any, error) {
 	}
 	focus := shouldFocusNewTab(inv)
 	var resp *leapmuxv1.RegisterTabPayloadResponse
-	err = withWorkerChannel(cc.ctx, cc.c, workerID, func(w workerCall) error {
+	err = withWorkerChannel(lc.ctx, lc.c, workerID, func(w workerCall) error {
 		var regErr error
-		resp, regErr = registerTabPayload(cc.ctx, w, leapmuxv1.TabType_TAB_TYPE_IMAGE, creation, payload, focus)
+		resp, regErr = registerTabPayload(lc.ctx, w, leapmuxv1.TabType_TAB_TYPE_IMAGE, creation, payload, focus)
 		return regErr
 	})
 	if err != nil {

@@ -219,9 +219,9 @@ describe('module graph', () => {
       'a relative specifier no longer resolves',
     ).toBe(join(srcRoot, 'lib', 'elevationPrompt.ts'))
 
-    // A directory that carries an index file. `~/lib/crdt` is imported this
-    // way, and its barrel was on a cycle until this review.
-    expect(resolveSourceSpecifier('~/lib/crdt', anyFile)).toBe(join(srcRoot, 'lib', 'crdt', 'index.ts'))
+    // A directory that carries an index file. `~/lib/layout` is imported this
+    // way, and its barrel must remain cycle-free.
+    expect(resolveSourceSpecifier('~/lib/layout', anyFile)).toBe(join(srcRoot, 'lib', 'layout', 'index.ts'))
 
     // A package cannot close a cycle back into `src/`, so it stays out.
     expect(resolveSourceSpecifier('solid-js', anyFile)).toBeNull()

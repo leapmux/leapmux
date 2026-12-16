@@ -40,6 +40,11 @@ CREATE TABLE users (
     -- a brand-new burned code as cooled down and re-mint inside the
     -- cooldown.
     pending_email_unblocked_at    TIMESTAMPTZ,
+    -- When pending_email was last written or had its code cleared.
+    -- ClearStalePendingEmails compares this column (not users.updated_at) to
+    -- reap abandoned codeless addresses, so unrelated user writes such as
+    -- UpdatePrefs cannot reset the retention clock.
+    pending_email_updated_at      TIMESTAMPTZ,
     -- Account-recovery break-glass: token stored hashed (SHA-256 hex).
     pending_recovery_token      VARCHAR(64) NOT NULL DEFAULT '',
     pending_recovery_expires_at TIMESTAMPTZ,
@@ -81,6 +86,20 @@ CREATE INDEX IF NOT EXISTS idx_users_pending_recovery_token ON users(pending_rec
 -- Partial on (is_admin, deleted_at) keeps the index tiny;
 -- created_at lets the ORDER BY + LIMIT 1 hit the first leaf directly.
 CREATE INDEX idx_users_is_admin ON users(created_at) WHERE is_admin AND deleted_at IS NULL;
+
+CREATE TABLE user_sync_heads (
+    user_id TEXT COLLATE "C" PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    rev     BIGINT NOT NULL DEFAULT 0 CHECK (rev >= 0)
+);
+
+CREATE TABLE user_client_acks (
+    user_id         TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    client_id       TEXT COLLATE "C" NOT NULL CHECK (client_id <> ''),
+    last_client_seq BIGINT NOT NULL DEFAULT 0 CHECK (last_client_seq >= 0),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, client_id)
+);
+CREATE INDEX idx_user_client_acks_updated_at ON user_client_acks(updated_at);
 
 -- Auth sessions
 CREATE TABLE user_sessions (
@@ -246,9 +265,10 @@ CREATE UNIQUE INDEX idx_workspace_sections_user_default_type
 
 -- Workspaces (hub-owned registry) -- must come before workspace_section_items
 CREATE TABLE workspaces (
-    id            TEXT COLLATE "C" PRIMARY KEY,
+    id            TEXT COLLATE "C" PRIMARY KEY CHECK (id <> ''),
     owner_user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id),
     title         BYTEA NOT NULL,
+    root_node_id  TEXT COLLATE "C" NOT NULL CHECK (root_node_id <> ''),
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     deleted_at    TIMESTAMPTZ,
     -- The parent key of the composite foreign keys that tie a placement and a
@@ -305,26 +325,99 @@ CREATE TABLE workspace_section_items (
 CREATE INDEX idx_workspace_section_items_user ON workspace_section_items(user_id);
 CREATE INDEX idx_workspace_section_items_section ON workspace_section_items(section_id, user_id);
 
--- See sqlite migration for full rationale on the CRDT schema (op
--- journal, materialized state blob, derived tab index, dedup table,
--- and lifecycle outbox).
-CREATE TABLE user_op_batches (
-    user_id        TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    physical_ms   BIGINT NOT NULL,
-    logical       BIGINT NOT NULL,
-    batch_id      TEXT COLLATE "C" NOT NULL,
-    batch_payload BYTEA NOT NULL,
-    transitions_payload BYTEA NOT NULL,
-    op_count      INTEGER NOT NULL CHECK (op_count > 0),
-    PRIMARY KEY (user_id, physical_ms, logical)
+-- Normalized Layout and Command Idempotency
+CREATE TABLE user_command_receipts (
+    user_id          TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    idempotency_key  TEXT COLLATE "C" NOT NULL CHECK (idempotency_key <> ''),
+    principal_id     TEXT COLLATE "C" NOT NULL CHECK (principal_id <> ''),
+    request_hash     BYTEA NOT NULL CHECK (octet_length(request_hash) = 32),
+    response_payload BYTEA NOT NULL CHECK (octet_length(response_payload) > 44),
+    expires_at       TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (user_id, idempotency_key)
 );
--- Backs DeleteUserOpBatchesBeforePhysical, the cross-user retention sweep.
--- The PK leads with user_id, which that query does not bind, so without this
--- the hourly sweep full-scans every user's rows -- including the final pass
--- that exists only to prove nothing is left to delete.
-CREATE INDEX idx_user_op_batches_physical_ms ON user_op_batches(physical_ms);
+CREATE INDEX idx_user_command_receipts_expires_at ON user_command_receipts(expires_at);
 
--- The layout journal retains facts independently of CRDT compaction.
+CREATE TABLE layout_nodes (
+    user_id         TEXT COLLATE "C" NOT NULL,
+    node_id         TEXT COLLATE "C" NOT NULL CHECK (node_id <> ''),
+    workspace_id    TEXT COLLATE "C" NOT NULL CHECK (workspace_id <> ''),
+    kind            SMALLINT NOT NULL CHECK (kind BETWEEN 1 AND 3),
+    parent_id       TEXT COLLATE "C" NOT NULL DEFAULT '',
+    position        TEXT COLLATE "C" NOT NULL DEFAULT '',
+    direction       SMALLINT CHECK (direction BETWEEN 1 AND 2),
+    ratios_json     TEXT,
+    grid_rows       INTEGER CHECK (grid_rows IS NULL OR grid_rows BETWEEN 1 AND 20),
+    grid_cols       INTEGER CHECK (grid_cols IS NULL OR grid_cols BETWEEN 1 AND 20),
+    row_ratios_json TEXT,
+    col_ratios_json TEXT,
+    PRIMARY KEY (user_id, node_id),
+    FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_layout_nodes_workspace ON layout_nodes(user_id, workspace_id);
+
+CREATE TABLE layout_floating_windows (
+    user_id      TEXT COLLATE "C" NOT NULL,
+    window_id    TEXT COLLATE "C" NOT NULL CHECK (window_id <> ''),
+    workspace_id TEXT COLLATE "C" NOT NULL CHECK (workspace_id <> ''),
+    root_node_id TEXT COLLATE "C" NOT NULL CHECK (root_node_id <> ''),
+    x            DOUBLE PRECISION NOT NULL,
+    y            DOUBLE PRECISION NOT NULL,
+    width        DOUBLE PRECISION NOT NULL CHECK (width > 0.0 AND width < 'Infinity'::double precision),
+    height       DOUBLE PRECISION NOT NULL CHECK (height > 0.0 AND height < 'Infinity'::double precision),
+    opacity      DOUBLE PRECISION NOT NULL CHECK (opacity >= 0.0 AND opacity <= 1.0),
+    PRIMARY KEY (user_id, window_id),
+    UNIQUE (user_id, root_node_id),
+    FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id, root_node_id) REFERENCES layout_nodes(user_id, node_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_layout_floating_windows_workspace ON layout_floating_windows(user_id, workspace_id);
+
+CREATE TABLE layout_tabs (
+    user_id            TEXT COLLATE "C" NOT NULL,
+    tab_id             TEXT COLLATE "C" NOT NULL CHECK (tab_id <> ''),
+    workspace_id       TEXT COLLATE "C" NOT NULL CHECK (workspace_id <> ''),
+    tile_id            TEXT COLLATE "C" NOT NULL CHECK (tile_id <> ''),
+    tab_type           INTEGER NOT NULL CHECK (tab_type BETWEEN 1 AND 7),
+    worker_id          TEXT COLLATE "C" NOT NULL DEFAULT '',
+    position           TEXT COLLATE "C" NOT NULL,
+    parent_tab_id      TEXT COLLATE "C" NOT NULL DEFAULT '',
+    parent_rev         BIGINT NOT NULL DEFAULT 0 CHECK (parent_rev >= 0),
+    updated_rev        BIGINT NOT NULL DEFAULT 0 CHECK (updated_rev >= 0),
+    display_mode       SMALLINT CHECK (display_mode BETWEEN 1 AND 3),
+    file_view_mode     SMALLINT CHECK (file_view_mode BETWEEN 1 AND 5),
+    file_diff_base     TEXT,
+    artifact_view_mode SMALLINT CHECK (artifact_view_mode BETWEEN 1 AND 4),
+    PRIMARY KEY (user_id, tab_id),
+    FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id, tile_id) REFERENCES layout_nodes(user_id, node_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_layout_tabs_worker ON layout_tabs(user_id, worker_id);
+CREATE INDEX idx_layout_tabs_workspace ON layout_tabs(workspace_id, user_id);
+CREATE INDEX idx_layout_tabs_tile ON layout_tabs(user_id, tile_id);
+CREATE INDEX idx_layout_tabs_parent ON layout_tabs(user_id, parent_tab_id);
+
+CREATE TABLE native_agent_tab_lineages (
+    user_id       TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    tab_id        TEXT COLLATE "C" NOT NULL CHECK (tab_id <> ''),
+    worker_id     TEXT COLLATE "C" NOT NULL CHECK (worker_id <> ''),
+    root_agent_id TEXT COLLATE "C" NOT NULL CHECK (root_agent_id <> ''),
+    PRIMARY KEY (user_id, tab_id)
+);
+CREATE INDEX idx_native_agent_tab_lineages_root
+    ON native_agent_tab_lineages(user_id, worker_id, root_agent_id);
+
+CREATE TABLE workspace_checkout_pins (
+    user_id      TEXT COLLATE "C" NOT NULL,
+    workspace_id TEXT COLLATE "C" NOT NULL,
+    pin_id       TEXT COLLATE "C" NOT NULL CHECK (pin_id <> ''),
+    worker_id    TEXT COLLATE "C" NOT NULL CHECK (worker_id <> ''),
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, workspace_id, pin_id),
+    FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
+);
+CREATE INDEX idx_workspace_checkout_pins_worker ON workspace_checkout_pins(user_id, worker_id);
+
+-- Layout journal
 CREATE TABLE layout_event_heads (
     user_id TEXT COLLATE "C" PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     journal_id TEXT COLLATE "C" NOT NULL CHECK (journal_id <> ''),
@@ -353,97 +446,17 @@ CREATE TABLE layout_workspace_ends (
     PRIMARY KEY (user_id, workspace_id)
 );
 
--- One materialized UserCrdtState blob per user. Only the compaction pass
--- rewrites this row: when the compaction watermark advances, when the epoch
--- rotates, and on the first persist of an epoch start that Bootstrap stamped.
--- Per-batch commits update only user_op_batches + the tab index to keep the
--- hot path off the multi-MB blob. The epoch (current_epoch, epoch_started_at)
--- lives in the blob, which LoadState reads; no column copies it.
-CREATE TABLE user_state (
-    user_id           TEXT COLLATE "C" PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    state_payload    BYTEA NOT NULL,
-    -- state_payload.compaction_watermark.physical, projected out of the blob so
-    -- SQL can filter on it. One-way derived, exactly like user_op_batches'
-    -- physical_ms/logical over batch_payload: written from the same struct in
-    -- the same statement and rebuildable from the payload alone.
-    --
-    -- It is the only safe upper limit on op-batch deletion. Bootstrap rebuilds
-    -- a user as state_payload + every batch ABOVE this watermark, so a batch at
-    -- or below it is absorbed and a batch above it is the sole surviving copy
-    -- of those ops. The cross-user retention sweep joins on it for that reason.
-    compaction_physical_ms BIGINT NOT NULL DEFAULT 0
-);
-
--- The derived tab index. See the sqlite migration for the full rationale.
--- `rendered` marks the rows ListTabs and LocateTab read; the
--- composite foreign key ties a row to a workspace its own user owns.
-CREATE TABLE workspace_tab_owned (
-    user_id      TEXT COLLATE "C" NOT NULL,
-    workspace_id TEXT COLLATE "C" NOT NULL,
-    -- A TabType ordinal.
-    tab_type     INTEGER NOT NULL CHECK (tab_type BETWEEN 1 AND 7),
-    tab_id       TEXT COLLATE "C" NOT NULL,
-    worker_id    TEXT COLLATE "C" NOT NULL,
-    tile_id      TEXT COLLATE "C" NOT NULL,
-    position     TEXT COLLATE "C" NOT NULL,
-    parent_tab_id TEXT COLLATE "C" NOT NULL DEFAULT '',
-    native_root_agent_id TEXT COLLATE "C" NOT NULL,
-    -- No DEFAULT: SQL that omits it fails instead of storing "not rendered".
-    rendered     BOOLEAN NOT NULL,
-    PRIMARY KEY (user_id, tab_id),
-    FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
-);
--- (user_id, worker_id), not worker_id alone: ListOwnedTabsByWorker binds both,
--- so a single-column index could only seek worker_id and then re-filter every
--- match by owner.
-CREATE INDEX idx_workspace_tab_owned_worker    ON workspace_tab_owned(user_id, worker_id);
--- Leads with (workspace_id, user_id), the composite foreign key's columns, so
--- it serves both the workspace delete cascade and the per-workspace readers.
-CREATE INDEX idx_workspace_tab_owned_workspace ON workspace_tab_owned(workspace_id, user_id);
--- No tab_id-only index: LocateAccessibleRenderedTab binds user_id as well, so
--- PRIMARY KEY (user_id, tab_id) serves it as a point lookup.
-
-CREATE TABLE user_recent_batch_ids (
-    user_id                TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    batch_id              TEXT COLLATE "C" NOT NULL,
-    body_hash             BYTEA NOT NULL,
-    principal_id          TEXT COLLATE "C" NOT NULL,
-    canonical_physical_ms BIGINT NOT NULL,
-    canonical_logical     BIGINT NOT NULL,
-    op_count              INTEGER NOT NULL CHECK (op_count > 0),
-    epoch                 BIGINT NOT NULL,
-    closed_artifact_placements BYTEA, -- canonical close placements for exact batch replay
-    expires_at            TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (user_id, batch_id)
-);
--- Cleanup seeks this owner's epochs below the accepted window before checking
--- expiry, so every tick skips the identities that must remain available.
-CREATE INDEX idx_user_recent_batch_ids_cleanup ON user_recent_batch_ids(user_id, epoch, expires_at);
-
-CREATE TABLE lifecycle_outbox (
-    id          BIGSERIAL PRIMARY KEY,
-    user_id      TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    -- A WorkspaceLifecycleOp ordinal. The drain switches on it, and its default
-    -- branch logs and CONSUMES the row, so a value nobody writes is a lifecycle
-    -- event that vanishes rather than one that fails. The CHECK is what keeps
-    -- that branch unreachable.
-    op_type     SMALLINT NOT NULL CHECK (op_type BETWEEN 1 AND 3),
-    payload     BYTEA NOT NULL,
-    layout_fact_written BOOLEAN NOT NULL DEFAULT FALSE,
-    consumed_at TIMESTAMPTZ
-);
-CREATE INDEX idx_lifecycle_outbox_pending ON lifecycle_outbox(user_id, id) WHERE consumed_at IS NULL;
-
 CREATE TABLE revocation_events (
     id         TEXT COLLATE "C" PRIMARY KEY,
     -- A RevocationEventKind ordinal. idx_revocation_events_session_revoked
     -- spells SESSION_REVOKED as the literal 2; TestRevocationEventKindNumbering
     -- pins it, because a partial index is frozen history a query parameter
     -- cannot reach.
-    kind       SMALLINT NOT NULL CHECK (kind BETWEEN 1 AND 7),
+    kind       SMALLINT NOT NULL CHECK (kind BETWEEN 1 AND 9),
     subject_id TEXT COLLATE "C" NOT NULL,
     user_id    TEXT COLLATE "C" NOT NULL,
     user_auth_generation BIGINT NOT NULL DEFAULT 0,
+    policy_generation BIGINT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     seq BIGINT UNIQUE CHECK (seq IS NULL OR seq > 0),
     published_at TIMESTAMPTZ,
@@ -458,6 +471,14 @@ CREATE TABLE revocation_event_sequence (
     last_seq BIGINT NOT NULL CHECK (last_seq >= 0)
 );
 INSERT INTO revocation_event_sequence (id, last_seq) VALUES (1, 0);
+
+-- Singleton lock row that serializes concurrent initial-admin /setup writes
+-- across Hub replicas when the users table is still empty.
+CREATE TABLE initial_setup_lock (
+    id  INTEGER PRIMARY KEY CHECK (id = 1),
+    seq BIGINT NOT NULL DEFAULT 0
+);
+INSERT INTO initial_setup_lock (id, seq) VALUES (1, 0);
 
 CREATE TABLE hub_runtime_lease (
     singleton_id     SMALLINT PRIMARY KEY CHECK (singleton_id = 1),
@@ -487,6 +508,7 @@ CREATE TABLE oauth_clients (
     scopes                BYTEA NOT NULL,
     grant_types           BYTEA NOT NULL,
     elevation_allowed     BOOLEAN NOT NULL DEFAULT FALSE,
+    policy_generation     BIGINT NOT NULL DEFAULT 0 CHECK (policy_generation >= 0),
     -- Whether an authorization for this app mints a Hub session rather than
     -- an app credential. A constant of the build; see the sqlite twin.
     -- An AppRegistrationSource ordinal: who put this registration in the table.
@@ -714,7 +736,7 @@ CREATE TABLE altcha_used_salts (
 );
 CREATE INDEX idx_altcha_used_salts_expires_at ON altcha_used_salts(expires_at);
 
--- Durable results survive ordinary CRDT deduplication cleanup.
+-- Durable results survive ordinary command-receipt cleanup.
 CREATE TABLE worker_tab_publications (
     user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     worker_id TEXT COLLATE "C" NOT NULL,
@@ -750,19 +772,21 @@ DROP TABLE IF EXISTS oauth_clients;
 DROP TABLE IF EXISTS hub_runtime_lease;
 DROP TABLE IF EXISTS revocation_events;
 DROP TABLE IF EXISTS revocation_event_sequence;
+DROP TABLE IF EXISTS initial_setup_lock;
 DROP TABLE IF EXISTS altcha_used_salts;
 DROP TABLE IF EXISTS passkey_credentials;
 DROP TABLE IF EXISTS hub_settings;
 DROP TABLE IF EXISTS oauth_user_links;
 DROP TABLE IF EXISTS oauth_providers;
-DROP TABLE IF EXISTS lifecycle_outbox;
-DROP TABLE IF EXISTS user_recent_batch_ids;
-DROP TABLE IF EXISTS workspace_tab_owned;
-DROP TABLE IF EXISTS user_state;
 DROP TABLE IF EXISTS layout_workspace_ends;
 DROP TABLE IF EXISTS layout_event_entries;
 DROP TABLE IF EXISTS layout_event_heads;
-DROP TABLE IF EXISTS user_op_batches;
+DROP TABLE IF EXISTS workspace_checkout_pins;
+DROP TABLE IF EXISTS native_agent_tab_lineages;
+DROP TABLE IF EXISTS layout_tabs;
+DROP TABLE IF EXISTS layout_floating_windows;
+DROP TABLE IF EXISTS layout_nodes;
+DROP TABLE IF EXISTS user_command_receipts;
 DROP TABLE IF EXISTS workspace_section_items;
 DROP TABLE IF EXISTS workspace_sections;
 DROP TABLE IF EXISTS checkout_pin_reservations;
@@ -773,4 +797,6 @@ DROP TABLE IF EXISTS worker_registration_keys;
 DROP TABLE IF EXISTS workers;
 DROP TABLE IF EXISTS worker_enrollment_revisions;
 DROP TABLE IF EXISTS user_sessions;
+DROP TABLE IF EXISTS user_client_acks;
+DROP TABLE IF EXISTS user_sync_heads;
 DROP TABLE IF EXISTS users;

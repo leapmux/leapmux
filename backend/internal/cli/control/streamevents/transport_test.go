@@ -71,7 +71,8 @@ type fakeChannel struct {
 	cb           func(*leapmuxv1.InnerStreamMessage)
 	streamOnSend *leapmuxv1.InnerStreamMessage
 	// method is the procedure that the opening SendRPCNoWait specified.
-	method string
+	method  string
+	payload []byte
 	// respCh receives the response handler, so a test can deliver the terminal
 	// error envelope a server sends instead of a stream frame.
 	respCh           chan<- *leapmuxv1.InnerRpcResponse
@@ -85,8 +86,9 @@ type streamRequestRecord struct {
 	payload []byte
 }
 
-func (f *fakeChannel) SendRPCNoWait(_ context.Context, method string, _ []byte, handlers tunnel.RPCHandlers) (uint64, error) {
+func (f *fakeChannel) SendRPCNoWait(_ context.Context, method string, payload []byte, handlers tunnel.RPCHandlers) (uint64, error) {
 	f.method = method
+	f.payload = append([]byte(nil), payload...)
 	f.cb = handlers.Stream
 	f.respCh = handlers.Response
 	if f.streamOnSend != nil {
@@ -402,11 +404,13 @@ func TestReplayOriginBothTransportsPreserveReceivedBytes(t *testing.T) {
 	const rootID = "projected-root"
 	const childID = "originating-child"
 	const replayID = ^uint64(0)
-	request := &leapmuxv1.WatchEventsRequest{UpdateId: 31, Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: childID, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: replayID}}}
+	request := &leapmuxv1.WatchEventsRequest{UpdateId: 31, Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: childID, ReplayId: replayID}}}
 	wireEvent := &leapmuxv1.AgentEvent{
 		AgentId: rootID,
 		Replay:  &leapmuxv1.ReplayOrigin{ReplayId: replayID, AgentId: childID},
-		Event:   &leapmuxv1.AgentEvent_GoalChanged{GoalChanged: &leapmuxv1.AgentGoalSnapshot{Goal: &leapmuxv1.AgentGoal{Objective: "The root goal"}}},
+		Event: &leapmuxv1.AgentEvent_BackgroundTasksChanged{BackgroundTasksChanged: &leapmuxv1.AgentBackgroundTaskSnapshot{
+			Tasks: []*leapmuxv1.BackgroundTaskItem{{Title: "The root task"}},
+		}},
 	}
 	payload, err := proto.Marshal(&leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_AgentEvent{AgentEvent: wireEvent}})
 	require.NoError(t, err)
@@ -415,7 +419,8 @@ func TestReplayOriginBothTransportsPreserveReceivedBytes(t *testing.T) {
 		event := frame.GetAgentEvent()
 		require.NotNil(t, event)
 		assert.Equal(t, rootID, event.GetAgentId())
-		assert.Equal(t, "The root goal", event.GetGoalChanged().GetGoal().GetObjective())
+		require.Len(t, event.GetBackgroundTasksChanged().GetTasks(), 1)
+		assert.Equal(t, "The root task", event.GetBackgroundTasksChanged().GetTasks()[0].GetTitle())
 		require.NotNil(t, event.GetReplay())
 		assert.Equal(t, replayID, event.GetReplay().GetReplayId())
 		assert.Equal(t, childID, event.GetReplay().GetAgentId(), "the received frame must preserve the explicit origin")
@@ -679,7 +684,7 @@ func TestSubscriptionReplayIdentityBothTransportsPreserveActualRequestBytes(t *t
 	const cursor = int64(9007199254740993)
 	tail := int64(0)
 	request := &leapmuxv1.WatchEventsRequest{UpdateId: identity + 1, Agents: []*leapmuxv1.WatchAgentEntry{{
-		AgentId: "agent", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: identity,
+		AgentId: "agent", ReplayId: identity,
 		Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_AFTER_CURSOR, CursorSeq: cursor, WindowTailSeq: &tail,
 	}}}
 	assertPayload := func(t *testing.T, payload []byte) {
@@ -1222,4 +1227,42 @@ func TestLocalIPCTransport_RemoteStreamEndAbortsInFlightUpdateAndRejectsLaterUpd
 	}
 	waitDone(t, handle)
 	assert.ErrorIs(t, handle.Update(&leapmuxv1.WatchEventsRequest{}), errHandleClosed)
+}
+
+func TestChannelTransport_ParentCtxCancelSendsCancelStream(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OpenWatchEvents", func(t *testing.T) {
+		t.Parallel()
+		fc := &fakeChannel{ctx: context.Background()}
+		transport := NewChannelTransport(fc, nil)
+		parentCtx, parentCancel := context.WithCancel(context.Background())
+		handle, err := transport.OpenWatchEvents(parentCtx, &leapmuxv1.WatchEventsRequest{}, func(*leapmuxv1.WatchEventsResponse) {})
+		require.NoError(t, err)
+
+		parentCancel()
+		select {
+		case <-handle.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatal("private handle did not close after parentCtx cancel")
+		}
+		assert.Equal(t, []uint64{1}, fc.cancelledStreams, "canceling parentCtx must send CancelStream")
+	})
+
+	t.Run("OpenWorkerPrivateEvents", func(t *testing.T) {
+		t.Parallel()
+		fc := &fakeChannel{ctx: context.Background()}
+		transport := NewChannelTransport(fc, nil)
+		parentCtx, parentCancel := context.WithCancel(context.Background())
+		handle, err := transport.OpenWorkerPrivateEvents(parentCtx, &leapmuxv1.WatchWorkerPrivateEventsRequest{}, func(*leapmuxv1.WorkerPrivateEvent) {})
+		require.NoError(t, err)
+
+		parentCancel()
+		select {
+		case <-handle.Done():
+		case <-time.After(2 * time.Second):
+			t.Fatal("private handle did not close after parentCtx cancel")
+		}
+		assert.Equal(t, []uint64{1}, fc.cancelledStreams, "canceling parentCtx must send CancelStream")
+	})
 }

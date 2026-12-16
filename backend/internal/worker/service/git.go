@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -688,6 +689,9 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendInternalError(sender, err.Error())
 			return
 		}
+		if svc.GitRepos != nil {
+			svc.GitRepos.TriggerRefresh(workingDir)
+		}
 		sendProtoResponse(sender, &leapmuxv1.PushBranchResponse{})
 	})
 
@@ -862,7 +866,13 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 				if _, err := svc.verifyPinnedGit(ctx, caller.UserID, r.GetCheckoutPinId(), dirPath); err != nil {
 					return err
 				}
-				return checkoutBranchInDir(ctx, dirPath, r.GetBranch())
+				if err := checkoutBranchInDir(ctx, dirPath, r.GetBranch()); err != nil {
+					return err
+				}
+				if svc.GitRepos != nil {
+					svc.GitRepos.TriggerRefresh(dirPath)
+				}
+				return nil
 			})
 		})
 	})
@@ -894,7 +904,13 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 				if _, err := svc.verifyPinnedGit(ctx, caller.UserID, r.GetCheckoutPinId(), dirPath); err != nil {
 					return err
 				}
-				return createBranchInDir(ctx, dirPath, r.GetNewBranch(), r.GetBaseBranch())
+				if err := createBranchInDir(ctx, dirPath, r.GetNewBranch(), r.GetBaseBranch()); err != nil {
+					return err
+				}
+				if svc.GitRepos != nil {
+					svc.GitRepos.TriggerRefresh(dirPath)
+				}
+				return nil
 			})
 		})
 	})
@@ -2526,23 +2542,46 @@ func diffStatsForPath(ctx context.Context, dir string) (added, deleted, untracke
 	if hasChanges && len(entries) == 0 {
 		return 0, 0, 0, false, shortstatErr
 	}
+	var added64, deleted64 int64
 	for _, f := range entries {
-		added += f.GetLinesAdded() + f.GetStagedLinesAdded()
-		deleted += f.GetLinesDeleted() + f.GetStagedLinesDeleted()
+		added64 += int64(f.GetLinesAdded()) + int64(f.GetStagedLinesAdded())
+		deleted64 += int64(f.GetLinesDeleted()) + int64(f.GetStagedLinesDeleted())
 	}
-	return added, deleted, untracked, hasChanges, nil
+	return clampNonNegativeInt32(added64), clampNonNegativeInt32(deleted64), untracked, hasChanges, nil
+}
+
+// clampNonNegativeInt32 clamps a signed int64 count into [0, math.MaxInt32].
+func clampNonNegativeInt32(n int64) int32 {
+	if n <= 0 {
+		return 0
+	}
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	return int32(n)
+}
+
+// parseNonNegativeInt32 parses a decimal line count into a non-negative int32,
+// clamping overflows to math.MaxInt32 and treating invalid or negative input as 0.
+func parseNonNegativeInt32(raw string) int32 {
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		if errors.Is(err, strconv.ErrRange) && n > 0 {
+			return math.MaxInt32
+		}
+		return 0
+	}
+	return clampNonNegativeInt32(n)
 }
 
 // parseDiffShortstat extracts (added, deleted) line counts from
 // `git diff --shortstat` output. Empty or unparseable input yields (0,0).
 func parseDiffShortstat(out string) (added, deleted int32) {
 	if m := shortstatInsRe.FindStringSubmatch(out); m != nil {
-		n, _ := strconv.Atoi(m[1])
-		added = int32(n)
+		added = parseNonNegativeInt32(m[1])
 	}
 	if m := shortstatDelRe.FindStringSubmatch(out); m != nil {
-		n, _ := strconv.Atoi(m[1])
-		deleted = int32(n)
+		deleted = parseNonNegativeInt32(m[1])
 	}
 	return
 }
@@ -3199,10 +3238,8 @@ func applyNumstat(data []byte, fileMap map[string]*leapmuxv1.GitFileStatusEntry,
 			continue
 		}
 
-		added, _ := strconv.Atoi(tabs[0])
-		deleted, _ := strconv.Atoi(tabs[1])
-		addedVal := int32(added)
-		deletedVal := int32(deleted)
+		addedVal := parseNonNegativeInt32(tabs[0])
+		deletedVal := parseNonNegativeInt32(tabs[1])
 
 		filePath := tabs[2]
 		if filePath == "" {

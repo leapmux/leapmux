@@ -25,6 +25,28 @@ func TestEncryptDecryptRoundtrip(t *testing.T) {
 	assert.Equal(t, plaintext, got)
 }
 
+func TestEncryptDecryptEmptyPlaintext(t *testing.T) {
+	ks := newTestKeystore(t)
+
+	for _, tc := range []struct {
+		name      string
+		plaintext []byte
+	}{
+		{"nil", nil},
+		{"empty slice", []byte{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ct, err := ks.Encrypt(tc.plaintext, []byte("empty-aad"))
+			require.NoError(t, err)
+			assert.Len(t, ct, CiphertextOverhead)
+
+			got, err := ks.Decrypt(ct, []byte("empty-aad"))
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	}
+}
+
 func TestEncryptWithAAD(t *testing.T) {
 	ks := newTestKeystore(t)
 	plaintext := []byte("secret")

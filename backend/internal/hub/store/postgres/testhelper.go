@@ -82,24 +82,39 @@ func (h *pgTestHelper) SetLastActiveAt(ctx context.Context, id string, lastActiv
 	return sqlutil.SetLastActiveAt(ctx, h.exec, sqlutil.DialectPostgres, id, lastActiveAt)
 }
 
-// ListAllOwnedTabs reads workspace_tab_owned without an owner predicate. See
+// ListAllOwnedTabs reads layout_tabs without an owner predicate. See
 // store.TestHelper.ListAllOwnedTabs for why this is test-only. The statement is
 // shared with the database/sql dialects; only the driver differs, and tab_type
 // scans as int32 because pgx maps INTEGER to Go's int32.
-func (h *pgTestHelper) ListAllOwnedTabs(ctx context.Context) ([]store.WorkspaceTabRow, error) {
+func (h *pgTestHelper) ListAllOwnedTabs(ctx context.Context) ([]store.LayoutTab, error) {
 	rows, err := h.shared.pool.Query(ctx, sqlutil.ListAllOwnedTabsSQL)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []store.WorkspaceTabRow
+	var out []store.LayoutTab
 	for rows.Next() {
-		var r store.WorkspaceTabRow
+		var r store.LayoutTab
 		var tabType int32
-		if err := rows.Scan(&r.UserID, &r.WorkspaceID, &tabType, &r.TabID, &r.WorkerID, &r.TileID, &r.Position, &r.Rendered); err != nil {
+		var parentRev, updatedRev int64
+		if err := rows.Scan(
+			&r.UserID,
+			&r.TabID,
+			&r.WorkspaceID,
+			&r.TileID,
+			&tabType,
+			&r.WorkerID,
+			&r.Position,
+			&r.ParentTabID,
+			&parentRev,
+			&updatedRev,
+			&r.NativeRootAgentID,
+		); err != nil {
 			return nil, err
 		}
 		r.TabType = leapmuxv1.TabType(tabType)
+		r.ParentRev = uint64(parentRev)
+		r.UpdatedRev = uint64(updatedRev)
 		out = append(out, r)
 	}
 	return out, rows.Err()

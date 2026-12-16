@@ -575,7 +575,7 @@ func TestValidateSplitRatiosLength_HappyPath(t *testing.T) {
 		splitNode("T", "", "").
 		leafNode("a", "T", "a").
 		leafNode("b", "T", "b").
-		st
+		indexed()
 	assert.NoError(t, validateSplitRatiosLength(state, "T", []float64{0.5, 0.5}))
 }
 
@@ -589,7 +589,7 @@ func TestValidateSplitRatiosLength_RejectsMismatch(t *testing.T) {
 		leafNode("a", "T", "a").
 		leafNode("b", "T", "b").
 		leafNode("c", "T", "c").
-		st
+		indexed()
 	code, msg := captureEmit(t, func() error {
 		return validateSplitRatiosLength(state, "T", []float64{0.5, 0.5})
 	})
@@ -598,20 +598,21 @@ func TestValidateSplitRatiosLength_RejectsMismatch(t *testing.T) {
 	assert.Contains(t, msg, "child count 3")
 }
 
-// TestValidateSplitRatiosLength_IgnoresTombstonedChildren ensures
-// the count is over LIVE children only. A tombstoned former child
-// must not count against the ratios length, otherwise users with
-// historical tombstones in the state can't update ratios at all.
-func TestValidateSplitRatiosLength_IgnoresTombstonedChildren(t *testing.T) {
+// TestValidateSplitRatiosLength_CountsOnlyDirectChildren ensures the
+// count includes only direct children of the split node, not nested
+// grandchildren.
+func TestValidateSplitRatiosLength_CountsOnlyDirectChildren(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "T").
 		splitNode("T", "", "").
-		leafNode("a", "T", "a").
+		splitNode("a", "T", "a").
+		leafNode("a1", "a", "a").
+		leafNode("a2", "a", "b").
 		leafNode("b", "T", "b").
-		tombstonedNode("dead", "T").
-		st
+		indexed()
 	assert.NoError(t, validateSplitRatiosLength(state, "T", []float64{0.5, 0.5}),
-		"tombstoned children must not count toward the live count")
+		"nested grandchildren must not count toward T's direct child count")
 }
 
 // --- validateGridRatiosShape ---
@@ -619,16 +620,12 @@ func TestValidateSplitRatiosLength_IgnoresTombstonedChildren(t *testing.T) {
 // TestValidateGridRatiosShape_HappyPath pins the success path for
 // both axes at once.
 func TestValidateGridRatiosShape_HappyPath(t *testing.T) {
-	state := newStateBuilder().
+	b := newStateBuilder().
 		workspace("ws-1", "G").
-		st
-	state.GetNodes()["G"] = &leapmuxv1.NodeRecord{
-		NodeId: "G",
-		Kind:   &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_GRID},
-		Rows:   &leapmuxv1.LWWUint32{Value: 2},
-		Cols:   &leapmuxv1.LWWUint32{Value: 3},
-	}
-	assert.NoError(t, validateGridRatiosShape(state, "G",
+		gridNode("G", "", "")
+	b.nodeRecord("G").GridRows = 2
+	b.nodeRecord("G").GridCols = 3
+	assert.NoError(t, validateGridRatiosShape(b.indexed(), "G",
 		[]float64{0.5, 0.5},
 		[]float64{0.3, 0.3, 0.4},
 	))
@@ -636,15 +633,11 @@ func TestValidateGridRatiosShape_HappyPath(t *testing.T) {
 
 // TestValidateGridRatiosShape_RejectsRowMismatch covers the row axis.
 func TestValidateGridRatiosShape_RejectsRowMismatch(t *testing.T) {
-	state := newStateBuilder().workspace("ws-1", "G").st
-	state.GetNodes()["G"] = &leapmuxv1.NodeRecord{
-		NodeId: "G",
-		Kind:   &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_GRID},
-		Rows:   &leapmuxv1.LWWUint32{Value: 2},
-		Cols:   &leapmuxv1.LWWUint32{Value: 2},
-	}
+	b := newStateBuilder().workspace("ws-1", "G").gridNode("G", "", "")
+	b.nodeRecord("G").GridRows = 2
+	b.nodeRecord("G").GridCols = 2
 	code, msg := captureEmit(t, func() error {
-		return validateGridRatiosShape(state, "G", []float64{0.5}, nil)
+		return validateGridRatiosShape(b.indexed(), "G", []float64{0.5}, nil)
 	})
 	assert.Equal(t, "usage", code)
 	assert.Contains(t, msg, "--row-ratios length 1")
@@ -653,69 +646,69 @@ func TestValidateGridRatiosShape_RejectsRowMismatch(t *testing.T) {
 
 // TestValidateGridRatiosShape_RejectsColMismatch covers the col axis.
 func TestValidateGridRatiosShape_RejectsColMismatch(t *testing.T) {
-	state := newStateBuilder().workspace("ws-1", "G").st
-	state.GetNodes()["G"] = &leapmuxv1.NodeRecord{
-		NodeId: "G",
-		Kind:   &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_GRID},
-		Rows:   &leapmuxv1.LWWUint32{Value: 2},
-		Cols:   &leapmuxv1.LWWUint32{Value: 3},
-	}
+	b := newStateBuilder().workspace("ws-1", "G").gridNode("G", "", "")
+	b.nodeRecord("G").GridRows = 2
+	b.nodeRecord("G").GridCols = 3
 	code, msg := captureEmit(t, func() error {
-		return validateGridRatiosShape(state, "G", nil, []float64{0.5, 0.5})
+		return validateGridRatiosShape(b.indexed(), "G", nil, []float64{0.5, 0.5})
 	})
 	assert.Equal(t, "usage", code)
 	assert.Contains(t, msg, "--col-ratios length 2")
 	assert.Contains(t, msg, "cols 3")
 }
 
-// --- buildLayoutSetOps ---
+// --- buildRewriteLayoutCommand ---
 
-// TestBuildLayoutSetOps_LeafTarget pins the leaf-only rewrite shape:
-// existing non-root nodes are tombstoned, the root's Kind register
-// is set to LEAF, and every live tab repoints to the root (since
-// firstLeaf == root when the target is a bare leaf). This is the
-// "reset to a blank workspace" path.
-func TestBuildLayoutSetOps_LeafTarget(t *testing.T) {
-	state := newStateBuilder().
+// TestBuildRewriteLayoutCommand_LeafTarget pins the leaf-only rewrite shape:
+// the root becomes a LEAF, existing non-root nodes are dropped by the rewrite,
+// and every live tab repoints to the root (since firstLeaf == root when the
+// target is a bare leaf). This is the "reset to a blank workspace" path.
+func TestBuildRewriteLayoutCommand_LeafTarget(t *testing.T) {
+	t.Parallel()
+	b := newStateBuilder().
 		workspace("ws-1", "R").
 		splitNode("R", "", "").
 		leafNode("a", "R", "a").
 		leafNode("b", "R", "b").
 		tab("tab-1", "a", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
-		tab("tab-2", "b", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
+		tab("tab-2", "b", leapmuxv1.TabType_TAB_TYPE_AGENT)
 	target := &layoutNode{Kind: "leaf"}
 
-	bs := testBootstrap(state)
-	ops, rootID, firstLeaf, err := buildLayoutSetOps(bs, "ws-1", target)
+	bs := &LayoutBootstrap{State: b.indexed(), Rev: 1, ClientID: "test-cli:layout"}
+	cmd, rootID, firstLeaf, _, _, err := buildRewriteLayoutCommand(bs, "ws-1", target, nil, false)
 	require.NoError(t, err)
 	assert.Equal(t, "R", rootID)
 	assert.Equal(t, "R", firstLeaf, "leaf target -> tabs land on the (kept) root")
 
-	cases := opCases(ops)
-	// Root flipped to LEAF in place.
-	assert.Contains(t, cases, "setNodeKind:R=NODE_KIND_LEAF")
-	// Both existing children tombstoned.
-	assert.Contains(t, cases, "tombstoneNode:a")
-	assert.Contains(t, cases, "tombstoneNode:b")
-	// Root must NOT be tombstoned -- set-once root contract.
-	assert.NotContains(t, cases, "tombstoneNode:R", "workspace root must stay alive")
-	// Every live tab repointed to firstLeaf (= root).
-	assert.Contains(t, cases, "setTabTileId:tab-1=R")
-	assert.Contains(t, cases, "setTabTileId:tab-2=R")
+	rw := cmd.GetRewriteWorkspaceLayout()
+	require.NotNil(t, rw)
+	assert.Equal(t, "ws-1", rw.GetWorkspaceId())
+	require.Len(t, rw.GetNodes(), 1)
+	assert.Equal(t, "R", rw.GetNodes()[0].GetNodeId())
+	assert.Equal(t, leapmuxv1.NodeKind_NODE_KIND_LEAF, rw.GetNodes()[0].GetKind())
+	require.Len(t, rw.GetTabPlacements(), 2)
+	for _, p := range rw.GetTabPlacements() {
+		assert.Equal(t, "R", p.GetTileId())
+	}
+
+	next := validateCommandsAgainstSnapshot(t, b.st, []*leapmuxv1.LayoutCommand{cmd})
+	assert.Equal(t, leapmuxv1.NodeKind_NODE_KIND_LEAF, next.Nodes["R"].GetKind())
+	assert.NotContains(t, next.Nodes, "a")
+	assert.NotContains(t, next.Nodes, "b")
+	assert.Equal(t, "R", next.Tabs["tab-1"].GetTileId())
+	assert.Equal(t, "R", next.Tabs["tab-2"].GetTileId())
 }
 
-// TestBuildLayoutSetOps_SplitTarget pins the synthesize-subtree shape.
-// The root must flip to SPLIT, two new leaves are minted with
-// parent_id=root + sibling positions, and every live tab repoints
-// to firstLeaf -- the depth-first first leaf, which is the first
-// synthesized child (not the root).
-func TestBuildLayoutSetOps_SplitTarget(t *testing.T) {
-	state := newStateBuilder().
+// TestBuildRewriteLayoutCommand_SplitTarget pins the synthesize-subtree shape.
+// The root flips to SPLIT, two new leaves are minted with parent_id=root +
+// sibling positions, and every live tab repoints to firstLeaf -- the
+// depth-first first leaf, which is the first synthesized child (not the root).
+func TestBuildRewriteLayoutCommand_SplitTarget(t *testing.T) {
+	t.Parallel()
+	b := newStateBuilder().
 		workspace("ws-1", "R").
 		leafNode("R", "", "").
-		tab("tab-1", "R", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
-		st
+		tab("tab-1", "R", leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 	target := &layoutNode{
 		Kind:      "split",
 		Direction: "vertical",
@@ -725,53 +718,60 @@ func TestBuildLayoutSetOps_SplitTarget(t *testing.T) {
 		},
 	}
 
-	bs := testBootstrap(state)
-	ops, rootID, firstLeaf, err := buildLayoutSetOps(bs, "ws-1", target)
+	bs := &LayoutBootstrap{State: b.indexed(), Rev: 1, ClientID: "test-cli:layout"}
+	cmd, rootID, firstLeaf, _, _, err := buildRewriteLayoutCommand(bs, "ws-1", target, nil, false)
 	require.NoError(t, err)
 	assert.Equal(t, "R", rootID)
 	assert.NotEqual(t, "R", firstLeaf, "split target -> firstLeaf is a synthesized child, not the root")
 	assert.NotEmpty(t, firstLeaf)
 
-	cases := opCases(ops)
-	assert.Contains(t, cases, "setNodeKind:R=NODE_KIND_SPLIT")
-	assert.Contains(t, cases, "setTabTileId:tab-1="+firstLeaf,
+	rw := cmd.GetRewriteWorkspaceLayout()
+	require.NotNil(t, rw)
+	require.Len(t, rw.GetNodes(), 3)
+	assert.Equal(t, leapmuxv1.NodeKind_NODE_KIND_SPLIT, rw.GetNodes()[0].GetKind())
+	require.Len(t, rw.GetTabPlacements(), 1)
+	assert.Equal(t, firstLeaf, rw.GetTabPlacements()[0].GetTileId(),
 		"live tabs must repoint to the new tree's first leaf so the placement invariant holds")
+
+	next := validateCommandsAgainstSnapshot(t, b.st, []*leapmuxv1.LayoutCommand{cmd})
+	assert.Equal(t, leapmuxv1.NodeKind_NODE_KIND_SPLIT, next.Nodes["R"].GetKind())
+	assert.Len(t, next.Children["R"], 2)
+	assert.Equal(t, firstLeaf, next.Tabs["tab-1"].GetTileId())
 }
 
-// TestBuildLayoutSetOps_RejectsMissingRoot covers the degenerate case
-// where the resolved workspace has no root node yet. Without this
-// guard the next step would try to tombstone descendants of an empty
-// id and the batch would land in the validator as a no-op.
-func TestBuildLayoutSetOps_RejectsMissingRoot(t *testing.T) {
-	state := newStateBuilder().workspace("ws-1", "").st
-	bs := testBootstrap(state)
+// TestBuildRewriteLayoutCommand_RejectsMissingRoot covers the degenerate case
+// where the resolved workspace has no root node yet.
+func TestBuildRewriteLayoutCommand_RejectsMissingRoot(t *testing.T) {
+	t.Parallel()
+	state := newStateBuilder().workspace("ws-1", "").indexed()
+	bs := &LayoutBootstrap{State: state, Rev: 1, ClientID: "test-cli:layout"}
 	code, msg := captureEmit(t, func() error {
-		_, _, _, err := buildLayoutSetOps(bs, "ws-1", &layoutNode{Kind: "leaf"})
+		_, _, _, _, _, err := buildRewriteLayoutCommand(bs, "ws-1", &layoutNode{Kind: "leaf"}, nil, false)
 		return err
 	})
 	assert.Equal(t, "conflict", code)
 	assert.Contains(t, msg, "no root node")
 }
 
-// TestBuildLayoutSetOps_SkipsTombstonedTabs confirms Step 4 doesn't
-// emit setTabTileId ops for tabs that are already tombstoned. A
-// historical tombstone would otherwise turn into a write against a
-// dead tab, which the validator rejects.
-func TestBuildLayoutSetOps_SkipsTombstonedTabs(t *testing.T) {
-	state := newStateBuilder().
+// TestBuildRewriteLayoutCommand_OnlyRemapsTabsInTargetWorkspace confirms
+// tab placements are emitted only for tabs in the replaced workspace subtree
+// and never touch tabs belonging to another workspace.
+func TestBuildRewriteLayoutCommand_OnlyRemapsTabsInTargetWorkspace(t *testing.T) {
+	t.Parallel()
+	b := newStateBuilder().
 		workspace("ws-1", "R").
 		leafNode("R", "", "").
 		tab("live", "R", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
-		tombstonedTab("dead", "R", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
-		st
-	bs := testBootstrap(state)
-	ops, _, _, err := buildLayoutSetOps(bs, "ws-1", &layoutNode{Kind: "leaf"})
+		workspace("ws-2", "R2").
+		leafNode("R2", "", "").
+		tab("other", "R2", leapmuxv1.TabType_TAB_TYPE_TERMINAL)
+	bs := &LayoutBootstrap{State: b.indexed(), Rev: 1, ClientID: "test-cli:layout"}
+	cmd, _, _, _, _, err := buildRewriteLayoutCommand(bs, "ws-1", &layoutNode{Kind: "leaf"}, nil, false)
 	require.NoError(t, err)
-	cases := opCases(ops)
-	assert.Contains(t, cases, "setTabTileId:live=R")
-	for _, c := range cases {
-		assert.NotContains(t, c, "setTabTileId:dead=", "tombstoned tabs must be skipped")
-	}
+	rw := cmd.GetRewriteWorkspaceLayout()
+	require.Len(t, rw.GetTabPlacements(), 1)
+	assert.Equal(t, "live", rw.GetTabPlacements()[0].GetTab().GetTabId())
+	assert.Equal(t, "R", rw.GetTabPlacements()[0].GetTileId())
 }
 
 // TestValidateGridRatiosShape_NilSlicesSkipChecks confirms that
@@ -780,13 +780,10 @@ func TestBuildLayoutSetOps_SkipsTombstonedTabs(t *testing.T) {
 // since users typically tweak one axis at a time.
 func TestValidateGridRatiosShape_NilSlicesSkipChecks(t *testing.T) {
 	t.Parallel()
-	state := newStateBuilder().workspace("ws-1", "G").st
-	state.GetNodes()["G"] = &leapmuxv1.NodeRecord{
-		NodeId: "G",
-		Kind:   &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_GRID},
-		Rows:   &leapmuxv1.LWWUint32{Value: 2},
-		Cols:   &leapmuxv1.LWWUint32{Value: 2},
-	}
+	b := newStateBuilder().workspace("ws-1", "G").gridNode("G", "", "")
+	b.nodeRecord("G").GridRows = 2
+	b.nodeRecord("G").GridCols = 2
+	state := b.indexed()
 	assert.NoError(t, validateGridRatiosShape(state, "G", nil, nil))
 	assert.NoError(t, validateGridRatiosShape(state, "G", []float64{0.5, 0.5}, nil))
 	assert.NoError(t, validateGridRatiosShape(state, "G", nil, []float64{0.5, 0.5}))
@@ -879,10 +876,10 @@ func TestComputeResizedRatios_HandlesSubnormalAndOverflowWeights(t *testing.T) {
 	}
 }
 
-// EFFICIENCY-26 + TileRef: synthesizeSubtree emits exactly one SetNodeKind op
+// EFFICIENCY-26 + TileRef: synthesizeSubtreeRecords emits one LayoutNodeRecord
 // per synthesized node, records leaf TileRef mappings in tileMap, and omits
 // TileRef from layout JSON.
-func TestSynthesizeSubtree_SingleKindOpAndTileRefMap(t *testing.T) {
+func TestSynthesizeSubtreeRecords_SingleRecordPerNodeAndTileRefMap(t *testing.T) {
 	t.Parallel()
 	target := &layoutNode{
 		Kind:      "split",
@@ -896,27 +893,22 @@ func TestSynthesizeSubtree_SingleKindOpAndTileRefMap(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "left-pane", "TileRef must not serialize in layout JSON")
 
-	state := newStateBuilder().workspace("ws-1", "R").leafNode("R", "", "").st
 	tileMap := map[string]string{}
-	ops, firstLeaf := synthesizeSubtree(testBootstrap(state), target, "R", "n", tileMap)
+	records, firstLeaf := synthesizeSubtreeRecords("ws-1", target, "R", "n", tileMap)
 	require.NotEmpty(t, firstLeaf)
 	assert.Equal(t, firstLeaf, tileMap["left-pane"])
 	assert.NotEmpty(t, tileMap["right-pane"])
 	assert.NotEqual(t, tileMap["left-pane"], tileMap["right-pane"])
 
-	kindCount := map[string]int{}
-	for _, op := range ops {
-		set := op.GetSetNodeRegister()
-		if set == nil {
-			continue
-		}
-		if _, ok := set.GetField().(*leapmuxv1.SetNodeRegisterOp_Kind); ok {
-			kindCount[set.GetNodeId()]++
-		}
+	require.Len(t, records, 3, "split + 2 leaves should produce 3 node records")
+	seen := map[string]int{}
+	for _, rec := range records {
+		seen[rec.GetNodeId()]++
+		assert.NotEqual(t, leapmuxv1.NodeKind_NODE_KIND_UNSPECIFIED, rec.GetKind())
 	}
-	require.Len(t, kindCount, 3, "split + 2 leaves should each get a kind op")
-	for nodeID, count := range kindCount {
-		assert.Equal(t, 1, count, "node %s must receive exactly one SetNodeKind op", nodeID)
+	require.Len(t, seen, 3)
+	for nodeID, count := range seen {
+		assert.Equal(t, 1, count, "node %s must appear once", nodeID)
 	}
 }
 

@@ -13,21 +13,15 @@ import { agentTabs, expectAgentTabCount, tiles } from './helpers/ui'
  * returned [] and the user saw an empty tile, even though the sidebar
  * still listed the tab.
  *
- * Fix: `emitCloseTile` detects "parent SPLIT will be left with one
- * live child" and emits an inverse-split batch: tombstone the closing
- * tile + sibling, migrate sibling tabs to the parent, flip the
- * parent's NodeKind back to LEAF in place. The unit tests in
- * `src/stores/layout.store.crdt.test.ts` pin the op shape;
+ * Fix: `emitCloseTile` emits a `CloseTileCommand` that collapses a parent
+ * SPLIT left with one surviving LEAF sibling back to a LEAF in place. The unit
+ * tests in `src/stores/layout.store.layout.test.ts` pin the command shape;
  * this spec exercises the user-visible behaviour through the actual
  * Tile close button so the full chain (UI handler → emitCloseTile →
  * hub broadcast → reconciler → render) is covered.
  *
- * Adds a `page.reload()` checkpoint per the "drive layout via UI +
- * reload after every CRDT-state mutation" pattern: the bug presented
- * locally even when the CRDT batch had been accepted by the hub
- * (the projection's collapse rule was independent of the kind-flip
- * commit), so a regression that lost the kind-flip on the wire would
- * pass the in-session assertions and only fail after refresh.
+ * Adds a `page.reload()` checkpoint to confirm the LEAF collapse committed
+ * on the Hub and survives a full bootstrap reload.
  */
 
 test.describe('Tile close undo-split', () => {

@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/password"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/hub/usersettings"
 	hubwebauthn "github.com/leapmux/leapmux/internal/hub/webauthn"
 	"github.com/leapmux/leapmux/util/validate"
@@ -30,6 +31,7 @@ type UserService struct {
 	renderer         mail.Renderer
 	webauthnSessions *hubwebauthn.SessionStore
 	deviceAuths      DeviceAuthorizationStore
+	broadcaster      syncbus.SyncBroadcaster
 	// The clock every instant on the elevation path comes from: the grant,
 	// the predicate, the slide, and the first-credential freshness rule.
 	clockSeam
@@ -51,6 +53,9 @@ type UserServiceDeps struct {
 	// DeviceAuthorizations holds short-lived RFC 8628 device grants in memory.
 	// Nil defaults to a fresh MemoryDeviceAuthorizationStore.
 	DeviceAuthorizations DeviceAuthorizationStore
+	// Broadcaster fans out post-commit account state and user-settings
+	// notifications to connected /ws/userevents subscribers. Optional.
+	Broadcaster syncbus.SyncBroadcaster
 }
 
 // NewUserService creates a new UserService.
@@ -75,6 +80,7 @@ func NewUserService(deps UserServiceDeps) *UserService {
 		renderer:         deps.Renderer,
 		webauthnSessions: webauthnSessions,
 		deviceAuths:      deviceAuths,
+		broadcaster:      deps.Broadcaster,
 	}
 }
 
@@ -144,6 +150,9 @@ func (s *UserService) UpdateProfile(ctx context.Context, req *leapmuxv1.UpdatePr
 	if usernameChanged {
 		s.lifecycle.UserInfoInvalidated(user.ID)
 	}
+	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainProfile,
+	})
 
 	// The STORED account, read back after the write, so the reply reports
 	// what the hub holds rather than what this request asked for.
@@ -261,6 +270,9 @@ func (s *UserService) RequestEmailChange(ctx context.Context, req *leapmuxv1.Req
 	// callback may repeat. UserInfoInvalidated is what makes the new address
 	// observable on the very next request rather than after sessionCacheTTL,
 	// because UserInfo.Email is cached.
+	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainProfile,
+	})
 	if !verificationRequired {
 		s.lifecycle.UserInfoInvalidated(user.ID)
 		slideElevation(ctx, s.store, userInfo, s.now())
@@ -378,6 +390,9 @@ func (s *UserService) VerifyEmail(ctx context.Context, req *leapmuxv1.VerifyEmai
 	// new Email + EmailVerified, not just the one that reached
 	// /verify-email.
 	s.lifecycle.UserInfoInvalidated(userInfo.ID.String())
+	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainProfile,
+	})
 
 	// The verification committed, so a failed projection omits user rather
 	// than failing the RPC; the client then reads GetCurrentUser.
@@ -451,6 +466,9 @@ func (s *UserService) ChangePassword(ctx context.Context, req *leapmuxv1.ChangeP
 	}); err != nil {
 		return nil, mapPasskeyConnectError(ctx, err)
 	}
+	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainProfile | syncbus.AccountDomainCredentials,
+	})
 
 	return &leapmuxv1.ChangePasswordResponse{
 		User: storedUserProto(ctx, s.store, userInfo.ID.String(), "password change"),
@@ -579,6 +597,9 @@ func (s *UserService) UnlinkOAuthProvider(ctx context.Context, req *leapmuxv1.Un
 	}
 
 	slideElevation(ctx, s.store, userInfo, s.now())
+	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainProfile | syncbus.AccountDomainCredentials,
+	})
 	return &leapmuxv1.UnlinkOAuthProviderResponse{
 		User: storedUserProto(ctx, s.store, user.ID, "provider unlink"),
 	}, nil
@@ -748,7 +769,8 @@ func (s *UserService) ListUserSettings(ctx context.Context, req *leapmuxv1.ListU
 // or a missing error branch.
 func (s *UserService) mutateUserPrefs(
 	ctx context.Context,
-	expectedUserID, key string,
+	expectedUserID, key, clientID string,
+	clientSeq uint64,
 	mutate func(prefs string) (string, error),
 ) (*leapmuxv1.SettingValue, error) {
 	userInfo, err := settingsUser(ctx, expectedUserID)
@@ -758,9 +780,17 @@ func (s *UserService) mutateUserPrefs(
 	if key == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "key is required")
 	}
+	if err := validateSyncClientMeta(clientID, clientSeq); err != nil {
+		return nil, err
+	}
 
 	var updated string
+	var rev uint64
 	err = s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, userInfo.ID)
+		if err != nil {
+			return err
+		}
 		prefs, err := tx.Users().GetPrefsForUpdate(ctx, userInfo.ID.String())
 		if err != nil {
 			return err
@@ -775,7 +805,11 @@ func (s *UserService) mutateUserPrefs(
 		}); err != nil {
 			return err
 		}
+		if err := upsertSyncClientAck(ctx, tx, userInfo.ID, clientID, clientSeq); err != nil {
+			return err
+		}
 		updated = next
+		rev = nextRev
 		return nil
 	})
 	if err != nil {
@@ -794,12 +828,16 @@ func (s *UserService) mutateUserPrefs(
 		// deleted-account condition and not a hub fault.
 		return nil, storeConnectError(err, "update preferences")
 	}
+	publishSync(s.broadcaster, userInfo.ID, syncbus.Notification{
+		Rev:     rev,
+		Domains: syncbus.DomainUserSettings,
+	})
 	return userSettingValue(updated, key), nil
 }
 
 func (s *UserService) UpdateUserSetting(ctx context.Context, req *leapmuxv1.UpdateUserSettingRequest) (*leapmuxv1.UpdateUserSettingResponse, error) {
 	key := req.GetKey()
-	value, err := s.mutateUserPrefs(ctx, req.GetExpectedUserId(), key, func(prefs string) (string, error) {
+	value, err := s.mutateUserPrefs(ctx, req.GetExpectedUserId(), key, req.GetClientId(), req.GetClientSeq(), func(prefs string) (string, error) {
 		return usersettings.Default.ApplyPartial(prefs, key, json.RawMessage(req.GetPartialJson()))
 	})
 	if err != nil {
@@ -810,7 +848,7 @@ func (s *UserService) UpdateUserSetting(ctx context.Context, req *leapmuxv1.Upda
 
 func (s *UserService) ResetUserSetting(ctx context.Context, req *leapmuxv1.ResetUserSettingRequest) (*leapmuxv1.ResetUserSettingResponse, error) {
 	key := req.GetKey()
-	value, err := s.mutateUserPrefs(ctx, req.GetExpectedUserId(), key, func(prefs string) (string, error) {
+	value, err := s.mutateUserPrefs(ctx, req.GetExpectedUserId(), key, req.GetClientId(), req.GetClientSeq(), func(prefs string) (string, error) {
 		return usersettings.Default.Reset(prefs, key)
 	})
 	if err != nil {

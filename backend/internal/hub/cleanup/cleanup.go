@@ -5,30 +5,39 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/coder/quartz"
+
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/periodic"
 )
 
 const (
-	cleanupInterval                = 1 * time.Hour
-	cleanupRetention               = 7 * 24 * time.Hour
-	cleanupJitter                  = 5 * time.Minute
-	maxRevocationCompactionBatches = 100
-	// Limited like maxRevocationCompactionBatches so one pass cannot monopolize
-	// the cleanup goroutine; the next tick picks up whatever is left.
-	maxOpBatchSweepBatches = 100
+	cleanupInterval   = 1 * time.Hour
+	cleanupRetention  = 7 * 24 * time.Hour
+	cleanupJitter     = 5 * time.Minute
+	maxCleanupBatches = 100
 )
 
 // StartLoop starts a background goroutine that periodically hard-deletes
 // soft-deleted records whose deletion is older than the retention period.
-// It adds a random jitter of up to cleanupJitter before each run to avoid
-// contention if multiple instances start simultaneously.
-// StartLoop runs the periodic cleanup sweep and returns the channel that
-// closes when the loop has stopped, so a shutdown can join a pass in flight
-// before the store closes. See periodic.Start for the contract.
+//
+// It skips the immediate startup pass (SkipFirstRun: true) and adds random
+// jitter up to cleanupJitter before each sweep so a rolling deployment of
+// multiple Hub replicas does not launch simultaneous bulk deletes at boot.
+// StartLoop returns the channel that closes when the loop has stopped, so
+// shutdown can join a pass in flight before the store closes. See
+// periodic.Start for the contract.
 func StartLoop(ctx context.Context, st store.Store) <-chan struct{} {
-	return periodic.Start(ctx, periodic.Schedule{Interval: cleanupInterval, Jitter: cleanupJitter}, func(ctx context.Context) {
+	return startLoop(ctx, st, nil)
+}
+
+func startLoop(ctx context.Context, st store.Store, clock quartz.Clock) <-chan struct{} {
+	return periodic.Start(ctx, periodic.Schedule{
+		Clock:        clock,
+		Interval:     cleanupInterval,
+		Jitter:       cleanupJitter,
+		SkipFirstRun: true,
+	}, func(ctx context.Context) {
 		run(ctx, st)
 	})
 }
@@ -42,25 +51,33 @@ func run(ctx context.Context, st store.Store) {
 	// the loop mid-pass does not walk the remaining steps into a closed store,
 	// logging "cleanup step failed" at Error for each one. The order below
 	// still respects FK dependencies: child rows before parent rows, and
-	// workspaces/workers reference users.
+	// pin reservations/workspaces/workers refer to users.
 	step := func(name string, fn func() (int64, error)) {
 		if ctx.Err() != nil {
 			return
 		}
 		cleanupStep(name, fn)
 	}
-	step("expired sessions", func() (int64, error) { return cs.HardDeleteExpiredSessions(ctx, now) })
-	step("workspaces", func() (int64, error) { return cs.HardDeleteWorkspacesBefore(ctx, cutoff) })
-	step("workers", func() (int64, error) { return cs.HardDeleteWorkersBefore(ctx, cutoff) })
-	step("expired registration keys", func() (int64, error) { return cs.HardDeleteExpiredRegistrationKeysBefore(ctx, cutoff) })
-	step("stale pending emails", func() (int64, error) { return cs.ClearStalePendingEmails(ctx, cutoff) })
-	step("users", func() (int64, error) { return cs.HardDeleteUsersBefore(ctx, cutoff) })
-	step("expired OAuth authorization codes", func() (int64, error) {
+	drainStep := func(name string, fn func() (int64, error)) {
+		step(name, func() (int64, error) {
+			return DrainUntilEmpty(ctx, maxCleanupBatches, fn)
+		})
+	}
+	drainStep("expired sessions", func() (int64, error) { return cs.HardDeleteExpiredSessions(ctx, now) })
+	drainStep("expired checkout pin reservations", func() (int64, error) {
+		return cs.ExpirePinReservations(ctx, now.UnixMilli())
+	})
+	drainStep("workspaces", func() (int64, error) { return cs.HardDeleteWorkspacesBefore(ctx, cutoff) })
+	drainStep("workers", func() (int64, error) { return cs.HardDeleteWorkersBefore(ctx, cutoff) })
+	drainStep("expired registration keys", func() (int64, error) { return cs.HardDeleteExpiredRegistrationKeysBefore(ctx, cutoff) })
+	drainStep("stale pending emails", func() (int64, error) { return cs.ClearStalePendingEmails(ctx, cutoff) })
+	drainStep("users", func() (int64, error) { return cs.HardDeleteUsersBefore(ctx, cutoff) })
+	drainStep("expired OAuth authorization codes", func() (int64, error) {
 		return cs.DeleteExpiredOAuthAuthorizationCodes(ctx, now)
 	})
 	// Hard-delete API tokens whose revocation is older than the retention
 	// window. Same pattern as workspaces/users.
-	step("revoked API tokens", func() (int64, error) { return cs.DeleteRevokedAPITokensBefore(ctx, cutoff) })
+	drainStep("revoked API tokens", func() (int64, error) { return cs.DeleteRevokedAPITokensBefore(ctx, cutoff) })
 	// A live token whose access expiry passed AND whose refresh window closed
 	// can never authenticate or renew again, so the row only records history.
 	// BOTH deadlines, because bearer validation reads expires_at alone: an
@@ -69,41 +86,28 @@ func run(ctx context.Context, st store.Store) {
 	// it while it still worked. The sweep uses the SAME retention margin as
 	// the revoked rows, deliberately: a user whose CLI stopped working asks
 	// days later, and the row is what answers them.
-	step("expired API tokens", func() (int64, error) { return cs.DeleteExpiredAPITokensBefore(ctx, cutoff) })
+	drainStep("expired API tokens", func() (int64, error) { return cs.DeleteExpiredAPITokensBefore(ctx, cutoff) })
 	// Delegation tokens are short-lived and high-churn (one per agent
 	// spawn). Hard-delete revoked rows after the retention window so the
 	// table does not grow without limit.
-	step("revoked delegation tokens", func() (int64, error) { return cs.DeleteRevokedDelegationTokensBefore(ctx, cutoff) })
+	drainStep("revoked delegation tokens", func() (int64, error) { return cs.DeleteRevokedDelegationTokensBefore(ctx, cutoff) })
 	// Expired delegation tokens (TTL passed without an explicit revoke)
 	// are also worth pruning eagerly since they accumulate one-per-spawn.
-	step("expired delegation tokens", func() (int64, error) { return cs.DeleteExpiredDelegationTokensBefore(ctx, now) })
+	drainStep("expired delegation tokens", func() (int64, error) { return cs.DeleteExpiredDelegationTokensBefore(ctx, now) })
 	// Consumed captcha salts past their challenge expiry can no longer
 	// verify anything, so the rows only add to table growth until this
 	// sweep drops them.
-	step("expired altcha salts", func() (int64, error) { return cs.DeleteExpiredAltchaSalts(ctx) })
-	// CRDT op-batch retention. Manager.maybeCompact deletes by HLC on the commit
-	// path, but its tick short-circuits once compaction_watermark reaches
-	// max_hlc -- so an account that nobody uses any more keeps its final
-	// OpRetentionTTL of batches (and their transitions_payload record
-	// snapshots) forever. Drain that tail here on the shared schedule.
-	//
-	// The cutoff is expressed as an HLC physical, the SAME quantity
-	// decideResume tests the resume cursor against, so this deletes exactly the set
-	// a resume would refuse. Passing a wall clock instead would split one
-	// invariant across two time domains; see the query's doc for what that
-	// costs.
-	opBatchCutoff := crdt.OpRetentionCutoffPhysicalMs(now, crdt.OpRetentionTTL)
-	step("crdt op batches", func() (int64, error) {
-		return DrainUntilEmpty(ctx, maxOpBatchSweepBatches, func() (int64, error) {
-			return cs.DeleteUserOpBatchesBeforePhysical(ctx, opBatchCutoff)
+	drainStep("expired altcha salts", func() (int64, error) { return cs.DeleteExpiredAltchaSalts(ctx, now) })
+	drainStep("expired command receipts", func() (int64, error) {
+		return cs.DeleteExpiredCommandReceipts(ctx, now)
+	})
+	drainStep("published revocation events", func() (int64, error) {
+		return cs.CompactPublishedRevocationEvents(ctx, store.CompactRevocationEventsParams{
+			Cutoff: cutoff,
 		})
 	})
-	step("published revocation events", func() (int64, error) {
-		return DrainUntilEmpty(ctx, maxRevocationCompactionBatches, func() (int64, error) {
-			return cs.CompactPublishedRevocationEvents(ctx, store.CompactRevocationEventsParams{
-				Cutoff: cutoff,
-			})
-		})
+	drainStep("stale user client acks", func() (int64, error) {
+		return st.UserSync().PruneClientAcksBefore(ctx, cutoff)
 	})
 }
 

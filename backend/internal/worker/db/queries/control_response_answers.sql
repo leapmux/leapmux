@@ -32,6 +32,15 @@ SELECT * FROM control_response_answers
 WHERE agent_id = sqlc.arg(agent_id) AND state = sqlc.arg(state)
 ORDER BY source_seq, request_id, claim_token;
 
+-- name: ListControlResponsesAwaitingRecordingByAgentIDs :many
+SELECT * FROM control_response_answers
+WHERE agent_id IN (sqlc.slice('agent_ids')) AND state = sqlc.arg(state)
+ORDER BY source_seq, request_id, claim_token;
+
+-- name: ListControlResponseAnswersByAgentIDs :many
+SELECT * FROM control_response_answers
+WHERE agent_id IN (sqlc.slice('agent_ids'));
+
 -- name: GetControlResponseRequestPayloadForInput :one
 -- The request payload of the answer that queued one input. Resolution needs the
 -- original request to build the provider reply; the dispatch gate above runs on

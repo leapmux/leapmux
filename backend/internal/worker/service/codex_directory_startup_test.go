@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -47,8 +47,7 @@ func TestCodexDirectoryResumeRefusalDoesNotDispatchInitialInput(t *testing.T) {
 
 			const agentID = "directory-resume-with-prompt"
 			failed := watchFailedQueuedInput(svc, agentID)
-			statusWatch := newTestWriter()
-			registerAgentWatch(svc, "codex-directory-status", agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, statusWatch)
+			statusRec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 			method, payload := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, primary)
 			req := payload.(*leapmuxv1.OpenAgentRequest)
 			req.AgentProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
@@ -76,13 +75,19 @@ func TestCodexDirectoryResumeRefusalDoesNotDispatchInitialInput(t *testing.T) {
 			require.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED, status)
 			require.Contains(t, detail, "workspace roots")
 			var publishedStatuses []leapmuxv1.AgentStatus
-			for _, stream := range statusWatch.streamsSnapshot() {
-				var event leapmuxv1.WatchEventsResponse
-				require.NoError(t, proto.Unmarshal(stream.GetPayload(), &event))
-				if status := event.GetAgentEvent().GetStatusChange(); status != nil {
-					publishedStatuses = append(publishedStatuses, status.GetStatus())
+			require.Eventually(t, func() bool {
+				publishedStatuses = nil
+				sawFailed := false
+				for _, evt := range statusRec.snapshot() {
+					if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID {
+						publishedStatuses = append(publishedStatuses, st.GetStatus())
+						if st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED {
+							sawFailed = true
+						}
+					}
 				}
-			}
+				return sawFailed
+			}, inputQueueWait, 10*time.Millisecond)
 			require.Contains(t, publishedStatuses, leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED)
 			require.NotContains(t, publishedStatuses, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE)
 			row, err := svc.Queries.GetAgentByID(ctx, agentID)

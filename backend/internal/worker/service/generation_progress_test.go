@@ -151,7 +151,7 @@ func TestGenerationProgressPublisherKeepsTailQueueSnapshotsSeparateFromLaterRepo
 			}
 		}
 	}
-	registerAgentWatch(svc, writer.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, agentID, writer)
 	defer func() { releaseCounter(); publisher.close(); <-publisher.done }()
 	services.ReportProgress(agent.NativeTokenProgress("model", 17))
 	stopCapturedProgressTimers(publisher)

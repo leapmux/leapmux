@@ -266,6 +266,24 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	require.NoError(t, queries.SetWorkerDisplayName(ctx, "worker-initial"))
 	require.NoError(t, queries.SetWorkerDisplayName(ctx, "worker-renamed"))
 
+	// tab_attention.occurred_at / updated_at are Go-bound via sqltime on UpsertTabAttention and AckTabAttention.
+	attentionKind := leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED
+	_, err = queries.UpsertTabAttention(ctx, gendb.UpsertTabAttentionParams{
+		TabID:         "agent-1",
+		TabType:       leapmuxv1.TabType_TAB_TYPE_AGENT,
+		AttentionKind: &attentionKind,
+		OccurredAt:    sqltime.SQLiteNullTimeOf(now),
+		UpdatedAt:     sqltime.NewSQLiteTime(now),
+	})
+	require.NoError(t, err)
+	_, err = queries.AckTabAttention(ctx, gendb.AckTabAttentionParams{
+		ThroughSeq: 1,
+		UpdatedAt:  sqltime.NewSQLiteTime(now),
+		TabID:      "agent-1",
+		TabType:    leapmuxv1.TabType_TAB_TYPE_AGENT,
+	})
+	require.NoError(t, err)
+
 	offenders, columns, err := sqlitedb.FindNonCanonicalDatetimes(ctx, sqlDB, "goose_db_version")
 	require.NoError(t, err)
 	require.NotEmpty(t, columns, "walk discovered no DATETIME columns; the discovery query is broken")

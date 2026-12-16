@@ -1,7 +1,6 @@
 import type { ChannelManager } from './channel'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkerPrivateEventSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { channelInternals, ChannelManagerTestHarness } from './channel.test-support'
@@ -29,15 +28,20 @@ vi.mock('~/api/workerRpc', () => ({
 
 const { openWorkerPrivateEventStream } = await import('./workerPrivateEvents')
 
-function tabRenamedFrame(tabId: string): Uint8Array {
+function agentStateFrame(agentId: string): Uint8Array {
   return toBinary(WorkerPrivateEventSchema, create(WorkerPrivateEventSchema, {
-    event: {
-      case: 'tabRenamed',
+    rev: 1n,
+    ackedClientSeq: 2n,
+    payload: {
+      case: 'stateUpdate',
       value: {
-        tabId,
-        tabType: TabType.AGENT,
-        title: 'Renamed',
-        originClientId: 'c',
+        update: {
+          case: 'agentState',
+          value: {
+            agentId,
+            title: 'Renamed',
+          },
+        },
       },
     },
   }))
@@ -86,8 +90,8 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
   }
 
   it.each([true, false])('reconnects after a frame that does not decode and delivers events with manual wake %s', async (manual) => {
-    const renamed = vi.fn()
-    const { close: stop, reconnectNow } = openWorkerPrivateEventStream({ workerId: 'w1', onTabRenamed: renamed })
+    const onAgentState = vi.fn()
+    const { close: stop, reconnectNow } = openWorkerPrivateEventStream({ workerId: 'w1', onAgentState })
     await advance(0)
     const [first] = liveStreamIds()
     if (first === undefined)
@@ -103,13 +107,10 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     expect(second).toBeDefined()
     expect(second).not.toBe(first)
 
-    await h.sendStreamMessageFromWorker(channelId, second!, tabRenamedFrame('tab-1'))
-    expect(renamed).toHaveBeenCalledExactlyOnceWith({
-      tabId: 'tab-1',
-      tabType: TabType.AGENT,
-      title: 'Renamed',
-      originClientId: 'c',
-    })
+    await h.sendStreamMessageFromWorker(channelId, second!, agentStateFrame('tab-1'))
+    expect(onAgentState).toHaveBeenCalledOnce()
+    expect(onAgentState.mock.calls[0]![0]).toMatchObject({ agentId: 'tab-1', title: 'Renamed' })
+    expect(onAgentState.mock.calls[0]![1]).toEqual({ rev: 1n, ackedClientSeq: 2n })
     expect(liveStreamIds()).toEqual([second])
     stop()
     expect(liveStreamIds()).toEqual([])
@@ -120,7 +121,6 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
   it('keeps the backoff streak after a frame that does not decode', async () => {
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w1',
-      onTabRenamed: () => {},
     })
     await advance(0)
     await h.sendStreamMessageFromWorker(channelId, liveStreamIds()[0]!, Uint8Array.of(0xFF))
@@ -139,7 +139,7 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     const [stream] = liveStreamIds()
     if (stream === undefined)
       throw new Error('The subscriber must hold a stream.')
-    await h.sendStreamMessageFromWorker(channelId, stream, tabRenamedFrame('tab-1'))
+    await h.sendStreamMessageFromWorker(channelId, stream, agentStateFrame('tab-1'))
     await h.sendStreamMessageFromWorker(channelId, stream, Uint8Array.of(0xFF))
     expect(liveStreamIds(), 'the bad frame ends the stream').toEqual([])
   }
@@ -150,7 +150,6 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
   it('keeps the backoff streak when a good frame precedes the bad one', async () => {
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w1',
-      onTabRenamed: () => {},
     })
     await advance(0)
 
@@ -175,7 +174,6 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
   it('starts a new streak after a stream that stayed open for the healthy window', async () => {
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w1',
-      onTabRenamed: () => {},
     })
     await advance(0)
     await sendGoodThenBadFrame()
@@ -197,7 +195,6 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
   it('keeps the streak of a stream that ended before the healthy window closed', async () => {
     const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w1',
-      onTabRenamed: () => {},
     })
     await advance(0)
     await sendGoodThenBadFrame()
@@ -217,18 +214,18 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
   // The try around the dispatch exists for this case alone: the stream stays
   // healthy, so a callback that throws costs no reconnect.
   it('keeps the stream when a callback throws', async () => {
-    const renamed = vi.fn(() => {
+    const onAgentState = vi.fn(() => {
       throw new Error('callback bug')
     })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { close: stop } = openWorkerPrivateEventStream({ workerId: 'w1', onTabRenamed: renamed })
+    const { close: stop } = openWorkerPrivateEventStream({ workerId: 'w1', onAgentState })
     await advance(0)
     const [only] = liveStreamIds()
 
-    await h.sendStreamMessageFromWorker(channelId, only!, tabRenamedFrame('tab-1'))
-    await h.sendStreamMessageFromWorker(channelId, only!, tabRenamedFrame('tab-2'))
+    await h.sendStreamMessageFromWorker(channelId, only!, agentStateFrame('tab-1'))
+    await h.sendStreamMessageFromWorker(channelId, only!, agentStateFrame('tab-2'))
 
-    expect(renamed).toHaveBeenCalledTimes(2)
+    expect(onAgentState).toHaveBeenCalledTimes(2)
     expect(liveStreamIds()).toEqual([only])
     expect(warn).toHaveBeenCalled()
     stop()

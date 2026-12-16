@@ -3,12 +3,16 @@ package cockroachdb_test
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/hub/config"
+	"github.com/leapmux/leapmux/internal/hub/keystore"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/postgres"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
@@ -34,12 +38,33 @@ func TestCockroachDBStore(t *testing.T) {
 		ReadyDSN: func(host, port string) string { return rootDSN(host, port, "defaultdb") },
 	}.Start(t)
 
-	// Create the test database.
+	// Create the test databases.
 	setupPool, err := pgxpool.New(ctx, rootDSN(host, port, "defaultdb"))
 	require.NoError(t, err)
 	_, err = setupPool.Exec(ctx, "CREATE DATABASE IF NOT EXISTS leapmux_test")
 	require.NoError(t, err)
+	_, err = setupPool.Exec(ctx, "CREATE DATABASE IF NOT EXISTS leapmux_single_conn_test")
+	require.NoError(t, err)
 	setupPool.Close()
+
+	// Regression for TRAPS-4: Open with MaxConns=1 must not self-deadlock on
+	// CockroachDB's table migration locker (goose holds one *sql.Conn open
+	// while acquiring the table lock on a second connection).
+	t.Run("Open with MaxConns=1 migrates without self-deadlock", func(t *testing.T) {
+		ks, err := keystore.LoadOrGenerate(filepath.Join(t.TempDir(), "single-conn.key"))
+		require.NoError(t, err)
+		singleCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		singleStore, err := postgres.Open(singleCtx, config.PostgresConfig{
+			DSN:      rootDSN(host, port, "leapmux_single_conn_test"),
+			MaxConns: 1,
+		}, ks)
+		require.NoError(t, err, "Open with MaxConns=1 must not deadlock on CockroachDB table migration lock")
+		t.Cleanup(func() { _ = singleStore.Close() })
+		v, err := singleStore.Migrator().CurrentVersion(singleCtx)
+		require.NoError(t, err, "CurrentVersion with MaxConns=1 must not deadlock")
+		require.Equal(t, singleStore.Migrator().LatestVersion(), v)
+	})
 
 	connStr := rootDSN(host, port, "leapmux_test")
 

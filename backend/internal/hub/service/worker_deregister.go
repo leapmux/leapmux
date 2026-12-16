@@ -8,6 +8,8 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/notifier"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
+	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
 // refuseConnectedBundledWorker is the one rule that both DeregisterWorker
@@ -52,18 +54,18 @@ func refuseConnectedBundledWorker(w *store.Worker, online bool) error {
 // the worker's owner. One type carried by every caller is what removes
 // that difference.
 type WorkerDeregisterEffects struct {
-	scopeCache           *auth.DelegationScopeCache
-	notifier             *notifier.Notifier
-	notifyWorkersChanged func(userID string)
+	scopeCache  *auth.DelegationScopeCache
+	notifier    *notifier.Notifier
+	broadcaster syncbus.SyncBroadcaster
 }
 
-// NewWorkerDeregisterEffects binds the three collaborators. Production
-// passes all three; notifyWorkersChanged is the CRDT registry's
-// BroadcastWorkersChanged. Each one is nil-tolerant so a test that exercises
-// only the store half can pass nil, the same rule
+// NewWorkerDeregisterEffects binds the three collaborators: the delegation
+// scope cache, the Worker notifier, and the post-commit SyncBroadcaster that
+// publishes DomainWorkers wakes. Each one is nil-tolerant so a test that
+// exercises only the store half can pass nil, the same rule
 // auth.CredentialLifecycleEffects holds.
-func NewWorkerDeregisterEffects(scopeCache *auth.DelegationScopeCache, n *notifier.Notifier, notifyWorkersChanged func(userID string)) *WorkerDeregisterEffects {
-	return &WorkerDeregisterEffects{scopeCache: scopeCache, notifier: n, notifyWorkersChanged: notifyWorkersChanged}
+func NewWorkerDeregisterEffects(scopeCache *auth.DelegationScopeCache, n *notifier.Notifier, broadcaster syncbus.SyncBroadcaster) *WorkerDeregisterEffects {
+	return &WorkerDeregisterEffects{scopeCache: scopeCache, notifier: n, broadcaster: broadcaster}
 }
 
 // Apply runs the effects for one deregistered worker. ownerID is the
@@ -75,13 +77,19 @@ func NewWorkerDeregisterEffects(scopeCache *auth.DelegationScopeCache, n *notifi
 // WorkerConnectorService.DeregisterSelf, the user-deletion cascade, and
 // Server.RetireLocalWorker.
 func (e *WorkerDeregisterEffects) Apply(ctx context.Context, workerID, ownerID string) {
+	e.ApplyWithRev(ctx, workerID, ownerID, 0)
+}
+
+// ApplyWithRev runs the post-deregister effects and publishes DomainWorkers
+// with the committed user_sync_heads revision when rev > 0.
+func (e *WorkerDeregisterEffects) ApplyWithRev(ctx context.Context, workerID, ownerID string, rev uint64) {
 	if e == nil {
 		return
 	}
 	// Deregistration is the operator's containment action against a
 	// compromised worker: evict its memoized delegation scope so
 	// outstanding tokens minted on it lose their cross-worker reach on the
-	// next SubmitOps, not a cache TTL later.
+	// next ExecuteLayoutCommands, not a cache TTL later.
 	if e.scopeCache != nil {
 		e.scopeCache.EvictWorker(workerID)
 	}
@@ -90,7 +98,12 @@ func (e *WorkerDeregisterEffects) Apply(ctx context.Context, workerID, ownerID s
 		e.notifier.SendDeregister(ctx, workerID)
 	}
 
-	if e.notifyWorkersChanged != nil {
-		e.notifyWorkersChanged(ownerID)
+	if e.broadcaster != nil {
+		if ownerUID, ok := userid.New(ownerID); ok {
+			e.broadcaster.Publish(ownerUID, syncbus.Notification{
+				Rev:     rev,
+				Domains: syncbus.DomainWorkers,
+			})
+		}
 	}
 }

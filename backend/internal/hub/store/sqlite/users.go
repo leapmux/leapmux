@@ -369,7 +369,7 @@ func fenceUserTokensLocked(ctx context.Context, conn *sqliteConn, id string) err
 	if err != nil {
 		return conn.queryError(err)
 	}
-	return insertRevocationEvent(ctx, conn, store.RevocationEventKindUserTokens, row.ID, row.ID, row.AuthGeneration)
+	return emitCredentialEvent(ctx, conn, *store.UserTokensEvent(row.ID, row.AuthGeneration))
 }
 
 // updatedUserResult maps a RETURNING id result plus error into the
@@ -509,8 +509,12 @@ func (s *userStore) SetPendingEmail(ctx context.Context, p store.SetPendingEmail
 // ClearPendingEmailCode drops an undelivered code and keeps the pending
 // address; see the query comment for the blocked-until semantics.
 func (s *userStore) ClearPendingEmailCode(ctx context.Context, p store.ClearPendingEmailCodeParams) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
 	return s.conn.queryError(s.conn.q.ClearPendingEmailCode(ctx, gendb.ClearPendingEmailCodeParams{
 		UnblockedAt: sqltime.NewSQLiteNullTime(store.UnblockedAtPtr(p.UnblockedAt)),
+		Now:         sqltime.SQLiteNullTimeOf(p.Now),
 		ID:          p.ID,
 	}))
 }
@@ -539,9 +543,23 @@ func (s *userStore) ClearCompetingPendingEmails(ctx context.Context, p store.Cle
 	}))
 }
 
+func (s *userStore) LockInitialSetup(ctx context.Context) (bool, error) {
+	if !s.conn.inTx() {
+		return false, store.ErrLockingReadOutsideTransaction
+	}
+	if _, err := s.conn.q.LockInitialSetup(ctx); err != nil {
+		return false, s.conn.queryError(err)
+	}
+	hasAny, err := s.conn.q.HasAnyUser(ctx)
+	return hasAny, s.conn.queryError(err)
+}
+
 func (s *userStore) Delete(ctx context.Context, id string) error {
 	return s.adminMembershipGuard().Remove(ctx, id, func(ctx context.Context, conn *sqliteConn) error {
-		err := conn.q.DeleteUser(ctx, id)
+		err := conn.q.DeleteUser(ctx, gendb.DeleteUserParams{
+			Now: sqltime.SQLiteNullTimeOf(time.Now().UTC()),
+			ID:  id,
+		})
 		return conn.queryError(err)
 	})
 }
@@ -606,19 +624,21 @@ func (s *userStore) CompleteRecovery(ctx context.Context, p store.CompleteRecove
 	if err != nil {
 		return nil, err
 	}
-	row, err := s.conn.q.CompleteRecovery(ctx, gendb.CompleteRecoveryParams{
-		PasswordHash:          passwordHash,
-		FirstCredentialExempt: ptrconv.BoolToInt64(p.FirstCredentialExempt),
-		ID:                    p.ID,
-		PendingRecoveryToken:  p.PendingRecoveryToken,
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, store.ErrNotFound
-	}
-	if err != nil {
-		return nil, s.conn.queryError(err)
-	}
-	return &store.RecoveryRevocation{AuthGeneration: row.AuthGeneration}, nil
+	return store.RunRecoveryMutation(ctx, s.conn.withTransaction, func(ctx context.Context, conn *sqliteConn) (string, int64, error) {
+		row, err := conn.q.CompleteRecovery(ctx, gendb.CompleteRecoveryParams{
+			PasswordHash:          passwordHash,
+			FirstCredentialExempt: ptrconv.BoolToInt64(p.FirstCredentialExempt),
+			ID:                    p.ID,
+			PendingRecoveryToken:  p.PendingRecoveryToken,
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", 0, store.ErrNotFound
+		}
+		if err != nil {
+			return "", 0, conn.queryError(err)
+		}
+		return row.ID, row.AuthGeneration, nil
+	}, emitCredentialEvent)
 }
 
 func (s *userStore) RevokeUserTokens(ctx context.Context, userID userid.UserID) (int64, error) {
@@ -637,7 +657,7 @@ func (s *userStore) RevokeUserTokens(ctx context.Context, userID userid.UserID) 
 		if err != nil {
 			return nil, conn.queryError(err)
 		}
-		return &store.CredentialEvent{Kind: store.RevocationEventKindUserTokens, SubjectID: row.ID, UserID: row.ID, UserAuthGeneration: row.AuthGeneration}, nil
+		return store.UserTokensEvent(row.ID, row.AuthGeneration), nil
 	}, emitCredentialEvent)
 }
 

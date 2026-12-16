@@ -195,6 +195,10 @@ type Service struct {
 	// PrivateEvents is the worker-local pub/sub for the E2EE-only events of
 	// WorkerPrivateEvent (see PrivateEventsBus). Always non-nil after New.
 	PrivateEvents *PrivateEventsBus
+	// GitRepos maintains a deduped per-git_toplevel async git-status cache so
+	// WatchWorkerPrivateEvents snapshots serve git metadata in O(1) without
+	// spawning git subprocesses on the subscribe path. Always non-nil after New.
+	GitRepos *gitRepoCache
 	// closeOutcomes keeps the outcome of each close that a client requested
 	// with a close_id, and publishes it on PrivateEvents. Always non-nil after
 	// New.
@@ -412,6 +416,17 @@ type Service struct {
 	// (programs can emit BEL per keystroke).
 	terminalBellMu sync.Mutex
 	lastBellAt     map[string]time.Time
+
+	// terminalLiveSignals tracks ephemeral OSC title and progress signals so
+	// TerminalStateLevel snapshots and updates stay current.
+	terminalLiveSignalsMu sync.Mutex
+	terminalLiveSignals   map[string]terminalLiveSignal
+
+	// activeControlDeliveries tracks in-flight control response deliveries by
+	// deliveryID -> originClientID strictly in RAM. Cleared on Worker restart so
+	// recovered PENDING rows still surface ErrDeliveryUncertain.
+	activeControlDeliveriesMu sync.Mutex
+	activeControlDeliveries   map[string]string
 }
 
 // cleanupRegistry holds id → cleanup callbacks under a single mutex.
@@ -880,18 +895,20 @@ func New(cfg Config) *Service {
 	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
 	setupContext, cancelSetup := context.WithCancel(context.Background())
 	svc := &Service{setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}),
-		Config:               cfg,
-		displayName:          cfg.Name,
-		Queries:              queries,
-		Watchers:             watchers,
-		Output:               output,
-		AgentStartup:         newAgentStartupRegistry(cfg.Clock),
-		TerminalStartup:      newTerminalStartupRegistry(cfg.Clock),
-		QuakeTerminals:       NewQuakeTerminalStore(),
-		PrivateEvents:        NewPrivateEventsBus(),
-		sshAutoConnectCtx:    sshAutoConnectCtx,
-		sshAutoConnectCancel: sshAutoConnectCancel,
-		lastBellAt:           make(map[string]time.Time),
+		Config:                  cfg,
+		displayName:             cfg.Name,
+		Queries:                 queries,
+		Watchers:                watchers,
+		Output:                  output,
+		AgentStartup:            newAgentStartupRegistry(cfg.Clock),
+		TerminalStartup:         newTerminalStartupRegistry(cfg.Clock),
+		QuakeTerminals:          NewQuakeTerminalStore(),
+		PrivateEvents:           NewPrivateEventsBus(),
+		sshAutoConnectCtx:       sshAutoConnectCtx,
+		sshAutoConnectCancel:    sshAutoConnectCancel,
+		lastBellAt:              make(map[string]time.Time),
+		terminalLiveSignals:     make(map[string]terminalLiveSignal),
+		activeControlDeliveries: make(map[string]string),
 	}
 	watchers.recordTerminalFact = svc.recordTerminalFact
 	watchers.recordAgentFact = svc.recordAgentFact
@@ -941,6 +958,40 @@ func New(cfg Config) *Service {
 			slog.Warn("reconcile agent input queue tree after background work changed failed", "root_agent_id", rootAgentID, "error", err)
 		}
 	})
+	svc.Output.SetActivityPublishedFunc(func(agentID string, decision activityPublishDecision) {
+		if decision.settling {
+			switch decision.settleCause {
+			case leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_TURN_ENDED:
+				if decision.isRoot {
+					svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED, nil)
+				}
+			case leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_PROCESS_EXIT:
+				svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, nil)
+			case leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_UNSPECIFIED,
+				leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_INPUT_REQUIRED:
+			}
+		}
+		svc.publishAgentState(bgCtx(), agentID, "", 0)
+	})
+	svc.Output.SetPrivateEventCallbacks(
+		func(agentID string) { svc.publishAgentState(bgCtx(), agentID, "", 0) },
+		func(agentID string) { svc.publishAgentControls(bgCtx(), agentID) },
+		func(agentID string) {
+			if owner := svc.RegisteredBy(); !owner.IsZero() && svc.PrivateEvents != nil {
+				svc.PrivateEvents.PublishAgentTurnEnd(owner, agentID)
+			}
+		},
+		func(agentID string) {
+			if owner := svc.RegisteredBy(); !owner.IsZero() && svc.PrivateEvents != nil {
+				svc.PrivateEvents.PublishAgentInputReplyChanged(owner, agentID)
+			}
+		},
+		func(workingDir string) {
+			if workingDir != "" && svc.GitRepos != nil {
+				svc.GitRepos.TriggerRefresh(workingDir)
+			}
+		},
+	)
 	// The one turn flag every provider publishes. A queue that already closed
 	// admission refuses it, and a Worker shutdown stops every agent it runs --
 	// so that refusal is the expected end of the signal, not a fault to report.
@@ -999,6 +1050,21 @@ func New(cfg Config) *Service {
 	}
 	svc.updateAgentSettingsFn = svc.Agents.UpdateSettings
 	svc.batchGitStatusFn = gitutil.BatchGetGitStatus
+	// Sharing svc.Clock with GitRepos is impossible here because quartz.Mock.Advance
+	// refuses to advance past an earlier pending timer (even with timer tags), which
+	// breaks tests that pass a mock svc.Clock and advance 250ms..5m for retry,
+	// worktree, or deletion timers while a 200ms git debounce timer is armed.
+	svc.GitRepos = newGitRepoCache(quartz.NewReal(), gitRepoCacheDebounce,
+		func(ctx context.Context, dirs []string) []*leapmuxv1.GitRepoStatus {
+			return svc.batchGitStatusFn(ctx, dirs)
+		},
+		func(toplevel string, status *leapmuxv1.GitRepoStatus) {
+			if owner := svc.RegisteredBy(); !owner.IsZero() {
+				svc.PrivateEvents.PublishGitRepoState(owner, toplevel, status)
+			}
+		},
+	)
+	svc.GitRepos.SetOnDirsResolved(svc.republishTabsForGitDirs)
 
 	// Wire automatic retries to the input queue, which owns the scheduled
 	// items, their deadlines, and the server-error backoff. A provider asks
@@ -1448,6 +1514,7 @@ func (svc *Service) shutdown() {
 	// graceful shutdown never stalls behind an open modal dialog.
 	svc.AgentStartup.cancelPendingPromptsForShutdown()
 	svc.creations.stop()
+	svc.GitRepos.Stop()
 	svc.sshAutoConnectGate.Close(svc.sshAutoConnectCancel)
 	if svc.sshSupervisor != nil {
 		svc.sshSupervisor.BeginDrain()

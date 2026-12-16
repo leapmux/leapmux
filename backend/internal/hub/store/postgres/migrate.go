@@ -8,11 +8,18 @@ import (
 	"io"
 	"io/fs"
 	"strings"
+	"time"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 )
+
+// leapmuxMigrationLockID is a fixed non-default advisory/table lock identifier
+// so concurrent LeapMux Hub replicas serialize schema migrations without
+// colliding with other applications sharing the same PostgreSQL cluster.
+const leapmuxMigrationLockID int64 = 0x6c6d785f6d696701
 
 //go:embed db/migrations/*.sql
 var migrations embed.FS
@@ -46,7 +53,40 @@ func newMigrator(db *sql.DB) (store.Migrator, error) {
 		// YugabyteDB accepts COLLATE "C" natively and takes the plain path.
 		sub = transformFS{inner: sub, transform: stripCollateC}
 	}
-	return sqlutil.NewGooseMigrator(goose.DialectPostgres, db, sub)
+	lockOpt, err := migratorLockOption(flavor)
+	if err != nil {
+		return nil, err
+	}
+	return sqlutil.NewGooseMigrator(goose.DialectPostgres, db, sub, lockOpt)
+}
+
+// migratorLockOption selects the cross-replica migration lock supported by the
+// detected backend flavor.
+func migratorLockOption(flavor sqlFlavor) (goose.ProviderOption, error) {
+	switch flavor {
+	case flavorCockroach, flavorYugabyte:
+		// CockroachDB does not enforce pg_try_advisory_lock, and YugabyteDB
+		// clusters can run with advisory locks disabled. The table locker uses
+		// standard UPSERT rows with lease renewal and works across every
+		// CockroachDB and YugabyteDB version.
+		locker, err := lock.NewPostgresTableLocker(
+			lock.WithTableLockID(leapmuxMigrationLockID),
+			lock.WithTableLockTimeout(500*time.Millisecond, 600),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("create table migration locker: %w", err)
+		}
+		return goose.WithLocker(locker), nil
+	default:
+		locker, err := lock.NewPostgresSessionLocker(
+			lock.WithLockID(leapmuxMigrationLockID),
+			lock.WithLockTimeout(1, 300),
+		)
+		if err != nil {
+			return nil, fmt.Errorf("create session migration locker: %w", err)
+		}
+		return goose.WithSessionLocker(locker), nil
+	}
 }
 
 // sqlFlavor is which PostgreSQL-compatible backend answered.

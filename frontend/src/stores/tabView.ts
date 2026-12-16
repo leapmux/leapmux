@@ -1,15 +1,17 @@
 import type { AgentTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab } from './tab.types'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabStatusStore } from './tabStatus.store'
-import type { TabRecord, UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import type { Projection, RenderedTab } from '~/lib/crdt'
+import type { LayoutState, LayoutTab, Projection, RenderedTab } from '~/lib/layout'
+import type { WorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
 import { createMemo, mapArray } from 'solid-js'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { assertNever } from '~/lib/assertNever'
-import { cmpStr, hlcIsZero } from '~/lib/crdt'
 import { shallowEqual, shallowEqualArraysDeep } from '~/lib/shallowEqual'
+import { cmpStr } from '~/lib/sync/id'
+import { workerMetaSync } from '~/lib/workerMetaSync'
 import { tabKey } from './tab.helpers'
-import { decodeDisplayMode, decodeFileDiffBase, decodeFileViewMode } from './tabPresentation'
+import { decodeArtifactViewMode, decodeDisplayMode, decodeFileDiffBase, decodeFileViewMode } from './tabPresentation'
 
 /**
  * The join.
@@ -46,7 +48,7 @@ export interface CreateTabViewOpts {
    * swallowed. Build it with `{ equals: false }`, or derive it from the version
    * signal the manager bumps.
    */
-  state: () => UserCrdtState | null
+  state: () => LayoutState | null
   metadata: TabMetadataStore
   /**
    * The status each tab shows beside its title. Its own store rather than a
@@ -88,6 +90,17 @@ export interface CreateTabViewOpts {
    * is reachable", which is what a test that does not care should get.
    */
   isWorkspaceMutatable?: (workspaceId: string) => boolean
+
+  /**
+   * Optimistic local pending ack sequence for `(workerId, tabType, tabId)` so
+   * `hasNotification` clears at 0 ms when the user views or dismisses a tab.
+   */
+  pendingAckSeq?: (workerId: string, tabType: TabType, tabId: string) => number
+  /**
+   * Optional `worker-meta` `SyncEngine` registry (defaults to shared
+   * `workerMetaSync`) supplying fine-grained speculative title overlays.
+   */
+  metaSync?: WorkerMetaSyncRegistry
 }
 
 /**
@@ -251,74 +264,32 @@ export function createTabView(opts: CreateTabViewOpts) {
     const candidates: string[] = []
 
     /** Decide whether one alive, unrendered tab is held, and with which row. */
-    const takeCandidate = (rec: TabRecord): void => {
-      if (!hlcIsZero(rec.tombstoneAt)) {
-        lastResolved.delete(rec.tabId)
-        return
-      }
+    const takeCandidate = (rec: LayoutTab): void => {
       const previous = lastResolved.get(rec.tabId)
       if (!previous)
         return
       candidates.push(rec.tabId)
-      // Hold ONLY when the tab's CURRENT tile id names a node this client has
-      // no record of.
-      //
-      // "Alive and absent from `renderedTabs`" is far broader than the window
-      // this exists for, and the extra cases are ones the projection dropped
-      // ON PURPOSE: the tile is a live SPLIT/GRID rather than a leaf, its chain
-      // was tombstoned by a peer, or its workspace record is gone. Holding
-      // those overrides the projection with a stale placement and re-asserts a
-      // tab on a tile the projection says it is not on. An unknown tile id is
-      // the genuinely unorderable case — the frame that would explain it has
-      // not arrived yet — and it is the only one worth compensating for here.
-      //
-      // Note this tests `rec`'s tile, not the remembered row's: that row is by
-      // construction a placement that already resolved, so its node exists.
-      const tileId = rec.tileId?.value ?? ''
+      const tileId = rec.tileId
       if (state.nodes[tileId] !== undefined) {
-        // Not held -- and if the tab has MOVED since we remembered it, the
-        // memory is not merely unused here, it is now WRONG, so forget it.
-        //
-        // The two cases differ by whether `rec` still names the tile the entry
-        // was recorded for. Same tile means the tab has not gone anywhere; the
-        // tile just stopped owning it (it became a SPLIT, or a peer tombstoned
-        // its chain), and if that record is later deleted the remembered
-        // placement is still the tab's own last confirmed one -- which is the
-        // transition the candidate re-check exists to catch.
-        //
-        // A DIFFERENT tile means the projection has told us where the tab went,
-        // and it is not where we remember. Keeping the entry lets a later
-        // deletion of that new tile resurrect the old placement: the tab
-        // reappears on a tile -- possibly in a WORKSPACE -- it demonstrably
-        // left, several ticks stale. That is the same "override the projection
-        // with a stale placement" this gate exists to refuse; it just takes one
-        // extra tick to bite. Forgetting leaves the tab unrendered instead,
-        // which is the honest answer: its tile is gone and nothing this client
-        // holds says where it belongs now.
         if (tileId !== previous.tileId)
           lastResolved.delete(rec.tabId)
         return
       }
-      // `??`, not `||`: an empty string is a REAL register value here — the hub
-      // documents and tests `worker_id: ""` as the "clear" case — so `||` would
-      // silently resurrect the stale worker id instead of honouring the clear.
-      // The absent-register case is already covered by `?.`.
-      const workerId = rec.workerId?.value ?? previous.workerId
-      const position = rec.position?.value ?? previous.position
-      const displayMode = rec.displayMode?.value ?? previous.displayMode
-      const fileViewMode = rec.fileViewMode?.value ?? previous.fileViewMode
-      const fileDiffBase = rec.fileDiffBase?.value ?? previous.fileDiffBase
-      const parentTabId = rec.parentTabId?.value
-      const nativeRootAgentId = rec.nativeRootAgentId?.value
-      // Keep the row we handed out last time when nothing on it moved, and store
-      // every held row back into `lastResolved` so the next tick can do the
-      // same. `assembled` maps over this array with `mapArray`, which keys each
-      // tab's computation by item REFERENCE — a fresh-but-identical object would
-      // dispose that computation and remount the tab's `<For>` row on every tick
-      // it stays held, dropping an in-flight drag or a focused rename input.
+      const workerId = rec.workerId
+      const position = rec.position
+      const displayMode = rec.displayMode
+      const fileViewMode = rec.fileViewMode
+      const fileDiffBase = rec.fileDiffBase
+      const artifactViewMode = rec.artifactViewMode
+      const parentTabId = rec.nativeRootAgentId
+        ? undefined
+        : rec.parentTabId
+      const parentRev = rec.parentRev
+      const nativeRootAgentId = rec.nativeRootAgentId || undefined
       const row = workerId === previous.workerId && position === previous.position
         && displayMode === previous.displayMode && fileViewMode === previous.fileViewMode
-        && fileDiffBase === previous.fileDiffBase && parentTabId === previous.parentTabId
+        && fileDiffBase === previous.fileDiffBase && artifactViewMode === previous.artifactViewMode
+        && parentTabId === previous.parentTabId && parentRev === previous.parentRev
         && nativeRootAgentId === previous.nativeRootAgentId
         ? previous
         : {
@@ -328,7 +299,9 @@ export function createTabView(opts: CreateTabViewOpts) {
             displayMode,
             fileViewMode,
             fileDiffBase,
+            artifactViewMode,
             parentTabId,
+            parentRev,
             nativeRootAgentId,
           }
       lastResolved.set(rec.tabId, row)
@@ -396,13 +369,41 @@ export function createTabView(opts: CreateTabViewOpts) {
   type Complete<T> = T & Record<keyof T, unknown>
 
   /** Assemble one `Tab` from its projected placement plus its metadata. */
+  const metaSync = opts.metaSync ?? workerMetaSync
   function assemble(r: RenderedTab): Tab {
     const m = opts.metadata.get(r.tabId) ?? {}
+    const pendingTitle = r.workerId
+      ? (r.tabType === TabType.AGENT
+          ? metaSync.pendingAgentTitle(r.workerId, r.tabId)
+          : r.tabType === TabType.TERMINAL
+            ? metaSync.pendingTerminalTitle(r.workerId, r.tabId)
+            : undefined)
+      : undefined
     const rawAttention = m.attentionEvent ?? undefined
     const isChildOrNative = Boolean(r.parentTabId) || Boolean(r.nativeRootAgentId)
     const attentionEvent = isChildOrNative && (rawAttention?.kind === 'completed' || rawAttention?.kind === 'activity')
       ? undefined
       : rawAttention
+    const attentionSeq = m.attentionSeq !== undefined && m.attentionSeq > 0n
+      ? m.attentionSeq
+      : undefined
+    const ackSeq = m.ackSeq !== undefined && m.ackSeq > 0n
+      ? m.ackSeq
+      : undefined
+    const attentionKind = m.attentionKind !== undefined && m.attentionKind !== ProtoTabAttentionKind.UNSPECIFIED
+      ? m.attentionKind
+      : undefined
+    const attentionExitCode = m.attentionExitCode ?? undefined
+    const attentionOccurredAtMs = m.attentionOccurredAtMs !== undefined && m.attentionOccurredAtMs > 0n
+      ? m.attentionOccurredAtMs
+      : undefined
+    const pendingAck = r.workerId
+      ? (opts.pendingAckSeq?.(r.workerId, r.tabType, r.tabId) ?? 0)
+      : 0
+    const hasSyncedAttention = attentionSeq !== undefined
+      && attentionKind !== undefined
+      && Number(attentionSeq) > Math.max(Number(ackSeq ?? 0n), pendingAck)
+      && !(isChildOrNative && (attentionKind === ProtoTabAttentionKind.COMPLETED || attentionKind === ProtoTabAttentionKind.ACTIVITY))
     const base = {
       id: r.tabId,
       workspaceId: r.workspaceId,
@@ -411,10 +412,15 @@ export function createTabView(opts: CreateTabViewOpts) {
       workerId: r.workerId || undefined,
       parentTabId: r.parentTabId,
       nativeRootAgentId: r.nativeRootAgentId,
-      title: m.title,
+      title: pendingTitle ?? m.title,
       cachedTitle: opts.metadata.getCachedTitle(r.tabId),
-      hasNotification: attentionEvent !== undefined,
+      hasNotification: hasSyncedAttention || attentionEvent !== undefined,
       attentionEvent,
+      attentionSeq,
+      ackSeq,
+      attentionKind,
+      attentionExitCode,
+      attentionOccurredAtMs,
       mru: m.mru,
       workingDir: m.workingDir,
       createdAt: m.createdAt,
@@ -444,6 +450,8 @@ export function createTabView(opts: CreateTabViewOpts) {
           supportsFork: m.supportsFork,
           queuedInputDispatch: m.queuedInputDispatch,
           rootAgentId: m.rootAgentId,
+          readSeq: m.readSeq,
+          readAtMs: m.readAtMs,
         } satisfies Complete<AgentTab>
       case TabType.TERMINAL:
         return {
@@ -458,7 +466,9 @@ export function createTabView(opts: CreateTabViewOpts) {
           contentReady: m.contentReady,
           startupError: m.startupError,
           startupMessage: m.startupMessage,
-          ptyTitle: m.ptyTitle,
+          ptyTitle: pendingTitle !== undefined
+            ? ''
+            : m.ptyTitle,
           progressState: m.progressState,
           progressPercent: m.progressPercent,
         } satisfies Complete<TerminalTab>
@@ -472,16 +482,22 @@ export function createTabView(opts: CreateTabViewOpts) {
           workingDir: undefined,
           gitToplevel: undefined,
         } satisfies Complete<ImageTab>
-      case TabType.ARTIFACT:
+      case TabType.ARTIFACT: {
+        const activeWorkspace = opts.isWorkspaceMutatable?.(r.workspaceId) !== false
+        const syncedArtifactViewMode = decodeArtifactViewMode(r.artifactViewMode)
         return {
           ...base,
           type: TabType.ARTIFACT,
           artifactAddress: m.artifactAddress,
           artifactOriginAgentId: m.artifactOriginAgentId,
           artifactRevisionOrdinal: m.artifactRevisionOrdinal,
+          artifactViewMode: activeWorkspace
+            ? syncedArtifactViewMode
+            : (m.artifactViewMode ?? syncedArtifactViewMode),
           workingDir: undefined,
           gitToplevel: undefined,
         } satisfies Complete<ArtifactTab>
+      }
       case TabType.ARTIFACTS:
         return {
           ...base,
@@ -489,19 +505,28 @@ export function createTabView(opts: CreateTabViewOpts) {
           gitToplevel: undefined,
         } satisfies Complete<ArtifactsTab>
       case TabType.FILE: {
-        const initialFileViewMode = decodeFileViewMode(r.fileViewMode)
-        const initialFileDiffBase = decodeFileDiffBase(r.fileDiffBase)
+        const activeWorkspace = opts.isWorkspaceMutatable?.(r.workspaceId) !== false
+        const syncedDisplayMode = decodeDisplayMode(r.displayMode)
+        const syncedFileViewMode = decodeFileViewMode(r.fileViewMode)
+        const syncedFileDiffBase = decodeFileDiffBase(r.fileDiffBase)
         return {
           ...base,
           type: TabType.FILE,
           filePath: m.filePath,
-          // Canonical creation preferences supply the initial view. Later
-          // viewer controls write this client's overrides to metadata.
-          displayMode: m.displayMode ?? decodeDisplayMode(r.displayMode),
-          fileViewMode: m.fileViewMode ?? initialFileViewMode,
-          fileDiffBase: m.fileDiffBase ?? initialFileDiffBase,
-          initialFileViewMode,
-          initialFileDiffBase,
+          // Active workspaces read presentation directly from Hub layout state
+          // without a local override shadow; archived workspaces fall back to
+          // local metadata overrides so read-only inspection keeps working.
+          displayMode: activeWorkspace
+            ? syncedDisplayMode
+            : (m.displayMode ?? syncedDisplayMode),
+          fileViewMode: activeWorkspace
+            ? syncedFileViewMode
+            : (m.fileViewMode ?? syncedFileViewMode),
+          fileDiffBase: activeWorkspace
+            ? syncedFileDiffBase
+            : (m.fileDiffBase ?? syncedFileDiffBase),
+          initialFileViewMode: syncedFileViewMode,
+          initialFileDiffBase: syncedFileDiffBase,
           fileOpenSource: m.fileOpenSource,
         } satisfies Complete<FileTab>
       }
@@ -638,6 +663,7 @@ export function createTabView(opts: CreateTabViewOpts) {
         workerId: ref.workerId,
         tileId: '',
         position: '',
+        parentRev: 0n,
       }),
       undefined,
       { equals: shallowEqual },

@@ -146,12 +146,13 @@ func createTestSession(t *testing.T, st store.Store, userID string, expiresAt ti
 
 	sessionID := id.Generate()
 	err := st.Sessions().Create(context.Background(), store.CreateSessionParams{
-		SecretHash: hubtestutil.TestSecretHasher().Hash(id.Generate()),
-		ID:         sessionID,
-		UserID:     userid.MustNew(userID),
-		ExpiresAt:  expiresAt,
-		UserAgent:  "test",
-		IPAddress:  "127.0.0.1",
+		SecretHash:   hubtestutil.TestSecretHasher().Hash(id.Generate()),
+		ID:           sessionID,
+		UserID:       userid.MustNew(userID),
+		LastActiveAt: time.Now().UTC(),
+		ExpiresAt:    expiresAt,
+		UserAgent:    "test",
+		IPAddress:    "127.0.0.1",
 	})
 	require.NoError(t, err)
 	return sessionID

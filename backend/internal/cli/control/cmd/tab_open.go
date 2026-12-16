@@ -17,7 +17,6 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
@@ -1032,13 +1031,13 @@ func parseTabPresentation(displayMode, viewMode, diffBase string, hasDiffBase bo
 
 // resolvePlacementTile resolves p's destination tile against state and runs
 // preflightTile to confirm the tile exists in p.WorkspaceID.
-func resolvePlacementTile(state *leapmuxv1.UserMaterialized, p placement) (string, error) {
+func resolvePlacementTile(state *layoutSnapshot, p placement) (string, error) {
 	// --first and --last need a tile to be first or last on: the placement's
 	// tile, else the first tile of the workspace. Relative insertion derives
 	// the tile from the reference tab instead.
 	tileID := p.TileID
 	if tileID == "" && (p.Position.kind == positionFirst || p.Position.kind == positionLast) {
-		ws, ok := state.GetWorkspaces()[p.WorkspaceID]
+		ws, ok := state.Workspaces[p.WorkspaceID]
 		if !ok || ws == nil {
 			return "", cli.Newf(cli.CodeNotFound, "no such workspace: %s", p.WorkspaceID)
 		}
@@ -1101,23 +1100,23 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	cc, err := s.openCRDT(p.WorkspaceID)
+	lc, err := s.openLayout(p.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
-	resolvedTileID, err := resolvePlacementTile(cc.bs.State, p)
+	resolvedTileID, err := resolvePlacementTile(lc.bs.State, p)
 	if err != nil {
 		return nil, err
 	}
 	workerID := p.WorkerID
 	if workerID == "" {
-		workerID = findWorkerForWorkspaceInState(cc.bs.State, p.WorkspaceID)
+		workerID = findWorkerForWorkspaceInState(lc.bs.State, p.WorkspaceID)
 		if workerID == "" {
 			return nil, cli.Usagef("no worker hosts a tab of this workspace yet").
 				WithHint("pass --worker <worker>")
 		}
 	}
-	if err := maybePreflightWorker(cc.ctx, cc.c, workerID); err != nil {
+	if err := maybePreflightWorker(lc.ctx, lc.c, workerID); err != nil {
 		return nil, err
 	}
 	// --dir defaults to $LEAPMUX_CONTROL_WORKING_DIR only when targeting the
@@ -1125,16 +1124,16 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 	// tab with --ssh never leaks the local tab's working directory onto a
 	// remote SSH host. Explicit --dir values keep literal whitespace verbatim.
 	workingDir := s.explicitOrTabWorkingDir(workerID)
-	creation, err := resolveTabCreation(cc.ctx, cc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.ParentTabID, p.Position)
+	creation, err := resolveTabCreation(lc.ctx, lc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.ParentTabID, p.Position)
 	if err != nil {
 		return nil, err
 	}
 	creation.Presentation = presentation
 	focus := shouldFocusNewTab(inv)
 	var regResp *leapmuxv1.RegisterTabPayloadResponse
-	err = withWorkerChannel(cc.ctx, cc.c, workerID, func(w workerCall) error {
+	err = withWorkerChannel(lc.ctx, lc.c, workerID, func(w workerCall) error {
 		var regErr error
-		regResp, regErr = registerTabPayload(cc.ctx, w, leapmuxv1.TabType_TAB_TYPE_FILE, creation, &leapmuxv1.TabPayload{
+		regResp, regErr = registerTabPayload(lc.ctx, w, leapmuxv1.TabType_TAB_TYPE_FILE, creation, &leapmuxv1.TabPayload{
 			WorkingDir: workingDir,
 			Kind: &leapmuxv1.TabPayload_File{
 				File: &leapmuxv1.FileTabPayload{FilePath: filePath},
@@ -1160,12 +1159,12 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 
 // findWorkerForWorkspaceInState returns the worker_id hosting the live tab
 // with the lexicographically smallest tab_id in the given workspace, reading
-// from the already-bootstrapped UserMaterialized state. Used by `file open`
+// from the already-bootstrapped layout snapshot. Used by `file open`
 // when neither --worker nor the tab that runs the command selects a worker —
 // a workspace that has at least one live tab tells us which worker owns its
 // filesystem context. Returns "" when no live worker is on file.
-func findWorkerForWorkspaceInState(state *leapmuxv1.UserMaterialized, workspaceID string) string {
-	tabs := state.GetTabs()
+func findWorkerForWorkspaceInState(state *layoutSnapshot, workspaceID string) string {
+	tabs := state.Tabs
 	if len(tabs) == 0 {
 		return ""
 	}
@@ -1176,14 +1175,18 @@ func findWorkerForWorkspaceInState(state *leapmuxv1.UserMaterialized, workspaceI
 	sort.Strings(ids)
 	for _, tabID := range ids {
 		t := tabs[tabID]
-		if t == nil || !crdt.HLCIsZero(t.GetTombstoneAt()) {
+		if t == nil {
 			continue
 		}
-		w := t.GetWorkerId().GetValue()
+		w := t.GetWorkerId()
 		if w == "" {
 			continue
 		}
-		if nodeWorkspaceFromState(state, t.GetTileId().GetValue()) == workspaceID {
+		ws := t.GetWorkspaceId()
+		if ws == "" {
+			ws = nodeWorkspaceFromState(state, t.GetTileId())
+		}
+		if ws == workspaceID {
 			return w
 		}
 	}

@@ -12,6 +12,7 @@ import { WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { hasStorageAccount } from '~/lib/browserStorage'
 import { appendPosition, mid } from '~/lib/lexorank'
+import { laneClientId, nextLaneClientSeq } from '~/lib/sync/clientId'
 import { cleanName } from '~/lib/validate'
 import { filterWorkspaces, sortWorkspaces } from '~/lib/workspaceSort'
 import { isWorkspaceSection } from './sectionUtils'
@@ -47,6 +48,10 @@ export interface UseWorkspaceOperationsProps {
    */
   getTabsForWorkspace?: (workspaceId: string) => Tab[]
   onPostArchiveWorkspace?: (workspaceId: string) => void
+  onPendingWorkspaceMove?: (clientSeq: bigint, workspaceId: string, sectionId: string, position: string) => void
+  onDropPendingWorkspaceMove?: (clientSeq: bigint) => void
+  /** When true, `/ws/userevents` pushes authoritative workspace/section updates after mutations. */
+  isSyncConnected?: () => boolean
 }
 
 /** Where a lifecycle move lands: a section, and a lexorank inside it. */
@@ -242,8 +247,14 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     }
     const done = startWorkspaceLoading(id)
     try {
-      await workspaceClient.renameWorkspace({ workspaceId: id, title })
-      props.onRefreshWorkspaces()
+      await workspaceClient.renameWorkspace({
+        workspaceId: id,
+        title,
+        clientId: laneClientId('workspaces'),
+        clientSeq: nextLaneClientSeq('workspaces'),
+      })
+      if (!props.isSyncConnected?.())
+        props.onRefreshWorkspaces()
     }
     catch (err) {
       showWarnToast('Failed to rename workspace', err)
@@ -270,15 +281,20 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * caller can omit it. Call it BEFORE any local store write for the same
    * move: the state it reads must be the one the move starts from.
    */
-  const requestWorkspaceMove = (workspaceId: string, sectionId: string, position: string) =>
-    workspaceClient.moveWorkspace({
+  const requestWorkspaceMove = (workspaceId: string, sectionId: string, position: string) => {
+    const clientSeq = nextLaneClientSeq('workspaces')
+    const promise = workspaceClient.moveWorkspace({
       workspaceId,
       sectionId,
       position,
       expectedArchiveState: isWorkspaceArchived(workspaceId)
         ? WorkspaceArchiveState.ARCHIVED
         : WorkspaceArchiveState.ACTIVE,
+      clientId: laneClientId('workspaces'),
+      clientSeq,
     })
+    return { clientSeq, promise }
+  }
 
   // An authoritative read may race a move. Refresh after the commit if
   // the read replaced the items before the reply arrived.
@@ -293,7 +309,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     const done = startWorkspaceLoading(workspaceId)
     try {
       try {
-        await requestWorkspaceMove(workspaceId, target.sectionId, target.position ?? '')
+        await requestWorkspaceMove(workspaceId, target.sectionId, target.position ?? '').promise
       }
       catch (err) {
         if (!current())
@@ -384,6 +400,8 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       removeWorkspaceFromMru(deletedIds)
     for (const deletedId of deletedIds)
       props.onDeleteWorkspace?.(deletedId)
+    if (props.isSyncConnected?.())
+      return
     await Promise.all([
       props.onRefreshWorkspaces(),
       props.loadSections(),
@@ -409,7 +427,11 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       //    so a caller that omitted it silently asked every worker to close
       //    nothing, and the projection it read is a strict SUBSET of the owned
       //    tabs -- so a projection-hidden tab was unreachable rather than late.
-      const resp = await workspaceClient.deleteWorkspace({ workspaceId })
+      const resp = await workspaceClient.deleteWorkspace({
+        workspaceId,
+        clientId: laneClientId('workspaces'),
+        clientSeq: nextLaneClientSeq('workspaces'),
+      })
 
       // 2. Clean up resources on each worker via E2EE. Each worker gets exactly
       //    its own tabs; tab ids are unique per USER, not per worker, so a tab
@@ -417,7 +439,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       const cleanup = await Promise.allSettled(
         resp.workerTabs.map(wt => workerTab.cleanupWorkspace(wt.workerId, { tabs: wt.tabs })),
       )
-      if (resp.lifecyclePending || cleanup.some(result => result.status === 'rejected'
+      if (cleanup.some(result => result.status === 'rejected'
         || result.value.pendingTabs.length > 0 || result.value.failedTabs.length > 0)) {
         showWarnToast('Workspace deleted. Worker cleanup is pending.')
       }
@@ -644,11 +666,13 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     // The request reads the archive state BEFORE the optimistic store write
     // below moves the workspace, so it states the side the drag started from.
     const current = store.captureSectionAccount()
-    const request = requestWorkspaceMove(wsId, targetSectionId, position)
+    const { clientSeq, promise: request } = requestWorkspaceMove(wsId, targetSectionId, position)
+    props.onPendingWorkspaceMove?.(clientSeq, wsId, targetSectionId, position)
     store.moveWorkspace(wsId, targetSectionId, position)
     const done = startWorkspaceLoading(wsId)
     request
       .catch((err) => {
+        props.onDropPendingWorkspaceMove?.(clientSeq)
         if (!current())
           return
         showWarnToast('Failed to reorder workspace', err)

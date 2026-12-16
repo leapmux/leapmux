@@ -37,9 +37,9 @@ var formerDelegationAllowlist = []string{
 	// LocateTab answers the same lookup without a workspace id.
 	leapmuxv1connect.WorkspaceServiceLocateTabProcedure,
 	leapmuxv1connect.WorkspaceServiceLocateTileProcedure,
-	leapmuxv1connect.UserCRDTSubmitOpsProcedure,
-	leapmuxv1connect.UserCRDTGetMaterializedProcedure,
-	leapmuxv1connect.UserCRDTUpdatePresenceProcedure,
+	leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,
+	leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure,
+	leapmuxv1connect.LayoutServiceUpdatePresenceProcedure,
 }
 
 // delegationProcedureScope records, for every procedure a delegation bearer may
@@ -67,11 +67,11 @@ var delegationProcedureScope = map[string]string{
 	leapmuxv1connect.WorkspaceServiceListTabsProcedure:       "resolveAllowedWorkspacesForUser narrows to the bearer's user's workspaces",
 	leapmuxv1connect.WorkspaceServiceLocateTabProcedure:      "LocateAccessibleRendered binds the bearer's user id",
 	leapmuxv1connect.WorkspaceServiceLocateTileProcedure:     "the resolved workspace goes through the owner-only read",
-	// workerScopePredicate narrows which WORKER ids the ops may bind a tab to.
-	leapmuxv1connect.UserCRDTSubmitOpsProcedure: "SubmitOps applies the token's DelegationWorkerScope to every worker id its ops name",
-	// Owner-only materialization: same set a session gets for that user.
-	leapmuxv1connect.UserCRDTGetMaterializedProcedure: "resolveAllowedWorkspacesForUser narrows to the bearer's user's workspaces",
-	leapmuxv1connect.UserCRDTUpdatePresenceProcedure:  "WorkspaceCanAccess is owner-only against the bearer's user",
+	// workerScopePredicate narrows which WORKER ids layout commands may reference.
+	leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure: "ExecuteLayoutCommands applies the token's DelegationWorkerScope to every worker id its commands reference",
+	// Owner-only snapshot: same set a session gets for that user.
+	leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure: "resolveAllowedWorkspacesForUser narrows to the bearer's user's workspaces",
+	leapmuxv1connect.LayoutServiceUpdatePresenceProcedure:    "WorkspaceCanAccess is owner-only against the bearer's user",
 }
 
 // maximalDelegationBearer is the widest credential a delegation row could ever
@@ -122,22 +122,22 @@ var newlyDelegationReachable = map[string]string{
 
 	leapmuxv1connect.WorkspaceServiceReadLayoutEventsProcedure: "reads only the authenticated owner's layout journal and validates the signed scope on every resume",
 
-	// The workspace and sidebar lifecycle. SubmitOps was already admitted, and
-	// it mutates the whole layout document -- closing tabs, moving them, and
-	// rewriting every tile -- so these verbs are the same authority reached
-	// through a named RPC instead of an op body. workspace:write is the honest
-	// unit for both, and splitting them would need a scope whose only member
-	// is "delete a workspace", which no consent screen could explain.
-	leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure: "SubmitOps already mutates the whole layout document; workspace:write is the honest unit",
-	leapmuxv1connect.WorkspaceServiceRenameWorkspaceProcedure: "SubmitOps already mutates the whole layout document; workspace:write is the honest unit",
-	leapmuxv1connect.WorkspaceServiceMoveWorkspaceProcedure:   "SubmitOps already mutates the whole layout document; workspace:write is the honest unit, and the handler refuses a bearer a move across the archive boundary",
-	leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure: "SubmitOps already mutates the whole layout document; workspace:write is the honest unit",
-	leapmuxv1connect.SectionServiceListSectionsProcedure:      "the sidebar is layout, which SubmitOps already reaches",
-	leapmuxv1connect.SectionServiceCreateSectionProcedure:     "the sidebar is layout, which SubmitOps already reaches",
-	leapmuxv1connect.SectionServiceRenameSectionProcedure:     "the sidebar is layout, which SubmitOps already reaches",
-	leapmuxv1connect.SectionServiceDeleteSectionProcedure:     "the sidebar is layout, which SubmitOps already reaches",
-	leapmuxv1connect.SectionServiceMoveSectionProcedure:       "the sidebar is layout, which SubmitOps already reaches",
-	leapmuxv1connect.UserCRDTCloseArtifactViewerProcedure:     "shares workspace:write with SubmitOps; the handler refuses delegation bearers (!user.Credential.IsDelegation()) and requires artifact:write",
+	// The workspace and sidebar lifecycle. ExecuteLayoutCommands was already
+	// admitted, and it mutates the whole layout state -- closing tabs, moving
+	// them, and rewriting every tile -- so these verbs are the same authority
+	// reached through a named RPC instead of a layout command. workspace:write
+	// is the honest unit for both, and splitting them would need a scope whose
+	// only member is "delete a workspace", which no consent screen could explain.
+	leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure:  "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit",
+	leapmuxv1connect.WorkspaceServiceRenameWorkspaceProcedure:  "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit",
+	leapmuxv1connect.WorkspaceServiceMoveWorkspaceProcedure:    "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit, and the handler refuses a bearer a move across the archive boundary",
+	leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure:  "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit",
+	leapmuxv1connect.SectionServiceListSectionsProcedure:       "the sidebar is layout, which ExecuteLayoutCommands already reaches",
+	leapmuxv1connect.SectionServiceCreateSectionProcedure:      "the sidebar is layout, which ExecuteLayoutCommands already reaches",
+	leapmuxv1connect.SectionServiceRenameSectionProcedure:      "the sidebar is layout, which ExecuteLayoutCommands already reaches",
+	leapmuxv1connect.SectionServiceDeleteSectionProcedure:      "the sidebar is layout, which ExecuteLayoutCommands already reaches",
+	leapmuxv1connect.SectionServiceMoveSectionProcedure:        "the sidebar is layout, which ExecuteLayoutCommands already reaches",
+	leapmuxv1connect.LayoutServiceCloseArtifactViewerProcedure: "shares workspace:write with ExecuteLayoutCommands; the handler refuses delegation bearers (!user.Credential.IsDelegation()) and requires artifact:write",
 }
 
 // TestDelegationCeilingAdmitsTheFormerAllowlistAndOnlyRecordedAdditions is the

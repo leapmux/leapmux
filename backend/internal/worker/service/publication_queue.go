@@ -30,6 +30,15 @@ type publicationQueue[T any] struct {
 	draining bool
 }
 
+// run executes fn under the publication queue lock without appending an item.
+// Use this for side-band journal writes (semantic facts) that must serialize
+// against enqueued items without creating a queue entry or triggering a drain.
+func (q *publicationQueues[T]) run(fn func()) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	fn()
+}
+
 // enqueue appends the item that build returns to the entity's queue.
 //
 // build runs inside the lock, so what it reads and the item's place in the queue

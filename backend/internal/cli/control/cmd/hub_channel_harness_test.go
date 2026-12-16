@@ -47,7 +47,7 @@ const hubChannelUser = "u-hub"
 type hubChannelHarness struct {
 	leapmuxv1connect.UnimplementedChannelServiceHandler
 	leapmuxv1connect.UnimplementedWorkspaceServiceHandler
-	leapmuxv1connect.UnimplementedUserCRDTHandler
+	leapmuxv1connect.UnimplementedLayoutServiceHandler
 	leapmuxv1connect.UnimplementedWorkerManagementServiceHandler
 	leapmuxv1connect.UnimplementedSectionServiceHandler
 
@@ -138,7 +138,7 @@ func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp contro
 	connectServer := connect.NewServer()
 	leapmuxv1connect.RegisterChannelServiceHandler(connectServer, h)
 	leapmuxv1connect.RegisterWorkspaceServiceHandler(connectServer, h)
-	leapmuxv1connect.RegisterUserCRDTHandler(connectServer, h)
+	leapmuxv1connect.RegisterLayoutServiceHandler(connectServer, h)
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(connectServer, h)
 	leapmuxv1connect.RegisterSectionServiceHandler(connectServer, h)
 	mux := http.NewServeMux()
@@ -390,12 +390,12 @@ func (h *hubChannelHarness) LocateTile(ctx context.Context, req *leapmuxv1.Locat
 	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceLocateTileProcedure, req, &leapmuxv1.LocateTileResponse{})
 }
 
-func (h *hubChannelHarness) GetMaterialized(ctx context.Context, req *leapmuxv1.GetMaterializedRequest) (*leapmuxv1.GetMaterializedResponse, error) {
-	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.UserCRDTGetMaterializedProcedure, req, &leapmuxv1.GetMaterializedResponse{})
+func (h *hubChannelHarness) GetLayoutSnapshot(ctx context.Context, req *leapmuxv1.GetLayoutSnapshotRequest) (*leapmuxv1.GetLayoutSnapshotResponse, error) {
+	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure, req, &leapmuxv1.GetLayoutSnapshotResponse{})
 }
 
-func (h *hubChannelHarness) SubmitOps(ctx context.Context, req *leapmuxv1.SubmitOpsRequest) (*leapmuxv1.SubmitOpsResponse, error) {
-	response, err := answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.UserCRDTSubmitOpsProcedure, req, &leapmuxv1.SubmitOpsResponse{})
+func (h *hubChannelHarness) ExecuteLayoutCommands(ctx context.Context, req *leapmuxv1.ExecuteLayoutCommandsRequest) (*leapmuxv1.ExecuteLayoutCommandsResponse, error) {
+	response, err := answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure, req, &leapmuxv1.ExecuteLayoutCommandsResponse{})
 	if err != nil {
 		return nil, err
 	}
@@ -403,11 +403,15 @@ func (h *hubChannelHarness) SubmitOps(ctx context.Context, req *leapmuxv1.Submit
 	if err != nil {
 		return nil, err
 	}
-	raw, err := marshalBatchFixture(payload, response)
+	raw, err := marshalCommandFixture(payload, response)
 	if err != nil {
 		return nil, err
 	}
 	return response, proto.Unmarshal(raw, response)
+}
+
+func (h *hubChannelHarness) CloseArtifactViewer(ctx context.Context, req *leapmuxv1.CloseArtifactViewerRequest) (*leapmuxv1.CloseArtifactViewerResponse, error) {
+	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.LayoutServiceCloseArtifactViewerProcedure, req, &leapmuxv1.CloseArtifactViewerResponse{})
 }
 
 func (h *hubChannelHarness) GetWorker(ctx context.Context, req *leapmuxv1.GetWorkerRequest) (*leapmuxv1.GetWorkerResponse, error) {

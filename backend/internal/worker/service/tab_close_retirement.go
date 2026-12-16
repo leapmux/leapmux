@@ -114,9 +114,11 @@ func (svc *Service) applyTabCloseEffects(ctx context.Context, key ownedTabKey, r
 	var cleanupErr error
 	svc.TabStatuses.forgetClosed(key)
 	if key.tabType == leapmuxv1.TabType_TAB_TYPE_AGENT {
+		svc.ClearTabAttention(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, key.tabID)
 		svc.Output.CleanupChildAgents(retirement.Descendants)
 		for _, id := range retirement.Descendants {
 			svc.TabStatuses.forgetClosed(newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, id, key.userID))
+			svc.ClearTabAttention(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, id)
 		}
 		for _, id := range retirement.ClosedAgentIDs {
 			svc.Output.ForgetAgentGenerationState(id)
@@ -127,9 +129,30 @@ func (svc *Service) applyTabCloseEffects(ctx context.Context, key ownedTabKey, r
 		if len(retirement.RetiredAgentIDs) != 0 {
 			svc.retireAgentEventHistory(key.tabID, retirement.RetiredAgentIDs)
 		}
+		if svc.PrivateEvents != nil {
+			owner := svc.RegisteredBy()
+			for _, id := range retirement.ClosedAgentIDs {
+				unlockAgent := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, id)
+				svc.PrivateEvents.PublishAgentRemoved(owner, id)
+				unlockAgent()
+
+				unlockControls := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS, id)
+				svc.PrivateEvents.PublishAgentControls(owner, id, nil)
+				unlockControls()
+			}
+		}
 	}
-	if key.tabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL && retirement.RetiredLiveRow {
-		svc.retireTerminalEventHistory(key.tabID)
+	if key.tabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL {
+		svc.ClearTabAttention(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, key.tabID)
+		svc.clearTerminalLiveSignals(key.tabID)
+		if retirement.RetiredLiveRow {
+			svc.retireTerminalEventHistory(key.tabID)
+		}
+		if svc.PrivateEvents != nil {
+			unlockTerm := svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, key.tabID)
+			svc.PrivateEvents.PublishTerminalRemoved(svc.RegisteredBy(), key.tabID, false)
+			unlockTerm()
+		}
 	}
 	if retirement.PayloadRevoked {
 		kind := retirement.PayloadKind

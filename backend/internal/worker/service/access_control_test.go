@@ -461,6 +461,12 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceCloseTabTunnelSessionProcedure, leapmuxv1connect.WorkerPrivateServiceCloseTabTunnelSessionProcedure, func() proto.Message {
 			return &leapmuxv1.CloseTabTunnelSessionRequest{SessionId: "session-1"}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceAckTabAttentionProcedure, leapmuxv1connect.WorkerPrivateServiceAckTabAttentionProcedure, func() proto.Message {
+			return &leapmuxv1.AckTabAttentionRequest{Tab: agentTabIdent("agent-1"), ThroughSeq: 1}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceListTabAttentionProcedure, leapmuxv1connect.WorkerPrivateServiceListTabAttentionProcedure, func() proto.Message {
+			return &leapmuxv1.ListTabAttentionRequest{}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, func() proto.Message {
 			return &leapmuxv1.RegisterTabPayloadRequest{Creation: &leapmuxv1.TabCreation{TabId: "tab-1"}, Payload: fileTabPayload("/tmp/x", "")}
 		}},

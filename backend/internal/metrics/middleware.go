@@ -62,8 +62,8 @@ func normalizePath(path string) string {
 	if strings.HasPrefix(path, "/leapmux.v1.") {
 		return path
 	}
-	// Metrics endpoint.
-	if path == "/metrics" {
+	// Metrics and health probe endpoints.
+	if path == "/metrics" || path == "/livez" || path == "/readyz" {
 		return path
 	}
 	// Everything else (frontend assets, etc.) is grouped.

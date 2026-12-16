@@ -283,6 +283,23 @@ func explainPlan(t *testing.T, db *sql.DB, sqlText string, args ...any) []string
 	return details
 }
 
+// assertQuerySeeksIndex pins that sqlText does not emit forbiddenScan and
+// uses expectedIndex (optionally requiring predicate in the same plan line).
+func assertQuerySeeksIndex(t *testing.T, db *sql.DB, label, sqlText, forbiddenScan, expectedIndex, predicate string) {
+	t.Helper()
+	details := explainPlan(t, db, sqlText)
+	var seeks bool
+	for _, d := range details {
+		assert.NotContains(t, d, forbiddenScan,
+			"%s must not full-scan; plan: %v", label, details)
+		if strings.Contains(d, "INDEX "+expectedIndex) && (predicate == "" || strings.Contains(d, predicate)) {
+			seeks = true
+		}
+	}
+	assert.True(t, seeks,
+		"%s must seek %s (%s); plan: %v", label, expectedIndex, predicate, details)
+}
+
 // TestRetentionAndBootstrapScansAreSargable pins the plans of the schema's
 // remaining tuned index consumers (the keyset listings and revoked-token
 // sweeps have their own pins above):
@@ -304,9 +321,9 @@ func TestRetentionAndBootstrapScansAreSargable(t *testing.T) {
 	assert.Contains(t, admin[0], "INDEX idx_users_is_admin",
 		"GetFirstAdmin must ride the partial admin index; plan: %v", admin)
 
-	expiry := explainPlan(t, db, loadQuerySQL(t, "delegation_tokens.sql", "DeleteExpiredDelegationTokensBefore"))
-	assert.Contains(t, expiry[0], "INDEX idx_delegation_tokens_expires_at", "plan: %v", expiry)
-	assert.Contains(t, expiry[0], "expires_at<", "plan: %v", expiry)
+	assertQuerySeeksIndex(t, db, "DeleteExpiredDelegationTokensBefore",
+		loadQuerySQL(t, "delegation_tokens.sql", "DeleteExpiredDelegationTokensBefore"),
+		"SCAN ", "idx_delegation_tokens_expires_at", "expires_at<")
 
 	compact := explainPlan(t, db, loadQuerySQL(t, "revocation_events.sql", "DeleteCompactablePublishedRevocationEvents"))
 	var compactSeeks bool
@@ -324,16 +341,9 @@ func TestRetentionAndBootstrapScansAreSargable(t *testing.T) {
 	// user_tokens fence and user_info event for the whole cleanup window. Its
 	// partial index writes an entry only for the rarest of those kinds, so the
 	// insert cost this was once left unindexed to avoid is close to zero.
-	revoked := explainPlan(t, db, loadQuerySQL(t, "revocation_events.sql", "SessionRevokedEventExists"))
-	var seeks bool
-	for _, d := range revoked {
-		assert.NotContains(t, d, "SCAN revocation_events",
-			"the revoked-session probe must not scan the retention window; plan: %v", revoked)
-		if strings.Contains(d, "INDEX idx_revocation_events_session_revoked") {
-			seeks = true
-		}
-	}
-	assert.True(t, seeks, "the revoked-session probe must seek its partial index; plan: %v", revoked)
+	assertQuerySeeksIndex(t, db, "SessionRevokedEventExists",
+		loadQuerySQL(t, "revocation_events.sql", "SessionRevokedEventExists"),
+		"SCAN revocation_events", "idx_revocation_events_session_revoked", "")
 }
 
 // TestRevokedTokenSweepsAreSargable pins the query PLAN of the two hourly
@@ -348,29 +358,12 @@ func TestRetentionAndBootstrapScansAreSargable(t *testing.T) {
 // assertion.
 func TestRevokedTokenSweepsAreSargable(t *testing.T) {
 	_, db := newSessionTestStore(t)
-	for _, tc := range []struct{ table, index string }{
-		{"api_tokens", "idx_api_tokens_revoked_at"},
-		{"delegation_tokens", "idx_delegation_tokens_revoked_at"},
+	for _, tc := range []struct{ file, query, table, index string }{
+		{"api_tokens.sql", "DeleteRevokedAPITokensBefore", "api_tokens", "idx_api_tokens_revoked_at"},
+		{"delegation_tokens.sql", "DeleteRevokedDelegationTokensBefore", "delegation_tokens", "idx_delegation_tokens_revoked_at"},
 	} {
-		rows, err := db.QueryContext(context.Background(),
-			`EXPLAIN QUERY PLAN DELETE FROM `+tc.table+` WHERE revoked_at IS NOT NULL AND revoked_at < ?`,
-			"2026-01-01T00:00:00.000Z")
-		require.NoError(t, err)
-		var details []string
-		for rows.Next() {
-			var id, parent, notUsed int
-			var detail string
-			require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
-			details = append(details, detail)
-		}
-		require.NoError(t, rows.Close())
-		require.NoError(t, rows.Err())
-		require.Len(t, details, 1, "%s sweep plan: %v", tc.table, details)
-		// "USING INDEX" or "USING COVERING INDEX", depending on planner choice.
-		assert.Contains(t, details[0], "INDEX "+tc.index,
-			"%s sweep must seek its partial revoked_at index", tc.table)
-		assert.Contains(t, details[0], "revoked_at<",
-			"%s sweep must carry the UPPER limit into the index seek (the datetime() wrap loses it and scans every revoked row)", tc.table)
+		assertQuerySeeksIndex(t, db, tc.table+" sweep",
+			loadQuerySQL(t, tc.file, tc.query), "SCAN ", tc.index, "revoked_at<")
 	}
 }
 
@@ -407,12 +400,13 @@ func TestIDPrefixQueriesAreSargable(t *testing.T) {
 		{"worker_registration_keys.sql", "ListRegistrationKeysAdminByIDPrefix", false},
 		{"workspaces.sql", "ListAccessibleWorkspacesByIDExact", false},
 		{"workspaces.sql", "ListAccessibleWorkspacesByIDPrefix", true},
-		{"workspace_tab_owned.sql", "ListRenderedTabsByIDExact", false},
-		{"workspace_tab_owned.sql", "ListRenderedTabsByIDPrefix", false},
+		{"layout.sql", "ListTabsByIDExact", false},
+		{"layout.sql", "ListTabsByIDPrefix", false},
 		{"workspace_sections.sql", "ListWorkspaceSectionsByIDExact", false},
 		{"workspace_sections.sql", "ListWorkspaceSectionsByIDPrefix", true},
 		{"oauth_providers.sql", "ListOAuthProvidersByIDExact", false},
 		{"oauth_providers.sql", "ListOAuthProvidersByIDPrefix", false},
+		{"user_sync.sql", "ListClientAcksByPrefix", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.query, func(t *testing.T) {
@@ -423,6 +417,26 @@ func TestIDPrefixQueriesAreSargable(t *testing.T) {
 				assert.NotContains(t, joined, "TEMP B-TREE FOR ORDER BY", "%s must ride primary-key order without sorting; plan:\n%s", tc.query, joined)
 			}
 			assert.Contains(t, joined, "SEARCH ", "%s must perform an indexed SEARCH; plan:\n%s", tc.query, joined)
+		})
+	}
+}
+
+func TestLayoutTabLookupQueriesUseCompositeIndexes(t *testing.T) {
+	_, db := newSessionTestStore(t)
+	cases := []struct {
+		query string
+		index string
+	}{
+		{"ListLayoutTabsByTile", "idx_layout_tabs_tile"},
+		{"DetachLayoutTabsByParentIDs", "idx_layout_tabs_parent"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.query, func(t *testing.T) {
+			sqlText := strings.ReplaceAll(loadQuerySQL(t, "layout.sql", tc.query), "sqlc.slice('parent_tab_ids')", "?, ?")
+			plan := explainPlan(t, db, sqlText)
+			joined := strings.Join(plan, "\n")
+			assert.NotContains(t, joined, "SCAN ", "%s must not table-scan; plan:\n%s", tc.query, joined)
+			assert.Contains(t, joined, "INDEX "+tc.index, "%s must seek %s; plan:\n%s", tc.query, tc.index, joined)
 		})
 	}
 }

@@ -122,6 +122,7 @@ func (s *apiTokenStore) GetByID(ctx context.Context, id string) (*store.APIToken
 	if err != nil {
 		return nil, err
 	}
+	out.ClientPolicyGeneration = t.ClientPolicyGeneration
 	return &out, nil
 }
 
@@ -358,13 +359,9 @@ func (s *apiTokenStore) Revoke(ctx context.Context, id string) (int64, error) {
 		if err != nil {
 			return nil, conn.queryError(err)
 		}
-		revokedAt, err := mysqlRevocationNow(ctx, conn)
-		if err != nil {
-			return nil, err
-		}
 		n, err := conn.rowsAffected(conn.q.RevokeAPITokenAt(ctx, gendb.RevokeAPITokenAtParams{
 			ID:        row.ID,
-			RevokedAt: sqltime.MySQLNullTimeOf(revokedAt),
+			RevokedAt: sqltime.MySQLNullTimeOf(time.Now().UTC()),
 		}))
 		if err != nil {
 			return nil, err
@@ -395,14 +392,10 @@ func (s *apiTokenStore) RevokeOwned(ctx context.Context, p store.RevokeOwnedAPIT
 		if err != nil {
 			return nil, conn.queryError(err)
 		}
-		revokedAt, err := mysqlRevocationNow(ctx, conn)
-		if err != nil {
-			return nil, err
-		}
 		n, err := conn.rowsAffected(conn.q.RevokeOwnedAPITokenAt(ctx, gendb.RevokeOwnedAPITokenAtParams{
 			ID:        row.ID,
 			UserID:    owner,
-			RevokedAt: sqltime.MySQLNullTimeOf(revokedAt),
+			RevokedAt: sqltime.MySQLNullTimeOf(time.Now().UTC()),
 		}))
 		if err != nil {
 			return nil, err
@@ -431,6 +424,7 @@ func (s *apiTokenStore) RevokeOthers(ctx context.Context, p store.RevokeOtherAPI
 		return 0, store.ErrInvalidArgument
 	}
 	return s.conn.rowsAffected(s.conn.q.RevokeOtherUserAPITokens(ctx, gendb.RevokeOtherUserAPITokensParams{
+		Now:    sqltime.MySQLNullTimeOf(time.Now().UTC()),
 		UserID: owner,
 		KeepID: p.KeepID,
 	}))

@@ -605,7 +605,7 @@ func TestStartAndWatch_ReportsAnImmediateFailureWithItsStderr(t *testing.T) {
 	t.Parallel()
 	cmd := exec.Command(shellForTest(t), "-c", "echo 'no such application' >&2; exit 3")
 
-	err := startAndWatch(cmd, true)
+	err := startAndWatchWithin(cmd, true, 10*time.Second)
 
 	require.Error(t, err, "a launcher that exits at once must not be reported as a successful open")
 	assert.Contains(t, err.Error(), "no such application")

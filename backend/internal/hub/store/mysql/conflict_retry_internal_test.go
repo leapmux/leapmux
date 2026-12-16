@@ -183,7 +183,7 @@ func TestPoolConnRetriesThroughItsRawExec(t *testing.T) {
 	conn := newPoolConn(&mysqlShared{}, pool, nil)
 
 	require.False(t, conn.inTx(), "a pool-backed conn is not a transaction")
-	_, err := conn.exec.ExecContext(context.Background(), "DELETE FROM workspace_tab_owned WHERE user_id = ?", "u1")
+	_, err := conn.exec.ExecContext(context.Background(), "DELETE FROM layout_tabs WHERE user_id = ?", "u1")
 	require.NoError(t, err)
 	assert.Equal(t, 2, pool.calls,
 		"the pool's raw exec must carry conflictRetryDBTX; the bulk tab-index writes go through it")

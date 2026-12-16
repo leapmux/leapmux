@@ -74,7 +74,7 @@ func TestNotificationAdmissionRejectsAnExplicitUnknownCompletionBeforeEffects(t 
 			beforeTodos, err := svc.Output.LoadTodos(t.Context(), agentID)
 			require.NoError(t, err)
 			writer := &testResponseWriter{channelID: "unknown-completion-admission"}
-			registerAgentWatch(svc, writer.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+			registerAgentWatch(svc, writer.channelID, agentID, writer)
 			original, err := agent.MarshalAssembledMessage(agent.AssembledMessageKindText, "exact native bytes", agent.MessageCompletionComplete)
 			require.NoError(t, err)
 			receipt := agent.NewTranscriptWriteReceipt()
@@ -143,7 +143,8 @@ func TestNotificationHistoricalObservationWithoutAReferenceKeepsTheEarlierAggreg
 	beforeTodos, err := svc.Output.LoadTodos(t.Context(), agentID)
 	require.NoError(t, err)
 	writer := &testResponseWriter{channelID: "new-historical-notice"}
-	registerAgentWatch(svc, writer.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, agentID, writer)
+	privateRec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	fresh := sink.CaptureMessage(agent.MessageContent{Original: []byte(`{"type":"system","text":"new historical notice"}`), IdempotencyKey: "new-historical"}, agent.SpanInfo{})
 	owner := fresh.Publication.Owner().(*transcriptOwner)
 	assert.Nil(t, owner.thread.reference)
@@ -165,12 +166,14 @@ func TestNotificationHistoricalObservationWithoutAReferenceKeepsTheEarlierAggreg
 	assert.Equal(t, beforeTodos, afterTodos)
 	for _, stream := range writer.streamsSnapshot() {
 		event := decodeWatchAgentEvent(t, stream)
-		assert.Nil(t, event.GetTurnEnd())
 		assert.Nil(t, event.GetTodosChanged())
 		if message := event.GetAgentMessage(); message != nil {
 			assert.Equal(t, after[1].ID, message.Id)
 			assert.True(t, message.TranscriptOnly)
 		}
+	}
+	for _, evt := range privateRec.snapshot() {
+		assert.Nil(t, evt.GetCommand().GetAgentTurnEnd())
 	}
 }
 
@@ -340,7 +343,7 @@ func TestNotificationEntryConcurrentDuplicatesProduceOneReceiptAndBroadcast(t *t
 	svc, sink, ownerID, _ := setupBgTaskTestWithService(t)
 	sink.UpdateSessionID("native-session")
 	writer := &agentMessageCapturingWriter{channelID: "concurrent-notification-entry"}
-	registerAgentWatch(svc, writer.channelID, ownerID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, ownerID, writer)
 	var group sync.WaitGroup
 	for range 16 {
 		group.Go(func() {
@@ -745,7 +748,7 @@ func TestNotificationLiveProofMatchesStoredDiscoverySource(t *testing.T) {
 	sink := newTestRootOutputSink(t, svc.Output, agentID, provider)
 	sink.UpdateSessionID("native-session")
 	writer := &testResponseWriter{channelID: "discovery-proof"}
-	registerAgentWatch(svc, writer.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, agentID, writer)
 	broadcast, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
 		Original:     []byte(`{"type":"system","text":"notice"}`),
 		Supplemental: []byte(`{"preview":"visible"}`), IdempotencyKey: "native-id",
@@ -785,7 +788,7 @@ func TestNotificationLiveProofMatchesStoredDiscoverySource(t *testing.T) {
 	agentRow, err := svc.Queries.GetAgentByID(t.Context(), agentID)
 	require.NoError(t, err)
 	replay := newTestWriter()
-	svc.replayAgentCatchUp(newReplaySink(replay, 1, nil, nil), &leapmuxv1.WatchAgentEntry{AgentId: agentID}, agentRow, nil)
+	svc.replayAgentCatchUp(newReplaySink(replay, 1, nil, nil), &leapmuxv1.WatchAgentEntry{AgentId: agentID}, agentRow)
 	var replayed *leapmuxv1.AgentChatMessage
 	for _, event := range decodeAgentEvents(replay) {
 		if message := event.GetAgentMessage(); message.GetId() == row.ID {

@@ -2,7 +2,7 @@ import type { Tab } from './tab.types'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabView } from './tabView'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import type { Projection } from '~/lib/crdt'
+import type { Projection } from '~/lib/layout'
 import { createEffect, createMemo } from 'solid-js'
 import { createStore, produce } from 'solid-js/store'
 import { sameKeys } from '~/lib/sameKeys'
@@ -102,16 +102,13 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
   }
 
   /**
-   * The two writes that accompany EVERY activation, whatever its scope: stamp
-   * MRU so the tab wins the next promotion, and dismiss the badge the user has
-   * now seen. Keeping them together is what stops a caller from selecting a tab
-   * without recording that it was touched.
+   * Stamp MRU on every activation so the tab wins the next promotion.
+   * Needs Attention clearing is handled separately when a tab is visible in a
+   * focused window (`useVisibleFocusedAttentionAutoAck`), so selecting a tab
+   * in an unfocused window does not silently eat another device's badge.
    */
   function markTouched(tab: Tab) {
     metadata.touchMru(tab.id)
-    const current = metadata.get(tab.id)
-    if (current?.attentionEvent)
-      metadata.patch(tab.id, { attentionEvent: null })
   }
 
   return {
@@ -152,12 +149,8 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
      * carries both, resolved by the projection — so callers never have to say
      * which workspace they mean.
      *
-     * Activating is three writes, not one: the two pointers, the MRU stamp, and
-     * the notification-dot clear. The old store's `setActiveTab` /
-     * `setActiveTabForTile` / `activateTab` each did all three; keeping them
-     * together here is what stops a caller from selecting a tab without
-     * recording that it was touched (which silently degrades every MRU consumer
-     * to position order) or without dismissing the badge the user just read.
+     * Activating updates the two selection pointers and stamps MRU so every
+     * MRU consumer stays ordered without degrading to position order.
      */
     setActive(tab: Tab) {
       if (tab.tileId)

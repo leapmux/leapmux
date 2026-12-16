@@ -59,12 +59,21 @@ enum TabFileViewMode {
   TAB_FILE_VIEW_MODE_SPLIT_DIFF = 5;
 }
 
+enum TabArtifactViewMode {
+  TAB_ARTIFACT_VIEW_MODE_UNSPECIFIED = 0;
+  TAB_ARTIFACT_VIEW_MODE_PREVIEW = 1;
+  TAB_ARTIFACT_VIEW_MODE_DATA = 2;
+  TAB_ARTIFACT_VIEW_MODE_SOURCE = 3;
+  TAB_ARTIFACT_VIEW_MODE_COMPARE = 4;
+}
+
 // TabPresentation contains only the initial registers the Hub already stores.
 // File paths, image references, and resource configuration remain on the Worker.
 message TabPresentation {
   optional TabDisplayMode display_mode = 1;
   optional TabFileViewMode file_view_mode = 2;
   optional string file_diff_base = 3;
+  optional TabArtifactViewMode artifact_view_mode = 4;
 }
 
 // PublishedTab is the committed placement, retained for idempotent retries.

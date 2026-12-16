@@ -39,21 +39,23 @@ func renderedTabCollision(t *testing.T, st store.Store) (ownerID, strangerID, ow
 	strangerWorker := storetest.SeedWorker(t, st, stranger.ID)
 
 	const tabID = "shared-tab-id"
-	for _, row := range []store.UpsertTabParams{
+	for _, row := range []store.UpsertLayoutTabParams{
 		{
 			UserID: userid.MustNew(stranger.ID), WorkspaceID: strangerWS,
 			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tabID,
 			WorkerID: strangerWorker.ID, TileID: "tile-stranger", Position: "a0",
-			Rendered: true,
 		},
 		{
 			UserID: userid.MustNew(owner.ID), WorkspaceID: ownerWS,
 			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tabID,
 			WorkerID: ownerWorker.ID, TileID: "tile-owner", Position: "a1",
-			Rendered: true,
 		},
 	} {
-		require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, row))
+		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: row.UserID, NodeID: row.TileID, WorkspaceID: row.WorkspaceID,
+			Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}))
+		require.NoError(t, st.Layout().UpsertTab(ctx, row))
 	}
 	return owner.ID, stranger.ID, ownerWS, strangerWS, "tile-owner", "tile-stranger"
 }
@@ -71,7 +73,7 @@ func TestWorkspaceService_LocateTab_BindsTheCallerAsOwner(t *testing.T) {
 	st := hubtestutil.OpenTestStore(t)
 	ownerID, strangerID, ownerWS, strangerWS, ownerTile, strangerTile := renderedTabCollision(t, st)
 
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	locate := func(userID string) *leapmuxv1.LocateTabResponse {
 		t.Helper()
 		ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(userID)})
@@ -106,7 +108,7 @@ func TestWorkspaceService_ListTabs_ListsOnlyTheCallersRows(t *testing.T) {
 
 	st := hubtestutil.OpenTestStore(t)
 	ownerID, strangerID, ownerWS, strangerWS, ownerTile, strangerTile := renderedTabCollision(t, st)
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	list := func(userID string, workspaceIDs ...string) []*leapmuxv1.WorkspaceTab {
 		t.Helper()
 		ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(userID)})
@@ -143,7 +145,7 @@ func TestWorkspaceService_ListTabs_ListsNothingForACallerWithNoWorkspace(t *test
 
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "tabs-nobody")
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(user.ID)})
 
 	resp, err := svc.ListTabs(ctx, &leapmuxv1.ListTabsRequest{})

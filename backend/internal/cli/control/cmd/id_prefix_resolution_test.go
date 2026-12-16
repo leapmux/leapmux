@@ -79,7 +79,7 @@ func TestServerSideIDPrefixResolution_WorkspacesTabsWorkersAndSections(t *testin
 					WorkerId:    "worker-A",
 				},
 			},
-			materialized: newStateBuilder().workspace(wsID, "tile-1").leafNode("tile-1", "", "a0").st,
+			layout: newStateBuilder().workspace(wsID, "tile-1").leafNode("tile-1", "", "a0").st,
 		}
 		startSpawnIPC(t, hub, nil)
 

@@ -1,10 +1,10 @@
 import type { DraftTabStore } from './draftTabs.store'
 import type { CloseTileResult, GridAxis, LayoutNodeLocal, SplitOrientation } from './layout.store'
 import type { LayoutOwner } from './layoutOwner'
-import type { CRDTBridge, LocalTreeCache, Projection, RenderedFloatingWindow } from '~/lib/crdt'
+import type { LayoutBridge, LocalTreeCache, Projection, RenderedFloatingWindow } from '~/lib/layout'
 import { createComputed, createEffect, createMemo, createSignal, mapArray, on, onCleanup } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { renderTreeToLocal, withBridge } from '~/lib/crdt'
+import { renderTreeToLocal, withLayoutBridge } from '~/lib/layout'
 import { sameKeys } from '~/lib/sameKeys'
 import {
   emitAddFloatingWindow,
@@ -254,11 +254,9 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
   // `commitDragGeometry` returned early on the id mismatch -- discarding the
   // whole drag with no op and no error path.
   //
-  // This override still earns its keep alongside `~/lib/crdt/coalesce`, which
-  // merges same-register writes inside the submitter's 16ms flush window: that
-  // gives ~1 op per FLUSH, while the override gives 1 op per GESTURE and, more
-  // importantly, 0 ops during it. Coalescing is the floor for any register that
-  // has no override; this is the ceiling for one that does.
+  // This override still earns its keep alongside `SyncEngine` coalescing, which
+  // merges keyed writes inside the 16ms flush window: that gives ~1 command per
+  // FLUSH, while the override gives 1 command per GESTURE and 0 during it.
   // A REAL discriminated union: a move override has no width/height at all.
   //
   // The two gestures commit DIFFERENT register sets. A resize legitimately
@@ -354,7 +352,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       // torn down or no longer carries this window. See OpacityGesture.base.
       if (gesture.value === gesture.base)
         continue
-      withBridge(bridge => emitUpdateOpacity(bridge, wid, gesture.value), undefined as void)
+      withLayoutBridge(bridge => emitUpdateOpacity(bridge, wid, gesture.value), undefined as void)
     }
   }
 
@@ -385,20 +383,9 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
   // `pagehide` rather than `beforeunload`: it fires for bfcache navigations too,
   // and does not risk the unload-blocking prompt.
   //
-  // WHAT THIS DOES AND DOES NOT CLOSE. The flush CREATES the op and hands it to
-  // `useOpsSubmitter.enqueue`, which pushes it on the queue and arms a 16 ms
-  // `setTimeout`. On a bfcache navigation that timer survives (the page is
-  // frozen, then resumed) and the op is sent on restore. On a REAL unload --
-  // Cmd+R, tab close, the case this listener was written for -- the timer never
-  // fires and the op is still lost, just one step later than before.
-  //
-  // Getting the rest requires sending from the unload handler itself, which
-  // means a transport that survives it (`fetch(..., {keepalive: true})` or
-  // `navigator.sendBeacon`); `useOpsSubmitter` already exports `flush` for this
-  // and has no production caller. That belongs at the submission layer, not
-  // here: this listener can only rescue the ONE gesture that registered it,
-  // while the drag override (discarded outright by `cancelDragGeometry`) and
-  // every future debounced gesture have the same hole.
+  // WHAT THIS DOES. The flush creates the `UpdateFloatingWindowCommand`, hands
+  // it to `bridge.enqueue`, and immediately calls `bridge.flushNow({ unload: true })`
+  // so the keepalive transport sends it before unload.
   // https://github.com/leapmux/leapmux/issues/359
   if (typeof window !== 'undefined') {
     const flushOnUnload = (): void => {
@@ -408,7 +395,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       // on a real unload that timer never fires -- and splitting the send into
       // its own listener would make the outcome depend on registration order.
       flushAllOpacity()
-      withBridge(bridge => bridge.flushNow(), undefined as void)
+      withLayoutBridge(bridge => bridge.flushNow({ unload: true }), undefined as void)
     }
     window.addEventListener('pagehide', flushOnUnload)
     onCleanup(() => window.removeEventListener('pagehide', flushOnUnload))
@@ -736,8 +723,8 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
   // the record; the local z-order and per-window focus map are
   // purely client-side overlays, so they need explicit cleanup or
   // we leak stale entries.
-  function disposeWindowLocally(bridge: CRDTBridge, id: string) {
-    const workspaceId = bridge.speculativeState()?.floatingWindows[id]?.workspaceId?.value
+  function disposeWindowLocally(bridge: LayoutBridge, id: string) {
+    const workspaceId = bridge.speculativeState()?.floatingWindows[id]?.workspaceId
     emitRemoveFloatingWindow(bridge, id, opts.drafts, workspaceId
       ? opts.mainLeaf?.(workspaceId) ?? undefined
       : undefined)
@@ -755,7 +742,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
   }
 
   const splitTile = (windowId: string, tileId: string, direction: SplitOrientation): string | null =>
-    withBridge((bridge) => {
+    withLayoutBridge((bridge) => {
       const win = findWindow(windowId)
       if (!win || !containsTileId(win.layoutRoot, tileId))
         return null
@@ -764,7 +751,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
     }, null)
 
   const makeGrid = (windowId: string, tileId: string, rows: number, cols: number): { gridId: string, cellTileIds: string[] } | null =>
-    withBridge((bridge) => {
+    withLayoutBridge((bridge) => {
       const win = findWindow(windowId)
       if (!win || !containsTileId(win.layoutRoot, tileId))
         return null
@@ -772,7 +759,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
     }, null)
 
   const replaceGridWithLeaf = (windowId: string, gridId: string): string | null =>
-    withBridge((bridge) => {
+    withLayoutBridge((bridge) => {
       if (!findWindow(windowId))
         return null
       return emitFwReplaceGridWithLeaf(bridge, gridId, opts.drafts)
@@ -829,7 +816,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
      * tab move into the would-be window silently routes nowhere.
      */
     addWindow(opts?: { x?: number, y?: number, width?: number, height?: number }): { windowId: string, tileId: string } | null {
-      return withBridge<{ windowId: string, tileId: string } | null>((bridge) => {
+      return withLayoutBridge<{ windowId: string, tileId: string } | null>((bridge) => {
         // Cascade only when no explicit coordinate is given.
         const slot = opts?.x === undefined && opts?.y === undefined
           ? projectedWindows().length % CASCADE_WRAP
@@ -851,7 +838,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
     },
 
     removeWindow(id: string) {
-      withBridge((bridge) => {
+      withLayoutBridge((bridge) => {
         if (findWindowIndex(id) < 0)
           return
         disposeWindowLocally(bridge, id)
@@ -942,10 +929,10 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
     },
 
     /**
-     * End a drag by emitting ONE CRDT op for the final geometry and clearing
+     * End a drag by emitting ONE layout command for the final geometry and clearing
      * the local override. Idempotent if no drag is in flight (a pointercancel
      * that already cleared it, or a drop with no movement). Compares against
-     * the CRDT-projected geometry (not the override) so a drag that returned
+     * the layout-projected geometry (not the override) so a drag that returned
      * to its start emits nothing.
      */
     commitDragGeometry(id: string) {
@@ -953,8 +940,8 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       if (!override)
         return
       dragOverrides.clear(id)
-      // Read the CRDT-projected geometry to short-circuit a no-op drag.
-      withBridge((bridge) => {
+      // Read the layout-projected geometry to short-circuit a no-op drag.
+      withLayoutBridge((bridge) => {
         const w = findWindow(id)
         if (!w)
           return
@@ -1051,7 +1038,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
     splitTile,
 
     closeTile(windowId: string, tileId: string): CloseTileResult {
-      return withBridge((bridge) => {
+      return withLayoutBridge((bridge) => {
         const win = findWindow(windowId)
         if (!win || !containsTileId(win.layoutRoot, tileId))
           return { kind: 'noop' } as CloseTileResult
@@ -1071,7 +1058,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
     replaceGridWithLeaf,
 
     updateGridRatios(windowId: string, gridId: string, axis: GridAxis, ratios: number[]): boolean {
-      return withBridge((bridge) => {
+      return withLayoutBridge((bridge) => {
         if (!findWindow(windowId))
           return false
         return emitUpdateGridRatios(bridge, gridId, axis, ratios)
@@ -1079,7 +1066,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
     },
 
     updateRatios(windowId: string, splitId: string, ratios: number[]): boolean {
-      return withBridge((bridge) => {
+      return withLayoutBridge((bridge) => {
         if (!findWindow(windowId))
           return false
         return emitUpdateRatios(bridge, splitId, ratios)
@@ -1156,7 +1143,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       getTabsForTile: (tileId: string) => unknown[],
       onRemoved?: (removedTileId: string) => void,
     ): boolean {
-      return withBridge<boolean>((bridge) => {
+      return withLayoutBridge<boolean>((bridge) => {
         const root = layoutRootForWindow(windowId)
         if (!root)
           return false

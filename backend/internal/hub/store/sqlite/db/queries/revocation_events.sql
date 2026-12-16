@@ -1,12 +1,13 @@
 -- name: InsertRevocationEvent :exec
 INSERT INTO revocation_events (
-    id, kind, subject_id, user_id, user_auth_generation
+    id, kind, subject_id, user_id, user_auth_generation, policy_generation
 ) VALUES (
     sqlc.arg(id),
     sqlc.arg(kind),
     sqlc.arg(subject_id),
     sqlc.arg(user_id),
-    sqlc.arg(user_auth_generation)
+    sqlc.arg(user_auth_generation),
+    sqlc.arg(policy_generation)
 );
 
 -- name: SessionRevokedEventExists :one
@@ -46,7 +47,7 @@ WHERE id = 1;
 -- name: ListPublishedRevocationEventsAfter :many
 SELECT
     seq, id, kind, subject_id, user_id,
-    user_auth_generation, created_at, published_at
+    user_auth_generation, policy_generation, created_at, published_at
 FROM revocation_events
 WHERE seq > ?
 ORDER BY seq ASC
@@ -92,7 +93,7 @@ DELETE FROM hub_runtime_lease WHERE singleton_id = 1 AND lease_expires_at <= str
 
 -- name: DeleteCompactablePublishedRevocationEvents :execresult
 -- Raw compare: published_at is written canonical on its only write path (the
--- publish UPDATE sets strftime('%Y-%m-%dT%H:%M:%fZ','now')), and the Go side
+-- publish UPDATE binds a Hub-clock SQLiteTime), and the Go side
 -- binds a SQLiteTime cutoff (same canonical layout), so the lexicographic < is
 -- byte-exact at full millisecond precision --
 -- matching what postgres/mysql compact, with no strftime re-normalization per

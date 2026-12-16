@@ -3,13 +3,15 @@ import type { ControlPayloadFault } from './model/controlPrompt'
 import type { ControlQuestion } from './model/question'
 import type { QuestionDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import type { ControlRequest } from '~/stores/control.store'
+import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { workerAgent } from '~/api/workerRpc'
 import { compactControl } from '~/components/common/CompactControl.css'
 import { ALL_PROVIDERS } from '~/generated/contracts/providers'
 import { DialogAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentProvider, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentControlRequestSchema, AgentProvider, ControlResponseState, ListControlRequestsResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import * as clipboard from '~/lib/clipboard'
 import { ControlRequestActions, ControlRequestContent } from '~/test-support/controlRequestBanner'
 import { CONTROL_PAYLOAD_FAULTS, testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
@@ -967,5 +969,234 @@ describe('ControlRequestActions', () => {
     const state = renderActions(askRequest(questionsFor()))
     state.setResponsePending(true)
     expect(screen.queryByTestId('control-response-pending')).toBeNull()
+    expect(screen.getByTestId('control-submit-btn')).toHaveTextContent('Submitting...')
+  })
+})
+
+describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', () => {
+  it('renders 0 ms Submitting response... notice and disabled Submitting... action bar on the originating client', async () => {
+    let finish!: (completed: boolean) => void
+    const inFlight = new Promise<boolean>((resolve) => {
+      finish = resolve
+    })
+    const request = testControlRequest({
+      agentId: 'a1',
+      requestId: 'perm-1',
+      claimToken: 'tok-1',
+      responseState: ControlResponseState.READY,
+    })
+    const [requests, setRequests] = createSignal<ControlRequest[]>([request])
+    const state = createControlAnswerState()
+    const onControlAnswer = vi.fn().mockReturnValue(inFlight)
+
+    render(() => {
+      const handling = useControlResponseHandling({
+        agentId: 'a1',
+        agent: { agentProvider: AgentProvider.CLAUDE_CODE },
+        get controlRequests() { return requests() },
+        onControlAnswer,
+        onSendMessage: vi.fn(),
+      }, state, () => undefined, vi.fn())
+      return (
+        <>
+          <ControlRequestContent
+            request={handling.activeControlRequest()}
+            answerState={state}
+            ownClientId="tab-origin"
+          />
+          <ControlRequestActions
+            request={handling.activeControlRequest()}
+            answerState={state}
+            ownClientId="tab-origin"
+            agentProvider={AgentProvider.CLAUDE_CODE}
+            onDecide={handling.decideFor(request)}
+            onRecordResponse={() => handling.recordResponse(request)}
+            hasEditorContent={false}
+            onTriggerSend={vi.fn()}
+          />
+        </>
+      )
+    })
+
+    await vi.waitFor(() => expect(state.ready()).toBe(true))
+    expect(screen.queryByTestId('control-submitting-notice')).toBeNull()
+
+    // Click Allow -> 0 ms synchronous transition before RPC settles.
+    fireEvent.click(screen.getByTestId('control-allow-btn'))
+    const notice = screen.getByTestId('control-submitting-notice')
+    expect(notice).toHaveAttribute('role', 'status')
+    expect(notice).toHaveTextContent('Submitting response...')
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    const fieldset = screen.getByTestId('control-actions')
+    expect(fieldset).toBeDisabled()
+    expect(fieldset).toHaveAttribute('aria-busy', 'true')
+    expect(screen.getByTestId('control-response-pending')).toHaveTextContent('Submitting...')
+
+    finish(true)
+    setRequests([])
+    await vi.waitFor(() => expect(screen.queryByTestId('control-banner')).toBeNull())
+  })
+
+  it('renders foreign PENDING peer-answering notice and Waiting for peer... beside Check status without an error alert', async () => {
+    const request = testControlRequest({
+      agentId: 'a1',
+      requestId: 'perm-foreign',
+      claimToken: 'tok-foreign',
+      responseState: ControlResponseState.PENDING,
+      originClientId: 'tab-other',
+    })
+    const state = createControlAnswerState()
+    const record = vi.fn().mockResolvedValue(undefined)
+
+    render(() => (
+      <>
+        <ControlRequestContent
+          request={request}
+          answerState={state}
+          ownClientId="tab-local"
+        />
+        <ControlRequestActions
+          request={request}
+          answerState={state}
+          ownClientId="tab-local"
+          agentProvider={AgentProvider.CLAUDE_CODE}
+          onDecide={vi.fn()}
+          onRecordResponse={record}
+          hasEditorContent={false}
+          onTriggerSend={vi.fn()}
+        />
+      </>
+    ))
+
+    const notice = screen.getByTestId('control-peer-answering-notice')
+    expect(notice).toHaveAttribute('role', 'status')
+    expect(notice).toHaveTextContent('Another client is answering this request...')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByTestId('control-submitting-notice')).toBeNull()
+
+    expect(screen.getByTestId('control-peer-waiting')).toHaveTextContent('Waiting for peer...')
+    const checkStatus = screen.getByTestId('control-recover-response')
+    expect(checkStatus).toHaveTextContent('Check status')
+    expect(checkStatus).toBeEnabled()
+    expect(screen.queryByTestId('control-allow-btn')).toBeNull()
+
+    fireEvent.click(checkStatus)
+    await vi.waitFor(() => expect(record).toHaveBeenCalledOnce())
+  })
+
+  it.each([
+    { label: 'empty originClientId', originClientId: '' },
+    { label: 'absent originClientId', originClientId: undefined },
+    { label: 'own originClientId when not locally submitting', originClientId: 'tab-local' },
+  ])('renders ambiguous PENDING status for $label', ({ originClientId }) => {
+    const request = testControlRequest({
+      agentId: 'a1',
+      requestId: 'perm-ambiguous',
+      claimToken: 'tok-ambiguous',
+      responseState: ControlResponseState.PENDING,
+      ...(originClientId !== undefined
+        ? { originClientId }
+        : {}),
+    })
+    const state = createControlAnswerState()
+
+    render(() => (
+      <>
+        <ControlRequestContent request={request} answerState={state} ownClientId="tab-local" />
+        <ControlRequestActions
+          request={request}
+          answerState={state}
+          ownClientId="tab-local"
+          agentProvider={AgentProvider.CLAUDE_CODE}
+          onDecide={vi.fn()}
+          onRecordResponse={vi.fn()}
+          hasEditorContent={false}
+          onTriggerSend={vi.fn()}
+        />
+      </>
+    ))
+
+    expect(screen.getByRole('status')).toHaveTextContent('LeapMux has a saved response but no delivery receipt yet.')
+    expect(screen.queryByTestId('control-peer-answering-notice')).toBeNull()
+    expect(screen.queryByTestId('control-peer-waiting')).toBeNull()
+    expect(screen.getByTestId('control-recover-response')).toHaveTextContent('Check status')
+  })
+
+  it('fetches full raw payload bytes lazily via ListControlRequests on copy-JSON when payloadTruncated is true', async () => {
+    const fullJson = '{"id":9007199254740993,"large":"full-payload-body"}'
+    const listSpy = vi.spyOn(workerAgent, 'listControlRequests').mockResolvedValueOnce(
+      create(ListControlRequestsResponseSchema, {
+        requests: [
+          create(AgentControlRequestSchema, {
+            requestId: 'big-req',
+            claimToken: 'tok-other',
+            payload: new TextEncoder().encode('{"wrong":"token"}'),
+          }),
+          create(AgentControlRequestSchema, {
+            requestId: 'big-req',
+            claimToken: 'tok-match',
+            payload: new TextEncoder().encode(fullJson),
+          }),
+        ],
+      }),
+    )
+    const copySpy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
+    try {
+      const request = testControlRequest({
+        agentId: 'agent-big',
+        requestId: 'big-req',
+        claimToken: 'tok-match',
+        payload: {},
+        payloadTruncated: true,
+      })
+      render(() => (
+        <ControlRequestContent
+          request={request}
+          workerId="worker-1"
+          answerState={createControlAnswerState()}
+        />
+      ))
+
+      fireEvent.click(screen.getByTestId('control-copy-json'))
+      await vi.waitFor(() => expect(copySpy).toHaveBeenCalledOnce())
+      expect(listSpy).toHaveBeenCalledExactlyOnceWith('worker-1', { agentId: 'agent-big' })
+      expect(copySpy.mock.calls[0]?.[0]).toContain('9007199254740993')
+      expect(copySpy.mock.calls[0]?.[0]).toContain('full-payload-body')
+    }
+    finally {
+      listSpy.mockRestore()
+      copySpy.mockRestore()
+    }
+  })
+
+  it('falls back to inline payload when lazy ListControlRequests fails for a truncated payload', async () => {
+    const listSpy = vi.spyOn(workerAgent, 'listControlRequests').mockRejectedValueOnce(new Error('offline'))
+    const copySpy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
+    try {
+      const request = testControlRequest({
+        agentId: 'agent-big',
+        requestId: 'big-req',
+        claimToken: 'tok-match',
+        payload: { fallback: 'inline-copy' },
+        payloadTruncated: true,
+      })
+      render(() => (
+        <ControlRequestContent
+          request={request}
+          workerId="worker-1"
+          answerState={createControlAnswerState()}
+        />
+      ))
+
+      fireEvent.click(screen.getByTestId('control-copy-json'))
+      await vi.waitFor(() => expect(copySpy).toHaveBeenCalledOnce())
+      expect(listSpy).toHaveBeenCalledOnce()
+      expect(copySpy.mock.calls[0]?.[0]).toContain('inline-copy')
+    }
+    finally {
+      listSpy.mockRestore()
+      copySpy.mockRestore()
+    }
   })
 })

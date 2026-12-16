@@ -5,13 +5,16 @@ import type { ControlQuestion } from './model/question'
 import type { ControlDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import type { AsyncLocalKey } from '~/lib/browserStorage'
 import type { ControlRequest } from '~/stores/control.store'
+import { create } from '@bufbuild/protobuf'
 import { batch, createRenderEffect, createRoot, createSignal, untrack } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { CLAUDE_MODE } from '~/generated/contracts/claude-protocol'
 import { CLINE_PERMISSION_MODE } from '~/generated/contracts/cline-protocol'
-import { AgentActivityState, AgentProvider, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ControlPromptSchema, PermissionPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
+import { AgentActivityState, AgentControlRequestSchema, AgentProvider, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import * as browserStorage from '~/lib/browserStorage'
 import { flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_CONTROL_STATE } from '~/lib/browserStorage'
+import { createControlStore } from '~/stores/control.store'
 import { CONTROL_PAYLOAD_FAULTS, testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { useControlResponseHandling } from './controlResponseHandling'
@@ -2174,6 +2177,130 @@ describe('togglePlanMode', () => {
     }
     finally {
       toggle.dispose()
+    }
+  })
+})
+
+describe('in-place reconciliation during submitting and peer answering', () => {
+  it('keeps responsePending active when reconcileAgentControls updates the active request to PENDING in place', async () => {
+    let finish!: (completed: boolean) => void
+    const delivery = new Promise<boolean>((resolve) => {
+      finish = resolve
+    })
+    const onControlAnswer = vi.fn<ControlAnswerHandler>().mockReturnValue(delivery)
+    const store = createControlStore()
+    const state = createControlAnswerState()
+    const wire = (responseState: ControlResponseState, originClientId = '') => create(AgentControlRequestSchema, {
+      requestId: 'r1',
+      claimToken: 'tok-1',
+      agentProvider: AgentProvider.CLAUDE_CODE,
+      responseState,
+      originClientId,
+      payload: new TextEncoder().encode('{"tool_name":"Bash"}'),
+      prompt: create(ControlPromptSchema, {
+        kind: {
+          case: 'permission',
+          value: create(PermissionPromptSchema, { title: 'Bash' }),
+        },
+      }),
+    })
+
+    store.reconcileAgentControls('test-agent', [
+      wire(ControlResponseState.READY),
+    ])
+
+    const { result, dispose } = createRoot(dispose => ({
+      dispose,
+      result: useControlResponseHandling({
+        agentId: 'test-agent',
+        agent: { agentProvider: AgentProvider.CLAUDE_CODE },
+        get controlRequests() { return store.getRequests('test-agent') },
+        onControlAnswer,
+        onSendMessage: vi.fn(),
+      }, state, () => undefined, vi.fn()),
+    }))
+
+    try {
+      await answersRestored(state)
+      const active = result.activeControlRequest()!
+      const pending = result.decideFor(active)(permissionDecision('allow-once'))
+
+      // 0 ms synchronous submitting flag.
+      expect(state.responsePending()).toBe(true)
+      expect(state.responseError()).toBe('')
+
+      // Worker broadcasts PENDING with our own clientId while our RPC is still in flight.
+      // Because reconcileAgentControls mutates in place, activeControlRequest keeps identity
+      // and does not reset responsePending.
+      store.reconcileAgentControls('test-agent', [
+        wire(ControlResponseState.PENDING, 'tab-a'),
+      ])
+      expect(result.activeControlRequest()).toBe(active)
+      expect(state.responsePending()).toBe(true)
+
+      finish(true)
+      await pending
+      expect(state.responsePending()).toBe(false)
+      expect(state.responseError()).toBe('')
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('switches editorPurpose to none and allows Check status without error when a peer owns PENDING', async () => {
+    const onControlAnswer = answerHandler(false)
+    const store = createControlStore()
+    const state = createControlAnswerState()
+    const wire = (responseState: ControlResponseState, originClientId = '') => create(AgentControlRequestSchema, {
+      requestId: 'r1',
+      claimToken: 'tok-1',
+      agentProvider: AgentProvider.CLAUDE_CODE,
+      responseState,
+      originClientId,
+      payload: new TextEncoder().encode('{"tool_name":"Bash"}'),
+      prompt: create(ControlPromptSchema, {
+        kind: {
+          case: 'permission',
+          value: create(PermissionPromptSchema, { title: 'Bash' }),
+        },
+      }),
+    })
+
+    store.reconcileAgentControls('test-agent', [
+      wire(ControlResponseState.READY),
+    ])
+
+    const { result, dispose } = createRoot(dispose => ({
+      dispose,
+      result: useControlResponseHandling({
+        agentId: 'test-agent',
+        agent: { agentProvider: AgentProvider.CLAUDE_CODE },
+        get controlRequests() { return store.getRequests('test-agent') },
+        onControlAnswer,
+        onSendMessage: vi.fn(),
+      }, state, () => undefined, vi.fn()),
+    }))
+
+    try {
+      await answersRestored(state)
+      expect(result.editorPurpose()).toBe('feedback')
+
+      // Peer client begins answering -> Worker broadcasts PENDING with foreign originClientId.
+      store.reconcileAgentControls('test-agent', [
+        wire(ControlResponseState.PENDING, 'tab-a'),
+      ])
+      expect(result.editorPurpose()).toBe('none')
+      expect(result.handleControlSend('too late')).toBe(false)
+
+      // Clicking Check status calls recordResponse cleanly and surfaces no error.
+      await result.recordResponse(result.activeControlRequest()!)
+      expect(onControlAnswer).toHaveBeenCalledExactlyOnceWith(result.activeControlRequest(), { kind: 'record' })
+      expect(state.responseError()).toBe('')
+      expect(state.responsePending()).toBe(false)
+    }
+    finally {
+      dispose()
     }
   })
 })

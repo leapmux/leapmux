@@ -12,7 +12,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/id"
 )
 
@@ -134,108 +133,35 @@ func (r windowListResult) QuietLines() []string {
 	return out
 }
 
-func windowRowOf(fw *leapmuxv1.FloatingWindowRecord, tabCount int) windowRow {
+func windowRowOf(fw *leapmuxv1.LayoutFloatingWindowRecord, tabCount int) windowRow {
 	return windowRow{
 		ID:          fw.GetWindowId(),
-		WorkspaceID: fw.GetWorkspaceId().GetValue(),
+		WorkspaceID: fw.GetWorkspaceId(),
 		RootNodeID:  fw.GetRootNodeId(),
-		X:           fw.GetX().GetValue(),
-		Y:           fw.GetY().GetValue(),
-		Width:       fw.GetWidth().GetValue(),
-		Height:      fw.GetHeight().GetValue(),
-		Opacity:     fw.GetOpacity().GetValue(),
+		X:           fw.GetX(),
+		Y:           fw.GetY(),
+		Width:       fw.GetWidth(),
+		Height:      fw.GetHeight(),
+		Opacity:     fw.GetOpacity(),
 		Tabs:        tabCount,
 	}
 }
 
-func newSetFloatingWindowOp(bs *CRDTBootstrap, windowID string) (*leapmuxv1.CrdtOp, *leapmuxv1.SetFloatingWindowRegisterOp) {
-	op := envelope(bs)
-	inner := &leapmuxv1.SetFloatingWindowRegisterOp{WindowId: windowID}
-	op.Body = &leapmuxv1.CrdtOp_SetFloatingWindowRegister{SetFloatingWindowRegister: inner}
-	return op, inner
-}
-
-func opSetWindowX(bs *CRDTBootstrap, windowID string, v float64) *leapmuxv1.CrdtOp {
-	op, inner := newSetFloatingWindowOp(bs, windowID)
-	inner.Field = &leapmuxv1.SetFloatingWindowRegisterOp_X{X: v}
-	return op
-}
-
-func opSetWindowY(bs *CRDTBootstrap, windowID string, v float64) *leapmuxv1.CrdtOp {
-	op, inner := newSetFloatingWindowOp(bs, windowID)
-	inner.Field = &leapmuxv1.SetFloatingWindowRegisterOp_Y{Y: v}
-	return op
-}
-
-func opSetWindowWidth(bs *CRDTBootstrap, windowID string, v float64) *leapmuxv1.CrdtOp {
-	op, inner := newSetFloatingWindowOp(bs, windowID)
-	inner.Field = &leapmuxv1.SetFloatingWindowRegisterOp_Width{Width: v}
-	return op
-}
-
-func opSetWindowHeight(bs *CRDTBootstrap, windowID string, v float64) *leapmuxv1.CrdtOp {
-	op, inner := newSetFloatingWindowOp(bs, windowID)
-	inner.Field = &leapmuxv1.SetFloatingWindowRegisterOp_Height{Height: v}
-	return op
-}
-
-func opSetWindowOpacity(bs *CRDTBootstrap, windowID string, v float64) *leapmuxv1.CrdtOp {
-	op, inner := newSetFloatingWindowOp(bs, windowID)
-	inner.Field = &leapmuxv1.SetFloatingWindowRegisterOp_Opacity{Opacity: v}
-	return op
-}
-
-func opSetWindowRootNodeID(bs *CRDTBootstrap, windowID, rootNodeID string) *leapmuxv1.CrdtOp {
-	op, inner := newSetFloatingWindowOp(bs, windowID)
-	inner.Field = &leapmuxv1.SetFloatingWindowRegisterOp_RootNodeId{RootNodeId: rootNodeID}
-	return op
-}
-
-func opSetWindowWorkspaceID(bs *CRDTBootstrap, windowID, workspaceID string) *leapmuxv1.CrdtOp {
-	op, inner := newSetFloatingWindowOp(bs, windowID)
-	inner.Field = &leapmuxv1.SetFloatingWindowRegisterOp_WorkspaceId{WorkspaceId: workspaceID}
-	return op
-}
-
-func opTombstoneWindow(bs *CRDTBootstrap, windowID string) *leapmuxv1.CrdtOp {
-	op := envelope(bs)
-	op.Body = &leapmuxv1.CrdtOp_TombstoneFloatingWindow{
-		TombstoneFloatingWindow: &leapmuxv1.TombstoneFloatingWindowOp{WindowId: windowID},
-	}
-	return op
-}
-
-// appendCreateFloatingWindowOps appends the seven SetFloatingWindowRegister
-// ops that initialize windowID in workspaceID with rootNodeID and geometry.
-// Callers emit rootNodeID's node shape ops separately.
-func appendCreateFloatingWindowOps(ops []*leapmuxv1.CrdtOp, bs *CRDTBootstrap, windowID, workspaceID, rootNodeID string, x, y, width, height, opacity float64) []*leapmuxv1.CrdtOp {
-	return append(ops,
-		opSetWindowRootNodeID(bs, windowID, rootNodeID),
-		opSetWindowWorkspaceID(bs, windowID, workspaceID),
-		opSetWindowX(bs, windowID, x),
-		opSetWindowY(bs, windowID, y),
-		opSetWindowWidth(bs, windowID, width),
-		opSetWindowHeight(bs, windowID, height),
-		opSetWindowOpacity(bs, windowID, opacity),
-	)
-}
-
-func resolveFloatingWindow(state *leapmuxv1.UserMaterialized, raw string) (*leapmuxv1.FloatingWindowRecord, error) {
+func resolveFloatingWindow(state *layoutSnapshot, raw string) (*leapmuxv1.LayoutFloatingWindowRecord, error) {
 	handle, err := normalizeIDHandle(raw, "window id")
 	if err != nil {
 		return nil, err
 	}
-	live := make([]*leapmuxv1.FloatingWindowRecord, 0, len(state.GetFloatingWindows()))
-	for _, fw := range state.GetFloatingWindows() {
-		if fw == nil || !crdt.HLCIsZero(fw.GetTombstoneAt()) {
-			continue
+	live := make([]*leapmuxv1.LayoutFloatingWindowRecord, 0, len(state.FloatingWindows))
+	for _, fw := range state.FloatingWindows {
+		if fw != nil {
+			live = append(live, fw)
 		}
-		live = append(live, fw)
 	}
-	slices.SortFunc(live, func(a, b *leapmuxv1.FloatingWindowRecord) int {
+	slices.SortFunc(live, func(a, b *leapmuxv1.LayoutFloatingWindowRecord) int {
 		return strings.Compare(a.GetWindowId(), b.GetWindowId())
 	})
-	if matched, ambiguous, ok := lookupByIDPrefixMin(live, handle, resolve.MinPrefixLength, (*leapmuxv1.FloatingWindowRecord).GetWindowId); ok {
+	if matched, ambiguous, ok := lookupByIDPrefixMin(live, handle, resolve.MinPrefixLength, (*leapmuxv1.LayoutFloatingWindowRecord).GetWindowId); ok {
 		return matched, nil
 	} else if len(ambiguous) > 0 {
 		cands := make([]cli.Candidate, 0, len(ambiguous))
@@ -250,51 +176,22 @@ func resolveFloatingWindow(state *leapmuxv1.UserMaterialized, raw string) (*leap
 		WithHint(`list floating windows with "leapmux window list"`)
 }
 
-// openFloatingWindow opens a session, bootstraps the user CRDT, and resolves
-// the positional <window> argument to a live floating window. On error it
-// closes any opened session before returning.
-func openFloatingWindow(inv *cli.Invocation) (*session, *crdtCall, *leapmuxv1.FloatingWindowRecord, error) {
+func openFloatingWindow(inv *cli.Invocation) (*session, *layoutCall, *leapmuxv1.LayoutFloatingWindowRecord, error) {
 	s, err := openSession(inv)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	cc, err := s.openCRDT()
+	lc, err := s.openLayout()
 	if err != nil {
 		s.Close()
 		return nil, nil, nil, err
 	}
-	fw, err := resolveFloatingWindow(cc.bs.State, inv.Arg("window"))
+	fw, err := resolveFloatingWindow(lc.bs.State, inv.Arg("window"))
 	if err != nil {
 		s.Close()
 		return nil, nil, nil, err
 	}
-	return s, cc, fw, nil
-}
-
-func countSubtreeTabs(state *leapmuxv1.UserMaterialized, children map[string][]string, tabCountByTile map[string]int, rootNodeID string) int {
-	if rootNodeID == "" {
-		return 0
-	}
-	nodes := state.GetNodes()
-	visited := map[string]bool{}
-	total := 0
-	var walk func(nodeID string)
-	walk = func(nodeID string) {
-		if nodeID == "" || visited[nodeID] {
-			return
-		}
-		n := nodes[nodeID]
-		if n == nil || !crdt.HLCIsZero(n.GetTombstoneAt()) {
-			return
-		}
-		visited[nodeID] = true
-		total += tabCountByTile[nodeID]
-		for _, childID := range children[nodeID] {
-			walk(childID)
-		}
-	}
-	walk(rootNodeID)
-	return total
+	return s, lc, fw, nil
 }
 
 func runWindowList(inv *cli.Invocation) (any, error) {
@@ -313,29 +210,19 @@ func runWindowList(inv *cli.Invocation) (any, error) {
 		wsIDs = []string{ws.ID}
 		filterWS = ws.ID
 	}
-	cc, err := s.openCRDT(wsIDs...)
+	lc, err := s.openLayout(wsIDs...)
 	if err != nil {
 		return nil, err
 	}
-	children := crdt.LiveChildrenByParent(cc.bs.State)
-	tabCountByTile := make(map[string]int, len(cc.bs.State.GetTabs()))
-	for _, t := range cc.bs.State.GetTabs() {
-		if t == nil || !crdt.HLCIsZero(t.GetTombstoneAt()) {
+	rows := make([]windowRow, 0, len(lc.bs.State.FloatingWindows))
+	for _, fw := range lc.bs.State.FloatingWindows {
+		if fw == nil {
 			continue
 		}
-		if tileID := t.GetTileId().GetValue(); tileID != "" {
-			tabCountByTile[tileID]++
-		}
-	}
-	rows := make([]windowRow, 0, len(cc.bs.State.GetFloatingWindows()))
-	for _, fw := range cc.bs.State.GetFloatingWindows() {
-		if fw == nil || !crdt.HLCIsZero(fw.GetTombstoneAt()) {
+		if filterWS != "" && fw.GetWorkspaceId() != filterWS {
 			continue
 		}
-		if filterWS != "" && fw.GetWorkspaceId().GetValue() != filterWS {
-			continue
-		}
-		tabs := countSubtreeTabs(cc.bs.State, children, tabCountByTile, fw.GetRootNodeId())
+		tabs := len(tabsInSubtree(lc.bs.State, fw.GetRootNodeId()))
 		rows = append(rows, windowRowOf(fw, tabs))
 	}
 	slices.SortFunc(rows, func(a, b windowRow) int {
@@ -388,17 +275,26 @@ func runWindowCreate(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	wsID := ws.ID
-	cc, err := s.openCRDT(wsID)
+	lc, err := s.openLayout(wsID)
 	if err != nil {
 		return nil, err
 	}
 	windowID := id.Generate()
 	rootNodeID := id.Generate()
-	ops := []*leapmuxv1.CrdtOp{
-		opSetNodeKind(cc.bs, rootNodeID, leapmuxv1.NodeKind_NODE_KIND_LEAF),
-	}
-	ops = appendCreateFloatingWindowOps(ops, cc.bs, windowID, wsID, rootNodeID, x, y, width, height, opacity)
-	if err := cc.submitOps(ops); err != nil {
+	if err := lc.submitCommands(&leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_AddFloatingWindow{
+			AddFloatingWindow: &leapmuxv1.AddFloatingWindowCommand{
+				WindowId:    windowID,
+				WorkspaceId: wsID,
+				RootNodeId:  rootNodeID,
+				X:           x,
+				Y:           y,
+				Width:       width,
+				Height:      height,
+				Opacity:     opacity,
+			},
+		},
+	}); err != nil {
 		return nil, err
 	}
 	return windowRow{
@@ -429,7 +325,7 @@ func runWindowMove(inv *cli.Invocation) (any, error) {
 			return nil, err
 		}
 	}
-	s, cc, fw, err := openFloatingWindow(inv)
+	s, lc, fw, err := openFloatingWindow(inv)
 	if err != nil {
 		return nil, err
 	}
@@ -442,22 +338,22 @@ func runWindowMove(inv *cli.Invocation) (any, error) {
 		}
 		destWS = ws.ID
 	}
-	var ops []*leapmuxv1.CrdtOp
-	tabCount := len(crdt.LiveTabsInSubtree(cc.bs.State, fw.GetRootNodeId()))
+	tabCount := len(tabsInSubtree(lc.bs.State, fw.GetRootNodeId()))
 	row := windowRowOf(fw, tabCount)
+	upd := &leapmuxv1.UpdateFloatingWindowCommand{WindowId: fw.GetWindowId()}
 	if inv.Changed("x") {
-		ops = append(ops, opSetWindowX(cc.bs, fw.GetWindowId(), x))
+		upd.X = &x
 		row.X = x
 	}
 	if inv.Changed("y") {
-		ops = append(ops, opSetWindowY(cc.bs, fw.GetWindowId(), y))
+		upd.Y = &y
 		row.Y = y
 	}
 	if destWS != "" {
-		ops = append(ops, opSetWindowWorkspaceID(cc.bs, fw.GetWindowId(), destWS))
+		upd.WorkspaceId = &destWS
 		row.WorkspaceID = destWS
 	}
-	if err := cc.submitOps(ops); err != nil {
+	if err := lc.submitCommands(cmdUpdateFloatingWindow(upd)); err != nil {
 		return nil, err
 	}
 	return row, nil
@@ -485,23 +381,23 @@ func runWindowResize(inv *cli.Invocation) (any, error) {
 			return nil, cli.Usagef("--height must be greater than 0")
 		}
 	}
-	s, cc, fw, err := openFloatingWindow(inv)
+	s, lc, fw, err := openFloatingWindow(inv)
 	if err != nil {
 		return nil, err
 	}
 	defer s.Close()
-	var ops []*leapmuxv1.CrdtOp
-	tabCount := len(crdt.LiveTabsInSubtree(cc.bs.State, fw.GetRootNodeId()))
+	tabCount := len(tabsInSubtree(lc.bs.State, fw.GetRootNodeId()))
 	row := windowRowOf(fw, tabCount)
+	upd := &leapmuxv1.UpdateFloatingWindowCommand{WindowId: fw.GetWindowId()}
 	if inv.Changed("width") {
-		ops = append(ops, opSetWindowWidth(cc.bs, fw.GetWindowId(), width))
+		upd.Width = &width
 		row.Width = width
 	}
 	if inv.Changed("height") {
-		ops = append(ops, opSetWindowHeight(cc.bs, fw.GetWindowId(), height))
+		upd.Height = &height
 		row.Height = height
 	}
-	if err := cc.submitOps(ops); err != nil {
+	if err := lc.submitCommands(cmdUpdateFloatingWindow(upd)); err != nil {
 		return nil, err
 	}
 	return row, nil
@@ -512,44 +408,53 @@ func runWindowSetOpacity(inv *cli.Invocation) (any, error) {
 	if err != nil || math.IsNaN(opacity) || math.IsInf(opacity, 0) || opacity < 0 || opacity > 1 {
 		return nil, cli.Usagef("<opacity> must be a number from 0.0 to 1.0; got %q", inv.Arg("opacity"))
 	}
-	s, cc, fw, err := openFloatingWindow(inv)
+	s, lc, fw, err := openFloatingWindow(inv)
 	if err != nil {
 		return nil, err
 	}
 	defer s.Close()
-	if err := cc.submitOps([]*leapmuxv1.CrdtOp{opSetWindowOpacity(cc.bs, fw.GetWindowId(), opacity)}); err != nil {
+	if err := lc.submitCommands(cmdUpdateFloatingWindow(&leapmuxv1.UpdateFloatingWindowCommand{
+		WindowId: fw.GetWindowId(),
+		Opacity:  &opacity,
+	})); err != nil {
 		return nil, err
 	}
-	tabCount := len(crdt.LiveTabsInSubtree(cc.bs.State, fw.GetRootNodeId()))
+	tabCount := len(tabsInSubtree(lc.bs.State, fw.GetRootNodeId()))
 	row := windowRowOf(fw, tabCount)
 	row.Opacity = opacity
 	return row, nil
 }
 
 func runWindowClose(inv *cli.Invocation) (any, error) {
-	s, cc, fw, err := openFloatingWindow(inv)
+	s, lc, fw, err := openFloatingWindow(inv)
 	if err != nil {
 		return nil, err
 	}
 	defer s.Close()
-	tabs := crdt.LiveTabsInSubtree(cc.bs.State, fw.GetRootNodeId())
-	slices.SortFunc(tabs, func(a, b crdt.TabRef) int {
+	tabs := tabsInSubtree(lc.bs.State, fw.GetRootNodeId())
+	slices.SortFunc(tabs, func(a, b layoutTabRef) int {
 		return strings.Compare(a.TabID, b.TabID)
 	})
-	topology := freezeTabClose(cc.bs.State, tabs, structureWindowClose(fw.GetWindowId(), tabs))
+	topology := freezeTabClose(lc.bs.State, tabs)
 	if err := guardLayoutClose("floating window "+fw.GetWindowId(), topology.all(), boolFlag(inv, allowSelfFlag)); err != nil {
 		return nil, err
 	}
-	review, err := guardBulkCloseTabs(inv.Printer, cc, topology.ordinary, boolFlag(inv, "allow-busy"), false)
+	review, err := guardBulkCloseTabs(inv.Printer, lc, topology.ordinary, boolFlag(inv, "allow-busy"), false)
 	if err != nil {
 		return nil, err
 	}
-	var ops []*leapmuxv1.CrdtOp
-	if fw.GetRootNodeId() != "" {
-		ops = append(ops, buildCloseSubtreeOps(cc.bs, fw.GetRootNodeId(), "", false)...)
+	cmd := &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_CloseFloatingWindow{
+			CloseFloatingWindow: &leapmuxv1.CloseFloatingWindowCommand{
+				WindowId:                    fw.GetWindowId(),
+				TabGuards:                   topology.guards,
+				ExpectedPhysicalTabs:        tabIdentities(tabs),
+				EnforceExpectedPhysicalTabs: true,
+				AdditionalCloseTabs:         topology.additionalCloseIdents(tabs),
+			},
+		},
 	}
-	ops = append(ops, opTombstoneWindow(cc.bs, fw.GetWindowId()))
-	cleanup, err := submitStructuralTabClose(cc, topology, ops, review.BusyOverride)
+	cleanup, err := submitStructuralTabClose(lc, topology, cmd, review.BusyOverride)
 	if err != nil {
 		return nil, err
 	}

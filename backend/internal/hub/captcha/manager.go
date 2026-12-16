@@ -465,12 +465,10 @@ func (m *Manager) EnsureProvisioned(ctx context.Context) error {
 }
 
 // provisionAltchaRow guarantees the altcha settings row exists AND carries
-// an HMAC signing key, generating a fresh random key when it must. Two
-// paths: no row at all (a fresh install — SetIfAbsent makes racing first
-// uses a one-winner race, so the hub simply discards the loser's key) or a
-// row without a key (a tuning-only `captcha set` on a data dir the hub
-// never started on — a partial-document update fills the key and preserves
-// the stored tuning).
+// an HMAC signing key, generating a fresh random key when it must. Both the
+// fresh-install case (no row yet) and the tuning-only case (row exists without
+// hmac_key) go through AltchaKey.EnsurePartial so concurrent Hubs serialize
+// under lockAll and never overwrite a sibling Hub's winning signing key.
 func provisionAltchaRow(ctx context.Context, set *settings.Manager) error {
 	snap := set.Snapshot(ctx)
 	if snap.Customized(AltchaKey) && len(AltchaKey.Of(snap).HMACKey) > 0 {
@@ -480,20 +478,14 @@ func provisionAltchaRow(ctx context.Context, set *settings.Manager) error {
 	if _, err := rand.Read(secret); err != nil {
 		return fmt.Errorf("generate captcha secret: %w", err)
 	}
-	if snap.Customized(AltchaKey) {
-		keyDoc, err := json.Marshal(map[string]any{"hmac_key": secret})
-		if err != nil {
-			return fmt.Errorf("marshal captcha secret update: %w", err)
-		}
-		if err := set.Update(ctx, AltchaKey, keyDoc); err != nil {
-			return fmt.Errorf("provision captcha signing key: %w", err)
-		}
-		return nil
+	keyDoc, err := json.Marshal(map[string]any{"hmac_key": secret})
+	if err != nil {
+		return fmt.Errorf("marshal captcha secret update: %w", err)
 	}
-	row := defaultAltchaRow()
-	row.HMACKey = secret
-	if err := AltchaKey.SetIfAbsent(ctx, set, row); err != nil {
-		return fmt.Errorf("provision captcha config: %w", err)
+	if _, err := AltchaKey.EnsurePartial(ctx, set, keyDoc, func(cur AltchaRow) bool {
+		return len(cur.HMACKey) == 0
+	}); err != nil {
+		return fmt.Errorf("provision captcha signing key: %w", err)
 	}
 	return nil
 }

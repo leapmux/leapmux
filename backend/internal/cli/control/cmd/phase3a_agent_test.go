@@ -269,20 +269,19 @@ func TestPhase3A_AgentOpenTabUsesWorkerAuthorityForExistingTranscripts(t *testin
 	for _, stateName := range []string{"hosted", "closed", "retired root"} {
 		t.Run(stateName, func(t *testing.T) {
 			subID, rootID := fullTestID("ag-child"), fullTestID("ag-root")
-			state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
-				workspace("ws-2", "root-2").leafNode("root-2", "", "m").
-				tabOnWorker(rootID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
-				nativeTabOnWorker(subID, rootID, "root-2", "worker-A").st
-			if stateName != "hosted" {
-				state.Tabs[subID].TombstoneAt = &leapmuxv1.HLC{Physical: 1}
+			b := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+				workspace("ws-2", "root-2").leafNode("root-2", "", "m")
+			if stateName != "retired root" {
+				b.tabOnWorker(rootID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
 			}
-			if stateName == "retired root" {
-				state.Tabs[rootID].TombstoneAt = &leapmuxv1.HLC{Physical: 2}
+			if stateName == "hosted" {
+				b.nativeTabOnWorker(subID, rootID, "root-2", "worker-A")
 			}
 			hub := &recordingHub{
-				materialized: state, workers: workerRows("worker-A"),
-				tabs:        []*leapmuxv1.WorkspaceTab{{Tab: identForTab(refForTab(state.Tabs[rootID])), WorkspaceId: "ws-1", TileId: "root-1", WorkerId: "worker-A"}},
-				onSubmitOps: tabCloseHub().onSubmitOps,
+				layout:            b.st,
+				workers:           workerRows("worker-A"),
+				tabs:              []*leapmuxv1.WorkspaceTab{{Tab: &leapmuxv1.TabIdent{TabId: rootID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, WorkspaceId: "ws-1", TileId: "root-1", WorkerId: "worker-A"}},
+				onExecuteCommands: tabCloseHub().onExecuteCommands,
 			}
 			worker := &treeAgentDispatcher{
 				agents:            []*leapmuxv1.AgentInfo{{Id: rootID}, {Id: subID, ParentAgentId: rootID}},
@@ -290,7 +289,7 @@ func TestPhase3A_AgentOpenTabUsesWorkerAuthorityForExistingTranscripts(t *testin
 			}
 			if stateName == "hosted" {
 				worker.nativeResult = &leapmuxv1.PublishedTab{
-					Tab: identForTab(refForTab(state.Tabs[subID])), WorkspaceId: "ws-2", TileId: "root-2", Position: "existing-position",
+					Tab: &leapmuxv1.TabIdent{TabId: subID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, WorkspaceId: "ws-2", TileId: "root-2", Position: "existing-position",
 				}
 			}
 			startSpawnIPC(t, hub, worker)
@@ -310,7 +309,7 @@ func TestPhase3A_AgentOpenTabUsesWorkerAuthorityForExistingTranscripts(t *testin
 			case "retired root":
 				assert.Contains(t, out.requireFailure(t, cli.CodeConflict).Message, "root agent is unavailable")
 			}
-			assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+			assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 			worker.mu.Lock()
 			defer worker.mu.Unlock()
 			require.Len(t, worker.nativeOpens, 1)
@@ -328,16 +327,8 @@ func TestPhase3A_AgentOpenTabRefusesNonexistentSubagent(t *testing.T) {
 			leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure: &leapmuxv1.ListWorkspacesResponse{
 				Workspaces: []*leapmuxv1.Workspace{{Id: wsID, Title: "Main"}},
 			},
-			leapmuxv1connect.UserCRDTGetMaterializedProcedure: &leapmuxv1.GetMaterializedResponse{
-				State: &leapmuxv1.UserMaterialized{
-					Workspaces: map[string]*leapmuxv1.WorkspaceContentsRecord{wsID: {RootNodeId: tileID}},
-					Nodes: map[string]*leapmuxv1.NodeRecord{
-						tileID: {
-							NodeId: tileID,
-							Kind:   &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF},
-						},
-					},
-				},
+			leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure: &leapmuxv1.GetLayoutSnapshotResponse{
+				Snapshot: newStateBuilder().workspace(wsID, tileID).leafNode(tileID, "", "").st,
 			},
 		},
 	}
@@ -345,5 +336,5 @@ func TestPhase3A_AgentOpenTabRefusesNonexistentSubagent(t *testing.T) {
 	startRPCIPC(t, hub, worker)
 	out := runControl(t, "agent", "open-tab", ghostID, "--workspace", wsID)
 	require.Equal(t, cli.ExitNotFound, out.Code, out.Stderr)
-	assert.Empty(t, hub.callsOf(leapmuxv1connect.UserCRDTSubmitOpsProcedure), "nonexistent subagent must not publish any layout change")
+	assert.Empty(t, hub.callsOf(leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure), "nonexistent subagent must not publish any layout change")
 }

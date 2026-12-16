@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/semanticevents"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
@@ -748,11 +749,12 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				sendInternalError(sender, "failed to advance agent read position")
 				return
 			}
+			svc.publishAgentState(bgCtx(), agentRow.ID, "", 0)
 			sendProtoResponse(sender, &leapmuxv1.AdvanceAgentReadPositionResponse{})
 		})
 
-	// RenameAgent persists the new title and broadcasts a TabRenamed event
-	// to the owner's other clients. The DB write + broadcast
+	// RenameAgent persists the new title and publishes an updated AgentStateLevel
+	// to the owner's subscribed clients. The DB write + publish
 	// must complete past a client disconnect (otherwise sibling clients
 	// would miss the rename); dispatcher ctx is intentionally not threaded.
 	// registerAgentGuardedByID, not registerAgentGuarded: the handler needs no
@@ -766,6 +768,10 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentServiceRenameAgentProcedure, dispatchPlain,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.RenameAgentRequest, sender channel.ResponseWriter) {
 			agentID := r.GetAgentId()
+			if err := validatePrivateClientMeta(r.GetClientId(), r.GetClientSeq()); err != nil {
+				sendInvalidArgument(sender, err.Error())
+				return
+			}
 
 			// Clean the title, never refuse it -- the same rule OpenAgent and
 			// the plan auto-rename apply. An empty result means the request
@@ -797,6 +803,9 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 					}
 					return
 				}
+				if r.GetClientId() != "" && r.GetClientSeq() > 0 {
+					svc.publishAgentState(bgCtx(), agentID, r.GetClientId(), r.GetClientSeq())
+				}
 				sendProtoResponse(sender, &leapmuxv1.RenameAgentResponse{Title: current})
 				return
 			}
@@ -810,15 +819,10 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 
-			// Broadcast over the worker-private E2EE bus so the owner's other
-			// clients can update their tab title without the hub ever seeing
-			// the new title string.
-			if svc.PrivateEvents != nil {
-				svc.PrivateEvents.PublishTabRenamed(
-					caller.UserID, agentID, leapmuxv1.TabType_TAB_TYPE_AGENT,
-					title, sender.ChannelID(),
-				)
-			}
+			// Broadcast updated AgentStateLevel over the worker-private E2EE bus
+			// with atomic client ack so the owner's clients update their tab title
+			// without the hub ever seeing the new title string.
+			svc.publishAgentState(bgCtx(), agentID, r.GetClientId(), r.GetClientSeq())
 
 			sendProtoResponse(sender, &leapmuxv1.RenameAgentResponse{Title: title})
 		})
@@ -919,9 +923,16 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// corrective CAS starts from the current row rather than the pre-write snapshot --
 			// otherwise its first compare-and-swap is guaranteed to miss (the row already moved)
 			// and burns an extra re-read before converging.
+			pendingChanged := pending != dbAgent.PendingPermissionPreset
 			dbAgent.Options = optimistic.options
 			dbAgent.PendingPermissionPreset = pending
 			unlock()
+
+			if !live {
+				svc.broadcastSettingsStatusChange(dbAgent)
+			} else if pendingChanged {
+				svc.publishAgentState(bgCtx(), agentID, "", 0)
+			}
 
 			// Apply each confirmed correction to the requested options. Keep a requested
 			// value when the agent is offline or the provider cannot confirm its readback.
@@ -1230,7 +1241,49 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// correlation id in streamListeners only. Every reply is therefore a stream
 	// frame, a refusal or a panic included (see channel.Registration).
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, dispatchPlain,
-		func(parent context.Context, caller channel.Caller, _ *leapmuxv1.WatchWorkerPrivateEventsRequest, sender channel.ResponseWriter) {
+		func(parent context.Context, caller channel.Caller, r *leapmuxv1.WatchWorkerPrivateEventsRequest, sender channel.ResponseWriter) {
+			if err := validatePrivateClientID(r.GetClientId()); err != nil {
+				sendInvalidArgument(sender, err.Error())
+				return
+			}
+			var domains map[leapmuxv1.WorkerStateDomain]bool
+			if reqDomains := r.GetDomains(); len(reqDomains) > 0 {
+				domains = make(map[leapmuxv1.WorkerStateDomain]bool, len(reqDomains))
+				for _, dom := range reqDomains {
+					if dom == leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_UNSPECIFIED {
+						sendInvalidArgument(sender, "domains must not contain WORKER_STATE_DOMAIN_UNSPECIFIED")
+						return
+					}
+					if _, known := leapmuxv1.WorkerStateDomain_name[int32(dom)]; !known {
+						sendInvalidArgument(sender, fmt.Sprintf("unknown worker state domain %d", dom))
+						return
+					}
+					if !privateDomainAllowed(caller, dom) {
+						sendPermissionDenied(sender, fmt.Sprintf("caller lacks required scope for domain %s", dom.String()))
+						return
+					}
+					domains[dom] = true
+				}
+			}
+			var agentIDs map[string]bool
+			if ids := r.GetAgentIds(); len(ids) > 0 {
+				agentIDs = make(map[string]bool, len(ids))
+				for _, id := range ids {
+					if id != "" {
+						agentIDs[id] = true
+					}
+				}
+			}
+			var terminalIDs map[string]bool
+			if ids := r.GetTerminalIds(); len(ids) > 0 {
+				terminalIDs = make(map[string]bool, len(ids))
+				for _, id := range ids {
+					if id != "" {
+						terminalIDs[id] = true
+					}
+				}
+			}
+
 			ctx, cancel := context.WithCancel(parent)
 			ctrl := &privateEventsController{cancel: cancel}
 			release, ok := sender.BindStream(ctrl)
@@ -1241,27 +1294,20 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			}
 			defer release()
 			defer cancel()
+
+			opts := PrivateSubscribeOptions{
+				ClientID:    r.GetClientId(),
+				Domains:     domains,
+				AgentIDs:    agentIDs,
+				TerminalIDs: terminalIDs,
+				Visible:     func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
+			}
 			err := svc.PrivateEvents.SnapshotAndSubscribe(
 				ctx,
 				caller.UserID,
-				func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
-				func(ctx context.Context, owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-					// Use the cancellable stream ctx, not bgCtx: a client cancel
-					// frame during a slow/large snapshot must retire the stream
-					// rather than wait for a SQLite lock, a wait with no
-					// practical limit (`sqlitedb.Open`).
-					events := svc.privateEventsSnapshot(ctx, owner)
-					// The outcomes of the closes that the Worker still keeps,
-					// so a client that missed the live event finds its close.
-					events = append(events, svc.closeOutcomes.replay(owner)...)
-					if isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) {
-						events = append(events, &leapmuxv1.WorkerPrivateEvent{
-							Event: &leapmuxv1.WorkerPrivateEvent_ArtifactRevisionSubscriptionReady{
-								ArtifactRevisionSubscriptionReady: &leapmuxv1.ArtifactRevisionSubscriptionReady{},
-							},
-						})
-					}
-					return events
+				opts,
+				func(ctx context.Context, _ userid.UserID) PrivateSnapshotResult {
+					return svc.buildPrivateEventsSnapshot(ctx, caller, opts)
 				},
 				func(ctx context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					data, err := proto.Marshal(evt)
@@ -1452,47 +1498,14 @@ func (svc *Service) replayAgentCatchUp(
 	sink *replaySink,
 	agentEntry *leapmuxv1.WatchAgentEntry,
 	dbAgent db.Agent,
-	gitStatus *leapmuxv1.GitRepoStatus,
 ) {
 	agentID := agentEntry.GetAgentId()
-
-	// The sink refuses sends once the transport is gone, but refusing a
-	// send does not undo the query that produced it. Each stage below is
-	// therefore conditional as well, because the cost this replay is worth
-	// abandoning is mostly READ cost -- a message page and its content
-	// decompression, the to-do snapshot, the control-request scan -- not
-	// the marshal. Checking only between agents (which handleWatchEvents
-	// does) still pays all of it for the agent in flight.
 	if !sink.alive() {
 		return
 	}
 
-	// Resolve the root once for the whole replay. Calling rootAgentIDFor twice
-	// would run the recursive CTE twice and could return different roots if the
-	// parent chain changed between the calls, shipping one root's tasks under
-	// another's id.
 	rootID := svc.rootAgentIDFor(bgCtx(), agentID)
 
-	// Pre-trim marker: read the authoritative live-tail seq and send it BEFORE
-	// the message replay, so a reconnecting windowed client drops phantom rows
-	// (a tail it loaded before disconnect that was deleted while it was away) up
-	// front, rather than flashing them until CatchUpComplete reconciles at the end.
-	// An unset field on a query error tells the client to skip the reconcile (see
-	// CatchUpStart.latest_seq). The tail is re-read for CatchUpComplete below so the
-	// final authority reflects any message created mid-replay.
-	//
-	// The derived activity rides the same frame, which puts it ahead of the
-	// message burst. The tab renders the replayed rows as they arrive, and an
-	// activity frame behind them leaves the burst painting with no thinking
-	// indicator on an agent that works. It travels HERE and not as an
-	// AgentActivityChanged because it is a LEVEL. That message means a transition,
-	// and the client rings on one.
-	// Sending the baseline as a
-	// transition forced the client to
-	// suppress the alert for the whole
-	// catch-up window, which discarded
-	// each genuine settle that raced
-	// the replay.
 	replayStartTail := svc.maxSeqOrNil(agentID, "failed to read max seq for catch-up start")
 	pageLimit := int64(contracts.MessagePageLimit)
 	gapLimit := int64(contracts.CatchUpGapLimit)
@@ -1514,26 +1527,6 @@ func (svc *Service) replayAgentCatchUp(
 				LatestSeq:            replayStartTail,
 				MessageReplaySkipped: skipMessages,
 				ReplayPageLimit:      effectivePageLimit,
-				// Under this agent's OWN id, not the root's: a child tab's answer is
-				// its own registry row, which differs from its root's.
-				//
-				// The PUBLISHED value, not the exact one. A settle waiting out its
-				// window makes the two differ. Seeding a tab with the exact IDLE
-				// there costs it the completion sound: the window's own transition
-				// then lands on a client that already holds IDLE, so it sees no
-				// edge. See AgentActivityPublished.
-				//
-				// One residual, stated because it is not free to close. This value
-				// is read microseconds before the frame reaches the send lock, so a
-				// live transition can overtake it and the client's seed then holds a
-				// value older than what it already applied. The spinner is then
-				// wrong until the next transition. Closing it needs a derivation ticket on
-				// the wire AND a process epoch beside it.
-				// activitySeq restarts at zero in a new
-				// worker, so a bare ticket would freeze a
-				// reconnecting client's display for good. The window is microseconds
-				// and the cost is cosmetic, so it stays open on purpose.
-				ActivityState: svc.Output.AgentActivityPublished(agentID, rootID),
 			},
 		},
 	})
@@ -1542,19 +1535,10 @@ func (svc *Service) replayAgentCatchUp(
 		return
 	}
 
-	// Replay one transcript page. AFTER_CURSOR and
-	// AFTER_CURSOR_OR_NONE use the forward page after cursor_seq. LATEST and
-	// UNSPECIFIED use the newest page. The capped mode skips the page when the
-	// browser will re-anchor instead. The skip measures the gap from the
-	// DECLARED window tail when the client sends one: the browser re-anchors on
-	// the gap from its loaded tail, and the resume cursor can lead that tail
-	// (frames observed but dropped while scrolled away).
 	if !skipMessages {
 		replayAnchor := replayPageAnchor(agentEntry.GetReplay(), agentEntry.GetCursorSeq())
 		replayPlan := resolveMessagePage(replayAnchor, agentEntry.GetCursorSeq(), pageLimit)
 		replayMessages, replayErr := svc.fetchMessagePageRows(bgCtx(), agentID, replayPlan.mode, replayPlan.bound, replayPlan.limit)
-		// A LATEST plan returns newest-first. Reverse it so all replay modes send
-		// messages in ascending sequence order.
 		if replayPlan.mode.descending() {
 			reverseMessages(replayMessages)
 		}
@@ -1575,8 +1559,6 @@ func (svc *Service) replayAgentCatchUp(
 			}
 			broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{
 				AgentId: agentID,
-				// Sequence values increase monotonically. A deleted value stays
-				// unused, so cursor dedup removes only replay duplicates.
 				Event: &leapmuxv1.AgentEvent_AgentMessage{
 					AgentMessage: message,
 				},
@@ -1584,16 +1566,6 @@ func (svc *Service) replayAgentCatchUp(
 		}
 	}
 
-	// Refresh the to-do sidebar on (re)subscribe. A RESUMING client catches up
-	// via AFTER pages, and those (unlike the cold-start LATEST page) never carry
-	// the to-do snapshot; it also does NOT re-run its initial latest-page load
-	// (initialLoadComplete is sticky). So a to-do mutation it missed while
-	// disconnected would leave the sidebar stale until a manual jump-to-latest.
-	// Ship the authoritative current snapshot here so `todosChanged` -- the
-	// client's sole sidebar driver -- reconciles it on every subscribe. Harmless
-	// for a fresh client (idempotent with its cold-start snapshot, deduped by the
-	// store's wholesale replace) and ignored by the --follow CLI (which forwards
-	// only AgentMessage events).
 	if !sink.alive() {
 		return
 	}
@@ -1606,10 +1578,6 @@ func (svc *Service) replayAgentCatchUp(
 		})
 	}
 
-	// Refresh the background-task registry on (re)subscribe, same rationale as
-	// the todos stage above. The registry is keyed by ROOT owner id, so a child
-	// tab's replay ships its root's registry under the root id (the sidebar
-	// resolves the root from the active tab).
 	if !sink.alive() {
 		return
 	}
@@ -1622,36 +1590,9 @@ func (svc *Service) replayAgentCatchUp(
 		})
 	}
 
-	// Refresh the session goal on (re)subscribe, same rationale as the two stages
-	// above. It ships under the ROOT id, reusing the root already resolved for
-	// the registry: a child owns no goal, so a child tab's replay carries its
-	// root's, and LoadGoal answers nil for the child id itself.
 	if !sink.alive() {
 		return
 	}
-	// The goal is optional exactly as the two stages above are: a failed read
-	// skips the goal event, and the replay continues. Ending the replay here
-	// would withhold the status marker, the queue snapshot, the pending control
-	// requests and CatchUpComplete, while live events keep the stream open, so
-	// the client would never subscribe again.
-	if goal, ok := svc.replayGoalSnapshot(agentID, rootID, &dbAgent); ok {
-		broadcastReplayAgentEvent(sink, agentID, GoalChangedEvent(rootID, goal, svc.Output.SupportedGoalActions(rootID)))
-	}
-
-	if !sink.alive() {
-		return
-	}
-
-	// Then the VOLATILE half, and every other ephemeral counter beside it.
-	//
-	// agent_session_info never reaches a message row, so message replay above
-	// carries none of it and a reloaded browser holds blank counters until the
-	// provider reports the next value. The goal card is where that shows most:
-	// its progress row measures the goal the event above just restored, and
-	// Codex advances those numbers only after a completed tool call.
-	//
-	// Each child sink owns its own generation counters. Replay the sink for the
-	// subscribed agent; the goal above remains root-owned.
 	for _, event := range svc.Output.SessionInfoReplayEvents(agentID) {
 		broadcastReplayAgentEvent(sink, agentID, event)
 		if !sink.alive() {
@@ -1659,41 +1600,22 @@ func (svc *Service) replayAgentCatchUp(
 		}
 	}
 
-	// Send a statusChange marker (signals end of message replay).
-	// A child tab derives ACTIVE from its feeding (root) process rather than
-	// its own (a virtual child never owns a process). Reuse the root resolved
-	// above for the registry stage so a child does not run the recursive root
-	// CTE a second time inside agentProcessRunning.
-	//
-	// dbAgent is the row that the watch resolved, and a close can land after
-	// that read. A process that registers after the close stays in the manager
-	// until its launch validation stops it, so the process alone would report
-	// ACTIVE for a closed tab. The close state is asked after the process, and
-	// the owner of the process is the root.
+	// Preload the cached option-group catalog from DB for inactive agents, then
+	// replay full option_groups / permission_presets / pending_permission_preset
+	// so FULL tabs have the complete settings catalog on subscribe.
 	live := svc.sampleAgentLiveness(agentID, func() bool {
 		return svc.agentsHasAgentFor(&dbAgent, rootID) && svc.agentMayReportActive(rootID)
 	})
-	// Preload the cached option-group catalog from DB for inactive agents.
-	// PreloadCache leaves the catalog of a running agent alone.
 	if !live.running {
 		svc.Agents.PreloadCache(agentID, parseOptionGroups(dbAgent.OptionGroups))
 	}
-	derived := deriveAgentStatus(&dbAgent, live)
-	var statusChange *leapmuxv1.AgentStatusChange
-	switch derived.status {
-	case leapmuxv1.AgentStatus_AGENT_STATUS_STARTING:
-		statusChange = buildAgentStartingStatus(&dbAgent, derived.startupMessage, gitStatus, derived.startupPrompt)
-	case leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED:
-		statusChange = buildAgentFailedStatus(&dbAgent, derived.startupError, gitStatus)
-	case leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE:
-		statusChange = svc.buildAgentActiveStatus(&dbAgent, gitStatus)
-	default:
-		statusChange = buildAgentInactiveStatus(&dbAgent, gitStatus)
-	}
 	broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{
 		AgentId: agentID,
-		Event:   &leapmuxv1.AgentEvent_StatusChange{StatusChange: statusChange},
+		Event: &leapmuxv1.AgentEvent_OptionGroupsChanged{
+			OptionGroupsChanged: svc.buildAgentOptionGroupsChanged(&dbAgent),
+		},
 	})
+
 	if queueSnapshot, queueErr := svc.InputQueue.Snapshot(bgCtx(), agentID); queueErr != nil {
 		slog.Warn("failed to load agent input queue for replay", "agent_id", agentID, "error", queueErr)
 	} else {
@@ -1707,49 +1629,6 @@ func (svc *Service) replayAgentCatchUp(
 
 	if !sink.alive() {
 		return
-	}
-
-	// Replay pending control requests.
-	replayedControls := make(map[controlRequestInstance]struct{})
-	controlReqs, err := svc.Output.ListControlRequests(bgCtx(), agentID)
-	if err != nil {
-		slog.Error("failed to list control requests for replay", "agent_id", agentID, "error", err)
-	} else {
-		for _, cr := range controlReqs {
-			replayedControls[controlRequestInstance{RequestID: cr.RequestID, ClaimToken: cr.ClaimToken}] = struct{}{}
-			request, stateErr := buildAgentControlRequest(svc.Output, svc.Agents.Registry().Plugin(dbAgent.AgentProvider), agentID, dbAgent.AgentProvider, cr.controlRequest(), cr.ClaimToken)
-			if stateErr != nil {
-				slog.Error("could not read the control response state", "agent_id", agentID, "request_id", cr.RequestID, "error", stateErr)
-			}
-			broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{
-				AgentId: agentID,
-				Event: &leapmuxv1.AgentEvent_ControlRequest{
-					ControlRequest: request,
-				},
-			})
-		}
-	}
-	// A confirmed response can outlive the provider's original pending request.
-	// Its immutable snapshot retains the original content and request identity.
-	answers, err := svc.Queries.ListControlResponsesAwaitingRecording(bgCtx(), db.ListControlResponsesAwaitingRecordingParams{
-		AgentID: agentID, State: storedStateDelivered,
-	})
-	if err != nil {
-		slog.Error("could not list control responses that need recording", "agent_id", agentID, "error", err)
-	} else {
-		for _, answer := range answers {
-			if _, exists := replayedControls[controlRequestInstance{RequestID: answer.RequestID, ClaimToken: answer.ClaimToken}]; exists {
-				continue
-			}
-			request, stateErr := buildAgentControlRequest(svc.Output, svc.Agents.Registry().Plugin(answer.AgentProvider), agentID, answer.AgentProvider, storedControlFromAnswer(answer).controlRequest(), answer.ClaimToken)
-			if stateErr != nil {
-				slog.Error("could not read the control response state", "agent_id", agentID, "request_id", answer.RequestID, "error", stateErr)
-			}
-			broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{
-				AgentId: agentID,
-				Event:   &leapmuxv1.AgentEvent_ControlRequest{ControlRequest: request},
-			})
-		}
 	}
 
 	// Send catch-up complete sentinel so the client knows replay for this
@@ -1783,22 +1662,6 @@ func (svc *Service) replayAgentCatchUp(
 // is the goal of its root rootID. ok is false when the goal could not be read;
 // the caller then skips the goal event.
 //
-// The goal is projected from dbAgent when the tab IS the root, which is every
-// provider except a Codex collab child: the row is already in hand, so a
-// re-read would run a second query on every (re)subscribe. A child tab carries
-// its ROOT's goal, and that root's row is not here, so it is read.
-func (svc *Service) replayGoalSnapshot(agentID, rootID string, dbAgent *db.Agent) (GoalSnapshot, bool) {
-	if rootID == agentID {
-		return svc.Output.GoalSnapshotFrom(GoalColumnsOfAgent(*dbAgent)), true
-	}
-	goal, err := svc.Output.LoadGoal(bgCtx(), rootID)
-	if err != nil {
-		slog.Warn("failed to load agent goal for replay", "agent_id", agentID, "root_agent_id", rootID, "error", err)
-		return GoalSnapshot{}, false
-	}
-	return goal, true
-}
-
 // agentLiveness is what the Worker's runtime says about one agent: a snapshot of
 // its startup registry entry, if the registry holds one, and whether its process
 // runs. It is the whole runtime input of deriveAgentStatus.
@@ -2449,6 +2312,12 @@ func (svc *Service) relaunchForStartupSettingsChange(agentID string, provider le
 	if err != nil {
 		slog.Error("agent startup: failed to relaunch for startup-time settings change",
 			"agent_id", agentID, "error", err, "process_stopped", launched)
+		// Publish the settled state now that hold.release() dropped STARTING, so
+		// PrivateEvents subscribers are never left stuck on STARTING (except on
+		// worker shutdown, which suppresses INACTIVE broadcasts).
+		if !svc.shuttingDown.Load() && !errors.Is(err, errWorkerShuttingDown) {
+			svc.publishAgentState(bgCtx(), agentID, "", 0)
+		}
 		// A failed LAUNCH already stopped the old process, so the tab has none.
 		// The caller broadcasts ACTIVE next, which would tell every connected
 		// watcher that an agent with no process is healthy -- while a fresh
@@ -2591,11 +2460,28 @@ func agentStartupLabel(verb string, provider leapmuxv1.AgentProvider) string {
 // broadcastStatusChange fans out a single AgentStatusChange to all subscribers,
 // wrapping it in the AgentEvent envelope. The lifecycle/settings broadcasters below
 // share this so the envelope construction lives in one place.
+func (svc *Service) buildAgentOptionGroupsChanged(dbAgent *db.Agent) *leapmuxv1.AgentOptionGroupsChanged {
+	out := &leapmuxv1.AgentOptionGroupsChanged{
+		OptionGroups:      svc.optionGroupsForAgent(dbAgent),
+		PermissionPresets: svc.Agents.Registry().PermissionPresets(dbAgent.AgentProvider),
+	}
+	if dbAgent.PendingPermissionPreset.Valid {
+		preset := leapmuxv1.PermissionPresetKind(dbAgent.PendingPermissionPreset.Int64)
+		out.PendingPermissionPreset = &preset
+	}
+	return out
+}
+
 func (svc *Service) broadcastStatusChange(agentID string, sc *leapmuxv1.AgentStatusChange) {
-	svc.Watchers.BroadcastAgentEvent(agentID, &leapmuxv1.AgentEvent{
-		AgentId: agentID,
-		Event:   &leapmuxv1.AgentEvent_StatusChange{StatusChange: sc},
-	})
+	if sc != nil && sc.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED {
+		svc.Watchers.RecordAgentFact(agentID, semanticevents.AgentFactInput{
+			Status: &semanticevents.AgentStatusFact{
+				Status:       sc.GetStatus(),
+				StartupError: sc.GetStartupError(),
+			},
+		})
+	}
+	svc.publishAgentState(bgCtx(), agentID, "", 0)
 }
 
 // broadcastAgentStarting fans out a STARTING AgentStatusChange to all
@@ -2718,8 +2604,10 @@ func (svc *Service) handleRespondAgentStartupPrompt(_ context.Context, _ channel
 	sendProtoResponse(sender, &leapmuxv1.RespondAgentStartupPromptResponse{})
 }
 
-// broadcastAgentFailed fans out a STARTUP_FAILED AgentStatusChange.
+// broadcastAgentFailed fans out a STARTUP_FAILED AgentStatusChange and records
+// durable ERROR Needs Attention for the agent tab.
 func (svc *Service) broadcastAgentFailed(dbAgent *db.Agent, errMsg string, gitStatus *leapmuxv1.GitRepoStatus) {
+	svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, dbAgent.ID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR, nil)
 	svc.broadcastStatusChange(dbAgent.ID, buildAgentFailedStatus(dbAgent, errMsg, gitStatus))
 }
 
@@ -4508,6 +4396,8 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 		// Revert the STARTING broadcast so the spinner clears. The caller
 		// keeps the failed queue item available for retry. Do not broadcast
 		// STARTUP_FAILED because that state prevents another dispatch.
+		// Clear the startup override first so publishAgentState derives INACTIVE.
+		svc.AgentStartup.succeed(agentID, handle)
 		svc.broadcastAgentInactive(&dbAgent)
 		return err
 	}
@@ -4515,6 +4405,7 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 		cancel()
 		if !isLaunchRowUnavailableError(err) {
 			slog.Error("ensureAgentRunning: agent row unavailable after launch", "agent_id", agentID, "error", err)
+			svc.AgentStartup.succeed(agentID, handle)
 			svc.broadcastAgentInactive(&dbAgent)
 		}
 		return err
@@ -4528,6 +4419,7 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 		cancel()
 		if !isLaunchRowUnavailableError(err) {
 			slog.Error("ensureAgentRunning: agent row unavailable before active status", "agent_id", agentID, "error", err)
+			svc.AgentStartup.succeed(agentID, handle)
 			svc.broadcastAgentInactive(&dbAgent)
 		}
 		return err
@@ -4541,6 +4433,8 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	// caller with no follow-up traffic to correct the banner. A watcher already
 	// connected would otherwise sit on "Starting" for ever, for an agent that is
 	// running and accepting input.
+	// Clear the startup override first so publishAgentState derives ACTIVE.
+	svc.AgentStartup.succeed(agentID, handle)
 	svc.broadcastAgentActive(&activeDbAgent, nil)
 	return nil
 }
@@ -4635,15 +4529,17 @@ func (svc *Service) persistSyntheticUserMessage(agentID string, provider leapmux
 	}
 }
 
-// broadcastSettingsStatusChange broadcasts an UNSPECIFIED-status AgentStatusChange
-// carrying the refreshed option-group catalog, so frontends update their settings
-// display in place without a status transition. Shares the base field set with the
-// lifecycle status builders (baseAgentStatusChange) and attaches OptionGroups like the
-// ACTIVE path, so a future status-change field is wired here too.
+// broadcastSettingsStatusChange publishes the refreshed option-group catalog
+// over WatchEvents (FULL) via OptionGroupsChanged and publishes updated
+// AgentStateLevel over PrivateEvents.
 func (svc *Service) broadcastSettingsStatusChange(dbAgent db.Agent) {
-	sc := baseAgentStatusChange(&dbAgent, leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED, gitutil.GetGitStatus(bgCtx(), dbAgent.WorkingDir))
-	sc.OptionGroups = svc.optionGroupsForAgent(&dbAgent)
-	svc.broadcastStatusChange(dbAgent.ID, sc)
+	svc.Watchers.BroadcastAgentEvent(dbAgent.ID, &leapmuxv1.AgentEvent{
+		AgentId: dbAgent.ID,
+		Event: &leapmuxv1.AgentEvent_OptionGroupsChanged{
+			OptionGroupsChanged: svc.buildAgentOptionGroupsChanged(&dbAgent),
+		},
+	})
+	svc.publishAgentState(bgCtx(), dbAgent.ID, "", 0)
 }
 
 // setAgentPermissionMode updates the agent's permission mode in the DB
@@ -4881,19 +4777,7 @@ func broadcastReplayAgentEvent(sink *replaySink, replayAgentID string, event *le
 
 func buildAgentControlRequest(output *OutputHandler, plugin agent.Provider, agentID string, provider leapmuxv1.AgentProvider, request agent.ControlRequest, claimToken string) (*leapmuxv1.AgentControlRequest, error) {
 	state, err := controlResponseState(bgCtx(), output, agentID, request.RequestID, claimToken)
-	return &leapmuxv1.AgentControlRequest{
-		Prompt:         controlRequestPrompt(output.queries, plugin, agentID, request),
-		ResponseState:  state,
-		AgentSessionId: request.AgentSessionID,
-		RequestId:      request.RequestID,
-		Payload:        request.Payload,
-		SourceSeq:      request.SourceSeq,
-		AgentProvider:  provider,
-		// The per-instance token the frontend echoes in its answer so the idempotency claim can dedup
-		// a reused request_id per INSTANCE (see AgentControlRequest.claim_token).
-		ClaimToken:  claimToken,
-		NonBlocking: request.NonBlocking,
-	}, err
+	return assembleAgentControlRequest(output.queries, plugin, agentID, provider, request, claimToken, state, "", false), err
 }
 
 // messagePageMode is the DB scan resolveMessagePage selects for an anchor.
@@ -5261,79 +5145,4 @@ func callerReadsTabView(caller channel.Caller, tabType leapmuxv1.TabType) bool {
 	return tabType != leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED &&
 		caller.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ) &&
 		callerReadsTabType(caller, tabType)
-}
-
-// privateEventVisible reports whether this stream's caller may see one
-// private event. A FILE payload rides the stream's own file:read floor; a tab
-// rename and an IMAGE payload are governed by the scope of the tab KIND they
-// name, exactly as WatchEvents partitions its agent and terminal sections.
-//
-// A notification, a reveal and a tab status act on the user's view of the
-// workspace, as the RPCs that send them (which take workspace:write) do, so
-// workspace:read governs all three. A reveal and a status also identify one
-// tab, so the scope of its kind governs them too (see callerReadsTabView).
-//
-// A list of tab tunnel sessions states the target of each tunnel, so the
-// tunnel scope governs it. It also states tabs of both kinds that open a
-// tunnel, an agent and a terminal, so the caller must read the view of both.
-// The bus sends one list to every subscriber of an owner, so the Worker hides
-// the whole list from a caller that cannot read all of it.
-//
-// A revocation of an artifact viewer carries the same scope as its payload.
-//
-// The switch has one case for each kind of the event oneof. A kind without a
-// case fails closed, and so does an event that states no kind: no caller sees
-// it until it gets a rule here. TestPrivateEventVisibleCoversEveryEventKind
-// fails for a kind without a case.
-//
-// A payload this binary cannot parse fails closed. It cannot state its kind,
-// so it cannot state which scope governs it.
-func privateEventVisible(caller channel.Caller, evt *leapmuxv1.WorkerPrivateEvent) bool {
-	switch event := evt.GetEvent().(type) {
-	case *leapmuxv1.WorkerPrivateEvent_TabRenamed:
-		return callerReadsTabType(caller, event.TabRenamed.GetTabType())
-	case *leapmuxv1.WorkerPrivateEvent_TabPayloadRegistered:
-		tabType, err := tabPayloadType(event.TabPayloadRegistered.GetPayload())
-		if err != nil {
-			return false
-		}
-		return callerReadsTabType(caller, tabType)
-	case *leapmuxv1.WorkerPrivateEvent_TabPayloadRevoked:
-		tabType := event.TabPayloadRevoked.GetTabType()
-		if tabType == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
-			return callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_ARTIFACT)
-		}
-		if tabType == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
-			return caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ)
-		}
-		return callerReadsTabType(caller, tabType) || caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ)
-	case *leapmuxv1.WorkerPrivateEvent_QuakePanelCommand:
-		// QuakePanelCommand names an absolute working_dir and toggles a shell,
-		// matching ListTerminals(QuakeWorkingDirs) which requires both
-		// file:read and terminal:read.
-		return caller.Allows(leapmuxv1.Scope_SCOPE_FILE_READ) &&
-			callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
-	case *leapmuxv1.WorkerPrivateEvent_UserNotification:
-		return notificationDestinationVisible(caller, event.UserNotification.GetDestination())
-	case *leapmuxv1.WorkerPrivateEvent_TabRevealCommand:
-		return callerReadsTabView(caller, event.TabRevealCommand.GetTabType())
-	case *leapmuxv1.WorkerPrivateEvent_TabStatusChanged:
-		return callerReadsTabView(caller, event.TabStatusChanged.GetTabType())
-	case *leapmuxv1.WorkerPrivateEvent_UserNotificationCleared:
-		return notificationDestinationVisible(caller, event.UserNotificationCleared.GetDestination())
-	case *leapmuxv1.WorkerPrivateEvent_TabTunnelsChanged:
-		return caller.Allows(leapmuxv1.Scope_SCOPE_TUNNEL_OPEN) &&
-			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_AGENT) &&
-			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
-	case *leapmuxv1.WorkerPrivateEvent_SshHostsChanged:
-		return caller.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ)
-	case *leapmuxv1.WorkerPrivateEvent_ArtifactRevisionsChanged, *leapmuxv1.WorkerPrivateEvent_ArtifactRevisionSubscriptionReady:
-		return isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ)
-	case *leapmuxv1.WorkerPrivateEvent_TabCloseFinished:
-		return callerMaySeeCloseOutcome(caller, event.TabCloseFinished)
-	case *leapmuxv1.WorkerPrivateEvent_WorkerRenamed:
-		return caller.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ)
-	default:
-		return false
-	}
 }

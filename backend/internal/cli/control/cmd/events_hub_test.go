@@ -68,7 +68,7 @@ func TestHubSource_ASessionThatDropsSubscribesAgain(t *testing.T) {
 
 	first := receive(t, ctx, hub.sessions)
 	first.send(snapshotEvent([]string{"ws-1"}))
-	assert.NotNil(t, receive(t, ctx, out).event.GetInitial())
+	assert.NotNil(t, receive(t, ctx, out).event.GetBootstrap())
 	reset := errors.New("connection reset by peer")
 	first.end(reset)
 	down := receive(t, ctx, out)

@@ -48,8 +48,13 @@ SET consumed_at = NOW()
 WHERE code_hash = $1 AND consumed_at IS NULL AND expires_at > sqlc.arg(now);
 
 -- name: DeleteExpiredOAuthAuthorizationCodes :execrows
-DELETE FROM oauth_authorization_codes
-WHERE expires_at < $1;
+-- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility.
+WITH to_delete AS (
+    SELECT c.code_hash FROM oauth_authorization_codes c
+    WHERE c.expires_at < sqlc.arg(now)
+    LIMIT 1000
+)
+DELETE FROM oauth_authorization_codes WHERE code_hash IN (SELECT code_hash FROM to_delete);
 
 -- name: ConsumeActiveAuthorizationCodesForUserClient :execresult
 -- The sibling of ConsumeApprovedDeviceAuthorizationsForUserClient: a

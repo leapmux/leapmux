@@ -12,10 +12,12 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/auth"
+	"github.com/leapmux/leapmux/internal/hub/cleanup"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/password"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/hub/usernames"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/util/validate"
@@ -41,7 +43,8 @@ type AdminUserService struct {
 	// the workers a user deletion tears down.
 	workerEffects *WorkerDeregisterEffects
 	// notices owns detached issuance mail and its shutdown join.
-	notices *CredentialNotices
+	notices     *CredentialNotices
+	broadcaster syncbus.SyncBroadcaster
 
 	// The clock this service reads. It mints an API token pair exactly as
 	// OAuthServerHandler.issueAPIToken does, and it requires the same elevation
@@ -63,7 +66,8 @@ type AdminUserServiceDeps struct {
 	// WorkerEffects runs the out-of-database half of a deregistration.
 	WorkerEffects *WorkerDeregisterEffects
 	// Notices owns detached issuance mail and its shutdown join. Required.
-	Notices *CredentialNotices
+	Notices     *CredentialNotices
+	Broadcaster syncbus.SyncBroadcaster
 }
 
 func NewAdminUserService(deps AdminUserServiceDeps) *AdminUserService {
@@ -77,6 +81,7 @@ func NewAdminUserService(deps AdminUserServiceDeps) *AdminUserService {
 		lifecycle:     deps.Lifecycle,
 		workerEffects: deps.WorkerEffects,
 		notices:       deps.Notices,
+		broadcaster:   deps.Broadcaster,
 	}
 }
 
@@ -932,12 +937,17 @@ func (s *AdminUserService) RevokeUserSessions(ctx context.Context, req *leapmuxv
 	}, nil
 }
 
+const maxSessionPurgeBatches = 100
+
 func (s *AdminUserService) PurgeExpiredSessions(ctx context.Context, _ *leapmuxv1.PurgeExpiredSessionsRequest) (*leapmuxv1.PurgeExpiredSessionsResponse, error) {
-	n, err := s.store.Cleanup().HardDeleteExpiredSessions(ctx, s.now().UTC())
+	now := s.now().UTC()
+	total, err := cleanup.DrainUntilEmpty(ctx, maxSessionPurgeBatches, func() (int64, error) {
+		return s.store.Cleanup().HardDeleteExpiredSessions(ctx, now)
+	})
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("purge expired sessions: %w", err))
 	}
-	return &leapmuxv1.PurgeExpiredSessionsResponse{Purged: n}, nil
+	return &leapmuxv1.PurgeExpiredSessionsResponse{Purged: total}, nil
 }
 
 func (s *AdminUserService) ListAPITokens(ctx context.Context, req *leapmuxv1.ListAPITokensRequest) (*leapmuxv1.ListAPITokensResponse, error) {
@@ -1131,6 +1141,9 @@ func (s *AdminUserService) IssueAPIToken(ctx context.Context, req *leapmuxv1.Iss
 		InstallationName: installationName,
 		Scopes:           granted.SortedTokens(),
 		IssuedByAdmin:    issuedByAnotherPerson(actor, user),
+	})
+	publishSync(s.broadcaster, owner, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainCredentials | syncbus.AccountDomainApps,
 	})
 	// The secrets cross the wire exactly once; they cannot be retrieved. The
 	// client id and the granted scopes state what the hub DECIDED, not what

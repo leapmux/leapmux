@@ -267,10 +267,14 @@ func TestPhase4_GitDiffMidRuneTruncationAndGoalEventNotify(t *testing.T) {
 		assert.True(t, resp.GetTruncated())
 	}
 
-	// Verify AgentEvent_GoalChanged is classified as classNotify for WATCH_MODE_NOTIFY.
-	assert.Equal(t, classNotify, agentEventClass(&leapmuxv1.AgentEvent{
-		Event: &leapmuxv1.AgentEvent_GoalChanged{},
-	}))
+	// Verify AgentStateLevel (which carries goal snapshots) is classified under WORKER_STATE_DOMAIN_AGENTS.
+	key, ok := classifyWorkerStateUpdate(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+			AgentState: &leapmuxv1.AgentStateLevel{AgentId: "agent-1"},
+		},
+	})
+	assert.True(t, ok)
+	assert.Equal(t, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, key.domain)
 }
 
 func TestPhase4_TerminalSendInputIdempotency(t *testing.T) {

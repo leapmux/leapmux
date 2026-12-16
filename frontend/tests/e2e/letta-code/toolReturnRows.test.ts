@@ -1,7 +1,7 @@
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { AgentChatMessageSchema, AgentStatusChangeSchema, ContentCompression } from '../../../src/generated/proto/leapmux/v1/agent_pb'
-import { AgentEventSchema } from '../../../src/generated/proto/leapmux/v1/watch_pb'
+import { AgentChatMessageSchema, ContentCompression } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { AgentEventSchema, CatchUpCompleteSchema } from '../../../src/generated/proto/leapmux/v1/watch_pb'
 import { liveToolReturnRow, toolReturnRow } from './toolReturnRows'
 
 const TOOL_RETURN = JSON.stringify({ message_type: 'tool_return_message', tool_call_id: 'view-image', tool_return: 'Viewed the image.' })
@@ -63,13 +63,13 @@ describe('liveToolReturnRow', () => {
   })
 
   it('skips an event that carries no message row', () => {
-    const statusChange = create(AgentEventSchema, {
+    const catchUpComplete = create(AgentEventSchema, {
       agentId: 'letta-agent',
       event: {
-        case: 'statusChange',
-        value: create(AgentStatusChangeSchema, {}),
+        case: 'catchUpComplete',
+        value: create(CatchUpCompleteSchema, {}),
       },
     })
-    expect(liveToolReturnRow(statusChange)).toBeUndefined()
+    expect(liveToolReturnRow(catchUpComplete)).toBeUndefined()
   })
 })

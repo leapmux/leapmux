@@ -20,7 +20,7 @@ INSERT INTO api_tokens (
 -- The oauth_clients join is INNER and total: api_tokens.client_id is NOT NULL
 -- with a foreign key, so every credential names a registered app.
 --
--- It carries four facts validation needs and the row cannot hold:
+-- It carries five facts validation needs and the row cannot hold:
 --
 --   * client_name, so a listing can group by app rather than by installation;
 --   * scopes, the app's registered permission CEILING, so loadBearer can
@@ -29,6 +29,8 @@ INSERT INTO api_tokens (
 --   * elevation_allowed, so loadBearer can ZERO a live elevation window the
 --     moment an owner turns the flag off -- at the next request, rather than
 --     at the next write;
+--   * policy_generation, so durable narrowing replays evict only pre-narrowing
+--     credentials and spare post-narrowing reconnects;
 --   * the app's own revoked_at, so a hub that died part-way through a
 --     disconnect cannot leave a live credential on a retired app.
 --
@@ -40,6 +42,7 @@ SELECT sqlc.embed(t),
        c.client_name AS client_name,
        c.scopes AS client_scopes,
        c.elevation_allowed AS client_elevation_allowed,
+       c.policy_generation AS client_policy_generation,
        c.revoked_at AS client_revoked_at
 FROM api_tokens t
 JOIN oauth_clients c ON c.client_id = t.client_id
@@ -183,8 +186,8 @@ WHERE id = sqlc.arg(id)
 
 -- name: RevokeAPIToken :one
 UPDATE api_tokens
-SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-WHERE id = ? AND revoked_at IS NULL
+SET revoked_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id) AND revoked_at IS NULL
 RETURNING id, user_id;
 
 -- name: RevokeOwnedAPIToken :one
@@ -192,7 +195,7 @@ RETURNING id, user_id;
 -- path can revoke a row it read but does not own: a read-then-revoke pair
 -- would leave a window where the row changes hands between the two.
 UPDATE api_tokens
-SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+SET revoked_at = sqlc.arg(now)
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND revoked_at IS NULL
 RETURNING id, user_id;
 
@@ -210,7 +213,7 @@ RETURNING id, user_id;
 -- administrator path binds -- a reset or an account delete revokes the whole
 -- set -- and it is the same convention DeleteOtherUserSessions uses.
 UPDATE api_tokens
-SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+SET revoked_at = sqlc.arg(now)
 WHERE user_id = sqlc.arg(user_id)
   AND id != sqlc.arg(keep_id)
   AND revoked_at IS NULL;
@@ -257,19 +260,25 @@ WHERE api_tokens.id = sqlc.arg(token_id)
 -- expires_at IS NULL means a token that never expires, so it is never swept
 -- here. refresh_expires_at IS NULL means a row with no refresh deadline,
 -- which is a closed deadline rather than an open one.
-DELETE FROM api_tokens
-WHERE revoked_at IS NULL
-  AND expires_at IS NOT NULL
-  AND expires_at < sqlc.arg(cutoff)
-  AND (refresh_expires_at IS NULL OR refresh_expires_at < sqlc.arg(cutoff));
+DELETE FROM api_tokens WHERE rowid IN (
+    SELECT t.rowid FROM api_tokens t
+    WHERE t.revoked_at IS NULL
+      AND t.expires_at IS NOT NULL
+      AND t.expires_at < sqlc.arg(cutoff)
+      AND (t.refresh_expires_at IS NULL OR t.refresh_expires_at < sqlc.arg(cutoff))
+    LIMIT 1000
+);
 
 -- name: DeleteRevokedAPITokensBefore :execresult
 -- See the matching delegation_tokens query for the rationale: revoked_at is
 -- written canonical on every path, so the raw compare against the SQLiteTime
 -- cutoff (which binds the same canonical layout) is byte-exact and sargable
 -- for idx_api_tokens_revoked_at.
-DELETE FROM api_tokens
-WHERE revoked_at IS NOT NULL AND revoked_at < sqlc.arg(cutoff);
+DELETE FROM api_tokens WHERE rowid IN (
+    SELECT t.rowid FROM api_tokens t
+    WHERE t.revoked_at IS NOT NULL AND t.revoked_at < sqlc.arg(cutoff)
+    LIMIT 1000
+);
 
 -- Elevation ("sudo mode") for a command-line credential. Three statements own
 -- every write to elevation_proven_at / elevation_expires_at, exactly as the

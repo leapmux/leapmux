@@ -55,9 +55,8 @@ type DelegationStore struct {
 
 	// MintMaxAttempts caps total attempts when the hub returns
 	// "tab not owned by calling worker" (403). This races with the
-	// tab's creation: the ops that add the tab reach the hub through
-	// SubmitOps, and a mint can arrive before the hub-side
-	// workspace_tab_owned row is visible.
+	// tab's creation: the tab is published via LayoutService / PublishTab,
+	// and a mint can arrive before the hub-side layout_tabs row is visible.
 	// Retries use exponential backoff starting at MintRetryBackoff.
 	MintMaxAttempts  int
 	MintRetryBackoff time.Duration

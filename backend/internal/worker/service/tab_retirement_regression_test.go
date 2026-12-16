@@ -366,7 +366,7 @@ func TestTabRetirementRetriesCleanupAfterDefinitiveParentRejection(t *testing.T)
 		svc.PublishTab = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
 			publications.Add(1)
 			return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{
-				Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_TAB_PARENT_INVALID, Message: refusal,
+				Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PARENT_INVALID, Message: refusal,
 			}}}, nil
 		}
 		_, err := svc.DB.ExecContext(ctx, `CREATE TABLE payload_delete_attempts (id TEXT PRIMARY KEY)`)

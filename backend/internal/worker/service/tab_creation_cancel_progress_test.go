@@ -158,22 +158,25 @@ func TestCreationCancellation_UsesConfiguredPayloadEvents(t *testing.T) {
 			svc, _, _ := setupTestService(t)
 			bus := NewPrivateEventsBus()
 			t.Cleanup(bus.Stop)
-			configuredEvents := make(chan *leapmuxv1.WorkerPrivateEvent, 1)
-			otherEvents := make(chan *leapmuxv1.WorkerPrivateEvent, 1)
-			bus.subscribers["user-1"] = map[string]privateEventSubscriber{"test": testPrivateEventSubscriber(t, configuredEvents)}
-			svc.PrivateEvents.subscribers["user-1"] = map[string]privateEventSubscriber{"test": testPrivateEventSubscriber(t, otherEvents)}
+			owner := userid.MustNew("user-1")
+			configuredEvents := subscribeTestPrivateEvents(t, bus, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS)
+			otherEvents := subscribeTestPrivateEvents(t, svc.PrivateEvents, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS)
 			if configured {
 				svc.TabPayloads.events = bus
 			} else {
 				svc.TabPayloads.events = nil
 			}
 			require.NoError(t, svc.applyTabCloseEffects(t.Context(), newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_FILE, "payload", "user-1"), tabCloseRetirement{PayloadRevoked: true}))
-			assert.Len(t, otherEvents, 0, "the Service bus must not replace the payload store's dependency")
+			svc.PrivateEvents.PublishTabPayloadRevoked(owner, "sentinel", leapmuxv1.TabType_TAB_TYPE_FILE)
+			otherSentinel := testutil.Receive(t, otherEvents, "the sentinel on the Service bus")
+			assert.Equal(t, "sentinel", otherSentinel.GetStateUpdate().GetTabPayloadRevoked().GetTabId(), "the Service bus must not replace the payload store's dependency")
 			if configured {
-				require.Len(t, configuredEvents, 1)
-				assert.Equal(t, "payload", (<-configuredEvents).GetTabPayloadRevoked().GetTabId())
+				evt := testutil.Receive(t, configuredEvents, "the revocation on the configured payload bus")
+				assert.Equal(t, "payload", evt.GetStateUpdate().GetTabPayloadRevoked().GetTabId())
 			} else {
-				assert.Empty(t, configuredEvents)
+				bus.PublishTabPayloadRevoked(owner, "sentinel", leapmuxv1.TabType_TAB_TYPE_FILE)
+				cfgSentinel := testutil.Receive(t, configuredEvents, "the sentinel on the unconfigured bus")
+				assert.Equal(t, "sentinel", cfgSentinel.GetStateUpdate().GetTabPayloadRevoked().GetTabId())
 			}
 		})
 	}

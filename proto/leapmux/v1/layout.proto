@@ -1,0 +1,366 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "leapmux/v1/access.proto";
+import "leapmux/v1/common.proto";
+import "leapmux/v1/tab_creation.proto";
+import "leapmux/v1/workspace.proto";
+
+service LayoutService {
+  option (leapmux.v1.host) = SERVICE_HOST_HUB;
+  rpc ExecuteLayoutCommands(ExecuteLayoutCommandsRequest) returns (ExecuteLayoutCommandsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
+  }
+  rpc GetLayoutSnapshot(GetLayoutSnapshotRequest) returns (GetLayoutSnapshotResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
+  }
+  rpc UpdatePresence(UpdatePresenceRequest) returns (UpdatePresenceResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
+  }
+  rpc CloseArtifactViewer(CloseArtifactViewerRequest) returns (CloseArtifactViewerResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
+  }
+}
+
+enum NodeKind {
+  NODE_KIND_UNSPECIFIED = 0;
+  NODE_KIND_LEAF = 1;
+  NODE_KIND_SPLIT = 2;
+  NODE_KIND_GRID = 3;
+}
+
+message LayoutNodeRecord {
+  string node_id = 1;
+  string workspace_id = 2;
+  NodeKind kind = 3;
+  string parent_id = 4;
+  string position = 5;
+  SplitDirection direction = 6;
+  repeated double ratios = 7;
+  uint32 grid_rows = 8;
+  uint32 grid_cols = 9;
+  repeated double row_ratios = 10;
+  repeated double col_ratios = 11;
+}
+
+message LayoutFloatingWindowRecord {
+  string window_id = 1;
+  string workspace_id = 2;
+  string root_node_id = 3;
+  double x = 4;
+  double y = 5;
+  double width = 6;
+  double height = 7;
+  double opacity = 8;
+}
+
+message LayoutTabRecord {
+  TabIdent tab = 1;
+  string workspace_id = 2;
+  string tile_id = 3;
+  string worker_id = 4;
+  string position = 5;
+  string parent_tab_id = 6;
+  uint64 parent_rev = 7;
+  // Derived via LEFT JOIN native_agent_tab_lineages on (user_id, tab_id).
+  string native_root_agent_id = 8;
+  optional TabDisplayMode display_mode = 9;
+  optional TabFileViewMode file_view_mode = 10;
+  optional string file_diff_base = 11;
+  optional TabArtifactViewMode artifact_view_mode = 12;
+}
+
+message WorkspaceLayoutSummary {
+  string workspace_id = 1;
+  string root_node_id = 2;
+  repeated CheckoutPinRecord pins = 3;
+}
+
+message CheckoutPinRecord {
+  string pin_id = 1;
+  string worker_id = 2;
+}
+
+message LayoutStateSnapshot {
+  string user_id = 1;
+  uint64 rev = 2;
+  repeated WorkspaceLayoutSummary workspaces = 3;
+  repeated LayoutNodeRecord nodes = 4;
+  repeated LayoutFloatingWindowRecord floating_windows = 5;
+  repeated LayoutTabRecord tabs = 6;
+}
+
+message GetLayoutSnapshotRequest {
+  repeated string workspace_ids = 1;
+}
+
+message GetLayoutSnapshotResponse {
+  LayoutStateSnapshot snapshot = 1;
+  string subscriber_client_id = 2;
+}
+
+message ExecuteLayoutCommandsRequest {
+  // Lane-scoped client ID ("<tabInstanceId>:layout").
+  string client_id = 1;
+  repeated LayoutCommandEnvelope commands = 2;
+}
+
+message LayoutCommandEnvelope {
+  uint64 client_seq = 1;
+  string idempotency_key = 2;
+  LayoutCommand command = 3;
+}
+
+message LayoutCommand {
+  oneof kind {
+    SplitTileCommand split_tile = 1;
+    MakeGridCommand make_grid = 2;
+    CloseTileCommand close_tile = 3;
+    UpdateSplitRatiosCommand update_split_ratios = 4;
+    UpdateGridRatiosCommand update_grid_ratios = 5;
+    ReplaceGridWithLeafCommand replace_grid_with_leaf = 6;
+    RewriteWorkspaceLayoutCommand rewrite_workspace_layout = 7;
+    AddFloatingWindowCommand add_floating_window = 8;
+    UpdateFloatingWindowCommand update_floating_window = 9;
+    CloseFloatingWindowCommand close_floating_window = 10;
+    MoveTabCommand move_tab = 11;
+    ReorderTabsCommand reorder_tabs = 12;
+    SetTabParentCommand set_tab_parent = 13;
+    SetTabPresentationCommand set_tab_presentation = 14;
+    CloseTabsCommand close_tabs = 15;
+    AddCheckoutPinCommand add_checkout_pin = 16;
+    RemoveCheckoutPinCommand remove_checkout_pin = 17;
+    SwapTilesCommand swap_tiles = 18;
+  }
+}
+
+message SplitTileCommand {
+  string tile_id = 1;
+  SplitDirection direction = 2;
+  string child_a_id = 3;
+  string child_b_id = 4;
+  repeated double ratios = 5;
+}
+
+message MakeGridCommand {
+  string tile_id = 1;
+  uint32 rows = 2;
+  uint32 cols = 3;
+  repeated GridCellSeed cells = 4;
+  repeated double row_ratios = 5;
+  repeated double col_ratios = 6;
+}
+
+message GridCellSeed {
+  string node_id = 1;
+  string position = 2; // "r,c"
+}
+
+message CloseTileCommand {
+  string tile_id = 1;
+  // Optional guarded close expectations for physical tabs and expanded descendants.
+  repeated TabCloseGuard tab_guards = 2;
+  // Optional expected physical tabs when closing a tile/subtree interactively.
+  repeated TabIdent expected_physical_tabs = 3;
+  bool enforce_expected_physical_tabs = 4;
+  // When true on an enclosing root (parent_id == ""): deletes any descendants (if non-leaf),
+  // closes or migrates tabs, and keeps tile_id alive as a LEAF so root_node_id never changes.
+  // When true on a non-root node: deletes tile_id and all descendants (running inverse-split
+  // collapse on its parent if applicable).
+  bool recursive = 5;
+  // When set, migrate physical tabs across tile_id's subtree to this surviving leaf instead of
+  // closing them (may equal tile_id when recursive is true on any enclosing root LEAF/SPLIT/GRID).
+  optional string migrate_tabs_to_tile_id = 6;
+  // Off-tile ordinary descendants or native subagent views closed atomically with tile_id.
+  repeated TabIdent additional_close_tabs = 7;
+  // Surviving child tabs reparented atomically before deleting closed tabs.
+  repeated SetTabParentCommand reparents = 8;
+}
+
+message UpdateSplitRatiosCommand {
+  string node_id = 1;
+  repeated double ratios = 2;
+}
+
+message UpdateGridRatiosCommand {
+  string node_id = 1;
+  repeated double row_ratios = 2;
+  repeated double col_ratios = 3;
+}
+
+message ReplaceGridWithLeafCommand {
+  string grid_node_id = 1;
+  // Empty ONLY when grid_node_id is an enclosing root (flips grid_node_id in place into a LEAF
+  // so root_node_id never changes); required non-empty when replacing a non-root grid with a
+  // fresh leaf (to delete a non-root grid with no replacement leaf, use CloseTileCommand{recursive: true}).
+  string replacement_leaf_id = 2;
+  // Target leaf for surviving tabs; empty closes grid tabs (guarded by tab_guards/expected_physical_tabs).
+  string migrate_tabs_to_leaf_id = 3;
+  repeated TabCloseGuard tab_guards = 4;
+  repeated TabIdent expected_physical_tabs = 5;
+  bool enforce_expected_physical_tabs = 6;
+  // Off-grid ordinary descendants or native subagent views closed atomically with the grid's tabs.
+  repeated TabIdent additional_close_tabs = 7;
+  // Surviving off-grid child tabs reparented atomically before deleting closed tabs.
+  repeated SetTabParentCommand reparents = 8;
+}
+
+message SwapTilesCommand {
+  string tile_a_id = 1;
+  string tile_b_id = 2;
+}
+
+message RewriteWorkspaceLayoutCommand {
+  string workspace_id = 1;
+  repeated LayoutNodeRecord nodes = 2;
+  repeated LayoutFloatingWindowRecord floating_windows = 3;
+  // Explicit tab placements into the rewritten tree. When replace_floating_windows is true,
+  // every live tab in the workspace must be mapped; when false, every live tab anchored in
+  // the replaced main tree must be mapped (tabs inside preserved floating windows stay untouched).
+  repeated TabPlacementTarget tab_placements = 4;
+  // When false, preserve existing floating windows and their subtrees untouched.
+  bool replace_floating_windows = 5;
+}
+
+message TabPlacementTarget {
+  TabIdent tab = 1;
+  string tile_id = 2;
+  string position = 3;
+}
+
+message AddFloatingWindowCommand {
+  string window_id = 1;
+  string workspace_id = 2;
+  string root_node_id = 3;
+  double x = 4;
+  double y = 5;
+  double width = 6;
+  double height = 7;
+  double opacity = 8;
+}
+
+message UpdateFloatingWindowCommand {
+  string window_id = 1;
+  optional double x = 2;
+  optional double y = 3;
+  optional double width = 4;
+  optional double height = 5;
+  optional double opacity = 6;
+  optional string workspace_id = 7;
+}
+
+message CloseFloatingWindowCommand {
+  string window_id = 1;
+  repeated TabCloseGuard tab_guards = 2;
+  repeated TabIdent expected_physical_tabs = 3;
+  bool enforce_expected_physical_tabs = 4;
+  repeated TabIdent additional_close_tabs = 5;
+  repeated SetTabParentCommand reparents = 6;
+}
+
+message MoveTabCommand {
+  TabIdent tab = 1;
+  string target_tile_id = 2;
+  string position = 3;
+  // When true, clear parent_tab_id on moved tab and its children that no longer share a workspace.
+  bool clear_separated_parents = 4;
+}
+
+message ReorderTabsCommand {
+  string tile_id = 1;
+  repeated TabPlacementTarget placements = 2;
+}
+
+message SetTabParentCommand {
+  TabIdent tab = 1;
+  string parent_tab_id = 2;
+}
+
+message SetTabPresentationCommand {
+  TabIdent tab = 1;
+  optional TabDisplayMode display_mode = 2;
+  optional TabFileViewMode file_view_mode = 3;
+  optional string file_diff_base = 4;
+  optional TabArtifactViewMode artifact_view_mode = 5;
+}
+
+message TabCloseGuard {
+  TabIdent tab = 1;
+  string expected_parent_tab_id = 2;
+  string expected_workspace_id = 3;
+  string expected_worker_id = 4;
+  uint64 expected_parent_rev = 5;
+}
+
+message CloseTabsCommand {
+  repeated TabIdent tabs = 1;
+  repeated TabCloseGuard guards = 2;
+  // Optional reparenting of surviving children before closing targets.
+  repeated SetTabParentCommand reparents = 3;
+}
+
+message AddCheckoutPinCommand {
+  string workspace_id = 1;
+  string worker_id = 2;
+  string pin_id = 3;
+}
+
+message RemoveCheckoutPinCommand {
+  string workspace_id = 1;
+  string pin_id = 2;
+}
+
+message ExecuteLayoutCommandsResponse {
+  repeated LayoutCommandResult results = 1;
+  uint64 rev = 2;
+  uint64 acked_client_seq = 3;
+}
+
+message LayoutCommandResult {
+  uint64 client_seq = 1;
+  string idempotency_key = 2;
+  oneof outcome {
+    LayoutCommandCommitted committed = 3;
+    LayoutCommandRejected rejected = 4;
+  }
+}
+
+message LayoutCommandCommitted {
+  uint64 rev = 1;
+  map<string, LayoutTabPlacement> closed_artifact_placements = 2;
+}
+
+enum LayoutCommandRejectionReason {
+  LAYOUT_COMMAND_REJECTION_REASON_UNSPECIFIED = 0;
+  LAYOUT_COMMAND_REJECTION_REASON_FORBIDDEN_WORKSPACE = 1;
+  LAYOUT_COMMAND_REJECTION_REASON_UNKNOWN_WORKSPACE = 2;
+  LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND = 3;
+  LAYOUT_COMMAND_REJECTION_REASON_ROOT_NODE_PROTECTED = 4;
+  LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID = 5;
+  LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN = 6;
+  LAYOUT_COMMAND_REJECTION_REASON_INVALID_WORKER_REF = 7;
+  LAYOUT_COMMAND_REJECTION_REASON_TAB_PARENT_INVALID = 8;
+  LAYOUT_COMMAND_REJECTION_REASON_TAB_SUBTREE_CHANGED = 9;
+  LAYOUT_COMMAND_REJECTION_REASON_IDEMPOTENCY_CONFLICT = 10;
+  LAYOUT_COMMAND_REJECTION_REASON_WORKSPACE_ARCHIVED = 11;
+  LAYOUT_COMMAND_REJECTION_REASON_FLOATING_MOVE_WITH_DESCENDANTS = 12;
+  LAYOUT_COMMAND_REJECTION_REASON_DUPLICATE_ID = 13;
+}
+
+message LayoutCommandRejected {
+  LayoutCommandRejectionReason reason = 1;
+  string message = 2;
+}
+
+message UpdatePresenceRequest {
+  string workspace_id = 1;
+}
+
+message UpdatePresenceResponse {}
+
+message CloseArtifactViewerRequest {
+  string worker_id = 1;
+  string tab_id = 2;
+}
+
+message CloseArtifactViewerResponse {}

@@ -3,21 +3,16 @@ package service_test
 import (
 	"context"
 	"errors"
-	"fmt"
-	"net"
+	"math"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
-	"github.com/prometheus/client_golang/prometheus"
-
 	"github.com/coder/websocket"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
@@ -29,12 +24,21 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/hub/auth"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/hub/config"
+	"github.com/leapmux/leapmux/internal/hub/layout"
+	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
+	"github.com/leapmux/leapmux/internal/hub/password"
+	"github.com/leapmux/leapmux/internal/hub/sections"
 	"github.com/leapmux/leapmux/internal/hub/service"
+	"github.com/leapmux/leapmux/internal/hub/servicetest"
+	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	hubwebauthn "github.com/leapmux/leapmux/internal/hub/webauthn"
 	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -43,42 +47,6 @@ import (
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
 
-func TestUserEvents_SubscriberClientIDCarriesNoSessionSecret(t *testing.T) {
-	t.Parallel()
-	env := setupRegKeyEnv(t)
-	token := env.login(t, hubtestutil.TestAdminUsername, hubtestutil.TestAdminPassword)
-	interceptor, contexts := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{SessionHasher: hubtestutil.TestSecretHasher(), Store: env.store})
-	mux := http.NewServeMux()
-	mux.Handle(contracts.WSRouteUserEvents, service.NewUserEventsHandler(env.store, hubtestutil.TestSecretHasher(), env.registry, contexts, nil, insecureCookies, sendq.NewMaxBytesPoolForTest()))
-	server := connect.NewServer(interceptor)
-	leapmuxv1connect.RegisterUserCRDTHandler(server, service.NewCRDTService(env.store, env.registry, nil, nil))
-	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(0))
-	httpServer := httptest.NewServer(mux)
-	t.Cleanup(httpServer.Close)
-	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
-	defer cancel()
-	header := http.Header{"Cookie": []string{auth.CookieName + "=" + token}}
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http")+contracts.WSRouteUserEvents, &websocket.DialOptions{HTTPHeader: header})
-	require.NoError(t, err)
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
-	payload, err := channelwire.ReadFramedBytes(ctx, conn)
-	require.NoError(t, err)
-	var event leapmuxv1.WatchUserEvent
-	require.NoError(t, proto.Unmarshal(payload, &event))
-	require.NotNil(t, event.GetInitial())
-	client := leapmuxv1connect.NewUserCRDTClient(connect.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL)))
-	snapshot, err := client.GetMaterialized(authedReq(ctx, &leapmuxv1.GetMaterializedRequest{}, token))
-	require.NoError(t, err)
-	for _, clientID := range []string{event.GetInitial().GetSubscriberClientId(), snapshot.GetState().GetSubscriberClientId()} {
-		require.NotEmpty(t, clientID)
-		require.True(t, strings.HasPrefix(clientID, "session:"))
-		assert.NotContains(t, clientID, sessionCookieSecret(token))
-	}
-}
-
-// testBearer is everything a /ws/userevents test needs to dial with a Bearer
-// token: the validator to hand the handler, the session cache to mount it
-// against (and to evict through), and the minted credential.
 type testBearer struct {
 	tv           *auth.TokenValidator
 	sessionCache *auth.AuthContextRegistry
@@ -87,7 +55,6 @@ type testBearer struct {
 	secret       string
 }
 
-// authHeader is the Authorization header for this bearer.
 func (b testBearer) authHeader() http.Header {
 	hdr := http.Header{}
 	hdr.Set("Authorization", "Bearer "+auth.FormatBearer(b.kind, b.tokenID, b.secret))
@@ -107,9 +74,6 @@ func newBearerValidator(t *testing.T, st store.Store) (*auth.TokenValidator, *au
 	return tv, sessionCache
 }
 
-// newDelegationBearer registers a worker, wires a token validator with its
-// session cache, and mints a delegation token for `userID` -- the whole
-// preamble a /ws/userevents test needs before it can dial.
 func newDelegationBearer(t *testing.T, st store.Store, userID string) testBearer {
 	t.Helper()
 	workerID := id.Generate()
@@ -140,9 +104,8 @@ func newDelegationBearer(t *testing.T, st store.Store, userID string) testBearer
 	}
 }
 
-func newScopedAPIBearer(t *testing.T, st store.Store, userID, grantedScopes string) testBearer {
+func issueScopedAPIBearer(t *testing.T, st store.Store, tv *auth.TokenValidator, sessionCache *auth.AuthContextRegistry, userID, grantedScopes string) testBearer {
 	t.Helper()
-	tv, sessionCache := newBearerValidator(t, st)
 	tokenID := id.Generate()
 	secret := auth.MintAccessSecret()
 	expiresAt := time.Now().Add(time.Hour)
@@ -165,1103 +128,15 @@ func newScopedAPIBearer(t *testing.T, st store.Store, userID, grantedScopes stri
 	}
 }
 
-// stallAfterBytes is where a gatedListener connection stops writing: past the
-// WebSocket handshake response (a few hundred bytes) and inside the bootstrap
-// frame that follows it (two orders of magnitude bigger). Anything between the
-// two works; this sits comfortably clear of both, and the frame-size assertion
-// in the park-overflow test states the upper half of that gap as a check rather
-// than a hope.
-const stallAfterBytes = 4 << 10
-
-// gatedListener hands out connections whose first post-handshake write stalls
-// until the test releases it, holding the handler inside writeUserEvent for as
-// long as the test needs.
-//
-// The parking window a park-overflow test must land its burst in ends the
-// instant the bootstrap write returns. Keeping that window open with a multi-MB
-// frame and a client that does not read makes its width a property of the OS's
-// socket buffers: Windows' loopback absorbed the whole frame, so the write
-// returned immediately, the window closed before the burst, and the test failed
-// on Windows CI alone. Stalling the write in-process makes the window explicit
-// and the same on every platform.
-type gatedListener struct {
-	net.Listener
-	stalled     chan struct{} // buffered(1): a write has reached the gate
-	release     chan struct{} // closed by Release to let the stalled write run
-	releaseOnce sync.Once
-}
-
-func newGuardedListener(inner net.Listener) *gatedListener {
-	return &gatedListener{
-		Listener: inner,
-		stalled:  make(chan struct{}, 1),
-		release:  make(chan struct{}),
-	}
-}
-
-func (l *gatedListener) Accept() (net.Conn, error) {
-	conn, err := l.Listener.Accept()
-	if err != nil {
-		return nil, err
-	}
-	return &gatedConn{Conn: conn, gate: l}, nil
-}
-
-// Release opens the gate. Idempotent, so a test can both release it as a step
-// and register it as cleanup — which it must, or a failure before the release
-// leaves the handler stalled and httptest.Server.Close waiting on it forever.
-func (l *gatedListener) Release() {
-	l.releaseOnce.Do(func() { close(l.release) })
-}
-
-// waitStalled blocks until a write reaches the gate.
-func (l *gatedListener) waitStalled(t *testing.T) {
+func newScopedAPIBearer(t *testing.T, st store.Store, userID, grantedScopes string) testBearer {
 	t.Helper()
-	select {
-	case <-l.stalled:
-	case <-time.After(10 * time.Second):
-		t.Fatal("no write reached the write gate: the handler never got to the bootstrap frame")
-	}
+	tv, sessionCache := newBearerValidator(t, st)
+	return issueScopedAPIBearer(t, st, tv, sessionCache, userID, grantedScopes)
 }
 
-// gatedConn stalls the write that would carry the connection past
-// stallAfterBytes, and every write after it, until the gate opens. The check is
-// on the cumulative total INCLUDING this write, so a bootstrap frame that the
-// WebSocket layer hands over in one call stalls before any of it reaches the
-// socket rather than sailing through on a stale count.
-type gatedConn struct {
-	net.Conn
-	gate    *gatedListener
-	mu      sync.Mutex
-	written int
-}
-
-func (c *gatedConn) Write(p []byte) (int, error) {
-	c.mu.Lock()
-	c.written += len(p)
-	stall := c.written > stallAfterBytes
-	c.mu.Unlock()
-	if stall {
-		select {
-		case c.gate.stalled <- struct{}{}:
-		default:
-		}
-		<-c.gate.release
-	}
-	return c.Conn.Write(p)
-}
-
-// servedOnce wraps a handler so a test can wait for ServeHTTP to RETURN, which
-// is the only point at which its deferred teardown -- unsubscribe, queue close,
-// pool detach -- has actually run.
-//
-// httptest.Server.Close is not that seam: it waits for outstanding requests, and
-// a hijacked WebSocket connection is not one, so it can return while the handler
-// goroutine is still unwinding. Asserting on the pool right after it read a
-// half-torn-down Hub and failed intermittently.
-func servedOnce(h http.Handler) (http.Handler, <-chan struct{}) {
-	done := make(chan struct{})
-	var once sync.Once
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer once.Do(func() { close(done) })
-		h.ServeHTTP(w, r)
-	}), done
-}
-
-// TestUserEventsHandler_RevokingTheBearerClosesTheSubscription is the surviving
-// half of a test deleted with the workspace scope axis.
-//
-// That test asserted three things; two were about the per-workspace narrowing
-// this commit removed, but its tail was not: it pinned that evicting a bearer
-// from the session cache CLOSES the `/ws/userevents` socket it authenticated.
-// That property lives in `ws_userevents.go`'s authLease binding, which is
-// untouched and still load-bearing -- a revoked delegation bearer left streaming
-// a user's entire CRDT is the failure it prevents.
-//
-// Nothing replaced it: the only other eviction-closes-the-socket test dials
-// `/ws/channel`, a different endpoint, so this file's endpoint had no direct
-// coverage at all.
-// The pool charges an opening frame only once it EXISTS, so the build itself is
-// unbudgeted -- and the answer it gives a connect that arrives too late is
-// retry-later, which sends that client back to build the same full-account
-// snapshot again. Under a reconnect storm, which is the case the budget exists
-// for, the pool's own backpressure became the driver of allocations it could not
-// see: used_bytes sat under Capacity while RSS climbed.
-//
-// So the number of builds in flight is bounded at the connect path, BEFORE the
-// allocation, which is the thing a byte charge structurally cannot do.
-func TestUserEventsHandler_RefusesAConnectWhenEveryBuildSlotIsTaken(t *testing.T) {
-	t.Parallel()
-
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "alice")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "Allowed")
-	bearer := newDelegationBearer(t, st, user.ID)
-
-	j := newMemJournal()
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(want, j, allowAllAuth{}, nil, time.Now)
-		require.NoError(t, mgr.Bootstrap(ctx))
-		mgr.SeedStateForTest(func(s *leapmuxv1.UserCrdtState) {
-			s.Workspaces[workspaceID] = &leapmuxv1.WorkspaceContentsRecord{
-				WorkspaceId: workspaceID, RootNodeId: "root-allowed",
-			}
-			s.Nodes["root-allowed"] = &leapmuxv1.NodeRecord{NodeId: "root-allowed"}
-		})
-		return mgr, nil
-	}, nil)
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-	handler := service.NewUserEventsHandler(
-		st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest()).
-		WithTokenValidator(bearer.tv)
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	hdr := bearer.authHeader()
-
-	// Every slot the budget could hold a worst-case snapshot in is already
-	// building one. Stated AS the bound rather than as a number beside it.
-	held, release := handler.FillBootstrapGateForTest()
-	require.Positive(t, held, "a pool must admit at least one concurrent build")
-
-	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):], &websocket.DialOptions{HTTPHeader: hdr})
-	require.NoError(t, err, "the upgrade still succeeds -- the refusal is a close, not a failed handshake")
-	_, _, readErr := conn.Read(ctx)
-	assert.Equal(t, websocket.StatusTryAgainLater, websocket.CloseStatus(readErr),
-		"a connect that cannot get a build slot must be told to retry, not served")
-	_ = conn.Close(websocket.StatusNormalClosure, "")
-
-	// ...and the gate is a gate, not a latch: a slot freed by a build that
-	// finished admits the next connect.
-	release()
-	next, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):], &websocket.DialOptions{HTTPHeader: hdr})
-	require.NoError(t, err)
-	defer func() { _ = next.Close(websocket.StatusNormalClosure, "") }()
-	payload, err := channelwire.ReadFramedBytes(ctx, next)
-	require.NoError(t, err, "once a slot is free the connect must be served normally")
-	assert.NotEmpty(t, payload)
-}
-
-func TestUserEventsHandler_RevokingTheBearerClosesTheSubscription(t *testing.T) {
-	t.Parallel()
-
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "alice")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "Allowed")
-	bearer := newDelegationBearer(t, st, user.ID)
-
-	j := newMemJournal()
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(want, j, allowAllAuth{}, nil, time.Now)
-		require.NoError(t, mgr.Bootstrap(ctx))
-		mgr.SeedStateForTest(func(s *leapmuxv1.UserCrdtState) {
-			s.Workspaces[workspaceID] = &leapmuxv1.WorkspaceContentsRecord{
-				WorkspaceId: workspaceID, RootNodeId: "root-allowed",
-			}
-			s.Nodes["root-allowed"] = &leapmuxv1.NodeRecord{NodeId: "root-allowed"}
-		})
-		return mgr, nil
-	}, nil)
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-	srv := httptest.NewServer(service.NewUserEventsHandler(st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest()).
-		WithTokenValidator(bearer.tv))
-	t.Cleanup(srv.Close)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	hdr := bearer.authHeader()
-	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):], &websocket.DialOptions{HTTPHeader: hdr})
-	require.NoError(t, err)
-	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
-
-	// The subscription is live: the initial materialized state arrives, and a
-	// delegation bearer sees what its user owns (no workspace narrowing any more).
-	payload, err := channelwire.ReadFramedBytes(ctx, conn)
-	require.NoError(t, err)
-	event := &leapmuxv1.WatchUserEvent{}
-	require.NoError(t, proto.Unmarshal(payload, event))
-	require.NotNil(t, event.GetInitial())
-	require.Contains(t, event.GetInitial().GetWorkspaces(), workspaceID)
-
-	bearer.sessionCache.EvictBearer(auth.NewBearerRef(auth.BearerKindDelegation, bearer.tokenID))
-
-	readCtx, cancelRead := context.WithTimeout(context.Background(), time.Second)
-	defer cancelRead()
-	_, err = channelwire.ReadFramedBytes(readCtx, conn)
-	require.Error(t, err, "revoking the delegation bearer must close the user-event subscription")
-	// DeadlineExceeded would mean the socket simply went quiet, which is the
-	// failure: the lease was cancelled and the stream stayed open.
-	require.NotErrorIs(t, err, context.DeadlineExceeded,
-		"the user-event subscription remained open after its authenticated lease was cancelled")
-}
-
-// TestUserEventsHandler_AFailedSubscribeIsStillCounted pins that
-// leapmux_userevents_subscribe_total is a COMPLETE partition of connect
-// outcomes, not just the successful ones.
-//
-// The counter was originally incremented inside an `if err == nil` guard, which
-// made the failure arm invisible: a deployment whose ACL resolve started
-// erroring showed a FALL in subscribe volume, indistinguishable from a fall in
-// traffic, with no error series to explain it -- the metric going quiet exactly
-// when an operator reaches for it. A connect that selects no bootstrap arm is
-// labelled with the zero mode and reason, both of which spell themselves
-// "invalid".
-//
-// The failure is driven through the resume tail read, which is the reachable
-// hard-error return: the ACL resolve FILTERS workspaces the user cannot see
-// rather than rejecting them, so a forbidden workspace_ids yields an empty
-// filter and a perfectly successful connect.
-func TestUserEventsHandler_AFailedSubscribeIsStillCounted(t *testing.T) {
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "alice")
-
-	bearer := newDelegationBearer(t, st, user.ID)
-
-	j := newMemJournal()
-	j.listErr = errors.New("journal unavailable")
-	// Built here rather than inside the factory so the cursor below can be
-	// minted against this manager's LIVE epoch. A mismatched epoch (or a cursor
-	// under the 24h retention floor) is a perfectly ordinary FALLBACK, which
-	// succeeds -- and would never reach the tail read this test fails.
-	mgr := crdt.NewManager(userid.MustNew(user.ID), j, allowAllAuth{}, nil, time.Now)
-	require.NoError(t, mgr.Bootstrap(context.Background()))
-	epoch := mgr.Materialized(crdt.SubscriberFilter{}).GetCurrentEpoch()
-	registry := crdt.NewRegistry(func(_ context.Context, _ userid.UserID) (*crdt.Manager, error) {
-		return mgr, nil
-	}, nil)
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-	srv := httptest.NewServer(service.NewUserEventsHandler(st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest()).
-		WithTokenValidator(bearer.tv))
-	t.Cleanup(srv.Close)
-
-	before := testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("invalid", "invalid"))
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	hdr := bearer.authHeader()
-	// A cursor is what selects the RESUME arm, whose tail read the journal above
-	// fails. It must be recent enough to clear the retention floor and carry the
-	// live epoch, or the connect FALLBACKs instead and succeeds.
-	cursor := channelwire.EncodeResumeHLC(&leapmuxv1.HLC{
-		Physical: time.Now().UnixMilli(), Logical: 0, ClientId: "c1",
-	})
-	conn, _, dialErr := websocket.Dial(ctx,
-		"ws"+srv.URL[len("http"):]+
-			"?resume_after_hlc="+cursor+
-			"&resume_epoch="+strconv.FormatInt(epoch, 10),
-		&websocket.DialOptions{HTTPHeader: hdr})
-	if dialErr == nil {
-		// The handler upgrades before subscribing, so the failure arrives as a
-		// close frame rather than a failed dial.
-		_, readErr := channelwire.ReadFramedBytes(ctx, conn)
-		require.Error(t, readErr, "a failed subscribe must not stream a bootstrap frame")
-		_ = conn.Close(websocket.StatusNormalClosure, "")
-	}
-
-	after := testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("invalid", "invalid"))
-	require.Equal(t, before+1, after,
-		"a failed connect must still be counted, or the metric has no denominator for failures")
-}
-
-// parkWindowEnv is a /ws/userevents connection frozen inside the parking
-// window: the handler is stalled at the write gate on its bootstrap frame, the
-// subscriber is registered, and every commit made through it parks.
-//
-// Both halves of the Release verdict -- flush and drop -- need exactly this
-// setup and differ only in how many batches they commit into it, so the setup
-// is one function and each test states just its burst.
-type parkWindowEnv struct {
-	mgr  *crdt.Manager
-	gate *gatedListener
-	conn *websocket.Conn
-	ctx  context.Context
-	// pool is this handler's private byte budget and served closes when the
-	// handler has finished unwinding -- together they let a test observe what
-	// the subscriber queue holds and what it gives back.
-	pool   *sendq.Pool
-	srv    *httptest.Server
-	served <-chan struct{}
-	// keepaliveTicks is this handler's probe trigger, replacing the interval
-	// ticker. UNBUFFERED, which is the whole point: a send completes only when a
-	// probe loop is parked on the receive, so a test can tell "a probe loop
-	// exists" from "one does not" without waiting on a clock.
-	keepaliveTicks chan time.Time
-}
-
-func newParkWindowEnv(t *testing.T) *parkWindowEnv {
+func dialUserEvents(t *testing.T, ctx context.Context, serverURL string, bearer testBearer, opts channelwire.UserEventsOptions) *websocket.Conn {
 	t.Helper()
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "alice")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "Big")
-
-	bearer := newDelegationBearer(t, st, user.ID)
-
-	// Big enough that the bootstrap frame runs past the listener's write gate,
-	// so the handler stalls on it with the parking window still open. It does
-	// NOT have to be big enough to fill a socket buffer -- the gate, not the OS,
-	// is what holds the window open (see gatedListener).
-	j := newMemJournal()
-	var mgr *crdt.Manager
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		m := crdt.NewManager(want, j, allowAllAuth{}, nil, time.Now)
-		require.NoError(t, m.Bootstrap(ctx))
-		m.SeedStateForTest(func(s *leapmuxv1.UserCrdtState) {
-			s.Workspaces[workspaceID] = &leapmuxv1.WorkspaceContentsRecord{
-				WorkspaceId: workspaceID, RootNodeId: "root",
-			}
-			s.Nodes["root"] = &leapmuxv1.NodeRecord{
-				NodeId: "root",
-				Kind:   &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF},
-			}
-			// Padded so the bootstrap frame clears stallAfterBytes by a wide
-			// margin. Every field completenessCheck requires must be present, or
-			// a commit is rejected INCOMPLETE_RECORD and nothing is broadcast.
-			pad := strings.Repeat("p", 512)
-			for i := range 200 {
-				tabID := fmt.Sprintf("tab-%05d", i)
-				s.Tabs[tabID] = &leapmuxv1.TabRecord{
-					TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT,
-					TileId:       &leapmuxv1.LWWString{Value: "root"},
-					WorkerId:     &leapmuxv1.LWWString{Value: "wkr"},
-					Position:     &leapmuxv1.LWWString{Value: "p1"},
-					FileDiffBase: &leapmuxv1.LWWString{Value: pad},
-				}
-			}
-		})
-		mgr = m
-		return m, nil
-	}, nil)
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-	pool := sendq.NewMaxBytesPoolForTest()
-	// Probes are driven by the test rather than by an interval, so no case here
-	// is sized by a duration -- and with nobody sending, no probe ever fires,
-	// which is what keeps the other tests on this env free of the keepalive
-	// entirely.
-	ticks := make(chan time.Time)
-	handler, served := servedOnce(service.NewUserEventsHandler(st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, pool).
-		WithTokenValidator(bearer.tv).
-		WithForcedKeepaliveProbesForTest(ticks, 10*time.Second))
-	srv := httptest.NewUnstartedServer(handler)
-	gate := newGuardedListener(srv.Listener)
-	srv.Listener = gate
-	srv.Start()
-	t.Cleanup(srv.Close)
-	// Registered after srv.Close so it runs BEFORE it: a failure that returns
-	// with the gate shut would otherwise leave Close waiting on a stalled write.
-	t.Cleanup(gate.Release)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	t.Cleanup(cancel)
-	hdr := bearer.authHeader()
-	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):], &websocket.DialOptions{HTTPHeader: hdr})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close(websocket.StatusNormalClosure, "") })
-	conn.SetReadLimit(64 << 20)
-
-	// The handshake is through; the handler is now stalled at the gate on the
-	// bootstrap frame, with the parking window held open for as long as the test
-	// wants it. Nothing here waits on a clock or on a socket buffer.
-	gate.waitStalled(t)
-	require.NotNil(t, mgr, "the registry factory must have run")
-	return &parkWindowEnv{
-		mgr: mgr, gate: gate, conn: conn, ctx: ctx,
-		pool: pool, srv: srv, served: served, keepaliveTicks: ticks,
-	}
-}
-
-// commit submits one batch into the open parking window and reports whether it
-// committed. SubmitInternal broadcasts on the manager goroutine before it
-// answers, so a true return means the batch's frames are already parked.
-func (e *parkWindowEnv) commit(t *testing.T, batchID, position string) bool {
-	t.Helper()
-	res, err := e.mgr.SubmitInternal(context.Background(), crdt.SubmitInput{
-		Batches: []*leapmuxv1.OpBatch{{
-			BatchId: batchID,
-			Ops: []*leapmuxv1.CrdtOp{{
-				OpId: "op-" + batchID,
-				Body: &leapmuxv1.CrdtOp_SetNodeRegister{SetNodeRegister: &leapmuxv1.SetNodeRegisterOp{
-					NodeId: "root",
-					Field:  &leapmuxv1.SetNodeRegisterOp_Position{Position: position},
-				}},
-			}},
-		}},
-	})
-	return err == nil && len(res) == 1 && res[0].GetCommitted() != nil
-}
-
-// TestUserEventsHandler_ParkedFramesFlushAfterTheBootstrapWrite is the other
-// half of the Release verdict: frames that park during the bootstrap write and
-// FIT in the buffer must be flushed to the client, after the bootstrap frame
-// and before steady-state traffic.
-//
-// It guards the drop arm from over-firing. The overflow test below only asserts
-// that ITS connection dies, so a regression that returned unconditionally --
-// dropping every connection the instant its bootstrap frame is on the wire, and
-// stalling every client that reconnects into a commit -- passes it, and passed
-// every other test in this file too.
-func TestUserEventsHandler_ParkedFramesFlushAfterTheBootstrapWrite(t *testing.T) {
-	t.Parallel()
-	env := newParkWindowEnv(t)
-
-	// One batch, far below the 256-slot cap: it parks, and nothing is dropped.
-	require.True(t, env.commit(t, "solo", "z0001"), "the batch must commit, or nothing parks")
-	env.gate.Release()
-
-	payload, err := channelwire.ReadFramedBytes(env.ctx, env.conn)
-	require.NoError(t, err)
-	bootstrap := &leapmuxv1.WatchUserEvent{}
-	require.NoError(t, proto.Unmarshal(payload, bootstrap))
-	require.NotNil(t, bootstrap.GetInitial(), "the bootstrap frame comes first")
-
-	// The parked batch follows it on the same connection -- not dropped, and not
-	// re-ordered ahead of the bootstrap.
-	payload, err = channelwire.ReadFramedBytes(env.ctx, env.conn)
-	require.NoError(t, err, "a park buffer that did not overflow must be flushed, not dropped")
-	parked := &leapmuxv1.WatchUserEvent{}
-	require.NoError(t, proto.Unmarshal(payload, parked))
-	require.Equal(t, "solo", parked.GetBatch().GetBatchId(),
-		"the flushed frame must be the batch that parked during the write")
-}
-
-// TestUserEventsHandler_ParkOverflowDuringTheBootstrapWriteDropsTheConnection
-// covers the last stretch of the parking window: the bootstrap WRITE.
-//
-// The manager checks Overflowed() before it builds the bootstrap frame, and the
-// subscriber stays registered (and therefore parking) until Release() runs after
-// that frame is on the wire. On a large account the write is the longest part of
-// that window and is bounded only by relayWriteTimeout, so a burst of commits
-// can fill the 256-slot park buffer inside it. Every further Send returns
-// ErrSubscriberSlow, which liveCatchUpSink DISCARDS -- so before this fix the
-// handler flushed whatever survived and streamed on, leaving the tab
-// permanently missing that span with nothing logged and nothing to recover from.
-//
-// The connection must be dropped instead: every parked batch frame is strictly
-// above the bootstrap's max_hlc, so the client reconnects with that cursor and
-// delta-resumes exactly what was lost.
-func TestUserEventsHandler_ParkOverflowDuringTheBootstrapWriteDropsTheConnection(t *testing.T) {
-	t.Parallel()
-	env := newParkWindowEnv(t)
-
-	// Overflow the 256-slot park buffer from inside that window.
-	committed := 0
-	for i := range 150 {
-		if env.commit(t, fmt.Sprintf("burst-%d", i), fmt.Sprintf("z%04d", i)) {
-			committed++
-		}
-	}
-	ctx, conn, gate := env.ctx, env.conn, env.gate
-	// Each committed batch broadcasts TWO frames -- the batch itself and its
-	// batch_end boundary -- so the park buffer only overflows past
-	// parkedFrameCap/2 commits. Stating the precondition as that arithmetic
-	// rather than as a round number below it is what keeps a partially-
-	// committing burst from failing at the overflow assertion instead, with a
-	// diagnosis that blames the feature.
-	require.Greater(t, committed*2, service.ParkedFrameCapForTest,
-		"the burst must commit enough batches to overflow the park buffer, or there is nothing to drop")
-
-	// The whole burst is parked -- SubmitInternal broadcasts on the manager
-	// goroutine before it answers, so delivery is done when the loop is. Let the
-	// stalled bootstrap write finish; the handler's queue.Bootstrapped(), and
-	// with it the drop verdict, comes immediately after that write returns.
-	gate.Release()
-
-	// The bootstrap frame itself still arrives.
-	payload, err := channelwire.ReadFramedBytes(ctx, conn)
-	require.NoError(t, err)
-	require.Greater(t, len(payload), stallAfterBytes,
-		"the bootstrap frame must outrun the write gate, or the handler never stalls inside it")
-	event := &leapmuxv1.WatchUserEvent{}
-	require.NoError(t, proto.Unmarshal(payload, event))
-	require.NotNil(t, event.GetInitial(), "the bootstrap frame is written before the drop is noticed")
-
-	// ...and then the socket CLOSES rather than flushing a park buffer with a
-	// hole in it. Before the fix a parked frame arrived here instead, and the
-	// dropped span was gone for the life of the connection.
-	_, err = channelwire.ReadFramedBytes(ctx, conn)
-	require.Error(t, err,
-		"a park-buffer overflow during the bootstrap write must drop the connection, not flush over the hole")
-	require.NotErrorIs(t, err, context.DeadlineExceeded,
-		"the socket must be closed, not merely quiet")
-}
-
-// TestUserEventsHandler_DoesNotProbeBeforeAnythingReadsTheSocket pins WHEN the
-// liveness probe may be armed, which is a correctness property rather than a
-// tuning one.
-//
-// coder/websocket processes a pong on the read path, so a probe issued while
-// nothing is reading cannot see its answer: it times out and cancels the
-// connection. This handler reads nothing until after the bootstrap frame is on
-// the wire, and everything before that -- the ACL resolve, the resume scan or
-// baseline walk, the snapshot marshal, and a write bounded only by
-// relayWriteTimeout -- is the pre-bootstrap window. Arming there tore down
-// perfectly healthy connections mid-bootstrap, on exactly the large accounts a
-// reconnect storm hits hardest, and the operator got one Debug line for it.
-//
-// Both halves are asserted by SENDING on the handler's tick channel, which is
-// unbuffered: a send that succeeds proves a probe loop is parked on the
-// receive, and one that cannot proves none is. Nothing here waits on a clock.
-func TestUserEventsHandler_DoesNotProbeBeforeAnythingReadsTheSocket(t *testing.T) {
-	t.Parallel()
-	env := newParkWindowEnv(t)
-
-	// The handler is stalled inside the bootstrap write, which is the last and
-	// longest stretch of the window in which nothing reads this socket.
-	select {
-	case env.keepaliveTicks <- time.Now():
-		t.Fatal("a keepalive probe loop was already armed while the handler was still inside the " +
-			"bootstrap write: nothing reads the socket yet, so the probe could not see its pong " +
-			"and would cancel a healthy connection mid-bootstrap")
-	default:
-	}
-
-	require.True(t, env.commit(t, "parked", "z0001"), "the batch must commit, or nothing parks")
-	env.gate.Release()
-
-	payload, err := channelwire.ReadFramedBytes(env.ctx, env.conn)
-	require.NoError(t, err, "the connection must survive the whole pre-bootstrap window")
-	bootstrap := &leapmuxv1.WatchUserEvent{}
-	require.NoError(t, proto.Unmarshal(payload, bootstrap))
-	require.NotNil(t, bootstrap.GetInitial())
-	payload, err = channelwire.ReadFramedBytes(env.ctx, env.conn)
-	require.NoError(t, err)
-	parked := &leapmuxv1.WatchUserEvent{}
-	require.NoError(t, proto.Unmarshal(payload, parked))
-	require.Equal(t, "parked", parked.GetBatch().GetBatchId())
-
-	// Keep the client's read path running so it answers probes, the way a real
-	// browser does. Errors end it: the connection closes at cleanup.
-	go func() {
-		for {
-			if _, err := channelwire.ReadFramedBytes(env.ctx, env.conn); err != nil {
-				return
-			}
-		}
-	}()
-
-	// And now the probe loop IS armed, and its probes are answered. Two ticks,
-	// because the loop only comes back for the second one after the first
-	// Ping RETURNED -- and a Ping that failed would exit the loop, cancel the
-	// connection, and close `served` instead.
-	for i := range 2 {
-		select {
-		case env.keepaliveTicks <- time.Now():
-		case <-env.served:
-			t.Fatalf("the keepalive tore the connection down at probe %d, so its pong was not read", i)
-		case <-env.ctx.Done():
-			t.Fatalf("no probe loop took tick %d: a streaming connection has no liveness probe at all", i)
-		}
-	}
-}
-
-// TestUserEventsHandler_CountsTheSuccessArmsAndTheDuration pins the label pair
-// the metric is actually queried by.
-//
-// Only the {invalid, invalid} cell had coverage, and that cell is the one a
-// dashboard never graphs. The join of Mode().Label() with Reason().String()
-// happens HERE, in the service layer -- crdt's vocabulary test pins the strings
-// but not which one goes in which position -- so a refactor that swapped the two
-// WithLabelValues arguments, or dropped the Observe, shipped a series no
-// dashboard matches with the whole suite green.
-func TestUserEventsHandler_CountsTheSuccessArmsAndTheDuration(t *testing.T) {
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "alice")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "Allowed")
-
-	j := newMemJournal()
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(want, j, allowAllAuth{}, nil, time.Now)
-		require.NoError(t, mgr.Bootstrap(ctx))
-		mgr.SeedStateForTest(func(s *leapmuxv1.UserCrdtState) {
-			s.Workspaces[workspaceID] = &leapmuxv1.WorkspaceContentsRecord{
-				WorkspaceId: workspaceID, RootNodeId: "root",
-			}
-			s.Nodes["root"] = &leapmuxv1.NodeRecord{NodeId: "root"}
-			// A non-zero max_hlc, so the snapshot below carries a cursor the
-			// second connect can actually resume from -- decideResume refuses a
-			// zero one, and the arm under test would never be reached.
-			s.MaxHlc = &leapmuxv1.HLC{Physical: time.Now().UnixMilli(), Logical: 0, ClientId: "hub"}
-		})
-		return mgr, nil
-	}, nil)
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-	bearer := newDelegationBearer(t, st, user.ID)
-	srv := httptest.NewServer(service.NewUserEventsHandler(st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest()).
-		WithTokenValidator(bearer.tv))
-	t.Cleanup(srv.Close)
-
-	// A first connect presents no cursor, so it takes the FALLBACK arm.
-	coldBefore := testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("initial", "no_cursor"))
-	registryForMetrics := prometheus.NewPedanticRegistry()
-	registryForMetrics.MustRegister(metrics.UserEventsSubscribeDuration)
-	sampleCount := func(mode string) uint64 {
-		families, err := registryForMetrics.Gather()
-		require.NoError(t, err)
-		var count uint64
-		matched := false
-		for _, family := range families {
-			if family.GetName() != "leapmux_userevents_subscribe_duration_seconds" {
-				continue
-			}
-			for _, metric := range family.GetMetric() {
-				for _, label := range metric.GetLabel() {
-					if label.GetName() != "mode" || label.GetValue() != mode {
-						continue
-					}
-					require.False(t, matched, "duplicate histogram child for mode %s", mode)
-					require.NotNil(t, metric.GetHistogram())
-					matched = true
-					count = metric.GetHistogram().GetSampleCount()
-				}
-			}
-		}
-		return count
-	}
-	initialObservations := sampleCount("initial")
-	deltaObservations := sampleCount("delta")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):], &websocket.DialOptions{HTTPHeader: bearer.authHeader()})
-	require.NoError(t, err)
-	payload, err := channelwire.ReadFramedBytes(ctx, conn)
-	require.NoError(t, err)
-	event := &leapmuxv1.WatchUserEvent{}
-	require.NoError(t, proto.Unmarshal(payload, event))
-	require.NotNil(t, event.GetInitial(), "a cursorless connect must take the snapshot arm")
-	maxHlc := event.GetInitial().GetMaxHlc()
-	epoch := event.GetInitial().GetCurrentEpoch()
-	_ = conn.Close(websocket.StatusNormalClosure, "")
-
-	require.Equal(t, coldBefore+1, testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("initial", "no_cursor")),
-		"a cursorless connect must land in {initial, no_cursor}, not some other cell")
-	require.Equal(t, initialObservations+1, sampleCount("initial"))
-	require.Equal(t, deltaObservations, sampleCount("delta"))
-
-	// ...and a connect that presents that snapshot's own cursor RESUMEs.
-	require.NotNil(t, maxHlc, "fixture: the snapshot must carry a max_hlc to resume from")
-	deltaBefore := testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("delta", "resumed"))
-	resumed, _, err := websocket.Dial(ctx,
-		"ws"+srv.URL[len("http"):]+
-			"?resume_after_hlc="+channelwire.EncodeResumeHLC(maxHlc)+
-			"&resume_epoch="+strconv.FormatInt(epoch, 10),
-		&websocket.DialOptions{HTTPHeader: bearer.authHeader()})
-	require.NoError(t, err)
-	payload, err = channelwire.ReadFramedBytes(ctx, resumed)
-	require.NoError(t, err)
-	event = &leapmuxv1.WatchUserEvent{}
-	require.NoError(t, proto.Unmarshal(payload, event))
-	require.NotNil(t, event.GetDelta(), "fixture: the cursor must be honored, or the label under test is not reached")
-	_ = resumed.Close(websocket.StatusNormalClosure, "")
-
-	require.Equal(t, deltaBefore+1, testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("delta", "resumed")),
-		"a resumed connect must land in {delta, resumed}")
-	require.Equal(t, initialObservations+1, sampleCount("initial"))
-	require.Equal(t, deltaObservations+1, sampleCount("delta"))
-}
-
-// TestUserEventsHandler_CountsAConnectThatNeverReachedSubscribe closes the hole
-// the counter's own doc names.
-//
-// registry.Get is where the manager loads its state from the journal, so a hub
-// whose user_state read starts failing returns BEFORE the subscribe -- and while
-// that return was uncounted, the series fell to zero across the fleet with no
-// error cell to explain it, which is exactly the "indistinguishable from a fall
-// in traffic" pathology the mode=invalid arm was added for.
-func TestUserEventsHandler_CountsAConnectThatNeverReachedSubscribe(t *testing.T) {
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "alice")
-
-	registry := crdt.NewRegistry(func(context.Context, userid.UserID) (*crdt.Manager, error) {
-		return nil, errors.New("user_state read failed")
-	}, nil)
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-	bearer := newDelegationBearer(t, st, user.ID)
-	srv := httptest.NewServer(service.NewUserEventsHandler(st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest()).
-		WithTokenValidator(bearer.tv))
-	t.Cleanup(srv.Close)
-
-	before := testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("invalid", "invalid"))
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):], &websocket.DialOptions{HTTPHeader: bearer.authHeader()})
-	require.Error(t, err, "the upgrade must fail when the manager cannot be built")
-
-	require.Equal(t, before+1, testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("invalid", "invalid")),
-		"a connect that failed before the subscribe must still be counted")
-}
-
-// TestUserEventsHandler_RefusesACursorUnderANarrowedFilter pins the hub-side
-// half of the narrow-mint/wide-replay invariant.
-//
-// The persisted cursor is per-USER and, since the checkpoint seed, cross-TAB --
-// so one minted under a narrow workspace filter and replayed under a wider one
-// can miss ops. The browser already refuses the pairing, but that made a
-// correctness invariant the property of one client out of three; enforcing it
-// here makes it unspellable for every client, including ones not written yet.
-//
-// REJECTED, not silently degraded to a snapshot: the malformed-cursor arm
-// immediately above takes the same position, and for the same reason.
-func TestUserEventsHandler_RefusesACursorUnderANarrowedFilter(t *testing.T) {
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "alice")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "Allowed")
-
-	j := newMemJournal()
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(want, j, allowAllAuth{}, nil, time.Now)
-		require.NoError(t, mgr.Bootstrap(ctx))
-		return mgr, nil
-	}, nil)
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-	bearer := newDelegationBearer(t, st, user.ID)
-	srv := httptest.NewServer(service.NewUserEventsHandler(st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest()).
-		WithTokenValidator(bearer.tv))
-	t.Cleanup(srv.Close)
-
-	before := testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("invalid", "invalid"))
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cursor := channelwire.EncodeResumeHLC(&leapmuxv1.HLC{
-		Physical: time.Now().UnixMilli(), Logical: 0, ClientId: "c1",
-	})
-	_, _, err := websocket.Dial(ctx,
-		"ws"+srv.URL[len("http"):]+
-			"?workspace_ids="+workspaceID+
-			"&resume_after_hlc="+cursor+
-			"&resume_epoch=1",
-		&websocket.DialOptions{HTTPHeader: bearer.authHeader()})
-	require.Error(t, err, "workspace_ids together with a resume cursor must be refused, not served")
-	require.Contains(t, err.Error(), "400",
-		"...loudly, as a client bug, rather than degraded to a snapshot")
-
-	// Counted like every other authenticated connect that selects no arm.
-	require.Equal(t, before+1, testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("invalid", "invalid")))
-
-	// The SAME narrowed connect without a cursor is still perfectly legal --
-	// the guard is on the pairing, not on narrowing.
-	conn, _, err := websocket.Dial(ctx,
-		"ws"+srv.URL[len("http"):]+"?workspace_ids="+workspaceID,
-		&websocket.DialOptions{HTTPHeader: bearer.authHeader()})
-	require.NoError(t, err, "a narrowed connect with NO cursor must still be served")
-	_ = conn.Close(websocket.StatusNormalClosure, "")
-}
-
-// TestUserEventsHandler_ParkedFramesAreChargedAndReturned is the end-to-end
-// half of issue #361: not that subscriberQueue accounts correctly in isolation,
-// but that a REAL connection charges the Hub's shared budget for what it is
-// holding and gives every byte back when it goes away.
-//
-// The park window is what makes this observable. Inside it the handler is
-// stalled on the bootstrap write while commits pile up in the queue, so there
-// is a moment where the frames are unambiguously the connection's to account
-// for. Before this change the same moment charged nothing at all: 320 slots
-// were a frame count over payloads nothing at that layer sized.
-func TestUserEventsHandler_ParkedFramesAreChargedAndReturned(t *testing.T) {
-	t.Parallel()
-	env := newParkWindowEnv(t)
-	require.Equal(t, int64(1), env.pool.Members(), "the live subscriber must be in the pool")
-
-	// The gate holds the handler INSIDE the bootstrap write, so the frame it is
-	// writing is resident right now -- and charged, which is the whole point of
-	// charging it: N tabs reconnecting at once really is N of these at once, and
-	// nothing else bounds how many tabs reconnect.
-	bootstrapBytes := env.pool.Used()
-	require.Positive(t, bootstrapBytes,
-		"the bootstrap frame must be charged for as long as it is on the wire")
-
-	// Commit into the open window. Each batch's frames park, and parking is
-	// what charges them -- on top of the bootstrap frame, because that is all
-	// one connection's memory.
-	for i := range 20 {
-		require.True(t, env.commit(t, fmt.Sprintf("b%02d", i), fmt.Sprintf("p%02d", i)))
-	}
-	charged := env.pool.Used()
-	require.Greater(t, charged, bootstrapBytes,
-		"parked frames must be charged on top of the bootstrap frame, not instead of it")
-	require.Less(t, charged, env.pool.Capacity(), "and must stay inside the budget")
-
-	// Let the bootstrap write finish; the connection then drains normally.
-	env.gate.Release()
-	payload, err := channelwire.ReadFramedBytes(env.ctx, env.conn)
-	require.NoError(t, err)
-	bootstrap := &leapmuxv1.WatchUserEvent{}
-	require.NoError(t, proto.Unmarshal(payload, bootstrap))
-	require.NotNil(t, bootstrap.GetInitial())
-
-	// Tear the connection down and wait for the handler to finish unwinding, so
-	// the assertion below is about its teardown rather than about timing.
-	require.NoError(t, env.conn.Close(websocket.StatusNormalClosure, ""))
-	<-env.served
-
-	assert.Zero(t, env.pool.Used(),
-		"every byte a connection charged must come back when it ends -- a leak here is permanent, "+
-			"and shrinks the budget every other subscriber draws on")
-	assert.Zero(t, env.pool.Members(), "and the queue must leave the pool")
-}
-
-// TestUserEventsHandler_RefusesTheConnectWhenTheBudgetCannotHoldTheBootstrap
-// pins the answer to a Hub that cannot charge a bootstrap frame at connect time.
-//
-// Serving the connect anyway is what it cannot afford: the bootstrap frame is
-// the largest single thing the connection holds, it is unique to this
-// subscriber so there is no sharing to soften it, and a reconnect storm is
-// precisely when every tab wants one at once. Refusing is available here in a
-// way it is not on /ws/channel -- the socket is already upgraded, so the Hub can
-// close with a code the client reads, rather than failing a handshake the
-// browser cannot read a status out of.
-//
-// WHICH code depends on whether a retry could ever work, and that is the whole
-// point of the split below. A frame larger than the pool's entire capacity is
-// refused at every occupancy, so "retry later" is advice that can only produce
-// the same refusal forever -- the client rebuilds the same oversized snapshot
-// every few seconds while the user watches an app that never loads. A pool that
-// is merely full will drain.
-func TestUserEventsHandler_RefusesTheConnectWhenTheBudgetCannotHoldTheBootstrap(t *testing.T) {
-
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "alice")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "Allowed")
-	bearer := newDelegationBearer(t, st, user.ID)
-
-	j := newMemJournal()
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(want, j, allowAllAuth{}, nil, time.Now)
-		require.NoError(t, mgr.Bootstrap(ctx))
-		mgr.SeedStateForTest(func(s *leapmuxv1.UserCrdtState) {
-			s.Workspaces[workspaceID] = &leapmuxv1.WorkspaceContentsRecord{
-				WorkspaceId: workspaceID, RootNodeId: "root-allowed",
-			}
-			s.Nodes["root-allowed"] = &leapmuxv1.NodeRecord{NodeId: "root-allowed"}
-		})
-		return mgr, nil
-	}, nil)
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-	// The `bound` label is the operator's half of the same split, and it has to
-	// draw the line in the same place as the close code: a permanent refusal
-	// counted as ordinary memory pressure puts a cell on the memory-pressure
-	// dashboard that never clears, next to an occupancy graph that never spikes.
-	dropped := func(bound string) float64 {
-		return testutil.ToFloat64(metrics.UserEventsFramesDroppedTotal.WithLabelValues("bootstrap", bound))
-	}
-
-	for _, tt := range []struct {
-		name       string
-		pool       func() *sendq.Pool
-		wantStatus websocket.StatusCode
-		wantReason string
-		wantBound  string
-		otherBound string
-	}{
-		{
-			// Smaller than any frame this account can produce. Config validation
-			// rejects a pool this small, so this is the runtime shape of an
-			// account whose snapshot outgrew a legitimately-configured budget.
-			name: "a frame larger than the whole pool is terminal, because no retry can work",
-			pool: func() *sendq.Pool {
-				return sendq.NewPool(sendq.PoolConfig{Capacity: 256, MinFloor: 128, MaxFloor: 128})
-			},
-			wantStatus: websocket.StatusPolicyViolation,
-			wantReason: contracts.CloseReasonSnapshotTooLarge,
-			wantBound:  "capacity",
-			otherBound: "bytes",
-		},
-		{
-			// Room for the frame in principle, but another member is holding it
-			// all. Draining is what fixes this, so the client must retry.
-			name: "a merely-full pool is recoverable, because draining fixes it",
-			pool: func() *sendq.Pool {
-				pool := sendq.NewPool(sendq.PoolConfig{Capacity: 1 << 20, MinFloor: 512, MaxFloor: 512})
-				hog := pool.AttachShared(func(error) bool { return false })
-				require.Equal(t, sendq.Admitted, hog.Admit(1<<20, 1<<20), "the hog must be able to fill the pool")
-				return pool
-			},
-			wantStatus: websocket.StatusTryAgainLater,
-			wantBound:  "bytes",
-			otherBound: "capacity",
-		},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			pool := tt.pool()
-			wantBefore, otherBefore := dropped(tt.wantBound), dropped(tt.otherBound)
-			// Whatever the fixture attached to create the condition; the
-			// assertion below is that the REFUSED connect adds nothing to it.
-			baseline := pool.Members()
-			handler, served := servedOnce(service.NewUserEventsHandler(st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, pool).
-				WithTokenValidator(bearer.tv))
-			srv := httptest.NewServer(handler)
-			t.Cleanup(srv.Close)
-
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):],
-				&websocket.DialOptions{HTTPHeader: bearer.authHeader()})
-			require.NoError(t, err, "the upgrade itself must succeed -- the refusal is a close code, not a failed handshake")
-			defer func() { _ = conn.Close(websocket.StatusInternalError, "") }()
-
-			_, err = channelwire.ReadFramedBytes(ctx, conn)
-			require.Error(t, err, "no bootstrap frame may be sent when it could not be charged")
-			assert.Equal(t, tt.wantStatus, websocket.CloseStatus(err))
-			if tt.wantReason != "" {
-				var closeErr websocket.CloseError
-				require.ErrorAs(t, err, &closeErr)
-				assert.Equal(t, tt.wantReason, closeErr.Reason,
-					"the client branches on this token to tell the user which of the two happened")
-			}
-
-			// And the refused connect left nothing behind: a refusal that
-			// stranded its frame would shrink the budget every retry draws on,
-			// so a storm would make itself permanent.
-			<-served
-			assert.Equal(t, baseline, pool.Members(), "a refused connect must not leave a member attached")
-
-			assert.Equal(t, wantBefore+1, dropped(tt.wantBound),
-				"the refusal must be counted under the bound that names what an operator has to do")
-			assert.Equal(t, otherBefore, dropped(tt.otherBound),
-				"...and not under the other, which calls for the opposite conclusion about occupancy")
-		})
-	}
-}
-
-// The per-user connection cap, end to end: a second connection for the same
-// user is refused with a code and a reason its client can act on.
-//
-// The upgrade SUCCEEDS and the refusal arrives as a close frame, which is the
-// only shape that works here -- a browser cannot read a status out of a failed
-// WebSocket handshake, so refusing before the upgrade would tell the user
-// nothing. And the reason has to be the shared token rather than prose: every
-// other policy-violation close on this socket means "re-authenticate", where
-// this one means "close a tab", and a client that cannot tell them apart gives
-// the opposite advice.
-func TestUserEventsHandler_RefusesBeyondThePerUserConnectionCap(t *testing.T) {
-
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "alice")
-	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "Allowed")
-	bearer := newDelegationBearer(t, st, user.ID)
-	// One connection per user, so the second dial is the one under test.
-	bearer.sessionCache.SetMaxConnectionsPerUser(1)
-
-	j := newMemJournal()
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(want, j, allowAllAuth{}, nil, time.Now)
-		require.NoError(t, mgr.Bootstrap(ctx))
-		mgr.SeedStateForTest(func(s *leapmuxv1.UserCrdtState) {
-			s.Workspaces[workspaceID] = &leapmuxv1.WorkspaceContentsRecord{
-				WorkspaceId: workspaceID, RootNodeId: "root-allowed",
-			}
-			s.Nodes["root-allowed"] = &leapmuxv1.NodeRecord{NodeId: "root-allowed"}
-		})
-		return mgr, nil
-	}, nil)
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-	srv := httptest.NewServer(service.NewUserEventsHandler(st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest()).
-		WithTokenValidator(bearer.tv))
-	t.Cleanup(srv.Close)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	refusalsBefore := testutil.ToFloat64(
-		metrics.ConnectionsRefusedTotal.WithLabelValues(auth.LeaseRefusedTooManyConnections.Label()))
-	connectsBefore := func() float64 {
-		var none crdt.SubscribeOutcome
-		return testutil.ToFloat64(
-			metrics.UserEventsSubscribeTotal.WithLabelValues(none.Mode().Label(), none.Reason().Label()))
-	}()
-
-	first, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):],
-		&websocket.DialOptions{HTTPHeader: bearer.authHeader()})
-	require.NoError(t, err)
-	defer func() { _ = first.Close(websocket.StatusNormalClosure, "") }()
-	// Drain the bootstrap so the first subscription is genuinely established
-	// before the second dial -- otherwise the cap could be racing the register.
-	_, err = channelwire.ReadFramedBytes(ctx, first)
-	require.NoError(t, err)
-
-	second, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):],
-		&websocket.DialOptions{HTTPHeader: bearer.authHeader()})
-	require.NoError(t, err, "the upgrade must succeed -- the refusal is a close code, not a failed handshake")
-	defer func() { _ = second.Close(websocket.StatusInternalError, "") }()
-
-	_, err = channelwire.ReadFramedBytes(ctx, second)
-	require.Error(t, err, "a refused connection must not receive a bootstrap frame")
-	var closeErr websocket.CloseError
-	require.ErrorAs(t, err, &closeErr)
-	assert.Equal(t, websocket.StatusPolicyViolation, closeErr.Code,
-		"the client must read this as terminal, not retry into the same refusal")
-	assert.Equal(t, contracts.CloseReasonTooManyConnections, closeErr.Reason,
-		"the reason is what tells the user to close a tab rather than re-authenticate")
-
-	// The connection that was already open is untouched: the NEWEST pays.
-	//
-	// Asserted as "still open" rather than "still delivering": nothing is being
-	// broadcast, so the honest signal is that the read blocks until ITS OWN
-	// deadline instead of returning the close the evicted connection would get.
-	idleCtx, idleCancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer idleCancel()
-	_, err = channelwire.ReadFramedBytes(idleCtx, first)
-	assert.ErrorIs(t, err, context.DeadlineExceeded,
-		"an established connection must survive a refused newcomer, not be evicted for it")
-	assert.NotErrorAs(t, err, &closeErr,
-		"and must not have been closed by the hub")
-
-	// At LEAST one more, not exactly one: this counter is process-global and
-	// TestChannelRelay_RefusesBeyondThePerUserConnectionCap drives the same
-	// refusal through the same bind, under the same label. Both are t.Parallel
-	// and `service`/`service_test` compile into ONE binary, so an exact delta is
-	// a race -- and it would fail in the test whose whole purpose is proving the
-	// cap is observable.
-	assert.GreaterOrEqual(t, testutil.ToFloat64(
-		metrics.ConnectionsRefusedTotal.WithLabelValues(auth.LeaseRefusedTooManyConnections.Label())),
-		refusalsBefore+1,
-		"the cap binding must be visible from outside")
-	assert.GreaterOrEqual(t, func() float64 {
-		var none crdt.SubscribeOutcome
-		return testutil.ToFloat64(
-			metrics.UserEventsSubscribeTotal.WithLabelValues(none.Mode().Label(), none.Reason().Label()))
-	}(), connectsBefore+1,
-		"a refused connect is still a connect outcome; the series is a complete partition")
-}
-
-func readWatchUserEvent(t *testing.T, ctx context.Context, conn *websocket.Conn) *leapmuxv1.WatchUserEvent {
-	t.Helper()
-	evt := &leapmuxv1.WatchUserEvent{}
-	require.NoError(t, channelwire.ReadProtoFrame(ctx, conn, evt))
-	return evt
-}
-
-func newLayoutTestRegistry(t *testing.T, st store.Store, onFactory func()) *crdt.Registry {
-	t.Helper()
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		if onFactory != nil {
-			onFactory()
-		}
-		mgr := crdt.NewManager(want, service.NewCRDTJournal(st), service.NewCRDTAuthChecker(st), nil, time.Now)
-		if err := mgr.Bootstrap(ctx); err != nil {
-			return nil, err
-		}
-		return mgr, nil
-	}, nil, crdt.WithManagerIdleTTL(0), crdt.WithLifecycleOutbox(service.NewLifecycleOutboxReader(st)))
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-	return registry
-}
-
-func dialUserEvents(t *testing.T, ctx context.Context, baseURL string, bearer testBearer, opts channelwire.UserEventsOptions) *websocket.Conn {
-	t.Helper()
-	wsURL, err := channelwire.UserEventsURL(baseURL, opts)
+	wsURL, err := channelwire.UserEventsURL(serverURL, opts)
 	require.NoError(t, err)
 	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
 		Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay},
@@ -1272,1068 +147,1784 @@ func dialUserEvents(t *testing.T, ctx context.Context, baseURL string, bearer te
 	return conn
 }
 
-func TestUserEventsHandler_WorkersOnlyTopic(t *testing.T) {
+func readWatchUserEvent(t *testing.T, ctx context.Context, conn *websocket.Conn) *leapmuxv1.WatchUserEvent {
+	t.Helper()
+	payload, err := channelwire.ReadFramedBytes(ctx, conn)
+	require.NoError(t, err)
+	var event leapmuxv1.WatchUserEvent
+	require.NoError(t, proto.Unmarshal(payload, &event))
+	return &event
+}
+
+func TestUserEvents_SubscriberClientIDCarriesNoSessionSecret(t *testing.T) {
 	t.Parallel()
+	env := setupRegKeyEnv(t)
+	token := env.login(t, hubtestutil.TestAdminUsername, hubtestutil.TestAdminPassword)
+	interceptor, contexts := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{
+		SessionHasher: hubtestutil.TestSecretHasher(),
+		Store:         env.store,
+	})
+	t.Cleanup(contexts.Stop)
+	mux := http.NewServeMux()
+	mux.Handle(contracts.WSRouteUserEvents, service.NewUserEventsHandler(
+		env.store, hubtestutil.TestSecretHasher(), env.broadcaster, env.layoutEngine, contexts, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	))
+	server := connect.NewServer(interceptor)
+	leapmuxv1connect.RegisterLayoutServiceHandler(server, service.NewLayoutService(env.store, env.layoutEngine, nil, nil))
+	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(0))
+	httpServer := httptest.NewServer(mux)
+	t.Cleanup(httpServer.Close)
 
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+	header := http.Header{"Cookie": []string{auth.CookieName + "=" + token}}
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http")+contracts.WSRouteUserEvents, &websocket.DialOptions{HTTPHeader: header})
+	require.NoError(t, err)
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+
+	event := readWatchUserEvent(t, ctx, conn)
+	require.NotNil(t, event.GetBootstrap())
+
+	client := leapmuxv1connect.NewLayoutServiceClient(connect.NewClient(connecthttp.NewTransport(httpServer.Client(), httpServer.URL)))
+	snapshot, err := client.GetLayoutSnapshot(authedReq(ctx, &leapmuxv1.GetLayoutSnapshotRequest{}, token))
+	require.NoError(t, err)
+	for _, clientID := range []string{event.GetBootstrap().GetSubscriberClientId(), snapshot.GetSubscriberClientId()} {
+		require.NotEmpty(t, clientID)
+		require.True(t, strings.HasPrefix(clientID, "session:"))
+		assert.NotContains(t, clientID, sessionCookieSecret(token))
+	}
+}
+
+func TestUserEventsHandler_RevokingTheBearerClosesTheSubscription(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "workers-topic-owner")
-	bearer := newScopedAPIBearer(t, st, user.ID, "worker:read")
-
-	var factoryCalls atomic.Int32
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		factoryCalls.Add(1)
-		mgr := crdt.NewManager(want, newMemJournal(), allowAllAuth{}, nil, time.Now)
-		if err := mgr.Bootstrap(ctx); err != nil {
-			return nil, err
-		}
-		return mgr, nil
-	}, nil, crdt.WithManagerIdleTTL(0))
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
+	user := storetest.SeedUser(t, st, "revoke-sub-owner")
+	bearer := newDelegationBearer(t, st, user.ID)
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
 
 	handler := service.NewUserEventsHandler(
-		st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
 	).WithTokenValidator(bearer.tv)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
 	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
+	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{})
+	boot := readWatchUserEvent(t, ctx, conn)
+	require.NotNil(t, boot.GetBootstrap())
 
-	// Default (no topics) requires workspace:read, so a worker:read-only token gets 403.
-	defaultURL, err := channelwire.UserEventsURL(srv.URL, channelwire.UserEventsOptions{})
-	require.NoError(t, err)
-	_, resp, err := websocket.Dial(ctx, defaultURL, &websocket.DialOptions{
-		Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay},
-		HTTPHeader:   bearer.authHeader(),
-	})
+	bearer.sessionCache.EvictBearer(auth.NewBearerRef(bearer.kind, bearer.tokenID))
+	_, err := channelwire.ReadFramedBytes(ctx, conn)
 	require.Error(t, err)
-	require.NotNil(t, resp)
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-
-	// Explicit topics=workers requires only worker:read and skips CRDT bootstrap completely.
-	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS},
-	})
-
-	// A single BroadcastWorkersChanged right after dial delivers WorkersChanged
-	// without retrying because the handler registers its wake channel before HTTP 101.
-	registry.BroadcastWorkersChanged(user.ID)
-	evt := readWatchUserEvent(t, ctx, conn)
-	assert.Nil(t, evt.GetInitial(), "workers-only topic must never emit UserMaterialized")
-	require.NotNil(t, evt.GetWorkersChanged())
-
-	assert.Zero(t, factoryCalls.Load(), "workers-only topic must not bootstrap a CRDT manager")
-
-	// Revoking the API bearer closes the lightweight subscription promptly.
-	bearer.sessionCache.EvictBearer(auth.NewBearerRef(auth.BearerKindAPI, bearer.tokenID))
-	readCtx, readCancel := context.WithCancel(utiltest.WallClockContext(t))
-	defer readCancel()
-	for {
-		_, err = channelwire.ReadFramedBytes(readCtx, conn)
-		if err != nil {
-			break
-		}
-	}
-	require.Error(t, err)
-	assert.NotErrorIs(t, err, context.DeadlineExceeded)
 }
 
-func TestUserEventsHandler_WorkersTopicShutdownEmitsNoSpuriousFrame(t *testing.T) {
+func TestUserEventsHandler_RefusesBeyondThePerUserConnectionCap(t *testing.T) {
 	t.Parallel()
-
 	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "workers-shutdown-owner")
-	bearer := newScopedAPIBearer(t, st, user.ID, "worker:read")
+	user := storetest.SeedUser(t, st, "conn-cap-owner")
+	bearer := newDelegationBearer(t, st, user.ID)
+	bearer.sessionCache.SetMaxConnectionsPerUser(1)
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
 
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(want, newMemJournal(), allowAllAuth{}, nil, time.Now)
-		return mgr, mgr.Bootstrap(ctx)
-	}, nil, crdt.WithManagerIdleTTL(0))
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-	handler, served := servedOnce(service.NewUserEventsHandler(
-		st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-	).WithTokenValidator(bearer.tv))
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(bearer.tv)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
 	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
+	first := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{})
+	require.NotNil(t, readWatchUserEvent(t, ctx, first).GetBootstrap())
 
-	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS},
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + contracts.WSRouteUserEvents
+	second, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay},
+		HTTPHeader:   bearer.authHeader(),
 	})
+	require.NoError(t, err)
+	defer func() { _ = second.CloseNow() }()
+	_, err = channelwire.ReadFramedBytes(ctx, second)
+	require.Error(t, err)
+	assert.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(err))
+	assert.Contains(t, err.Error(), "too_many_connections")
+}
 
-	registry.Shutdown(5 * time.Second)
-
-	_, err := channelwire.ReadFramedBytes(ctx, conn)
-	require.Error(t, err, "registry shutdown must close the workers stream without emitting a spurious WorkersChanged frame")
-	assert.Equal(t, websocket.StatusNormalClosure, websocket.CloseStatus(err))
-
-	select {
-	case <-served:
-	case <-ctx.Done():
-		t.Fatal("ServeHTTP did not exit after registry shutdown")
+func TestUserEventsHandler_RefusesTheConnectWhenTheBudgetCannotHoldTheBootstrap(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	user := storetest.SeedUser(t, st, "tiny-budget-owner")
+	ownerUID := userid.MustNew(user.ID)
+	wsSvc := service.NewWorkspaceService(st, nil)
+	for i := range 20 {
+		_, err := wsSvc.CreateWorkspace(auth.WithUser(t.Context(), &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{
+			Title: strings.Repeat("W", 100) + string(rune('a'+i)),
+		})
+		require.NoError(t, err)
 	}
+	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	tinyPool := sendq.NewPool(sendq.PoolConfig{Capacity: 128, MinFloor: 128, MaxFloor: 128})
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, tinyPool,
+	).WithTokenValidator(bearer.tv)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{})
+	_, err := channelwire.ReadFramedBytes(ctx, conn)
+	require.Error(t, err)
+	assert.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(err))
 }
 
 func TestUserEventsHandler_LayoutJournalTopic(t *testing.T) {
 	t.Parallel()
-
 	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "layout-ws-owner")
-	owner := userid.MustNew(user.ID)
+	user := storetest.SeedUser(t, st, "journal-topic-owner")
+	ownerUID := userid.MustNew(user.ID)
 	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
 
-	var factoryCalls atomic.Int32
-	registry := newLayoutTestRegistry(t, st, func() { factoryCalls.Add(1) })
-
-	wsSvc := service.NewWorkspaceService(st, registry, nil)
-	handler := service.NewUserEventsHandler(
-		st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-	).WithTokenValidator(bearer.tv)
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
-
-	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
-	defer cancel()
-	authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
-
-	// 1. Account-wide stream: initial cursor + live layout wake without loading a CRDT manager.
-	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL},
-	})
-
-	initialEvt := readWatchUserEvent(t, ctx, conn)
-	assert.Nil(t, initialEvt.GetInitial(), "layout_journal must not send UserMaterialized")
-	initialPage := initialEvt.GetLayoutEvents()
-	require.NotNil(t, initialPage)
-	require.NotEmpty(t, initialPage.GetCursor())
-	assert.Zero(t, initialPage.GetAfterSequence())
-	assert.Empty(t, initialPage.GetRecords())
-
-	_, loaded := registry.Loaded(user.ID)
-	assert.False(t, loaded, "initial layout_journal connect must not load a CRDT manager")
-	assert.Zero(t, factoryCalls.Load(), "initial layout_journal connect must not invoke the CRDT factory")
-
-	// Direct layout append + SignalLayoutEvents pushes a live frame without loading a CRDT manager.
-	directFact, err := proto.Marshal(&leapmuxv1.LayoutEventFact{
-		Event: &leapmuxv1.LayoutEventFact_Workspace{
-			Workspace: &leapmuxv1.LayoutWorkspaceChange{
-				WorkspaceId: "ws-direct",
-				Operation:   leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME,
-				Title:       "DirectWake",
-			},
-		},
-	})
-	require.NoError(t, err)
-	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
-		_, appendErr := tx.LayoutEvents().Append(ctx, store.AppendLayoutEventsParams{
-			Owner:              owner,
-			ObservedUnixMillis: time.Now().UnixMilli(),
-			Facts:              [][]byte{directFact},
-		})
-		return appendErr
-	}))
-	registry.SignalLayoutEvents(user.ID)
-
-	directEvt := readWatchUserEvent(t, ctx, conn)
-	require.NotNil(t, directEvt.GetLayoutEvents())
-	require.Len(t, directEvt.GetLayoutEvents().GetRecords(), 1)
-	assert.Equal(t, "DirectWake", directEvt.GetLayoutEvents().GetRecords()[0].GetFact().GetWorkspace().GetTitle())
-
-	_, loaded = registry.Loaded(user.ID)
-	assert.False(t, loaded, "live layout_journal wake must not load a CRDT manager")
-	assert.Zero(t, factoryCalls.Load(), "live layout_journal wake must not invoke the CRDT factory")
-
-	// 2. Live create/rename pushed via WorkspaceService.
-	created, err := wsSvc.CreateWorkspace(authedCtx, &leapmuxv1.CreateWorkspaceRequest{Title: "Alpha"})
+	wsSvc := service.NewWorkspaceService(st, nil).WithBroadcaster(broadcaster)
+	ownerCtx := auth.WithUser(t.Context(), &auth.UserInfo{ID: ownerUID})
+	created, err := wsSvc.CreateWorkspace(ownerCtx, &leapmuxv1.CreateWorkspaceRequest{Title: "Journaled"})
 	require.NoError(t, err)
 	wsID := created.GetWorkspaceId()
-
-	createEvt := readWatchUserEvent(t, ctx, conn)
-	require.NotNil(t, createEvt.GetLayoutEvents())
-	require.Len(t, createEvt.GetLayoutEvents().GetRecords(), 1)
-	assert.Equal(t, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE,
-		createEvt.GetLayoutEvents().GetRecords()[0].GetFact().GetWorkspace().GetOperation())
-	assert.Equal(t, "Alpha", createEvt.GetLayoutEvents().GetRecords()[0].GetFact().GetWorkspace().GetTitle())
-
-	_, err = wsSvc.RenameWorkspace(authedCtx, &leapmuxv1.RenameWorkspaceRequest{WorkspaceId: wsID, Title: "Beta"})
+	start, err := wsSvc.ReadLayoutEvents(ownerCtx, &leapmuxv1.ReadLayoutEventsRequest{WorkspaceId: wsID})
 	require.NoError(t, err)
-
-	renameEvt := readWatchUserEvent(t, ctx, conn)
-	require.NotNil(t, renameEvt.GetLayoutEvents())
-	require.Len(t, renameEvt.GetLayoutEvents().GetRecords(), 1)
-	assert.Equal(t, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME,
-		renameEvt.GetLayoutEvents().GetRecords()[0].GetFact().GetWorkspace().GetOperation())
-	assert.Equal(t, "Beta", renameEvt.GetLayoutEvents().GetRecords()[0].GetFact().GetWorkspace().GetTitle())
-	renameSeq := renameEvt.GetLayoutEvents().GetRecords()[0].GetSequence()
-
-	// 3. Scoped workspace stream: delete delivers the delete record, then End, then closes cleanly.
-	scopedConn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-		Topics:            []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL},
-		LayoutWorkspaceID: wsID,
-	})
-
-	scopedInit := readWatchUserEvent(t, ctx, scopedConn)
-	require.NotNil(t, scopedInit.GetLayoutEvents())
-
-	_, err = wsSvc.DeleteWorkspace(authedCtx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: wsID})
-	require.NoError(t, err)
-
-	delEvt := readWatchUserEvent(t, ctx, scopedConn)
-	require.NotNil(t, delEvt.GetLayoutEvents())
-	require.Len(t, delEvt.GetLayoutEvents().GetRecords(), 1)
-	assert.Equal(t, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_DELETE,
-		delEvt.GetLayoutEvents().GetRecords()[0].GetFact().GetWorkspace().GetOperation())
-	delSeq := delEvt.GetLayoutEvents().GetRecords()[0].GetSequence()
-
-	endEvt := readWatchUserEvent(t, ctx, scopedConn)
-	require.NotNil(t, endEvt.GetLayoutEvents().GetEnd())
-
-	_, err = channelwire.ReadFramedBytes(ctx, scopedConn)
-	require.Error(t, err)
-	assert.Equal(t, websocket.StatusNormalClosure, websocket.CloseStatus(err))
-
-	// 4. Gap handling: prune past initial cursor and reconnect with stale cursor.
-	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
-		return tx.LayoutEvents().PruneThrough(ctx, owner, renameSeq)
-	}))
-	gapConn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-		Topics:            []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL},
-		LayoutAfterCursor: initialPage.GetCursor(),
-	})
-
-	gapEvt := readWatchUserEvent(t, ctx, gapConn)
-	require.NotNil(t, gapEvt.GetLayoutEvents().GetGap())
-	assert.Equal(t, renameSeq, gapEvt.GetLayoutEvents().GetGap().GetResumeAfterSequence())
-
-	// After the gap frame advances the cursor to renameSeq, the remaining record (delSeq = delete) arrives.
-	postGapEvt := readWatchUserEvent(t, ctx, gapConn)
-	require.NotNil(t, postGapEvt.GetLayoutEvents())
-	require.Len(t, postGapEvt.GetLayoutEvents().GetRecords(), 1)
-	assert.Equal(t, delSeq, postGapEvt.GetLayoutEvents().GetRecords()[0].GetSequence())
-}
-
-func TestUserEventsHandler_WorkersAndLayoutJournalMultiplexed(t *testing.T) {
-	t.Parallel()
-
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "mux-ws-owner")
-	owner := userid.MustNew(user.ID)
-	wsOnlyBearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
-	bothBearer := newScopedAPIBearer(t, st, user.ID, "workspace:read worker:read")
-
-	registry := newLayoutTestRegistry(t, st, nil)
-
-	wsSvc := service.NewWorkspaceService(st, registry, nil)
-	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
-	defer cancel()
-	authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
-
-	created, err := wsSvc.CreateWorkspace(authedCtx, &leapmuxv1.CreateWorkspaceRequest{Title: "Mux"})
-	require.NoError(t, err)
-	wsID := created.GetWorkspaceId()
-
-	// Explicit workers + layout_journal requires BOTH workspace:read AND worker:read.
-	wsOnlySrv := httptest.NewServer(service.NewUserEventsHandler(
-		st, hubtestutil.TestSecretHasher(), registry, wsOnlyBearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-	).WithTokenValidator(wsOnlyBearer.tv))
-	t.Cleanup(wsOnlySrv.Close)
-
-	muxOpts := channelwire.UserEventsOptions{
-		Topics: []leapmuxv1.UserEventTopic{
-			leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS,
-			leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL,
-		},
-		LayoutWorkspaceID: wsID,
-	}
-	muxURL, err := channelwire.UserEventsURL(wsOnlySrv.URL, muxOpts)
-	require.NoError(t, err)
-	_, resp, err := websocket.Dial(ctx, muxURL, &websocket.DialOptions{
-		Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay},
-		HTTPHeader:   wsOnlyBearer.authHeader(),
-	})
-	require.Error(t, err)
-	require.NotNil(t, resp)
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-
-	// With both scopes, one WebSocket multiplexes both topics and stays open for workers even after workspace End.
-	srv := httptest.NewServer(service.NewUserEventsHandler(
-		st, hubtestutil.TestSecretHasher(), registry, bothBearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-	).WithTokenValidator(bothBearer.tv))
-	t.Cleanup(srv.Close)
-
-	conn := dialUserEvents(t, ctx, srv.URL, bothBearer, muxOpts)
-
-	// Initial layout cursor frame arrives first.
-	initEvt := readWatchUserEvent(t, ctx, conn)
-	require.NotNil(t, initEvt.GetLayoutEvents())
-
-	// Worker change arrives on the same WebSocket.
-	registry.BroadcastWorkersChanged(user.ID)
-	workerEvt := readWatchUserEvent(t, ctx, conn)
-	require.NotNil(t, workerEvt.GetWorkersChanged())
-
-	// Workspace delete produces delete record + End frame, but does NOT close the WS because workers is still subscribed.
-	_, err = wsSvc.DeleteWorkspace(authedCtx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: wsID})
-	require.NoError(t, err)
-
-	delEvt := readWatchUserEvent(t, ctx, conn)
-	require.NotNil(t, delEvt.GetLayoutEvents())
-	require.Len(t, delEvt.GetLayoutEvents().GetRecords(), 1)
-	assert.Equal(t, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_DELETE,
-		delEvt.GetLayoutEvents().GetRecords()[0].GetFact().GetWorkspace().GetOperation())
-
-	endEvt := readWatchUserEvent(t, ctx, conn)
-	require.NotNil(t, endEvt.GetLayoutEvents().GetEnd())
-
-	// WorkersChanged still arrives after layout_journal ended.
-	registry.BroadcastWorkersChanged(user.ID)
-	workerEvtAfterEnd := readWatchUserEvent(t, ctx, conn)
-	require.NotNil(t, workerEvtAfterEnd.GetWorkersChanged())
-}
-
-func TestUserEventsHandler_RejectsInvalidTopicsAndLayoutCursor(t *testing.T) {
-	t.Parallel()
-
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "bad-query-owner")
-	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read worker:read")
-
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(want, newMemJournal(), allowAllAuth{}, nil, time.Now)
-		if err := mgr.Bootstrap(ctx); err != nil {
-			return nil, err
-		}
-		return mgr, nil
-	}, nil, crdt.WithManagerIdleTTL(0))
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
 
 	handler := service.NewUserEventsHandler(
-		st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-	).WithTokenValidator(bearer.tv)
-
-	for _, tc := range []struct {
-		name  string
-		query string
-	}{
-		{"unknown topic", "topics=bogus"},
-		{"invalid base64 layout cursor", "topics=layout_journal&layout_after_cursor=***invalid***"},
-		{"layout workspace without layout topic", "topics=workers&layout_workspace_id=ws-1"},
-		{"resume cursor without crdt topic", "topics=workers&resume_after_hlc=100.0.c&resume_epoch=1"},
-		{"workspace_ids without crdt topic (layout_journal)", "topics=layout_journal&workspace_ids=ws-1"},
-		{"workspace_ids without crdt topic (workers)", "topics=workers&workspace_ids=ws-1"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "http://example.test/ws/userevents?"+tc.query, nil)
-			req.Header = bearer.authHeader()
-			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
-			assert.Equal(t, http.StatusBadRequest, rec.Code)
-		})
-	}
-}
-
-func TestUserEventsHandler_EnforcesAuthorizationBeforeQueryValidationAndMetrics(t *testing.T) {
-	// Not parallel: reads process-global UserEventsSubscribeTotal.
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "authz-before-query-owner")
-	noTopicScopeBearer := newScopedAPIBearer(t, st, user.ID, "account:read")
-	workerOnlyBearer := newScopedAPIBearer(t, st, user.ID, "worker:read")
-
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(want, newMemJournal(), allowAllAuth{}, nil, time.Now)
-		return mgr, mgr.Bootstrap(ctx)
-	}, nil, crdt.WithManagerIdleTTL(0))
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-	for _, tc := range []struct {
-		name   string
-		bearer testBearer
-		query  string
-	}{
-		{
-			name:   "token without topic scopes and bogus topic gets 403",
-			bearer: noTopicScopeBearer,
-			query:  "topics=bogus",
-		},
-		{
-			name:   "token without topic scopes and bad resume cursor gets 403",
-			bearer: noTopicScopeBearer,
-			query:  "resume_after_hlc=bad",
-		},
-		{
-			name:   "worker:read-only token requesting crdt with bad resume cursor gets 403",
-			bearer: workerOnlyBearer,
-			query:  "topics=crdt&resume_after_hlc=bad",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			handler := service.NewUserEventsHandler(
-				st, hubtestutil.TestSecretHasher(), registry, tc.bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-			).WithTokenValidator(tc.bearer.tv)
-
-			before := testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("invalid", "invalid"))
-			req := httptest.NewRequest(http.MethodGet, "http://example.test/ws/userevents?"+tc.query, nil)
-			req.Header = tc.bearer.authHeader()
-			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
-
-			assert.Equal(t, http.StatusForbidden, rec.Code)
-			assert.Equal(t, before, testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("invalid", "invalid")),
-				"pre-subscribe 403 refusals must not increment UserEventsSubscribeTotal")
-		})
-	}
-}
-
-func TestUserEventsHandler_CountsLightweightConnectsAndRefusals(t *testing.T) {
-	// Not parallel: reads process-global UserEventsSubscribeTotal.
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "lightweight-metrics-owner")
-	bearer := newScopedAPIBearer(t, st, user.ID, "worker:read")
-	bearer.sessionCache.SetMaxConnectionsPerUser(1)
-
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(want, newMemJournal(), allowAllAuth{}, nil, time.Now)
-		return mgr, mgr.Bootstrap(ctx)
-	}, nil, crdt.WithManagerIdleTTL(0))
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-	baseHandler := service.NewUserEventsHandler(
-		st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-	).WithTokenValidator(bearer.tv)
-	servedCh := make(chan struct{}, 4)
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer func() { servedCh <- struct{}{} }()
-		baseHandler.ServeHTTP(w, r)
-	})
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
-
-	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
-	defer cancel()
-
-	lightweightBefore := testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("lightweight", "no_crdt"))
-	invalidBefore := testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("invalid", "invalid"))
-
-	// 1. Established lightweight connect counts under {lightweight, no_crdt}.
-	first := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS},
-	})
-	registry.BroadcastWorkersChanged(user.ID)
-	require.NotNil(t, readWatchUserEvent(t, ctx, first).GetWorkersChanged())
-	assert.Equal(t, lightweightBefore+1, testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("lightweight", "no_crdt")))
-
-	// 2. Lease refusal on a second lightweight connect counts under {invalid, invalid}.
-	second := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS},
-	})
-	_, err := channelwire.ReadFramedBytes(ctx, second)
-	require.Error(t, err)
-	assert.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(err))
-	select {
-	case <-servedCh:
-	case <-ctx.Done():
-		t.Fatal("refused lightweight ServeHTTP did not return")
-	}
-	assert.Equal(t, invalidBefore+1, testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("invalid", "invalid")))
-
-	// 3. Failed WebSocket upgrade on a lightweight route counts under {invalid, invalid}.
-	req := httptest.NewRequest(http.MethodGet, "http://example.test/ws/userevents?topics=workers", nil)
-	req.Header = bearer.authHeader()
-	rec := httptest.NewRecorder()
-	baseHandler.ServeHTTP(rec, req)
-	assert.Equal(t, invalidBefore+2, testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("invalid", "invalid")))
-}
-
-func TestUserEventsHandler_CRDTAndLayoutJournalMultiplexed(t *testing.T) {
-	t.Parallel()
-
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "crdt-layout-mux-owner")
-	owner := userid.MustNew(user.ID)
-	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
-
-	registry := newLayoutTestRegistry(t, st, nil)
-
-	wsSvc := service.NewWorkspaceService(st, registry, nil)
-	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
-	defer cancel()
-	authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
-
-	t.Run("streams initial layout cursor and live layout records alongside CRDT bootstrap and batches", func(t *testing.T) {
-		handler := service.NewUserEventsHandler(
-			st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-		).WithTokenValidator(bearer.tv)
-		srv := httptest.NewServer(handler)
-		t.Cleanup(srv.Close)
-
-		conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-			Topics: []leapmuxv1.UserEventTopic{
-				leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_CRDT,
-				leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL,
-			},
-		})
-
-		// CRDT bootstrap always arrives before pumpLayoutJournal starts.
-		firstEvt := readWatchUserEvent(t, ctx, conn)
-		require.NotNil(t, firstEvt.GetInitial(), "combined crdt+layout_journal must send UserMaterialized first")
-
-		// Initial layout cursor arrives next with no records.
-		layoutInit := readWatchUserEvent(t, ctx, conn)
-		require.NotNil(t, layoutInit.GetLayoutEvents())
-		require.NotEmpty(t, layoutInit.GetLayoutEvents().GetCursor())
-		assert.Empty(t, layoutInit.GetLayoutEvents().GetRecords())
-
-		// A workspace creation produces both a CRDT batch and a live layout journal record on the same WebSocket.
-		created, err := wsSvc.CreateWorkspace(authedCtx, &leapmuxv1.CreateWorkspaceRequest{Title: "Combined"})
-		require.NoError(t, err)
-
-		var gotCRDTBatch, gotLayoutCreate bool
-		for !gotCRDTBatch || !gotLayoutCreate {
-			evt := readWatchUserEvent(t, ctx, conn)
-			if evt.GetBatch() != nil {
-				gotCRDTBatch = true
-			}
-			if le := evt.GetLayoutEvents(); le != nil {
-				for _, rec := range le.GetRecords() {
-					wsChange := rec.GetFact().GetWorkspace()
-					if wsChange != nil &&
-						wsChange.GetWorkspaceId() == created.GetWorkspaceId() &&
-						wsChange.GetOperation() == leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE &&
-						wsChange.GetTitle() == "Combined" {
-						gotLayoutCreate = true
-					}
-				}
-			}
-		}
-		assert.True(t, gotCRDTBatch)
-		assert.True(t, gotLayoutCreate)
-	})
-
-	t.Run("layout error closes combined socket with StatusPolicyViolation and tears down cleanly", func(t *testing.T) {
-		pool := sendq.NewMaxBytesPoolForTest()
-		handler, served := servedOnce(service.NewUserEventsHandler(
-			st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, pool,
-		).WithTokenValidator(bearer.tv))
-		srv := httptest.NewServer(handler)
-		t.Cleanup(srv.Close)
-
-		conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-			Topics: []leapmuxv1.UserEventTopic{
-				leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_CRDT,
-				leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL,
-			},
-			LayoutWorkspaceID: "ws-does-not-exist",
-		})
-
-		// CRDT bootstrap is written before pumpLayoutJournal runs; the layout error closes the socket next.
-		firstEvt := readWatchUserEvent(t, ctx, conn)
-		require.NotNil(t, firstEvt.GetInitial())
-
-		_, err := channelwire.ReadFramedBytes(ctx, conn)
-		require.Error(t, err)
-		assert.Equal(t, websocket.StatusPolicyViolation, websocket.CloseStatus(err))
-
-		select {
-		case <-served:
-		case <-ctx.Done():
-			t.Fatal("ServeHTTP did not exit after pumpLayoutJournal closed on error")
-		}
-		assert.Zero(t, pool.Used(), "CRDT queue bytes must return to the pool after layout-error teardown")
-		assert.Zero(t, pool.Members(), "CRDT subscriber queue must detach from the pool after layout-error teardown")
-	})
-}
-
-func TestUserEventsHandler_LightweightArmsKeepaliveImmediately(t *testing.T) {
-	t.Parallel()
-
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "lightweight-keepalive-owner")
-	bearer := newScopedAPIBearer(t, st, user.ID, "worker:read")
-	registry := newLayoutTestRegistry(t, st, nil)
-
-	ticks := make(chan time.Time)
-	handler, served := servedOnce(service.NewUserEventsHandler(
-		st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-	).WithTokenValidator(bearer.tv).WithForcedKeepaliveProbesForTest(ticks, 10*time.Second))
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
-
-	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
-	defer cancel()
-
-	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS},
-	})
-
-	// Keep the client read loop active so coder/websocket processes pings and replies with pongs.
-	readDone := make(chan struct{})
-	go func() {
-		defer close(readDone)
-		for {
-			if _, err := channelwire.ReadFramedBytes(ctx, conn); err != nil {
-				return
-			}
-		}
-	}()
-
-	// Two ticks confirm the probe loop starts immediately and receives the pong from the first probe.
-	for i := range 2 {
-		select {
-		case ticks <- time.Now():
-		case <-served:
-			t.Fatalf("lightweight keepalive closed the connection at probe %d", i)
-		case <-ctx.Done():
-			t.Fatalf("lightweight connection did not accept keepalive tick %d", i)
-		}
-	}
-
-	require.NoError(t, conn.Close(websocket.StatusNormalClosure, ""))
-	select {
-	case <-served:
-	case <-ctx.Done():
-		t.Fatal("ServeHTTP did not exit after lightweight client close")
-	}
-	<-readDone
-}
-
-func TestUserEventsHandler_LayoutJournalRejectsInvalidWorkspaceAndCursor(t *testing.T) {
-	t.Parallel()
-
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "layout-reject-owner")
-	owner := userid.MustNew(user.ID)
-	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
-
-	registry := newLayoutTestRegistry(t, st, nil)
-
-	wsSvc := service.NewWorkspaceService(st, registry, nil)
-	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
-	defer cancel()
-	authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
-
-	wsA, err := wsSvc.CreateWorkspace(authedCtx, &leapmuxv1.CreateWorkspaceRequest{Title: "Scope A"})
-	require.NoError(t, err)
-	wsB, err := wsSvc.CreateWorkspace(authedCtx, &leapmuxv1.CreateWorkspaceRequest{Title: "Scope B"})
-	require.NoError(t, err)
-
-	scopeACursorResp, err := wsSvc.ReadLayoutEvents(authedCtx, &leapmuxv1.ReadLayoutEventsRequest{
-		WorkspaceId: wsA.GetWorkspaceId(),
-	})
-	require.NoError(t, err)
-	validScopeACursor := scopeACursorResp.GetCursor()
-	require.NotEmpty(t, validScopeACursor)
-
-	tamperedSigCursor := append([]byte(nil), validScopeACursor...)
-	tamperedSigCursor[len(tamperedSigCursor)-1] ^= 0xff
-
-	handler := service.NewUserEventsHandler(
-		st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
 	).WithTokenValidator(bearer.tv)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	for _, tc := range []struct {
-		name     string
-		opts     channelwire.UserEventsOptions
-		wantCode string
-	}{
-		{
-			name: "nonexistent layout_workspace_id",
-			opts: channelwire.UserEventsOptions{
-				Topics:            []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL},
-				LayoutWorkspaceID: "ws-nonexistent",
-			},
-			wantCode: connect.CodeNotFound.String(),
-		},
-		{
-			name: "valid-base64 invalid-signature layout_after_cursor",
-			opts: channelwire.UserEventsOptions{
-				Topics:            []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL},
-				LayoutWorkspaceID: wsA.GetWorkspaceId(),
-				LayoutAfterCursor: tamperedSigCursor,
-			},
-			wantCode: connect.CodeFailedPrecondition.String(),
-		},
-		{
-			name: "valid-base64 wrong-scope layout_after_cursor",
-			opts: channelwire.UserEventsOptions{
-				Topics:            []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL},
-				LayoutWorkspaceID: wsB.GetWorkspaceId(),
-				LayoutAfterCursor: validScopeACursor,
-			},
-			wantCode: connect.CodeFailedPrecondition.String(),
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			conn := dialUserEvents(t, ctx, srv.URL, bearer, tc.opts)
-
-			_, err := channelwire.ReadFramedBytes(ctx, conn)
-			require.Error(t, err)
-			var closeErr websocket.CloseError
-			require.ErrorAs(t, err, &closeErr)
-			assert.Equal(t, websocket.StatusPolicyViolation, closeErr.Code)
-			gotCode, gotMsg, ok := channelwire.ParseUserEventsPolicyCloseReason(closeErr.Reason)
-			require.True(t, ok, "policy close reason must carry structured connect code: %q", closeErr.Reason)
-			assert.Equal(t, tc.wantCode, gotCode)
-			assert.NotEmpty(t, gotMsg)
-		})
-	}
-}
-
-func TestUserEventsHandler_LightweightLifecycleDrainDeliversWorkersAndEvents(t *testing.T) {
-	t.Parallel()
-
-	t.Run("drains pending offline mutation while still delivering workers_changed", func(t *testing.T) {
-		t.Parallel()
-		st := hubtestutil.OpenTestStore(t)
-		user := storetest.SeedUser(t, st, "lightweight-drain-owner")
-		owner := userid.MustNew(user.ID)
-		wsID := storetest.SeedWorkspace(t, st, user.ID, "Before")
-		bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read worker:read")
-
-		ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
-		defer cancel()
-		authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
-
-		// Write an initial cursor and an offline workspace rename so lifecycle_outbox has a pending row.
-		offline := service.NewWorkspaceService(st, nil, nil)
-		start, err := offline.ReadLayoutEvents(authedCtx, &leapmuxv1.ReadLayoutEventsRequest{WorkspaceId: wsID})
-		require.NoError(t, err)
-		_, err = offline.RenameWorkspace(authedCtx, &leapmuxv1.RenameWorkspaceRequest{
-			WorkspaceId: wsID,
-			Title:       "Drained Title",
-		})
-		require.NoError(t, err)
-
-		entered := make(chan struct{})
-		release := make(chan struct{})
-		var enterOnce, releaseOnce sync.Once
-		unblock := func() { releaseOnce.Do(func() { close(release) }) }
-		t.Cleanup(unblock)
-
-		registry := crdt.NewRegistry(func(bootCtx context.Context, want userid.UserID) (*crdt.Manager, error) {
-			enterOnce.Do(func() { close(entered) })
-			select {
-			case <-release:
-			case <-bootCtx.Done():
-				return nil, bootCtx.Err()
-			}
-			mgr := crdt.NewManager(want, service.NewCRDTJournal(st), service.NewCRDTAuthChecker(st), nil, time.Now)
-			if err := mgr.Bootstrap(bootCtx); err != nil {
-				return nil, err
-			}
-			return mgr, nil
-		}, nil, crdt.WithManagerIdleTTL(0), crdt.WithLifecycleOutbox(service.NewLifecycleOutboxReader(st)))
-		t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-		handler := service.NewUserEventsHandler(
-			st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-		).WithTokenValidator(bearer.tv)
-		srv := httptest.NewServer(handler)
-		t.Cleanup(srv.Close)
-
-		conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-			Topics: []leapmuxv1.UserEventTopic{
-				leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS,
-				leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL,
-			},
-			LayoutWorkspaceID: wsID,
-			LayoutAfterCursor: start.GetCursor(),
-		})
-
-		// Wait until pumpLayoutJournal starts the lifecycle drain and blocks on it.
-		select {
-		case <-entered:
-		case <-ctx.Done():
-			t.Fatal("pumpLayoutJournal did not start the pending lifecycle drain")
-		}
-
-		// BroadcastWorkersChanged must still be delivered while waiting for the drain to finish.
-		registry.BroadcastWorkersChanged(user.ID)
-		workerEvt := readWatchUserEvent(t, ctx, conn)
-		require.NotNil(t, workerEvt.GetWorkersChanged(), "workers_changed must arrive during an active lifecycle drain")
-
-		// Release the drain and verify the drained offline rename arrives as a layout record.
-		unblock()
-		layoutEvt := readWatchUserEvent(t, ctx, conn)
-		require.NotNil(t, layoutEvt.GetLayoutEvents())
-		require.Len(t, layoutEvt.GetLayoutEvents().GetRecords(), 1)
-		wsChange := layoutEvt.GetLayoutEvents().GetRecords()[0].GetFact().GetWorkspace()
-		require.NotNil(t, wsChange)
-		assert.Equal(t, leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME, wsChange.GetOperation())
-		assert.Equal(t, "Drained Title", wsChange.GetTitle())
-	})
-
-	t.Run("closes with StatusTryAgainLater when pending lifecycle drain fails", func(t *testing.T) {
-		t.Parallel()
-		st := hubtestutil.OpenTestStore(t)
-		user := storetest.SeedUser(t, st, "lightweight-drain-err-owner")
-		owner := userid.MustNew(user.ID)
-		wsID := storetest.SeedWorkspace(t, st, user.ID, "Before")
-		bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
-
-		ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
-		defer cancel()
-		authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
-
-		offline := service.NewWorkspaceService(st, nil, nil)
-		start, err := offline.ReadLayoutEvents(authedCtx, &leapmuxv1.ReadLayoutEventsRequest{WorkspaceId: wsID})
-		require.NoError(t, err)
-		_, err = offline.RenameWorkspace(authedCtx, &leapmuxv1.RenameWorkspaceRequest{
-			WorkspaceId: wsID,
-			Title:       "Unreachable Title",
-		})
-		require.NoError(t, err)
-
-		registry := crdt.NewRegistry(func(context.Context, userid.UserID) (*crdt.Manager, error) {
-			return nil, errors.New("manager bootstrap unavailable")
-		}, nil, crdt.WithManagerIdleTTL(0), crdt.WithLifecycleOutbox(service.NewLifecycleOutboxReader(st)))
-		t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-		handler := service.NewUserEventsHandler(
-			st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-		).WithTokenValidator(bearer.tv)
-		srv := httptest.NewServer(handler)
-		t.Cleanup(srv.Close)
-
-		conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-			Topics:            []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL},
-			LayoutWorkspaceID: wsID,
-			LayoutAfterCursor: start.GetCursor(),
-		})
-
-		_, err = channelwire.ReadFramedBytes(ctx, conn)
-		require.Error(t, err)
-		assert.Equal(t, websocket.StatusTryAgainLater, websocket.CloseStatus(err))
-	})
-
-	t.Run("committed layout page followed by failing pending lifecycle drain closes with StatusTryAgainLater instead of hanging", func(t *testing.T) {
-		t.Parallel()
-		st := hubtestutil.OpenTestStore(t)
-		user := storetest.SeedUser(t, st, "committed-drain-err-owner")
-		owner := userid.MustNew(user.ID)
-		wsID := storetest.SeedWorkspace(t, st, user.ID, "Before")
-		bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
-
-		ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
-		defer cancel()
-		authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
-
-		offline := service.NewWorkspaceService(st, nil, nil)
-		start, err := offline.ReadLayoutEvents(authedCtx, &leapmuxv1.ReadLayoutEventsRequest{WorkspaceId: wsID})
-		require.NoError(t, err)
-
-		// Append a committed layout fact AND enqueue a pending lifecycle outbox row.
-		committedFact, err := proto.Marshal(&leapmuxv1.LayoutEventFact{
-			Event: &leapmuxv1.LayoutEventFact_Workspace{
-				Workspace: &leapmuxv1.LayoutWorkspaceChange{
-					WorkspaceId: wsID,
-					Operation:   leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME,
-					Title:       "CommittedPage",
-				},
-			},
-		})
-		require.NoError(t, err)
-		require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
-			_, appendErr := tx.LayoutEvents().Append(ctx, store.AppendLayoutEventsParams{
-				Owner:              owner,
-				ObservedUnixMillis: time.Now().UnixMilli(),
-				Facts:              [][]byte{committedFact},
-			})
-			return appendErr
-		}))
-		_, err = offline.RenameWorkspace(authedCtx, &leapmuxv1.RenameWorkspaceRequest{
-			WorkspaceId: wsID,
-			Title:       "PendingDrainTitle",
-		})
-		require.NoError(t, err)
-
-		registry := crdt.NewRegistry(func(context.Context, userid.UserID) (*crdt.Manager, error) {
-			return nil, errors.New("manager bootstrap unavailable")
-		}, nil, crdt.WithManagerIdleTTL(0), crdt.WithLifecycleOutbox(service.NewLifecycleOutboxReader(st)))
-		t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-		handler := service.NewUserEventsHandler(
-			st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-		).WithTokenValidator(bearer.tv)
-		srv := httptest.NewServer(handler)
-		t.Cleanup(srv.Close)
-
-		conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-			Topics:            []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL},
-			LayoutWorkspaceID: wsID,
-			LayoutAfterCursor: start.GetCursor(),
-		})
-
-		// First the committed page must still be delivered.
-		pageEvt := readWatchUserEvent(t, ctx, conn)
-		require.NotNil(t, pageEvt.GetLayoutEvents())
-		require.Len(t, pageEvt.GetLayoutEvents().GetRecords(), 1)
-		assert.Equal(t, "CommittedPage", pageEvt.GetLayoutEvents().GetRecords()[0].GetFact().GetWorkspace().GetTitle())
-
-		// At the tail, the failing pending lifecycle drain closes the socket with StatusTryAgainLater.
-		_, err = channelwire.ReadFramedBytes(ctx, conn)
-		require.Error(t, err)
-		assert.Equal(t, websocket.StatusTryAgainLater, websocket.CloseStatus(err))
-	})
-
-	t.Run("canceled context during layout read does not close with StatusTryAgainLater", func(t *testing.T) {
-		t.Parallel()
-		st := hubtestutil.OpenTestStore(t)
-		user := storetest.SeedUser(t, st, "canceled-layout-read-owner")
-		owner := userid.MustNew(user.ID)
-		wsID := storetest.SeedWorkspace(t, st, user.ID, "Before")
-		bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
-
-		ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
-		defer cancel()
-		authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
-
-		offline := service.NewWorkspaceService(st, nil, nil)
-		start, err := offline.ReadLayoutEvents(authedCtx, &leapmuxv1.ReadLayoutEventsRequest{WorkspaceId: wsID})
-		require.NoError(t, err)
-		_, err = offline.RenameWorkspace(authedCtx, &leapmuxv1.RenameWorkspaceRequest{
-			WorkspaceId: wsID,
-			Title:       "BlockedDrain",
-		})
-		require.NoError(t, err)
-
-		entered := make(chan struct{})
-		release := make(chan struct{})
-		var enterOnce, releaseOnce sync.Once
-		unblock := func() { releaseOnce.Do(func() { close(release) }) }
-		t.Cleanup(unblock)
-
-		registry := crdt.NewRegistry(func(bootCtx context.Context, want userid.UserID) (*crdt.Manager, error) {
-			enterOnce.Do(func() { close(entered) })
-			select {
-			case <-release:
-			case <-bootCtx.Done():
-				return nil, bootCtx.Err()
-			}
-			mgr := crdt.NewManager(want, service.NewCRDTJournal(st), service.NewCRDTAuthChecker(st), nil, time.Now)
-			return mgr, mgr.Bootstrap(bootCtx)
-		}, nil, crdt.WithManagerIdleTTL(0), crdt.WithLifecycleOutbox(service.NewLifecycleOutboxReader(st)))
-		t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-		handler, served := servedOnce(service.NewUserEventsHandler(
-			st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-		).WithTokenValidator(bearer.tv))
-		srv := httptest.NewServer(handler)
-		t.Cleanup(srv.Close)
-
-		conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
-			Topics:            []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL},
-			LayoutWorkspaceID: wsID,
-			LayoutAfterCursor: start.GetCursor(),
-		})
-
-		select {
-		case <-entered:
-		case <-ctx.Done():
-			t.Fatal("pumpLayoutJournal did not enter blocked lifecycle drain")
-		}
-
-		// Evicting the bearer cancels the connection context while readLayoutEventPageWithDrain is blocked.
-		bearer.sessionCache.EvictBearer(auth.NewBearerRef(auth.BearerKindAPI, bearer.tokenID))
-
-		_, err = channelwire.ReadFramedBytes(ctx, conn)
-		require.Error(t, err)
-		assert.NotErrorIs(t, err, context.DeadlineExceeded)
-		assert.NotEqual(t, websocket.StatusTryAgainLater, websocket.CloseStatus(err),
-			"context cancellation during layout read must not close with StatusTryAgainLater")
-
-		select {
-		case <-served:
-		case <-ctx.Done():
-			t.Fatal("ServeHTTP did not exit after connection context cancellation")
-		}
-	})
-}
-
-func TestUserEventsHandler_LayoutJournalMultiPageCatchUp(t *testing.T) {
-	t.Parallel()
-
-	st := hubtestutil.OpenTestStore(t)
-	user := storetest.SeedUser(t, st, "layout-multipage-owner")
-	owner := userid.MustNew(user.ID)
-	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
-	registry := newLayoutTestRegistry(t, st, nil)
-
 	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
-	authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
-
-	wsSvc := service.NewWorkspaceService(st, registry, nil)
-	start, err := wsSvc.ReadLayoutEvents(authedCtx, &leapmuxv1.ReadLayoutEventsRequest{})
-	require.NoError(t, err)
-	require.NotEmpty(t, start.GetCursor())
-
-	// Commit more than one page (> 128 events) without calling SignalLayoutEvents.
-	const totalEvents = 135
-	facts := make([][]byte, totalEvents)
-	for i := range totalEvents {
-		raw, marshalErr := proto.Marshal(&leapmuxv1.LayoutEventFact{
-			Event: &leapmuxv1.LayoutEventFact_Workspace{
-				Workspace: &leapmuxv1.LayoutWorkspaceChange{
-					WorkspaceId: "ws-multipage",
-					Operation:   leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_RENAME,
-					Title:       fmt.Sprintf("Title-%03d", i+1),
-				},
-			},
-		})
-		require.NoError(t, marshalErr)
-		facts[i] = raw
-	}
-	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
-		_, appendErr := tx.LayoutEvents().Append(ctx, store.AppendLayoutEventsParams{
-			Owner:              owner,
-			ObservedUnixMillis: time.Now().UnixMilli(),
-			Facts:              facts,
-		})
-		return appendErr
-	}))
-
-	handler := service.NewUserEventsHandler(
-		st, hubtestutil.TestSecretHasher(), registry, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
-	).WithTokenValidator(bearer.tv)
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
-
-	// Dial with the saved cursor. Because registry is non-nil, the pump has no
-	// polling ticker and advances past page 1 only when caughtUp returns false.
 	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
 		Topics:            []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL},
+		LayoutWorkspaceID: wsID,
 		LayoutAfterCursor: start.GetCursor(),
 	})
 
-	var (
-		pages     []*leapmuxv1.ReadLayoutEventsResponse
-		delivered []*leapmuxv1.LayoutEventRecord
+	_, err = wsSvc.RenameWorkspace(ownerCtx, &leapmuxv1.RenameWorkspaceRequest{WorkspaceId: wsID, Title: "Renamed"})
+	require.NoError(t, err)
+
+	evt := readWatchUserEvent(t, ctx, conn)
+	require.NotNil(t, evt.GetLayoutEvents())
+	require.Len(t, evt.GetLayoutEvents().GetRecords(), 1)
+	assert.Equal(t, "Renamed", evt.GetLayoutEvents().GetRecords()[0].GetFact().GetWorkspace().GetTitle())
+}
+
+func TestUserEventsHandler_LayoutJournalTopicClosesOnWorkspaceEnd(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	user := storetest.SeedUser(t, st, "journal-end-owner")
+	ownerUID := userid.MustNew(user.ID)
+	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read worker:read")
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	wsSvc := service.NewWorkspaceService(st, nil).WithBroadcaster(broadcaster)
+	ownerCtx := auth.WithUser(t.Context(), &auth.UserInfo{ID: ownerUID})
+	created, err := wsSvc.CreateWorkspace(ownerCtx, &leapmuxv1.CreateWorkspaceRequest{Title: "Ephemeral"})
+	require.NoError(t, err)
+	wsID := created.GetWorkspaceId()
+	start, err := wsSvc.ReadLayoutEvents(ownerCtx, &leapmuxv1.ReadLayoutEventsRequest{WorkspaceId: wsID})
+	require.NoError(t, err)
+
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(bearer.tv).
+		WithWorkerSnapshotter(func(_ context.Context, _ userid.UserID) ([]*leapmuxv1.Worker, error) {
+			return []*leapmuxv1.Worker{{Id: "w-keepalive", Online: true}}, nil
+		})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	journalOnlyConn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
+		Topics:            []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL},
+		LayoutWorkspaceID: wsID,
+		LayoutAfterCursor: start.GetCursor(),
+	})
+	journalAndWorkersConn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
+		Topics: []leapmuxv1.UserEventTopic{
+			leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_LAYOUT_JOURNAL,
+			leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS,
+		},
+		LayoutWorkspaceID: wsID,
+		LayoutAfterCursor: start.GetCursor(),
+	})
+
+	_, err = wsSvc.DeleteWorkspace(ownerCtx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: wsID})
+	require.NoError(t, err)
+
+	readUntilEnd := func(conn *websocket.Conn) {
+		t.Helper()
+		for {
+			evt := readWatchUserEvent(t, ctx, conn)
+			if evt.GetLayoutEvents().GetEnd() != nil {
+				return
+			}
+		}
+	}
+
+	// Single-topic layout_journal stream writes the workspace End frame and
+	// then closes cleanly with StatusNormalClosure instead of hanging on syncCh.
+	readUntilEnd(journalOnlyConn)
+	closeCtx, closeCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer closeCancel()
+	_, err = channelwire.ReadFramedBytes(closeCtx, journalOnlyConn)
+	require.Error(t, err)
+	assert.Equal(t, websocket.StatusNormalClosure, websocket.CloseStatus(err))
+
+	// Multi-topic layout_journal+workers stream stays open after workspace End
+	// and continues delivering WorkersDelta frames.
+	readUntilEnd(journalAndWorkersConn)
+	broadcaster.Publish(ownerUID, syncbus.Notification{Rev: 99, Domains: syncbus.DomainWorkers})
+	workersEvt := readWatchUserEvent(t, ctx, journalAndWorkersConn)
+	require.NotNil(t, workersEvt.GetDelta().GetWorkers())
+	require.Len(t, workersEvt.GetDelta().GetWorkers().GetWorkers(), 1)
+	assert.Equal(t, "w-keepalive", workersEvt.GetDelta().GetWorkers().GetWorkers()[0].GetId())
+}
+
+func TestUserEventsHandler_RejectsInvalidTopicsAndEnforcesAuthBeforeValidation(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	user := storetest.SeedUser(t, st, "invalid-topics-owner")
+	fullBearer := newScopedAPIBearer(t, st, user.ID, "workspace:read worker:read")
+	noScopeBearer := newScopedAPIBearer(t, st, user.ID, "account:read")
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, fullBearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(fullBearer.tv)
+
+	// Invalid topic returns 400.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/ws/userevents?topics=bogus", nil)
+	req.Header = fullBearer.authHeader()
+	handler.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// layout_workspace_id without layout_journal topic returns 400.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/ws/userevents?topics=workers&layout_workspace_id=ws1", nil)
+	req.Header = fullBearer.authHeader()
+	handler.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+
+	// Missing required scope returns 403 even with invalid cursor param.
+	noScopeHandler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, noScopeBearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(noScopeBearer.tv)
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/ws/userevents?topics=layout_journal&layout_after_cursor=!!!", nil)
+	req.Header = noScopeBearer.authHeader()
+	noScopeHandler.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
+func TestUserEventsHandler_CountsLightweightConnectsAndRefusals(t *testing.T) {
+	st := hubtestutil.OpenTestStore(t)
+	user := storetest.SeedUser(t, st, "lw-metrics-owner")
+	bearer := newScopedAPIBearer(t, st, user.ID, "worker:read")
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(bearer.tv)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	beforeOK := testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("lightweight", "no_state"))
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
+		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS},
+	})
+	broadcaster.Publish(userid.MustNew(user.ID), syncbus.Notification{Rev: 1, Domains: syncbus.DomainWorkers})
+	evt := readWatchUserEvent(t, ctx, conn)
+	require.NotNil(t, evt.GetDelta().GetWorkers())
+	assert.Equal(t, beforeOK+1, testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("lightweight", "no_state")))
+}
+
+func TestUserEvents_ClientIDValidation(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	user := storetest.SeedUser(t, st, "client-id-validation-owner")
+	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(bearer.tv)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	invalidClientIDs := []struct {
+		name string
+		raw  string
+	}{
+		{name: "colon", raw: "tab-1:prefs"},
+		{name: "nul", raw: "tab-1%00bad"},
+		{name: "invalid_utf8", raw: "%FF%FE"},
+		{name: "too_long", raw: strings.Repeat("a", channelwire.MaxUserEventsClientIDBytes+1)},
+	}
+	for _, tc := range invalidClientIDs {
+		t.Run(tc.name, func(t *testing.T) {
+			wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + contracts.WSRouteUserEvents + "?" + contracts.WSParamClientID + "=" + tc.raw
+			_, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+				Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay},
+				HTTPHeader:   bearer.authHeader(),
+			})
+			require.Error(t, err)
+			require.NotNil(t, resp)
+			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		})
+	}
+}
+
+func TestUserEvents_UnifiedBootstrapAndCoalescedDeltas(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	user := storetest.SeedUser(t, st, "acct-sync-owner")
+	ownerUID := userid.MustNew(user.ID)
+	wsSvc := service.NewWorkspaceService(st, nil)
+	ws1Resp, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{Title: "Alpha"})
+	require.NoError(t, err)
+	ws2Resp, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{Title: "Beta"})
+	require.NoError(t, err)
+	ws1, ws2 := ws1Resp.GetWorkspaceId(), ws2Resp.GetWorkspaceId()
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	fullBearer := newScopedAPIBearer(t, st, user.ID, "workspace:read workspace:write account:read worker:read")
+	narrowBearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
+
+	var workerOnline atomic.Bool
+	workerOnline.Store(true)
+	workerID := id.Generate()
+	require.NoError(t, st.Workers().Create(ctx, store.CreateWorkerParams{
+		ID:            workerID,
+		AuthTokenHash: hubtestutil.TestSecretHasher().Hash(id.Generate()),
+		RegisteredBy:  ownerUID,
+		PublicKeys:    storetest.WorkerKeys(workerkeystest.SeededWorkerFill),
+	}))
+
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, fullBearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(fullBearer.tv).
+		WithWorkerSnapshotter(func(_ context.Context, uid userid.UserID) ([]*leapmuxv1.Worker, error) {
+			return []*leapmuxv1.Worker{{
+				Id:           workerID,
+				Online:       workerOnline.Load(),
+				RegisteredBy: uid.String(),
+			}}, nil
+		})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	// Full-scope subscriber with client_id receives unified UserSyncBootstrap.
+	conn := dialUserEvents(t, ctx, srv.URL, fullBearer, channelwire.UserEventsOptions{
+		ClientID: "tab-sync-1",
+	})
+	first := readWatchUserEvent(t, ctx, conn)
+	boot := first.GetBootstrap()
+	require.NotNil(t, boot)
+	assert.Equal(t, user.ID, boot.GetUserId())
+	require.NotNil(t, boot.GetLayout())
+	assert.Len(t, boot.GetLayout().GetWorkspaces(), 2)
+	require.NotNil(t, boot.GetWorkspaces())
+	assert.Len(t, boot.GetWorkspaces().GetWorkspaces(), 2)
+	require.NotNil(t, boot.GetSections())
+	assert.NotEmpty(t, boot.GetSections().GetSections())
+	require.NotNil(t, boot.GetUserSettings())
+	assert.NotEmpty(t, boot.GetUserSettings().GetValues())
+	require.NotNil(t, boot.GetWorkers())
+	require.Len(t, boot.GetWorkers().GetWorkers(), 1)
+	assert.True(t, boot.GetWorkers().GetWorkers()[0].GetOnline())
+
+	// Mutate sections with lane-scoped client_id and client_seq -> UserSyncDelta echoes ack.
+	secSvc := service.NewSectionService(st).WithBroadcaster(broadcaster)
+	_, err = secSvc.CreateSection(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateSectionRequest{
+		Name:      "Pinned",
+		Sidebar:   leapmuxv1.Sidebar_SIDEBAR_LEFT,
+		ClientId:  "tab-sync-1:sections",
+		ClientSeq: 4,
+	})
+	require.NoError(t, err)
+
+	deltaEvt := readWatchUserEvent(t, ctx, conn)
+	delta := deltaEvt.GetDelta()
+	require.NotNil(t, delta)
+	assert.Positive(t, delta.GetRev())
+	assert.Equal(t, uint64(4), delta.GetAckedClientSeqs()["sections"])
+	assert.Nil(t, delta.GetLayout(), "unchanged layout domain must be omitted")
+	assert.Nil(t, delta.GetWorkspaces(), "unchanged workspaces domain must be omitted")
+	require.NotNil(t, delta.GetSections())
+	assert.Nil(t, delta.GetUserSettings(), "unchanged settings domain must be omitted")
+	assert.Nil(t, delta.GetWorkers(), "unchanged workers domain must be omitted")
+
+	// Profile & AdminSettings notifications respect scope & IsAdmin.
+	broadcaster.Publish(ownerUID, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainProfile | syncbus.AccountDomainAdminSettings,
+	})
+	acctChanged := readWatchUserEvent(t, ctx, conn)
+	require.NotNil(t, acctChanged.GetAccountStateChanged())
+	assert.Equal(t, leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_PROFILE, acctChanged.GetAccountStateChanged().GetDomain())
+
+	// Narrow subscriber (workspace:read only, filtered to ws1) omits user_settings & workers and filters workspaces & layout.
+	narrowHandler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, narrowBearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(narrowBearer.tv)
+	narrowSrv := httptest.NewServer(narrowHandler)
+	t.Cleanup(narrowSrv.Close)
+
+	narrowConn := dialUserEvents(t, ctx, narrowSrv.URL, narrowBearer, channelwire.UserEventsOptions{
+		WorkspaceIDs: []string{ws1},
+	})
+	narrowBoot := readWatchUserEvent(t, ctx, narrowConn).GetBootstrap()
+	require.NotNil(t, narrowBoot)
+	require.NotNil(t, narrowBoot.GetLayout())
+	var narrowLayoutWS []string
+	for _, ws := range narrowBoot.GetLayout().GetWorkspaces() {
+		narrowLayoutWS = append(narrowLayoutWS, ws.GetWorkspaceId())
+	}
+	assert.Contains(t, narrowLayoutWS, ws1)
+	assert.NotContains(t, narrowLayoutWS, ws2)
+	require.NotNil(t, narrowBoot.GetWorkspaces())
+	require.Len(t, narrowBoot.GetWorkspaces().GetWorkspaces(), 1)
+	assert.Equal(t, ws1, narrowBoot.GetWorkspaces().GetWorkspaces()[0].GetId())
+	assert.Nil(t, narrowBoot.GetUserSettings(), "without account:read, user_settings must be omitted")
+	assert.Nil(t, narrowBoot.GetWorkers(), "without worker:read, workers must be omitted")
+}
+
+func TestUserEvents_LightweightWorkersTopicBroadcasterAndShutdown(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	user := storetest.SeedUser(t, st, "workers-broadcaster-owner")
+	ownerUID := userid.MustNew(user.ID)
+	bearer := newScopedAPIBearer(t, st, user.ID, "worker:read")
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(bearer.tv).
+		WithWorkerSnapshotter(func(_ context.Context, _ userid.UserID) ([]*leapmuxv1.Worker, error) {
+			return []*leapmuxv1.Worker{{Id: "w-1", Online: true}}, nil
+		})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
+		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS},
+	})
+
+	// Non-worker domains are ignored on topics=WORKERS.
+	broadcaster.Publish(ownerUID, syncbus.Notification{Rev: 1, Domains: syncbus.DomainSections})
+	// Worker domain delivers UserSyncDelta{Workers} without emitting a bootstrap frame.
+	broadcaster.Publish(ownerUID, syncbus.Notification{Rev: 2, Domains: syncbus.DomainWorkers})
+	evt := readWatchUserEvent(t, ctx, conn)
+	require.NotNil(t, evt.GetDelta())
+	require.NotNil(t, evt.GetDelta().GetWorkers())
+	require.Len(t, evt.GetDelta().GetWorkers().GetWorkers(), 1)
+	assert.Equal(t, "w-1", evt.GetDelta().GetWorkers().GetWorkers()[0].GetId())
+
+	// Closing broadcaster closes WebSocket with StatusNormalClosure and zero spurious frames.
+	broadcaster.Close()
+	_, err := channelwire.ReadFramedBytes(ctx, conn)
+	require.Error(t, err)
+	assert.Equal(t, websocket.StatusNormalClosure, websocket.CloseStatus(err))
+}
+
+// TestUserEvents_MultiHubSharedSQLSync verifies multi-Hub readiness: Hub 1
+// serves /ws/userevents while Hub 2 executes LayoutService.ExecuteLayoutCommands
+// against the same SQL store and SyncBroadcaster. Because neither Hub caches
+// mutable layout state in RAM, Hub 1 immediately streams the committed layout
+// delta and acked client_seq without any sticky-routing requirement.
+func TestUserEvents_MultiHubSharedSQLSync(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	user := storetest.SeedUser(t, st, "multihub-sync-owner")
+	ownerUID := userid.MustNew(user.ID)
+	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read workspace:write")
+
+	// Shared SyncBroadcaster (stands in for Redis Pub/Sub / Postgres LISTEN in multi-Hub).
+	sharedBroadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(sharedBroadcaster.Close)
+
+	// Hub 1: owns its own LayoutEngine and UserEventsHandler.
+	engine1 := layout.NewEngine(st, sharedBroadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine1.Close)
+	wsSvc1 := service.NewWorkspaceService(st, nil).WithBroadcaster(sharedBroadcaster)
+	created, err := wsSvc1.CreateWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{Title: "Shared WS"})
+	require.NoError(t, err)
+	wsID := created.GetWorkspaceId()
+	wsRow, err := st.Workspaces().GetByID(ctx, wsID)
+	require.NoError(t, err)
+
+	hub1Handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), sharedBroadcaster, engine1, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(bearer.tv)
+	hub1Srv := httptest.NewServer(hub1Handler)
+	t.Cleanup(hub1Srv.Close)
+
+	// Hub 2: completely separate LayoutEngine and LayoutService instance sharing only SQL + SyncBroadcaster.
+	engine2 := layout.NewEngine(st, sharedBroadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine2.Close)
+	hub2LayoutSvc := service.NewLayoutService(st, engine2, nil, nil)
+
+	// Client connects /ws/userevents to Hub 1.
+	conn := dialUserEvents(t, ctx, hub1Srv.URL, bearer, channelwire.UserEventsOptions{
+		ClientID: "browser-tab-1",
+	})
+	boot := readWatchUserEvent(t, ctx, conn).GetBootstrap()
+	require.NotNil(t, boot)
+	var bootRootKind leapmuxv1.NodeKind
+	for _, n := range boot.GetLayout().GetNodes() {
+		if n.GetNodeId() == wsRow.RootNodeID {
+			bootRootKind = n.GetKind()
+		}
+	}
+	require.Equal(t, leapmuxv1.NodeKind_NODE_KIND_LEAF, bootRootKind)
+
+	// Client sends SplitTile RPC to Hub 2 (non-sticky!).
+	execResp, err := hub2LayoutSvc.ExecuteLayoutCommands(
+		auth.WithUser(ctx, sessionCaller(user.ID)),
+		&leapmuxv1.ExecuteLayoutCommandsRequest{
+			ClientId: "browser-tab-1:layout",
+			Commands: []*leapmuxv1.LayoutCommandEnvelope{{
+				IdempotencyKey: "split-on-hub-2",
+				ClientSeq:      7,
+				Command: &leapmuxv1.LayoutCommand{
+					Kind: &leapmuxv1.LayoutCommand_SplitTile{
+						SplitTile: &leapmuxv1.SplitTileCommand{
+							TileId:    wsRow.RootNodeID,
+							Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL,
+							ChildAId:  "child-left",
+							ChildBId:  "child-right",
+							Ratios:    []float64{0.5, 0.5},
+						},
+					},
+				},
+			}},
+		},
 	)
-	for len(delivered) < totalEvents {
+	require.NoError(t, err)
+	require.Len(t, execResp.GetResults(), 1)
+	require.NotNil(t, execResp.GetResults()[0].GetCommitted())
+	assert.Equal(t, uint64(7), execResp.GetAckedClientSeq())
+
+	// Hub 1 immediately delivers the SQL-read UserSyncDelta with the split nodes and acked_client_seqs["layout"]=7!
+	deltaEvt := readWatchUserEvent(t, ctx, conn)
+	delta := deltaEvt.GetDelta()
+	require.NotNil(t, delta)
+	assert.Greater(t, delta.GetRev(), boot.GetRev())
+	assert.Equal(t, uint64(7), delta.GetAckedClientSeqs()["layout"])
+	require.NotNil(t, delta.GetLayout())
+	deltaNodes := make(map[string]*leapmuxv1.LayoutNodeRecord, len(delta.GetLayout().GetNodes()))
+	for _, n := range delta.GetLayout().GetNodes() {
+		deltaNodes[n.GetNodeId()] = n
+	}
+	assert.Equal(t, leapmuxv1.NodeKind_NODE_KIND_SPLIT, deltaNodes[wsRow.RootNodeID].GetKind())
+	assert.Contains(t, deltaNodes, "child-left")
+	assert.Contains(t, deltaNodes, "child-right")
+}
+
+func TestUserEvents_AccountSettingsAndSectionsSync(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	user := storetest.SeedUser(t, st, "acct-settings-sections-owner")
+	ownerUID := userid.MustNew(user.ID)
+	ownerCtx := auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID})
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	tv, sessionCache := newBearerValidator(t, st)
+	bearer := issueScopedAPIBearer(t, st, tv, sessionCache, user.ID, "workspace:read workspace:write account:read")
+
+	setMgr := servicetest.NewSettingsManager(t, st)
+	lifecycle := auth.NewCredentialLifecycleEffects(sessionCache, nil, nil)
+	userSvc := service.NewUserService(service.UserServiceDeps{
+		Store:       st,
+		Config:      &config.Config{},
+		Settings:    setMgr,
+		Lifecycle:   lifecycle,
+		Broadcaster: broadcaster,
+	})
+	secSvc := service.NewSectionService(st).WithBroadcaster(broadcaster)
+
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(tv)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	// Invalid client_id values on /ws/userevents return HTTP 400.
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{name: "colon", raw: "tabA:prefs"},
+		{name: "nul", raw: "tabA%00bad"},
+		{name: "invalid_utf8", raw: "%FF"},
+		{name: "too_long", raw: strings.Repeat("a", channelwire.MaxUserEventsClientIDBytes+1)},
+	} {
+		t.Run("ws_invalid_client_id_"+tc.name, func(t *testing.T) {
+			wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + contracts.WSRouteUserEvents + "?" + contracts.WSParamClientID + "=" + tc.raw
+			_, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+				Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay},
+				HTTPHeader:   bearer.authHeader(),
+			})
+			require.Error(t, err)
+			require.NotNil(t, resp)
+			assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		})
+	}
+
+	// Invalid client_id (>255 bytes, NUL, invalid UTF-8) and client_seq > math.MaxInt64
+	// are rejected with InvalidArgument across UserService and SectionService RPCs.
+	const overflowSeq = uint64(math.MaxInt64) + 1
+	invalidMeta := []struct {
+		name      string
+		clientID  string
+		clientSeq uint64
+	}{
+		{name: "too_long_client_id", clientID: strings.Repeat("x", 256), clientSeq: 1},
+		{name: "nul_client_id", clientID: "tabA\x00prefs", clientSeq: 1},
+		{name: "invalid_utf8_client_id", clientID: "tabA\xff", clientSeq: 1},
+		{name: "overflow_client_seq", clientID: "tabA:prefs", clientSeq: overflowSeq},
+	}
+	for _, tc := range invalidMeta {
+		_, err := userSvc.UpdateUserSetting(ownerCtx, &leapmuxv1.UpdateUserSettingRequest{
+			Key:         contracts.SettingKeyExpandAgentThoughts,
+			PartialJson: "true",
+			ClientId:    tc.clientID,
+			ClientSeq:   tc.clientSeq,
+		})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "UpdateUserSetting %s", tc.name)
+
+		_, err = userSvc.ResetUserSetting(ownerCtx, &leapmuxv1.ResetUserSettingRequest{
+			Key:       contracts.SettingKeyExpandAgentThoughts,
+			ClientId:  tc.clientID,
+			ClientSeq: tc.clientSeq,
+		})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "ResetUserSetting %s", tc.name)
+
+		_, err = secSvc.CreateSection(ownerCtx, &leapmuxv1.CreateSectionRequest{
+			Name:      "Rejected",
+			Sidebar:   leapmuxv1.Sidebar_SIDEBAR_LEFT,
+			ClientId:  tc.clientID,
+			ClientSeq: tc.clientSeq,
+		})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "CreateSection %s", tc.name)
+
+		_, err = secSvc.RenameSection(ownerCtx, &leapmuxv1.RenameSectionRequest{
+			SectionId: "nonexistent",
+			Name:      "Rejected",
+			ClientId:  tc.clientID,
+			ClientSeq: tc.clientSeq,
+		})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "RenameSection %s", tc.name)
+
+		_, err = secSvc.MoveSection(ownerCtx, &leapmuxv1.MoveSectionRequest{
+			SectionId: "nonexistent",
+			Sidebar:   leapmuxv1.Sidebar_SIDEBAR_RIGHT,
+			Position:  "m",
+			ClientId:  tc.clientID,
+			ClientSeq: tc.clientSeq,
+		})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "MoveSection %s", tc.name)
+
+		_, err = secSvc.DeleteSection(ownerCtx, &leapmuxv1.DeleteSectionRequest{
+			SectionId: "nonexistent",
+			ClientId:  tc.clientID,
+			ClientSeq: tc.clientSeq,
+		})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "DeleteSection %s", tc.name)
+	}
+
+	// Client A subscribes with client_id="tabA"; Client B subscribes with empty client_id.
+	// Read each opening bootstrap before dialing the next so a single-slot test
+	// bootstrapGate never rejects overlapping handshakes under load.
+	connA := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{ClientID: "tabA"})
+	bootA := readWatchUserEvent(t, ctx, connA).GetBootstrap()
+	require.NotNil(t, bootA)
+	connB := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{})
+	bootB := readWatchUserEvent(t, ctx, connB).GetBootstrap()
+	require.NotNil(t, bootB)
+	assert.Empty(t, bootB.GetAckedClientSeqs(), "empty WS client_id must skip prefix scan")
+
+	findSetting := func(values []*leapmuxv1.SettingValue, key string) *leapmuxv1.SettingValue {
+		for _, v := range values {
+			if v.GetKey() == key {
+				return v
+			}
+		}
+		return nil
+	}
+	findSection := func(secs []*leapmuxv1.Section, sectionID string) *leapmuxv1.Section {
+		for _, s := range secs {
+			if s.GetId() == sectionID {
+				return s
+			}
+		}
+		return nil
+	}
+
+	prevRev := bootA.GetRev()
+
+	// 1. UpdateUserSetting on lane "tabA:prefs" seq=2.
+	_, err := userSvc.UpdateUserSetting(ownerCtx, &leapmuxv1.UpdateUserSettingRequest{
+		Key:         contracts.SettingKeyExpandAgentThoughts,
+		PartialJson: "true",
+		ClientId:    "tabA:prefs",
+		ClientSeq:   2,
+	})
+	require.NoError(t, err)
+
+	deltaA := readWatchUserEvent(t, ctx, connA).GetDelta()
+	deltaB := readWatchUserEvent(t, ctx, connB).GetDelta()
+	require.NotNil(t, deltaA)
+	require.NotNil(t, deltaB)
+	assert.Greater(t, deltaA.GetRev(), prevRev)
+	assert.Equal(t, deltaA.GetRev(), deltaB.GetRev())
+	prevRev = deltaA.GetRev()
+	assert.Equal(t, map[string]uint64{"prefs": 2}, deltaA.GetAckedClientSeqs())
+	assert.Empty(t, deltaB.GetAckedClientSeqs(), "empty WS client_id must not receive acked_client_seqs")
+	valB := findSetting(deltaB.GetUserSettings().GetValues(), contracts.SettingKeyExpandAgentThoughts)
+	require.NotNil(t, valB)
+	assert.True(t, valB.GetCustomized())
+	assert.JSONEq(t, "true", valB.GetEffectiveJson())
+
+	// 2. CreateSection on independent lane "tabA:sections" seq=5.
+	createdSec, err := secSvc.CreateSection(ownerCtx, &leapmuxv1.CreateSectionRequest{
+		Name:      "Sprint",
+		Sidebar:   leapmuxv1.Sidebar_SIDEBAR_LEFT,
+		ClientId:  "tabA:sections",
+		ClientSeq: 5,
+	})
+	require.NoError(t, err)
+	secID := createdSec.GetSection().GetId()
+
+	deltaA = readWatchUserEvent(t, ctx, connA).GetDelta()
+	deltaB = readWatchUserEvent(t, ctx, connB).GetDelta()
+	require.NotNil(t, deltaA)
+	require.NotNil(t, deltaB)
+	assert.Greater(t, deltaA.GetRev(), prevRev)
+	prevRev = deltaA.GetRev()
+	assert.Equal(t, map[string]uint64{"prefs": 2, "sections": 5}, deltaA.GetAckedClientSeqs())
+	assert.Empty(t, deltaB.GetAckedClientSeqs())
+	gotSecB := findSection(deltaB.GetSections().GetSections(), secID)
+	require.NotNil(t, gotSecB)
+	assert.Equal(t, "Sprint", gotSecB.GetName())
+	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, gotSecB.GetSidebar())
+
+	// 3. RenameSection on lane "tabA:sections" seq=6.
+	_, err = secSvc.RenameSection(ownerCtx, &leapmuxv1.RenameSectionRequest{
+		SectionId: secID,
+		Name:      "Sprint Renamed",
+		ClientId:  "tabA:sections",
+		ClientSeq: 6,
+	})
+	require.NoError(t, err)
+
+	deltaA = readWatchUserEvent(t, ctx, connA).GetDelta()
+	deltaB = readWatchUserEvent(t, ctx, connB).GetDelta()
+	require.NotNil(t, deltaA)
+	require.NotNil(t, deltaB)
+	assert.Greater(t, deltaA.GetRev(), prevRev)
+	prevRev = deltaA.GetRev()
+	assert.Equal(t, map[string]uint64{"prefs": 2, "sections": 6}, deltaA.GetAckedClientSeqs())
+	gotSecB = findSection(deltaB.GetSections().GetSections(), secID)
+	require.NotNil(t, gotSecB)
+	assert.Equal(t, "Sprint Renamed", gotSecB.GetName())
+
+	// 4. MoveSection on lane "tabA:sections" seq=7.
+	_, err = secSvc.MoveSection(ownerCtx, &leapmuxv1.MoveSectionRequest{
+		SectionId: secID,
+		Sidebar:   leapmuxv1.Sidebar_SIDEBAR_RIGHT,
+		Position:  "z",
+		ClientId:  "tabA:sections",
+		ClientSeq: 7,
+	})
+	require.NoError(t, err)
+
+	deltaA = readWatchUserEvent(t, ctx, connA).GetDelta()
+	deltaB = readWatchUserEvent(t, ctx, connB).GetDelta()
+	require.NotNil(t, deltaA)
+	require.NotNil(t, deltaB)
+	assert.Greater(t, deltaA.GetRev(), prevRev)
+	prevRev = deltaA.GetRev()
+	assert.Equal(t, map[string]uint64{"prefs": 2, "sections": 7}, deltaA.GetAckedClientSeqs())
+	gotSecB = findSection(deltaB.GetSections().GetSections(), secID)
+	require.NotNil(t, gotSecB)
+	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_RIGHT, gotSecB.GetSidebar())
+	assert.Equal(t, "z", gotSecB.GetPosition())
+
+	// 5. DeleteSection on lane "tabA:sections" seq=8.
+	_, err = secSvc.DeleteSection(ownerCtx, &leapmuxv1.DeleteSectionRequest{
+		SectionId: secID,
+		ClientId:  "tabA:sections",
+		ClientSeq: 8,
+	})
+	require.NoError(t, err)
+
+	deltaA = readWatchUserEvent(t, ctx, connA).GetDelta()
+	deltaB = readWatchUserEvent(t, ctx, connB).GetDelta()
+	require.NotNil(t, deltaA)
+	require.NotNil(t, deltaB)
+	assert.Greater(t, deltaA.GetRev(), prevRev)
+	prevRev = deltaA.GetRev()
+	assert.Equal(t, map[string]uint64{"prefs": 2, "sections": 8}, deltaA.GetAckedClientSeqs())
+	assert.Nil(t, findSection(deltaB.GetSections().GetSections(), secID))
+
+	// 6. ResetUserSetting on lane "tabA:prefs" seq=3 advances prefs independently of sections.
+	_, err = userSvc.ResetUserSetting(ownerCtx, &leapmuxv1.ResetUserSettingRequest{
+		Key:       contracts.SettingKeyExpandAgentThoughts,
+		ClientId:  "tabA:prefs",
+		ClientSeq: 3,
+	})
+	require.NoError(t, err)
+
+	deltaA = readWatchUserEvent(t, ctx, connA).GetDelta()
+	deltaB = readWatchUserEvent(t, ctx, connB).GetDelta()
+	require.NotNil(t, deltaA)
+	require.NotNil(t, deltaB)
+	assert.Greater(t, deltaA.GetRev(), prevRev)
+	assert.Equal(t, map[string]uint64{"prefs": 3, "sections": 8}, deltaA.GetAckedClientSeqs())
+	assert.Empty(t, deltaB.GetAckedClientSeqs())
+	valB = findSetting(deltaB.GetUserSettings().GetValues(), contracts.SettingKeyExpandAgentThoughts)
+	require.NotNil(t, valB)
+	assert.False(t, valB.GetCustomized())
+
+	// Fresh connection with empty client_id skips prefix scan on bootstrap too.
+	connEmpty := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{})
+	bootEmpty := readWatchUserEvent(t, ctx, connEmpty).GetBootstrap()
+	require.NotNil(t, bootEmpty)
+	assert.Empty(t, bootEmpty.GetAckedClientSeqs())
+}
+
+func TestUserEvents_AccountStateChangedDomainsAndIsolation(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	newElevatedUser := func(username string, isAdmin bool) (userID, sessionToken string) {
+		t.Helper()
+		hash, err := password.Hash("password123")
+		require.NoError(t, err)
+		u, err := service.CreateUser(ctx, st, service.CreateUserParams{
+			Username:              username,
+			PasswordHash:          hash,
+			DisplayName:           username,
+			FirstCredentialExempt: true,
+			IsAdmin:               isAdmin,
+		})
+		require.NoError(t, err)
+		sess, _ := hubtestutil.LoginWithoutWindow(t, st, hubtestutil.TestSecretHasher(), username, "password123", auth.DefaultSessionDuration)
+		hubtestutil.ElevateSession(t, st, hubtestutil.SessionIDFromCookie(t, sess.Token), u.ID)
+		return u.ID, sess.Token
+	}
+
+	adminID, adminSession := newElevatedUser("domain-admin", true)
+	userBID, userBSession := newElevatedUser("domain-user-b", false)
+	userCID, _ := newElevatedUser("domain-user-c", false)
+
+	adminUID := userid.MustNew(adminID)
+	userBUID := userid.MustNew(userBID)
+	userCUID := userid.MustNew(userCID)
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	tv, err := auth.NewTokenValidator(st, []byte("0123456789abcdef0123456789abcdef"))
+	require.NoError(t, err)
+	interceptor, sessionCache := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{
+		SessionHasher:  hubtestutil.TestSecretHasher(),
+		Store:          st,
+		TokenValidator: tv,
+	})
+	t.Cleanup(sessionCache.Stop)
+
+	setMgr := servicetest.NewSettingsManager(t, st)
+	require.NoError(t, settings.KeyPublicURL.Set(ctx, setMgr, passkeyRegistrationOrigin))
+	lifecycle := auth.NewCredentialLifecycleEffects(sessionCache, nil, nil)
+
+	userSvc := service.NewUserService(service.UserServiceDeps{
+		Store:            st,
+		Config:           &config.Config{},
+		Settings:         setMgr,
+		Lifecycle:        lifecycle,
+		WebAuthnSessions: hubwebauthn.NewSessionStore(),
+		Broadcaster:      broadcaster,
+	})
+	appSvc := service.NewAppService(st, setMgr, tv, lifecycle, nil).WithBroadcaster(broadcaster)
+	adminSettingsSvc := service.NewAdminSettingsService(setMgr, &config.Config{}, st).WithBroadcaster(broadcaster)
+
+	mux := http.NewServeMux()
+	connectSrv := connect.NewServer(interceptor)
+	leapmuxv1connect.RegisterUserServiceHandler(connectSrv, userSvc)
+	leapmuxv1connect.RegisterAppServiceHandler(connectSrv, appSvc)
+	leapmuxv1connect.RegisterAdminSettingsServiceHandler(connectSrv, adminSettingsSvc)
+	connecthttp.Mount(mux, connectSrv, connecthttp.WithReadMaxBytes(0))
+	mux.Handle(contracts.WSRouteUserEvents, service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(tv))
+
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	transport := connecthttp.NewTransport(srv.Client(), srv.URL, connecthttp.WithReadMaxBytes(0))
+	userClient := leapmuxv1connect.NewUserServiceClient(connect.NewClient(transport))
+	appClient := leapmuxv1connect.NewAppServiceClient(connect.NewClient(transport))
+	adminSettingsClient := leapmuxv1connect.NewAdminSettingsServiceClient(connect.NewClient(transport))
+
+	adminFullBearer := issueScopedAPIBearer(t, st, tv, sessionCache, adminID, "workspace:read account:read admin:read admin:apps")
+	adminNoAdminReadBearer := issueScopedAPIBearer(t, st, tv, sessionCache, adminID, "workspace:read account:read")
+	userBBearer := issueScopedAPIBearer(t, st, tv, sessionCache, userBID, "workspace:read account:read")
+	userBWithAdminScopeBearer := issueScopedAPIBearer(t, st, tv, sessionCache, userBID, "workspace:read account:read admin:read")
+	userCBearer := issueScopedAPIBearer(t, st, tv, sessionCache, userCID, "workspace:read account:read")
+
+	dialBootstrapped := func(bearer testBearer) *websocket.Conn {
+		t.Helper()
+		c := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{})
+		require.NotNil(t, readWatchUserEvent(t, ctx, c).GetBootstrap())
+		return c
+	}
+	adminFullConn := dialBootstrapped(adminFullBearer)
+	adminNoAdminReadConn := dialBootstrapped(adminNoAdminReadBearer)
+	userBConn := dialBootstrapped(userBBearer)
+	userBAdminScopeConn := dialBootstrapped(userBWithAdminScopeBearer)
+	userCConn := dialBootstrapped(userCBearer)
+
+	readAccountDomains := func(conn *websocket.Conn, n int) []leapmuxv1.AccountStateDomain {
+		t.Helper()
+		got := make([]leapmuxv1.AccountStateDomain, 0, n)
+		for range n {
+			evt := readWatchUserEvent(t, ctx, conn)
+			require.NotNil(t, evt.GetAccountStateChanged(), "expected AccountStateChanged frame, got %T", evt.GetEvent())
+			got = append(got, evt.GetAccountStateChanged().GetDomain())
+		}
+		return got
+	}
+
+	// assertNoUnexpectedAccountEvents publishes a DomainSections sentinel for
+	// targetUID and asserts the very next frame on each conn is a Sections
+	// delta (no AccountStateChanged preceded it).
+	assertNoUnexpectedAccountEvents := func(targetUID userid.UserID, conns ...*websocket.Conn) {
+		t.Helper()
+		broadcaster.Publish(targetUID, syncbus.Notification{Domains: syncbus.DomainSections})
+		for _, c := range conns {
+			evt := readWatchUserEvent(t, ctx, c)
+			require.Nil(t, evt.GetAccountStateChanged(), "unexpected AccountStateChanged domain %v", evt.GetAccountStateChanged().GetDomain())
+			require.NotNil(t, evt.GetDelta().GetSections())
+		}
+	}
+
+	registerPasskeyFor := func(sessionToken, friendlyName string) string {
+		t.Helper()
+		callCtx := func() context.Context {
+			c, info := clientCallInfo(ctx)
+			info.RequestHeader().Set("Cookie", auth.CookieName+"="+sessionToken)
+			info.RequestHeader().Set("Origin", passkeyRegistrationOrigin)
+			return c
+		}
+		begin, err := userClient.BeginPasskeyRegistration(callCtx(), &leapmuxv1.BeginPasskeyRegistrationRequest{})
+		require.NoError(t, err)
+		ceremony := newPasskeyCeremony()
+		ceremony.rp.Origin = passkeyRegistrationOrigin
+		credJSON, err := ceremony.registrationResponse(begin.GetChallenge().GetOptionsJson())
+		require.NoError(t, err)
+		finish, err := userClient.FinishPasskeyRegistration(callCtx(), &leapmuxv1.FinishPasskeyRegistrationRequest{
+			Credential: &leapmuxv1.WebAuthnCredential{
+				SessionId:      begin.GetChallenge().GetSessionId(),
+				CredentialJson: credJSON,
+			},
+			FriendlyName: friendlyName,
+		})
+		require.NoError(t, err)
+		return finish.GetPasskey().GetId()
+	}
+
+	// 1. PROFILE update reaches only the owner.
+	_, err = userClient.UpdateProfile(authedReq(ctx, &leapmuxv1.UpdateProfileRequest{
+		Username:    "domain-user-b",
+		DisplayName: "User B Updated",
+	}, userBSession))
+	require.NoError(t, err)
+	assert.Equal(t, []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_PROFILE,
+	}, readAccountDomains(userBConn, 1))
+	assert.Equal(t, []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_PROFILE,
+	}, readAccountDomains(userBAdminScopeConn, 1))
+	assertNoUnexpectedAccountEvents(adminUID, adminFullConn, adminNoAdminReadConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+
+	// 2. FinishPasskeyRegistration emits BOTH PROFILE and CREDENTIALS to owner only.
+	passkey1ID := registerPasskeyFor(userBSession, "Key One")
+	wantProfileAndCreds := []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_PROFILE,
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_CREDENTIALS,
+	}
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBConn, 2))
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBAdminScopeConn, 2))
+	assertNoUnexpectedAccountEvents(adminUID, adminFullConn, adminNoAdminReadConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+
+	// 3. RenamePasskey emits CREDENTIALS only (not PROFILE).
+	_, err = userClient.RenamePasskey(authedReq(ctx, &leapmuxv1.RenamePasskeyRequest{
+		Id:           passkey1ID,
+		FriendlyName: "Key One Renamed",
+	}, userBSession))
+	require.NoError(t, err)
+	assert.Equal(t, []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_CREDENTIALS,
+	}, readAccountDomains(userBConn, 1))
+	assert.Equal(t, []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_CREDENTIALS,
+	}, readAccountDomains(userBAdminScopeConn, 1))
+	assertNoUnexpectedAccountEvents(userBUID, userBConn, userBAdminScopeConn)
+
+	// 4. DeletePasskey emits BOTH PROFILE and CREDENTIALS.
+	_ = registerPasskeyFor(userBSession, "Key Two")
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBConn, 2))
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBAdminScopeConn, 2))
+
+	_, err = userClient.DeletePasskey(authedReq(ctx, &leapmuxv1.DeletePasskeyRequest{
+		Id: passkey1ID,
+	}, userBSession))
+	require.NoError(t, err)
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBConn, 2))
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBAdminScopeConn, 2))
+
+	// 5. DeactivatePasskeyAuth emits BOTH PROFILE and CREDENTIALS.
+	_, err = userClient.DeactivatePasskeyAuth(authedReq(ctx, &leapmuxv1.DeactivatePasskeyAuthRequest{}, userBSession))
+	require.NoError(t, err)
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBConn, 2))
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBAdminScopeConn, 2))
+
+	// 6. Hub-wide APPS (OwnerUserID == "") reaches ALL connected subscribers.
+	_, err = appClient.RegisterApp(authedReq(ctx, &leapmuxv1.RegisterAppRequest{
+		ClientName:   "Hub Wide App",
+		RedirectUris: []string{"https://hubapp.example.com/callback"},
+		Scopes:       []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_WORKSPACE_READ},
+		Visibility:   leapmuxv1.AppVisibility_APP_VISIBILITY_HUB_WIDE,
+		ClientType:   leapmuxv1.AppClientType_APP_CLIENT_TYPE_PUBLIC,
+	}, adminSession))
+	require.NoError(t, err)
+	wantApps := []leapmuxv1.AccountStateDomain{leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_APPS}
+	for _, c := range []*websocket.Conn{adminFullConn, adminNoAdminReadConn, userBConn, userBAdminScopeConn, userCConn} {
+		assert.Equal(t, wantApps, readAccountDomains(c, 1))
+	}
+
+	// 7. Private APPS registered by userB reaches userB only (never admin or unrelated userC).
+	privateApp, err := appClient.RegisterApp(authedReq(ctx, &leapmuxv1.RegisterAppRequest{
+		ClientName:   "User B Private App",
+		RedirectUris: []string{"https://private.example.com/callback"},
+		Scopes:       []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_WORKSPACE_READ},
+		Visibility:   leapmuxv1.AppVisibility_APP_VISIBILITY_PRIVATE,
+		ClientType:   leapmuxv1.AppClientType_APP_CLIENT_TYPE_PUBLIC,
+	}, userBSession))
+	require.NoError(t, err)
+	assert.Equal(t, wantApps, readAccountDomains(userBConn, 1))
+	assert.Equal(t, wantApps, readAccountDomains(userBAdminScopeConn, 1))
+	assertNoUnexpectedAccountEvents(adminUID, adminFullConn, adminNoAdminReadConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+
+	// 8. Admin verifying userB's private app notifies userB (owner) and admin (caller),
+	// but NEVER unrelated userC.
+	_, err = appClient.VerifyApp(authedReq(ctx, &leapmuxv1.VerifyAppRequest{
+		ClientId: privateApp.GetApp().GetClientId(),
+		Verified: true,
+	}, adminSession))
+	require.NoError(t, err)
+	assert.Equal(t, wantApps, readAccountDomains(userBConn, 1))
+	assert.Equal(t, wantApps, readAccountDomains(userBAdminScopeConn, 1))
+	assert.Equal(t, wantApps, readAccountDomains(adminFullConn, 1))
+	assert.Equal(t, wantApps, readAccountDomains(adminNoAdminReadConn, 1))
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+
+	// 9. ADMIN_SETTINGS reaches ONLY connected admins holding admin:read.
+	_, err = adminSettingsClient.UpdateSettings(authedReq(ctx, &leapmuxv1.UpdateSettingsRequest{
+		Writes: []*leapmuxv1.SettingWrite{{Key: "signup_enabled", PartialJson: "false"}},
+	}, adminSession))
+	require.NoError(t, err)
+	assert.Equal(t, []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_ADMIN_SETTINGS,
+	}, readAccountDomains(adminFullConn, 1))
+	// Admin without admin:read, non-admin even with admin:read scope, and ordinary userC must NOT receive ADMIN_SETTINGS.
+	assertNoUnexpectedAccountEvents(adminUID, adminNoAdminReadConn)
+	// Drain the sentinel from adminFullConn too so both admin conns stay aligned.
+	require.NotNil(t, readWatchUserEvent(t, ctx, adminFullConn).GetDelta().GetSections())
+	assertNoUnexpectedAccountEvents(userBUID, userBConn, userBAdminScopeConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+
+	// 10. RevokeMyAPIToken emits CREDENTIALS and APPS to owner only.
+	revokableBearer := issueScopedAPIBearer(t, st, tv, sessionCache, userBID, "workspace:read")
+	_, err = userClient.RevokeMyAPIToken(authedReq(ctx, &leapmuxv1.RevokeMyAPITokenRequest{
+		Id: revokableBearer.tokenID,
+	}, userBSession))
+	require.NoError(t, err)
+	wantCredsAndApps := []leapmuxv1.AccountStateDomain{
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_CREDENTIALS,
+		leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_APPS,
+	}
+	assert.Equal(t, wantCredsAndApps, readAccountDomains(userBConn, 2))
+	assert.Equal(t, wantCredsAndApps, readAccountDomains(userBAdminScopeConn, 2))
+	assertNoUnexpectedAccountEvents(adminUID, adminFullConn, adminNoAdminReadConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+
+	// 11. ChangePassword emits BOTH PROFILE and CREDENTIALS to the surviving
+	// acting session (other credentials like API bearer tokens are revoked).
+	wsURL, err := channelwire.UserEventsURL(srv.URL, channelwire.UserEventsOptions{})
+	require.NoError(t, err)
+	sessionHeader := http.Header{}
+	sessionHeader.Set("Cookie", auth.CookieName+"="+userBSession)
+	userBSessionConn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay},
+		HTTPHeader:   sessionHeader,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = userBSessionConn.CloseNow() })
+	require.NotNil(t, readWatchUserEvent(t, ctx, userBSessionConn).GetBootstrap())
+
+	_, err = userClient.ChangePassword(authedReq(ctx, &leapmuxv1.ChangePasswordRequest{
+		NewPassword: "new-password-123!",
+	}, userBSession))
+	require.NoError(t, err)
+	assert.Equal(t, wantProfileAndCreds, readAccountDomains(userBSessionConn, 2))
+	assertNoUnexpectedAccountEvents(adminUID, adminFullConn, adminNoAdminReadConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+}
+
+func TestUserEventsBootstrapSeedsInitialPresence(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	st := hubtestutil.OpenTestStore(t)
+	user := storetest.SeedUser(t, st, "presence-seed-user")
+	userUID := userid.MustNew(user.ID)
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	wsSvc := service.NewWorkspaceService(st, nil).WithBroadcaster(broadcaster)
+	ownerCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userUID})
+	created, err := wsSvc.CreateWorkspace(ownerCtx, &leapmuxv1.CreateWorkspaceRequest{Title: "Presence Workspace"})
+	require.NoError(t, err)
+	wsID := created.GetWorkspaceId()
+
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+	engine.Presence().Heartbeat(userUID, wsID, "client-active-1")
+
+	tv, sessionCache := newBearerValidator(t, st)
+	bearer := issueScopedAPIBearer(t, st, tv, sessionCache, user.ID, "workspace:read")
+
+	wsSrv := httptest.NewServer(service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(tv))
+	t.Cleanup(wsSrv.Close)
+
+	conn := dialUserEvents(t, ctx, wsSrv.URL, bearer, channelwire.UserEventsOptions{})
+	boot := readWatchUserEvent(t, ctx, conn).GetBootstrap()
+	require.NotNil(t, boot)
+
+	presEvt := readWatchUserEvent(t, ctx, conn).GetPresence()
+	require.NotNil(t, presEvt, "bootstrap must seed initial workspace presence")
+	assert.Equal(t, wsID, presEvt.GetWorkspaceId())
+	assert.Equal(t, "client-active-1", presEvt.GetActiveClientId())
+}
+
+func TestUserEvents_WorkerSocketReplacementBroadcastsPresence(t *testing.T) {
+	t.Parallel()
+	env := setupRegKeyEnv(t)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	// Seed a non-admin Worker owner so admin deregistration also proves the
+	// WorkersDelta reaches the Worker's owner, not only the admin caller.
+	ownerHash, err := password.Hash("ownerpass123")
+	require.NoError(t, err)
+	ownerUser, err := service.CreateUser(ctx, env.store, service.CreateUserParams{
+		Username:              "worker-presence-owner",
+		PasswordHash:          ownerHash,
+		DisplayName:           "Worker Owner",
+		FirstCredentialExempt: true,
+		IsAdmin:               false,
+	})
+	require.NoError(t, err)
+	ownerUID := userid.MustNew(ownerUser.ID)
+	ownerSession := env.login(t, "worker-presence-owner", "ownerpass123")
+
+	createResp, err := env.mgmtClient.CreateRegistrationKey(authedReq(ctx,
+		&leapmuxv1.CreateRegistrationKeyRequest{}, ownerSession))
+	require.NoError(t, err)
+	regResp, err := env.registerWithKey(t, createResp.GetRegistrationKey())
+	require.NoError(t, err)
+	workerID := regResp.GetWorkerId()
+
+	// Mount /ws/userevents wired with the real WorkerManagementService.SnapshotWorkers
+	// against env's shared store, broadcaster, and WorkerManager.
+	mgmtSvc := service.NewWorkerManagementService(
+		env.store, hubtestutil.TestSecretHasher(), env.wMgr,
+		service.NewWorkerDeregisterEffects(nil, env.notifier, env.broadcaster),
+		env.mailer, mail.Renderer{}, servicetest.NewSettingsManager(t, env.store),
+	)
+	tv, sessionCache := newBearerValidator(t, env.store)
+	ownerBearer := issueScopedAPIBearer(t, env.store, tv, sessionCache, ownerUser.ID, "workspace:read worker:read")
+	wsHandler := service.NewUserEventsHandler(
+		env.store, hubtestutil.TestSecretHasher(), env.broadcaster, env.layoutEngine,
+		sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(tv).WithWorkerSnapshotter(mgmtSvc.SnapshotWorkers)
+	wsSrv := httptest.NewServer(wsHandler)
+	t.Cleanup(wsSrv.Close)
+
+	// Subscribe both a full /ws/userevents stream and a lightweight topics=WORKERS stream.
+	fullConn := dialUserEvents(t, ctx, wsSrv.URL, ownerBearer, channelwire.UserEventsOptions{})
+	workersOnlyConn := dialUserEvents(t, ctx, wsSrv.URL, ownerBearer, channelwire.UserEventsOptions{
+		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS},
+	})
+
+	boot := readWatchUserEvent(t, ctx, fullConn).GetBootstrap()
+	require.NotNil(t, boot)
+	require.Len(t, boot.GetWorkers().GetWorkers(), 1)
+	assert.Equal(t, workerID, boot.GetWorkers().GetWorkers()[0].GetId())
+	assert.False(t, boot.GetWorkers().GetWorkers()[0].GetOnline())
+
+	connectStream := func() *workerTestPeer {
+		t.Helper()
+		stream := dialWorker(t, ctx, env.server, regResp.GetAuthToken())
+		t.Cleanup(func() { _ = stream.Close() })
+		require.NoError(t, stream.Send(helloRequest(postQuantumHello(0x31))))
+		identity, err := stream.Receive()
+		require.NoError(t, err)
+		require.NotNil(t, identity.GetWorkerIdentity())
+		return stream
+	}
+
+	readWorkersDelta := func(conn *websocket.Conn) []*leapmuxv1.Worker {
+		t.Helper()
 		evt := readWatchUserEvent(t, ctx, conn)
-		page := evt.GetLayoutEvents()
-		require.NotNil(t, page)
-		require.NotEmpty(t, page.GetRecords())
-		pages = append(pages, page)
-		delivered = append(delivered, page.GetRecords()...)
+		require.NotNil(t, evt.GetDelta().GetWorkers(), "expected WorkersDelta frame, got %+v", evt)
+		return evt.GetDelta().GetWorkers().GetWorkers()
 	}
 
-	require.GreaterOrEqual(t, len(pages), 2, "135 events must span multiple pages")
-	assert.Less(t, pages[0].GetScannedSequence(), pages[0].GetHighWaterSequence(),
-		"first page must be behind high water so caughtUp returns false")
-	lastPage := pages[len(pages)-1]
-	assert.Equal(t, int64(totalEvents), lastPage.GetScannedSequence())
-	assert.Equal(t, int64(totalEvents), lastPage.GetHighWaterSequence())
-
-	require.Len(t, delivered, totalEvents)
-	for i, rec := range delivered {
-		wantSeq := int64(i + 1)
-		assert.Equal(t, wantSeq, rec.GetSequence())
-		assert.Equal(t, fmt.Sprintf("Title-%03d", i+1), rec.GetFact().GetWorkspace().GetTitle())
+	// 1. Initial Worker connection broadcasts online WorkersDelta.
+	first := connectStream()
+	for _, c := range []*websocket.Conn{fullConn, workersOnlyConn} {
+		workers := readWorkersDelta(c)
+		require.Len(t, workers, 1)
+		assert.Equal(t, workerID, workers[0].GetId())
+		assert.True(t, workers[0].GetOnline())
 	}
+
+	// 2. Replacement /ws/worker connection broadcasts online WorkersDelta, and
+	// closing the superseded old socket does NOT broadcast offline.
+	second := connectStream()
+	for _, c := range []*websocket.Conn{fullConn, workersOnlyConn} {
+		workers := readWorkersDelta(c)
+		require.Len(t, workers, 1)
+		assert.Equal(t, workerID, workers[0].GetId())
+		assert.True(t, workers[0].GetOnline())
+	}
+	for {
+		if _, err := first.Receive(); err != nil {
+			break
+		}
+	}
+	assert.True(t, env.wMgr.OnlineForTrustedPath(workerID))
+
+	// A DomainSections sentinel arrives on fullConn with Workers == nil, proving
+	// superseded socket teardown did not publish an offline DomainWorkers wake.
+	env.broadcaster.Publish(ownerUID, syncbus.Notification{Domains: syncbus.DomainSections})
+	sentinel := readWatchUserEvent(t, ctx, fullConn)
+	require.NotNil(t, sentinel.GetDelta().GetSections())
+	assert.Nil(t, sentinel.GetDelta().GetWorkers(), "closing superseded socket must not broadcast offline WorkersDelta")
+
+	// 3. Closing the active replacement socket takes the Worker offline.
+	require.NoError(t, second.Close())
+	for _, c := range []*websocket.Conn{fullConn, workersOnlyConn} {
+		workers := readWorkersDelta(c)
+		require.Len(t, workers, 1)
+		assert.Equal(t, workerID, workers[0].GetId())
+		assert.False(t, workers[0].GetOnline())
+	}
+
+	// 4. Admin deregisters the offline Worker -> owner receives updated WorkersDelta with worker removed.
+	adminEffects := service.NewWorkerDeregisterEffects(auth.NewDelegationScopeCache(env.store), env.notifier, env.broadcaster)
+	adminWorkerSvc := service.NewAdminWorkerService(env.store, env.wMgr, adminEffects)
+	_, err = adminWorkerSvc.DeregisterWorker(ctx, &leapmuxv1.AdminWorkerServiceDeregisterWorkerRequest{Id: workerID})
+	require.NoError(t, err)
+
+	for _, c := range []*websocket.Conn{fullConn, workersOnlyConn} {
+		workers := readWorkersDelta(c)
+		assert.Empty(t, workers, "admin deregister must push updated WorkersDelta removing the worker")
+	}
+}
+
+type postgresTxAbortStore struct {
+	store.Store
+	inTx            bool
+	aborted         *atomic.Bool
+	txSectionWrites *atomic.Int64
+	sectionReads    *atomic.Int64
+	raceConflict    *atomic.Bool
+}
+
+func (s *postgresTxAbortStore) childTxStore(tx store.Store) *postgresTxAbortStore {
+	aborted := s.aborted
+	if !s.inTx || aborted == nil {
+		aborted = &atomic.Bool{}
+	}
+	return &postgresTxAbortStore{
+		Store:           tx,
+		inTx:            true,
+		aborted:         aborted,
+		txSectionWrites: s.txSectionWrites,
+		sectionReads:    s.sectionReads,
+		raceConflict:    s.raceConflict,
+	}
+}
+
+func (s *postgresTxAbortStore) RunInTransaction(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.RunInTransaction(ctx, func(tx store.Store) error {
+		return fn(s.childTxStore(tx))
+	})
+}
+
+func (s *postgresTxAbortStore) RunInUserAuthTransaction(ctx context.Context, userID userid.UserID, fn func(tx store.Store) error) error {
+	return s.Store.RunInUserAuthTransaction(ctx, userID, func(tx store.Store) error {
+		return fn(s.childTxStore(tx))
+	})
+}
+
+func (s *postgresTxAbortStore) isAborted() bool {
+	return s.inTx && s.aborted != nil && s.aborted.Load()
+}
+
+func (s *postgresTxAbortStore) markAborted() {
+	if s.inTx && s.aborted != nil {
+		s.aborted.Store(true)
+	}
+}
+
+func guardTx[T any](parent *postgresTxAbortStore, fn func() (T, error)) (T, error) {
+	var zero T
+	if parent.isAborted() {
+		return zero, errSimulatedPostgresTxAborted
+	}
+	v, err := fn()
+	if err != nil {
+		parent.markAborted()
+	}
+	return v, err
+}
+
+func guardErr(parent *postgresTxAbortStore, fn func() error) error {
+	if parent.isAborted() {
+		return errSimulatedPostgresTxAborted
+	}
+	err := fn()
+	if err != nil {
+		parent.markAborted()
+	}
+	return err
+}
+
+func (s *postgresTxAbortStore) WorkspaceSections() store.WorkspaceSectionStore {
+	return &postgresTxAbortSectionStore{
+		WorkspaceSectionStore: s.Store.WorkspaceSections(),
+		parent:                s,
+	}
+}
+
+func (s *postgresTxAbortStore) WorkspaceSectionItems() store.WorkspaceSectionItemStore {
+	return &postgresTxAbortSectionItemStore{
+		WorkspaceSectionItemStore: s.Store.WorkspaceSectionItems(),
+		parent:                    s,
+	}
+}
+
+func (s *postgresTxAbortStore) Layout() store.LayoutStore {
+	return &postgresTxAbortLayoutStore{
+		LayoutStore: s.Store.Layout(),
+		parent:      s,
+	}
+}
+
+func (s *postgresTxAbortStore) Workspaces() store.WorkspaceStore {
+	return &postgresTxAbortWorkspaceStore{
+		WorkspaceStore: s.Store.Workspaces(),
+		parent:         s,
+	}
+}
+
+func (s *postgresTxAbortStore) UserSync() store.UserSyncStore {
+	return &postgresTxAbortUserSyncStore{
+		UserSyncStore: s.Store.UserSync(),
+		parent:        s,
+	}
+}
+
+func (s *postgresTxAbortStore) Users() store.UserStore {
+	return &postgresTxAbortUserStore{
+		UserStore: s.Store.Users(),
+		parent:    s,
+	}
+}
+
+type postgresTxAbortSectionStore struct {
+	store.WorkspaceSectionStore
+	parent *postgresTxAbortStore
+}
+
+var errSimulatedPostgresTxAborted = errors.New("ERROR: current transaction is aborted, commands ignored until end of transaction block (SQLSTATE 25P02)")
+
+func (s *postgresTxAbortSectionStore) Create(ctx context.Context, p store.CreateWorkspaceSectionParams) error {
+	if s.parent.inTx {
+		s.parent.txSectionWrites.Add(1)
+	}
+	return guardErr(s.parent, func() error {
+		// Simulate a concurrent peer inserting the exact same default section first so
+		// the caller's Create hits idx_workspace_sections_user_default_type and returns
+		// store.ErrConflict. On PostgreSQL, that 23505 inside a transaction poisons the
+		// transaction (25P02) even when Go ignores store.ErrConflict.
+		if s.parent.raceConflict.CompareAndSwap(true, false) {
+			peerParams := p
+			peerParams.ID = id.Generate()
+			if err := s.WorkspaceSectionStore.Create(ctx, peerParams); err != nil {
+				return err
+			}
+		}
+		return s.WorkspaceSectionStore.Create(ctx, p)
+	})
+}
+
+func (s *postgresTxAbortSectionStore) UpdateDefaultName(ctx context.Context, p store.RenameWorkspaceSectionParams) error {
+	if s.parent.inTx {
+		s.parent.txSectionWrites.Add(1)
+	}
+	return guardErr(s.parent, func() error {
+		return s.WorkspaceSectionStore.UpdateDefaultName(ctx, p)
+	})
+}
+
+func (s *postgresTxAbortSectionStore) ListByUserID(ctx context.Context, userID userid.UserID) ([]store.WorkspaceSection, error) {
+	if s.parent.sectionReads != nil {
+		s.parent.sectionReads.Add(1)
+	}
+	return guardTx(s.parent, func() ([]store.WorkspaceSection, error) {
+		return s.WorkspaceSectionStore.ListByUserID(ctx, userID)
+	})
+}
+
+type postgresTxAbortSectionItemStore struct {
+	store.WorkspaceSectionItemStore
+	parent *postgresTxAbortStore
+}
+
+func (s *postgresTxAbortSectionItemStore) ListByUser(ctx context.Context, userID userid.UserID) ([]store.WorkspaceSectionItem, error) {
+	return guardTx(s.parent, func() ([]store.WorkspaceSectionItem, error) {
+		return s.WorkspaceSectionItemStore.ListByUser(ctx, userID)
+	})
+}
+
+type postgresTxAbortLayoutStore struct {
+	store.LayoutStore
+	parent *postgresTxAbortStore
+}
+
+func (s *postgresTxAbortLayoutStore) ListNodesByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]store.LayoutNode, error) {
+	return guardTx(s.parent, func() ([]store.LayoutNode, error) {
+		return s.LayoutStore.ListNodesByWorkspaces(ctx, userID, workspaceIDs)
+	})
+}
+
+func (s *postgresTxAbortLayoutStore) ListFloatingWindowsByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]store.LayoutFloatingWindow, error) {
+	return guardTx(s.parent, func() ([]store.LayoutFloatingWindow, error) {
+		return s.LayoutStore.ListFloatingWindowsByWorkspaces(ctx, userID, workspaceIDs)
+	})
+}
+
+func (s *postgresTxAbortLayoutStore) ListTabsByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]store.LayoutTab, error) {
+	return guardTx(s.parent, func() ([]store.LayoutTab, error) {
+		return s.LayoutStore.ListTabsByWorkspaces(ctx, userID, workspaceIDs)
+	})
+}
+
+func (s *postgresTxAbortLayoutStore) ListCheckoutPinsByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]store.WorkspaceCheckoutPin, error) {
+	return guardTx(s.parent, func() ([]store.WorkspaceCheckoutPin, error) {
+		return s.LayoutStore.ListCheckoutPinsByWorkspaces(ctx, userID, workspaceIDs)
+	})
+}
+
+type postgresTxAbortWorkspaceStore struct {
+	store.WorkspaceStore
+	parent *postgresTxAbortStore
+}
+
+func (s *postgresTxAbortWorkspaceStore) ListAccessible(ctx context.Context, p store.ListAccessibleWorkspacesParams) ([]store.Workspace, error) {
+	return guardTx(s.parent, func() ([]store.Workspace, error) {
+		return s.WorkspaceStore.ListAccessible(ctx, p)
+	})
+}
+
+type postgresTxAbortUserSyncStore struct {
+	store.UserSyncStore
+	parent *postgresTxAbortStore
+}
+
+func (s *postgresTxAbortUserSyncStore) GetRev(ctx context.Context, userID userid.UserID) (uint64, error) {
+	return guardTx(s.parent, func() (uint64, error) {
+		return s.UserSyncStore.GetRev(ctx, userID)
+	})
+}
+
+func (s *postgresTxAbortUserSyncStore) ListClientAcksByPrefix(ctx context.Context, userID userid.UserID, lower, upper string) ([]store.ClientAck, error) {
+	return guardTx(s.parent, func() ([]store.ClientAck, error) {
+		return s.UserSyncStore.ListClientAcksByPrefix(ctx, userID, lower, upper)
+	})
+}
+
+type postgresTxAbortUserStore struct {
+	store.UserStore
+	parent *postgresTxAbortStore
+}
+
+func (s *postgresTxAbortUserStore) GetPrefs(ctx context.Context, id string) (string, error) {
+	return guardTx(s.parent, func() (string, error) {
+		return s.UserStore.GetPrefs(ctx, id)
+	})
+}
+
+func TestUserEvents_SectionDefaultsBackfillRunsOutsideTransaction(t *testing.T) {
+	t.Parallel()
+	// Open a bare SQLite store (without storetest.NewDoubleRunStore) so a
+	// simulated PostgreSQL 25P02 transaction abort on the first attempt fails
+	// RunInTransaction directly instead of being masked by a rollback-and-retry.
+	rawStore, err := sqlite.OpenTestable(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, rawStore.Close()) })
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	user := storetest.SeedUser(t, rawStore, "pg-section-backfill-owner")
+	ownerUID := userid.MustNew(user.ID)
+
+	var txSectionWrites atomic.Int64
+	var sectionReads atomic.Int64
+	var raceConflict atomic.Bool
+	raceConflict.Store(true)
+
+	wrappedStore := &postgresTxAbortStore{
+		Store:           rawStore,
+		txSectionWrites: &txSectionWrites,
+		sectionReads:    &sectionReads,
+		raceConflict:    &raceConflict,
+	}
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(wrappedStore, broadcaster, service.NewLayoutAuthChecker(wrappedStore))
+	t.Cleanup(engine.Close)
+
+	bearer := newScopedAPIBearer(t, rawStore, user.ID, "workspace:read")
+	handler := service.NewUserEventsHandler(
+		wrappedStore, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(bearer.tv)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	// 1. Bootstrap must backfill default sections outside RunInTransaction so a
+	// concurrent duplicate default-section insert does not abort the read tx.
+	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
+		ClientID: "tab-pg-backfill-1",
+	})
+	first := readWatchUserEvent(t, ctx, conn)
+	boot := first.GetBootstrap()
+	require.NotNil(t, boot)
+	require.NotNil(t, boot.GetSections())
+	require.Len(t, boot.GetSections().GetSections(), sections.Count)
+	assert.Zero(t, txSectionWrites.Load(), "bootstrap must backfill default sections outside RunInTransaction")
+	assert.False(t, raceConflict.Load(), "expected concurrent default-section conflict race to be exercised during bootstrap")
+
+	// 2. A live DomainSections delta when a built-in default section label has
+	// drifted must also sync defaults outside RunInTransaction.
+	var archivedID string
+	for _, sec := range boot.GetSections().GetSections() {
+		if sec.GetSectionType() == leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED {
+			archivedID = sec.GetId()
+			break
+		}
+	}
+	require.NotEmpty(t, archivedID)
+	require.NoError(t, rawStore.WorkspaceSections().UpdateDefaultName(ctx, store.RenameWorkspaceSectionParams{
+		ID:     archivedID,
+		UserID: ownerUID,
+		Name:   "Stale Archived Label",
+	}))
+
+	broadcaster.Publish(ownerUID, syncbus.Notification{Domains: syncbus.DomainSections})
+
+	deltaEvt := readWatchUserEvent(t, ctx, conn)
+	require.NotNil(t, deltaEvt.GetDelta())
+	require.NotNil(t, deltaEvt.GetDelta().GetSections())
+	assert.Len(t, deltaEvt.GetDelta().GetSections().GetSections(), sections.Count)
+	var restoredArchivedName string
+	for _, sec := range deltaEvt.GetDelta().GetSections().GetSections() {
+		if sec.GetSectionType() == leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED {
+			restoredArchivedName = sec.GetName()
+			break
+		}
+	}
+	assert.Equal(t, "Archived", restoredArchivedName, "DomainSections delta must reconcile drifted default section labels")
+	assert.Zero(t, txSectionWrites.Load(), "DomainSections delta must reconcile default sections outside RunInTransaction")
+
+	// 3. Steady-state bootstrap and DomainSections delta on an account that
+	// already has canonical defaults must read WorkspaceSections().ListByUserID
+	// once, not twice. Use an isolated second user so closing conn above cannot
+	// race the broadcast count.
+	steadyUser := storetest.SeedUser(t, rawStore, "pg-section-steady-owner")
+	steadyUID := userid.MustNew(steadyUser.ID)
+	require.NoError(t, sections.InitDefaults(ctx, rawStore, steadyUID))
+	steadyBearer := issueScopedAPIBearer(t, rawStore, bearer.tv, bearer.sessionCache, steadyUser.ID, "workspace:read")
+
+	sectionReads.Store(0)
+	conn2 := dialUserEvents(t, ctx, srv.URL, steadyBearer, channelwire.UserEventsOptions{
+		ClientID: "tab-pg-backfill-2",
+	})
+	boot2 := readWatchUserEvent(t, ctx, conn2).GetBootstrap()
+	require.NotNil(t, boot2)
+	assert.Equal(t, int64(1), sectionReads.Load(), "steady-state bootstrap must read workspace sections once")
+
+	sectionReads.Store(0)
+	broadcaster.Publish(steadyUID, syncbus.Notification{Domains: syncbus.DomainSections})
+	require.NotNil(t, readWatchUserEvent(t, ctx, conn2).GetDelta())
+	assert.Equal(t, int64(1), sectionReads.Load(), "steady-state DomainSections delta must read workspace sections once")
+}
+
+func TestUserEvents_ClampsMonotonicRevAcrossOutOfOrderNotifications(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	user := storetest.SeedUser(t, st, "monotonic-rev-owner")
+	ownerUID := userid.MustNew(user.ID)
+	wsSvc := service.NewWorkspaceService(st, nil)
+	_, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{Title: "Alpha"})
+	require.NoError(t, err)
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read worker:read")
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(bearer.tv).
+		WithWorkerSnapshotter(func(_ context.Context, uid userid.UserID) ([]*leapmuxv1.Worker, error) {
+			return []*leapmuxv1.Worker{{Id: "w-mono", Online: true, RegisteredBy: uid.String()}}, nil
+		})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	fullConn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{ClientID: "tab-mono-full"})
+	boot := readWatchUserEvent(t, ctx, fullConn).GetBootstrap()
+	require.NotNil(t, boot)
+
+	lightConn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
+		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS},
+	})
+
+	// Publish a higher rev first, then a stale lower rev (simulating out-of-order cross-Hub pubsub).
+	broadcaster.Publish(ownerUID, syncbus.Notification{Rev: 10, Domains: syncbus.DomainLayout | syncbus.DomainWorkers})
+	highFull := readWatchUserEvent(t, ctx, fullConn).GetDelta()
+	require.NotNil(t, highFull)
+	assert.Equal(t, uint64(10), highFull.GetRev())
+	require.NotNil(t, highFull.GetLayout())
+	assert.Equal(t, uint64(10), highFull.GetLayout().GetRev())
+
+	highLight := readWatchUserEvent(t, ctx, lightConn).GetDelta()
+	require.NotNil(t, highLight)
+	assert.Equal(t, uint64(10), highLight.GetRev())
+
+	// Out-of-order lower rev on workers-only and SQL-domain notifications must never regress rev.
+	broadcaster.Publish(ownerUID, syncbus.Notification{Rev: 4, Domains: syncbus.DomainWorkers})
+	staleWorkersFull := readWatchUserEvent(t, ctx, fullConn).GetDelta()
+	require.NotNil(t, staleWorkersFull)
+	assert.Equal(t, uint64(10), staleWorkersFull.GetRev())
+
+	staleWorkersLight := readWatchUserEvent(t, ctx, lightConn).GetDelta()
+	require.NotNil(t, staleWorkersLight)
+	assert.Equal(t, uint64(10), staleWorkersLight.GetRev())
+
+	broadcaster.Publish(ownerUID, syncbus.Notification{Rev: 5, Domains: syncbus.DomainLayout})
+	staleLayoutFull := readWatchUserEvent(t, ctx, fullConn).GetDelta()
+	require.NotNil(t, staleLayoutFull)
+	assert.Equal(t, uint64(10), staleLayoutFull.GetRev())
+	require.NotNil(t, staleLayoutFull.GetLayout())
+	assert.Equal(t, uint64(10), staleLayoutFull.GetLayout().GetRev())
 }

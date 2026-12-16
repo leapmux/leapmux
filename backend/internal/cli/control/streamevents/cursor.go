@@ -1,9 +1,12 @@
-// Package streamevents supplies cursors and subscriptions for worker WatchEvents streams.
-// `agent messages --follow` resumes through its cursors. `agent wait`, `agent send --wait`
-// and `events` watch in notify mode through its subscriptions, which need no cursor.
-// Each request lists the exact agents and terminals that the caller wants.
+// Package streamevents supplies cursors and subscriptions for worker FULL WatchEvents
+// content streams and filtered WatchWorkerPrivateEvents state streams.
+// `agent messages --follow`, `terminal attach`, `terminal follow`, and screen-matching
+// `terminal wait` resume through WatchEvents cursors; state consumers (`agent wait`,
+// `agent send --wait`, `agent watch-requests`, `terminal wait`, `events`, and close
+// outcomes) stream filtered Option 1b state via WorkerPrivateStream.
+// Each WatchEvents request lists the exact agents and terminals that the caller wants.
 // Update replaces that interest on the existing stream.
-// An unchanged FULL agent keeps its replay identity and fixed replay cursor.
+// An unchanged agent keeps its replay identity and fixed replay cursor.
 // A fresh stream uses the current cursor and a new replay identity.
 package streamevents
 
@@ -312,14 +315,12 @@ func AgentWatchEntry(id string, seq int64) *leapmuxv1.WatchAgentEntry {
 		return &leapmuxv1.WatchAgentEntry{
 			AgentId: id,
 			Replay:  leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST,
-			Mode:    leapmuxv1.WatchMode_WATCH_MODE_FULL,
 		}
 	}
 	return &leapmuxv1.WatchAgentEntry{
 		AgentId:   id,
 		Replay:    leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_AFTER_CURSOR,
 		CursorSeq: seq,
-		Mode:      leapmuxv1.WatchMode_WATCH_MODE_FULL,
 	}
 }
 
@@ -334,7 +335,6 @@ func NewTerminalCursor() *TerminalCursor {
 		return &leapmuxv1.WatchTerminalEntry{
 			TerminalId:  id,
 			AfterOffset: off,
-			Mode:        leapmuxv1.WatchMode_WATCH_MODE_FULL,
 		}
 	})
 }

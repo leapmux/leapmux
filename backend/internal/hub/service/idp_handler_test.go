@@ -2117,7 +2117,7 @@ func TestOAuthReauth_SeparatesCredentialRefusalFromStoreFailure(t *testing.T) {
 				expiredID, secret := id.Generate(), id.Generate()
 				require.NoError(t, st.Sessions().Create(context.Background(), store.CreateSessionParams{
 					ID: expiredID, UserID: userid.MustNew(userID), SecretHash: hubtestutil.TestSecretHasher().Hash(secret),
-					ExpiresAt: time.Now().Add(-time.Hour),
+					LastActiveAt: time.Now().UTC(), ExpiresAt: time.Now().Add(-time.Hour),
 				}))
 				cookie.Value = auth.FormatSessionToken(expiredID, secret)
 			}

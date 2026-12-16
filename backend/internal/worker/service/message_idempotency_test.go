@@ -55,7 +55,17 @@ func TestKeyedTodoReplaySurvivesRemovalOfItsCanonicalTask(t *testing.T) {
 		require.ErrorContains(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, content, span), "unknown task")
 	}
 	writer := &testResponseWriter{channelID: "historical-keyed-todo"}
-	registerAgentWatch(svc, writer.channelID, ownerID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, ownerID, writer)
+	var turnEnds atomic.Int32
+	prevTurnEnd := svc.Output.onAgentTurnEnd
+	svc.Output.onAgentTurnEnd = func(agentID string) {
+		if agentID == ownerID {
+			turnEnds.Add(1)
+		}
+		if prevTurnEnd != nil {
+			prevTurnEnd(agentID)
+		}
+	}
 	sink.ReportProgress(agent.NativeTokenProgress("current-model", 17))
 	sink.ReportProgress(agent.OutputDeltaProgress("current-tool", 8))
 	before := requireRootOutputSink(t, svc.Output, ownerID).progress.snapshotInfo()
@@ -77,9 +87,9 @@ func TestKeyedTodoReplaySurvivesRemovalOfItsCanonicalTask(t *testing.T) {
 	after := requireRootOutputSink(t, svc.Output, ownerID).progress.snapshotInfo()
 	assert.Equal(t, before[contracts.SessionInfoKeyThinkingTokens], after[contracts.SessionInfoKeyThinkingTokens])
 	assert.Equal(t, before[contracts.SessionInfoKeyOutputBytes], after[contracts.SessionInfoKeyOutputBytes])
+	assert.Zero(t, turnEnds.Load())
 	for _, stream := range writer.streamsSnapshot() {
 		event := decodeWatchAgentEvent(t, stream)
-		assert.Nil(t, event.GetTurnEnd())
 		assert.Nil(t, event.GetTodosChanged())
 		if message := event.GetAgentMessage(); message != nil {
 			assert.Equal(t, stored.ID, message.Id)
@@ -92,7 +102,7 @@ func TestProviderMessageKeyPreservesOneImmutableRecordAcrossReplay(t *testing.T)
 	t.Parallel()
 	svc, sink, ownerID, _ := setupBgTaskTestWithService(t)
 	writer := &agentMessageCapturingWriter{channelID: "native-replay-watch"}
-	registerAgentWatch(svc, writer.channelID, ownerID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, ownerID, writer)
 	sink.UpdateSessionID("native-session")
 	content := agent.MessageContent{Original: []byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"Complete native bytes"}]}}`), IdempotencyKey: "native-message:content"}
 	for range 2 {
@@ -111,20 +121,28 @@ func TestProviderMessageKeyPreservesOneImmutableRecordAcrossReplay(t *testing.T)
 func TestKeyedNativeTurnEndReplayBroadcastsOnce(t *testing.T) {
 	t.Parallel()
 	svc, sink, ownerID, _ := setupBgTaskTestWithService(t)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	var turns atomic.Int32
+	prevTurnEnd := svc.Output.onAgentTurnEnd
+	svc.Output.onAgentTurnEnd = func(agentID string) {
+		if agentID == ownerID {
+			turns.Add(1)
+		}
+		if prevTurnEnd != nil {
+			prevTurnEnd(agentID)
+		}
+	}
 	writer := &testResponseWriter{channelID: "native-turn-replay"}
-	registerAgentWatch(svc, writer.channelID, ownerID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, ownerID, writer)
 	sink.UpdateSessionID("native-session")
 	content := agent.MessageContent{Original: []byte(`{"type":"result","subtype":"success","num_turns":1}`), IdempotencyKey: "native-turn:17"}
 	for range 2 {
 		require.NoError(t, sink.PersistTurnEnd(content, agent.SpanInfo{}))
 	}
-	var turns int
-	for _, stream := range writer.streamsSnapshot() {
-		if decodeWatchAgentEvent(t, stream).GetTurnEnd() != nil {
-			turns++
-		}
-	}
-	assert.Equal(t, 1, turns)
+	assert.Equal(t, int32(1), turns.Load())
+	testutil.AssertEventually(t, func() bool {
+		return countLiveTurnEnds(rec, ownerID) == 1
+	}, "expected exactly one AgentTurnEnd live command")
 	rows, err := svc.Queries.ListAllMessagesByAgentID(context.Background(), db.ListAllMessagesByAgentIDParams{AgentID: ownerID})
 	require.NoError(t, err)
 	assert.Len(t, rows, 1)
@@ -133,8 +151,26 @@ func TestKeyedNativeTurnEndReplayBroadcastsOnce(t *testing.T) {
 func TestConcurrentKeyedNativeTurnEndReplayPublishesAfterOneMessage(t *testing.T) {
 	t.Parallel()
 	svc, sink, ownerID, _ := setupBgTaskTestWithService(t)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	writer := &testResponseWriter{channelID: "native-concurrent-turn-replay"}
-	registerAgentWatch(svc, writer.channelID, ownerID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, ownerID, writer)
+	var turnCount atomic.Int32
+	prevTurnEnd := svc.Output.onAgentTurnEnd
+	svc.Output.onAgentTurnEnd = func(agentID string) {
+		if agentID == ownerID {
+			var messagesSeen int
+			for _, stream := range writer.streamsSnapshot() {
+				if decodeWatchAgentEvent(t, stream).GetAgentMessage() != nil {
+					messagesSeen++
+				}
+			}
+			assert.Equal(t, 1, messagesSeen, "the completion event must follow the persisted message")
+			turnCount.Add(1)
+		}
+		if prevTurnEnd != nil {
+			prevTurnEnd(agentID)
+		}
+	}
 	sink.UpdateSessionID("native-session")
 	content := agent.MessageContent{Original: []byte(`{"type":"result","subtype":"success","num_turns":1}`), IdempotencyKey: "native-turn:0"}
 	var group sync.WaitGroup
@@ -142,19 +178,17 @@ func TestConcurrentKeyedNativeTurnEndReplayPublishesAfterOneMessage(t *testing.T
 		group.Go(func() { assert.NoError(t, sink.PersistTurnEnd(content, agent.SpanInfo{})) })
 	}
 	group.Wait()
-	var messageCount, turnCount int
+	var messageCount int
 	for _, stream := range writer.streamsSnapshot() {
-		event := decodeWatchAgentEvent(t, stream)
-		if event.GetAgentMessage() != nil {
+		if decodeWatchAgentEvent(t, stream).GetAgentMessage() != nil {
 			messageCount++
-		}
-		if event.GetTurnEnd() != nil {
-			assert.Equal(t, 1, messageCount, "the completion event must follow the persisted message")
-			turnCount++
 		}
 	}
 	assert.Equal(t, 1, messageCount)
-	assert.Equal(t, 1, turnCount)
+	assert.Equal(t, int32(1), turnCount.Load())
+	testutil.AssertEventually(t, func() bool {
+		return countLiveTurnEnds(rec, ownerID) == 1
+	}, "expected exactly one AgentTurnEnd live command")
 }
 
 func TestKeyedChildTurnEndReplayKeepsTheNativeResultAndOneCompletion(t *testing.T) {
@@ -166,8 +200,19 @@ func TestKeyedChildTurnEndReplayKeepsTheNativeResultAndOneCompletion(t *testing.
 	require.NoError(t, err)
 	child := root.ChildSink(childID)
 	child.UpdateSessionID("native-child-session")
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	var turns atomic.Int32
+	prevTurnEnd := svc.Output.onAgentTurnEnd
+	svc.Output.onAgentTurnEnd = func(agentID string) {
+		if agentID == childID {
+			turns.Add(1)
+		}
+		if prevTurnEnd != nil {
+			prevTurnEnd(agentID)
+		}
+	}
 	writer := &testResponseWriter{channelID: "native-child-turn-replay"}
-	registerAgentWatch(svc, writer.channelID, childID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, childID, writer)
 	require.NoError(t, root.CloseBackgroundTask("native-child", bgtask.StatusSucceeded))
 	content := agent.MessageContent{Original: []byte(`{"type":"result","duration_ms":12}`), IdempotencyKey: "native-turn:1"}
 	for range 2 {
@@ -177,13 +222,10 @@ func TestKeyedChildTurnEndReplayKeepsTheNativeResultAndOneCompletion(t *testing.
 	require.Len(t, messages, 1)
 	assert.Equal(t, "result", messages[0]["type"])
 	assert.Equal(t, float64(12), messages[0]["duration_ms"])
-	var turns int
-	for _, stream := range writer.streamsSnapshot() {
-		if decodeWatchAgentEvent(t, stream).GetTurnEnd() != nil {
-			turns++
-		}
-	}
-	assert.Equal(t, 1, turns)
+	assert.Equal(t, int32(1), turns.Load())
+	testutil.AssertEventually(t, func() bool {
+		return countLiveTurnEnds(rec, childID) == 1
+	}, "expected exactly one AgentTurnEnd live command for child")
 	stored, err := svc.Queries.HasAgentTurnEnd(t.Context(), db.HasAgentTurnEndParams{AgentID: childID, AgentSessionID: "native-child-session", IdempotencyKey: content.IdempotencyKey})
 	require.NoError(t, err)
 	assert.True(t, stored, "the native completion retains its independent replay receipt")
@@ -195,28 +237,39 @@ func TestKeyedNativeTurnEndReplaySurvivesSinkReplacementAndKeepsSessionsSeparate
 	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	sink.UpdateSessionID("native-session-a")
-	gitSendEntered, releaseGitSend, delivered := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	gitRefreshEntered, releaseGitRefresh := make(chan struct{}), make(chan struct{})
 	var held atomic.Bool
 	var completions atomic.Int32
-	finish := sync.OnceFunc(func() { close(releaseGitSend) })
+	finish := sync.OnceFunc(func() { close(releaseGitRefresh) })
 	defer func() { finish(); svc.Output.WaitActivityRefreshes() }()
-	writer := &turnAdmissionWatchingWriter{testResponseWriter: &testResponseWriter{channelID: "native-durable-turn-replay"}}
-	writer.onEvent = func(event *leapmuxv1.AgentEvent) {
-		if event.GetTurnEnd() != nil && completions.Add(1) == 2 {
-			close(delivered)
+	prevTurnEnd := svc.Output.onAgentTurnEnd
+	svc.Output.onAgentTurnEnd = func(agentID string) {
+		if agentID == ownerID {
+			completions.Add(1)
 		}
-		if event.GetStatusChange() != nil && held.CompareAndSwap(false, true) {
-			close(gitSendEntered)
-			<-releaseGitSend
+		if prevTurnEnd != nil {
+			prevTurnEnd(agentID)
 		}
 	}
-	registerAgentWatch(svc, writer.channelID, ownerID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	prevGitRefresh := svc.Output.onGitRefresh
+	svc.Output.onGitRefresh = func(workingDir string) {
+		if held.CompareAndSwap(false, true) {
+			close(gitRefreshEntered)
+			<-releaseGitRefresh
+		}
+		if prevGitRefresh != nil {
+			prevGitRefresh(workingDir)
+		}
+	}
+	writer := &testResponseWriter{channelID: "native-durable-turn-replay"}
+	registerAgentWatch(svc, writer.channelID, ownerID, writer)
 	content := agent.MessageContent{Original: []byte(`{"type":"result"}`), AgentSessionID: "native-session-a", IdempotencyKey: "native-turn:0"}
 	require.NoError(t, sink.PersistTurnEnd(content, agent.SpanInfo{}))
 	select {
-	case <-gitSendEntered:
+	case <-gitRefreshEntered:
 	case <-ctx.Done():
-		t.Fatal("the background Git refresh did not reach its watcher")
+		t.Fatal("the background Git refresh did not start")
 	}
 	replacement := newTestRootOutputSink(t, svc.Output, ownerID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	require.NoError(t, replacement.PersistTurnEnd(content, agent.SpanInfo{}))
@@ -225,50 +278,57 @@ func TestKeyedNativeTurnEndReplaySurvivesSinkReplacementAndKeepsSessionsSeparate
 	require.NoError(t, replacement.PersistTurnEnd(content, agent.SpanInfo{}))
 	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: ownerID})
 	require.NoError(t, err)
-	require.Len(t, rows, 2, "both sessions persist while the watcher remains held")
-	assert.Equal(t, int32(1), completions.Load(), "the active drainer has not delivered the next completion")
+	require.Len(t, rows, 2, "both sessions persist while the background Git refresh remains held")
 	finish()
-	select {
-	case <-delivered:
-	case <-ctx.Done():
-		t.Fatal("the watcher did not deliver both native completions")
-	}
 	svc.Output.WaitActivityRefreshes()
-	var turns int
-	for _, stream := range writer.streamsSnapshot() {
-		if decodeWatchAgentEvent(t, stream).GetTurnEnd() != nil {
-			turns++
-		}
-	}
-	assert.Equal(t, 2, turns)
+	assert.Equal(t, int32(2), completions.Load())
+	testutil.AssertEventually(t, func() bool {
+		return countLiveTurnEnds(rec, ownerID) == 2
+	}, "expected two AgentTurnEnd live commands across both sessions")
 }
 
 func TestFailedNativeTurnEndClaimPublishesNoCompletionAndAcceptsTheNextValidAttempt(t *testing.T) {
 	t.Parallel()
 	svc, sink, ownerID, _ := setupBgTaskTestWithService(t)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	var turns atomic.Int32
+	prevTurnEnd := svc.Output.onAgentTurnEnd
+	svc.Output.onAgentTurnEnd = func(agentID string) {
+		if agentID == ownerID {
+			turns.Add(1)
+		}
+		if prevTurnEnd != nil {
+			prevTurnEnd(agentID)
+		}
+	}
 	writer := &testResponseWriter{channelID: "native-failed-turn-claim"}
-	registerAgentWatch(svc, writer.channelID, ownerID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, ownerID, writer)
 	sink.UpdateSessionID("native")
 	_, err := svc.Output.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_native_turn_end BEFORE INSERT ON agent_turn_ends BEGIN SELECT RAISE(FAIL, 'the store refused the native completion'); END`)
 	require.NoError(t, err)
 	content := agent.MessageContent{Original: []byte(`{"type":"result"}`), AgentSessionID: "native", IdempotencyKey: "native-turn:0"}
 	require.ErrorContains(t, sink.PersistTurnEnd(content, agent.SpanInfo{}), "claim native turn completion")
-	for _, stream := range writer.streamsSnapshot() {
-		assert.Nil(t, decodeWatchAgentEvent(t, stream).GetTurnEnd())
-	}
+	assert.Zero(t, turns.Load())
 	_, err = svc.Output.db.ExecContext(t.Context(), "DROP TRIGGER refuse_native_turn_end")
 	require.NoError(t, err)
 	require.NoError(t, sink.PersistTurnEnd(content, agent.SpanInfo{}))
-	var turns int
-	for _, stream := range writer.streamsSnapshot() {
-		if decodeWatchAgentEvent(t, stream).GetTurnEnd() != nil {
-			turns++
-		}
-	}
-	assert.Equal(t, 1, turns)
+	assert.Equal(t, int32(1), turns.Load())
+	testutil.AssertEventually(t, func() bool {
+		return countLiveTurnEnds(rec, ownerID) == 1
+	}, "expected one AgentTurnEnd live command after retry")
 	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: ownerID})
 	require.NoError(t, err)
 	assert.Len(t, rows, 1)
+}
+
+func countLiveTurnEnds(rec *privateEventRecorder, agentID string) int {
+	var count int
+	for _, evt := range rec.snapshot() {
+		if te := evt.GetCommand().GetAgentTurnEnd(); te != nil && te.GetAgentId() == agentID {
+			count++
+		}
+	}
+	return count
 }
 
 func TestProviderMessageReplayDoesNotSplitAnAdjacentNotificationThread(t *testing.T) {

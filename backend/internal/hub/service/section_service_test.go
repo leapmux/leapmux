@@ -52,7 +52,7 @@ func setupSectionTest(t *testing.T) *sectionTestEnv {
 	connectServer := connect.NewServer(interceptor)
 	leapmuxv1connect.RegisterSectionServiceHandler(connectServer, sectionSvc)
 	leapmuxv1connect.RegisterWorkspaceServiceHandler(connectServer,
-		service.NewWorkspaceService(st, nil, nil))
+		service.NewWorkspaceService(st, nil))
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 
 	server := httptest.NewUnstartedServer(mux)
@@ -648,6 +648,7 @@ func TestSectionService_DeleteSection_WithItems(t *testing.T) {
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(env.userID),
 		Title:       "ws for delete test",
+		RootNodeID:  id.Generate(),
 	})
 	require.NoError(t, err)
 
@@ -724,6 +725,7 @@ func TestDeleteSection_IgnoresAnItemOfASoftDeletedWorkspace(t *testing.T) {
 		ID:          workspaceID,
 		OwnerUserID: owner,
 		Title:       "soon deleted",
+		RootNodeID:  id.Generate(),
 	}))
 	require.NoError(t, env.store.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 		UserID:      owner,
@@ -763,12 +765,14 @@ func TestSectionService_DeleteSection_ReassignsPositionsOnMerge(t *testing.T) {
 		ID:          wsInProgress,
 		OwnerUserID: userid.MustNew(env.userID),
 		Title:       "ws in progress",
+		RootNodeID:  id.Generate(),
 	}))
 	wsCustom := id.Generate()
 	require.NoError(t, env.store.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 		ID:          wsCustom,
 		OwnerUserID: userid.MustNew(env.userID),
 		Title:       "ws custom",
+		RootNodeID:  id.Generate(),
 	}))
 
 	// Load the seeded sections.
@@ -909,6 +913,7 @@ func TestSectionService_ListSectionsReportsAMovedWorkspace(t *testing.T) {
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(env.userID),
 		Title:       "test workspace",
+		RootNodeID:  id.Generate(),
 	})
 	require.NoError(t, err)
 
@@ -952,6 +957,7 @@ func TestSectionService_IsWorkspaceInArchivedSection(t *testing.T) {
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(env.userID),
 		Title:       "test workspace",
+		RootNodeID:  id.Generate(),
 	})
 	require.NoError(t, err)
 

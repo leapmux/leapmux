@@ -17,6 +17,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/semanticevents"
 	"google.golang.org/grpc/codes"
 
 	"github.com/leapmux/leapmux/internal/terminput"
@@ -606,6 +607,10 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerTerminalGuarded(d, leapmuxv1connect.WorkerTerminalServiceRenameTerminalProcedure,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.RenameTerminalRequest, term terminalRecord, sender channel.ResponseWriter) {
 			terminalID := r.GetTerminalId()
+			if err := validatePrivateClientMeta(r.GetClientId(), r.GetClientSeq()); err != nil {
+				sendInvalidArgument(sender, err.Error())
+				return
+			}
 
 			// Clean the title, never refuse it -- the same rule OpenAgent,
 			// RenameAgent and the plan auto-rename apply. An empty result
@@ -621,6 +626,9 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				// manager's title while the terminal is live and the row's
 				// title after it exits -- the same precedence ListTerminals
 				// applies, so a client polling either RPC reads one answer.
+				if r.GetClientId() != "" && r.GetClientSeq() > 0 {
+					svc.publishTerminalState(bgCtx(), term.ID, r.GetClientId(), r.GetClientSeq())
+				}
 				sendProtoResponse(sender, &leapmuxv1.RenameTerminalResponse{
 					Title: svc.effectiveTerminalTitle(term),
 				})
@@ -633,12 +641,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 
-			if svc.PrivateEvents != nil {
-				svc.PrivateEvents.PublishTabRenamed(
-					caller.UserID, terminalID, leapmuxv1.TabType_TAB_TYPE_TERMINAL,
-					title, sender.ChannelID(),
-				)
-			}
+			svc.publishTerminalState(bgCtx(), term.ID, r.GetClientId(), r.GetClientSeq())
 
 			sendProtoResponse(sender, &leapmuxv1.RenameTerminalResponse{Title: title})
 		})
@@ -1462,16 +1465,20 @@ func (svc *Service) broadcastTerminalStarting(terminalID, message string, gs *le
 			StatusChange: buildTerminalStartingStatus(message, gs),
 		},
 	})
+	svc.publishTerminalState(bgCtx(), terminalID, "", 0)
 }
 
-// broadcastTerminalFailed fans out a STARTUP_FAILED TerminalStatusChange.
+// broadcastTerminalFailed fans out a STARTUP_FAILED TerminalStatusChange and
+// records durable ERROR Needs Attention for non-Quake terminal tabs.
 func (svc *Service) broadcastTerminalFailed(terminalID, errMsg string) {
+	svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR, nil)
 	svc.Watchers.PublishTerminalStatus(terminalID, &leapmuxv1.TerminalEvent{
 		TerminalId: terminalID,
 		Event: &leapmuxv1.TerminalEvent_StatusChange{
 			StatusChange: buildTerminalFailedStatus(errMsg),
 		},
 	})
+	svc.publishTerminalState(bgCtx(), terminalID, "", 0)
 }
 
 // broadcastTerminalStatusAfterStartup fans out the status of a terminal whose
@@ -1500,6 +1507,7 @@ func (svc *Service) broadcastTerminalStatusAfterStartup(terminalID string) {
 	svc.Watchers.PublishDerivedTerminalStatus(terminalID, func() *leapmuxv1.TerminalEvent {
 		return svc.derivedTerminalStatusEvent(&row, false)
 	})
+	svc.publishTerminalState(bgCtx(), terminalID, "", 0)
 }
 
 // bellCoalesceWindow limits TerminalBell broadcasts: a program can emit BEL
@@ -1548,9 +1556,10 @@ func (svc *Service) makeTerminalOutputFn(terminalID string) terminal.OutputHandl
 }
 
 func (svc *Service) broadcastTerminalSignal(terminalID string, sig terminal.Signal) {
+	isQuake := svc.QuakeTerminals != nil && svc.QuakeTerminals.Has(terminalID)
 	switch sig.Kind {
 	case terminal.SignalBell:
-		now := time.Now()
+		now := svc.Clock.Now()
 		svc.terminalBellMu.Lock()
 		last := svc.lastBellAt[terminalID]
 		if !last.IsZero() && now.Sub(last) < bellCoalesceWindow {
@@ -1559,10 +1568,15 @@ func (svc *Service) broadcastTerminalSignal(terminalID string, sig terminal.Sign
 		}
 		svc.lastBellAt[terminalID] = now
 		svc.terminalBellMu.Unlock()
-		svc.Watchers.BroadcastTerminalEvent(terminalID, &leapmuxv1.TerminalEvent{
-			TerminalId: terminalID,
-			Event:      &leapmuxv1.TerminalEvent_Bell{Bell: &leapmuxv1.TerminalBell{}},
-		})
+		svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ACTIVITY, nil)
+		svc.Watchers.RecordTerminalFact(terminalID, semanticevents.TerminalFactInput{Bell: true})
+		if svc.PrivateEvents != nil {
+			svc.PrivateEvents.PublishTerminalSignal(svc.RegisteredBy(), &leapmuxv1.TerminalSignalEvent{
+				TerminalId: terminalID,
+				IsQuake:    isQuake,
+				Signal:     &leapmuxv1.TerminalSignalEvent_Bell{Bell: &leapmuxv1.TerminalBell{}},
+			})
+		}
 	case terminal.SignalNotification:
 		// The PTY wrote this, so ANY process with the terminal open chose the
 		// text: the user's shell, an `ssh` session whose prompt the REMOTE
@@ -1598,15 +1612,21 @@ func (svc *Service) broadcastTerminalSignal(terminalID string, sig terminal.Sign
 		if title == "" && body == "" {
 			return
 		}
-		svc.Watchers.BroadcastTerminalEvent(terminalID, &leapmuxv1.TerminalEvent{
-			TerminalId: terminalID,
-			Event: &leapmuxv1.TerminalEvent_Notification{
-				Notification: &leapmuxv1.TerminalNotification{
-					Title: title,
-					Body:  body,
+		svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ACTIVITY, nil)
+		notif := &leapmuxv1.TerminalNotification{
+			Title: title,
+			Body:  body,
+		}
+		svc.Watchers.RecordTerminalFact(terminalID, semanticevents.TerminalFactInput{Notification: notif})
+		if svc.PrivateEvents != nil {
+			svc.PrivateEvents.PublishTerminalSignal(svc.RegisteredBy(), &leapmuxv1.TerminalSignalEvent{
+				TerminalId: terminalID,
+				IsQuake:    isQuake,
+				Signal: &leapmuxv1.TerminalSignalEvent_Notification{
+					Notification: notif,
 				},
-			},
-		})
+			})
+		}
 	case terminal.SignalTitle:
 		// Broadcast the live OSC title only — do NOT write Meta.Title. That
 		// field is owned by the user-rename path (RenameTerminal) and by
@@ -1636,22 +1656,19 @@ func (svc *Service) broadcastTerminalSignal(terminalID string, sig terminal.Sign
 		if title == "" {
 			return
 		}
-		svc.Watchers.BroadcastTerminalEvent(terminalID, &leapmuxv1.TerminalEvent{
-			TerminalId: terminalID,
-			Event: &leapmuxv1.TerminalEvent_TitleChanged{
-				TitleChanged: &leapmuxv1.TerminalTitleChanged{Title: title},
-			},
+		svc.setTerminalLivePtyTitle(terminalID, title)
+		svc.Watchers.RecordTerminalFact(terminalID, semanticevents.TerminalFactInput{
+			Title: &leapmuxv1.TerminalTitleChanged{Title: title},
 		})
+		svc.publishTerminalState(bgCtx(), terminalID, "", 0)
 	case terminal.SignalProgress:
-		svc.Watchers.BroadcastTerminalEvent(terminalID, &leapmuxv1.TerminalEvent{
-			TerminalId: terminalID,
-			Event: &leapmuxv1.TerminalEvent_Progress{
-				Progress: &leapmuxv1.TerminalProgress{
-					State:   terminalProgressState(sig.State),
-					Percent: sig.Percent,
-				},
-			},
-		})
+		prog := &leapmuxv1.TerminalProgress{
+			State:   terminalProgressState(sig.State),
+			Percent: sig.Percent,
+		}
+		svc.setTerminalLiveProgress(terminalID, prog)
+		svc.Watchers.RecordTerminalFact(terminalID, semanticevents.TerminalFactInput{Progress: prog})
+		svc.publishTerminalState(bgCtx(), terminalID, "", 0)
 	}
 }
 
@@ -1692,9 +1709,8 @@ func (svc *Service) makeTerminalExitFn() terminal.ExitHandler {
 					svc.saveTerminalExit(tid, snapshot)
 				}
 				svc.clearTerminalBellCoalesce(tid)
-				svc.recordTerminalFact(tid, &leapmuxv1.TerminalEvent{
-					TerminalId: tid,
-					Event:      &leapmuxv1.TerminalEvent_Closed{Closed: &leapmuxv1.TerminalClosed{}},
+				svc.recordTerminalFact(tid, semanticevents.TerminalFactInput{
+					Exit: &leapmuxv1.TerminalClosed{},
 				})
 				return
 			}
@@ -1702,6 +1718,7 @@ func (svc *Service) makeTerminalExitFn() terminal.ExitHandler {
 
 		svc.persistTerminalOnExit(tid, exitCode)
 		svc.clearTerminalBellCoalesce(tid)
+		svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_TERMINAL, tid, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, ptrconv.Ptr(int32(exitCode)))
 		svc.Watchers.PublishTerminalStatus(tid, &leapmuxv1.TerminalEvent{
 			TerminalId: tid,
 			Event: &leapmuxv1.TerminalEvent_Closed{
@@ -1710,6 +1727,7 @@ func (svc *Service) makeTerminalExitFn() terminal.ExitHandler {
 				},
 			},
 		})
+		svc.publishTerminalState(bgCtx(), tid, "", 0)
 		svc.closeQuakeTerminalOnShellExit(tid)
 	}
 }

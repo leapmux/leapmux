@@ -1,6 +1,6 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { WatchEventsHandle } from '~/api/workerRpc'
-import type { AgentChatMessage, AgentControlRequest, AgentStatusChange, AvailableOptionGroup, ReconcileAgentMessagesResponse } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentChatMessage, AgentStatusChange, AvailableOptionGroup, ReconcileAgentMessagesResponse } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TerminalStatusChange } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type {
   AgentEvent,
@@ -9,25 +9,22 @@ import type {
 } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { AgentTab, FileTab, Tab, TerminalTab } from '~/stores/tab.types'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
-import { createRoot, mapArray } from 'solid-js'
+import { createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { watchEventsViaChannel, workerAgent } from '~/api/workerRpc'
 import { CATCH_UP_GAP_LIMIT, LIVE_TAIL_MESSAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
-import { ControlEditorPurpose, ControlPayloadFault, ControlPromptSchema, PermissionPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentActivityState, AgentChatMessageSchema, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalStatus, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentStatusChangeSchema, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, ListAgentMessagesResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, QueuedInputDispatch, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentChatMessageSchema, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, ListAgentMessagesResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus, TerminalStatusChangeSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import {
   AgentEventSchema,
-  AgentSettleCause,
   WatchEventsRequestSchema,
   WatchEventsResponseSchema,
-  WatchMode,
   WatchRejectionReason,
 } from '~/generated/proto/leapmux/v1/watch_pb'
-import { applyNotificationMetadata, applyPendingAxisSuppression, buildAgentStatusTabUpdate, handleActivityChanged, handleAgentInactive, handleAgentMessage, handleAgentSessionInfo, handleAgentSettled, handleAgentStatusChange, handleControlRequest, handleResultDivider, resolveSettingsTabFields, wireRateLimitUpdateFromSessionInfo, wireSessionInfoToUpdates } from '~/hooks/agentEvents'
+import { applyNotificationMetadata, applyPendingAxisSuppression, handleAgentInactive, handleAgentMessage, handleAgentSessionInfo, handleResultDivider, resolveSettingsTabFields, wireRateLimitUpdateFromSessionInfo, wireSessionInfoToUpdates } from '~/hooks/agentEvents'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
-import { applyTerminalStatusChange, handleTerminalBell, handleTerminalNotification, handleTerminalProgress, handleTerminalTitleChanged, markTerminalExited } from '~/hooks/terminalEvents'
+import { applyTerminalStatusChange, markTerminalExited } from '~/hooks/terminalEvents'
 import { clearOfflineAgentState, collectOfflineAgents, enqueuePendingTerminalData, MAX_PENDING_TERMINAL_FRAMES, reconcileLaggingTails, useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
 import { ChannelError, channelNotOpenError } from '~/lib/channelError'
 import { parseMessageContent } from '~/lib/messageParser'
@@ -38,13 +35,13 @@ import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.sto
 import { createControlStore } from '~/stores/control.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { LIVE_STATUS_FIELDS, TERMINAL_LIVE_STATUS_FIELDS } from '~/stores/tab.helpers'
+import { TERMINAL_LIVE_STATUS_FIELDS } from '~/stores/tab.helpers'
 import { createTabMetadataStore } from '~/stores/tabMetadata.store'
-import { emitAddTab, emitRemoveTab } from '~/stores/tabOps'
+import { emitRemoveTab } from '~/stores/tabOps'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred } from '~/test-support/async'
 import { testControlRequest } from '~/test-support/controlRequests'
-import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
 
@@ -135,7 +132,7 @@ let nextPosition = 0
  * metadata. The tests read the joined view and update worker fields through metadata.
  */
 function makeTabStores(workspaceId = WS) {
-  const harness = installTestBridge({ workspaceId })
+  const harness = installTestLayoutBridge({ workspaceId })
   const publisher = createCanonicalTabPublisher(harness)
   const stores = createTestTabStores(workspaceId)
   return {
@@ -162,7 +159,7 @@ function makeTabStores(workspaceId = WS) {
     /** Place a terminal and write its metadata. Select its tab. */
     addTerminal(id: string, meta: Record<string, unknown> = {}) {
       nextPosition += 1
-      emitAddTab({
+      addTestTab({
         type: TabType.TERMINAL,
         id,
         tileId: harness.rootTileId,
@@ -187,11 +184,6 @@ function handlerStores(tabs: TabStores, agentSessionStore = createAgentSessionSt
     repoGitStore: createRepoGitStore(),
     getActiveWorkspaceId: () => WS,
   }
-}
-
-/** Return the runtime phase union for direct handler tests. */
-function simulatePhase(phase: 'catchingUp' | 'live'): 'catchingUp' | 'live' {
-  return phase
 }
 
 /**
@@ -301,92 +293,6 @@ describe('background agent history trimming', () => {
       const messages = stores.chatStore.getMessages('visible-agent')
       expect(messages).toHaveLength(MAX_BACKGROUND_CHAT_MESSAGES + 1)
       expect(messages[0]?.seq).toBe(1n)
-      dispose()
-    })
-  })
-})
-
-describe('agent tab notification keys', () => {
-  it('does not notify the active agent tab when key formats match store keys', () => {
-    createRoot((dispose) => {
-      const tabs = makeTabStores()
-      tabs.addAgent('agent-1')
-      const controlStore = createControlStore()
-      handleControlRequest('agent-1', create(AgentControlRequestSchema, {
-        requestId: 'active-tab-request',
-        payload: new TextEncoder().encode('{}'),
-      }), 'live', {
-        ...tabs,
-        agentSessionStore: createAgentSessionStore(),
-        chatStore: createChatStore(),
-        controlStore,
-        getActiveWorkspaceId: () => WS,
-      })
-      expect(tabs.view.getAgentTab('agent-1')).toBeDefined()
-      expect(tabs.view.getAgentTab('agent-1')?.hasNotification).not.toBe(true)
-      expect(controlStore.getRequests('agent-1')).toHaveLength(1)
-      dispose()
-    })
-  })
-
-  // Call the real control handler. A live request sets a badge only when the agent tab is off
-  // screen.
-
-  function applyControlRequestNotification(
-    tabs: TabStores,
-    agentId: string,
-    catchUpPhase: 'catchingUp' | 'live',
-  ) {
-    handleControlRequest(agentId, create(AgentControlRequestSchema, {
-      requestId: 'notification-request',
-      payload: new TextEncoder().encode('{}'),
-    }), catchUpPhase, handlerStores(tabs))
-  }
-
-  it('badges a background tab when a live control request arrives', () => {
-    createRoot((dispose) => {
-      const tabs = makeTabStores()
-      tabs.addAgent('agent-A')
-      tabs.addAgent('agent-B', {}, { activate: false })
-      tabs.selection.setActiveById(TabType.AGENT, 'agent-A')
-
-      applyControlRequestNotification(tabs, 'agent-B', 'live')
-
-      const tabB = tabs.view.getAgentTab('agent-B')
-      const tabA = tabs.view.getAgentTab('agent-A')
-      expect(tabB?.hasNotification).toBe(true)
-      expect(tabA?.hasNotification).not.toBe(true)
-      dispose()
-    })
-  })
-
-  it('does not badge the focused tab when its own control request arrives', () => {
-    createRoot((dispose) => {
-      const tabs = makeTabStores()
-      tabs.addAgent('agent-A')
-      tabs.selection.setActiveById(TabType.AGENT, 'agent-A')
-
-      applyControlRequestNotification(tabs, 'agent-A', 'live')
-
-      expect(tabs.view.getAgentTab('agent-A')?.hasNotification).not.toBe(true)
-      dispose()
-    })
-  })
-
-  // Reload replays pending control requests. Replay must retain the prompt without creating a
-  // new badge.
-
-  it('does not badge during catch-up replay', () => {
-    createRoot((dispose) => {
-      const tabs = makeTabStores()
-      tabs.addAgent('agent-A')
-      tabs.addAgent('agent-B', {}, { activate: false })
-      tabs.selection.setActiveById(TabType.AGENT, 'agent-A')
-
-      applyControlRequestNotification(tabs, 'agent-B', 'catchingUp')
-
-      const tabB = tabs.view.getAgentTab('agent-B')
-      expect(tabB?.hasNotification).not.toBe(true)
       dispose()
     })
   })
@@ -698,73 +604,6 @@ describe('applyNotificationMetadata usage folding', () => {
   })
 })
 
-describe('startupMessage handling in agent statusChange', () => {
-  function applyStatusChange(
-    tabs: TabStores,
-    sc: { agentId: string, status: AgentStatus, startupMessage?: string },
-  ) {
-    handleAgentStatusChange(sc.agentId, create(AgentStatusChangeSchema, sc), 'live', handlerStores(tabs), createLoadingSignal(), () => {})
-  }
-
-  it('stores startupMessage while STARTING so the startup panel can render the phase label', () => {
-    createRoot((dispose) => {
-      const tabs = makeTabStores()
-      tabs.addAgent('agent-1', { agentStatus: AgentStatus.STARTING })
-
-      applyStatusChange(tabs, {
-        agentId: 'agent-1',
-        status: AgentStatus.STARTING,
-        startupMessage: 'Checking Git status…',
-      })
-      expect(tabs.view.getAgentTab('agent-1')?.startupMessage).toBe('Checking Git status…')
-
-      applyStatusChange(tabs, {
-        agentId: 'agent-1',
-        status: AgentStatus.STARTING,
-        startupMessage: 'Starting Claude Code…',
-      })
-      expect(tabs.view.getAgentTab('agent-1')?.startupMessage).toBe('Starting Claude Code…')
-      dispose()
-    })
-  })
-
-  it('clears startupMessage on ACTIVE so the label does not linger after startup succeeds', () => {
-    createRoot((dispose) => {
-      const tabs = makeTabStores()
-      tabs.addAgent('agent-1', { agentStatus: AgentStatus.STARTING, startupMessage: 'Starting Claude Code…' })
-
-      applyStatusChange(tabs, { agentId: 'agent-1', status: AgentStatus.ACTIVE })
-
-      expect(tabs.view.getAgentTab('agent-1')?.startupMessage).toBe('')
-      dispose()
-    })
-  })
-
-  it('clears startupMessage on STARTUP_FAILED so the error banner replaces the phase label', () => {
-    createRoot((dispose) => {
-      const tabs = makeTabStores()
-      tabs.addAgent('agent-1', { agentStatus: AgentStatus.STARTING, startupMessage: 'Checking Git status…' })
-
-      applyStatusChange(tabs, { agentId: 'agent-1', status: AgentStatus.STARTUP_FAILED })
-
-      expect(tabs.view.getAgentTab('agent-1')?.startupMessage).toBe('')
-      dispose()
-    })
-  })
-
-  it('leaves startupMessage alone on status-less events (UNSPECIFIED) so catchUp sentinels do not wipe live phases', () => {
-    createRoot((dispose) => {
-      const tabs = makeTabStores()
-      tabs.addAgent('agent-1', { agentStatus: AgentStatus.STARTING, startupMessage: 'Checking Git status…' })
-
-      applyStatusChange(tabs, { agentId: 'agent-1', status: AgentStatus.UNSPECIFIED })
-
-      expect(tabs.view.getAgentTab('agent-1')?.startupMessage).toBe('Checking Git status…')
-      dispose()
-    })
-  })
-})
-
 describe('per-axis optimistic suppression in agent statusChange', () => {
   // Call the actual pending-axis helper with createLoadingSignal. Retain each pending optimistic
   // value. A pending absent key represents a local clear and must stay absent.
@@ -890,309 +729,6 @@ describe('resolveSettingsTabFields', () => {
   })
 })
 
-describe('buildAgentStatusTabUpdate', () => {
-  const settings = {
-    optionValues: { model: 'opus' },
-  } as Partial<AgentTab>
-
-  it('omits status/sessionId for a status-less (git-only) push so a default cannot overwrite valid state', () => {
-    const sc = {
-      status: AgentStatus.UNSPECIFIED,
-      agentSessionId: 's1',
-      startupError: '',
-      startupMessage: '',
-    } as unknown as AgentStatusChange
-    const update = buildAgentStatusTabUpdate(sc, false, settings)
-    expect('agentStatus' in update).toBe(false)
-    expect('agentSessionId' in update).toBe(false)
-    expect('queuedInputDispatch' in update, 'a sparse event leaves the queue-head dispatch alone').toBe(false)
-    // The catalog update still applies.
-    expect(update.optionValues).toEqual({ model: 'opus' })
-  })
-
-  it('carries status, clears startupError/startupMessage on ACTIVE, and merges settings', () => {
-    const sc = {
-      status: AgentStatus.ACTIVE,
-      agentSessionId: 's1',
-      startupError: 'stale',
-      startupMessage: 'stale',
-      queuedInputDispatch: QueuedInputDispatch.STEER,
-    } as unknown as AgentStatusChange
-    const update = buildAgentStatusTabUpdate(sc, true, settings)
-    expect(update.agentStatus).toBe(AgentStatus.ACTIVE)
-    expect(update.agentSessionId).toBe('s1')
-    expect(update.startupError).toBe('')
-    expect(update.startupMessage).toBe('')
-    expect(update.queuedInputDispatch).toBe(QueuedInputDispatch.STEER)
-    expect(update.optionValues).toEqual({ model: 'opus' })
-  })
-
-  it('carries the phase label while STARTING and the server error on STARTUP_FAILED', () => {
-    const starting = buildAgentStatusTabUpdate(
-      { status: AgentStatus.STARTING, startupMessage: 'Starting Claude Code…', startupError: '' } as unknown as AgentStatusChange,
-      true,
-      {},
-    )
-    expect(starting.startupMessage).toBe('Starting Claude Code…')
-    const failed = buildAgentStatusTabUpdate(
-      { status: AgentStatus.STARTUP_FAILED, startupError: 'spawn failed', startupMessage: '' } as unknown as AgentStatusChange,
-      true,
-      {},
-    )
-    expect(failed.startupError).toBe('spawn failed')
-  })
-
-  it('stores startupPrompt on STARTING, clears it when unset or on non-STARTING statuses, and leaves it untouched on UNSPECIFIED', () => {
-    const prompt = create(AgentStartupPromptSchema, {
-      promptId: 'prompt-1',
-      title: 'Allow macOS Keychain access',
-      description: 'ZCode needs macOS Keychain access.',
-      steps: ['Click Proceed'],
-      note: 'Choose Always Allow.',
-      confirmLabel: 'Proceed',
-      cancelLabel: 'Cancel',
-    })
-
-    const withPrompt = buildAgentStatusTabUpdate(
-      create(AgentStatusChangeSchema, {
-        status: AgentStatus.STARTING,
-        startupMessage: 'Waiting for macOS Keychain confirmation…',
-        startupPrompt: prompt,
-      }),
-      true,
-      {},
-    )
-    expect(withPrompt.startupPrompt).toEqual(prompt)
-
-    const clearedWhileStarting = buildAgentStatusTabUpdate(
-      create(AgentStatusChangeSchema, {
-        status: AgentStatus.STARTING,
-        startupMessage: 'Reading credentials from macOS Keychain…',
-      }),
-      true,
-      {},
-    )
-    expect(clearedWhileStarting.startupPrompt).toBeNull()
-
-    const active = buildAgentStatusTabUpdate(
-      create(AgentStatusChangeSchema, {
-        status: AgentStatus.ACTIVE,
-        startupPrompt: prompt,
-      }),
-      true,
-      {},
-    )
-    expect(active.startupPrompt).toBeNull()
-
-    const failed = buildAgentStatusTabUpdate(
-      create(AgentStatusChangeSchema, {
-        status: AgentStatus.STARTUP_FAILED,
-        startupError: 'canceled',
-        startupPrompt: prompt,
-      }),
-      true,
-      {},
-    )
-    expect(failed.startupPrompt).toBeNull()
-
-    const unspecified = buildAgentStatusTabUpdate(
-      create(AgentStatusChangeSchema, {
-        status: AgentStatus.UNSPECIFIED,
-      }),
-      false,
-      {},
-    )
-    expect('startupPrompt' in unspecified).toBe(false)
-  })
-
-  // withoutLiveStatusFields removes LIVE_STATUS_FIELDS from an older ListAgents reply after a live event.
-  // Every live status field must belong to that list, or the older reply could replace it.
-  it('writes exactly the fields in LIVE_STATUS_FIELDS beside the status', () => {
-    const written = new Set<string>()
-    for (const status of [
-      AgentStatus.ACTIVE,
-      AgentStatus.INACTIVE,
-      AgentStatus.STARTING,
-      AgentStatus.STARTUP_FAILED,
-    ]) {
-      const sc = {
-        status,
-        agentSessionId: 's1',
-        resumeHandle: '/sessions/s1.jsonl',
-        startupError: 'e',
-        startupMessage: 'm',
-        queuedInputDispatch: QueuedInputDispatch.STEER,
-      } as unknown as AgentStatusChange
-      for (const key of Object.keys(buildAgentStatusTabUpdate(sc, true, {})))
-        written.add(key)
-    }
-    expect([...written].sort()).toEqual([...LIVE_STATUS_FIELDS].sort())
-  })
-
-  it('updates resumeHandle on a sparse status event without overwriting status or session ID', () => {
-    const sc = {
-      status: AgentStatus.UNSPECIFIED,
-      resumeHandle: '/moved/s1.jsonl',
-    } as unknown as AgentStatusChange
-    const update = buildAgentStatusTabUpdate(sc, false, {})
-    expect(update).toEqual({ resumeHandle: '/moved/s1.jsonl' })
-  })
-
-  it('derives repo identity from a gitStatus payload (a git-only push)', () => {
-    const sc = {
-      status: AgentStatus.UNSPECIFIED,
-      gitStatus: {
-        branch: 'main',
-        originUrl: 'git@x:y.git',
-        toplevel: '/repo',
-        isWorktree: true,
-      },
-    } as unknown as AgentStatusChange
-    const update = buildAgentStatusTabUpdate(sc, false, {})
-    expect(update.gitToplevel).toBe('/repo')
-    expect('gitBranch' in update).toBe(false)
-    expect('agentGitStatus' in update).toBe(false)
-  })
-
-  it('carries gitToplevel whenever the push has a toplevel', () => {
-    const gs = {
-      branch: 'main',
-      originUrl: 'git@x:y.git',
-      toplevel: '/repo',
-      ahead: 2,
-      modified: true,
-    }
-    const sc = { status: AgentStatus.UNSPECIFIED, gitStatus: gs } as unknown as AgentStatusChange
-
-    const update = buildAgentStatusTabUpdate(sc, false, {})
-    expect(update.gitToplevel).toBe('/repo')
-  })
-
-  it('applies a changed git toplevel', () => {
-    const gs = {
-      branch: 'main',
-      originUrl: 'git@x:y.git',
-      toplevel: '/repo',
-      ahead: 2,
-    }
-    const sc = {
-      status: AgentStatus.UNSPECIFIED,
-      gitStatus: { ...gs, toplevel: '/other' },
-    } as unknown as AgentStatusChange
-
-    const update = buildAgentStatusTabUpdate(sc, false, {})
-    expect(update.gitToplevel).toBe('/other')
-  })
-
-  it('leaves git identity alone when a status-only push carries none', () => {
-    const sc = { status: AgentStatus.INACTIVE, agentSessionId: 's1' } as unknown as AgentStatusChange
-
-    const update = buildAgentStatusTabUpdate(sc, true, {})
-    expect('gitToplevel' in update).toBe(false)
-    expect(update.agentStatus).toBe(AgentStatus.INACTIVE)
-  })
-
-  // Check the joined tab identity and its For row. An unchanged git update must preserve both.
-
-  it('keeps the agent tab object (and its <For> row) across a no-op git-status push', () => {
-    createRoot((dispose) => {
-      const s = makeTabStores()
-      s.addAgent('a1', { workerId: 'wkr-1' })
-      const push = () => {
-        const sc = {
-          status: AgentStatus.UNSPECIFIED,
-          gitStatus: {
-            branch: 'main',
-            originUrl: 'git@x:y.git',
-            toplevel: '/repo',
-            ahead: 2,
-          },
-        } as unknown as AgentStatusChange
-        s.metadata.patch('a1', buildAgentStatusTabUpdate(sc, false, {}))
-      }
-      push()
-      const before = s.view.getAgentTab('a1')!
-
-      // For uses mapArray. A repeated row-body call therefore identifies a remount.
-
-      let mounts = 0
-      const rows = mapArray(() => s.view.forTile(s.rootTileId), (tab) => {
-        mounts += 1
-        return tab
-      })
-      rows()
-      expect(mounts).toBe(1)
-
-      push()
-      rows()
-      expect(s.view.getAgentTab('a1'), 'the tab keeps its object').toBe(before)
-      expect(mounts, 'and its row is never remounted').toBe(1)
-      dispose()
-    })
-  })
-})
-
-/**
- * The sidebar shows background agents also. The shared status handler must write their startup
- * fields through the same path as foreground agents.
- */
-describe('handleAgentStatusChange for background agents', () => {
-  function backgroundStores() {
-    const harness = installTestBridge({ workspaceId: WS })
-    const stores = createTestTabStores(WS)
-    const chatStore = createChatStore()
-    emitAddTab({
-      type: TabType.AGENT,
-      id: 'bg-1',
-      tileId: harness.rootTileId,
-      position: 'a',
-      workerId: 'w1',
-    })
-    stores.metadata.patch('bg-1', { agentStatus: AgentStatus.STARTING })
-    return {
-      ...stores,
-      chatStore,
-      repoGitStore: createRepoGitStore(),
-    }
-  }
-
-  it('writes the startup fields the foreground path writes', () => {
-    createRoot((dispose) => {
-      const { view, metadata, chatStore, selection, repoGitStore } = backgroundStores()
-      const agentSessionStore = createAgentSessionStore()
-
-      handleAgentStatusChange(
-        'bg-1',
-        {
-          agentId: 'bg-1',
-          status: AgentStatus.STARTUP_FAILED,
-          startupError: 'boom',
-          optionGroups: [],
-        } as unknown as AgentStatusChange,
-        'live',
-        {
-          chatStore,
-          view,
-          metadata,
-          selection,
-          getActiveWorkspaceId: () => WS,
-          controlStore: createControlStore(),
-          agentSessionStore,
-          repoGitStore,
-        },
-        createLoadingSignal(),
-        () => {},
-        undefined,
-      )
-
-      const tab = view.getAgentTab('bg-1')
-      expect(tab?.agentStatus).toBe(AgentStatus.STARTUP_FAILED)
-      expect(tab?.startupError, 'a hand-rolled subset dropped this').toBe('boom')
-      dispose()
-    })
-  })
-})
-
 describe('handleAgentInactive', () => {
   it('retains a confirmed response that still needs recording', () => {
     createRoot((dispose) => {
@@ -1254,40 +790,6 @@ describe('handleAgentInactive', () => {
   // The handleAgentSettled tests check the activity alert.
 })
 
-describe('workerOnline handling in agent statusChange', () => {
-  it('reports the worker online for a status event and leaves it for a status-less one', () => {
-    createRoot((dispose) => {
-      try {
-        let onlineReports = 0
-        const tabs = makeTabStores()
-        tabs.addAgent('connectivity-agent', { agentStatus: AgentStatus.ACTIVE })
-        const stores = handlerStores(tabs)
-        const patch = vi.spyOn(tabs.metadata, 'patchLive')
-        const applyStatusChange = (sc: MessageInitShape<typeof AgentStatusChangeSchema>) => {
-          const before = patch.mock.calls.length
-          handleAgentStatusChange('connectivity-agent', create(AgentStatusChangeSchema, { ...sc }), 'live', stores, createLoadingSignal(), () => {
-            onlineReports += 1
-          })
-          return patch.mock.calls.length > before
-        }
-
-        expect(applyStatusChange({ status: AgentStatus.UNSPECIFIED, gitStatus: {} })).toBe(true)
-        expect(onlineReports, 'a git-only update states nothing about the worker').toBe(0)
-
-        expect(applyStatusChange({ status: AgentStatus.INACTIVE })).toBe(true)
-        expect(onlineReports, 'only a live worker sends a status').toBe(1)
-
-        expect(applyStatusChange({ status: AgentStatus.UNSPECIFIED })).toBe(false)
-        expect(onlineReports, 'an empty event leaves the online state alone').toBe(1)
-      }
-      finally {
-        dispose()
-      }
-    })
-  })
-})
-
-// A subscriber can join after the initial STARTING event. Catch-up must supply the current
 // shell phase so the frontend displays the correct startup label.
 
 describe('startupMessage handling in terminal statusChange', () => {
@@ -2213,793 +1715,57 @@ describe('reconcileLaggingTails', () => {
 
 // Call the production handlers that handleAgentEvent selects, with actual stores.
 // The separate replay-ownership cases exercise the dispatcher through registered transport listeners.
-describe('extracted handleAgentEvent branch handlers', () => {
-  const enc = (s: string) => new TextEncoder().encode(s)
-  const argStores = () => {
-    const tabs = makeTabStores()
-    return {
-      agentSessionStore: createAgentSessionStore(),
-      agentActivityStore: createAgentActivityStore(),
-      chatStore: createChatStore(),
-      view: tabs.view,
-      metadata: tabs.metadata,
-      selection: tabs.selection,
-      getActiveWorkspaceId: () => WS,
-      controlStore: createControlStore(),
-      quakeStore: createTestQuakeStore(),
-      getActiveQuakeKeyId: () => null,
-      repoGitStore: createRepoGitStore(),
-      tabs,
-    }
-  }
-
-  describe('handleActivityChanged', () => {
-    const activityStores = (
-      tabs: ReturnType<typeof makeTabStores>,
-      agentActivityStore: ReturnType<typeof createAgentActivityStore>,
-      onAgentSettled?: (id: string, uses?: number) => void,
-    ) => ({
-      metadata: tabs.metadata,
-      selection: tabs.selection,
-      getActiveWorkspaceId: () => WS,
-      view: tabs.view,
-      agentActivityStore,
-      ...(onAgentSettled !== undefined
-        ? { onAgentSettled }
-        : {}),
+describe('enqueuePendingTerminalData', () => {
+  it('buffers deltas and lets a snapshot clear prior frames', () => {
+    const pending = new Map<string, Array<{ data: Uint8Array, isSnapshot: boolean, endOffset: bigint }>>()
+    enqueuePendingTerminalData(pending, 't1', {
+      data: new Uint8Array([1]),
+      isSnapshot: false,
+      endOffset: 1n,
     })
-
-    it('stores what the worker says, and rings only on the busy -> idle edge', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        tabs.addAgent('a1')
-        tabs.addAgent('a2')
-        tabs.selection.setActiveById(TabType.AGENT, 'a2')
-        const activity = createAgentActivityStore()
-        // uses is number or undefined.
-        // The settle handler calls the callback with undefined when the settle supplies no tool count.
-        const ended: Array<{ id: string, uses: number | undefined }> = []
-        const stores = activityStores(tabs, activity, (id, uses) => ended.push({ id, uses }))
-
-        handleActivityChanged('a1', { state: AgentActivityState.WORKING }, stores)
-        expect(activity.isBusy('a1')).toBe(true)
-        expect(ended, 'going busy is not a settle').toEqual([])
-
-        handleActivityChanged('a1', { state: AgentActivityState.IDLE, numToolUses: 3 }, stores)
-        expect(activity.isBusy('a1')).toBe(false)
-        expect(ended).toEqual([
-          { id: 'a1', uses: 3 },
-        ])
-        expect(tabs.view.getAgentTab('a1')?.hasNotification, 'a1 is off screen').toBe(true)
-        dispose()
-      })
+    enqueuePendingTerminalData(pending, 't1', {
+      data: new Uint8Array([2]),
+      isSnapshot: false,
+      endOffset: 2n,
     })
-
-    it('keeps the parent WORKING when its subagent settles', () => {
-      createRoot((dispose) => {
-        // ThinkingIndicator reads activity for its own agent ID. A child idle event must preserve the
-        // parent's WORKING state while the parent turn continues.
-
-        const tabs = makeTabStores()
-        tabs.addAgent('root-1')
-        tabs.addAgent('child-1', { parentAgentId: 'root-1' })
-        const activity = createAgentActivityStore()
-        const stores = activityStores(tabs, activity)
-
-        handleActivityChanged('root-1', { state: AgentActivityState.WORKING }, stores)
-        handleActivityChanged('child-1', { state: AgentActivityState.WORKING }, stores)
-        handleActivityChanged('child-1', { state: AgentActivityState.IDLE }, stores)
-
-        expect(activity.isBusy('child-1')).toBe(false)
-        expect(activity.isBusy('root-1'), 'the parent owes the user a reply').toBe(true)
-        dispose()
-      })
+    enqueuePendingTerminalData(pending, 't1', {
+      data: new Uint8Array([9]),
+      isSnapshot: true,
+      endOffset: 9n,
     })
-
-    it('rings once when the same idle report arrives twice', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        tabs.addAgent('a1')
-        const activity = createAgentActivityStore()
-        const ended: string[] = []
-        const stores = activityStores(tabs, activity, id => ended.push(id))
-
-        handleActivityChanged('a1', { state: AgentActivityState.WORKING }, stores)
-        handleActivityChanged('a1', { state: AgentActivityState.IDLE }, stores)
-        // Repeated live idle reports must not repeat the alert. CatchUpStart supplies replay activity
-        // as a baseline without an alert.
-
-        handleActivityChanged('a1', { state: AgentActivityState.IDLE }, stores)
-
-        expect(ended).toEqual(['a1'])
-        dispose()
-      })
-    })
-
-    it('does not ring for an idle report about an agent it never saw working', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        tabs.addAgent('a1')
-        const activity = createAgentActivityStore()
-        const ended: string[] = []
-
-        // A NOTIFY tab can subscribe after the turn starts and receive IDLE without an earlier WORKING level.
-        // That report creates no settle.
-        handleActivityChanged('a1', { state: AgentActivityState.IDLE }, activityStores(tabs, activity, id => ended.push(id)))
-
-        expect(ended).toEqual([])
-        expect(activity.isBusy('a1'), 'the write still lands').toBe(false)
-        dispose()
-      })
-    })
-
-    it('rings for a settle that races the replay it arrives during', () => {
-      createRoot((dispose) => {
-        // A live IDLE transition can arrive during replay. It must still produce its alert.
-        // Suppressing live transitions throughout replay would discard that alert.
-        const tabs = makeTabStores()
-        tabs.addAgent('a1')
-        const activity = createAgentActivityStore()
-        const ended: string[] = []
-        const stores = activityStores(tabs, activity, id => ended.push(id))
-
-        activity.seedPublished('a1', AgentActivityState.WORKING)
-        handleActivityChanged('a1', { state: AgentActivityState.IDLE }, stores)
-
-        expect(ended).toEqual(['a1'])
-        dispose()
-      })
-    })
+    expect(pending.get('t1')).toHaveLength(1)
+    expect(pending.get('t1')![0]?.endOffset).toBe(9n)
   })
 
-  describe('handleAgentSettled', () => {
-    const settledStores = (tabs: ReturnType<typeof makeTabStores>, onAgentSettled?: (id: string, uses?: number) => void) => ({
-      metadata: tabs.metadata,
-      selection: tabs.selection,
-      getActiveWorkspaceId: () => WS,
-      view: tabs.view,
-      ...(onAgentSettled !== undefined
-        ? { onAgentSettled }
-        : {}),
-    })
-
-    it('alerts with and without a tool count, and badges only an off-screen tab', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        tabs.addAgent('a1')
-        tabs.addAgent('a2')
-        tabs.selection.setActiveById(TabType.AGENT, 'a2')
-        // Record uses as undefined when the settle supplies no tool count.
-        // This distinguishes that settle from an absent callback.
-        const ended: Array<{ id: string, uses: number | undefined }> = []
-        const push = (id: string, uses: number | undefined) => ended.push({ id, uses })
-        handleAgentSettled('a1', undefined, settledStores(tabs, push))
-        handleAgentSettled('a2', 3, settledStores(tabs, push))
-        // Keep an absent tool count distinct from zero.
-        // The alert callback still runs and receives undefined when no count exists.
-        expect(ended).toEqual([
-          { id: 'a1', uses: undefined },
-          { id: 'a2', uses: 3 },
-        ])
-        expect(tabs.view.getAgentTab('a1')?.hasNotification).toBe(true)
-        expect(tabs.view.getAgentTab('a2')?.hasNotification).not.toBe(true)
-        dispose()
-      })
-    })
-
-    it('uses confirmed placement for completion and still badges input requests', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        tabs.addAgent('child')
-        tabs.addAgent('other')
-        tabs.selection.setActiveById(TabType.AGENT, 'other')
-        const onAgentSettled = vi.fn()
-        const stores = {
-          ...settledStores(tabs, onAgentSettled),
-          canNotifyOnCompletion: () => false,
-        }
-
-        expect(tabs.view.getAgentTab('child')?.parentTabId).toBe('')
-        handleAgentSettled('child', undefined, stores, AgentSettleCause.TURN_ENDED)
-        expect(tabs.view.getAgentTab('child')?.hasNotification).not.toBe(true)
-        expect(onAgentSettled).not.toHaveBeenCalled()
-
-        handleAgentSettled('child', undefined, stores, AgentSettleCause.INPUT_REQUIRED)
-        expect(tabs.view.getAgentTab('child')?.hasNotification).toBe(true)
-        expect(onAgentSettled).not.toHaveBeenCalled()
-        dispose()
-      })
-    })
-
-    it('does not badge a tile-active agent when another tab is workspace-active', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        const secondTile = tabs.layoutStore.splitTile(tabs.rootTileId, 'horizontal')!
-        tabs.addAgent('a1')
-        tabs.addAgent('a2', {}, { tileId: secondTile, activate: false })
-        tabs.selection.setActiveById(TabType.AGENT, 'a2')
-        tabs.selection.setActiveById(TabType.AGENT, 'a1')
-        handleAgentSettled('a2', undefined, settledStores(tabs))
-        expect(tabs.view.getAgentTab('a2')?.hasNotification).not.toBe(true)
-        dispose()
-      })
-    })
-
-    it('ignores an agent whose tab is gone', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        const ended: string[] = []
-        handleAgentSettled('never-existed', undefined, settledStores(tabs, id => ended.push(id)))
-        expect(ended).toEqual([])
-        dispose()
-      })
-    })
-  })
-
-  describe('enqueuePendingTerminalData', () => {
-    it('buffers deltas and lets a snapshot clear prior frames', () => {
-      const pending = new Map<string, Array<{ data: Uint8Array, isSnapshot: boolean, endOffset: bigint }>>()
-      enqueuePendingTerminalData(pending, 't1', {
-        data: new Uint8Array([1]),
+  it('caps the queue so a never-mounting terminal cannot grow it without bound', () => {
+    const pending = new Map<string, Array<{ data: Uint8Array, isSnapshot: boolean, endOffset: bigint }>>()
+    // Exceed the frame limit. Retain only the newest MAX_PENDING_TERMINAL_FRAMES frames.
+    let evicted = false
+    for (let i = 0; i < MAX_PENDING_TERMINAL_FRAMES + 50; i++) {
+      evicted = enqueuePendingTerminalData(pending, 't1', {
+        data: new Uint8Array([i]),
         isSnapshot: false,
-        endOffset: 1n,
-      })
-      enqueuePendingTerminalData(pending, 't1', {
-        data: new Uint8Array([2]),
+        endOffset: BigInt(i),
+      }) || evicted
+    }
+    expect(pending.get('t1')).toHaveLength(MAX_PENDING_TERMINAL_FRAMES)
+    // The queue removes its oldest frames and retains its newest frame.
+    expect(pending.get('t1')!.at(-1)!.endOffset).toBe(BigInt(MAX_PENDING_TERMINAL_FRAMES + 49))
+    // The queue reports each eviction. The caller must request a full snapshot because incremental
+    // output cannot restore the removed bytes.
+
+    expect(evicted).toBe(true)
+  })
+
+  it('reports no eviction while the queue stays under the cap', () => {
+    const pending = new Map<string, Array<{ data: Uint8Array, isSnapshot: boolean, endOffset: bigint }>>()
+    for (let i = 0; i < 3; i++) {
+      expect(enqueuePendingTerminalData(pending, 't1', {
+        data: new Uint8Array([i]),
         isSnapshot: false,
-        endOffset: 2n,
-      })
-      enqueuePendingTerminalData(pending, 't1', {
-        data: new Uint8Array([9]),
-        isSnapshot: true,
-        endOffset: 9n,
-      })
-      expect(pending.get('t1')).toHaveLength(1)
-      expect(pending.get('t1')![0]?.endOffset).toBe(9n)
-    })
-
-    it('caps the queue so a never-mounting terminal cannot grow it without bound', () => {
-      const pending = new Map<string, Array<{ data: Uint8Array, isSnapshot: boolean, endOffset: bigint }>>()
-      // Exceed the frame limit. Retain only the newest MAX_PENDING_TERMINAL_FRAMES frames.
-      let evicted = false
-      for (let i = 0; i < MAX_PENDING_TERMINAL_FRAMES + 50; i++) {
-        evicted = enqueuePendingTerminalData(pending, 't1', {
-          data: new Uint8Array([i]),
-          isSnapshot: false,
-          endOffset: BigInt(i),
-        }) || evicted
-      }
-      expect(pending.get('t1')).toHaveLength(MAX_PENDING_TERMINAL_FRAMES)
-      // The queue removes its oldest frames and retains its newest frame.
-      expect(pending.get('t1')!.at(-1)!.endOffset).toBe(BigInt(MAX_PENDING_TERMINAL_FRAMES + 49))
-      // The queue reports each eviction. The caller must request a full snapshot because incremental
-      // output cannot restore the removed bytes.
-
-      expect(evicted).toBe(true)
-    })
-
-    it('reports no eviction while the queue stays under the cap', () => {
-      const pending = new Map<string, Array<{ data: Uint8Array, isSnapshot: boolean, endOffset: bigint }>>()
-      for (let i = 0; i < 3; i++) {
-        expect(enqueuePendingTerminalData(pending, 't1', {
-          data: new Uint8Array([i]),
-          isSnapshot: false,
-          endOffset: BigInt(i),
-        })).toBe(false)
-      }
-    })
-  })
-
-  describe('terminal notify events', () => {
-    it('bell badges a background terminal tab', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        tabs.addTerminal('t1')
-        tabs.addTerminal('t2')
-        tabs.selection.setActiveById(TabType.TERMINAL, 't2')
-        handleTerminalBell('t1', {
-          metadata: tabs.metadata,
-          selection: tabs.selection,
-          getActiveWorkspaceId: () => WS,
-          view: tabs.view,
-        })
-        expect(tabs.view.getTerminalTab('t1')?.hasNotification).toBe(true)
-        dispose()
-      })
-    })
-
-    it('does not badge a tile-active terminal when another tab is workspace-active', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        const secondTile = tabs.layoutStore.splitTile(tabs.rootTileId, 'horizontal')!
-        tabs.addTerminal('t1')
-        nextPosition += 1
-        emitAddTab({
-          type: TabType.TERMINAL,
-          id: 't2',
-          tileId: secondTile,
-          position: `p${nextPosition}`,
-          workerId: '',
-        })
-        tabs.selection.setActiveById(TabType.TERMINAL, 't2')
-        tabs.selection.setActiveById(TabType.TERMINAL, 't1')
-        handleTerminalBell('t2', {
-          metadata: tabs.metadata,
-          selection: tabs.selection,
-          getActiveWorkspaceId: () => WS,
-          view: tabs.view,
-        })
-        expect(tabs.view.getTerminalTab('t2')?.hasNotification).not.toBe(true)
-        dispose()
-      })
-    })
-
-    it('patches ptyTitle only on a titleChanged event', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        tabs.addTerminal('t1')
-        handleTerminalTitleChanged('t1', { title: 'shell' } as never, tabs.metadata)
-        expect(tabs.metadata.get('t1')?.ptyTitle).toBe('shell')
-        expect(tabs.metadata.get('t1')?.title ?? '').toBe('')
-        dispose()
-      })
-    })
-
-    it('ignores an empty OSC title on a titleChanged event so a rename sticks', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        tabs.addTerminal('t1')
-        tabs.metadata.patch('t1', { title: 'My Shell', ptyTitle: '' })
-        handleTerminalTitleChanged('t1', { title: '' } as never, tabs.metadata)
-        expect(tabs.metadata.get('t1')?.title).toBe('My Shell')
-        expect(tabs.metadata.get('t1')?.ptyTitle ?? '').toBe('')
-        dispose()
-      })
-    })
-
-    it('does not overwrite a user rename in title on a titleChanged event', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        tabs.addTerminal('t1')
-        tabs.metadata.patch('t1', { title: 'My Shell', ptyTitle: '' })
-        handleTerminalTitleChanged('t1', { title: 'live-pty' } as never, tabs.metadata)
-        expect(tabs.metadata.get('t1')?.title).toBe('My Shell')
-        expect(tabs.metadata.get('t1')?.ptyTitle).toBe('live-pty')
-        dispose()
-      })
-    })
-
-    it('notification badges a background terminal and leaves the active one alone', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        tabs.addTerminal('t1')
-        tabs.addTerminal('t2')
-        tabs.selection.setActiveById(TabType.TERMINAL, 't2')
-        handleTerminalNotification('t1', { title: '', body: 'hi' } as never, {
-          metadata: tabs.metadata,
-          selection: tabs.selection,
-          getActiveWorkspaceId: () => WS,
-        })
-        expect(tabs.view.getTerminalTab('t1')?.hasNotification).toBe(true)
-        dispose()
-      })
-    })
-
-    // terminalEvents.test.ts checks detached-terminal visibility and the actual desktop
-    // notification.
-
-    it('progress patches metadata fields', () => {
-      createRoot((dispose) => {
-        const tabs = makeTabStores()
-        tabs.addTerminal('t1')
-        handleTerminalProgress('t1', { state: 1, percent: 42 } as never, tabs.metadata)
-        expect(tabs.metadata.get('t1')?.progressPercent).toBe(42)
-        dispose()
-      })
-    })
-  })
-
-  describe('handleControlRequest', () => {
-    it('retains a delivered response after the agent stops', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.INACTIVE })
-        const request = {
-          ...req('a1'),
-          responseState: ControlResponseState.DELIVERED,
-        }
-        handleControlRequest('a1', request, 'catchingUp', s)
-        expect(s.controlStore.getRequests('a1')).toHaveLength(1)
-        expect(s.controlStore.getRequests('a1')[0]?.responseState).toBe(ControlResponseState.DELIVERED)
-        expect(s.tabs.view.getAgentTab('a1')?.agentStatus).toBe(AgentStatus.INACTIVE)
-        dispose()
-      })
-    })
-    it('retains the exact native bytes after parsing the request', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        const original = '{"method":"item/commandExecution/requestApproval","large":9007199254740993,"value":1,"value":2}'
-        const request = {
-          requestId: 'raw',
-          agentId: 'a1',
-          payload: enc(original),
-        } as unknown as AgentControlRequest
-        handleControlRequest('a1', request, 'live', s)
-        expect(new TextDecoder().decode(s.controlStore.getRequests('a1')[0]?.originalPayload)).toBe(original)
-        dispose()
-      })
-    })
-
-    function req(agentId: string): AgentControlRequest {
-      return {
-        requestId: 'r1',
-        agentId,
-        payload: enc(JSON.stringify({ method: 'item/commandExecution/requestApproval' })),
-      } as unknown as AgentControlRequest
+        endOffset: BigInt(i),
+      })).toBe(false)
     }
-
-    /** A request whose payload the Worker could not read, with the prompt that states its fault. */
-    function unreadable(bytes: string, fault: ControlPayloadFault): AgentControlRequest {
-      return create(AgentControlRequestSchema, {
-        requestId: 'r1',
-        payload: enc(bytes),
-        prompt: create(ControlPromptSchema, {
-          kind: { case: 'unreadable', value: fault },
-          editorPurpose: ControlEditorPurpose.NONE,
-        }),
-      })
-    }
-
-    // The provider waits for the control answer. Retain an unreadable request and its bytes so the
-    // user can inspect it and stop the agent.
-
-    it.each([
-      ['malformed', '{"method":', ControlPayloadFault.MALFORMED],
-      ['not-an-object', '[1,2]', ControlPayloadFault.NOT_AN_OBJECT],
-      ['not-an-object', '"a string"', ControlPayloadFault.NOT_AN_OBJECT],
-      ['not-an-object', 'null', ControlPayloadFault.NOT_AN_OBJECT],
-    ] as const)('keeps a request whose payload is %s (%s)', (fault, bytes, wireFault) => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.ACTIVE })
-        const request = unreadable(bytes, wireFault)
-        handleControlRequest('a1', request, 'live', s)
-        const [kept] = s.controlStore.getRequests('a1')
-        expect(kept).toBeDefined()
-        expect(kept?.payloadFault).toBe(fault)
-        // Keep the decoded payload empty instead of inventing a provider shape.
-        expect(kept?.payload).toEqual({})
-        // The bytes that arrived are still there, so Copy JSON shows what the agent sent.
-        expect(new TextDecoder().decode(kept?.originalPayload)).toBe(bytes)
-        expect(kept?.editorRole).toBe('none')
-        dispose()
-      })
-    })
-
-    // An unrecognized request is a JSON object that its provider does not recognize. The
-    // payload decodes as it stands, so two such requests with one id stay apart by their
-    // fingerprint, and the request still offers no answer.
-    it('keeps an unrecognized request with its decoded payload', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.ACTIVE })
-        const bytes = '{"method":"session/unknown","id":7}'
-        handleControlRequest('a1', unreadable(bytes, ControlPayloadFault.UNRECOGNIZED), 'live', s)
-        const [kept] = s.controlStore.getRequests('a1')
-        expect(kept?.payloadFault).toBe('unrecognized')
-        expect(kept?.payload).toEqual({ method: 'session/unknown', id: 7 })
-        expect(new TextDecoder().decode(kept?.originalPayload)).toBe(bytes)
-        expect(kept?.editorRole).toBe('none')
-        handleControlRequest('a1', unreadable('{"method":"session/other","id":7}', ControlPayloadFault.UNRECOGNIZED), 'live', s)
-        expect(s.controlStore.getRequests('a1')).toHaveLength(2)
-        dispose()
-      })
-    })
-
-    it('states no fault for a payload it could read', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.ACTIVE })
-        handleControlRequest('a1', req('a1'), 'live', s)
-        expect(s.controlStore.getRequests('a1')[0]?.payloadFault).toBeUndefined()
-        dispose()
-      })
-    })
-
-    it('skips a replayed (catch-up) request for an already-INACTIVE agent', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.INACTIVE })
-        handleControlRequest('a1', req('a1'), simulatePhase('catchingUp'), s)
-        expect(s.controlStore.getRequests('a1')).toHaveLength(0)
-        dispose()
-      })
-    })
-
-    // The worker's idle transition owns the alert. The control handler retains the request and
-    // sets its badge. A second alert here would notify twice.
-
-    it('adds a live request and badges a backgrounded tab', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.ACTIVE })
-        s.tabs.addAgent('a2')
-        s.tabs.selection.setActiveById(TabType.AGENT, 'a2')
-        handleControlRequest('a1', req('a1'), 'live', s)
-        expect(s.controlStore.getRequests('a1')).toHaveLength(1)
-        expect(s.tabs.view.getAgentTab('a1')?.hasNotification).toBe(true)
-        dispose()
-      })
-    })
-
-    it('does not badge a tile-active agent on control request when another tab is workspace-active', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        const secondTile = s.tabs.layoutStore.splitTile(s.tabs.rootTileId, 'horizontal')!
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.ACTIVE })
-        s.tabs.addAgent('a2', {}, { tileId: secondTile, activate: false })
-        s.tabs.selection.setActiveById(TabType.AGENT, 'a2')
-        s.tabs.selection.setActiveById(TabType.AGENT, 'a1')
-        handleControlRequest('a2', req('a2'), 'live', s)
-        expect(s.controlStore.getRequests('a2')).toHaveLength(1)
-        expect(s.tabs.view.getAgentTab('a2')?.hasNotification).not.toBe(true)
-        dispose()
-      })
-    })
-
-    it('adds a catch-up request for an ACTIVE agent but does NOT badge it', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.ACTIVE })
-        handleControlRequest('a1', req('a1'), simulatePhase('catchingUp'), s)
-        expect(s.controlStore.getRequests('a1')).toHaveLength(1)
-        expect(s.tabs.view.getAgentTab('a1')?.hasNotification).not.toBe(true)
-        dispose()
-      })
-    })
-
-    it('keeps a malformed JSON payload instead of throwing out of the stream handler', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.ACTIVE })
-        expect(() => handleControlRequest('a1', unreadable('{not json', ControlPayloadFault.MALFORMED), 'live', s)).not.toThrow()
-        expect(s.controlStore.getRequests('a1')).toHaveLength(1)
-        expect(s.controlStore.getRequests('a1')[0]?.payloadFault).toBe('malformed')
-        dispose()
-      })
-    })
-
-    // The Worker states the fault. A payload that the Worker read but that this browser
-    // cannot decode still keeps its prompt, which is what the banner draws, and keeps
-    // the bytes for Copy JSON.
-    it('keeps a request whose payload the Worker read but the browser cannot decode, with its prompt', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.ACTIVE })
-        const request = create(AgentControlRequestSchema, {
-          requestId: 'r1',
-          payload: enc('{not json'),
-          prompt: create(ControlPromptSchema, {
-            kind: {
-              case: 'permission',
-              value: create(PermissionPromptSchema, { title: 'Bash', options: [] }),
-            },
-          }),
-        })
-        expect(() => handleControlRequest('a1', request, 'live', s)).not.toThrow()
-        const [kept] = s.controlStore.getRequests('a1')
-        expect(kept?.payloadFault).toBeUndefined()
-        expect(kept?.payload).toEqual({})
-        expect(kept?.prompt).toEqual({
-          kind: 'permission',
-          permission: { title: 'Bash', options: [] },
-        })
-        expect(kept?.editorRole).toBe('feedback')
-        dispose()
-      })
-    })
-
-    it('threads the wire claim_token into the stored request so the answer can echo it back', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.ACTIVE })
-        const withToken = {
-          requestId: 'r1',
-          agentId: 'a1',
-          payload: enc(JSON.stringify({ method: 'item/commandExecution/requestApproval' })),
-          claimToken: 'instance-token-1',
-        } as unknown as AgentControlRequest
-        handleControlRequest('a1', withToken, 'live', s)
-        // Preserve the claim token in the stored request. The control answer returns that token so the
-        // worker can identify the exact request instance.
-
-        expect(s.controlStore.getRequests('a1').find(r => r.requestId === 'r1')?.claimToken).toBe('instance-token-1')
-        dispose()
-      })
-    })
-  })
-
-  describe('handleAgentStatusChange', () => {
-    it('applies a status update and reports worker-online on a full snapshot', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.STARTING })
-        let onlineReports = 0
-        const sc = {
-          status: AgentStatus.ACTIVE,
-          optionGroups: [],
-          startupError: '',
-          startupMessage: '',
-        } as unknown as AgentStatusChange
-        handleAgentStatusChange('a1', sc, 'live', s, createLoadingSignal(), () => void (onlineReports += 1), undefined)
-        expect(s.tabs.view.getAgentTab('a1')?.agentStatus).toBe(AgentStatus.ACTIVE)
-        expect(onlineReports).toBe(1)
-        dispose()
-      })
-    })
-
-    // A pending ListAgents request compares TabMetadataStore.liveStatusEpoch before and after the call.
-    // An event with status must advance that count. An event without status must retain it.
-    // Otherwise, the older reply could discard the status that no live event replaced.
-    it('counts an event that carries a status, and only that', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.STARTING })
-        const statusEvent = {
-          status: AgentStatus.ACTIVE,
-          optionGroups: [],
-          startupError: '',
-          startupMessage: '',
-        } as unknown as AgentStatusChange
-        const gitOnly = {
-          status: AgentStatus.UNSPECIFIED,
-          optionGroups: [],
-          gitStatus: {
-            toplevel: '/repo',
-            branch: 'main',
-            originUrl: '',
-            isWorktree: false,
-          },
-        } as unknown as AgentStatusChange
-
-        expect(s.metadata.liveStatusEpoch('a1')).toBe(0)
-        handleAgentStatusChange('a1', gitOnly, 'live', s, createLoadingSignal(), () => {}, undefined)
-        expect(s.metadata.liveStatusEpoch('a1'), 'a git-only push').toBe(0)
-        handleAgentStatusChange('a1', statusEvent, 'live', s, createLoadingSignal(), () => {}, undefined)
-        expect(s.metadata.liveStatusEpoch('a1'), 'a status event').toBe(1)
-        handleAgentStatusChange('a1', statusEvent, 'live', s, createLoadingSignal(), () => {}, undefined)
-        expect(s.metadata.liveStatusEpoch('a1'), 'the same status again').toBe(2)
-        dispose()
-      })
-    })
-
-    it('counts a catch-up status marker too', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.STARTING })
-        const marker = {
-          status: AgentStatus.ACTIVE,
-          optionGroups: [],
-          startupError: '',
-          startupMessage: '',
-        } as unknown as AgentStatusChange
-        handleAgentStatusChange('a1', marker, 'catchingUp', s, createLoadingSignal(), () => {}, undefined)
-        expect(s.metadata.liveStatusEpoch('a1')).toBe(1)
-        dispose()
-      })
-    })
-
-    it('skips a payload-less sentinel without touching the tab or reporting worker-online', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.ACTIVE })
-        let onlineReports = 0
-        const sc = {
-          status: AgentStatus.UNSPECIFIED,
-          optionGroups: [],
-        } as unknown as AgentStatusChange
-        handleAgentStatusChange('a1', sc, 'live', s, createLoadingSignal(), () => void (onlineReports += 1), undefined)
-        // An event without an explicit status retains the current status and sends no connectivity report.
-        expect(s.tabs.view.getAgentTab('a1')?.agentStatus).toBe(AgentStatus.ACTIVE)
-        expect(onlineReports).toBe(0)
-        dispose()
-      })
-    })
-
-    it('clears pending control requests when the agent goes INACTIVE', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('a1', { agentStatus: AgentStatus.ACTIVE })
-        s.controlStore.addRequest('a1', testControlRequest({
-          requestId: 'r1',
-          agentId: 'a1',
-          payload: { method: 'x' },
-          claimToken: 'tok-r1',
-        }))
-        const sc = {
-          status: AgentStatus.INACTIVE,
-          optionGroups: [],
-          startupError: '',
-          startupMessage: '',
-        } as unknown as AgentStatusChange
-        handleAgentStatusChange('a1', sc, 'live', s, createLoadingSignal(), () => {}, undefined)
-        expect(s.controlStore.getRequests('a1')).toHaveLength(0)
-        dispose()
-      })
-    })
-
-    it('applies the same status fields with and without a loaded chat window', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('with-chat', { agentStatus: AgentStatus.STARTING })
-        s.tabs.addAgent('no-chat', { agentStatus: AgentStatus.STARTING })
-        s.chatStore.setMessages('with-chat', [
-          {
-            id: 'm1',
-            seq: 1n,
-            source: MessageSource.USER,
-            content: new Uint8Array(),
-            createdAt: 0n,
-            agentProvider: AgentProvider.CLAUDE_CODE,
-          } as never,
-        ])
-
-        for (const agentId of ['with-chat', 'no-chat'] as const) {
-          const sc = {
-            agentId,
-            status: AgentStatus.ACTIVE,
-            optionGroups: [],
-            startupError: '',
-            startupMessage: '',
-          } as unknown as AgentStatusChange
-          handleAgentStatusChange(agentId, sc, 'live', s, createLoadingSignal(), () => {}, undefined)
-        }
-
-        expect(s.tabs.view.getAgentTab('with-chat')?.agentStatus).toBe(AgentStatus.ACTIVE)
-        expect(s.tabs.view.getAgentTab('no-chat')?.agentStatus).toBe(AgentStatus.ACTIVE)
-        dispose()
-      })
-    })
-
-    it('badges only a hidden tab on live STARTING with a startupPrompt', () => {
-      createRoot((dispose) => {
-        const s = argStores()
-        s.tabs.addAgent('visible-agent', { agentStatus: AgentStatus.ACTIVE })
-        s.tabs.addAgent('hidden-agent', { agentStatus: AgentStatus.STARTING }, { activate: false })
-        s.tabs.selection.setActiveById(TabType.AGENT, 'visible-agent')
-
-        const prompt = create(AgentStartupPromptSchema, {
-          promptId: 'prompt-1',
-          title: 'Allow macOS Keychain access',
-        })
-        const promptChange = create(AgentStatusChangeSchema, {
-          status: AgentStatus.STARTING,
-          startupMessage: 'Waiting for confirmation…',
-          startupPrompt: prompt,
-        })
-        const noPromptChange = create(AgentStatusChangeSchema, {
-          status: AgentStatus.STARTING,
-          startupMessage: 'Starting ZCode…',
-        })
-
-        // Catch-up replay must not badge the hidden tab.
-        handleAgentStatusChange('hidden-agent', promptChange, 'catchingUp', s, createLoadingSignal(), () => {}, undefined)
-        expect(s.tabs.view.getAgentTab('hidden-agent')?.hasNotification).not.toBe(true)
-
-        // A live STARTING status without a prompt must not badge the hidden tab.
-        handleAgentStatusChange('hidden-agent', noPromptChange, 'live', s, createLoadingSignal(), () => {}, undefined)
-        expect(s.tabs.view.getAgentTab('hidden-agent')?.hasNotification).not.toBe(true)
-
-        // A live STARTING status with a prompt must not badge a visible on-screen tab.
-        handleAgentStatusChange('visible-agent', promptChange, 'live', s, createLoadingSignal(), () => {}, undefined)
-        expect(s.tabs.view.getAgentTab('visible-agent')?.hasNotification).not.toBe(true)
-
-        // A live STARTING status with a prompt badges the hidden tab.
-        handleAgentStatusChange('hidden-agent', promptChange, 'live', s, createLoadingSignal(), () => {}, undefined)
-        expect(s.tabs.view.getAgentTab('hidden-agent')?.hasNotification).toBe(true)
-        dispose()
-      })
-    })
   })
 })
 
@@ -3358,7 +2124,6 @@ describe('useWorkspaceConnection offline worker cleanup', () => {
       dispose = d
       useWorkspaceConnection({
         workerOnline,
-        revealTab: vi.fn(),
         chatStore: createChatStore(),
         agentInputQueueStore: createAgentInputQueueStore(),
         view: tabs.view,
@@ -3404,7 +2169,6 @@ describe('useWorkspaceConnection chat history load', () => {
       dispose = d
       useWorkspaceConnection({
         workerOnline: createWorkerOnlineStore(),
-        revealTab: vi.fn(),
         chatStore: createChatStore(),
         agentInputQueueStore: createAgentInputQueueStore(),
         view: tabs.view,
@@ -3488,7 +2252,6 @@ describe('useWorkspaceConnection chat history load', () => {
       chatStore.liveTail.bump('a1', 10n + CATCH_UP_GAP_LIMIT + 1n)
       useWorkspaceConnection({
         workerOnline: createWorkerOnlineStore(),
-        revealTab: vi.fn(),
         chatStore,
         agentInputQueueStore: createAgentInputQueueStore(),
         view: tabs.view,
@@ -3658,7 +2421,6 @@ describe('useWorkspaceConnection replay ownership', () => {
       })
       useWorkspaceConnection({
         workerOnline: createWorkerOnlineStore(),
-        revealTab: vi.fn(),
         chatStore,
         agentInputQueueStore,
         view: tabs.view,
@@ -3672,7 +2434,6 @@ describe('useWorkspaceConnection replay ownership', () => {
         repoGitStore: createRepoGitStore(),
         settingsLoading: createLoadingSignal(),
         getActiveWorkspaceId: () => WS,
-        onAgentSettled: settled,
       })
       return {
         ...tabs,
@@ -3785,7 +2546,7 @@ describe('useWorkspaceConnection replay ownership', () => {
         case: 'updateAck',
         value: {
           updateId: handle.requestId(),
-          agentStates: request.agents.map(entry => ({ agentId: entry.agentId, mode: entry.mode, replayId: entry.replayId })),
+          agentStates: request.agents.map(entry => ({ agentId: entry.agentId, replayId: entry.replayId })),
         },
       },
     }))
@@ -4393,108 +3154,11 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(state.chatStore.getMessages(state.agentId).map(row => row.seq)).toEqual([1n, 3n])
   })
 
-  function emitActivity(state: ReturnType<typeof mountReplay>, level: AgentActivityState, replay = false, numToolUses?: number) {
-    const current = state.handles.at(-1)
-    const entry = state.transmitted.at(-1)?.agents.find(candidate => candidate.agentId === state.agentId)
-    if (!current || !entry)
-      throw new Error('The activity frame requires its actual originating watch entry.')
-    current.emit(receivedEvent({
-      agentId: state.agentId,
-      replay,
-      replayId: replay ? entry.replayId : 0n,
-      event: replay
-        ? {
-            case: 'catchUpStart',
-            value: { latestSeq: 0n, activityState: level },
-          }
-        : {
-            case: 'activityChanged',
-            value: {
-              state: level,
-              ...(numToolUses === undefined
-                ? {}
-                : { numToolUses }),
-            },
-          },
-    }))
-  }
-
-  it('keeps live working activity when an older idle baseline replays', async () => {
-    const state = mountReplay()
-    await flushStream()
-    emitActivity(state, AgentActivityState.WORKING)
-    emitActivity(state, AgentActivityState.IDLE, true)
-    expect(state.agentActivityStore.isBusy(state.agentId)).toBe(true)
-    expect(state.settled).not.toHaveBeenCalled()
-    emitActivity(state, AgentActivityState.IDLE, false, 3)
-    emitActivity(state, AgentActivityState.IDLE, false, 3)
-    expect(state.settled).toHaveBeenCalledExactlyOnceWith(state.agentId, 3)
-  })
-
-  it('keeps live idle activity and one alert when an older working baseline replays', async () => {
-    const state = mountReplay()
-    await flushStream()
-    emitActivity(state, AgentActivityState.WORKING)
-    emitActivity(state, AgentActivityState.IDLE, false, 3)
-    emitActivity(state, AgentActivityState.WORKING, true)
-    expect(state.agentActivityStore.isBusy(state.agentId)).toBe(false)
-    emitActivity(state, AgentActivityState.IDLE, false, 3)
-    expect(state.settled).toHaveBeenCalledExactlyOnceWith(state.agentId, 3)
-  })
-
   it.each([
-    {
-      level: 'working',
-      current: AgentActivityState.WORKING,
-      replayed: AgentActivityState.IDLE,
-      busy: true,
-    },
-    {
-      level: 'idle',
-      current: AgentActivityState.IDLE,
-      replayed: AgentActivityState.WORKING,
-      busy: false,
-    },
-  ])('keeps a repeated live $level level ahead of an older replay baseline', async ({ current, replayed, busy }) => {
-    const state = mountReplay()
-    await flushStream()
-    state.agentActivityStore.seedPublished(state.agentId, current)
-    emitActivity(state, current)
-    emitActivity(state, replayed, true)
-    expect(state.agentActivityStore.isBusy(state.agentId)).toBe(busy)
-    expect(state.settled).not.toHaveBeenCalled()
-  })
-
-  it.each([
-    {
-      level: 'working',
-      before: AgentActivityState.IDLE,
-      replayed: AgentActivityState.WORKING,
-      busy: true,
-    },
-    {
-      level: 'idle',
-      before: AgentActivityState.WORKING,
-      replayed: AgentActivityState.IDLE,
-      busy: false,
-    },
-  ])('restores an unclaimed cold $level baseline without an alert', async ({ before, replayed, busy }) => {
-    const state = mountReplay()
-    await flushStream()
-    state.agentActivityStore.seedPublished(state.agentId, before)
-    emitActivity(state, replayed, true)
-    expect(state.agentActivityStore.isBusy(state.agentId)).toBe(busy)
-    expect(state.settled).not.toHaveBeenCalled()
-  })
-
-  it.each([
-    { topology: 'child-only', topic: 'goal' },
-    { topology: 'child-only', topic: 'tasks' },
-    { topology: 'root-and-child', topic: 'goal' },
-    { topology: 'root-and-child', topic: 'tasks' },
-    { topology: 'nested-child', topic: 'goal' },
-    { topology: 'nested-child', topic: 'tasks' },
-  ] as const)('restores the root $topic from the actual $topology replay lifetime', async ({ topology, topic }) => {
+    { topology: 'child-only' },
+    { topology: 'root-and-child' },
+    { topology: 'nested-child' },
+  ] as const)('restores the root tasks from the actual $topology replay lifetime', async ({ topology }) => {
     const nested = topology === 'nested-child'
     const state = mountReplay({
       agentId: 'child-1',
@@ -4510,12 +3174,10 @@ describe('useWorkspaceConnection replay ownership', () => {
     })
     await flushStream()
     const childEntry = state.transmitted[0]?.agents.find(entry => entry.agentId === 'child-1')
-    const rootEntry = state.transmitted[0]?.agents.find(entry => entry.agentId === 'root-1')
-    if (!childEntry || !rootEntry)
-      throw new Error('The actual child watch must include its root notification entry.')
-    expect(childEntry.mode).toBe(WatchMode.FULL)
-    expect(rootEntry.mode).toBe(WatchMode.NOTIFY)
-    expect(rootEntry.replayId).toBe(0n)
+    if (!childEntry)
+      throw new Error('The actual child watch must include the child entry.')
+    // Off-screen root is NOT injected into the FULL-only watch plan.
+    expect(state.transmitted[0]?.agents.find(entry => entry.agentId === 'root-1')).toBeUndefined()
     expect(state.agentSessionStore.acceptsReplay('child-1', childEntry.replayId)).toBe(true)
     if (nested) {
       expect(state.view.getAgentTab('child-1')?.rootAgentId).toBeUndefined()
@@ -4530,73 +3192,47 @@ describe('useWorkspaceConnection replay ownership', () => {
       state.addAgent('root-1', { workerId: 'w1', agentStatus: AgentStatus.ACTIVE }, { tileId: secondTile })
       await flushStream()
       const currentRoot = state.transmitted.at(-1)?.agents.find(entry => entry.agentId === 'root-1')
-      expect(currentRoot?.mode).toBe(WatchMode.FULL)
+      expect(currentRoot?.replayId).toBeGreaterThan(0n)
       expect(currentRoot?.replayId).not.toBe(childEntry.replayId)
     }
-    const projection = topic === 'goal'
-      ? receivedEvent({
-          agentId: 'root-1',
-          replay: true,
-          replayId: childEntry.replayId,
-          event: {
-            case: 'goalChanged',
-            value: {
-              goal: create(AgentGoalSchema, {
-                nativeId: 'replayed-root-goal',
-                objective: 'Restore the root goal',
-                createdAt: '2026-10-09T00:00:00.000Z',
-                status: AgentGoalStatus.ACTIVE,
-              }),
-              supportedActions: [AgentGoalAction.CLEAR],
-              goalUpdatedAt: '2026-10-09T00:00:01.000Z',
-            },
-          },
-        }, 'child-1')
-      : receivedEvent({
-          agentId: 'root-1',
-          replay: true,
-          replayId: childEntry.replayId,
-          event: {
-            case: 'backgroundTasksChanged',
-            value: {
-              tasks: [
-                create(BackgroundTaskItemSchema, {
-                  id: 'replayed-root-task',
-                  kind: BackgroundTaskKind.SUBAGENT,
-                  status: BackgroundTaskStatus.RUNNING,
-                  childAgentId: 'child-1',
-                  parentAgentId: 'root-1',
-                  title: 'Restore the root task',
-                }),
-              ],
-            },
-          },
-        }, 'child-1')
+    const projection = receivedEvent({
+      agentId: 'root-1',
+      replay: true,
+      replayId: childEntry.replayId,
+      event: {
+        case: 'backgroundTasksChanged',
+        value: {
+          tasks: [
+            create(BackgroundTaskItemSchema, {
+              id: 'replayed-root-task',
+              kind: BackgroundTaskKind.SUBAGENT,
+              status: BackgroundTaskStatus.RUNNING,
+              childAgentId: 'child-1',
+              parentAgentId: 'root-1',
+              title: 'Restore the root task',
+            }),
+          ],
+        },
+      },
+    }, 'child-1')
     state.handles[0]!.emit(projection)
-    if (topic === 'goal') {
-      expect(state.chatStore.goal.get('root-1')?.nativeId).toBe('replayed-root-goal')
-      expect(state.chatStore.goal.supportedActions('root-1')).toEqual(['clear'])
-    }
-    else {
-      expect(state.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(['replayed-root-task'])
-    }
+    expect(state.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(['replayed-root-task'])
   })
 
   function requestedEntry(state: ReturnType<typeof mountReplay>, origin = state.agentId, workerId = 'w1') {
     const entry = state.requests.findLast(record => record.workerId === workerId)?.request.agents.find(candidate => candidate.agentId === origin)
-    if (!entry || entry.mode !== WatchMode.FULL || entry.replayId === 0n)
+    if (!entry || entry.replayId === 0n)
       throw new Error('The frame requires its actual current FULL watch entry.')
     return entry
   }
 
-  function rootPublication(topic: 'goal' | 'tasks', options: {
+  function rootTasksPublication(options: {
     origin?: string
     destination?: string
     replayId?: bigint
     replay?: boolean
     value?: string
     empty?: boolean
-    stamp?: string
   } = {}) {
     const destination = options.destination ?? 'root-1'
     const value = options.value ?? 'replayed'
@@ -4607,59 +3243,26 @@ describe('useWorkspaceConnection replay ownership', () => {
       replayId: replay
         ? options.replayId ?? 0n
         : 0n,
-      event: topic === 'goal'
-        ? {
-            case: 'goalChanged',
-            value: {
-              ...(options.empty
-                ? {}
-                : {
-                    goal: create(AgentGoalSchema, {
-                      nativeId: `${value}-goal`,
-                      objective: `${value} objective`,
-                      createdAt: '2026-10-09T00:00:00.000Z',
-                      status: AgentGoalStatus.ACTIVE,
-                    }),
-                  }),
-              supportedActions: options.empty
-                ? [AgentGoalAction.SET]
-                : [
-                    value === 'live'
-                      ? AgentGoalAction.PAUSE
-                      : AgentGoalAction.CLEAR,
-                  ],
-              goalUpdatedAt: options.stamp ?? '2026-10-09T00:00:03.000Z',
-            },
-          }
-        : {
-            case: 'backgroundTasksChanged',
-            value: {
-              tasks: options.empty
-                ? []
-                : [
-                    create(BackgroundTaskItemSchema, {
-                      id: `${value}-task`,
-                      title: `${value} task`,
-                      kind: BackgroundTaskKind.SUBAGENT,
-                      status: BackgroundTaskStatus.RUNNING,
-                      childAgentId: 'child-1',
-                      parentAgentId: destination,
-                    }),
-                  ],
-            },
-          },
+      event: {
+        case: 'backgroundTasksChanged',
+        value: {
+          tasks: options.empty
+            ? []
+            : [
+                create(BackgroundTaskItemSchema, {
+                  id: `${value}-task`,
+                  title: `${value} task`,
+                  kind: BackgroundTaskKind.SUBAGENT,
+                  status: BackgroundTaskStatus.RUNNING,
+                  childAgentId: 'child-1',
+                  parentAgentId: destination,
+                }),
+              ],
+        },
+      },
     }, replay
       ? options.origin ?? 'child-1'
       : '')
-  }
-
-  function rootState(state: ReturnType<typeof mountReplay>, topic: 'goal' | 'tasks', destination = 'root-1') {
-    return topic === 'goal'
-      ? {
-          goal: state.chatStore.goal.get(destination),
-          actions: state.chatStore.goal.supportedActions(destination),
-        }
-      : state.chatStore.backgroundTasks.get(destination)
   }
 
   it('retains the explicit origin through the generated response wrapper', () => {
@@ -4673,7 +3276,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(response.event.value.replay?.agentId).toBe('child-1')
   })
 
-  it.each(['goal', 'tasks'] as const)('uses exact sibling origins when their FULL %s lifetimes share one numeric ID', async (topic) => {
+  it('uses exact sibling origins when their FULL task lifetimes share one numeric ID', async () => {
     const state = mountReplay({
       agentId: 'child-1',
       parentAgentId: 'root-1',
@@ -4691,27 +3294,17 @@ describe('useWorkspaceConnection replay ownership', () => {
     const first = requestedEntry(state, 'child-1')
     const sibling = requestedEntry(state, 'child-2')
     expect(first.replayId).toBe(sibling.replayId)
-    state.handles[0]!.emit(rootPublication(topic, { origin: 'child-1', replayId: first.replayId }))
-    expect(rootState(state, topic)).toMatchObject(topic === 'goal'
-      ? {
-          goal: { nativeId: 'replayed-goal' },
-          actions: ['clear'],
-        }
-      : [
-          { rowKey: 'replayed-task' },
-        ])
-    state.handles[0]!.emit(rootPublication(topic, { origin: 'child-2', replayId: sibling.replayId, value: 'sibling' }))
-    expect(rootState(state, topic)).toMatchObject(topic === 'goal'
-      ? {
-          goal: { nativeId: 'sibling-goal' },
-          actions: ['clear'],
-        }
-      : [
-          { rowKey: 'sibling-task' },
-        ])
+    state.handles[0]!.emit(rootTasksPublication({ origin: 'child-1', replayId: first.replayId }))
+    expect(state.chatStore.backgroundTasks.get('root-1')).toMatchObject([
+      { rowKey: 'replayed-task' },
+    ])
+    state.handles[0]!.emit(rootTasksPublication({ origin: 'child-2', replayId: sibling.replayId, value: 'sibling' }))
+    expect(state.chatStore.backgroundTasks.get('root-1')).toMatchObject([
+      { rowKey: 'sibling-task' },
+    ])
   })
 
-  it.each(['goal', 'tasks'] as const)('refuses every invalid origin and destination for root %s snapshots', async (topic) => {
+  it('refuses every invalid origin and destination for root tasks snapshots', async () => {
     const state = mountReplay({
       agentId: 'child-1',
       parentAgentId: 'root-1',
@@ -4738,26 +3331,17 @@ describe('useWorkspaceConnection replay ownership', () => {
       { destination: 'foreign-root' },
     ]
     for (const invalid of frames) {
-      state.handles.find(handle => handle.workerId === 'w1')!.emit(rootPublication(topic, { replayId: entry.replayId, ...invalid }))
-      expect(state.chatStore.goal.get('root-1')).toBeUndefined()
+      state.handles.find(handle => handle.workerId === 'w1')!.emit(rootTasksPublication({ replayId: entry.replayId, ...invalid }))
       expect(state.chatStore.backgroundTasks.get('root-1')).toEqual([])
-      expect(state.chatStore.goal.get('unrelated-root')).toBeUndefined()
       expect(state.chatStore.backgroundTasks.get('unrelated-root')).toEqual([])
-      expect(state.chatStore.goal.get('child-2')).toBeUndefined()
       expect(state.chatStore.backgroundTasks.get('child-2')).toEqual([])
     }
-    state.handles.find(handle => handle.workerId === 'w2')!.emit(rootPublication(topic, { replayId: entry.replayId }))
-    expect(rootState(state, topic)).toEqual(topic === 'goal'
-      ? { goal: undefined, actions: [] }
-      : [])
-    state.handles.find(handle => handle.workerId === 'w1')!.emit(rootPublication(topic, { replayId: entry.replayId }))
-    expect(rootState(state, topic)).toMatchObject(topic === 'goal'
-      ? {
-          goal: { nativeId: 'replayed-goal' },
-        }
-      : [
-          { rowKey: 'replayed-task' },
-        ])
+    state.handles.find(handle => handle.workerId === 'w2')!.emit(rootTasksPublication({ replayId: entry.replayId }))
+    expect(state.chatStore.backgroundTasks.get('root-1')).toEqual([])
+    state.handles.find(handle => handle.workerId === 'w1')!.emit(rootTasksPublication({ replayId: entry.replayId }))
+    expect(state.chatStore.backgroundTasks.get('root-1')).toMatchObject([
+      { rowKey: 'replayed-task' },
+    ])
   })
 
   it.each([
@@ -4778,9 +3362,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     const state = mountReplay({ agentId: 'child-1', parentAgentId: 'middle-1', relatedAgents })
     await flushStream()
     const entry = requestedEntry(state)
-    for (const topic of ['goal', 'tasks'] as const)
-      state.handles[0]!.emit(rootPublication(topic, { destination: 'middle-1', replayId: entry.replayId }))
-    expect(state.chatStore.goal.get('middle-1')).toBeUndefined()
+    state.handles[0]!.emit(rootTasksPublication({ destination: 'middle-1', replayId: entry.replayId }))
     expect(state.chatStore.backgroundTasks.get('middle-1')).toEqual([])
   })
 
@@ -4793,10 +3375,8 @@ describe('useWorkspaceConnection replay ownership', () => {
     })
     await flushStream()
     const entry = requestedEntry(state)
-    for (const topic of ['goal', 'tasks'] as const)
-      state.handles[0]!.emit(rootPublication(topic, { replayId: entry.replayId }))
+    state.handles[0]!.emit(rootTasksPublication({ replayId: entry.replayId }))
     expect(state.metadata.get('child-1')?.hydrated).toBe(false)
-    expect(state.chatStore.goal.get('root-1')?.nativeId).toBe('replayed-goal')
     expect(state.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(['replayed-task'])
   })
 
@@ -4823,12 +3403,11 @@ describe('useWorkspaceConnection replay ownership', () => {
       replayId: entry.replayId,
       event: {
         case: 'catchUpStart',
-        value: { latestSeq: 0n, activityState: AgentActivityState.IDLE },
+        value: { latestSeq: 0n },
       },
     }, 'child-1'))
     expect(state.chatStore.state.catchingUp['child-1']).toBe(true)
 
-    // ListAgents can supply the worker-owned linkage after this FULL request leaves.
     state.metadata.patch('child-1', { parentAgentId: 'root-1', rootAgentId: 'root-1', hydrated: true })
     expect(state.view.getAgentTab('child-1')?.rootAgentId).toBe('root-1')
     expect(state.agentSessionStore.acceptsReplay('child-1', entry.replayId)).toBe(true)
@@ -4907,7 +3486,7 @@ describe('useWorkspaceConnection replay ownership', () => {
       replayId: initial.replayId,
       event: {
         case: 'catchUpStart',
-        value: { latestSeq: 0n, activityState: AgentActivityState.IDLE },
+        value: { latestSeq: 0n },
       },
     }, 'child-1'))
     const snapshot = create(AgentInputQueueSnapshotSchema, {
@@ -4945,7 +3524,6 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(state.agentInputQueueStore.get('child-1')).toEqual(snapshot)
     expect(state.chatStore.state.catchingUp['child-1']).toBe(false)
     expect(state.agentSessionStore.acceptsReplay('child-1', initial.replayId)).toBe(false)
-    expect(state.chatStore.goal.get('root-1')).toBeUndefined()
     expect(state.chatStore.backgroundTasks.get('root-1')).toEqual([])
 
     state.metadata.patch('child-1', {
@@ -4957,17 +3535,14 @@ describe('useWorkspaceConnection replay ownership', () => {
     const replacement = requestedEntry(state)
     expect(replacement.replayId).not.toBe(initial.replayId)
     expect(replacement.replayId).toBeGreaterThan(initial.replayId)
-    expect(state.requests.at(-1)?.request.agents.find(entry => entry.agentId === 'root-1')?.mode).toBe(WatchMode.NOTIFY)
+    expect(state.requests.at(-1)?.request.agents.find(entry => entry.agentId === 'root-1')).toBeUndefined()
     expect(state.agentSessionStore.acceptsReplay('child-1', replacement.replayId)).toBe(true)
     expect(state.agentInputQueueStore.get('child-1')).toEqual(snapshot)
 
-    for (const topic of ['goal', 'tasks'] as const) {
-      stream.emit(rootPublication(topic, {
-        replayId: initial.replayId,
-        value: 'stale',
-      }))
-    }
-    expect(state.chatStore.goal.get('root-1')).toBeUndefined()
+    stream.emit(rootTasksPublication({
+      replayId: initial.replayId,
+      value: 'stale',
+    }))
     expect(state.chatStore.backgroundTasks.get('root-1')).toEqual([])
 
     stream.emit(receivedEvent({
@@ -4976,34 +3551,14 @@ describe('useWorkspaceConnection replay ownership', () => {
       replayId: replacement.replayId,
       event: {
         case: 'catchUpStart',
-        value: { latestSeq: 0n, activityState: AgentActivityState.IDLE },
+        value: { latestSeq: 0n },
       },
     }, 'child-1'))
-    for (const topic of ['goal', 'tasks'] as const) {
-      stream.emit(rootPublication(topic, {
-        replayId: replacement.replayId,
-        value: 'restored',
-      }))
-    }
-    expect(state.chatStore.goal.get('root-1')?.nativeId).toBe('restored-goal')
+    stream.emit(rootTasksPublication({
+      replayId: replacement.replayId,
+      value: 'restored',
+    }))
     expect(state.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(['restored-task'])
-    expect(state.agentInputQueueStore.get('child-1')).toEqual(snapshot)
-
-    // The replacement receipt must retain live topic claims until its replay ends.
-    for (const topic of ['goal', 'tasks'] as const) {
-      stream.emit(rootPublication(topic, {
-        replay: false,
-        value: 'live',
-        stamp: '2026-10-09T00:00:04.000Z',
-      }))
-      stream.emit(rootPublication(topic, {
-        replayId: replacement.replayId,
-        value: 'later-replay',
-        stamp: '2026-10-09T00:00:05.000Z',
-      }))
-    }
-    expect(state.chatStore.goal.get('root-1')?.nativeId).toBe('live-goal')
-    expect(state.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(['live-task'])
     expect(state.agentInputQueueStore.get('child-1')).toEqual(snapshot)
 
     stream.emit(receivedEvent({
@@ -5046,21 +3601,15 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(replacement.replayId).not.toBe(initial.replayId)
     expect(state.requests.flatMap(record => record.request.agents).some(entry => entry.agentId === 'root-intermediate')).toBe(false)
     const stream = state.handles[0]!
-    for (const topic of ['goal', 'tasks'] as const) {
-      stream.emit(rootPublication(topic, {
-        destination: 'root-intermediate',
-        replayId: replacement.replayId,
-      }))
-    }
-    expect(state.chatStore.goal.get('root-intermediate')).toBeUndefined()
+    stream.emit(rootTasksPublication({
+      destination: 'root-intermediate',
+      replayId: replacement.replayId,
+    }))
     expect(state.chatStore.backgroundTasks.get('root-intermediate')).toEqual([])
-    for (const topic of ['goal', 'tasks'] as const) {
-      stream.emit(rootPublication(topic, {
-        destination: 'root-after',
-        replayId: replacement.replayId,
-      }))
-    }
-    expect(state.chatStore.goal.get('root-after')?.nativeId).toBe('replayed-goal')
+    stream.emit(rootTasksPublication({
+      destination: 'root-after',
+      replayId: replacement.replayId,
+    }))
     expect(state.chatStore.backgroundTasks.get('root-after').map(task => task.rowKey)).toEqual(['replayed-task'])
   })
 
@@ -5086,9 +3635,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     else {
       state.metadata.patch('child-1', { rootAgentId: 'different-root' })
     }
-    for (const topic of ['goal', 'tasks'] as const)
-      state.handles[0]!.emit(rootPublication(topic, { replayId: entry.replayId }))
-    expect(state.chatStore.goal.get('root-1')).toBeUndefined()
+    state.handles[0]!.emit(rootTasksPublication({ replayId: entry.replayId }))
     expect(state.chatStore.backgroundTasks.get('root-1')).toEqual([])
   })
 
@@ -5103,14 +3650,12 @@ describe('useWorkspaceConnection replay ownership', () => {
     })
     await flushStream()
     const entry = requestedEntry(state)
-    for (const topic of ['goal', 'tasks'] as const)
-      state.handles.find(handle => handle.workerId === 'w1')!.emit(rootPublication(topic, { replayId: entry.replayId }))
-    expect(state.chatStore.goal.get('root-1')).toBeUndefined()
+    state.handles.find(handle => handle.workerId === 'w1')!.emit(rootTasksPublication({ replayId: entry.replayId }))
     expect(state.chatStore.backgroundTasks.get('root-1')).toEqual([])
   })
 
   it.each([
-    'demoted',
+    'hidden',
     'removed',
     'replaced',
     'completed',
@@ -5155,14 +3700,10 @@ describe('useWorkspaceConnection replay ownership', () => {
       await flushStream()
       expect(requestedEntry(state).replayId).not.toBe(entry.replayId)
     }
-    for (const topic of ['goal', 'tasks'] as const)
-      state.handles[0]!.emit(rootPublication(topic, { replayId: entry.replayId }))
-    expect(state.chatStore.goal.get('root-1')).toBeUndefined()
+    state.handles[0]!.emit(rootTasksPublication({ replayId: entry.replayId }))
     expect(state.chatStore.backgroundTasks.get('root-1')).toEqual([])
     expect(state.agentSessionStore.acceptsReplay('child-2', sibling.replayId)).toBe(true)
-    for (const topic of ['goal', 'tasks'] as const)
-      state.handles[0]!.emit(rootPublication(topic, { origin: 'child-2', replayId: sibling.replayId }))
-    expect(state.chatStore.goal.get('root-1')?.nativeId).toBe('replayed-goal')
+    state.handles[0]!.emit(rootTasksPublication({ origin: 'child-2', replayId: sibling.replayId }))
     expect(state.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(['replayed-task'])
   })
 
@@ -5176,31 +3717,25 @@ describe('useWorkspaceConnection replay ownership', () => {
     await flushStream()
     const current = requestedEntry(state)
     expect(current.replayId).not.toBe(oldEntry.replayId)
-    for (const topic of ['goal', 'tasks'] as const)
-      old.emit(rootPublication(topic, { replayId: current.replayId }))
-    expect(state.chatStore.goal.get('root-1')).toBeUndefined()
+    old.emit(rootTasksPublication({ replayId: current.replayId }))
     expect(state.chatStore.backgroundTasks.get('root-1')).toEqual([])
-    state.handles[1]!.emit(rootPublication('tasks', { replayId: current.replayId }))
+    state.handles[1]!.emit(rootTasksPublication({ replayId: current.replayId }))
     expect(state.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(['replayed-task'])
   })
 
-  it('accepts the transmitted FULL lifetime before its desired demotion sends', async () => {
+  it('accepts the transmitted FULL lifetime before its desired removal sends', async () => {
     const state = mountReplay({ agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
     await flushStream()
     const entry = requestedEntry(state)
     state.addAgent('replacement-1', { workerId: 'w1' })
-    for (const topic of ['goal', 'tasks'] as const)
-      state.handles[0]!.emit(rootPublication(topic, { replayId: entry.replayId }))
+    state.handles[0]!.emit(rootTasksPublication({ replayId: entry.replayId }))
     expect(state.agentSessionStore.acceptsReplay('child-1', entry.replayId)).toBe(true)
-    expect(state.chatStore.goal.get('root-1')?.nativeId).toBe('replayed-goal')
     expect(state.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(['replayed-task'])
   })
 
   it.each([
     'catchUpStart',
     'catchUpComplete',
-    'statusChange',
-    'controlRequest',
     'todosChanged',
     'inputQueueChanged',
   ] as const)('refuses a projected %s event', async (kind) => {
@@ -5218,29 +3753,13 @@ describe('useWorkspaceConnection replay ownership', () => {
       catchUpStart: create(AgentEventSchema, {
         event: {
           case: 'catchUpStart',
-          value: { latestSeq: 99n, activityState: AgentActivityState.WORKING },
+          value: { latestSeq: 99n },
         },
       }).event,
       catchUpComplete: create(AgentEventSchema, {
         event: {
           case: 'catchUpComplete',
           value: { latestSeq: 99n },
-        },
-      }).event,
-      statusChange: create(AgentEventSchema, {
-        event: {
-          case: 'statusChange',
-          value: { status: AgentStatus.INACTIVE },
-        },
-      }).event,
-      controlRequest: create(AgentEventSchema, {
-        event: {
-          case: 'controlRequest',
-          value: {
-            requestId: 'foreign-request',
-            responseState: ControlResponseState.READY,
-            payload: new TextEncoder().encode('{}'),
-          },
         },
       }).event,
       todosChanged: create(AgentEventSchema, {
@@ -5270,9 +3789,6 @@ describe('useWorkspaceConnection replay ownership', () => {
       event: events[kind],
     }, 'child-1'))
     expect(reconcile).not.toHaveBeenCalled()
-    expect(state.agentActivityStore.isBusy('root-1')).toBe(false)
-    expect(state.view.getAgentTab('root-1')?.agentStatus).toBe(AgentStatus.ACTIVE)
-    expect(state.controlStore.getRequests('root-1')).toEqual([])
     expect(state.chatStore.todos.get('root-1')).toEqual([])
     expect(state.agentInputQueueStore.get('root-1')).toBeUndefined()
     expect(state.agentSessionStore.acceptsReplay('child-1', entry.replayId)).toBe(true)
@@ -5307,192 +3823,11 @@ describe('useWorkspaceConnection replay ownership', () => {
         },
       },
     }).event)
-    emitLive('a1', create(AgentEventSchema, {
-      event: {
-        case: 'controlRequest',
-        value: {
-          requestId: 'live-request',
-          claimToken: 'live-token',
-          responseState: ControlResponseState.READY,
-          payload: new TextEncoder().encode('{}'),
-        },
-      },
-    }).event)
 
     expect(state.agentInputQueueStore.get('a1')?.revision).toBe(3n)
     expect(state.chatStore.todos.get('a1')).toHaveLength(1)
-    expect(state.controlStore.getRequests('a1').map(request => request.requestId)).toEqual(['live-request'])
     expect(state.agentInputQueueStore.get('a2')).toBeUndefined()
     expect(state.chatStore.todos.get('a2')).toEqual([])
-    expect(state.controlStore.getRequests('a2')).toEqual([])
-    expect(state.controlStore.getRequests('')).toEqual([])
-
-    // A cancel for the sibling agent leaves a1's request alone; the carrier's
-    // own cancel removes it.
-    const cancel = create(AgentEventSchema, {
-      event: {
-        case: 'controlCancel',
-        value: { requestId: 'live-request', claimToken: 'live-token', responseState: ControlResponseState.CANCELED },
-      },
-    }).event
-    emitLive('a2', cancel)
-    expect(state.controlStore.getRequests('a1')).toHaveLength(1)
-    emitLive('a1', cancel)
-    expect(state.controlStore.getRequests('a1')).toEqual([])
-  })
-
-  it.each(['root', 'child'] as const)('keeps live root goal capabilities against an equal-time %s replay', async (origin) => {
-    const state = mountReplay(origin === 'root'
-      ? { agentId: 'root-1' }
-      : { agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
-    await flushStream()
-    const entry = requestedEntry(state)
-    state.handles[0]!.emit(rootPublication('goal', { replay: false, value: 'live' }))
-    state.handles[0]!.emit(rootPublication('goal', { origin: state.agentId, replayId: entry.replayId }))
-    expect(state.chatStore.goal.get('root-1')?.nativeId).toBe('live-goal')
-    expect(state.chatStore.goal.supportedActions('root-1')).toEqual(['pause'])
-  })
-
-  it.each([
-    { origin: 'root', empty: false },
-    { origin: 'root', empty: true },
-    { origin: 'child', empty: false },
-    { origin: 'child', empty: true },
-  ] as const)('keeps a live root task list with empty=$empty against a $origin replay', async ({ origin, empty }) => {
-    const state = mountReplay(origin === 'root'
-      ? { agentId: 'root-1' }
-      : { agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
-    await flushStream()
-    const entry = requestedEntry(state)
-    state.handles[0]!.emit(rootPublication('tasks', { replay: false, value: 'live', empty }))
-    const current = state.chatStore.backgroundTasks.get('root-1')
-    state.handles[0]!.emit(rootPublication('tasks', { origin: state.agentId, replayId: entry.replayId }))
-    expect(state.chatStore.backgroundTasks.get('root-1')).toEqual(current)
-    expect(state.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(empty
-      ? []
-      : ['live-task'])
-  })
-
-  it.each(['goal', 'tasks'] as const)('restores an unclaimed root %s topic beside another live topic', async (topic) => {
-    const state = mountReplay({ agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
-    await flushStream()
-    const entry = requestedEntry(state)
-    const claimed = topic === 'goal'
-      ? 'tasks'
-      : 'goal'
-    state.handles[0]!.emit(rootPublication(claimed, { replay: false, value: 'live' }))
-    state.handles[0]!.emit(rootPublication(topic, { replayId: entry.replayId }))
-    expect(rootState(state, topic)).toMatchObject(topic === 'goal'
-      ? {
-          goal: { nativeId: 'replayed-goal' },
-        }
-      : [
-          { rowKey: 'replayed-task' },
-        ])
-    expect(rootState(state, claimed)).toMatchObject(claimed === 'goal'
-      ? {
-          goal: { nativeId: 'live-goal' },
-          actions: ['pause'],
-        }
-      : [
-          { rowKey: 'live-task' },
-        ])
-  })
-
-  it('makes no root goal claim for a refused stale live publication', async () => {
-    const state = mountReplay({ agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
-    await flushStream()
-    const entry = requestedEntry(state)
-    const known = rootPublication('goal', { value: 'known' })
-    if (known.event.case !== 'goalChanged')
-      throw new Error('The fixture requires a goal publication.')
-    const goal = known.event.value
-    state.chatStore.goal.replace('root-1', goal.goal, goal.supportedActions, goal.goalUpdatedAt)
-    state.handles[0]!.emit(rootPublication('goal', { replay: false, empty: true, stamp: '2026-10-09T00:00:01.000Z' }))
-    state.handles[0]!.emit(rootPublication('goal', { replayId: entry.replayId, stamp: '2026-10-09T00:00:04.000Z' }))
-    expect(state.chatStore.goal.get('root-1')?.nativeId).toBe('replayed-goal')
-    expect(state.chatStore.goal.supportedActions('root-1')).toEqual(['clear'])
-  })
-
-  it('starts a replacement lifetime with unclaimed root topics', async () => {
-    const state = mountReplay({ agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
-    await flushStream()
-    const old = requestedEntry(state)
-    for (const topic of ['goal', 'tasks'] as const)
-      state.handles[0]!.emit(rootPublication(topic, { replay: false, value: 'live' }))
-    state.addAgent('replacement-1', { workerId: 'w1' })
-    await flushStream()
-    state.selection.setActiveById(TabType.AGENT, 'child-1')
-    await flushStream()
-    const current = requestedEntry(state)
-    expect(current.replayId).not.toBe(old.replayId)
-    for (const topic of ['goal', 'tasks'] as const)
-      state.handles[0]!.emit(rootPublication(topic, { replayId: current.replayId, stamp: '2026-10-09T00:00:04.000Z' }))
-    expect(state.chatStore.goal.get('root-1')?.nativeId).toBe('replayed-goal')
-    expect(state.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(['replayed-task'])
-  })
-
-  it('keeps tail reconciliation when a live activity claim refuses the old baseline', async () => {
-    const state = mountReplay({ seq: 7n })
-    await flushStream()
-    const entry = requestedEntry(state)
-    const reconcile = vi.spyOn(state.chatStore, 'reconcileAuthoritativeTail')
-    emitActivity(state, AgentActivityState.WORKING)
-    state.handles[0]!.emit(receivedEvent({
-      agentId: state.agentId,
-      replay: true,
-      replayId: entry.replayId,
-      event: {
-        case: 'catchUpStart',
-        value: { latestSeq: 9n, activityState: AgentActivityState.IDLE },
-      },
-    }))
-    expect(state.agentActivityStore.isBusy(state.agentId)).toBe(true)
-    expect(reconcile).toHaveBeenCalledExactlyOnceWith(state.agentId, 9n, 7n, false, state.handles[0]?.handle)
-    expect(state.settled).not.toHaveBeenCalled()
-  })
-
-  it('lets a cold baseline restore after an unspecified live activity report', async () => {
-    const state = mountReplay()
-    await flushStream()
-    emitActivity(state, AgentActivityState.UNSPECIFIED)
-    emitActivity(state, AgentActivityState.WORKING, true)
-    expect(state.agentActivityStore.isBusy(state.agentId)).toBe(true)
-    expect(state.settled).not.toHaveBeenCalled()
-  })
-
-  it.each([AgentActivityState.UNSPECIFIED, -1, 99])('refuses invalid live activity %s without claiming the replay baseline', async (level) => {
-    const state = mountReplay()
-    await flushStream()
-    state.agentActivityStore.seedPublished(state.agentId, AgentActivityState.WORKING)
-    emitActivity(state, level)
-    expect(state.agentActivityStore.publishedState(state.agentId)).toBe(AgentActivityState.WORKING)
-    expect(state.agentActivityStore.isBusy(state.agentId)).toBe(true)
-    expect(state.settled).not.toHaveBeenCalled()
-    emitActivity(state, AgentActivityState.IDLE, true)
-    expect(state.agentActivityStore.publishedState(state.agentId)).toBe(AgentActivityState.IDLE)
-    expect(state.agentActivityStore.isBusy(state.agentId)).toBe(false)
-    expect(state.settled).not.toHaveBeenCalled()
-  })
-
-  it.each([AgentActivityState.UNSPECIFIED, -1, 99])('refuses invalid replay activity %s while retaining tail reconciliation', async (level) => {
-    const state = mountReplay({ seq: 7n })
-    await flushStream()
-    state.agentActivityStore.seedPublished(state.agentId, AgentActivityState.WORKING)
-    const entry = requestedEntry(state)
-    const reconcile = vi.spyOn(state.chatStore, 'reconcileAuthoritativeTail')
-    state.handles[0]!.emit(receivedEvent({
-      agentId: state.agentId,
-      replay: true,
-      replayId: entry.replayId,
-      event: {
-        case: 'catchUpStart',
-        value: { latestSeq: 9n, activityState: level },
-      },
-    }))
-    expect(state.agentActivityStore.publishedState(state.agentId)).toBe(AgentActivityState.WORKING)
-    expect(reconcile).toHaveBeenCalledExactlyOnceWith(state.agentId, 9n, 7n, false, state.handles[0]?.handle)
-    expect(state.settled).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -5575,332 +3910,12 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(state.handles).toHaveLength(1)
   })
 
-  describe('controlRequest guard for inactive agents', () => {
-    function emitRequest(tabs: ReturnType<typeof mountReplay>, replay = false) {
-      const current = tabs.handles.at(-1)
-      const entry = tabs.transmitted.at(-1)?.agents.find(candidate => candidate.agentId === tabs.agentId)
-      if (!current || !entry)
-        throw new Error('The request requires its actual transmitted watch entry.')
-      current.emit(receivedEvent({
-        agentId: tabs.agentId,
-        replay,
-        replayId: replay ? entry.replayId : 0n,
-        event: {
-          case: 'controlRequest',
-          value: {
-            requestId: 'r1',
-            claimToken: 'tok-r1',
-            responseState: ControlResponseState.READY,
-            payload: new TextEncoder().encode(JSON.stringify({ method: 'item/commandExecution/requestApproval' })),
-          },
-        },
-      }))
-    }
-
-    function emitStatus(tabs: ReturnType<typeof mountReplay>, status: AgentStatus, replay = false) {
-      const current = tabs.handles.at(-1)
-      const entry = tabs.transmitted.at(-1)?.agents.find(candidate => candidate.agentId === tabs.agentId)
-      if (!current || !entry)
-        throw new Error('The status requires its actual transmitted watch entry.')
-      current.emit(receivedEvent({
-        agentId: tabs.agentId,
-        replay,
-        replayId: replay ? entry.replayId : 0n,
-        event: {
-          case: 'statusChange',
-          value: { status },
-        },
-      }))
-    }
-
-    it('should not add catch-up control request when agent is INACTIVE', async () => {
-      const tabs = mountReplay({ agentId: 'agent-1', status: AgentStatus.INACTIVE })
-      const controlStore = tabs.controlStore
-      await flushStream()
-      emitRequest(tabs, true)
-      expect(controlStore.getRequests('agent-1')).toHaveLength(0)
-    })
-
-    it('should revive stale INACTIVE state and add live control request', async () => {
-      const tabs = mountReplay({ agentId: 'agent-1', status: AgentStatus.INACTIVE })
-      const controlStore = tabs.controlStore
-      await flushStream()
-      emitRequest(tabs)
-      expect(tabs.view.getAgentTab('agent-1')?.agentStatus).toBe(AgentStatus.ACTIVE)
-      expect(controlStore.getRequests('agent-1')).toHaveLength(1)
-    })
-
-    it('should add control request when agent is ACTIVE', async () => {
-      const tabs = mountReplay({ agentId: 'agent-1', status: AgentStatus.ACTIVE })
-      const controlStore = tabs.controlStore
-      await flushStream()
-      emitRequest(tabs, true)
-      expect(controlStore.getRequests('agent-1')).toHaveLength(1)
-    })
-
-    it('should clear control requests when agent becomes INACTIVE', async () => {
-      const tabs = mountReplay({ agentId: 'agent-1', status: AgentStatus.ACTIVE })
-      const controlStore = tabs.controlStore
-      await flushStream()
-      emitRequest(tabs)
-      expect(controlStore.getRequests('agent-1')).toHaveLength(1)
-      emitStatus(tabs, AgentStatus.INACTIVE)
-      expect(controlStore.getRequests('agent-1')).toHaveLength(0)
-    })
-
-    it('should preserve pending control requests across short connection blips', async () => {
-      const tabs = mountReplay({ agentId: 'agent-1', status: AgentStatus.ACTIVE })
-      const controlStore = tabs.controlStore
-      await flushStream()
-      emitRequest(tabs)
-      expect(controlStore.getRequests('agent-1')).toHaveLength(1)
-      tabs.handles[0]!.end()
-      expect(controlStore.getRequests('agent-1')).toHaveLength(1)
-    })
-
-    it('should clear control requests on worker restart because agent processes stop', async () => {
-      const tabs = mountReplay({ agentId: 'agent-1', status: AgentStatus.ACTIVE })
-      const controlStore = tabs.controlStore
-      await flushStream()
-      emitRequest(tabs)
-      expect(controlStore.getRequests('agent-1')).toHaveLength(1)
-      tabs.handles[0]!.end()
-      await vi.advanceTimersByTimeAsync(1000)
-      await flushStream()
-      expect(tabs.handles).toHaveLength(2)
-      emitStatus(tabs, AgentStatus.INACTIVE, true)
-      expect(controlStore.getRequests('agent-1')).toHaveLength(0)
-      emitRequest(tabs, true)
-      expect(controlStore.getRequests('agent-1')).toHaveLength(0)
-    })
-
-    it('should preserve pending control requests across WatchEvents stream restarts', async () => {
-      const tabs = mountReplay({ agentId: 'agent-1', status: AgentStatus.ACTIVE })
-      const controlStore = tabs.controlStore
-      await flushStream()
-      emitRequest(tabs)
-      expect(controlStore.getRequests('agent-1')).toHaveLength(1)
-      tabs.handles[0]!.end()
-      await vi.advanceTimersByTimeAsync(1000)
-      await flushStream()
-      expect(tabs.handles).toHaveLength(2)
-      emitStatus(tabs, AgentStatus.ACTIVE, true)
-      emitRequest(tabs, true)
-      expect(controlStore.getRequests('agent-1')).toHaveLength(1)
-    })
-  })
-
-  it('restores a cold unknown root goal through the actual child replay listener', async () => {
-    const state = mountReplay({ agentId: 'child-1', parentAgentId: 'root-1', rootAgentId: 'root-1' })
-    await flushStream()
-    const entry = requestedEntry(state)
-    state.handles[0]!.emit(receivedEvent({
-      agentId: 'root-1',
-      replay: true,
-      replayId: entry.replayId,
-      event: {
-        case: 'goalChanged',
-        value: {
-          goal: create(AgentGoalSchema, {
-            nativeId: 'unknown-root-goal',
-            objective: 'Keep the root objective',
-            status: AgentGoalStatus.UNKNOWN,
-            statusDetail: 'native-future-state',
-            createdAt: '2026-10-09T00:00:00.000Z',
-          }),
-          supportedActions: [AgentGoalAction.SET, AgentGoalAction.CLEAR],
-          goalUpdatedAt: '2026-10-09T00:00:01.000Z',
-        },
-      },
-    }, 'child-1'))
-    expect(state.chatStore.goal.get('root-1')).toMatchObject({
-      nativeId: 'unknown-root-goal',
-      objective: 'Keep the root objective',
-      status: 'unknown',
-      statusDetail: 'native-future-state',
-    })
-    expect(state.chatStore.goal.supportedActions('root-1')).toEqual(['set', 'clear'])
-    expect(state.chatStore.goal.progress('root-1')).toEqual({})
-  })
-
-  it('keeps an accepted live unknown root goal and its progress ahead of the child replay baseline', async () => {
-    const state = mountReplay({
-      agentId: 'child-1',
-      parentAgentId: 'root-1',
-      rootAgentId: 'root-1',
-      relatedAgents: [
-        { id: 'root-1', visible: true },
-      ],
-    })
-    await flushStream()
-    const entry = requestedEntry(state, 'child-1')
-    expect(requestedEntry(state, 'root-1').mode).toBe(WatchMode.FULL)
-    const current = create(AgentGoalSchema, {
-      nativeId: 'same-root-goal',
-      objective: 'Keep the root objective',
-      createdAt: '2026-10-09T00:00:00.000Z',
-      status: AgentGoalStatus.ACTIVE,
-    })
-    state.chatStore.goal.replace('root-1', current, [AgentGoalAction.PAUSE], '2026-10-09T00:00:01.000Z')
-    state.chatStore.goal.setProgress('root-1', { tokensUsed: 150, iterations: 3 })
-    state.handles[0]!.emit(receivedEvent({
-      agentId: 'root-1',
-      event: {
-        case: 'goalChanged',
-        value: {
-          goal: create(AgentGoalSchema, { ...current, status: AgentGoalStatus.UNKNOWN, statusDetail: 'native-future-state' }),
-          supportedActions: [AgentGoalAction.SET, AgentGoalAction.CLEAR],
-          goalUpdatedAt: '2026-10-09T00:00:01.000Z',
-        },
-      },
-    }))
-    state.handles[0]!.emit(receivedEvent({
-      agentId: 'root-1',
-      replay: true,
-      replayId: entry.replayId,
-      event: {
-        case: 'goalChanged',
-        value: {
-          goal: current,
-          supportedActions: [AgentGoalAction.PAUSE],
-          goalUpdatedAt: '2026-10-09T00:00:01.000Z',
-        },
-      },
-    }, 'child-1'))
-    expect(state.chatStore.goal.get('root-1')).toMatchObject({ nativeId: 'same-root-goal', status: 'unknown', statusDetail: 'native-future-state' })
-    expect(state.chatStore.goal.progress('root-1')).toEqual({ tokensUsed: 150, iterations: 3 })
-    expect(state.chatStore.goal.supportedActions('root-1')).toEqual(['set', 'clear'])
-  })
-
   it('opens metadata ownership before the actual transport call', async () => {
     const state = mountReplay({ cost: 1 })
     await flushStream()
     expect(state.ownershipAtTransport).toEqual([true])
     state.emitMessage({ type: 'result', total_cost_usd: 2 }, { replay: true })
     expect(state.agentSessionStore.getInfo('a1').totalCostUsd).toBe(2)
-  })
-
-  it.each(['replacement', 'clear'] as const)('keeps an accepted live goal %s clear when an older progress snapshot arrives', async (change) => {
-    const state = mountReplay()
-    await flushStream()
-    const oldGoal = create(AgentGoalSchema, {
-      nativeId: 'old-goal',
-      objective: 'Old goal',
-      createdAt: '2026-10-08T00:00:00.000Z',
-      status: AgentGoalStatus.ACTIVE,
-    })
-    const nextGoal = change === 'clear'
-      ? undefined
-      : create(AgentGoalSchema, {
-          nativeId: 'new-goal',
-          objective: 'New goal',
-          createdAt: '2026-10-08T00:00:02.000Z',
-          status: AgentGoalStatus.ACTIVE,
-        })
-    state.chatStore.goal.replace('a1', oldGoal, [AgentGoalAction.CLEAR], '2026-10-08T00:00:01.000Z')
-    state.chatStore.goal.setProgress('a1', { tokensUsed: 150 })
-    state.handles[0]!.emit(receivedEvent({
-      agentId: 'a1',
-      event: {
-        case: 'goalChanged',
-        value: {
-          goal: nextGoal,
-          supportedActions: [AgentGoalAction.SET],
-          goalUpdatedAt: '2026-10-08T00:00:03.000Z',
-        },
-      },
-    }))
-    expect(state.chatStore.goal.progress('a1')).toEqual({})
-    const replayId = state.transmitted[0]?.agents.find(entry => entry.agentId === 'a1')?.replayId
-    if (replayId === undefined)
-      throw new Error('The goal snapshot requires the actual opening replay identity.')
-    state.handles[0]!.emit(receivedEvent({
-      agentId: 'a1',
-      replay: true,
-      replayId,
-      event: {
-        case: 'goalChanged',
-        value: {
-          goal: oldGoal,
-          supportedActions: [AgentGoalAction.CLEAR],
-          goalUpdatedAt: '2026-10-08T00:00:01.000Z',
-        },
-      },
-    }))
-    state.emitMessage({
-      type: 'agent_session_info',
-      info: {
-        goal_progress: { tokens_used: 100, iterations: 3 },
-      },
-    }, { seq: -1n, replay: true, replayId })
-    expect(state.chatStore.goal.progress('a1')).toEqual({})
-    expect(state.chatStore.goal.get('a1')?.nativeId).toBe(change === 'clear'
-      ? undefined
-      : 'new-goal')
-    expect(state.chatStore.goal.supportedActions('a1')).toEqual(['set'])
-  })
-
-  it('makes no live progress clear claim for a refused stale goal event', async () => {
-    const state = mountReplay()
-    await flushStream()
-    const current = create(AgentGoalSchema, {
-      nativeId: 'current-goal',
-      objective: 'Current goal',
-      createdAt: '2026-10-08T00:00:02.000Z',
-      status: AgentGoalStatus.ACTIVE,
-    })
-    state.chatStore.goal.replace('a1', current, [AgentGoalAction.CLEAR], '2026-10-08T00:00:03.000Z')
-    state.handles[0]!.emit(receivedEvent({
-      agentId: 'a1',
-      event: {
-        case: 'goalChanged',
-        value: {
-          supportedActions: [],
-          goalUpdatedAt: '2026-10-08T00:00:01.000Z',
-        },
-      },
-    }))
-    state.emitMessage({
-      type: 'agent_session_info',
-      info: {
-        goal_progress: { tokens_used: 100 },
-      },
-    }, { seq: -1n, replay: true })
-    expect(state.chatStore.goal.get('a1')?.nativeId).toBe('current-goal')
-    expect(state.chatStore.goal.progress('a1').tokensUsed).toBe(100)
-    expect(state.chatStore.goal.supportedActions('a1')).toEqual(['clear'])
-  })
-
-  it('keeps equal-timestamp capabilities and permits unclaimed cold goal progress', async () => {
-    const state = mountReplay()
-    await flushStream()
-    const current = create(AgentGoalSchema, {
-      nativeId: 'current-goal',
-      objective: 'Current goal',
-      createdAt: '2026-10-08T00:00:02.000Z',
-      status: AgentGoalStatus.ACTIVE,
-    })
-    state.chatStore.goal.replace('a1', current, [AgentGoalAction.SET], '2026-10-08T00:00:03.000Z')
-    state.chatStore.goal.setProgress('a1', { tokensUsed: 150 })
-    state.handles[0]!.emit(receivedEvent({
-      agentId: 'a1',
-      event: {
-        case: 'goalChanged',
-        value: {
-          goal: current,
-          supportedActions: [AgentGoalAction.CLEAR],
-          goalUpdatedAt: '2026-10-08T00:00:03.000Z',
-        },
-      },
-    }))
-    state.emitMessage({
-      type: 'agent_session_info',
-      info: {
-        goal_progress: { iterations: 3 },
-      },
-    }, { seq: -1n, replay: true })
-    expect(state.chatStore.goal.progress('a1')).toEqual({ tokensUsed: 150, iterations: 3 })
-    expect(state.chatStore.goal.supportedActions('a1')).toEqual(['clear'])
   })
 
   it('passes exact replay IDs while retaining superseded transcript rows', async () => {
@@ -5930,13 +3945,6 @@ describe('useWorkspaceConnection replay ownership', () => {
         : { seq: -1n, replay: true, replayId })
     }
 
-    state.handles[0]!.emit(receivedEvent({
-      agentId: state.agentId,
-      event: {
-        case: 'statusChange',
-        value: { status: AgentStatus.ACTIVE, agentSessionId: 'session-a' },
-      },
-    }))
     emitRetry(2)
     expect(state.agentSessionStore.getModelAPIRetry(state.agentId)).toEqual({ phase: 'running', attempt: 2 })
     const replayId = await replaceReplay(state)
@@ -5944,30 +3952,12 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(state.agentSessionStore.getModelAPIRetry(state.agentId)).toBeUndefined()
 
     emitRetry(3, replayId)
-    state.handles[0]!.emit(receivedEvent({
-      agentId: state.agentId,
-      replay: true,
-      replayId,
-      event: {
-        case: 'statusChange',
-        value: { status: AgentStatus.ACTIVE, agentSessionId: 'session-b' },
-      },
-    }))
     expect(state.agentSessionStore.getModelAPIRetry(state.agentId)).toEqual({ phase: 'running', attempt: 3 })
     emitRetry(4)
-    state.handles[0]!.emit(receivedEvent({
-      agentId: state.agentId,
-      replay: true,
-      replayId,
-      event: {
-        case: 'statusChange',
-        value: { status: AgentStatus.INACTIVE },
-      },
-    }))
     expect(state.agentSessionStore.getModelAPIRetry(state.agentId)).toEqual({ phase: 'running', attempt: 4 })
   })
 
-  it('clears retry state when a demoted agent leaves a shared watch', async () => {
+  it('clears retry state when a hidden agent leaves a shared watch', async () => {
     const state = mountReplay()
     await flushStream()
     acknowledgeReplay(state)
@@ -5983,7 +3973,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     await flushStream()
     acknowledgeReplay(state)
     expect(state.handles).toHaveLength(1)
-    expect(state.transmitted.at(-1)?.agents.find(entry => entry.agentId === state.agentId)?.mode).toBe(WatchMode.NOTIFY)
+    expect(state.transmitted.at(-1)?.agents.find(entry => entry.agentId === state.agentId)).toBeUndefined()
     expect(state.agentSessionStore.getModelAPIRetry(state.agentId)).toEqual(retry)
 
     state.agentSessionStore.setModelAPIRetry('other', { phase: 'running', attempt: 3 })
@@ -5998,25 +3988,14 @@ describe('useWorkspaceConnection replay ownership', () => {
   })
 
   it('applies a delayed retry clear while leaving the agent inactive', async () => {
-    const state = mountReplay()
+    const state = mountReplay({ status: AgentStatus.INACTIVE })
     await flushStream()
-    const handle = state.handles[0]!
-    const receipt = requestedEntry(state)
     state.emitMessage({
       type: 'agent_session_info',
       info: {
         model_api_retry: { phase: 'running', attempt: 2 },
       },
     }, { seq: -1n })
-    handle.emit(receivedEvent({
-      agentId: state.agentId,
-      replay: true,
-      replayId: receipt.replayId,
-      event: {
-        case: 'statusChange',
-        value: { status: AgentStatus.INACTIVE },
-      },
-    }))
     expect(state.view.getAgentTab(state.agentId)?.agentStatus).toBe(AgentStatus.INACTIVE)
     expect(state.agentSessionStore.getModelAPIRetry(state.agentId)?.attempt).toBe(2)
 
@@ -6058,7 +4037,7 @@ describe('useWorkspaceConnection replay ownership', () => {
       replayId: requestId,
       event: {
         case: 'catchUpStart',
-        value: { latestSeq: 0n, activityState: AgentActivityState.WORKING },
+        value: { latestSeq: 0n },
       },
     }))
     state.emitMessage({
@@ -6096,7 +4075,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(state.chatStore.getMessages('a1').some(message => message.id === 'wire-message-1')).toBe(true)
   })
 
-  it('ignores an old catch-up activity baseline and session snapshot', async () => {
+  it('ignores an old catch-up session snapshot', async () => {
     const state = mountReplay()
     await flushStream()
     const currentId = await replaceReplay(state)
@@ -6110,7 +4089,7 @@ describe('useWorkspaceConnection replay ownership', () => {
       replayId: currentId - 1n,
       event: {
         case: 'catchUpStart',
-        value: { latestSeq: 0n, activityState: AgentActivityState.IDLE },
+        value: { latestSeq: 0n },
       },
     }))
     state.emitMessage({
@@ -6136,7 +4115,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(state.chatStore.getMessages('a1')).toHaveLength(1)
   })
 
-  it('retains current live activation and divider cleanup', async () => {
+  it('retains divider cleanup without inferring ACTIVE status from live messages', async () => {
     const state = mountReplay({ status: AgentStatus.INACTIVE })
     await flushStream()
     state.agentSessionStore.applyProgress('a1', {
@@ -6146,8 +4125,8 @@ describe('useWorkspaceConnection replay ownership', () => {
     })
     state.chatStore.applyToolProgress('a1', { ...TOOL_A, outputTail: 'current output' })
     state.emitMessage({ type: 'result', subtype: 'success', total_cost_usd: 2 })
-    expect(state.view.getAgentTab('a1')?.agentStatus).toBe(AgentStatus.ACTIVE)
-    expect(state.metadata.liveStatusEpoch('a1')).toBe(1)
+    expect(state.view.getAgentTab('a1')?.agentStatus).toBe(AgentStatus.INACTIVE)
+    expect(state.metadata.liveStatusEpoch('a1')).toBe(0)
     expect(state.agentSessionStore.getInfo('a1').totalCostUsd).toBe(2)
     expect(state.agentSessionStore.getProgress('a1').thinkingTokens).toBeUndefined()
     expect(state.agentSessionStore.getProgress('a1').output).toEqual({ bytes: 8, minimum: false })
@@ -6199,7 +4178,7 @@ describe('useWorkspaceConnection replay ownership', () => {
         case: 'updateAck',
         value: {
           updateId: handle.requestId(),
-          agentStates: transmitted.agents.map(entry => ({ agentId: entry.agentId, mode: entry.mode, replayId: entry.replayId })),
+          agentStates: transmitted.agents.map(entry => ({ agentId: entry.agentId, replayId: entry.replayId })),
         },
       },
     }))
@@ -6251,7 +4230,7 @@ describe('useWorkspaceConnection replay ownership', () => {
         case: 'updateAck',
         value: {
           updateId: handle.requestId(),
-          agentStates: transmitted.agents.map(entry => ({ agentId: entry.agentId, mode: entry.mode, replayId: entry.replayId })),
+          agentStates: transmitted.agents.map(entry => ({ agentId: entry.agentId, replayId: entry.replayId })),
         },
       },
     }))
@@ -6275,7 +4254,8 @@ describe('useWorkspaceConnection replay ownership', () => {
     const replayId = handle.requestId()
     state.agentSessionStore.beginReplay('a1', replayId)
     state.chatStore.setCatchingUp('a1', true)
-    state.addAgent('a2', { workerId: 'w1' }, { activate: false })
+    const secondTile = state.layoutStore.splitTile(state.rootTileId, 'horizontal')!
+    state.addAgent('a2', { workerId: 'w1' }, { tileId: secondTile, activate: true })
     await flushStream()
     const acknowledgedId = handle.requestId()
     expect(acknowledgedId).not.toBe(replayId)
@@ -6298,7 +4278,7 @@ describe('useWorkspaceConnection replay ownership', () => {
         case: 'updateAck',
         value: {
           updateId: acknowledgedId,
-          agentStates: transmitted.agents.map(entry => ({ agentId: entry.agentId, mode: entry.mode, replayId: entry.replayId })),
+          agentStates: transmitted.agents.map(entry => ({ agentId: entry.agentId, replayId: entry.replayId })),
         },
       },
     }))
@@ -6314,7 +4294,8 @@ describe('useWorkspaceConnection replay ownership', () => {
     state.emitMessage({ type: 'assistant' }, { seq: 8n })
     state.agentSessionStore.applyProgress('a1', { revision: 2, thinkingTokens: 30 })
     state.chatStore.applyToolProgress('a1', { ...TOOL_A, outputTail: 'current output' })
-    state.addAgent('a2', { workerId: 'w1' }, { activate: false })
+    const secondTile = state.layoutStore.splitTile(state.rootTileId, 'horizontal')!
+    state.addAgent('a2', { workerId: 'w1' }, { tileId: secondTile, activate: true })
     await flushStream()
     const accepted = state.transmitted.at(-1)
     const entry = accepted?.agents.find(candidate => candidate.agentId === 'a1')
@@ -6331,7 +4312,7 @@ describe('useWorkspaceConnection replay ownership', () => {
       replayId: entry.replayId,
       event: {
         case: 'catchUpStart',
-        value: { latestSeq: 9n, activityState: AgentActivityState.WORKING },
+        value: { latestSeq: 9n },
       },
     }))
     state.emitMessage({ type: 'result', total_cost_usd: 2 }, { seq: 9n, replay: true, replayId: entry.replayId })
@@ -6341,7 +4322,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(state.chatStore.getMessages('a1').some(message => message.seq === 8n)).toBe(true)
   })
 
-  it('uses the new transmitted lifetime after a skipped demotion and ignores the earlier replay metadata', async () => {
+  it('uses the new transmitted lifetime after a skipped removal and ignores the earlier replay metadata', async () => {
     const state = mountReplay({ cost: 1, seq: 7n })
     await flushStream()
     const first = state.transmitted[0]
@@ -6358,9 +4339,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     }))
     state.addAgent('a2', { workerId: 'w1' })
     await flushStream()
-    const demoted = state.transmitted.at(-1)?.agents.find(entry => entry.agentId === 'a1')
-    expect(demoted?.mode).toBe(WatchMode.NOTIFY)
-    expect(demoted?.replayId).toBe(0n)
+    expect(state.transmitted.at(-1)?.agents.find(entry => entry.agentId === 'a1')).toBeUndefined()
     state.selection.setActiveById(TabType.AGENT, 'a1')
     await flushStream()
     const resumed = state.transmitted.at(-1)
@@ -6385,7 +4364,8 @@ describe('useWorkspaceConnection replay ownership', () => {
     const state = mountReplay()
     await flushStream()
     const openingId = state.handles[0]!.requestId()
-    state.addAgent('a2', { workerId: 'w1' }, { activate: false })
+    const secondTile = state.layoutStore.splitTile(state.rootTileId, 'horizontal')!
+    state.addAgent('a2', { workerId: 'w1' }, { tileId: secondTile, activate: true })
     await flushStream()
     const handle = state.handles[0]!
     expect(handle.requestId()).not.toBe(openingId)

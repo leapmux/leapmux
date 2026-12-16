@@ -121,30 +121,36 @@ func (s *Suite) testTimeFloor(t *testing.T) {
 
 		sessionID := id.Generate()
 		expiresAt := floorProbe(base, 0)
+		createdLastActive := floorProbe(base.Add(-2*time.Minute), 0)
 		require.NoError(t, st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-			ID:        sessionID,
-			UserID:    userid.MustNew(user.ID),
-			ExpiresAt: expiresAt,
+			ID:           sessionID,
+			UserID:       userid.MustNew(user.ID),
+			ExpiresAt:    expiresAt,
+			LastActiveAt: createdLastActive,
 		}))
 		sess, err := st.Sessions().GetByID(ctx, sessionID, time.Now().UTC())
 		require.NoError(t, err)
 		assertStoredInstant(t, "expires_at", expiresAt, sess.ExpiresAt)
+		assertStoredInstant(t, "last_active_at", createdLastActive, sess.LastActiveAt)
 
-		// Touch stamps last_active_at DB-side (NOW); the LastActiveAt param is
-		// only the throttle threshold in the WHERE, so expires_at is the one
-		// caller-bound instant that round-trips. A future threshold guarantees
-		// the conditional update matches the just-created row.
+		// Touch writes both expires_at and last_active_at from caller-bound
+		// hub-clock instants; LastActiveAt in TouchSessionParams is the
+		// throttle threshold in the WHERE. A threshold after createdLastActive
+		// and a touchedNow before expiresAt guarantee the conditional update
+		// matches the just-created row.
 		touchedExpiresAt := floorProbe(base, 2)
+		touchedNow := floorProbe(base.Add(-time.Minute), 0)
 		n, err := st.Sessions().Touch(ctx, store.TouchSessionParams{
 			ID:           sessionID,
 			ExpiresAt:    touchedExpiresAt,
 			LastActiveAt: floorProbe(base, 1),
-		}, time.Now().UTC())
+		}, touchedNow)
 		require.NoError(t, err)
 		require.EqualValues(t, 1, n)
-		sess, err = st.Sessions().GetByID(ctx, sessionID, time.Now().UTC())
+		sess, err = st.Sessions().GetByID(ctx, sessionID, touchedNow)
 		require.NoError(t, err)
 		assertStoredInstant(t, "touched expires_at", touchedExpiresAt, sess.ExpiresAt)
+		assertStoredInstant(t, "touched last_active_at", touchedNow, sess.LastActiveAt)
 	})
 
 	t.Run("registration key create and extend floor bound expiry", func(t *testing.T) {
@@ -213,25 +219,45 @@ func (s *Suite) testTimeFloor(t *testing.T) {
 		assertStoredInstant(t, "pending_email_expires_at", expiresAt, *got.PendingEmailExpiresAt)
 	})
 
-	t.Run("user recent batch id insert floors bound expiry", func(t *testing.T) {
+	t.Run("command receipt insert floors bound expiry", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "floor-user")
+		uid := userid.MustNew(user.ID)
 
 		expiresAt := floorProbe(floorProbeBase(), 0)
-		require.NoError(t, st.UserRecentBatchIDs().Insert(ctx, store.InsertUserRecentBatchIDParams{
-			UserID:              userid.MustNew(user.ID),
-			BatchID:             "floor-batch",
-			BodyHash:            []byte("hash"),
-			PrincipalID:         user.ID,
-			CanonicalPhysicalMs: 1,
-			CanonicalLogical:    0,
-			OpCount:             1,
-			Epoch:               1,
-			ExpiresAt:           expiresAt,
+		require.NoError(t, st.CommandReceipts().InsertCommandReceipt(ctx, store.InsertCommandReceiptParams{
+			UserID:          uid,
+			IdempotencyKey:  "floor-cmd",
+			PrincipalID:     user.ID,
+			RequestHash:     FixtureSecretHash("floor-cmd"),
+			ResponsePayload: []byte("floor-resp"),
+			ExpiresAt:       expiresAt,
 		}))
 
-		row, err := st.UserRecentBatchIDs().Get(ctx, userid.MustNew(user.ID), "floor-batch")
+		row, err := st.CommandReceipts().GetCommandReceipt(ctx, uid, "floor-cmd")
 		require.NoError(t, err)
 		assertStoredInstant(t, "expires_at", expiresAt, row.ExpiresAt)
+	})
+
+	t.Run("checkout pin upsert floors bound created_at", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "floor-pin-user")
+		uid := userid.MustNew(user.ID)
+		wsID := SeedWorkspace(t, st, user.ID, "floor-ws")
+		worker := SeedWorker(t, st, user.ID)
+
+		createdAt := floorProbe(floorProbeBase(), 0)
+		require.NoError(t, st.Layout().UpsertCheckoutPin(ctx, store.UpsertCheckoutPinParams{
+			UserID:      uid,
+			WorkspaceID: wsID,
+			PinID:       "floor-pin",
+			WorkerID:    worker.ID,
+			CreatedAt:   createdAt,
+		}))
+
+		pins, err := st.Layout().ListCheckoutPinsByWorkspace(ctx, uid, wsID)
+		require.NoError(t, err)
+		require.Len(t, pins, 1)
+		assertStoredInstant(t, "created_at", createdAt, pins[0].CreatedAt)
 	})
 }

@@ -319,7 +319,7 @@ func TestAdminGate_AppWithoutElevationAllowedRefused(t *testing.T) {
 	// the window is stamped first and the owner then withdraws the
 	// permission. That is the row state the read must zero.
 	hubtestutil.ElevateAPIToken(t, f.st, tokenID, f.adminUserID)
-	n, err := f.st.OAuthClients().SetElevationAllowed(context.Background(), store.SetOAuthClientElevationAllowedParams{
+	n, _, err := f.st.OAuthClients().SetElevationAllowed(context.Background(), store.SetOAuthClientElevationAllowedParams{
 		ClientID: clientID, ElevationAllowed: false,
 		CallerUserID: owner, CallerIsAdmin: true,
 	})
@@ -335,7 +335,7 @@ func TestAdminGate_AppWithoutElevationAllowedRefused(t *testing.T) {
 		"the app owner must enable elevation before a prompt can help")
 	assert.Contains(t, err.Error(), "application owner disabled identity verification")
 
-	n, err = f.st.OAuthClients().SetElevationAllowed(context.Background(), store.SetOAuthClientElevationAllowedParams{
+	n, _, err = f.st.OAuthClients().SetElevationAllowed(context.Background(), store.SetOAuthClientElevationAllowedParams{
 		ClientID: clientID, ElevationAllowed: true,
 		CallerUserID: owner, CallerIsAdmin: true,
 	})

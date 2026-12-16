@@ -11,6 +11,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -50,8 +51,9 @@ func TestHistoricalTranscriptScopePreservesLiveState(t *testing.T) {
 				services.ReportProgress(agent.OutputDeltaProgress("live-tool", 8))
 				stopCapturedProgressTimers(physical.progress)
 				before := physical.progress.snapshotInfo()
+				rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 				writer := &testResponseWriter{channelID: rootID + "-watch"}
-				registerAgentWatch(svc, writer.channelID, id, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+				registerAgentWatch(svc, writer.channelID, id, writer)
 				anchor := agent.CaptureTranscript(services, agent.MessageContent{}, agent.SpanInfo{})
 				original := anchor.FrozenContent().Publication.Owner().(*transcriptOwner)
 				require.True(t, original.IsCurrent())
@@ -93,12 +95,24 @@ func TestHistoricalTranscriptScopePreservesLiveState(t *testing.T) {
 					assert.True(t, row.TranscriptOnly)
 					assert.Equal(t, sessionID, row.AgentSessionID)
 				}
+				const sentinelAgentID = "__historical_scope_sentinel__"
+				svc.PrivateEvents.PublishAgentInputReplyChanged(svc.RegisteredBy(), sentinelAgentID)
+				testutil.AssertEventually(t, func() bool {
+					for _, evt := range rec.snapshot() {
+						if evt.GetCommand().GetAgentInputReplyChanged().GetAgentId() == sentinelAgentID {
+							return true
+						}
+					}
+					return false
+				}, "sentinel command on PrivateEvents")
 				var messages, completions int
-				for _, stream := range writer.streamsSnapshot() {
-					event := decodeWatchAgentEvent(t, stream)
-					if event.GetTurnEnd() != nil {
+				for _, evt := range rec.snapshot() {
+					if te := evt.GetCommand().GetAgentTurnEnd(); te != nil && te.GetAgentId() == id {
 						completions++
 					}
+				}
+				for _, stream := range writer.streamsSnapshot() {
+					event := decodeWatchAgentEvent(t, stream)
 					if message := event.GetAgentMessage(); message != nil && message.Seq > 0 {
 						messages++
 						assert.True(t, message.TranscriptOnly)

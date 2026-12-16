@@ -10,6 +10,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control/streamevents"
 	"github.com/leapmux/leapmux/internal/semanticevents"
 )
 
@@ -25,125 +26,180 @@ func filterSelectsFamily(f kindFilter, family string) bool {
 	return false
 }
 
-func filterSelectsPrivate(f kindFilter) bool {
-	if f.selected == nil {
-		return true
-	}
-	for _, kind := range privateLostKinds() {
-		if f.selected[kind] {
-			return true
-		}
-	}
-	return false
+func workerFilterRequirements(f kindFilter) (
+	wantAgentState, wantControls, wantTerminals, wantTabRenamed, wantTabStatus, wantNotifications bool,
+) {
+	wantAgentState = f.selects(kindAgentActivity) ||
+		f.selects(kindAgentStatus) ||
+		f.selects(kindAgentTurnEnd) ||
+		f.selects(kindAgentTodos) ||
+		f.selects(kindAgentBackgroundTasks) ||
+		f.selects(kindAgentGoal) ||
+		f.selects(kindAgentQueue)
+	wantControls = f.selects(kindAgentRequest) || f.selects(kindAgentRequestEnded)
+	wantTerminals = filterSelectsFamily(f, "terminal")
+	wantTabRenamed = f.selects(kindTabRenamed)
+	wantTabStatus = f.selects(kindTabStatus)
+	wantNotifications = f.selects(kindNotificationCreated) || f.selects(kindNotificationCleared)
+	return
 }
 
-// syncFeeds gives each Worker that hosts a tab of the scope the watch and
-// private-event subscriptions that the selected kinds need, and stops feeds
-// for any Worker that no longer needs them.
+// privateDomainsForFilter returns the narrowest WorkerStateDomain set for f
+// that will not cause upfront PermissionDenied on a single-scope token. When f
+// is unfiltered or spans multiple independent read scopes (such as both agents
+// and terminals, or tab.renamed across tab types), it returns nil so the Worker
+// streams every domain permitted by the caller's credential.
+func privateDomainsForFilter(f kindFilter) []leapmuxv1.WorkerStateDomain {
+	if f.all() {
+		return nil
+	}
+	wantAgentState, wantControls, wantTerminals, wantTabRenamed, wantTabStatus, wantNotifications := workerFilterRequirements(f)
+	wantAgent := wantAgentState || wantControls
+	if wantTabRenamed || (wantAgent && wantTerminals) {
+		return nil
+	}
+	var domains []leapmuxv1.WorkerStateDomain
+	if wantAgentState {
+		domains = append(domains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	}
+	if wantControls {
+		domains = append(domains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
+	}
+	if wantTerminals {
+		domains = append(domains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
+	}
+	if wantTabStatus {
+		domains = append(domains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_STATUSES)
+	}
+	if wantNotifications {
+		domains = append(domains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_NOTIFICATIONS)
+	}
+	return domains
+}
+
+func (s *eventStream) privateStreamFilter() streamevents.PrivateStreamFilter {
+	var filter streamevents.PrivateStreamFilter
+	if s.printer != nil {
+		filter.Domains = privateDomainsForFilter(s.printer.filter)
+	}
+	if s.tabID != "" {
+		if tab, ok := s.tabs[s.tabID]; ok {
+			switch tab.Type {
+			case leapmuxv1.TabType_TAB_TYPE_AGENT:
+				filter.AgentIDs = []string{tab.ID}
+			case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+				filter.TerminalIDs = []string{tab.ID}
+			case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
+				leapmuxv1.TabType_TAB_TYPE_FILE,
+				leapmuxv1.TabType_TAB_TYPE_IMAGE,
+				leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+				leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
+				leapmuxv1.TabType_TAB_TYPE_BROWSER:
+			}
+		}
+	}
+	return filter
+}
+
+// syncFeeds gives each Worker that hosts a tab of the scope one
+// WatchWorkerPrivateEvents stream when the selected kinds need it, and stops
+// feeds for Workers that no longer need one.
 func (s *eventStream) syncFeeds() {
-	if s.printer == nil {
+	if s.printer == nil || s.workerSource == nil {
 		return
 	}
-	filter := s.printer.filter
-	wantAgents := filterSelectsFamily(filter, "agent")
-	wantTerminals := filterSelectsFamily(filter, "terminal")
-	wantPrivate := s.privateSource != nil && filterSelectsPrivate(filter)
+	wantAgentState, wantControls, wantTerminals, wantTabRenamed, wantTabStatus, wantNotifications := workerFilterRequirements(s.printer.filter)
+	wantAgents := wantAgentState || wantControls
+	wantAnyTab := wantTabRenamed || wantTabStatus || wantNotifications
 
-	want := map[string]*watchInterest{}
+	type workerTabs struct {
+		hasAgent    bool
+		hasTerminal bool
+	}
+	hosted := map[string]*workerTabs{}
 	for _, tab := range s.tabs {
 		if tab.WorkerID == "" {
 			continue
 		}
-		interest := want[tab.WorkerID]
-		if interest == nil {
-			interest = &watchInterest{}
-			want[tab.WorkerID] = interest
+		info := hosted[tab.WorkerID]
+		if info == nil {
+			info = &workerTabs{}
+			hosted[tab.WorkerID] = info
 		}
 		switch tab.Type {
 		case leapmuxv1.TabType_TAB_TYPE_AGENT:
-			if wantAgents {
-				interest.agents = append(interest.agents, tab.ID)
-			}
+			info.hasAgent = true
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-			if wantTerminals {
-				interest.terminals = append(interest.terminals, tab.ID)
-			}
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
-			// File, image, artifact, artifacts and browser tabs produce no WatchEvents traffic, but their
-			// Worker stays in want so private events (tab.renamed, tab.status,
-			// notifications) still stream when selected.
+			info.hasTerminal = true
+		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
+			leapmuxv1.TabType_TAB_TYPE_FILE,
+			leapmuxv1.TabType_TAB_TYPE_IMAGE,
+			leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+			leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
+			leapmuxv1.TabType_TAB_TYPE_BROWSER:
 		}
 	}
+	needFor := func(info *workerTabs) bool {
+		if info == nil {
+			return false
+		}
+		return wantAnyTab || (wantAgents && info.hasAgent) || (wantTerminals && info.hasTerminal)
+	}
+
 	for workerID, fs := range s.feeds {
-		interest := want[workerID]
-		needWatch := interest != nil && !interest.empty()
-		needPrivate := interest != nil && wantPrivate
-		if !needWatch && !needPrivate {
-			s.stopWatchFeed(fs)
-			s.stopPrivateFeed(fs)
+		if !needFor(hosted[workerID]) {
+			s.stopWorkerFeed(fs)
 			delete(s.feeds, workerID)
 		}
 	}
-	for _, workerID := range slices.Sorted(maps.Keys(want)) {
-		interest := want[workerID]
-		needWatch := !interest.empty()
-		needPrivate := wantPrivate
-		if !needWatch && !needPrivate {
+	for _, workerID := range slices.Sorted(maps.Keys(hosted)) {
+		if !needFor(hosted[workerID]) {
 			continue
 		}
-		slices.Sort(interest.agents)
-		slices.Sort(interest.terminals)
-		fs := s.feeds[workerID]
-		if fs == nil {
-			fs = &feedState{workerID: workerID, settled: true}
-			s.feeds[workerID] = fs
+		if fs := s.feeds[workerID]; fs != nil && fs.feed != nil {
+			continue
 		}
-		switch {
-		case !needWatch && fs.feed != nil:
-			s.stopWatchFeed(fs)
-		case needWatch && fs.feed == nil:
-			s.startWatchFeed(fs, *interest)
-		case needWatch && !fs.interest.equal(*interest):
-			fs.interest = *interest
-			if !fs.refused {
-				fs.feed.setInterest(*interest)
-			}
-		}
-		if needPrivate && fs.private == nil {
-			s.startPrivateFeed(fs)
-		} else if !needPrivate && fs.private != nil {
-			s.stopPrivateFeed(fs)
-		}
+		fs := &feedState{workerID: workerID}
+		s.feeds[workerID] = fs
+		s.startWorkerFeed(fs)
 	}
 }
 
-// startWatchFeed starts the WatchEvents subscription for one Worker.
-func (s *eventStream) startWatchFeed(fs *feedState, interest watchInterest) {
+// startWorkerFeed starts the single WatchWorkerPrivateEvents stream for one Worker.
+func (s *eventStream) startWorkerFeed(fs *feedState) {
 	ctx, cancel := context.WithCancel(s.ctx)
-	feed := newWorkerFeed(fs.workerID, s.workerSource(fs.workerID), s.feedOut)
+	src := s.workerSource(fs.workerID)
+	src.filter = s.privateStreamFilter()
+	feed := newWorkerFeed(fs.workerID, src, s.feedOut)
 	feed.noReconnect = s.noReconnect
-	feed.setInterest(interest)
 	fs.feed = feed
 	fs.watchCancel = cancel
-	fs.interest = interest
 	fs.health = sourceHealth{}
 	fs.started = s.now()
-	// A watch that starts after stream.ready cannot hold it back.
+	// A feed that starts after stream.ready cannot hold it back.
 	fs.settled = s.ready
 	fs.refused = false
+	fs.bootstrapping = true
+	fs.bootstrapUpdates = nil
 	feed.start(ctx, s.wg)
 }
 
-func (s *eventStream) stopWatchFeed(fs *feedState) {
+func (s *eventStream) stopWorkerFeed(fs *feedState) {
 	if fs.watchCancel != nil {
 		fs.watchCancel()
 	}
 	fs.feed = nil
 	fs.watchCancel = nil
-	fs.interest = watchInterest{}
 	fs.health = sourceHealth{}
 	fs.settled = true
 	fs.refused = false
+	fs.bootstrapping = false
+	fs.bootstrapUpdates = nil
+	fs.unscopedAgents = nil
+	fs.unscopedControls = nil
+	fs.unscopedTerminals = nil
+	fs.unscopedTabStatuses = nil
+	fs.unscopedPayloads = nil
 }
 
 // workerTabIDs lists the sorted tab IDs in scope hosted by workerID.
@@ -159,27 +215,36 @@ func (s *eventStream) workerTabIDs(workerID string) []string {
 }
 
 func (s *eventStream) onFeed(out feedOutput) error {
-	fs := s.feeds[out.feed.workerID]
-	if fs == nil || fs.feed != out.feed {
-		// The output of a watch that the stream stopped.
+	workerID := out.workerID
+	if workerID == "" && out.feed != nil {
+		workerID = out.feed.workerID
+	}
+	fs := s.feeds[workerID]
+	if out.feed != nil && (fs == nil || fs.feed != out.feed) {
+		// Output of a feed that the stream already stopped.
+		return nil
+	}
+	if fs == nil {
+		return nil
+	}
+	if out.session != 0 && out.kind != feedSessionStarted && out.session < fs.session {
+		// Late item of a session that already ended.
 		return nil
 	}
 	switch out.kind {
-	case feedAgentEvent:
-		return s.onAgentEvent(fs, out.agent)
-	case feedTerminalEvent:
-		return s.onTerminalEvent(fs, out.terminal)
-	case feedLevels:
-		return s.onLevels(fs, out)
+	case feedSessionStarted:
+		fs.session = out.session
+		fs.bootstrapping = true
+		fs.bootstrapUpdates = nil
+		return nil
+	case feedEvent:
+		return s.onWorkerPrivateEvent(fs, out.event)
+	case feedBootstrapComplete:
+		return s.onBootstrapComplete(fs, out.boot)
 	case feedDown:
 		return s.feedDown(fs, out.err, out.retrying)
 	case feedRefused:
 		return s.feedRefused(fs, out.err)
-	case feedRejected:
-		return s.onRejection(fs, out.rejection, out.rejectedTerminal)
-	case feedAcknowledged:
-		// This stream consumes levels from the feed's own snapshot read.
-		return nil
 	}
 	return nil
 }
@@ -193,10 +258,10 @@ func workerEvent(fs *feedState) streamEvent {
 	return streamEvent{Source: "worker", WorkerID: workerID}
 }
 
-// feedDown reports that a Worker's watch cannot deliver now. When retrying is
-// true, the watch retries by itself and one stream.unavailable states the
+// feedDown reports that a Worker's stream cannot deliver now. When retrying is
+// true, the feed retries by itself and one stream.unavailable states the
 // outage. When retrying is false (for example under --reconnect=false), the
-// watch stopped and stream.unavailable reports that it will not try again.
+// feed stopped and stream.unavailable reports that it will not try again.
 func (s *eventStream) feedDown(fs *feedState, err error, retrying bool) error {
 	fs.settled = true
 	fs.health.live = false
@@ -206,7 +271,7 @@ func (s *eventStream) feedDown(fs *feedState, err error, retrying bool) error {
 	if fs.health.down && retrying {
 		return s.maybeReady()
 	}
-	// A watch that never delivered lost everything since it started.
+	// A stream that never delivered lost everything since it started.
 	if !fs.health.down {
 		fs.health.down, fs.health.since = true, fs.started
 		if fs.health.everLive {
@@ -219,92 +284,255 @@ func (s *eventStream) feedDown(fs *feedState, err error, retrying bool) error {
 	return s.maybeReady()
 }
 
-// feedRefused reports that a Worker refused the watch for good. Its tabs
+// feedRefused reports that a Worker refused the stream permanently. Its tabs
 // stay in the scope, without the events of the Worker.
 func (s *eventStream) feedRefused(fs *feedState, err error) error {
 	fs.settled, fs.refused = true, true
 	fs.health.live = false
+	fs.bootstrapping = false
+	fs.bootstrapUpdates = nil
 	if err := s.emit(unavailableEvent(workerEvent(fs), err, false)); err != nil {
 		return err
 	}
 	return s.maybeReady()
 }
 
-// onLevels takes the state of agents that a Worker reported after it
-// acknowledged a watch. The first levels of a session mark the watch live,
-// and print stream.gap when it was down.
-//
-// The state of an agent that the stream does not know yet is its baseline,
-// which prints only for an agent whose tab joined after stream.ready. After
-// a gap, the stream printed nothing of what changed meanwhile, so each state
-// that differs from the one that it held prints as a reconciled event.
-// Within one session the events are complete, so a level never overrides a
-// known state there: a change that arrived during the read follows the
-// level, and it states the newer value.
-func (s *eventStream) onLevels(fs *feedState, out feedOutput) error {
-	if out.first {
-		wasDown, since := fs.health.down, fs.health.since
-		fs.health = sourceHealth{live: true, everLive: true}
-		fs.settled = true
-		if wasDown {
-			lost := lostKinds(sourceWorker, out.levelsErr != nil)
-			if err := s.emit(gapEvent(workerEvent(fs), s.now(), since, lost, fs.interest.tabIDs())); err != nil {
-				return err
+func (s *eventStream) onWorkerPrivateEvent(fs *feedState, evt *leapmuxv1.WorkerPrivateEvent) error {
+	if evt == nil {
+		return nil
+	}
+	switch payload := evt.GetPayload().(type) {
+	case *leapmuxv1.WorkerPrivateEvent_StateUpdate:
+		update := payload.StateUpdate
+		if update == nil {
+			return nil
+		}
+		if boot := update.GetBootstrapComplete(); boot != nil {
+			return s.onBootstrapComplete(fs, boot)
+		}
+		if fs.bootstrapping {
+			fs.bootstrapUpdates = append(fs.bootstrapUpdates, update)
+			return nil
+		}
+		return s.applyStateUpdate(fs, update, false, false)
+	case *leapmuxv1.WorkerPrivateEvent_Command:
+		return s.onLiveCommand(fs, payload.Command)
+	default:
+		return nil
+	}
+}
+
+// onBootstrapComplete finalizes a session's initial snapshot. If the Worker was
+// down, it prints stream.gap first, then applies every buffered state update
+// (reconciling status/activity changes when the feed had bootstrapped before)
+// and clears tracked controls or tab statuses that vanished during the gap.
+func (s *eventStream) onBootstrapComplete(fs *feedState, _ *leapmuxv1.WorkerBootstrapComplete) error {
+	wasDown, since := fs.health.down, fs.health.since
+	reconcile := fs.everBootstrapped
+	updates := fs.bootstrapUpdates
+	fs.bootstrapUpdates = nil
+	fs.bootstrapping = false
+	fs.everBootstrapped = true
+	fs.health = sourceHealth{live: true, everLive: true}
+	fs.settled = true
+
+	if wasDown {
+		if err := s.emit(gapEvent(workerEvent(fs), s.now(), since, lostKinds(sourceWorker, false), s.workerTabIDs(fs.workerID))); err != nil {
+			return err
+		}
+	}
+
+	seenAgents := make(map[string]bool)
+	seenTerminals := make(map[string]bool)
+	var seenControls map[string]bool
+	var seenTabStatuses map[string]bool
+	if reconcile {
+		seenControls = make(map[string]bool)
+		seenTabStatuses = make(map[string]bool)
+	}
+	for _, u := range updates {
+		switch v := u.GetUpdate().(type) {
+		case *leapmuxv1.WorkerStateUpdate_AgentState:
+			if id := v.AgentState.GetAgentId(); id != "" {
+				seenAgents[id] = true
+			}
+		case *leapmuxv1.WorkerStateUpdate_TerminalState:
+			if id := v.TerminalState.GetTerminalId(); id != "" {
+				seenTerminals[id] = true
+			}
+		case *leapmuxv1.WorkerStateUpdate_AgentControls:
+			if reconcile {
+				if id := v.AgentControls.GetAgentId(); id != "" {
+					seenControls[id] = true
+				}
+			}
+		case *leapmuxv1.WorkerStateUpdate_TabStatusChanged:
+			if reconcile {
+				if id := v.TabStatusChanged.GetTabId(); id != "" {
+					seenTabStatuses[id] = true
+				}
 			}
 		}
 	}
-	if out.levelsErr == nil {
-		reconcile := out.first && out.session > 1
-		for _, id := range slices.Sorted(maps.Keys(out.levels)) {
-			if err := s.agentLevel(id, out.levels[id], reconcile); err != nil {
-				return err
+
+	for _, u := range updates {
+		if err := s.applyStateUpdate(fs, u, true, reconcile); err != nil {
+			return err
+		}
+	}
+
+	// Report any Hub-listed agent or terminal tab on this Worker that did not
+	// appear in the Worker's bootstrap snapshot (missing or forbidden), scoped
+	// to the domains this stream actually subscribed to.
+	subscribedDomains := privateDomainsForFilter(s.printer.filter)
+	checkAgents := len(subscribedDomains) == 0 || slices.Contains(subscribedDomains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	checkTerminals := len(subscribedDomains) == 0 || slices.Contains(subscribedDomains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
+	for _, id := range slices.Sorted(maps.Keys(s.tabs)) {
+		tab := s.tabs[id]
+		if tab.WorkerID != fs.workerID {
+			continue
+		}
+		var present bool
+		var noun string
+		switch tab.Type {
+		case leapmuxv1.TabType_TAB_TYPE_AGENT:
+			if !checkAgents {
+				continue
+			}
+			present, noun = seenAgents[id], "agent"
+		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+			if !checkTerminals {
+				continue
+			}
+			present, noun = seenTerminals[id], "terminal"
+		default:
+			continue
+		}
+		if present {
+			delete(fs.unavailableTabs, id)
+			continue
+		}
+		if fs.unavailableTabs[id] {
+			continue
+		}
+		if fs.unavailableTabs == nil {
+			fs.unavailableTabs = make(map[string]bool)
+		}
+		fs.unavailableTabs[id] = true
+		ev := tabStreamEvent(kindStreamUnavailable, tab)
+		ev.Source = "worker"
+		if err := s.emit(unavailableEvent(ev, cli.Newf(cli.CodeNotFound, "the worker holds no %s %s", noun, tab.ID), false)); err != nil {
+			return err
+		}
+	}
+
+	if reconcile {
+		// The Worker omits empty control lists and cleared tab statuses from the
+		// bootstrap snapshot, so clear any previously tracked entries for tabs
+		// on this Worker that did not reappear.
+		for id, tab := range s.tabs {
+			if tab.WorkerID != fs.workerID {
+				continue
+			}
+			if tab.Type == leapmuxv1.TabType_TAB_TYPE_AGENT && !seenControls[id] {
+				if track := s.agents[id]; track != nil && len(track.requests) > 0 {
+					clear(track.requests)
+				}
+			}
+			if !seenTabStatuses[id] {
+				if prev, ok := s.tabStatuses[id]; ok && !prev.cleared {
+					s.tabStatuses[id] = tabStatusState{cleared: true}
+				}
 			}
 		}
 	}
+
 	return s.maybeReady()
 }
 
-// agentLevel takes the state of one agent that a level read reported.
-func (s *eventStream) agentLevel(id string, info *leapmuxv1.AgentInfo, reconcile bool) error {
-	tab, ok := s.tabs[id]
-	if !ok || tab.Type != leapmuxv1.TabType_TAB_TYPE_AGENT {
+func (s *eventStream) applyStateUpdate(fs *feedState, u *leapmuxv1.WorkerStateUpdate, bootstrap, reconcile bool) error {
+	if u == nil {
 		return nil
 	}
-	track := s.agentTrack(id)
-	announceStatus := track.announceStatus
-	announceActivity := track.announceActivity
-	track.announceStatus = false
-	track.announceActivity = false
-	var events []streamEvent
-	if status := info.GetStatus(); status != leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED {
-		known := track.status != leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED
-		if (!known && announceStatus) || (known && reconcile && status != track.status) {
-			ev := agentStatusEvent(tab, status, info.GetStartupError())
-			ev.Reconciled = known
-			events = append(events, ev)
+	switch v := u.GetUpdate().(type) {
+	case *leapmuxv1.WorkerStateUpdate_BootstrapComplete:
+		return nil
+	case *leapmuxv1.WorkerStateUpdate_AgentState:
+		if id := v.AgentState.GetAgentId(); id != "" {
+			delete(fs.unavailableTabs, id)
 		}
-		if !known || reconcile {
-			track.status = status
+		return s.onAgentStateLevel(fs, v.AgentState, bootstrap, reconcile)
+	case *leapmuxv1.WorkerStateUpdate_AgentRemoved:
+		s.onAgentRemoved(fs, v.AgentRemoved)
+		return nil
+	case *leapmuxv1.WorkerStateUpdate_AgentControls:
+		return s.onAgentControls(fs, v.AgentControls, bootstrap)
+	case *leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision:
+		return s.onAgentInputQueueRevision(fs, v.AgentInputQueueRevision, bootstrap)
+	case *leapmuxv1.WorkerStateUpdate_TerminalState:
+		if id := v.TerminalState.GetTerminalId(); id != "" {
+			delete(fs.unavailableTabs, id)
 		}
+		return s.onTerminalStateLevel(fs, v.TerminalState, bootstrap)
+	case *leapmuxv1.WorkerStateUpdate_TerminalRemoved:
+		s.onTerminalRemoved(fs, v.TerminalRemoved)
+		return nil
+	case *leapmuxv1.WorkerStateUpdate_TabStatusChanged:
+		return s.onTabStatusChanged(fs, v.TabStatusChanged, bootstrap)
+	case *leapmuxv1.WorkerStateUpdate_TabPayloadRegistered:
+		return s.onTabPayloadRegistered(fs, v.TabPayloadRegistered, bootstrap)
+	case *leapmuxv1.WorkerStateUpdate_TabPayloadRevoked:
+		s.onTabPayloadRevoked(fs, v.TabPayloadRevoked)
+		return nil
+	case *leapmuxv1.WorkerStateUpdate_UserNotificationCleared:
+		if bootstrap {
+			return nil
+		}
+		return s.onUserNotificationCleared(fs.workerID, v.UserNotificationCleared)
+	case *leapmuxv1.WorkerStateUpdate_WorkerIdentity,
+		*leapmuxv1.WorkerStateUpdate_TabAttention,
+		*leapmuxv1.WorkerStateUpdate_GitRepo,
+		*leapmuxv1.WorkerStateUpdate_TabTunnelsChanged,
+		*leapmuxv1.WorkerStateUpdate_SshHostsChanged,
+		*leapmuxv1.WorkerStateUpdate_TabCloseFinished,
+		*leapmuxv1.WorkerStateUpdate_ArtifactRevisionSubscriptionReady:
+		// No CLI event kind in eventKinds maps from these state domains.
+		return nil
+	default:
+		return nil
 	}
-	if state := info.GetPublishedActivityState(); state != leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED {
-		known := track.activity != leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED
-		if (!known && announceActivity) || (known && reconcile && state != track.activity) {
-			ev := agentActivityEvent(tab, state, nil)
-			ev.Reconciled = known
-			events = append(events, ev)
-		}
-		if !known || reconcile {
-			track.activity = state
-		}
+}
+
+func (s *eventStream) onLiveCommand(fs *feedState, cmd *leapmuxv1.WorkerLiveCommand) error {
+	if cmd == nil {
+		return nil
 	}
-	return s.emitAll(events)
+	switch c := cmd.GetCommand().(type) {
+	case *leapmuxv1.WorkerLiveCommand_UserNotification:
+		return s.onUserNotification(fs.workerID, c.UserNotification)
+	case *leapmuxv1.WorkerLiveCommand_AgentTurnEnd:
+		tab, ok := s.tabs[c.AgentTurnEnd.GetAgentId()]
+		if !ok || tab.Type != leapmuxv1.TabType_TAB_TYPE_AGENT || tab.WorkerID != fs.workerID {
+			return nil
+		}
+		return s.emit(agentTurnEndEvent(tab))
+	case *leapmuxv1.WorkerLiveCommand_TerminalSignal:
+		return s.onTerminalSignal(fs, c.TerminalSignal)
+	case *leapmuxv1.WorkerLiveCommand_QuakePanelCommand,
+		*leapmuxv1.WorkerLiveCommand_TabRevealCommand,
+		*leapmuxv1.WorkerLiveCommand_ArtifactRevisionsChanged,
+		*leapmuxv1.WorkerLiveCommand_AgentInputReplyChanged:
+		// No CLI event kind in eventKinds maps from these live commands.
+		return nil
+	default:
+		return nil
+	}
 }
 
 func (s *eventStream) agentTrack(id string) *agentTrack {
 	track := s.agents[id]
 	if track == nil {
-		track = &agentTrack{requests: map[string]bool{}}
+		track = &agentTrack{requests: map[string]trackedControlRequest{}}
 		s.agents[id] = track
 	}
 	return track
@@ -319,136 +547,505 @@ func (s *eventStream) terminalTrack(id string) *terminalTrack {
 	return track
 }
 
-// onAgentEvent prints one event of an agent of the scope.
-func (s *eventStream) onAgentEvent(fs *feedState, ae *leapmuxv1.AgentEvent) error {
-	tab, ok := s.tabs[ae.GetAgentId()]
-	if !ok || tab.Type != leapmuxv1.TabType_TAB_TYPE_AGENT || tab.WorkerID != fs.feed.workerID {
+func agentGoalStateOf(snap *leapmuxv1.AgentGoalSnapshot) agentGoalState {
+	if snap == nil || snap.GetGoal() == nil {
+		return agentGoalState{}
+	}
+	g := snap.GetGoal()
+	obj := strings.TrimSpace(g.GetObjective())
+	if obj == "" {
+		return agentGoalState{}
+	}
+	return agentGoalState{objective: obj, status: g.GetStatus()}
+}
+
+func (s *eventStream) onAgentStateLevel(fs *feedState, level *leapmuxv1.AgentStateLevel, bootstrap, reconcile bool) error {
+	if level == nil {
+		return nil
+	}
+	id := level.GetAgentId()
+	if id == "" {
+		return nil
+	}
+	tab, ok := s.tabs[id]
+	if !ok {
+		if fs != nil {
+			if fs.unscopedAgents == nil {
+				fs.unscopedAgents = map[string]*leapmuxv1.AgentStateLevel{}
+			}
+			fs.unscopedAgents[id] = level
+		}
+		return nil
+	}
+	if tab.Type != leapmuxv1.TabType_TAB_TYPE_AGENT || tab.WorkerID != fs.workerID {
 		return nil
 	}
 	track := s.agentTrack(tab.ID)
-	switch e := ae.GetEvent().(type) {
-	case *leapmuxv1.AgentEvent_ActivityChanged:
-		state := e.ActivityChanged.GetState()
-		// The Worker can repeat the state that it sent last, after a
-		// restart: a transition is not news.
-		if state == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED || state == track.activity {
-			return nil
+	var events []streamEvent
+
+	// 1. Agent process status.
+	if status := level.GetStatus(); status != leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED {
+		known := track.status != leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED
+		if bootstrap {
+			if (!known && track.announceStatus) || (known && reconcile && status != track.status) {
+				ev := agentStatusEvent(tab, status, level.GetStartupError())
+				ev.Reconciled = known
+				events = append(events, ev)
+			}
+			if !known || reconcile {
+				track.status = status
+			}
+			track.announceStatus = false
+		} else if status != track.status {
+			track.status = status
+			track.announceStatus = false
+			events = append(events, agentStatusEvent(tab, status, level.GetStartupError()))
 		}
-		track.activity, track.announceActivity = state, false
-		var toolCalls *int32
-		if e.ActivityChanged.NumToolUses != nil {
-			n := e.ActivityChanged.GetNumToolUses()
-			toolCalls = &n
+	}
+
+	// 2. Published activity state and settle tool-call counts.
+	if state := level.GetPublishedActivityState(); state != leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED {
+		known := track.activity != leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED
+		if bootstrap {
+			if (!known && track.announceActivity) || (known && reconcile && state != track.activity) {
+				ev := agentActivityEvent(tab, state, nil)
+				ev.Reconciled = known
+				events = append(events, ev)
+			}
+			if !known || reconcile {
+				track.activity = state
+			}
+			track.settleSeq = level.GetSettleSeq()
+			track.announceActivity = false
+		} else {
+			settledNow := level.GetSettleSeq() > track.settleSeq
+			if state != track.activity || settledNow {
+				var toolCalls *int32
+				if state != leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING && level.LastSettleToolUses != nil {
+					if settledNow || (track.settleSeq == 0 && level.GetSettleSeq() == 0 && state != track.activity) {
+						n := level.GetLastSettleToolUses()
+						toolCalls = &n
+					}
+				}
+				track.activity = state
+				if seq := level.GetSettleSeq(); seq > track.settleSeq {
+					track.settleSeq = seq
+				}
+				track.announceActivity = false
+				events = append(events, agentActivityEvent(tab, state, toolCalls))
+			}
 		}
-		return s.emit(agentActivityEvent(tab, state, toolCalls))
-	case *leapmuxv1.AgentEvent_StatusChange:
-		status := e.StatusChange.GetStatus()
-		if status == leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED || status == track.status {
-			return nil
+	}
+
+	// 3. Tab title (tab.renamed). Empty titles are ignored because RenameAgent
+	// never clears a title to empty and partial fixtures may omit title.
+	if title := level.GetTitle(); title != "" {
+		if bootstrap {
+			track.title = title
+			track.titled = true
+		} else {
+			if track.titled && title != track.title {
+				ev := tabStreamEvent(kindTabRenamed, tab)
+				ev.Title = title
+				ev.Summary = fmt.Sprintf("renamed to %q", title)
+				events = append(events, ev)
+			}
+			track.title = title
+			track.titled = true
 		}
-		track.status, track.announceStatus = status, false
-		return s.emit(agentStatusEvent(tab, status, e.StatusChange.GetStartupError()))
-	case *leapmuxv1.AgentEvent_TurnEnd:
-		return s.emit(agentTurnEndEvent(tab))
-	case *leapmuxv1.AgentEvent_ControlRequest:
-		req := e.ControlRequest
-		handle := req.GetClaimToken()
-		// The Worker announces a request again while it waits, and while an
-		// answer to it is in delivery. Only a waiting instance that the
-		// stream did not print is new.
-		if handle == "" || track.requests[handle] || req.GetResponseState() != leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY {
-			return nil
+	}
+
+	// 4. Standing goal (agent.goal).
+	nextGoal := agentGoalStateOf(level.GetGoal())
+	if bootstrap {
+		track.goal = nextGoal
+		track.goalKnown = true
+	} else if !track.goalKnown {
+		track.goal = nextGoal
+		track.goalKnown = true
+		if nextGoal.objective != "" {
+			events = append(events, agentGoalEvent(tab, nextGoal))
 		}
-		track.requests[handle] = true
-		return s.emit(agentRequestEvent(tab, req))
-	case *leapmuxv1.AgentEvent_ControlCancel:
-		cancel := e.ControlCancel
-		delete(track.requests, cancel.GetClaimToken())
-		ev := agentRequestEndedEvent(tab, cancel.GetRequestId(), cancel.GetClaimToken(), cancel.GetResponseState())
-		ev.Request = cancel.GetClaimToken()
-		return s.emit(ev)
-	case *leapmuxv1.AgentEvent_TodosChanged:
-		items := e.TodosChanged.GetTodos()
-		key := todoEventKey(items)
-		if key == track.todos {
-			return nil
+	} else if nextGoal != track.goal {
+		track.goal = nextGoal
+		events = append(events, agentGoalEvent(tab, nextGoal))
+	}
+
+	// 5. Todo summary counts (agent.todos).
+	nextTodos := todoCountsState{
+		total:      level.GetTodoTotal(),
+		completed:  level.GetTodoCompleted(),
+		inProgress: level.GetTodoInProgress(),
+		current:    level.GetTodoCurrent(),
+	}
+	if bootstrap {
+		track.todos = nextTodos
+		track.todosKnown = true
+	} else if !track.todosKnown {
+		track.todos = nextTodos
+		track.todosKnown = true
+		if nextTodos != (todoCountsState{}) {
+			events = append(events, agentTodoEvent(tab, &leapmuxv1.SemanticAgentTodos{
+				Total:      nextTodos.total,
+				Completed:  nextTodos.completed,
+				InProgress: nextTodos.inProgress,
+				Current:    nextTodos.current,
+			}))
 		}
-		track.todos = key
-		return s.emit(agentTodoEvent(tab, semanticevents.SummarizeTodos(items)))
-	case *leapmuxv1.AgentEvent_BackgroundTasksChanged:
-		items := e.BackgroundTasksChanged.GetTasks()
-		key := backgroundTaskEventKey(items)
-		if key == track.tasks {
-			return nil
+	} else if nextTodos != track.todos {
+		track.todos = nextTodos
+		events = append(events, agentTodoEvent(tab, &leapmuxv1.SemanticAgentTodos{
+			Total:      nextTodos.total,
+			Completed:  nextTodos.completed,
+			InProgress: nextTodos.inProgress,
+			Current:    nextTodos.current,
+		}))
+	}
+
+	// 6. Background task summary counts (agent.background_tasks).
+	nextTasks := bgTaskCountsState{total: level.GetBgTaskTotal(), active: level.GetBgTaskActive()}
+	if bootstrap {
+		track.tasks = nextTasks
+		track.tasksKnown = true
+	} else if !track.tasksKnown {
+		track.tasks = nextTasks
+		track.tasksKnown = true
+		if nextTasks.total > 0 || nextTasks.active > 0 {
+			events = append(events, agentBackgroundTaskEvent(tab, &leapmuxv1.SemanticAgentBackgroundTasks{
+				Total:  nextTasks.total,
+				Active: nextTasks.active,
+			}))
 		}
-		track.tasks = key
-		return s.emit(agentBackgroundTaskEvent(tab, semanticevents.SummarizeBackgroundTasks(items)))
-	case *leapmuxv1.AgentEvent_GoalChanged:
-		g := e.GoalChanged.GetGoal()
-		ev := tabStreamEvent(kindAgentGoal, tab)
-		obj := ""
-		status := leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_UNSPECIFIED
-		if g != nil {
-			obj = strings.TrimSpace(g.GetObjective())
-			status = g.GetStatus()
-		}
-		active := obj != "" && status == leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_ACTIVE
-		paused := obj != "" && status == leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_PAUSED
-		ev.GoalActive = &active
-		ev.GoalPaused = &paused
-		switch {
-		case obj == "":
-			ev.Summary = "goal cleared"
-		case status == leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_PAUSED:
-			ev.Summary = fmt.Sprintf("goal paused: %s", oneLine(obj))
-		case status == leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_ACTIVE:
-			ev.Summary = fmt.Sprintf("goal active: %s", oneLine(obj))
-		default:
-			ev.Summary = fmt.Sprintf("goal %s: %s", enumToken(status), oneLine(obj))
-		}
-		return s.emit(ev)
-	case *leapmuxv1.AgentEvent_InputQueueChanged:
-		snap := e.InputQueueChanged.GetSnapshot()
-		rev := snap.GetRevision()
-		ev := tabStreamEvent(kindAgentQueue, tab)
-		ev.QueueRevision = &rev
-		ev.Summary = fmt.Sprintf("queue revision %d (%d items)", rev, len(snap.GetItems()))
-		return s.emit(ev)
-	case *leapmuxv1.AgentEvent_InputQueueRevision:
-		rev := e.InputQueueRevision
-		ev := tabStreamEvent(kindAgentQueue, tab)
-		ev.QueueRevision = &rev
-		ev.Summary = fmt.Sprintf("queue revision %d", rev)
-		return s.emit(ev)
-	default:
-		return nil
+	} else if nextTasks != track.tasks {
+		track.tasks = nextTasks
+		events = append(events, agentBackgroundTaskEvent(tab, &leapmuxv1.SemanticAgentBackgroundTasks{
+			Total:  nextTasks.total,
+			Active: nextTasks.active,
+		}))
+	}
+
+	return s.emitAll(events)
+}
+
+func (s *eventStream) onAgentRemoved(fs *feedState, removed *leapmuxv1.AgentStateRemoved) {
+	if removed == nil {
+		return
+	}
+	id := removed.GetAgentId()
+	delete(s.agents, id)
+	if fs != nil {
+		delete(fs.unscopedAgents, id)
+		delete(fs.unscopedControls, id)
 	}
 }
 
-// onTerminalEvent prints one event of a terminal of the scope.
-func (s *eventStream) onTerminalEvent(fs *feedState, te *leapmuxv1.TerminalEvent) error {
-	tab, ok := s.tabs[te.GetTerminalId()]
-	if !ok || tab.Type != leapmuxv1.TabType_TAB_TYPE_TERMINAL || tab.WorkerID != fs.feed.workerID {
+func endedControlResponseState(last leapmuxv1.ControlResponseState) leapmuxv1.ControlResponseState {
+	switch last {
+	case leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED,
+		leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING:
+		return leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED
+	case leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_UNCERTAIN:
+		return leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_UNCERTAIN
+	default:
+		return leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED
+	}
+}
+
+func (s *eventStream) onAgentControls(fs *feedState, controls *leapmuxv1.AgentControlsState, bootstrap bool) error {
+	if controls == nil {
 		return nil
 	}
-	fact := semanticevents.TerminalFact(te)
-	track := s.terminalTrack(tab.ID)
-	switch e := fact.GetEvent().(type) {
-	case *leapmuxv1.SemanticTabFact_TerminalStatus:
-		status := e.TerminalStatus.GetStatus()
-		if status == track.status {
-			return nil
-		}
-		track.status = status
-	case *leapmuxv1.SemanticTabFact_TerminalExit:
-		track.status = leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED
-	case *leapmuxv1.SemanticTabFact_TerminalTitle:
-		title := e.TerminalTitle.GetTitle()
-		if track.titled && title == track.title {
-			return nil
-		}
-		track.title, track.titled = title, true
+	id := controls.GetAgentId()
+	if id == "" {
+		return nil
 	}
+	tab, ok := s.tabs[id]
+	if !ok {
+		if fs != nil {
+			if fs.unscopedControls == nil {
+				fs.unscopedControls = map[string]*leapmuxv1.AgentControlsState{}
+			}
+			fs.unscopedControls[id] = controls
+		}
+		return nil
+	}
+	if tab.Type != leapmuxv1.TabType_TAB_TYPE_AGENT || tab.WorkerID != fs.workerID {
+		return nil
+	}
+	track := s.agentTrack(tab.ID)
+	next := make(map[string]trackedControlRequest, len(controls.GetRequests()))
+	if bootstrap {
+		for _, req := range controls.GetRequests() {
+			handle := req.GetClaimToken()
+			if handle == "" {
+				continue
+			}
+			state := req.GetResponseState()
+			if state == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED ||
+				state == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED {
+				continue
+			}
+			next[handle] = trackedControlRequest{
+				requestID:     req.GetRequestId(),
+				responseState: state,
+				announced:     state == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY,
+			}
+		}
+		track.requests = next
+		return nil
+	}
+
+	var events []streamEvent
+	handled := make(map[string]bool, len(controls.GetRequests()))
+	for _, req := range controls.GetRequests() {
+		handle := req.GetClaimToken()
+		if handle == "" {
+			continue
+		}
+		handled[handle] = true
+		state := req.GetResponseState()
+		prev, existed := track.requests[handle]
+		switch state {
+		case leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY:
+			if !existed || !prev.announced {
+				events = append(events, agentRequestEvent(tab, req))
+			}
+			next[handle] = trackedControlRequest{
+				requestID:     req.GetRequestId(),
+				responseState: state,
+				announced:     true,
+			}
+		case leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
+			leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED:
+			ev := agentRequestEndedEvent(tab, req.GetRequestId(), handle, state)
+			ev.Request = handle
+			events = append(events, ev)
+		default:
+			// PENDING, UNCERTAIN, DELIVERED, or UNSPECIFIED: answer is in
+			// delivery or awaiting recording; keep tracking without emitting
+			// agent.request.
+			next[handle] = trackedControlRequest{
+				requestID:     req.GetRequestId(),
+				responseState: state,
+				announced:     existed && prev.announced,
+			}
+		}
+	}
+
+	var removed []string
+	for handle := range track.requests {
+		if !handled[handle] {
+			removed = append(removed, handle)
+		}
+	}
+	slices.Sort(removed)
+	for _, handle := range removed {
+		prev := track.requests[handle]
+		ev := agentRequestEndedEvent(tab, prev.requestID, handle, endedControlResponseState(prev.responseState))
+		ev.Request = handle
+		events = append(events, ev)
+	}
+	track.requests = next
+	return s.emitAll(events)
+}
+
+func (s *eventStream) onAgentInputQueueRevision(fs *feedState, level *leapmuxv1.AgentInputQueueRevisionLevel, bootstrap bool) error {
+	if level == nil {
+		return nil
+	}
+	tab, ok := s.tabs[level.GetAgentId()]
+	if !ok || tab.Type != leapmuxv1.TabType_TAB_TYPE_AGENT || tab.WorkerID != fs.workerID {
+		return nil
+	}
+	track := s.agentTrack(tab.ID)
+	rev := level.GetRevision()
+	if bootstrap {
+		track.queueRevision = rev
+		track.queueRevisionKnown = true
+		return nil
+	}
+	if track.queueRevisionKnown && track.queueRevision == rev {
+		return nil
+	}
+	track.queueRevision = rev
+	track.queueRevisionKnown = true
+	ev := tabStreamEvent(kindAgentQueue, tab)
+	ev.QueueRevision = &rev
+	ev.Summary = fmt.Sprintf("queue revision %d", rev)
+	return s.emit(ev)
+}
+
+func terminalProgressStateOf(p *leapmuxv1.TerminalProgress) terminalProgressState {
+	if p == nil || p.GetState() == leapmuxv1.TerminalProgress_STATE_UNSPECIFIED {
+		return terminalProgressState{}
+	}
+	return terminalProgressState{state: p.GetState(), percent: p.GetPercent()}
+}
+
+func (s *eventStream) onTerminalStateLevel(fs *feedState, level *leapmuxv1.TerminalStateLevel, bootstrap bool) error {
+	if level == nil {
+		return nil
+	}
+	id := level.GetTerminalId()
+	if id == "" {
+		return nil
+	}
+	tab, ok := s.tabs[id]
+	if !ok {
+		if fs != nil {
+			if fs.unscopedTerminals == nil {
+				fs.unscopedTerminals = map[string]*leapmuxv1.TerminalStateLevel{}
+			}
+			fs.unscopedTerminals[id] = level
+		}
+		return nil
+	}
+	if tab.Type != leapmuxv1.TabType_TAB_TYPE_TERMINAL || tab.WorkerID != fs.workerID {
+		return nil
+	}
+	track := s.terminalTrack(tab.ID)
+	var events []streamEvent
+
+	// 1. Terminal lifecycle status or shell exit.
+	if status := level.GetStatus(); status != leapmuxv1.TerminalStatus_TERMINAL_STATUS_UNSPECIFIED {
+		shellID := level.GetShellInstanceId()
+		if bootstrap {
+			track.status = status
+			track.statusKnown = true
+			track.shellInstanceID = shellID
+		} else {
+			newShellExit := status == leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED &&
+				shellID != "" && track.shellInstanceID != "" && shellID != track.shellInstanceID
+			if status != track.status || newShellExit {
+				var fact *leapmuxv1.SemanticTabFact
+				if status == leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED {
+					closed := &leapmuxv1.TerminalClosed{}
+					if level.ExitCode != nil {
+						code := level.GetExitCode()
+						closed.ExitCode = &code
+					}
+					fact = semanticevents.TerminalFact(semanticevents.TerminalFactInput{Exit: closed})
+				} else {
+					fact = semanticevents.TerminalFact(semanticevents.TerminalFactInput{
+						Status: &semanticevents.TerminalStatusFact{
+							Status:       status,
+							StartupError: level.GetStartupError(),
+						},
+					})
+				}
+				if ev, ok := terminalFactEvent(fact, tab); ok {
+					events = append(events, ev)
+				}
+				track.status = status
+				track.statusKnown = true
+			}
+			if shellID != "" {
+				track.shellInstanceID = shellID
+			}
+		}
+	}
+
+	// 2. User-facing tab title (tab.renamed).
+	if title := level.GetTitle(); title != "" {
+		if bootstrap {
+			track.tabTitle = title
+			track.tabTitleKnown = true
+		} else {
+			if track.tabTitleKnown && title != track.tabTitle {
+				ev := tabStreamEvent(kindTabRenamed, tab)
+				ev.Title = title
+				ev.Summary = fmt.Sprintf("renamed to %q", title)
+				events = append(events, ev)
+			}
+			track.tabTitle = title
+			track.tabTitleKnown = true
+		}
+	}
+
+	// 3. Program-set PTY title (terminal.title).
+	ptyTitle := level.GetPtyTitle()
+	if bootstrap {
+		track.ptyTitle = ptyTitle
+		track.ptyTitleKnown = true
+	} else if !track.ptyTitleKnown {
+		track.ptyTitle = ptyTitle
+		track.ptyTitleKnown = true
+		if ptyTitle != "" {
+			fact := semanticevents.TerminalFact(semanticevents.TerminalFactInput{
+				Title: &leapmuxv1.TerminalTitleChanged{Title: ptyTitle},
+			})
+			if ev, ok := terminalFactEvent(fact, tab); ok {
+				events = append(events, ev)
+			}
+		}
+	} else if ptyTitle != track.ptyTitle {
+		track.ptyTitle = ptyTitle
+		fact := semanticevents.TerminalFact(semanticevents.TerminalFactInput{
+			Title: &leapmuxv1.TerminalTitleChanged{Title: ptyTitle},
+		})
+		if ev, ok := terminalFactEvent(fact, tab); ok {
+			events = append(events, ev)
+		}
+	}
+
+	// 4. OSC progress report (terminal.progress).
+	nextProgress := terminalProgressStateOf(level.GetProgress())
+	if bootstrap {
+		track.progress = nextProgress
+		track.progressKnown = true
+	} else if !track.progressKnown {
+		track.progress = nextProgress
+		track.progressKnown = true
+		if nextProgress.state != leapmuxv1.TerminalProgress_STATE_UNSPECIFIED {
+			fact := semanticevents.TerminalFact(semanticevents.TerminalFactInput{
+				Progress: &leapmuxv1.TerminalProgress{State: nextProgress.state, Percent: nextProgress.percent},
+			})
+			if ev, ok := terminalFactEvent(fact, tab); ok {
+				events = append(events, ev)
+			}
+		}
+	} else if nextProgress != track.progress {
+		track.progress = nextProgress
+		fact := semanticevents.TerminalFact(semanticevents.TerminalFactInput{
+			Progress: &leapmuxv1.TerminalProgress{State: nextProgress.state, Percent: nextProgress.percent},
+		})
+		if ev, ok := terminalFactEvent(fact, tab); ok {
+			events = append(events, ev)
+		}
+	}
+
+	return s.emitAll(events)
+}
+
+func (s *eventStream) onTerminalRemoved(fs *feedState, removed *leapmuxv1.TerminalStateRemoved) {
+	if removed == nil {
+		return
+	}
+	id := removed.GetTerminalId()
+	delete(s.terminals, id)
+	if fs != nil {
+		delete(fs.unscopedTerminals, id)
+	}
+}
+
+func (s *eventStream) onTerminalSignal(fs *feedState, sig *leapmuxv1.TerminalSignalEvent) error {
+	if sig == nil {
+		return nil
+	}
+	tab, ok := s.tabs[sig.GetTerminalId()]
+	if !ok || tab.Type != leapmuxv1.TabType_TAB_TYPE_TERMINAL || tab.WorkerID != fs.workerID {
+		return nil
+	}
+	var input semanticevents.TerminalFactInput
+	switch v := sig.GetSignal().(type) {
+	case *leapmuxv1.TerminalSignalEvent_Bell:
+		input.Bell = true
+	case *leapmuxv1.TerminalSignalEvent_Notification:
+		input.Notification = v.Notification
+	default:
+		return nil
+	}
+	fact := semanticevents.TerminalFact(input)
 	ev, ok := terminalFactEvent(fact, tab)
 	if !ok {
 		return nil
@@ -456,39 +1053,60 @@ func (s *eventStream) onTerminalEvent(fs *feedState, te *leapmuxv1.TerminalEvent
 	return s.emit(ev)
 }
 
-// onRejection reports a tab that a Worker refused to watch, once for each
-// reason. A failed lookup is retried by the subscription, so it prints
-// nothing.
-func (s *eventStream) onRejection(fs *feedState, rejection *leapmuxv1.WatchRejection, terminal bool) error {
-	tab, ok := s.tabs[rejection.GetEntityId()]
-	if !ok || tab.WorkerID != fs.feed.workerID {
-		return nil
+// announceCachedTabStates applies any unscoped Worker state that arrived before
+// a newly added tab entered s.tabs (for example, when a Worker state frame
+// raced ahead of Hub layout tab creation or a tab moved into a watched workspace).
+func (s *eventStream) announceCachedTabStates(addedTabs []string) error {
+	for _, id := range addedTabs {
+		tab, ok := s.tabs[id]
+		if !ok || tab.WorkerID == "" {
+			continue
+		}
+		fs := s.feeds[tab.WorkerID]
+		if fs == nil {
+			continue
+		}
+		if level, ok := fs.unscopedAgents[id]; ok {
+			delete(fs.unscopedAgents, id)
+			if err := s.onAgentStateLevel(fs, level, true, false); err != nil {
+				return err
+			}
+		}
+		if controls, ok := fs.unscopedControls[id]; ok {
+			delete(fs.unscopedControls, id)
+			if err := s.onAgentControls(fs, controls, true); err != nil {
+				return err
+			}
+		}
+		if level, ok := fs.unscopedTerminals[id]; ok {
+			delete(fs.unscopedTerminals, id)
+			if err := s.onTerminalStateLevel(fs, level, true); err != nil {
+				return err
+			}
+		}
+		if status, ok := fs.unscopedTabStatuses[id]; ok {
+			delete(fs.unscopedTabStatuses, id)
+			if err := s.onTabStatusChanged(fs, status, true); err != nil {
+				return err
+			}
+		}
+		if reg, ok := fs.unscopedPayloads[id]; ok {
+			delete(fs.unscopedPayloads, id)
+			if err := s.onTabPayloadRegistered(fs, reg, true); err != nil {
+				return err
+			}
+		}
 	}
-	reason := rejection.GetReason()
-	noun := "agent"
-	if terminal {
-		noun = "terminal"
-	}
-	disposition, err := classifyWatchRejection(noun, tab.ID, reason)
-	if disposition == watchRejectionRetry || s.rejected[tab.ID] == reason {
-		return nil
-	}
-	s.rejected[tab.ID] = reason
-	if disposition == watchRejectionNotFound {
-		err = cli.Newf(cli.CodeNotFound, "the worker holds no %s %s", noun, tab.ID)
-	}
-	ev := tabStreamEvent(kindStreamUnavailable, tab)
-	ev.Source = "worker"
-	return s.emit(unavailableEvent(ev, err, false))
+	return nil
 }
 
 // --- Readiness ---
 
 // maybeReady prints stream.ready once the hub delivered its first snapshot
-// and each Worker that hosted a tab of the scope then delivered once or
+// and each Worker that hosted a tab of the scope then completed bootstrap or
 // printed stream.unavailable.
 func (s *eventStream) maybeReady() error {
-	if s.ready || s.state == nil {
+	if s.ready || s.layout == nil {
 		return nil
 	}
 	for _, fs := range s.feeds {
@@ -560,22 +1178,23 @@ func agentRequestEvent(tab scopedTab, req *leapmuxv1.AgentControlRequest) stream
 	return ev
 }
 
-func todoEventKey(items []*leapmuxv1.TodoItem) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%d;", len(items))
-	for _, item := range items {
-		fmt.Fprintf(&b, "%q:%d;", item.GetContent(), item.GetStatus())
+func agentGoalEvent(tab scopedTab, g agentGoalState) streamEvent {
+	ev := tabStreamEvent(kindAgentGoal, tab)
+	active := g.objective != "" && g.status == leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_ACTIVE
+	paused := g.objective != "" && g.status == leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_PAUSED
+	ev.GoalActive = &active
+	ev.GoalPaused = &paused
+	switch {
+	case g.objective == "":
+		ev.Summary = "goal cleared"
+	case g.status == leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_PAUSED:
+		ev.Summary = fmt.Sprintf("goal paused: %s", oneLine(g.objective))
+	case g.status == leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_ACTIVE:
+		ev.Summary = fmt.Sprintf("goal active: %s", oneLine(g.objective))
+	default:
+		ev.Summary = fmt.Sprintf("goal %s: %s", enumToken(g.status), oneLine(g.objective))
 	}
-	return b.String()
-}
-
-func backgroundTaskEventKey(tasks []*leapmuxv1.BackgroundTaskItem) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%d;", len(tasks))
-	for _, task := range tasks {
-		fmt.Fprintf(&b, "%q:%d;", task.GetId(), task.GetStatus())
-	}
-	return b.String()
+	return ev
 }
 
 func progressSummary(report progressReport) string {

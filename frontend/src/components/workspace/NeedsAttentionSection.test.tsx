@@ -40,6 +40,11 @@ describe('NeedsAttentionSection', () => {
       reasonLabel: 'Needs permission',
       dismissable: false,
     })
+    const errorItem = makeItem('t1', {
+      tier: 'error',
+      reasonLabel: 'Exited (1)',
+      dismissable: true,
+    })
     const ready = makeItem('a2', {
       tier: 'ready',
       reasonLabel: 'Ready',
@@ -48,23 +53,30 @@ describe('NeedsAttentionSection', () => {
 
     render(() => (
       <NeedsAttentionSection
-        items={[blocker, ready]}
+        items={[blocker, errorItem, ready]}
         onSelect={onSelect}
         onDismiss={onDismiss}
       />
     ))
 
     const rows = screen.getAllByTestId('needs-attention-row')
-    expect(rows).toHaveLength(2)
+    expect(rows).toHaveLength(3)
     expect(within(rows[0]!).queryByTestId('needs-attention-reason')).toBeNull()
     expect(rows[0]!).toHaveAttribute('aria-label', 'Agent a1 — Needs permission (Backend · app / main)')
+    expect(rows[0]!).toHaveAttribute('data-tier', 'action')
     expect(within(rows[0]!).queryByTestId('needs-attention-dismiss')).toBeNull()
+    expect(rows[1]!).toHaveAttribute('data-tier', 'error')
     expect(within(rows[1]!).getByTestId('needs-attention-dismiss')).toBeInTheDocument()
+    expect(rows[2]!).toHaveAttribute('data-tier', 'ready')
+    expect(within(rows[2]!).getByTestId('needs-attention-dismiss')).toBeInTheDocument()
 
     await fireEvent.click(rows[0]!)
     expect(onSelect).toHaveBeenCalledWith(blocker)
 
     await fireEvent.click(within(rows[1]!).getByTestId('needs-attention-dismiss'))
+    expect(onDismiss).toHaveBeenCalledWith(errorItem)
+
+    await fireEvent.click(within(rows[2]!).getByTestId('needs-attention-dismiss'))
     expect(onDismiss).toHaveBeenCalledWith(ready)
     expect(onSelect).toHaveBeenCalledTimes(1)
   })

@@ -589,11 +589,13 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 	unlock := svc.worktreeLifecycle.remove(canonical)
 	defer unlock()
 	var response *leapmuxv1.RemoveReviewedWorktreeResponse
+	var repoRoot string
 	err = svc.withGitIndexLock(selection.identity.CommonDir, func() error {
 		info, err := selection.verify(ctx)
 		if err != nil {
 			return err
 		}
+		repoRoot = info.RepoRoot
 		if err := svc.verifyReviewedRemovalEligibility(ctx, info, true, request.GetForce(), selection.forceReasons); err != nil {
 			return err
 		}
@@ -630,6 +632,9 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 	})
 	if err != nil {
 		return refuse(err)
+	}
+	if response.GetOutcome() == leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED && svc.GitRepos != nil {
+		svc.GitRepos.TriggerDirs([]string{canonical, repoRoot})
 	}
 	return response
 }

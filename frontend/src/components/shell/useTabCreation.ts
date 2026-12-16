@@ -2,7 +2,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { Accessor } from 'solid-js'
 import type { AgentInfo, OpenAgentRequest } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { PublishedTab, TabCreation, TabPlacement, TabPresentation } from '~/generated/proto/leapmux/v1/tab_creation_pb'
-import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import type { LayoutState } from '~/lib/layout'
 import type { DraftOrigin } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
@@ -15,7 +15,7 @@ import type { TabView } from '~/stores/tabView'
 import { clone, create, toJsonString } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { batch, createComputed, createEffect, createSignal, on, onCleanup, untrack } from 'solid-js'
-import { userCRDTClient } from '~/api/clients'
+import { layoutClient } from '~/api/clients'
 import { workerAgent, workerPrivate, workerTerminal } from '~/api/workerRpc'
 import { OpenAgentRequestSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
@@ -27,11 +27,17 @@ import { resolveSettingsTabFields } from '~/hooks/agentEvents'
 import { requestFrame } from '~/lib/animationFrame'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
-import { cmpStr, hlcIsZero } from '~/lib/crdt'
-import { generateId } from '~/lib/crdt/ops'
-import { canParentTabRecord, tabWorkspaces } from '~/lib/crdt/tabHierarchy'
+import {
+  canParentTab,
+  cmpStr,
+  getLayoutBridge,
+  layoutStateFromSnapshot,
+  tabWorkspaces,
+} from '~/lib/layout'
 import { basename } from '~/lib/paths'
 import { primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
+import { generateId } from '~/lib/sync/id'
+import { SyncFlushRejectedError } from '~/lib/sync/syncEngine'
 import { tabPayloadTypeForView, tabPayloadView } from '~/lib/tabPayload'
 import { parseTabKey, planOptimisticRepoGit, protoToAgentTabFields, tabKey, withoutLiveStatusFields } from '~/stores/tab.helpers'
 import { tabPayloadMetadata, watchTabWrites } from '~/stores/tabMetadata.store'
@@ -94,7 +100,7 @@ export type TerminalCreationSubmission = Omit<TerminalTabCreation, 'workspaceId'
 
 export interface UseTabCreationOptions {
   userId: Accessor<string | undefined>
-  state: Accessor<UserCrdtState | null>
+  state: Accessor<LayoutState | null>
   activeWorkspaceId: Accessor<string | null | undefined>
   interactionRevision?: () => number
   view: TabView
@@ -235,6 +241,8 @@ function captureAgentRequest(input: AgentTabCreation['request']): OpenAgentReque
 }
 
 export function isDefinitiveTabCreationError(error: unknown): boolean {
+  if (error instanceof SyncFlushRejectedError)
+    return true
   if (error instanceof ChannelError && error.source === 'rpc') {
     return error.code === Code.Aborted
       || error.code === Code.InvalidArgument
@@ -427,14 +435,22 @@ export function useTabCreation(options: UseTabCreationOptions) {
     const record = state.tabs[attempt.creation.tabId]
     if (!record)
       return attempt.seenLive
-    if (!hlcIsZero(record.tombstoneAt))
-      return true
     if (record.tabType !== attempt.operation.type)
       return true
-    if (record.workerId && record.workerId.value !== attempt.operation.workerId)
+    if (record.workerId && record.workerId !== attempt.operation.workerId)
       return true
     attempt.seenLive = true
     return false
+  }
+
+  function tileBarrier(placement: TabPlacement): Promise<void> | undefined {
+    if (placement.destination.case !== 'tileId')
+      return undefined
+    const bridge = getLayoutBridge()
+    const seq = bridge?.latestSeqForTile(placement.destination.value) ?? 0
+    if (bridge && seq > 0)
+      return bridge.flushThrough(seq)
+    return undefined
   }
 
   function validatePublication(attempt: CreationContext, publication: PublishedTab | undefined): PublishedTab {
@@ -610,13 +626,14 @@ export function useTabCreation(options: UseTabCreationOptions) {
       const parentId = attempt.creation.placement.parentTabId
       if (parentId && isParentTabCreationError(error)) {
         try {
-          const snapshot = await userCRDTClient.getMaterialized({
+          const { snapshot } = await layoutClient.getLayoutSnapshot({
             workspaceIds: [attempt.creation.placement.workspaceId],
           })
-          const parent = snapshot.state?.tabs[parentId]
-          if (!snapshot.state)
+          if (!snapshot)
             throw new Error('The Hub did not return a workspace snapshot.')
-          if (!canParentTabRecord(parent) || tabWorkspaces(snapshot.state)(parent.tileId?.value ?? '') !== attempt.creation.placement.workspaceId) {
+          const state = layoutStateFromSnapshot(snapshot)
+          const parent = state.tabs[parentId]
+          if (!canParentTab(parent) || tabWorkspaces(state)(parent.tileId) !== attempt.creation.placement.workspaceId) {
             for (const observer of observers) {
               if (accountIsCurrent(observer.frame) && viewIsCurrent(observer.frame))
                 observer.onParentInvalid?.(parentId)
@@ -874,6 +891,9 @@ export function useTabCreation(options: UseTabCreationOptions) {
         })
         seedGit(prepared, request.workingDir, seedFromActive)
         return async () => {
+          const barrier = tileBarrier(prepared.creation.placement)
+          if (barrier)
+            await barrier
           const response = await workerAgent.openAgent(prepared.operation.workerId, request, { signal: prepared.signal })
           const publication = validatePublication(prepared, response.publication)
           if (!response.agent || response.agent.id !== prepared.creation.tabId || response.agent.workerId !== prepared.operation.workerId)
@@ -950,6 +970,9 @@ export function useTabCreation(options: UseTabCreationOptions) {
           })
           seedGit(prepared, request.workingDir, seedFromActive, request.shellStartDir || undefined)
           return async () => {
+            const barrier = tileBarrier(prepared.creation.placement)
+            if (barrier)
+              await barrier
             const response = await workerTerminal.openTerminal(prepared.operation.workerId, request, { signal: prepared.signal })
             const publication = validatePublication(prepared, response.publication)
             if (response.terminalId !== prepared.creation.tabId)
@@ -1056,6 +1079,9 @@ export function useTabCreation(options: UseTabCreationOptions) {
               options.metadata.patch(prepared.creation.tabId, { checkoutRoot: explicitFile.checkoutRoot })
           }
           return async () => {
+            const barrier = tileBarrier(prepared.creation.placement)
+            if (barrier)
+              await barrier
             const response = await workerPrivate.registerTabPayload(prepared.operation.workerId, request, { signal: prepared.signal })
             return validatePublication(prepared, response.publication)
           }
@@ -1066,27 +1092,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
     catch (error) {
       return Promise.resolve(reportCreationError(input, frame, error))
     }
-  }
-
-  function acceptsEarlyMetadata(tabId: string, type: TabType, workerId: string): boolean {
-    for (const operation of operations.values()) {
-      if (operation.stage.kind !== 'tab_pending')
-        continue
-      const attempt = operation.stage.prepared
-      if (attempt.creation.tabId !== tabId || attempt.operation.type !== type || attempt.operation.workerId !== workerId
-        || !accountIsCurrent(attempt.frame)) {
-        continue
-      }
-      const state = options.state()
-      if (state?.userId !== attempt.frame.account)
-        return false
-      const record = state.tabs[tabId]
-      return !record
-        ? !attempt.seenLive
-        : hlcIsZero(record.tombstoneAt)
-          && record.tabType === type && (!record.workerId || record.workerId.value === workerId)
-    }
-    return false
   }
 
   function retireDraft(draftId: string): void {
@@ -1114,7 +1119,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
   }
 
   return {
-    acceptsEarlyMetadata,
     capturePayloadOpenOrigin,
     openAgent,
     openTerminal,

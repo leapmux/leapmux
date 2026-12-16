@@ -181,7 +181,7 @@ leapmux tile resize ab12cd34 --ratio 0.3
 
 ### `leapmux tile swap`
 
-Swap two tiles in the same workspace. Sibling tiles swap positions in place (reissued_ids: false). Tiles with different parents are cloned into each other's slots with fresh tile IDs (reissued_ids: true), and their tabs move to the cloned tiles.
+Swap two tiles in the same workspace. Both tiles exchange parent and position slots in place while keeping their tile IDs and tabs.
 
 _Mutates state._
 
@@ -358,7 +358,7 @@ leapmux layout get --json | leapmux layout set 9f3kQ2aB -
 
 ### `leapmux layout watch`
 
-Print every change of your layouts as it happens: the CRDT operations, the presence of other clients, and the creation, renaming and deletion of workspaces. The first event is the snapshot. Without a workspace, it watches every workspace.
+Print every change of your layouts as it happens: layout sync deltas, the presence of other clients, and workspace updates. The first event is the snapshot. Without a workspace, it watches every workspace.
 
 _Does not support `-q` / `--quiet`._
 

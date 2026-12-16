@@ -5,7 +5,7 @@ import { AgentChatMessageSchema, AgentProvider, ContentCompression, MessageSourc
 import { handleAgentMessage } from '~/hooks/agentEvents'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import '~/components/chat/providers'
 
@@ -49,7 +49,7 @@ describe('withCaptureRoot', () => {
 })
 
 function storesForCapture(includeUsage = true) {
-  installTestBridge({ workspaceId: 'captured-transcript-workspace' })
+  installTestLayoutBridge({ workspaceId: 'captured-transcript-workspace' })
   const tabs = createTestTabStores('captured-transcript-workspace')
   const stores = {
     ...tabs,

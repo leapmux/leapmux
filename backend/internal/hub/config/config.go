@@ -16,7 +16,6 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/internal/cli"
 	internalconfig "github.com/leapmux/leapmux/internal/config"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/listenset"
 	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
@@ -65,7 +64,7 @@ const (
 	// are small AND shared -- one buffer charged once however many subscribers
 	// hold it -- but its worst case is the frame that OPENS a connection: an
 	// account's whole visible state, unique per subscriber, up to
-	// channelwire.UserEventsReadLimit and charged crdt.ResidentFactor times that
+	// channelwire.UserEventsReadLimit and charged UserEventsResidentFactor times that
 	// because the proto tree stays alive beside the marshaled buffer. At a
 	// thirty-second of an 8 GiB basis that was eight such frames in flight, and
 	// the moment they all arrive at once is a Hub restart -- the reconnect storm
@@ -84,6 +83,10 @@ const (
 	RelayQueueMemoryShare       = 4
 	WorkerQueueMemoryShare      = 2
 	UserEventsQueueMemoryShare  = 2
+
+	// UserEventsResidentFactor scales a /ws/userevents frame's marshaled byte
+	// length into the resident memory charged against the user-events sendq pool.
+	UserEventsResidentFactor = 2
 
 	// MinQueueMembersAtFloor is how many connections a budget must be able to
 	// hold at their full guaranteed working set for the admission rule to mean
@@ -456,13 +459,11 @@ func userEventsQueueClass(configured int64) queueClass {
 		reclaim:    sendq.ReclaimRefuseAsker,
 		share:      UserEventsQueueMemoryShare,
 		configured: configured,
-		// A bootstrap frame -- a whole filtered account snapshot, or a resume
-		// delta -- is bounded only by what the socket will carry, and a
-		// user-event frame costs crdt.ResidentFactor times its wire size because
-		// the queue holds the proto tree alongside the marshaled buffer. Derived
-		// from crdt's own constant rather than restated, so the budget cannot
-		// drift from what the queue actually charges.
-		maxFrame: (channelwire.UserEventsReadLimit + queueFrameEnvelopeHeadroom) * crdt.ResidentFactor,
+		// A bootstrap frame -- a whole filtered account snapshot -- is capped
+		// only by what the socket will carry, and a user-event frame costs
+		// UserEventsResidentFactor times its wire size to leave headroom for
+		// marshaled buffers and frame overhead.
+		maxFrame: (channelwire.UserEventsReadLimit + queueFrameEnvelopeHeadroom) * UserEventsResidentFactor,
 	}
 }
 
@@ -802,6 +803,7 @@ func NewFlags(opts LoadOptions) *Flags {
 	allFlags := []flagDef{
 		strSliceFlag("listen", "listen", "Server options", "listen address, a TCP address (':4327', '127.0.0.1:4327') or a local IPC URL ('unix:<path>', 'npipe:<name>'). The list is the bind set, and at least one local IPC address is always bound: the platform's local IPC URL is added when the list specifies none, so that leapmux keeps the access that socket carries. LEAPMUX_HUB_LISTEN takes the same addresses comma-delimited", nil),
 		strFlag("data-dir", "data_dir", "Server options", "data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", dataDir),
+		strFlag("encryption-key-path", "encryption_key_path", "Server options", "path to encryption key ring file (default: {data_dir}/encryption.key)", ""),
 		strFlag("dev-frontend", "dev_frontend", "Server options", "frontend dev server URL for local development reverse proxy", ""),
 		strFlag("log-level", "log_level", "Server options", "log level (debug, info, warn, error)", defaultLogLevel),
 		// Storage configuration

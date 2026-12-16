@@ -17,8 +17,11 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 )
@@ -48,6 +51,34 @@ func waitForPendingPrompt(t *testing.T, svc *Service, agentID string) *leapmuxv1
 		return true
 	}, 10*time.Second, 10*time.Millisecond, "expected pending startup prompt for %s", agentID)
 	return prompt
+}
+
+func agentStatesAll(rec *privateEventRecorder, agentID string) []*leapmuxv1.AgentStateLevel {
+	var out []*leapmuxv1.AgentStateLevel
+	for _, evt := range rec.snapshot() {
+		if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
+func agentStatesLive(rec *privateEventRecorder, agentID string) []*leapmuxv1.AgentStateLevel {
+	var out []*leapmuxv1.AgentStateLevel
+	afterBootstrap := false
+	for _, evt := range rec.snapshot() {
+		if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+			afterBootstrap = true
+			continue
+		}
+		if !afterBootstrap {
+			continue
+		}
+		if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID {
+			out = append(out, st)
+		}
+	}
+	return out
 }
 
 func listAgentByID(t *testing.T, d testRPCDispatcher, agentID string) *leapmuxv1.AgentInfo {
@@ -83,8 +114,10 @@ func TestStartupPrompt_ProceedContinuesStartupAndClearsPrompt(t *testing.T) {
 		enterPromptOnce()
 		releaseOnce()
 		svc.AgentStartup.cancelPendingPromptsForShutdown()
+		svc.AgentStartup.WaitForInFlight()
+		svc.Agents.StopAll(time.Second)
 	}()
-	svc.startAgentFn = func(ctx context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+	svc.startAgentFn = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
 		if opts.ConfirmStartupPrompt == nil {
 			return nil, errors.New("expected non-nil ConfirmStartupPrompt")
 		}
@@ -98,6 +131,11 @@ func TestStartupPrompt_ProceedContinuesStartupAndClearsPrompt(t *testing.T) {
 			return nil, err
 		}
 		<-releaseStart
+		if _, err := svc.Agents.StartAgentWith(ctx, opts, sink, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+			return agenttest.NewRunningAgent(opts.AgentID), nil
+		}); err != nil {
+			return nil, err
+		}
 		return map[string]string{}, nil
 	}
 
@@ -111,10 +149,9 @@ func TestStartupPrompt_ProceedContinuesStartupAndClearsPrompt(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(openWriter.responses[0].GetPayload(), &openResp))
 	agentID := openResp.GetAgent().GetId()
 
-	// Attach a live-only watcher before ConfirmStartupPrompt runs so we observe
-	// the live opening STARTING broadcast carrying startup_prompt and WaitingMessage.
-	liveWatcher := newTestWriter()
-	registerAgentWatch(svc, "live-proceed-watcher", agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, liveWatcher)
+	// Attach a live PrivateEvents recorder before ConfirmStartupPrompt runs so we observe
+	// the live opening STARTING state carrying startup_prompt and WaitingMessage.
+	liveRec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	enterPromptOnce()
 
 	pending := waitForPendingPrompt(t, svc, agentID)
@@ -122,15 +159,15 @@ func TestStartupPrompt_ProceedContinuesStartupAndClearsPrompt(t *testing.T) {
 	assert.Equal(t, prompt.Steps, pending.GetSteps())
 
 	require.Eventually(t, func() bool {
-		for _, sc := range agentStatusChanges(t, liveWatcher, agentID) {
-			if sc.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTING &&
-				sc.GetStartupMessage() == prompt.WaitingMessage &&
-				sc.GetStartupPrompt().GetPromptId() == pending.GetPromptId() {
+		for _, st := range agentStatesLive(liveRec, agentID) {
+			if st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTING &&
+				st.GetStartupMessage() == prompt.WaitingMessage &&
+				st.GetStartupPrompt().GetPromptId() == pending.GetPromptId() {
 				return true
 			}
 		}
 		return false
-	}, 10*time.Second, 10*time.Millisecond, "live watcher must receive opening STARTING broadcast with startup_prompt")
+	}, 10*time.Second, 10*time.Millisecond, "live PrivateEvents subscriber must receive opening STARTING state with startup_prompt")
 
 	// ListAgents includes the pending prompt and waiting message.
 	listed := listAgentByID(t, d, agentID)
@@ -139,25 +176,11 @@ func TestStartupPrompt_ProceedContinuesStartupAndClearsPrompt(t *testing.T) {
 	require.NotNil(t, listed.GetStartupPrompt())
 	assert.Equal(t, pending.GetPromptId(), listed.GetStartupPrompt().GetPromptId())
 
-	// WatchEvents catch-up replay also includes the pending prompt.
-	watcher := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		UpdateId: 1,
-		Agents: []*leapmuxv1.WatchAgentEntry{{
-			AgentId:  agentID,
-			Replay:   leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST,
-			Mode:     leapmuxv1.WatchMode_WATCH_MODE_FULL,
-			ReplayId: 1,
-		}},
-	}, watcher)
-	waitForFullStartupAgentWatch(t, watcher, agentID)
-
-	var replayChanges []*leapmuxv1.AgentStatusChange
-	require.Eventually(t, func() bool {
-		replayChanges = agentStatusChanges(t, watcher, agentID)
-		return len(replayChanges) > 0
-	}, 10*time.Second, 10*time.Millisecond)
-	lastReplay := replayChanges[len(replayChanges)-1]
+	// PrivateEvents bootstrap snapshot also includes the pending prompt.
+	lateRec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	replayStates := agentStatesAll(lateRec, agentID)
+	require.NotEmpty(t, replayStates)
+	lastReplay := replayStates[len(replayStates)-1]
 	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, lastReplay.GetStatus())
 	assert.Equal(t, prompt.WaitingMessage, lastReplay.GetStartupMessage())
 	require.NotNil(t, lastReplay.GetStartupPrompt())
@@ -180,8 +203,8 @@ func TestStartupPrompt_ProceedContinuesStartupAndClearsPrompt(t *testing.T) {
 	// Confirm the startup goroutine emitted the cleared STARTING(ProceedMessage)
 	// before releasing startup to transition to ACTIVE.
 	require.Eventually(t, func() bool {
-		changes := agentStatusChanges(t, watcher, agentID)
-		last := changes[len(changes)-1]
+		states := agentStatesAll(lateRec, agentID)
+		last := states[len(states)-1]
 		return last.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTING &&
 			last.GetStartupPrompt() == nil &&
 			last.GetStartupMessage() == prompt.ProceedMessage
@@ -192,20 +215,20 @@ func TestStartupPrompt_ProceedContinuesStartupAndClearsPrompt(t *testing.T) {
 
 	// Final broadcast must be ACTIVE with no trailing STARTING after ACTIVE.
 	require.Eventually(t, func() bool {
-		changes := agentStatusChanges(t, watcher, agentID)
-		return len(changes) > 0 && changes[len(changes)-1].GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE
+		states := agentStatesAll(lateRec, agentID)
+		return len(states) > 0 && states[len(states)-1].GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE
 	}, 10*time.Second, 10*time.Millisecond)
-	changes := agentStatusChanges(t, watcher, agentID)
+	states := agentStatesAll(lateRec, agentID)
 	activeIdx := -1
-	for i, sc := range changes {
-		if sc.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
+	for i, st := range states {
+		if st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
 			activeIdx = i
 			break
 		}
 	}
 	require.GreaterOrEqual(t, activeIdx, 0)
-	for i := activeIdx + 1; i < len(changes); i++ {
-		assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, changes[i].GetStatus(),
+	for i := activeIdx + 1; i < len(states); i++ {
+		assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, states[i].GetStatus(),
 			"no out-of-order STARTING broadcast may follow ACTIVE")
 	}
 }
@@ -245,7 +268,7 @@ func TestStartupPrompt_CancelFailsStartup(t *testing.T) {
 	agentID := openResp.GetAgent().GetId()
 
 	pending := waitForPendingPrompt(t, svc, agentID)
-	watcher := watchAgent(t, d, agentID)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 
 	respWriter := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceRespondAgentStartupPromptProcedure, &leapmuxv1.RespondAgentStartupPromptRequest{
@@ -255,18 +278,18 @@ func TestStartupPrompt_CancelFailsStartup(t *testing.T) {
 	}, respWriter)
 	require.Empty(t, respWriter.errors)
 
-	// ConfirmStartupPrompt must synchronously broadcast a prompt-clearing STARTING
+	// ConfirmStartupPrompt must synchronously publish a prompt-clearing STARTING
 	// event before returning (false, nil), clearing the modal prior to rollback/failure.
 	require.Eventually(t, func() bool {
-		changes := agentStatusChanges(t, watcher, agentID)
-		if len(changes) == 0 {
+		states := agentStatesLive(rec, agentID)
+		if len(states) == 0 {
 			return false
 		}
-		last := changes[len(changes)-1]
+		last := states[len(states)-1]
 		return last.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTING &&
 			last.GetStartupPrompt() == nil &&
 			last.GetStartupMessage() == prompt.WaitingMessage
-	}, 10*time.Second, 10*time.Millisecond, "cancel must emit a live STARTING broadcast with nil startup_prompt before STARTUP_FAILED")
+	}, 10*time.Second, 10*time.Millisecond, "cancel must emit a live STARTING state with nil startup_prompt before STARTUP_FAILED")
 
 	releaseCancelOnce()
 	svc.AgentStartup.WaitForInFlight()
@@ -281,21 +304,21 @@ func TestStartupPrompt_CancelFailsStartup(t *testing.T) {
 	assert.Contains(t, listed.GetStartupError(), "macOS Keychain access was not authorized")
 
 	require.Eventually(t, func() bool {
-		changes := agentStatusChanges(t, watcher, agentID)
-		return len(changes) > 0 && changes[len(changes)-1].GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED
+		states := agentStatesAll(rec, agentID)
+		return len(states) > 0 && states[len(states)-1].GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED
 	}, 10*time.Second, 10*time.Millisecond)
-	changes := agentStatusChanges(t, watcher, agentID)
+	states := agentStatesAll(rec, agentID)
 	failedIdx := -1
-	for i, sc := range changes {
-		if sc.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED {
+	for i, st := range states {
+		if st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED {
 			failedIdx = i
 			break
 		}
 	}
 	require.GreaterOrEqual(t, failedIdx, 0)
-	assert.Nil(t, changes[failedIdx].GetStartupPrompt())
-	for i := failedIdx + 1; i < len(changes); i++ {
-		assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, changes[i].GetStatus(),
+	assert.Nil(t, states[failedIdx].GetStartupPrompt())
+	for i := failedIdx + 1; i < len(states); i++ {
+		assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, states[i].GetStatus(),
 			"no late STARTING broadcast may follow STARTUP_FAILED")
 	}
 }
@@ -491,7 +514,7 @@ func TestStartupPrompt_CloseTabAndShutdownUnblockWaitingPrompt(t *testing.T) {
 		// Give the waiter goroutine a moment to enter awaitInFlight, then shut down.
 		// Even if it enters slightly before or after Shutdown sets shuttingDown,
 		// it must return errWorkerShuttingDown and never start a second process.
-		watcher := watchAgent(t, d, openAgentID)
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 		shutdownDone := make(chan struct{})
 		go func() {
 			defer close(shutdownDone)
@@ -516,8 +539,8 @@ func TestStartupPrompt_CloseTabAndShutdownUnblockWaitingPrompt(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, row.StartupError, "shutdown must not persist STARTUP_FAILED for %s", id)
 		}
-		for _, sc := range agentStatusChanges(t, watcher, openAgentID) {
-			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, sc.GetStatus(),
+		for _, st := range agentStatesLive(rec, openAgentID) {
+			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, st.GetStatus(),
 				"woken awaitInFlight waiter must not broadcast a spurious STARTING during shutdown")
 		}
 	})
@@ -648,8 +671,8 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 			return map[string]string{}, nil
 		}
 
-		// Inspect AgentStartup and deriveAgentStatus synchronously inside
-		// broadcastAgentFailed so a regression that drops hold.handle only in
+		// Inspect AgentStartup and deriveAgentStatus when STARTUP_FAILED is delivered
+		// on PrivateEvents so a regression that drops hold.handle only in
 		// defer hold.release() fails immediately.
 		var (
 			observedFailedBroadcast atomic.Bool
@@ -658,38 +681,50 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 			promptNonNilAtBcast     atomic.Bool
 			inspectReadErr          atomic.Value
 		)
-		inspectW := &syncBroadcastInspectWriter{
-			testResponseWriter: newTestWriter(),
-			onStream: func(m *leapmuxv1.InnerStreamMessage) {
-				if len(m.GetPayload()) == 0 {
-					return
-				}
-				var resp leapmuxv1.WatchEventsResponse
-				if err := proto.Unmarshal(m.GetPayload(), &resp); err != nil {
-					return
-				}
-				ev := resp.GetAgentEvent()
-				if ev == nil || ev.GetAgentId() != agentID {
-					return
-				}
-				sc := ev.GetStatusChange()
-				if sc == nil || sc.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED {
-					return
-				}
-				_, _, _, tracked := svc.AgentStartup.status(agentID)
-				trackedAtBroadcast.Store(tracked)
-				rowAtBroadcast, readErr := svc.Queries.GetAgentByID(bgCtx(), agentID)
-				if readErr != nil {
-					inspectReadErr.Store(readErr)
-					return
-				}
-				derived := deriveAgentStatus(&rowAtBroadcast, svc.agentLivenessOf(&rowAtBroadcast))
-				derivedStatusAtBcast.Store(int32(derived.status))
-				promptNonNilAtBcast.Store(derived.startupPrompt != nil)
-				observedFailedBroadcast.Store(true)
-			},
+		subCtx, cancelSub := context.WithCancel(context.Background())
+		subDone := make(chan struct{})
+		bootstrapped := make(chan struct{})
+		var bootOnce sync.Once
+		caller := channel.LocalAgentCaller(svc.RegisteredBy())
+		opts := PrivateSubscribeOptions{
+			Domains: map[leapmuxv1.WorkerStateDomain]bool{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS: true},
+			Visible: func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
 		}
-		registerAgentWatch(svc, "inspect-ordinary-clear", agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, inspectW)
+		go func() {
+			defer close(subDone)
+			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, svc.RegisteredBy(), opts,
+				func(sctx context.Context, _ userid.UserID) PrivateSnapshotResult {
+					return svc.buildPrivateEventsSnapshot(sctx, caller, opts)
+				},
+				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+					if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+						bootOnce.Do(func() { close(bootstrapped) })
+						return nil
+					}
+					st := evt.GetStateUpdate().GetAgentState()
+					if st == nil || st.GetAgentId() != agentID || st.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED {
+						return nil
+					}
+					_, _, _, tracked := svc.AgentStartup.status(agentID)
+					trackedAtBroadcast.Store(tracked)
+					rowAtBroadcast, readErr := svc.Queries.GetAgentByID(bgCtx(), agentID)
+					if readErr != nil {
+						inspectReadErr.Store(readErr)
+						return nil
+					}
+					derived := deriveAgentStatus(&rowAtBroadcast, svc.agentLivenessOf(&rowAtBroadcast))
+					derivedStatusAtBcast.Store(int32(derived.status))
+					promptNonNilAtBcast.Store(derived.startupPrompt != nil || st.GetStartupPrompt() != nil)
+					observedFailedBroadcast.Store(true)
+					return nil
+				},
+			)
+		}()
+		t.Cleanup(func() {
+			cancelSub()
+			<-subDone
+		})
+		<-bootstrapped
 
 		errCh := make(chan error, 1)
 		go func() {
@@ -700,7 +735,7 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 		pending := waitForPendingPrompt(t, svc, agentID)
 		// Drain NoteAgentProcessStarted's async activity refresh before resolving
 		// the prompt so it cannot still hold agentID's event drainer when
-		// broadcastAgentFailed runs synchronously below.
+		// broadcastAgentFailed runs below.
 		svc.Output.WaitActivityRefreshes()
 		w := newTestWriter()
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceRespondAgentStartupPromptProcedure, &leapmuxv1.RespondAgentStartupPromptRequest{
@@ -713,8 +748,9 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 		err := <-errCh
 		require.ErrorIs(t, err, agent.ErrStartupCanceled)
 
+		require.Eventually(t, observedFailedBroadcast.Load, 5*time.Second, 10*time.Millisecond,
+			"broadcastAgentFailed must deliver STARTUP_FAILED to PrivateEvents subscribers")
 		require.Nil(t, inspectReadErr.Load(), "GetAgentByID inside broadcast inspector must succeed")
-		require.True(t, observedFailedBroadcast.Load(), "broadcastAgentFailed must deliver STARTUP_FAILED synchronously to registered watchers")
 		assert.False(t, trackedAtBroadcast.Load(), "hold.handle must be removed from AgentStartup before broadcastAgentFailed")
 		assert.Equal(t, int32(leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED), derivedStatusAtBcast.Load(),
 			"deriveAgentStatus must report STARTUP_FAILED before broadcastAgentFailed")
@@ -751,7 +787,7 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 			return nil, err
 		}
 
-		watcher := watchAgent(t, d, agentID)
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 		errCh := make(chan error, 1)
 		go func() {
 			_, err := svc.prepareClearContext(agentID)
@@ -767,15 +803,15 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 		row, err := svc.Queries.GetAgentByID(t.Context(), agentID)
 		require.NoError(t, err)
 		assert.Empty(t, row.StartupError, "close during ordinary /clear must not persist STARTUP_FAILED")
-		for _, sc := range agentStatusChanges(t, watcher, agentID) {
-			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED, sc.GetStatus())
+		for _, st := range agentStatesLive(rec, agentID) {
+			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED, st.GetStatus())
 		}
 	})
 
 	t.Run("prepareClearContext ordinary clear suppresses failure on archive", func(t *testing.T) {
 		t.Parallel()
 
-		svc, d, _ := setupTestService(t)
+		svc, _, _ := setupTestService(t)
 		defer drainAllInFlight(svc)
 		defer svc.AgentStartup.cancelPendingPromptsForShutdown()
 
@@ -794,7 +830,7 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 			return nil, err
 		}
 
-		watcher := watchAgent(t, d, agentID)
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 		errCh := make(chan error, 1)
 		go func() {
 			_, err := svc.prepareClearContext(agentID)
@@ -809,8 +845,8 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 		row, err := svc.Queries.GetAgentByID(t.Context(), agentID)
 		require.NoError(t, err)
 		assert.Empty(t, row.StartupError, "archive during ordinary /clear must not persist STARTUP_FAILED")
-		for _, sc := range agentStatusChanges(t, watcher, agentID) {
-			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED, sc.GetStatus())
+		for _, st := range agentStatesLive(rec, agentID) {
+			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED, st.GetStatus())
 		}
 	})
 
@@ -927,13 +963,13 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 			t.Fatal("relaunchForStartupSettingsChange did not start")
 		}
 		_ = waitForPendingPrompt(t, svc, agentID)
-		watcher := watchAgent(t, d, agentID)
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 
 		svc.Shutdown()
 		svc.AgentStartup.WaitForInFlight()
 
-		for _, sc := range agentStatusChanges(t, watcher, agentID) {
-			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE, sc.GetStatus(),
+		for _, st := range agentStatesLive(rec, agentID) {
+			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE, st.GetStatus(),
 				"shutdown during startup-settings relaunch must not broadcast INACTIVE")
 		}
 		msgs, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: agentID})
@@ -941,6 +977,25 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 		for _, m := range msgs {
 			assert.NotContains(t, string(m.Content), contracts.NotificationTypeAgentError)
 		}
+	})
+
+	t.Run("publishAgentState suppresses INACTIVE once shuttingDown is latched", func(t *testing.T) {
+		t.Parallel()
+
+		svc, _, _ := setupTestService(t)
+		agentID := "publish-inactive-shutdown"
+		require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+			ID:            agentID,
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		}))
+
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+		svc.shuttingDown.Store(true)
+		svc.publishAgentState(t.Context(), agentID, "", 0)
+
+		assert.Empty(t, agentStatesLive(rec, agentID),
+			"publishAgentState must suppress INACTIVE once Worker shutdown has started")
 	})
 
 	t.Run("relaunchForStartupSettingsChange overwrites retired confirmer when hold.handle is nil", func(t *testing.T) {
@@ -1512,6 +1567,7 @@ func TestStartupPrompt_ShutdownAfterResolveRefusesProceed(t *testing.T) {
 	defer drainAllInFlight(svc)
 	defer svc.AgentStartup.cancelPendingPromptsForShutdown()
 
+	inStart := make(chan struct{})
 	enterPrompt := make(chan struct{})
 	enterPromptOnce := sync.OnceFunc(func() { close(enterPrompt) })
 	defer enterPromptOnce()
@@ -1520,6 +1576,7 @@ func TestStartupPrompt_ShutdownAfterResolveRefusesProceed(t *testing.T) {
 		err     error
 	}, 1)
 	svc.startAgentFn = func(ctx context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+		close(inStart)
 		<-enterPrompt
 		proceed, err := opts.ConfirmStartupPrompt(ctx, testStartupPrompt())
 		resultCh <- struct {
@@ -1541,17 +1598,20 @@ func TestStartupPrompt_ShutdownAfterResolveRefusesProceed(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(openWriter.responses[0].GetPayload(), &openResp))
 	agentID := openResp.GetAgent().GetId()
 
-	liveWatcher := newTestWriter()
-	registerAgentWatch(svc, "shutdown-after-resolve-watcher", agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, liveWatcher)
+	// Wait until runAgentStartup has emitted its initial STARTING state and
+	// entered startAgentFn before subscribing, so the live event observed below
+	// is guaranteed to come from startupPromptConfirmer after checkPromptInterruption.
+	<-inStart
+	liveRec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	enterPromptOnce()
 
 	pending := waitForPendingPrompt(t, svc, agentID)
-	// Wait for the opening STARTING broadcast (emitted after the pre-broadcast
+	// Wait for the opening STARTING state (emitted after the pre-broadcast
 	// checkPromptInterruption) so shuttingDown is observed on the post-resolve
 	// decisionCh path rather than the pre-broadcast guard.
 	require.Eventually(t, func() bool {
-		for _, sc := range agentStatusChanges(t, liveWatcher, agentID) {
-			if sc.GetStartupPrompt().GetPromptId() == pending.GetPromptId() {
+		for _, st := range agentStatesLive(liveRec, agentID) {
+			if st.GetStartupPrompt().GetPromptId() == pending.GetPromptId() {
 				return true
 			}
 		}

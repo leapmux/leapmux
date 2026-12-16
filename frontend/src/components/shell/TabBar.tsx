@@ -892,13 +892,17 @@ export const TabBar: Component<TabBarProps> = (props) => {
         kind="checkbox"
         label="Expand agent thoughts"
         checked={prefs.expandAgentThoughts()}
-        onSelect={() => prefs.setExpandAgentThoughts(!prefs.expandAgentThoughts())}
+        onSelect={() => {
+          void prefs.setExpandAgentThoughts(!prefs.expandAgentThoughts())
+        }}
       />
       <DropdownMenuCheckableItem
         kind="checkbox"
         label="Show hidden messages"
         checked={prefs.showHiddenMessages()}
-        onSelect={() => prefs.setShowHiddenMessages(!prefs.showHiddenMessages())}
+        onSelect={() => {
+          void prefs.setShowHiddenMessages(!prefs.showHiddenMessages())
+        }}
       />
     </>
   )

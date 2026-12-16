@@ -56,6 +56,17 @@ enum RevocationEventKind {
   // it must read again. It rides this stream because it needs the same gapless
   // ordering and the same cross-process delivery.
   REVOCATION_EVENT_KIND_USER_INFO = 7;
+  // Not a revocation: an OAuth app's policy changed (elevation_allowed toggled,
+  // or effective scope ceiling widened), so cached bearer UserInfo for this
+  // API token must re-read from storage without closing live channels or
+  // canceling leases.
+  REVOCATION_EVENT_KIND_API_TOKEN_POLICY = 8;
+  // An OAuth app's scope ceiling narrowed and reduced this API token's
+  // effective scopes. Consumers evict cached bearer UserInfo, cancel leases,
+  // and close channels authenticated below the event's policy_generation,
+  // while sparing post-narrowing reconnects that already observe the new
+  // policy_generation.
+  REVOCATION_EVENT_KIND_API_TOKEN_NARROWED = 9;
 }
 
 // AppRegistrationSource is who put an OAuth app registration in the table.
@@ -96,9 +107,8 @@ enum OAuthResponseMode {
   O_AUTH_RESPONSE_MODE_FORM_POST = 2;
 }
 
-// WorkspaceLifecycleOp is what one row of the transactional lifecycle outbox
-// asks the per-user manager to do after the transaction commits. Numbers
-// lifecycle_outbox.op_type.
+// WorkspaceLifecycleOp identifies the workspace lifecycle transition recorded
+// in `LayoutEventFact` (create, rename, delete).
 enum WorkspaceLifecycleOp {
   WORKSPACE_LIFECYCLE_OP_UNSPECIFIED = 0;
   WORKSPACE_LIFECYCLE_OP_CREATE = 1;

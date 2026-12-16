@@ -23,6 +23,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/hub/auth"
+	"github.com/leapmux/leapmux/internal/hub/keystore"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/password"
 	"github.com/leapmux/leapmux/internal/hub/service"
@@ -1129,7 +1130,7 @@ func TestAppService_ANarrowingSucceedsWhenTheOLDCeilingIsUnreadable(t *testing.T
 	// A vocabulary that drifted, written through the store because the handler
 	// refuses to write one -- which is exactly why only the OLD side can be
 	// unreadable.
-	rows, err := env.store.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+	rows, _, err := env.store.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
 		ClientID: clientID, ClientName: "drifted-app",
 		RedirectURIs: "https://app.example.com/callback",
 		Scopes:       "workspace:read invented:permission",
@@ -1361,7 +1362,7 @@ func TestAppService_NoOpElevationToggleKeepsTheCachedWindow(t *testing.T) {
 	// The flag flips out-of-band -- a store write no handler runs, so no
 	// invalidation fires. The cached UserInfo is now stale in exactly the way
 	// the skip's comment describes.
-	flipped, err := env.store.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+	flipped, _, err := env.store.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 		ClientID: clientID, ElevationAllowed: false,
 		CallerUserID: userid.MustNew(env.adminID), CallerIsAdmin: true,
 	})
@@ -1756,4 +1757,124 @@ func TestAppService_RevokeAppUnderDoubleRunClosesBearerOnce(t *testing.T) {
 	}
 	assert.Equal(t, []string{tokenID}, closedIDs,
 		"RevokeApp under transaction retry must close each revoked bearer exactly once")
+}
+
+func TestAppService_RevokeAppSucceedsWhenTokenHasUnreadableGrantedScopes(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	primaryKS, err := keystore.NewRandom()
+	require.NoError(t, err)
+	otherKS, err := keystore.NewRandom()
+	require.NoError(t, err)
+
+	st, err := sqlite.OpenTestableWithKeystore(":memory:", primaryKS)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	require.NoError(t, st.Migrator().Migrate(ctx))
+
+	admin := storetest.SeedUser(t, st, "revoke-corrupt-admin")
+	require.NoError(t, st.Users().UpdateAdmin(ctx, store.UpdateUserAdminParams{ID: admin.ID, IsAdmin: true}))
+	clientID := id.Generate()
+	_, err = st.OAuthClients().Create(ctx, store.CreateOAuthClientParams{
+		ClientID:           clientID,
+		ClientName:         "Corrupt Scope App",
+		RedirectURIs:       "https://corrupt.example.com/cb",
+		Scopes:             "workspace:read workspace:write",
+		GrantTypes:         "authorization_code refresh_token",
+		RegistrationSource: store.OAuthClientSourceAdmin,
+	})
+	require.NoError(t, err)
+
+	goodTokenID := id.Generate()
+	require.NoError(t, st.APITokens().Create(ctx, store.CreateAPITokenParams{
+		Issuance:         store.APITokenIssuanceAuthorizationCode,
+		ID:               goodTokenID,
+		UserID:           userid.MustNew(admin.ID),
+		ClientID:         clientID,
+		InstallationName: "good-laptop",
+		GrantedScopes:    "workspace:read",
+		SecretHash:       []byte("hash-good"),
+	}))
+
+	unreadableTokenID := id.Generate()
+	require.NoError(t, st.TestHelper().WithKeystore(otherKS).APITokens().Create(ctx, store.CreateAPITokenParams{
+		Issuance:         store.APITokenIssuanceAuthorizationCode,
+		ID:               unreadableTokenID,
+		UserID:           userid.MustNew(admin.ID),
+		ClientID:         clientID,
+		InstallationName: "unreadable-laptop",
+		GrantedScopes:    "workspace:read",
+		SecretHash:       []byte("hash-bad"),
+	}))
+
+	tv, err := auth.NewTokenValidator(st, []byte("0123456789abcdef0123456789abcdef"))
+	require.NoError(t, err)
+	closer := &recordingCredentialCloser{}
+	svc := service.NewAppService(
+		st,
+		servicetest.NewSettingsManager(t, st),
+		tv,
+		auth.NewCredentialLifecycleEffects(nil, closer, nil),
+		service.NewMemoryDeviceAuthorizationStore(),
+	)
+
+	adminCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(admin.ID), Username: admin.Username, IsAdmin: true})
+	resp, err := svc.RevokeApp(adminCtx, &leapmuxv1.RevokeAppRequest{ClientId: clientID})
+	require.NoError(t, err, "one undecryptable granted_scopes ciphertext must not block RevokeApp")
+	assert.EqualValues(t, 2, resp.GetRevokedCredentialCount())
+
+	closedIDs := make([]string, 0, 2)
+	for _, ref := range closer.closedBearers() {
+		closedIDs = append(closedIDs, ref.TokenID())
+	}
+	assert.ElementsMatch(t, []string{goodTokenID, unreadableTokenID}, closedIDs)
+}
+
+func TestAppService_UpdateAppNarrowingUsesPolicyGenerationSelectiveTeardown(t *testing.T) {
+	t.Parallel()
+
+	env := setupAppService(t)
+	ctx := context.Background()
+
+	app := env.registerApp(t, env.admin, "narrow-gen-app", func(m *leapmuxv1.RegisterAppRequest) {
+		m.Visibility = leapmuxv1.AppVisibility_APP_VISIBILITY_HUB_WIDE
+		m.Scopes = []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_WORKSPACE_READ, leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE}
+	})
+	clientID := app.GetApp().GetClientId()
+
+	narrowedTokenID := id.Generate()
+	require.NoError(t, env.store.APITokens().Create(ctx, store.CreateAPITokenParams{
+		Issuance:         store.APITokenIssuanceAuthorizationCode,
+		ID:               narrowedTokenID,
+		UserID:           userid.MustNew(env.adminID),
+		ClientID:         clientID,
+		InstallationName: "writer",
+		GrantedScopes:    "workspace:read workspace:write",
+		SecretHash:       []byte("hash-writer"),
+	}))
+	unaffectedTokenID := id.Generate()
+	require.NoError(t, env.store.APITokens().Create(ctx, store.CreateAPITokenParams{
+		Issuance:         store.APITokenIssuanceAuthorizationCode,
+		ID:               unaffectedTokenID,
+		UserID:           userid.MustNew(env.adminID),
+		ClientID:         clientID,
+		InstallationName: "reader",
+		GrantedScopes:    "workspace:read",
+		SecretHash:       []byte("hash-reader"),
+	}))
+
+	_, err := env.client.UpdateApp(authedReq(ctx, &leapmuxv1.UpdateAppRequest{
+		ClientId:      clientID,
+		ReplaceScopes: true,
+		Scopes:        []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_WORKSPACE_READ},
+	}, env.admin))
+	require.NoError(t, err)
+
+	narrowedCalls := env.closer.closedBearersByPolicyGeneration()
+	require.Len(t, narrowedCalls, 1, "UpdateApp narrowing must use policy-generation-selective teardown for affected tokens")
+	assert.Equal(t, auth.NewBearerRef(auth.BearerKindAPI, narrowedTokenID), narrowedCalls[0].ref)
+	assert.Equal(t, int64(1), narrowedCalls[0].policyGeneration)
+	assert.Equal(t, []auth.BearerRef{auth.NewBearerRef(auth.BearerKindAPI, narrowedTokenID)}, env.closer.closedBearers(),
+		"unaffected read-only tokens must not have channels closed")
 }

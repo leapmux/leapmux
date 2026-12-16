@@ -59,7 +59,7 @@ type delegationCacheKey struct {
 // DelegationScopeCache memoizes ResolveDelegationWorkerScope by minting
 // worker.
 //
-// SubmitOps is the hottest delegation-bearer RPC -- an agent session submits
+// ExecuteLayoutCommands is the hottest delegation-bearer RPC -- an agent session submits
 // presence/cursor/tile batches continuously -- and every call re-resolved the
 // scope with a Workers().GetByID round trip; concurrent submits from one agent
 // stampeded identical lookups. The scope is cached by (minter, bearer-user):
@@ -79,7 +79,7 @@ type delegationCacheKey struct {
 //   - The worker-deregistration path calls EvictWorker synchronously, so the
 //     operator's one containment action against a compromised worker --
 //     deregistering it -- still strips its outstanding tokens' cross-worker
-//     reach on the very next SubmitOps, not a TTL later.
+//     reach on the very next ExecuteLayoutCommands, not a TTL later.
 //   - The TTL is the backstop for mutations that bypass that path (the
 //     user-delete cascade that soft-deletes workers -- moot in practice, since
 //     a deleted user's bearer already fails validation at the interceptor --
@@ -168,7 +168,7 @@ func (c *DelegationScopeCache) Resolve(ctx context.Context, user *UserInfo) (Del
 		// RETURNED to this caller -- its request was already in flight when the
 		// eviction landed, the inherent TOCTOU window the interceptor also accepts
 		// -- but every LATER Resolve is now a miss that re-reads the current row, so
-		// deregistration strips cross-worker reach on the very next SubmitOps rather
+		// deregistration strips cross-worker reach on the very next ExecuteLayoutCommands rather
 		// than a TTL later.
 		if c.evictGen.Load() == gen {
 			c.entries[key] = delegationScopeEntry{scope: scope, cachedAt: c.now()}

@@ -100,12 +100,12 @@ func TestOAuthClientStore_WritesRefuseAnUnmintedCaller(t *testing.T) {
 	st := hubtestutil.OpenTestStore(t)
 
 	var zero userid.UserID
-	_, err := st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+	_, _, err := st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
 		ClientID: oauthapp.ControlCLIClientID, CallerUserID: zero, CallerIsAdmin: true,
 	})
 	assert.ErrorIs(t, err, store.ErrInvalidArgument)
 
-	_, err = st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+	_, _, err = st.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 		ClientID: oauthapp.ControlCLIClientID, CallerUserID: zero, CallerIsAdmin: true,
 	})
 	assert.ErrorIs(t, err, store.ErrInvalidArgument)

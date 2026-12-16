@@ -173,7 +173,7 @@ func TestApproveAutoReviewDenial_RecordsTheApprovalOnce(t *testing.T) {
 	svc, d, watch := setupTestService(t)
 	approver := &autoReviewApproverAgent{}
 	messageID := startAutoReviewAgent(t, svc, approver)
-	registerAgentWatch(svc, "test-ch", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, watch)
+	registerAgentWatch(svc, "test-ch", "agent-1", watch)
 
 	w := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceApproveAutoReviewDenialProcedure, approveRequest(messageID, "review-1"), w)

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
-	gendb "github.com/leapmux/leapmux/internal/hub/store/sqlite/generated/db"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 )
 
@@ -17,6 +16,10 @@ var _ store.CleanupStore = (*cleanupStore)(nil)
 
 func (s *cleanupStore) HardDeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error) {
 	return s.conn.rowsAffected(s.conn.q.DeleteExpiredUserSessions(ctx, sqltime.NewSQLiteTime(now)))
+}
+
+func (s *cleanupStore) ExpirePinReservations(ctx context.Context, cutoffMS int64) (int64, error) {
+	return s.conn.rowsAffected(s.conn.q.ExpirePinReservations(ctx, cutoffMS))
 }
 
 func (s *cleanupStore) HardDeleteWorkspacesBefore(ctx context.Context, cutoff time.Time) (int64, error) {
@@ -32,10 +35,7 @@ func (s *cleanupStore) HardDeleteExpiredRegistrationKeysBefore(ctx context.Conte
 }
 
 func (s *cleanupStore) ClearStalePendingEmails(ctx context.Context, cutoff time.Time) (int64, error) {
-	return s.conn.rowsAffected(s.conn.q.ClearStalePendingEmails(ctx, gendb.ClearStalePendingEmailsParams{
-		Cutoff:         sqltime.SQLiteNullTimeOf(cutoff),
-		CodelessCutoff: sqltime.NewSQLiteTime(cutoff),
-	}))
+	return s.conn.rowsAffected(s.conn.q.ClearStalePendingEmails(ctx, sqltime.SQLiteNullTimeOf(cutoff)))
 }
 
 func (s *cleanupStore) HardDeleteUsersBefore(ctx context.Context, cutoff time.Time) (int64, error) {
@@ -62,8 +62,8 @@ func (s *cleanupStore) DeleteExpiredDelegationTokensBefore(ctx context.Context, 
 	return s.conn.rowsAffected(s.conn.q.DeleteExpiredDelegationTokensBefore(ctx, sqltime.NewSQLiteTime(now)))
 }
 
-func (s *cleanupStore) DeleteExpiredAltchaSalts(ctx context.Context) (int64, error) {
-	rows, err := s.conn.q.DeleteExpiredAltchaSalts(ctx, sqltime.NewSQLiteTime(time.Now().UTC()))
+func (s *cleanupStore) DeleteExpiredAltchaSalts(ctx context.Context, now time.Time) (int64, error) {
+	rows, err := s.conn.q.DeleteExpiredAltchaSalts(ctx, sqltime.NewSQLiteTime(now))
 	if err != nil {
 		return 0, s.conn.queryError(err)
 	}
@@ -77,10 +77,6 @@ func (s *cleanupStore) CompactPublishedRevocationEvents(
 	return newRevocationEventStore(s.conn).CompactPublished(ctx, p.Cutoff)
 }
 
-// DeleteUserOpBatchesBeforePhysical is the retention backstop for CRDT
-// op batches -- see the query's own doc for why the HLC-based compaction tick
-// cannot drain a dormant account, and why the cutoff is an HLC physical rather
-// than a wall-clock time.
-func (s *cleanupStore) DeleteUserOpBatchesBeforePhysical(ctx context.Context, cutoffPhysicalMs int64) (int64, error) {
-	return s.conn.rowsAffected(s.conn.q.DeleteUserOpBatchesBeforePhysical(ctx, cutoffPhysicalMs))
+func (s *cleanupStore) DeleteExpiredCommandReceipts(ctx context.Context, before time.Time) (int64, error) {
+	return s.conn.rowsAffected(s.conn.q.DeleteExpiredCommandReceipts(ctx, sqltime.NewSQLiteTime(before)))
 }

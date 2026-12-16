@@ -14,10 +14,10 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -54,18 +54,24 @@ func TestWorkspaceServiceDeleteWorkspaceFansOutToOwnersWorkersOnly(t *testing.T)
 	// workspace key refuses a row whose user does not own its workspace.
 	strangerWorkspaceID := storetest.SeedWorkspace(t, st, stranger.ID, "stranger's")
 
-	require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, store.UpsertTabParams{
-		UserID: userid.MustNew(owner.ID), WorkspaceID: workspaceID, WorkerID: ownerWorker.ID,
-		TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "tab-owner", TileID: "tile", Position: "a0",
-		Rendered: false,
+	require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+		UserID: userid.MustNew(owner.ID), NodeID: "tile-owner", WorkspaceID: workspaceID,
+		Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
 	}))
-	require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, store.UpsertTabParams{
+	require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+		UserID: userid.MustNew(owner.ID), WorkspaceID: workspaceID, WorkerID: ownerWorker.ID,
+		TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "tab-owner", TileID: "tile-owner", Position: "a0",
+	}))
+	require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+		UserID: userid.MustNew(stranger.ID), NodeID: "tile-stranger", WorkspaceID: strangerWorkspaceID,
+		Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	}))
+	require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
 		UserID: userid.MustNew(stranger.ID), WorkspaceID: strangerWorkspaceID, WorkerID: strangerWorker.ID,
-		TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "tab-stranger", TileID: "tile", Position: "a1",
-		Rendered: false,
+		TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "tab-stranger", TileID: "tile-stranger", Position: "a1",
 	}))
 
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(owner.ID)})
 	resp, err := svc.DeleteWorkspace(authCtx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: workspaceID})
 	require.NoError(t, err)
@@ -92,7 +98,7 @@ func TestWorkspaceService_GetWorkspace_ReportsCreatedAtAsAnInstant(t *testing.T)
 	row, err := st.Workspaces().GetByID(context.Background(), wsID)
 	require.NoError(t, err)
 
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(owner.ID)})
 	got, err := svc.GetWorkspace(ctx, &leapmuxv1.GetWorkspaceRequest{WorkspaceId: wsID})
 	require.NoError(t, err)
@@ -122,7 +128,7 @@ func TestWorkspaceService_ListWorkspaces_DelegationSeesTheOwnersWorkspaces(t *te
 	other := storetest.SeedUser(t, st, "bob")
 	storetest.SeedWorkspace(t, st, other.ID, "Other")
 
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	ctx := auth.WithUser(context.Background(), &auth.UserInfo{
 		ID:         userid.MustNew(user.ID),
 		Credential: auth.DelegationCredential("test-delegation", "worker-mint"),
@@ -146,7 +152,7 @@ func TestWorkspaceService_GetWorkspace_NonOwnerIsDenied(t *testing.T) {
 	other := storetest.SeedUser(t, st, "other")
 	wsID := storetest.SeedWorkspace(t, st, owner.ID, "Owned")
 
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(other.ID)})
 
 	_, err := svc.GetWorkspace(ctx, &leapmuxv1.GetWorkspaceRequest{
@@ -171,42 +177,36 @@ func TestWorkspaceService_LocateTile_FindsByWorkspaceRoot(t *testing.T) {
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "alice")
 	ws := storetest.SeedWorkspace(t, st, user.ID, "WS")
+	uid := userid.MustNew(user.ID)
+	require.NoError(t, st.Layout().UpsertNode(context.Background(), store.UpsertLayoutNodeParams{
+		UserID: uid, NodeID: "root-1", WorkspaceID: ws, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	}))
 
-	env := setupLocateTileEnv(t, user.ID)
-	env.mgr.SeedStateForTest(func(s *leapmuxv1.UserCrdtState) {
-		s.Workspaces[ws] = &leapmuxv1.WorkspaceContentsRecord{WorkspaceId: ws, RootNodeId: "root-1"}
-		s.Nodes["root-1"] = &leapmuxv1.NodeRecord{NodeId: "root-1"}
-	})
-	svc := service.NewWorkspaceService(st, env.registry, nil)
-	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(user.ID)})
+	svc := service.NewWorkspaceService(st, nil)
+	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: uid})
 
 	resp, err := svc.LocateTile(ctx, &leapmuxv1.LocateTileRequest{TileId: "root-1"})
 	require.NoError(t, err)
 	assert.Equal(t, ws, resp.GetWorkspaceId())
 }
 
-// TestWorkspaceService_LocateTile_WalksUpToOwningWorkspace pins the
-// transitive walk: a tile nested under a workspace's root must
-// climb parent_id links until a workspace root matches. Without
-// this coverage a regression that only checked direct membership
-// would silently return NotFound for every non-root tile, which
-// includes every tile in a tiled workspace.
-func TestWorkspaceService_LocateTile_WalksUpToOwningWorkspace(t *testing.T) {
+func TestWorkspaceService_LocateTile_FindsNestedNodeByWorkspaceID(t *testing.T) {
 	t.Parallel()
 
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "alice")
 	ws := storetest.SeedWorkspace(t, st, user.ID, "WS")
+	uid := userid.MustNew(user.ID)
+	for _, n := range []store.UpsertLayoutNodeParams{
+		{UserID: uid, NodeID: "root-1", WorkspaceID: ws, Kind: leapmuxv1.NodeKind_NODE_KIND_SPLIT},
+		{UserID: uid, NodeID: "mid-1", WorkspaceID: ws, Kind: leapmuxv1.NodeKind_NODE_KIND_SPLIT, ParentID: "root-1", Position: "a"},
+		{UserID: uid, NodeID: "leaf-1", WorkspaceID: ws, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF, ParentID: "mid-1", Position: "a"},
+	} {
+		require.NoError(t, st.Layout().UpsertNode(context.Background(), n))
+	}
 
-	env := setupLocateTileEnv(t, user.ID)
-	env.mgr.SeedStateForTest(func(s *leapmuxv1.UserCrdtState) {
-		s.Workspaces[ws] = &leapmuxv1.WorkspaceContentsRecord{WorkspaceId: ws, RootNodeId: "root-1"}
-		s.Nodes["root-1"] = &leapmuxv1.NodeRecord{NodeId: "root-1"}
-		s.Nodes["mid-1"] = &leapmuxv1.NodeRecord{NodeId: "mid-1", ParentId: "root-1"}
-		s.Nodes["leaf-1"] = &leapmuxv1.NodeRecord{NodeId: "leaf-1", ParentId: "mid-1"}
-	})
-	svc := service.NewWorkspaceService(st, env.registry, nil)
-	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(user.ID)})
+	svc := service.NewWorkspaceService(st, nil)
+	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: uid})
 
 	resp, err := svc.LocateTile(ctx, &leapmuxv1.LocateTileRequest{TileId: "leaf-1"})
 	require.NoError(t, err)
@@ -218,8 +218,7 @@ func TestWorkspaceService_LocateTile_RejectsEmptyTileID(t *testing.T) {
 
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "alice")
-	env := setupLocateTileEnv(t, user.ID)
-	svc := service.NewWorkspaceService(st, env.registry, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(user.ID)})
 
 	_, err := svc.LocateTile(ctx, &leapmuxv1.LocateTileRequest{TileId: ""})
@@ -227,17 +226,12 @@ func TestWorkspaceService_LocateTile_RejectsEmptyTileID(t *testing.T) {
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 }
 
-// TestWorkspaceService_LocateTile_NotFoundForUnknownTile covers the
-// "tile id exists in no workspace" case. The walk terminates at a
-// missing parent node and returns "", which the handler surfaces
-// as NotFound.
 func TestWorkspaceService_LocateTile_NotFoundForUnknownTile(t *testing.T) {
 	t.Parallel()
 
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "alice")
-	env := setupLocateTileEnv(t, user.ID)
-	svc := service.NewWorkspaceService(st, env.registry, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(user.ID)})
 
 	_, err := svc.LocateTile(ctx, &leapmuxv1.LocateTileRequest{TileId: "ghost"})
@@ -245,64 +239,19 @@ func TestWorkspaceService_LocateTile_NotFoundForUnknownTile(t *testing.T) {
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 }
 
-// TestWorkspaceService_LocateTile_TransientManagerErrorIsRetryable pins the
-// registry.Get failure case: when the caller's manager cannot be bootstrapped,
-// the caller must get a retryable Internal, not NotFound. NotFound is a
-// permanent answer -- the CLI tile resolver stops looking -- so a DB blip
-// during manager bootstrap would report a tile that exists as gone. Every
-// other LocateTile test goes through setupLocateTileEnv, whose factory always
-// succeeds, so without this test folding the Get failure into the same
-// `return notFound` as an unresolved tile stays green.
-func TestWorkspaceService_LocateTile_TransientManagerErrorIsRetryable(t *testing.T) {
+func TestWorkspaceService_LocateTile_TransientStoreErrorIsRetryable(t *testing.T) {
 	t.Parallel()
 
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "alice")
 
-	// The only candidate (the caller's own user) fails to bootstrap transiently.
-	registry := crdt.NewRegistry(func(context.Context, userid.UserID) (*crdt.Manager, error) {
-		return nil, errors.New("transient bootstrap failure")
-	}, nil, crdt.WithManagerIdleTTL(0))
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-
-	svc := service.NewWorkspaceService(st, registry, nil)
+	svc := service.NewWorkspaceService(archiveFailureStore{Store: st, failTabs: true}, nil)
 	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(user.ID)})
 
 	_, err := svc.LocateTile(ctx, &leapmuxv1.LocateTileRequest{TileId: "missing"})
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeInternal, connect.CodeOf(err),
-		"an unresolved tile plus a transient manager failure must be retryable Internal, not NotFound")
-}
-
-// locateTileEnv bundles a registry-backed manager so each LocateTile
-// test can seed the in-memory state via SeedStateForTest without
-// driving real lifecycle events through the journal.
-type locateTileEnv struct {
-	mgr      *crdt.Manager
-	registry *crdt.Registry
-}
-
-func setupLocateTileEnv(t *testing.T, userID string) *locateTileEnv {
-	t.Helper()
-	j := newMemJournal()
-	var (
-		once sync.Once
-		mgr  *crdt.Manager
-	)
-	registry := crdt.NewRegistry(func(ctx context.Context, want userid.UserID) (*crdt.Manager, error) {
-		if want.String() != userID {
-			return nil, errors.New("unexpected user")
-		}
-		once.Do(func() {
-			mgr = crdt.NewManager(userid.MustNew(userID), j, allowAllAuth{}, nil, time.Now)
-			require.NoError(t, mgr.Bootstrap(ctx))
-		})
-		return mgr, nil
-	}, nil)
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
-	_, err := registry.Get(context.Background(), userID)
-	require.NoError(t, err)
-	return &locateTileEnv{mgr: mgr, registry: registry}
+		"a transient layout store failure must be retryable Internal, not NotFound")
 }
 
 // --- RenameWorkspace ---
@@ -396,14 +345,20 @@ func newMoveWorkspaceEnv(t *testing.T, username string) moveWorkspaceEnv {
 	workerA := storetest.SeedWorker(t, st, user.ID)
 	workerB := storetest.SeedWorker(t, st, user.ID)
 	env.workerA, env.workerB = workerA.ID, workerB.ID
-	for _, tab := range []store.UpsertTabParams{
-		{UserID: owner, WorkspaceID: env.workspaceID, WorkerID: workerA.ID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "agent-a", TileID: "tile-a", Position: "a", Rendered: false},
-		{UserID: owner, WorkspaceID: env.workspaceID, WorkerID: workerA.ID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabID: "file-a", TileID: "tile-a", Position: "b", Rendered: false},
-		{UserID: owner, WorkspaceID: env.workspaceID, WorkerID: workerB.ID, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabID: "terminal-b", TileID: "tile-b", Position: "c", Rendered: false},
-	} {
-		require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, tab))
+	for _, tileID := range []string{"tile-a", "tile-b"} {
+		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: owner, NodeID: tileID, WorkspaceID: env.workspaceID,
+			Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}))
 	}
-	env.svc = service.NewWorkspaceService(st, nil, env.nudges)
+	for _, tab := range []store.UpsertLayoutTabParams{
+		{UserID: owner, WorkspaceID: env.workspaceID, WorkerID: workerA.ID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "agent-a", TileID: "tile-a", Position: "a"},
+		{UserID: owner, WorkspaceID: env.workspaceID, WorkerID: workerA.ID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabID: "file-a", TileID: "tile-a", Position: "b"},
+		{UserID: owner, WorkspaceID: env.workspaceID, WorkerID: workerB.ID, TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabID: "terminal-b", TileID: "tile-b", Position: "c"},
+	} {
+		require.NoError(t, st.Layout().UpsertTab(ctx, tab))
+	}
+	env.svc = service.NewWorkspaceService(st, env.nudges)
 	return env
 }
 
@@ -501,7 +456,7 @@ func TestWorkspaceService_MoveWorkspace_SameSideSetsThePositionAndNudgesNobody(t
 func TestWorkspaceService_MoveWorkspace_SameSideReadsNoTabs(t *testing.T) {
 	t.Parallel()
 	env := newMoveWorkspaceEnv(t, "move-same-side-no-read")
-	svc := service.NewWorkspaceService(archiveFailureStore{Store: env.st, failTabs: true}, nil, env.nudges)
+	svc := service.NewWorkspaceService(archiveFailureStore{Store: env.st, failTabs: true}, env.nudges)
 
 	_, err := svc.MoveWorkspace(env.ownerCtx(), &leapmuxv1.MoveWorkspaceRequest{
 		WorkspaceId: env.workspaceID, SectionId: env.customID, Position: "q", ExpectedArchiveState: expectActive,
@@ -642,7 +597,7 @@ func TestWorkspaceService_MoveWorkspace_ConcurrentMovesGetDistinctRanks(t *testi
 	inProgressID := sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
 	archivedID := sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED)
 
-	svc := service.NewWorkspaceService(st, nil, &nudgeRecorder{})
+	svc := service.NewWorkspaceService(st, &nudgeRecorder{})
 	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
 
 	// Every workspace here moves into an EMPTY destination, so all three read
@@ -686,7 +641,7 @@ func TestWorkspaceService_MoveWorkspace_RefusesForeignWorkspace(t *testing.T) {
 	owner := seedUserWithSections(t, st, "archive-owner")
 	stranger := seedUserWithSections(t, st, "archive-stranger")
 	workspaceID := storetest.SeedWorkspace(t, st, owner.ID, "owned")
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew(stranger.ID)})
 
 	_, err := svc.MoveWorkspace(ctx, &leapmuxv1.MoveWorkspaceRequest{
@@ -714,8 +669,8 @@ func (s archiveFailureStore) WorkspaceSectionItems() store.WorkspaceSectionItemS
 	return archiveFailureSectionItems{WorkspaceSectionItemStore: s.Store.WorkspaceSectionItems(), fail: s.failMove}
 }
 
-func (s archiveFailureStore) WorkspaceTabIndex() store.WorkspaceTabIndexStore {
-	return archiveFailureTabIndex{WorkspaceTabIndexStore: s.Store.WorkspaceTabIndex(), fail: s.failTabs}
+func (s archiveFailureStore) Layout() store.LayoutStore {
+	return archiveFailureLayout{LayoutStore: s.Store.Layout(), fail: s.failTabs}
 }
 
 type archiveFailureSectionItems struct {
@@ -730,16 +685,23 @@ func (s archiveFailureSectionItems) Set(ctx context.Context, p store.SetWorkspac
 	return s.WorkspaceSectionItemStore.Set(ctx, p)
 }
 
-type archiveFailureTabIndex struct {
-	store.WorkspaceTabIndexStore
+type archiveFailureLayout struct {
+	store.LayoutStore
 	fail bool
 }
 
-func (s archiveFailureTabIndex) ListOwnedTabsByWorkspace(ctx context.Context, p store.ListOwnedTabsByWorkspaceParams) ([]store.OwnedTabRef, error) {
+func (s archiveFailureLayout) ListTabsByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) ([]store.LayoutTab, error) {
 	if s.fail {
 		return nil, errors.New("forced tab read failure")
 	}
-	return s.WorkspaceTabIndexStore.ListOwnedTabsByWorkspace(ctx, p)
+	return s.LayoutStore.ListTabsByWorkspace(ctx, userID, workspaceID)
+}
+
+func (s archiveFailureLayout) LocateTile(ctx context.Context, userID userid.UserID, tileID string) (*store.LayoutNode, error) {
+	if s.fail {
+		return nil, errors.New("forced tile read failure")
+	}
+	return s.LayoutStore.LocateTile(ctx, userID, tileID)
 }
 
 func TestWorkspaceService_MoveWorkspace_RollsBackTransactionFailures(t *testing.T) {
@@ -764,7 +726,7 @@ func TestWorkspaceService_MoveWorkspace_RollsBackTransactionFailures(t *testing.
 			nudges := &nudgeRecorder{}
 			svc := service.NewWorkspaceService(archiveFailureStore{
 				Store: base, failMove: testCase.failMove, failTabs: testCase.failTabs,
-			}, nil, nudges)
+			}, nudges)
 			ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: owner})
 
 			_, err := svc.MoveWorkspace(ctx, &leapmuxv1.MoveWorkspaceRequest{
@@ -794,7 +756,7 @@ func TestWorkspaceService_RenameWorkspace_RenamesALiveWorkspace(t *testing.T) {
 	placeWorkspaceInSection(t, st, user.ID, workspaceID,
 		sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS))
 
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(user.ID)})
 	_, err := svc.RenameWorkspace(authCtx, &leapmuxv1.RenameWorkspaceRequest{
 		WorkspaceId: workspaceID,
@@ -818,7 +780,7 @@ func TestWorkspaceService_RenameWorkspace_RenamesAnUnplacedWorkspace(t *testing.
 	user := seedUserWithSections(t, st, "rename-unplaced")
 	workspaceID := storetest.SeedWorkspace(t, st, user.ID, "before")
 
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(user.ID)})
 	_, err := svc.RenameWorkspace(authCtx, &leapmuxv1.RenameWorkspaceRequest{
 		WorkspaceId: workspaceID,
@@ -841,7 +803,7 @@ func TestWorkspaceService_RenameWorkspace_RefusesArchived(t *testing.T) {
 	placeWorkspaceInSection(t, st, user.ID, workspaceID,
 		sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED))
 
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(user.ID)})
 	_, err := svc.RenameWorkspace(authCtx, &leapmuxv1.RenameWorkspaceRequest{
 		WorkspaceId: workspaceID,
@@ -875,7 +837,7 @@ func TestWorkspaceService_RenameWorkspace_AllowedAgainAfterUnarchive(t *testing.
 	placeWorkspaceInSection(t, st, user.ID, workspaceID,
 		sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS))
 
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(user.ID)})
 	_, err := svc.RenameWorkspace(authCtx, &leapmuxv1.RenameWorkspaceRequest{
 		WorkspaceId: workspaceID,
@@ -909,7 +871,7 @@ func TestWorkspaceService_RenameWorkspace_AnotherUserCannotArchiveTheWorkspace(t
 		Position:    "n",
 	}), "a placement of another user's workspace must not be storable")
 
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(owner.ID)})
 	_, err := svc.RenameWorkspace(authCtx, &leapmuxv1.RenameWorkspaceRequest{
 		WorkspaceId: workspaceID,
@@ -933,7 +895,7 @@ func TestWorkspaceService_DeleteWorkspace_StillWorksOnAnArchivedWorkspace(t *tes
 	placeWorkspaceInSection(t, st, user.ID, workspaceID,
 		sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED))
 
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	authCtx := auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(user.ID)})
 	_, err := svc.DeleteWorkspace(authCtx, &leapmuxv1.DeleteWorkspaceRequest{
 		WorkspaceId: workspaceID,
@@ -972,7 +934,7 @@ func TestWorkspaceDeletionRevokesAViewerOmittedFromTheTabIndex(t *testing.T) {
 	}))
 
 	nudge := &nudgeRecorder{}
-	svc := service.NewWorkspaceService(st, nil, nudge)
+	svc := service.NewWorkspaceService(st, nudge)
 	response, err := svc.DeleteWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: owner}), &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: workspace})
 	require.NoError(t, err)
 	require.Empty(t, response.GetWorkerTabs())
@@ -992,7 +954,7 @@ func TestDeleteWorkspaceRefusesZeroAndForeignCallers(t *testing.T) {
 	owner := storetest.SeedUser(t, st, "delete-guard-owner")
 	stranger := storetest.SeedUser(t, st, "delete-guard-stranger")
 	workspaceID := storetest.SeedWorkspace(t, st, owner.ID, "guarded")
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 
 	for _, caller := range []userid.UserID{{}, userid.MustNew(stranger.ID)} {
 		_, err := svc.DeleteWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: caller}), &leapmuxv1.DeleteWorkspaceRequest{
@@ -1018,7 +980,7 @@ func TestWorkspaceServiceRetryLostCreateReply(t *testing.T) {
 	st := hubtestutil.OpenTestStore(t)
 	owner := storetest.SeedUser(t, st, "retry-owner")
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: userid.MustNew(owner.ID)})
-	svc := service.NewWorkspaceService(st, nil, nil)
+	svc := service.NewWorkspaceService(st, nil)
 	req := &leapmuxv1.CreateWorkspaceRequest{Title: "Retry", RequestId: id.Generate()}
 	_, err := svc.CreateWorkspace(ctx, req)
 	require.NoError(t, err)
@@ -1040,8 +1002,7 @@ func TestWorkspaceCreationReceipt(t *testing.T) {
 	t.Parallel()
 	e := newMoveWorkspaceEnv(t, "creation")
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: e.owner})
-	registry := newLayoutTestRegistry(t, e.st, nil)
-	svc := service.NewWorkspaceService(e.st, registry, nil)
+	svc := service.NewWorkspaceService(e.st, nil)
 	req := &leapmuxv1.CreateWorkspaceRequest{Title: "  First  ", RequestId: id.Generate(), SectionId: e.customID}
 	type result struct {
 		response *leapmuxv1.CreateWorkspaceResponse
@@ -1070,19 +1031,16 @@ func TestWorkspaceCreationReceipt(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, e.customID, item.SectionID)
 	assert.NotEmpty(t, item.Position)
-	mgr, err := registry.Get(ctx, e.owner.String())
+
+	wsRow, err := e.st.Workspaces().GetByID(ctx, ws)
 	require.NoError(t, err)
-	var roots []string
-	for range 2 {
-		state, unsub := mgr.Subscribe(&crdt.Subscriber{UserID: e.owner.String(), Send: func(*crdt.MarshaledEvent) error { return nil }})
-		unsub()
-		root := state.GetWorkspaces()[ws].GetRootNodeId()
-		require.NotEmpty(t, root)
-		require.Contains(t, state.GetNodes(), root)
-		require.Empty(t, state.GetTabs())
-		roots = append(roots, root)
-	}
-	require.Equal(t, roots[0], roots[1])
+	require.NotEmpty(t, wsRow.RootNodeID)
+	nodes, err := e.st.Layout().ListNodesByWorkspaces(ctx, e.owner, []string{ws})
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	assert.Equal(t, wsRow.RootNodeID, nodes[0].NodeID)
+	assert.Equal(t, leapmuxv1.NodeKind_NODE_KIND_LEAF, nodes[0].Kind)
+
 	_, err = svc.RenameWorkspace(ctx, &leapmuxv1.RenameWorkspaceRequest{WorkspaceId: ws, Title: "Later"})
 	require.NoError(t, err)
 	placeWorkspaceInSection(t, e.st, e.owner.String(), ws, e.inProgressID)
@@ -1114,7 +1072,7 @@ func TestWorkspaceCreationReceipt(t *testing.T) {
 	}
 }
 
-func TestWorkspaceCreationRefusalAndReplayAfterFailedDrain(t *testing.T) {
+func TestWorkspaceCreationRefusalAndAtomicRootCreation(t *testing.T) {
 	t.Parallel()
 	e := newMoveWorkspaceEnv(t, "refusal")
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: e.owner})
@@ -1134,8 +1092,8 @@ func TestWorkspaceCreationRefusalAndReplayAfterFailedDrain(t *testing.T) {
 		_, err := e.svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{Title: tc.title, SectionId: tc.section, RequestId: tc.request})
 		require.Equal(t, tc.code, connect.CodeOf(err))
 	}
-	req := &leapmuxv1.CreateWorkspaceRequest{Title: "Delayed", RequestId: id.Generate(), SectionId: e.inProgressID}
-	failed := service.NewWorkspaceService(archiveFailureStore{Store: e.st, failMove: true}, nil, nil)
+	req := &leapmuxv1.CreateWorkspaceRequest{Title: "Atomic", RequestId: id.Generate(), SectionId: e.inProgressID}
+	failed := service.NewWorkspaceService(archiveFailureStore{Store: e.st, failMove: true}, nil)
 	_, err := failed.CreateWorkspace(ctx, req)
 	require.Equal(t, connect.CodeInternal, connect.CodeOf(err))
 	_, err = e.st.Workspaces().WorkspaceCreation(ctx, e.owner, req.RequestId)
@@ -1143,24 +1101,16 @@ func TestWorkspaceCreationRefusalAndReplayAfterFailedDrain(t *testing.T) {
 	list, err := e.svc.ListWorkspaces(ctx, &leapmuxv1.ListWorkspacesRequest{})
 	require.NoError(t, err)
 	require.Len(t, list.GetWorkspaces(), 1)
-	broken := crdt.NewRegistry(func(context.Context, userid.UserID) (*crdt.Manager, error) { return nil, errors.New("no projection") }, nil, crdt.WithLifecycleOutbox(service.NewLifecycleOutboxReader(e.st)))
-	t.Cleanup(func() { broken.Shutdown(2 * time.Second) })
-	created, err := service.NewWorkspaceService(e.st, broken, nil).CreateWorkspace(ctx, req)
+
+	created, err := e.svc.CreateWorkspace(ctx, req)
 	require.NoError(t, err)
 	require.NotEmpty(t, created.GetWorkspaceId())
-	pending, err := service.NewLifecycleOutboxReader(e.st).ListPendingLifecycleOutbox(ctx, e.owner.String())
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
-	registry := newLayoutTestRegistry(t, e.st, nil)
-	retry, err := service.NewWorkspaceService(e.st, registry, nil).CreateWorkspace(ctx, req)
+	retry, err := e.svc.CreateWorkspace(ctx, req)
 	require.NoError(t, err)
 	require.Equal(t, created.GetWorkspaceId(), retry.GetWorkspaceId())
-	mgr, err := registry.Get(ctx, e.owner.String())
+	wsRow, err := e.st.Workspaces().GetByID(ctx, retry.GetWorkspaceId())
 	require.NoError(t, err)
-	require.NotEmpty(t, mgr.State().GetWorkspaces()[retry.GetWorkspaceId()].GetRootNodeId())
-	pending, err = service.NewLifecycleOutboxReader(e.st).ListPendingLifecycleOutbox(ctx, e.owner.String())
-	require.NoError(t, err)
-	require.Empty(t, pending)
+	require.NotEmpty(t, wsRow.RootNodeID)
 }
 
 func TestWorkspaceArchiveEvent(t *testing.T) {
@@ -1168,34 +1118,309 @@ func TestWorkspaceArchiveEvent(t *testing.T) {
 	e := newMoveWorkspaceEnv(t, "event")
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: e.owner})
 	e.workspaceID = storetest.SeedWorkspace(t, e.st, e.owner.String(), "no tabs")
-	registry := newLayoutTestRegistry(t, e.st, nil)
-	subscribe := func(owner, ws string) chan string {
-		mgr, err := registry.Get(ctx, owner)
-		require.NoError(t, err)
-		events := make(chan string, 8)
-		_, unsub := mgr.Subscribe(&crdt.Subscriber{UserID: owner, Filter: crdt.SubscriberFilter{WorkspaceIDs: map[string]bool{ws: true}}, Send: func(frame *crdt.MarshaledEvent) error {
-			if event := frame.Event.GetWorkspaceArchiveChanged(); event != nil {
-				events <- event.GetWorkspaceId()
-			}
-			return nil
-		}})
-		t.Cleanup(unsub)
-		return events
-	}
-	visible := subscribe(e.owner.String(), e.workspaceID)
-	excluded := subscribe(e.owner.String(), "excluded")
-	stranger := subscribe(storetest.SeedUser(t, e.st, "other").ID, e.workspaceID)
-	e.svc = service.NewWorkspaceService(archiveFailureStore{Store: e.st, failTabs: true}, registry, nil)
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	ownerCh, ownerUnsub := broadcaster.Subscribe(ctx, e.owner, false)
+	t.Cleanup(ownerUnsub)
+	strangerID := userid.MustNew(storetest.SeedUser(t, e.st, "other").ID)
+	strangerCh, strangerUnsub := broadcaster.Subscribe(ctx, strangerID, false)
+	t.Cleanup(strangerUnsub)
+
+	e.svc = service.NewWorkspaceService(archiveFailureStore{Store: e.st, failTabs: true}, nil).WithBroadcaster(broadcaster)
 	require.Error(t, e.move(ctx, e.archivedID, "", expectActive))
-	e.svc = service.NewWorkspaceService(e.st, registry, nil)
-	require.NoError(t, e.move(ctx, e.customID, "", expectActive))
-	require.Empty(t, visible)
+	select {
+	case n := <-ownerCh:
+		t.Fatalf("failed move must not publish notification: %+v", n)
+	default:
+	}
+
+	e.svc = service.NewWorkspaceService(e.st, nil).WithBroadcaster(broadcaster)
 	require.NoError(t, e.move(ctx, e.archivedID, "", expectActive))
-	require.Len(t, visible, 1)
-	require.Equal(t, e.workspaceID, <-visible)
+	note := <-ownerCh
+	assert.NotZero(t, note.Domains&syncbus.DomainWorkspaces)
+	assert.NotZero(t, note.Domains&syncbus.DomainSections)
+
 	require.NoError(t, e.move(ctx, e.inProgressID, "", expectArchived))
-	require.Len(t, visible, 1)
-	require.Equal(t, e.workspaceID, <-visible)
-	require.Empty(t, excluded)
-	require.Empty(t, stranger)
+	note = <-ownerCh
+	assert.NotZero(t, note.Domains&syncbus.DomainWorkspaces)
+	assert.NotZero(t, note.Domains&syncbus.DomainSections)
+
+	select {
+	case n := <-strangerCh:
+		t.Fatalf("stranger must not receive owner workspace notifications: %+v", n)
+	default:
+	}
+}
+
+func TestWorkspaceService_AtomicLifecycleAndSoftDeleteCleanup(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	ctx := t.Context()
+
+	user := seedUserWithSections(t, st, "atomic-lifecycle-owner")
+	owner := userid.MustNew(user.ID)
+	inProgressID := sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
+	archivedID := sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED)
+	worker1 := storetest.SeedWorker(t, st, user.ID)
+	worker2 := storetest.SeedWorker(t, st, user.ID)
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	ownerCh, unsub := broadcaster.Subscribe(ctx, owner, false)
+	t.Cleanup(unsub)
+
+	nudge := &nudgeRecorder{}
+	svc := service.NewWorkspaceService(st, nudge).WithBroadcaster(broadcaster)
+	ownerCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
+
+	// CreateWorkspace with idempotent request_id seeds root LEAF atomically.
+	createReq := &leapmuxv1.CreateWorkspaceRequest{
+		Title:     "Primary",
+		SectionId: inProgressID,
+		RequestId: id.Generate(),
+	}
+	created, err := svc.CreateWorkspace(ownerCtx, createReq)
+	require.NoError(t, err)
+	wsID := created.GetWorkspaceId()
+	require.NotEmpty(t, wsID)
+
+	replayed, err := svc.CreateWorkspace(ownerCtx, createReq)
+	require.NoError(t, err)
+	assert.Equal(t, wsID, replayed.GetWorkspaceId())
+
+	wsRow, err := st.Workspaces().GetByID(ctx, wsID)
+	require.NoError(t, err)
+	require.NotEmpty(t, wsRow.RootNodeID)
+	rootNode, err := st.Layout().GetNode(ctx, owner, wsRow.RootNodeID)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.NodeKind_NODE_KIND_LEAF, rootNode.Kind)
+	assert.Equal(t, wsID, rootNode.WorkspaceID)
+
+	createNote := <-ownerCh
+	assert.NotZero(t, createNote.Domains&syncbus.DomainWorkspaces)
+	assert.NotZero(t, createNote.Domains&syncbus.DomainLayout)
+	assert.NotZero(t, createNote.Domains&syncbus.DomainLayoutJournal)
+
+	// RenameWorkspace succeeds on active workspace and emits DomainLayoutJournal.
+	_, err = svc.RenameWorkspace(ownerCtx, &leapmuxv1.RenameWorkspaceRequest{
+		WorkspaceId: wsID,
+		Title:       "Primary Renamed",
+	})
+	require.NoError(t, err)
+	renameNote := <-ownerCh
+	assert.NotZero(t, renameNote.Domains&syncbus.DomainWorkspaces)
+	assert.NotZero(t, renameNote.Domains&syncbus.DomainLayoutJournal)
+
+	// MoveWorkspace rejects stale expected_archive_state, succeeds with matching state.
+	_, err = svc.MoveWorkspace(ownerCtx, &leapmuxv1.MoveWorkspaceRequest{
+		WorkspaceId:          wsID,
+		SectionId:            archivedID,
+		ExpectedArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED,
+	})
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	_, err = svc.MoveWorkspace(ownerCtx, &leapmuxv1.MoveWorkspaceRequest{
+		WorkspaceId:          wsID,
+		SectionId:            archivedID,
+		ExpectedArchiveState: leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE,
+	})
+	require.NoError(t, err)
+	<-ownerCh
+
+	// RenameWorkspace refuses archived workspace.
+	_, err = svc.RenameWorkspace(ownerCtx, &leapmuxv1.RenameWorkspaceRequest{
+		WorkspaceId: wsID,
+		Title:       "Should Fail",
+	})
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
+	// Create a sibling workspace with rows in all four layout tables to verify
+	// DeleteWorkspace does not delete rows belonging to other workspaces.
+	siblingResp, err := svc.CreateWorkspace(ownerCtx, &leapmuxv1.CreateWorkspaceRequest{
+		Title:     "Sibling",
+		SectionId: inProgressID,
+	})
+	require.NoError(t, err)
+	siblingWSID := siblingResp.GetWorkspaceId()
+	siblingRow, err := st.Workspaces().GetByID(ctx, siblingWSID)
+	require.NoError(t, err)
+	<-ownerCh
+
+	// Seed live layout_nodes, layout_floating_windows, layout_tabs,
+	// workspace_checkout_pins, and artifact_viewer_lifetimes for wsID and sibling.
+	splitDir := leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL
+	ratios := "[0.5,0.5]"
+	leftTileID := id.Generate()
+	rightTileID := id.Generate()
+	floatRootID := id.Generate()
+	floatWinID := id.Generate()
+	agentTabID := id.Generate()
+	termTabID := id.Generate()
+	artTabID := id.Generate()
+	nativeTabID := id.Generate()
+	pinID := id.Generate()
+
+	sibFloatRootID := id.Generate()
+	sibFloatWinID := id.Generate()
+	sibTabID := id.Generate()
+	sibPinID := id.Generate()
+
+	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
+		// Primary workspace nodes: root SPLIT -> leftTile + rightTile, plus floating root LEAF.
+		if err := tx.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: owner, NodeID: wsRow.RootNodeID, WorkspaceID: wsID,
+			Kind: leapmuxv1.NodeKind_NODE_KIND_SPLIT, Direction: &splitDir, RatiosJSON: &ratios,
+		}); err != nil {
+			return err
+		}
+		for _, child := range []struct{ id, pos string }{{leftTileID, "a"}, {rightTileID, "b"}} {
+			if err := tx.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+				UserID: owner, NodeID: child.id, WorkspaceID: wsID,
+				Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF, ParentID: wsRow.RootNodeID, Position: child.pos,
+			}); err != nil {
+				return err
+			}
+		}
+		if err := tx.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: owner, NodeID: floatRootID, WorkspaceID: wsID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertFloatingWindow(ctx, store.UpsertLayoutFloatingWindowParams{
+			UserID: owner, WindowID: floatWinID, WorkspaceID: wsID, RootNodeID: floatRootID,
+			X: 10, Y: 20, Width: 640, Height: 420, Opacity: 1.0,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: owner, TabID: agentTabID, WorkspaceID: wsID, TileID: leftTileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: worker1.ID, Position: "a", UpdatedRev: 1,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: owner, TabID: termTabID, WorkspaceID: wsID, TileID: floatRootID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: worker2.ID, Position: "a", UpdatedRev: 1,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: owner, TabID: artTabID, WorkspaceID: wsID, TileID: rightTileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, WorkerID: worker2.ID, Position: "a", UpdatedRev: 1,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertNativeAgentLineage(ctx, store.UpsertNativeAgentLineageParams{
+			UserID: owner, TabID: nativeTabID, WorkerID: worker1.ID, RootAgentID: agentTabID,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: owner, TabID: nativeTabID, WorkspaceID: wsID, TileID: leftTileID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, WorkerID: worker1.ID, Position: "b", UpdatedRev: 1,
+		}); err != nil {
+			return err
+		}
+		if err := tx.ArtifactViewerLifetimes().Create(ctx, owner, store.ArtifactViewerLifetime{
+			TabID: artTabID, WorkerID: worker2.ID, WorkspaceID: wsID,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertCheckoutPin(ctx, store.UpsertCheckoutPinParams{
+			UserID: owner, WorkspaceID: wsID, PinID: pinID, WorkerID: worker1.ID, CreatedAt: time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
+
+		// Sibling workspace rows that must survive wsID deletion untouched.
+		if err := tx.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: owner, NodeID: sibFloatRootID, WorkspaceID: siblingWSID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertFloatingWindow(ctx, store.UpsertLayoutFloatingWindowParams{
+			UserID: owner, WindowID: sibFloatWinID, WorkspaceID: siblingWSID, RootNodeID: sibFloatRootID,
+			X: 0, Y: 0, Width: 500, Height: 400, Opacity: 1.0,
+		}); err != nil {
+			return err
+		}
+		if err := tx.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: owner, TabID: sibTabID, WorkspaceID: siblingWSID, TileID: siblingRow.RootNodeID,
+			TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, WorkerID: worker1.ID, Position: "a", UpdatedRev: 1,
+		}); err != nil {
+			return err
+		}
+		return tx.Layout().UpsertCheckoutPin(ctx, store.UpsertCheckoutPinParams{
+			UserID: owner, WorkspaceID: siblingWSID, PinID: sibPinID, WorkerID: worker1.ID, CreatedAt: time.Now().UTC(),
+		})
+	}))
+
+	// DeleteWorkspace atomically returns worker_tabs, revokes
+	// artifact_viewer_lifetimes, sets deleted_at, and deletes all child
+	// rows from all four normalized layout tables.
+	delResp, err := svc.DeleteWorkspace(ownerCtx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: wsID})
+	require.NoError(t, err)
+
+	// Collect returned worker_tabs by worker_id and verify native subagent tab is excluded.
+	gotTabsByWorker := make(map[string]map[string]leapmuxv1.TabType)
+	for _, wt := range delResp.GetWorkerTabs() {
+		tabs := make(map[string]leapmuxv1.TabType, len(wt.GetTabs()))
+		for _, tab := range wt.GetTabs() {
+			tabs[tab.GetTabId()] = tab.GetTabType()
+		}
+		gotTabsByWorker[wt.GetWorkerId()] = tabs
+	}
+	assert.Equal(t, map[string]map[string]leapmuxv1.TabType{
+		worker1.ID: {agentTabID: leapmuxv1.TabType_TAB_TYPE_AGENT},
+		worker2.ID: {
+			termTabID: leapmuxv1.TabType_TAB_TYPE_TERMINAL,
+			artTabID:  leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+		},
+	}, gotTabsByWorker)
+
+	// Workspace row is soft-deleted (deleted_at set) and section item removed.
+	_, err = st.Workspaces().GetByID(ctx, wsID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	deletedRow, err := st.Workspaces().GetByIDIncludeDeleted(ctx, wsID)
+	require.NoError(t, err)
+	require.NotNil(t, deletedRow.DeletedAt)
+	_, err = st.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{UserID: owner, WorkspaceID: wsID})
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	// Artifact viewer lifetime revoked and both workers nudged.
+	revoked, err := st.ArtifactViewerLifetimes().ListRevoked(ctx, owner, worker2.ID, []string{artTabID})
+	require.NoError(t, err)
+	assert.Equal(t, []string{artTabID}, revoked)
+	assert.ElementsMatch(t, []string{worker1.ID, worker2.ID}, nudge.snapshot())
+
+	// All four normalized layout tables must have zero rows left for wsID.
+	pins, err := st.Layout().ListCheckoutPinsByWorkspace(ctx, owner, wsID)
+	require.NoError(t, err)
+	assert.Empty(t, pins, "workspace_checkout_pins must be explicitly deleted on soft-delete")
+
+	tabs, err := st.Layout().ListTabsByWorkspace(ctx, owner, wsID)
+	require.NoError(t, err)
+	assert.Empty(t, tabs, "layout_tabs must be explicitly deleted on soft-delete")
+
+	floating, err := st.Layout().ListFloatingWindowsByWorkspace(ctx, owner, wsID)
+	require.NoError(t, err)
+	assert.Empty(t, floating, "layout_floating_windows must be explicitly deleted on soft-delete")
+
+	nodes, err := st.Layout().ListNodesByWorkspace(ctx, owner, wsID)
+	require.NoError(t, err)
+	assert.Empty(t, nodes, "layout_nodes must be explicitly deleted on soft-delete")
+
+	// Sibling workspace's layout rows remain untouched.
+	sibPins, err := st.Layout().ListCheckoutPinsByWorkspace(ctx, owner, siblingWSID)
+	require.NoError(t, err)
+	assert.Len(t, sibPins, 1)
+	sibTabs, err := st.Layout().ListTabsByWorkspace(ctx, owner, siblingWSID)
+	require.NoError(t, err)
+	assert.Len(t, sibTabs, 1)
+	sibFloating, err := st.Layout().ListFloatingWindowsByWorkspace(ctx, owner, siblingWSID)
+	require.NoError(t, err)
+	assert.Len(t, sibFloating, 1)
+	sibNodes, err := st.Layout().ListNodesByWorkspace(ctx, owner, siblingWSID)
+	require.NoError(t, err)
+	assert.Len(t, sibNodes, 2)
 }

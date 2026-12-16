@@ -21,11 +21,12 @@ func (s *Suite) testCleanup(t *testing.T) {
 		// Create an expired session.
 		sessID := id.Generate()
 		err := st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-			ID:        sessID,
-			UserID:    userid.MustNew(user.ID),
-			ExpiresAt: time.Now().Add(-1 * time.Hour),
-			UserAgent: "test",
-			IPAddress: "127.0.0.1",
+			ID:           sessID,
+			UserID:       userid.MustNew(user.ID),
+			LastActiveAt: time.Now().UTC(),
+			ExpiresAt:    time.Now().Add(-1 * time.Hour),
+			UserAgent:    "test",
+			IPAddress:    "127.0.0.1",
 		})
 		require.NoError(t, err)
 
@@ -198,25 +199,71 @@ func (s *Suite) testCleanup(t *testing.T) {
 		require.True(t, minted)
 		// The failed-send state: the code is gone, the address remains. The
 		// reap tests care about retention, not the retry window.
+		now := time.Now().UTC()
 		require.NoError(t, st.Users().ClearPendingEmailCode(ctx, store.ClearPendingEmailCodeParams{
 			ID:          user.ID,
 			UnblockedAt: time.Time{},
+			Now:         now,
 		}))
 
-		// A cutoff before the row's updated_at leaves it alone: the address
+		// A cutoff before pending_email_updated_at leaves it alone: the address
 		// is recent, and the user can still ask for a fresh code.
-		n, err := st.Cleanup().ClearStalePendingEmails(ctx, time.Now().Add(-24*time.Hour))
+		n, err := st.Cleanup().ClearStalePendingEmails(ctx, now.Add(-24*time.Hour))
 		require.NoError(t, err)
 		assert.Equal(t, int64(0), n, "a recent codeless address is not stale yet")
 
 		// A cutoff past it reaps the address.
-		n, err = st.Cleanup().ClearStalePendingEmails(ctx, time.Now().Add(24*time.Hour))
+		n, err = st.Cleanup().ClearStalePendingEmails(ctx, now.Add(24*time.Hour))
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), n)
 
 		got, err := st.Users().GetByID(ctx, user.ID)
 		require.NoError(t, err)
 		assert.Empty(t, got.PendingEmail, "an abandoned address must not outlive the retention window")
+	})
+
+	t.Run("clear stale pending emails codeless retention is unaffected by unrelated user writes", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "cleanup-codeless-prefs-user")
+
+		past := time.Now().Add(-48 * time.Hour).UTC()
+		expires := past.Add(30 * time.Minute)
+		minted, err := st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
+			ID:                      user.ID,
+			PendingEmail:            "undelivered-prefs@example.com",
+			PendingEmailToken:       "DEAD13",
+			PendingEmailExpiresAt:   &expires,
+			PendingEmailUnblockedAt: past.Add(time.Minute),
+			Now:                     past,
+		})
+		require.NoError(t, err)
+		require.True(t, minted)
+		require.ErrorIs(t, st.Users().ClearPendingEmailCode(ctx, store.ClearPendingEmailCodeParams{
+			ID:          user.ID,
+			UnblockedAt: time.Time{},
+		}), store.ErrInvalidArgument, "ClearPendingEmailCode must reject a zero Now")
+		require.NoError(t, st.Users().ClearPendingEmailCode(ctx, store.ClearPendingEmailCodeParams{
+			ID:          user.ID,
+			UnblockedAt: time.Time{},
+			Now:         past,
+		}))
+
+		// An unrelated write bumps users.updated_at to the DB's current clock,
+		// which is ~48h newer than pending_email_updated_at.
+		require.NoError(t, st.Users().UpdatePrefs(ctx, store.UpdateUserPrefsParams{
+			ID:    user.ID,
+			Prefs: `{"theme":"dark"}`,
+		}))
+
+		// A cutoff 24h after ClearPendingEmailCode (and 24h before UpdatePrefs)
+		// must still reap the codeless pending email.
+		n, err := st.Cleanup().ClearStalePendingEmails(ctx, past.Add(24*time.Hour))
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), n, "unrelated user writes must not extend codeless pending_email retention")
+
+		got, err := st.Users().GetByID(ctx, user.ID)
+		require.NoError(t, err)
+		assert.Empty(t, got.PendingEmail)
 	})
 
 	t.Run("clear stale pending emails skips live ones", func(t *testing.T) {
@@ -360,8 +407,9 @@ func (s *Suite) testCleanup(t *testing.T) {
 		expiredID := id.Generate()
 		err := st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
 			ID: expiredID, UserID: userid.MustNew(user.ID),
-			ExpiresAt: time.Now().Add(-1 * time.Hour),
-			UserAgent: "test", IPAddress: "127.0.0.1",
+			LastActiveAt: time.Now().UTC(),
+			ExpiresAt:    time.Now().Add(-1 * time.Hour),
+			UserAgent:    "test", IPAddress: "127.0.0.1",
 		})
 		require.NoError(t, err)
 
@@ -381,11 +429,16 @@ func (s *Suite) testCleanup(t *testing.T) {
 		wsID := SeedWorkspace(t, st, user.ID, "Cascade WS")
 
 		// Create child records.
-		require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, store.UpsertTabParams{
-			UserID: userid.MustNew(user.ID), WorkspaceID: wsID, WorkerID: worker.ID,
+		uid := userid.MustNew(user.ID)
+		tileID := id.Generate()
+		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+			UserID: uid, NodeID: tileID, WorkspaceID: wsID,
+			Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}))
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: uid, WorkspaceID: wsID, WorkerID: worker.ID,
 			TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "f1",
-			TileID: "tile-1", Position: "a0",
-			Rendered: false,
+			TileID: tileID, Position: "a0", UpdatedRev: 1,
 		}))
 		secID := id.Generate()
 		require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
@@ -412,10 +465,10 @@ func (s *Suite) testCleanup(t *testing.T) {
 		})
 		assert.ErrorIs(t, err, store.ErrNotFound)
 
-		_, err = st.WorkspaceTabIndex().GetOwned(ctx, store.GetOwnedTabParams{
-			UserID: userid.MustNew(user.ID), TabID: "f1",
-		})
-		assert.ErrorIs(t, err, store.ErrNotFound, "the workspace delete must cascade to its owned-tab rows")
+		_, err = st.Layout().GetTab(ctx, uid, "f1")
+		assert.ErrorIs(t, err, store.ErrNotFound, "the workspace delete must cascade to its layout_tabs rows")
+		_, err = st.Layout().GetNode(ctx, uid, tileID)
+		assert.ErrorIs(t, err, store.ErrNotFound, "the workspace delete must cascade to its layout_nodes rows")
 	})
 
 	// delegation_tokens.worker_id is the one foreign key into workers, ON DELETE

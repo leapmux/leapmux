@@ -16,7 +16,7 @@ import (
 
 // OrphanReconciler periodically reconciles the worker's local
 // agents / terminals / file-tab rows against the hub's
-// workspace_tab_owned view. Its job is to absorb client crashes /
+// layout_tabs table. Its job is to absorb client crashes /
 // network partitions that left the worker side and the CRDT side
 // disagreeing:
 //
@@ -259,8 +259,8 @@ func (r *OrphanReconciler) Stop(deadline *drain.Deadline) {
 }
 
 // ownedTabKey identifies one reconcilable tab on both sides of the
-// comparison: the hub's workspace_tab_owned projection and the worker's local
-// rows. userID is part of the key because workspace_tab_owned and
+// comparison: the hub's layout_tabs rows and the worker's local
+// rows. userID is part of the key because layout_tabs and
 // worker_tab_payloads are both keyed by (user_id, tab_id) -- a FILE tab id is
 // unique only within a user, so an owner-blind key looks up user B's local row
 // in a map built from user A's hub rows, misses, and reaps a live tab.
@@ -574,7 +574,7 @@ func (r *OrphanReconciler) reconcileWorktrees(ctx context.Context) bool {
 //
 // owner is the single owner the hub response is authoritative about -- exactly
 // one, the calling worker's registrant, because the hub's query binds user_id
-// (workspace_tab_owned is keyed by (user_id, tab_id), so worker_id alone
+// (layout_tabs is keyed by (user_id, tab_id), so worker_id alone
 // selects across tenants).
 //
 // The read below walks EVERY owner's rows, and the owner check lives at the

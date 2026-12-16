@@ -497,7 +497,7 @@ func advanceLayoutCursor(page *leapmuxv1.ReadLayoutEventsResponse) []byte {
 //     denials degrade cleanly to workers-only without breaking Worker streams.
 //  2. It then holds ONE /ws/userevents WebSocket subscribed to
 //     [WORKERS, LAYOUT_JOURNAL] (or [WORKERS] alone when Hub layout is not
-//     active), reconciling Worker membership on WorkersChanged via atomic
+//     active), reconciling Worker membership on WorkersDelta via atomic
 //     GetWorkerInventory and consuming LayoutEvents pages pushed by the Hub.
 func (r *accountReplay) followHub(saved *eventHistoryPosition) {
 	var cursor []byte
@@ -600,8 +600,8 @@ func (r *accountReplay) followHub(saved *eventHistoryPosition) {
 				}
 				cursor = advanceLayoutCursor(page)
 				return nil
-			case *leapmuxv1.WatchUserEvent_WorkersChanged:
-				if r.opts.snapshot {
+			case *leapmuxv1.WatchUserEvent_Delta:
+				if r.opts.snapshot || e.Delta.GetWorkers() == nil {
 					return nil
 				}
 				inventory, invErr := readAccountInventory(r.ctx, r.session)

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"connectrpc.com/connect/v2"
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -167,39 +168,163 @@ func agentFrame(agentID string, event *leapmuxv1.AgentEvent) *leapmuxv1.WatchEve
 	return &leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_AgentEvent{AgentEvent: event}}
 }
 
-func activityChangedFrame(agentID string, state leapmuxv1.AgentActivityState) *leapmuxv1.WatchEventsResponse {
-	return agentFrame(agentID, &leapmuxv1.AgentEvent{Event: &leapmuxv1.AgentEvent_ActivityChanged{
-		ActivityChanged: &leapmuxv1.AgentActivityChanged{State: state},
-	}})
+// fakeActivityPrivateTransport is a streamevents.PrivateTransport that records
+// each WatchWorkerPrivateEvents subscription and lets a test push Option 1b
+// frames or terminate the newest stream.
+type fakeActivityPrivateTransport struct {
+	mu       sync.Mutex
+	openErrs []error
+	requests []*leapmuxv1.WatchWorkerPrivateEventsRequest
+	onEvent  func(*leapmuxv1.WorkerPrivateEvent)
+	end      context.CancelFunc
+	handle   *fakeActivityPrivateHandle
+	done     chan struct{}
+	opened   chan *leapmuxv1.WatchWorkerPrivateEventsRequest
 }
 
-func turnEndFrame(agentID string) *leapmuxv1.WatchEventsResponse {
-	return agentFrame(agentID, &leapmuxv1.AgentEvent{Event: &leapmuxv1.AgentEvent_TurnEnd{TurnEnd: &leapmuxv1.AgentTurnEnd{}}})
-}
-
-// levelReads is a readActivity that answers each call from the channel
-// that the test feeds, and reports each call as it starts.
-type levelReads struct {
-	started chan []string
-	answers chan activityLevelRead
-}
-
-func newLevelReads() *levelReads {
-	return &levelReads{started: make(chan []string, 8), answers: make(chan activityLevelRead, 8)}
-}
-
-func (r *levelReads) read(ctx context.Context, agentIDs []string) (map[string]leapmuxv1.AgentActivityState, error) {
-	r.started <- agentIDs
-	select {
-	case answer := <-r.answers:
-		return answer.states, answer.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
+func newFakeActivityPrivateTransport() *fakeActivityPrivateTransport {
+	return &fakeActivityPrivateTransport{
+		opened: make(chan *leapmuxv1.WatchWorkerPrivateEventsRequest, 16),
 	}
 }
 
-func (r *levelReads) answer(states map[string]leapmuxv1.AgentActivityState) {
-	r.answers <- activityLevelRead{states: states}
+func (t *fakeActivityPrivateTransport) OpenWorkerPrivateEvents(
+	ctx context.Context,
+	req *leapmuxv1.WatchWorkerPrivateEventsRequest,
+	onEvent func(*leapmuxv1.WorkerPrivateEvent),
+) (streamevents.PrivateStreamHandle, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.openErrs) > 0 {
+		err := t.openErrs[0]
+		t.openErrs = t.openErrs[1:]
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		<-ctx.Done()
+		close(done)
+	}()
+	h := &fakeActivityPrivateHandle{cancel: cancel, done: done}
+	t.requests = append(t.requests, req)
+	t.onEvent = onEvent
+	t.end = cancel
+	t.handle = h
+	t.done = done
+	t.opened <- req
+	return h, nil
+}
+
+type fakeActivityPrivateHandle struct {
+	mu     sync.Mutex
+	endErr error
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (h *fakeActivityPrivateHandle) Cancel()               { h.cancel() }
+func (h *fakeActivityPrivateHandle) Done() <-chan struct{} { return h.done }
+func (h *fakeActivityPrivateHandle) EndErr() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.endErr
+}
+
+func (t *fakeActivityPrivateTransport) push(evt *leapmuxv1.WorkerPrivateEvent) {
+	t.mu.Lock()
+	onEvent := t.onEvent
+	t.mu.Unlock()
+	onEvent(evt)
+}
+
+func (t *fakeActivityPrivateTransport) endStreamWithErr(err error) {
+	t.mu.Lock()
+	h := t.handle
+	end := t.end
+	t.mu.Unlock()
+	h.mu.Lock()
+	h.endErr = err
+	h.mu.Unlock()
+	end()
+}
+
+func (t *fakeActivityPrivateTransport) endStream() {
+	t.endStreamWithErr(nil)
+}
+
+func (t *fakeActivityPrivateTransport) currentDone() <-chan struct{} {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.done
+}
+
+func activityStateUpdateEvent(update *leapmuxv1.WorkerStateUpdate) *leapmuxv1.WorkerPrivateEvent {
+	return &leapmuxv1.WorkerPrivateEvent{
+		Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{StateUpdate: update},
+	}
+}
+
+func activityLiveCommandEvent(cmd *leapmuxv1.WorkerLiveCommand) *leapmuxv1.WorkerPrivateEvent {
+	return &leapmuxv1.WorkerPrivateEvent{
+		Payload: &leapmuxv1.WorkerPrivateEvent_Command{Command: cmd},
+	}
+}
+
+func activityAgentStateEvent(agentID string, status leapmuxv1.AgentStatus, state leapmuxv1.AgentActivityState, settleSeq uint64) *leapmuxv1.WorkerPrivateEvent {
+	return activityStateUpdateEvent(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+			AgentState: &leapmuxv1.AgentStateLevel{
+				AgentId:                agentID,
+				Status:                 status,
+				PublishedActivityState: state,
+				SettleSeq:              settleSeq,
+			},
+		},
+	})
+}
+
+func activityAgentRemovedEvent(agentID string) *leapmuxv1.WorkerPrivateEvent {
+	return activityStateUpdateEvent(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_AgentRemoved{
+			AgentRemoved: &leapmuxv1.AgentStateRemoved{AgentId: agentID},
+		},
+	})
+}
+
+func activityQueueRevisionEvent(agentID string, revision uint64) *leapmuxv1.WorkerPrivateEvent {
+	return activityStateUpdateEvent(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision{
+			AgentInputQueueRevision: &leapmuxv1.AgentInputQueueRevisionLevel{
+				AgentId:  agentID,
+				Revision: revision,
+			},
+		},
+	})
+}
+
+func activityBootstrapCompleteEvent() *leapmuxv1.WorkerPrivateEvent {
+	return activityStateUpdateEvent(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_BootstrapComplete{
+			BootstrapComplete: &leapmuxv1.WorkerBootstrapComplete{},
+		},
+	})
+}
+
+func activityTurnEndEvent(agentID string) *leapmuxv1.WorkerPrivateEvent {
+	return activityLiveCommandEvent(&leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_AgentTurnEnd{
+			AgentTurnEnd: &leapmuxv1.AgentTurnEndEvent{AgentId: agentID},
+		},
+	})
+}
+
+func activityInputReplyEvent(agentID string) *leapmuxv1.WorkerPrivateEvent {
+	return activityLiveCommandEvent(&leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_AgentInputReplyChanged{
+			AgentInputReplyChanged: &leapmuxv1.AgentInputReplyEvent{AgentId: agentID},
+		},
+	})
 }
 
 const (
@@ -208,15 +333,14 @@ const (
 	waiting = leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER
 )
 
-// startTestFeed starts a feed over tr and reads, with clock for its
+// startTestFeed starts a feed over tr with clock for its bootstrap timeout and
 // reconnects, and returns the channel of its events. Cleanup stops the feed
 // and waits for its goroutines.
-func startTestFeed(t *testing.T, ctx context.Context, tr *fakeWatchTransport, reads *levelReads, clock quartz.Clock, agentIDs ...string) <-chan activityEvent {
+func startTestFeed(t *testing.T, ctx context.Context, tr *fakeActivityPrivateTransport, clock quartz.Clock, agentIDs ...string) <-chan activityEvent {
 	t.Helper()
 	out := make(chan activityEvent, 16)
 	stop := startActivityFeed(ctx, activityFeedSource{
-		openTransport: func(context.Context) (streamevents.Transport, func(), error) { return tr, func() {}, nil },
-		readActivity:  reads.read,
+		openTransport: func(context.Context) (streamevents.PrivateTransport, func(), error) { return tr, func() {}, nil },
 		clock:         clock,
 	}, agentIDs, out)
 	t.Cleanup(stop)
@@ -247,159 +371,102 @@ func requireNoEvent(t *testing.T, events <-chan activityEvent) {
 	}
 }
 
-func TestActivityFeed_SendsTheLevelOfEachAgentAfterTheAcknowledgement(t *testing.T) {
+func TestActivityFeed_SendsTheLevelOfEachAgentOnBootstrapComplete(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	events := startTestFeed(t, ctx, tr, reads, testutil.NewQuartzMock(t), "a-1", "a-2")
+	tr := newFakeActivityPrivateTransport()
+	events := startTestFeed(t, ctx, tr, testutil.NewQuartzMock(t), "a-1", "a-2")
 
-	receive(t, ctx, tr.opened)
-	req := tr.lastRequest()
-	require.Len(t, req.GetAgents(), 2)
-	for i, id := range []string{"a-1", "a-2"} {
-		assert.Equal(t, id, req.GetAgents()[i].GetAgentId())
-		assert.Equal(t, leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, req.GetAgents()[i].GetMode(), "a wait needs no content")
-	}
+	req := receive(t, ctx, tr.opened)
+	assert.Equal(t, []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS}, req.GetDomains())
+	assert.Equal(t, []string{"a-1", "a-2"}, req.GetAgentIds())
+
+	// Levels buffered during bootstrap do not emit until BootstrapComplete, and
+	// updates for unwatched agents are ignored.
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, idle, 1))
+	tr.push(activityAgentStateEvent("other", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, working, 1))
 	requireNoEvent(t, events)
 
-	tr.ack()
-	assert.Equal(t, []string{"a-1", "a-2"}, receive(t, ctx, reads.started), "the level read starts only after the acknowledgement")
-	reads.answer(map[string]leapmuxv1.AgentActivityState{"a-1": idle})
-
+	tr.push(activityBootstrapCompleteEvent())
 	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: idle}, receive(t, ctx, events))
 	assert.Equal(t, activityEvent{kind: activityClosed, agentID: "a-2"}, receive(t, ctx, events),
-		"an agent that the read leaves out is closed")
-}
+		"an agent absent before BootstrapComplete is reported as closed")
 
-// A change that arrives during the level read can be newer than the level,
-// so the feed sends it after the level. Sent before it, the stale level
-// would replace the newer state.
-func TestActivityFeed_HoldsTheChangesThatArriveDuringTheLevelRead(t *testing.T) {
-	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
-	defer cancel()
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	events := startTestFeed(t, ctx, tr, reads, testutil.NewQuartzMock(t), "a-1")
-	receive(t, ctx, tr.opened)
-
-	tr.push(activityChangedFrame("a-1", working))
-	assert.Equal(t, activityEvent{kind: activityChange, agentID: "a-1", state: working}, receive(t, ctx, events),
-		"a change before the acknowledgement passes at once")
-
-	tr.ack()
-	receive(t, ctx, reads.started)
-	tr.push(activityChangedFrame("a-1", idle))
-	tr.push(turnEndFrame("a-1"))
+	// A duplicate BootstrapComplete on the same session emits nothing.
+	tr.push(activityBootstrapCompleteEvent())
 	requireNoEvent(t, events)
-	reads.answer(map[string]leapmuxv1.AgentActivityState{"a-1": working})
-
-	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: working}, receive(t, ctx, events))
-	assert.Equal(t, activityEvent{kind: activityChange, agentID: "a-1", state: idle}, receive(t, ctx, events))
-	assert.Equal(t, activityEvent{kind: activityTurnEnd, agentID: "a-1"}, receive(t, ctx, events))
 }
 
-func TestActivityFeed_ReadsTheLevelAgainForAnAcknowledgementDuringARead(t *testing.T) {
-	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
-	defer cancel()
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	events := startTestFeed(t, ctx, tr, reads, testutil.NewQuartzMock(t), "a-1")
-	receive(t, ctx, tr.opened)
-
-	tr.ack()
-	receive(t, ctx, reads.started)
-	tr.ack()
-	tr.ack()
-	reads.answer(map[string]leapmuxv1.AgentActivityState{"a-1": working})
-	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: working}, receive(t, ctx, events))
-
-	receive(t, ctx, reads.started)
-	reads.answer(map[string]leapmuxv1.AgentActivityState{"a-1": idle})
-	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: idle}, receive(t, ctx, events))
-	requireNoEvent(t, events)
-	select {
-	case <-reads.started:
-		t.Fatal("two acknowledgements during one read need one more read, not two")
-	default:
-	}
-}
-
-func TestActivityFeed_ReportsAClosedAgentThatTheWorkerRejected(t *testing.T) {
-	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
-	defer cancel()
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	events := startTestFeed(t, ctx, tr, reads, testutil.NewQuartzMock(t), "a-1", "a-2")
-	receive(t, ctx, tr.opened)
-
-	tr.ack(&leapmuxv1.WatchRejection{EntityId: "a-2", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_NOT_FOUND})
-	assert.Equal(t, activityEvent{kind: activityClosed, agentID: "a-2"}, receive(t, ctx, events))
-	receive(t, ctx, reads.started)
-	reads.answer(map[string]leapmuxv1.AgentActivityState{"a-1": idle})
-	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: idle}, receive(t, ctx, events))
-	assert.Equal(t, activityEvent{kind: activityClosed, agentID: "a-2"}, receive(t, ctx, events))
-}
-
-func TestActivityRejection(t *testing.T) {
+func TestActivityFeed_HandlesBootstrapRemovalAndPostBootstrapChanges(t *testing.T) {
 	t.Parallel()
-	_, retried := activityRejection(&leapmuxv1.WatchRejection{EntityId: "a-1", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_LOOKUP_FAILED})
-	assert.False(t, retried, "the subscription retries a failed lookup by itself")
-
-	forbidden, ok := activityRejection(&leapmuxv1.WatchRejection{EntityId: "a-1", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_FORBIDDEN})
-	require.True(t, ok)
-	assert.Equal(t, activityFailed, forbidden.kind)
-	assert.Equal(t, cli.CodePermissionDenied, cli.FromError(forbidden.err).Code)
-
-	unknown, ok := activityRejection(&leapmuxv1.WatchRejection{EntityId: "a-1", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_UNSPECIFIED})
-	require.True(t, ok)
-	assert.Equal(t, activityFailed, unknown.kind, "the protocol reads an unknown reason as durable")
-	assert.Contains(t, unknown.err.Error(), "a-1")
-}
-
-func TestActivityFeed_EndsWhenTheWorkerForbidsTheWatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	events := startTestFeed(t, ctx, tr, reads, testutil.NewQuartzMock(t), "a-1")
+	tr := newFakeActivityPrivateTransport()
+	events := startTestFeed(t, ctx, tr, testutil.NewQuartzMock(t), "a-1", "a-2")
 	receive(t, ctx, tr.opened)
 
-	tr.ack(&leapmuxv1.WatchRejection{EntityId: "a-1", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_FORBIDDEN})
-	ev := receive(t, ctx, events)
-	assert.Equal(t, activityFailed, ev.kind)
-	assert.Equal(t, cli.CodePermissionDenied, cli.FromError(ev.err).Code)
-	select {
-	case <-reads.started:
-		t.Fatal("a feed that failed reads no level")
-	default:
-	}
+	// An agent that replays then closes before BootstrapComplete is reported closed.
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, working, 1))
+	tr.push(activityAgentStateEvent("a-2", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, idle, 1))
+	tr.push(activityAgentRemovedEvent("a-2"))
+	requireNoEvent(t, events)
+
+	tr.push(activityBootstrapCompleteEvent())
+	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: working}, receive(t, ctx, events))
+	assert.Equal(t, activityEvent{kind: activityClosed, agentID: "a-2"}, receive(t, ctx, events))
+
+	// Metadata-only update with unchanged status, activity, and settleSeq emits nothing.
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, working, 1))
+	requireNoEvent(t, events)
+
+	// Activity transition emits activityChange.
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, idle, 2))
+	assert.Equal(t, activityEvent{kind: activityChange, agentID: "a-1", state: idle}, receive(t, ctx, events))
+
+	// Same published activity with an incremented settleSeq emits activityChange
+	// so coalesced idle->working->idle bursts still wake waiters.
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, idle, 3))
+	assert.Equal(t, activityEvent{kind: activityChange, agentID: "a-1", state: idle}, receive(t, ctx, events))
+
+	// Status-only change emits activityStatusChange.
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE, idle, 3))
+	assert.Equal(t, activityEvent{kind: activityStatusChange, agentID: "a-1"}, receive(t, ctx, events))
+
+	// Live AgentRemoved emits activityClosed.
+	tr.push(activityAgentRemovedEvent("a-1"))
+	assert.Equal(t, activityEvent{kind: activityClosed, agentID: "a-1"}, receive(t, ctx, events))
+
+	// A watched agent that appears after bootstrap emits activityChange.
+	tr.push(activityAgentStateEvent("a-2", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, working, 1))
+	assert.Equal(t, activityEvent{kind: activityChange, agentID: "a-2", state: working}, receive(t, ctx, events))
+	requireNoEvent(t, events)
 }
 
-// A failure ends the feed, so it passes a level read in flight instead of
-// waiting behind it.
-func TestActivityFeed_SendsAFailureDuringALevelReadAtOnce(t *testing.T) {
+func TestActivityFeed_ForwardsTurnEndsInputChangesAndStatusChanges(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	events := startTestFeed(t, ctx, tr, reads, testutil.NewQuartzMock(t), "a-1")
+	tr := newFakeActivityPrivateTransport()
+	events := startTestFeed(t, ctx, tr, testutil.NewQuartzMock(t), "a-1")
 	receive(t, ctx, tr.opened)
 
-	tr.ack()
-	receive(t, ctx, reads.started)
-	tr.ack(&leapmuxv1.WatchRejection{EntityId: "a-1", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_FORBIDDEN})
-	ev := receive(t, ctx, events)
-	assert.Equal(t, activityFailed, ev.kind, "the failure arrives while the level read still runs")
-	assert.Equal(t, cli.CodePermissionDenied, cli.FromError(ev.err).Code)
-}
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, working, 1))
+	tr.push(activityBootstrapCompleteEvent())
+	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: working}, receive(t, ctx, events))
 
-func TestActivityFeed_ForwardsTurnEndsAndStatusChangesButNoMessages(t *testing.T) {
-	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
-	defer cancel()
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	events := startTestFeed(t, ctx, tr, reads, testutil.NewQuartzMock(t), "a-1")
-	receive(t, ctx, tr.opened)
-
-	tr.push(agentFrame("a-1", &leapmuxv1.AgentEvent{Event: &leapmuxv1.AgentEvent_AgentMessage{AgentMessage: &leapmuxv1.AgentChatMessage{Seq: 4}}}))
-	tr.push(turnEndFrame("a-1"))
-	tr.push(agentFrame("a-1", &leapmuxv1.AgentEvent{Event: &leapmuxv1.AgentEvent_StatusChange{StatusChange: &leapmuxv1.AgentStatusChange{}}}))
+	// Unwatched commands and unrelated state updates are ignored.
+	tr.push(activityTurnEndEvent("other"))
+	tr.push(activityQueueRevisionEvent("other", 4))
+	tr.push(activityInputReplyEvent("other"))
+	tr.push(activityTurnEndEvent("a-1"))
+	tr.push(activityQueueRevisionEvent("a-1", 2))
+	tr.push(activityInputReplyEvent("a-1"))
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED, working, 1))
 
 	assert.Equal(t, activityEvent{kind: activityTurnEnd, agentID: "a-1"}, receive(t, ctx, events))
+	assert.Equal(t, activityEvent{kind: activityInputChanged, agentID: "a-1"}, receive(t, ctx, events))
+	assert.Equal(t, activityEvent{kind: activityInputChanged, agentID: "a-1"}, receive(t, ctx, events))
 	assert.Equal(t, activityEvent{kind: activityStatusChange, agentID: "a-1"}, receive(t, ctx, events))
 	requireNoEvent(t, events)
 }
@@ -407,47 +474,99 @@ func TestActivityFeed_ForwardsTurnEndsAndStatusChangesButNoMessages(t *testing.T
 func TestActivityFeed_FailsWhenTheFirstSubscriptionFails(t *testing.T) {
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
+	clock := testutil.NewQuartzMock(t)
 	refused := errors.New("the worker is offline")
-	tr, reads := newFakeWatchTransport(), newLevelReads()
+	tr := newFakeActivityPrivateTransport()
 	tr.openErrs = []error{refused}
-	events := startTestFeed(t, ctx, tr, reads, testutil.NewQuartzMock(t), "a-1")
+	events := startTestFeed(t, ctx, tr, clock, "a-1")
 
 	ev := receive(t, ctx, events)
 	assert.Equal(t, activityFailed, ev.kind)
 	assert.ErrorIs(t, ev.err, refused)
+	_, running := clock.Peek()
+	assert.False(t, running, "a failed first open must not arm a reconnect timer")
 }
 
-func TestActivityFeed_FailsWhenTheLevelReadFails(t *testing.T) {
+func TestActivityFeed_EndsOnUpfrontPermissionDenied(t *testing.T) {
+	t.Parallel()
+	t.Run("on initial open", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+		defer cancel()
+		clock := testutil.NewQuartzMock(t)
+		tr := newFakeActivityPrivateTransport()
+		tr.openErrs = []error{connect.NewError(connect.CodePermissionDenied, "scope agents required")}
+		events := startTestFeed(t, ctx, tr, clock, "a-1")
+
+		ev := receive(t, ctx, events)
+		assert.Equal(t, activityFailed, ev.kind)
+		assert.Equal(t, cli.CodePermissionDenied, cli.FromError(ev.err).Code)
+		_, running := clock.Peek()
+		assert.False(t, running, "upfront PermissionDenied must not arm a reconnect timer")
+	})
+
+	t.Run("on reconnect after an earlier bootstrap", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+		defer cancel()
+		clock := testutil.NewQuartzMock(t)
+		reconnectTimer := clock.Trap().NewTimer(activityReconnectTimerTag)
+		defer reconnectTimer.Close()
+		tr := newFakeActivityPrivateTransport()
+		events := startTestFeed(t, ctx, tr, clock, "a-1")
+
+		receive(t, ctx, tr.opened)
+		tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, working, 1))
+		tr.push(activityBootstrapCompleteEvent())
+		assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: working}, receive(t, ctx, events))
+
+		tr.mu.Lock()
+		tr.openErrs = []error{connect.NewError(connect.CodePermissionDenied, "scope revoked")}
+		tr.mu.Unlock()
+		tr.endStream()
+		delay := testutil.WaitForTimer(t, ctx, reconnectTimer)
+		clock.Advance(delay).MustWait(ctx)
+
+		ev := receive(t, ctx, events)
+		assert.Equal(t, activityFailed, ev.kind)
+		assert.Equal(t, cli.CodePermissionDenied, cli.FromError(ev.err).Code)
+		_, running := clock.Peek()
+		assert.False(t, running, "PermissionDenied on reconnect must end the feed without retrying")
+	})
+}
+
+func TestActivityFeed_EndsOnPermanentStreamRefusal(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
-	refused := errors.New("the worker cannot read its agents")
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	events := startTestFeed(t, ctx, tr, reads, testutil.NewQuartzMock(t), "a-1")
+	clock := testutil.NewQuartzMock(t)
+	tr := newFakeActivityPrivateTransport()
+	events := startTestFeed(t, ctx, tr, clock, "a-1")
 	receive(t, ctx, tr.opened)
 
-	tr.ack()
-	receive(t, ctx, reads.started)
-	reads.answers <- activityLevelRead{err: refused}
+	// Simulate an in-band PermissionDenied stream refusal after open.
+	tr.endStreamWithErr(&channelwire.RPCError{Code: 7, Message: "only the worker owner can watch events"})
+
 	ev := receive(t, ctx, events)
 	assert.Equal(t, activityFailed, ev.kind)
-	assert.ErrorIs(t, ev.err, refused)
+	assert.Equal(t, cli.CodePermissionDenied, cli.FromError(ev.err).Code)
+	_, running := clock.Peek()
+	assert.False(t, running, "a permanent refusal must not arm a reconnect timer")
 }
 
-// A stream that ends subscribes again, and the level of the new subscription
-// covers the gap. A failed subscription after the first one is a gap too:
-// it waits a longer backoff instead of ending the feed.
+// A stream that ends subscribes again, and the bootstrap of the new
+// subscription covers the gap. A failed subscription after the first one is a
+// gap too: it waits a longer backoff instead of ending the feed.
 func TestActivityFeed_SubscribesAgainAfterTheStreamEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
 	clock := testutil.NewQuartzMock(t)
 	newTimer := clock.Trap().NewTimer(activityReconnectTimerTag)
 	defer newTimer.Close()
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	events := startTestFeed(t, ctx, tr, reads, clock, "a-1")
+	tr := newFakeActivityPrivateTransport()
+	events := startTestFeed(t, ctx, tr, clock, "a-1")
+
 	receive(t, ctx, tr.opened)
-	tr.ack()
-	receive(t, ctx, reads.started)
-	reads.answer(map[string]leapmuxv1.AgentActivityState{"a-1": working})
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, working, 1))
+	tr.push(activityBootstrapCompleteEvent())
 	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: working}, receive(t, ctx, events))
 
 	tr.mu.Lock()
@@ -464,42 +583,111 @@ func TestActivityFeed_SubscribesAgainAfterTheStreamEnds(t *testing.T) {
 	clock.Advance(second).MustWait(ctx)
 
 	receive(t, ctx, tr.opened)
-	tr.ack()
-	receive(t, ctx, reads.started)
-	reads.answer(map[string]leapmuxv1.AgentActivityState{"a-1": idle})
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, idle, 2))
+	tr.push(activityBootstrapCompleteEvent())
 	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: idle}, receive(t, ctx, events))
 }
 
 // The feed ends its subscription with its context.
 func TestActivityFeed_StopsWithItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	startTestFeed(t, ctx, tr, reads, testutil.NewQuartzMock(t), "a-1")
+	tr := newFakeActivityPrivateTransport()
+	startTestFeed(t, ctx, tr, testutil.NewQuartzMock(t), "a-1")
 	receive(t, ctx, tr.opened)
-	tr.mu.Lock()
-	done := tr.done
-	tr.mu.Unlock()
+	done := tr.currentDone()
 
 	cancel()
 	receive(t, testutil.DeadlineContext(t), done)
 }
 
-func TestActivityFeed_EndsOnPermanentStreamRefusal(t *testing.T) {
+func TestActivityFeed_StopIsIdempotent(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	tr := newFakeActivityPrivateTransport()
+	out := make(chan activityEvent, 16)
+	stop := startActivityFeed(ctx, activityFeedSource{
+		openTransport: func(context.Context) (streamevents.PrivateTransport, func(), error) { return tr, func() {}, nil },
+		clock:         testutil.NewQuartzMock(t),
+	}, []string{"a-1"}, out)
+
+	receive(t, ctx, tr.opened)
+	done := tr.currentDone()
+
+	// Calling stop cancels the feed's internal context and waits for all
+	// goroutines to exit. A second call is a no-op.
+	stop()
+	receive(t, ctx, done)
+	stop()
+}
+
+func TestActivityFeed_FailsWhenFirstSessionBootstrapTimesOut(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
 	clock := testutil.NewQuartzMock(t)
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	events := startTestFeed(t, ctx, tr, reads, clock, "a-1")
-	receive(t, ctx, tr.opened)
+	bootTimer := clock.Trap().NewTimer(activityBootstrapTimerTag)
+	defer bootTimer.Close()
+	tr := newFakeActivityPrivateTransport()
+	events := startTestFeed(t, ctx, tr, clock, "a-1")
 
-	// Simulate an in-band PermissionDenied stream refusal after open.
-	tr.endStreamWithErr(&channelwire.RPCError{Code: 7, Message: "only the worker owner can watch events"})
+	receive(t, ctx, tr.opened)
+	streamDone := tr.currentDone()
+	assert.Equal(t, activityBootstrapTimeout, testutil.WaitForTimer(t, ctx, bootTimer))
+
+	clock.Advance(activityBootstrapTimeout).MustWait(ctx)
 
 	ev := receive(t, ctx, events)
 	assert.Equal(t, activityFailed, ev.kind)
-	assert.Equal(t, cli.CodePermissionDenied, cli.FromError(ev.err).Code)
+	assert.ErrorIs(t, ev.err, errActivityBootstrapTimeout)
+	assert.Equal(t, cli.CodeUnavailable, cli.FromError(ev.err).Code)
+	receive(t, ctx, streamDone)
 	_, running := clock.Peek()
-	assert.False(t, running, "a permanent refusal must not arm a reconnect timer")
+	assert.False(t, running, "first-session bootstrap timeout must fail fast without scheduling a reconnect")
+}
+
+func TestActivityFeed_ReconnectsWhenReconnectSessionBootstrapTimesOut(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+	defer cancel()
+	clock := testutil.NewQuartzMock(t)
+	bootTimer := clock.Trap().NewTimer(activityBootstrapTimerTag)
+	defer bootTimer.Close()
+	reconnectTimer := clock.Trap().NewTimer(activityReconnectTimerTag)
+	defer reconnectTimer.Close()
+	tr := newFakeActivityPrivateTransport()
+	events := startTestFeed(t, ctx, tr, clock, "a-1")
+
+	// Session 1 completes bootstrap and delivers the initial level.
+	receive(t, ctx, tr.opened)
+	assert.Equal(t, activityBootstrapTimeout, testutil.WaitForTimer(t, ctx, bootTimer))
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, working, 1))
+	tr.push(activityBootstrapCompleteEvent())
+	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: working}, receive(t, ctx, events))
+
+	// Session 1 drops; feed backs off and opens session 2.
+	tr.endStream()
+	firstBackoff := testutil.WaitForTimer(t, ctx, reconnectTimer)
+	assert.Equal(t, activityReconnectInitial, firstBackoff)
+	clock.Advance(firstBackoff).MustWait(ctx)
+
+	// Session 2 never finishes bootstrap; timeout cancels it and triggers backoff reconnect.
+	receive(t, ctx, tr.opened)
+	session2Done := tr.currentDone()
+	assert.Equal(t, activityBootstrapTimeout, testutil.WaitForTimer(t, ctx, bootTimer))
+	clock.Advance(activityBootstrapTimeout).MustWait(ctx)
+
+	receive(t, ctx, session2Done)
+	requireNoEvent(t, events)
+	secondBackoff := testutil.WaitForTimer(t, ctx, reconnectTimer)
+	assert.Equal(t, 2*activityReconnectInitial, secondBackoff, "an unbootstrapped reconnect session grows the backoff")
+	clock.Advance(secondBackoff).MustWait(ctx)
+
+	// Session 3 completes bootstrap and delivers the updated level cleanly.
+	receive(t, ctx, tr.opened)
+	assert.Equal(t, activityBootstrapTimeout, testutil.WaitForTimer(t, ctx, bootTimer))
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, idle, 2))
+	tr.push(activityBootstrapCompleteEvent())
+	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: idle}, receive(t, ctx, events))
 }
 
 func TestFakeWatchHandle_UpdateRecordsRequestForAck(t *testing.T) {
@@ -520,153 +708,4 @@ func TestFakeWatchHandle_UpdateRecordsRequestForAck(t *testing.T) {
 	tr.ack()
 	require.Len(t, acks, 1)
 	assert.Equal(t, uint64(7), acks[0].GetUpdateId())
-}
-
-func TestActivityFeed_StopIsIdempotentAndCancelsInFlightRead(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	out := make(chan activityEvent, 16)
-	stop := startActivityFeed(ctx, activityFeedSource{
-		openTransport: func(context.Context) (streamevents.Transport, func(), error) { return tr, func() {}, nil },
-		readActivity:  reads.read,
-		clock:         testutil.NewQuartzMock(t),
-	}, []string{"a-1"}, out)
-
-	receive(t, ctx, tr.opened)
-	tr.ack()
-	receive(t, ctx, reads.started)
-
-	// Calling stop while readActivity is blocked cancels the feed's internal
-	// context and waits for all goroutines to exit. A second call is a no-op.
-	stop()
-	stop()
-}
-
-func TestActivityFeed_EarlyFailureCancelsInFlightReadAndConnect(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	out := make(chan activityEvent, 16)
-	stop := startActivityFeed(ctx, activityFeedSource{
-		openTransport: func(context.Context) (streamevents.Transport, func(), error) { return tr, func() {}, nil },
-		readActivity:  reads.read,
-		clock:         testutil.NewQuartzMock(t),
-	}, []string{"a-1"}, out)
-
-	receive(t, ctx, tr.opened)
-	tr.mu.Lock()
-	streamDone := tr.done
-	tr.mu.Unlock()
-
-	tr.ack()
-	receive(t, ctx, reads.started)
-	// Reject while the level read is still blocked on reads.answers.
-	tr.ack(&leapmuxv1.WatchRejection{EntityId: "a-1", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_FORBIDDEN})
-
-	ev := receive(t, ctx, out)
-	assert.Equal(t, activityFailed, ev.kind)
-	// sequence cancels feedCtx on exit, stopping connect and the in-flight read.
-	receive(t, ctx, streamDone)
-	stop()
-}
-
-func TestActivityFeed_PassesClockToSubscription(t *testing.T) {
-	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
-	defer cancel()
-	clock := testutil.NewQuartzMock(t)
-	ackTimer := clock.Trap().NewTimer(activityAckTimerTag)
-	defer ackTimer.Close()
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	events := startTestFeed(t, ctx, tr, reads, clock, "a-1")
-
-	receive(t, ctx, tr.opened)
-	assert.Equal(t, watchAckTimeout, testutil.WaitForTimer(t, ctx, ackTimer))
-	ackTimer.Close()
-	firstUpdateID := tr.lastRequest().GetUpdateId()
-
-	// LOOKUP_FAILED asks streamevents.Subscription to retry using the injected clock.
-	retryTimer := clock.Trap().NewTimer()
-	defer retryTimer.Close()
-	tr.ack(&leapmuxv1.WatchRejection{EntityId: "a-1", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_LOOKUP_FAILED})
-	receive(t, ctx, reads.started)
-	reads.answer(map[string]leapmuxv1.AgentActivityState{"a-1": working})
-	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: working}, receive(t, ctx, events))
-
-	delay := testutil.WaitForTimer(t, ctx, retryTimer)
-	clock.Advance(delay).MustWait(ctx)
-	receive(t, ctx, tr.updated)
-	assert.Greater(t, tr.lastRequest().GetUpdateId(), firstUpdateID, "advancing the mock clock must send a retried Update")
-}
-
-func TestActivityFeed_FailsWhenFirstSessionAckTimesOut(t *testing.T) {
-	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
-	defer cancel()
-	clock := testutil.NewQuartzMock(t)
-	ackTimer := clock.Trap().NewTimer(activityAckTimerTag)
-	defer ackTimer.Close()
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	events := startTestFeed(t, ctx, tr, reads, clock, "a-1")
-
-	receive(t, ctx, tr.opened)
-	tr.mu.Lock()
-	streamDone := tr.done
-	tr.mu.Unlock()
-	assert.Equal(t, watchAckTimeout, testutil.WaitForTimer(t, ctx, ackTimer))
-
-	clock.Advance(watchAckTimeout).MustWait(ctx)
-
-	ev := receive(t, ctx, events)
-	assert.Equal(t, activityFailed, ev.kind)
-	assert.ErrorIs(t, ev.err, errNoWatchAck)
-	assert.Equal(t, cli.CodeUnavailable, cli.FromError(ev.err).Code)
-	receive(t, ctx, streamDone)
-	_, running := clock.Peek()
-	assert.False(t, running, "first-session ack timeout must fail fast without scheduling a reconnect")
-}
-
-func TestActivityFeed_ReconnectsWhenReconnectSessionAckTimesOut(t *testing.T) {
-	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
-	defer cancel()
-	clock := testutil.NewQuartzMock(t)
-	ackTimer := clock.Trap().NewTimer(activityAckTimerTag)
-	defer ackTimer.Close()
-	reconnectTimer := clock.Trap().NewTimer(activityReconnectTimerTag)
-	defer reconnectTimer.Close()
-	tr, reads := newFakeWatchTransport(), newLevelReads()
-	events := startTestFeed(t, ctx, tr, reads, clock, "a-1")
-
-	// Session 1 acknowledges and delivers the initial level.
-	receive(t, ctx, tr.opened)
-	assert.Equal(t, watchAckTimeout, testutil.WaitForTimer(t, ctx, ackTimer))
-	tr.ack()
-	receive(t, ctx, reads.started)
-	reads.answer(map[string]leapmuxv1.AgentActivityState{"a-1": working})
-	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: working}, receive(t, ctx, events))
-
-	// Session 1 drops; feed backs off and opens session 2.
-	tr.endStream()
-	firstBackoff := testutil.WaitForTimer(t, ctx, reconnectTimer)
-	assert.Equal(t, activityReconnectInitial, firstBackoff)
-	clock.Advance(firstBackoff).MustWait(ctx)
-
-	// Session 2 never acknowledges; ack timeout cancels it and triggers backoff reconnect.
-	receive(t, ctx, tr.opened)
-	tr.mu.Lock()
-	session2Done := tr.done
-	tr.mu.Unlock()
-	assert.Equal(t, watchAckTimeout, testutil.WaitForTimer(t, ctx, ackTimer))
-	clock.Advance(watchAckTimeout).MustWait(ctx)
-
-	receive(t, ctx, session2Done)
-	requireNoEvent(t, events)
-	secondBackoff := testutil.WaitForTimer(t, ctx, reconnectTimer)
-	assert.Equal(t, 2*activityReconnectInitial, secondBackoff, "an unacknowledged reconnect session grows the backoff")
-	clock.Advance(secondBackoff).MustWait(ctx)
-
-	// Session 3 acknowledges and delivers the updated level cleanly.
-	receive(t, ctx, tr.opened)
-	assert.Equal(t, watchAckTimeout, testutil.WaitForTimer(t, ctx, ackTimer))
-	tr.ack()
-	receive(t, ctx, reads.started)
-	reads.answer(map[string]leapmuxv1.AgentActivityState{"a-1": idle})
-	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: idle}, receive(t, ctx, events))
 }

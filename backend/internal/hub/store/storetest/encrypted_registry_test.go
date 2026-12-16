@@ -56,7 +56,7 @@ func TestEncryptedRegistryMatchesSqlcOverrides(t *testing.T) {
 			expected[key] = col.Nullable
 		}
 	}
-	require.Len(t, expected, 40, "expected 40 encrypted columns across 18 tables")
+	require.Len(t, expected, 37, "expected 37 encrypted columns across 16 tables")
 
 	for _, dialect := range hubDialects {
 		t.Run(dialect, func(t *testing.T) {

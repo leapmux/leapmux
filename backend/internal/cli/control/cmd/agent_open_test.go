@@ -24,7 +24,7 @@ func TestAgentOpenOverIPC_ARetryWithTheRequestIDRepeatsTheFirstRequest(t *testin
 	for _, transport := range tabOpenTransports {
 		t.Run(transport.name, func(t *testing.T) {
 			state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
-			hub, dispatcher := &recordingHub{workers: workerRows("worker-A"), materialized: state}, &creationPublicationDispatcher{}
+			hub, dispatcher := &recordingHub{workers: workerRows("worker-A"), layout: state}, &creationPublicationDispatcher{}
 			hubFlag := transport.start(t, hub, dispatcher)
 			open := func(extra ...string) map[string]any {
 				args := []string{
@@ -64,7 +64,7 @@ func TestAgentOpenOverIPC_ARetryWithTheRequestIDRepeatsTheFirstRequest(t *testin
 func TestAgentOpenPreservesUnicodeCheckout(t *testing.T) {
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
 	worker := &creationPublicationDispatcher{}
-	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), materialized: state}, worker)
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), layout: state}, worker)
 	const branch = "\u2003topic\u00a0"
 	runControl(t, "agent", "open", "--provider", "claude", "--workspace", "ws-1", "--tile", "root-1",
 		"--worker", "worker-A", "--dir", "/src/app", "--checkout", branch).Data(t)
@@ -78,7 +78,7 @@ func TestAgentOpenDirectories(t *testing.T) {
 		runControl(t, append([]string{"agent", "open"}, args...)...).requireFailure(t, cli.CodeUsage)
 	}
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
-	hub, worker := &recordingHub{workers: workerRows("worker-A"), materialized: state}, &creationPublicationDispatcher{}
+	hub, worker := &recordingHub{workers: workerRows("worker-A"), layout: state}, &creationPublicationDispatcher{}
 	startSpawnIPC(t, hub, worker)
 	runControl(t, "agent", "open", "--scratch", "--provider", "claude", "--workspace", "ws-1", "--worker", "worker-A").Data(t)
 	require.Len(t, worker.recorded(), 1)
@@ -90,7 +90,7 @@ func TestAgentOpenDirectories(t *testing.T) {
 func TestAgentOpenRejectsAnExplicitlyBlankMessage(t *testing.T) {
 	for _, value := range []string{"", " \t\n"} {
 		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
-		hub, worker := &recordingHub{workers: workerRows("worker-A"), materialized: state}, &creationPublicationDispatcher{}
+		hub, worker := &recordingHub{workers: workerRows("worker-A"), layout: state}, &creationPublicationDispatcher{}
 		startSpawnIPC(t, hub, worker)
 		out := runControl(t, "agent", "open", "--provider", "claude", "--workspace", "ws-1", "--tile", "root-1",
 			"--worker", "worker-A", "--dir", "/src/app", "--message", value)
@@ -121,7 +121,7 @@ func (d conflictingOpenDispatcher) DispatchWith(ctx context.Context, caller chan
 // states no such cause.
 func TestAgentOpenOverIPC_AConflictStatesTheCauseThatTheRequestIDGives(t *testing.T) {
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
-	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), materialized: state}, conflictingOpenDispatcher{&creationPublicationDispatcher{}})
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), layout: state}, conflictingOpenDispatcher{&creationPublicationDispatcher{}})
 	open := func(extra ...string) cliFailure {
 		return runControl(t, append([]string{
 			"agent", "open", "--provider", "claude", "--workspace", "ws-1", "--tile", "root-1",
@@ -142,7 +142,7 @@ func TestAgentOpenOverIPC_AConflictStatesTheCauseThatTheRequestIDGives(t *testin
 func TestAgentOpenOverIPC_SetsDeterministicInitialMessageID(t *testing.T) {
 	t.Run("with initial message and request-id sets deterministic initial_message_id", func(t *testing.T) {
 		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
-		hub, dispatcher := &recordingHub{workers: workerRows("worker-A"), materialized: state}, &creationPublicationDispatcher{}
+		hub, dispatcher := &recordingHub{workers: workerRows("worker-A"), layout: state}, &creationPublicationDispatcher{}
 		startSpawnIPC(t, hub, dispatcher)
 
 		data := runControl(t,
@@ -164,7 +164,7 @@ func TestAgentOpenOverIPC_SetsDeterministicInitialMessageID(t *testing.T) {
 
 	t.Run("without initial message leaves initial_message_id nil even when request-id is set", func(t *testing.T) {
 		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
-		hub, dispatcher := &recordingHub{workers: workerRows("worker-A"), materialized: state}, &creationPublicationDispatcher{}
+		hub, dispatcher := &recordingHub{workers: workerRows("worker-A"), layout: state}, &creationPublicationDispatcher{}
 		startSpawnIPC(t, hub, dispatcher)
 
 		data := runControl(t,
@@ -216,7 +216,7 @@ func (d *directoryStartupDispatcher) DispatchWith(ctx context.Context, caller ch
 func TestAgentOpenReportsDirectoryStartupRefusalWithoutWait(t *testing.T) {
 	const refusal = "the provider did not negotiate additional directories"
 	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
-	hub := &recordingHub{workers: workerRows("worker-A"), materialized: state}
+	hub := &recordingHub{workers: workerRows("worker-A"), layout: state}
 	worker := &directoryStartupDispatcher{creationPublicationDispatcher: &creationPublicationDispatcher{}, startupErr: refusal}
 	startSpawnIPC(t, hub, worker)
 	attachment := filepath.Join(t.TempDir(), "file.txt")

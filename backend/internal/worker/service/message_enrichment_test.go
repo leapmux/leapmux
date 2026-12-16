@@ -154,7 +154,7 @@ func TestCapturedEnrichmentProviderPreparationCanReplaceItsPublisher(t *testing.
 				}
 			}
 			writer := &testResponseWriter{channelID: "enrichment-preparation-watcher"}
-			registerAgentWatch(svc, writer.channelID, ownerID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+			registerAgentWatch(svc, writer.channelID, ownerID, writer)
 			provider.armed.Store(true)
 			receipt := agent.NewMessageEnrichmentReceipt()
 			written, err := sink.EnrichMessage(agent.MessageEnrichment{Publication: content.Publication, AgentSessionID: content.AgentSessionID,
@@ -204,7 +204,7 @@ func TestEnrichmentReceiptPrecedesWatcherPublication(t *testing.T) {
 			assert.Equal(t, []byte(`{"overlay":0}`), supplemental)
 		}
 	}
-	registerAgentWatch(svc, writer.channelID, "enrichment-receipt-owner", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, "enrichment-receipt-owner", writer)
 	written, err := sink.EnrichMessage(agent.MessageEnrichment{Publication: content.Publication, AgentSessionID: content.AgentSessionID,
 		SpanID: span.SpanID, OriginalContent: original, SupplementalContent: []byte(`{"overlay":0}`), WriteReceipt: receipt})
 	require.NoError(t, err)
@@ -257,7 +257,7 @@ func TestPersistMessageStoresOriginalAndSupplementTogether(t *testing.T) {
 	supplemental := []byte(`{"extra": "available at creation"}`)
 	before := writer.count()
 	messages := &agentMessageCapturingWriter{channelID: "supplemental-watch"}
-	sink.h.watcher.agents.setWatches(messages.channelID, []watchEntry{{id: sink.agentID, mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}}, messages)
+	sink.h.watcher.agents.setWatches(messages.channelID, []watchEntry{{id: sink.agentID, replay: agentReplayTuple{replayID: 1}}}, messages)
 	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
 		Original: original, Supplemental: supplemental, Completion: agent.MessageCompletionInterrupted,
 	}, agent.SpanInfo{SpanID: "call"}))

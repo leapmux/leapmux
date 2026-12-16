@@ -33,7 +33,7 @@ func newOwnedTabsService(st store.Store) *service.WorkerConnectorService {
 		ChannelManager:    nil,
 		PendingRequests:   nil,
 		Notifier:          nil,
-		Registry:          nil,
+		LayoutEngine:      nil,
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: service.NewWorkerDeregisterEffects(nil, nil, nil),
@@ -43,7 +43,7 @@ func newOwnedTabsService(st store.Store) *service.WorkerConnectorService {
 // TestListOwnedTabsForWorker_ScopedToRegistrant pins both halves of the
 // worker-reconciliation contract.
 //
-// workspace_tab_owned is keyed by (user_id, tab_id) and nothing ties a row's
+// layout_tabs is keyed by (user_id, tab_id) and nothing ties a row's
 // owner to the registrant of the worker it names, so two owners' rows can
 // legitimately reference one worker (each row sits in a workspace its own
 // user owns, which the composite workspace key requires). The response must
@@ -65,15 +65,19 @@ func TestListOwnedTabsForWorker_ScopedToRegistrant(t *testing.T) {
 	// worker, each in a workspace of their own. Every part of that is
 	// schema-legal.
 	const sharedTabID = "file-1700000000000-1"
-	require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, store.UpsertTabParams{
+	require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+		UserID: userid.MustNew(userB.ID), NodeID: "tile-b", WorkspaceID: wsB, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	}))
+	require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
 		UserID: userid.MustNew(userB.ID), WorkspaceID: wsB, WorkerID: worker.ID,
 		TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabID: sharedTabID, TileID: "tile-b", Position: "b0",
-		Rendered: false,
 	}))
-	require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, store.UpsertTabParams{
+	require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+		UserID: userid.MustNew(userA.ID), NodeID: "tile-a", WorkspaceID: wsA, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	}))
+	require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
 		UserID: userid.MustNew(userA.ID), WorkspaceID: wsA, WorkerID: worker.ID,
 		TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabID: sharedTabID, TileID: "tile-a", Position: "a0",
-		Rendered: false,
 	}))
 
 	req := &leapmuxv1.ListOwnedTabsForWorkerRequest{}
@@ -122,10 +126,12 @@ func TestListOwnedTabsForWorker_ReportsADeletedWorkspaceArchived(t *testing.T) {
 	require.NoError(t, st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 		UserID: ownerID, WorkspaceID: workspaceID, SectionID: "archived-section", Position: "a",
 	}))
-	require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, store.UpsertTabParams{
+	require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+		UserID: ownerID, NodeID: "tile", WorkspaceID: workspaceID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	}))
+	require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
 		UserID: ownerID, WorkspaceID: workspaceID, WorkerID: worker.ID,
 		TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "deleted-agent", TileID: "tile", Position: "a",
-		Rendered: false,
 	}))
 	// The store half of DeleteWorkspace's transaction, with no lifecycle drain.
 	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
@@ -171,10 +177,12 @@ func TestListOwnedTabsForWorker_ReturnsArchivedState(t *testing.T) {
 	require.NoError(t, st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 		UserID: ownerID, WorkspaceID: workspaceID, SectionID: "archived-section", Position: "a",
 	}))
-	require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, store.UpsertTabParams{
+	require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+		UserID: ownerID, NodeID: "tile", WorkspaceID: workspaceID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	}))
+	require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
 		UserID: ownerID, WorkspaceID: workspaceID, WorkerID: worker.ID,
 		TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "archived-agent", TileID: "tile", Position: "a",
-		Rendered: false,
 	}))
 
 	req := &leapmuxv1.ListOwnedTabsForWorkerRequest{}
@@ -234,10 +242,12 @@ func TestListOwnedTabsForWorker_ReachableThroughTheAuthInterceptor(t *testing.T)
 	owner := storetest.SeedUser(t, st, "interceptor-owner")
 	worker, workerToken := hubtestutil.CreateTestWorker(t, st, owner.ID)
 	ws := storetest.SeedWorkspace(t, st, owner.ID, "owned")
-	require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, store.UpsertTabParams{
+	require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+		UserID: userid.MustNew(owner.ID), NodeID: "tile", WorkspaceID: ws, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	}))
+	require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
 		UserID: userid.MustNew(owner.ID), WorkspaceID: ws, WorkerID: worker.ID,
 		TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "agent-live", TileID: "tile", Position: "a0",
-		Rendered: false,
 	}))
 
 	interceptor, _ := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{SessionHasher: hubtestutil.TestSecretHasher(), Store: st})

@@ -84,6 +84,8 @@ message CreateSectionRequest {
   // MoveSection applies the same rule, so a section cannot be created into a
   // sidebar it could not be moved to.
   Sidebar sidebar = 2;
+  string client_id = 3;
+  uint64 client_seq = 4;
 }
 
 message CreateSectionResponse {
@@ -97,12 +99,16 @@ message CreateSectionResponse {
 message RenameSectionRequest {
   string section_id = 1;
   string name = 2;
+  string client_id = 3;
+  uint64 client_seq = 4;
 }
 
 message RenameSectionResponse {}
 
 message DeleteSectionRequest {
   string section_id = 1;
+  string client_id = 2;
+  uint64 client_seq = 3;
 }
 
 message DeleteSectionResponse {}
@@ -111,6 +117,8 @@ message MoveSectionRequest {
   string section_id = 1;
   Sidebar sidebar = 2;
   string position = 3;
+  string client_id = 4;
+  uint64 client_seq = 5;
 }
 
 message MoveSectionResponse {}

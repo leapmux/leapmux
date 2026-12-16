@@ -1,20 +1,24 @@
 import type { AgentMessageStores } from './agentEvents'
 import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
-import { describe, expect, it } from 'vitest'
-import { AgentChatMessageSchema, AgentProvider, AgentStatusChangeSchema, ContentCompression, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
+import { describe, expect, it, vi } from 'vitest'
+import { AgentChatMessageSchema, AgentProvider, AgentStatusChangeSchema, AvailableOptionGroupSchema, ContentCompression, MessageSource, PermissionPresetKind, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { AgentOptionGroupsChangedSchema } from '~/generated/proto/leapmux/v1/watch_pb'
+import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { parseMessageContent } from '~/lib/messageParser'
+import { clearSettingsLabelCache, getCachedSettingsLabel } from '~/lib/settingsLabelCache'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
-import { applyNotificationMetadata, handleAgentInactive, handleAgentSessionInfo, handleResultDivider, wireRateLimitUpdateFromSessionInfo } from './agentEvents'
+import { applyNotificationMetadata, handleAgentInactive, handleAgentOptionGroupsChanged, handleAgentSessionInfo, handleResultDivider, wireRateLimitUpdateFromSessionInfo } from './agentEvents'
 import { clearOfflineAgentState } from './useWorkspaceConnection'
 import '~/components/chat/providers'
 
 function compactionStores(): AgentMessageStores & { controlStore: ReturnType<typeof createControlStore> } {
-  installTestBridge({ workspaceId: 'compaction-workspace' })
+  installTestLayoutBridge({ workspaceId: 'compaction-workspace' })
   const tabs = createTestTabStores('compaction-workspace')
   return {
     agentSessionStore: createAgentSessionStore(),
@@ -127,6 +131,118 @@ describe('handleAgentSessionInfo compaction', () => {
       }))
       handleAgentSessionInfo('a', parsed, stores, { phase: 'live' }, true)
       expect(stores.chatStore.getLiveCompaction('a')).toBeUndefined()
+      dispose()
+    })
+  })
+})
+
+describe('handleAgentOptionGroupsChanged', () => {
+  it('applies optionGroups, permissionPresets, pendingPermissionPreset, label cache, and live catalog epoch', () => {
+    clearSettingsLabelCache()
+    createRoot((dispose) => {
+      const harness = installTestLayoutBridge({ workspaceId: 'og-ws' })
+      const tabs = createTestTabStores('og-ws')
+      addTestTab({
+        type: TabType.AGENT,
+        id: 'a1',
+        tileId: harness.rootTileId,
+        position: '1',
+        workerId: 'w1',
+      })
+      tabs.metadata.patch('a1', {
+        agentProvider: AgentProvider.CLAUDE_CODE,
+        optionValues: { model: 'optimistic-model', effort: 'low' },
+      })
+      const settingsLoading = createLoadingSignal()
+      settingsLoading.start('a1', ['model'])
+
+      const epochBefore = tabs.metadata.liveCatalogEpoch('a1')
+      const groups = [
+        create(AvailableOptionGroupSchema, {
+          id: 'model',
+          label: 'Model',
+          currentValue: 'claude-sonnet-4-6',
+          options: [
+            { id: 'claude-sonnet-4-6', name: 'Sonnet 4.6' },
+          ],
+        }),
+        create(AvailableOptionGroupSchema, {
+          id: 'effort',
+          label: 'Effort',
+          currentValue: 'high',
+          options: [
+            { id: 'high', name: 'High' },
+          ],
+        }),
+      ]
+      const presets = [
+        create(PermissionPresetSchema, {
+          kind: PermissionPresetKind.BYPASS,
+          options: { permissionMode: 'bypassPermissions' },
+        }),
+      ]
+      handleAgentOptionGroupsChanged(
+        'a1',
+        create(AgentOptionGroupsChangedSchema, {
+          optionGroups: groups,
+          permissionPresets: presets,
+          pendingPermissionPreset: PermissionPresetKind.BYPASS,
+        }),
+        { view: tabs.view, metadata: tabs.metadata },
+        settingsLoading,
+      )
+
+      const updated = tabs.view.getAgentTab('a1')
+      expect(updated?.optionGroups).toHaveLength(2)
+      // Pending axis retains optimistic value; non-pending axis takes server value.
+      expect(updated?.optionValues).toEqual({ model: 'optimistic-model', effort: 'high' })
+      expect(updated?.permissionPresets).toEqual(presets)
+      expect(tabs.metadata.get('a1')?.pendingPermissionPreset).toBe(PermissionPresetKind.BYPASS)
+      expect(tabs.metadata.liveCatalogEpoch('a1')).toBeGreaterThan(epochBefore)
+      expect(getCachedSettingsLabel(AgentProvider.CLAUDE_CODE, 'model', 'claude-sonnet-4-6')).toBe('Sonnet 4.6')
+      expect(settingsLoading.isPending('a1')).toBe(true)
+
+      // Clearing pendingPermissionPreset with no pending axes invokes settingsLoading.stop() and clears the field.
+      settingsLoading.stop('a1')
+      const stopSpy = vi.spyOn(settingsLoading, 'stop')
+      handleAgentOptionGroupsChanged(
+        'a1',
+        create(AgentOptionGroupsChangedSchema, {
+          optionGroups: groups,
+          permissionPresets: presets,
+        }),
+        { view: tabs.view, metadata: tabs.metadata },
+        settingsLoading,
+      )
+      expect(tabs.metadata.get('a1')?.pendingPermissionPreset).toBeNull()
+      expect(stopSpy).toHaveBeenCalledOnce()
+
+      dispose()
+    })
+  })
+
+  it('ignores an empty event when no pending permission preset exists', () => {
+    createRoot((dispose) => {
+      const harness = installTestLayoutBridge({ workspaceId: 'og-empty' })
+      const tabs = createTestTabStores('og-empty')
+      addTestTab({
+        type: TabType.AGENT,
+        id: 'a1',
+        tileId: harness.rootTileId,
+        position: '1',
+        workerId: 'w1',
+      })
+      const settingsLoading = createLoadingSignal()
+      settingsLoading.start()
+      const epochBefore = tabs.metadata.liveCatalogEpoch('a1')
+      handleAgentOptionGroupsChanged(
+        'a1',
+        create(AgentOptionGroupsChangedSchema, {}),
+        { view: tabs.view, metadata: tabs.metadata },
+        settingsLoading,
+      )
+      expect(tabs.metadata.liveCatalogEpoch('a1')).toBe(epochBefore)
+      expect(settingsLoading.loading()).toBe(true)
       dispose()
     })
   })

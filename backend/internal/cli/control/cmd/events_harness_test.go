@@ -99,39 +99,103 @@ func (h *fakeHub) session(ctx context.Context, onEvent func(*leapmuxv1.WatchUser
 	}
 }
 
-// agentReads answers the readAgents of a feed from the channel that the test
-// feeds, and reports each read as it starts.
-type agentReads struct {
-	started chan []string
-	answers chan agentReadAnswer
+// fakeEventsPrivateTransport is a streamevents.PrivateTransport that records
+// each opened WatchWorkerPrivateEvents stream and lets a test push frames or
+// end the stream with an error.
+type fakeEventsPrivateTransport struct {
+	mu       sync.Mutex
+	openErrs []error
+	onEvent  func(*leapmuxv1.WorkerPrivateEvent)
+	end      context.CancelFunc
+	handle   *fakeEventsPrivateHandle
+	// opened receives the opening request for each open that succeeded.
+	opened chan *leapmuxv1.WatchWorkerPrivateEventsRequest
+	// cancelled receives one value for each subscription that the caller
+	// cancelled via PrivateStreamHandle.Cancel.
+	cancelled chan struct{}
 }
 
-type agentReadAnswer struct {
-	levels map[string]*leapmuxv1.AgentInfo
-	err    error
-}
-
-func newAgentReads() *agentReads {
-	return &agentReads{started: make(chan []string, 16), answers: make(chan agentReadAnswer, 16)}
-}
-
-func (r *agentReads) read(ctx context.Context, agentIDs []string) (map[string]*leapmuxv1.AgentInfo, error) {
-	r.started <- agentIDs
-	select {
-	case a := <-r.answers:
-		return a.levels, a.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
+func newFakeEventsPrivateTransport() *fakeEventsPrivateTransport {
+	return &fakeEventsPrivateTransport{
+		opened:    make(chan *leapmuxv1.WatchWorkerPrivateEventsRequest, 16),
+		cancelled: make(chan struct{}, 16),
 	}
 }
 
-// answer answers the read in flight with one row per agent.
-func (r *agentReads) answer(rows ...*leapmuxv1.AgentInfo) {
-	levels := map[string]*leapmuxv1.AgentInfo{}
-	for _, row := range rows {
-		levels[row.GetId()] = row
+func (t *fakeEventsPrivateTransport) OpenWorkerPrivateEvents(
+	ctx context.Context,
+	req *leapmuxv1.WatchWorkerPrivateEventsRequest,
+	onEvent func(*leapmuxv1.WorkerPrivateEvent),
+) (streamevents.PrivateStreamHandle, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.openErrs) > 0 {
+		err := t.openErrs[0]
+		t.openErrs = t.openErrs[1:]
+		return nil, err
 	}
-	r.answers <- agentReadAnswer{levels: levels}
+	streamCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		<-streamCtx.Done()
+		close(done)
+	}()
+	h := &fakeEventsPrivateHandle{transport: t, cancel: cancel, done: done}
+	t.onEvent = onEvent
+	t.end = cancel
+	t.handle = h
+	t.opened <- req
+	return h, nil
+}
+
+type fakeEventsPrivateHandle struct {
+	transport       *fakeEventsPrivateTransport
+	mu              sync.Mutex
+	endErr          error
+	cancelledByFeed bool
+	cancel          context.CancelFunc
+	done            chan struct{}
+}
+
+func (h *fakeEventsPrivateHandle) Cancel() {
+	h.mu.Lock()
+	first := !h.cancelledByFeed
+	h.cancelledByFeed = true
+	h.mu.Unlock()
+	h.cancel()
+	if first && h.transport.cancelled != nil {
+		select {
+		case h.transport.cancelled <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (h *fakeEventsPrivateHandle) Done() <-chan struct{} { return h.done }
+
+func (h *fakeEventsPrivateHandle) EndErr() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.endErr
+}
+
+func (t *fakeEventsPrivateTransport) endStreamWithErr(err error) {
+	t.mu.Lock()
+	h := t.handle
+	end := t.end
+	t.mu.Unlock()
+	h.mu.Lock()
+	h.endErr = err
+	h.mu.Unlock()
+	end()
+}
+
+// push delivers evt on the newest WatchWorkerPrivateEvents subscription.
+func (t *fakeEventsPrivateTransport) push(evt *leapmuxv1.WorkerPrivateEvent) {
+	t.mu.Lock()
+	onEvent := t.onEvent
+	t.mu.Unlock()
+	onEvent(evt)
 }
 
 // agentLevelRow is the row of an agent with its status and published activity.
@@ -139,31 +203,9 @@ func agentLevelRow(id string, status leapmuxv1.AgentStatus, activity leapmuxv1.A
 	return &leapmuxv1.AgentInfo{Id: id, Status: status, PublishedActivityState: activity}
 }
 
-// fakePrivateStep is one step of a fake WatchWorkerPrivateEvents session.
-type fakePrivateStep struct {
-	event *leapmuxv1.WorkerPrivateEvent
-	end   bool
-	err   error
-}
-
-// fakePrivateSession is one WatchWorkerPrivateEvents subscription that a test drives.
-type fakePrivateSession struct {
-	steps chan fakePrivateStep
-}
-
-func (s *fakePrivateSession) send(evt *leapmuxv1.WorkerPrivateEvent) {
-	s.steps <- fakePrivateStep{event: evt}
-}
-
-func (s *fakePrivateSession) end(err error) {
-	s.steps <- fakePrivateStep{end: true, err: err}
-}
-
 // fakeWorkerSide is what the stream reads of one Worker in a test.
 type fakeWorkerSide struct {
-	watch           *fakeWatchTransport
-	reads           *agentReads
-	privateSessions chan *fakePrivateSession
+	priv *fakeEventsPrivateTransport
 	// openErr, when set, fails every open of the transport.
 	mu      sync.Mutex
 	openErr error
@@ -193,7 +235,6 @@ type streamHarnessOptions struct {
 	limit       int
 	heartbeat   time.Duration
 	noReconnect bool
-	withPrivate bool
 	// beforeRun runs before the stream starts, to install traps on the
 	// clock. A trap that it installs closes before the stream stops, so a
 	// call that it holds cannot keep the stream from stopping.
@@ -240,9 +281,6 @@ func startStreamHarness(t *testing.T, opts streamHarnessOptions) *streamHarness 
 		hubSession:   h.hub.session,
 		workerSource: h.workerSource,
 	}
-	if opts.withPrivate {
-		cfg.privateSource = h.privateSource
-	}
 	stream := newEventStream(cfg)
 	go func() {
 		h.done <- stream.run(ctx)
@@ -269,48 +307,26 @@ func (h *streamHarness) worker(workerID string) *fakeWorkerSide {
 	w := h.workers[workerID]
 	if w == nil {
 		w = &fakeWorkerSide{
-			watch:           newFakeWatchTransport(),
-			reads:           newAgentReads(),
-			privateSessions: make(chan *fakePrivateSession, 8),
+			priv: newFakeEventsPrivateTransport(),
 		}
 		h.workers[workerID] = w
 	}
 	return w
 }
 
-func (h *streamHarness) privateSource(workerID string) workerPrivateSource {
-	w := h.worker(workerID)
-	return func(ctx context.Context, onEvent func(*leapmuxv1.WorkerPrivateEvent)) error {
-		sess := &fakePrivateSession{steps: make(chan fakePrivateStep, 32)}
-		w.privateSessions <- sess
-		for {
-			select {
-			case step := <-sess.steps:
-				if step.end {
-					return step.err
-				}
-				onEvent(step.event)
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-	}
-}
-
 func (h *streamHarness) workerSource(workerID string) workerFeedSource {
 	w := h.worker(workerID)
 	return workerFeedSource{
-		openTransport: func(context.Context) (streamevents.Transport, func(), error) {
+		openTransport: func(context.Context) (streamevents.PrivateTransport, func(), error) {
 			w.mu.Lock()
 			err := w.openErr
 			w.mu.Unlock()
 			if err != nil {
 				return nil, nil, err
 			}
-			return w.watch, func() {}, nil
+			return w.priv, func() {}, nil
 		},
-		readAgents: w.reads.read,
-		clock:      h.clock,
+		clock: h.clock,
 	}
 }
 
@@ -352,113 +368,102 @@ func (h *streamHarness) result() error {
 	return receive(h.t, h.ctx, h.done)
 }
 
-// --- CRDT builders ---
-
-// testHLC is a canonical HLC at n milliseconds.
-func testHLC(n int64) *leapmuxv1.HLC { return &leapmuxv1.HLC{Physical: n, ClientId: "test"} }
+// --- Layout / UserSync builders ---
 
 // rootOf is the id of the root tile of a test workspace.
 func rootOf(workspaceID string) string { return "root-" + workspaceID }
 
 // tabRecordOn is the record of a live tab on the root tile of workspaceID.
-func tabRecordOn(tabType leapmuxv1.TabType, tabID, workspaceID, workerID string) *leapmuxv1.TabRecord {
-	return &leapmuxv1.TabRecord{
-		TabType:  tabType,
-		TabId:    tabID,
-		TileId:   &leapmuxv1.LWWString{Value: rootOf(workspaceID), Hlc: testHLC(1)},
-		WorkerId: &leapmuxv1.LWWString{Value: workerID, Hlc: testHLC(1)},
+func tabRecordOn(tabType leapmuxv1.TabType, tabID, workspaceID, workerID string) *leapmuxv1.LayoutTabRecord {
+	return &leapmuxv1.LayoutTabRecord{
+		Tab:         &leapmuxv1.TabIdent{TabType: tabType, TabId: tabID},
+		WorkspaceId: workspaceID,
+		TileId:      rootOf(workspaceID),
+		WorkerId:    workerID,
 	}
 }
 
-func agentTabRecord(tabID, workspaceID, workerID string) *leapmuxv1.TabRecord {
+func agentTabRecord(tabID, workspaceID, workerID string) *leapmuxv1.LayoutTabRecord {
 	return tabRecordOn(leapmuxv1.TabType_TAB_TYPE_AGENT, tabID, workspaceID, workerID)
 }
 
-func terminalTabRecord(tabID, workspaceID, workerID string) *leapmuxv1.TabRecord {
+func terminalTabRecord(tabID, workspaceID, workerID string) *leapmuxv1.LayoutTabRecord {
 	return tabRecordOn(leapmuxv1.TabType_TAB_TYPE_TERMINAL, tabID, workspaceID, workerID)
 }
 
-func fileTabRecord(tabID, workspaceID, workerID string) *leapmuxv1.TabRecord {
-	return tabRecordOn(leapmuxv1.TabType_TAB_TYPE_FILE, tabID, workspaceID, workerID)
+func browserTabRecord(tabID, workspaceID, workerID string) *leapmuxv1.LayoutTabRecord {
+	return tabRecordOn(leapmuxv1.TabType_TAB_TYPE_BROWSER, tabID, workspaceID, workerID)
 }
 
-// snapshotEvent is the initial frame of a hub session: the workspaces, each
-// with a root leaf, and the tabs.
-func snapshotEvent(workspaceIDs []string, tabs ...*leapmuxv1.TabRecord) *leapmuxv1.WatchUserEvent {
-	m := &leapmuxv1.UserMaterialized{
-		UserId:     "u-1",
-		Nodes:      map[string]*leapmuxv1.NodeRecord{},
-		Tabs:       map[string]*leapmuxv1.TabRecord{},
-		Workspaces: map[string]*leapmuxv1.WorkspaceContentsRecord{},
-		MaxHlc:     testHLC(1),
+func layoutSnapshotFor(workspaceIDs []string, tabs ...*leapmuxv1.LayoutTabRecord) *leapmuxv1.LayoutStateSnapshot {
+	snap := &leapmuxv1.LayoutStateSnapshot{
+		UserId: "u-1",
+		Rev:    1,
 	}
 	for _, ws := range workspaceIDs {
-		m.Workspaces[ws] = &leapmuxv1.WorkspaceContentsRecord{WorkspaceId: ws, RootNodeId: rootOf(ws)}
-		m.Nodes[rootOf(ws)] = &leapmuxv1.NodeRecord{
-			NodeId: rootOf(ws),
-			Kind:   &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF, Hlc: testHLC(1)},
-		}
+		snap.Workspaces = append(snap.Workspaces, &leapmuxv1.WorkspaceLayoutSummary{
+			WorkspaceId: ws,
+			RootNodeId:  rootOf(ws),
+		})
+		snap.Nodes = append(snap.Nodes, &leapmuxv1.LayoutNodeRecord{
+			NodeId:      rootOf(ws),
+			WorkspaceId: ws,
+			Kind:        leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		})
 	}
-	for _, tab := range tabs {
-		m.Tabs[tab.GetTabId()] = tab
+	snap.Tabs = append(snap.Tabs, tabs...)
+	return snap
+}
+
+func workspacesDeltaFor(workspaces ...*leapmuxv1.Workspace) *leapmuxv1.WorkspacesDelta {
+	return &leapmuxv1.WorkspacesDelta{Workspaces: workspaces}
+}
+
+// snapshotEvent is the initial UserSyncBootstrap frame of a hub session: the
+// workspaces, each with a root leaf, and the tabs.
+func snapshotEvent(workspaceIDs []string, tabs ...*leapmuxv1.LayoutTabRecord) *leapmuxv1.WatchUserEvent {
+	wsRows := make([]*leapmuxv1.Workspace, 0, len(workspaceIDs))
+	for _, ws := range workspaceIDs {
+		wsRows = append(wsRows, &leapmuxv1.Workspace{Id: ws, Title: ws})
 	}
-	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Initial{Initial: m}}
-}
-
-// materializedTab is the frame of a tab that enters the scope.
-func materializedTab(tab *leapmuxv1.TabRecord) *leapmuxv1.WatchUserEvent {
-	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_EntityMaterialized{
-		EntityMaterialized: &leapmuxv1.EntityMaterialized{AtHlc: testHLC(10), Entity: &leapmuxv1.EntityMaterialized_Tab{Tab: tab}},
-	}}
-}
-
-// removedTab is the frame of a tab that leaves the scope.
-func removedTab(tabType leapmuxv1.TabType, tabID string) *leapmuxv1.WatchUserEvent {
-	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_EntityRemoved{
-		EntityRemoved: &leapmuxv1.EntityRemoved{AtHlc: testHLC(10), Entity: &leapmuxv1.EntityRemoved_Tab{Tab: &leapmuxv1.TabIdent{TabType: tabType, TabId: tabID}}},
-	}}
-}
-
-// batchEvent is a batch frame of ops, each committed at the HLC given.
-func batchEvent(ops ...*leapmuxv1.CrdtOp) *leapmuxv1.WatchUserEvent {
-	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Batch{Batch: &leapmuxv1.OpBatch{BatchId: "b", Ops: ops}}}
-}
-
-func batchEndEvent() *leapmuxv1.WatchUserEvent {
-	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_BatchEnd{BatchEnd: &leapmuxv1.BatchEnd{AtHlc: testHLC(10)}}}
-}
-
-// closeTabOp tombstones a tab, as a close does.
-func closeTabOp(tabType leapmuxv1.TabType, tabID string, at int64) *leapmuxv1.CrdtOp {
-	return &leapmuxv1.CrdtOp{OpId: "close-" + tabID, CanonicalHlc: testHLC(at), Body: &leapmuxv1.CrdtOp_TombstoneTab{
-		TombstoneTab: &leapmuxv1.TombstoneTabOp{Tab: &leapmuxv1.TabIdent{TabType: tabType, TabId: tabID}},
-	}}
-}
-
-// moveTabOp puts a tab on the root tile of workspaceID.
-func moveTabOp(tabType leapmuxv1.TabType, tabID, workspaceID string, at int64) *leapmuxv1.CrdtOp {
-	return &leapmuxv1.CrdtOp{OpId: "move-" + tabID, CanonicalHlc: testHLC(at), Body: &leapmuxv1.CrdtOp_SetTabRegister{
-		SetTabRegister: &leapmuxv1.SetTabRegisterOp{
-			Tab:   &leapmuxv1.TabIdent{TabType: tabType, TabId: tabID},
-			Field: &leapmuxv1.SetTabRegisterOp_TileId{TileId: rootOf(workspaceID)},
+	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Bootstrap{
+		Bootstrap: &leapmuxv1.UserSyncBootstrap{
+			UserId:     "u-1",
+			Rev:        1,
+			Workspaces: workspacesDeltaFor(wsRows...),
+			Layout:     layoutSnapshotFor(workspaceIDs, tabs...),
 		},
 	}}
 }
 
-func workspaceCreatedEvent(id, title string) *leapmuxv1.WatchUserEvent {
-	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Created{Created: &leapmuxv1.WorkspaceCreated{WorkspaceId: id, Title: title, RootNodeId: rootOf(id)}}}
+// layoutDeltaEvent builds a UserSyncDelta carrying a new LayoutStateSnapshot.
+func layoutDeltaEvent(workspaceIDs []string, tabs ...*leapmuxv1.LayoutTabRecord) *leapmuxv1.WatchUserEvent {
+	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Delta{
+		Delta: &leapmuxv1.UserSyncDelta{
+			Rev:    2,
+			Layout: layoutSnapshotFor(workspaceIDs, tabs...),
+		},
+	}}
 }
 
-func workspaceRenamedEvent(id, title string) *leapmuxv1.WatchUserEvent {
-	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Renamed{Renamed: &leapmuxv1.WorkspaceRenamed{WorkspaceId: id, Title: title}}}
-}
-
-func workspaceDeletedEvent(id string) *leapmuxv1.WatchUserEvent {
-	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Deleted{Deleted: &leapmuxv1.WorkspaceDeleted{WorkspaceId: id}}}
+// workspacesDeltaEvent builds a UserSyncDelta carrying the authoritative
+// workspace list (used to emit workspace.created, renamed, and deleted).
+func workspacesDeltaEvent(workspaces ...*leapmuxv1.Workspace) *leapmuxv1.WatchUserEvent {
+	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Delta{
+		Delta: &leapmuxv1.UserSyncDelta{
+			Rev:        2,
+			Workspaces: workspacesDeltaFor(workspaces...),
+		},
+	}}
 }
 
 func workersChangedEvent() *leapmuxv1.WatchUserEvent {
-	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_WorkersChanged{WorkersChanged: &leapmuxv1.WorkersChanged{}}}
+	return &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Delta{
+		Delta: &leapmuxv1.UserSyncDelta{
+			Rev:     2,
+			Workers: &leapmuxv1.WorkersDelta{},
+		},
+	}}
 }
 
 // --- Worker frames ---
@@ -468,8 +473,96 @@ func terminalFrame(terminalID string, event *leapmuxv1.TerminalEvent) *leapmuxv1
 	return &leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_TerminalEvent{TerminalEvent: event}}
 }
 
-func bellFrame(terminalID string) *leapmuxv1.WatchEventsResponse {
-	return terminalFrame(terminalID, &leapmuxv1.TerminalEvent{Event: &leapmuxv1.TerminalEvent_Bell{Bell: &leapmuxv1.TerminalBell{}}})
+func privateStateEvent(u *leapmuxv1.WorkerStateUpdate) *leapmuxv1.WorkerPrivateEvent {
+	return &leapmuxv1.WorkerPrivateEvent{
+		Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{StateUpdate: u},
+	}
+}
+
+func privateCommandEvent(c *leapmuxv1.WorkerLiveCommand) *leapmuxv1.WorkerPrivateEvent {
+	return &leapmuxv1.WorkerPrivateEvent{
+		Payload: &leapmuxv1.WorkerPrivateEvent_Command{Command: c},
+	}
+}
+
+func bootstrapCompleteEvent() *leapmuxv1.WorkerPrivateEvent {
+	return privateStateEvent(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_BootstrapComplete{
+			BootstrapComplete: &leapmuxv1.WorkerBootstrapComplete{},
+		},
+	})
+}
+
+func agentStateLevelUpdate(id string, status leapmuxv1.AgentStatus, activity leapmuxv1.AgentActivityState) *leapmuxv1.WorkerStateUpdate {
+	return &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_AgentState{
+			AgentState: &leapmuxv1.AgentStateLevel{
+				AgentId:                id,
+				Status:                 status,
+				PublishedActivityState: activity,
+			},
+		},
+	}
+}
+
+func agentStateLevelEvent(level *leapmuxv1.AgentStateLevel) *leapmuxv1.WorkerPrivateEvent {
+	return privateStateEvent(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: level},
+	})
+}
+
+func agentTurnEndPrivateEvent(agentID string) *leapmuxv1.WorkerPrivateEvent {
+	return privateCommandEvent(&leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_AgentTurnEnd{
+			AgentTurnEnd: &leapmuxv1.AgentTurnEndEvent{AgentId: agentID},
+		},
+	})
+}
+
+func terminalBellPrivateEvent(terminalID string) *leapmuxv1.WorkerPrivateEvent {
+	return privateCommandEvent(&leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_TerminalSignal{
+			TerminalSignal: &leapmuxv1.TerminalSignalEvent{
+				TerminalId: terminalID,
+				Signal:     &leapmuxv1.TerminalSignalEvent_Bell{Bell: &leapmuxv1.TerminalBell{}},
+			},
+		},
+	})
+}
+
+func tabStatusPrivateEvent(tabID string, st *leapmuxv1.TabStatus) *leapmuxv1.WorkerPrivateEvent {
+	return privateStateEvent(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TabStatusChanged{
+			TabStatusChanged: &leapmuxv1.TabStatusChanged{TabId: tabID, Status: st},
+		},
+	})
+}
+
+func tabPayloadTitleEvent(tabID, title string) *leapmuxv1.WorkerPrivateEvent {
+	return privateStateEvent(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
+			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{
+				TabId: tabID,
+				Payload: &leapmuxv1.TabPayload{
+					Kind: &leapmuxv1.TabPayload_Browser{
+						Browser: &leapmuxv1.BrowserTabPayload{Title: title},
+					},
+				},
+			},
+		},
+	})
+}
+
+func userNotificationPrivateEvent(n *leapmuxv1.UserNotification) *leapmuxv1.WorkerPrivateEvent {
+	return privateCommandEvent(&leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_UserNotification{UserNotification: n},
+	})
+}
+
+func userNotificationClearedPrivateEvent(c *leapmuxv1.UserNotificationCleared) *leapmuxv1.WorkerPrivateEvent {
+	return privateStateEvent(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_UserNotificationCleared{UserNotificationCleared: c},
+	})
 }
 
 const (

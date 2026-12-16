@@ -18,10 +18,11 @@ import { workerArtifact } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
+import { getLayoutBridge } from '~/lib/layout'
 import { cleanPath, detectFlavor, isAbsolute } from '~/lib/paths'
 import { artifactLibraryTabPayload, artifactTabPayload, fileTabPayload, imageTabPayload } from '~/lib/tabPayload'
-import { encodeFileViewMode, initialFileModes } from '~/stores/tabPresentation'
+import { emitSetTabPresentation } from '~/stores/tabOps'
+import { encodeArtifactViewMode, encodeFileViewMode, initialFileModes } from '~/stores/tabPresentation'
 import { readFileCheckoutRoot } from './fileTabCheckout'
 import { focusTile } from './tileLifecycle'
 import { isDefinitiveTabCreationError } from './useTabCreation'
@@ -95,6 +96,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     committedTabId?: string | undefined
     committedIsCurrent?: (() => boolean) | undefined
     initialViewMode?: FileTab['fileViewMode'] | undefined
+    switchToWorkingView?: boolean | undefined
   }
 
   interface QueuedRevisionSwitch {
@@ -151,9 +153,10 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
   const fileTargetMetadataPatch = (
     target: FileNavigationTarget,
     currentViewMode?: FileTab['fileViewMode'],
+    archived = false,
   ): Partial<TabMetadata> => ({
     fileTarget: target,
-    ...(currentViewMode && currentViewMode !== 'working'
+    ...(archived && currentViewMode && currentViewMode !== 'working'
       ? { fileViewMode: 'working' }
       : {}),
   })
@@ -235,11 +238,21 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
           ...payloadOpenPatches.get(key),
           ...open.metadataPatch,
         }
-        if (open.metadataPatch.fileTarget !== undefined && pending.attempt.initialViewMode && pending.attempt.initialViewMode !== 'working')
-          merged.fileViewMode = 'working'
+        const archived = Boolean(workspaceId && isWorkspaceArchived?.(workspaceId))
+        if (open.metadataPatch.fileTarget !== undefined && pending.attempt.initialViewMode && pending.attempt.initialViewMode !== 'working') {
+          if (archived)
+            merged.fileViewMode = 'working'
+          else
+            pending.attempt.switchToWorkingView = true
+        }
         payloadOpenPatches.set(key, merged)
-        if (pending.attempt.committedTabId && pending.attempt.committedIsCurrent?.())
+        if (pending.attempt.committedTabId && pending.attempt.committedIsCurrent?.()) {
+          if (pending.attempt.switchToWorkingView && !archived) {
+            pending.attempt.switchToWorkingView = false
+            emitSetTabPresentation(TabType.FILE, pending.attempt.committedTabId, { fileViewMode: 'working' })
+          }
           applyPayloadPatch(pending.attempt.committedTabId, merged)
+        }
       }
       return pending.completion
     }
@@ -296,6 +309,10 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         if (isCurrent() && publication.tab?.tabId) {
           attempt.committedTabId = publication.tab.tabId
           attempt.committedIsCurrent = isCurrent
+          if (attempt.switchToWorkingView && !(workspaceId && isWorkspaceArchived?.(workspaceId))) {
+            attempt.switchToWorkingView = false
+            emitSetTabPresentation(TabType.FILE, publication.tab.tabId, { fileViewMode: 'working' })
+          }
           const patch = payloadOpenPatches.get(key)
           if (open.payload.kind?.case === 'artifact') {
             const ref = open.payload.kind.value.ref
@@ -395,9 +412,6 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
           continue
         }
         const canonicalAddress = tabArtifactAddress(artifactId, revisionId, tabId)
-        const modePatch: Partial<TabMetadata> | undefined = req.mode !== undefined
-          ? { artifactViewMode: req.mode }
-          : undefined
         try {
           const response = await workerArtifact.updateArtifactTabRevision(liveTab.workerId, {
             tabId,
@@ -414,10 +428,15 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
             req.resolve(false)
             break
           }
+          const archived = Boolean(latestTab.workspaceId && isWorkspaceArchived?.(latestTab.workspaceId))
+          if (req.mode !== undefined && !archived)
+            emitSetTabPresentation(TabType.ARTIFACT, tabId, { artifactViewMode: req.mode })
           const patch: Partial<TabMetadata> = {
             hydrated: true,
             artifactAddress: response.address ?? canonicalAddress,
-            ...modePatch,
+            ...(archived && req.mode !== undefined
+              ? { artifactViewMode: req.mode }
+              : {}),
           }
           if (req.activate)
             focusExistingTab(latestTab, patch)
@@ -475,10 +494,13 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         }
       })
     }
-    const modePatch: Partial<TabMetadata> | undefined = opts?.mode !== undefined
+    const archived = Boolean(tab.workspaceId && isWorkspaceArchived?.(tab.workspaceId))
+    const modePatch: Partial<TabMetadata> | undefined = archived && opts?.mode !== undefined
       ? { artifactViewMode: opts.mode }
       : undefined
     if (tab.artifactAddress?.ref?.revisionId === revisionId) {
+      if (opts?.mode !== undefined && !archived)
+        emitSetTabPresentation(TabType.ARTIFACT, tab.id, { artifactViewMode: opts.mode })
       if (opts?.activate)
         focusExistingTab(tab, modePatch)
       else if (modePatch)
@@ -488,7 +510,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       return Promise.resolve(true)
     }
     const canonicalAddress = tabArtifactAddress(artifactId, revisionId, tab.id)
-    if (tab.workspaceId && isWorkspaceArchived?.(tab.workspaceId)) {
+    if (archived) {
       const patch: Partial<TabMetadata> = {
         hydrated: true,
         artifactAddress: canonicalAddress,
@@ -594,7 +616,9 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       ...(mode === undefined
         ? {}
         : {
-            metadataPatch: { artifactViewMode: mode },
+            presentation: {
+              artifactViewMode: encodeArtifactViewMode(mode),
+            },
           }),
       observer,
       origin: { workspaceId: at.workspaceId, tileId: at.tileId },
@@ -673,10 +697,13 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
   }
 
   function selectOpenFile(tab: FileTab, nextTarget?: FileNavigationTarget, observer?: PayloadOpenObserver) {
+    const archived = Boolean(tab.workspaceId && isWorkspaceArchived?.(tab.workspaceId))
+    if (nextTarget !== undefined && tab.fileViewMode && tab.fileViewMode !== 'working' && !archived)
+      emitSetTabPresentation(TabType.FILE, tab.id, { fileViewMode: 'working' })
     focusExistingTab(
       tab,
       nextTarget !== undefined
-        ? fileTargetMetadataPatch(nextTarget, tab.fileViewMode)
+        ? fileTargetMetadataPatch(nextTarget, tab.fileViewMode, archived)
         : undefined,
     )
     observer?.onObserved?.(tab)
@@ -708,6 +735,10 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
 
     const workspaceId = at?.workspaceId ?? getActiveWorkspaceId() ?? ''
     const parentTabId = at?.parentTabId
+    const archived = Boolean(workspaceId && isWorkspaceArchived?.(workspaceId))
+    const effectiveFileViewMode = nextTarget !== undefined && fileViewMode !== 'working'
+      ? 'working'
+      : fileViewMode
     const open = {
       key: path,
       workerId: ctx.workerId,
@@ -718,14 +749,14 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       ...(nextTarget === undefined
         ? {}
         : {
-            metadataPatch: fileTargetMetadataPatch(nextTarget, fileViewMode),
+            metadataPatch: fileTargetMetadataPatch(nextTarget, fileViewMode, archived),
           }),
-      initialViewMode: fileViewMode,
+      initialViewMode: effectiveFileViewMode,
       ...(openSource === undefined
         ? {}
         : { fileOpenSource: openSource }),
       presentation: {
-        fileViewMode: encodeFileViewMode(fileViewMode),
+        fileViewMode: encodeFileViewMode(effectiveFileViewMode),
         ...(fileDiffBase === undefined
           ? {}
           : { fileDiffBase }),
@@ -755,8 +786,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     }
 
     const initialView = observer?.viewIdentity?.()
-    const account = getCRDTBridge()?.speculativeState()?.userId
-    const isCurrent = () => account === getCRDTBridge()?.speculativeState()?.userId
+    const account = getLayoutBridge()?.speculativeState()?.userId
+    const isCurrent = () => account === getLayoutBridge()?.speculativeState()?.userId
       && observer?.viewIdentity?.() === initialView
     const filePath = normalizedFilePath(path)
     const workingDir = normalizedFilePath(ctx.workingDir)

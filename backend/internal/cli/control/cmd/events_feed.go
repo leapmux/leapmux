@@ -3,8 +3,9 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,10 +13,8 @@ import (
 	"github.com/coder/quartz"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
-	"github.com/leapmux/leapmux/internal/cli/control/readseq"
 	"github.com/leapmux/leapmux/internal/cli/control/streamevents"
 	"github.com/leapmux/leapmux/tunnel"
 )
@@ -178,246 +177,143 @@ func (p *sharedWorkerChannels) releaseFunc(entry *sharedWorkerChannelEntry) func
 	}
 }
 
-// workerFeedSource is what the notify watch of one Worker reads.
+// workerFeedSource configures how a workerFeed opens its
+// WatchWorkerPrivateEvents stream to one Worker.
 type workerFeedSource struct {
-	// openTransport opens a WatchEvents transport to the Worker. The
-	// function that it returns releases the transport.
-	openTransport func(ctx context.Context) (streamevents.Transport, func(), error)
-	// readAgents reads the row of each agent that the Worker holds open. An
-	// agent that the result leaves out is not open on the Worker.
-	readAgents func(ctx context.Context, agentIDs []string) (map[string]*leapmuxv1.AgentInfo, error)
-	// acknowledgementsOnly delivers the installed interest. The consumer
-	// reads its own baseline when it receives the acknowledgement.
-	acknowledgementsOnly bool
-	// clock supplies the timers of the watch.
+	// openTransport opens a PrivateTransport to the Worker. The returned
+	// release function frees any underlying channel reference.
+	openTransport func(ctx context.Context) (streamevents.PrivateTransport, func(), error)
+	// filter is the upfront WatchWorkerPrivateEvents domain and entity filter.
+	filter streamevents.PrivateStreamFilter
+	// clock supplies the reconnect and bootstrap timers.
 	clock quartz.Clock
 }
 
-// workerFeedSourceOf reads the Worker workerID through c, reusing the active
-// watch session's E2EE channel for ListAgents reads.
-func workerFeedSourceOf(c control.Peer, workerID string) workerFeedSource {
-	return workerFeedSourceWithChannels(c, workerID, nil)
+// openWorkerPrivateTransport opens a streamevents.PrivateTransport to workerID
+// over either a shared E2EE channel, a direct E2EE channel, or local control IPC.
+func openWorkerPrivateTransport(
+	ctx context.Context,
+	p control.Peer,
+	workerID string,
+	channels *sharedWorkerChannels,
+) (streamevents.PrivateTransport, func(), error) {
+	if channels != nil {
+		ch, releaseChannel, err := channels.acquire(ctx, workerID)
+		if err != nil {
+			return nil, nil, err
+		}
+		return streamevents.NewChannelTransport(ch, slog.Default()), releaseChannel, nil
+	}
+	switch c := p.(type) {
+	case *control.WorkerIPCClient:
+		ipc, err := c.ControlIPCStreamService()
+		if err != nil {
+			return nil, nil, err
+		}
+		return streamevents.NewLocalIPCTransport(ipc, workerID, slog.Default()), func() {}, nil
+	case *control.HubClient:
+		openCtx, cancelOpen := rpcDeadline(ctx)
+		ch, err := openHubE2EEChannel(openCtx, context.WithoutCancel(ctx), c, workerID)
+		cancelOpen()
+		if err != nil {
+			return nil, nil, err
+		}
+		return streamevents.NewChannelTransport(ch, slog.Default()), ch.Close, nil
+	default:
+		return nil, nil, fmt.Errorf("unsupported control peer %T", p)
+	}
 }
 
-// workerFeedSourceWithChannels reads the Worker workerID through c, sharing one
-// E2EE channel per Worker across WatchEvents, ListAgents, and
-// WatchWorkerPrivateEvents when channels is non-nil.
+// workerFeedSourceWithChannels builds a workerFeedSource for workerID through c,
+// sharing one E2EE channel per Worker when channels is non-nil.
 func workerFeedSourceWithChannels(c control.Peer, workerID string, channels *sharedWorkerChannels) workerFeedSource {
-	var active atomic.Pointer[workerWatchTransport]
 	return workerFeedSource{
-		openTransport: func(ctx context.Context) (streamevents.Transport, func(), error) {
-			if channels != nil {
-				ch, releaseChannel, err := channels.acquire(ctx, workerID)
-				if err != nil {
-					return nil, nil, err
-				}
-				t := &workerWatchTransport{
-					transport: streamevents.NewChannelTransport(ch, slog.Default()),
-					caller:    workerCall{workerID: workerID, ch: ch},
-					close:     releaseChannel,
-				}
-				active.Store(t)
-				release := func() {
-					active.CompareAndSwap(t, nil)
-					t.close()
-				}
-				return t.transport, release, nil
-			}
-			t, err := newWorkerWatchTransport(ctx, c, workerID)
-			if err != nil {
-				return nil, nil, err
-			}
-			active.Store(t)
-			release := func() {
-				active.CompareAndSwap(t, nil)
-				t.close()
-			}
-			return t.transport, release, nil
-		},
-		readAgents: func(ctx context.Context, agentIDs []string) (map[string]*leapmuxv1.AgentInfo, error) {
-			t := active.Load()
-			if t == nil {
-				return nil, errWatchEnded
-			}
-			ctx, cancel := rpcDeadline(ctx)
-			defer cancel()
-			var resp leapmuxv1.ListAgentsResponse
-			if err := t.Call(ctx, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure,
-				&leapmuxv1.ListAgentsRequest{TabIds: agentIDs}, &resp); err != nil {
-				return nil, err
-			}
-			out := make(map[string]*leapmuxv1.AgentInfo, len(resp.GetAgents()))
-			for _, a := range resp.GetAgents() {
-				out[a.GetId()] = a
-			}
-			return out, nil
+		openTransport: func(ctx context.Context) (streamevents.PrivateTransport, func(), error) {
+			return openWorkerPrivateTransport(ctx, c, workerID, channels)
 		},
 		clock: quartz.NewReal(),
 	}
 }
 
-// watchInterest is the tabs of one Worker that a watch covers, each list
-// sorted.
-type watchInterest struct {
-	agents, terminals []string
-}
-
-func (w watchInterest) empty() bool { return len(w.agents) == 0 && len(w.terminals) == 0 }
-
-func (w watchInterest) equal(o watchInterest) bool {
-	return slices.Equal(w.agents, o.agents) && slices.Equal(w.terminals, o.terminals)
-}
-
-// tabIDs lists every tab of the interest, sorted.
-func (w watchInterest) tabIDs() []string {
-	return slices.Sorted(slices.Values(slices.Concat(w.agents, w.terminals)))
-}
-
-// request is the NOTIFY watch of every tab of the interest. A notify watch
-// carries the notification class of each tab, with no content and no replay.
-func (w watchInterest) request() *leapmuxv1.WatchEventsRequest {
-	req := &leapmuxv1.WatchEventsRequest{}
-	for _, id := range w.agents {
-		req.Agents = append(req.Agents, &leapmuxv1.WatchAgentEntry{AgentId: id, Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY})
-	}
-	for _, id := range w.terminals {
-		req.Terminals = append(req.Terminals, &leapmuxv1.WatchTerminalEntry{TerminalId: id, Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY})
-	}
-	return req
-}
-
-// feedOutputKind is what one feedOutput reports.
+// feedOutputKind classifies one delivery from a workerFeed into eventStream.
 type feedOutputKind int
 
 const (
-	// feedAgentEvent and feedTerminalEvent carry one event of the watch.
-	feedAgentEvent feedOutputKind = iota + 1
-	feedTerminalEvent
-	// feedLevels carries the rows of agents that the Worker reported after
-	// it acknowledged the watch.
-	feedLevels
-	// feedDown reports that the watch cannot deliver now. It retries.
+	// feedSessionStarted announces the beginning of a new WatchWorkerPrivateEvents
+	// session before its bootstrap frames arrive.
+	feedSessionStarted feedOutputKind = iota + 1
+	// feedEvent carries one WorkerPrivateEvent frame in wire order.
+	feedEvent
+	// feedBootstrapComplete marks the end of the session's initial state snapshot.
+	feedBootstrapComplete
+	// feedDown reports that the stream cannot deliver now. When retrying is true,
+	// the feed retries after backoff or wakeUp.
 	feedDown
-	// feedRefused reports that the Worker refused the watch for good. The
-	// feed ends.
+	// feedRefused reports that the Worker refused the stream permanently.
 	feedRefused
-	// feedRejected reports a tab that the Worker did not watch.
-	feedRejected
-	// feedAcknowledged gives the exact installed interest to consumers that
-	// read their own baseline.
-	feedAcknowledged
 )
 
-// feedOutput is one output of a workerFeed, in the order of the watch.
+// feedOutput is one output of a workerFeed in wire order.
 type feedOutput struct {
-	feed *workerFeed
-	kind feedOutputKind
-	// session is the number of the subscription, from 1, of a feedLevels.
+	feed     *workerFeed
+	workerID string
 	session  int
-	agent    *leapmuxv1.AgentEvent
-	terminal *leapmuxv1.TerminalEvent
-	// levels maps each agent that the Worker holds open to its row, and
-	// levelsErr is why the read failed.
-	levels    map[string]*leapmuxv1.AgentInfo
-	levelsErr error
-	// first marks the first levels of a session: the Worker acknowledged
-	// the watch, and the feed delivers.
-	first bool
-	// err is why the watch is down or refused.
-	err error
-	// retrying reports whether the feed will try to reconnect after feedDown.
-	retrying         bool
-	rejection        *leapmuxv1.WatchRejection
-	rejectedTerminal bool
-	ack              *leapmuxv1.WatchUpdateAck
-	ackGeneration    uint64
+	kind     feedOutputKind
+	event    *leapmuxv1.WorkerPrivateEvent
+	boot     *leapmuxv1.WorkerBootstrapComplete
+	err      error
+	retrying bool
 }
 
-// The timers of a workerFeed, by their tags for a test clock.
+// Timer tags of a workerFeed for deterministic test clocks.
 const (
 	feedReconnectTimerTag = "events-feed-reconnect"
-	feedAckTimerTag       = "events-feed-ack"
+	feedBootstrapTimerTag = "events-feed-bootstrap"
 )
 
-// watchAckTimeout is how long a Worker can take to acknowledge a watch
-// before the stream reports it unavailable. The watch goes on waiting, and
-// a late acknowledgement makes it live again.
-const watchAckTimeout = defaultInnerRPCTimeout
+// watchBootstrapTimeout is how long a Worker can take to deliver
+// WorkerBootstrapComplete before the stream reports it unavailable. The feed
+// keeps waiting on the open stream so a late bootstrap still brings it live.
+const watchBootstrapTimeout = defaultInnerRPCTimeout
 
-// errNoWatchAck is why a watch whose acknowledgement did not arrive is down.
-var errNoWatchAck = cli.Newf(cli.CodeUnavailable, "the worker did not acknowledge the watch within %s", watchAckTimeout)
+// errNoWatchBootstrap is reported when a Worker does not complete bootstrap in time.
+var errNoWatchBootstrap = cli.Newf(cli.CodeUnavailable, "the worker did not complete bootstrap within %s", watchBootstrapTimeout)
 
-// errWatchEnded is why a watch is down when its stream ended without a
-// reason.
+// errWatchEnded is reported when a Worker ends the stream without an error.
 var errWatchEnded = cli.Newf(cli.CodeUnavailable, "the worker ended the watch")
 
-// workerFeed is the notify watch of the agents and the terminals of one
-// Worker. Its interest changes as tabs join and leave the scope, on the same
-// stream. A stream that ends subscribes again after a capped backoff, or at
-// once when wakeUp runs.
-//
-// Two goroutines run it, as startActivityFeed does: connect owns the
-// subscription, and the sequencer orders what the feed sends. After each
-// acknowledgement, the sequencer reads the rows of the agents that the
-// session did not read yet, and holds the events that arrive during the read
-// until it sent the rows: an event that the Worker published after the read
-// began is newer than the read, so it must follow it.
+// workerFeed maintains one WatchWorkerPrivateEvents stream to a single Worker.
+// A stream that ends reconnects after a capped backoff, or immediately when
+// wakeUp runs.
 type workerFeed struct {
 	workerID    string
 	source      workerFeedSource
 	out         chan<- feedOutput
 	noReconnect bool
 
-	mu       sync.Mutex
-	interest watchInterest
-
-	// revised carries a token when the interest changed, and wake when the
-	// Worker may be reachable again. Both hold one token at most.
-	revised chan struct{}
-	wake    chan struct{}
-	// sequencer orders what the feed sends. connect hands it the stream's
-	// events and acknowledgements in stream order, and the start and the end
-	// of each session.
-	sequencer *feedSequencer
+	// wake holds at most one token signaling that the Worker may be reachable again.
+	wake chan struct{}
 }
 
 func newWorkerFeed(workerID string, source workerFeedSource, out chan<- feedOutput) *workerFeed {
-	f := &workerFeed{
+	if source.clock == nil {
+		source.clock = quartz.NewReal()
+	}
+	return &workerFeed{
 		workerID: workerID,
 		source:   source,
 		out:      out,
-		revised:  make(chan struct{}, 1),
 		wake:     make(chan struct{}, 1),
 	}
-	f.sequencer = newFeedSequencer(f)
-	return f
 }
 
-// start runs the feed until ctx ends. wg counts its goroutines.
+// start runs the feed until ctx ends or the Worker refuses the stream.
 func (f *workerFeed) start(ctx context.Context, wg *sync.WaitGroup) {
-	wg.Go(func() { f.sequencer.run(ctx) })
 	wg.Go(func() { f.connect(ctx) })
 }
 
-// setInterest replaces the tabs that the watch covers.
-func (f *workerFeed) setInterest(interest watchInterest) {
-	f.mu.Lock()
-	f.interest = interest
-	f.mu.Unlock()
-	select {
-	case f.revised <- struct{}{}:
-	default:
-	}
-}
-
-func (f *workerFeed) currentInterest() watchInterest {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.interest
-}
-
-// wakeUp ends the wait between two sessions, so a Worker that came online
-// is watched at once.
+// wakeUp ends the backoff wait between two sessions so a Worker that came
+// online is watched immediately.
 func (f *workerFeed) wakeUp() {
 	select {
 	case f.wake <- struct{}{}:
@@ -425,74 +321,46 @@ func (f *workerFeed) wakeUp() {
 	}
 }
 
-// feedInputKind is what one feedInput reports.
-type feedInputKind int
-
-const (
-	inputSessionStarted feedInputKind = iota + 1
-	inputAgent
-	inputTerminal
-	inputAck
-	inputDown
-	inputStopped
-	inputRefused
-)
-
-// feedInput is one item of workerFeed.inputs. session is the number of the
-// subscription that it belongs to.
-type feedInput struct {
-	kind          feedInputKind
-	session       int
-	agent         *leapmuxv1.AgentEvent
-	terminal      *leapmuxv1.TerminalEvent
-	ack           *leapmuxv1.WatchUpdateAck
-	ackGeneration uint64
-	err           error
+func (f *workerFeed) send(ctx context.Context, out feedOutput) bool {
+	out.feed = f
+	out.workerID = f.workerID
+	select {
+	case f.out <- out:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }
 
-// feedLevelRead is the result of one read of the agents. first marks the
-// read that makes the session live.
-type feedLevelRead struct {
-	first  bool
-	levels map[string]*leapmuxv1.AgentInfo
-	err    error
-}
-
-// input hands one item to the sequencer. It returns false when ctx ended
-// first.
-func (f *workerFeed) input(ctx context.Context, in feedInput) bool {
-	return f.sequencer.seq.Push(ctx, in)
-}
-
-// connect keeps one subscription open until ctx ends or the Worker refuses
-// the watch for good.
 func (f *workerFeed) connect(ctx context.Context) {
 	backoff := newReconnectBackoff(activityReconnectInitial, activityReconnectMax)
 	for session := 1; ; session++ {
-		if !f.input(ctx, feedInput{kind: inputSessionStarted, session: session}) {
+		if !f.send(ctx, feedOutput{kind: feedSessionStarted, session: session}) {
 			return
 		}
 		delivered, err := f.runSession(ctx, session)
 		if ctx.Err() != nil {
 			return
 		}
-		// A wake that arrived while the session ran is no news for the wait
-		// after it. The stream wakes only a feed that it knows is down, and
-		// it learns that from the input below, so a wake after this point
-		// counts.
+		// A wake that arrived while the session ran does not shorten the backoff
+		// wait after it ends. eventStream wakes only feeds it knows are down,
+		// which it learns from the feedDown below.
 		select {
 		case <-f.wake:
 		default:
 		}
+		if err == nil || errors.Is(err, io.EOF) {
+			err = errWatchEnded
+		}
 		if refusedForGood(err) {
-			f.input(ctx, feedInput{kind: inputRefused, session: session, err: err})
+			f.send(ctx, feedOutput{kind: feedRefused, session: session, err: err})
 			return
 		}
 		if f.noReconnect {
-			f.input(ctx, feedInput{kind: inputStopped, session: session, err: err})
+			f.send(ctx, feedOutput{kind: feedDown, session: session, err: err, retrying: false})
 			return
 		}
-		if !f.input(ctx, feedInput{kind: inputDown, session: session, err: err}) {
+		if !f.send(ctx, feedOutput{kind: feedDown, session: session, err: err, retrying: true}) {
 			return
 		}
 		timer := f.source.clock.NewTimer(backoff.afterSession(delivered), feedReconnectTimerTag)
@@ -507,271 +375,85 @@ func (f *workerFeed) connect(ctx context.Context) {
 	}
 }
 
-// runSession opens one subscription, revises its interest on each change,
-// and returns when its stream ends: with why it ended, and whether it
-// carried anything.
 func (f *workerFeed) runSession(ctx context.Context, session int) (bool, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	transport, release, err := f.source.openTransport(ctx)
+	sessionCtx, cancelSession := context.WithCancel(ctx)
+	defer cancelSession()
+
+	tr, release, err := f.source.openTransport(sessionCtx)
 	if err != nil {
 		return false, err
 	}
 	defer release()
-	var delivered atomic.Bool
-	onAgent := func(ae *leapmuxv1.AgentEvent) {
-		delivered.Store(true)
-		f.input(ctx, feedInput{kind: inputAgent, session: session, agent: ae})
-	}
-	onTerminal := func(te *leapmuxv1.TerminalEvent) {
-		delivered.Store(true)
-		f.input(ctx, feedInput{kind: inputTerminal, session: session, terminal: te})
-	}
-	lookupRetryExhausted := make(chan struct{}, 1)
-	onAck := func(update streamevents.UpdateAcknowledgement) {
-		delivered.Store(true)
-		if f.source.acknowledgementsOnly && update.LookupRetryExhausted {
-			select {
-			case lookupRetryExhausted <- struct{}{}:
-			default:
-			}
-			return
+
+	bootTimer := f.source.clock.NewTimer(watchBootstrapTimeout, feedBootstrapTimerTag)
+	stopBootTimer := func() {
+		if bootTimer != nil {
+			bootTimer.Stop(feedBootstrapTimerTag)
+			bootTimer = nil
 		}
-		f.input(ctx, feedInput{kind: inputAck, session: session, ack: update.Response, ackGeneration: update.Generation})
 	}
-	sub := streamevents.NewSubscription(transport, streamevents.NewAgentCursor(), streamevents.NewTerminalCursor(),
-		onAgent, onTerminal, nil, streamevents.WithUpdateAck(onAck), streamevents.WithTerminalNotifications(),
-		streamevents.WithClock(f.source.clock))
-	defer sub.Cancel()
-	// The opening request states the interest in force, so a revision that
-	// came before it needs no revision of its own. A revision after this
-	// point leaves a token for the loop below.
-	select {
-	case <-f.revised:
-	default:
-	}
-	if err := sub.Update(ctx, f.currentInterest().request()); err != nil {
+	defer stopBootTimer()
+
+	var delivered atomic.Bool
+	var bootMu sync.Mutex
+	var bootstrapped bool
+	bootDone := make(chan struct{})
+	var bootDoneOnce sync.Once
+
+	stream, err := streamevents.OpenWorkerPrivateStream(sessionCtx, tr, f.source.filter, streamevents.PrivateStreamHandlers{
+		OnEvent: func(evt *leapmuxv1.WorkerPrivateEvent) {
+			delivered.Store(true)
+			if boot := evt.GetStateUpdate().GetBootstrapComplete(); boot != nil {
+				bootMu.Lock()
+				already := bootstrapped
+				if !already {
+					bootstrapped = true
+					f.send(sessionCtx, feedOutput{kind: feedBootstrapComplete, session: session, boot: boot})
+				}
+				bootMu.Unlock()
+				if !already {
+					bootDoneOnce.Do(func() { close(bootDone) })
+				}
+				return
+			}
+			f.send(sessionCtx, feedOutput{kind: feedEvent, session: session, event: evt})
+		},
+	})
+	if err != nil {
 		return false, err
 	}
+	defer func() {
+		cancelSession()
+		stream.Cancel()
+		<-stream.Done()
+	}()
+
 	for {
+		var bootDeadline <-chan time.Time
+		var waitBoot <-chan struct{}
+		if bootTimer != nil {
+			bootDeadline = bootTimer.C
+			waitBoot = bootDone
+		}
 		select {
 		case <-ctx.Done():
 			return delivered.Load(), nil
-		case <-lookupRetryExhausted:
-			return delivered.Load(), cli.Newf(cli.CodeUnavailable, "the Worker could not look up the watched requests after retrying")
-		case <-sub.Done():
-			err := sub.EndErr()
-			if err == nil {
-				err = errWatchEnded
+		case <-waitBoot:
+			stopBootTimer()
+		case <-bootDeadline:
+			bootTimer = nil
+			bootMu.Lock()
+			already := bootstrapped
+			var sent bool
+			if !already {
+				sent = f.send(sessionCtx, feedOutput{kind: feedDown, session: session, err: errNoWatchBootstrap, retrying: true})
 			}
-			return delivered.Load(), err
-		case <-f.revised:
-			if err := sub.Update(ctx, f.currentInterest().request()); err != nil {
-				if errors.Is(err, streamevents.ErrSubscriptionClosed) {
-					return delivered.Load(), nil
-				}
-				// If the stream ended concurrently with the revision, report the
-				// stream's own terminal error (e.g. Unavailable from the Worker)
-				// instead of a secondary context-canceled write failure.
-				if endErr := sub.EndErr(); endErr != nil {
-					return delivered.Load(), endErr
-				}
-				if errors.Is(err, context.Canceled) && ctx.Err() == nil {
-					select {
-					case <-sub.Done():
-						if endErr := sub.EndErr(); endErr != nil {
-							return delivered.Load(), endErr
-						}
-					case <-ctx.Done():
-					}
-				}
-				// The next session states the interest anew.
-				return delivered.Load(), err
+			bootMu.Unlock()
+			if !already && !sent {
+				return delivered.Load(), nil
 			}
+		case <-stream.Done():
+			return delivered.Load(), stream.EndErr()
 		}
-	}
-}
-
-// feedSequencer is the state of the loop that orders what a workerFeed
-// sends. Only the goroutine of run reads and writes it. connect only pushes
-// input into seq, which any goroutine may do.
-type feedSequencer struct {
-	f *workerFeed
-	// seq holds the events behind each read of the agents.
-	seq *readseq.Sequencer[feedInput, feedOutput, feedLevelRead]
-	// session is the number of the current subscription.
-	session int
-	// firstOwed reports that the session owes its first levels.
-	firstOwed bool
-	// read holds the agents that a read of this session covered.
-	read map[string]bool
-	// ackTimer ends the wait for the first acknowledgement of the session.
-	ackTimer *quartz.Timer
-}
-
-func newFeedSequencer(f *workerFeed) *feedSequencer {
-	q := &feedSequencer{f: f, read: map[string]bool{}}
-	q.seq = readseq.New(readseq.Hooks[feedInput, feedOutput, feedLevelRead]{
-		Handle:   q.input,
-		NextRead: q.nextRead,
-		Apply:    q.applyLevels,
-		Send:     q.send,
-	})
-	return q
-}
-
-// run orders what the feed sends, until ctx ends or the Worker refused the
-// watch.
-func (q *feedSequencer) run(ctx context.Context) {
-	defer q.seq.Wait()
-	defer q.stopAckTimer()
-	for {
-		var ackDeadline <-chan time.Time
-		if q.ackTimer != nil {
-			ackDeadline = q.ackTimer.C
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case in := <-q.seq.Inputs():
-			if !q.input(ctx, in) {
-				return
-			}
-		case read := <-q.seq.Results():
-			if !q.seq.Complete(ctx, read) {
-				return
-			}
-		case <-ackDeadline:
-			q.ackTimer = nil
-			if !q.send(ctx, feedOutput{kind: feedDown, err: errNoWatchAck, retrying: true}) {
-				return
-			}
-		}
-	}
-}
-
-// input takes one item in stream order. It returns false when the feed ends.
-func (q *feedSequencer) input(ctx context.Context, in feedInput) bool {
-	if in.session < q.session {
-		// A late item of a session that ended.
-		return true
-	}
-	switch in.kind {
-	case inputSessionStarted:
-		// The new session reads every agent again, so a read of the last
-		// session is stale. The events that it held are real, so Abandon
-		// sends them first.
-		if !q.seq.Abandon(ctx) {
-			return false
-		}
-		q.session, q.firstOwed = in.session, true
-		clear(q.read)
-		q.startAckTimer()
-		return true
-	case inputAgent:
-		return q.seq.Forward(ctx, feedOutput{kind: feedAgentEvent, agent: in.agent})
-	case inputTerminal:
-		return q.seq.Forward(ctx, feedOutput{kind: feedTerminalEvent, terminal: in.terminal})
-	case inputAck:
-		for _, rejection := range in.ack.GetRejectedAgents() {
-			if !q.send(ctx, feedOutput{kind: feedRejected, rejection: rejection}) {
-				return false
-			}
-		}
-		for _, rejection := range in.ack.GetRejectedTerminals() {
-			if !q.send(ctx, feedOutput{kind: feedRejected, rejection: rejection, rejectedTerminal: true}) {
-				return false
-			}
-		}
-		if q.f.source.acknowledgementsOnly {
-			q.stopAckTimer()
-			return q.send(ctx, feedOutput{kind: feedAcknowledged, ack: in.ack, ackGeneration: in.ackGeneration})
-		}
-		return q.seq.RequestRead(ctx)
-	case inputDown:
-		// The session ended, so a read in flight can no longer make it live,
-		// and nothing that it holds waits for a read any more.
-		q.stopAckTimer()
-		q.firstOwed = false
-		return q.seq.Abandon(ctx) && q.send(ctx, feedOutput{kind: feedDown, err: in.err, retrying: true})
-	case inputStopped:
-		q.stopAckTimer()
-		q.firstOwed = false
-		q.seq.Abandon(ctx)
-		q.send(ctx, feedOutput{kind: feedDown, err: in.err, retrying: false})
-		return false
-	case inputRefused:
-		q.stopAckTimer()
-		q.seq.Abandon(ctx)
-		q.send(ctx, feedOutput{kind: feedRefused, err: in.err})
-		return false
-	}
-	return true
-}
-
-// nextRead returns the read of the agents of the interest that this session
-// did not read yet. A first acknowledgement of a session with no such agent
-// makes the session live at once, with no read.
-func (q *feedSequencer) nextRead(ctx context.Context) (readseq.Read[feedLevelRead], bool) {
-	interest := q.f.currentInterest()
-	for id := range q.read {
-		if _, ok := slices.BinarySearch(interest.agents, id); !ok {
-			// An agent that left the interest is read again if it returns.
-			delete(q.read, id)
-		}
-	}
-	var agents []string
-	for _, id := range interest.agents {
-		if !q.read[id] {
-			agents = append(agents, id)
-			q.read[id] = true
-		}
-	}
-	first := q.firstOwed
-	if len(agents) == 0 {
-		if !first {
-			return nil, true
-		}
-		q.firstOwed = false
-		q.stopAckTimer()
-		return nil, q.send(ctx, feedOutput{kind: feedLevels, session: q.session, first: true})
-	}
-	readAgents := q.f.source.readAgents
-	return func(ctx context.Context) feedLevelRead {
-		levels, err := readAgents(ctx, agents)
-		return feedLevelRead{first: first, levels: levels, err: err}
-	}, true
-}
-
-// applyLevels sends the rows that a read of this session returned. The first
-// rows of a session make it live.
-func (q *feedSequencer) applyLevels(ctx context.Context, read feedLevelRead) bool {
-	if read.first {
-		q.firstOwed = false
-		q.stopAckTimer()
-	}
-	return q.send(ctx, feedOutput{kind: feedLevels, session: q.session, first: read.first, levels: read.levels, levelsErr: read.err})
-}
-
-func (q *feedSequencer) startAckTimer() {
-	q.stopAckTimer()
-	q.ackTimer = q.f.source.clock.NewTimer(watchAckTimeout, feedAckTimerTag)
-}
-
-func (q *feedSequencer) stopAckTimer() {
-	if q.ackTimer != nil {
-		q.ackTimer.Stop(feedAckTimerTag)
-		q.ackTimer = nil
-	}
-}
-
-// send delivers out to the stream. It returns false when ctx ended first.
-func (q *feedSequencer) send(ctx context.Context, out feedOutput) bool {
-	out.feed = q.f
-	select {
-	case q.f.out <- out:
-		return true
-	case <-ctx.Done():
-		return false
 	}
 }

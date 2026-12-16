@@ -36,8 +36,8 @@ service WorkerSystemService {
   rpc DiffWorkerSkills(DiffWorkerSkillsRequest) returns (DiffWorkerSkillsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
   }
-  // Persist a new display name for this Worker and broadcast WorkerRenamed to
-  // connected clients of the owner.
+  // Persist a new display name for this Worker and publish WorkerIdentityState
+  // to connected clients of the owner.
   rpc RenameWorker(RenameWorkerRequest) returns (RenameWorkerResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
@@ -63,6 +63,8 @@ message GetWorkerSystemInfoResponse {
 
 message RenameWorkerRequest {
   string name = 1;
+  string client_id = 2;
+  uint64 client_seq = 3;
 }
 
 message RenameWorkerResponse {

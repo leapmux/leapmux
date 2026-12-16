@@ -65,15 +65,17 @@ func (o *tabCloseOutcomes) report(owner userid.UserID, tab *leapmuxv1.TabIdent, 
 	o.mu.Lock()
 	o.pruneLocked(now)
 	o.kept[closeID] = &keptTabCloseOutcome{owner: owner.String(), finished: finished, expiresAt: now.Add(contracts.TabCloseOutcomeLifetime)}
+	o.mu.Unlock()
+	o.events.PublishTabCloseFinished(owner, finished.GetTab(), closeID, finished.GetOutcome())
+	o.mu.Lock()
 	close(o.reported)
 	o.reported = make(chan struct{})
 	o.mu.Unlock()
-	o.events.PublishTabCloseFinished(owner, finished.GetTab(), closeID, finished.GetOutcome())
 }
 
 // replay returns one TabCloseFinished for each outcome of owner that has not
 // expired, oldest first, for the bootstrap of a subscription.
-func (o *tabCloseOutcomes) replay(owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+func (o *tabCloseOutcomes) replay(owner userid.UserID) []*leapmuxv1.WorkerStateUpdate {
 	now := o.clock.Now()
 	o.mu.Lock()
 	var kept []*keptTabCloseOutcome
@@ -84,9 +86,9 @@ func (o *tabCloseOutcomes) replay(owner userid.UserID) []*leapmuxv1.WorkerPrivat
 	}
 	o.mu.Unlock()
 	slices.SortFunc(kept, func(a, b *keptTabCloseOutcome) int { return a.expiresAt.Compare(b.expiresAt) })
-	events := make([]*leapmuxv1.WorkerPrivateEvent, 0, len(kept))
+	events := make([]*leapmuxv1.WorkerStateUpdate, 0, len(kept))
 	for _, entry := range kept {
-		events = append(events, tabCloseFinishedEvent(entry.finished.GetTab(), entry.finished.GetCloseId(), entry.finished.GetOutcome()))
+		events = append(events, tabCloseFinishedUpdate(entry.finished.GetTab(), entry.finished.GetCloseId(), entry.finished.GetOutcome()))
 	}
 	return events
 }

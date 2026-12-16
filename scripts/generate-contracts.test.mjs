@@ -746,8 +746,11 @@ describe('emitters', () => {
     expect(go).toContain('WSRouteUserEvents            = "/ws/userevents"')
     expect(go).toContain('WSSubprotocolChannelRelay    = "channel-relay"')
     expect(go).toContain('WSParamWorkspaceIDs          = "workspace_ids"')
+    expect(go).toContain('WSParamClientID              = "client_id"')
     expect(go).toContain('const SoftNonceLimit = uint64(2147483647)')
     expect(go).toContain('const LengthPrefixBytes = 4')
+    const ts = emitTsWire(WIRE, deriveWire(WIRE))
+    expect(ts).toContain('export const WS_PARAM_CLIENT_ID = "client_id" as const')
   })
 
   it('emits both Noise nonce limits, driven by the name tables', () => {

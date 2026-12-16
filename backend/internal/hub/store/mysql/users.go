@@ -444,7 +444,7 @@ func bumpUserAuthGenerationLocked(ctx context.Context, conn *mysqlConn, id strin
 	if changed != 1 {
 		return nil, fmt.Errorf("bump user auth generation %q: updated %d rows after locking live row", row.ID, changed)
 	}
-	return &store.CredentialEvent{Kind: store.RevocationEventKindUserTokens, SubjectID: row.ID, UserID: row.ID, UserAuthGeneration: nextGeneration}, nil
+	return store.UserTokensEvent(row.ID, nextGeneration), nil
 }
 
 // requireSingleRowUpdate maps a rowsAffected result into the (changed, err) pair
@@ -588,8 +588,12 @@ func (s *userStore) SetPendingEmail(ctx context.Context, p store.SetPendingEmail
 // ClearPendingEmailCode drops an undelivered code and keeps the pending
 // address; see the query comment for why the address must survive.
 func (s *userStore) ClearPendingEmailCode(ctx context.Context, p store.ClearPendingEmailCodeParams) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
 	return s.conn.queryError(s.conn.q.ClearPendingEmailCode(ctx, gendb.ClearPendingEmailCodeParams{
 		UnblockedAt: sqltime.NewMySQLNullTime(store.UnblockedAtPtr(p.UnblockedAt)),
+		Now:         sqltime.MySQLNullTimeOf(p.Now),
 		ID:          p.ID,
 	}))
 }
@@ -630,9 +634,29 @@ func (s *userStore) ClearCompetingPendingEmails(ctx context.Context, p store.Cle
 	}))
 }
 
+func (s *userStore) LockInitialSetup(ctx context.Context) (bool, error) {
+	if !s.conn.inTx() {
+		return false, store.ErrLockingReadOutsideTransaction
+	}
+	if err := s.conn.q.LockInitialSetup(ctx); err != nil {
+		return false, s.conn.queryError(err)
+	}
+	_, err := s.conn.q.HasAnyUserForUpdate(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, s.conn.queryError(err)
+	}
+	return true, nil
+}
+
 func (s *userStore) Delete(ctx context.Context, id string) error {
 	return s.adminMembershipGuard().Remove(ctx, id, func(ctx context.Context, conn *mysqlConn) error {
-		err := conn.q.DeleteUser(ctx, id)
+		err := conn.q.DeleteUser(ctx, gendb.DeleteUserParams{
+			Now: sqltime.MySQLNullTimeOf(time.Now().UTC()),
+			ID:  id,
+		})
 		return conn.queryError(err)
 	})
 }
@@ -721,18 +745,13 @@ func (s *userStore) CompleteRecovery(ctx context.Context, p store.CompleteRecove
 	if err != nil {
 		return nil, err
 	}
-	var out *store.RecoveryRevocation
-	err = s.conn.withTransaction(ctx, func(conn *mysqlConn) error {
-		// Reset first: a retried attempt that fails must not report the
-		// revocation an earlier, rolled-back attempt computed. The caller
-		// tears down live streams from this value.
-		out = nil
+	return store.RunRecoveryMutation(ctx, s.conn.withTransaction, func(ctx context.Context, conn *mysqlConn) (string, int64, error) {
 		row, err := conn.q.GetUserAuthGenerationForUpdate(ctx, p.ID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return store.ErrNotFound
+			return "", 0, store.ErrNotFound
 		}
 		if err != nil {
-			return conn.queryError(err)
+			return "", 0, conn.queryError(err)
 		}
 		nextGeneration := row.AuthGeneration + 1
 		n, err := conn.rowsAffected(conn.q.CompleteRecovery(ctx, gendb.CompleteRecoveryParams{
@@ -744,15 +763,13 @@ func (s *userStore) CompleteRecovery(ctx context.Context, p store.CompleteRecove
 			PendingRecoveryToken:  p.PendingRecoveryToken,
 		}))
 		if err != nil {
-			return err
+			return "", 0, err
 		}
 		if n == 0 {
-			return store.ErrNotFound
+			return "", 0, store.ErrNotFound
 		}
-		out = &store.RecoveryRevocation{AuthGeneration: nextGeneration}
-		return nil
-	})
-	return out, err
+		return p.ID, nextGeneration, nil
+	}, emitCredentialEvent)
 }
 
 func (s *userStore) RevokeUserTokens(ctx context.Context, userID userid.UserID) (int64, error) {

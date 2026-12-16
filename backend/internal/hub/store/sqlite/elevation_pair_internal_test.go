@@ -36,7 +36,8 @@ func TestElevationColumnsAreWritableOnlyAsAPair(t *testing.T) {
 	sessionID := id.Generate()
 	require.NoError(t, st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: storetest.FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
 		ID: sessionID, UserID: userid.MustNew(userID),
-		ExpiresAt: time.Now().UTC().Add(time.Hour),
+		LastActiveAt: time.Now().UTC(),
+		ExpiresAt:    time.Now().UTC().Add(time.Hour),
 	}))
 
 	const stamp = "2026-08-26T12:00:00.000Z"

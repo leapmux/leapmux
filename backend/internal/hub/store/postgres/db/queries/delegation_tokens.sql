@@ -83,8 +83,8 @@ ORDER BY created_at DESC;
 
 -- name: RevokeDelegationTokensByUserFast :execrows
 UPDATE delegation_tokens
-SET revoked_at = clock_timestamp()
-WHERE user_id = $1 AND revoked_at IS NULL;
+SET revoked_at = sqlc.arg(now)
+WHERE user_id = sqlc.arg(user_id) AND revoked_at IS NULL;
 
 -- name: TouchDelegationToken :exec
 UPDATE delegation_tokens
@@ -113,17 +113,32 @@ WHERE delegation_tokens.id = sqlc.arg(id)
 
 -- name: RevokeDelegationToken :one
 UPDATE delegation_tokens
-SET revoked_at = clock_timestamp()
-WHERE id = $1 AND revoked_at IS NULL
+SET revoked_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id) AND revoked_at IS NULL
 RETURNING id, user_id;
 
 -- name: DeleteRevokedDelegationTokensBefore :execrows
-DELETE FROM delegation_tokens
-WHERE revoked_at IS NOT NULL AND revoked_at < $1;
+-- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility.
+WITH to_delete AS (
+    SELECT t.id FROM delegation_tokens t
+    WHERE t.revoked_at IS NOT NULL AND t.revoked_at < sqlc.arg(cutoff)
+    LIMIT 1000
+)
+DELETE FROM delegation_tokens WHERE id IN (SELECT id FROM to_delete);
 
 -- name: DeleteExpiredDelegationTokensBefore :execrows
-DELETE FROM delegation_tokens
-WHERE expires_at < $1 AND revoked_at IS NULL;
+-- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility,
+-- and repeat mutable predicates on the outer DELETE for PostgreSQL EvalPlanQual.
+WITH to_delete AS (
+    SELECT t.id FROM delegation_tokens t
+    WHERE t.expires_at < sqlc.arg(now) AND t.revoked_at IS NULL
+    LIMIT 1000
+)
+DELETE FROM delegation_tokens t
+USING to_delete d
+WHERE t.id = d.id
+  AND t.expires_at < sqlc.arg(now)
+  AND t.revoked_at IS NULL;
 
 -- name: ListAllDelegationTokensByIDExact :many
 SELECT sqlc.embed(t), COALESCE(u.username, '') AS owner_username, (u.id IS NULL)::boolean AS owner_deleted

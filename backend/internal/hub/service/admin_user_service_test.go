@@ -85,7 +85,13 @@ type recordingCredentialCloser struct {
 	calls             []userRevocationCall
 	sessions          []string
 	bearers           []auth.BearerRef
+	policyNarrowed    []bearerPolicyNarrowedCall
 	restamps          []sessionRestampCall
+}
+
+type bearerPolicyNarrowedCall struct {
+	ref              auth.BearerRef
+	policyGeneration int64
 }
 
 type userRevocationCall struct {
@@ -124,6 +130,23 @@ func (c *recordingCredentialCloser) CloseChannelsByBearer(ref auth.BearerRef) in
 	defer c.mu.Unlock()
 	c.bearers = append(c.bearers, ref)
 	return 0
+}
+
+func (c *recordingCredentialCloser) CloseChannelsByBearerPolicyGeneration(ref auth.BearerRef, policyGeneration int64) int {
+	c.mu.Lock()
+	c.policyNarrowed = append(c.policyNarrowed, bearerPolicyNarrowedCall{
+		ref:              ref,
+		policyGeneration: policyGeneration,
+	})
+	c.bearers = append(c.bearers, ref)
+	c.mu.Unlock()
+	return 0
+}
+
+func (c *recordingCredentialCloser) closedBearersByPolicyGeneration() []bearerPolicyNarrowedCall {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]bearerPolicyNarrowedCall(nil), c.policyNarrowed...)
 }
 
 func (c *recordingCredentialCloser) RestampSessionGeneration(sessionID string, generation int64) {
@@ -991,12 +1014,12 @@ func TestAdminUserService_ListUserSessions_SelectsOneUserAndPages(t *testing.T) 
 	// The admin holds the fixture's session; a second one makes two pages.
 	second := id.Generate()
 	require.NoError(t, env.st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: hubtestutil.TestSecretHasher().Hash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-		ID: second, UserID: userid.MustNew(env.adminID), ExpiresAt: time.Now().UTC().Add(time.Hour),
+		ID: second, UserID: userid.MustNew(env.adminID), LastActiveAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour),
 	}))
 	// Another account's session must never appear in the admin's listing.
 	other := storetest.SeedUser(t, env.st, "sessionsother")
 	require.NoError(t, env.st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: hubtestutil.TestSecretHasher().Hash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-		ID: id.Generate(), UserID: userid.MustNew(other.ID), ExpiresAt: time.Now().UTC().Add(time.Hour),
+		ID: id.Generate(), UserID: userid.MustNew(other.ID), LastActiveAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour),
 	}))
 
 	list := func(sel *leapmuxv1.UserSelector, page *leapmuxv1.PageRequest) (*leapmuxv1.ListUserSessionsResponse, error) {
@@ -2691,7 +2714,7 @@ func TestListAPITokens_ReportsWhatEachCredentialReaches(t *testing.T) {
 
 	// The owner takes file:read off the REGISTRATION, leaving the credential's
 	// own consent untouched.
-	rows, err := env.st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+	rows, _, err := env.st.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
 		ClientID: clientID, ClientName: "Audited app",
 		RedirectURIs: "https://app.example.com/callback",
 		Scopes:       "workspace:read worker:read",
@@ -2771,4 +2794,37 @@ func TestAdminUserService_IssueAPITokenResolvesTheRegistration(t *testing.T) {
 		assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 		assert.Contains(t, err.Error(), "not registered for every permission")
 	})
+}
+
+func TestPurgeExpiredSessions_DrainsMultipleBatches(t *testing.T) {
+	t.Parallel()
+	env := setupAdminUserTest(t)
+	ctx := context.Background()
+	uid := userid.MustNew(env.adminID)
+	expiredAt := time.Now().UTC().Add(-time.Hour)
+
+	const expiredCount = 1005
+	secretHash := hubtestutil.TestSecretHasher().Hash("expired-session-secret")
+	require.NoError(t, env.st.RunInTransaction(ctx, func(tx store.Store) error {
+		for range expiredCount {
+			if err := tx.Sessions().Create(ctx, store.CreateSessionParams{
+				ID:           id.Generate(),
+				SecretHash:   secretHash,
+				UserID:       uid,
+				LastActiveAt: expiredAt.Add(-time.Hour),
+				ExpiresAt:    expiredAt,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+
+	resp, err := env.client.PurgeExpiredSessions(authedReq(ctx, &leapmuxv1.PurgeExpiredSessionsRequest{}, env.token))
+	require.NoError(t, err)
+	assert.EqualValues(t, expiredCount, resp.GetPurged())
+
+	rem, err := env.st.Cleanup().HardDeleteExpiredSessions(ctx, time.Now().UTC())
+	require.NoError(t, err)
+	assert.Zero(t, rem, "all expired sessions should be purged")
 }

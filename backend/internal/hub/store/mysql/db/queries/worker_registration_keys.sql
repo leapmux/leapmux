@@ -54,6 +54,7 @@ DELETE FROM worker_registration_keys WHERE id IN (
         SELECT worker_registration_keys.id
         FROM worker_registration_keys
         WHERE worker_registration_keys.expires_at < ?
+        ORDER BY worker_registration_keys.expires_at ASC, worker_registration_keys.id ASC
         LIMIT 1000
     ) inner_q
 );

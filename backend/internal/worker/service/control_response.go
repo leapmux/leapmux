@@ -14,6 +14,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
@@ -220,6 +221,8 @@ type workerAnswer struct {
 	observedRequest *controlResponseRequestMetadata
 	// nativeContent retains the submitted bytes for the record. Delivery uses content.
 	nativeContent []byte
+	// originClientID identifies the submitting client for active-in-RAM PENDING tracking.
+	originClientID string
 }
 
 // encodeControlDecision is the form in which the answer row stores decision:
@@ -346,8 +349,13 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 	if err != nil {
 		return err
 	}
+	candidateDeliveryID := id.Generate()
+	unregisterDelivery := svc.registerActiveControlDelivery(candidateDeliveryID, chosen.originClientID)
+	defer unregisterDelivery()
+
 	deliveryID, err := svc.Output.claimControlResponseAnswer(db.StoreControlResponseAnswerParams{
-		AgentID: agentID, RequestID: requestID, ClaimToken: claimToken,
+		DeliveryID: candidateDeliveryID,
+		AgentID:    agentID, RequestID: requestID, ClaimToken: claimToken,
 		RequestPayload: plan.requestMeta.Payload, ResponseContent: submitted,
 		ResolvedContent: plan.resolution.Content, FollowUp: plan.resolution.FollowUp.Text,
 		FollowUpKind: plan.resolution.FollowUp.Kind, NonBlocking: plan.requestMeta.NonBlocking,
@@ -378,7 +386,7 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		return svc.resumeControlResponseFinalization(bgCtx(), answer)
 	}
 
-	svc.broadcastControlResponseState(dbAgent, requestID, claimToken)
+	svc.publishAgentControls(bgCtx(), dbAgent.ID)
 	if err := svc.deliverControlOperation(deliveryID, func() error {
 		return svc.executeControlResponse(agentID, dbAgent, plan)
 	}); err != nil {

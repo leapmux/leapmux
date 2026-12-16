@@ -22,14 +22,12 @@ type Store interface {
 	Workers() WorkerStore
 	RegistrationKeys() RegistrationKeyStore
 	Workspaces() WorkspaceStore
-	WorkspaceTabIndex() WorkspaceTabIndexStore
+	UserSync() UserSyncStore
+	Layout() LayoutStore
+	CommandReceipts() CommandReceiptStore
 	ArtifactViewerLifetimes() ArtifactViewerLifetimeStore
 	LayoutEvents() LayoutEventStore
-	UserOpBatches() UserOpBatchesStore
-	UserState() UserStateStore
-	UserRecentBatchIDs() UserRecentBatchIDStore
 	WorkerTabPublications() WorkerTabPublicationStore
-	LifecycleOutbox() LifecycleOutboxStore
 	WorkspaceSections() WorkspaceSectionStore
 	WorkspaceSectionItems() WorkspaceSectionItemStore
 	OAuthProviders() OAuthProviderStore
@@ -47,6 +45,9 @@ type Store interface {
 
 	// Migrator returns the schema migration manager for this backend.
 	Migrator() Migrator
+
+	// Ping verifies connectivity to the underlying database.
+	Ping(ctx context.Context) error
 
 	// RunInTransaction executes fn within a transaction. The provided
 	// Store is bound to the transaction.
@@ -136,6 +137,14 @@ type UserStore interface {
 	// administrator mutex was not acquired first. Ordinary users never require it.
 	LockForRemoval(ctx context.Context, id string) (isAdmin bool, err error)
 
+	// LockInitialSetup acquires an exclusive row lock on the singleton
+	// initial_setup_lock table inside a transaction and reports whether any
+	// active user already exists under that lock, so concurrent /setup requests
+	// across Hub replicas serialize even while the users table is empty and
+	// never read a stale snapshot under MySQL/TiDB REPEATABLE READ. Returns
+	// ErrLockingReadOutsideTransaction outside a transaction.
+	LockInitialSetup(ctx context.Context) (hasAny bool, err error)
+
 	HasAny(ctx context.Context) (bool, error)
 	Count(ctx context.Context) (int64, error)
 	ListAll(ctx context.Context, p ListAllUsersParams) (Page[UserListItem], error)
@@ -170,6 +179,10 @@ type UserStore interface {
 	// force-expired or reminted token cannot consume a ceremony minted
 	// under a previous token.
 	GetByLiveRecoveryToken(ctx context.Context, tokenHash string, now time.Time) (*User, error)
+	// CompleteRecovery spends a live recovery token, bumps auth_generation, and
+	// atomically emits a RevocationEventKindUserTokens event carrying the
+	// committed AuthGeneration so peer Hubs evict cached credentials and close
+	// active channels for the account.
 	CompleteRecovery(ctx context.Context, p CompleteRecoveryParams) (*RecoveryRevocation, error)
 	// Delete soft-deletes the user.
 	Delete(ctx context.Context, id string) error
@@ -361,7 +374,11 @@ type WorkspaceStore interface {
 	// ConsumePin removes the reservation only when its expiration exceeds p.ExpiresMS.
 	ConsumePin(ctx context.Context, p PinReservation) (bool, error)
 	LivePinReservations(ctx context.Context, owner userid.UserID, workerID string, pinIDs []string, cutoffMS int64) ([]string, error)
-	ExpirePinReservations(ctx context.Context, cutoffMS int64) error
+	// ExpirePinReservationsByIDs removes expired checkout_pin_reservations rows
+	// for the given owner, worker, and pin IDs whose expiration is at or before
+	// cutoffMS. Scoped to the caller's batch so CheckPinRetirement never sweeps
+	// unrelated users' rows inside a request transaction.
+	ExpirePinReservationsByIDs(ctx context.Context, owner userid.UserID, workerID string, pinIDs []string, cutoffMS int64) (int64, error)
 	GetByID(ctx context.Context, id string) (*Workspace, error)
 	GetByIDIncludeDeleted(ctx context.Context, id string) (*Workspace, error)
 	// LockForArtifactViewer requires a transaction and includes deleted rows.
@@ -381,138 +398,92 @@ type WorkspaceStore interface {
 	SoftDeleteAllByUser(ctx context.Context, ownerUserID userid.UserID) error
 }
 
-// WorkspaceTabIndexStore is the materialized derived index of every
-// non-tombstoned tab in the user doc: one workspace_tab_owned row per tab,
-// whose Rendered flag marks the tabs that render. The CRDT manager keeps it in
-// sync with UserCrdtState. The client tab RPCs read only the rendered rows
-// (ListRenderedByWorkspaceIDs, LocateAccessibleRendered); worker
-// reconciliation and the delegation handler read every row.
-type WorkspaceTabIndexStore interface {
-	// GetOwnedState reads one hosted tab and its current archive state.
-	GetOwnedState(context.Context, GetWorkerOwnedTabStateParams) (*WorkerTabStateRow, error)
+// LayoutStore manages the normalized Hub layout tables: layout_nodes,
+// layout_floating_windows, layout_tabs, native_agent_tab_lineages, and
+// workspace_checkout_pins. Every query binds user_id through userid.OwnerFilter.
+type LayoutStore interface {
+	// Nodes
+	ListNodesByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]LayoutNode, error)
+	ListNodesByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) ([]LayoutNode, error)
+	ListNodesByIDs(ctx context.Context, userID userid.UserID, nodeIDs []string) ([]LayoutNode, error)
+	GetNode(ctx context.Context, userID userid.UserID, nodeID string) (*LayoutNode, error)
+	LocateTile(ctx context.Context, userID userid.UserID, tileID string) (*LayoutNode, error)
+	UpsertNode(ctx context.Context, p UpsertLayoutNodeParams) error
+	UpdateNodesWorkspace(ctx context.Context, userID userid.UserID, nodeIDs []string, workspaceID string) error
+	DeleteNodesByIDs(ctx context.Context, userID userid.UserID, nodeIDs []string) error
+	DeleteNodesByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) error
 
-	// UpsertOwned writes one row. Only tests call it; the CRDT manager writes
-	// through BulkUpsert.
-	UpsertOwned(ctx context.Context, p UpsertTabParams) error
-	// BulkUpsert applies every row in `rows` as a single bulk upsert, including
-	// each row's Rendered flag. Empty slice is a no-op. Implementations chunk
-	// internally when the backend's parameter limit would be exceeded, but the
-	// operation as a whole is not atomic across chunks — callers that need
-	// atomicity must run inside a transaction.
-	BulkUpsert(ctx context.Context, rows []UpsertTabParams) error
-	// BulkDelete deletes every row identified by `keys` as a
-	// single bulk delete. Empty slice is a no-op. Same chunking /
-	// atomicity notes as BulkUpsert.
-	//
-	// A key with a zero/blank owner is SKIPPED rather than refusing the
-	// whole call (store.FilterTabIndexKeys): the bad key is one of many, so
-	// refusing would silently drop the deletes queued for its valid
-	// neighbours. Skipped is not silent -- every dialect logs the drop count
-	// at WARN, because reaching a zero owner means an upstream tenancy
-	// invariant broke.
-	BulkDelete(ctx context.Context, keys []TabIndexKey) error
-	// ListOwnedByWorker returns p.UserID's owned tabs hosted by p.WorkerID.
-	// Each row includes the archive state derived from its current section.
-	// The result is authoritative ONLY for that owner: the worker's orphan
-	// reconciler infers "absent here means orphaned" from it, so a response
-	// must declare the owner it covers (see leapmuxv1.
-	// ListOwnedTabsForWorkerResponse.owner_user_id) rather than let a
-	// narrower scope read as a wider absence. A zero UserID returns nil.
-	ListOwnedByWorker(ctx context.Context, p ListOwnedTabsByWorkerParams) ([]WorkerTabStateRow, error)
-	// ListOwnedTabsByWorkspace returns every tab p.UserID holds in
-	// p.WorkspaceID, including each native transcript's root agent ID. A zero
-	// UserID returns nil. The filter excludes rows of other owners.
-	//
-	// Called INSIDE the workspace-delete transaction, which is the point: the
-	// worker fan-out and the per-worker tab list come from one atomic read of
-	// the authoritative projection, so no tab can slip in between them and no
-	// caller has to resolve its own list beforehand.
-	ListOwnedTabsByWorkspace(ctx context.Context, p ListOwnedTabsByWorkspaceParams) ([]OwnedTabRef, error)
-	// GetOwned returns the single workspace_tab_owned row identified
-	// by (user_id, tab_id) -- the table's primary key -- whether or not it
-	// renders, or ErrNotFound. It takes
-	// no workspace: the mint-time check asks "does this user own this tab on this
-	// worker", and which workspace holds it is not part of that question. The
-	// indexed point-lookup lets the delegation
-	// handler's mint-time propagation wait poll a single row instead
-	// of materializing every owned tab the user has. A zero
-	// p.UserID is ErrNotFound: it is an ownership gate, so it must
-	// never bind a blank owner (see OwnerFilter).
-	GetOwned(ctx context.Context, p GetOwnedTabParams) (*WorkspaceTabRow, error)
-	// ListOwnedByIDs batches GetOwned for multiple tab IDs owned by p.UserID.
-	// Empty p.TabIDs or a zero p.UserID returns nil with no DB query.
-	ListOwnedByIDs(ctx context.Context, p ListOwnedTabsByIDsParams) ([]WorkspaceTabRow, error)
+	// Floating windows
+	ListFloatingWindowsByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]LayoutFloatingWindow, error)
+	ListFloatingWindowsByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) ([]LayoutFloatingWindow, error)
+	GetFloatingWindow(ctx context.Context, userID userid.UserID, windowID string) (*LayoutFloatingWindow, error)
+	UpsertFloatingWindow(ctx context.Context, p UpsertLayoutFloatingWindowParams) error
+	DeleteFloatingWindow(ctx context.Context, userID userid.UserID, windowID string) error
+	DeleteFloatingWindowsByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) error
 
-	// ListRenderedByWorkspaceIDs returns p.UserID's rendered tabs across
-	// every workspace_id in `p.WorkspaceIDs`. The result is ordered by
-	// (workspace_id, position) so callers iterating the slice get a
-	// stable per-workspace grouping without a secondary sort. Empty
-	// `p.WorkspaceIDs` returns nil with no DB call, and so does a zero
-	// p.UserID: it is an ownership gate, so it must never bind a blank
-	// owner (see userid.OwnerFilter).
-	ListRenderedByWorkspaceIDs(ctx context.Context, p ListRenderedTabsByWorkspaceIDsParams) ([]WorkspaceTabRow, error)
-	// ListRenderedByIDPrefix returns p.UserID's rendered tabs whose tab_id
-	// matches p.IDPrefix (exact lookup for full generated IDs, primary-key
-	// range scan for shorter prefixes) across non-deleted workspaces owned by
-	// p.UserID. When p.WorkspaceIDs is non-empty, results are further scoped to
-	// those workspaces. Ordered by tab_id ASC.
-	ListRenderedByIDPrefix(ctx context.Context, p ListRenderedTabsByIDPrefixParams) ([]WorkspaceTabRow, error)
-	// LocateAccessibleRendered returns the rendered-tab row matching
-	// (tab_type, tab_id) across every workspace the user owns.
-	// Returns ErrNotFound when no owned workspace contains the tab.
-	// Backs WorkspaceService.LocateTab so the CLI can resolve a tab's
-	// full context (user / workspace / tile / worker) from just the id.
-	LocateAccessibleRendered(ctx context.Context, p LocateAccessibleRenderedTabParams) (*WorkspaceTabRow, error)
+	// Tabs (all SELECTs LEFT JOIN native_agent_tab_lineages on (user_id, tab_id))
+	ListTabsByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]LayoutTab, error)
+	ListTabsByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) ([]LayoutTab, error)
+	ListTabsByTile(ctx context.Context, userID userid.UserID, tileID string) ([]LayoutTab, error)
+	ListTabsByIDs(ctx context.Context, userID userid.UserID, tabIDs []string) ([]LayoutTab, error)
+	ListTabsByParentIDs(ctx context.Context, userID userid.UserID, parentTabIDs []string) ([]LayoutTab, error)
+	ListTabsByIDPrefix(ctx context.Context, p ListLayoutTabsByIDPrefixParams) ([]LayoutTab, error)
+	GetTab(ctx context.Context, userID userid.UserID, tabID string) (*LayoutTab, error)
+	LocateTab(ctx context.Context, p LocateLayoutTabParams) (*LayoutTab, error)
+	ListOwnedTabsByWorker(ctx context.Context, userID userid.UserID, workerID string) ([]OwnedTab, error)
+	GetOwnedTabState(ctx context.Context, userID userid.UserID, workerID, tabID string) (*OwnedTab, error)
+	UpsertTab(ctx context.Context, p UpsertLayoutTabParams) error
+	RepointTabsTile(ctx context.Context, p RepointTabTileParams) error
+	RepointTabsTileBulk(ctx context.Context, p RepointTabsTileBulkParams) error
+	UpdateTabParent(ctx context.Context, p UpdateTabParentParams) error
+	DetachTabsByParentIDs(ctx context.Context, p DetachTabsByParentIDsParams) (int64, error)
+	UpdateTabPresentation(ctx context.Context, p UpdateTabPresentationParams) error
+	DeleteTabsByIDs(ctx context.Context, userID userid.UserID, tabIDs []string) error
+	DeleteTabsByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) error
+
+	// Native agent tab lineages (permanent reservations until user deletion)
+	GetNativeAgentLineage(ctx context.Context, userID userid.UserID, tabID string) (*NativeAgentTabLineage, error)
+	ListNativeAgentLineagesByRoot(ctx context.Context, userID userid.UserID, workerID, rootAgentID string) ([]NativeAgentTabLineage, error)
+	UpsertNativeAgentLineage(ctx context.Context, p UpsertNativeAgentLineageParams) error
+
+	// Workspace checkout pins
+	ListCheckoutPinsByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]WorkspaceCheckoutPin, error)
+	ListCheckoutPinsByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) ([]WorkspaceCheckoutPin, error)
+	ListCheckoutPinsByWorkerAndIDs(ctx context.Context, userID userid.UserID, workerID string, pinIDs []string) ([]WorkspaceCheckoutPin, error)
+	UpsertCheckoutPin(ctx context.Context, p UpsertCheckoutPinParams) error
+	DeleteCheckoutPin(ctx context.Context, userID userid.UserID, workspaceID, pinID string) (int64, error)
+	DeleteCheckoutPinsByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) error
 }
 
-// UserOpBatchesStore manages the CRDT op-batch journal.
-type UserOpBatchesStore interface {
-	Insert(ctx context.Context, p InsertUserOpBatchParams) error
-	// ListAfter pages through batches strictly after the given HLC
-	// cursor. `limit` caps the per-call row count so a far-behind
-	// subscriber cannot OOM the broadcaster; pass a large value
-	// (CRDTBatchPageLimit) for "drain everything available now".
-	ListAfter(ctx context.Context, p ListUserOpBatchesAfterParams) ([]UserOpBatchRow, error)
-	DeleteThrough(ctx context.Context, p DeleteUserOpBatchesThroughParams) error
-	Count(ctx context.Context, userID userid.UserID) (int64, error)
+// CommandReceiptStore manages idempotency receipts for LayoutService.ExecuteLayoutCommands.
+// Response payloads are sealed and opened transparently at the store boundary.
+type CommandReceiptStore interface {
+	GetCommandReceipt(ctx context.Context, userID userid.UserID, idempotencyKey string) (*CommandReceipt, error)
+	ListCommandReceiptsByKeys(ctx context.Context, userID userid.UserID, idempotencyKeys []string) ([]CommandReceipt, error)
+	InsertCommandReceipt(ctx context.Context, p InsertCommandReceiptParams) error
 }
 
-// UserStateStore manages the per-user materialized state blob.
-type UserStateStore interface {
-	Get(ctx context.Context, userID userid.UserID) (*UserStateRow, error)
-	Upsert(ctx context.Context, p UpsertUserStateParams) error
-}
-
-// UserRecentBatchIDStore manages the dedup table.
-type UserRecentBatchIDStore interface {
-	Get(ctx context.Context, userID userid.UserID, batchID string) (*UserRecentBatchIDRow, error)
-	Insert(ctx context.Context, p InsertUserRecentBatchIDParams) error
-	// DeleteExpired keeps every row whose committed epoch is still accepted.
-	// Cleanup for one owner cannot remove another owner's retry identities.
-	DeleteExpired(ctx context.Context, userID userid.UserID, before time.Time, oldestAcceptedEpoch int64) (int64, error)
-}
-
-// LifecycleOutboxStore manages the workspace-lifecycle transactional outbox.
-type LifecycleOutboxStore interface {
-	Insert(ctx context.Context, p InsertLifecycleOutboxParams) error
-	// ListPending pages through unconsumed rows in id order. `limit`
-	// caps the per-call row count so a wedged outbox cannot OOM the
-	// dispatcher; callers iterate to drain.
-	ListPending(ctx context.Context, p ListPendingLifecycleOutboxParams) ([]LifecycleOutboxRow, error)
-	ListPendingLifecycleOwners(ctx context.Context, afterUserID string, pageLimit int32) ([]string, error)
-	MarkConsumed(ctx context.Context, p MarkLifecycleOutboxConsumedParams) error
-	DeleteConsumedBefore(ctx context.Context, before time.Time) (int64, error)
-}
-
-// CRDTBatchPageLimit is the default per-page row cap when a caller has
-// no specific paging preference. Big enough that practical drains see
-// one round trip; small enough to limit memory on a far-behind path.
-const CRDTBatchPageLimit = 1024
-
-// ListPendingLifecycleOutboxParams pages a ListPending call.
-type ListPendingLifecycleOutboxParams struct {
-	UserID userid.UserID
-	Limit  int32
+// UserSyncStore manages monotonic per-user sync revisions and lane-scoped client ack watermarks.
+type UserSyncStore interface {
+	// EnsureAndLockRev locks the user's sync head row (creating it at rev 0 if
+	// absent) inside the active transaction without advancing rev. Callers use
+	// this to acquire the per-user serialization lock in strict lock order
+	// before checking whether any mutation will commit, then call
+	// EnsureAndBumpRev only when state actually changes.
+	EnsureAndLockRev(ctx context.Context, userID userid.UserID) (uint64, error)
+	// EnsureAndBumpRev locks the user's sync head row (creating it if absent) inside the
+	// active transaction, increments rev by 1, and returns the new rev.
+	EnsureAndBumpRev(ctx context.Context, userID userid.UserID) (uint64, error)
+	// GetRev returns the user's current sync rev (0 when no row exists yet).
+	GetRev(ctx context.Context, userID userid.UserID) (uint64, error)
+	// UpsertClientAck monotonically advances last_client_seq for (userID, clientID).
+	UpsertClientAck(ctx context.Context, userID userid.UserID, clientID string, clientSeq uint64, updatedAt time.Time) error
+	// GetClientAck returns the stored last_client_seq for (userID, clientID), or 0 when absent.
+	GetClientAck(ctx context.Context, userID userid.UserID, clientID string) (uint64, error)
+	// ListClientAcksByPrefix returns all client acks for userID in the half-open range [lower, upper).
+	ListClientAcksByPrefix(ctx context.Context, userID userid.UserID, lower, upper string) ([]ClientAck, error)
+	// PruneClientAcksBefore deletes stale client ack rows older than before across all users.
+	PruneClientAcksBefore(ctx context.Context, before time.Time) (int64, error)
 }
 
 // APITokenStore manages durable bearer tokens (CLI / future external).
@@ -668,6 +639,17 @@ const (
 	// UserInfo without logging the user out. It carries
 	// SubjectID=UserID=the user id and generation 0 (not generation-bearing).
 	RevocationEventKindUserInfo = leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_USER_INFO
+	// RevocationEventKindAPITokenPolicy is a cache-only invalidation signal for
+	// one API token after an OAuth app policy change (elevation_allowed toggled
+	// or effective scope ceiling widened). Consumers drop cached UserInfo for
+	// SubjectID (the token ID) without canceling leases or closing channels.
+	// Carries SubjectID=token ID, UserID=token owner, UserAuthGeneration=0.
+	RevocationEventKindAPITokenPolicy = leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_POLICY
+	// RevocationEventKindAPITokenNarrowed is a policy-generation-selective
+	// teardown signal for one API token whose effective scope ceiling narrowed.
+	// Consumers evict cached UserInfo, cancel leases, and close channels
+	// authenticated below PolicyGeneration, sparing post-narrowing reconnects.
+	RevocationEventKindAPITokenNarrowed = leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_NARROWED
 )
 
 // RevocationEvent is a durable credential lifecycle fact before publication.
@@ -678,6 +660,7 @@ type RevocationEvent struct {
 	SubjectID          string
 	UserID             string
 	UserAuthGeneration int64
+	PolicyGeneration   int64
 	CreatedAt          time.Time
 }
 
@@ -829,12 +812,18 @@ type OAuthClientStore interface {
 	// one statement for both questions, so the two listings cannot drift in
 	// what they select or how they order.
 	List(ctx context.Context, p ListOAuthClientsParams) (Page[OAuthClient], error)
-	Update(ctx context.Context, p UpdateOAuthClientParams) (int64, error)
+	// Update edits an app registration. When the scope ceiling changes, it
+	// atomically emits and returns RevocationEventKindAPITokenNarrowed (at the
+	// bumped policy_generation) for live tokens whose effective grant narrowed
+	// and RevocationEventKindAPITokenPolicy for live tokens whose effective
+	// grant widened.
+	Update(ctx context.Context, p UpdateOAuthClientParams) (int64, []CredentialEvent, error)
 	// SetElevationAllowed toggles the one field the app list changes inline,
 	// and the ONE field a built-in registration may still change: an operator
 	// who does not want `leapmux control admin ...` to elevate must be able to
-	// say so.
-	SetElevationAllowed(ctx context.Context, p SetOAuthClientElevationAllowedParams) (int64, error)
+	// say so. When the value actually flips, it atomically emits and returns
+	// RevocationEventKindAPITokenPolicy for every live token of the app.
+	SetElevationAllowed(ctx context.Context, p SetOAuthClientElevationAllowedParams) (int64, []CredentialEvent, error)
 	SetIcon(ctx context.Context, p SetOAuthClientIconParams) (int64, error)
 	SetVerified(ctx context.Context, p SetOAuthClientVerifiedParams) (int64, error)
 	// Revoke retires the app. It is the verb the surface offers, because a
@@ -846,28 +835,21 @@ type OAuthClientStore interface {
 	// refuses it otherwise, which is the point: a delete that silently
 	// orphaned credentials would be worse than a refusal.
 	//
-	// It clears the app's DEVICE GRANTS and AUTHORIZATION CODES first, in the
-	// same transaction. Those reference the app under the same RESTRICT key but
-	// are one-shot artifacts of a flow -- ten minutes and one minute of life --
-	// so an app that ran a single abandoned device flow would otherwise be
-	// undeletable, with a foreign-key error naming a table the operator has no
-	// surface for. api_tokens is not cleared: a revoked credential is history,
-	// and the delete refuses while one exists.
+	// It clears the app's AUTHORIZATION CODES first, in the same transaction.
+	// Those point at the app under the same RESTRICT foreign key but are
+	// one-shot artifacts of a flow, so an app that ran a single abandoned
+	// authorization flow would otherwise be undeletable, with a foreign-key
+	// error naming a table the operator has no surface for. api_tokens is not
+	// cleared: a revoked credential is history, and the delete refuses while
+	// one exists.
 	Delete(ctx context.Context, p OAuthClientOwnershipParams) (int64, error)
-	// ListTokenRefs reads the credentials RevokeTokens will revoke, before it
-	// runs, so the caller can apply each row's lifecycle effects after the
-	// transaction commits.
-	ListTokenRefs(ctx context.Context, clientID string) ([]APITokenRef, error)
 	// RevokeTokens is the cascade of an APP REVOCATION: every user's
-	// credentials for the app.
-	RevokeTokens(ctx context.Context, clientID string) (int64, error)
-	// ListUserTokenRefs is ListTokenRefs for a DISCONNECT: this one account's
-	// credentials. The user argument is a typed id rather than an optional
-	// column value, so a caller cannot widen one account's disconnect to
-	// everybody by forgetting a field.
-	ListUserTokenRefs(ctx context.Context, clientID string, user userid.UserID) ([]APITokenRef, error)
-	// RevokeUserTokens is the per-user cascade a DISCONNECT runs.
-	RevokeUserTokens(ctx context.Context, clientID string, user userid.UserID) (int64, error)
+	// credentials for the app. Atomically emits and returns
+	// RevocationEventKindAPIToken for each revoked credential.
+	RevokeTokens(ctx context.Context, clientID string) (int64, []CredentialEvent, error)
+	// RevokeUserTokens is the per-user cascade a DISCONNECT runs. Atomically
+	// emits and returns RevocationEventKindAPIToken for each revoked credential.
+	RevokeUserTokens(ctx context.Context, clientID string, user userid.UserID) (int64, []CredentialEvent, error)
 	// CountLiveTokens reports how many LIVE credentials the app holds across
 	// every user. It answers "what can this app still do", which is what the
 	// app listing shows.
@@ -1010,24 +992,14 @@ type AltchaSaltsStore interface {
 // behavior.
 type CleanupStore interface {
 	HardDeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error)
+	ExpirePinReservations(ctx context.Context, cutoffMS int64) (int64, error)
 	HardDeleteWorkspacesBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	HardDeleteWorkersBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	HardDeleteExpiredRegistrationKeysBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	HardDeleteUsersBefore(ctx context.Context, cutoff time.Time) (int64, error)
-	// DeleteUserOpBatchesBeforePhysical hard-deletes CRDT op batches whose HLC
-	// physical is below cutoffPhysicalMs, across all users, in capped passes
-	// (the caller drains until a pass deletes nothing). It is the retention
-	// backstop for crdt.OpRetentionTTL: Manager.maybeCompact deletes by HLC but
-	// only runs while a user commits, so a dormant account would otherwise
-	// retain its final retention window of batches indefinitely.
-	//
-	// The cutoff is an HLC physical rather than a wall clock so this deletes
-	// EXACTLY the set Manager.decideResume refuses. Sweeping on a wall-clock
-	// time instead would put the two floors in different time domains -- the
-	// hub's monotonically-clamped HLC versus the DB server's wall clock -- and
-	// any skew between them lets this delete rows a live cursor still passes,
-	// which ListUserOpBatchesAfter reports as a short tail rather than an error.
-	DeleteUserOpBatchesBeforePhysical(ctx context.Context, cutoffPhysicalMs int64) (int64, error)
+	// DeleteExpiredCommandReceipts purges user_command_receipts rows whose
+	// expires_at is earlier than before across all users.
+	DeleteExpiredCommandReceipts(ctx context.Context, before time.Time) (int64, error)
 	// ClearStalePendingEmails wipes pending_email columns for users whose
 	// pending_email_expires_at is older than cutoff. Frees up index slots
 	// and ensures stale codes don't leak into future lookups.
@@ -1050,12 +1022,12 @@ type CleanupStore interface {
 	DeleteRevokedAPITokensBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	DeleteRevokedDelegationTokensBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	DeleteExpiredDelegationTokensBefore(ctx context.Context, now time.Time) (int64, error)
-	// DeleteExpiredAltchaSalts purges consumed ALTCHA salts whose
-	// challenge window passed; the salt can no longer verify after
-	// expiry, so the row only caps table growth until this sweep drops
-	// it. External captcha providers enforce single use at their
-	// siteverify endpoint and contribute no rows.
-	DeleteExpiredAltchaSalts(ctx context.Context) (int64, error)
+	// DeleteExpiredAltchaSalts purges consumed ALTCHA salts whose challenge
+	// window passed before now; the salt can no longer verify after expiry, so
+	// the row only caps table growth until this sweep drops it. External
+	// captcha providers enforce single use at their siteverify endpoint and
+	// contribute no rows.
+	DeleteExpiredAltchaSalts(ctx context.Context, now time.Time) (int64, error)
 	// CompactPublishedRevocationEvents removes an expired Hub runtime lease,
 	// then deletes retained events only through the live Hub cursor.
 	CompactPublishedRevocationEvents(ctx context.Context, p CompactRevocationEventsParams) (int64, error)
@@ -1133,17 +1105,12 @@ type TestHelper interface {
 	// wrong-entity call is inexpressible.
 	SetLastActiveAt(ctx context.Context, id string, lastActiveAt time.Time) error
 
-	// ListAllOwnedTabs returns every workspace_tab_owned row, unfiltered by
-	// owner, ordered by (user_id, tab_id).
+	// ListAllOwnedTabs returns every layout_tabs row, unfiltered by owner,
+	// ordered by (user_id, tab_id).
 	//
-	// This is test-only ON PURPOSE and must never gain a production caller:
-	// every production read of that table binds user_id, because
-	// (workspace_id, tab_id) is not a key (see GetOwnedTabParams). The suite
-	// still needs an owner-blind view to assert what a write or delete left
-	// behind for an owner it cannot identify -- notably the blank-owner rows
-	// the FilterTabIndexKeys guard exists to protect, which no owner-scoped
-	// read can observe.
-	ListAllOwnedTabs(ctx context.Context) ([]WorkspaceTabRow, error)
+	// This is test-only on purpose and must never gain a production caller:
+	// every production read of layout_tabs binds user_id.
+	ListAllOwnedTabs(ctx context.Context) ([]LayoutTab, error)
 
 	// TruncateAll deletes all data from all tables, preserving the schema.
 	// Metadata tables (e.g. goose_db_version, schema_version, meta) are

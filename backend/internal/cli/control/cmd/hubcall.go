@@ -21,7 +21,7 @@ import (
 // calls via the worker-side delegation bearer (mints lazily on first use).
 //
 // Without this dispatch agents could only invoke worker-scoped inner RPCs;
-// hub-bound orchestration steps (SubmitOps for tile/tab mutations,
+// hub-bound orchestration steps (ExecuteLayoutCommands for tile/tab mutations,
 // CreateWorkspace, DeleteWorkspace, …) would silently no-op when invoked
 // from inside an agent. The plan calls these out as the second half of
 // every "two-step orchestration" (tab open and tab close, for both agent

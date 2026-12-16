@@ -205,16 +205,20 @@ test.describe('sidebar section menu', () => {
         await expect(dialog).toBeHidden()
 
         const contents = () => callHub<{
-          state?: { tabs?: Record<string, unknown>, workspaces?: Record<string, { pins?: Record<string, { workerId: string }> }> }
-        }>(hubUrl, 'UserCRDT/GetMaterialized', {
+          snapshot?: {
+            tabs?: Array<{ tabId?: string }>
+            workspaces?: Array<{ workspaceId?: string, pins?: Array<{ workerId?: string }> }>
+          }
+        }>(hubUrl, 'LayoutService/GetLayoutSnapshot', {
           workspaceIds: [id],
         }, { cookie, operation: 'verify the confirmed checkout pin' })
         const confirmed = await retryUntilPass(async () => {
-          const { state } = await contents()
-          expect(Object.values(state?.workspaces?.[id]?.pins ?? {}).map(pin => pin.workerId)).toEqual([workerId])
-          return state
+          const { snapshot } = await contents()
+          const ws = snapshot?.workspaces?.find(item => item.workspaceId === id)
+          expect((ws?.pins ?? []).map(pin => pin.workerId)).toEqual([workerId])
+          return snapshot
         })
-        expect(Object.keys(confirmed?.tabs ?? {})).toEqual([])
+        expect(confirmed?.tabs ?? []).toEqual([])
         expect((await matching()).map(row => row.id)).toEqual([id])
         await expect(workspaceRow(page, other.workspaceId)).toHaveAttribute('data-active', 'true')
       }
@@ -488,15 +492,20 @@ test('retries and reveals a workspace created from a collapsed filtered section'
     const workspaceId = rows[0]!.id
     const snapshot = await callHub<ListSectionsResponse>(hubUrl, 'SectionService/ListSections', {}, { cookie, operation: 'check the first workspace assignment' })
     expect(snapshot.items.find(item => item.workspaceId === workspaceId)?.sectionId).toBe(sectionId)
-    releaseProjection()
-    await expect(visibleLauncher(page)).toBeVisible()
+    // While both UserEvents and ListSections are held, the custom section stays closed.
     await expect(custom).toHaveAttribute('data-closed', '')
 
-    holdSections = false
-    releaseSections()
+    // Releasing UserEvents delivers the authoritative LayoutDelta + WorkspacesDelta
+    // + SectionsDelta atomically, so the workspace reveals immediately without waiting
+    // on the held ListSections RPC.
+    releaseProjection()
+    await expect(visibleLauncher(page)).toBeVisible()
     const notice = page.getByRole('status').filter({ hasText: 'The section filter hides the new workspace.' })
     await expect(notice).toBeVisible()
     await expect(custom).not.toHaveAttribute('data-closed', '')
+
+    holdSections = false
+    releaseSections()
     await expect(filter).toHaveValue(query)
     await expect(workspaceRow(page, workspaceId)).toHaveCount(0)
     await notice.getByRole('button', { name: 'Reveal' }).click()

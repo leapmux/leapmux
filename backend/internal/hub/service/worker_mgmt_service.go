@@ -9,6 +9,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/mail"
@@ -66,7 +67,7 @@ type WorkerManagementService struct {
 // nil-tolerant: a test that exercises the store half alone passes nil, the
 // same rule auth.CredentialLifecycleEffects holds. Production passes the
 // instance it also gives AdminWorkerService, whose scope cache is the one
-// CRDTService shares, so the eviction reaches the cache SubmitOps resolves
+// LayoutService shares, so the eviction reaches the cache ExecuteLayoutCommands resolves
 // through and the containment takes effect immediately rather than after the
 // cache TTL. renderer is a value type; it carries the hub URL used in the
 // registration email's footer.
@@ -385,20 +386,62 @@ func (s *WorkerManagementService) DeregisterWorker(
 		return nil, err
 	}
 
-	rows, err := s.store.Workers().Deregister(ctx, store.DeregisterWorkerParams{
-		ID:           req.GetWorkerId(),
-		RegisteredBy: user.ID,
-	})
-	if err != nil {
+	var rev uint64
+	var notFound bool
+	if err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		nextRev, err := tx.UserSync().EnsureAndBumpRev(ctx, user.ID)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Workers().Deregister(ctx, store.DeregisterWorkerParams{
+			ID:           req.GetWorkerId(),
+			RegisteredBy: user.ID,
+		})
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			notFound = true
+			return errWorkerDeregisterRollback
+		}
+		rev = nextRev
+		return nil
+	}); err != nil {
+		if notFound {
+			return nil, connect.Errorf(connect.CodeNotFound, "worker not found")
+		}
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
-	if rows == 0 {
-		return nil, connect.Errorf(connect.CodeNotFound, "worker not found")
-	}
 
-	s.deregisterEffects.Apply(ctx, req.GetWorkerId(), user.ID.String())
+	s.deregisterEffects.ApplyWithRev(ctx, req.GetWorkerId(), user.ID.String(), rev)
 
 	return &leapmuxv1.DeregisterWorkerResponse{}, nil
+}
+
+var errWorkerDeregisterRollback = errors.New("worker deregister: roll back to surface NotFound")
+
+// SnapshotWorkers returns every active worker owned by userID with live
+// presence flags, reusing the exact same projection as ListWorkers.
+func (s *WorkerManagementService) SnapshotWorkers(ctx context.Context, userID userid.UserID) ([]*leapmuxv1.Worker, error) {
+	var out []*leapmuxv1.Worker
+	var cursor string
+	for {
+		page, err := s.store.Workers().ListByUserID(ctx, store.ListWorkersByUserIDParams{
+			RegisteredBy: userID,
+			PageParams:   store.PageParams{Limit: contracts.MaxPageLimit, Cursor: cursor},
+		})
+		if err != nil {
+			return nil, err
+		}
+		for i := range page.Rows {
+			out = append(out, s.workerToProto(&page.Rows[i]))
+		}
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	return out, nil
 }
 
 // workerToProto converts a store.Worker into the wire-side Worker

@@ -4,6 +4,7 @@ import (
 	"context"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -347,4 +348,100 @@ func TestRunEndsWhatItStartedWhenTheHubRefusesItsKeys(t *testing.T) {
 	require.Eventually(t, func() bool { return !goroutinesRunning("worker.run.func") },
 		30*time.Second, 10*time.Millisecond, "a goroutine of Run outlived it")
 	assert.Zero(t, drained.Load(), "Drained ran after Run returned")
+}
+
+// When a launcher stops an embedded Hub as soon as Drained fires (as solo and
+// dev mode do), the Hub can send HubShuttingDownNotification and close the
+// worker stream with StatusNormalClosure before Drained returns. Run must
+// cancel its connect context before invoking Drained so ConnectWithReconnect
+// classifies the shutdown close as a worker stop rather than a Hub disconnect
+// error.
+func TestRunGracefulShutdown_HubCloseOnDrainedReportsNoConnectionError(t *testing.T) {
+	t.Parallel()
+
+	closeHub := make(chan struct{})
+	hubURL := fakehubtest.Start(t, func(ctx context.Context, stream *fakehubtest.Stream) {
+		if _, err := stream.Receive(ctx); err != nil {
+			return
+		}
+		if err := stream.Greet(ctx, "owner"); err != nil {
+			return
+		}
+		select {
+		case <-closeHub:
+			_ = stream.Send(ctx, &leapmuxv1.ConnectResponse{
+				Payload: &leapmuxv1.ConnectResponse_HubShuttingDown{
+					HubShuttingDown: &leapmuxv1.HubShuttingDownNotification{RetryDelaySeconds: 10},
+				},
+			})
+			_ = stream.Refuse(websocket.StatusNormalClosure, "")
+		case <-ctx.Done():
+		}
+	})
+
+	key, err := noiseutil.GenerateCompositeKeypair()
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	connected := make(chan struct{}, 1)
+	disconnected := make(chan error, 1)
+	var disconnectOnce sync.Once
+	var connectOnce sync.Once
+
+	done := make(chan error, 1)
+	go func() {
+		done <- worker.Run(ctx, worker.RunConfig{
+			HubURL:         hubURL,
+			Directory:      workerLeaseForTest(t),
+			AuthToken:      "token",
+			CompositeKey:   key,
+			WorkerID:       "worker-1",
+			EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+			SetupAccount:   testSetupAccount(t),
+			OnConnectionState: func(state worker.ConnectionState) {
+				if state.Connected {
+					connectOnce.Do(func() { close(connected) })
+					return
+				}
+				disconnectOnce.Do(func() { disconnected <- state.Err })
+			},
+			Drained: func() {
+				// Simulate solo/dev mode cancelling the embedded Hub the instant
+				// the Worker reports Drained, and wait for the Worker to observe
+				// the resulting stream closure before Drained returns.
+				close(closeHub)
+				select {
+				case err := <-disconnected:
+					// Put the error back so the main goroutine can assert it.
+					disconnected <- err
+				case <-time.After(10 * time.Second):
+				}
+			},
+		})
+	}()
+
+	select {
+	case <-connected:
+	case err := <-done:
+		t.Fatalf("worker exited before connecting: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("worker did not connect")
+	}
+
+	cancel()
+
+	select {
+	case runErr := <-done:
+		require.NoError(t, runErr)
+	case <-time.After(30 * time.Second):
+		t.Fatal("worker did not exit after cancellation")
+	}
+
+	select {
+	case disconnectErr := <-disconnected:
+		assert.NoError(t, disconnectErr, "graceful shutdown must not record a Hub disconnect error")
+	default:
+		t.Fatal("OnConnectionState(false, ...) was not called")
+	}
 }

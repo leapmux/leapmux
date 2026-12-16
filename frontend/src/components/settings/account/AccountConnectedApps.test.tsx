@@ -1,6 +1,9 @@
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountFor, storageAccountId, TEST_HUB } from '~/lib/browserStorage'
+import { clearAccountStateBusForTest, emitAccountStateChanged } from '~/lib/sync/accountStateBus'
 
 import { AccountConnectedApps } from './AccountConnectedApps'
 
@@ -471,6 +474,10 @@ describe('AccountConnectedApps deadlines', () => {
     expect(meta).not.toContain('Expires')
   })
 
+  afterEach(() => {
+    clearAccountStateBusForTest()
+  })
+
   // Neither field is a credential that never expires, so the row states no
   // deadline at all rather than an empty or a fabricated one.
   it('states no deadline for a credential that never expires', async () => {
@@ -485,5 +492,38 @@ describe('AccountConnectedApps deadlines', () => {
     expect(meta).toContain('Added')
     expect(meta).not.toContain('Expires')
     expect(meta).not.toContain('Signs in again')
+  })
+
+  it('refetches connected apps on AccountStateDomain.APPS while mounted and stops after unmount', async () => {
+    const accountKey = storageAccountId()!
+    const { unmount } = render(() => <AccountConnectedApps />)
+    expect(await screen.findByText('alice@laptop')).toBeInTheDocument()
+    mockList.mockClear()
+
+    // Unrelated account or domain must not trigger a refetch.
+    emitAccountStateChanged({
+      accountKey: storageAccountFor(TEST_HUB, 'other-user'),
+      domain: AccountStateDomain.APPS,
+    })
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.PROFILE })
+    expect(mockList).not.toHaveBeenCalled()
+
+    // Matching CREDENTIALS event refetches (DisconnectApp / RevokeMyAPIToken publish CREDENTIALS).
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.CREDENTIALS })
+    expect(mockList).toHaveBeenCalledTimes(1)
+    mockList.mockClear()
+
+    // Matching APPS event refetches and updates the rendered list.
+    mockList.mockResolvedValueOnce({
+      tokens: [desktop],
+    })
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.APPS })
+    expect(await screen.findByText('alice@desktop')).toBeInTheDocument()
+    expect(mockList).toHaveBeenCalledTimes(1)
+
+    // After unmount, further APPS events must not refetch.
+    unmount()
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.APPS })
+    expect(mockList).toHaveBeenCalledTimes(1)
   })
 })

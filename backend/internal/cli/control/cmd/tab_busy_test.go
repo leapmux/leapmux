@@ -23,7 +23,7 @@ func busyTerminal(id string, procs ...*leapmuxv1.TerminalProcess) *leapmuxv1.Ter
 func busyCloseHub() *recordingHub {
 	return &recordingHub{
 		workers: workerRows("worker-A"),
-		materialized: newStateBuilder().
+		layout: newStateBuilder().
 			workspace("ws-1", "root-1").
 			leafNode("root-1", "", "m").
 			tab("term-2", "root-1", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
@@ -61,7 +61,7 @@ func TestRunTabClose_BusyTabRefusedBeforeTheTombstone(t *testing.T) {
 		"the refusal must name what it is refusing to interrupt")
 	assert.Equal(t, []any{"pass --allow-busy to close anyway"}, env.Error["hints"])
 
-	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure,
+	assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,
 		"the refusal must land BEFORE the CRDT tombstone")
 	assert.NotContains(t, disp.called(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
 		"and before the worker teardown")
@@ -78,7 +78,7 @@ func TestRunTabClose_AllowBusyProceedsToTheTombstone(t *testing.T) {
 
 	_ = runBusyTabClose(t, disp, hub, "--allow-busy")
 
-	assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure,
+	assert.Contains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,
 		"--allow-busy is an override; the close must reach the tombstone")
 }
 
@@ -89,7 +89,7 @@ func TestRunTabClose_IdleTabIsNotRefused(t *testing.T) {
 
 	_ = runBusyTabClose(t, disp, hub)
 
-	assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+	assert.Contains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 	assert.Contains(t, disp.called(), leapmuxv1connect.WorkerTerminalServiceInspectTerminalProcessesProcedure,
 		"the guard still asks; it just finds nothing running")
 }
@@ -105,21 +105,21 @@ func TestCloseCommandsRequireOverrideWhenBusyCheckFails(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hub := tc.hub()
-			hub.onSubmitOps = tabCloseHub().onSubmitOps
+			hub.onExecuteCommands = tabCloseHub().onExecuteCommands
 			worker := &closeDispatcher{
 				inspect: &leapmuxv1.InspectLastTabCloseResponse{}, closeTab: &leapmuxv1.TabCloseOutcome{},
 				busyError: connect.NewError(connect.CodeUnavailable, "the process scan failed"),
 			}
 			startSpawnIPC(t, hub, worker)
 			out := runControl(t, tc.args...)
-			assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+			assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 			failure := out.requireFailure(t, cli.CodeUnavailable)
 			assert.Contains(t, failure.Message, "the process scan failed")
 			assert.Contains(t, strings.Join(failure.Hints, "\n"), "--allow-busy")
 
 			override := runControl(t, append(tc.args, "--allow-busy")...)
 			require.Equal(t, cli.ExitOK, override.Code, override.Stderr)
-			assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+			assert.Contains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 		})
 	}
 }
@@ -135,7 +135,7 @@ func TestRunTabClose_WorktreeChoiceDoesNotApproveInterruptingWork(t *testing.T) 
 	}
 	hub := busyCloseHub()
 	out := runBusyTabClose(t, worker, hub, "--worktree", "keep")
-	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+	assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 	failure := out.requireFailure(t, cli.CodeTabBusyRefused)
 	assert.Contains(t, failure.Message, "make pid 42")
 }
@@ -253,7 +253,7 @@ func TestRunTabClose_BusyAgentTabRefused(t *testing.T) {
 	}
 	hub := &recordingHub{
 		workers: workerRows("worker-A"),
-		materialized: newStateBuilder().
+		layout: newStateBuilder().
 			workspace("ws-1", "root-1").
 			leafNode("root-1", "", "m").
 			tab("agent-2", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
@@ -269,7 +269,7 @@ func TestRunTabClose_BusyAgentTabRefused(t *testing.T) {
 	require.NotNil(t, env.Error)
 	assert.Equal(t, "tab_busy_refused", env.Error["code"])
 	assert.Contains(t, env.Error["message"], "agent is working, 2 background tasks active")
-	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure,
+	assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,
 		"the refusal must land BEFORE the CRDT tombstone")
 }
 
@@ -364,15 +364,19 @@ func TestInspectTabsBusy_SkipsViewerTabs(t *testing.T) {
 // state it; the plain helper leaves it nil, which is right for the preflight
 // tests that never ask a worker anything.
 func (b *stateBuilder) tabOnWorker(tabID, tileID, workerID string, tabType leapmuxv1.TabType) *stateBuilder {
-	b.tab(tabID, tileID, tabType)
-	b.st.Tabs[tabID].WorkerId = &leapmuxv1.LWWString{Value: workerID}
+	b.st.Tabs = append(b.st.Tabs, &leapmuxv1.LayoutTabRecord{
+		Tab:      &leapmuxv1.TabIdent{TabId: tabID, TabType: tabType},
+		TileId:   tileID,
+		WorkerId: workerID,
+	})
+	b.syncWorkspaces()
 	return b
 }
 
 func busyTileHub() *recordingHub {
 	return &recordingHub{
 		workers: workerRows("worker-A"),
-		materialized: newStateBuilder().
+		layout: newStateBuilder().
 			workspace("ws-1", "root-1").
 			splitNode("root-1", "", "m").
 			// leaf-2 holds the tabs; the caller's own agent-1 sits elsewhere, or
@@ -404,7 +408,7 @@ func TestRunTileClose_BusyTabRefusedBeforeAnyOp(t *testing.T) {
 	assert.Equal(t, "tab_busy_refused", env.Error["code"])
 	assert.Contains(t, env.Error["message"], "term-2")
 	assert.Contains(t, env.Error["message"], "node pid 51234")
-	assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure,
+	assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,
 		"the refusal must land before the tile and its tabs are tombstoned")
 }
 
@@ -416,7 +420,7 @@ func TestRunTileClose_AllowBusyProceeds(t *testing.T) {
 
 	_ = runBusyTileClose(t, disp, hub, "--allow-busy")
 
-	assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure,
+	assert.Contains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,
 		"--allow-busy is an override; the close must reach the tombstone")
 }
 
@@ -440,17 +444,16 @@ func TestRunTileClose_MoveSkipsTheBusyGate(t *testing.T) {
 // takes precedence over the probe failure.
 func TestGuardTabsBusy_ConfirmedBusyWinsOverWorkerlessTab(t *testing.T) {
 	makeHub := func() *recordingHub {
-		st := newStateBuilder().
+		b := newStateBuilder().
 			workspace("ws-1", "root-1").
 			splitNode("root-1", "", "m").
 			leafNode("leaf-1", "root-1", "h").
 			leafNode("leaf-2", "root-1", "s").
 			tabOnWorker("agent-1", "leaf-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 			tabAt("agent-noworker", "leaf-2", "a", leapmuxv1.TabType_TAB_TYPE_AGENT).
-			tabAt("term-2", "leaf-2", "z", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
-			st
-		st.Tabs["term-2"].WorkerId = &leapmuxv1.LWWString{Value: "worker-A"}
-		return &recordingHub{workers: workerRows("worker-A"), materialized: st}
+			tabAt("term-2", "leaf-2", "z", leapmuxv1.TabType_TAB_TYPE_TERMINAL)
+		b.tabRecord("term-2").WorkerId = "worker-A"
+		return &recordingHub{workers: workerRows("worker-A"), layout: b.st}
 	}
 
 	t.Run("confirmed busy tab wins over workerless tab", func(t *testing.T) {
@@ -462,7 +465,7 @@ func TestGuardTabsBusy_ConfirmedBusyWinsOverWorkerlessTab(t *testing.T) {
 		f := o.requireFailure(t, cli.CodeTabBusyRefused)
 		assert.Contains(t, f.Message, "term-2")
 		assert.Contains(t, f.Message, "vite pid 99")
-		assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+		assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 	})
 
 	t.Run("workerless tab still refuses as unavailable when remaining tabs are idle", func(t *testing.T) {
@@ -472,6 +475,6 @@ func TestGuardTabsBusy_ConfirmedBusyWinsOverWorkerlessTab(t *testing.T) {
 		f := o.requireFailure(t, cli.CodeUnavailable)
 		assert.Contains(t, f.Message, "agent-noworker")
 		assert.Contains(t, strings.Join(f.Hints, "\n"), "--allow-busy")
-		assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+		assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 	})
 }

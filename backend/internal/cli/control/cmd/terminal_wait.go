@@ -18,6 +18,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/cli/control/streamevents"
 	"github.com/leapmux/leapmux/util/termsanitize"
@@ -543,147 +544,200 @@ func terminalWaitTarget(s *session, input string, spec terminalWaitSpec) (tabTar
 	return t, info, nil
 }
 
+// terminalExitReconnectTimerTag identifies the reconnect timer of a shell-exit
+// wait to a test clock.
+const terminalExitReconnectTimerTag = "terminal-exit-reconnect"
+
+// terminalExitSource opens a WatchWorkerPrivateEvents transport to observe a
+// terminal's lifecycle transitions.
+type terminalExitSource struct {
+	openTransport func(ctx context.Context) (streamevents.PrivateTransport, func(), error)
+	clock         quartz.Clock
+}
+
+// workerTerminalExitSource opens a private-event transport to workerID through
+// c, supporting both Hub E2EE channels and local control IPC.
+func workerTerminalExitSource(c control.Peer, workerID string) terminalExitSource {
+	return terminalExitSource{
+		openTransport: func(ctx context.Context) (streamevents.PrivateTransport, func(), error) {
+			wt, err := newWorkerWatchTransport(ctx, c, workerID)
+			if err != nil {
+				return nil, nil, err
+			}
+			pt, ok := wt.transport.(streamevents.PrivateTransport)
+			if !ok {
+				wt.close()
+				return nil, nil, cli.Newf(cli.CodeInternal, "watch transport %T does not support private events", wt.transport)
+			}
+			return pt, wt.close, nil
+		},
+		clock: quartz.NewReal(),
+	}
+}
+
 // waitForShellExit waits until the shell of t ends. info is the record of
 // the terminal when the wait began.
 //
-// It watches the terminal in notify mode, which carries the exit and the
-// status changes but no bytes. A notify watch replays nothing, so after the
-// Worker acknowledges each subscription, the wait reads the record of the
-// terminal again over the active watch transport: a shell that ended before
-// the watch, or during a gap between two subscriptions, then still ends the
-// wait, with the exit code that the record states.
+// It subscribes to filtered WatchWorkerPrivateEvents for the terminal's
+// TerminalStateLevel and TerminalStateRemoved updates. The Worker's bootstrap
+// snapshot covers an exit or close that happened before the stream subscribed
+// or during a reconnect gap, and TerminalStateLevel carries ExitCode directly
+// without an extra ListTerminals round trip.
 func waitForShellExit(s *session, t tabTarget, info *leapmuxv1.TerminalInfo, spec terminalWaitSpec) (terminalWaitResult, terminalWaitOutcome, error) {
 	w := newTerminalWaiter(t.ID, spec)
 	if outcome, done := w.record(info); done {
 		return w.result, outcome, nil
 	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	var wg sync.WaitGroup
-	defer wg.Wait()
-	defer cancel()
-	var activeTransport atomic.Pointer[workerWatchTransport]
-	source := workerFeedSource{
-		openTransport: func(openCtx context.Context) (streamevents.Transport, func(), error) {
-			wt, err := newWorkerWatchTransport(openCtx, s.c, t.WorkerID)
-			if err != nil {
-				return nil, nil, &codedRPCError{Code: stageChannelOpenFailed, Cause: err}
-			}
-			activeTransport.Store(wt)
-			release := func() {
-				activeTransport.CompareAndSwap(wt, nil)
-				wt.close()
-			}
-			return wt.transport, release, nil
-		},
-		clock: quartz.NewReal(),
-	}
-	out := make(chan feedOutput, 16)
-	feed := newWorkerFeed(t.WorkerID, source, out)
-	feed.setInterest(watchInterest{terminals: []string{t.ID}})
-	feed.start(ctx, &wg)
-	readStatus := func(readCtx context.Context) (*leapmuxv1.TerminalInfo, error) {
-		callCtx, cancelCall := rpcDeadline(readCtx)
-		defer cancelCall()
-		call := func(c context.Context, method string, in, out proto.Message) error {
-			if wt := activeTransport.Load(); wt != nil {
-				return wt.Call(c, method, in, out)
-			}
-			return callInnerRPC(c, s.c, t.WorkerID, method, in, out)
-		}
-		return readTerminalInfo(callCtx, call, t.ID)
-	}
-	return awaitShellExit(ctx, quartz.NewReal(), out, readStatus, w)
+	return awaitShellExit(s.ctx, workerTerminalExitSource(s.c, t.WorkerID), w)
 }
 
-// terminalStatusRead is the result of one read of the terminal's status.
-type terminalStatusRead struct {
-	info *leapmuxv1.TerminalInfo
-	err  error
-}
-
-// awaitShellExit reads the notify watch of the terminal until its shell
-// ends, the timeout passes, or the watch fails. readStatus reads the record
-// of the terminal. The wait runs it after each first acknowledgement of a
-// subscription, and after a status change to EXITED.
-func awaitShellExit(ctx context.Context, clock quartz.Clock, feed <-chan feedOutput, readStatus func(context.Context) (*leapmuxv1.TerminalInfo, error), w *terminalWaiter) (terminalWaitResult, terminalWaitOutcome, error) {
+// awaitShellExit watches the terminal's filtered WatchWorkerPrivateEvents
+// stream until its shell exits or fails startup, the terminal is removed or
+// absent from bootstrap, the timeout passes, or the stream fails permanently.
+func awaitShellExit(ctx context.Context, source terminalExitSource, w *terminalWaiter) (terminalWaitResult, terminalWaitOutcome, error) {
+	clock := source.clock
+	if clock == nil {
+		clock = quartz.NewReal()
+	}
 	deadline, stop := w.deadline(clock)
 	defer stop()
-	readCtx, cancelReads := context.WithCancel(ctx)
-	readTrigger := make(chan struct{}, 1)
-	reads := make(chan terminalStatusRead, 1)
-	var readWG sync.WaitGroup
-	defer readWG.Wait()
-	defer cancelReads()
-	// Serialize status reads on one tracked goroutine derived from ctx so
-	// watch events keep arriving while a read waits on the Worker and no
-	// goroutine outlives awaitShellExit.
-	readWG.Go(func() {
-		for {
-			select {
-			case <-readCtx.Done():
-				return
-			case <-readTrigger:
-			}
-			info, err := readStatus(readCtx)
-			select {
-			case reads <- terminalStatusRead{info: info, err: err}:
-			case <-readCtx.Done():
-				return
-			}
-		}
-	})
-	readRecord := func() {
-		select {
-		case readTrigger <- struct{}{}:
-		default:
-		}
-	}
+
+	backoff := newReconnectBackoff(activityReconnectInitial, activityReconnectMax)
+	bootstrappedOnce := false
 	for {
 		select {
 		case <-ctx.Done():
 			return w.result, 0, context.Cause(ctx)
 		case <-deadline:
 			return w.result, terminalWaitTimedOut, nil
-		case read := <-reads:
-			if read.err != nil {
-				return w.result, 0, read.err
+		default:
+		}
+		res, outcome, done, delivered, err := awaitShellExitOnce(ctx, deadline, source.openTransport, w, &bootstrappedOnce)
+		if done {
+			return res, outcome, err
+		}
+		if ctx.Err() != nil {
+			return w.result, 0, context.Cause(ctx)
+		}
+		if !bootstrappedOnce || refusedForGood(err) {
+			return w.result, 0, inBandError(err)
+		}
+		timer := clock.NewTimer(backoff.afterSession(delivered), terminalExitReconnectTimerTag)
+		select {
+		case <-ctx.Done():
+			timer.Stop(terminalExitReconnectTimerTag)
+			return w.result, 0, context.Cause(ctx)
+		case <-deadline:
+			timer.Stop(terminalExitReconnectTimerTag)
+			return w.result, terminalWaitTimedOut, nil
+		case <-timer.C:
+		}
+	}
+}
+
+func awaitShellExitOnce(
+	ctx context.Context,
+	deadline <-chan time.Time,
+	openTransport func(context.Context) (streamevents.PrivateTransport, func(), error),
+	w *terminalWaiter,
+	bootstrappedOnce *bool,
+) (res terminalWaitResult, outcome terminalWaitOutcome, done bool, delivered bool, err error) {
+	tr, release, err := openTransport(ctx)
+	if err != nil {
+		return w.result, 0, false, false, err
+	}
+	if release != nil {
+		defer release()
+	}
+
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	updates := make(chan *leapmuxv1.WorkerStateUpdate, 64)
+	var sawFrame atomic.Bool
+	stream, err := streamevents.OpenWorkerPrivateStream(
+		streamCtx,
+		tr,
+		streamevents.PrivateStreamFilter{
+			Domains:     []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS},
+			TerminalIDs: []string{w.result.ID},
+		},
+		streamevents.PrivateStreamHandlers{
+			OnStateUpdate: func(_ uint64, _ uint64, update *leapmuxv1.WorkerStateUpdate) {
+				if update == nil {
+					return
+				}
+				sawFrame.Store(true)
+				select {
+				case updates <- update:
+				case <-streamCtx.Done():
+				}
+			},
+		},
+	)
+	if err != nil {
+		cancelStream()
+		return w.result, 0, false, false, err
+	}
+	defer func() {
+		cancelStream()
+		stream.Cancel()
+	}()
+
+	seenInBootstrap := false
+	bootstrapped := false
+	applyUpdate := func(update *leapmuxv1.WorkerStateUpdate) (terminalWaitResult, terminalWaitOutcome, bool, error) {
+		switch u := update.GetUpdate().(type) {
+		case *leapmuxv1.WorkerStateUpdate_TerminalState:
+			level := u.TerminalState
+			if level.GetTerminalId() != w.result.ID {
+				return w.result, 0, false, nil
 			}
-			if outcome, done := w.record(read.info); done {
-				return w.result, outcome, nil
+			if !bootstrapped {
+				seenInBootstrap = true
 			}
-		case out := <-feed:
-			switch out.kind {
-			case feedLevels:
-				if out.first {
-					readRecord()
+			if out, finished := w.status(level.GetStatus(), level.GetStartupError(), level.ExitCode); finished {
+				return w.result, out, true, nil
+			}
+		case *leapmuxv1.WorkerStateUpdate_TerminalRemoved:
+			if u.TerminalRemoved.GetTerminalId() != w.result.ID {
+				return w.result, 0, false, nil
+			}
+			return w.result, 0, true, terminalClosedDuringWaitError(w.result.ID)
+		case *leapmuxv1.WorkerStateUpdate_BootstrapComplete:
+			bootstrapped = true
+			*bootstrappedOnce = true
+			if !seenInBootstrap {
+				return w.result, 0, true, terminalClosedDuringWaitError(w.result.ID)
+			}
+		}
+		return w.result, 0, false, nil
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return w.result, 0, true, sawFrame.Load(), context.Cause(ctx)
+		case <-deadline:
+			return w.result, terminalWaitTimedOut, true, sawFrame.Load(), nil
+		case update := <-updates:
+			if r, out, finished, applyErr := applyUpdate(update); finished {
+				return r, out, true, sawFrame.Load(), applyErr
+			}
+		case <-stream.Done():
+			// Drain buffered updates that arrived before the stream ended so an
+			// exit, removal, or bootstrap frame racing with EOF is never missed.
+			for {
+				select {
+				case update := <-updates:
+					if r, out, finished, applyErr := applyUpdate(update); finished {
+						return r, out, true, sawFrame.Load(), applyErr
+					}
+				default:
+					endErr := stream.EndErr()
+					if endErr == nil {
+						endErr = errWatchEnded
+					}
+					return w.result, 0, false, sawFrame.Load(), endErr
 				}
-			case feedTerminalEvent:
-				// When a status change to EXITED carries exit_code, finish
-				// immediately without an extra ListTerminals round trip. Only
-				// fall back to reading the record when exit_code is absent.
-				if sc := out.terminal.GetStatusChange(); sc != nil &&
-					sc.GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED &&
-					sc.ExitCode == nil {
-					readRecord()
-					continue
-				}
-				if outcome, done := w.event(out.terminal); done {
-					return w.result, outcome, nil
-				}
-			case feedRejected:
-				if !out.rejectedTerminal {
-					continue
-				}
-				if err := terminalRejection(out.rejection); err != nil {
-					return w.result, 0, err
-				}
-			case feedRefused:
-				return w.result, 0, out.err
-			case feedDown, feedAgentEvent:
-				// The watch subscribes again by itself, and the status read
-				// after its next acknowledgement covers an exit in the gap.
-			case feedAcknowledged:
-				// Terminal waits consume levels from the feed.
 			}
 		}
 	}
@@ -843,6 +897,11 @@ func screenFeedError(terminalID string, item screenFeedItem) error {
 	return item.err
 }
 
+func terminalClosedDuringWaitError(id string) error {
+	return cli.Newf(cli.CodeNotFound, "terminal %s closed during the wait", id).
+		WithExitCode(cli.ExitWaitEnded)
+}
+
 // terminalRejection is the error that one rejected terminal of an
 // acknowledgement becomes. It is nil for a rejection that the subscription
 // retries by itself.
@@ -857,8 +916,7 @@ func terminalRejection(rejection *leapmuxv1.WatchRejection) error {
 	case watchRejectionRetry:
 		return nil
 	case watchRejectionNotFound:
-		return cli.Newf(cli.CodeNotFound, "terminal %s closed during the wait", id).
-			WithExitCode(cli.ExitWaitEnded)
+		return terminalClosedDuringWaitError(id)
 	default:
 		return err
 	}

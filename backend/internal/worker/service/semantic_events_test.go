@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/semanticevents"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -165,10 +166,7 @@ func TestWatchSemanticEventsRevokesAnOpenHistoryPage(t *testing.T) {
 	_, ready, err := journal.Open(t.Context(), eventjournal.Tab{Type: leapmuxv1.TabType_TAB_TYPE_TERMINAL, ID: terminalID}, nil)
 	require.NoError(t, err)
 	for range 2 {
-		svc.Watchers.BroadcastTerminalEvent(terminalID, &leapmuxv1.TerminalEvent{
-			TerminalId: terminalID,
-			Event:      &leapmuxv1.TerminalEvent_Bell{Bell: &leapmuxv1.TerminalBell{}},
-		})
+		svc.Watchers.RecordTerminalFact(terminalID, semanticevents.TerminalFactInput{Bell: true})
 	}
 	writer := &pausedSemanticWatchWriter{testResponseWriter: newTestWriter(), sentFirst: make(chan struct{}), resume: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(writer.resume) })
@@ -306,11 +304,10 @@ func TestSemanticJournalRetainsAnAdmittedHandlerPublicationDuringShutdown(t *tes
 
 	// A plain dispatcher handler can finish after the Service drains its
 	// processes. Its control response still has a publication to make.
-	svc.Watchers.BroadcastAgentEvent(tab.ID, &leapmuxv1.AgentEvent{
-		AgentId: tab.ID,
-		Event: &leapmuxv1.AgentEvent_ControlCancel{ControlCancel: &leapmuxv1.AgentControlCancelRequest{
-			RequestId: "answered", ClaimToken: "claim", ResponseState: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
-		}},
+	svc.Watchers.RecordAgentFact(tab.ID, semanticevents.AgentFactInput{
+		ControlCancel: &semanticevents.AgentControlCancelFact{
+			RequestID: "answered", ClaimToken: "claim", ResponseState: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
+		},
 	})
 	svc.FinalizeSemanticEvents(true)
 	restarted, err := eventjournal.Start(t.Context(), svc.DB, svc.WorkerID, svc.RegisteredBy(), svc.Clock)
@@ -341,9 +338,7 @@ func TestClosedAgentTreeWaitsForItsExitAndAdmittedChildPublication(t *testing.T)
 		close(exitEntered)
 		<-exitReleased
 		svc.HandleAgentProcessExit(exit)
-		svc.Watchers.BroadcastAgentEvent(rootID, &leapmuxv1.AgentEvent{
-			AgentId: rootID, Event: &leapmuxv1.AgentEvent_TurnEnd{TurnEnd: &leapmuxv1.AgentTurnEnd{}},
-		})
+		svc.Watchers.RecordAgentFact(rootID, semanticevents.AgentFactInput{TurnEnd: true})
 	})
 	provider := agenttest.NewRunningAgent(rootID)
 	_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{
@@ -397,9 +392,7 @@ func TestClosedAgentTreeWaitsForItsExitAndAdmittedChildPublication(t *testing.T)
 	require.NoError(t, svc.Agents.WaitForAgentExit(ctx, rootID))
 	// The already-admitted child publisher still owns its result after the
 	// provider completes. Its fact must be in the same retired history.
-	svc.Watchers.BroadcastAgentEvent(childID, &leapmuxv1.AgentEvent{
-		AgentId: childID, Event: &leapmuxv1.AgentEvent_TurnEnd{TurnEnd: &leapmuxv1.AgentTurnEnd{}},
-	})
+	svc.Watchers.RecordAgentFact(childID, semanticevents.AgentFactInput{TurnEnd: true})
 	releaseChild()
 	closing.wait(t, svc)
 	caller := channel.NewCaller(svc.RegisteredBy(), mustScopes("worker:read agent:read"))
@@ -652,7 +645,9 @@ func TestClosedAgentDoesNotConfirmCoverageWhenAPromptCannotBeWithdrawn(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED, reply.GetState())
 	raw := newTestWriter()
-	registerAgentWatch(svc, raw.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, raw)
+	registerAgentWatch(svc, raw.channelID, agentID, raw)
+	controlsRec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
+	beforeControls := len(controlsRec.snapshot())
 	refused, err := svc.answerControl(row, &leapmuxv1.AnswerControlRequest{
 		RequestId: requestID, ClaimToken: request.ClaimToken,
 		NativeResponse: &leapmuxv1.NativeControlAnswer{
@@ -662,6 +657,7 @@ func TestClosedAgentDoesNotConfirmCoverageWhenAPromptCannotBeWithdrawn(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED, refused.GetState())
 	assert.Empty(t, raw.streamsSnapshot(), "a closed prompt cannot publish an answerable state")
+	assert.Empty(t, controlsRec.snapshot()[beforeControls:], "a closed prompt cannot publish an answerable state")
 }
 
 func TestClosedAgentDoesNotRetryAnUnprovedControlDelivery(t *testing.T) {

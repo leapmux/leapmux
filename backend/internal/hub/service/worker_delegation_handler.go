@@ -29,8 +29,8 @@ import (
 //
 // TabPropagationTimeout and TabPropagationStep set the backoff of the tab
 // check that a mint and a renewal run. The check waits while the
-// (user_id, tab_id, worker_id) row is not yet in workspace_tab_owned: a mint
-// at spawn time can race the SubmitOps batch that adds the tab. The check
+// (user_id, tab_id, worker_id) row is not yet in layout_tabs: a mint
+// at spawn time can race the tab publication that adds the tab. The check
 // retries the lookup until the deadline before it answers 403, so a cold race
 // does not refuse a legitimate request.
 type WorkerDelegationHandler struct {
@@ -43,7 +43,7 @@ type WorkerDelegationHandler struct {
 
 // DefaultTabPropagationTimeout caps how long handleMint and handleRenew
 // will wait for a freshly-added tab to become visible before giving up. Two
-// seconds is enough cushion for the tab's SubmitOps commit + replication
+// seconds is enough cushion for the tab's publication commit + replication
 // on every supported store backend, and short enough that a genuinely
 // missing tab still surfaces a 403 quickly.
 const DefaultTabPropagationTimeout = 2 * time.Second
@@ -97,7 +97,7 @@ func (h *WorkerDelegationHandler) handleMint(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	// Validate the user ID before the registrant check and the ownership lookup.
-	// workspace_tab_owned keys each tab by its user, so the lookup requires
+	// layout_tabs keys each tab by its user, so the lookup requires
 	// the validated owner as well as the tab ID.
 	//
 	// Unreachable behind the empty-field validation above, which already 400s a
@@ -133,12 +133,12 @@ func (h *WorkerDelegationHandler) handleMint(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	// Verify the (user_id, tab_id, worker_id) triple exists in
-	// workspace_tab_owned. This is the authorization check: any worker can
+	// layout_tabs. This is the authorization check: any worker can
 	// call mint, but only for tabs it actually hosts.
 	//
 	// Lazy-mint races the tab's creation: an agent may invoke
 	// `leapmux control ...` the moment its process starts, which can be
-	// before the SubmitOps batch that adds its tab has committed at the
+	// before the tab publication that adds its tab has committed at the
 	// hub. Poll with a capped backoff, up to the deadline, instead of
 	// failing immediately so the common case ("agent acts before its tab
 	// lands") doesn't surface as a hard 403.
@@ -291,7 +291,7 @@ func (h *WorkerDelegationHandler) handleRenew(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, renewResponse{ExpiresIn: int64(auth.DelegationTokenTTL / time.Second)})
 }
 
-// waitForTabOwnership polls workspace_tab_owned for the (user, tab,
+// waitForTabOwnership polls layout_tabs for the (user, tab,
 // worker) triple until either it appears, the request context is
 // cancelled, or the configured propagation timeout elapses. Returning
 // (false, nil) means the row is genuinely absent; (false, err) means
@@ -304,7 +304,7 @@ func (h *WorkerDelegationHandler) handleRenew(w http.ResponseWriter, r *http.Req
 //
 // `userID` is the owner the mint claims to act for, or the user of the token
 // that a renewal extends, and GetOwned binds it:
-// workspace_tab_owned is keyed by (user_id, tab_id) precisely because tab ids
+// layout_tabs is keyed by (user_id, tab_id) precisely because tab ids
 // are NOT unique across users, so an owner-blind point lookup can return a
 // FOREIGN tenant's row -- and this is the check that decides whether the
 // calling worker may mint or renew a bearer for the tab.
@@ -317,12 +317,11 @@ func (h *WorkerDelegationHandler) waitForTabOwnership(ctx context.Context, userI
 	if step <= 0 {
 		step = DefaultTabPropagationStep
 	}
-	params := store.GetOwnedTabParams{UserID: userID, TabID: tabID}
 	deadline := time.Now().Add(timeout)
 	maxSleep := step * 8
 	sleep := step
 	for {
-		row, err := h.store.WorkspaceTabIndex().GetOwned(ctx, params)
+		row, err := h.store.Layout().GetTab(ctx, userID, tabID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return false, err
 		}

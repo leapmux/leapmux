@@ -42,14 +42,13 @@ func (s *Service) publishNotification(owner userid.UserID, notice *leapmuxv1.Use
 		records = slices.Delete(records, 0, 1)
 	}
 	history.byOwner[ownerID] = append(records, notice)
-	s.PrivateEvents.publish(owner, &leapmuxv1.WorkerPrivateEvent{Event: &leapmuxv1.WorkerPrivateEvent_UserNotification{UserNotification: notice}})
+	s.PrivateEvents.PublishUserNotification(owner, notice)
 }
 
 func (s *Service) publishNotificationClear(owner userid.UserID, notice *leapmuxv1.UserNotification) {
-	s.PrivateEvents.publish(owner, &leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_UserNotificationCleared{
-			UserNotificationCleared: &leapmuxv1.UserNotificationCleared{Id: notice.GetId(), Destination: notice.GetDestination()},
-		},
+	s.PrivateEvents.PublishUserNotificationCleared(owner, &leapmuxv1.UserNotificationCleared{
+		Id:          notice.GetId(),
+		Destination: notice.GetDestination(),
 	})
 }
 

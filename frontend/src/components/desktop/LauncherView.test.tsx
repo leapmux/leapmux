@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageGet, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { applyTheme, DEFAULT_THEME_VALUE } from '~/lib/themeStore'
-import { TEST_USER_ID } from '~/test-support/crdtBridge'
+import { TEST_USER_ID } from '~/test-support/testAccount'
 import { LauncherView } from './LauncherView'
 
 const bridgeMocks = vi.hoisted(() => ({

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,7 +35,7 @@ func TestPrivateEventsBus_SnapshotPanicCleansUpSubscriber(t *testing.T) {
 
 	owner := userid.MustNew("user-1")
 	require.Panics(t, func() {
-		_ = bus.SnapshotAndSubscribe(context.Background(), owner, nil, func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+		_ = bus.SnapshotAndSubscribe(context.Background(), owner, PrivateSubscribeOptions{}, func(context.Context, userid.UserID) PrivateSnapshotResult {
 			panic("snapshot boom")
 		}, func(context.Context, *leapmuxv1.WorkerPrivateEvent) error {
 			return nil
@@ -77,7 +78,7 @@ func TestTabStatusStore_SnapshotSortsEqualTabIDByTabType(t *testing.T) {
 
 func TestSetNativeControlInputs_UnmatchedClaimDoesNotBroadcastSpuriousEvent(t *testing.T) {
 	t.Parallel()
-	svc, _, w := setupTestService(t)
+	svc, _, _ := setupTestService(t)
 	ctx := context.Background()
 	const agentID = "agent-native-ctrl"
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
@@ -86,21 +87,28 @@ func TestSetNativeControlInputs_UnmatchedClaimDoesNotBroadcastSpuriousEvent(t *t
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 	}))
 	sink := newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
-	registerAgentWatch(svc, "test-ch", agentID, leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, w)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 
 	// WRAPPERS-5: Calling SetNativeControlInputs for a non-existent/stale claim must NOT broadcast InputReplyChanged.
-	before := len(w.streamsSnapshot())
+	before := len(rec.snapshot())
 	require.NoError(t, sink.SetNativeControlInputs(agent.NativeControlInputs{
 		SessionID:  "sess-1",
 		RequestID:  "missing-req",
 		InstanceID: "stale-claim",
 		InputIDs:   []string{"in-1"},
 	}))
-	after := w.streamsSnapshot()[before:]
-	for _, msg := range after {
-		evt := decodeWatchAgentEvent(t, msg)
-		_, isInputReplyChanged := evt.GetEvent().(*leapmuxv1.AgentEvent_InputReplyChanged)
-		assert.False(t, isInputReplyChanged, "unmatched SetNativeControlInputs must not broadcast InputReplyChanged")
+	const sentinelAgentID = "__sentinel-unmatched-claim__"
+	svc.PrivateEvents.PublishAgentTurnEnd(svc.RegisteredBy(), sentinelAgentID)
+	require.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot()[before:] {
+			if evt.GetCommand().GetAgentTurnEnd().GetAgentId() == sentinelAgentID {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 5*time.Millisecond, "sentinel command did not arrive")
+	for _, evt := range rec.snapshot()[before:] {
+		assert.Nil(t, evt.GetCommand().GetAgentInputReplyChanged(), "unmatched SetNativeControlInputs must not broadcast InputReplyChanged")
 	}
 }
 

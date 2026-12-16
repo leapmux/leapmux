@@ -1,0 +1,453 @@
+-- Normalized layout queries for layout_nodes, layout_floating_windows,
+-- layout_tabs, native_agent_tab_lineages, and workspace_checkout_pins.
+
+-- Nodes
+
+-- name: ListLayoutNodesByWorkspaces :many
+SELECT * FROM layout_nodes
+WHERE user_id = sqlc.arg(user_id)
+  AND workspace_id IN (sqlc.slice('workspace_ids'))
+ORDER BY workspace_id, parent_id, position, node_id;
+
+-- name: ListLayoutNodesByWorkspace :many
+SELECT * FROM layout_nodes
+WHERE user_id = sqlc.arg(user_id)
+  AND workspace_id = sqlc.arg(workspace_id)
+ORDER BY parent_id, position, node_id;
+
+-- name: GetLayoutNode :one
+SELECT * FROM layout_nodes
+WHERE user_id = sqlc.arg(user_id)
+  AND node_id = sqlc.arg(node_id);
+
+-- name: ListLayoutNodesByIDs :many
+SELECT * FROM layout_nodes
+WHERE user_id = sqlc.arg(user_id)
+  AND node_id IN (sqlc.slice('node_ids'))
+ORDER BY node_id ASC;
+
+-- name: LocateLayoutTile :one
+SELECT n.*
+FROM layout_nodes n
+JOIN workspaces w ON w.id = n.workspace_id AND w.owner_user_id = n.user_id
+WHERE n.user_id = sqlc.arg(user_id)
+  AND n.node_id = sqlc.arg(node_id)
+  AND w.deleted_at IS NULL;
+
+-- name: UpsertLayoutNode :exec
+INSERT INTO layout_nodes (
+    user_id, node_id, workspace_id, kind, parent_id, position,
+    direction, ratios_json, grid_rows, grid_cols, row_ratios_json, col_ratios_json
+) VALUES (
+    sqlc.arg(user_id),
+    sqlc.arg(node_id),
+    sqlc.arg(workspace_id),
+    sqlc.arg(kind),
+    sqlc.arg(parent_id),
+    sqlc.arg(position),
+    sqlc.arg(direction),
+    sqlc.arg(ratios_json),
+    sqlc.arg(grid_rows),
+    sqlc.arg(grid_cols),
+    sqlc.arg(row_ratios_json),
+    sqlc.arg(col_ratios_json)
+)
+ON DUPLICATE KEY UPDATE
+    workspace_id    = VALUES(workspace_id),
+    kind            = VALUES(kind),
+    parent_id       = VALUES(parent_id),
+    position        = VALUES(position),
+    direction       = VALUES(direction),
+    ratios_json     = VALUES(ratios_json),
+    grid_rows       = VALUES(grid_rows),
+    grid_cols       = VALUES(grid_cols),
+    row_ratios_json = VALUES(row_ratios_json),
+    col_ratios_json = VALUES(col_ratios_json);
+
+-- name: UpdateLayoutNodesWorkspace :exec
+UPDATE layout_nodes
+SET workspace_id = sqlc.arg(workspace_id)
+WHERE user_id = sqlc.arg(user_id)
+  AND node_id IN (sqlc.slice('node_ids'));
+
+-- name: DeleteLayoutNodesByIDs :exec
+DELETE FROM layout_nodes
+WHERE user_id = sqlc.arg(user_id)
+  AND node_id IN (sqlc.slice('node_ids'));
+
+-- name: DeleteLayoutNodesByWorkspace :exec
+DELETE FROM layout_nodes
+WHERE user_id = sqlc.arg(user_id)
+  AND workspace_id = sqlc.arg(workspace_id);
+
+-- Floating windows
+
+-- name: ListLayoutFloatingWindowsByWorkspaces :many
+SELECT * FROM layout_floating_windows
+WHERE user_id = sqlc.arg(user_id)
+  AND workspace_id IN (sqlc.slice('workspace_ids'))
+ORDER BY workspace_id, window_id;
+
+-- name: ListLayoutFloatingWindowsByWorkspace :many
+SELECT * FROM layout_floating_windows
+WHERE user_id = sqlc.arg(user_id)
+  AND workspace_id = sqlc.arg(workspace_id)
+ORDER BY window_id;
+
+-- name: GetLayoutFloatingWindow :one
+SELECT * FROM layout_floating_windows
+WHERE user_id = sqlc.arg(user_id)
+  AND window_id = sqlc.arg(window_id);
+
+-- name: UpdateLayoutFloatingWindow :execresult
+UPDATE layout_floating_windows
+SET workspace_id = sqlc.arg(workspace_id),
+    root_node_id = sqlc.arg(root_node_id),
+    x            = sqlc.arg(x),
+    y            = sqlc.arg(y),
+    width        = sqlc.arg(width),
+    height       = sqlc.arg(height),
+    opacity      = sqlc.arg(opacity)
+WHERE user_id = sqlc.arg(user_id)
+  AND window_id = sqlc.arg(window_id);
+
+-- name: InsertLayoutFloatingWindow :exec
+INSERT INTO layout_floating_windows (
+    user_id, window_id, workspace_id, root_node_id, x, y, width, height, opacity
+) VALUES (
+    sqlc.arg(user_id),
+    sqlc.arg(window_id),
+    sqlc.arg(workspace_id),
+    sqlc.arg(root_node_id),
+    sqlc.arg(x),
+    sqlc.arg(y),
+    sqlc.arg(width),
+    sqlc.arg(height),
+    sqlc.arg(opacity)
+);
+
+-- name: DeleteLayoutFloatingWindow :exec
+DELETE FROM layout_floating_windows
+WHERE user_id = sqlc.arg(user_id)
+  AND window_id = sqlc.arg(window_id);
+
+-- name: DeleteLayoutFloatingWindowsByWorkspace :exec
+DELETE FROM layout_floating_windows
+WHERE user_id = sqlc.arg(user_id)
+  AND workspace_id = sqlc.arg(workspace_id);
+
+-- Tabs
+
+-- name: ListLayoutTabsByWorkspaces :many
+SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
+FROM layout_tabs t
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.workspace_id IN (sqlc.slice('workspace_ids'))
+ORDER BY t.workspace_id, t.tile_id, t.position, t.tab_id;
+
+-- name: ListLayoutTabsByWorkspace :many
+SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
+FROM layout_tabs t
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.workspace_id = sqlc.arg(workspace_id)
+ORDER BY t.tile_id, t.position, t.tab_id;
+
+-- name: ListLayoutTabsByTile :many
+SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
+FROM layout_tabs t
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.tile_id = sqlc.arg(tile_id)
+ORDER BY t.position, t.tab_id;
+
+-- name: ListLayoutTabsByIDs :many
+SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
+FROM layout_tabs t
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.tab_id IN (sqlc.slice('tab_ids'))
+ORDER BY t.tab_id ASC;
+
+-- name: ListLayoutTabsByParentIDs :many
+SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
+FROM layout_tabs t
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.parent_tab_id IN (sqlc.slice('parent_tab_ids'))
+ORDER BY t.tab_id ASC;
+
+-- name: ListTabsByIDExact :many
+SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
+FROM layout_tabs t
+JOIN workspaces w ON w.id = t.workspace_id
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.tab_id = sqlc.arg(tab_id)
+  AND w.deleted_at IS NULL
+ORDER BY t.tab_id ASC;
+
+-- name: ListTabsByIDPrefix :many
+SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
+FROM layout_tabs t
+JOIN workspaces w ON w.id = t.workspace_id
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.tab_id >= sqlc.arg(id_lo)
+  AND t.tab_id < sqlc.arg(id_hi)
+  AND w.deleted_at IS NULL
+ORDER BY t.tab_id ASC;
+
+-- name: ListTabsByIDExactInWorkspaces :many
+SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
+FROM layout_tabs t
+JOIN workspaces w ON w.id = t.workspace_id
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.tab_id = sqlc.arg(tab_id)
+  AND t.workspace_id IN (sqlc.slice('workspace_ids'))
+  AND w.deleted_at IS NULL
+ORDER BY t.tab_id ASC;
+
+-- name: ListTabsByIDPrefixInWorkspaces :many
+SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
+FROM layout_tabs t
+JOIN workspaces w ON w.id = t.workspace_id
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.tab_id >= sqlc.arg(id_lo)
+  AND t.tab_id < sqlc.arg(id_hi)
+  AND t.workspace_id IN (sqlc.slice('workspace_ids'))
+  AND w.deleted_at IS NULL
+ORDER BY t.tab_id ASC;
+
+-- name: GetLayoutTab :one
+SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
+FROM layout_tabs t
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.tab_id = sqlc.arg(tab_id);
+
+-- name: LocateLayoutTabAnyType :one
+SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
+FROM layout_tabs t
+JOIN workspaces w ON w.id = t.workspace_id
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.tab_id = sqlc.arg(tab_id)
+  AND w.deleted_at IS NULL
+LIMIT 1;
+
+-- name: LocateLayoutTabByType :one
+SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
+FROM layout_tabs t
+JOIN workspaces w ON w.id = t.workspace_id
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.tab_id = sqlc.arg(tab_id)
+  AND t.tab_type = sqlc.arg(tab_type)
+  AND w.deleted_at IS NULL
+LIMIT 1;
+
+-- name: ListOwnedTabsByWorker :many
+SELECT sqlc.embed(t),
+       COALESCE(l.root_agent_id, '') AS native_root_agent_id,
+       CASE WHEN w.deleted_at IS NOT NULL OR ws.section_type = sqlc.arg(archived_section_type)
+            THEN CAST(sqlc.arg(archived_archive_state) AS SIGNED)
+            ELSE CAST(sqlc.arg(active_archive_state) AS SIGNED) END AS archive_state
+FROM layout_tabs t
+JOIN workspaces w ON w.id = t.workspace_id
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+LEFT JOIN workspace_section_items wsi
+  ON wsi.user_id = t.user_id AND wsi.workspace_id = t.workspace_id
+LEFT JOIN workspace_sections ws
+  ON ws.id = wsi.section_id AND ws.user_id = t.user_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.worker_id = sqlc.arg(worker_id)
+ORDER BY t.workspace_id, t.position, t.tab_id;
+
+-- name: GetOwnedTabState :one
+SELECT sqlc.embed(t),
+       COALESCE(l.root_agent_id, '') AS native_root_agent_id,
+       CASE WHEN w.deleted_at IS NOT NULL OR ws.section_type = sqlc.arg(archived_section_type)
+            THEN CAST(sqlc.arg(archived_archive_state) AS SIGNED)
+            ELSE CAST(sqlc.arg(active_archive_state) AS SIGNED) END AS archive_state
+FROM layout_tabs t
+JOIN workspaces w ON w.id = t.workspace_id
+LEFT JOIN native_agent_tab_lineages l
+  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
+LEFT JOIN workspace_section_items wsi
+  ON wsi.user_id = t.user_id AND wsi.workspace_id = t.workspace_id
+LEFT JOIN workspace_sections ws
+  ON ws.id = wsi.section_id AND ws.user_id = t.user_id
+WHERE t.user_id = sqlc.arg(user_id)
+  AND t.worker_id = sqlc.arg(worker_id)
+  AND t.tab_id = sqlc.arg(tab_id);
+
+-- name: UpsertLayoutTab :exec
+INSERT INTO layout_tabs (
+    user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position,
+    parent_tab_id, parent_rev, updated_rev,
+    display_mode, file_view_mode, file_diff_base, artifact_view_mode
+) VALUES (
+    sqlc.arg(user_id),
+    sqlc.arg(tab_id),
+    sqlc.arg(workspace_id),
+    sqlc.arg(tile_id),
+    sqlc.arg(tab_type),
+    sqlc.arg(worker_id),
+    sqlc.arg(position),
+    sqlc.arg(parent_tab_id),
+    sqlc.arg(parent_rev),
+    sqlc.arg(updated_rev),
+    sqlc.arg(display_mode),
+    sqlc.arg(file_view_mode),
+    sqlc.arg(file_diff_base),
+    sqlc.arg(artifact_view_mode)
+)
+ON DUPLICATE KEY UPDATE
+    workspace_id       = VALUES(workspace_id),
+    tile_id            = VALUES(tile_id),
+    tab_type           = VALUES(tab_type),
+    worker_id          = VALUES(worker_id),
+    position           = VALUES(position),
+    parent_tab_id      = VALUES(parent_tab_id),
+    parent_rev         = VALUES(parent_rev),
+    updated_rev        = VALUES(updated_rev),
+    display_mode       = VALUES(display_mode),
+    file_view_mode     = VALUES(file_view_mode),
+    file_diff_base     = VALUES(file_diff_base),
+    artifact_view_mode = VALUES(artifact_view_mode);
+
+-- name: RepointLayoutTabTile :exec
+UPDATE layout_tabs
+SET workspace_id = sqlc.arg(workspace_id),
+    tile_id      = sqlc.arg(tile_id),
+    position     = sqlc.arg(position),
+    updated_rev  = sqlc.arg(updated_rev)
+WHERE user_id = sqlc.arg(user_id)
+  AND tab_id = sqlc.arg(tab_id);
+
+-- name: RepointLayoutTabsTileBulk :exec
+UPDATE layout_tabs
+SET workspace_id = sqlc.arg(to_workspace_id),
+    tile_id      = sqlc.arg(to_tile_id),
+    updated_rev  = sqlc.arg(updated_rev)
+WHERE user_id = sqlc.arg(user_id)
+  AND tile_id IN (sqlc.slice('from_tile_ids'));
+
+-- name: UpdateLayoutTabParent :exec
+UPDATE layout_tabs
+SET parent_tab_id = sqlc.arg(parent_tab_id),
+    parent_rev    = parent_rev + 1,
+    updated_rev   = sqlc.arg(updated_rev)
+WHERE user_id = sqlc.arg(user_id)
+  AND tab_id = sqlc.arg(tab_id);
+
+-- name: DetachLayoutTabsByParentIDs :execresult
+UPDATE layout_tabs
+SET parent_tab_id = '',
+    parent_rev    = parent_rev + 1,
+    updated_rev   = sqlc.arg(updated_rev)
+WHERE user_id = sqlc.arg(user_id)
+  AND parent_tab_id IN (sqlc.slice('parent_tab_ids'));
+
+-- name: UpdateLayoutTabPresentation :exec
+UPDATE layout_tabs
+SET display_mode       = sqlc.arg(display_mode),
+    file_view_mode     = sqlc.arg(file_view_mode),
+    file_diff_base     = sqlc.arg(file_diff_base),
+    artifact_view_mode = sqlc.arg(artifact_view_mode),
+    updated_rev        = sqlc.arg(updated_rev)
+WHERE user_id = sqlc.arg(user_id)
+  AND tab_id = sqlc.arg(tab_id);
+
+-- name: DeleteLayoutTabsByIDs :exec
+DELETE FROM layout_tabs
+WHERE user_id = sqlc.arg(user_id)
+  AND tab_id IN (sqlc.slice('tab_ids'));
+
+-- name: DeleteLayoutTabsByWorkspace :exec
+DELETE FROM layout_tabs
+WHERE user_id = sqlc.arg(user_id)
+  AND workspace_id = sqlc.arg(workspace_id);
+
+-- Native agent tab lineages
+
+-- name: GetNativeAgentLineage :one
+SELECT * FROM native_agent_tab_lineages
+WHERE user_id = sqlc.arg(user_id)
+  AND tab_id = sqlc.arg(tab_id);
+
+-- name: ListNativeAgentLineagesByRoot :many
+SELECT * FROM native_agent_tab_lineages
+WHERE user_id = sqlc.arg(user_id)
+  AND worker_id = sqlc.arg(worker_id)
+  AND root_agent_id = sqlc.arg(root_agent_id)
+ORDER BY tab_id ASC;
+
+-- name: UpsertNativeAgentLineage :exec
+INSERT INTO native_agent_tab_lineages (user_id, tab_id, worker_id, root_agent_id)
+VALUES (sqlc.arg(user_id), sqlc.arg(tab_id), sqlc.arg(worker_id), sqlc.arg(root_agent_id))
+ON DUPLICATE KEY UPDATE
+    worker_id     = VALUES(worker_id),
+    root_agent_id = VALUES(root_agent_id);
+
+-- Workspace checkout pins
+
+-- name: ListCheckoutPinsByWorkspaces :many
+SELECT * FROM workspace_checkout_pins
+WHERE user_id = sqlc.arg(user_id)
+  AND workspace_id IN (sqlc.slice('workspace_ids'))
+ORDER BY workspace_id, pin_id;
+
+-- name: ListCheckoutPinsByWorkspace :many
+SELECT * FROM workspace_checkout_pins
+WHERE user_id = sqlc.arg(user_id)
+  AND workspace_id = sqlc.arg(workspace_id)
+ORDER BY pin_id;
+
+-- name: ListCheckoutPinsByWorkerAndIDs :many
+SELECT * FROM workspace_checkout_pins
+WHERE user_id = sqlc.arg(user_id)
+  AND worker_id = sqlc.arg(worker_id)
+  AND pin_id IN (sqlc.slice('pin_ids'))
+ORDER BY workspace_id, pin_id;
+
+-- name: UpsertCheckoutPin :exec
+INSERT INTO workspace_checkout_pins (user_id, workspace_id, pin_id, worker_id, created_at)
+VALUES (
+    sqlc.arg(user_id),
+    sqlc.arg(workspace_id),
+    sqlc.arg(pin_id),
+    sqlc.arg(worker_id),
+    sqlc.arg(created_at)
+)
+ON DUPLICATE KEY UPDATE
+    worker_id  = VALUES(worker_id),
+    created_at = VALUES(created_at);
+
+-- name: DeleteWorkspaceCheckoutPin :execresult
+DELETE FROM workspace_checkout_pins
+WHERE user_id = sqlc.arg(user_id)
+  AND workspace_id = sqlc.arg(workspace_id)
+  AND pin_id = sqlc.arg(pin_id);
+
+-- name: DeleteCheckoutPinsByWorkspace :exec
+DELETE FROM workspace_checkout_pins
+WHERE user_id = sqlc.arg(user_id)
+  AND workspace_id = sqlc.arg(workspace_id);

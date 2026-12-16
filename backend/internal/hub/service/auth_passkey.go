@@ -135,7 +135,7 @@ func (s *AuthService) BeginPasskeySignUp(ctx context.Context, req *leapmuxv1.Beg
 	if err := rejectSolo(s.cfg.SoloMode, "sign-up"); err != nil {
 		return nil, err
 	}
-	hasUser, err := s.checkHasAnyUser()
+	hasUser, err := s.checkHasAnyUser(ctx)
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
@@ -208,7 +208,7 @@ func (s *AuthService) FinishPasskeySignUp(ctx context.Context, req *leapmuxv1.Fi
 	// ceremony. Last-administrator protection keeps setup complete afterward.
 	// If setup is still required, this commit creates an administrator,
 	// exactly like password sign-up.
-	hasUser, err := s.checkHasAnyUser()
+	hasUser, err := s.checkHasAnyUser(ctx)
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("check users: %w", err))
 	}
@@ -333,13 +333,12 @@ func RevokePasskeyAuthState(ctx context.Context, tx store.Store, userID string) 
 // branches revoke rows directly -- auth.RevokeAllUserCredentials would bump
 // the epoch a second time and target an epoch the caller does not hold.
 //
-// Only the false branch writes the DURABLE revocation event (inside
-// auth.RevokeAllUserCredentials): the true branch's direct row revocations
-// emit none, and CompleteRecovery's UPDATE does not either, so on the
-// recovery path the revocation reaches other processes through the
-// committed generation bump -- a foreign replica's cached auth context
-// revalidates against the row -- and not through the revocation-events
-// stream.
+// Both branches write a DURABLE user_tokens revocation event inside the
+// transaction: CompleteRecovery emits it on the true branch carrying the
+// committed generation, and auth.RevokeAllUserCredentials emits it on the
+// false branch. Cross-Hub replicas observe the event through the revocation
+// watcher, evict cached auth contexts, cancel leases, and close old-generation
+// channels.
 //
 // It does only the durable half. The caller owns the other half and must,
 // AFTER the commit, apply `lifecycle.UserRevoked(userID, committedGeneration)`

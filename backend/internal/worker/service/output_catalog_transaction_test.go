@@ -20,7 +20,7 @@ func TestCatalogFinalAdmissionUsesTheRowAfterAConcurrentWriter(t *testing.T) {
 		return process
 	})
 	svc.Output.WaitActivityRefreshes()
-	beforeEvents := len(agentStatusChanges(t, writer, "agent-1"))
+	beforeEvents := len(agentOptionGroupChanges(writer, "agent-1"))
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	resume := sync.OnceFunc(func() { close(release) })
@@ -88,7 +88,7 @@ func TestCatalogFinalAdmissionUsesTheRowAfterAConcurrentWriter(t *testing.T) {
 	assert.Equal(t, options, parseOptions(stored.Options))
 	assert.NotContains(t, effortLevels(parseOptionGroups(stored.OptionGroups)), "max",
 		"the final catalog decision must compare the actual committed writer row before it stores the old sample")
-	changes := agentStatusChanges(t, writer, "agent-1")[beforeEvents:]
+	changes := agentOptionGroupChanges(writer, "agent-1")[beforeEvents:]
 	require.Len(t, changes, 1)
 	assert.Equal(t, fixtureModelA, optionids.CurrentValue(changes[0].GetOptionGroups(), agent.OptionIDModel))
 	assert.Equal(t, "low", optionids.CurrentValue(changes[0].GetOptionGroups(), agent.OptionIDEffort))

@@ -1,6 +1,7 @@
 import type { AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import type { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabStatusView } from '~/lib/tabStatus'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -120,6 +121,16 @@ export interface BaseTab {
   cachedTitle?: string | undefined
   hasNotification?: boolean | undefined
   attentionEvent?: TabAttentionEvent | undefined
+  /** Worker-authoritative cross-device attention sequence (`TabAttentionState`). */
+  attentionSeq?: bigint | undefined
+  /** Worker-authoritative acknowledged attention sequence (`TabAttentionState`). */
+  ackSeq?: bigint | undefined
+  /** Worker-authoritative attention kind (`TabAttentionState`). */
+  attentionKind?: ProtoTabAttentionKind | undefined
+  /** Optional process exit code carried by `TabAttentionState`. */
+  attentionExitCode?: number | undefined
+  /** Epoch milliseconds when the latest `TabAttentionState` occurred. */
+  attentionOccurredAtMs?: bigint | undefined
   position?: string | undefined
   tileId?: string | undefined
   workerId?: string | undefined
@@ -210,6 +221,10 @@ export interface AgentTab extends BaseTab {
    * background-task registry and the root's NOTIFY events key off it.
    */
   rootAgentId?: string | undefined
+  /** Synced cross-device read cursor sequence from Worker AgentStateLevel. */
+  readSeq?: bigint | undefined
+  /** Synced cross-device read timestamp (epoch ms) from Worker AgentStateLevel. */
+  readAtMs?: bigint | undefined
 }
 
 /** TERMINAL tab. Worker-driven PTY + screen snapshot. */
@@ -294,6 +309,7 @@ export interface ArtifactTab extends BaseTab {
   artifactAddress?: ArtifactAddress | undefined
   artifactOriginAgentId?: string | undefined
   artifactRevisionOrdinal?: bigint | undefined
+  artifactViewMode?: ArtifactViewMode | undefined
 }
 
 /** Whether `tab` is an ordinary live tab that may own child tabs (AGENT or TERMINAL only). */

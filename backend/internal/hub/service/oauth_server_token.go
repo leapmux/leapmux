@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/util/pkce"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -959,6 +960,9 @@ func (h *OAuthServerHandler) issueAPIToken(
 	if err := grant.redeem(now, runTx); err != nil {
 		return nil, nil, authscope.ScopeSet{}, err
 	}
+	publishSync(h.broadcaster, userID, syncbus.Notification{
+		AccountDomains: syncbus.AccountDomainCredentials | syncbus.AccountDomainApps,
+	})
 	return &apiTokenResponse{
 		AccessToken:      minted.Pair.AccessBearer,
 		TokenType:        tokenTypeBearer,

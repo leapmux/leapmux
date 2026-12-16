@@ -1,6 +1,6 @@
 -- name: CreateWorkspace :exec
-INSERT INTO workspaces (id, owner_user_id, title)
-VALUES (?, ?, ?);
+INSERT INTO workspaces (id, owner_user_id, title, root_node_id)
+VALUES (?, ?, ?, ?);
 
 -- name: ClaimWorkspaceCreation :exec
 INSERT INTO workspace_creation_keys (owner_user_id, request_id)
@@ -29,8 +29,19 @@ WHERE owner_user_id = ? AND worker_id = ? AND pin_id = ? AND expires_ms > ?;
 SELECT pin_id FROM checkout_pin_reservations
 WHERE owner_user_id = ? AND worker_id = ? AND expires_ms > ? AND pin_id IN (sqlc.slice('pin_ids'));
 
--- name: ExpirePinReservations :exec
-DELETE FROM checkout_pin_reservations WHERE expires_ms <= ?;
+-- name: ExpirePinReservations :execresult
+DELETE FROM checkout_pin_reservations WHERE rowid IN (
+    SELECT r.rowid FROM checkout_pin_reservations r
+    WHERE r.expires_ms <= sqlc.arg(expires_ms)
+    LIMIT 1000
+);
+
+-- name: ExpirePinReservationsByIDs :execresult
+DELETE FROM checkout_pin_reservations
+WHERE owner_user_id = sqlc.arg(owner_user_id)
+  AND worker_id = sqlc.arg(worker_id)
+  AND expires_ms <= sqlc.arg(expires_ms)
+  AND pin_id IN (sqlc.slice('pin_ids'));
 
 -- name: GetWorkspaceByID :one
 SELECT * FROM workspaces WHERE id = ? AND deleted_at IS NULL;
@@ -63,10 +74,10 @@ UPDATE workspaces SET title = ? WHERE id = ? AND owner_user_id = ?;
 -- instead of reporting success for a workspace the winner already deleted
 -- (and queueing a second lifecycle-outbox row / channel-close pass). Matches
 -- SoftDeleteAllWorkspacesByUser's guard.
-UPDATE workspaces SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND owner_user_id = ? AND deleted_at IS NULL;
+UPDATE workspaces SET deleted_at = sqlc.arg(now) WHERE id = sqlc.arg(id) AND owner_user_id = sqlc.arg(owner_user_id) AND deleted_at IS NULL;
 
 -- name: SoftDeleteAllWorkspacesByUser :exec
-UPDATE workspaces SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE owner_user_id = ? AND deleted_at IS NULL;
+UPDATE workspaces SET deleted_at = sqlc.arg(now) WHERE owner_user_id = sqlc.arg(owner_user_id) AND deleted_at IS NULL;
 
 -- name: HardDeleteWorkspacesBefore :execresult
 -- Raw compare: deleted_at (canonical on every write) against the SQLiteTime

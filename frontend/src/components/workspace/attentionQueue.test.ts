@@ -4,6 +4,7 @@ import { create } from '@bufbuild/protobuf'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -27,6 +28,7 @@ function makeAgent(overrides: Partial<AgentTab> & { id: string }): AgentTab {
     workspaceId: 'ws-1',
     tileId: 'tile-1',
     position: '0',
+    workerId: 'w1',
     ...overrides,
   }
 }
@@ -38,6 +40,7 @@ function makeTerminal(overrides: Partial<TerminalTab> & { id: string }): Termina
     workspaceId: 'ws-1',
     tileId: 'tile-1',
     position: '0',
+    workerId: 'w1',
     ...overrides,
   }
 }
@@ -58,29 +61,42 @@ function makeControlRequest(overrides: Partial<ControlRequest> & { requestId: st
 }
 
 describe('buildAttentionQueue', () => {
-  it('orders Tier 1 FIFO, then Tier 2 newest-first, then Tier 3 newest-first', () => {
+  it('orders Tier 1 FIFO, then Tier 2 newest-first, then Tier 3 newest-first from synced Worker attention', () => {
     const ws = makeWorkspace('ws-1', 'Backend')
     const aLater = makeAgent({ id: 'a-later', title: 'Later Blocker' })
     const aEarlier = makeAgent({ id: 'a-earlier', title: 'Earlier Blocker' })
     const aErrOld = makeAgent({
       id: 'a-err-old',
       title: 'Old Error',
-      attentionEvent: { kind: 'error', at: 100 },
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.ERROR,
+      attentionOccurredAtMs: 100n,
     })
     const tExitNew = makeTerminal({
       id: 't-exit-new',
       title: 'New Exit',
-      attentionEvent: { kind: 'exit', at: 200, exitCode: 1 },
+      attentionSeq: 2n,
+      ackSeq: 1n,
+      attentionKind: TabAttentionKind.EXIT,
+      attentionExitCode: 1,
+      attentionOccurredAtMs: 200n,
     })
     const aDoneOld = makeAgent({
       id: 'a-done-old',
       title: 'Old Done',
-      attentionEvent: { kind: 'completed', at: 300 },
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.COMPLETED,
+      attentionOccurredAtMs: 300n,
     })
     const aDoneNew = makeAgent({
       id: 'a-done-new',
       title: 'New Done',
-      attentionEvent: { kind: 'completed', at: 400 },
+      attentionSeq: 3n,
+      ackSeq: 2n,
+      attentionKind: TabAttentionKind.COMPLETED,
+      attentionOccurredAtMs: 400n,
     })
 
     const requests: Record<string, ControlRequest[]> = {
@@ -143,7 +159,67 @@ describe('buildAttentionQueue', () => {
     ])
   })
 
-  it('includes child and native subagent blockers/errors while excluding child completions', () => {
+  it('never renders a Tier 1 client-local input fallback when controlStore has no live request', () => {
+    const ws = makeWorkspace('ws-1', 'Ops')
+    const ghostInputAgent = makeAgent({
+      id: 'a-ghost-input',
+      attentionEvent: { kind: 'input', at: 120 },
+    })
+
+    const items = buildAttentionQueue({
+      workspaces: [ws],
+      isWorkspaceArchived: () => false,
+      getTabsForWorkspace: () => [ghostInputAgent],
+      getControlRequests: () => [],
+      repoGitStore,
+    })
+
+    expect(items).toEqual([])
+  })
+
+  it('hides items where attentionSeq <= Math.max(ackSeq, localPendingAckSeq) and reveals newer attentionSeq', () => {
+    const ws = makeWorkspace('ws-1', 'Sync')
+    const ackedRemotely = makeAgent({
+      id: 'a-acked',
+      attentionSeq: 4n,
+      ackSeq: 4n,
+      attentionKind: TabAttentionKind.COMPLETED,
+      attentionOccurredAtMs: 100n,
+    })
+    const pendingLocalAck = makeTerminal({
+      id: 't-pending',
+      attentionSeq: 2n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.EXIT,
+      attentionExitCode: 1,
+      attentionOccurredAtMs: 200n,
+    })
+    const newerThanPending = makeAgent({
+      id: 'a-newer',
+      attentionSeq: 5n,
+      ackSeq: 2n,
+      attentionKind: TabAttentionKind.COMPLETED,
+      attentionOccurredAtMs: 300n,
+    })
+
+    const pendingByTab: Record<string, number> = {
+      't-pending': 2,
+      'a-newer': 4,
+    }
+
+    const items = buildAttentionQueue({
+      workspaces: [ws],
+      isWorkspaceArchived: () => false,
+      getTabsForWorkspace: () => [ackedRemotely, pendingLocalAck, newerThanPending],
+      getControlRequests: () => [],
+      getPendingAckSeq: tab => pendingByTab[tab.id] ?? 0,
+      repoGitStore,
+    })
+
+    expect(items.map(i => i.tab.id)).toEqual(['a-newer'])
+  })
+
+  it('includes child and native subagent blockers/errors while excluding child completions and activity', () => {
     const ws = makeWorkspace('ws-1', 'Core')
     const root = makeAgent({ id: 'root', title: 'Planner' })
     const childBlocked = makeAgent({ id: 'child-blocked', title: 'Worker', parentTabId: 'root' })
@@ -151,14 +227,27 @@ describe('buildAttentionQueue', () => {
       id: 'sub-err',
       title: 'Reviewer',
       parentAgentId: 'root',
-      attentionEvent: { kind: 'error', at: 500 },
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.ERROR,
+      attentionOccurredAtMs: 500n,
     })
     const childDone = makeAgent({
       id: 'child-done',
       title: 'Helper',
       parentTabId: 'root',
-      attentionEvent: { kind: 'completed', at: 600 },
-      hasNotification: true,
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.COMPLETED,
+      attentionOccurredAtMs: 600n,
+    })
+    const childActivityTerm = makeTerminal({
+      id: 't-child-bell',
+      parentTabId: 'root',
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.ACTIVITY,
+      attentionOccurredAtMs: 650n,
     })
 
     const items = buildAttentionQueue({
@@ -169,6 +258,7 @@ describe('buildAttentionQueue', () => {
         childBlocked,
         subagentErr,
         childDone,
+        childActivityTerm,
       ],
       getControlRequests: id => id === 'child-blocked'
         ? [
@@ -189,28 +279,43 @@ describe('buildAttentionQueue', () => {
     ])
   })
 
-  it('excludes archived workspaces and excludes on-screen tabs for Tiers 2 and 3 only', () => {
+  it('excludes archived workspaces from all tiers and excludes on-screen tabs for Tiers 2 and 3 only', () => {
     const live = makeWorkspace('ws-live', 'Live')
     const archived = makeWorkspace('ws-arch', 'Archived')
     const visibleBlocker = makeAgent({ id: 'a-vis-blocker', workspaceId: 'ws-live' })
     const visibleDone = makeAgent({
       id: 'a-vis-done',
       workspaceId: 'ws-live',
-      attentionEvent: { kind: 'completed', at: 100 },
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.COMPLETED,
+      attentionOccurredAtMs: 100n,
     })
     const hiddenDone = makeAgent({
       id: 'a-hid-done',
       workspaceId: 'ws-live',
-      attentionEvent: { kind: 'completed', at: 100 },
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.COMPLETED,
+      attentionOccurredAtMs: 100n,
     })
     const archivedBlocker = makeAgent({ id: 'a-arch-blocker', workspaceId: 'ws-arch' })
+    const archivedError = makeTerminal({
+      id: 't-arch-exit',
+      workspaceId: 'ws-arch',
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.EXIT,
+      attentionExitCode: 2,
+      attentionOccurredAtMs: 200n,
+    })
 
     const items = buildAttentionQueue({
       workspaces: [live, archived],
       isWorkspaceArchived: id => id === 'ws-arch',
       getTabsForWorkspace: id => id === 'ws-live'
         ? [visibleBlocker, visibleDone, hiddenDone]
-        : [archivedBlocker],
+        : [archivedBlocker, archivedError],
       getControlRequests: id => (id === 'a-vis-blocker' || id === 'a-arch-blocker')
         ? [
             makeControlRequest({ requestId: 'r1', agentId: id, receivedAt: 10 }),
@@ -239,13 +344,19 @@ describe('buildAttentionQueue', () => {
       workerId: 'w1',
       gitToplevel: '/home/dev/app',
       agentStatus: AgentStatus.STARTUP_FAILED,
-      attentionEvent: { kind: 'error', at: 200 },
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.ERROR,
+      attentionOccurredAtMs: 200n,
     })
     const dirTerm = makeTerminal({
       id: 't-dir',
       workerId: 'w1',
       workingDir: '/home/dev/scripts',
-      attentionEvent: { kind: 'activity', at: 100 },
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.ACTIVITY,
+      attentionOccurredAtMs: 100n,
     })
 
     const items = buildAttentionQueue({
@@ -272,7 +383,7 @@ describe('buildAttentionQueue', () => {
     ])
   })
 
-  it('handles empty input, zero exit code, elicitation/dialog prompts, pendingCount, and input attention events', () => {
+  it('handles empty input, zero exit code, elicitation/dialog prompts, and pendingCount', () => {
     expect(buildAttentionQueue({
       workspaces: [],
       isWorkspaceArchived: () => false,
@@ -286,16 +397,11 @@ describe('buildAttentionQueue', () => {
     const dialogAgent = makeAgent({ id: 'a-dlg', title: 'Prompted' })
     const zeroExitTerm = makeTerminal({
       id: 't-zero',
-      attentionEvent: { kind: 'exit', at: 150, exitCode: 0 },
-    })
-    const inputAgent = makeAgent({
-      id: 'a-input',
-      attentionEvent: { kind: 'input', at: 120 },
-    })
-    const childActivityTerm = makeTerminal({
-      id: 't-child-bell',
-      parentTabId: 'a-input',
-      attentionEvent: { kind: 'activity', at: 130 },
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.EXIT,
+      attentionExitCode: 0,
+      attentionOccurredAtMs: 150n,
     })
 
     const requests: Record<string, ControlRequest[]> = {
@@ -339,8 +445,6 @@ describe('buildAttentionQueue', () => {
         elicitationAgent,
         dialogAgent,
         zeroExitTerm,
-        inputAgent,
-        childActivityTerm,
       ],
       getControlRequests: id => requests[id] ?? [],
       repoGitStore,
@@ -354,7 +458,6 @@ describe('buildAttentionQueue', () => {
     ])).toEqual([
       ['a-elic', 'action', 'API token', 2],
       ['a-dlg', 'action', 'Confirm deploy', 1],
-      ['a-input', 'action', 'Needs input', 0],
       ['t-zero', 'error', 'Exited', 0],
     ])
   })
@@ -366,7 +469,11 @@ describe('buildAttentionQueue', () => {
       workspaceId: 'ws-ops',
       title: 'Deploy staging',
       shellStartDir: '/private/tmp/leapmux-e2e/scratch-notes',
-      attentionEvent: { kind: 'exit', exitCode: 0, at: 500 },
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.EXIT,
+      attentionExitCode: 0,
+      attentionOccurredAtMs: 500n,
     })
 
     const items = buildAttentionQueue({
@@ -387,7 +494,11 @@ describe('buildAttentionQueue', () => {
       id: 't-float-err',
       workspaceId: 'ws-1',
       tileId: 'fw-tile-1',
-      attentionEvent: { kind: 'exit', exitCode: 1, at: 500 },
+      attentionSeq: 1n,
+      ackSeq: 0n,
+      attentionKind: TabAttentionKind.EXIT,
+      attentionExitCode: 1,
+      attentionOccurredAtMs: 500n,
     })
     const floatingAction = makeAgent({
       id: 'a-float-act',

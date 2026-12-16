@@ -2,8 +2,8 @@
 import { createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { setCRDTBridge } from '~/lib/crdt'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { setLayoutBridge } from '~/lib/layout'
+import { installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { makeTabTunnel } from '~/test-support/tabTunnels'
@@ -25,7 +25,7 @@ function withActions(tabWorkerId: string, body: (ctx: {
 }) => void | Promise<void>): Promise<void> {
   return createRoot(async (dispose) => {
     try {
-      const harness = installTestBridge({ workspaceId: WS })
+      const harness = installTestLayoutBridge({ workspaceId: WS })
       const stores = createTestTabStores(WS)
       createCanonicalTabPublisher(harness).publish(TabType.TERMINAL, 't1', { workerId: tabWorkerId })
       stores.metadata.patch('t1', { title: 'Fix dataloader' })
@@ -42,7 +42,7 @@ beforeEach(() => {
   closeTabTunnelSession.mockReset()
   closeTabTunnelSession.mockResolvedValue({})
 })
-afterEach(() => setCRDTBridge(null))
+afterEach(() => setLayoutBridge(null))
 
 describe('createTabTunnelActions', () => {
   it('labels a tunnel with the tab that its host worker hosts', async () => {

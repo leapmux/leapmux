@@ -351,6 +351,8 @@ var handMountedRoutes = map[string]struct {
 	// --- Operational and static.
 	"/metrics": {routeNoLeapMuxBearer, 0, "the Prometheus endpoint; the deployment restricts it, not a scope"},
 	"/version": {routeNoLeapMuxBearer, 0, "a build stamp, deliberately anonymous"},
+	"/livez":   {routeNoLeapMuxBearer, 0, "process liveness probe for orchestrators and load balancers, deliberately anonymous"},
+	"/readyz":  {routeNoLeapMuxBearer, 0, "readiness probe checking startup, shutdown, and database connectivity, deliberately anonymous"},
 	"/":        {routeNoLeapMuxBearer, 0, "the SPA bundle; the application it serves authenticates afterwards"},
 }
 

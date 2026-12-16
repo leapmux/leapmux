@@ -21,11 +21,10 @@ import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
-import { emitAddTab } from '~/stores/tabOps'
-import { installTestBridge } from '~/test-support/crdtBridge'
 import { makeInspectResp } from '~/test-support/gitBranchFixtures'
 /// <reference types="vitest/globals" />
 import { testKeyPinHex } from '~/test-support/keyPins'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { pickMenuValue } from '~/test-support/menu'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
@@ -147,7 +146,6 @@ function renderDialogs(
   const dialogs = makeDialogs()
   const onBranchChanged = vi.fn()
   const creation = {
-    acceptsEarlyMetadata: () => false,
     capturePayloadOpenOrigin: vi.fn(),
     openAgent: vi.fn(async () => true),
     openTerminal: vi.fn(async () => true),
@@ -576,7 +574,7 @@ describe('AppShellDialogs branch dialogs', () => {
 
 describe('launcher publication', () => {
   function renderForCreate() {
-    const harness = installTestBridge({ workspaceId: 'ws1' })
+    const harness = installTestLayoutBridge({ workspaceId: 'ws1' })
     const stores = createTestTabStores('ws1')
     const publisher = createCanonicalTabPublisher(harness)
     const repoGitStore = createRepoGitStore()
@@ -623,7 +621,7 @@ describe('launcher publication', () => {
   function seedActiveTabOnOtherWorker(
     stores: ReturnType<typeof renderForCreate>,
   ) {
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'active',
       tileId: stores.rootTileId,

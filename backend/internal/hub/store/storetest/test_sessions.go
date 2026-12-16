@@ -19,7 +19,7 @@ func (s *Suite) testSessions(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "session-digest-owner")
 		checkSecretDigestLengths(t, func(digest []byte) error {
-			return st.Sessions().Create(ctx, store.CreateSessionParams{ID: id.Generate(), SecretHash: digest, UserID: userid.MustNew(user.ID), ExpiresAt: time.Now().Add(time.Hour)})
+			return st.Sessions().Create(ctx, store.CreateSessionParams{ID: id.Generate(), SecretHash: digest, UserID: userid.MustNew(user.ID), LastActiveAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Hour)})
 		})
 	})
 	t.Run("create and get by id", func(t *testing.T) {
@@ -46,6 +46,7 @@ func (s *Suite) testSessions(t *testing.T) {
 			ID:             sessID,
 			SecretHash:     FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
 			UserID:         userid.MustNew(user.ID),
+			LastActiveAt:   time.Now().UTC(),
 			ExpiresAt:      time.Now().Add(time.Hour),
 			IssuedToClient: "leapmux-desktop",
 		}))
@@ -135,19 +136,20 @@ func (s *Suite) testSessions(t *testing.T) {
 		// The WHERE clause uses LastActiveAt as a gate (last_active_at < ?),
 		// so use a future time to ensure the condition matches.
 		newActive := time.Now().Add(1 * time.Minute)
+		touchNow := time.Now().UTC()
 		n, err := st.Sessions().Touch(ctx, store.TouchSessionParams{
 			ID:           sess.ID,
 			ExpiresAt:    newExpiry,
 			LastActiveAt: newActive,
-		}, time.Now().UTC())
+		}, touchNow)
 		require.NoError(t, err)
 		assert.Equal(t, int64(1), n, "a matched touch reports one updated row")
 
 		updated, err := st.Sessions().GetByID(ctx, sess.ID, time.Now().UTC())
 		require.NoError(t, err)
 		assert.WithinDuration(t, newExpiry, updated.ExpiresAt, time.Second)
-		// The SQL sets last_active_at to strftime('now'), not the passed value.
-		assert.WithinDuration(t, time.Now(), updated.LastActiveAt, 5*time.Second)
+		// Touch writes last_active_at from the caller's hub-clock now argument.
+		assert.WithinDuration(t, touchNow, updated.LastActiveAt, time.Second)
 	})
 
 	t.Run("delete", func(t *testing.T) {
@@ -369,11 +371,12 @@ func (s *Suite) testSessions(t *testing.T) {
 
 		sessID := id.Generate()
 		err := st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-			ID:        sessID,
-			UserID:    userid.MustNew(user.ID),
-			ExpiresAt: time.Now().Add(-1 * time.Hour), // Already expired.
-			UserAgent: "test-agent",
-			IPAddress: "127.0.0.1",
+			ID:           sessID,
+			UserID:       userid.MustNew(user.ID),
+			LastActiveAt: time.Now().UTC(),
+			ExpiresAt:    time.Now().Add(-1 * time.Hour), // Already expired.
+			UserAgent:    "test-agent",
+			IPAddress:    "127.0.0.1",
 		})
 		require.NoError(t, err)
 
@@ -410,11 +413,12 @@ func (s *Suite) testSessions(t *testing.T) {
 
 		sessID := id.Generate()
 		err := st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-			ID:        sessID,
-			UserID:    userid.MustNew(user.ID),
-			ExpiresAt: time.Now().Add(-1 * time.Hour),
-			UserAgent: "test-agent",
-			IPAddress: "127.0.0.1",
+			ID:           sessID,
+			UserID:       userid.MustNew(user.ID),
+			LastActiveAt: time.Now().UTC(),
+			ExpiresAt:    time.Now().Add(-1 * time.Hour),
+			UserAgent:    "test-agent",
+			IPAddress:    "127.0.0.1",
 		})
 		require.NoError(t, err)
 
@@ -473,11 +477,12 @@ func (s *Suite) testSessions(t *testing.T) {
 
 		sessID := id.Generate()
 		require.NoError(t, st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-			ID:        sessID,
-			UserID:    userid.MustNew(user.ID),
-			ExpiresAt: time.Now().Add(-time.Minute),
-			UserAgent: "test-agent",
-			IPAddress: "127.0.0.1",
+			ID:           sessID,
+			UserID:       userid.MustNew(user.ID),
+			LastActiveAt: time.Now().UTC(),
+			ExpiresAt:    time.Now().Add(-time.Minute),
+			UserAgent:    "test-agent",
+			IPAddress:    "127.0.0.1",
 		}))
 
 		n, err := st.Sessions().Touch(ctx, store.TouchSessionParams{
@@ -568,11 +573,12 @@ func (s *Suite) testSessions(t *testing.T) {
 		// Create an expired session.
 		expiredID := id.Generate()
 		err := st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-			ID:        expiredID,
-			UserID:    userid.MustNew(user.ID),
-			ExpiresAt: time.Now().Add(-1 * time.Hour),
-			UserAgent: "expired-agent",
-			IPAddress: "127.0.0.1",
+			ID:           expiredID,
+			UserID:       userid.MustNew(user.ID),
+			LastActiveAt: time.Now().UTC(),
+			ExpiresAt:    time.Now().Add(-1 * time.Hour),
+			UserAgent:    "expired-agent",
+			IPAddress:    "127.0.0.1",
 		})
 		require.NoError(t, err)
 
@@ -656,8 +662,9 @@ func (s *Suite) testSessions(t *testing.T) {
 		expiredID := id.Generate()
 		err := st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
 			ID: expiredID, UserID: userid.MustNew(user.ID),
-			ExpiresAt: time.Now().Add(-1 * time.Hour),
-			UserAgent: "test-agent", IPAddress: "127.0.0.1",
+			LastActiveAt: time.Now().UTC(),
+			ExpiresAt:    time.Now().Add(-1 * time.Hour),
+			UserAgent:    "test-agent", IPAddress: "127.0.0.1",
 		})
 		require.NoError(t, err)
 
@@ -772,10 +779,24 @@ func (s *Suite) testSessions(t *testing.T) {
 
 		err := st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
 			ID: sess.ID, UserID: userid.MustNew(user.ID),
-			ExpiresAt: time.Now().Add(24 * time.Hour),
-			UserAgent: "test", IPAddress: "127.0.0.1",
+			LastActiveAt: time.Now().UTC(),
+			ExpiresAt:    time.Now().Add(24 * time.Hour),
+			UserAgent:    "test", IPAddress: "127.0.0.1",
 		})
 		assert.ErrorIs(t, err, store.ErrConflict)
+	})
+
+	t.Run("create refuses zero last_active_at", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "sess-zero-last-active")
+
+		err := st.Sessions().Create(ctx, store.CreateSessionParams{
+			ID:         id.Generate(),
+			SecretHash: FixtureSecretHash("zero-last-active"),
+			UserID:     userid.MustNew(user.ID),
+			ExpiresAt:  time.Now().UTC().Add(time.Hour),
+		})
+		assert.ErrorIs(t, err, store.ErrInvalidArgument)
 	})
 
 	t.Run("list all active rejects malformed cursor with ErrInvalidCursor", func(t *testing.T) {

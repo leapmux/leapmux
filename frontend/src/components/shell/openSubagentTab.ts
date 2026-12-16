@@ -1,3 +1,4 @@
+import type { LayoutTab } from '~/lib/layout'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { AgentTab } from '~/stores/tab.types'
 import type { TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
@@ -8,7 +9,7 @@ import { workerTab } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabInsertion } from '~/generated/proto/leapmux/v1/tab_creation_pb'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
+import { getLayoutBridge } from '~/lib/layout'
 import { parseTabKey, resolveOptimisticGitInfo } from '~/stores/tab.helpers'
 
 /** Activates a live native transcript or asks its Worker to place it. */
@@ -19,12 +20,12 @@ export interface OpenSubagentTabDeps {
   hasFloatingTile?: (tileId: string) => boolean
   selection: Pick<TabSelectionStore, 'activeKeyForTile'>
   metadata: Pick<TabMetadataStore, 'patch'>
-  /** Layout snapshot used to report a reopen of a previously closed transcript. */
-  speculativeTabs: () => Record<string, { tombstoneAt?: unknown } | undefined>
+  /** Layout snapshot for consistency with shell callers. */
+  speculativeTabs?: () => Readonly<Record<string, LayoutTab | undefined>>
   revealTab: (tab: AgentTab) => void
 }
 
-export type OpenSubagentTabResult = 'activated' | 'opened' | 'revived' | 'no-tile' | 'error'
+export type OpenSubagentTabResult = 'activated' | 'opened' | 'no-tile' | 'error'
 
 interface NativeTabPlacementItem {
   childAgentId?: string
@@ -66,17 +67,18 @@ export async function openSubagentTab(
     : undefined
   const owner = root ?? parent ?? activeAgent
   const workerId = owner?.workerId
-  const workspaceId = anchor?.workspaceId ?? getCRDTBridge()?.workspaceId()
+  const workspaceId = anchor?.workspaceId ?? getLayoutBridge()?.workspaceId()
   if (!workerId || !workspaceId)
     return 'no-tile'
   const relativeTab = anchor ?? activeAgent
   const parentId = relativeTab?.tileId === tileId
     ? relativeTab.id
     : undefined
-  const label = deps.speculativeTabs()[childAgentId]?.tombstoneAt != null
-    ? 'revived'
-    : 'opened'
   try {
+    const bridge = getLayoutBridge()
+    const seq = bridge?.latestSeqForTile(tileId) ?? 0
+    if (bridge && seq > 0)
+      await bridge.flushThrough(seq)
     const published = await workerTab.openNativeAgentTab(workerId, {
       creation: {
         tabId: childAgentId,
@@ -96,7 +98,7 @@ export async function openSubagentTab(
     createRoot((dispose) => {
       const deadline = setTimeout(dispose, 30_000)
       createEffect(() => {
-        if (getCRDTBridge()?.workspaceId() !== workspaceId) {
+        if (getLayoutBridge()?.workspaceId() !== workspaceId) {
           clearTimeout(deadline)
           dispose()
           return
@@ -110,7 +112,7 @@ export async function openSubagentTab(
         dispose()
       })
     })
-    return label
+    return 'opened'
   }
   catch (error) {
     showWarnToast('Could not open the subagent tab', error)

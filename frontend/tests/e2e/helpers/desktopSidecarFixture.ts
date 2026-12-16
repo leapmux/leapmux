@@ -734,11 +734,8 @@ export async function startDesktopSidecarFixture(
             workspaceIds: Array.isArray(args.workspaceIds)
               ? args.workspaceIds
               : [],
-            ...(typeof args.resumeHlc === 'string' && args.resumeHlc
-              ? { resumeHlc: args.resumeHlc }
-              : {}),
-            ...(typeof args.resumeEpoch === 'string' && args.resumeEpoch
-              ? { resumeEpoch: args.resumeEpoch }
+            ...(typeof args.clientId === 'string' && args.clientId
+              ? { clientId: args.clientId }
               : {}),
           }),
         })

@@ -128,7 +128,7 @@ func TestTabCreationCLI_PassesPlacementAndUsesTheWorkerReceipt(t *testing.T) {
 			for _, spec := range []positionSpec{{kind: positionFirst}, {kind: positionLast}, {kind: positionBefore, refID: "anchor"}, {kind: positionAfter, refID: "anchor"}} {
 				t.Run(transport.name+"/"+kind.String()+"/"+flagLabelForPositionKind(spec.kind), func(t *testing.T) {
 					state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").tabAt("anchor", "root-1", "m", leapmuxv1.TabType_TAB_TYPE_AGENT).st
-					hub, dispatcher := &recordingHub{materialized: state}, &creationPublicationDispatcher{}
+					hub, dispatcher := &recordingHub{layout: state}, &creationPublicationDispatcher{}
 					hubFlag := transport.start(t, hub, dispatcher)
 					client, err := control.NewClientFromEnv(hubFlag)
 					require.NoError(t, err)
@@ -166,7 +166,7 @@ func TestTabCreationCLI_PassesPlacementAndUsesTheWorkerReceipt(t *testing.T) {
 					assert.Equal(t, expected[spec.kind], creation.GetPlacement().GetInsertion())
 					assert.Equal(t, "root-1", resultTile)
 					assert.Equal(t, "hub-rank", resultPosition)
-					assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+					assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 				})
 			}
 		}
@@ -187,7 +187,7 @@ func TestTabCreationCLI_RejectsAMismatchedOrIncompleteReceipt(t *testing.T) {
 				})
 				assert.Equal(t, "internal", failureOf(t, openErr).Error["code"])
 				require.Len(t, dispatcher.recorded(), 1, "a malformed reply does not authorize compensating close")
-				assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+				assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 			})
 		}
 	}
@@ -208,7 +208,7 @@ func TestTabCreationCLI_PreservesAnUncertainWorkerOperation(t *testing.T) {
 			require.Len(t, calls, 1)
 			assert.Equal(t, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, calls[0].method)
 			assert.Regexp(t, regexp.MustCompile(`^[A-Za-z0-9]{48}$`), calls[0].in.(*leapmuxv1.OpenAgentRequest).GetCreation().GetTabId())
-			assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+			assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 		})
 	}
 }
@@ -233,7 +233,7 @@ func TestTabCreationCLI_SendsTheInitialMessageWithTheCreation(t *testing.T) {
 			open := calls[0].in.(*leapmuxv1.OpenAgentRequest)
 			assert.Equal(t, open.GetCreation().GetTabId(), result.Agent.GetId())
 			assert.Equal(t, "inspect the workspace", open.GetInitialMessage())
-			assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+			assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 		})
 	}
 }
@@ -249,10 +249,8 @@ func TestTabCreationCLI_PublishesFilePresentationWithTheEncryptedPayload(t *test
 				workspace("ws-2", "other-tile").leafNode("other-tile", "", "m").
 				tabOnWorker(parentID, "parent-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 				tabOnWorker(otherID, "other-tile", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).st
-			state.Tabs[parentID].ParentTabId = &leapmuxv1.LWWString{}
-			state.Tabs[otherID].ParentTabId = &leapmuxv1.LWWString{}
 			hub := &recordingHub{
-				workers: workerRows("worker-A"), materialized: state, canonicalPlacement: true,
+				workers: workerRows("worker-A"), layout: state, canonicalPlacement: true,
 				workspaces: []*leapmuxv1.Workspace{{Id: "ws-1"}, {Id: "ws-2"}},
 			}
 			hubFlag := transport.start(t, hub, dispatcher)
@@ -288,7 +286,7 @@ func TestTabCreationCLI_PublishesFilePresentationWithTheEncryptedPayload(t *test
 			assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_FIRST, request.GetCreation().GetPlacement().GetInsertion())
 			assert.Equal(t, leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_SOURCE, request.GetCreation().GetPresentation().GetDisplayMode())
 			assert.Equal(t, leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_HEAD, request.GetCreation().GetPresentation().GetFileViewMode())
-			assert.NotContains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+			assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 		})
 	}
 }
@@ -301,7 +299,7 @@ func TestTabCreationCLI_RejectsAnUnknownPresentationBeforeCalls(t *testing.T) {
 			for _, flag := range []string{"--display-mode", "--view-mode"} {
 				t.Run(flag, func(t *testing.T) {
 					dispatcher := &creationPublicationDispatcher{}
-					hub := &recordingHub{workers: workerRows("worker-A"), materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st}
+					hub := &recordingHub{workers: workerRows("worker-A"), layout: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st}
 					hubFlag := transport.start(t, hub, dispatcher)
 					args := []string{"file", "open", "/private/report.txt", "--workspace", "ws-1", "--worker", "worker-A", "--tile", "root-1", flag, "2", "--first"}
 					o := runControl(t, append(args, testHubArgs(hubFlag)...)...)
@@ -323,7 +321,7 @@ func TestTabCreationCLI_PreservesPresentationValues(t *testing.T) {
 			for _, display := range append([]string{""}, enumTokens(leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED)...) {
 				t.Run("display="+display, func(t *testing.T) {
 					dispatcher := &creationPublicationDispatcher{}
-					hub := &recordingHub{workers: workerRows("worker-A"), materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st}
+					hub := &recordingHub{workers: workerRows("worker-A"), layout: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st}
 					hubFlag := transport.start(t, hub, dispatcher)
 					args := []string{"file", "open", "/private/report.txt", "--workspace", "ws-1", "--worker", "worker-A", "--tile", "root-1", "--first"}
 					args = append(args, testHubArgs(hubFlag)...)
@@ -344,7 +342,7 @@ func TestTabCreationCLI_PreservesPresentationValues(t *testing.T) {
 			for _, viewMode := range append([]string{""}, enumTokens(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED)...) {
 				t.Run("view="+viewMode, func(t *testing.T) {
 					dispatcher := &creationPublicationDispatcher{}
-					hub := &recordingHub{workers: workerRows("worker-A"), materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st}
+					hub := &recordingHub{workers: workerRows("worker-A"), layout: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st}
 					hubFlag := transport.start(t, hub, dispatcher)
 					args := []string{"file", "open", "/private/report.txt", "--workspace", "ws-1", "--worker", "worker-A", "--tile", "root-1", "--first"}
 					args = append(args, testHubArgs(hubFlag)...)

@@ -2,12 +2,14 @@ package postgres
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
 	gendb "github.com/leapmux/leapmux/internal/hub/store/postgres/generated/db"
+	"github.com/leapmux/leapmux/internal/util/sqltime/pgtime"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -244,17 +246,24 @@ func (s *workerStore) Deregister(ctx context.Context, p store.DeregisterWorkerPa
 		return 0, nil
 	}
 	return rowsAffected(s.conn.q.DeregisterWorker(ctx, gendb.DeregisterWorkerParams{
+		Now:          pgtime.NullOf(time.Now().UTC()),
 		ID:           p.ID,
 		RegisteredBy: owner,
 	}))
 }
 
 func (s *workerStore) ForceDeregister(ctx context.Context, id string) (int64, error) {
-	return rowsAffected(s.conn.q.ForceDeregisterWorker(ctx, id))
+	return rowsAffected(s.conn.q.ForceDeregisterWorker(ctx, gendb.ForceDeregisterWorkerParams{
+		Now: pgtime.NullOf(time.Now().UTC()),
+		ID:  id,
+	}))
 }
 
 func (s *workerStore) MarkDeleted(ctx context.Context, id string) error {
-	return mapErr(s.conn.q.MarkWorkerDeleted(ctx, id))
+	return mapErr(s.conn.q.MarkWorkerDeleted(ctx, gendb.MarkWorkerDeletedParams{
+		Now: pgtime.NullOf(time.Now().UTC()),
+		ID:  id,
+	}))
 }
 
 func (s *workerStore) MarkAllDeletedByUser(ctx context.Context, registeredBy userid.UserID) error {
@@ -264,7 +273,10 @@ func (s *workerStore) MarkAllDeletedByUser(ctx context.Context, registeredBy use
 		// deletion; reporting success having deleted nothing is no better.
 		return store.ErrInvalidArgument
 	}
-	return mapErr(s.conn.q.MarkAllWorkersDeletedByUser(ctx, owner))
+	return mapErr(s.conn.q.MarkAllWorkersDeletedByUser(ctx, gendb.MarkAllWorkersDeletedByUserParams{
+		Now:          pgtime.NullOf(time.Now().UTC()),
+		RegisteredBy: owner,
+	}))
 }
 
 func fromDBWorker(w gendb.Worker) *store.Worker {

@@ -189,7 +189,7 @@ func TestPhase1B_SingleNoiseChannelForTabListTerminalListAndControlAnswer(t *tes
 		tab("tm-11112222", "tile-1", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
 		tab("fl-11112222", "tile-1", leapmuxv1.TabType_TAB_TYPE_FILE).
 		st
-	hub := &recordingHub{materialized: state}
+	hub := &recordingHub{layout: state}
 	w := &singleChannelWorker{}
 	h := startHubChannelHarness(t, hub, w)
 

@@ -15,7 +15,6 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 )
 
 func newWorkspaceCommand() *cobra.Command {
@@ -487,10 +486,9 @@ func runWorkspaceMove(inv *cli.Invocation) (any, error) {
 type workspaceDeleteResult struct {
 	ID string `json:"id"`
 	// Status is "partial" when a Worker reports pending or failed cleanup.
-	Status           string          `json:"status"`
-	LifecyclePending bool            `json:"lifecycle_pending"`
-	WorkerIDs        []string        `json:"worker_ids"`
-	Cleanup          []workerCleanup `json:"cleanup"`
+	Status    string          `json:"status"`
+	WorkerIDs []string        `json:"worker_ids"`
+	Cleanup   []workerCleanup `json:"cleanup"`
 }
 
 // workerCleanup is the outcome of one Worker's cleanup.
@@ -523,17 +521,17 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 	if err := guardWorkspaceDelete(s.ctx, s.c, target.ID, boolFlag(inv, allowSelfFlag)); err != nil {
 		return nil, err
 	}
-	// The CRDT opens even under --allow-busy: the guard always applies the
-	// Browser close rule, which the flag does not override.
-	cc, err := s.openCRDT(target.ID)
+	// The layout snapshot opens even under --allow-busy: the guard always applies
+	// the Browser close rule, which the flag does not override.
+	lc, err := s.openLayout(target.ID)
 	if err != nil {
 		return nil, err
 	}
-	wsTabs := liveTabsOfWorkspace(cc.bs.State, target.ID)
-	wsTabs = slices.DeleteFunc(wsTabs, func(tab crdt.TabRef) bool {
-		return !ordinaryTabRecord(cc.bs.State.GetTabs()[tab.TabID])
+	wsTabs := liveTabsOfWorkspace(lc.bs.State, target.ID)
+	wsTabs = slices.DeleteFunc(wsTabs, func(tab layoutTabRef) bool {
+		return !ordinaryTabRecord(lc.bs.State.Tabs[tab.TabID])
 	})
-	if _, err := guardBulkCloseTabsWithOptions(inv.Printer, cc, wsTabs, bulkCloseGuardOptions{
+	if _, err := guardBulkCloseTabsWithOptions(inv.Printer, lc, wsTabs, bulkCloseGuardOptions{
 		allowBusy:            boolFlag(inv, "allow-busy"),
 		allowArchivedBrowser: true,
 	}); err != nil {
@@ -560,10 +558,7 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 	for _, wt := range resp.GetWorkerTabs() {
 		workerIDs = append(workerIDs, wt.GetWorkerId())
 	}
-	if resp.GetLifecyclePending() && status == "ok" {
-		status = "pending"
-	}
-	return workspaceDeleteResult{ID: target.ID, Status: status, LifecyclePending: resp.GetLifecyclePending(), WorkerIDs: workerIDs, Cleanup: entries}, nil
+	return workspaceDeleteResult{ID: target.ID, Status: status, WorkerIDs: workerIDs, Cleanup: entries}, nil
 }
 
 // cleanupCaller is the seam workspace-delete uses to fan out a
@@ -588,21 +583,21 @@ func cliCleanupCaller(c control.Peer) cleanupCaller {
 
 // liveTabsOfWorkspace collects every live tab placed in wsID (both its main
 // tile tree and any live floating windows anchored in wsID), sorted by TabID.
-func liveTabsOfWorkspace(state *leapmuxv1.UserMaterialized, wsID string) []crdt.TabRef {
-	var out []crdt.TabRef
-	for _, t := range state.GetTabs() {
-		if t == nil || !crdt.HLCIsZero(t.GetTombstoneAt()) {
+func liveTabsOfWorkspace(state *layoutSnapshot, wsID string) []layoutTabRef {
+	var out []layoutTabRef
+	for _, t := range state.Tabs {
+		if t == nil {
 			continue
 		}
-		tileID := t.GetTileId().GetValue()
-		if tileID == "" {
-			continue
+		ws := t.GetWorkspaceId()
+		if ws == "" {
+			ws = nodeWorkspaceFromState(state, t.GetTileId())
 		}
-		if nodeWorkspaceFromState(state, tileID) == wsID {
-			out = append(out, crdt.TabRef{TabID: t.GetTabId(), TabType: t.GetTabType()})
+		if ws == wsID {
+			out = append(out, refForTab(t))
 		}
 	}
-	slices.SortFunc(out, func(a, b crdt.TabRef) int {
+	slices.SortFunc(out, func(a, b layoutTabRef) int {
 		return strings.Compare(a.TabID, b.TabID)
 	})
 	return out

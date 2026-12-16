@@ -1,9 +1,9 @@
 import type { DraftTabStore } from './draftTabs.store'
 import type { LayoutOwner } from './layoutOwner'
-import type { Projection } from '~/lib/crdt'
+import type { Projection } from '~/lib/layout'
 import { createEffect, createMemo, createSignal } from 'solid-js'
-import { renderTreeToLocal, sharedTrees, withBridge } from '~/lib/crdt'
 import { makeIdGenerator } from '~/lib/idGenerator'
+import { renderTreeToLocal, sharedTrees, withLayoutBridge } from '~/lib/layout'
 import { memoizeByObject } from '~/lib/memoizeByObject'
 import { sameKeys } from '~/lib/sameKeys'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
@@ -19,13 +19,11 @@ import {
 // --- Local types (the shape every renderer + tile predicate uses) ---
 //
 // These types describe the projected, rendered tree shape. The
-// canonical state is `UserCrdtState`; `LayoutNodeLocal` is what the
-// projection (`~/lib/crdt/project + renderTreeToLocal`) emits for
-// downstream UI consumption. There is no longer any local-tree
-// mutator — every layout change emits CRDT op batches via the bridge,
-// the hub re-broadcasts canonical-HLC-tagged ops, the local
-// PendingOpsManager folds them into speculativeState, and the
-// projection re-renders.
+// canonical state is `LayoutState`; `LayoutNodeLocal` is what the
+// projection (`~/lib/layout`) emits for downstream UI consumption.
+// Every layout change emits a `LayoutCommand` via `LayoutBridge`,
+// `SyncEngine` folds it into `speculativeState` synchronously at 0 ms,
+// Hub commits and broadcasts `UserSyncDelta`, and the projection re-renders.
 
 export type SplitOrientation = 'horizontal' | 'vertical'
 
@@ -420,7 +418,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
   // Per-store fallback generator for test harnesses where the
   // bridge isn't wired — only used to mint a placeholder leaf id so
   // the store's initial render doesn't crash. In production every
-  // node id is minted by the CRDT op-emitter via `~/lib/crdt/ops`.
+  // node id is minted by the layout command emitter via `~/lib/sync/id`.
   const generateTileId = makeIdGenerator('tile')
   const initialFallbackTileId = generateTileId()
   const FALLBACK_LEAF: LeafNode = { type: 'leaf', id: initialFallbackTileId }
@@ -555,7 +553,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
   // tile is gone from BOTH the main tree and every floating window.
 
   const splitTile = (tileId: string, direction: SplitOrientation): string | null =>
-    withBridge((bridge) => {
+    withLayoutBridge((bridge) => {
       if (!containsTileId(projectedRoot(), tileId))
         return null
       return emitSplitTile(bridge, tileId, direction, opts.drafts)?.childB ?? null
@@ -563,7 +561,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
 
   const makeGrid = (tileId: string, rows: number, cols: number): { gridId: string, cellTileIds: string[] } => {
     const empty = { gridId: '', cellTileIds: [] }
-    return withBridge((bridge) => {
+    return withLayoutBridge((bridge) => {
       if (!containsTileId(projectedRoot(), tileId))
         return empty
       return emitMakeGrid(bridge, tileId, rows, cols, opts.drafts) ?? empty
@@ -571,7 +569,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
   }
 
   const replaceGridWithLeaf = (gridId: string): string | null =>
-    withBridge(bridge => emitReplaceGridWithLeaf(bridge, gridId, opts.drafts), null)
+    withLayoutBridge(bridge => emitReplaceGridWithLeaf(bridge, gridId, opts.drafts), null)
 
   const layoutOwner: LayoutOwner = {
     collectTileIdsInGrid: (gridId) => {
@@ -771,11 +769,11 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     replaceGridWithLeaf,
 
     updateGridRatios(gridId: string, axis: GridAxis, ratios: number[]): boolean {
-      return withBridge(bridge => emitUpdateGridRatios(bridge, gridId, axis, ratios), false)
+      return withLayoutBridge(bridge => emitUpdateGridRatios(bridge, gridId, axis, ratios), false)
     },
 
     closeTile(tileId: string) {
-      withBridge((bridge) => {
+      withLayoutBridge((bridge) => {
         // Don't close the workspace root — the hub validator rejects
         // root_node_protected and the user-visible behavior is "the
         // workspace's last tile stays open".
@@ -787,7 +785,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     },
 
     updateRatios(splitId: string, ratios: number[]): boolean {
-      return withBridge(bridge => emitUpdateRatios(bridge, splitId, ratios), false)
+      return withLayoutBridge(bridge => emitUpdateRatios(bridge, splitId, ratios), false)
     },
 
     /**

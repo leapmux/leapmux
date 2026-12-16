@@ -353,8 +353,9 @@ func checkHandBuiltOwnerSQL(t *testing.T, root string) {
 	t.Helper()
 
 	storeRoot := filepath.Join(root, filepath.FromSlash(storeDir))
-	classified := 0
-	for _, dir := range goPackageDirs(t, storeRoot) {
+	dirs := goPackageDirs(t, storeRoot)
+	assert.NotEmpty(t, dirs, "no Go source directories found under %s; the scan is broken", storeDir)
+	for _, dir := range dirs {
 		rel, err := filepath.Rel(root, dir)
 		require.NoError(t, err)
 		testutil.ForEachPackageSourceFile(t, dir, func(fset *token.FileSet, file *ast.File) {
@@ -397,7 +398,6 @@ func checkHandBuiltOwnerSQL(t *testing.T, root string) {
 				if !strings.Contains(joined, "where") || !mentionsOwnerColumn(joined) {
 					continue
 				}
-				classified++
 				pos := fset.Position(composes[name])
 				assert.True(t, guarded[name],
 					"%s:%d: %s() composes SQL naming both WHERE and an owner column, but never routes the id through a shared owner guard (userid.OwnerFilter / store.FilterTabIndexKeys) -- a blank owner binds \"\", which MATCHES every blank-owner row instead of none. This is the runtime-composed half of the store-bind rule; the sqlc scan cannot see it.",
@@ -405,11 +405,10 @@ func checkHandBuiltOwnerSQL(t *testing.T, root string) {
 			}
 		})
 	}
-	// The rule's own silent failure mode: a walk that reaches no SQL-composing
-	// function passes while checking nothing. sqlutil.BulkDeleteTabs is the one
-	// site today, so zero means the scan broke, not that the code got safer.
-	assert.NotZero(t, classified,
-		"no runtime-composed ownership SQL found under %s; the scan is broken, not the code", storeDir)
+	// All Hub ownership queries are currently sqlc-generated (detect_test.go
+	// exercises the scanner's predicate detection directly), so zero classified
+	// runtime-composed sites is expected and this walk remains active to guard
+	// any future hand-built ownership SQL.
 }
 
 // mentionsOwnerColumn reports whether lowercased text names one of the columns
@@ -993,20 +992,20 @@ func TestOwnerKeyedTables_DerivedFromEveryDialectSchema(t *testing.T) {
 // rather than against whatever the repo's SQL happens to say today, so a change
 // that makes every real query compliant cannot quietly retire the rule.
 func TestUnscopedQueryDetection(t *testing.T) {
-	keyed := map[string]string{"workspace_tab_owned": "user_id"}
+	keyed := map[string]string{"layout_tabs": "user_id"}
 
-	assert.Equal(t, []string{"workspace_tab_owned"},
-		unscopedOwnerKeyedTables("SELECT * FROM workspace_tab_owned WHERE workspace_id = ?", keyed),
+	assert.Equal(t, []string{"layout_tabs"},
+		unscopedOwnerKeyedTables("SELECT * FROM layout_tabs WHERE workspace_id = ?", keyed),
 		"the row identity is (user_id, tab_id); filtering on workspace_id alone matches every user's rows in that workspace")
 
 	assert.Empty(t,
-		unscopedOwnerKeyedTables("SELECT * FROM workspace_tab_owned WHERE user_id = ? AND tab_id = ?", keyed),
+		unscopedOwnerKeyedTables("SELECT * FROM layout_tabs WHERE user_id = ? AND tab_id = ?", keyed),
 		"naming the owner column is the whole requirement")
 
 	// No WHERE at all is the same defect with the predicate removed rather than
 	// narrowed -- and it is the shape a whole-table list takes.
-	assert.Equal(t, []string{"workspace_tab_owned"},
-		unscopedOwnerKeyedTables("SELECT * FROM workspace_tab_owned ORDER BY tab_id", keyed),
+	assert.Equal(t, []string{"layout_tabs"},
+		unscopedOwnerKeyedTables("SELECT * FROM layout_tabs ORDER BY tab_id", keyed),
 		"an unfiltered read of an owner-keyed table returns every user's rows")
 
 	// A table outside the population is not this rule's business, however it is
@@ -1017,20 +1016,20 @@ func TestUnscopedQueryDetection(t *testing.T) {
 
 	// INSERT binds values, has no WHERE, and cannot select another user's row.
 	assert.Empty(t,
-		unscopedOwnerKeyedTables("INSERT INTO workspace_tab_owned (user_id, tab_id) VALUES (?, ?)", keyed))
+		unscopedOwnerKeyedTables("INSERT INTO layout_tabs (user_id, tab_id) VALUES (?, ?)", keyed))
 
 	// A JOIN reaches the table just as surely as a FROM, and the owner column
 	// may be qualified by the alias.
-	assert.Equal(t, []string{"workspace_tab_owned"},
-		unscopedOwnerKeyedTables("SELECT w.* FROM workspaces w JOIN workspace_tab_owned t ON t.workspace_id = w.id WHERE w.id = ?", keyed))
+	assert.Equal(t, []string{"layout_tabs"},
+		unscopedOwnerKeyedTables("SELECT w.* FROM workspaces w JOIN layout_tabs t ON t.workspace_id = w.id WHERE w.id = ?", keyed))
 	assert.Empty(t,
-		unscopedOwnerKeyedTables("SELECT w.* FROM workspaces w JOIN workspace_tab_owned t ON t.workspace_id = w.id WHERE t.user_id = ?", keyed))
+		unscopedOwnerKeyedTables("SELECT w.* FROM workspaces w JOIN layout_tabs t ON t.workspace_id = w.id WHERE t.user_id = ?", keyed))
 
 	// The word boundary, in the direction that matters: owner_user_id is a
 	// DIFFERENT column, so a workspace-owner predicate does not scope a
 	// user_id-keyed table.
-	assert.Equal(t, []string{"workspace_tab_owned"},
-		unscopedOwnerKeyedTables("SELECT * FROM workspace_tab_owned t JOIN workspaces w ON w.id = t.workspace_id WHERE w.owner_user_id = ?", keyed),
+	assert.Equal(t, []string{"layout_tabs"},
+		unscopedOwnerKeyedTables("SELECT * FROM layout_tabs t JOIN workspaces w ON w.id = t.workspace_id WHERE w.owner_user_id = ?", keyed),
 		"owner_user_id is not user_id -- matching it by substring would bless the predicate that does not scope this table")
 }
 
@@ -1236,7 +1235,7 @@ func ownerKeyedTables(t *testing.T, dir sqlcDir) map[string]string {
 // caller must refuse an unminted id". A query that simply OMITS the owner
 // column is outside that rule's domain, so it is never classified, so nothing
 // reports it -- it passes green BY CONSTRUCTION. That blind spot is not
-// hypothetical: it is how a cross-tenant read of workspace_tab_owned (composite
+// hypothetical: it is how a cross-tenant read of layout_tabs (composite
 // key `(user_id, tab_id)`, filtered on workspace_id alone) shipped while both
 // SQL-derived rules reported healthy.
 func unscopedOwnerKeyedTables(body string, ownerKeyed map[string]string) []string {

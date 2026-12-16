@@ -414,43 +414,26 @@ func runFileSet(inv *cli.Invocation) (any, error) {
 	if got.Type != leapmuxv1.TabType_TAB_TYPE_FILE {
 		return nil, cli.Usagef("tab %s is a %s tab, not a file tab", got.ID, resolve.TabTypeWireName(got.Type))
 	}
-	cc, err := s.openCRDT(got.WorkspaceID)
+	lc, err := s.openLayout(got.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
-	var ops []*leapmuxv1.CrdtOp
-	tabIdent := &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: got.ID}
+	pres := &leapmuxv1.SetTabPresentationCommand{
+		Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: got.ID},
+	}
 	if inv.Changed("display-mode") {
-		op := envelope(cc.bs)
-		op.Body = &leapmuxv1.CrdtOp_SetTabRegister{
-			SetTabRegister: &leapmuxv1.SetTabRegisterOp{
-				Tab:   tabIdent,
-				Field: &leapmuxv1.SetTabRegisterOp_DisplayMode{DisplayMode: int32(displayMode)},
-			},
-		}
-		ops = append(ops, op)
+		pres.DisplayMode = &displayMode
 	}
 	if inv.Changed("view-mode") {
-		op := envelope(cc.bs)
-		op.Body = &leapmuxv1.CrdtOp_SetTabRegister{
-			SetTabRegister: &leapmuxv1.SetTabRegisterOp{
-				Tab:   tabIdent,
-				Field: &leapmuxv1.SetTabRegisterOp_FileViewMode{FileViewMode: int32(viewMode)},
-			},
-		}
-		ops = append(ops, op)
+		pres.FileViewMode = &viewMode
 	}
 	if inv.Changed("diff-base") {
-		op := envelope(cc.bs)
-		op.Body = &leapmuxv1.CrdtOp_SetTabRegister{
-			SetTabRegister: &leapmuxv1.SetTabRegisterOp{
-				Tab:   tabIdent,
-				Field: &leapmuxv1.SetTabRegisterOp_FileDiffBase{FileDiffBase: stringFlag(inv, "diff-base")},
-			},
-		}
-		ops = append(ops, op)
+		base := stringFlag(inv, "diff-base")
+		pres.FileDiffBase = &base
 	}
-	if err := cc.submitOps(ops); err != nil {
+	if err := lc.submitCommands(&leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_SetTabPresentation{SetTabPresentation: pres},
+	}); err != nil {
 		return nil, err
 	}
 	return struct {

@@ -15,7 +15,6 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/locallisten"
@@ -321,15 +320,13 @@ func completeWindows(cmd *cobra.Command, _ cli.ArgSpec, toComplete string) ([]st
 	}
 	ctx, cancel := completionContext(cmd)
 	defer cancel()
-	state, err := fetchMaterialized(ctx, c, nil)
+	raw, err := fetchLayoutSnapshot(ctx, c, nil)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	var ids []string
-	for id, fw := range state.GetFloatingWindows() {
-		if fw == nil || !crdt.HLCIsZero(fw.GetTombstoneAt()) {
-			continue
-		}
+	state := indexLayoutSnapshot(raw)
+	ids := make([]string, 0, len(state.FloatingWindows))
+	for id := range state.FloatingWindows {
 		ids = append(ids, id)
 	}
 	prefixes := shortestUniquePrefixes(ids)
@@ -337,7 +334,7 @@ func completeWindows(cmd *cobra.Command, _ cli.ArgSpec, toComplete string) ([]st
 	for _, id := range ids {
 		tok := prefixes[id]
 		if strings.HasPrefix(id, toComplete) || strings.HasPrefix(tok, toComplete) {
-			wsID := state.GetFloatingWindows()[id].GetWorkspaceId().GetValue()
+			wsID := state.FloatingWindows[id].GetWorkspaceId()
 			out = append(out, formatCompletionCandidate(completionIDToken(id, tok, toComplete), "workspace "+cli.ShortID(wsID)))
 		}
 	}

@@ -160,12 +160,12 @@ describe('KeybindingsControl', () => {
     await waitFor(() => expect(screen.getByTestId('keybinding-capture-app.newAgent')).toBeTruthy())
 
     keydown({ key: 'F9' })
-    await waitFor(() => expect(updateUserSetting).toHaveBeenCalledWith({
+    await waitFor(() => expect(updateUserSetting).toHaveBeenCalledWith(expect.objectContaining({
       key: 'keybindings',
       partialJson: JSON.stringify([
         { key: 'F9', command: 'app.newAgent', when: '!dialogOpen' },
       ]),
-    }))
+    })))
     await waitFor(() => expect(screen.getAllByText('Custom').length).toBeGreaterThan(0))
   })
 
@@ -221,9 +221,9 @@ describe('KeybindingsControl', () => {
     renderControl()
     await waitFor(() => expect(screen.getByTestId('keybinding-reset-app.newAgent')).toBeTruthy())
     fireEvent.click(screen.getByTestId('keybinding-reset-app.newAgent'))
-    await waitFor(() => expect(updateUserSetting).toHaveBeenCalledWith({
+    await waitFor(() => expect(updateUserSetting).toHaveBeenCalledWith(expect.objectContaining({
       key: 'keybindings',
       partialJson: '[]',
-    }))
+    })))
   })
 })

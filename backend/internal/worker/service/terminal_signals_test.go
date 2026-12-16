@@ -37,11 +37,49 @@ func dbUpsertTerminalParams(id, workingDir string) db.UpsertTerminalParams {
 	}
 }
 
-func registerTerminalNotifyWatch(t *testing.T, svc *Service, terminalID string) *testResponseWriter {
+func startTerminalPrivateEventRecorder(t *testing.T, svc *Service) *privateEventRecorder {
 	t.Helper()
-	w := newTestWriter()
-	registerTerminalWatch(svc, "ch-signals", terminalID, leapmuxv1.WatchMode_WATCH_MODE_NOTIFY, w)
-	return w
+	return startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
+}
+
+// drainTerminalPrivateEvents publishes a sentinel TerminalSignalEvent and waits
+// until the recorder delivers it. Because PrivateEventsBus always flushes
+// pending state updates before FIFO live commands, every TerminalStateLevel and
+// TerminalSignalEvent published before this call is present in the returned
+// slice (excluding bootstrap frames and the sentinel itself).
+func drainTerminalPrivateEvents(t *testing.T, svc *Service, rec *privateEventRecorder) []*leapmuxv1.WorkerPrivateEvent {
+	t.Helper()
+	const sentinelID = "__terminal_signals_sentinel__"
+	svc.PrivateEvents.PublishTerminalSignal(svc.RegisteredBy(), &leapmuxv1.TerminalSignalEvent{
+		TerminalId: sentinelID,
+		Signal:     &leapmuxv1.TerminalSignalEvent_Bell{Bell: &leapmuxv1.TerminalBell{}},
+	})
+	deadline := time.After(30 * time.Second)
+	for {
+		select {
+		case evt := <-rec.ch:
+			if sig := evt.GetCommand().GetTerminalSignal(); sig != nil && sig.GetTerminalId() == sentinelID {
+				all := rec.snapshot()
+				bootIdx := -1
+				for i, e := range all {
+					if e.GetStateUpdate().GetBootstrapComplete() != nil {
+						bootIdx = i
+						break
+					}
+				}
+				var live []*leapmuxv1.WorkerPrivateEvent
+				for i := bootIdx + 1; i < len(all); i++ {
+					if sig := all[i].GetCommand().GetTerminalSignal(); sig != nil && sig.GetTerminalId() == sentinelID {
+						continue
+					}
+					live = append(live, all[i])
+				}
+				return live
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for terminal private events sentinel")
+		}
+	}
 }
 
 func TestTerminalResizePublishesAndReplaysTheObservedGeometry(t *testing.T) {
@@ -58,7 +96,7 @@ func TestTerminalResizePublishesAndReplaysTheObservedGeometry(t *testing.T) {
 
 	watcher := newTestWriter()
 	svc.Watchers.terminals.setWatches("geometry", []watchEntry{{
-		id: id, mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, geometry: true,
+		id: id, geometry: true,
 	}}, watcher)
 	require.NoError(t, svc.Terminals.Resize(id, 12, 2))
 	const text = "geometry-widened"
@@ -91,18 +129,12 @@ func TestTerminalResizePublishesAndReplaysTheObservedGeometry(t *testing.T) {
 	assert.Contains(t, string(replay.Data), text)
 }
 
-func countTerminalEvents(w *testResponseWriter, terminalID string, pick func(*leapmuxv1.TerminalEvent) bool) int {
+func countTerminalBells(t *testing.T, svc *Service, rec *privateEventRecorder, terminalID string) int {
+	t.Helper()
 	n := 0
-	for _, s := range w.streamsSnapshot() {
-		var resp leapmuxv1.WatchEventsResponse
-		if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
-			continue
-		}
-		te := resp.GetTerminalEvent()
-		if te == nil || te.GetTerminalId() != terminalID {
-			continue
-		}
-		if pick(te) {
+	for _, evt := range drainTerminalPrivateEvents(t, svc, rec) {
+		sig := evt.GetCommand().GetTerminalSignal()
+		if sig != nil && sig.GetTerminalId() == terminalID && sig.GetBell() != nil {
 			n++
 		}
 	}
@@ -115,13 +147,12 @@ func TestTerminalOutput_BellBroadcastOnLiveWrite(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	const terminalID = "term-bell-live"
 	startTerminalWithOutputFn(t, svc, terminalID)
-	w := registerTerminalNotifyWatch(t, svc, terminalID)
+	rec := startTerminalPrivateEventRecorder(t, svc)
 
 	require.True(t, svc.Terminals.AppendOutput(terminalID, []byte("\x07")))
 
-	assert.Equal(t, 1, countTerminalEvents(w, terminalID, func(te *leapmuxv1.TerminalEvent) bool {
-		return te.GetBell() != nil
-	}), "live BEL write must broadcast exactly one TerminalBell")
+	assert.Equal(t, 1, countTerminalBells(t, svc, rec, terminalID),
+		"live BEL write must broadcast exactly one TerminalBell")
 }
 
 func TestTerminalOutput_SnapshotReplayNeverBroadcastsBell(t *testing.T) {
@@ -133,6 +164,7 @@ func TestTerminalOutput_SnapshotReplayNeverBroadcastsBell(t *testing.T) {
 
 	require.True(t, svc.Terminals.AppendOutput(terminalID, []byte("\x07")))
 
+	rec := startTerminalPrivateEventRecorder(t, svc)
 	w := newTestWriter()
 	sink := newReplaySink(w, 0, nil, nil)
 	row, err := svc.terminalCatalog().get(context.Background(), terminalID)
@@ -142,9 +174,8 @@ func TestTerminalOutput_SnapshotReplayNeverBroadcastsBell(t *testing.T) {
 	data, _, _, _ := svc.Terminals.ScreenSnapshotSince(terminalID, 0)
 	require.NotEmpty(t, data, "snapshot must include the BEL byte in terminal data")
 
-	assert.Equal(t, 0, countTerminalEvents(w, terminalID, func(te *leapmuxv1.TerminalEvent) bool {
-		return te.GetBell() != nil
-	}), "catch-up replay must not broadcast bell events")
+	assert.Equal(t, 0, countTerminalBells(t, svc, rec, terminalID),
+		"catch-up replay must not broadcast bell events")
 }
 
 func TestTerminalOutput_BellCoalesceWindow(t *testing.T) {
@@ -153,7 +184,7 @@ func TestTerminalOutput_BellCoalesceWindow(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	const terminalID = "term-bell-coalesce"
 	startTerminalWithOutputFn(t, svc, terminalID)
-	w := registerTerminalNotifyWatch(t, svc, terminalID)
+	rec := startTerminalPrivateEventRecorder(t, svc)
 
 	require.True(t, svc.Terminals.AppendOutput(terminalID, []byte("\x07")))
 	require.True(t, svc.Terminals.AppendOutput(terminalID, []byte("\x07")))
@@ -161,9 +192,8 @@ func TestTerminalOutput_BellCoalesceWindow(t *testing.T) {
 	time.Sleep(bellCoalesceWindow + 50*time.Millisecond)
 	require.True(t, svc.Terminals.AppendOutput(terminalID, []byte("\x07")))
 
-	assert.Equal(t, 2, countTerminalEvents(w, terminalID, func(te *leapmuxv1.TerminalEvent) bool {
-		return te.GetBell() != nil
-	}), "two bells inside the coalesce window should broadcast once; one after should broadcast again")
+	assert.Equal(t, 2, countTerminalBells(t, svc, rec, terminalID),
+		"two bells inside the coalesce window should broadcast once; one after should broadcast again")
 }
 
 func TestTerminalOutput_TitleChangedBroadcastWithoutClobberingRename(t *testing.T) {
@@ -172,7 +202,7 @@ func TestTerminalOutput_TitleChangedBroadcastWithoutClobberingRename(t *testing.
 	svc, _, _ := setupTestService(t)
 	const terminalID = "term-title"
 	startTerminalWithOutputFn(t, svc, terminalID)
-	w := registerTerminalNotifyWatch(t, svc, terminalID)
+	rec := startTerminalPrivateEventRecorder(t, svc)
 
 	// A user rename populates Meta.Title (the field the rename path and
 	// ListTerminals hydration surface, and the field persistTerminalOnExit
@@ -181,23 +211,10 @@ func TestTerminalOutput_TitleChangedBroadcastWithoutClobberingRename(t *testing.
 
 	require.True(t, svc.Terminals.AppendOutput(terminalID, []byte("\x1b]0;new-pty-title\x07")))
 
-	var titles []string
-	for _, s := range w.streamsSnapshot() {
-		var resp leapmuxv1.WatchEventsResponse
-		if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
-			continue
-		}
-		te := resp.GetTerminalEvent()
-		if te == nil || te.GetTerminalId() != terminalID {
-			continue
-		}
-		if tc := te.GetTitleChanged(); tc != nil {
-			titles = append(titles, tc.GetTitle())
-		}
-	}
+	titles := terminalTitlesBroadcast(t, svc, rec, terminalID)
 	require.NotEmpty(t, titles)
 	assert.Equal(t, "new-pty-title", titles[len(titles)-1],
-		"OSC title must broadcast a TerminalTitleChanged so the live UI overlays it as ptyTitle")
+		"OSC title must broadcast a TerminalStateLevel pty_title so the live UI overlays it as ptyTitle")
 
 	// The OSC title must NOT write Meta.Title — that field is owned by the
 	// user-rename path, and ListTerminals maps it into the client's tab.title,
@@ -213,22 +230,20 @@ func TestTerminalOutput_TitleChangedBroadcastWithoutClobberingRename(t *testing.
 	assert.Empty(t, row.Title, "OSC title must not write the DB Title column (user rename owns it)")
 }
 
-func TestTerminalOutput_NotifyOnlySkipsTerminalData(t *testing.T) {
+func TestTerminalOutput_PrivateEventsReceivesBellWithoutWatchEvents(t *testing.T) {
 	t.Parallel()
 
 	svc, _, _ := setupTestService(t)
 	const terminalID = "term-notify-skip-data"
 	startTerminalWithOutputFn(t, svc, terminalID)
-	w := registerTerminalNotifyWatch(t, svc, terminalID)
+	rec := startTerminalPrivateEventRecorder(t, svc)
 
 	require.True(t, svc.Terminals.AppendOutput(terminalID, []byte("hello\x07")))
 
-	assert.Equal(t, 0, countTerminalEvents(w, terminalID, func(te *leapmuxv1.TerminalEvent) bool {
-		return te.GetData() != nil
-	}), "NOTIFY-only watchers must not receive TerminalData")
-	assert.Equal(t, 1, countTerminalEvents(w, terminalID, func(te *leapmuxv1.TerminalEvent) bool {
-		return te.GetBell() != nil
-	}), "NOTIFY watchers must still receive TerminalBell")
+	assert.False(t, svc.Watchers.terminals.hasWatcher(terminalID),
+		"background signal subscribers do not attach a WatchEvents content watcher")
+	assert.Equal(t, 1, countTerminalBells(t, svc, rec, terminalID),
+		"PrivateEvents subscribers must still receive TerminalBell without WatchEvents")
 }
 
 func TestTerminalOutput_NotificationBroadcast(t *testing.T) {
@@ -237,23 +252,13 @@ func TestTerminalOutput_NotificationBroadcast(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	const terminalID = "term-notify"
 	startTerminalWithOutputFn(t, svc, terminalID)
-	w := registerTerminalNotifyWatch(t, svc, terminalID)
+	rec := startTerminalPrivateEventRecorder(t, svc)
 
 	require.True(t, svc.Terminals.AppendOutput(terminalID, []byte("\x1b]9;hi there\x07")))
 
 	var bodies []string
-	for _, s := range w.streamsSnapshot() {
-		var resp leapmuxv1.WatchEventsResponse
-		if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
-			continue
-		}
-		te := resp.GetTerminalEvent()
-		if te == nil || te.GetTerminalId() != terminalID {
-			continue
-		}
-		if n := te.GetNotification(); n != nil {
-			bodies = append(bodies, n.GetBody())
-		}
+	for _, n := range terminalNotificationsBroadcast(t, svc, rec, terminalID) {
+		bodies = append(bodies, n.GetBody())
 	}
 	assert.Contains(t, strings.Join(bodies, "|"), "hi there")
 }
@@ -264,22 +269,18 @@ func TestTerminalOutput_ProgressBroadcast(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	const terminalID = "term-progress"
 	startTerminalWithOutputFn(t, svc, terminalID)
-	w := registerTerminalNotifyWatch(t, svc, terminalID)
+	rec := startTerminalPrivateEventRecorder(t, svc)
 
 	require.True(t, svc.Terminals.AppendOutput(terminalID, []byte("\x1b]9;4;1;42\x07")))
 
 	var states []leapmuxv1.TerminalProgress_State
 	var percents []int32
-	for _, s := range w.streamsSnapshot() {
-		var resp leapmuxv1.WatchEventsResponse
-		if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
+	for _, evt := range drainTerminalPrivateEvents(t, svc, rec) {
+		st := evt.GetStateUpdate().GetTerminalState()
+		if st == nil || st.GetTerminalId() != terminalID {
 			continue
 		}
-		te := resp.GetTerminalEvent()
-		if te == nil || te.GetTerminalId() != terminalID {
-			continue
-		}
-		if p := te.GetProgress(); p != nil {
+		if p := st.GetProgress(); p != nil {
 			states = append(states, p.GetState())
 			percents = append(percents, p.GetPercent())
 		}
@@ -289,38 +290,33 @@ func TestTerminalOutput_ProgressBroadcast(t *testing.T) {
 	assert.Equal(t, int32(42), percents[len(percents)-1])
 }
 
-// terminalTitlesBroadcast collects every TitleChanged title the watcher saw.
-func terminalTitlesBroadcast(w *testResponseWriter, terminalID string) []string {
+// terminalTitlesBroadcast collects every non-empty pty_title the recorder saw
+// on live TerminalStateLevel updates.
+func terminalTitlesBroadcast(t *testing.T, svc *Service, rec *privateEventRecorder, terminalID string) []string {
+	t.Helper()
 	var out []string
-	for _, s := range w.streamsSnapshot() {
-		var resp leapmuxv1.WatchEventsResponse
-		if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
+	for _, evt := range drainTerminalPrivateEvents(t, svc, rec) {
+		st := evt.GetStateUpdate().GetTerminalState()
+		if st == nil || st.GetTerminalId() != terminalID {
 			continue
 		}
-		te := resp.GetTerminalEvent()
-		if te == nil || te.GetTerminalId() != terminalID {
-			continue
-		}
-		if tc := te.GetTitleChanged(); tc != nil {
-			out = append(out, tc.GetTitle())
+		if title := st.GetPtyTitle(); title != "" {
+			out = append(out, title)
 		}
 	}
 	return out
 }
 
-// terminalNotificationsBroadcast collects every notification the watcher saw.
-func terminalNotificationsBroadcast(w *testResponseWriter, terminalID string) []*leapmuxv1.TerminalNotification {
+// terminalNotificationsBroadcast collects every notification the recorder saw.
+func terminalNotificationsBroadcast(t *testing.T, svc *Service, rec *privateEventRecorder, terminalID string) []*leapmuxv1.TerminalNotification {
+	t.Helper()
 	var out []*leapmuxv1.TerminalNotification
-	for _, s := range w.streamsSnapshot() {
-		var resp leapmuxv1.WatchEventsResponse
-		if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
+	for _, evt := range drainTerminalPrivateEvents(t, svc, rec) {
+		sig := evt.GetCommand().GetTerminalSignal()
+		if sig == nil || sig.GetTerminalId() != terminalID {
 			continue
 		}
-		te := resp.GetTerminalEvent()
-		if te == nil || te.GetTerminalId() != terminalID {
-			continue
-		}
-		if n := te.GetNotification(); n != nil {
+		if n := sig.GetNotification(); n != nil {
 			out = append(out, n)
 		}
 	}
@@ -376,14 +372,15 @@ func TestBroadcastTerminalSignal_CleansTheOSCTitle(t *testing.T) {
 			t.Parallel()
 			svc, _, _ := setupTestService(t)
 			const terminalID = "term-osc-clean"
-			w := registerTerminalNotifyWatch(t, svc, terminalID)
+			seedTerminal(t, svc, terminalID)
+			rec := startTerminalPrivateEventRecorder(t, svc)
 
 			svc.broadcastTerminalSignal(terminalID, terminal.Signal{
 				Kind:  terminal.SignalTitle,
 				Title: tc.osc,
 			})
 
-			assert.Equal(t, []string{tc.want}, terminalTitlesBroadcast(w, terminalID))
+			assert.Equal(t, []string{tc.want}, terminalTitlesBroadcast(t, svc, rec, terminalID))
 		})
 	}
 }
@@ -396,14 +393,15 @@ func TestBroadcastTerminalSignal_CapsTheOSCTitle(t *testing.T) {
 
 	svc, _, _ := setupTestService(t)
 	const terminalID = "term-osc-cap"
-	w := registerTerminalNotifyWatch(t, svc, terminalID)
+	seedTerminal(t, svc, terminalID)
+	rec := startTerminalPrivateEventRecorder(t, svc)
 
 	svc.broadcastTerminalSignal(terminalID, terminal.Signal{
 		Kind:  terminal.SignalTitle,
 		Title: strings.Repeat("a", 2046),
 	})
 
-	titles := terminalTitlesBroadcast(w, terminalID)
+	titles := terminalTitlesBroadcast(t, svc, rec, terminalID)
 	require.Len(t, titles, 1)
 	assert.Len(t, titles[0], validate.NameByteLimit)
 }
@@ -417,7 +415,8 @@ func TestBroadcastTerminalSignal_DropsAnOSCTitleThatCleansToNothing(t *testing.T
 
 	svc, _, _ := setupTestService(t)
 	const terminalID = "term-osc-empty"
-	w := registerTerminalNotifyWatch(t, svc, terminalID)
+	seedTerminal(t, svc, terminalID)
+	rec := startTerminalPrivateEventRecorder(t, svc)
 
 	for _, osc := range []string{"", "   ", "\u200b\ufeff\u00ad", "\x00\x01"} {
 		svc.broadcastTerminalSignal(terminalID, terminal.Signal{
@@ -426,7 +425,7 @@ func TestBroadcastTerminalSignal_DropsAnOSCTitleThatCleansToNothing(t *testing.T
 		})
 	}
 
-	assert.Empty(t, terminalTitlesBroadcast(w, terminalID),
+	assert.Empty(t, terminalTitlesBroadcast(t, svc, rec, terminalID),
 		"an OSC title that cleans to nothing must broadcast nothing")
 }
 
@@ -441,7 +440,7 @@ func TestBroadcastTerminalSignal_CleansTheOSCNotification(t *testing.T) {
 
 	svc, _, _ := setupTestService(t)
 	const terminalID = "term-osc-notify"
-	w := registerTerminalNotifyWatch(t, svc, terminalID)
+	rec := startTerminalPrivateEventRecorder(t, svc)
 
 	svc.broadcastTerminalSignal(terminalID, terminal.Signal{
 		Kind:  terminal.SignalNotification,
@@ -449,7 +448,7 @@ func TestBroadcastTerminalSignal_CleansTheOSCNotification(t *testing.T) {
 		Body:  "  3 tests   failed\u202e\u200b " + strings.Repeat("x", 1000),
 	})
 
-	got := terminalNotificationsBroadcast(w, terminalID)
+	got := terminalNotificationsBroadcast(t, svc, rec, terminalID)
 	require.Len(t, got, 1)
 	assert.Equal(t, "Build done", got[0].GetTitle(),
 		"the title takes the name rule: the override goes and the whitespace run folds")
@@ -478,7 +477,8 @@ func TestBroadcastTerminalSignal_HandlesANewlineInEachField(t *testing.T) {
 
 	svc, _, _ := setupTestService(t)
 	const terminalID = "term-osc-newline"
-	w := registerTerminalNotifyWatch(t, svc, terminalID)
+	seedTerminal(t, svc, terminalID)
+	rec := startTerminalPrivateEventRecorder(t, svc)
 
 	svc.broadcastTerminalSignal(terminalID, terminal.Signal{
 		Kind:  terminal.SignalTitle,
@@ -490,10 +490,10 @@ func TestBroadcastTerminalSignal_HandlesANewlineInEachField(t *testing.T) {
 		Body:  "one\ntwo",
 	})
 
-	assert.Equal(t, []string{"me@host ~/src"}, terminalTitlesBroadcast(w, terminalID),
+	assert.Equal(t, []string{"me@host ~/src"}, terminalTitlesBroadcast(t, svc, rec, terminalID),
 		"the tab title FOLDS a newline, so the two words do not run together")
 
-	notes := terminalNotificationsBroadcast(w, terminalID)
+	notes := terminalNotificationsBroadcast(t, svc, rec, terminalID)
 	require.Len(t, notes, 1)
 	assert.Equal(t, "one\ntwo", notes[0].GetBody(),
 		"the body KEEPS a newline, which the OS renders as a line break")
@@ -505,7 +505,7 @@ func TestBroadcastTerminalSignalKeepsTheLineBreakInABody(t *testing.T) {
 
 	svc, _, _ := setupTestService(t)
 	const terminalID = "term-osc-multiline-body"
-	w := registerTerminalNotifyWatch(t, svc, terminalID)
+	rec := startTerminalPrivateEventRecorder(t, svc)
 
 	// `printf '\e]777;notify;Build;failed\n3 errors\e\\'`
 	svc.broadcastTerminalSignal(terminalID, terminal.Signal{
@@ -514,7 +514,7 @@ func TestBroadcastTerminalSignalKeepsTheLineBreakInABody(t *testing.T) {
 		Body:  "failed\n3 errors",
 	})
 
-	notes := terminalNotificationsBroadcast(w, terminalID)
+	notes := terminalNotificationsBroadcast(t, svc, rec, terminalID)
 	require.Len(t, notes, 1)
 	assert.Equal(t, "failed\n3 errors", notes[0].GetBody(),
 		"deleting the newline read as one word: `failed3 errors`")
@@ -526,7 +526,7 @@ func TestBroadcastTerminalSignalKeepsTheLineBreakInABody(t *testing.T) {
 		Title: "Build",
 		Body:  "safe\x1b[31m\u202ereversed",
 	})
-	notes = terminalNotificationsBroadcast(w, terminalID)
+	notes = terminalNotificationsBroadcast(t, svc, rec, terminalID)
 	require.Len(t, notes, 2)
 	assert.Equal(t, "safe[31mreversed", notes[1].GetBody(),
 		"the ESC and the right-to-left override are removed")
@@ -554,11 +554,11 @@ func TestBroadcastTerminalSignalDropsATextFreeNotification(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, _, _ := setupTestService(t)
 			const terminalID = "term-osc-empty"
-			w := registerTerminalNotifyWatch(t, svc, terminalID)
+			rec := startTerminalPrivateEventRecorder(t, svc)
 
 			svc.broadcastTerminalSignal(terminalID, tc.signal)
 
-			assert.Empty(t, terminalNotificationsBroadcast(w, terminalID),
+			assert.Empty(t, terminalNotificationsBroadcast(t, svc, rec, terminalID),
 				"a notification with no text says only what the bell says")
 		})
 	}
@@ -571,14 +571,14 @@ func TestBroadcastTerminalSignalKeepsABodyWithoutATitle(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	const terminalID = "term-osc-body-only"
-	w := registerTerminalNotifyWatch(t, svc, terminalID)
+	rec := startTerminalPrivateEventRecorder(t, svc)
 
 	svc.broadcastTerminalSignal(terminalID, terminal.Signal{
 		Kind: terminal.SignalNotification,
 		Body: "3 tests failed",
 	})
 
-	got := terminalNotificationsBroadcast(w, terminalID)
+	got := terminalNotificationsBroadcast(t, svc, rec, terminalID)
 	require.Len(t, got, 1)
 	assert.Empty(t, got[0].GetTitle())
 	assert.Equal(t, "3 tests failed", got[0].GetBody())

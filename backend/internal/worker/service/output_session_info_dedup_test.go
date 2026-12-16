@@ -101,7 +101,7 @@ func newSessionInfoServiceFixture(t *testing.T) (*Service, agent.ProviderService
 	}))
 
 	mock := &sessionInfoCapturingWriter{channelID: "ch-1"}
-	registerAgentWatch(svc, "ch-1", "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, mock)
+	registerAgentWatch(svc, "ch-1", "agent-1", mock)
 
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI)
 	return svc, sink, mock

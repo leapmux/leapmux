@@ -1,8 +1,10 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http/httptest"
 	"sync"
 	"sync/atomic"
@@ -1066,9 +1068,9 @@ func TestDelegationAllowedProcedures_FailClosed(t *testing.T) {
 		leapmuxv1connect.WorkspaceServiceListTabsProcedure,
 		leapmuxv1connect.WorkspaceServiceLocateTabProcedure,
 		leapmuxv1connect.WorkspaceServiceLocateTileProcedure,
-		leapmuxv1connect.UserCRDTSubmitOpsProcedure,
-		leapmuxv1connect.UserCRDTGetMaterializedProcedure,
-		leapmuxv1connect.UserCRDTUpdatePresenceProcedure,
+		leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,
+		leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure,
+		leapmuxv1connect.LayoutServiceUpdatePresenceProcedure,
 	}
 	delegated := &UserInfo{
 		ID:         userid.MustNew("u-delegation"),
@@ -1206,12 +1208,19 @@ func TestAuthContextRegistry_CurrentCredentialExpiryFallsBackToDBOnCacheMiss(t *
 	assert.Equal(t, DeadlineAt(connectTime), reg.CurrentCredentialExpiry(context.Background(), sessionUser),
 		"a gone/expired session degrades to the connect-time value")
 
-	// A transient lookup failure also degrades to the connect-time value (no early-teardown regression).
+	// A transient lookup failure also degrades to the connect-time value (no early-teardown regression)
+	// and never logs the raw session ID.
+	var logBuf bytes.Buffer
+	prevLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prevLogger) })
 	reg.sessionExpiry = func(_ context.Context, _ string) (time.Time, bool, error) {
 		return time.Time{}, false, errors.New("db unavailable")
 	}
 	assert.Equal(t, DeadlineAt(connectTime), reg.CurrentCredentialExpiry(context.Background(), sessionUser),
 		"a transient lookup failure degrades to the connect-time value")
+	assert.Contains(t, logBuf.String(), "db unavailable")
+	assert.NotContains(t, logBuf.String(), "sess-1", "debug logs must not emit raw session IDs")
 
 	// A cache HIT short-circuits the DB fallback entirely.
 	reg.sessionExpiry = func(_ context.Context, _ string) (time.Time, bool, error) {

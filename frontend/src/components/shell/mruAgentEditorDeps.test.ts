@@ -3,11 +3,10 @@ import { createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { KEY_TAB_MRU, localStorageSet, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
-import { getCRDTBridge, setCRDTBridge } from '~/lib/crdt'
+import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
 import { emitSplitTile } from '~/stores/layoutOps'
 import { tabKey } from '~/stores/tab.helpers'
-import { emitAddTab } from '~/stores/tabOps'
-import { installTestBridge, TEST_USER_ID } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge, TEST_USER_ID } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { mruAgentEditorDeps } from './mruAgentEditorDeps'
 
@@ -17,13 +16,13 @@ beforeEach(() => {
 })
 afterEach(() => {
   resetBrowserStorageForTests()
-  setCRDTBridge(null)
+  setLayoutBridge(null)
 })
 
 const WS = 'ws-test'
 
 function setup() {
-  const harness = installTestBridge({ workspaceId: WS })
+  const harness = installTestLayoutBridge({ workspaceId: WS })
   const stores = createTestTabStores(WS)
   return {
     harness,
@@ -47,13 +46,13 @@ describe('mruAgentEditorDeps', () => {
   it('offers the workspace agent tabs in MRU order', () => {
     createRoot((dispose) => {
       const s = setup()
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a1',
         tileId: s.harness.rootTileId,
         position: 'a',
       })
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a2',
         tileId: s.harness.rootTileId,
@@ -87,8 +86,8 @@ describe('mruAgentEditorDeps', () => {
   it('focuses the tile it activates, not just the tab', () => {
     createRoot((dispose) => {
       const s = setup()
-      const split = emitSplitTile(getCRDTBridge()!, s.harness.rootTileId, 'horizontal')!
-      emitAddTab({
+      const split = emitSplitTile(getLayoutBridge()!, s.harness.rootTileId, 'horizontal')!
+      addTestTab({
         type: TabType.AGENT,
         id: 'far',
         tileId: split.childB,
@@ -135,13 +134,13 @@ describe('mruAgentEditorDeps', () => {
     localStorageSet(KEY_TAB_MRU, { a1: 2, a2: 1 })
     createRoot((dispose) => {
       const s = setup()
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a1',
         tileId: s.harness.rootTileId,
         position: 'a',
       })
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a2',
         tileId: s.harness.rootTileId,

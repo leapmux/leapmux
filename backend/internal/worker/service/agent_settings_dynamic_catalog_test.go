@@ -97,7 +97,7 @@ func storedEffortAfterEdit(t *testing.T, provider leapmuxv1.AgentProvider, persi
 			OptionGroups: mustMarshalOptionGroups(t, dynamicCatalogGroups(from, effort)), ID: agentID,
 		}))
 	}
-	registerAgentWatch(svc, w.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
+	registerAgentWatch(svc, w.channelID, agentID, w)
 	if warm {
 		svc.Agents.PreloadCache(agentID, dynamicCatalogGroups(from, effort))
 	}
@@ -356,7 +356,7 @@ func TestUpdateAgentSettings_ModelSwitchOnARunningDynamicCatalogAgentSendsTheKep
 					func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return live, nil })
 				require.NoError(t, err)
 				t.Cleanup(func() { svc.Agents.StopAndWaitAgent(agentID) })
-				registerAgentWatch(svc, w.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
+				registerAgentWatch(svc, w.channelID, agentID, w)
 
 				dispatch(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
 					AgentId:  agentID,

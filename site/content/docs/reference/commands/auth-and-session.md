@@ -340,15 +340,16 @@ The procedures are the methods of the services in proto/leapmux/v1. A procedure 
 
 Inside a LeapMux tab, the socket of the tab relays these hub procedures alone:
 
+- leapmux.v1.LayoutService/CloseArtifactViewer
+- leapmux.v1.LayoutService/ExecuteLayoutCommands
+- leapmux.v1.LayoutService/GetLayoutSnapshot
+- leapmux.v1.LayoutService/UpdatePresence
 - leapmux.v1.SectionService/CreateSection
 - leapmux.v1.SectionService/DeleteSection
 - leapmux.v1.SectionService/ListSections
 - leapmux.v1.SectionService/MoveSection
 - leapmux.v1.SectionService/RenameSection
 - leapmux.v1.SystemService/GetSystemInfo
-- leapmux.v1.UserCRDT/GetMaterialized
-- leapmux.v1.UserCRDT/SubmitOps
-- leapmux.v1.UserCRDT/UpdatePresence
 - leapmux.v1.WorkerManagementService/GetWorker
 - leapmux.v1.WorkerManagementService/GetWorkerInventory
 - leapmux.v1.WorkerManagementService/ListWorkers

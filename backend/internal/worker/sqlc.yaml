@@ -217,3 +217,12 @@ sql:
               type: "SshTransportMode"
           - column: "ssh_hosts.auto_connect"
             go_type: "bool"
+          - column: "tab_attention.tab_type"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "TabType"
+          - column: "tab_attention.attention_kind"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "TabAttentionKind"
+              pointer: true

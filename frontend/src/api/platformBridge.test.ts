@@ -1642,20 +1642,13 @@ describe('userevents relay bridge', () => {
         args: {
           relayId: 42,
           workspaceIds: ['ws-1'],
-          resumeHlc: null,
-          resumeEpoch: null,
+          clientId: null,
         },
       },
     ])
   })
 
-  it('serializes a populated resume cursor as wire HLC + epoch string', async () => {
-    // Pins the populated branch of openUserEventsRelay: resume.hlc must flow
-    // through formatHlcWire (not the raw proto object) and resume.epoch must
-    // be .toString()-ed (Tauri IPC carries no bigint). A regression that
-    // drops the epoch arg, passes the proto object directly, or skips the
-    // wire format would round-trip green through the null-cursor test above
-    // but make the desktop sidecar reject the relay-open on every reconnect.
+  it('forwards clientId on open_userevents_relay', async () => {
     const calls: Array<{ cmd: string, args: unknown }> = []
     mockIPC((cmd, args) => {
       if (cmd === 'read_userevents_relay')
@@ -1668,8 +1661,7 @@ describe('userevents relay bridge', () => {
       isAbandoned: () => false,
       onMessage: vi.fn(),
     }, ['ws-1'], {
-      hlc: { physical: 1754100000000n, logical: 3n, clientId: 'c-abc' },
-      epoch: 7n,
+      clientId: 'tab-inst-9',
     })
 
     expect(calls).toEqual([
@@ -1678,8 +1670,7 @@ describe('userevents relay bridge', () => {
         args: {
           relayId: 7,
           workspaceIds: ['ws-1'],
-          resumeHlc: '1754100000000.3.c-abc',
-          resumeEpoch: '7',
+          clientId: 'tab-inst-9',
         },
       },
     ])
@@ -4040,5 +4031,28 @@ describe('platformBridge showNotification', () => {
 
     click('dismiss', shown[0]!.options.id)
     expect(open).not.toHaveBeenCalled()
+  })
+
+  it('retries zero-masked random values and emits a positive 32-bit notification id', async () => {
+    const draws = [0, 0x80000000, 0x8000002A]
+    let index = 0
+    const spy = vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation((arr) => {
+      const view = arr as Uint32Array
+      view[0] = draws[index++] ?? 1
+      return arr
+    })
+    try {
+      await platformBridge.showNotification({
+        title: 'Done',
+        body: '',
+        open: vi.fn(),
+      })
+      expect(shown).toHaveLength(1)
+      expect(shown[0]!.options.id).toBe(0x2A)
+      expect(index).toBe(3)
+    }
+    finally {
+      spy.mockRestore()
+    }
   })
 })

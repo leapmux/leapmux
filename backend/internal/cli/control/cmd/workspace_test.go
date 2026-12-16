@@ -19,7 +19,6 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -367,16 +366,9 @@ func TestLiveTabsOfWorkspace_SortedDeterministicallyAndIncludesFloatingWindows(t
 		tab("tab-z", rootID, leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tab("tab-a", fwRootID, leapmuxv1.TabType_TAB_TYPE_TERMINAL).
 		tab("tab-m", rootID, leapmuxv1.TabType_TAB_TYPE_FILE).
-		tombstonedTab("tab-dead", rootID, leapmuxv1.TabType_TAB_TYPE_AGENT)
-	b.st.FloatingWindows = map[string]*leapmuxv1.FloatingWindowRecord{
-		"fw-1": {
-			WindowId:    "fw-1",
-			WorkspaceId: &leapmuxv1.LWWString{Value: "ws-1"},
-			RootNodeId:  fwRootID,
-		},
-	}
+		floatingWindow("fw-1", "ws-1", fwRootID, 0, 0, 640, 420, 1)
 
-	got := liveTabsOfWorkspace(b.st, "ws-1")
+	got := liveTabsOfWorkspace(b.indexed(), "ws-1")
 	require.Len(t, got, 3)
 	assert.Equal(t, []string{"tab-a", "tab-m", "tab-z"}, []string{got[0].TabID, got[1].TabID, got[2].TabID})
 }
@@ -622,18 +614,17 @@ func TestWorkspaceDeleteGuard_FailsClosedAndPrioritizesBusyTabs(t *testing.T) {
 	rootID := fullTestID("root-ws")
 	tabID := fullTestID("ag-guard")
 
-	buildState := func() *leapmuxv1.UserMaterialized {
-		b := newStateBuilder().
+	buildState := func() *leapmuxv1.LayoutStateSnapshot {
+		return newStateBuilder().
 			workspace("ws-1", rootID).
 			leafNode(rootID, "", "a0").
-			tab(tabID, rootID, leapmuxv1.TabType_TAB_TYPE_AGENT)
-		b.st.Tabs[tabID].WorkerId = &leapmuxv1.LWWString{Value: "worker-A"}
-		return b.st
+			tabOnWorker(tabID, rootID, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+			st
 	}
 
 	t.Run("fails closed on non-unavailable InspectTabsClose error", func(t *testing.T) {
 		disp := &deleteGuardDispatcher{inspectErrCode: codes.Internal}
-		hub := &recordingHub{workers: workerRows("worker-A"), materialized: buildState()}
+		hub := &recordingHub{workers: workerRows("worker-A"), layout: buildState()}
 		startSpawnIPC(t, hub, disp)
 
 		o := runControl(t, "workspace", "delete", "ws-1")
@@ -647,7 +638,7 @@ func TestWorkspaceDeleteGuard_FailsClosedAndPrioritizesBusyTabs(t *testing.T) {
 		disp := &deleteGuardDispatcher{
 			inspectErrorHint: "git state unavailable: dubious ownership",
 		}
-		hub := &recordingHub{workers: workerRows("worker-A"), materialized: buildState()}
+		hub := &recordingHub{workers: workerRows("worker-A"), layout: buildState()}
 		startSpawnIPC(t, hub, disp)
 
 		o := runControl(t, "workspace", "delete", "ws-1")
@@ -658,10 +649,12 @@ func TestWorkspaceDeleteGuard_FailsClosedAndPrioritizesBusyTabs(t *testing.T) {
 	})
 
 	t.Run("does not inspect a workspace containing only a native transcript", func(t *testing.T) {
-		state := buildState()
-		state.Tabs[tabID].NativeRootAgentId = &leapmuxv1.LWWString{Value: fullTestID("native-root-elsewhere")}
+		b := newStateBuilder().
+			workspace("ws-1", rootID).
+			leafNode(rootID, "", "a0").
+			nativeTabOnWorker(tabID, fullTestID("native-root-elsewhere"), rootID, "worker-A")
 		disp := &deleteGuardDispatcher{inspectErrorHint: "native transcript has no checkout"}
-		hub := &recordingHub{workers: workerRows("worker-A"), materialized: state}
+		hub := &recordingHub{workers: workerRows("worker-A"), layout: b.st}
 		startSpawnIPC(t, hub, disp)
 
 		// This fixture denies the final owner-only deletion, after the preflight.
@@ -676,7 +669,7 @@ func TestWorkspaceDeleteGuard_FailsClosedAndPrioritizesBusyTabs(t *testing.T) {
 			dirtyWorktree: true,
 			sharedPath:    "/repo/wip",
 		}
-		hub := &recordingHub{workers: workerRows("worker-A"), materialized: buildState()}
+		hub := &recordingHub{workers: workerRows("worker-A"), layout: buildState()}
 		startSpawnIPC(t, hub, disp)
 
 		o := runControl(t, "workspace", "delete", "ws-1")
@@ -690,7 +683,7 @@ func TestWorkspaceDeleteGuard_FailsClosedAndPrioritizesBusyTabs(t *testing.T) {
 			inspectAdvisory: "could not check for unpushed commits before closing",
 			sharedPath:      "/repo/checkout",
 		}
-		hub := &recordingHub{workers: workerRows("worker-A"), materialized: buildState()}
+		hub := &recordingHub{workers: workerRows("worker-A"), layout: buildState()}
 		startSpawnIPC(t, hub, disp)
 
 		outcome := runControl(t, "workspace", "delete", "ws-1")
@@ -715,7 +708,7 @@ func TestWorkspaceDeleteGuard_FailsClosedAndPrioritizesBusyTabs(t *testing.T) {
 
 		// Within one Worker, two sibling tabs sharing /repo/same-path issue one
 		// InspectTabsClose call and report one deduplicated dirty reason.
-		refs := []crdt.TabRef{
+		refs := []layoutTabRef{
 			{TabID: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
 			{TabID: fullTestID("ag-sib"), TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
 		}
@@ -737,17 +730,16 @@ func TestWorkspaceDeleteGuard_FailsClosedAndPrioritizesBusyTabs(t *testing.T) {
 	})
 }
 
-func TestWorkspaceDelete_ReportsPendingLifecycleAndUsesAuthoritativeLateTabs(t *testing.T) {
+func TestWorkspaceDelete_ReportsPendingCleanupAndUsesAuthoritativeLateTabs(t *testing.T) {
 	lateTab := &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: fullTestID("late-terminal")}
 	for _, pending := range []bool{false, true} {
 		t.Run(fmt.Sprint(pending), func(t *testing.T) {
 			state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
-			hub := &recordingHub{materialized: state, workers: workerRows("worker-A")}
+			hub := &recordingHub{layout: state, workers: workerRows("worker-A")}
 			hub.deleteWorkspace = func(request *leapmuxv1.DeleteWorkspaceRequest) (*leapmuxv1.DeleteWorkspaceResponse, error) {
 				assert.Equal(t, "ws-1", request.GetWorkspaceId())
 				return &leapmuxv1.DeleteWorkspaceResponse{
-					LifecyclePending: pending,
-					WorkerTabs:       []*leapmuxv1.WorkerTabs{{WorkerId: "worker-A", Tabs: []*leapmuxv1.TabIdent{lateTab}}},
+					WorkerTabs: []*leapmuxv1.WorkerTabs{{WorkerId: "worker-A", Tabs: []*leapmuxv1.TabIdent{lateTab}}},
 				}, nil
 			}
 			worker := &deleteGuardDispatcher{cleanup: &leapmuxv1.CleanupWorkspaceResponse{}}
@@ -756,7 +748,6 @@ func TestWorkspaceDelete_ReportsPendingLifecycleAndUsesAuthoritativeLateTabs(t *
 			}
 			harness := startHubChannelHarness(t, hub, worker)
 			out := runControl(t, "workspace", "delete", "id:ws-1", "--hub", harness.url).Data(t)
-			assert.Equal(t, pending, out["lifecycle_pending"])
 			cleanup := out["cleanup"].([]any)
 			require.Len(t, cleanup, 1)
 			row := cleanup[0].(map[string]any)
@@ -792,7 +783,7 @@ func TestWorkspaceDeleteSkipsNativeTranscriptPreflight(t *testing.T) {
 			workspace("ws-2", otherRoot).leafNode(otherRoot, "", "a0").
 			tabOnWorker(ordinaryRoot, otherRoot, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 			nativeTabOnWorker(view, ordinaryRoot, targetRoot, "worker-A").st
-		hub := &recordingHub{materialized: state, workers: workerRows("worker-A")}
+		hub := &recordingHub{layout: state, workers: workerRows("worker-A")}
 		hub.deleteWorkspace = func(request *leapmuxv1.DeleteWorkspaceRequest) (*leapmuxv1.DeleteWorkspaceResponse, error) {
 			assert.Equal(t, "ws-1", request.GetWorkspaceId())
 			return &leapmuxv1.DeleteWorkspaceResponse{}, nil
@@ -825,7 +816,7 @@ func TestWorkspaceDeleteSkipsNativeTranscriptPreflight(t *testing.T) {
 			tabOnWorker(ordinaryRoot, otherRoot, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 			tabOnWorker(busy, targetRoot, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 			nativeTabOnWorker(view, ordinaryRoot, targetRoot, "worker-A").st
-		hub := &recordingHub{materialized: state, workers: workerRows("worker-A")}
+		hub := &recordingHub{layout: state, workers: workerRows("worker-A")}
 		worker := &deleteGuardDispatcher{workingAgent: true, inspectErrorHint: checkoutError}
 		harness := startHubChannelHarness(t, hub, worker)
 

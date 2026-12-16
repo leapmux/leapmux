@@ -35,7 +35,7 @@ func messageRetractionFixture(t *testing.T) (*Service, agent.ProviderServices, *
 	}))
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	sink.UpdateSessionID("s-1")
-	registerAgentWatch(svc, w.channelID, "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
+	registerAgentWatch(svc, w.channelID, "agent-1", w)
 	return svc, sink, w
 }
 
@@ -515,7 +515,7 @@ func TestClaudeFallbackNoticeWaitsForTheChildRetractionToCommit(t *testing.T) {
 		RegistryRole: bgtask.RoleChildTask, SpawnSpanID: "spawn", ProviderChildKey: "task",
 	})
 	require.NoError(t, err)
-	registerAgentWatch(svc, watcher.channelID, childID, leapmuxv1.WatchMode_WATCH_MODE_FULL, watcher)
+	registerAgentWatch(svc, watcher.channelID, childID, watcher)
 	a.HandleOutput([]byte(`{"type":"assistant","uuid":"target","session_id":"s-1","parent_tool_use_id":"spawn","message":{"content":[{"type":"text","text":"partial child answer"}]}}`))
 	child := root.ChildSink(childID)
 	queue := agent.OutputQueueFor(child)
@@ -672,6 +672,16 @@ func TestClaudeRetiredFramePersistsWithoutLiveTurnEffects(t *testing.T) {
 
 	// NoteAgentProcessExited retires the source before it resets activity.
 	// Persist at that boundary while the original activity scope still exists.
+	var turnEnds int
+	prevTurnEnd := svc.Output.onAgentTurnEnd
+	svc.Output.onAgentTurnEnd = func(agentID string) {
+		if agentID == "agent-1" {
+			turnEnds++
+		}
+		if prevTurnEnd != nil {
+			prevTurnEnd(agentID)
+		}
+	}
 	require.Equal(t, []string{"agent-1"}, svc.Output.invalidateExitedProcessSessionInfo("agent-1", root))
 	assert.False(t, agent.TranscriptFrameIsCurrent(admitted))
 	result, err := agent.CaptureTranscriptFrame(root, admitted, agent.SpanInfo{SpanID: "call", Closing: true})
@@ -691,9 +701,5 @@ func TestClaudeRetiredFramePersistsWithoutLiveTurnEffects(t *testing.T) {
 	assert.Equal(t, SpanLineConnectorEnd, lines[0].Type)
 	assert.Empty(t, requireRootOutputSink(t, svc.Output, "agent-1").currentSpanTracker().ActiveSpans())
 	assert.Equal(t, [][]int64{{1}}, retractedSeqs(t, watcher))
-	for _, stream := range watcher.streamsSnapshot() {
-		var event leapmuxv1.WatchEventsResponse
-		require.NoError(t, proto.Unmarshal(stream.GetPayload(), &event))
-		assert.Nil(t, event.GetAgentEvent().GetTurnEnd())
-	}
+	assert.Zero(t, turnEnds, "a retired frame must not emit a live turn-end command")
 }

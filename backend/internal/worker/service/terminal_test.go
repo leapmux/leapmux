@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,6 +14,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 )
 
@@ -65,17 +67,40 @@ func TestSucceedTerminalStartup_ListTerminalsReportsTheReadyThatTheClientReceive
 	testutil.RegisterTerminalCleanup(t, svc.Terminals, terminalID)
 
 	listed := make(chan *testResponseWriter, 1)
-	registerTerminalWatch(svc, testChannelID, terminalID, leapmuxv1.WatchMode_WATCH_MODE_FULL, &finalStatusReader{
-		testResponseWriter: newTestWriter(),
-		isFinal: func(resp *leapmuxv1.WatchEventsResponse) bool {
-			return resp.GetTerminalEvent().GetStatusChange().GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY
-		},
-		read: func() {
-			lw := newTestWriter()
-			dispatch(d, leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure, &leapmuxv1.ListTerminalsRequest{TabIds: []string{terminalID}}, lw)
-			listed <- lw
-		},
+	subCtx, cancelSub := context.WithCancel(context.Background())
+	subDone := make(chan struct{})
+	bootstrapped := make(chan struct{})
+	var bootOnce, readOnce sync.Once
+	go func() {
+		defer close(subDone)
+		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, svc.RegisteredBy(),
+			PrivateSubscribeOptions{Domains: map[leapmuxv1.WorkerStateDomain]bool{
+				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS: true,
+			}},
+			func(_ context.Context, _ userid.UserID) PrivateSnapshotResult { return PrivateSnapshotResult{} },
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					bootOnce.Do(func() { close(bootstrapped) })
+					return nil
+				}
+				if st := evt.GetStateUpdate().GetTerminalState(); st != nil &&
+					st.GetTerminalId() == terminalID &&
+					st.GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY {
+					readOnce.Do(func() {
+						lw := newTestWriter()
+						dispatch(d, leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure, &leapmuxv1.ListTerminalsRequest{TabIds: []string{terminalID}}, lw)
+						listed <- lw
+					})
+				}
+				return nil
+			},
+		)
+	}()
+	t.Cleanup(func() {
+		cancelSub()
+		<-subDone
 	})
+	<-bootstrapped
 	close(release)
 
 	lw := awaitListed(t, ctx, listed)

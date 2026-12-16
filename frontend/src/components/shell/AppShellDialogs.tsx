@@ -33,8 +33,7 @@ import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
 import { ChangeBranchDialog } from '~/components/workspace/ChangeBranchDialog'
 import { DeleteBranchDialog } from '~/components/workspace/DeleteBranchDialog'
 import { NewWorkspaceDialog } from '~/components/workspace/NewWorkspaceDialog'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
-import { tabParentEligibility } from '~/lib/crdt/tabHierarchy'
+import { getLayoutBridge, tabParentEligibility } from '~/lib/layout'
 import { ArchivedPreviewDialog } from './ArchivedPreviewDialog'
 import { BusyTabCloseDialog } from './BusyTabCloseDialog'
 import { OpenChildArtifactDialog, OpenChildFileDialog, SetTabParentDialog } from './ChildTabDialogs'
@@ -547,7 +546,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
           <SetTabParentDialog
             tab={tab}
             tabs={() => {
-              const state = getCRDTBridge()?.speculativeState()
+              const state = getLayoutBridge()?.speculativeState()
               if (!state || !props.tabView)
                 return []
               const canParent = tabParentEligibility(state, tab.id)

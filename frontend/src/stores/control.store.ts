@@ -1,8 +1,14 @@
 import type { ControlPayloadFault, ControlPrompt } from '~/components/chat/model/controlPrompt'
 import type { ControlEditorRole } from '~/components/chat/model/controlPromptWire'
-import type { AgentControlCancelRequest, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentControlCancelRequest, AgentControlRequest, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createStore, produce } from 'solid-js/store'
+import { controlPayloadIsObject } from '~/components/chat/model/controlPrompt'
+import { controlEditorRoleFromWire, controlPayloadFaultFromWire, controlPromptFromWire } from '~/components/chat/model/controlPromptWire'
 import { ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { createLogger } from '~/lib/logger'
+
+const log = createLogger('controlStore')
+const TEXT_DECODER = new TextDecoder()
 
 export interface ControlRequest {
   requestId: string
@@ -41,6 +47,10 @@ export interface ControlRequest {
   nonBlocking?: boolean
   /** Client epoch ms when this request entered the pending queue, for FIFO triage ordering. */
   receivedAt?: number
+  /** Client tabInstanceId currently delivering a PENDING response (in-memory on Worker). */
+  originClientId?: string
+  /** True when the Worker omitted >64 KiB raw payload bytes from AgentControlsState. */
+  payloadTruncated?: boolean
 }
 
 /**
@@ -48,7 +58,7 @@ export interface ControlRequest {
  * Providers can reuse IDs. A new token keeps each instance separate.
  * A local request without a token uses its request ID.
  */
-export function requestInstanceId(request: ControlRequest): string {
+export function requestInstanceId(request: Pick<ControlRequest, 'requestId' | 'claimToken'>): string {
   return request.claimToken
     ? `${request.requestId}:${request.claimToken}`
     : request.requestId
@@ -109,11 +119,68 @@ function canonicalJSON(value: unknown): string {
   if (value === null || typeof value !== 'object')
     return JSON.stringify(value)
 
-  if (Array.isArray(value))
-    return `[${value.map(canonicalJSON).join(',')}]`
+  if (Array.isArray(value)) {
+    return `[${value.map(item => (item === undefined
+      ? 'null'
+      : canonicalJSON(item))).join(',')}]`
+  }
 
   const obj = value as Record<string, unknown>
-  return `{${Object.keys(obj).sort().map(key => `${JSON.stringify(key)}:${canonicalJSON(obj[key])}`).join(',')}}`
+  return `{${Object.keys(obj).filter(key => obj[key] !== undefined).sort().map(key => `${JSON.stringify(key)}:${canonicalJSON(obj[key])}`).join(',')}}`
+}
+
+function equalBytes(a: Uint8Array | undefined, b: Uint8Array | undefined): boolean {
+  if (a === b)
+    return true
+  if (!a || !b || a.length !== b.length)
+    return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i])
+      return false
+  }
+  return true
+}
+
+function decodeWireControlRequest(agentId: string, cr: AgentControlRequest): Omit<ControlRequest, 'receivedAt'> {
+  const payloadFault = controlPayloadFaultFromWire(cr.prompt)
+  let payload: Record<string, unknown> = {}
+  if (!cr.payloadTruncated && cr.payload.length > 0 && controlPayloadIsObject(payloadFault)) {
+    try {
+      const parsed = JSON.parse(TEXT_DECODER.decode(cr.payload)) as unknown
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed))
+        payload = parsed as Record<string, unknown>
+    }
+    catch (err) {
+      log.warn('Keeping a control request whose payload the Worker read but the browser cannot decode', { agentId, requestId: cr.requestId, err })
+    }
+  }
+  const responseState = cr.responseState
+  return {
+    requestId: cr.requestId,
+    agentId,
+    agentSessionId: cr.agentSessionId,
+    prompt: controlPromptFromWire(cr.prompt),
+    editorRole: controlEditorRoleFromWire(cr.prompt),
+    payload,
+    ...(payloadFault
+      ? { payloadFault }
+      : {}),
+    ...(cr.payloadTruncated
+      ? { payloadTruncated: true }
+      : {
+          originalPayload: cr.payload.slice(),
+        }),
+    agentProvider: cr.agentProvider,
+    claimToken: cr.claimToken,
+    sourceSeq: cr.sourceSeq,
+    responseState,
+    ...(responseState === ControlResponseState.PENDING && cr.originClientId
+      ? { originClientId: cr.originClientId }
+      : {}),
+    ...(cr.nonBlocking
+      ? { nonBlocking: true }
+      : {}),
+  }
 }
 
 export function createControlStore() {
@@ -192,6 +259,14 @@ export function createControlStore() {
         if (existing) {
           if (request.responseState !== undefined)
             existing.responseState = mergeResponseState(existing.responseState, request.responseState)
+          if (request.originClientId !== undefined) {
+            if (existing.responseState === ControlResponseState.PENDING && request.originClientId)
+              existing.originClientId = request.originClientId
+            else
+              delete existing.originClientId
+          }
+          if (request.payloadTruncated !== undefined)
+            existing.payloadTruncated = request.payloadTruncated
           if (existing.originalPayload === undefined && request.originalPayload !== undefined)
             existing.originalPayload = request.originalPayload.slice()
           if (existing.agentProvider === undefined && request.agentProvider !== undefined)
@@ -232,11 +307,165 @@ export function createControlStore() {
       }))
     },
 
+    /**
+     * Replace-by-key reconciliation of an agent's active control requests from
+     * an authoritative Option 1b `AgentControlsState` snapshot.
+     *
+     * Surviving requests keep their store object identity (so reactive memos
+     * keyed on the active request instance do not reset local answer drafts or
+     * in-flight submission state) and their original `receivedAt` timestamp.
+     */
+    reconcileAgentControls(
+      agentId: string,
+      wireRequests: readonly AgentControlRequest[],
+    ) {
+      const activeWire = new Map<string, Omit<ControlRequest, 'receivedAt'>>()
+      for (const cr of wireRequests) {
+        if (cr.responseState === ControlResponseState.COMPLETED || cr.responseState === ControlResponseState.CANCELED)
+          continue
+        const decoded = decodeWireControlRequest(agentId, cr)
+        const fp = canonicalJSON(decoded.payload)
+        const remKey = removalKey(agentId, decoded.requestId, decoded.claimToken || undefined, fp)
+        const previousRemoval = removedInstances.get(remKey)
+        if (previousRemoval !== undefined) {
+          if (previousRemoval === ControlResponseState.CANCELED && decoded.responseState === ControlResponseState.DELIVERED)
+            removedInstances.delete(remKey)
+          else
+            continue
+        }
+        const instanceId = requestInstanceId(cr)
+        if (!activeWire.has(instanceId))
+          activeWire.set(instanceId, decoded)
+      }
+
+      const now = Date.now()
+      setState(produce((s) => {
+        const prevList = s.pendingByAgent[agentId]
+        if (activeWire.size === 0) {
+          if (prevList !== undefined)
+            delete s.pendingByAgent[agentId]
+          return
+        }
+
+        const existingByKey = new Map<string, { entry: ControlRequest, index: number }>()
+        if (prevList) {
+          prevList.forEach((entry, index) => {
+            existingByKey.set(requestInstanceId(entry), { entry, index })
+          })
+        }
+
+        const survivingBlocking: Array<{ entry: ControlRequest, index: number }> = []
+        const newBlocking: ControlRequest[] = []
+        const survivingNonBlocking: Array<{ entry: ControlRequest, index: number }> = []
+        const newNonBlocking: ControlRequest[] = []
+
+        for (const [instanceId, incoming] of activeWire) {
+          const prev = existingByKey.get(instanceId)
+          if (prev) {
+            const { entry, index } = prev
+            const mergedState = incoming.responseState !== undefined
+              ? mergeResponseState(entry.responseState, incoming.responseState)
+              : entry.responseState
+            if (mergedState !== undefined)
+              entry.responseState = mergedState
+            if (mergedState === ControlResponseState.PENDING && incoming.originClientId)
+              entry.originClientId = incoming.originClientId
+            else
+              delete entry.originClientId
+            if (canonicalJSON(entry.prompt) !== canonicalJSON(incoming.prompt))
+              entry.prompt = incoming.prompt
+            if (entry.editorRole !== incoming.editorRole)
+              entry.editorRole = incoming.editorRole
+            if (entry.payloadFault !== incoming.payloadFault) {
+              if (incoming.payloadFault !== undefined)
+                entry.payloadFault = incoming.payloadFault
+              else
+                delete entry.payloadFault
+            }
+            if (incoming.payloadTruncated) {
+              entry.payloadTruncated = true
+            }
+            else {
+              delete entry.payloadTruncated
+              const bytesEqual = equalBytes(entry.originalPayload, incoming.originalPayload)
+              if (!bytesEqual) {
+                if (incoming.originalPayload !== undefined)
+                  entry.originalPayload = incoming.originalPayload
+                if (canonicalJSON(entry.payload) !== canonicalJSON(incoming.payload))
+                  entry.payload = incoming.payload
+              }
+            }
+            if (incoming.agentSessionId)
+              entry.agentSessionId = incoming.agentSessionId
+            if (incoming.agentProvider !== undefined)
+              entry.agentProvider = incoming.agentProvider
+            if (incoming.sourceSeq && incoming.sourceSeq > 0n)
+              entry.sourceSeq = incoming.sourceSeq
+            if (incoming.nonBlocking)
+              entry.nonBlocking = true
+            else
+              delete entry.nonBlocking
+
+            if (entry.nonBlocking)
+              survivingNonBlocking.push({ entry, index })
+            else
+              survivingBlocking.push({ entry, index })
+          }
+          else {
+            const created: ControlRequest = {
+              ...incoming,
+              receivedAt: now,
+            }
+            if (created.nonBlocking)
+              newNonBlocking.push(created)
+            else
+              newBlocking.push(created)
+          }
+        }
+
+        survivingBlocking.sort((a, b) => a.index - b.index)
+        survivingNonBlocking.sort((a, b) => a.index - b.index)
+
+        const nextList = [
+          ...survivingBlocking.map(item => item.entry),
+          ...newBlocking,
+          ...survivingNonBlocking.map(item => item.entry),
+          ...newNonBlocking,
+        ]
+        if (
+          prevList
+          && prevList.length === nextList.length
+          && prevList.every((item, idx) => item === nextList[idx])
+        ) {
+          return
+        }
+        s.pendingByAgent[agentId] = nextList
+      }))
+      closeQuestionsWithoutOne(agentId)
+    },
+
+    /**
+     * Retire a `DELIVERED` control request card once the `FULL` stream renders
+     * its persisted `LANDMARK_KIND_CONTROL_RESPONSE` row. Never retires a
+     * non-`DELIVERED` active request or a mismatched `claimToken`.
+     */
+    retireDeliveredRequest(agentId: string, requestId: string, claimToken?: string) {
+      const matching = state.pendingByAgent[agentId]?.find(
+        request => request.requestId === requestId && (request.claimToken ?? '') === (claimToken ?? ''),
+      )
+      if (matching?.responseState !== ControlResponseState.DELIVERED)
+        return
+      removeRequest(agentId, requestId, matching.claimToken, ControlResponseState.COMPLETED)
+    },
+
     setResponseState(request: ControlRequest, responseState: ControlResponseState) {
       setState(produce((s) => {
         const existing = s.pendingByAgent[request.agentId]?.find(item => item.requestId === request.requestId && item.claimToken === request.claimToken)
-        if (existing)
+        if (existing) {
           existing.responseState = mergeResponseState(existing.responseState, responseState)
+          if (existing.responseState !== ControlResponseState.PENDING)
+            delete existing.originClientId
+        }
       }))
     },
 
@@ -296,7 +525,9 @@ export function createControlStore() {
     },
 
     clearAgent(agentId: string) {
-      setState('pendingByAgent', agentId, [])
+      setState(produce((s) => {
+        delete s.pendingByAgent[agentId]
+      }))
       closeQuestionsWithoutOne(agentId)
     },
 

@@ -1,5 +1,5 @@
 import type { JSX } from 'solid-js'
-import type { LayoutBatchOutcome } from '~/lib/crdt/bridge'
+import type { LayoutCommandOutcome } from '~/lib/layout'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
@@ -7,12 +7,13 @@ import { render, screen, within } from '@solidjs/testing-library'
 import { createSignal, onCleanup, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { KEY_EXPANDED_WORKSPACES, localStorageSet, onStorageAccountChange, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred, settle } from '~/test-support/async'
-import { withTestBridge } from '~/test-support/crdtBridge'
+import { withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { sidebarActions } from '../tree/sidebarActions.css'
 import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expandedWorkspaces'
 import * as listStyles from './workspaceList.css'
@@ -123,16 +124,19 @@ function renderContent(options: RenderOptions = {}) {
 }
 
 describe('WorkspaceSectionContent', () => {
-  it('binds an unresolved edit to its workspace and its exact batch', () => withTestBridge(() => {
-    const retryPinEdit = vi.fn(async () => ({ kind: 'committed' as const }))
+  it('binds an unresolved edit to its workspace and its exact batch', () => withTestLayoutBridge(() => {
+    const retryPinEdit = vi.fn(async () => ({
+      kind: 'committed' as const,
+      value: create(LayoutCommandCommittedSchema, { rev: 1n }),
+    }))
     const pins = createCheckoutPinsStore({
       online: () => false,
       visible: () => true,
       repoGit: createRepoGitStore(),
       retryPinEdit,
       retryablePinEdits: () => [
-        { workspaceId: 'ws-1', batchId: 'retained' },
-        { workspaceId: 'ws-2', batchId: 'sibling' },
+        { workspaceId: 'ws-1', idempotencyKey: 'retained' },
+        { workspaceId: 'ws-2', idempotencyKey: 'sibling' },
       ],
     })
     const onSelect = vi.fn()
@@ -142,12 +146,12 @@ describe('WorkspaceSectionContent', () => {
     expect(onSelect).not.toHaveBeenCalled()
   }))
 
-  it('reports a current pin retry failure but drops the last account’s warning', () => withTestBridge(async () => {
+  it('reports a current pin retry failure but drops the last account’s warning', () => withTestLayoutBridge(async () => {
     setStorageAccountForTests('retry-owner')
     showWarnToast.mockClear()
-    const previousAccount = deferred<LayoutBatchOutcome>()
-    const retryPinEdit = vi.fn<(id: string) => Promise<LayoutBatchOutcome>>()
-      .mockResolvedValueOnce({ kind: 'unknown' })
+    const previousAccount = deferred<LayoutCommandOutcome>()
+    const retryPinEdit = vi.fn<(id: string) => Promise<LayoutCommandOutcome>>()
+      .mockResolvedValueOnce({ kind: 'unknown', idempotencyKey: 'retained' })
       .mockReturnValueOnce(previousAccount.promise)
     const pins = createCheckoutPinsStore({
       online: () => false,
@@ -155,7 +159,7 @@ describe('WorkspaceSectionContent', () => {
       repoGit: createRepoGitStore(),
       retryPinEdit,
       retryablePinEdits: () => [
-        { workspaceId: 'ws-1', batchId: 'retained' },
+        { workspaceId: 'ws-1', idempotencyKey: 'retained' },
       ],
     })
     renderContent({ pins, replaceOnAccountChange: true })
@@ -170,7 +174,7 @@ describe('WorkspaceSectionContent', () => {
     expect(retry).not.toBeInTheDocument()
     const nextAccount = screen.getByRole('button', { name: 'Next account' })
     nextAccount.focus()
-    previousAccount.resolve({ kind: 'unknown' })
+    previousAccount.resolve({ kind: 'unknown', idempotencyKey: 'retained' })
     await settle()
     expect(showWarnToast).not.toHaveBeenCalled()
     expect(nextAccount).toHaveFocus()

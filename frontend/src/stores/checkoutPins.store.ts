@@ -1,15 +1,25 @@
 import type { createRepoGitStore } from './repoGit.store'
-import type { LayoutBatchOutcome } from '~/lib/crdt/bridge'
+import type { LayoutCommandOutcome } from '~/lib/layout'
+import { create } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { workerGit, workerPrivate } from '~/api/workerRpc'
 import { MAX_ARTIFACT_BATCH } from '~/generated/contracts/artifacts'
 import { GitCheckoutDiscovery } from '~/generated/proto/leapmux/v1/git_pb'
+import {
+  AddCheckoutPinCommandSchema,
+  LayoutCommandSchema,
+  RemoveCheckoutPinCommandSchema,
+} from '~/generated/proto/leapmux/v1/layout_pb'
 import { CheckoutPinState } from '~/generated/proto/leapmux/v1/worker_private_pb'
-import { ctxFromBridge, getCRDTBridge } from '~/lib/crdt/bridge'
-import { hlcIsZero } from '~/lib/crdt/hlc'
-import { addCheckoutPin, newBatch, removeCheckoutPin, validPinId } from '~/lib/crdt/ops'
 import { createStableContext } from '~/lib/createStableContext'
+import { getLayoutBridge } from '~/lib/layout'
+import { generateId } from '~/lib/sync/id'
 import { repoKey } from './repoGit'
+
+const GENERATED_PIN_ID_RE = /^[A-Z0-9]{48}$/i
+function validPinId(pinId: string): boolean {
+  return GENERATED_PIN_ID_RE.test(pinId)
+}
 
 export interface ResolvedPin {
   workerId: string
@@ -30,8 +40,8 @@ interface PinOptions {
   selectWorkspace?: (workspaceId: string) => void
   visible: (workspaceId: string) => boolean
   repoGit: ReturnType<typeof createRepoGitStore>
-  retryablePinEdits: () => readonly { batchId: string, workspaceId: string }[]
-  retryPinEdit: (id: string) => Promise<LayoutBatchOutcome>
+  retryablePinEdits: () => readonly { idempotencyKey: string, workspaceId: string }[]
+  retryPinEdit: (id: string) => Promise<LayoutCommandOutcome>
 }
 
 export type PinEditResult = { kind: 'committed', pinId: string } | { kind: 'unknown', batchId: string, pinId: string } | { kind: 'cancelled' }
@@ -55,15 +65,13 @@ export function createCheckoutPinsStore(opts: PinOptions) {
   let previous = new Set<string>()
   // A local add can still be refused. Only the Hub can make the location
   // available to a launcher or a last-tab review.
-  const confirmed = () => getCRDTBridge()?.confirmedState?.()
+  const confirmed = () => getLayoutBridge()?.confirmedState()
   const membership = createMemo(() => {
     const result = new Map<string, { workspaceId: string, workerId: string }>()
     const state = confirmed()
     for (const [workspaceId, ws] of Object.entries(state?.workspaces ?? {})) {
-      for (const [id, pin] of Object.entries(ws.pins)) {
-        if (hlcIsZero(pin.removedAt))
-          result.set(id, { workspaceId, workerId: pin.workerId })
-      }
+      for (const pin of ws.pins)
+        result.set(pin.pinId, { workspaceId, workerId: pin.workerId })
     }
     return result
   })
@@ -298,40 +306,51 @@ export function createCheckoutPinsStore(opts: PinOptions) {
     void resolvePins(ids.filter(id => previous.has(id)))
   }
   async function preparePin(workspaceId: string, workerId: string, path: string, current = () => true): Promise<PinEditResult> {
-    const bridge = getCRDTBridge()
-    if (!bridge?.commit || !confirmed()?.workspaces[workspaceId])
+    const bridge = getLayoutBridge()
+    if (!bridge || !confirmed()?.workspaces[workspaceId])
       throw new Error('The workspace is not ready for a pin.')
     const signal = controller.signal
     const { pinId } = await workerPrivate.prepareCheckoutPin(workerId, { path }, { signal })
-    if (signal.aborted || bridge !== getCRDTBridge() || !current() || !confirmed()?.workspaces[workspaceId])
+    if (signal.aborted || bridge !== getLayoutBridge() || !current() || !confirmed()?.workspaces[workspaceId])
       return { kind: 'cancelled' }
     if (!validPinId(pinId))
       throw new Error('The Worker returned an invalid pin ID.')
-    const batch = newBatch([
-      addCheckoutPin(ctxFromBridge(bridge), workspaceId, workerId, pinId),
-    ])
-    const outcome = await bridge.commit(batch)
+    const idempotencyKey = generateId()
+    const cmd = create(LayoutCommandSchema, {
+      kind: {
+        case: 'addCheckoutPin',
+        value: create(AddCheckoutPinCommandSchema, { workspaceId, workerId, pinId }),
+      },
+    })
+    const outcome = await bridge.commit(cmd, { idempotencyKey })
     if (signal.aborted || !current())
       return { kind: 'cancelled' }
-    if (outcome.kind === 'unknown' && batch.epoch)
-      return { kind: 'unknown', batchId: batch.batchId, pinId }
+    if (outcome.kind === 'unknown')
+      return { kind: 'unknown', batchId: outcome.idempotencyKey, pinId }
     if (outcome.kind !== 'committed')
       throw new Error('The workspace did not accept the pin.')
     return { kind: 'committed', pinId }
   }
   async function removePins(workspaceId: string, ids: readonly string[]) {
-    const bridge = getCRDTBridge()
-    if (!bridge?.commit)
+    const bridge = getLayoutBridge()
+    if (!bridge)
       throw new Error('The workspace is not ready to unpin.')
     const observed = [
       ...new Set(ids),
     ].filter(id => membership().get(id)?.workspaceId === workspaceId)
-    for (let i = 0; i < observed.length; i += MAX_ARTIFACT_BATCH) {
-      if (bridge !== getCRDTBridge())
+    for (let i = 0; i < observed.length; i++) {
+      if (bridge !== getLayoutBridge())
         return
-      const ctx = ctxFromBridge(bridge)
-      const batch = newBatch(observed.slice(i, i + MAX_ARTIFACT_BATCH).map(id => removeCheckoutPin(ctx, workspaceId, id)))
-      const result = await bridge.commit(batch)
+      const pinId = observed[i]!
+      const cmd = create(LayoutCommandSchema, {
+        kind: {
+          case: 'removeCheckoutPin',
+          value: create(RemoveCheckoutPinCommandSchema, { workspaceId, pinId }),
+        },
+      })
+      const result = await bridge.commit(cmd, {
+        idempotencyKey: generateId(),
+      })
       if (result.kind !== 'committed')
         throw new Error(`The Hub confirmed removal of ${i} of ${observed.length} pins. Check the remaining pins before retrying.`)
     }
@@ -410,10 +429,10 @@ export function createCheckoutPinsStore(opts: PinOptions) {
     stopInspecting: () => setInspection(undefined),
     workerIds: (): ReadonlySet<string> => new Set(Array.from(membership().values(), m => m.workerId)),
     pendingAddition: (workspaceId: string) => {
-      const bridge = getCRDTBridge()
+      const bridge = getLayoutBridge()
       const proposed = bridge?.speculativeState()?.workspaces[workspaceId]?.pins
-      const accepted = confirmed()?.workspaces[workspaceId]?.pins
-      return !!proposed && Object.entries(proposed).some(([id, pin]) => hlcIsZero(pin.removedAt) && !accepted?.[id])
+      const accepted = confirmed()?.workspaces[workspaceId]?.pins ?? []
+      return !!proposed && proposed.some(pin => !accepted.some(a => a.pinId === pin.pinId))
     },
     hasPin: (workspaceId: string, pinId: string) => membership().get(pinId)?.workspaceId === workspaceId,
     ready: (id: string) => {

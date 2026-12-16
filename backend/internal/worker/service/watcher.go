@@ -11,15 +11,15 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/semanticevents"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
-// registration is one channel's live subscription to one entity.
+// registration is one channel's live FULL subscription to one entity.
 // The manager stores registrations by value. Each entity keeps its own generation even when several entities share a sender.
 type registration struct {
 	channelID        string
 	sender           channel.ResponseWriter
-	mode             leapmuxv1.WatchMode
 	geometry         bool
 	includeReplyText bool
 	replay           agentReplayTuple
@@ -40,10 +40,9 @@ type agentReplayTuple struct {
 	replayPageLimit uint32
 }
 
-// watchEntry states one entity's mode and its fixed replay request.
+// watchEntry states one entity's FULL subscription parameters and fixed replay request.
 type watchEntry struct {
 	id               string
-	mode             leapmuxv1.WatchMode
 	geometry         bool
 	includeReplyText bool
 	replay           agentReplayTuple
@@ -62,7 +61,7 @@ func newWatcherRegistry() *watcherRegistry {
 }
 
 // setWatches replaces this channel's subscriptions with entries.
-// Each listed entity receives the sender, requested mode, and a new generation. Omitted entities lose their subscriptions.
+// Each listed entity receives the sender and a new generation. Omitted entities lose their subscriptions.
 // Replacement removes subscriptions for closed tabs because each request supplies the complete current interest.
 // Empty entries clear the subscriptions but leave the stream open. Cancellation or channel closure ends the stream.
 func (r *watcherRegistry) setWatches(channelID string, entries []watchEntry, sender channel.ResponseWriter) {
@@ -72,10 +71,8 @@ func (r *watcherRegistry) setWatches(channelID string, entries []watchEntry, sen
 }
 
 func (r *watcherRegistry) replaceWatchesLocked(channelID string, entries []watchEntry, sender channel.ResponseWriter) {
-	// For repeated entity IDs, keep the last requested mode.
 	keep := make(map[string]watchEntry, len(entries))
 	for _, e := range entries {
-		e.mode = normalizeMode(e.mode)
 		keep[e.id] = e
 	}
 	// Go permits deletion from a map during iteration.
@@ -98,7 +95,6 @@ func (r *watcherRegistry) replaceWatchesLocked(channelID string, entries []watch
 		byChannel[channelID] = registration{
 			channelID:        channelID,
 			sender:           sender,
-			mode:             entry.mode,
 			geometry:         entry.geometry,
 			includeReplyText: entry.includeReplyText,
 			replay:           entry.replay,
@@ -110,13 +106,12 @@ func (r *watcherRegistry) replaceWatchesLocked(channelID string, entries []watch
 func (r *watcherRegistry) entriesForChannelLocked(channelID string) map[string]watchEntry {
 	entries := make(map[string]watchEntry)
 	for entityID, byChannel := range r.byEntity {
-		if registration, exists := byChannel[channelID]; exists {
+		if reg, exists := byChannel[channelID]; exists {
 			entries[entityID] = watchEntry{
 				id:               entityID,
-				mode:             registration.mode,
-				replay:           registration.replay,
-				geometry:         registration.geometry,
-				includeReplyText: registration.includeReplyText,
+				replay:           reg.replay,
+				geometry:         reg.geometry,
+				includeReplyText: reg.includeReplyText,
 			}
 		}
 	}
@@ -129,20 +124,12 @@ func (r *watcherRegistry) applyAgentWatches(channelID string, entries []watchEnt
 	previous := r.entriesForChannelLocked(channelID)
 	if apply {
 		for _, entry := range entries {
-			mode := normalizeMode(entry.mode)
-			if mode != leapmuxv1.WatchMode_WATCH_MODE_FULL && mode != leapmuxv1.WatchMode_WATCH_MODE_NOTIFY {
-				return previous, previous, fmt.Errorf("agent %q has an invalid watch mode", entry.id)
+			if entry.replay.replayID == 0 {
+				return previous, previous, fmt.Errorf("agent %q requires a positive FULL replay identity", entry.id)
 			}
-			if modeIsFull(mode) {
-				if entry.replay.replayID == 0 {
-					return previous, previous, fmt.Errorf("agent %q requires a positive FULL replay identity", entry.id)
-				}
-				prior, exists := previous[entry.id]
-				if exists && modeIsFull(prior.mode) && prior.replay.replayID == entry.replay.replayID && prior.replay != entry.replay {
-					return previous, previous, fmt.Errorf("agent %q changed its registered replay tuple", entry.id)
-				}
-			} else if entry.replay != (agentReplayTuple{}) {
-				return previous, previous, fmt.Errorf("agent %q requires an empty NOTIFY replay tuple", entry.id)
+			prior, exists := previous[entry.id]
+			if exists && prior.replay.replayID == entry.replay.replayID && prior.replay != entry.replay {
+				return previous, previous, fmt.Errorf("agent %q changed its registered replay tuple", entry.id)
 			}
 		}
 		r.replaceWatchesLocked(channelID, entries, sender)
@@ -162,18 +149,11 @@ func (r *watcherRegistry) unwatchAll(channelID string) {
 	}
 }
 
-// hasFullWatcher reports whether a FULL subscription exists for this entity.
-// The broadcast path skips content serialization when no subscription can receive it.
-func (r *watcherRegistry) hasFullWatcher(entityID string) bool {
+// hasWatcher reports whether at least one FULL subscription exists for entityID.
+func (r *watcherRegistry) hasWatcher(entityID string) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	byChannel := r.byEntity[entityID]
-	for _, reg := range byChannel {
-		if modeIsFull(reg.mode) {
-			return true
-		}
-	}
-	return false
+	return len(r.byEntity[entityID]) > 0
 }
 
 // snapshot copies out entityID's registrations under the read lock.
@@ -242,78 +222,93 @@ func transportDead(err error) bool {
 	}
 }
 
-// eventClass separates content for visible tabs from notifications for every subscribed tab.
-// A NOTIFY subscription receives notifications only.
+// eventClass separates regular FULL content events from opt-in PTY geometry events.
 type eventClass uint8
 
 const (
 	classContent eventClass = iota
-	classNotify
 	classGeometry
 )
 
-func agentEventClass(e *leapmuxv1.AgentEvent) eventClass {
-	switch e.GetEvent().(type) {
-	case *leapmuxv1.AgentEvent_StatusChange,
-		*leapmuxv1.AgentEvent_ControlRequest,
-		*leapmuxv1.AgentEvent_ControlResponseChanged,
-		*leapmuxv1.AgentEvent_ControlCancel,
-		*leapmuxv1.AgentEvent_TurnEnd,
-		*leapmuxv1.AgentEvent_TodosChanged,
-		*leapmuxv1.AgentEvent_BackgroundTasksChanged,
-		*leapmuxv1.AgentEvent_GoalChanged,
-		*leapmuxv1.AgentEvent_InputQueueRevision,
-		*leapmuxv1.AgentEvent_InputReplyChanged,
-		*leapmuxv1.AgentEvent_ActivityChanged:
-		return classNotify
-	// Queue snapshots contain text previews for the composer. A NOTIFY subscription does not display them.
-	// A promotion to FULL sends a fresh snapshot when the tab becomes visible.
-	case *leapmuxv1.AgentEvent_InputQueueChanged,
-		*leapmuxv1.AgentEvent_AgentMessage,
-		*leapmuxv1.AgentEvent_MessagesRetracted,
-		*leapmuxv1.AgentEvent_CatchUpStart,
-		*leapmuxv1.AgentEvent_CatchUpComplete:
-		return classContent
-	default:
-		// Restrict unclassified events to visible tabs.
-		return classContent
-	}
-}
-
 func terminalEventClass(e *leapmuxv1.TerminalEvent) eventClass {
-	switch e.GetEvent().(type) {
-	case *leapmuxv1.TerminalEvent_StatusChange,
-		*leapmuxv1.TerminalEvent_Closed,
-		*leapmuxv1.TerminalEvent_Bell,
-		*leapmuxv1.TerminalEvent_Notification,
-		*leapmuxv1.TerminalEvent_TitleChanged,
-		*leapmuxv1.TerminalEvent_Progress:
-		return classNotify
-	case *leapmuxv1.TerminalEvent_Data:
-		return classContent
-	case *leapmuxv1.TerminalEvent_ScreenGeometry:
+	if _, ok := e.GetEvent().(*leapmuxv1.TerminalEvent_ScreenGeometry); ok {
 		return classGeometry
+	}
+	return classContent
+}
+
+func shouldBroadcastTerminalStatusOnFull(event *leapmuxv1.TerminalEvent) bool {
+	if event == nil {
+		return false
+	}
+	switch v := event.GetEvent().(type) {
+	case *leapmuxv1.TerminalEvent_Closed:
+		return v.Closed != nil
+	case *leapmuxv1.TerminalEvent_StatusChange:
+		st := v.StatusChange.GetStatus()
+		return st == leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED ||
+			st == leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED
 	default:
-		return classContent
+		return false
 	}
 }
 
-func modeIsFull(mode leapmuxv1.WatchMode) bool {
-	return mode == leapmuxv1.WatchMode_WATCH_MODE_FULL
+func terminalFactFromEvent(event *leapmuxv1.TerminalEvent) (semanticevents.TerminalFactInput, bool) {
+	if event == nil {
+		return semanticevents.TerminalFactInput{}, false
+	}
+	switch v := event.GetEvent().(type) {
+	case *leapmuxv1.TerminalEvent_StatusChange:
+		if v.StatusChange == nil || v.StatusChange.GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_UNSPECIFIED {
+			return semanticevents.TerminalFactInput{}, false
+		}
+		return semanticevents.TerminalFactInput{
+			Status: &semanticevents.TerminalStatusFact{
+				Status:       v.StatusChange.GetStatus(),
+				StartupError: v.StatusChange.GetStartupError(),
+			},
+		}, true
+	case *leapmuxv1.TerminalEvent_Closed:
+		if v.Closed == nil {
+			return semanticevents.TerminalFactInput{}, false
+		}
+		return semanticevents.TerminalFactInput{Exit: v.Closed}, true
+	default:
+		return semanticevents.TerminalFactInput{}, false
+	}
 }
 
-// broadcast sends resp to each subscription whose mode permits this event class.
+func agentFactFromContentEvent(event *leapmuxv1.AgentEvent) (semanticevents.AgentFactInput, bool) {
+	if event == nil || event.GetReplay() != nil {
+		return semanticevents.AgentFactInput{}, false
+	}
+	switch v := event.GetEvent().(type) {
+	case *leapmuxv1.AgentEvent_TodosChanged:
+		if v.TodosChanged == nil {
+			return semanticevents.AgentFactInput{}, false
+		}
+		return semanticevents.AgentFactInput{Todos: v.TodosChanged}, true
+	case *leapmuxv1.AgentEvent_BackgroundTasksChanged:
+		if v.BackgroundTasksChanged == nil {
+			return semanticevents.AgentFactInput{}, false
+		}
+		return semanticevents.AgentFactInput{BackgroundTasks: v.BackgroundTasksChanged}, true
+	default:
+		return semanticevents.AgentFactInput{}, false
+	}
+}
+
+// broadcast sends resp to each FULL subscription whose options permit this event class.
 // Content events skip the snapshot and serialization when no FULL subscription exists.
-// Callers use this shared mode check. Serialization runs lazily at most once per
-// variant (without reply_text and, when opted-in watchers exist, with reply_text on
-// a cloned message so resp is never mutated).
+// Serialization runs lazily at most once per variant (without reply_text and, when
+// opted-in watchers exist, with reply_text on a cloned message so resp is never mutated).
 func (r *watcherRegistry) broadcast(
 	entityID string,
 	resp *leapmuxv1.WatchEventsResponse,
 	class eventClass,
 	resolveReplyText func(*leapmuxv1.AgentChatMessage) *string,
 ) {
-	if class != classNotify && !r.hasFullWatcher(entityID) {
+	if !r.hasWatcher(entityID) {
 		return
 	}
 	watchers := r.snapshot(entityID)
@@ -329,7 +324,7 @@ func (r *watcherRegistry) broadcast(
 		dead             []registration
 	)
 	for _, w := range watchers {
-		if class != classNotify && !modeIsFull(w.mode) || class == classGeometry && !w.geometry {
+		if class == classGeometry && !w.geometry {
 			continue
 		}
 		var wire []byte
@@ -369,8 +364,6 @@ func (r *watcherRegistry) broadcast(
 				"entity_id", entityID, "channel_id", w.channelID, "error", sendErr)
 			continue
 		}
-		// SendStream reports the failure also. Keep expected disconnects at Debug to prevent repeated warnings for every open subscription.
-		// Failures on live connections remain warnings even though both cases retire the subscription.
 		slog.Log(context.Background(), sendFailureLevel(sendErr), "broadcast: SendStream failed",
 			"entity_id", entityID, "channel_id", w.channelID, "error", sendErr)
 		dead = append(dead, w)
@@ -381,7 +374,8 @@ func (r *watcherRegistry) broadcast(
 	}
 }
 
-// WatcherManager manages subscriptions for agent and terminal events.
+// WatcherManager manages FULL subscriptions for agent and terminal content streams
+// and serializes per-entity semantic event journal recording.
 type WatcherManager struct {
 	agents    *watcherRegistry
 	terminals *watcherRegistry
@@ -391,19 +385,19 @@ type WatcherManager struct {
 	ownerMu       sync.Mutex
 	channelOwners map[string]uint64 // channelID -> sessionID
 	nextSession   uint64
-	// agentEvents queues immutable events. Its lock protects no agent activity.
+	// agentEvents queues immutable FULL events and serializes semantic facts in per-agent order.
 	agentEvents      publicationQueues[*leapmuxv1.AgentEvent]
-	recordAgentFact  func(string, *leapmuxv1.AgentEvent)
+	recordAgentFact  func(string, semanticevents.AgentFactInput)
 	resolveReplyText func(*leapmuxv1.AgentChatMessage) *string
 	// terminalStatuses orders every status change and closed event of a terminal,
-	// live or replayed. Screen data and the other terminal events stay outside
-	// it: they go through BroadcastTerminalEvent.
+	// live or replayed. Screen data and geometry go through BroadcastTerminalEvent.
 	terminalStatuses   publicationQueues[terminalStatusItem]
-	recordTerminalFact func(string, *leapmuxv1.TerminalEvent)
+	recordTerminalFact func(string, semanticevents.TerminalFactInput)
 }
 
 // terminalStatusItem is one entry of a terminal's status queue. A live status has
-// no sink and reaches every watcher. A replayed status reaches only its sink.
+// no sink and reaches every FULL watcher when EXITED/STARTUP_FAILED/Closed.
+// A replayed status reaches only its sink.
 type terminalStatusItem struct {
 	event *leapmuxv1.TerminalEvent
 	sink  *replaySink
@@ -419,7 +413,7 @@ func NewWatcherManager() *WatcherManager {
 }
 
 // BeginSession claims the channel and clears its previous subscriptions atomically.
-// Clearing the previous FULL modes makes the new session replay its subscribed entities.
+// Clearing the previous subscriptions makes the new session replay its subscribed entities.
 func (m *WatcherManager) BeginSession(channelID string) uint64 {
 	m.ownerMu.Lock()
 	defer m.ownerMu.Unlock()
@@ -469,19 +463,14 @@ func (m *WatcherManager) SetTerminalWatchesForSession(channelID string, sessionI
 	m.terminals.setWatches(channelID, entries, sender)
 }
 
-// AgentModesForChannel returns the current agent watch modes for channelID.
-func (m *WatcherManager) AgentModesForChannel(channelID string) map[string]leapmuxv1.WatchMode {
+// AgentWatchesForChannel returns the current FULL agent interests for channelID.
+func (m *WatcherManager) AgentWatchesForChannel(channelID string) map[string]watchEntry {
 	m.agents.mu.RLock()
-	entries := m.agents.entriesForChannelLocked(channelID)
-	m.agents.mu.RUnlock()
-	out := make(map[string]leapmuxv1.WatchMode, len(entries))
-	for entityID, entry := range entries {
-		out[entityID] = entry.mode
-	}
-	return out
+	defer m.agents.mu.RUnlock()
+	return m.agents.entriesForChannelLocked(channelID)
 }
 
-// TerminalWatchesForChannel returns the current terminal interests.
+// TerminalWatchesForChannel returns the current FULL terminal interests.
 func (m *WatcherManager) TerminalWatchesForChannel(channelID string) map[string]watchEntry {
 	m.terminals.mu.RLock()
 	defer m.terminals.mu.RUnlock()
@@ -510,13 +499,42 @@ func (m *WatcherManager) UnwatchSession(channelID string, sessionID uint64) {
 	m.terminals.unwatchAll(channelID)
 }
 
-// BroadcastAgentEvent sends an AgentEvent to all watchers of the given agent.
+// BroadcastAgentEvent sends a FULL content AgentEvent to all watchers of agentID.
 func (m *WatcherManager) BroadcastAgentEvent(agentID string, event *leapmuxv1.AgentEvent) {
 	m.EnqueueAgentEvent(agentID, event)
 	m.DrainAgentEvents(agentID)
 }
 
-// EnqueueAgentEvent copies one event without calling a watcher.
+// RecordAgentFact records one semantic agent fact under agentID's publication
+// queue lock so journal ordering matches every other agent publication, without
+// appending a queue item, claiming queue draining, or sending a frame on WatchEvents.
+func (m *WatcherManager) RecordAgentFact(agentID string, fact semanticevents.AgentFactInput) {
+	if m.recordAgentFact == nil {
+		return
+	}
+	m.agentEvents.run(func() {
+		m.recordAgentFact(agentID, fact)
+	})
+}
+
+// EnqueueAgentEventAndFact atomically records a semantic fact and queues a FULL
+// WatchEvents content event in the same per-agent publication step.
+func (m *WatcherManager) EnqueueAgentEventAndFact(agentID string, event *leapmuxv1.AgentEvent, fact semanticevents.AgentFactInput) {
+	if event == nil {
+		m.RecordAgentFact(agentID, fact)
+		return
+	}
+	snapshot := proto.Clone(event).(*leapmuxv1.AgentEvent)
+	m.agentEvents.enqueue(agentID, func() *leapmuxv1.AgentEvent {
+		if m.recordAgentFact != nil {
+			m.recordAgentFact(agentID, fact)
+		}
+		return snapshot
+	})
+}
+
+// EnqueueAgentEvent copies one content event without calling a watcher.
+// TodosChanged and BackgroundTasksChanged also record their semantic facts.
 func (m *WatcherManager) EnqueueAgentEvent(agentID string, event *leapmuxv1.AgentEvent) {
 	m.enqueueAgentEvent(agentID, event, true)
 }
@@ -533,54 +551,57 @@ func (m *WatcherManager) enqueueAgentEvent(agentID string, event *leapmuxv1.Agen
 	}
 	snapshot := proto.Clone(event).(*leapmuxv1.AgentEvent)
 	m.agentEvents.enqueue(agentID, func() *leapmuxv1.AgentEvent {
-		if recordFact && m.recordAgentFact != nil && agentEventClass(snapshot) == classNotify {
-			m.recordAgentFact(agentID, snapshot)
+		if recordFact && m.recordAgentFact != nil {
+			if fact, ok := agentFactFromContentEvent(snapshot); ok {
+				m.recordAgentFact(agentID, fact)
+			}
 		}
 		return snapshot
 	})
 }
 
-// DrainAgentEvents sends queued events outside every publication lock.
+// DrainAgentEvents sends queued FULL content events outside every publication lock.
 // A concurrent or reentrant caller returns while the current drainer continues.
 func (m *WatcherManager) DrainAgentEvents(agentID string) {
 	m.agentEvents.drain(agentID, func(event *leapmuxv1.AgentEvent) {
 		m.agents.broadcast(agentID, &leapmuxv1.WatchEventsResponse{
 			Event: &leapmuxv1.WatchEventsResponse_AgentEvent{AgentEvent: event},
-		}, agentEventClass(event), m.resolveReplyText)
+		}, classContent, m.resolveReplyText)
 	})
 }
 
-// PublishTerminalStatus sends a terminal's status change or its closed event to
-// every watcher, after each status that entered the queue before it.
-//
-// A caller that finds another goroutine draining this terminal returns at once.
-// A caller that finds no drainer drains the queue itself. It then waits for a
-// stalled client, and it also delivers each status that enters the queue
-// meanwhile. The startup goroutine and the shell's exit handler parked the same
-// way when they broadcast directly.
+// RecordTerminalFact records one semantic terminal fact directly in the event
+// journal (used for Bell, Notification, Title, Progress, and shutdown-notified Exit).
+func (m *WatcherManager) RecordTerminalFact(terminalID string, input semanticevents.TerminalFactInput) {
+	if m.recordTerminalFact != nil {
+		m.recordTerminalFact(terminalID, input)
+	}
+}
+
+// PublishTerminalStatus records a terminal status or closed event in the semantic
+// journal and sends in-band Closed / EXITED / STARTUP_FAILED events to FULL watchers.
 func (m *WatcherManager) PublishTerminalStatus(terminalID string, event *leapmuxv1.TerminalEvent) {
 	m.PublishDerivedTerminalStatus(terminalID, func() *leapmuxv1.TerminalEvent { return event })
 }
 
-// PublishDerivedTerminalStatus sends the status that derive states to every
-// watcher, and waits as PublishTerminalStatus does.
-//
-// derive runs inside the queue's lock, so the status and its place in the queue
-// are one step. An emitter that changes what derive reads BEFORE it publishes
-// therefore lands behind this status, or derive sees the change.
+// PublishDerivedTerminalStatus evaluates derive under the per-terminal queue lock,
+// records its semantic fact unconditionally, and delivers EXITED / STARTUP_FAILED /
+// Closed events in-band on FULL WatchEvents streams.
 func (m *WatcherManager) PublishDerivedTerminalStatus(terminalID string, derive func() *leapmuxv1.TerminalEvent) {
 	m.terminalStatuses.enqueue(terminalID, func() terminalStatusItem {
 		event := derive()
 		if m.recordTerminalFact != nil {
-			m.recordTerminalFact(terminalID, event)
+			if fact, ok := terminalFactFromEvent(event); ok {
+				m.recordTerminalFact(terminalID, fact)
+			}
 		}
 		return terminalStatusItem{event: event}
 	})
 	m.drainTerminalStatuses(terminalID)
 }
 
-// PublishTerminalStatusSnapshot sends a state reminder to existing watchers.
-// A reminder has no new occurrence to record in event history.
+// PublishTerminalStatusSnapshot sends a state reminder to existing FULL watchers
+// without recording a new semantic journal fact.
 func (m *WatcherManager) PublishTerminalStatusSnapshot(terminalID string, event *leapmuxv1.TerminalEvent) {
 	m.terminalStatuses.enqueue(terminalID, func() terminalStatusItem {
 		return terminalStatusItem{event: event}
@@ -590,26 +611,6 @@ func (m *WatcherManager) PublishTerminalStatusSnapshot(terminalID string, event 
 
 // ReplayTerminalStatus queues the status that derive states for one subscriber,
 // and returns before the send.
-//
-// derive runs inside the queue's lock, so the status and its place in the queue
-// are one step. A live status that derive did not see enters the queue behind
-// this one, and every subscriber receives the two in that order.
-//
-// The drain runs on a goroutine of its own, because a live status can enter the
-// queue during this replay. A drain on the caller's goroutine would deliver that
-// status too, and a stalled writer of ANOTHER watcher would then hold the rest of
-// this session's replay.
-//
-// The status therefore can follow the rest of this replay on the wire. No client
-// depends on that order, because a replay's frames for different entities are
-// independent, and this terminal's screen data precedes the call.
-//
-// The goroutine needs nothing that ends with the replay. The sink holds the
-// stream's writer, which outlives the replay, and a send through it reads no
-// field that the session changes. onRetire is safe on any goroutine, because it
-// removes only the subscriptions of the session that it belongs to. The goroutine
-// ends when the queue runs empty. A send that parks returns when its connection
-// ends, and every later send of that connection fails at once.
 func (m *WatcherManager) ReplayTerminalStatus(terminalID string, sink *replaySink, derive func() *leapmuxv1.TerminalEvent) {
 	m.terminalStatuses.enqueue(terminalID, func() terminalStatusItem {
 		return terminalStatusItem{event: derive(), sink: sink}
@@ -619,6 +620,9 @@ func (m *WatcherManager) ReplayTerminalStatus(terminalID string, sink *replaySin
 
 func (m *WatcherManager) drainTerminalStatuses(terminalID string) {
 	m.terminalStatuses.drain(terminalID, func(item terminalStatusItem) {
+		if !shouldBroadcastTerminalStatusOnFull(item.event) {
+			return
+		}
 		resp := &leapmuxv1.WatchEventsResponse{
 			Event: &leapmuxv1.WatchEventsResponse_TerminalEvent{TerminalEvent: item.event},
 		}
@@ -626,18 +630,17 @@ func (m *WatcherManager) drainTerminalStatuses(terminalID string) {
 			item.sink.send(resp)
 			return
 		}
-		m.terminals.broadcast(terminalID, resp, terminalEventClass(item.event), nil)
+		m.terminals.broadcast(terminalID, resp, classContent, nil)
 	})
 }
 
-// BroadcastTerminalEvent sends a TerminalEvent to all watchers of the given
-// terminal. A status change or a closed event goes through PublishTerminalStatus
-// instead, so that it keeps its order against the replay of a new subscriber.
+// BroadcastTerminalEvent sends a FULL content TerminalEvent (TerminalData or
+// TerminalScreenGeometry) to watchers of terminalID.
 func (m *WatcherManager) BroadcastTerminalEvent(terminalID string, event *leapmuxv1.TerminalEvent) {
-	class := terminalEventClass(event)
-	if class == classNotify && m.recordTerminalFact != nil {
-		m.recordTerminalFact(terminalID, event)
+	if event == nil {
+		return
 	}
+	class := terminalEventClass(event)
 	m.terminals.broadcast(terminalID, &leapmuxv1.WatchEventsResponse{
 		Event: &leapmuxv1.WatchEventsResponse_TerminalEvent{
 			TerminalEvent: event,

@@ -14,7 +14,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
@@ -40,14 +39,14 @@ type bulkCloseGuardOptions struct {
 // tab that it has permission and control to close. FailedPrecondition or
 // PermissionDenied from CheckBrowserClose are refusals, not probe failures
 // that --allow-busy overrides.
-func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, allowBusy, keep bool) (bulkTabCloseReview, error) {
-	return guardBulkCloseTabsWithOptions(printer, cc, tabs, bulkCloseGuardOptions{
+func guardBulkCloseTabs(printer *cli.Printer, lc *layoutCall, tabs []layoutTabRef, allowBusy, keep bool) (bulkTabCloseReview, error) {
+	return guardBulkCloseTabsWithOptions(printer, lc, tabs, bulkCloseGuardOptions{
 		allowBusy: allowBusy,
 		keep:      keep,
 	})
 }
 
-func guardBulkCloseTabsWithOptions(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, opts bulkCloseGuardOptions) (bulkTabCloseReview, error) {
+func guardBulkCloseTabsWithOptions(printer *cli.Printer, lc *layoutCall, tabs []layoutTabRef, opts bulkCloseGuardOptions) (bulkTabCloseReview, error) {
 	if len(tabs) == 0 {
 		return bulkTabCloseReview{}, nil
 	}
@@ -55,10 +54,10 @@ func guardBulkCloseTabsWithOptions(printer *cli.Printer, cc *crdtCall, tabs []cr
 	// library) have no process, checkout, or Worker close guard. Keep them in
 	// the caller's canonical close batch without contacting their Workers for
 	// busy/dirty probes.
-	probeTabs := slices.DeleteFunc(slices.Clone(tabs), func(tab crdt.TabRef) bool {
+	probeTabs := slices.DeleteFunc(slices.Clone(tabs), func(tab layoutTabRef) bool {
 		return !tabcreation.TabTypeParticipatesInGit(tab.TabType)
 	})
-	byWorker, order, workerless := groupTabsByWorker(probeTabs, cc.bs.State)
+	byWorker, order, workerless := groupTabsByWorker(probeTabs, lc.bs.State)
 
 	var probeErrors []error
 	for _, t := range workerless {
@@ -83,7 +82,7 @@ func guardBulkCloseTabsWithOptions(printer *cli.Printer, cc *crdtCall, tabs []cr
 			}
 		}
 		g.Go(func() error {
-			chanErr := withBestEffortWorkerChannel(cc.ctx, cc.c, workerID, func(w workerCall) error {
+			chanErr := withBestEffortWorkerChannel(lc.ctx, lc.c, workerID, func(w workerCall) error {
 				if w.openErr != nil {
 					return w.openErr
 				}
@@ -91,18 +90,18 @@ func guardBulkCloseTabsWithOptions(printer *cli.Printer, cc *crdtCall, tabs []cr
 				var busyErr, reviewErr, browserCloseErr error
 				var wg errgroup.Group
 				wg.Go(func() error {
-					result.busy, busyErr = inspectTabsBusyOnChannel(cc.ctx, w, refs)
+					result.busy, busyErr = inspectTabsBusyOnChannel(lc.ctx, w, refs)
 					return nil
 				})
 				if !opts.skipGitInspect {
 					wg.Go(func() error {
-						result.review, reviewErr = inspectTabsCloseOnChannel(cc.ctx, w, refs)
+						result.review, reviewErr = inspectTabsCloseOnChannel(lc.ctx, w, refs)
 						return nil
 					})
 				}
 				if len(browserTabIDs) > 0 {
 					wg.Go(func() error {
-						browserCloseErr = checkBrowserCloseOnChannel(cc.ctx, w, browserTabIDs)
+						browserCloseErr = checkBrowserCloseOnChannel(lc.ctx, w, browserTabIDs)
 						return nil
 					})
 				}
@@ -209,11 +208,11 @@ func checkoutLabel(checkout *leapmuxv1.TabCloseCheckoutReview) string {
 // inspectTabsCloseOnChannel calls WorkerGitService.InspectTabsClose over an
 // already-open Worker channel for all tabs in refs without preparing reviewed
 // checkout actions.
-func inspectTabsCloseOnChannel(ctx context.Context, w workerCall, refs []crdt.TabRef) (*leapmuxv1.InspectTabsCloseResponse, error) {
+func inspectTabsCloseOnChannel(ctx context.Context, w workerCall, refs []layoutTabRef) (*leapmuxv1.InspectTabsCloseResponse, error) {
 	return inspectTabsCloseWithOptions(ctx, w, refs, false)
 }
 
-func inspectTabsCloseWithOptions(ctx context.Context, w workerCall, refs []crdt.TabRef, prepareCheckoutActions bool) (*leapmuxv1.InspectTabsCloseResponse, error) {
+func inspectTabsCloseWithOptions(ctx context.Context, w workerCall, refs []layoutTabRef, prepareCheckoutActions bool) (*leapmuxv1.InspectTabsCloseResponse, error) {
 	idents := make([]*leapmuxv1.TabIdent, 0, len(refs))
 	for _, ref := range refs {
 		if !tabcreation.TabTypeParticipatesInGit(ref.TabType) {

@@ -25,7 +25,6 @@ import (
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -909,13 +908,13 @@ func TestGuardBulkCloseSkipsOfflineArtifactViewer(t *testing.T) {
 	const libraryID = "artifacts-library"
 	state := newStateBuilder().
 		tabOnWorker(viewerID, "tile", fullTestID("offline-worker"), leapmuxv1.TabType_TAB_TYPE_ARTIFACT).
-		tabOnWorker(libraryID, "tile", fullTestID("offline-worker"), leapmuxv1.TabType_TAB_TYPE_ARTIFACTS).st
-	cc := &crdtCall{ctx: t.Context(), c: client, bs: &CRDTBootstrap{State: state}}
-	refs := []crdt.TabRef{
+		tabOnWorker(libraryID, "tile", fullTestID("offline-worker"), leapmuxv1.TabType_TAB_TYPE_ARTIFACTS).indexed()
+	lc := &layoutCall{ctx: t.Context(), c: client, bs: &LayoutBootstrap{State: state}}
+	refs := []layoutTabRef{
 		{TabID: viewerID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT},
 		{TabID: libraryID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS},
 	}
-	_, err = guardBulkCloseTabs(nil, cc, refs, false, true)
+	_, err = guardBulkCloseTabs(nil, lc, refs, false, true)
 	require.NoError(t, err)
 }
 

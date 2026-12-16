@@ -3,11 +3,13 @@ import type { WorkerTrustScope } from './AuthContext'
 import type { SettingQuakeOrientation } from '~/generated/contracts/user-settings'
 import type { SettingDescriptor, SettingValue } from '~/generated/proto/leapmux/v1/settings_pb'
 import type { BrowserPreferences, BrowserPrefValue, EnterKeyMode, TerminalRendererPreference } from '~/lib/browserPreferences'
-import type { StorageAccount, SyncLocalKey } from '~/lib/browserStorage'
+import type { StorageAccount } from '~/lib/browserStorage'
 import type { UserKeybindingOverride } from '~/lib/shortcuts/types'
+import type { SyncDispatchOutcome } from '~/lib/sync/syncEngine'
 import type { TerminalThemeValue, ThemeValue } from '~/styles/themes'
-import { batch, createEffect, createSignal, onCleanup, onMount, useContext } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, useContext } from 'solid-js'
 import { userClient } from '~/api/clients'
+import { showWarnToast } from '~/components/common/Toast'
 import {
   START_MINIMIZED_MINIMIZED,
   START_MINIMIZED_WINDOW,
@@ -19,16 +21,23 @@ import {
 import {
   SETTING_DIFF_VIEW_DEFAULT,
   SETTING_DIFF_VIEW_VALUES,
+  SETTING_DIRECTORY_PICKER_SHOW_HIDDEN_DEFAULT,
+  SETTING_EXPAND_AGENT_THOUGHTS_DEFAULT,
   SETTING_KEY_DEBUG_LOGGING,
   SETTING_KEY_DIFF_VIEW,
+  SETTING_KEY_DIRECTORY_PICKER_SHOW_HIDDEN,
+  SETTING_KEY_EXPAND_AGENT_THOUGHTS,
   SETTING_KEY_KEYBINDINGS,
   SETTING_KEY_MONO_FONTS,
   SETTING_KEY_QUAKE_ANIMATION_MS,
   SETTING_KEY_QUAKE_BACKGROUND_OPACITY,
   SETTING_KEY_QUAKE_ORIENTATION,
   SETTING_KEY_QUAKE_SIZE_PERCENT,
+  SETTING_KEY_SHOW_COMPOSER_STATUS_BAR,
+  SETTING_KEY_SHOW_HIDDEN_MESSAGES,
   SETTING_KEY_START_MINIMIZED,
   SETTING_KEY_START_ON_LOGIN,
+  SETTING_KEY_STEER_ON_SEND,
   SETTING_KEY_SYNTAX_THEME,
   SETTING_KEY_TERMINAL_FONT_SIZE,
   SETTING_KEY_TERMINAL_THEME,
@@ -50,6 +59,9 @@ import {
   SETTING_QUAKE_SIZE_PERCENT_DEFAULT,
   SETTING_QUAKE_SIZE_PERCENT_MAX,
   SETTING_QUAKE_SIZE_PERCENT_MIN,
+  SETTING_SHOW_COMPOSER_STATUS_BAR_DEFAULT,
+  SETTING_SHOW_HIDDEN_MESSAGES_DEFAULT,
+  SETTING_STEER_ON_SEND_DEFAULT,
   SETTING_TERMINAL_FONT_SIZE_DECIMAL_PLACES,
   SETTING_TERMINAL_FONT_SIZE_DEFAULT,
   SETTING_TERMINAL_FONT_SIZE_MAX,
@@ -59,7 +71,7 @@ import {
 } from '~/generated/contracts/user-settings'
 import { NAME_BYTE_LIMIT } from '~/generated/contracts/validate'
 import { batchBrowserPrefWrites, loadBrowserPrefs, updateBrowserPref } from '~/lib/browserPreferences'
-import { hasStorageAccount, KEY_BROWSER_PREFS, KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN, KEY_PREFERRED_EXTERNAL_APP, localStorageGet, localStorageRemove, localStorageSet, onStorageAccountChange, onStorageChanged, storedKeyFor } from '~/lib/browserStorage'
+import { hasStorageAccount, KEY_BROWSER_PREFS, KEY_PREFERRED_EXTERNAL_APP, localStorageGet, localStorageRemove, localStorageSet, onStorageAccountChange, onStorageChanged, storageAccountId, storedKeyFor } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
 import { formatErrorMessage } from '~/lib/errors'
 import { buildFontFamily, DEFAULT_MONO_FONT_FAMILY } from '~/lib/fontStack'
@@ -67,6 +79,9 @@ import { createKeyedQueue } from '~/lib/keyedQueue'
 import { createKeyedSeq } from '~/lib/keyedSeq'
 import { createLogger, setDebugEnabled } from '~/lib/logger'
 import { parseSettingJson } from '~/lib/settingJson'
+import { subscribeUserSettingsPush } from '~/lib/sync/accountStateBus'
+import { classifySyncRpcError } from '~/lib/sync/errorClassification'
+import { createSyncEngine } from '~/lib/sync/syncEngine'
 import { getTerminalRendererPreference } from '~/lib/terminal'
 import { applyTheme, DEFAULT_SYNTAX_THEME_VALUE, DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from '~/lib/themeStore'
 import { sanitizeName } from '~/lib/validate'
@@ -150,12 +165,12 @@ export interface PreferencesState {
   startOnLogin: () => boolean
   /** Resolved window state for a login launch (desktop app only). */
   startMinimized: () => StartMinimizedPreference
-  /** Whether thinking/reasoning bubbles should start expanded. */
+  /** Resolved preference for starting thinking/reasoning bubbles expanded. */
   expandAgentThoughts: () => boolean
-  setExpandAgentThoughts: (value: boolean) => void
-  /** Whether hidden messages are shown in the chat view (developer feature). */
+  setExpandAgentThoughts: (value: boolean) => Promise<void>
+  /** Resolved preference for showing hidden messages in the chat view (developer feature). */
   showHiddenMessages: () => boolean
-  setShowHiddenMessages: (value: boolean) => void
+  setShowHiddenMessages: (value: boolean) => Promise<void>
   /**
    * Whether to reveal the saved file in the OS file manager after a
    * successful download (desktop only).
@@ -166,17 +181,17 @@ export interface PreferencesState {
   enterKeyMode: () => EnterKeyMode
   setEnterKeyMode: (value: EnterKeyMode | null) => void
   /**
-   * Whether the composer status bar (branch/model/effort/mode +
-   * rate-limit/context chips) is shown beneath the input box. Default on.
+   * Resolved preference for showing the composer status bar
+   * (branch/model/effort/mode + rate-limit/context chips) beneath the input box. Default on.
    */
   showComposerStatusBar: () => boolean
-  setShowComposerStatusBar: (value: boolean) => void
+  setShowComposerStatusBar: (value: boolean) => Promise<void>
   /**
-   * Whether the composer's primary send chord also steers the message into a
-   * running turn ("Send and steer"). Default on.
+   * Resolved preference for whether the composer's primary send chord also
+   * steers the message into a running turn ("Send and steer"). Default on.
    */
   steerOnSend: () => boolean
-  setSteerOnSend: (value: boolean) => void
+  setSteerOnSend: (value: boolean) => Promise<void>
   /** Custom keybinding overrides (account-level, stored in Hub DB). */
   customKeybindings: () => UserKeybindingOverride[]
   setCustomKeybindings: (value: UserKeybindingOverride[]) => Promise<void>
@@ -188,9 +203,9 @@ export interface PreferencesState {
   /** Preferred external application id (browser-only, desktop). */
   preferredExternalAppId: () => string | undefined
   setPreferredExternalAppId: (id: string | undefined) => void
-  /** Whether the directory picker shows hidden files (browser-only, default on). */
+  /** Resolved preference for showing hidden files in the directory picker (default on). */
   directoryPickerShowHidden: () => boolean
-  setDirectoryPickerShowHidden: (value: boolean) => void
+  setDirectoryPickerShowHidden: (value: boolean) => Promise<void>
 
   /**
    * Browser-level desktop notifications (default off): terminal OSC alerts,
@@ -235,6 +250,11 @@ export interface PreferencesState {
     trayOnMinimize: DualPreference<TrayOnMinimizePreference>
     startOnLogin: DualPreference<boolean>
     startMinimized: DualPreference<StartMinimizedPreference>
+    expandAgentThoughts: DualPreference<boolean>
+    showHiddenMessages: DualPreference<boolean>
+    steerOnSend: DualPreference<boolean>
+    showComposerStatusBar: DualPreference<boolean>
+    directoryPickerShowHidden: DualPreference<boolean>
   }
 
   /** Which account keys carry a stored (customized) value, by proto key. */
@@ -431,18 +451,8 @@ interface AccountSetting<T> {
   customized: Accessor<boolean>
   /** Remove the stored value, returning this key to its built-in default. */
   reset: () => Promise<void>
-  /** Record a valid effective value from the hub. */
-  confirm: (raw: unknown, customized: boolean) => boolean
-  /** Display the last value and customization flag the hub confirmed. */
-  showConfirmed: () => void
-  /**
-   * Return the account signal to its built-in default, with no hub call.
-   *
-   * For a page that has no account to answer for. `reset` is the other
-   * direction: it asks the hub to REMOVE the stored value, which needs a
-   * signed-in session that a signed-out page does not have.
-   */
-  clear: () => void
+  /** Parse one wire JSON value for this key, or return undefined to refuse it. */
+  parse: (raw: unknown) => T | undefined
 }
 
 /**
@@ -512,6 +522,57 @@ interface DualSettingOptions<T> extends AccountSettingOptions<T> {
   onBrowserWrite?: (resolved: T) => void
 }
 
+interface AccountSettingEntry {
+  readonly value: unknown
+  readonly customized: boolean
+}
+
+type AccountSettingsMap = ReadonlyMap<string, AccountSettingEntry>
+
+interface CapturedAccount {
+  readonly scope: WorkerTrustScope | undefined
+  readonly expectedUserId: string | undefined
+  readonly current: () => boolean
+}
+
+type PrefsSyncCmd
+  = | {
+    readonly kind: 'update'
+    readonly key: string
+    readonly partialJson: string
+    readonly hasOptimisticValue: boolean
+    readonly optimisticValue?: unknown
+    readonly holdEntry?: AccountSettingEntry | undefined
+    readonly account: CapturedAccount
+  }
+  | {
+    readonly kind: 'reset'
+    readonly key: string
+    readonly account: CapturedAccount
+  }
+
+function reducePrefsState(state: AccountSettingsMap, cmd: PrefsSyncCmd): AccountSettingsMap {
+  if (cmd.kind !== 'update')
+    return state
+  const next = new Map(state)
+  if (cmd.hasOptimisticValue) {
+    const prev = state.get(cmd.key)
+    next.set(cmd.key, {
+      value: cmd.optimisticValue,
+      customized: prev?.customized ?? false,
+    })
+    return next
+  }
+  // Non-optimistic updateUserSetting: hold the displayed entry that was in
+  // force when this command was issued so an earlier write's reply cannot
+  // flash a superseded value while this newer write is still in flight.
+  if (cmd.holdEntry !== undefined)
+    next.set(cmd.key, cmd.holdEntry)
+  else
+    next.delete(cmd.key)
+  return next
+}
+
 // A confirmed account can outlive this provider when the app remounts after
 // an error. Keep its in-flight mutations ordered across that remount.
 const accountWriteQueue = createKeyedQueue()
@@ -523,11 +584,8 @@ const accountWrites = new Map<StorageAccount, Set<{
 export const PreferencesProvider: ParentComponent = (props) => {
   const auth = useOptionalAuth()
   let accountEpoch = 0
-  onCleanup(() => {
-    accountEpoch++
-  })
 
-  function captureAccount() {
+  function captureAccount(): CapturedAccount {
     const epoch = accountEpoch
     const scope = auth?.workerTrustScope()
     return {
@@ -538,8 +596,10 @@ export const PreferencesProvider: ParentComponent = (props) => {
     }
   }
 
-  /** Which account keys carry a stored value, by proto key. */
-  const [accountCustomized, setAccountCustomized] = createSignal<Record<string, boolean>>({})
+  const activeAccountKey = (): string | null =>
+    auth !== undefined
+      ? auth.storageAccount()
+      : storageAccountId()
 
   /**
    * Every device-tier signal, and how it re-reads and re-applies itself.
@@ -554,13 +614,13 @@ export const PreferencesProvider: ParentComponent = (props) => {
    * following another tab and returning to the defaults are three passes over
    * the same set, and a second array is a set a signal can be missing from: the
    * cross-tab pass covered the dual settings alone, so a diff view or an
-   * Enter-key mode changed next door did not follow, and neither did the two
-   * preferences that live in a key of their own.
+   * Enter-key mode changed next door did not follow, and neither did the
+   * preference that lives in a key of its own.
    */
   interface DeviceTierEntry {
     /**
      * The LOGICAL storage name a write to this signal changes. Most share the
-     * consolidated document; two have a key of their own.
+     * consolidated document; one has a key of its own.
      */
     storageName: string
     /**
@@ -634,53 +694,9 @@ export const PreferencesProvider: ParentComponent = (props) => {
     return [value, set] as const
   }
 
-  /**
-   * One browser-only boolean that lives in its OWN storage key.
-   *
-   * Its sibling above holds the same two rules for a field of the
-   * consolidated document, and the rules are what matter. Store only the
-   * value that DIFFERS from the default, so the default at its sentinel is
-   * a DELETED key: storing `true` for a default-on preference is an
-   * override in the opposite direction, and it stops a changed default
-   * from reaching the browsers that never touched it. Read the key back
-   * through a type test, because the stored document is editable by hand
-   * and survives a downgrade: an accessor that returned the string
-   * `"true"` read as truthy everywhere except the toggle bound to it,
-   * which compares against `true` and rendered OFF.
-   */
-  function createOwnKeyToggle(storageKey: SyncLocalKey, defaultOn: boolean) {
-    const [value, setSignal] = createSignal(defaultOn)
-    deviceTier.push({
-      storageName: storageKey,
-      // Reads its OWN key rather than the consolidated document, so it ignores
-      // the argument the other entries use -- except for the null, which means
-      // there is no account whose key it may read.
-      seed: (prefs) => {
-        const stored = prefs === null
-          ? undefined
-          : localStorageGet<unknown>(storageKey)
-        setSignal(typeof stored === 'boolean'
-          ? stored
-          : defaultOn)
-      },
-    })
-    const set = (next: boolean) => {
-      setSignal(next)
-      if (next === defaultOn)
-        localStorageRemove(storageKey)
-      else
-        localStorageSet(storageKey, next)
-    }
-    return [value, set] as const
-  }
-
   // --- Browser-only preferences ---
-  const [expandAgentThoughts, setExpandAgentThoughts] = createBrowserToggle('expandAgentThoughts', true)
-  const [showHiddenMessages, setShowHiddenMessages] = createBrowserToggle('showHiddenMessages', false)
   const [revealAfterDownload, setRevealAfterDownload] = createBrowserToggle('revealAfterDownload', true)
   const [desktopNotifications, setDesktopNotifications] = createBrowserToggle('desktopNotifications', false)
-  const [showComposerStatusBar, setShowComposerStatusBar] = createBrowserToggle('showComposerStatusBar', true)
-  const [steerOnSend, setSteerOnSend] = createBrowserToggle('steerOnSend', true)
 
   // A stored value is UNTRUSTED. `localStorageGet` casts rather than
   // checks, and the document it reads is editable by hand and outlives the
@@ -731,9 +747,6 @@ export const PreferencesProvider: ParentComponent = (props) => {
       localStorageSet(KEY_PREFERRED_EXTERNAL_APP, id)
   }
 
-  const [directoryPickerShowHidden, setDirectoryPickerShowHidden]
-    = createOwnKeyToggle(KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN, true)
-
   /**
    * The most recent account-settings load failure, or null.
    *
@@ -755,9 +768,131 @@ export const PreferencesProvider: ParentComponent = (props) => {
 
   const issuedWrites = createKeyedSeq()
   const acceptedWrites = createKeyedSeq()
+  let settingsPushEpoch = 0
   const loadSeq = createKeyedSeq()
-  const pendingWrites = new Map<string, number>()
-  const standaloneWriteQueue = createKeyedQueue()
+  const lastRawValues = new Map<string, { effectiveJson: string, customized: boolean }>()
+
+  const prefsEngine = createSyncEngine<AccountSettingsMap, PrefsSyncCmd, SettingValue | undefined>({
+    lane: 'prefs',
+    initialState: new Map(),
+    reducer: reducePrefsState,
+    classifyError: classifySyncRpcError,
+    applyCommittedValue: (prev, cmd, value) => {
+      if (value === undefined) {
+        if (cmd.kind === 'update' && cmd.hasOptimisticValue) {
+          // The RPC committed without returning a SettingValue payload: keep
+          // the optimistic value as the baseline and clear any cached raw JSON
+          // so a later WS delta carrying the previous value is not skipped.
+          lastRawValues.delete(cmd.key)
+          return reducePrefsState(prev, cmd)
+        }
+        return prev
+      }
+      const parsed = parseAccountValue(cmd.key, value)
+      if (parsed === undefined)
+        return prev
+      lastRawValues.set(cmd.key, { effectiveJson: value.effectiveJson, customized: value.customized })
+      const next = new Map(prev)
+      next.set(cmd.key, parsed)
+      return next
+    },
+    send: async (entries) => {
+      const outcomes: SyncDispatchOutcome<SettingValue | undefined>[] = []
+      for (const entry of entries) {
+        const { cmd } = entry
+        if (!cmd.account.current()) {
+          outcomes.push({
+            kind: 'unknown',
+            reason: new Error('Account changed'),
+          })
+          continue
+        }
+
+        const storageAccount = cmd.account.scope?.storageAccount
+        const runRpc = async (): Promise<SettingValue | undefined> => {
+          // The request may have waited behind an old session's write across remount.
+          if (!cmd.account.current())
+            return undefined
+          const identity = cmd.account.expectedUserId === undefined
+            ? {}
+            : { expectedUserId: cmd.account.expectedUserId }
+          if (cmd.kind === 'update') {
+            const resp = await userClient.updateUserSetting({
+              key: cmd.key,
+              partialJson: cmd.partialJson,
+              clientId: entry.clientId,
+              clientSeq: BigInt(entry.clientSeq),
+              ...identity,
+            })
+            return resp.value
+          }
+          const resp = await userClient.resetUserSetting({
+            key: cmd.key,
+            clientId: entry.clientId,
+            clientSeq: BigInt(entry.clientSeq),
+            ...identity,
+          })
+          return resp.value
+        }
+
+        const rpcPromise = storageAccount == null
+          ? runRpc()
+          : accountWriteQueue.run(storageAccount, runRpc)
+
+        if (cmd.account.scope !== undefined && storageAccount != null) {
+          const writes = accountWrites.get(storageAccount) ?? new Set()
+          const tracked = { scope: cmd.account.scope, settled: rpcPromise }
+          writes.add(tracked)
+          accountWrites.set(storageAccount, writes)
+          const release = () => {
+            writes.delete(tracked)
+            if (writes.size === 0)
+              accountWrites.delete(storageAccount)
+          }
+          void rpcPromise.then(release, release)
+        }
+
+        try {
+          const value = await rpcPromise
+          if (!cmd.account.current()) {
+            outcomes.push({
+              kind: 'unknown',
+              reason: new Error('Account changed'),
+            })
+            continue
+          }
+          // Even a response superseded on screen is the state to restore if
+          // the newer request fails. Record it before dispatching that request.
+          acceptedWrites.next(cmd.key)
+          outcomes.push({ kind: 'committed', value, ackedClientSeq: entry.clientSeq })
+        }
+        catch (err) {
+          const kind = classifySyncRpcError(err)
+          outcomes.push(
+            kind === 'rejected'
+              ? { kind: 'rejected', reason: err }
+              : { kind: 'unknown', reason: err },
+          )
+        }
+      }
+      return outcomes
+    },
+  })
+
+  onCleanup(() => {
+    accountEpoch++
+    prefsEngine.reset(new Map())
+    prefsEngine.dispose()
+  })
+
+  /** Which account keys carry a stored value, by proto key. */
+  const accountCustomized = createMemo<Record<string, boolean>>(() => {
+    const result: Record<string, boolean> = {}
+    for (const [key, entry] of prefsEngine.speculative()) {
+      result[key] = entry.customized
+    }
+    return result
+  })
 
   const reload = async () => {
     const account = captureAccount()
@@ -782,6 +917,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
 
     const issuedAt = issuedWrites.snapshot()
     const acceptedAt = acceptedWrites.snapshot()
+    const pushEpochAtStart = settingsPushEpoch
     let resp
     try {
       resp = await userClient.listUserSettings(account.expectedUserId === undefined
@@ -799,123 +935,112 @@ export const PreferencesProvider: ParentComponent = (props) => {
     batch(() => {
       setAccountLoadError(null)
       setAccountDescriptors(resp.descriptors)
-      for (const value of resp.values) {
-        if (issuedWrites.isNewest(value.key, issuedAt.get(value.key) ?? 0)
-          && acceptedWrites.isNewest(value.key, acceptedAt.get(value.key) ?? 0)) {
-          confirmAccountValue(value.key, value, !pendingWrites.has(value.key))
-        }
-      }
-    })
-  }
-
-  function mutateAccountSetting(
-    key: string,
-    request: (identity: { expectedUserId?: string }) => Promise<{ value?: SettingValue | undefined }>,
-    failureMessage: string,
-    showOptimistic?: () => void,
-  ): Promise<void> {
-    const account = captureAccount()
-    if (!account.current())
-      return Promise.resolve()
-    const seq = issuedWrites.next(key)
-    const storageAccount = account.scope?.storageAccount
-    pendingWrites.set(key, seq)
-    showOptimistic?.()
-    const queue = storageAccount == null
-      ? standaloneWriteQueue
-      : accountWriteQueue
-    const write = queue.run(JSON.stringify([storageAccount, key]), async () => {
-      // The request may have waited behind an old session's write.
-      if (!account.current())
+      // Do not clobber values pushed over `/ws/userevents` while this HTTP load
+      // was in flight; descriptors still adopt above because WS deltas omit them.
+      if (settingsPushEpoch !== pushEpochAtStart)
         return
-      try {
-        const { value } = await request(account.expectedUserId === undefined
-          ? {}
-          : { expectedUserId: account.expectedUserId })
-        if (!account.current())
-          return
-        // Even a response superseded on screen is the state to restore if
-        // the newer request fails. Record it before dispatching that request.
-        acceptedWrites.next(key)
-        if (value !== undefined)
-          confirmAccountValue(key, value, issuedWrites.isNewest(key, seq))
-      }
-      catch (err) {
-        if (!account.current())
-          return
-        if (issuedWrites.isNewest(key, seq))
-          showConfirmedAccountValue(key)
-        log.warn(failureMessage, { key }, err)
-        throw new Error(formatErrorMessage(err, failureMessage), { cause: err })
-      }
-      finally {
-        if (account.current() && pendingWrites.get(key) === seq)
-          pendingWrites.delete(key)
-      }
+      prefsEngine.updateAuthoritative((prev) => {
+        let next: Map<string, AccountSettingEntry> | undefined
+        for (const value of resp.values) {
+          if (issuedWrites.isNewest(value.key, issuedAt.get(value.key) ?? 0)
+            && acceptedWrites.isNewest(value.key, acceptedAt.get(value.key) ?? 0)) {
+            lastRawValues.set(value.key, { effectiveJson: value.effectiveJson, customized: value.customized })
+            const parsed = parseAccountValue(value.key, value)
+            if (parsed !== undefined) {
+              next ??= new Map(prev)
+              next.set(value.key, parsed)
+            }
+          }
+        }
+        return next ?? prev
+      }, prefsEngine.ackedClientSeq())
     })
-    if (account.scope !== undefined && storageAccount != null) {
-      const writes = accountWrites.get(storageAccount) ?? new Set()
-      const entry = { scope: account.scope, settled: write }
-      writes.add(entry)
-      accountWrites.set(storageAccount, writes)
-      const release = () => {
-        writes.delete(entry)
-        if (writes.size === 0)
-          accountWrites.delete(storageAccount)
-      }
-      void write.then(release, release)
-    }
-    return write
   }
 
-  const updateUserSetting = async (key: string, partial: unknown, showOptimistic?: () => void): Promise<void> => {
+  async function mutateAccountSetting(
+    cmd: PrefsSyncCmd,
+    failureMessage: string,
+    optimistic: boolean,
+  ): Promise<void> {
+    if (!cmd.account.current())
+      return
+    issuedWrites.next(cmd.key)
+    const outcome = optimistic
+      ? await prefsEngine.commit(cmd)
+      : await prefsEngine.submitConfirmed(cmd)
+    if (!cmd.account.current())
+      return
+    if (outcome.kind === 'committed')
+      return
+    log.warn(failureMessage, { key: cmd.key }, outcome.reason)
+    throw new Error(formatErrorMessage(outcome.reason, failureMessage), { cause: outcome.reason })
+  }
+
+  const updateUserSetting = async (
+    key: string,
+    partial: unknown,
+    optimistic?: { value: unknown },
+  ): Promise<void> => {
+    const account = captureAccount()
     const partialJson = JSON.stringify(partial)
+    const hasOptimisticValue = optimistic !== undefined
     return mutateAccountSetting(
-      key,
-      identity => userClient.updateUserSetting({ key, partialJson, ...identity }),
+      {
+        kind: 'update',
+        key,
+        partialJson,
+        hasOptimisticValue,
+        ...(hasOptimisticValue
+          ? { optimisticValue: optimistic.value }
+          : {
+              holdEntry: untrack(() => prefsEngine.speculative().get(key)),
+            }),
+        account,
+      },
       'Failed to save setting',
-      showOptimistic,
+      true,
     )
   }
 
-  const resetUserSetting = (key: string): Promise<void> => mutateAccountSetting(
-    key,
-    identity => userClient.resetUserSetting({ key, ...identity }),
-    'Failed to reset setting',
-  )
+  const resetUserSetting = (key: string): Promise<void> => {
+    const account = captureAccount()
+    return mutateAccountSetting(
+      {
+        kind: 'reset',
+        key,
+        account,
+      },
+      'Failed to reset setting',
+      false,
+    )
+  }
 
   function createAccountSetting<T>(opts: AccountSettingOptions<T>): AccountSetting<T> {
-    const [account, setSignal] = createSignal<T>(opts.fallback)
-    // The functional form, so a value that is itself callable would be
-    // stored rather than invoked as an updater.
-    const write = (value: T) => setSignal(() => value)
-    let confirmed = { value: opts.fallback, customized: false }
+    const account = createMemo<T>(
+      () => {
+        const entry = prefsEngine.speculative().get(opts.protoKey)
+        return entry !== undefined
+          ? entry.value as T
+          : opts.fallback
+      },
+      opts.fallback,
+      {
+        equals: (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b),
+      },
+    )
+    const customized = createMemo(() => prefsEngine.speculative().get(opts.protoKey)?.customized === true)
     return {
       protoKey: opts.protoKey,
       account,
       setAccount: (value: T) => {
         const error = opts.validationError?.(value)
         return error === undefined
-          ? updateUserSetting(opts.protoKey, value, () => write(value))
+          ? updateUserSetting(opts.protoKey, value, { value })
           : Promise.reject(new Error(error))
       },
-      customized: () => accountCustomized()[opts.protoKey] === true,
+      customized,
       reset: () => resetUserSetting(opts.protoKey),
-      confirm: (raw, customized) => {
-        const parsed = opts.parse(raw)
-        if (parsed === undefined)
-          return false
-        confirmed = { value: parsed, customized }
-        return true
-      },
-      showConfirmed: () => batch(() => {
-        write(confirmed.value)
-        setAccountCustomized(prev => ({ ...prev, [opts.protoKey]: confirmed.customized }))
-      }),
-      clear: () => {
-        confirmed = { value: opts.fallback, customized: false }
-        write(confirmed.value)
-      },
+      parse: opts.parse,
     }
   }
 
@@ -1127,7 +1252,59 @@ export const PreferencesProvider: ParentComponent = (props) => {
       fallback: START_MINIMIZED_WINDOW,
       parse: oneOf(START_MINIMIZED_WINDOW, START_MINIMIZED_MINIMIZED),
     }),
+    expandAgentThoughts: createDualSetting<boolean>({
+      protoKey: SETTING_KEY_EXPAND_AGENT_THOUGHTS,
+      browserPrefKey: 'expandAgentThoughts',
+      fallback: SETTING_EXPAND_AGENT_THOUGHTS_DEFAULT,
+      parse: parseBoolean,
+    }),
+    showHiddenMessages: createDualSetting<boolean>({
+      protoKey: SETTING_KEY_SHOW_HIDDEN_MESSAGES,
+      browserPrefKey: 'showHiddenMessages',
+      fallback: SETTING_SHOW_HIDDEN_MESSAGES_DEFAULT,
+      parse: parseBoolean,
+    }),
+    steerOnSend: createDualSetting<boolean>({
+      protoKey: SETTING_KEY_STEER_ON_SEND,
+      browserPrefKey: 'steerOnSend',
+      fallback: SETTING_STEER_ON_SEND_DEFAULT,
+      parse: parseBoolean,
+    }),
+    showComposerStatusBar: createDualSetting<boolean>({
+      protoKey: SETTING_KEY_SHOW_COMPOSER_STATUS_BAR,
+      browserPrefKey: 'showComposerStatusBar',
+      fallback: SETTING_SHOW_COMPOSER_STATUS_BAR_DEFAULT,
+      parse: parseBoolean,
+    }),
+    directoryPickerShowHidden: createDualSetting<boolean>({
+      protoKey: SETTING_KEY_DIRECTORY_PICKER_SHOW_HIDDEN,
+      browserPrefKey: 'directoryPickerShowHidden',
+      fallback: SETTING_DIRECTORY_PICKER_SHOW_HIDDEN_DEFAULT,
+      parse: parseBoolean,
+    }),
   }
+
+  /**
+   * Write a dual-tier quick toggle to whichever tier currently governs this
+   * device: update the browser override when one is set, or update the synced
+   * account default otherwise. Account-write failures roll back in the engine
+   * and surface as a warning toast instead of dropping rejections silently.
+   */
+  function writeActiveTier<T>(pref: DualPreference<T>, value: T): Promise<void> {
+    if (pref.browser() !== null) {
+      pref.setBrowser(value)
+      return Promise.resolve()
+    }
+    return pref.setAccount(value).catch((err: unknown) => {
+      showWarnToast('Failed to save preference', err)
+    })
+  }
+
+  const setExpandAgentThoughts = (value: boolean) => writeActiveTier(dualSettings.expandAgentThoughts, value)
+  const setShowHiddenMessages = (value: boolean) => writeActiveTier(dualSettings.showHiddenMessages, value)
+  const setSteerOnSend = (value: boolean) => writeActiveTier(dualSettings.steerOnSend, value)
+  const setShowComposerStatusBar = (value: boolean) => writeActiveTier(dualSettings.showComposerStatusBar, value)
+  const setDirectoryPickerShowHidden = (value: boolean) => writeActiveTier(dualSettings.directoryPickerShowHidden, value)
 
   // Keybindings live at the account tier only: an override that follows
   // the person is the whole point, so there is no browser half. Declared
@@ -1152,24 +1329,20 @@ export const PreferencesProvider: ParentComponent = (props) => {
     ].map(setting => [setting.protoKey, setting] as const),
   )
 
-  function showConfirmedAccountValue(key: string): void {
-    settingsByProtoKey.get(key)?.showConfirmed()
-  }
-
-  /** Record the hub value and publish it when the display has no newer edit. */
-  function confirmAccountValue(key: string, value: SettingValue, publish: boolean) {
+  /** Validate one wire SettingValue against its local parser. */
+  function parseAccountValue(key: string, value: SettingValue): AccountSettingEntry | undefined {
     const setting = settingsByProtoKey.get(key)
     if (!setting) {
       log.warn('account setting has no local signal; ignoring', { key })
-      return
+      return undefined
     }
     // Update the customization flag only when the value passes validation.
-    if (!setting.confirm(parseSettingJson(value.effectiveJson), value.customized)) {
+    const parsed = setting.parse(parseSettingJson(value.effectiveJson))
+    if (parsed === undefined) {
       log.warn('account setting value refused by the local parse; leaving the customized flag alone', { key })
-      return
+      return undefined
     }
-    if (publish)
-      setting.showConfirmed()
+    return { value: parsed, customized: value.customized }
   }
 
   // --- Resolved values (browser override → account default → hardcoded) ---
@@ -1194,11 +1367,10 @@ export const PreferencesProvider: ParentComponent = (props) => {
 
   const resetAccountSettings = () => {
     accountEpoch++
-    pendingWrites.clear()
+    settingsPushEpoch++
+    lastRawValues.clear()
     batch(() => {
-      for (const setting of settingsByProtoKey.values())
-        setting.clear()
-      setAccountCustomized({})
+      prefsEngine.reset(new Map())
       setAccountLoadError(null)
     })
   }
@@ -1210,6 +1382,49 @@ export const PreferencesProvider: ParentComponent = (props) => {
       entry.apply?.()
     }
   })
+
+  // Always reset the prefs SyncEngine synchronously whenever auth.storageAccount()
+  // changes (never raw hubUserId()), so no effect or consumer can observe the
+  // previous account's settings or in-flight writes under the successor account.
+  if (auth !== undefined) {
+    createComputed(on(auth.storageAccount, () => {
+      resetAccountSettings()
+    }, { defer: true }))
+  }
+
+  // Apply authoritative Hub UserSettingsDelta pushes into the prefs SyncEngine,
+  // filtering strictly by the active storage account so stale pushes for another
+  // account are discarded while preserving local device overrides (`browser() ?? account()`).
+  onCleanup(subscribeUserSettingsPush((event) => {
+    const currentAccount = activeAccountKey()
+    if (currentAccount === null || event.accountKey !== currentAccount)
+      return
+    settingsPushEpoch++
+    let changed: SettingValue[] | undefined
+    for (const value of event.values) {
+      const prevRaw = lastRawValues.get(value.key)
+      if (prevRaw && prevRaw.effectiveJson === value.effectiveJson && prevRaw.customized === value.customized)
+        continue
+      lastRawValues.set(value.key, { effectiveJson: value.effectiveJson, customized: value.customized })
+      changed ??= []
+      changed.push(value)
+    }
+    if (!changed) {
+      prefsEngine.advanceAck(event.ackedClientSeq)
+      return
+    }
+    prefsEngine.updateAuthoritative((prev) => {
+      let next: Map<string, AccountSettingEntry> | undefined
+      for (const value of changed) {
+        const parsed = parseAccountValue(value.key, value)
+        if (parsed !== undefined) {
+          next ??= new Map(prev)
+          next.set(value.key, parsed)
+        }
+      }
+      return next ?? prev
+    }, event.ackedClientSeq)
+  }))
 
   // Seed from the account in force, and re-seed each time it moves.
   //
@@ -1229,7 +1444,11 @@ export const PreferencesProvider: ParentComponent = (props) => {
   // `deviceTier`.
   if (hasStorageAccount())
     reseedBrowserTier()
-  onCleanup(onStorageAccountChange(reseedBrowserTier))
+  onCleanup(onStorageAccountChange(() => {
+    reseedBrowserTier()
+    if (auth === undefined)
+      resetAccountSettings()
+  }))
 
   createEffect(() => {
     setDebugEnabled(dualSettings.debugLogging.resolved())
@@ -1282,9 +1501,9 @@ export const PreferencesProvider: ParentComponent = (props) => {
       monoFontFamily,
       uiFontFamily,
 
-      expandAgentThoughts,
+      expandAgentThoughts: dualSettings.expandAgentThoughts.resolved,
       setExpandAgentThoughts,
-      showHiddenMessages,
+      showHiddenMessages: dualSettings.showHiddenMessages.resolved,
       setShowHiddenMessages,
       revealAfterDownload,
       setRevealAfterDownload,
@@ -1295,13 +1514,13 @@ export const PreferencesProvider: ParentComponent = (props) => {
       setTerminalRenderer,
       preferredExternalAppId,
       setPreferredExternalAppId,
-      directoryPickerShowHidden,
+      directoryPickerShowHidden: dualSettings.directoryPickerShowHidden.resolved,
       setDirectoryPickerShowHidden,
       desktopNotifications,
       setDesktopNotifications,
-      showComposerStatusBar,
+      showComposerStatusBar: dualSettings.showComposerStatusBar.resolved,
       setShowComposerStatusBar,
-      steerOnSend,
+      steerOnSend: dualSettings.steerOnSend.resolved,
       setSteerOnSend,
 
       accountCustomized,

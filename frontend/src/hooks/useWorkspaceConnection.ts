@@ -15,31 +15,26 @@ import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
 import { batch, createEffect, createMemo, onCleanup, untrack } from 'solid-js'
+import { parsePersistedControlResponse } from '~/components/chat/persistedControlResponse'
 import { showWarnToastUnlessDisconnected } from '~/components/common/Toast'
 import { addTerminalInstanceReadyListener, getTerminalInstance } from '~/components/terminal/TerminalView'
-import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentStatus, LandmarkKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { WatchMode, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
+import { WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
+import { parseMessageContent } from '~/lib/messageParser'
 import { sameKeys } from '~/lib/sameKeys'
 import { applyTerminalData, bufferHasVisibleContent } from '~/lib/terminal'
-import { isPublishedActivityState } from '~/stores/agentActivity.store'
 import { exceedsCatchUpGapLimit } from '~/stores/chatLiveTail'
 import { createPerAgentStore } from '~/stores/chatPerAgentStore'
 import { parseTabKey } from '~/stores/tab.helpers'
 import { isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import {
   clearPerTurnLiveState,
-  handleActivityChanged,
   handleAgentMessage,
-  handleAgentStatusChange,
-  handleControlRequest,
+  handleAgentOptionGroupsChanged,
 } from './agentEvents'
 import {
   applyTerminalStatusChange,
-  handleTerminalBell,
-  handleTerminalNotification,
-  handleTerminalProgress,
-  handleTerminalTitleChanged,
   markTerminalExited,
 } from './terminalEvents'
 import { useWatchEventsStreams } from './useWatchEventsStreams'
@@ -213,44 +208,14 @@ export interface WorkspaceConnectionParams {
   getActiveQuakeKeyId: () => string | null
   getActiveWorkspaceId: () => string | null
   /**
-   * Play the alert after the worker reports that the agent settled. handleAgentSettled sets the
-   * badge.
-   */
-  onAgentSettled?: (agentId: string, numToolUses?: number) => void
-  canNotifyOnCompletion?: (agentId: string) => boolean
-  /**
-   * Refresh git status and the directory tree after each turn ends.
-   * onAgentSettled can occur later when a subagent still runs after that turn.
-   * The working tree needs a refresh at the turn boundary in either case.
-   */
-  onTurnEndRefresh?: (agentId: string) => void
-  /**
-   * Called once each time a worker that this client marked offline becomes
-   * reachable again, with that worker's id.
-   *
-   * The watch replay after a reconnect cannot move every tab to the state of
-   * the worker: it states a status only for a terminal in FULL mode, so a
-   * background terminal learns nothing from it.
-   *
-   * AppShell passes `reaskWorkerTerminals` of `useTabHydrators`, which asks the
-   * worker again for every terminal on it.
-   */
-  onWorkerReconnected?: (workerId: string) => void
-  /**
-   * The workers whose watch stream this client lost. This hook is the one
-   * writer, and the surfaces that show a terminal status read the store.
+   * The workers whose Option 1b stream is offline. Written by
+   * `useWorkerPrivateStreams`; this hook reacts to `offlineIds()` to clear
+   * live indicators and guards `jumpToLatest` on `isOnline()`.
    */
   workerOnline: WorkerOnlineStore
-  /**
-   * Bring a tab on screen, as a click on it in the sidebar does. A click on a
-   * terminal's desktop notification reveals the terminal's tab through it.
-   */
-  revealTab: (tab: Tab) => void
   /** True when a draft tab currently covers the tile's active real tab. */
   isTileCoveredByDraft?: (tileId: string) => boolean
 }
-
-type ReplayTopic = 'activity' | 'goal' | 'tasks'
 
 interface RequestedReplay {
   workerId: string
@@ -259,7 +224,6 @@ interface RequestedReplay {
   cursorSeq: bigint
   observedThrough: bigint
   replayCoveredThrough: bigint | undefined
-  liveClaims: Set<ReplayTopic>
 }
 
 export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
@@ -391,22 +355,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     agentWorkers = current
   })
 
-  const setWorkerOnline = (workerId: string, online: boolean) => {
-    if (!params.workerOnline.setOnline(workerId, online) || !online)
-      return
-    // Release optimistic branch pins when the worker reconnects. Retain the branch values.
-    // A pin rejects a broadcast that still reports the branch before a successful local change.
-    // The lost connection ends that claim.
-    // Without this release, a background tab can retain its pin until the page closes.
-    // Such a tab issues no refresh that can confirm the new branch and remove the pin.
-    repoGitStore.releaseBranchPinsForWorker(workerId)
-    params.onWorkerReconnected?.(workerId)
-  }
-
   /**
    * Require an open quake panel whose directory belongs to the focused tab.
    * Use the same accessor that QuakeTerminalPanel uses to select its visible entry.
-   * A separate selection rule can put a visible shell in NOTIFY mode and stop its output.
    * Define this function before the watch-plan memo.
    * createMemo runs immediately, so a later const definition would throw before initialization.
    */
@@ -424,20 +375,14 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
         // Track the resync flag so each set or clear sends the updated plan.
         // Do not track lastOffset, which changes for each pseudoterminal output chunk.
         terminalNeedsResync: terminalId => metadata.get(terminalId)?.needsResync === true,
-        getAgentTab: (agentId: string) => view.getAgentTab(agentId),
-        // Use FULL only for the open quake panel that belongs to the focused tab.
-        // Use NOTIFY for the other shells to retain these updates:
-        // - Cursor changes.
-        // - Bells.
-        // - Titles.
-        // A reopened panel can then catch up from the worker's ring buffer.
-        detachedTerminals: params.quakeStore.liveEntries().map(entry => ({
-          terminalId: entry.terminalId,
-          workerId: entry.workerId,
-          mode: isQuakeEntryOnScreen(entry)
-            ? WatchMode.FULL
-            : WatchMode.NOTIFY,
-        })),
+        // Subscribe only to the open quake panel that belongs to the focused tab.
+        // Closed quake panels receive status and exit updates over Option 1b.
+        detachedTerminals: params.quakeStore.liveEntries()
+          .filter(isQuakeEntryOnScreen)
+          .map(entry => ({
+            terminalId: entry.terminalId,
+            workerId: entry.workerId,
+          })),
       },
     ),
   )
@@ -492,23 +437,12 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     if (agentEvent.agentId !== origin) {
       const kind = agentEvent.event.case
       if (replayRootFor(origin, streamWorkerId) !== requested.rootAgentId
-        || (kind !== 'goalChanged' && kind !== 'backgroundTasksChanged')
+        || kind !== 'backgroundTasksChanged'
         || requested.rootAgentId === undefined || agentEvent.agentId !== requested.rootAgentId) {
         return undefined
       }
     }
     return requested
-  }
-
-  /** Protect each active receipt's root topic after an accepted live publication. */
-  function claimRootTopic(workerId: string, agentId: string, topic: 'goal' | 'tasks'): void {
-    for (const [origin, requested] of resumeTails) {
-      if (requested.workerId === workerId
-        && (requested.rootAgentId === agentId || origin === agentId)
-        && agentSessionStore.acceptsReplay(origin, requested.replayId)) {
-        requested.liveClaims.add(topic)
-      }
-    }
   }
 
   const handleAgentEvent = (agentEvent: AgentEvent, streamWorkerId: string, handle: WatchEventsHandle) => {
@@ -526,25 +460,8 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     // Use the frame's replay flag because live and replay events share this stream.
     // The worker registers the live watch before it sends replay events.
     // Arrival order cannot identify the delivery phase.
-    // An inferred phase can suppress these effects during replay:
-    // - A prompt badge.
-    // - A plan title.
-    // - INACTIVE cleanup.
     // See AgentEvent.replay.
     const catchUpPhase: CatchUpPhase = isReplay ? 'catchingUp' : 'live'
-    const noteLiveAgentEvent = (provesRunning: boolean) => {
-      if (catchUpPhase !== 'live')
-        return
-      const wid = view.getAgentTab(agentId)?.workerId || streamWorkerId || ''
-      if (wid)
-        setWorkerOnline(wid, true)
-      const current = view.getAgentTab(agentId)
-      if (provesRunning && current?.agentStatus === AgentStatus.INACTIVE) {
-        // Record the live status so a pending ListAgents reply cannot restore its older answer.
-        // See TabMetadataStore.liveStatusEpoch.
-        metadata.patchLiveStatus(agentId, { agentStatus: AgentStatus.ACTIVE })
-      }
-    }
 
     switch (inner.case) {
       case 'agentMessage': {
@@ -557,8 +474,6 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           requested.replayCoveredThrough = inner.value.seq
         if (chatStore.isMessageRetracted(agentId, inner.value.seq, handle))
           break
-        if (!inner.value.transcriptOnly)
-          noteLiveAgentEvent(inner.value.seq > 0n)
         handleAgentMessage(
           agentId,
           inner.value,
@@ -580,6 +495,11 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             : 'apply-current-state',
           extendsCoverage ? previousCoverage : undefined,
         )
+        if (inner.value.landmarkKind === LandmarkKind.CONTROL_RESPONSE) {
+          const response = parsePersistedControlResponse(parseMessageContent(inner.value))
+          if (response?.requestId)
+            controlStore.retireDeliveredRequest(agentId, response.requestId, response.claimToken || undefined)
+        }
         break
       }
       case 'messagesRetracted': {
@@ -588,62 +508,12 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
         chatStore.retractMessages(agentId, inner.value.seqs, handle)
         break
       }
-      case 'statusChange':
-        handleAgentStatusChange(
-          agentId,
-          inner.value,
-          catchUpPhase,
-          {
-            agentSessionStore,
-            chatStore,
-            view,
-            metadata,
-            selection,
-            getActiveWorkspaceId: params.getActiveWorkspaceId,
-            ...(params.isTileCoveredByDraft
-              ? { isTileCoveredByDraft: params.isTileCoveredByDraft }
-              : {}),
-            controlStore,
-            repoGitStore,
-          },
-          settingsLoading,
-          () => setWorkerOnline(view.getAgentTab(agentId)?.workerId || streamWorkerId || '', true),
-          streamWorkerId,
-          replayId,
-        )
+      case 'optionGroupsChanged': {
+        if (!isReplay && view.getAgentTab(agentId)?.workerId !== streamWorkerId)
+          break
+        handleAgentOptionGroupsChanged(agentId, inner.value, { view, metadata }, settingsLoading)
         break
-      case 'controlRequest':
-      case 'controlResponseChanged':
-        if (inner.case === 'controlRequest')
-          noteLiveAgentEvent(true)
-        handleControlRequest(
-          agentId,
-          inner.value,
-          catchUpPhase,
-          {
-            agentSessionStore,
-            chatStore,
-            view,
-            metadata,
-            selection,
-            getActiveWorkspaceId: params.getActiveWorkspaceId,
-            ...(params.isTileCoveredByDraft
-              ? { isTileCoveredByDraft: params.isTileCoveredByDraft }
-              : {}),
-            controlStore,
-          },
-        )
-        break
-      case 'controlCancel':
-        controlStore.cancelRequest(agentId, inner.value)
-        break
-      case 'turnEnd':
-        // Refresh git status and the directory tree after each turn ends.
-        // The working tree can change even when a subagent still runs.
-        // handleAgentSettled plays the alert after a published transition out of WORKING.
-        // An alert here would report completion while that subagent still runs.
-        params.onTurnEndRefresh?.(agentId)
-        break
+      }
       case 'inputQueueChanged': {
         agentInputQueueStore.apply(agentId, inner.value.snapshot)
         break
@@ -653,59 +523,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
         chatStore.todos.replace(agentId, tc.todos)
         break
       }
-      case 'goalChanged': {
-        // The root agent owns its goal card and section visibility.
-        // GoalChanged requires FULL interest. A child FULL replay can project its root's goal snapshot.
-        const gc = inner.value
-        if (requested?.liveClaims.has('goal'))
-          break
-        const outcome = chatStore.goal.replace(agentId, gc.goal, gc.supportedActions, gc.goalUpdatedAt)
-        if (catchUpPhase === 'live' && outcome !== 'stale') {
-          claimRootTopic(streamWorkerId, agentId, 'goal')
-          if (outcome === 'progress-cleared')
-            agentSessionStore.claimGoalProgressClear(agentId, { phase: 'live' })
-        }
-        break
-      }
       case 'backgroundTasksChanged': {
-        // The root agent owns the registry and receives it through its existing WatchAgentEntry.
-        // NOTIFY delivery keeps the sidebar and badge current when the root tab is hidden.
         const bc = inner.value
-        if (requested?.liveClaims.has('tasks'))
-          break
         chatStore.backgroundTasks.replace(agentId, bc.tasks)
-        if (catchUpPhase === 'live')
-          claimRootTopic(streamWorkerId, agentId, 'tasks')
-        break
-      }
-      case 'activityChanged': {
-        if (!isPublishedActivityState(inner.value.state))
-          break
-        const active = resumeTails.get(agentId)
-        if (catchUpPhase === 'live' && active?.workerId === streamWorkerId
-          && view.getAgentTab(agentId)?.workerId === streamWorkerId
-          && agentSessionStore.acceptsReplay(agentId, active.replayId)) {
-          active.liveClaims.add('activity')
-        }
-        // Apply the worker's authoritative activity transition, including through NOTIFY delivery.
-        // A hidden tab can then receive its alert and badge when the agent settles.
-        // A live transition still alerts while replay occurs.
-        // catchUpStart supplies the replay baseline separately and produces no alert.
-        // The worker sends no activityChanged event during replay.
-        handleActivityChanged(agentId, inner.value, {
-          metadata,
-          selection,
-          view,
-          getActiveWorkspaceId: params.getActiveWorkspaceId,
-          ...(params.isTileCoveredByDraft
-            ? { isTileCoveredByDraft: params.isTileCoveredByDraft }
-            : {}),
-          agentActivityStore,
-          canNotifyOnCompletion: params.canNotifyOnCompletion,
-          ...(params.onAgentSettled !== undefined
-            ? { onAgentSettled: params.onAgentSettled }
-            : {}),
-        })
         break
       }
       case 'catchUpStart': {
@@ -723,16 +543,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           if (signal && !signal.aborted)
             void refreshRetainedRevisions(streamWorkerId, agentId, signal, handle).catch(warnChatHistoryLoadFailed)
         }
-        // Restore an unclaimed valid activity level without an alert.
-        // A valid live publication retains its activity claim until replay ends.
-        // Tail reconciliation still applies when that claim refuses the older baseline.
-        // See AgentActivityStore.seedPublished.
-        if (!requested?.liveClaims.has('activity') && isPublishedActivityState(inner.value.activityState))
-          agentActivityStore.seedPublished(agentId, inner.value.activityState)
         break
       }
       case 'catchUpComplete': {
-        requested?.liveClaims.clear()
         agentSessionStore.retireReplay(agentId, replayId)
         batch(() => {
           chatStore.reconcileAuthoritativeTail(
@@ -753,58 +566,22 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
   }
 
   /**
-   * The one client transition for a shell that exited.
+   * The one client transition for a visible FULL shell that exited.
    *
-   * A shell exit reaches this client in two shapes:
+   * A shell exit reaches this stream in two shapes:
    * - A live `closed` event.
    * - A replayed EXITED status, for a shell that exited before the watch began.
    *
-   * Both take this path, so every later exit step applies to both shapes.
-   *
-   * A quake terminal retracts its panel and releases its instance. The worker
-   * writes no exit notice into a quake terminal, so a panel that stayed open
-   * would show a dead shell that drops every key.
-   *
-   * A terminal tab is marked EXITED. The tab stays and offers a restart.
-   *
-   * The queued frames stay with the terminal. A terminal tab shows them when its
-   * instance mounts, and the frame queued just before a replayed EXITED is the
-   * last screen, because the worker replays the screen of a terminal before its
-   * status. The sweep of `viewTerminalIds` releases them when the terminal
-   * leaves the view.
+   * Both stay in-band on the FULL terminal WatchEvents stream so trailing PTY
+   * bytes drain into xterm before teardown without a cross-stream timer.
+   * Background terminals (with no open FULL stream) apply TerminalStateLevel(EXITED)
+   * immediately via Option 1b.
    */
-  /**
-   * Find a quake terminal by ID and apply the same visibility rule as its watch entry.
-   * The bell and notification handlers receive only that ID.
-   * A separate rule could make watch mode and desktop notifications disagree about the visible shell.
-   */
-  const isQuakeTerminalOnScreen = (terminalId: string): boolean => {
-    const entry = params.quakeStore.entryForTerminal(terminalId)
-    return entry !== undefined && isQuakeEntryOnScreen(entry)
-  }
-
-  const terminalBadgeDeps = {
-    metadata,
-    selection,
-    getActiveWorkspaceId: params.getActiveWorkspaceId,
-    ...(params.isTileCoveredByDraft
-      ? { isTileCoveredByDraft: params.isTileCoveredByDraft }
-      : {}),
-    view,
-    isDetachedOnScreen: isQuakeTerminalOnScreen,
-    detachedOwnerOf: params.quakeStore.badgeTabFor,
-    revealTabById: (tabId: string) => {
-      const tab = view.all().find(candidate => candidate.id === tabId)
-      if (tab)
-        params.revealTab(tab)
-    },
-  }
-
-  const applyShellExit = (terminalId: string, opts?: { live?: boolean, exitCode?: number | undefined }) => {
+  const applyShellExit = (terminalId: string) => {
     if (params.quakeStore.isQuakeTerminal(terminalId))
       params.quakeStore.handleShellExit(terminalId)
     else
-      markTerminalExited(metadata, terminalId, opts, terminalBadgeDeps)
+      markTerminalExited(metadata, terminalId)
   }
 
   const handleTerminalEvent = (termEvent: TerminalEvent, streamWorkerId: string) => {
@@ -864,7 +641,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       case 'closed':
         // A quake terminal closes, and its next open starts a fresh shell. A
         // terminal tab reads EXITED and offers a restart.
-        applyShellExit(terminalId, { live: true, exitCode: termEvent.event.value.exitCode })
+        applyShellExit(terminalId)
         break
       case 'statusChange':
         applyTerminalStatusChange(
@@ -873,22 +650,9 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           view.getTerminalTab(terminalId),
           terminalId,
           termEvent.event.value,
-          id => applyShellExit(id, { live: false }),
+          applyShellExit,
           streamWorkerId,
-          terminalBadgeDeps,
         )
-        break
-      case 'bell':
-        handleTerminalBell(terminalId, terminalBadgeDeps)
-        break
-      case 'notification':
-        handleTerminalNotification(terminalId, termEvent.event.value, terminalBadgeDeps)
-        break
-      case 'titleChanged':
-        handleTerminalTitleChanged(terminalId, termEvent.event.value, metadata)
-        break
-      case 'progress':
-        handleTerminalProgress(terminalId, termEvent.event.value, metadata)
         break
     }
   }
@@ -903,7 +667,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
       const cursor = loadedTail > 0n && !chatStore.hasNewerMessages(agentId)
         ? loadedTail
         : chatStore.getResumeAfterSeq(agentId)
-      const entry = agentWatchEntry(agentId, cursor, loadedTail, WatchMode.FULL)
+      const entry = agentWatchEntry(agentId, cursor, loadedTail)
       if (cursor > 0n)
         entry.replayPageLimit = chatStore.replayPageLimit(agentId)
       return entry
@@ -920,7 +684,6 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     },
     onHandleRetired: chatStore.retireWatchHandle,
     onAgentInterestApplied: chatStore.retainWatchRetractions,
-    onWorkerOnline: setWorkerOnline,
     onReplayRequested: (workerId, replayId, entries, identities) => {
       batch(() => {
         for (const entry of entries) {
@@ -935,7 +698,6 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
             replayCoveredThrough: entry.replay === WatchReplayMode.AFTER_CURSOR || entry.replay === WatchReplayMode.AFTER_CURSOR_OR_NONE
               ? entry.cursorSeq
               : undefined,
-            liveClaims: new Set<ReplayTopic>(),
           })
           chatStore.setCatchingUp(entry.agentId, true)
         }

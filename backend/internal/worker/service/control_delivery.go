@@ -24,6 +24,9 @@ type controlDeliveryIdentity struct {
 	kind        leapmuxv1.ControlDeliveryKind
 	operationID string
 	instanceID  string
+	// deliveryID optionally lets the caller pre-mint and register the delivery
+	// ID in memory before the SQLite claim commits. Empty falls back to id.Generate().
+	deliveryID string
 }
 
 // reserveControlDelivery commits the claim and immutable payload together.
@@ -37,7 +40,10 @@ func reserveControlDelivery(database *sql.DB, identity controlDeliveryIdentity, 
 	}
 	defer func() { _ = tx.Rollback() }()
 	queries := db.New(tx)
-	deliveryID := id.Generate()
+	deliveryID := identity.deliveryID
+	if deliveryID == "" {
+		deliveryID = id.Generate()
+	}
 	count, err := queries.ClaimControlDelivery(bgCtx(), db.ClaimControlDeliveryParams{
 		ID: deliveryID, AgentID: identity.agentID, Kind: identity.kind,
 		OperationID: identity.operationID, InstanceID: identity.instanceID, State: storedStatePending,

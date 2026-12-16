@@ -4,14 +4,17 @@ import { create } from '@bufbuild/protobuf'
 import { batch, createEffect, createRoot, createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentGoalSnapshotSchema, AgentProvider, AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, BackgroundTaskStatus, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TerminalProgress_State, TerminalProgressSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
+import { AgentStateLevelSchema, TabAttentionKind as ProtoTabAttentionKind, TabAttentionStateSchema, TerminalStateLevelSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { deliverStorageChangeForTests, KEY_TAB_MRU, KEY_TAB_TITLES, localStorageGet, localStorageHas, localStorageSet, mirrorEntryForTests, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import { kvWriteEpoch } from '~/lib/browserStorageDb'
 import { inRoot } from '~/test-support/async'
-import { TEST_USER_ID } from '~/test-support/crdtBridge'
-import { createTabMetadataStore, liveTabIds, recordTabAttentionEvent, tabPayloadMetadata, useMetadataSweep } from './tabMetadata.store'
+import { TEST_USER_ID } from '~/test-support/testAccount'
+import { createTabMetadataStore, liveTabIds, recordTabAttentionEvent, tabAttentionKey, tabPayloadMetadata, useMetadataSweep } from './tabMetadata.store'
 
 /**
  * Everything about a tab the CRDT does not carry.
@@ -684,21 +687,10 @@ describe('tabMetadata', () => {
       expect(liveTabIds(state as never).has('stranded')).toBe(true)
     })
 
-    /**
-     * A tombstone does NOT delete the map key -- `applyTombstoneTab` replaces
-     * the record with a tombstoned one. Counting raw keys therefore listed every
-     * tab the account had ever opened, which made the sweep a no-op and let
-     * closed terminals' scrollback accumulate for the life of the page.
-     */
-    it('excludes a tombstoned tab even though its key is still in the map', () => {
+    it('returns every tab present in state.tabs and excludes removed ones', () => {
       const state = {
         tabs: {
-          alive: {
-            tombstoneAt: { physical: 0n, logical: 0n, clientId: '' },
-          },
-          closed: {
-            tombstoneAt: { physical: 7n, logical: 0n, clientId: 'a' },
-          },
+          alive: { tabId: 'alive' },
         },
       }
       expect(liveTabIds(state as never)).toEqual(new Set(['alive']))
@@ -706,19 +698,18 @@ describe('tabMetadata', () => {
   })
 
   /**
-   * The sweep as it actually runs: a memo over the CRDT state feeding an effect.
+   * The sweep as it actually runs: a memo over the layout state feeding an effect.
    *
    * The rule the effect adds to `liveTabIds` is the load-bearing part. A row is
    * retired when its tab WAS live and stopped being live, never merely because
    * it is not live now -- every open path writes a tab's metadata BEFORE
-   * emitting the op that creates it, so a CRDT tick landing in that window used
+   * the tab lands in layout state, so a tick landing in that window used
    * to delete the row of a tab that was about to exist.
    */
   describe('useMetadataSweep', () => {
-    const tombstone = { physical: 7n, logical: 0n, clientId: 'a' }
-    interface SweepState { tabs: Record<string, { tombstoneAt?: unknown }> }
+    interface SweepState { tabs: Record<string, object> }
 
-    it('spares a row written before its tab reaches the CRDT, and retires it once closed', async () => {
+    it('spares a row written before its tab reaches layout state, and retires it once closed', async () => {
       await createRoot(async (dispose) => {
         const m = createTabMetadataStore()
         const [state, setState] = createSignal<SweepState>({ tabs: {} })
@@ -732,10 +723,10 @@ describe('tabMetadata', () => {
         })
         await flush()
 
-        // The open path's order: the row first, then the op that creates the tab.
+        // The open path's order: the row first, then the tab enters layout state.
         m.patch('f1', { title: 'file.txt', fileViewMode: 'unified-diff' })
 
-        // An unrelated batch lands in that window. This is what used to delete
+        // An unrelated update lands in that window. This is what used to delete
         // the row: `f1` was not live, so it was retired -- and the file then
         // opened with no view mode and no diff-mode toolbar.
         setState({
@@ -744,22 +735,21 @@ describe('tabMetadata', () => {
         await flush()
         expect(m.get('f1')?.fileViewMode, 'the row survives the window').toBe('unified-diff')
 
-        // The tab's own op lands.
+        // The tab itself lands.
         setState({
           tabs: { other: {}, f1: {} },
         })
         await flush()
         expect(m.get('f1')?.fileViewMode).toBe('unified-diff')
 
-        // Closing it tombstones the record, which IS what retires the row.
+        // Closing it deletes the record, which IS what retires the row.
         setState({
           tabs: {
             other: {},
-            f1: { tombstoneAt: tombstone },
           },
         })
         await flush()
-        expect(m.get('f1'), 'a tombstone reclaims the row').toBeUndefined()
+        expect(m.get('f1'), 'deleting the tab reclaims the row').toBeUndefined()
         expect(m.get('other'), 'and only that row').toBeUndefined()
 
         dispose()
@@ -806,9 +796,9 @@ describe('tabMetadata', () => {
 
     it('retires rows when the storage account is composed around the state\'s raw Hub user id', async () => {
       // The store tracks the STORAGE account -- `hub/user`, the namespace its
-      // rows live in -- while `UserCrdtState.userId` keeps the raw Hub user id
-      // `bootstrap` copies off `UserMaterialized`. The memo compares the two to
-      // decide whether the CRDT state is these rows' account, so it must take
+      // rows live in -- while `LayoutState.userId` keeps the raw Hub user id
+      // copied off the layout snapshot. The memo compares the two to
+      // decide whether the layout state is these rows' account, so it must take
       // the user id the account identifies: the two values themselves never match,
       // and no row is ever retired.
       setStorageAccountForTests(TEST_USER_ID)
@@ -912,13 +902,11 @@ describe('tabMetadata', () => {
         await flush()
 
         setState({
-          tabs: {
-            a1: { tombstoneAt: tombstone },
-          },
+          tabs: {},
         })
         await flush()
 
-        // Revived: the record is untombstoned again, and the tab is re-titled.
+        // Revived: the tab re-enters layout state and is re-titled.
         setState({
           tabs: { a1: {} },
         })
@@ -927,9 +915,7 @@ describe('tabMetadata', () => {
         expect(m.get('a1')?.title).toBe('Back')
 
         setState({
-          tabs: {
-            a1: { tombstoneAt: tombstone },
-          },
+          tabs: {},
         })
         await flush()
         expect(m.get('a1')).toBeUndefined()
@@ -969,11 +955,9 @@ describe('tabMetadata', () => {
         })
         await flush()
 
-        // Closed on another device: the tombstone arrives and the row goes.
+        // Closed on another device: the record is removed and the row goes.
         setState({
-          tabs: {
-            t1: { tombstoneAt: tombstone },
-          },
+          tabs: {},
         })
         await flush()
         expect(m.get('t1')).toBeUndefined()
@@ -1173,7 +1157,6 @@ describe('tabMetadata', () => {
         setState({
           tabs: {
             a: {},
-            b: { tombstoneAt: tombstone },
           },
         })
         await flush()
@@ -1833,6 +1816,280 @@ describe('tabPayloadMetadata', () => {
 
       expect(m.getCachedTitle('toString')).toBeUndefined()
       expect(m.getCachedTitle('constructor')).toBeUndefined()
+    })
+  })
+
+  describe('worker-scoped state levels and reconciliation', () => {
+    it('hydrates all 43 AgentStateLevel fields before Hub placement', () => {
+      const m = createTabMetadataStore()
+      const goal = create(AgentGoalSnapshotSchema, {
+        goal: { objective: 'Ship M1-24' },
+      })
+      const startupPrompt = create(AgentStartupPromptSchema, { title: 'Confirm trust' })
+      const preset = create(PermissionPresetSchema, {
+        kind: PermissionPresetKind.SMART,
+        options: { mode: 'smart' },
+      })
+      const level = create(AgentStateLevelSchema, {
+        agentId: 'a-full',
+        provider: AgentProvider.CLAUDE_CODE,
+        status: AgentStatus.ACTIVE,
+        publishedActivityState: AgentActivityState.WORKING,
+        settleSeq: 7n,
+        lastSettleCause: AgentSettleCause.TURN_ENDED,
+        lastSettleToolUses: 4,
+        title: 'Full Agent',
+        titleAutoGenerated: true,
+        workingDir: '/repo',
+        gitToplevel: '/repo',
+        agentSessionId: 'sess-1',
+        parentAgentId: 'parent-1',
+        spawnedByAgentId: 'spawner-1',
+        startupError: '',
+        startupMessage: 'Starting Claude...',
+        startupPrompt,
+        spawnSpanId: 'span-1',
+        acceptsMessages: true,
+        acceptsInterrupt: true,
+        rootAgentId: 'root-1',
+        queuedInputDispatch: QueuedInputDispatch.STEER,
+        providerChildKey: 'child-key',
+        forkedFromAgentId: 'fork-src',
+        supportsFork: true,
+        backgroundTaskStatus: BackgroundTaskStatus.RUNNING,
+        resumeHandle: 'resume-1',
+        permissionPresets: [preset],
+        pendingPermissionPreset: PermissionPresetKind.BYPASS,
+        scratchId: 'scratch-1',
+        additionalDirs: ['/extra-a', '/extra-b'],
+        createdAt: '2026-01-01T00:00:00Z',
+        messageSeqHwm: 99n,
+        readSeq: 80n,
+        readAtMs: 1700000000n,
+        goal,
+        todoTotal: 5,
+        todoCompleted: 3,
+        bgTaskTotal: 2,
+        bgTaskActive: 1,
+        planFilePath: '/repo/plan.md',
+        planTitle: 'Sync Plan',
+        workspaceArchived: true,
+      })
+
+      m.applyAgentStateLevel('w1', level)
+
+      const flat = m.get('a-full')
+      expect(flat).toBeDefined()
+      for (const row of [flat!]) {
+        expect(row).toMatchObject({
+          hydrated: true,
+          agentProvider: AgentProvider.CLAUDE_CODE,
+          agentStatus: AgentStatus.ACTIVE,
+          publishedActivityState: AgentActivityState.WORKING,
+          settleSeq: 7n,
+          lastSettleCause: AgentSettleCause.TURN_ENDED,
+          lastSettleToolUses: 4,
+          title: 'Full Agent',
+          titleAutoGenerated: true,
+          workingDir: '/repo',
+          gitToplevel: '/repo',
+          agentSessionId: 'sess-1',
+          parentAgentId: 'parent-1',
+          spawnedByAgentId: 'spawner-1',
+          startupError: '',
+          startupMessage: 'Starting Claude...',
+          spawnSpanId: 'span-1',
+          acceptsMessages: true,
+          acceptsInterrupt: true,
+          rootAgentId: 'root-1',
+          queuedInputDispatch: QueuedInputDispatch.STEER,
+          providerChildKey: 'child-key',
+          forkedFromAgentId: 'fork-src',
+          supportsFork: true,
+          backgroundTaskStatus: BackgroundTaskStatus.RUNNING,
+          resumeHandle: 'resume-1',
+          pendingPermissionPreset: PermissionPresetKind.BYPASS,
+          scratchId: 'scratch-1',
+          additionalDirs: ['/extra-a', '/extra-b'],
+          createdAt: '2026-01-01T00:00:00Z',
+          messageSeqHwm: 99n,
+          readSeq: 80n,
+          readAtMs: 1700000000n,
+          todoTotal: 5,
+          todoCompleted: 3,
+          bgTaskTotal: 2,
+          bgTaskActive: 1,
+          planFilePath: '/repo/plan.md',
+          planTitle: 'Sync Plan',
+          workspaceArchived: true,
+        })
+        expect(row.goal?.goal?.objective).toBe('Ship M1-24')
+        expect(row.startupPrompt?.title).toBe('Confirm trust')
+        expect(row.permissionPresets).toHaveLength(1)
+      }
+
+      // Equal goal protobuf message preserves reference identity on repeated pushes.
+      const prevGoalRef = unwrap(m.get('a-full')!).goal
+      m.applyAgentStateLevel('w1', create(AgentStateLevelSchema, {
+        ...level,
+        goal: create(AgentGoalSnapshotSchema, {
+          goal: { objective: 'Ship M1-24' },
+        }),
+      }))
+      expect(unwrap(m.get('a-full')!).goal).toBe(prevGoalRef)
+
+      // Input queue revision updates independently.
+      m.applyAgentInputQueueRevision('w1', 'a-full', 12n)
+      expect(m.get('a-full')?.inputQueueRevision).toBe(12n)
+    })
+
+    it('hydrates all 16 TerminalStateLevel fields and supports skipStatus for FULL-watched exits', () => {
+      const m = createTabMetadataStore()
+      const progress = create(TerminalProgressSchema, { state: TerminalProgress_State.NORMAL, percent: 55 })
+      const level = create(TerminalStateLevelSchema, {
+        terminalId: 't-full',
+        isQuake: false,
+        status: TerminalStatus.READY,
+        exitCode: 0,
+        title: 'Shell',
+        ptyTitle: 'zsh',
+        workingDir: '/repo/sub',
+        shellStartDir: '/repo',
+        gitToplevel: '/repo',
+        shell: '/bin/zsh',
+        startupError: '',
+        startupMessage: '',
+        shellInstanceId: 'inst-1',
+        progress,
+        generation: 3n,
+        workspaceArchived: false,
+      })
+      m.applyTerminalStateLevel('w1', level)
+
+      expect(m.get('t-full')).toMatchObject({
+        hydrated: true,
+        isQuake: false,
+        terminalStatus: TerminalStatus.READY,
+        exitCode: 0,
+        title: 'Shell',
+        ptyTitle: 'zsh',
+        workingDir: '/repo/sub',
+        shellStartDir: '/repo',
+        gitToplevel: '/repo',
+        shell: '/bin/zsh',
+        shellInstanceId: 'inst-1',
+        progressState: TerminalProgress_State.NORMAL,
+        progressPercent: 55,
+        terminalGeneration: 3n,
+        workspaceArchived: false,
+      })
+
+      // Deferring EXITED status for a FULL-watched terminal updates other fields without overwriting status.
+      m.applyTerminalStateLevel('w1', create(TerminalStateLevelSchema, {
+        ...level,
+        status: TerminalStatus.EXITED,
+        exitCode: 137,
+        title: 'Shell Updated',
+      }), { skipStatus: true })
+      expect(m.get('t-full')?.terminalStatus).toBe(TerminalStatus.READY)
+      expect(m.get('t-full')?.title).toBe('Shell Updated')
+      expect(m.get('t-full')?.exitCode).toBe(137)
+
+      // Applying EXITED for a background terminal sets EXITED and contentReady immediately.
+      m.applyTerminalStateLevel('w1', create(TerminalStateLevelSchema, {
+        ...level,
+        status: TerminalStatus.EXITED,
+        exitCode: 137,
+      }))
+      expect(m.get('t-full')?.terminalStatus).toBe(TerminalStatus.EXITED)
+      expect(m.get('t-full')?.contentReady).toBe(true)
+    })
+
+    it('isolates same tabId across different workers and reconciles removed tabs and cleared tab_attention on bootstrap', () => {
+      const m = createTabMetadataStore()
+      m.applyAgentStateLevel('w1', create(AgentStateLevelSchema, { agentId: 'a1', title: 'W1 A1' }))
+      m.applyAgentStateLevel('w1', create(AgentStateLevelSchema, { agentId: 'a-gone', title: 'Gone Agent' }))
+      m.applyTerminalStateLevel('w1', create(TerminalStateLevelSchema, { terminalId: 't-gone', title: 'Gone Term' }))
+      m.applyTabAttentionState('w1', create(TabAttentionStateSchema, {
+        tab: { tabType: TabType.AGENT, tabId: 'a1' },
+        attentionSeq: 5n,
+        ackSeq: 2n,
+        kind: ProtoTabAttentionKind.COMPLETED,
+        exitCode: 0,
+        occurredAtMs: 9999n,
+      }))
+      // Different worker's tab does not collide with w1's reconciliation.
+      m.applyAgentStateLevel('w2', create(AgentStateLevelSchema, { agentId: 'a2', title: 'W2 A2' }))
+      expect(m.get('a1')?.title).toBe('W1 A1')
+      expect(m.get('a2')?.title).toBe('W2 A2')
+
+      expect(m.get('a1')).toMatchObject({
+        attentionSeq: 5n,
+        ackSeq: 2n,
+        attentionKind: ProtoTabAttentionKind.COMPLETED,
+        attentionExitCode: 0,
+        attentionOccurredAtMs: 9999n,
+      })
+
+      // Bootstrap on w1 sees a1 still alive, but a-gone, t-gone, and a1's attention row are gone.
+      const res = m.reconcileWorkerSnapshot(
+        'w1',
+        new Set(['a1']),
+        new Set(),
+        new Set(),
+      )
+      expect(res.removedAgentIds).toEqual(['a-gone'])
+      expect(res.removedTerminalIds).toEqual(['t-gone'])
+      expect(res.clearedAttentionKeys).toEqual([
+        tabAttentionKey(TabType.AGENT, 'a1'),
+      ])
+      expect(m.get('a-gone')).toBeUndefined()
+      expect(m.get('t-gone')).toBeUndefined()
+      // Surviving a1 keeps its agent metadata while its cleared tab_attention row resets to 0.
+      expect(m.get('a1')).toMatchObject({
+        title: 'W1 A1',
+        attentionSeq: 0n,
+        ackSeq: 0n,
+        attentionKind: ProtoTabAttentionKind.UNSPECIFIED,
+        attentionExitCode: null,
+        attentionOccurredAtMs: 0n,
+      })
+      // w2's data is completely untouched by w1's reconciliation.
+      expect(m.get('a2')?.title).toBe('W2 A2')
+
+      // Removing a1 on w1 deletes a1 without affecting w2's tab.
+      m.removeAgentState('w1', 'a1')
+      expect(m.get('a1')).toBeUndefined()
+      expect(m.get('a2')?.title).toBe('W2 A2')
+    })
+
+    it('hydrates optionValues from AgentStateLevel and preserves pending optimistic axes', () => {
+      const m = createTabMetadataStore()
+      m.applyAgentStateLevel('w1', create(AgentStateLevelSchema, {
+        agentId: 'a-opts',
+        title: 'Off-screen Agent',
+        optionValues: { model: 'claude-opus-4-6', effort: 'high', emptyIgnored: '' },
+      }))
+      expect(m.get('a-opts')?.optionValues).toEqual({
+        model: 'claude-opus-4-6',
+        effort: 'high',
+      })
+
+      // Optimistic local edit sets model to sonnet; while pending, stale server level must not overwrite model.
+      m.patch('a-opts', {
+        optionValues: { model: 'claude-sonnet-4-6', effort: 'high' },
+      })
+      m.applyAgentStateLevel('w1', create(AgentStateLevelSchema, {
+        agentId: 'a-opts',
+        title: 'Off-screen Agent',
+        optionValues: { model: 'claude-opus-4-6', effort: 'medium' },
+      }), {
+        pendingAxes: new Set(['model']),
+      })
+      expect(m.get('a-opts')?.optionValues).toEqual({
+        model: 'claude-sonnet-4-6',
+        effort: 'medium',
+      })
     })
   })
 })

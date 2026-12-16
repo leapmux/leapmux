@@ -54,7 +54,7 @@ func TestMessageSupplementProjectionReplayRejectsShadowedPrivateState(t *testing
 	svc, dispatcher, base := setupTestService(t)
 	agentID, _, _ := createShadowedPrivateProjectionRow(t, svc)
 	type failureObservation struct {
-		modes      map[string]leapmuxv1.WatchMode
+		watches    map[string]watchEntry
 		liveFrames int
 	}
 	observed := make(chan failureObservation, 1)
@@ -62,16 +62,16 @@ func TestMessageSupplementProjectionReplayRejectsShadowedPrivateState(t *testing
 		if message.GetError() == nil {
 			return
 		}
-		modes := svc.Watchers.AgentModesForChannel(base.ChannelID())
+		watches := svc.Watchers.AgentWatchesForChannel(base.ChannelID())
 		before := len(base.streamsSnapshot())
 		svc.Watchers.BroadcastAgentEvent(agentID, testAgentEvent(agentID))
-		observed <- failureObservation{modes: modes, liveFrames: len(base.streamsSnapshot()) - before}
+		observed <- failureObservation{watches: watches, liveFrames: len(base.streamsSnapshot()) - before}
 	}}
 	openReplayIdentityWatch(t, dispatcher, replayIdentityRequest(1, 9, agentID, 0), writer)
 	require.Eventually(t, func() bool { return streamEndedWithError(base) || countCatchUpCompletes(base) > 0 }, 30*time.Second, time.Millisecond)
 	select {
 	case observation := <-observed:
-		assert.Empty(t, observation.modes, "the error must retire registrations before it becomes observable")
+		assert.Empty(t, observation.watches, "the error must retire registrations before it becomes observable")
 		assert.Zero(t, observation.liveFrames, "a new live broadcast cannot follow the fatal replay error")
 	case <-time.After(30 * time.Second):
 		t.Fatal("the replay did not report its failure observation")
@@ -94,7 +94,7 @@ func TestMessageSupplementProjectionReplayRejectsShadowedPrivateState(t *testing
 			assert.Empty(t, message.SupplementalContent)
 		}
 	}
-	assert.Empty(t, svc.Watchers.AgentModesForChannel(base.ChannelID()))
+	assert.Empty(t, svc.Watchers.AgentWatchesForChannel(base.ChannelID()))
 }
 
 func streamEndedWithError(w *testResponseWriter) bool {
@@ -200,7 +200,7 @@ func TestWatchEvents_OpeningRequestRegistersAndAcks(t *testing.T) {
 	}))
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	}, w)
 
 	assert.False(t, streamEndedWithError(w))
@@ -220,8 +220,8 @@ func TestWatchEvents_PartialRejectionAcksAndKeepsStream(t *testing.T) {
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
 		Agents: []*leapmuxv1.WatchAgentEntry{
-			{AgentId: "agent-good", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1},
-			{AgentId: "agent-bad", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1},
+			{AgentId: "agent-good", ReplayId: 1},
+			{AgentId: "agent-bad", ReplayId: 1},
 		},
 	}, w)
 
@@ -250,8 +250,8 @@ func TestWatchEvents_AgentLookupFailureLeavesRegistrationsUntouched(t *testing.T
 	}))
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents:    []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "term-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL}},
+		Agents:    []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
+		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "term-1"}},
 	}, w)
 	waitAgentWatchCount(t, svc, "agent-1", 1)
 	waitTerminalWatchCount(t, svc, "term-1", 1)
@@ -262,7 +262,7 @@ func TestWatchEvents_AgentLookupFailureLeavesRegistrationsUntouched(t *testing.T
 	require.NoError(t, err)
 
 	payload, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
-		Agents:    []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1"}, {AgentId: "agent-2"}},
+		Agents:    []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}, {AgentId: "agent-2", ReplayId: 1}},
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "term-1"}},
 	})
 	require.NoError(t, err)
@@ -290,7 +290,7 @@ func TestWatchEvents_EmptyRequestClearsAndAcks(t *testing.T) {
 	}))
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	}, w)
 	waitAgentWatchCount(t, svc, "agent-1", 1)
 
@@ -320,18 +320,18 @@ func TestWatchEvents_CoalescedRevisionsApplyNewest(t *testing.T) {
 	}))
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	}, w)
 	waitAgentWatchCount(t, svc, "agent-1", 1)
 
 	first, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
 		UpdateId: 1,
-		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1"}},
+		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	})
 	require.NoError(t, err)
 	second, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
 		UpdateId: 2,
-		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-2", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-2", ReplayId: 1}},
 	})
 	require.NoError(t, err)
 	w.deliverStreamRequest(first, false)
@@ -356,7 +356,7 @@ func TestWatchEvents_CancelFrameUnwatchesAndEnds(t *testing.T) {
 	}))
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	}, w)
 	waitAgentWatchCount(t, svc, "agent-1", 1)
 
@@ -412,16 +412,20 @@ func TestWorkerPrivateEvents_CancelReleasesSubscriber(t *testing.T) {
 	}()
 	require.Eventually(t, func() bool { return countSubscribers() == 1 }, 30*time.Second, 10*time.Millisecond,
 		"the second subscription must register")
-	svc.PrivateEvents.PublishTabRenamed(userid.MustNew("user-1"), "tab-1", leapmuxv1.TabType_TAB_TYPE_AGENT, "renamed", "")
+	svc.PrivateEvents.PublishWorkerIdentity(userid.MustNew("user-1"), "renamed", "", 0)
 	require.Eventually(t, func() bool {
-		count := 0
 		for _, frame := range second.streamsSnapshot() {
-			if len(frame.GetPayload()) > 0 {
-				count++
+			if len(frame.GetPayload()) == 0 {
+				continue
+			}
+			var evt leapmuxv1.WorkerPrivateEvent
+			if proto.Unmarshal(frame.GetPayload(), &evt) == nil &&
+				evt.GetStateUpdate().GetWorkerIdentity().GetName() == "renamed" {
+				return true
 			}
 		}
-		return count == 1
-	}, 30*time.Second, 10*time.Millisecond, "the second subscription must receive exactly one event")
+		return false
+	}, 30*time.Second, 10*time.Millisecond, "the second subscription must receive the live worker identity update")
 	second.deliverStreamRequest(nil, true)
 	select {
 	case <-secondDone:
@@ -441,7 +445,7 @@ func TestWatchEvents_UndecodableRevisionSurvives(t *testing.T) {
 	}))
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	}, w)
 	waitAgentWatchCount(t, svc, "agent-1", 1)
 
@@ -470,26 +474,24 @@ func TestWatchEvents_PromoteNotifyToFullReplaysOnce(t *testing.T) {
 		ID: "agent-1", WorkingDir: "/tmp",
 	}))
 
-	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
-	}, w)
-	waitAgentWatchCount(t, svc, "agent-1", 1)
-	assert.Equal(t, 0, countCatchUpCompletes(w), "NOTIFY open must not catch-up replay")
+	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{}, w)
+	waitWatchUpdateAck(t, w)
+	assert.Equal(t, 0, countCatchUpCompletes(w), "empty open must not catch-up replay")
 
 	promote, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
 		UpdateId: 1,
-		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	})
 	require.NoError(t, err)
 	w.deliverStreamRequest(promote, false)
 
 	require.Eventually(t, func() bool {
 		return countCatchUpCompletes(w) == 1
-	}, time.Second, 10*time.Millisecond, "NOTIFY→FULL must replay exactly once")
+	}, time.Second, 10*time.Millisecond, "adding FULL interest must replay exactly once")
 
 	restatement, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
 		UpdateId: 2,
-		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	})
 	require.NoError(t, err)
 	w.deliverStreamRequest(restatement, false)
@@ -588,10 +590,13 @@ func TestWatchEvents_PromoteWithCappedCursorReplay(t *testing.T) {
 				ClaimToken: "instance-token-1",
 			})
 
-			dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-				Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
-			}, w)
-			waitAgentWatchCount(t, svc, "agent-1", 1)
+			rec := startPrivateEventRecorder(t, svc,
+				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS,
+				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS,
+			)
+
+			dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{}, w)
+			waitWatchUpdateAck(t, w)
 
 			var windowTail *int64
 			if tc.windowTailIdx >= 0 {
@@ -600,8 +605,8 @@ func TestWatchEvents_PromoteWithCappedCursorReplay(t *testing.T) {
 			promote, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
 				UpdateId: 1,
 				Agents: []*leapmuxv1.WatchAgentEntry{{
-					AgentId: "agent-1",
-					Mode:    leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1,
+					AgentId:         "agent-1",
+					ReplayId:        1,
 					Replay:          leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_AFTER_CURSOR_OR_NONE,
 					CursorSeq:       seqs[len(seqs)-1-tc.cursorFromEnd],
 					WindowTailSeq:   windowTail,
@@ -618,8 +623,8 @@ func TestWatchEvents_PromoteWithCappedCursorReplay(t *testing.T) {
 			var start *leapmuxv1.CatchUpStart
 			replayed := 0
 			sawTodos := false
-			sawStatus := false
-			sawControl := false
+			sawOptionGroups := false
+			sawInputQueue := false
 			for _, event := range decodeAgentEvents(w) {
 				if event.GetCatchUpStart() != nil {
 					start = event.GetCatchUpStart()
@@ -628,8 +633,8 @@ func TestWatchEvents_PromoteWithCappedCursorReplay(t *testing.T) {
 					replayed++
 				}
 				sawTodos = sawTodos || event.GetTodosChanged() != nil
-				sawStatus = sawStatus || event.GetStatusChange() != nil
-				sawControl = sawControl || event.GetControlRequest() != nil
+				sawOptionGroups = sawOptionGroups || event.GetOptionGroupsChanged() != nil
+				sawInputQueue = sawInputQueue || event.GetInputQueueChanged() != nil
 			}
 			require.NotNil(t, start)
 			require.NotNil(t, start.LatestSeq)
@@ -637,11 +642,27 @@ func TestWatchEvents_PromoteWithCappedCursorReplay(t *testing.T) {
 			assert.Equal(t, tc.wantReplayFrames, replayed)
 			assert.Equal(t, tc.wantReplayFrames == 0, start.GetMessageReplaySkipped())
 			assert.Equal(t, tc.wantPageLimit, start.GetReplayPageLimit())
-			assert.NotEqual(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED,
-				start.GetActivityState(), "the replay decision must not skip the activity level")
 			assert.True(t, sawTodos, "the replay decision must not skip the to-do snapshot")
-			assert.True(t, sawStatus, "the replay decision must not skip the status marker")
-			assert.True(t, sawControl, "the replay decision must not skip pending control requests")
+			assert.True(t, sawOptionGroups, "the replay decision must not skip the option groups snapshot")
+			assert.True(t, sawInputQueue, "the replay decision must not skip the input queue snapshot")
+
+			var sawAgentState, sawControl bool
+			for _, evt := range rec.snapshot() {
+				if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == "agent-1" {
+					sawAgentState = true
+					assert.NotEqual(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED,
+						st.GetPublishedActivityState(), "PrivateEvents must carry the activity level")
+				}
+				if ctrls := evt.GetStateUpdate().GetAgentControls(); ctrls != nil && ctrls.GetAgentId() == "agent-1" {
+					for _, req := range ctrls.GetRequests() {
+						if req.GetRequestId() == "request-1" {
+							sawControl = true
+						}
+					}
+				}
+			}
+			assert.True(t, sawAgentState, "PrivateEvents bootstrap must carry the agent status level")
+			assert.True(t, sawControl, "PrivateEvents bootstrap must carry pending control requests")
 		})
 	}
 }
@@ -656,7 +677,7 @@ func TestWatchEvents_DemoteThenRepromoteReplaysAgain(t *testing.T) {
 	}))
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	}, w)
 	require.Eventually(t, func() bool {
 		return countCatchUpCompletes(w) == 1
@@ -664,18 +685,17 @@ func TestWatchEvents_DemoteThenRepromoteReplaysAgain(t *testing.T) {
 
 	demote, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
 		UpdateId: 1,
-		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
 	})
 	require.NoError(t, err)
 	w.deliverStreamRequest(demote, false)
 	waitWatchUpdateAckWhere(t, w, func(a *leapmuxv1.WatchUpdateAck) bool {
 		return a.GetUpdateId() == 1
 	})
-	assert.Equal(t, 1, countCatchUpCompletes(w), "demotion must not replay")
+	assert.Equal(t, 1, countCatchUpCompletes(w), "unsubscribing must not replay")
 
 	repromote, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
 		UpdateId: 2,
-		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	})
 	require.NoError(t, err)
 	w.deliverStreamRequest(repromote, false)
@@ -698,18 +718,14 @@ func TestWatchEvents_DualPromote_TerminalCatchUpBeforeAgent(t *testing.T) {
 	startTestTerminal(t, svc, ctx, "term-dual")
 	require.True(t, svc.Terminals.AppendOutput("term-dual", []byte("screen")))
 
-	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents:    []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-dual", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "term-dual", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
-	}, w)
-	waitAgentWatchCount(t, svc, "agent-dual", 1)
-	waitTerminalWatchCount(t, svc, "term-dual", 1)
+	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{}, w)
+	waitWatchUpdateAck(t, w)
 
 	promote, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
 		UpdateId: 1,
-		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-dual", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-dual", ReplayId: 1}},
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{
-			TerminalId: "term-dual", AfterOffset: 0, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL,
+			TerminalId: "term-dual", AfterOffset: 0,
 		}},
 	})
 	require.NoError(t, err)
@@ -737,12 +753,10 @@ func TestWatchEvents_DualPromote_TerminalCatchUpBeforeAgent(t *testing.T) {
 	assert.Less(t, termIdx, agentStartIdx, "terminal catch-up must precede agent catch-up on dual promote")
 }
 
-// TestWatchEvents_DualPromote_GitBatchOverlapsTerminalCatchUp pins the
-// overlap's throughput half: the git-status batch and the terminal catch-up
-// are independent stages, so the terminal frames must stream WHILE the git
-// batch is still running, not after it. The seam parks the batch open until
-// the test releases it; if the stages were sequential again, the terminal
-// frame could not appear before the release.
+// TestWatchEvents_DualPromote_GitBatchOverlapsTerminalCatchUp pins that
+// WatchEvents dual catch-up runs zero git subprocesses under Option 1b (git
+// status rides GitRepos + PrivateEvents), so terminal and agent catch-up stream
+// immediately without invoking batchGitStatusFn.
 func TestWatchEvents_DualPromote_GitBatchOverlapsTerminalCatchUp(t *testing.T) {
 	t.Parallel()
 
@@ -754,39 +768,25 @@ func TestWatchEvents_DualPromote_GitBatchOverlapsTerminalCatchUp(t *testing.T) {
 	startTestTerminal(t, svc, ctx, "term-overlap")
 	require.True(t, svc.Terminals.AppendOutput("term-overlap", []byte("screen")))
 
-	gitStarted := make(chan struct{})
-	release := make(chan struct{})
+	var gitCalls atomic.Int32
 	svc.batchGitStatusFn = func(_ context.Context, dirs []string) []*leapmuxv1.GitRepoStatus {
-		close(gitStarted)
-		<-release
+		gitCalls.Add(1)
 		return make([]*leapmuxv1.GitRepoStatus, len(dirs))
 	}
 
-	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents:    []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-overlap", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "term-overlap", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
-	}, w)
-	waitAgentWatchCount(t, svc, "agent-overlap", 1)
-	waitTerminalWatchCount(t, svc, "term-overlap", 1)
+	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{}, w)
+	waitWatchUpdateAck(t, w)
 
 	promote, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
 		UpdateId: 1,
-		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-overlap", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-overlap", ReplayId: 1}},
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{
-			TerminalId: "term-overlap", AfterOffset: 0, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL,
+			TerminalId: "term-overlap", AfterOffset: 0,
 		}},
 	})
 	require.NoError(t, err)
 	w.deliverStreamRequest(promote, false)
 
-	select {
-	case <-gitStarted:
-	case <-time.After(2 * time.Second):
-		t.Fatal("git batch never started")
-	}
-
-	// The git batch is parked open, yet the terminal catch-up data must
-	// already be on the wire — the two stages overlap.
 	require.Eventually(t, func() bool {
 		for _, m := range w.streamsSnapshot() {
 			var resp leapmuxv1.WatchEventsResponse
@@ -798,18 +798,17 @@ func TestWatchEvents_DualPromote_GitBatchOverlapsTerminalCatchUp(t *testing.T) {
 			}
 		}
 		return false
-	}, 2*time.Second, 10*time.Millisecond, "terminal catch-up must stream while the git batch is in flight")
+	}, 2*time.Second, 10*time.Millisecond, "terminal catch-up must stream immediately")
 
-	close(release)
 	require.Eventually(t, func() bool {
 		return countCatchUpCompletes(w) >= 1
 	}, 2*time.Second, 10*time.Millisecond)
+	assert.Zero(t, gitCalls.Load(), "WatchEvents catch-up must run zero git batches under Option 1b")
 }
 
-// TestWatchEvents_DualPromote_CancelsGitBatchWhenTransportDies pins the
-// overlap's cancellation half: a transport that dies during the terminal
-// replay gets no agent replay, so its still-running git batch is pure waste
-// and must be cancelled — and the cancelled join must not hang the session.
+// TestWatchEvents_DualPromote_CancelsGitBatchWhenTransportDies pins that when
+// the transport dies during terminal replay, the replay sink retires, agent
+// catch-up is skipped, and the session unwatches cleanly without hanging.
 func TestWatchEvents_DualPromote_CancelsGitBatchWhenTransportDies(t *testing.T) {
 	t.Parallel()
 
@@ -821,21 +820,8 @@ func TestWatchEvents_DualPromote_CancelsGitBatchWhenTransportDies(t *testing.T) 
 	startTestTerminal(t, svc, ctx, "term-git-cancel")
 	require.True(t, svc.Terminals.AppendOutput("term-git-cancel", []byte("screen")))
 
-	gitStarted := make(chan struct{})
-	gitCancelled := make(chan struct{})
-	svc.batchGitStatusFn = func(gitCtx context.Context, dirs []string) []*leapmuxv1.GitRepoStatus {
-		close(gitStarted)
-		<-gitCtx.Done()
-		close(gitCancelled)
-		return make([]*leapmuxv1.GitRepoStatus, len(dirs))
-	}
-
-	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents:    []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-git-cancel", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{TerminalId: "term-git-cancel", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
-	}, w)
-	waitAgentWatchCount(t, svc, "agent-git-cancel", 1)
-	waitTerminalWatchCount(t, svc, "term-git-cancel", 1)
+	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{}, w)
+	waitWatchUpdateAck(t, w)
 
 	// Every stream send dies from here on: the terminal replay's first frame
 	// kills the sink, so the agent replay never runs.
@@ -843,24 +829,19 @@ func TestWatchEvents_DualPromote_CancelsGitBatchWhenTransportDies(t *testing.T) 
 
 	promote, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
 		UpdateId: 1,
-		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-git-cancel", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-git-cancel", ReplayId: 1}},
 		Terminals: []*leapmuxv1.WatchTerminalEntry{{
-			TerminalId: "term-git-cancel", AfterOffset: 0, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL,
+			TerminalId: "term-git-cancel", AfterOffset: 0,
 		}},
 	})
 	require.NoError(t, err)
 	w.deliverStreamRequest(promote, false)
 
-	select {
-	case <-gitStarted:
-	case <-time.After(2 * time.Second):
-		t.Fatal("git batch never started")
-	}
-	select {
-	case <-gitCancelled:
-	case <-time.After(2 * time.Second):
-		t.Fatal("git batch was not cancelled after the transport died")
-	}
+	require.Eventually(t, func() bool {
+		return !svc.Watchers.agents.hasEntity("agent-git-cancel") &&
+			!svc.Watchers.terminals.hasEntity("term-git-cancel")
+	}, 2*time.Second, 10*time.Millisecond, "dead transport must retire the watch session cleanly")
+	assert.Zero(t, countCatchUpCompletes(w), "agent catch-up must not run after terminal replay kills the sink")
 }
 
 func TestWatchEvents_LookupFailedRetryPerformsOwedReplay(t *testing.T) {
@@ -869,15 +850,19 @@ func TestWatchEvents_LookupFailedRetryPerformsOwedReplay(t *testing.T) {
 	ctx := context.Background()
 	svc, d, w := setupTestService(t)
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		ID: "agent-keep", WorkingDir: "/tmp",
+	}))
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		ID: "agent-1", WorkingDir: "/tmp",
 	}))
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-keep", ReplayId: 1}},
 	}, w)
-	waitAgentWatchCount(t, svc, "agent-1", 1)
-	assert.Equal(t, 0, countCatchUpCompletes(w))
-	registered := svc.Watchers.agents.senderFor("agent-1", testChannelID)
+	require.Eventually(t, func() bool {
+		return countCatchUpCompletes(w) == 1
+	}, time.Second, 10*time.Millisecond)
+	registered := svc.Watchers.agents.senderFor("agent-keep", testChannelID)
 	require.NotNil(t, registered)
 
 	_, err := svc.DB.Exec("ALTER TABLE agents RENAME TO agents_bak")
@@ -885,30 +870,36 @@ func TestWatchEvents_LookupFailedRetryPerformsOwedReplay(t *testing.T) {
 
 	failPromote, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
 		UpdateId: 1,
-		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{
+			{AgentId: "agent-keep", ReplayId: 1},
+			{AgentId: "agent-1", ReplayId: 1},
+		},
 	})
 	require.NoError(t, err)
 	w.deliverStreamRequest(failPromote, false)
 	ack := waitWatchUpdateAckWhere(t, w, func(a *leapmuxv1.WatchUpdateAck) bool {
-		return a.GetUpdateId() == 1 && len(a.GetRejectedAgents()) == 1
+		return a.GetUpdateId() == 1 && len(a.GetRejectedAgents()) == 2
 	})
 	assert.Equal(t, leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_LOOKUP_FAILED,
 		ack.GetRejectedAgents()[0].GetReason())
-	assert.Equal(t, 0, countCatchUpCompletes(w), "LOOKUP_FAILED must not advance mode / replay")
-	assertSameSender(t, registered, svc.Watchers.agents.senderFor("agent-1", testChannelID))
+	assert.Equal(t, 1, countCatchUpCompletes(w), "LOOKUP_FAILED must not replay")
+	assertSameSender(t, registered, svc.Watchers.agents.senderFor("agent-keep", testChannelID))
 
 	_, err = svc.DB.Exec("ALTER TABLE agents_bak RENAME TO agents")
 	require.NoError(t, err)
 
 	retry, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
 		UpdateId: 2,
-		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{
+			{AgentId: "agent-keep", ReplayId: 1},
+			{AgentId: "agent-1", ReplayId: 1},
+		},
 	})
 	require.NoError(t, err)
 	w.deliverStreamRequest(retry, false)
 	require.Eventually(t, func() bool {
-		return countCatchUpCompletes(w) == 1
-	}, time.Second, 10*time.Millisecond, "successful retry must perform the owed FULL replay")
+		return countCatchUpCompletes(w) == 2
+	}, time.Second, 10*time.Millisecond, "successful retry must perform the owed FULL replay for agent-1")
 }
 
 func TestWatchEvents_ChannelCloseUnwatches(t *testing.T) {
@@ -921,7 +912,7 @@ func TestWatchEvents_ChannelCloseUnwatches(t *testing.T) {
 	}))
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	}, w)
 	waitAgentWatchCount(t, svc, "agent-1", 1)
 
@@ -958,7 +949,7 @@ func TestWatchEvents_BindStreamRefusalReleasesOwnership(t *testing.T) {
 
 	refusing := &bindRefusingWriter{testResponseWriter: w}
 	payload, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	})
 	require.NoError(t, err)
 	dispatchTestRequest(d, context.Background(), channel.LocalAgentCaller(userid.MustNew("user-1")), &leapmuxv1.InnerRpcRequest{
@@ -996,26 +987,24 @@ func (w *cancelOnEventWriter) SendStream(m *leapmuxv1.InnerStreamMessage) error 
 	return err
 }
 
-// subscribeAgentNotify opens a watch of agent-1 in NOTIFY mode through writer.
-func subscribeAgentNotify(t *testing.T, svc *Service, d testRPCDispatcher, writer channel.ResponseWriter) {
+// openEmptyWatch opens a watch stream with no initial entities through writer.
+func openEmptyWatch(t *testing.T, d testRPCDispatcher, writer channel.ResponseWriter, base *testResponseWriter) {
 	t.Helper()
-	subscribe, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}},
-	})
+	subscribe, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{})
 	require.NoError(t, err)
 	dispatchTestRequest(d, context.Background(), channel.LocalAgentCaller(userid.MustNew("user-1")), &leapmuxv1.InnerRpcRequest{
 		Method: leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, Payload: subscribe,
 	}, writer)
-	waitAgentWatchCount(t, svc, "agent-1", 1)
+	waitWatchUpdateAck(t, base)
 }
 
-// promoteAgentToFull sends revision 1, which promotes the watch of agent-1 to
-// FULL mode and so starts its catch-up replay.
+// promoteAgentToFull sends revision 1, which subscribes agent-1 and starts its
+// catch-up replay.
 func promoteAgentToFull(t *testing.T, w *testResponseWriter) {
 	t.Helper()
 	promote, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
 		UpdateId: 1,
-		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents:   []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	})
 	require.NoError(t, err)
 	w.deliverStreamRequest(promote, false)
@@ -1043,7 +1032,7 @@ func TestWatchEvents_PromoteAfterCancelSkipsReplay(t *testing.T) {
 	cancelling := &cancelOnEventWriter{testResponseWriter: w, cancelAt: func(resp *leapmuxv1.WatchEventsResponse) bool {
 		return resp.GetUpdateAck().GetUpdateId() == 1
 	}}
-	subscribeAgentNotify(t, svc, d, cancelling)
+	openEmptyWatch(t, d, cancelling, w)
 	require.Equal(t, 0, countCatchUpCompletes(w))
 
 	promoteAgentToFull(t, w)
@@ -1082,7 +1071,7 @@ func TestWatchEvents_CancelDuringTheCatchUpBurstStopsIt(t *testing.T) {
 	cancelling := &cancelOnEventWriter{testResponseWriter: w, cancelAt: func(resp *leapmuxv1.WatchEventsResponse) bool {
 		return resp.GetAgentEvent().GetCatchUpStart() != nil
 	}}
-	subscribeAgentNotify(t, svc, d, cancelling)
+	openEmptyWatch(t, d, cancelling, w)
 	promoteAgentToFull(t, w)
 
 	waitStreamEnded(t, w)
@@ -1123,9 +1112,9 @@ func TestReplayIncludesBackgroundTasksSnapshot(t *testing.T) {
 	}))
 
 	// Watch the root in FULL mode: this triggers replayAgentCatchUp, which must
-	// emit a BackgroundTasksChanged event alongside the message/todo/status legs.
+	// emit a BackgroundTasksChanged event alongside the message and todo replays.
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "root-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "root-1", ReplayId: 1}},
 	}, w)
 
 	// The replay must converge.
@@ -1159,13 +1148,10 @@ func TestReplayIncludesBackgroundTasksSnapshot(t *testing.T) {
 	assert.Equal(t, "beta", keys["task-b"].GetTitle())
 }
 
-// replayAgentCatchUp reads the goal of a child tab from the child's root, and
-// that read is optional, like the to-do and background-task snapshots beside
-// it. A failed read skips the goal event, and the replay continues: the status
-// marker, the queue snapshot and CatchUpComplete still arrive. A replay that
-// stopped at the goal left the tab with no status and a catch-up that never
-// ended. Live events kept the stream open, so the client never subscribed
-// again.
+// replayAgentCatchUp reads the background tasks of a child tab from the child's
+// root, and that read is optional, like the to-do snapshot beside it. A failed
+// read skips the background-tasks event, and the replay continues: option
+// groups, the queue snapshot and CatchUpComplete still arrive.
 func TestReplayOfAChildTabSurvivesAFailedRootGoalRead(t *testing.T) {
 	t.Parallel()
 
@@ -1175,20 +1161,20 @@ func TestReplayOfAChildTabSurvivesAFailedRootGoalRead(t *testing.T) {
 
 	// replayStages reports which stages of one replay of the child arrived.
 	type replayStages struct {
-		rootGoal, status, queue, catchUpComplete bool
+		rootBgTasks, optionGroups, queue, catchUpComplete bool
 	}
 	replay := func(t *testing.T) replayStages {
 		t.Helper()
 		writer := &testResponseWriter{channelID: "child-goal-replay"}
-		svc.replayAgentCatchUp(newReplaySink(writer, 0, nil, nil), &leapmuxv1.WatchAgentEntry{AgentId: childID}, row, nil)
+		svc.replayAgentCatchUp(newReplaySink(writer, 0, nil, nil), &leapmuxv1.WatchAgentEntry{AgentId: childID}, row)
 		var seen replayStages
 		for _, stream := range writer.streamsSnapshot() {
 			event := decodeWatchAgentEvent(t, stream)
 			switch {
-			case event.GetGoalChanged() != nil:
-				seen.rootGoal = event.GetAgentId() == rootID
-			case event.GetStatusChange() != nil:
-				seen.status = true
+			case event.GetBackgroundTasksChanged() != nil:
+				seen.rootBgTasks = event.GetAgentId() == rootID
+			case event.GetOptionGroupsChanged() != nil:
+				seen.optionGroups = true
 			case event.GetInputQueueChanged() != nil:
 				seen.queue = true
 			case event.GetCatchUpComplete() != nil:
@@ -1198,32 +1184,22 @@ func TestReplayOfAChildTabSurvivesAFailedRootGoalRead(t *testing.T) {
 		return seen
 	}
 
-	require.Equal(t, replayStages{rootGoal: true, status: true, queue: true, catchUpComplete: true}, replay(t),
-		"precondition: a replay whose goal read succeeds carries every stage")
+	require.Equal(t, replayStages{rootBgTasks: true, optionGroups: true, queue: true, catchUpComplete: true}, replay(t),
+		"precondition: a replay whose root background-tasks read succeeds carries every stage")
 
-	// Fault the goal read alone. The sqlc header identifies the one statement.
+	// Fault the root background-tasks read alone. Clear the in-memory cache so
+	// the replay hits SQLite. The sqlc header identifies the one statement.
 	svc.Output.WaitActivityRefreshes()
-	svc.Output.queries = db.New(&faultingDBTX{real: svc.DB, failSubstr: "-- name: GetAgentGoal :one"})
+	svc.Output.bgtasks.Delete(rootID)
+	svc.Output.queries = db.New(&faultingDBTX{real: svc.DB, failSubstr: "-- name: ListActiveAgentBackgroundTasksByKind :many"})
 
-	assert.Equal(t, replayStages{rootGoal: false, status: true, queue: true, catchUpComplete: true}, replay(t),
-		"a failed root goal read must skip only the goal event")
+	assert.Equal(t, replayStages{rootBgTasks: false, optionGroups: true, queue: true, catchUpComplete: true}, replay(t),
+		"a failed root background-tasks read must skip only that event")
 }
 
-// TestReplayIncludesActivitySnapshot pins the activity leg of
-// replayAgentCatchUp: a tab promoting to FULL must learn whether its agent is
-// working BEFORE the message burst, so it renders the right spinner and the
-// right Interrupt button at once rather than after the replay drains.
-//
-// This is the third leg of the same pattern the background-task registry
-// already uses -- AgentInfo.activity_state hydrates, this replays,
-// AgentActivityChanged
-// pushes -- and it is the one that covers the transition into FULL.
-//
-// It rides CatchUpStart, and the case asserts that no AgentActivityChanged
-// carries it. That message means a TRANSITION, and the client rings on one. A
-// baseline sent as a transition forced the client to suppress the
-// alert for the whole catch-up window, which discarded every settle
-// that raced the replay.
+// TestReplayIncludesActivitySnapshot pins that PrivateEvents bootstrap carries
+// the agent's published activity level while WatchEvents sends the content
+// replay cleanly.
 func TestReplayIncludesActivitySnapshot(t *testing.T) {
 	t.Parallel()
 
@@ -1242,8 +1218,19 @@ func TestReplayIncludesActivitySnapshot(t *testing.T) {
 		RowKey: "task-a", Kind: bgtask.KindSubagent, Title: "alpha", Status: bgtask.StatusRunning,
 	}))
 
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	var agentLevel *leapmuxv1.AgentStateLevel
+	for _, evt := range rec.snapshot() {
+		if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == "root-1" {
+			agentLevel = st
+		}
+	}
+	require.NotNil(t, agentLevel, "PrivateEvents bootstrap must include AgentStateLevel for root-1")
+	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING, agentLevel.GetPublishedActivityState(),
+		"a running registry row makes the agent working")
+
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "root-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "root-1", ReplayId: 1}},
 	}, w)
 
 	require.Eventually(t, func() bool {
@@ -1253,32 +1240,19 @@ func TestReplayIncludesActivitySnapshot(t *testing.T) {
 
 	var start *leapmuxv1.CatchUpStart
 	var startAgentID string
-	sawTransition := false
 	for _, e := range decodeAgentEvents(w) {
 		if s := e.GetCatchUpStart(); s != nil && start == nil {
 			start = s
 			startAgentID = e.GetAgentId()
 		}
-		sawTransition = sawTransition || e.GetActivityChanged() != nil
 	}
 	require.NotNil(t, start, "replay must include a CatchUpStart frame")
-	// Under the WATCHED agent's own id, not the registry owner's: a child tab's
-	// answer is its own row, which differs from its root's.
 	assert.Equal(t, "root-1", startAgentID)
-	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING, start.GetActivityState(),
-		"a running registry row makes the agent working")
-	assert.False(t, sawTransition,
-		"a baseline is a level; sending it as a transition makes the client ring for an agent that settled while it was away")
 }
 
-// TestReplayActivityPrecedesTheMessageBurst pins the ORDER, which is the whole
-// reason this state is in the replay at all.
-//
-// The tab renders the replayed messages as they arrive. An activity level that
-// lands after them leaves the burst painting with no thinking indicator and no
-// Interrupt button on an agent that is working -- exactly the window the state
-// exists to close. Riding CatchUpStart is what puts it first; this case fails if
-// that state ever moves to a frame of its own again.
+// TestReplayActivityPrecedesTheMessageBurst pins that CatchUpStart precedes the
+// replayed message burst on WatchEvents while PrivateEvents bootstrap supplies
+// the working activity state.
 func TestReplayActivityPrecedesTheMessageBurst(t *testing.T) {
 	t.Parallel()
 
@@ -1294,7 +1268,7 @@ func TestReplayActivityPrecedesTheMessageBurst(t *testing.T) {
 	require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{
 		RowKey: "task-a", Kind: bgtask.KindSubagent, Title: "alpha", Status: bgtask.StatusRunning,
 	}))
-	// A burst for the activity frame to precede. Without one, any order passes.
+	// A burst for CatchUpStart to precede. Without one, any order passes.
 	for i := range 3 {
 		_, err := createMessageRow(ctx, svc.Queries, db.CreateMessageParams{ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 			ID:      fmt.Sprintf("msg-%d", i),
@@ -1305,38 +1279,42 @@ func TestReplayActivityPrecedesTheMessageBurst(t *testing.T) {
 		require.NoError(t, err)
 	}
 
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	var agentLevel *leapmuxv1.AgentStateLevel
+	for _, evt := range rec.snapshot() {
+		if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == "root-1" {
+			agentLevel = st
+		}
+	}
+	require.NotNil(t, agentLevel)
+	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING, agentLevel.GetPublishedActivityState())
+
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "root-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "root-1", ReplayId: 1}},
 	}, w)
 
 	require.Eventually(t, func() bool {
 		return countCatchUpCompletes(w) == 1
 	}, time.Second, 10*time.Millisecond, "FULL watch must drive exactly one catch-up replay")
 
-	activityAt, firstMessageAt := -1, -1
+	startAt, firstMessageAt := -1, -1
 	for i, e := range decodeAgentEvents(w) {
-		if s := e.GetCatchUpStart(); s != nil && activityAt < 0 &&
-			s.GetActivityState() != leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED {
-			activityAt = i
+		if e.GetCatchUpStart() != nil && startAt < 0 {
+			startAt = i
 		}
 		if e.GetAgentMessage() != nil && firstMessageAt < 0 {
 			firstMessageAt = i
 		}
 	}
-	require.GreaterOrEqual(t, activityAt, 0, "replay must carry the activity level on CatchUpStart")
+	require.GreaterOrEqual(t, startAt, 0, "replay must emit CatchUpStart")
 	require.GreaterOrEqual(t, firstMessageAt, 0, "this case needs a message burst to overtake")
-	assert.Less(t, activityAt, firstMessageAt,
-		"the tab must know it is busy before it renders the replayed messages")
+	assert.Less(t, startAt, firstMessageAt,
+		"CatchUpStart must precede the replayed message burst")
 }
 
 // TestReplayActivityIsTheWATCHEDAgentsOwnAnswer pins the id the level derives
-// against.
-//
-// A child's answer is its own registry row, and a root rolls up every
-// descendant. Deriving the level against the ROOT would hand a finished
-// subagent its parent's spinner for the whole time a sibling ran.
-// The swap is invisible in the root case, because there the two ids
-// are equal.
+// against: a child's AgentStateLevel reports its own registry row (IDLE) while
+// its root still rolls up a running sibling (WORKING).
 func TestReplayActivityIsTheWATCHEDAgentsOwnAnswer(t *testing.T) {
 	t.Parallel()
 
@@ -1367,8 +1345,22 @@ func TestReplayActivityIsTheWATCHEDAgentsOwnAnswer(t *testing.T) {
 	require.True(t, svc.Output.AgentActivitySnapshot("root-own", "root-own").Working(),
 		"the sibling keeps the root busy, or this case proves nothing")
 
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	levels := make(map[string]*leapmuxv1.AgentStateLevel)
+	for _, evt := range rec.snapshot() {
+		if st := evt.GetStateUpdate().GetAgentState(); st != nil {
+			levels[st.GetAgentId()] = st
+		}
+	}
+	require.Contains(t, levels, childID)
+	require.Contains(t, levels, "root-own")
+	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, levels[childID].GetPublishedActivityState(),
+		"the finished child is idle, whatever its root rolls up")
+	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING, levels["root-own"].GetPublishedActivityState(),
+		"the root still rolls up the running sibling")
+
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: childID, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: childID, ReplayId: 1}},
 	}, w)
 	require.Eventually(t, func() bool {
 		return countCatchUpCompletes(w) == 1
@@ -1382,8 +1374,6 @@ func TestReplayActivityIsTheWATCHEDAgentsOwnAnswer(t *testing.T) {
 		}
 	}
 	require.NotNil(t, start, "the child's replay must carry a CatchUpStart")
-	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, start.GetActivityState(),
-		"the finished child is idle, whatever its root rolls up")
 }
 
 // TestWatchChildAgentReplaysWithoutProcess pins that watching a CHILD agent
@@ -1431,7 +1421,7 @@ func TestWatchChildAgentReplaysWithoutProcess(t *testing.T) {
 
 	// Watch the CHILD in FULL mode. The replay must succeed without a process.
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: childID, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: childID, ReplayId: 1}},
 	}, w)
 
 	// The child's catch-up must converge and must NOT surface a stream error --
@@ -1516,7 +1506,7 @@ func TestReplayFramesAreMarkedAndLiveOnesAreNot(t *testing.T) {
 	svc.Output.processRunning = func(string) bool { return true }
 
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 	}, w)
 	require.Eventually(t, func() bool {
 		return countCatchUpCompletes(w) == 1
@@ -1528,13 +1518,13 @@ func TestReplayFramesAreMarkedAndLiveOnesAreNot(t *testing.T) {
 		assert.NotNil(t, e.GetReplay(), "every replayed frame carries the mark: %T", e.GetEvent())
 	}
 
-	// A live transition afterwards must NOT carry it, or a client would suppress
-	// the alert for work that finished in front of the user.
+	// A live content frame afterwards must NOT carry Replay, or a client would
+	// confuse live messages with replay frames.
 	before := len(decodeAgentEvents(w))
-	svc.Output.setTurnActive("agent-1", "agent-1", true)
+	svc.Watchers.BroadcastAgentEvent("agent-1", testAgentEvent("agent-1"))
 	require.Eventually(t, func() bool {
 		return len(decodeAgentEvents(w)) > before
-	}, time.Second, 10*time.Millisecond, "the live transition must reach the stream")
+	}, time.Second, 10*time.Millisecond, "the live frame must reach the stream")
 
 	live := decodeAgentEvents(w)[before:]
 	for _, e := range live {
@@ -1552,7 +1542,7 @@ func TestReplayFramesKeepTheExactAcceptedUpdateID(t *testing.T) {
 	svc.Output.processRunning = func(string) bool { return true }
 	const firstID = uint64(1<<53 + 17)
 	dispatch(dispatcher, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{UpdateId: firstID,
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: ownerID, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: firstID}}}, writer)
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: ownerID, ReplayId: firstID}}}, writer)
 	require.Eventually(t, func() bool { return countCatchUpCompletes(writer) == 1 }, 30*time.Second, time.Millisecond)
 	first := decodeAgentEvents(writer)
 	require.NotEmpty(t, first)
@@ -1561,32 +1551,28 @@ func TestReplayFramesKeepTheExactAcceptedUpdateID(t *testing.T) {
 		assert.Equal(t, firstID, event.GetReplay().GetReplayId())
 	}
 	before := len(first)
-	svc.Output.setTurnActive(ownerID, ownerID, true)
+	svc.Watchers.BroadcastAgentEvent(ownerID, testAgentEvent(ownerID))
 	live := decodeAgentEvents(writer)[before:]
 	require.NotEmpty(t, live)
 	for _, event := range live {
 		assert.Nil(t, event.GetReplay())
 	}
-	update := func(id uint64, mode leapmuxv1.WatchMode) {
+	update := func(id uint64, watched bool, replayID uint64) {
 		t.Helper()
-		replayID := uint64(0)
-		if mode == leapmuxv1.WatchMode_WATCH_MODE_FULL {
-			replayID = firstID
-			if id == firstID+3 {
-				replayID = id
-			}
+		var agents []*leapmuxv1.WatchAgentEntry
+		if watched {
+			agents = []*leapmuxv1.WatchAgentEntry{{AgentId: ownerID, ReplayId: replayID}}
 		}
-		data, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{UpdateId: id,
-			Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: ownerID, Mode: mode, ReplayId: replayID}}})
+		data, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{UpdateId: id, Agents: agents})
 		require.NoError(t, err)
 		writer.deliverStreamRequest(data, false)
 		waitWatchUpdateAckWhere(t, writer, func(ack *leapmuxv1.WatchUpdateAck) bool { return ack.UpdateId == id })
 	}
-	update(firstID+1, leapmuxv1.WatchMode_WATCH_MODE_FULL)
+	update(firstID+1, true, firstID)
 	assert.Equal(t, 1, countCatchUpCompletes(writer), "an unchanged FULL watch starts no new replay")
-	update(firstID+2, leapmuxv1.WatchMode_WATCH_MODE_NOTIFY)
+	update(firstID+2, false, 0)
 	before = len(decodeAgentEvents(writer))
-	update(firstID+3, leapmuxv1.WatchMode_WATCH_MODE_FULL)
+	update(firstID+3, true, firstID+3)
 	require.Eventually(t, func() bool { return countCatchUpCompletes(writer) == 2 }, 30*time.Second, time.Millisecond)
 	second := decodeAgentEvents(writer)[before:]
 	require.NotEmpty(t, second)
@@ -1598,10 +1584,11 @@ func TestReplayFramesKeepTheExactAcceptedUpdateID(t *testing.T) {
 
 type replayPageReadFailureDBTX struct {
 	db.DBTX
+	disabled atomic.Bool
 }
 
 func (store *replayPageReadFailureDBTX) QueryContext(ctx context.Context, query string, args ...interface{}) (*sql.Rows, error) {
-	if strings.HasPrefix(query, "-- name: ListLatestMessagesByAgentID ") {
+	if !store.disabled.Load() && strings.HasPrefix(query, "-- name: ListLatestMessagesByAgentID ") {
 		return nil, errors.New("the replay page read failed")
 	}
 	return store.DBTX.QueryContext(ctx, query, args...)
@@ -1617,7 +1604,7 @@ func TestReplayPageReadFailureFailsTheExactWatch(t *testing.T) {
 	}))
 	svc.Queries = db.New(&replayPageReadFailureDBTX{DBTX: svc.DB})
 	dispatch(dispatcher, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		UpdateId: 17, Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: ownerID, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		UpdateId: 17, Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: ownerID, ReplayId: 1}},
 	}, writer)
 	defer writer.deliverStreamRequest(nil, true)
 	require.Eventually(t, func() bool {
@@ -1636,7 +1623,7 @@ func TestReplayPageReadFailureFailsTheExactWatch(t *testing.T) {
 		assert.Equal(t, int32(codes.Internal), failure.GetError().GetCode())
 	}
 	assert.Eventually(t, func() bool {
-		return len(svc.Watchers.AgentModesForChannel(writer.ChannelID())) == 0
+		return len(svc.Watchers.AgentWatchesForChannel(writer.ChannelID())) == 0
 	}, 30*time.Second, time.Millisecond, "the failed watch must release its exact registrations")
 }
 
@@ -1658,17 +1645,26 @@ func TestReplayPreparationFailurePreservesReplacementWatch(t *testing.T) {
 	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
 		ID: ownerID, WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	}))
-	svc.Queries = db.New(&replayPageReadFailureDBTX{DBTX: svc.DB})
+	faultDB := &replayPageReadFailureDBTX{DBTX: svc.DB}
+	svc.Queries = db.New(faultDB)
 	caller := channel.LocalAgentCaller(userid.MustNew("user-1"))
 	replacementWriter := &testResponseWriter{channelID: oldWriter.ChannelID()}
 	var replacement *watchSession
 	writer := &replayErrorReplacementWriter{testResponseWriter: oldWriter, onError: func() {
+		faultDB.disabled.Store(true)
 		replacement = newWatchSession(context.Background(), svc, caller, replacementWriter)
-		replacement.apply(&leapmuxv1.WatchEventsRequest{UpdateId: 18, Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: ownerID, Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}})
+		replacement.apply(&leapmuxv1.WatchEventsRequest{
+			UpdateId: 18,
+			Agents: []*leapmuxv1.WatchAgentEntry{{
+				AgentId:  ownerID,
+				Replay:   leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_AFTER_CURSOR,
+				ReplayId: 2,
+			}},
+		})
 	}}
 	failed := newWatchSession(context.Background(), svc, caller, writer)
 	defer failed.OnCancel()
-	failed.submit(&leapmuxv1.WatchEventsRequest{UpdateId: 17, Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: ownerID, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}}})
+	failed.submit(&leapmuxv1.WatchEventsRequest{UpdateId: 17, Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: ownerID, ReplayId: 1}}})
 	completed := make(chan struct{})
 	go failed.run(func() { close(completed) })
 	select {
@@ -1682,7 +1678,9 @@ func TestReplayPreparationFailurePreservesReplacementWatch(t *testing.T) {
 	defer replacement.OnCancel()
 	assert.True(t, svc.Watchers.isOwner(replacement.channelID, replacement.sessionID))
 	assert.False(t, svc.Watchers.isOwner(failed.channelID, failed.sessionID))
-	assert.Equal(t, map[string]leapmuxv1.WatchMode{ownerID: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}, svc.Watchers.AgentModesForChannel(oldWriter.ChannelID()))
+	watches := svc.Watchers.AgentWatchesForChannel(oldWriter.ChannelID())
+	require.Contains(t, watches, ownerID)
+	assert.Equal(t, uint64(2), watches[ownerID].replay.replayID)
 	assert.Zero(t, countCatchUpCompletes(oldWriter))
 	assert.Len(t, oldWriter.rejections(), 1, "the failed replay must report its failure")
 	ack := lastWatchUpdateAck(t, replacementWriter)
@@ -1733,7 +1731,7 @@ func TestDispatcherWaitHandlersJoinsARunningWatchSession(t *testing.T) {
 		}
 
 		payload, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{
-			Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+			Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "agent-1", ReplayId: 1}},
 		})
 		require.NoError(t, err)
 		d.DispatchAsync(context.Background(), channel.LocalAgentCaller(userid.MustNew("user-1")),
@@ -1770,7 +1768,7 @@ func TestWatchEventsRequestCancellationJoinsItsHandler(t *testing.T) {
 	t.Parallel()
 	svc, dispatcher, writer := setupTestService(t)
 	createClaimTestAgent(t, svc, "request-canceled-watch")
-	payload, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "request-canceled-watch", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}})
+	payload, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "request-canceled-watch", ReplayId: 1}}})
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

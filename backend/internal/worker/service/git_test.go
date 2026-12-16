@@ -6044,6 +6044,8 @@ func TestParseDiffShortstat(t *testing.T) {
 		{"deletions only", " 2 files changed, 4 deletions(-)", 0, 4},
 		{"single line", " 1 file changed, 1 insertion(+), 1 deletion(-)", 1, 1},
 		{"trailing newline", " 1 file changed, 5 insertions(+)\n", 5, 0},
+		// Counts exceeding int32 range clamp to math.MaxInt32 instead of wrapping.
+		{"int32 overflow clamps", " 1 file changed, 2147483648 insertions(+), 999999999999999999999 deletions(-)", math.MaxInt32, math.MaxInt32},
 		// Garbage input shouldn't crash; counts stay zero.
 		{"garbage", "fatal: ambiguous argument 'HEAD'", 0, 0},
 	}
@@ -6054,6 +6056,74 @@ func TestParseDiffShortstat(t *testing.T) {
 			assert.Equal(t, c.deleted, deleted)
 		})
 	}
+}
+
+func TestParseNonNegativeInt32(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, int32(0), parseNonNegativeInt32(""))
+	assert.Equal(t, int32(0), parseNonNegativeInt32("-"))
+	assert.Equal(t, int32(0), parseNonNegativeInt32("-42"))
+	assert.Equal(t, int32(0), parseNonNegativeInt32("-999999999999999999999"))
+	assert.Equal(t, int32(0), parseNonNegativeInt32("0"))
+	assert.Equal(t, int32(123), parseNonNegativeInt32("123"))
+	assert.Equal(t, int32(math.MaxInt32), parseNonNegativeInt32("2147483647"))
+	assert.Equal(t, int32(math.MaxInt32), parseNonNegativeInt32("2147483648"))
+	assert.Equal(t, int32(math.MaxInt32), parseNonNegativeInt32("999999999999999999999"))
+}
+
+func TestClampNonNegativeInt32(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, int32(0), clampNonNegativeInt32(math.MinInt64))
+	assert.Equal(t, int32(0), clampNonNegativeInt32(-1))
+	assert.Equal(t, int32(0), clampNonNegativeInt32(0))
+	assert.Equal(t, int32(42), clampNonNegativeInt32(42))
+	assert.Equal(t, int32(math.MaxInt32), clampNonNegativeInt32(math.MaxInt32))
+	assert.Equal(t, int32(math.MaxInt32), clampNonNegativeInt32(int64(math.MaxInt32)+1))
+	assert.Equal(t, int32(math.MaxInt32), clampNonNegativeInt32(math.MaxInt64))
+}
+
+func TestDiffStatsForPath_FallbackClampsSummedInt32Overflow(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("The Git launcher is a POSIX script")
+	}
+	// t.Setenv mutates process-wide PATH, so t.Parallel() is impossible here.
+	binDir := t.TempDir()
+	fakeGit := `#!/bin/sh
+case "$*" in
+  *"--shortstat"*)
+    echo "fatal: ambiguous argument 'HEAD'" >&2
+    exit 128
+    ;;
+  *"status --porcelain=v2"*)
+    printf '1 M. N... 100644 100644 100644 0000000 0000000 a.txt\0'
+    printf '1 M. N... 100644 100644 100644 0000000 0000000 b.txt\0'
+    exit 0
+    ;;
+  *"status --porcelain"*)
+    printf 'M  a.txt\nM  b.txt\n'
+    exit 0
+    ;;
+  *"--numstat"*)
+    printf '2147483647\t2147483647\ta.txt\0'
+    printf '2147483647\t2147483647\tb.txt\0'
+    exit 0
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+`
+	testutil.WriteExecutable(t, filepath.Join(binDir, "git"), fakeGit)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	added, deleted, untracked, hasChanges, err := diffStatsForPath(context.Background(), t.TempDir())
+	require.NoError(t, err)
+	assert.True(t, hasChanges)
+	assert.Zero(t, untracked)
+	assert.Equal(t, int32(math.MaxInt32), added, "summed added lines must saturate at math.MaxInt32 instead of overflowing negative")
+	assert.Equal(t, int32(math.MaxInt32), deleted, "summed deleted lines must saturate at math.MaxInt32 instead of overflowing negative")
 }
 
 // truncateGitHint renders the appended-detail suffix for a degraded-close

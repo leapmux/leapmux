@@ -124,6 +124,7 @@ func (s *apiTokenStore) GetByID(ctx context.Context, id string) (*store.APIToken
 	if err != nil {
 		return nil, err
 	}
+	out.ClientPolicyGeneration = t.ClientPolicyGeneration
 	return &out, nil
 }
 
@@ -337,7 +338,10 @@ func (s *apiTokenStore) RotateRefresh(ctx context.Context, p store.RotateAPIToke
 
 func (s *apiTokenStore) Revoke(ctx context.Context, id string) (int64, error) {
 	return store.RunCredentialMutation(ctx, s.conn.withTransaction, func(ctx context.Context, conn *sqliteConn) (*store.CredentialEvent, error) {
-		row, err := conn.q.RevokeAPIToken(ctx, id)
+		row, err := conn.q.RevokeAPIToken(ctx, gendb.RevokeAPITokenParams{
+			Now: sqltime.SQLiteNullTimeOf(time.Now().UTC()),
+			ID:  id,
+		})
 		return conn.revokedCredentialEvent(row.ID, row.UserID, store.RevocationEventKindAPIToken, err)
 	}, emitCredentialEvent)
 }
@@ -350,7 +354,11 @@ func (s *apiTokenStore) RevokeOwned(ctx context.Context, p store.RevokeOwnedAPIT
 		return 0, store.ErrInvalidArgument
 	}
 	return store.RunCredentialMutation(ctx, s.conn.withTransaction, func(ctx context.Context, conn *sqliteConn) (*store.CredentialEvent, error) {
-		row, err := conn.q.RevokeOwnedAPIToken(ctx, gendb.RevokeOwnedAPITokenParams{ID: p.ID, UserID: owner})
+		row, err := conn.q.RevokeOwnedAPIToken(ctx, gendb.RevokeOwnedAPITokenParams{
+			Now:    sqltime.SQLiteNullTimeOf(time.Now().UTC()),
+			ID:     p.ID,
+			UserID: owner,
+		})
 		return conn.revokedCredentialEvent(row.ID, row.UserID, store.RevocationEventKindAPIToken, err)
 	}, emitCredentialEvent)
 }
@@ -372,6 +380,7 @@ func (s *apiTokenStore) RevokeOthers(ctx context.Context, p store.RevokeOtherAPI
 		return 0, store.ErrInvalidArgument
 	}
 	return s.conn.rowsAffected(s.conn.q.RevokeOtherUserAPITokens(ctx, gendb.RevokeOtherUserAPITokensParams{
+		Now:    sqltime.SQLiteNullTimeOf(time.Now().UTC()),
 		UserID: owner,
 		KeepID: p.KeepID,
 	}))

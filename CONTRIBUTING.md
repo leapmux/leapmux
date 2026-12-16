@@ -200,8 +200,8 @@ leapmux daemon worker start
 
 ### Protocols & Cryptography
 
-- **Frontend↔Hub:** ConnectRPC.
-- **Frontend↔Worker:** Signed hybrid `Noise_NK` handshake over an end-to-end encrypted WebSocket relayed by the Hub. The Hub routes traffic and cannot read Frontend↔Worker content.
+- **Frontend↔Hub:** ConnectRPC (`LayoutService`, `WorkspaceService`, `SectionService`, `UserService`, `WorkerManagementService`) and `/ws/userevents` (`UserSyncBootstrap` / `UserSyncDelta` backed by normalized Hub SQL layout tables).
+- **Frontend↔Worker:** Signed hybrid `Noise_NK` handshake over an end-to-end encrypted WebSocket relayed by the Hub. The Hub routes traffic and cannot read Frontend↔Worker content. Worker private state (tab titles, attention, controls, git status, notifications) flows over `WatchWorkerPrivateEvents`, while `WatchEvents` carries full content streams.
 - **Worker↔Hub:** ConnectRPC for registration and one WebSocket for the Worker stream.
 
 The Worker's `--encryption-mode` defaults to `post-quantum`, the only supported mode:
@@ -260,7 +260,7 @@ LeapMux is **pre-release**. Do not add backward-compatibility shims, upgrade pat
 - **Public interfaces:** Change a public interface whenever a better design requires it.
 - **Protobuf numbering:** Renumber, regroup, replace, or remove fields freely with **no `reserved` declarations and no numbering holes**. Delete a field and shift every later field down by one. `backend/internal/protonumbering` fails any hole or `reserved` declaration in any `leapmux` message or enum.
   - Renumbering an enum stored in a database column is a data change: update column `CHECK` constraints to a contiguous `BETWEEN 1 AND <last>` with no carve-outs. `enum_column_numbering_test.go` asserts the exact range and contiguity.
-  - Deliberate exception (not a hole): a header starting at `1` (sometimes `1, 2`) followed by a single payload `oneof` starting at `10`, as used in `frame.proto`, `user_ops.proto`, and `worker.proto`.
+  - Deliberate exception (not a hole): a header starting at `1` (sometimes `1, 2`) followed by a single payload `oneof` starting at `10`, as used in `frame.proto`, `worker.proto`, and `worker_private.proto`.
 
 ### Cross-Language Contracts
 
@@ -952,7 +952,7 @@ Every issue and pull request should carry at least one **kind** label and one or
   - `area:files-git` — file viewer/browser, diff rendering, Git operations, and worktrees
   - `area:shell` — workspace shell, sidebar, tabs, tiles, shortcuts, and frontend persistence
   - `area:worker` — Worker daemon, supervisor, SSH hosts, tunnels, and Worker diagnostics
-  - `area:hub` — Hub server, CRDT sync, database stores, channels, relay, and E2EE
+  - `area:hub` — Hub server, SQL state sync, database stores, channels, relay, and E2EE
   - `area:desktop` — Tauri desktop app, Solo mode, local Worker, and installers
   - `area:cli` — Control CLI (`leapmux`), MCP server, shell completion, and headless workflows
   - `area:devtools-skills` — built-in Agent Skills, Developer tools setup/repair UI, and onboarding

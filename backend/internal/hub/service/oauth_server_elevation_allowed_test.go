@@ -103,7 +103,7 @@ func TestElevationAllowed_TurningItOffClosesALiveWindow(t *testing.T) {
 	require.True(t, user.Elevated(now), "the window is live before the flag changes")
 
 	// The owner takes the right away.
-	rows, err := env.store.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+	rows, _, err := env.store.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 		ClientID: clientID, ElevationAllowed: false,
 		CallerUserID: userid.MustNew(env.userID), CallerIsAdmin: true,
 	})

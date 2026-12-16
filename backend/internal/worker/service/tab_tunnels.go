@@ -238,12 +238,12 @@ func (s *TabTunnelStore) Sessions(owner userid.UserID) []*leapmuxv1.TabTunnelInf
 //
 // It takes only the store lock, never the bus lock, which is what lets
 // SnapshotAndSubscribe call it: its snapshotFn must not reenter the bus.
-func (s *TabTunnelStore) snapshotFor(owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+func (s *TabTunnelStore) snapshotFor(owner userid.UserID) []*leapmuxv1.WorkerStateUpdate {
 	sessions := s.Sessions(owner)
 	if len(sessions) == 0 {
 		return nil
 	}
-	return []*leapmuxv1.WorkerPrivateEvent{tabTunnelsChangedEvent(sessions)}
+	return []*leapmuxv1.WorkerStateUpdate{tabTunnelsChangedUpdate(sessions)}
 }
 
 // findLocked returns the session with sessionID and the owner's entry that

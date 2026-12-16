@@ -76,7 +76,7 @@ func (d *tabMetadataDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 }
 
 func TestRunTabList_UsesBatchedAgentDetailsAndWorkerViewerTitles(t *testing.T) {
-	hub := &recordingHub{materialized: newStateBuilder().
+	hub := &recordingHub{layout: newStateBuilder().
 		workspace("ws-1", "root-1").
 		leafNode("root-1", "", "m").
 		tab("agent-alpha", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
@@ -114,7 +114,7 @@ func TestRunTabList_UsesBatchedAgentDetailsAndWorkerViewerTitles(t *testing.T) {
 // for a file or an image tab, and titles the tab with the host of its page.
 // The title never shows the credentials or the query of the URL.
 func TestRunTabList_TitlesABrowserTabByTheHostOfItsPage(t *testing.T) {
-	hub := &recordingHub{materialized: newStateBuilder().
+	hub := &recordingHub{layout: newStateBuilder().
 		workspace("ws-1", "root-1").
 		leafNode("root-1", "", "m").
 		tab("browser-dev", "root-1", leapmuxv1.TabType_TAB_TYPE_BROWSER).

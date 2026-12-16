@@ -40,18 +40,18 @@ ORDER BY created_at DESC, id DESC
 LIMIT ?;
 
 -- name: DeregisterWorker :execresult
-UPDATE workers SET deleted_at = NOW(3)
-WHERE id = ? AND registered_by = ? AND deleted_at IS NULL;
+UPDATE workers SET deleted_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id) AND registered_by = sqlc.arg(registered_by) AND deleted_at IS NULL;
 
 -- name: ForceDeregisterWorker :execresult
-UPDATE workers SET deleted_at = NOW(3)
-WHERE id = ? AND deleted_at IS NULL;
+UPDATE workers SET deleted_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 
 -- name: MarkWorkerDeleted :exec
-UPDATE workers SET deleted_at = NOW(3) WHERE id = ? AND deleted_at IS NULL;
+UPDATE workers SET deleted_at = sqlc.arg(now) WHERE id = sqlc.arg(id) AND deleted_at IS NULL;
 
 -- name: MarkAllWorkersDeletedByUser :exec
-UPDATE workers SET deleted_at = NOW(3) WHERE registered_by = ? AND deleted_at IS NULL;
+UPDATE workers SET deleted_at = sqlc.arg(now) WHERE registered_by = sqlc.arg(registered_by) AND deleted_at IS NULL;
 
 -- name: UpdateWorkerLastSeen :exec
 UPDATE workers SET last_seen_at = NOW(3) WHERE id = ?;
@@ -134,7 +134,7 @@ LEFT JOIN users u ON w.registered_by = u.id AND u.deleted_at IS NULL
 ORDER BY w.created_at DESC, w.id DESC;
 
 -- name: HardDeleteWorkersBefore :execresult
-DELETE FROM workers WHERE id IN (SELECT w.id FROM (SELECT workers.id FROM workers WHERE workers.deleted_at IS NOT NULL AND workers.deleted_at < ? LIMIT 1000) w);
+DELETE FROM workers WHERE id IN (SELECT w.id FROM (SELECT workers.id FROM workers WHERE workers.deleted_at IS NOT NULL AND workers.deleted_at < ? ORDER BY workers.deleted_at ASC, workers.id ASC LIMIT 1000) w);
 
 -- GetWorkerAdmin is the single-row form of the admin listing: the same
 -- LEFT JOIN, so a soft-deleted owner reports the same empty username and

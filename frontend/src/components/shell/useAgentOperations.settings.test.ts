@@ -7,8 +7,7 @@ import { showWarnToast } from '~/components/common/Toast'
 import { AgentOptionSettlementState, AvailableOptionGroupSchema, AvailableOptionSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { emitAddTab } from '~/stores/tabOps'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 
 // Drives the optimistic-vs-settled reconciliation: the mock stands in for the
@@ -127,9 +126,9 @@ type Stores = ReturnType<typeof createTestTabStores>
  * what metadata it has.
  */
 function seedAgent(meta: Record<string, unknown>): Stores {
-  const harness = installTestBridge({ workspaceId: 'ws-1' })
+  const harness = installTestLayoutBridge({ workspaceId: 'ws-1' })
   const stores = createTestTabStores('ws-1')
-  emitAddTab({
+  addTestTab({
     type: TabType.AGENT,
     id: 'a1',
     tileId: harness.rootTileId,
@@ -198,7 +197,7 @@ describe('useAgentOperations settings reconciliation', () => {
     })
 
     const tileId = stores.view.getAgentTab('a1')!.tileId!
-    emitAddTab({
+    addTestTab({
       type: TabType.AGENT,
       id: 'a2',
       tileId,

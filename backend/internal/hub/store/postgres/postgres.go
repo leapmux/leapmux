@@ -92,8 +92,14 @@ func OpenWithoutMigrate(ctx context.Context, cfg config.PostgresConfig, ks *keys
 		return nil, fmt.Errorf("connect postgres: %w", err)
 	}
 
-	// goose requires database/sql; wrap the pgx pool.
-	sqlDB := stdlib.OpenDBFromPool(pool)
+	// goose requires database/sql and NewPostgresTableLocker (CockroachDB and
+	// YugabyteDB) opens a second connection while goose holds one *sql.Conn
+	// open. Using a dedicated *sql.DB with MaxOpenConns=2 and MaxIdleConns=0
+	// prevents self-deadlock when cfg.MaxConns == 1 while keeping zero idle
+	// migration connections once migrations complete.
+	sqlDB := stdlib.OpenDB(*poolCfg.ConnConfig)
+	sqlDB.SetMaxOpenConns(2)
+	sqlDB.SetMaxIdleConns(0)
 
 	mig, err := newMigrator(sqlDB)
 	if err != nil {
@@ -164,19 +170,13 @@ func (s *pgStore) RegistrationKeys() store.RegistrationKeyStore {
 	return &registrationKeyStore{conn: s.conn}
 }
 func (s *pgStore) Workspaces() store.WorkspaceStore { return &workspaceStore{conn: s.conn} }
-func (s *pgStore) WorkspaceTabIndex() store.WorkspaceTabIndexStore {
-	return &workspaceTabIndexStore{conn: s.conn}
+func (s *pgStore) UserSync() store.UserSyncStore    { return &userSyncStore{conn: s.conn} }
+func (s *pgStore) Layout() store.LayoutStore        { return &layoutStore{conn: s.conn} }
+func (s *pgStore) CommandReceipts() store.CommandReceiptStore {
+	return &commandReceiptStore{conn: s.conn}
 }
-func (s *pgStore) UserOpBatches() store.UserOpBatchesStore { return &userOpBatchesStore{conn: s.conn} }
-func (s *pgStore) UserState() store.UserStateStore         { return &userStateStore{conn: s.conn} }
 func (s *pgStore) WorkerTabPublications() store.WorkerTabPublicationStore {
 	return &workerTabPublicationStore{conn: s.conn}
-}
-func (s *pgStore) UserRecentBatchIDs() store.UserRecentBatchIDStore {
-	return &userRecentBatchIDStore{conn: s.conn}
-}
-func (s *pgStore) LifecycleOutbox() store.LifecycleOutboxStore {
-	return &lifecycleOutboxStore{conn: s.conn}
 }
 func (s *pgStore) WorkspaceSections() store.WorkspaceSectionStore {
 	return &workspaceSectionStore{conn: s.conn}
@@ -221,6 +221,14 @@ func (s *pgStore) KeyMaintenance() store.KeyMaintenanceStore {
 // runs. See store.MigratorWithBuiltIns.
 func (s *pgStore) Migrator() store.Migrator {
 	return store.MigratorWithBuiltIns(s.conn.shared.migrator, s)
+}
+
+func (s *pgStore) Ping(ctx context.Context) error {
+	if s.conn.inTx() {
+		var one int
+		return mapErr(s.conn.exec.QueryRow(ctx, "SELECT 1").Scan(&one))
+	}
+	return mapErr(s.conn.shared.pool.Ping(ctx))
 }
 
 // RunInTransaction runs fn in one transaction. fn may run MORE THAN ONCE when

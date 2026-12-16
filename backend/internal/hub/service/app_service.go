@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -17,6 +16,8 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/util/validate"
 )
 
@@ -48,6 +49,7 @@ type AppService struct {
 	// the store may retry.
 	lifecycle   *auth.CredentialLifecycleEffects
 	deviceAuths DeviceAuthorizationStore
+	broadcaster syncbus.SyncBroadcaster
 	now         func() time.Time
 }
 
@@ -71,6 +73,29 @@ func NewAppService(
 		lifecycle:   lifecycle,
 		deviceAuths: deviceAuths,
 		now:         time.Now,
+	}
+}
+
+// WithBroadcaster attaches a post-commit sync broadcaster to the service.
+func (s *AppService) WithBroadcaster(b syncbus.SyncBroadcaster) *AppService {
+	s.broadcaster = b
+	return s
+}
+
+func (s *AppService) publishAppsChanged(ownerUserID string, callerID userid.UserID) {
+	if s.broadcaster == nil {
+		return
+	}
+	note := syncbus.Notification{AccountDomains: syncbus.AccountDomainApps}
+	if ownerUserID == "" {
+		s.broadcaster.PublishAll(note)
+		return
+	}
+	if ownerUID, ok := userid.New(ownerUserID); ok {
+		s.broadcaster.Publish(ownerUID, note)
+	}
+	if callerID.String() != "" && callerID.String() != ownerUserID {
+		s.broadcaster.Publish(callerID, note)
 	}
 }
 
@@ -149,6 +174,7 @@ func (s *AppService) RegisterApp(
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("create app: %w", err))
 	}
+	s.publishAppsChanged(row.OwnerUserID, user.ID)
 	return &leapmuxv1.RegisterAppResponse{
 		App:          appToProto(row, 0, ""),
 		ClientSecret: secret,
@@ -346,11 +372,18 @@ func (s *AppService) UpdateApp(
 	// RevokeApp runs its cascade in one: a SetIcon failure on a committed row
 	// rewrite would report a verb as failed after half of it landed -- the
 	// exact outcome the icon validation above exists to make unreachable.
-	// The ceiling effects stay AFTER the commit; see applyCeilingChange.
-	var rows int64
+	// Lifecycle effects run AFTER commit from the exact durable events Update
+	// emitted inside the transaction, so retried transactions cannot apply
+	// effects twice and narrowed tokens use policy-generation-selective teardown.
+	var (
+		rows   int64
+		events []store.CredentialEvent
+	)
 	if err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+		rows = 0
+		events = nil
 		var err error
-		rows, err = tx.OAuthClients().Update(ctx, next)
+		rows, events, err = tx.OAuthClients().Update(ctx, next)
 		if err != nil {
 			return err
 		}
@@ -371,7 +404,8 @@ func (s *AppService) UpdateApp(
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("update app: %w", err))
 	}
 
-	s.applyCeilingChange(ctx, app.ClientID, app.Scopes, next.Scopes)
+	s.lifecycle.ApplyBearerEvents(events)
+	s.publishAppsChanged(app.OwnerUserID, user.ID)
 
 	// The response projects the row this handler just wrote through the one
 	// statement of the editable field list (ApplyTo, beside the params type),
@@ -387,64 +421,6 @@ func (s *AppService) UpdateApp(
 	return &leapmuxv1.UpdateAppResponse{
 		App: appToProto(&updated, s.liveCredentialCount(ctx, updated.ClientID), s.verifierName(ctx, &updated)),
 	}, nil
-}
-
-// applyCeilingChange lands an edit to the app's registered permission ceiling
-// on the credentials it already holds.
-//
-// loadBearer narrows every stored grant to this ceiling at VALIDATION, so the
-// new value is already authoritative -- but the 30-second cache holds the whole
-// UserInfo, and an open Noise channel carries the scope set announced at its
-// handshake. Neither notices a column that changed. This is the half that makes
-// the edit land now rather than on the next cache miss, and never at all for a
-// channel already open.
-//
-// PER CREDENTIAL, not per app, and that is the reason the ref carries the
-// grant. A scope removed from the registration costs a channel teardown only
-// for the credentials that actually held it; deciding once for the whole app
-// would close every channel of a hub-wide app for accounts whose grant never
-// reached the removed permission -- an outage in exchange for nothing.
-// BearerRescoped picks each row's effect from the pair.
-//
-// BEST-EFFORT: the column is already written and validation re-reads it, so a
-// failure here delays the effect by one cache window rather than losing it.
-// Refusing the whole call would report a write that did happen as a failure.
-func (s *AppService) applyCeilingChange(ctx context.Context, clientID, oldScopes, newScopes string) {
-	if oldScopes == newScopes {
-		return
-	}
-	before, beforeErr := authscope.Parse(oldScopes)
-	after, afterErr := authscope.Parse(newScopes)
-	if beforeErr != nil || afterErr != nil {
-		slog.WarnContext(ctx, "could not read an app's permission ceiling either side of an edit",
-			"client_id", clientID, "before_err", beforeErr, "after_err", afterErr)
-		return
-	}
-	refs, err := s.store.OAuthClients().ListTokenRefs(ctx, clientID)
-	if err != nil {
-		slog.WarnContext(ctx, "could not read the credentials of an app whose permission ceiling changed",
-			"client_id", clientID, "err", err)
-		return
-	}
-	// ONE batched effect for every credential the edit moved: the widen or
-	// narrow decision is stated once inside the batch, and the validation hot
-	// path's mutex pays two lock cycles for the whole set -- one per effect
-	// class -- rather than one per credential.
-	ops := make([]auth.RescopeOp, 0, len(refs))
-	for _, ref := range refs {
-		granted, err := authscope.Parse(ref.GrantedScopes)
-		if err != nil {
-			// An unreadable grant already refuses the credential at
-			// validation, so there is nothing live to withdraw.
-			continue
-		}
-		ops = append(ops, auth.RescopeOp{
-			TokenID: ref.ID,
-			Before:  granted.NarrowTo(before),
-			After:   granted.NarrowTo(after),
-		})
-	}
-	s.lifecycle.BearerRescopedBatch(auth.BearerKindAPI, ops)
 }
 
 // SetAppElevationAllowed toggles the step-up stage.
@@ -467,7 +443,7 @@ func (s *AppService) SetAppElevationAllowed(
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.store.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
+	rows, events, err := s.store.OAuthClients().SetElevationAllowed(ctx, store.SetOAuthClientElevationAllowedParams{
 		ClientID:         app.ClientID,
 		ElevationAllowed: req.GetAllowed(),
 		CallerUserID:     user.ID,
@@ -479,53 +455,14 @@ func (s *AppService) SetAppElevationAllowed(
 	if rows == 0 {
 		return nil, connect.NewError(connect.CodeNotFound, "no such app")
 	}
-	// The 30-second validation cache holds the whole UserInfo, elevation
-	// included, so the row this write just changed is not what the next request
-	// reads. loadBearer zeroes a live window when the app lacks the flag -- but
-	// only on a cache MISS, so without this the withdrawal lands up to a window
-	// late, on exactly the write an owner makes because they stopped trusting
-	// the app.
-	//
-	// Cache-only, in both directions: an elevation window controls Hub-side
-	// writes and is never announced into a Noise channel, so there is nothing
-	// open to tear down. See BearerElevationPolicyChanged.
-	//
-	// The read is BEST-EFFORT: the row is already written and the flag is
-	// re-read at every validation, so a failure here delays the withdrawal by
-	// one cache window rather than losing it. Refusing the whole call would
-	// report a write that did happen as a failure.
-	//
-	// EVERY user's credentials, which is what the empty UserID selects. The
-	// flag is a property of the APP, so an owner turning it off withdraws the
-	// window from every account that authorized the app -- not only from the
-	// one making this call.
-	//
-	// SKIPPED when the flag did not move: a cached UserInfo validated under
-	// the current flag already agrees with the row, so there is no window to
-	// withdraw and the loop below would pay one token-ref read and one lock
-	// cycle per credential for nothing. The one divergence is a concurrent
-	// opposite toggle landing between this handler's load and its write,
-	// whose cached UserInfo can then run one window stale -- the same
-	// one-cache-window delay a failed read above already costs, and the flag
-	// is re-read at the next miss.
-	if req.GetAllowed() != app.ElevationAllowed {
-		refs, refErr := s.store.OAuthClients().ListTokenRefs(ctx, app.ClientID)
-		if refErr != nil {
-			slog.WarnContext(ctx, "could not drop the cached credentials of an app whose elevation policy changed",
-				"client_id", app.ClientID, "err", refErr)
-		}
-		ids := make([]string, 0, len(refs))
-		for _, ref := range refs {
-			ids = append(ids, ref.ID)
-		}
-		// ONE batched invalidation: a single lock acquisition and generation
-		// bump for the whole app, rather than one lock cycle per credential.
-		s.lifecycle.BearerElevationPolicyChangedBatch(auth.BearerKindAPI, ids)
-	}
+	// Apply cache invalidation from the exact durable policy events emitted
+	// inside SetElevationAllowed when the flag flipped under row lock.
+	s.lifecycle.ApplyBearerEvents(events)
 
 	updated := *app
 	updated.ElevationAllowed = req.GetAllowed()
 	updated.UpdatedAt = s.now()
+	s.publishAppsChanged(app.OwnerUserID, user.ID)
 	return &leapmuxv1.SetAppElevationAllowedResponse{
 		App: appToProto(&updated, s.liveCredentialCount(ctx, updated.ClientID), s.verifierName(ctx, &updated)),
 	}, nil
@@ -591,6 +528,7 @@ func (s *AppService) VerifyApp(
 		updated.VerifiedAt = nil
 		updated.VerifiedBy = ""
 	}
+	s.publishAppsChanged(app.OwnerUserID, user.ID)
 	return &leapmuxv1.VerifyAppResponse{
 		App: appToProto(&updated, s.liveCredentialCount(ctx, updated.ClientID), s.verifierName(ctx, &updated)),
 	}, nil
@@ -601,9 +539,10 @@ func (s *AppService) VerifyApp(
 // NO elevation, and requireElevatedOwner states why: it only reduces access, and it is
 // what somebody reaches for on realizing an app is malicious.
 //
-// The credential rows are READ before the cascade so their lifecycle effects
-// can run after the transaction commits: effects accumulate, and the store may
-// retry a transaction, so running them inside would apply some of them twice.
+// RevokeTokens returns the exact committed revocation events without reading or
+// decrypting granted_scopes, so lifecycle effects run after commit from the
+// committed event list (never duplicated on transaction retry, and never
+// blocked by an undecryptable scope ciphertext).
 func (s *AppService) RevokeApp(
 	ctx context.Context,
 	req *leapmuxv1.RevokeAppRequest,
@@ -621,11 +560,13 @@ func (s *AppService) RevokeApp(
 	}
 
 	var (
-		ids     []string
 		revoked int64
+		events  []store.CredentialEvent
 	)
 	if err := withDeviceInvalidation(s.deviceAuths, s.deviceAuths.BeginInvalidateForClient(app.ClientID), s.now, func() error {
 		return s.store.RunInTransaction(ctx, func(tx store.Store) error {
+			revoked = 0
+			events = nil
 			rows, err := tx.OAuthClients().Revoke(ctx, store.OAuthClientOwnershipParams{
 				ClientID: app.ClientID, CallerUserID: user.ID, CallerIsAdmin: user.IsAdmin,
 			})
@@ -635,20 +576,8 @@ func (s *AppService) RevokeApp(
 			if rows == 0 {
 				return store.ErrNotFound
 			}
-			refs, err := tx.OAuthClients().ListTokenRefs(ctx, app.ClientID)
-			if err != nil {
-				return fmt.Errorf("list app credentials: %w", err)
-			}
-			attemptIDs := make([]string, 0, len(refs))
-			for _, ref := range refs {
-				attemptIDs = append(attemptIDs, ref.ID)
-			}
-			revoked, err = tx.OAuthClients().RevokeTokens(ctx, app.ClientID)
-			if err != nil {
-				return err
-			}
-			ids = attemptIDs
-			return nil
+			revoked, events, err = tx.OAuthClients().RevokeTokens(ctx, app.ClientID)
+			return err
 		})
 	}); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -660,7 +589,8 @@ func (s *AppService) RevokeApp(
 	// AFTER the commit, so a retried transaction cannot apply these twice.
 	// ONE batched eviction for the whole set, with the channel sweep per row
 	// inside the batch.
-	s.lifecycle.BearerRevokedBatch(auth.BearerKindAPI, ids)
+	s.lifecycle.ApplyBearerEvents(events)
+	s.publishAppsChanged(app.OwnerUserID, user.ID)
 	return &leapmuxv1.RevokeAppResponse{RevokedCredentialCount: revoked}, nil
 }
 
@@ -724,6 +654,7 @@ func (s *AppService) DeleteApp(
 		}
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("delete app: %w", err))
 	}
+	s.publishAppsChanged(app.OwnerUserID, user.ID)
 	return &leapmuxv1.DeleteAppResponse{}, nil
 }
 

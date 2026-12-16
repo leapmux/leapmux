@@ -81,10 +81,11 @@ export function formatEffectiveValue(control: SettingControl, value: unknown): s
 }
 
 /**
- * One setting: label, help, control, and the status area (Customized + reset
- * for customized rows, a Requires Restart badge for restart-class descriptors, the
- * inline error, and the "currently in effect" note when the hub enforces
- * something other than the configured value).
+ * One setting: label, help, control, and the status area (Overridden on this
+ * device + reset for overridden dual rows, Customized + reset for customized
+ * rows, a Requires Restart badge for restart-class descriptors, the inline
+ * error, and the "currently in effect" note when the hub enforces something
+ * other than the configured value).
  *
  * Dual rows carry the scope chip — a radio menu between "Use account default"
  * and "Override on this device"; single-tier rows render the plain
@@ -416,6 +417,17 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
       <div class={styles.statusRow}>
         <Show when={d().restart}>
           <span class="badge" data-variant="warning">Requires Restart</span>
+        </Show>
+        <Show when={d().scope === 'dual' && props.binding.overridden?.()}>
+          <span>Overridden on this device</span>
+          <button
+            type="button"
+            class={styles.resetButton}
+            data-testid={`setting-override-reset-${d().id}`}
+            onClick={() => props.binding.clearOverride?.()}
+          >
+            Reset
+          </button>
         </Show>
         <Show when={props.binding.customized?.()}>
           <span>Customized</span>

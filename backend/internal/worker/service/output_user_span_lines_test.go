@@ -70,7 +70,7 @@ func setupAgentWithWatcher(t *testing.T, svc *Service, w *testResponseWriter, ag
 	require.NoError(t, err)
 	t.Cleanup(func() { svc.Agents.StopAgent(agentID) })
 
-	registerAgentWatch(svc, w.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
+	registerAgentWatch(svc, w.channelID, agentID, w)
 	return sink
 }
 

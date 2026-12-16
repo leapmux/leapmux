@@ -10,6 +10,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -29,7 +30,8 @@ type AdminSettingsService struct {
 	// action slides the window that admitted it; a restricted verb that does
 	// not slide is a verb the window does not count as use. The settings rows
 	// themselves are the manager's, not this service's.
-	store store.Store
+	store       store.Store
+	broadcaster syncbus.SyncBroadcaster
 
 	// The clock this service reads. It compares the same elevation window
 	// AdminUserService and UserService compare, so the three must answer one
@@ -39,6 +41,12 @@ type AdminSettingsService struct {
 
 func NewAdminSettingsService(set *settings.Manager, cfg *config.Config, st store.Store) *AdminSettingsService {
 	return &AdminSettingsService{set: set, cfg: cfg, store: st}
+}
+
+// WithBroadcaster attaches a post-commit sync broadcaster to the service.
+func (s *AdminSettingsService) WithBroadcaster(b syncbus.SyncBroadcaster) *AdminSettingsService {
+	s.broadcaster = b
+	return s
 }
 
 // settingValueToProto assembles one hub setting's wire value from the
@@ -207,6 +215,11 @@ func (s *AdminSettingsService) UpdateSettings(ctx context.Context, req *leapmuxv
 		return nil, err
 	}
 	s.set.PublishCommittedWrite(ctx)
+	if s.broadcaster != nil {
+		s.broadcaster.PublishAdmins(syncbus.Notification{
+			AccountDomains: syncbus.AccountDomainAdminSettings,
+		})
+	}
 	descs := make([]settings.Descriptor, 0, len(writes))
 	for _, w := range writes {
 		descs = append(descs, w.Desc)
@@ -242,6 +255,11 @@ func (s *AdminSettingsService) ResetSettings(ctx context.Context, req *leapmuxv1
 	s.set.PublishCommittedWrite(ctx)
 	if err := s.runAfterReset(ctx, descs); err != nil {
 		return nil, err
+	}
+	if s.broadcaster != nil {
+		s.broadcaster.PublishAdmins(syncbus.Notification{
+			AccountDomains: syncbus.AccountDomainAdminSettings,
+		})
 	}
 	return &leapmuxv1.ResetSettingsResponse{
 		Values:      s.settingValuesToProto(ctx, descs),

@@ -145,6 +145,9 @@ func (svc *Service) handleDeleteBranch(_ context.Context, caller channel.Caller,
 		}
 		return nil
 	})
+	if err == nil && svc.GitRepos != nil {
+		svc.GitRepos.TriggerRefresh(dir)
+	}
 	if req.OperationId != "" {
 		svc.finishBranchDeletion(key, result, err)
 	}

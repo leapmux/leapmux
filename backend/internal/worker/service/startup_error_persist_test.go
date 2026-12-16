@@ -315,32 +315,20 @@ func TestWatchEvents_CatchUpBroadcastsStartupFailedFromDBColumn(t *testing.T) {
 	// Simulate worker restart: wipe the in-memory registry.
 	svc.AgentStartup = newAgentStartupRegistry(testutil.NewQuartzMock(t))
 
-	wWatch := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
-	}, wWatch)
-
-	deadline := time.Now().Add(5 * time.Second)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	var sawFailed bool
-	for time.Now().Before(deadline) && !sawFailed {
-		for _, s := range wWatch.streamsSnapshot() {
-			var resp leapmuxv1.WatchEventsResponse
-			if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
-				continue
-			}
-			sc := resp.GetAgentEvent().GetStatusChange()
-			if sc == nil {
-				continue
-			}
-			if sc.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED && sc.GetStartupError() != "" {
-				assert.Contains(t, sc.GetStartupError(), "kaput")
-				sawFailed = true
-				break
-			}
+	for _, evt := range rec.snapshot() {
+		st := evt.GetStateUpdate().GetAgentState()
+		if st == nil || st.GetAgentId() != agentID {
+			continue
 		}
-		time.Sleep(20 * time.Millisecond)
+		if st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED && st.GetStartupError() != "" {
+			assert.Contains(t, st.GetStartupError(), "kaput")
+			sawFailed = true
+			break
+		}
 	}
-	assert.True(t, sawFailed, "catch-up replay should emit STARTUP_FAILED from the persisted DB column")
+	assert.True(t, sawFailed, "PrivateEvents bootstrap should emit STARTUP_FAILED from the persisted DB column")
 }
 
 // ---------------------------------------------------------------------------

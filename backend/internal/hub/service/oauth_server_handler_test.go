@@ -84,10 +84,11 @@ type recordingBearerCloser struct {
 
 type noopBearerCloser struct{}
 
-func (noopBearerCloser) CloseChannelsByBearer(auth.BearerRef) int        { return 0 }
-func (noopBearerCloser) CloseChannelsBySession(string) int               { return 0 }
-func (noopBearerCloser) CloseChannelsByUserRevocation(string, int64) int { return 0 }
-func (noopBearerCloser) RestampSessionGeneration(string, int64)          {}
+func (noopBearerCloser) CloseChannelsByBearer(auth.BearerRef) int                        { return 0 }
+func (noopBearerCloser) CloseChannelsByBearerPolicyGeneration(auth.BearerRef, int64) int { return 0 }
+func (noopBearerCloser) CloseChannelsBySession(string) int                               { return 0 }
+func (noopBearerCloser) CloseChannelsByUserRevocation(string, int64) int                 { return 0 }
+func (noopBearerCloser) RestampSessionGeneration(string, int64)                          {}
 
 func TestNewOAuthServerHandlerRequiresCredentialLifecycleEffects(t *testing.T) {
 	t.Parallel()
@@ -103,6 +104,10 @@ func (c *recordingBearerCloser) CloseChannelsByBearer(ref auth.BearerRef) int {
 	c.kinds = append(c.kinds, ref.Kind())
 	c.tokenIDs = append(c.tokenIDs, ref.TokenID())
 	return 0
+}
+
+func (c *recordingBearerCloser) CloseChannelsByBearerPolicyGeneration(ref auth.BearerRef, _ int64) int {
+	return c.CloseChannelsByBearer(ref)
 }
 
 func (*recordingBearerCloser) CloseChannelsBySession(string) int               { return 0 }
@@ -2157,6 +2162,7 @@ func seedDelegationFixtures(t *testing.T, env *apiAuthEnv) (workerID, workspaceI
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(env.userID),
 		Title:       "ws",
+		RootNodeID:  id.Generate(),
 	}))
 	return workerID, workspaceID
 }

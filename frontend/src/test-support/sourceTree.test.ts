@@ -166,12 +166,12 @@ describe('resolveSourceSpecifier', () => {
   })
 
   it('resolves a directory to its index file', () => {
-    expect(resolveSourceSpecifier('~/lib/crdt', anyFile)).toBe(join(srcRoot, 'lib', 'crdt', 'index.ts'))
+    expect(resolveSourceSpecifier('~/lib/layout', anyFile)).toBe(join(srcRoot, 'lib', 'layout', 'index.ts'))
   })
 
   it('resolves `.` to the index file of the directory of the importing file', () => {
-    expect(resolveSourceSpecifier('.', join(srcRoot, 'lib', 'crdt', 'apply.ts')))
-      .toBe(join(srcRoot, 'lib', 'crdt', 'index.ts'))
+    expect(resolveSourceSpecifier('.', join(srcRoot, 'lib', 'layout', 'reducer.ts')))
+      .toBe(join(srcRoot, 'lib', 'layout', 'index.ts'))
   })
 
   // A directory exists on disk, so a check of existence alone would answer

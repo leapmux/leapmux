@@ -15,7 +15,7 @@ import (
 // Its raw identity columns permit the existing stored-goal comparison before progress dedup.
 type goalPublication struct {
 	admission       *goalAdmission
-	goal            *leapmuxv1.AgentEvent
+	goalChanged     bool
 	notification    *agent.CapturedTranscript
 	progress        *leapmuxv1.AgentEvent
 	encodedProgress []byte
@@ -65,7 +65,7 @@ func (publication *goalPublication) prepareProgress(agentID string, update agent
 
 // enqueueGoalPublication invokes no callback. The caller holds the goal mutex.
 func (h *OutputHandler) enqueueGoalPublication(agentID string, publication goalPublication) {
-	if publication.goal == nil && publication.notification == nil && publication.progress == nil {
+	if !publication.goalChanged && publication.notification == nil && publication.progress == nil {
 		return
 	}
 	h.goalPublicationMu.Lock()
@@ -112,11 +112,11 @@ func (h *OutputHandler) drainGoalPublications(agentID string) {
 		publication := &delivery.publication
 		switch stage {
 		case goalPublicationGoal:
-			accepted := publication.goal != nil && publication.admission.enqueueEvent(publication.goal)
-			// Advance before transport. A watcher panic must not repeat an accepted event.
+			accepted := publication.goalChanged && publication.admission.isCurrent()
+			// Advance before transport. A panic must not repeat an accepted publication.
 			h.advanceGoalPublication(delivery)
-			if accepted {
-				h.watcher.DrainAgentEvents(agentID)
+			if accepted && h.onAgentStateChanged != nil {
+				h.onAgentStateChanged(agentID)
 			}
 		case goalPublicationNotification:
 			if publication.notification != nil {

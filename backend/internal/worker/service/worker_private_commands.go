@@ -22,6 +22,8 @@ func registerWorkerPrivateCommandHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceSetTabStatusProcedure, dispatchPlain, svc.handleSetTabStatus)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceListTabStatusesProcedure, dispatchPlain, svc.handleListTabStatuses)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceCloseTabTunnelSessionProcedure, dispatchPlain, svc.handleCloseTabTunnelSession)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceAckTabAttentionProcedure, dispatchPlain, svc.handleAckTabAttention)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceListTabAttentionProcedure, dispatchPlain, svc.handleListTabAttention)
 }
 
 // handleCloseTabTunnelSession ends one tunnel session that a process of the
@@ -215,28 +217,4 @@ func sendHostedTabError(sender channel.ResponseWriter, tabID string, err error) 
 	}
 	slog.Error("failed to look up a tab", "tab_id", tabID, "error", err)
 	sendInternalError(sender, "failed to look up the tab")
-}
-
-// privateEventsSnapshot returns the events that the bootstrap of
-// WatchWorkerPrivateEvents sends before any live event: one
-// TabPayloadRegistered for each payload row of owner, then one
-// TabStatusChanged for each of owner's tabs whose status is set, then one
-// TabTunnelsChanged when owner has an open tab tunnel session, then one
-// SshHostsChanged when SSH supervision is enabled on this Worker.
-//
-// A failed payload read still sends the statuses, tunnel sessions, and SSH
-// hosts. A failed SSH host read omits SshHostsChanged rather than emitting an
-// empty list that would clear the client's cached inventory.
-func (svc *Service) privateEventsSnapshot(ctx context.Context, owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-	payloads, err := svc.TabPayloads.SnapshotForOwner(ctx, owner)
-	if err != nil {
-		// A client that cancels its stream during the read is not a fault.
-		if ctx.Err() == nil {
-			slog.Warn("failed to read the tab payloads for a private-event bootstrap", "error", err)
-		}
-		payloads = nil
-	}
-	events := append(payloads, svc.TabStatuses.snapshotFor(owner)...)
-	events = append(events, svc.TabTunnels.snapshotFor(owner)...)
-	return append(events, svc.snapshotSshHostsForPrivateEvents(ctx, owner)...)
 }

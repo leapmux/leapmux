@@ -64,7 +64,12 @@ describe('useSectionOperations', () => {
 
       await h.ops.createSection('Reviews', Sidebar.LEFT)
 
-      expect(mockCreateSection).toHaveBeenCalledWith({ name: 'Reviews', sidebar: Sidebar.LEFT })
+      expect(mockCreateSection).toHaveBeenCalledWith(expect.objectContaining({
+        name: 'Reviews',
+        sidebar: Sidebar.LEFT,
+        clientId: expect.stringMatching(/:sections$/),
+        clientSeq: expect.any(BigInt),
+      }))
       expect(h.sectionStore.state.sections).toEqual([created])
       h.dispose()
     })
@@ -77,7 +82,7 @@ describe('useSectionOperations', () => {
 
       await h.ops.createSection('  Reviews  ', Sidebar.RIGHT)
 
-      expect(mockCreateSection).toHaveBeenCalledWith({ name: 'Reviews', sidebar: Sidebar.RIGHT })
+      expect(mockCreateSection).toHaveBeenCalledWith(expect.objectContaining({ name: 'Reviews', sidebar: Sidebar.RIGHT }))
       h.dispose()
     })
 
@@ -118,7 +123,12 @@ describe('useSectionOperations', () => {
 
       await h.ops.renameSection('sec-1', '  New  ')
 
-      expect(mockRenameSection).toHaveBeenCalledWith({ sectionId: 'sec-1', name: 'New' })
+      expect(mockRenameSection).toHaveBeenCalledWith(expect.objectContaining({
+        sectionId: 'sec-1',
+        name: 'New',
+        clientId: expect.stringMatching(/:sections$/),
+        clientSeq: expect.any(BigInt),
+      }))
       expect(h.sectionStore.state.sections[0]?.name).toBe('New')
       h.dispose()
     })
@@ -155,7 +165,11 @@ describe('useSectionOperations', () => {
 
       await h.ops.deleteSection('sec-1')
 
-      expect(mockDeleteSection).toHaveBeenCalledWith({ sectionId: 'sec-1' })
+      expect(mockDeleteSection).toHaveBeenCalledWith(expect.objectContaining({
+        sectionId: 'sec-1',
+        clientId: expect.stringMatching(/:sections$/),
+        clientSeq: expect.any(BigInt),
+      }))
       expect(h.sectionStore.state.sections).toEqual([])
       expect(h.loadSections).toHaveBeenCalledOnce()
       h.dispose()

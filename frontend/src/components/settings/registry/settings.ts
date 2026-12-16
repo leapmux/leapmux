@@ -11,10 +11,15 @@ import {
 } from '~/generated/contracts/desktop'
 import { SUPPORTED_EXTERNAL_APP_IDS } from '~/generated/contracts/external-apps'
 import {
+  SETTING_KEY_DIRECTORY_PICKER_SHOW_HIDDEN,
+  SETTING_KEY_EXPAND_AGENT_THOUGHTS,
   SETTING_KEY_QUAKE_ANIMATION_MS,
   SETTING_KEY_QUAKE_BACKGROUND_OPACITY,
   SETTING_KEY_QUAKE_ORIENTATION,
   SETTING_KEY_QUAKE_SIZE_PERCENT,
+  SETTING_KEY_SHOW_COMPOSER_STATUS_BAR,
+  SETTING_KEY_SHOW_HIDDEN_MESSAGES,
+  SETTING_KEY_STEER_ON_SEND,
   SETTING_KEY_TERMINAL_FONT_SIZE,
 } from '~/generated/contracts/user-settings'
 import { DEVTOOLS_HELP } from '~/lib/devtoolsRepair'
@@ -414,25 +419,21 @@ export const browserSettings: BrowserSettingDecl[] = [
   // --- Chat ---
   {
     id: 'chat.expandAgentThoughts',
-    category: 'chat',
+    protoKey: SETTING_KEY_EXPAND_AGENT_THOUGHTS,
     label: 'Expand agent thoughts',
     help: 'Start thinking and reasoning bubbles expanded.',
-    scope: 'browser',
-    control: { kind: 'toggle' },
-    sentinel: 'default-on',
-    bind: prefs => browserToggle(prefs.expandAgentThoughts, prefs.setExpandAgentThoughts),
-    resetBrowser: prefs => prefs.setExpandAgentThoughts(true),
+    scope: 'dual',
+    sentinel: 'nullable',
+    bind: prefs => dualScalar(prefs.dual.expandAgentThoughts),
   },
   {
     id: 'chat.showHiddenMessages',
-    category: 'chat',
+    protoKey: SETTING_KEY_SHOW_HIDDEN_MESSAGES,
     label: 'Show hidden messages',
     help: 'Developer feature: render messages the UI normally folds away.',
-    scope: 'browser',
-    control: { kind: 'toggle' },
-    sentinel: 'default-off',
-    bind: prefs => browserToggle(prefs.showHiddenMessages, prefs.setShowHiddenMessages),
-    resetBrowser: prefs => prefs.setShowHiddenMessages(false),
+    scope: 'dual',
+    sentinel: 'nullable',
+    bind: prefs => dualScalar(prefs.dual.showHiddenMessages),
   },
   {
     id: 'chat.enterKeyMode',
@@ -456,16 +457,14 @@ export const browserSettings: BrowserSettingDecl[] = [
   },
   {
     id: 'chat.steerOnSend',
-    category: 'chat',
+    protoKey: SETTING_KEY_STEER_ON_SEND,
     label: 'Send and steer',
     help: `Whether the send key also steers the message into a running turn. Add ${isMac()
       ? 'Option'
       : 'Alt'} to the send key for the other one.`,
-    scope: 'browser',
-    control: { kind: 'toggle' },
-    sentinel: 'default-on',
-    bind: prefs => browserToggle(prefs.steerOnSend, prefs.setSteerOnSend),
-    resetBrowser: prefs => prefs.setSteerOnSend(true),
+    scope: 'dual',
+    sentinel: 'nullable',
+    bind: prefs => dualScalar(prefs.dual.steerOnSend),
   },
   {
     id: 'devtools.setup',
@@ -494,14 +493,12 @@ export const browserSettings: BrowserSettingDecl[] = [
   },
   {
     id: 'chat.showComposerStatusBar',
-    category: 'chat',
+    protoKey: SETTING_KEY_SHOW_COMPOSER_STATUS_BAR,
     label: 'Composer status bar',
     help: 'Branch / model / effort chips beneath the message input.',
-    scope: 'browser',
-    control: { kind: 'toggle' },
-    sentinel: 'default-on',
-    bind: prefs => browserToggle(prefs.showComposerStatusBar, prefs.setShowComposerStatusBar),
-    resetBrowser: prefs => prefs.setShowComposerStatusBar(true),
+    scope: 'dual',
+    sentinel: 'nullable',
+    bind: prefs => dualScalar(prefs.dual.showComposerStatusBar),
   },
 
   // --- Terminal ---
@@ -805,14 +802,12 @@ export const browserSettings: BrowserSettingDecl[] = [
   },
   {
     id: 'files.directoryPickerHiddenFiles',
-    category: 'files',
+    protoKey: SETTING_KEY_DIRECTORY_PICKER_SHOW_HIDDEN,
     label: 'Hidden files in directory picker',
     help: 'Show dotfiles in the working-directory picker.',
-    scope: 'browser',
-    control: { kind: 'toggle' },
-    sentinel: 'default-on',
-    bind: prefs => browserToggle(prefs.directoryPickerShowHidden, prefs.setDirectoryPickerShowHidden),
-    resetBrowser: prefs => prefs.setDirectoryPickerShowHidden(true),
+    scope: 'dual',
+    sentinel: 'nullable',
+    bind: prefs => dualScalar(prefs.dual.directoryPickerShowHidden),
   },
 
   // --- Shortcuts ---

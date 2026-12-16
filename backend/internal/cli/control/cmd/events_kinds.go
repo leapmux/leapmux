@@ -17,24 +17,23 @@ import (
 // What each source delivers, and the kind that each delivery becomes:
 //
 //   - The hub's user events (`/ws/userevents`, WatchUserEvent). The stream
-//     keeps the CRDT state that the frames describe and projects its tabs with
-//     crdt.Project, so a tab event states what changed in the layout, not
-//     which frame carried it.
-//       - initial (UserMaterialized): the scope. The first one prints nothing.
-//         One after a reconnect prints what changed during the gap.
-//       - batch, entity_materialized, entity_removed: the CRDT state. The
-//         stream compares the projection at each batch_end, which closes every
-//         batch, and prints tab.opened, tab.closed and tab.moved.
-//       - created, renamed, deleted: workspace.created, workspace.renamed and
-//         workspace.deleted.
-//       - workers_changed: prints nothing. It wakes the reconnect of every
-//         Worker that cannot be reached, because one of them may be online now.
+//     keeps the normalized layout and workspace snapshots that the frames
+//     describe and diffs consecutive snapshots, so each event states what
+//     changed in the layout, not which frame carried it.
+//       - bootstrap (UserSyncBootstrap): the initial state of the scope. The
+//         first one prints nothing. One after a reconnect prints what changed
+//         during the gap.
+//       - delta (UserSyncDelta): updated workspace, layout, and worker domain
+//         snapshots:
+//           - workspace diffs print workspace.created, workspace.renamed, and
+//             workspace.deleted
+//           - layout diffs print tab.opened, tab.closed, and tab.moved
+//           - worker deltas wake the reconnect of every unreachable Worker,
+//             because one of them may be online now
 //       - presence: prints nothing. It says which browser has the input focus,
 //         which no script acts on; `layout watch` prints it.
-//       - delta: never arrives, because the stream sends no resume cursor.
-//   - Each Worker's WatchEvents in notify mode, for the agent and terminal
-//     tabs in scope. A notify watch carries the notification class only (see
-//     agentEventClass and terminalEventClass in the Worker's service).
+//   - Each Worker's WatchWorkerPrivateEvents stream for the agent and terminal
+//     tabs in scope:
 //       - AgentActivityChanged: agent.activity.
 //       - AgentStatusChange: agent.status, when the status changes. The Worker
 //         also sends one for a change of the options or of the git status.

@@ -26,7 +26,6 @@ type LayoutEventRow struct {
 type LayoutEventHeadState struct {
 	Head                   LayoutEventHead
 	WorkspaceLive          bool
-	OwnerLifecyclePending  bool
 	WorkspaceFinalSequence *int64
 }
 
@@ -61,9 +60,6 @@ type LayoutEventStore interface {
 	// scope, and optionally prunes retained history in one transaction.
 	Append(ctx context.Context, params AppendLayoutEventsParams) (LayoutEventHead, error)
 	PruneThrough(ctx context.Context, owner userid.UserID, sequence int64) error
-	// ClaimLifecycle records publication of an outbox operation in the
-	// transaction that appends its fact.
-	ClaimLifecycle(ctx context.Context, owner userid.UserID, id int64) (bool, error)
 	// ReadHead reads the head and scope metadata without loading event rows.
 	ReadHead(ctx context.Context, owner userid.UserID, workspaceID string) (LayoutEventHeadState, error)
 	// ReadPage reads the head and entries from one snapshot.

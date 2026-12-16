@@ -73,7 +73,7 @@ func OpenWithoutMigrate(cfg config.MySQLConfig, ks *keystore.Keystore) (store.St
 	if ks == nil {
 		return nil, errors.New("open mysql: keystore is required")
 	}
-	dsn, err := normalizeMySQLDSN(cfg.DSN)
+	dsn, dbName, err := parseNormalizedMySQLDSN(cfg.DSN)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func OpenWithoutMigrate(cfg config.MySQLConfig, ks *keystore.Keystore) (store.St
 
 	enforceTiDBConstraints(context.Background(), sqlDB)
 
-	mig, err := newMigrator(sqlDB)
+	mig, err := newMigrator(sqlDB, dbName)
 	if err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("init mysql migrator: %w", err)
@@ -122,13 +122,10 @@ func OpenWithoutMigrate(cfg config.MySQLConfig, ks *keystore.Keystore) (store.St
 // it is one that can lose the wrapper with nothing to notice. See
 // conflict_retry.go.
 //
-// exec is the RAW-SQL path -- the workspace tab index composes its bulk
-// INSERT and DELETE statements by hand, because sqlc cannot generate a
-// variable-length VALUES list. Those statements take the same row locks the
-// generated ones do, so they need the same retry. Leaving exec raw made the
-// coverage depend on who called: the tab index runs inside RunInTransaction
-// today, which repeats the whole unit of work, but the store interface states
-// no such requirement.
+// exec is the RAW-SQL path for store helpers that compose variable-length
+// statements sqlc cannot generate. Those statements take the same row locks
+// the generated ones do, so they need the same retry wrapper regardless of
+// whether the caller already runs inside RunInTransaction.
 //
 // Inside a transaction runTransaction installs the raw *sql.Tx in exec and
 // rebuilds q through WithTx, so neither field retries there and nothing runs
@@ -154,7 +151,7 @@ func newPoolConn(shared *mysqlShared, db gendb.DBTX, ks *keystore.Keystore) *mys
 var tidbEnforcementVariables = []struct{ name, unenforced string }{
 	{
 		name: "tidb_enable_check_constraint",
-		unenforced: "every CHECK in the schema -- the elevation pair, users.id <> '', op_count > 0, " +
+		unenforced: "every CHECK in the schema -- the elevation pair, users.id <> '', " +
 			"holder_id <> '', last_seq >= 0, the seq/published_at coupling, and the kind allowlists",
 	},
 	{
@@ -249,10 +246,10 @@ func tidbVariableIsOn(value string) bool {
 	return false
 }
 
-func normalizeMySQLDSN(dsn string) (string, error) {
+func parseNormalizedMySQLDSN(dsn string) (string, string, error) {
 	cfg, err := mysqldriver.ParseDSN(dsn)
 	if err != nil {
-		return "", fmt.Errorf("parse mysql dsn: %w", err)
+		return "", "", fmt.Errorf("parse mysql dsn: %w", err)
 	}
 	cfg.ParseTime = true
 	cfg.Loc = time.UTC
@@ -270,7 +267,7 @@ func normalizeMySQLDSN(dsn string) (string, error) {
 		cfg.Params = map[string]string{}
 	}
 	cfg.Params["time_zone"] = "'+00:00'"
-	return cfg.FormatDSN(), nil
+	return cfg.FormatDSN(), cfg.DBName, nil
 }
 
 func (s *mysqlStore) Users() store.UserStore       { return &userStore{conn: s.conn} }
@@ -280,21 +277,13 @@ func (s *mysqlStore) RegistrationKeys() store.RegistrationKeyStore {
 	return &registrationKeyStore{conn: s.conn}
 }
 func (s *mysqlStore) Workspaces() store.WorkspaceStore { return &workspaceStore{conn: s.conn} }
-func (s *mysqlStore) WorkspaceTabIndex() store.WorkspaceTabIndexStore {
-	return &workspaceTabIndexStore{conn: s.conn}
+func (s *mysqlStore) UserSync() store.UserSyncStore    { return &userSyncStore{conn: s.conn} }
+func (s *mysqlStore) Layout() store.LayoutStore        { return &layoutStore{conn: s.conn} }
+func (s *mysqlStore) CommandReceipts() store.CommandReceiptStore {
+	return &commandReceiptStore{conn: s.conn}
 }
-func (s *mysqlStore) UserOpBatches() store.UserOpBatchesStore {
-	return &userOpBatchesStore{conn: s.conn}
-}
-func (s *mysqlStore) UserState() store.UserStateStore { return &userStateStore{conn: s.conn} }
 func (s *mysqlStore) WorkerTabPublications() store.WorkerTabPublicationStore {
 	return &workerTabPublicationStore{conn: s.conn}
-}
-func (s *mysqlStore) UserRecentBatchIDs() store.UserRecentBatchIDStore {
-	return &userRecentBatchIDStore{conn: s.conn}
-}
-func (s *mysqlStore) LifecycleOutbox() store.LifecycleOutboxStore {
-	return &lifecycleOutboxStore{conn: s.conn}
 }
 func (s *mysqlStore) WorkspaceSections() store.WorkspaceSectionStore {
 	return &workspaceSectionStore{conn: s.conn}
@@ -341,6 +330,14 @@ func (s *mysqlStore) KeyMaintenance() store.KeyMaintenanceStore {
 // runs. See store.MigratorWithBuiltIns.
 func (s *mysqlStore) Migrator() store.Migrator {
 	return store.MigratorWithBuiltIns(s.conn.shared.migrator, s)
+}
+
+func (s *mysqlStore) Ping(ctx context.Context) error {
+	if s.conn.inTx() {
+		var one int
+		return s.conn.queryError(s.conn.exec.QueryRowContext(ctx, "SELECT 1").Scan(&one))
+	}
+	return s.conn.queryError(s.conn.shared.db.PingContext(ctx))
 }
 
 func (s *mysqlStore) RunInTransaction(ctx context.Context, fn func(tx store.Store) error) error {

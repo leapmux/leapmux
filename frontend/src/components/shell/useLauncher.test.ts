@@ -20,7 +20,7 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
 import { deferred, settle } from '~/test-support/async'
-import { seedWorkspace, withTestBridge } from '~/test-support/crdtBridge'
+import { seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { loadLaunchDirectory, newTabBlockedReason, resolveLaunchSeed, useLauncher } from './useLauncher'
@@ -66,7 +66,7 @@ describe('launcher placement', () => {
 type LauncherHarness = ReturnType<typeof setup> & { publisher: ReturnType<typeof createCanonicalTabPublisher> }
 
 function withLauncher(run: (h: LauncherHarness) => Promise<void>) {
-  return withTestBridge(async (harness) => {
+  return withTestLayoutBridge(async (harness) => {
     seedWorkspace(harness, 'other', 'tile-b')
     const h = setup(harness.workspaceId, harness.rootTileId)
     try {

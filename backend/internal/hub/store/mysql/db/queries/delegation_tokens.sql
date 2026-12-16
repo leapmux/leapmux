@@ -75,8 +75,8 @@ ORDER BY created_at DESC;
 
 -- name: RevokeDelegationTokensByUserFast :execresult
 UPDATE delegation_tokens
-SET revoked_at = CURRENT_TIMESTAMP(6)
-WHERE user_id = ? AND revoked_at IS NULL;
+SET revoked_at = sqlc.arg(now)
+WHERE user_id = sqlc.arg(user_id) AND revoked_at IS NULL;
 
 -- name: TouchDelegationToken :exec
 UPDATE delegation_tokens
@@ -115,11 +115,15 @@ WHERE id = sqlc.arg(id) AND revoked_at IS NULL;
 
 -- name: DeleteRevokedDelegationTokensBefore :execresult
 DELETE FROM delegation_tokens
-WHERE revoked_at IS NOT NULL AND revoked_at < ?;
+WHERE revoked_at IS NOT NULL AND revoked_at < ?
+ORDER BY revoked_at ASC, id ASC
+LIMIT 1000;
 
 -- name: DeleteExpiredDelegationTokensBefore :execresult
 DELETE FROM delegation_tokens
-WHERE expires_at < ? AND revoked_at IS NULL;
+WHERE expires_at < ? AND revoked_at IS NULL
+ORDER BY expires_at ASC, id ASC
+LIMIT 1000;
 
 -- name: ListAllDelegationTokensByExactID :many
 SELECT sqlc.embed(t), COALESCE(u.username, '') AS owner_username, (u.id IS NULL) AS owner_deleted

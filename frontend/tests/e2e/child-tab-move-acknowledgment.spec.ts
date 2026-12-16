@@ -1,10 +1,15 @@
 import type { Page, Route } from '@playwright/test'
-import type { OpBatch } from '../../src/generated/proto/leapmux/v1/user_ops_pb'
+import type { LayoutCommandEnvelope } from '../../src/generated/proto/leapmux/v1/layout_pb'
 import { Buffer } from 'node:buffer'
 import { create, fromBinary, fromJsonString, toBinary, toJsonString } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { deferred } from '~/test-support/async'
-import { BatchRejectionReason, BatchResultSchema, SubmitOpsRequestSchema, SubmitOpsResponseSchema } from '../../src/generated/proto/leapmux/v1/user_ops_pb'
+import {
+  ExecuteLayoutCommandsRequestSchema,
+  ExecuteLayoutCommandsResponseSchema,
+  LayoutCommandRejectionReason,
+  LayoutCommandResultSchema,
+} from '../../src/generated/proto/leapmux/v1/layout_pb'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
@@ -60,35 +65,42 @@ function row(page: Page, workspace: string, tabId: string) {
   return sidebarLeaves(page, workspace).and(page.locator(tabIdSelector(tabId))).first()
 }
 
-function isParentWrite(batch: OpBatch, tabId: string, parentId: string): boolean {
-  return batch.ops.some(({ body }) =>
-    body.case === 'setTabRegister' && body.value.tab?.tabId === tabId
-    && body.value.field.case === 'parentTabId' && body.value.field.value === parentId,
-  )
+function isDetachingWorkspaceMove(env: LayoutCommandEnvelope, tabId: string): boolean {
+  const kind = env.command?.kind
+  return kind?.case === 'moveTab'
+    && kind.value.tab?.tabId === tabId
+    && kind.value.clearSeparatedParents === true
+}
+
+function isParentWrite(env: LayoutCommandEnvelope, tabId: string, parentId: string): boolean {
+  const kind = env.command?.kind
+  return kind?.case === 'setTabParent'
+    && kind.value.tab?.tabId === tabId
+    && kind.value.parentTabId === parentId
 }
 
 async function holdTabMove(
   page: Page,
-  match: (batch: OpBatch) => boolean,
-  respond: (route: Route, batches: OpBatch[]) => Promise<void>,
+  match: (env: LayoutCommandEnvelope) => boolean,
+  respond: (route: Route, commands: LayoutCommandEnvelope[]) => Promise<void>,
 ) {
   const submitted = deferred<void>()
   const release = deferred<void>()
-  await page.route('**/leapmux.v1.UserCRDT/SubmitOps', async (route) => {
+  await page.route('**/leapmux.v1.LayoutService/ExecuteLayoutCommands', async (route) => {
     const request = route.request()
     const body = request.postDataBuffer()
     if (!body)
       throw new Error('The layout request has no body.')
     const message = request.headers()['content-type']?.includes('json')
-      ? fromJsonString(SubmitOpsRequestSchema, body.toString('utf8'))
-      : fromBinary(SubmitOpsRequestSchema, new Uint8Array(body))
-    if (!message.batches.some(match)) {
+      ? fromJsonString(ExecuteLayoutCommandsRequestSchema, body.toString('utf8'))
+      : fromBinary(ExecuteLayoutCommandsRequestSchema, new Uint8Array(body))
+    if (!message.commands.some(match)) {
       await route.continue()
       return
     }
     submitted.resolve()
     await release.promise
-    await respond(route, message.batches)
+    await respond(route, message.commands)
   })
   return {
     submitted: submitted.promise,
@@ -106,7 +118,7 @@ moveTest('announces the two detached links only after the workspace move commits
   const notice = page.getByRole('status').filter({ hasText: 'Moving the tab detached 2 parent links.' })
   const move = await holdTabMove(
     page,
-    batch => isParentWrite(batch, firstChild, ''),
+    env => isDetachingWorkspaceMove(env, parent),
     route => route.continue(),
   )
   try {
@@ -145,14 +157,15 @@ moveTest('reports no success when a repeated speculative reparent is refused', a
   const notice = page.getByRole('status').filter({ hasText: 'First linked shell moved under Second linked shell.' })
   const move = await holdTabMove(
     page,
-    batch => isParentWrite(batch, firstChild, secondChild),
-    async (route, batches) => {
-      const response = create(SubmitOpsResponseSchema, {
-        results: batches.map(batch => create(BatchResultSchema, {
-          batchId: batch.batchId,
+    env => isParentWrite(env, firstChild, secondChild),
+    async (route, commands) => {
+      const response = create(ExecuteLayoutCommandsResponseSchema, {
+        results: commands.map(env => create(LayoutCommandResultSchema, {
+          clientSeq: env.clientSeq,
+          idempotencyKey: env.idempotencyKey,
           outcome: {
             case: 'rejected',
-            value: { reason: BatchRejectionReason.BATCH_REJECTION_FORBIDDEN_WORKSPACE },
+            value: { reason: LayoutCommandRejectionReason.FORBIDDEN_WORKSPACE },
           },
         })),
       })
@@ -161,8 +174,8 @@ moveTest('reports no success when a repeated speculative reparent is refused', a
         status: 200,
         contentType,
         body: contentType.includes('json')
-          ? toJsonString(SubmitOpsResponseSchema, response)
-          : Buffer.from(toBinary(SubmitOpsResponseSchema, response)),
+          ? toJsonString(ExecuteLayoutCommandsResponseSchema, response)
+          : Buffer.from(toBinary(ExecuteLayoutCommandsResponseSchema, response)),
       })
     },
   )

@@ -114,7 +114,18 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		wrong = live
 		wrong.WorkerID = "other"
 		consume(wrong, false)
-		require.NoError(t, ws.ExpirePinReservations(ctx, 100))
+		otherExpired := store.PinReservation{OwnerUserID: other, WorkerID: "worker", PinID: "other-expired", ExpiresMS: 100}
+		require.NoError(t, ws.ReservePin(ctx, otherExpired))
+		// ExpirePinReservationsByIDs expires only matching (owner, worker, pinIDs).
+		scopedCount, err := ws.ExpirePinReservationsByIDs(ctx, uid, "worker", []string{"expired", "live", "other-expired"}, 100)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, scopedCount)
+		// Global Cleanup().ExpirePinReservations reaps the remaining expired pin.
+		expiredCount, err := st.Cleanup().ExpirePinReservations(ctx, 100)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, expiredCount)
+		_, err = ws.ExpirePinReservationsByIDs(ctx, userid.UserID{}, "worker", ids, 100)
+		require.ErrorIs(t, err, store.ErrInvalidArgument)
 		expired.ExpiresMS = 0
 		consume(expired, false)
 		consume(live, true)
@@ -152,8 +163,14 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		// And therefore closed for the child row too: with no blank-id parent,
 		// the FK has nothing to point at.
 		require.Error(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-			ID: "ws-blank-owner-gate", OwnerUserID: userid.UserID{}, Title: "blank-owner",
+			ID: "ws-blank-owner-gate", OwnerUserID: userid.UserID{}, Title: "blank-owner", RootNodeID: "root-blank",
 		}), "a blank-owner workspace has no parent user row to reference")
+		// Empty workspace IDs must be rejected by the schema CHECK constraint
+		// so child tables (layout_nodes, layout_tabs, etc.) cannot hold empty
+		// workspace_id values via foreign keys.
+		require.Error(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
+			ID: "", OwnerUserID: userid.MustNew(owner.ID), Title: "blank-id", RootNodeID: "root-blank",
+		}), "a blank workspace id must be rejected by the schema")
 
 		// The gate assertions below target the REAL owner's workspace, not a
 		// blank-owner one. That is what keeps them non-vacuous now that no
@@ -532,6 +549,53 @@ func (s *Suite) testWorkspaces(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, workspaces, 1)
 		assert.Equal(t, wsOwned, workspaces[0].ID)
+	})
+
+	t.Run("ExpirePinReservationsByIDs scopes by owner, worker, ids, and exact cutoff boundary", func(t *testing.T) {
+		st := s.NewStore(t)
+		alice := SeedUser(t, st, "pin-scope-alice")
+		bob := SeedUser(t, st, "pin-scope-bob")
+		aliceUID := userid.MustNew(alice.ID)
+		bobUID := userid.MustNew(bob.ID)
+
+		const cutoffMS int64 = 10_000
+		require.NoError(t, st.Workspaces().ReservePin(ctx, store.PinReservation{
+			OwnerUserID: aliceUID, WorkerID: "w1", PinID: "expired-before", ExpiresMS: cutoffMS - 1,
+		}))
+		require.NoError(t, st.Workspaces().ReservePin(ctx, store.PinReservation{
+			OwnerUserID: aliceUID, WorkerID: "w1", PinID: "expired-at-cutoff", ExpiresMS: cutoffMS,
+		}))
+		require.NoError(t, st.Workspaces().ReservePin(ctx, store.PinReservation{
+			OwnerUserID: aliceUID, WorkerID: "w1", PinID: "live-after", ExpiresMS: cutoffMS + 1,
+		}))
+		require.NoError(t, st.Workspaces().ReservePin(ctx, store.PinReservation{
+			OwnerUserID: bobUID, WorkerID: "w1", PinID: "bob-expired", ExpiresMS: cutoffMS - 1,
+		}))
+
+		// Empty pinIDs is a no-op.
+		n, err := st.Workspaces().ExpirePinReservationsByIDs(ctx, aliceUID, "w1", nil, cutoffMS)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+
+		// Only Alice's requested expired rows (<= cutoffMS) are deleted; live row
+		// and Bob's expired row survive.
+		n, err = st.Workspaces().ExpirePinReservationsByIDs(ctx, aliceUID, "w1",
+			[]string{"expired-before", "expired-at-cutoff", "live-after", "bob-expired"}, cutoffMS)
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, n)
+
+		// Alice's live row still exists.
+		live, err := st.Workspaces().LivePinReservations(ctx, aliceUID, "w1",
+			[]string{"expired-before", "expired-at-cutoff", "live-after"}, cutoffMS)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"live-after"}, live)
+
+		// Bob's expired row is untouched (verifiable via ConsumePin with cutoff 0).
+		consumed, err := st.Workspaces().ConsumePin(ctx, store.PinReservation{
+			OwnerUserID: bobUID, WorkerID: "w1", PinID: "bob-expired", ExpiresMS: 0,
+		})
+		require.NoError(t, err)
+		assert.True(t, consumed, "ExpirePinReservationsByIDs must never delete another user's expired pin")
 	})
 
 }

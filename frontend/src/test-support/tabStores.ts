@@ -1,4 +1,5 @@
-import type { Projection } from '~/lib/crdt'
+import type { Projection } from '~/lib/layout'
+import type { WorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
 import type { QuakeTerminalStore } from '~/stores/quakeTerminal.store'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
@@ -7,7 +8,7 @@ import type { TabTunnelStore } from '~/stores/tabTunnel.store'
 import type { DetachedTerminal, TabView } from '~/stores/tabView'
 import { createMemo } from 'solid-js'
 import { useFocusInvariant } from '~/components/shell/useFocusInvariant'
-import { createProjectionMemo, getCRDTBridge } from '~/lib/crdt'
+import { createLayoutProjectionMemo, getLayoutBridge } from '~/lib/layout'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import { createLayoutStore } from '~/stores/layout.store'
 import { createQuakeTerminalStore } from '~/stores/quakeTerminal.store'
@@ -22,11 +23,10 @@ import { createTabView } from '~/stores/tabView'
  *
  * Mirrors the production wiring in one place so a change to how the projection
  * feeds the stores doesn't have to be re-applied across every spec. Call inside
- * `withTestBridge` + `createRoot`.
+ * `withTestLayoutBridge` + `createRoot`.
  *
- * `equals: false` on the state accessor is load-bearing and easy to lose:
- * `PendingOpsManager` mutates `speculativeState` IN PLACE, so its identity never
- * changes and a default memo swallows every update after the first.
+ * `equals: false` on the state accessor ensures every reactive snapshot update
+ * propagates to downstream memos.
  */
 export interface TestTabStores {
   view: TabView
@@ -55,11 +55,11 @@ export interface TestTabStores {
  * without it would exercise a reactive graph the app never runs.
  */
 export function projectionMemo() {
-  const bridge = getCRDTBridge()
+  const bridge = getLayoutBridge()
   const state = createMemo(() => bridge?.speculativeState() ?? null, undefined, { equals: false })
   return {
     state,
-    projection: createProjectionMemo(state),
+    projection: createLayoutProjectionMemo(state),
   }
 }
 
@@ -67,10 +67,17 @@ export function createTestTabStores(
   workspaceId: string,
   /**
    * The shells behind the quake panels, for a test that must drive
-   * one. They exist on a worker but not in the CRDT, so no `emitAddTab` can
-   * produce one and a caller supplies them directly.
+   * one. They exist on a worker but not in the Hub layout, so a caller
+   * supplies them directly.
    */
   detachedTerminals?: () => readonly DetachedTerminal[],
+  /**
+   * Optional workspace mutability predicate forwarded into `createTabView`
+   * (returning `false` models an archived workspace where local view-mode
+   * overrides apply).
+   */
+  isWorkspaceMutatable?: (workspaceId: string) => boolean,
+  metaSync?: WorkerMetaSyncRegistry,
 ): TestTabStores {
   const { state, projection } = projectionMemo()
   const metadata = createTabMetadataStore()
@@ -82,6 +89,12 @@ export function createTestTabStores(
     statuses,
     ...(detachedTerminals !== undefined
       ? { detachedTerminals }
+      : {}),
+    ...(isWorkspaceMutatable !== undefined
+      ? { isWorkspaceMutatable }
+      : {}),
+    ...(metaSync !== undefined
+      ? { metaSync }
       : {}),
   })
   const selection = createTabSelectionStore(view, metadata)
@@ -115,7 +128,7 @@ export function createTestTabStores(
 /**
  * A layout store wired to the installed test bridge's workspace.
  *
- * Layout tests drive the store through real ops against `withTestBridge`, whose
+ * Layout tests drive the store through real layout commands against `withTestLayoutBridge`, whose
  * seeded workspace id is `ws-test` unless overridden — so the store only needs
  * to know which workspace to project, and reads its tree from the same shared
  * projection AppShell uses.
@@ -138,7 +151,7 @@ export function createTestLayoutStore(workspaceId = 'ws-test') {
  */
 export function createTestFloatingWindowStore(workspaceId?: string) {
   const { projection } = projectionMemo()
-  const bridge = getCRDTBridge()
+  const bridge = getLayoutBridge()
   return createFloatingWindowStore({
     getWorkspaceId: () => workspaceId ?? bridge?.workspaceId() ?? null,
     projection,

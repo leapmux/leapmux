@@ -24,7 +24,7 @@ import { deserializeDraftTabs, serializeDraftTabs } from '~/stores/draftTabs.per
 import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { settle } from '~/test-support/async'
-import { withTestBridge } from '~/test-support/crdtBridge'
+import { withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { menuOptionLabels, pickMenuValue } from '~/test-support/menu'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
@@ -185,7 +185,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
 }
 
 describe('launcher lifetime', () => {
-  it('focuses the terminal initial command input when configuration opens', () => withTestBridge(async () => {
+  it('focuses the terminal initial command input when configuration opens', () => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
       shells: ['/bin/sh'],
@@ -196,7 +196,7 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(screen.getByTestId('terminal-initial-command')).toHaveFocus())
   }))
 
-  it('focuses the worker selector instead of initial command when Terminal opens without a working directory', () => withTestBridge(async () => {
+  it('focuses the worker selector instead of initial command when Terminal opens without a working directory', () => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
       shells: ['/bin/sh'],
@@ -210,7 +210,7 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(workerTrigger).toHaveFocus())
   }))
 
-  it('submits the checkout and separate shell starting folder after an exact Worker reconnects', () => withTestBridge(async (harness) => {
+  it('submits the checkout and separate shell starting folder after an exact Worker reconnects', () => withTestLayoutBridge(async (harness) => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
       shells: ['/bin/sh'],
@@ -250,12 +250,12 @@ describe('launcher lifetime', () => {
     }), expect.anything()))
   }))
 
-  it('focuses an available Worker setup action when no Worker is online', () => withTestBridge(async () => {
+  it('focuses an available Worker setup action when no Worker is online', () => withTestLayoutBridge(async () => {
     setup('terminal', true, [], undefined, false)
     await waitFor(() => expect(screen.getByTestId('worker-setup-register-worker')).toHaveFocus())
   }))
 
-  it('opens File at top level using the seeded Worker after explicit correction', () => withTestBridge(async () => {
+  it('opens File at top level using the seeded Worker after explicit correction', () => withTestLayoutBridge(async () => {
     const original = {
       type: TabType.TERMINAL,
       id: 'parent',
@@ -281,7 +281,7 @@ describe('launcher lifetime', () => {
     })
   }))
 
-  it('corrects a moved parent in the File launcher and uses the replacement’s Worker and directory', () => withTestBridge(async () => {
+  it('corrects a moved parent in the File launcher and uses the replacement’s Worker and directory', () => withTestLayoutBridge(async () => {
     const original = {
       type: TabType.TERMINAL,
       id: 'parent',
@@ -325,7 +325,7 @@ describe('launcher lifetime', () => {
     { mode: 'terminal', mounted: true },
     { mode: 'agent', mounted: false },
     { mode: 'terminal', mounted: false },
-  ] as const)('keeps the $mode child placement unresolved through mode changes (mounted $mounted)', ({ mode, mounted }) => withTestBridge(async () => {
+  ] as const)('keeps the $mode child placement unresolved through mode changes (mounted $mounted)', ({ mode, mounted }) => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
       shells: ['/bin/sh'],
@@ -370,7 +370,7 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(screen.getByTestId(`launch-${mode}`)).toBeEnabled())
   }))
 
-  it('restores the Fork parent after remount and submits top-level after explicit correction', () => withTestBridge(async () => {
+  it('restores the Fork parent after remount and submits top-level after explicit correction', () => withTestLayoutBridge(async () => {
     const source = {
       type: TabType.AGENT,
       id: 'source',
@@ -428,7 +428,7 @@ describe('launcher lifetime', () => {
     })
   }))
 
-  it('keeps an explicit same-host route and raw URL after canceling and remounting Browser', () => withTestBridge(async () => {
+  it('keeps an explicit same-host route and raw URL after canceling and remounting Browser', () => withTestLayoutBridge(async () => {
     const { drafts, draft, launcher, browser } = setup('agent')
     drafts.edit(draft.id, { prompt: 'Keep these edits' })
     launcher.changeMode(draft, 'browser')
@@ -451,7 +451,7 @@ describe('launcher lifetime', () => {
     expect(draft.forms.browser.networkWorkerId).toBe('host')
   }))
 
-  it.each(['host', 'network'] as const)('refuses Browser when its %s disconnects during confirmation', endpoint => withTestBridge(async () => {
+  it.each(['host', 'network'] as const)('refuses Browser when its %s disconnects during confirmation', endpoint => withTestLayoutBridge(async () => {
     const { drafts, draft, launcher, browser, setWorkers, workers } = setup('agent')
     drafts.edit(draft.id, { prompt: 'Keep these edits' })
     launcher.changeMode(draft, 'browser')
@@ -475,7 +475,7 @@ describe('launcher lifetime', () => {
     ['agent', 'path'],
     ['terminal', 'worker'],
     ['terminal', 'path'],
-  ] as const)('refuses a %s launch when its %s changes during confirmation', (mode, invalid) => withTestBridge(async () => {
+  ] as const)('refuses a %s launch when its %s changes during confirmation', (mode, invalid) => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
       shells: ['/bin/sh'],
@@ -512,7 +512,7 @@ describe('launcher lifetime', () => {
       : 'The selected folders changed.')
   }))
 
-  it('checks workspace access before retrying a frozen launch', () => withTestBridge(async () => {
+  it('checks workspace access before retrying a frozen launch', () => withTestLayoutBridge(async () => {
     const { draft, drafts, setReady } = setup('agent')
     setReady(false)
     const send = vi.fn(async () => true)
@@ -528,7 +528,7 @@ describe('launcher lifetime', () => {
     expect(retry).toBeDisabled()
   }))
 
-  it('closes an edited explicit draft immediately on Escape and records it via onDraftClosed', () => withTestBridge(async () => {
+  it('closes an edited explicit draft immediately on Escape and records it via onDraftClosed', () => withTestLayoutBridge(async () => {
     const { draft, drafts, onDraftClosed } = setup('agent')
     drafts.promote(draft.id)
     drafts.edit(draft.id, { prompt: 'Unsaved prompt' })
@@ -548,7 +548,7 @@ describe('launcher lifetime', () => {
     expect(escape.defaultPrevented).toBe(true)
   }))
 
-  it.each([false, true])('returns focus to the File tab after keyboard close with edits %s', dirty => withTestBridge(async () => {
+  it.each([false, true])('returns focus to the File tab after keyboard close with edits %s', dirty => withTestLayoutBridge(async () => {
     const { draft, drafts } = setup('agent')
     drafts.promote(draft.id)
     const prompt = await waitForPromptEditor()
@@ -563,7 +563,7 @@ describe('launcher lifetime', () => {
     expect(screen.queryByTestId('tab-launcher')).toBeNull()
   }))
 
-  it('describes and retries distinct pending Agent and Terminal targets', () => withTestBridge(async () => {
+  it('describes and retries distinct pending Agent and Terminal targets', () => withTestLayoutBridge(async () => {
     const { draft: visible, drafts, tileId } = setup('agent')
     drafts.edit(visible.id, { prompt: 'Another draft' })
     const addPending = (mode: LaunchMode, type: TabType, shellStartDir = '', initialCommand = '') => {
@@ -602,7 +602,7 @@ describe('launcher lifetime', () => {
     expect(agent).toHaveBeenCalledOnce()
   }))
 
-  it('promotes a composing implicit draft without remounting the MarkdownEditor or dispatching Enter', () => withTestBridge(async () => {
+  it('promotes a composing implicit draft without remounting the MarkdownEditor or dispatching Enter', () => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
     const { draft, drafts, tileId } = setup('agent')
@@ -622,7 +622,7 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
   }))
 
-  it('renders the utility footer only on the no-workspace welcome screen and hides TipOfTheDay on short workspace tiles', () => withTestBridge(async () => {
+  it('renders the utility footer only on the no-workspace welcome screen and hides TipOfTheDay on short workspace tiles', () => withTestLayoutBridge(async () => {
     using openPrefs = vi.spyOn(UserMenuState, 'openPreferences').mockImplementation(() => {})
     using setAbout = vi.spyOn(UserMenuState, 'setShowAboutDialog').mockImplementation(() => true)
 
@@ -720,7 +720,7 @@ describe('launcher lifetime', () => {
     expect(isCrampedTile(140, 80, 1280, 720)).toBe(true)
   })
 
-  it('shows quick-start buttons on a cramped implicit tile and opens Full view on click', () => withTestBridge(async () => {
+  it('shows quick-start buttons on a cramped implicit tile and opens Full view on click', () => withTestLayoutBridge(async () => {
     const originalWidth = window.innerWidth
     const originalHeight = window.innerHeight
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
@@ -754,7 +754,7 @@ describe('launcher lifetime', () => {
     }
   }))
 
-  it('auto-opens center-area Full view for an explicit draft in a cramped tile and closes via Exit full view', () => withTestBridge(async () => {
+  it('auto-opens center-area Full view for an explicit draft in a cramped tile and closes via Exit full view', () => withTestLayoutBridge(async () => {
     const originalWidth = window.innerWidth
     const originalHeight = window.innerHeight
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
@@ -788,7 +788,7 @@ describe('launcher lifetime', () => {
     }
   }))
 
-  it('keeps an offline Browser unsubmitted without a registry', () => withTestBridge(() => {
+  it('keeps an offline Browser unsubmitted without a registry', () => withTestLayoutBridge(() => {
     const { browser } = setup('browser', false)
     const open = screen.getByRole('button', { name: 'Open' })
     expect(open).toBeDisabled()
@@ -796,7 +796,7 @@ describe('launcher lifetime', () => {
     expect(browser).not.toHaveBeenCalled()
   }))
 
-  it('uses only online endpoints and leaves a newer draft selected on late observation', () => withTestBridge(async () => {
+  it('uses only online endpoints and leaves a newer draft selected on late observation', () => withTestLayoutBridge(async () => {
     const { draft, drafts, launcher, browser, tileId } = setup('browser')
     await waitFor(() => expect(menuOptionLabels('new-browser-tab-network')).toEqual(['host', 'network']))
     pickMenuValue('new-browser-tab-network', 'network')
@@ -825,7 +825,7 @@ describe('launcher lifetime', () => {
     expect(next.forms.browser.workingDir).toBe('/new')
   }))
 
-  it('formats the Agent send hint per platform and updates live with the enterKeyMode preference', () => withTestBridge(async () => {
+  it('formats the Agent send hint per platform and updates live with the enterKeyMode preference', () => withTestLayoutBridge(async () => {
     expect(formatLauncherSendHint(false, 'mac')).toBe('⌘⏎ to send · ⏎ for a new line')
     expect(formatLauncherSendHint(true, 'mac')).toBe('⏎ to send · ⇧⏎ for a new line')
     expect(formatLauncherSendHint(false, 'linux')).toBe('Ctrl+⏎ to send · ⏎ for a new line')
@@ -845,7 +845,7 @@ describe('launcher lifetime', () => {
     expect(hint.textContent).toBe(formatShortcut('$mod+Enter'))
   }))
 
-  it('formats the Terminal command hint per platform and submits incomplete commands with $mod+Enter', () => withTestBridge(async (harness) => {
+  it('formats the Terminal command hint per platform and submits incomplete commands with $mod+Enter', () => withTestLayoutBridge(async (harness) => {
     expect(formatTerminalCommandHint({ hasCommand: false, incomplete: false }, 'mac')).toBe('⏎ to open · ⇧⏎ for a new line')
     expect(formatTerminalCommandHint({ hasCommand: true, incomplete: false }, 'mac')).toBe('⏎ to run · ⇧⏎ for a new line')
     expect(formatTerminalCommandHint({ hasCommand: true, incomplete: true }, 'mac')).toBe('⌘⏎ to run · ⏎ for a new line')
@@ -890,7 +890,7 @@ describe('launcher lifetime', () => {
     }))
   }))
 
-  it('does not promote an untouched implicit draft when typing in a menu filter input', () => withTestBridge(async () => {
+  it('does not promote an untouched implicit draft when typing in a menu filter input', () => withTestLayoutBridge(async () => {
     const { draft } = setup('agent')
     expect(draft.implicit).toBe(true)
     const filter = document.querySelector<HTMLInputElement>('[data-testid="loading-menu-filter"]')
@@ -902,7 +902,7 @@ describe('launcher lifetime', () => {
     expect(isDraftDirty(draft)).toBe(false)
   }))
 
-  it('allows Escape and $mod+Enter while a hover tooltip popover is open, but blocks both when a menu popover is open', () => withTestBridge(async () => {
+  it('allows Escape and $mod+Enter while a hover tooltip popover is open, but blocks both when a menu popover is open', () => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
     using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new ChannelError('rpc', 'captured', { code: Code.InvalidArgument }))
@@ -945,7 +945,7 @@ describe('launcher lifetime', () => {
     }
   }))
 
-  it('resets IME composing state if the user switches mode before compositionEnd fires', () => withTestBridge(async () => {
+  it('resets IME composing state if the user switches mode before compositionEnd fires', () => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
     using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new Error('captured'))
@@ -970,7 +970,7 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
   }))
 
-  it.each(['cmd-enter-sends', 'enter-sends'] as const)('submits Agent once on $mod+Enter in %s mode without double-submit', mode => withTestBridge(async () => {
+  it.each(['cmd-enter-sends', 'enter-sends'] as const)('submits Agent once on $mod+Enter in %s mode without double-submit', mode => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
     using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new Error('captured'))
@@ -982,7 +982,7 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
   }))
 
-  it.each(['cmd-enter-sends', 'enter-sends'] as const)('submits Agent once in background on $mod+Alt+Enter in %s mode without double-submit', mode => withTestBridge(async () => {
+  it.each(['cmd-enter-sends', 'enter-sends'] as const)('submits Agent once in background on $mod+Alt+Enter in %s mode without double-submit', mode => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
     using openAgent = vi.spyOn(workerAgent, 'openAgent').mockImplementation(() => new Promise(() => {}) as never)
@@ -1000,7 +1000,7 @@ describe('launcher lifetime', () => {
     expect(drafts.pending().some(item => item.detached && item.id !== draft.id)).toBe(true)
   }))
 
-  it('observes [data-launcher-center] ResizeObserver to toggle compact cramped mode only when canExpand is true', () => withTestBridge(async () => {
+  it('observes [data-launcher-center] ResizeObserver to toggle compact cramped mode only when canExpand is true', () => withTestLayoutBridge(async () => {
     const previousResizeObserver = globalThis.ResizeObserver
     installControllableResizeObserver()
     const center = document.createElement('div')
@@ -1121,7 +1121,7 @@ describe('launcher lifetime', () => {
     }
   }))
 
-  it('submits Terminal and Browser on universal $mod+Enter', () => withTestBridge(async () => {
+  it('submits Terminal and Browser on universal $mod+Enter', () => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
       shells: ['/bin/sh'],
@@ -1141,7 +1141,7 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(browser).toHaveBeenCalledOnce())
   }))
 
-  it('keeps a read-only MarkdownEditor fallback with typed prompt text when a Fork source disappears', () => withTestBridge(async () => {
+  it('keeps a read-only MarkdownEditor fallback with typed prompt text when a Fork source disappears', () => withTestLayoutBridge(async () => {
     const source = {
       type: TabType.AGENT,
       id: 'source-gone',
@@ -1162,7 +1162,7 @@ describe('launcher lifetime', () => {
     expect(fallbackEditor.getAttribute('contenteditable')).toBe('false')
   }))
 
-  it('does not trap a single-tile workspace in compact mode when canExpand is false', () => withTestBridge(async () => {
+  it('does not trap a single-tile workspace in compact mode when canExpand is false', () => withTestLayoutBridge(async () => {
     const originalWidth = window.innerWidth
     const originalHeight = window.innerHeight
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
@@ -1190,7 +1190,7 @@ describe('launcher lifetime', () => {
     }
   }))
 
-  it('renders a Close button in compact quick-mode view for an explicit tile draft', () => withTestBridge(async () => {
+  it('renders a Close button in compact quick-mode view for an explicit tile draft', () => withTestLayoutBridge(async () => {
     const originalWidth = window.innerWidth
     const originalHeight = window.innerHeight
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
@@ -1221,7 +1221,7 @@ describe('launcher lifetime', () => {
     }
   }))
 
-  it('switches top mode pills to icon-only with accessible labels at <= 460px tile width', () => withTestBridge(async () => {
+  it('switches top mode pills to icon-only with accessible labels at <= 460px tile width', () => withTestLayoutBridge(async () => {
     using _rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
       width: 440,
       height: 600,
@@ -1243,7 +1243,7 @@ describe('launcher lifetime', () => {
     expect(screen.getByRole('radio', { name: 'Browser' }).querySelector('svg')).not.toBeNull()
   }))
 
-  it('restores focus to the Agent prompt editor when a picker popover closes', () => withTestBridge(async () => {
+  it('restores focus to the Agent prompt editor when a picker popover closes', () => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
     setup('agent')
@@ -1258,7 +1258,7 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(editor.contains(document.activeElement) || document.activeElement === editor).toBe(true))
   }))
 
-  it('clears dirty when switching Child tab back to Top-level while remembering the picked parent', () => withTestBridge(async () => {
+  it('clears dirty when switching Child tab back to Top-level while remembering the picked parent', () => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
     const parentTab: Tab = {
@@ -1291,7 +1291,7 @@ describe('launcher lifetime', () => {
     expect(draft.forms.agent.parent).toEqual({ placement: 'child', status: 'selected', tabId: 'parent-a' })
   }))
 
-  it('shows unavailable parent warning after reload when sharedParent was invalidated before persistence', () => withTestBridge(async () => {
+  it('shows unavailable parent warning after reload when sharedParent was invalidated before persistence', () => withTestLayoutBridge(async () => {
     const original: Tab = {
       type: TabType.AGENT,
       id: 'parent-orig',
@@ -1366,7 +1366,7 @@ describe('launcher lifetime', () => {
     expect(launcher.blocked(reloaded)).toContain('The selected parent is unavailable.')
   }))
 
-  it('refreshes workers, providers before the selected live catalog, and Git state on Agent draft refresh', () => withTestBridge(async () => {
+  it('refreshes workers, providers before the selected live catalog, and Git state on Agent draft refresh', () => withTestLayoutBridge(async () => {
     const order: string[] = []
     using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockImplementation(async () => {
       order.push('listAvailableProviders')
@@ -1422,7 +1422,7 @@ describe('launcher lifetime', () => {
     expect(refreshCatalog).toHaveBeenCalledTimes(1)
   }))
 
-  it('skips live catalog probe on refresh when the selected provider has supportsCatalogRefresh=false', () => withTestBridge(async () => {
+  it('skips live catalog probe on refresh when the selected provider has supportsCatalogRefresh=false', () => withTestLayoutBridge(async () => {
     using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(
       create(ListAvailableProvidersResponseSchema, {
         providers: [
@@ -1442,7 +1442,7 @@ describe('launcher lifetime', () => {
     expect(refreshCatalog).not.toHaveBeenCalled()
   }))
 
-  it('refreshes workers, shells, and Git state on Terminal draft refresh', () => withTestBridge(async () => {
+  it('refreshes workers, shells, and Git state on Terminal draft refresh', () => withTestLayoutBridge(async () => {
     using listShells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
       $typeName: 'leapmux.v1.ListAvailableShellsResponse',
       shells: ['/bin/zsh', '/bin/bash'],
@@ -1465,7 +1465,7 @@ describe('launcher lifetime', () => {
     expect(getGitInfo).toHaveBeenCalledOnce()
   }))
 
-  it('shows refreshing state on the header button and deduplicates concurrent refreshes', () => withTestBridge(async () => {
+  it('shows refreshing state on the header button and deduplicates concurrent refreshes', () => withTestLayoutBridge(async () => {
     let resolveProviders!: () => void
     let callCount = 0
     using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockImplementation(() => {
@@ -1501,7 +1501,7 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(button).not.toHaveAttribute('data-refreshing', 'true'))
   }))
 
-  it('disables refresh when draft is not editing and hands refresh ownership to Full view overlay cleanly', () => withTestBridge(async () => {
+  it('disables refresh when draft is not editing and hands refresh ownership to Full view overlay cleanly', () => withTestLayoutBridge(async () => {
     using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(
       create(ListAvailableProvidersResponseSchema, {
         providers: [
@@ -1547,7 +1547,7 @@ describe('launcher lifetime', () => {
     expect(listProviders).toHaveBeenCalledOnce()
   }))
 
-  it('invalidates an in-flight refresh when switching launcher modes so the new mode refreshes immediately', () => withTestBridge(async () => {
+  it('invalidates an in-flight refresh when switching launcher modes so the new mode refreshes immediately', () => withTestLayoutBridge(async () => {
     let resolveProviders!: () => void
     let callCount = 0
     using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockImplementation(() => {

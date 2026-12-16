@@ -62,3 +62,12 @@ func TestDetectFlavorReadsTheVersionString(t *testing.T) {
 	// would silently decide which behaviour a backend gets.
 	require.NotContains(t, "CockroachDB", "YB-")
 }
+
+func TestMigratorLockOptionBuildsForEveryFlavor(t *testing.T) {
+	t.Parallel()
+	for _, flavor := range []sqlFlavor{flavorPostgres, flavorCockroach, flavorYugabyte} {
+		opt, err := migratorLockOption(flavor)
+		require.NoError(t, err)
+		require.NotNil(t, opt)
+	}
+}

@@ -70,7 +70,7 @@ func TestClientCeiling_NarrowsAStoredGrantAtValidation(t *testing.T) {
 
 	// The owner takes file:read off the REGISTRATION. The credential's own
 	// granted_scopes column is untouched.
-	rows, err := env.store.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+	rows, _, err := env.store.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
 		ClientID: clientID, ClientName: "Two-permission app",
 		RedirectURIs: "https://app.example.com/callback",
 		Scopes:       "workspace:read worker:read",
@@ -145,7 +145,7 @@ func TestClientCeiling_AnUnreadableRegistrationRefusesTheCredential(t *testing.T
 	// A vocabulary that drifted: the registration names a permission this hub
 	// no longer knows. Written through the store statement production uses, so
 	// the row is one the hub could really hold.
-	rows, err := env.store.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+	rows, _, err := env.store.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
 		ClientID: clientID, ClientName: "Drifted app",
 		RedirectURIs: "https://app.example.com/callback",
 		Scopes:       "workspace:read invented:permission",
@@ -202,7 +202,7 @@ func TestClientCeiling_TheRefreshLegMeasuresAgainstWhatTheCredentialReaches(t *t
 
 	// The owner takes file:read off the REGISTRATION. The credential's own
 	// consent is untouched.
-	rows, err := env.store.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+	rows, _, err := env.store.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
 		ClientID: clientID, ClientName: "Refreshing app",
 		RedirectURIs: "https://app.example.com/callback",
 		Scopes:       "workspace:read worker:read",
@@ -284,7 +284,7 @@ func TestClientCeiling_TheGraceRetryReportsTheReachableGrantToo(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, "the first exchange rotates")
 
 	// The owner narrows the registration between the rotation and the retry.
-	rows, err := env.store.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
+	rows, _, err := env.store.OAuthClients().Update(ctx, store.UpdateOAuthClientParams{
 		ClientID: clientID, ClientName: "Retrying app",
 		RedirectURIs: "https://app.example.com/callback",
 		Scopes:       "workspace:read worker:read",

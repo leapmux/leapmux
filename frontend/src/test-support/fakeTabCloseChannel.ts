@@ -1,7 +1,7 @@
 import type { DescMethod, MessageInitShape } from '@bufbuild/protobuf'
 import type { WorkerPrivateEvent } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { create } from '@bufbuild/protobuf'
-import { TabCloseFinishedSchema, WorkerPrivateEventSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { TabCloseFinishedSchema, WorkerPrivateEventSchema, WorkerStateUpdateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { CloseTabRequestSchema, CloseTabResponseSchema, TabCloseOutcomeSchema, WorkerTabService } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 
 type CallWorker = (workerId: string, method: DescMethod, request: unknown) => Promise<unknown>
@@ -30,7 +30,12 @@ export function fakeTabCloseChannel(callWorker: CallWorker) {
       if (closing.tab)
         finished.tab = closing.tab
       const event = create(WorkerPrivateEventSchema, {
-        event: { case: 'tabCloseFinished', value: finished },
+        payload: {
+          case: 'stateUpdate',
+          value: create(WorkerStateUpdateSchema, {
+            update: { case: 'tabCloseFinished', value: finished },
+          }),
+        },
       })
       queueMicrotask(() => {
         for (const listener of [...listeners])

@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"sort"
 	"strconv"
@@ -124,6 +125,10 @@ func sortedVersions(keys map[uint32][keySize]byte) []uint32 {
 // The AAD (additional authenticated data) is bound to the ciphertext but not stored in it.
 // Returns: [4-byte big-endian version][24-byte nonce][ciphertext + Poly1305 tag].
 func (ks *Keystore) Encrypt(plaintext, aad []byte) ([]byte, error) {
+	if len(plaintext) > math.MaxInt-overhead {
+		return nil, fmt.Errorf("keystore: plaintext too large")
+	}
+
 	aead := ks.aeads[ks.activeVersion]
 
 	nonce := make([]byte, nonceSize)
@@ -132,7 +137,7 @@ func (ks *Keystore) Encrypt(plaintext, aad []byte) ([]byte, error) {
 	}
 
 	// Allocate output: version + nonce + ciphertext.
-	out := make([]byte, versionSize+nonceSize, versionSize+nonceSize+len(plaintext)+chacha20poly1305.Overhead)
+	out := make([]byte, versionSize+nonceSize, len(plaintext)+overhead)
 	binary.BigEndian.PutUint32(out[:versionSize], ks.activeVersion)
 	copy(out[versionSize:], nonce)
 	out = aead.Seal(out, nonce, plaintext, aad)

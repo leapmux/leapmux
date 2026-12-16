@@ -199,6 +199,7 @@ func SeedWorkspace(t *testing.T, st store.Store, ownerID, title string) string {
 		ID:          wsID,
 		OwnerUserID: userid.MustNew(ownerID),
 		Title:       title,
+		RootNodeID:  id.Generate(),
 	})
 	require.NoError(t, err)
 	return wsID
@@ -208,12 +209,14 @@ func SeedWorkspace(t *testing.T, st store.Store, ownerID, title string) string {
 func SeedSession(t *testing.T, st store.Store, userID string) *store.UserSession {
 	t.Helper()
 	sessID := id.Generate()
+	now := time.Now().UTC()
 	err := st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-		ID:        sessID,
-		UserID:    userid.MustNew(userID),
-		ExpiresAt: time.Now().Add(24 * time.Hour),
-		UserAgent: "test-agent",
-		IPAddress: "127.0.0.1",
+		ID:           sessID,
+		UserID:       userid.MustNew(userID),
+		LastActiveAt: now,
+		ExpiresAt:    now.Add(24 * time.Hour),
+		UserAgent:    "test-agent",
+		IPAddress:    "127.0.0.1",
 	})
 	require.NoError(t, err)
 

@@ -52,7 +52,8 @@ func TestStaleEnsureChildAgentCannotAttachTheReplacementSpan(t *testing.T) {
 			require.NoError(t, err)
 			expected := before
 			expected.SpawnSpanID = "replacement-span"
-			assert.Equal(t, expected, completed, "the current source attaches its first span without renaming the child")
+			expected.Title = "Later native title"
+			assert.Equal(t, expected, completed, "the current source attaches its first span and updates the auto-generated child title")
 			assert.Equal(t, registryBefore, storedRow(t, svc, rootID, "shared-child"))
 		})
 	}

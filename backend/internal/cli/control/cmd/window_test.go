@@ -14,14 +14,11 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
-// startCustomSpawnIPC mirrors startSpawnIPC for tests that supply a custom
-// controlipc.HubClient wrapper (for example opCaptureHub or strictWorkspaceHub).
 func startCustomSpawnIPC(t *testing.T, hub controlipc.HubClient, disp controlipc.LocalDispatcher) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -55,8 +52,8 @@ func startCustomSpawnIPC(t *testing.T, hub controlipc.HubClient, disp controlipc
 	t.Setenv("LEAPMUX_CONTROL_TOKEN", rawToken)
 }
 
-func floatingWindowFixture() *leapmuxv1.UserMaterialized {
-	state := newStateBuilder().
+func floatingWindowFixture() *leapmuxv1.LayoutStateSnapshot {
+	return newStateBuilder().
 		workspace("ws-1", "ws-root").
 		leafNode("ws-root", "", "").
 		splitNode("fw-root", "", "").
@@ -65,31 +62,14 @@ func floatingWindowFixture() *leapmuxv1.UserMaterialized {
 		tabOnWorker("tab-1", "fw-a", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
 		tabOnWorker("tab-2", "fw-b", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabOnWorker("tab-3", "fw-b", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
-		tombstonedTab("tab-dead", "fw-a", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+		floatingWindow("win-1234", "ws-1", "fw-root", 100, 120, 640, 420, 1.0).
 		st
-	state.FloatingWindows = map[string]*leapmuxv1.FloatingWindowRecord{
-		"win-1234": {
-			WindowId:    "win-1234",
-			WorkspaceId: &leapmuxv1.LWWString{Value: "ws-1"},
-			RootNodeId:  "fw-root",
-			X:           &leapmuxv1.LWWDouble{Value: 100},
-			Y:           &leapmuxv1.LWWDouble{Value: 120},
-			Width:       &leapmuxv1.LWWDouble{Value: 640},
-			Height:      &leapmuxv1.LWWDouble{Value: 420},
-			Opacity:     &leapmuxv1.LWWDouble{Value: 1.0},
-		},
-	}
-	return state
 }
 
-// SCAN-4: window close must tombstone the floating window's root node exactly
-// once, tombstone descendants leaves-first, tombstone all live tabs once, and
-// pass crdt.ValidateBatch. It must also protect the calling tab unless
-// --allow-self is passed.
-func TestRunWindowClose_TombstonesRootOnceAndProtectsCallingTab(t *testing.T) {
-	t.Run("tombstones root once and passes validator", func(t *testing.T) {
+func TestRunWindowClose_ClosesWindowAndProtectsCallingTab(t *testing.T) {
+	t.Run("closes window and passes layout engine validation", func(t *testing.T) {
 		state := floatingWindowFixture()
-		hub := &opCaptureHub{recordingHub: &recordingHub{materialized: state}}
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
 		startCustomSpawnIPC(t, hub, &closeDispatcher{})
 
 		data := runControl(t, "window", "close", "win-1234", "--allow-busy").Data(t)
@@ -98,36 +78,22 @@ func TestRunWindowClose_TombstonesRootOnceAndProtectsCallingTab(t *testing.T) {
 		assert.Equal(t, float64(3), data["tabs_closed"])
 
 		require.Len(t, hub.submitted, 1)
-		ops := hub.submitted[0]
-		rootTombstones := 0
-		windowTombstones := 0
-		tabTombstones := map[string]int{}
-		for _, op := range ops {
-			switch b := op.GetBody().(type) {
-			case *leapmuxv1.CrdtOp_TombstoneNode:
-				if b.TombstoneNode.GetNodeId() == "fw-root" {
-					rootTombstones++
-				}
-			case *leapmuxv1.CrdtOp_TombstoneFloatingWindow:
-				if b.TombstoneFloatingWindow.GetWindowId() == "win-1234" {
-					windowTombstones++
-				}
-			case *leapmuxv1.CrdtOp_TombstoneTab:
-				tabTombstones[b.TombstoneTab.GetTab().GetTabId()]++
-			}
-		}
-		assert.Equal(t, 1, rootTombstones, "floating window root node must be tombstoned once")
-		assert.Equal(t, 1, windowTombstones, "floating window must be tombstoned once")
-		assert.Equal(t, map[string]int{"tab-1": 1, "tab-2": 1, "tab-3": 1}, tabTombstones)
+		cmds := hub.submitted[0]
+		require.Len(t, cmds, 1)
+		require.NotNil(t, cmds[0].GetCloseFloatingWindow())
+		assert.Equal(t, "win-1234", cmds[0].GetCloseFloatingWindow().GetWindowId())
 
-		next := validateOpsAgainstMaterialized(t, state, ops)
-		assert.False(t, crdt.HLCIsZero(next.FloatingWindows["win-1234"].GetTombstoneAt()))
-		assert.False(t, crdt.HLCIsZero(next.Nodes["fw-root"].GetTombstoneAt()))
+		next := validateCommandsAgainstSnapshot(t, state, cmds)
+		assert.Nil(t, next.FloatingWindows["win-1234"])
+		assert.Nil(t, next.Nodes["fw-root"])
+		assert.Nil(t, next.Tabs["tab-1"])
+		assert.Nil(t, next.Tabs["tab-2"])
+		assert.Nil(t, next.Tabs["tab-3"])
 	})
 
 	t.Run("refuses when calling tab lives inside window", func(t *testing.T) {
 		state := floatingWindowFixture()
-		hub := &opCaptureHub{recordingHub: &recordingHub{materialized: state}}
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
 		startCustomSpawnIPC(t, hub, &closeDispatcher{})
 		t.Setenv("LEAPMUX_CONTROL_TAB_ID", "tab-2")
 
@@ -141,11 +107,9 @@ func TestRunWindowClose_TombstonesRootOnceAndProtectsCallingTab(t *testing.T) {
 	})
 }
 
-// SCAN-15: window move, window resize, and window set-opacity must report the
-// actual count of live tabs in the floating window's subtree, not 0.
 func TestRunWindowMutations_ReportActualLiveTabCount(t *testing.T) {
 	state := floatingWindowFixture()
-	hub := &opCaptureHub{recordingHub: &recordingHub{materialized: state}}
+	hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
 	startCustomSpawnIPC(t, hub, nil)
 
 	moved := runControl(t, "window", "move", "win-1234", "--x", "250").Data(t)
@@ -161,11 +125,9 @@ func TestRunWindowMutations_ReportActualLiveTabCount(t *testing.T) {
 	assert.Equal(t, float64(0.75), opacity["opacity"])
 }
 
-// SWEEP-10: window list, window create, and window move --workspace must
-// validate explicit workspace IDs and fail with CodeNotFound when absent.
 func TestRunWindowCommands_RejectMissingExplicitWorkspace(t *testing.T) {
 	hub := &strictWorkspaceHub{
-		recordingHub:       &recordingHub{materialized: floatingWindowFixture()},
+		recordingHub:       &recordingHub{layout: floatingWindowFixture()},
 		existingWorkspaces: map[string]bool{"ws-1": true},
 	}
 	startCustomSpawnIPC(t, hub, nil)
@@ -173,23 +135,20 @@ func TestRunWindowCommands_RejectMissingExplicitWorkspace(t *testing.T) {
 	runControl(t, "window", "list", "id:missing-ws").requireFailure(t, cli.CodeNotFound)
 	runControl(t, "window", "create", "id:missing-ws").requireFailure(t, cli.CodeNotFound)
 	runControl(t, "window", "move", "win-1234", "--workspace", "id:missing-ws").requireFailure(t, cli.CodeNotFound)
-	assert.Empty(t, hub.submitted, "missing workspace must prevent CRDT submission")
+	assert.Empty(t, hub.submitted, "missing workspace must prevent layout submission")
 }
 
-// TRAPS-9 + DESIGN-7: resolveFloatingWindow normalizes id handles and returns
-// deterministically sorted ambiguous candidates.
 func TestResolveFloatingWindow_DeterministicOrderAndHandleNormalization(t *testing.T) {
 	t.Parallel()
-	state := &leapmuxv1.UserMaterialized{
-		FloatingWindows: map[string]*leapmuxv1.FloatingWindowRecord{
-			"wxyz-c": {WindowId: "wxyz-c"},
-			"wxyz-a": {WindowId: "wxyz-a"},
-			"wxyz-b": {WindowId: "wxyz-b"},
-			"uniq-1": {WindowId: "uniq-1"},
-			"w1":     {WindowId: "w1"},
-			"dead-1": {WindowId: "dead-1", TombstoneAt: &leapmuxv1.HLC{Physical: 1}},
+	state := indexLayoutSnapshot(&leapmuxv1.LayoutStateSnapshot{
+		FloatingWindows: []*leapmuxv1.LayoutFloatingWindowRecord{
+			{WindowId: "wxyz-c"},
+			{WindowId: "wxyz-a"},
+			{WindowId: "wxyz-b"},
+			{WindowId: "uniq-1"},
+			{WindowId: "w1"},
 		},
-	}
+	})
 
 	_, err := resolveFloatingWindow(state, "")
 	require.Error(t, err)
@@ -211,7 +170,6 @@ func TestResolveFloatingWindow_DeterministicOrderAndHandleNormalization(t *testi
 	require.NoError(t, err)
 	assert.Equal(t, "uniq-1", fw.GetWindowId())
 
-	// "id:" allows unique prefix matching (>= 4 chars) and reports ambiguity.
 	fw, err = resolveFloatingWindow(state, "id:uniq")
 	require.NoError(t, err)
 	assert.Equal(t, "uniq-1", fw.GetWindowId())
@@ -231,12 +189,10 @@ func TestResolveFloatingWindow_DeterministicOrderAndHandleNormalization(t *testi
 		ambig.Candidates[2].ID,
 	})
 
-	// Dead window is not matched.
-	_, err = resolveFloatingWindow(state, "dead-1")
+	_, err = resolveFloatingWindow(state, "missing-1")
 	require.Error(t, err)
 	assert.Equal(t, cli.CodeNotFound, cli.FromError(err).Code)
 
-	// Ambiguous candidates must always come back sorted by window ID.
 	for range 10 {
 		_, err := resolveFloatingWindow(state, "wxyz")
 		require.Error(t, err)
@@ -283,8 +239,6 @@ func (w *recordingBusyWorker) DispatchWith(_ context.Context, _ channel.Caller, 
 	_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 }
 
-// TRAPS-10: window close sorts live subtree tabs deterministically by TabID
-// before invoking guardBulkCloseTabs.
 func TestRunWindowClose_DeterministicTabOrderForBusyGuard(t *testing.T) {
 	state := newStateBuilder().
 		workspace("ws-1", "ws-root").
@@ -293,18 +247,12 @@ func TestRunWindowClose_DeterministicTabOrderForBusyGuard(t *testing.T) {
 		tabOnWorker("ag-c", "fw-root", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabOnWorker("ag-a", "fw-root", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabOnWorker("ag-b", "fw-root", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		floatingWindow("win-busy", "ws-1", "fw-root", 100, 100, 640, 420, 1.0).
 		st
-	state.FloatingWindows = map[string]*leapmuxv1.FloatingWindowRecord{
-		"win-busy": {
-			WindowId:    "win-busy",
-			WorkspaceId: &leapmuxv1.LWWString{Value: "ws-1"},
-			RootNodeId:  "fw-root",
-		},
-	}
 
 	for range 5 {
 		w := &recordingBusyWorker{}
-		hub := &opCaptureHub{recordingHub: &recordingHub{materialized: state}}
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
 		startCustomSpawnIPC(t, hub, w)
 
 		runControl(t, "window", "close", "win-busy").requireFailure(t, cli.CodeTabBusyRefused)
@@ -313,11 +261,9 @@ func TestRunWindowClose_DeterministicTabOrderForBusyGuard(t *testing.T) {
 	}
 }
 
-// ALTITUDE-3: window close uses guardBulkCloseTabs to refuse closing tabs with
-// dirty git worktrees unless --allow-busy is passed.
 func TestRunWindowClose_DirtyWorktreeGuard(t *testing.T) {
 	state := floatingWindowFixture()
-	hub := &opCaptureHub{recordingHub: &recordingHub{materialized: state}}
+	hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
 	disp := &deleteGuardDispatcher{dirtyWorktree: true}
 	startCustomSpawnIPC(t, hub, disp)
 
@@ -332,40 +278,40 @@ func TestRunWindowClose_DirtyWorktreeGuard(t *testing.T) {
 
 func TestRunWindowClose_DoesNotProbeAnOfflineArtifactWorker(t *testing.T) {
 	state := floatingWindowFixture()
-	state.Tabs["artifact"] = &leapmuxv1.TabRecord{
-		TabId:    "artifact",
-		TabType:  leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
-		TileId:   &leapmuxv1.LWWString{Value: "fw-a"},
-		Position: &leapmuxv1.LWWString{Value: "z"},
-		WorkerId: &leapmuxv1.LWWString{Value: "offline-worker"},
-	}
-	hub := &opCaptureHub{recordingHub: &recordingHub{materialized: state}}
+	state.Tabs = append(state.Tabs, &leapmuxv1.LayoutTabRecord{
+		Tab:         &leapmuxv1.TabIdent{TabId: "artifact", TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT},
+		WorkspaceId: "ws-1",
+		TileId:      "fw-a",
+		Position:    "z",
+		WorkerId:    "offline-worker",
+	})
+	hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
 	startCustomSpawnIPC(t, hub, &closeDispatcher{})
 
 	data := runControl(t, "window", "close", "win-1234").Data(t)
 	require.Equal(t, float64(4), data["tabs_closed"])
 	require.Len(t, hub.submitted, 1)
-	next := validateOpsAgainstMaterialized(t, state, hub.submitted[0])
+	next := validateCommandsAgainstSnapshot(t, state, hub.submitted[0])
 	for _, id := range []string{"artifact", "tab-1", "tab-2", "tab-3"} {
-		require.False(t, crdt.HLCIsZero(next.Tabs[id].GetTombstoneAt()), id)
+		require.Nil(t, next.Tabs[id], id)
 	}
-	require.False(t, crdt.HLCIsZero(next.FloatingWindows["win-1234"].GetTombstoneAt()))
+	require.Nil(t, next.FloatingWindows["win-1234"])
 }
 
-// EFFICIENCY-21: window list aggregates subtree tab counts in one pass and
-// filters by workspace when an argument is supplied.
 func TestRunWindowList_CountsSubtreeTabsAndFiltersWorkspace(t *testing.T) {
 	state := floatingWindowFixture()
-	state.Workspaces["ws-2"] = &leapmuxv1.WorkspaceContentsRecord{WorkspaceId: "ws-2", RootNodeId: "ws2-root"}
-	state.Nodes["ws2-root"] = &leapmuxv1.NodeRecord{NodeId: "ws2-root", Kind: &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF}}
-	state.Nodes["fw2-root"] = &leapmuxv1.NodeRecord{NodeId: "fw2-root", Kind: &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF}}
-	state.FloatingWindows["win-2222"] = &leapmuxv1.FloatingWindowRecord{
+	state.Workspaces = append(state.Workspaces, &leapmuxv1.WorkspaceLayoutSummary{WorkspaceId: "ws-2", RootNodeId: "ws2-root"})
+	state.Nodes = append(state.Nodes,
+		&leapmuxv1.LayoutNodeRecord{NodeId: "ws2-root", WorkspaceId: "ws-2", Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF},
+		&leapmuxv1.LayoutNodeRecord{NodeId: "fw2-root", WorkspaceId: "ws-2", Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF},
+	)
+	state.FloatingWindows = append(state.FloatingWindows, &leapmuxv1.LayoutFloatingWindowRecord{
 		WindowId:    "win-2222",
-		WorkspaceId: &leapmuxv1.LWWString{Value: "ws-2"},
+		WorkspaceId: "ws-2",
 		RootNodeId:  "fw2-root",
-	}
+	})
 	hub := &strictWorkspaceHub{
-		recordingHub:       &recordingHub{materialized: state},
+		recordingHub:       &recordingHub{layout: state},
 		existingWorkspaces: map[string]bool{"ws-1": true, "ws-2": true},
 	}
 	startCustomSpawnIPC(t, hub, nil)
@@ -382,18 +328,4 @@ func TestRunWindowList_CountsSubtreeTabsAndFiltersWorkspace(t *testing.T) {
 	scopedWins := scoped["windows"].([]any)
 	require.Len(t, scopedWins, 1)
 	assert.Equal(t, "win-1234", scopedWins[0].(map[string]any)["id"])
-}
-
-// DUPLICATION-15: appendCreateFloatingWindowOps emits only the 7 floating
-// window register ops so callers control rootNodeID's shape ops.
-func TestAppendCreateFloatingWindowOps(t *testing.T) {
-	t.Parallel()
-	bs := testBootstrap(&leapmuxv1.UserMaterialized{})
-	ops := appendCreateFloatingWindowOps(nil, bs, "win-1", "ws-1", "root-1", 10, 20, 640, 480, 0.9)
-	require.Len(t, ops, 7)
-	for _, op := range ops {
-		fwOp := op.GetSetFloatingWindowRegister()
-		require.NotNil(t, fwOp, "expected only SetFloatingWindowRegister ops")
-		assert.Equal(t, "win-1", fwOp.GetWindowId())
-	}
 }

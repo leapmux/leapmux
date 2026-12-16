@@ -14,7 +14,7 @@ import (
 	"google.golang.org/protobuf/encoding/protodelim"
 )
 
-// A full-size userevents UserMaterialized bootstrap (up to UserEventsReadLimit)
+// A full-size userevents UserSyncBootstrap (up to UserEventsReadLimit)
 // wrapped in its Frame/Event envelope must fit the frame budget, so
 // validateFrameSize forwards it instead of silently dropping it.
 func TestFrame_MaxUserEventsMessageFitsBudget(t *testing.T) {

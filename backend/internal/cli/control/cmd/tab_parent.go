@@ -1,23 +1,23 @@
 package cmd
 
 import (
-	"slices"
-	"strings"
-
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 )
 
-func validateParentRow(row *leapmuxv1.TabRecord, unavailableMsg string) error {
-	if !crdt.OrdinaryLiveTab(row) {
+func canParentTabType(t leapmuxv1.TabType) bool {
+	return t == leapmuxv1.TabType_TAB_TYPE_AGENT || t == leapmuxv1.TabType_TAB_TYPE_TERMINAL
+}
+
+func validateParentRow(row *leapmuxv1.LayoutTabRecord, unavailableMsg string) error {
+	if !ordinaryTabRecord(row) {
 		return cli.Newf(cli.CodeConflict, "%s", unavailableMsg)
 	}
-	if !crdt.CanParentTabType(row.GetTabType()) {
+	if !canParentTabType(row.GetTab().GetTabType()) {
 		return cli.Newf(cli.CodeConflict, "only agent and terminal tabs can be parents")
 	}
 	return nil
@@ -54,11 +54,11 @@ func (s *session) launchParent() (*tabTarget, error) {
 	if err != nil {
 		return nil, err
 	}
-	cc, err := s.openCRDT(parent.WorkspaceID)
+	lc, err := s.openLayout(parent.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
-	row := cc.bs.State.GetTabs()[parent.ID]
+	row := lc.bs.State.Tabs[parent.ID]
 	if err := validateParentRow(row, "the selected parent is unavailable. Choose an open tab in this workspace"); err != nil {
 		return nil, err
 	}
@@ -132,24 +132,31 @@ func runTabSetParent(inv *cli.Invocation) (any, error) {
 		}
 		parentID = parent.ID
 	}
-	cc, err := s.openCRDT(subject.WorkspaceID)
+	lc, err := s.openLayout(subject.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
-	if err := preflightTab(cc.bs.State, subject.WorkspaceID, subject.ID, subject.Type); err != nil {
+	if err := preflightTab(lc.bs.State, subject.WorkspaceID, subject.ID, subject.Type); err != nil {
 		return nil, err
 	}
-	subjectRecord := cc.bs.State.GetTabs()[subject.ID]
-	if subjectRecord.GetParentTabId() == nil || subjectRecord.GetNativeRootAgentId() != nil {
+	subjectRecord := lc.bs.State.Tabs[subject.ID]
+	if !ordinaryTabRecord(subjectRecord) {
 		return nil, cli.Newf(cli.CodeConflict, "the selected tab does not support ordinary parenting")
 	}
 	if parentID != "" {
-		if err := validateParentRow(cc.bs.State.GetTabs()[parentID], "the selected parent is no longer available"); err != nil {
+		if err := validateParentRow(lc.bs.State.Tabs[parentID], "the selected parent is no longer available"); err != nil {
 			return nil, err
 		}
 	}
-	op := opSetTabParent(cc.bs, subject.Type, subject.ID, parentID)
-	if err := cc.submitOps([]*leapmuxv1.CrdtOp{op}); err != nil {
+	cmd := &leapmuxv1.LayoutCommand{
+		Kind: &leapmuxv1.LayoutCommand_SetTabParent{
+			SetTabParent: &leapmuxv1.SetTabParentCommand{
+				Tab:         &leapmuxv1.TabIdent{TabType: subject.Type, TabId: subject.ID},
+				ParentTabId: parentID,
+			},
+		},
+	}
+	if err := lc.submitCommands(cmd); err != nil {
 		return nil, err
 	}
 	return struct {
@@ -158,30 +165,28 @@ func runTabSetParent(inv *cli.Invocation) (any, error) {
 	}{ID: subject.ID, ParentTabID: parentID}, nil
 }
 
-// clearMovedTabParents clears each edge whose endpoints end up in different
-// workspaces. The caller submits these ops with the physical move.
-func clearMovedTabParents(bs *CRDTBootstrap, destinations map[string]string) []*leapmuxv1.CrdtOp {
-	workspaceOf := func(row *leapmuxv1.TabRecord) string {
-		if workspace, moved := destinations[row.GetTabId()]; moved {
+// countSeparatedParentLinks counts how many ordinary parent edges separate across
+// workspaces when tabs move to destinations.
+func countSeparatedParentLinks(state *layoutSnapshot, destinations map[string]string) int {
+	workspaceOf := func(row *leapmuxv1.LayoutTabRecord) string {
+		if workspace, moved := destinations[row.GetTab().GetTabId()]; moved {
 			return workspace
 		}
-		return nodeWorkspaceFromState(bs.State, row.GetTileId().GetValue())
+		if ws := row.GetWorkspaceId(); ws != "" {
+			return ws
+		}
+		return nodeWorkspaceFromState(state, row.GetTileId())
 	}
-	var detached []*leapmuxv1.TabRecord
-	for _, child := range bs.State.GetTabs() {
-		parentID := child.GetParentTabId().GetValue()
+	count := 0
+	for _, child := range state.Tabs {
+		parentID := child.GetParentTabId()
 		if parentID == "" || !ordinaryTabRecord(child) {
 			continue
 		}
-		parent := bs.State.GetTabs()[parentID]
+		parent := state.Tabs[parentID]
 		if ordinaryTabRecord(parent) && workspaceOf(child) != workspaceOf(parent) {
-			detached = append(detached, child)
+			count++
 		}
 	}
-	slices.SortFunc(detached, func(a, b *leapmuxv1.TabRecord) int { return strings.Compare(a.GetTabId(), b.GetTabId()) })
-	ops := make([]*leapmuxv1.CrdtOp, 0, len(detached))
-	for _, tab := range detached {
-		ops = append(ops, opSetTabParent(bs, tab.GetTabType(), tab.GetTabId(), ""))
-	}
-	return ops
+	return count
 }

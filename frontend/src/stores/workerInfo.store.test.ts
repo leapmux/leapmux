@@ -3,6 +3,7 @@ import { createEffect, createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerProjectionsEqual } from '~/components/workspace/workspaceTabTree.model'
 import { KEY_WORKER_NAMES, localStorageGet, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
+import { createWorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
 import { deferred, flush } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
 
@@ -876,7 +877,7 @@ describe('workerInfo feeds a projection that can tell a change happened', () => 
         })
 
         // Live rename updates reactive state, sync cache, and persisted WorkerInfo.
-        store.applyRenamed(idA, 'Alpha Renamed')
+        store.applyIdentity(idA, 'Alpha Renamed')
         expect(store.getName(idA)).toBe('Alpha Renamed')
         expect(store.workerInfo(idA)?.name).toBe('Alpha Renamed')
         expect(localStorageGet<Record<string, string>>(KEY_WORKER_NAMES)).toEqual({
@@ -913,7 +914,7 @@ describe('workerInfo feeds a projection that can tell a change happened', () => 
         const store = createWorkerInfoStore()
         // Trigger the async persisted read, then apply a live rename before the read resolves.
         expect(store.workerInfo(id)).toBeNull()
-        store.applyRenamed(id, 'Fresh Live Name')
+        store.applyIdentity(id, 'Fresh Live Name')
         await flush()
 
         expect(store.getName(id)).toBe('Fresh Live Name')
@@ -936,7 +937,7 @@ describe('workerInfo feeds a projection that can tell a change happened', () => 
         await vi.waitFor(() => {
           expect(resolveRpc).toBeTypeOf('function')
         })
-        store.applyRenamed(id, 'Renamed In Flight')
+        store.applyIdentity(id, 'Renamed In Flight')
         resolveRpc(makeRespFor(id, { name: 'Old RPC Name', os: 'darwin' }))
         const fetched = await pending
 
@@ -949,6 +950,91 @@ describe('workerInfo feeds a projection that can tell a change happened', () => 
         expect(store.getName(id)).toBe('')
         expect(store.workerInfo(id)).toBeNull()
         expect(store.getName('toString')).toBe('')
+        dispose()
+      })
+    })
+
+    it('adopts WorkerIdentityState via applyIdentity and blocks stale in-flight GetWorkerSystemInfo even when cached name matches', async () => {
+      await createRoot(async (dispose) => {
+        const id = uniqueWorkerId()
+        setStorageAccountForTests('user-identity-epoch')
+        mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id, { name: 'Canonical Box', os: 'linux' }))
+
+        const store = createWorkerInfoStore()
+        await store.fetchWorkerInfo(id, { force: true })
+        expect(store.getName(id)).toBe('Canonical Box')
+
+        let resolveStale!: (v: ReturnType<typeof makeRespFor>) => void
+        mockGetWorkerSystemInfo.mockImplementationOnce(() => new Promise((r) => {
+          resolveStale = r
+        }))
+        const staleFetch = store.fetchWorkerInfo(id, { force: true })
+        await vi.waitFor(() => {
+          expect(resolveStale).toBeTypeOf('function')
+        })
+
+        // WorkerIdentityState arrives with the same name already in cache;
+        // bumping the mutation epoch still protects against the stale RPC.
+        store.applyIdentity(id, 'Canonical Box')
+        resolveStale(makeRespFor(id, { name: 'Stale Pre-Rename Name', os: 'linux' }))
+        const fetched = await staleFetch
+
+        expect(fetched?.name).toBe('Canonical Box')
+        expect(store.getName(id)).toBe('Canonical Box')
+        expect(store.workerInfo(id)?.name).toBe('Canonical Box')
+
+        // Live WorkerIdentityState rename updates both namesByWorker and infoByWorker.
+        store.applyIdentity(id, 'Live Identity Name')
+        expect(store.getName(id)).toBe('Live Identity Name')
+        expect(store.workerInfo(id)?.name).toBe('Live Identity Name')
+        expect(localStorageGet<Record<string, string>>(KEY_WORKER_NAMES)?.[id]).toBe('Live Identity Name')
+        dispose()
+      })
+    })
+
+    it('overlays pending workerMetaSync renames on workerInfo() and getName() without waking unrelated workers', async () => {
+      await createRoot(async (dispose) => {
+        const idA = uniqueWorkerId()
+        const idB = uniqueWorkerId()
+        setStorageAccountForTests('user-meta-overlay')
+        mockGetWorkerSystemInfo
+          .mockResolvedValueOnce(makeRespFor(idA, { name: 'Alpha' }))
+          .mockResolvedValueOnce(makeRespFor(idB, { name: 'Beta' }))
+
+        const rpc = deferred<void>()
+        const metaSync = createWorkerMetaSyncRegistry({
+          send: async (_workerId, entries) => {
+            await rpc.promise
+            return entries.map(() => ({
+              kind: 'rejected' as const,
+              reason: new Error('denied'),
+            }))
+          },
+        })
+        const store = createWorkerInfoStore({ metaSync })
+        await store.fetchWorkerInfo(idA, { force: true })
+        await store.fetchWorkerInfo(idB, { force: true })
+
+        let bRuns = 0
+        createEffect(() => {
+          void store.workerInfo(idB)?.name
+          bRuns++
+        })
+        await flush()
+        expect(bRuns).toBe(1)
+
+        const pending = metaSync.engineFor(idA).commit({ kind: 'renameWorker', name: 'Alpha Speculative' })
+        expect(store.getName(idA)).toBe('Alpha Speculative')
+        expect(store.workerInfo(idA)?.name).toBe('Alpha Speculative')
+        expect(localStorageGet<Record<string, string>>(KEY_WORKER_NAMES)?.[idA]).toBe('Alpha')
+        await flush()
+        expect(bRuns).toBe(1)
+
+        rpc.resolve()
+        await pending
+        expect(store.getName(idA)).toBe('Alpha')
+        expect(store.workerInfo(idA)?.name).toBe('Alpha')
+        metaSync.resetAll()
         dispose()
       })
     })

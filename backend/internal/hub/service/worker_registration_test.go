@@ -37,7 +37,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
 	"github.com/leapmux/leapmux/internal/hub/config"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/notifier"
 	"github.com/leapmux/leapmux/internal/hub/service"
@@ -45,6 +45,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/hub/workermgr/workermgrtest"
@@ -65,9 +66,10 @@ type regKeyEnv struct {
 	wMgr            *workermgr.Manager
 	notifier        *notifier.Notifier
 	channelMgr      *channelmgr.Manager
-	// registry holds one in-memory CRDT manager per user, as hub/server.go
-	// wires it, so a test can subscribe to a user's /ws/userevents frames.
-	registry *crdt.Registry
+	// broadcaster and layoutEngine mirror hub/server.go so tests can observe
+	// post-commit /ws/userevents wakes and drive Worker inventory.
+	broadcaster  syncbus.SyncBroadcaster
+	layoutEngine *layout.Engine
 	// connector is the WorkerConnectorService behind connectorClient, for a
 	// test that drives one of its Hub-internal entry points.
 	connector *service.WorkerConnectorService
@@ -111,7 +113,7 @@ func setupRegKeyEnvWithCfg(t *testing.T, cfg *config.Config, seed regKeySeed) *r
 type regKeyEnvOptions struct {
 	workerProbeTimeout time.Duration
 	connectorStore     func(store.Store) store.Store
-	deregisterEffects  func(*notifier.Notifier, *crdt.Registry) *service.WorkerDeregisterEffects
+	deregisterEffects  func(*notifier.Notifier, syncbus.SyncBroadcaster) *service.WorkerDeregisterEffects
 }
 
 func newRegKeyEnv(t *testing.T, cfg *config.Config, seed regKeySeed, options regKeyEnvOptions) *regKeyEnv {
@@ -152,14 +154,10 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	authSvc := service.NewAuthService(servicetest.AuthServiceDeps(st, cfg, set, auth.NewCredentialLifecycleEffects(sc, nil, nil)))
 	leapmuxv1connect.RegisterAuthServiceHandler(connectServer, authSvc)
 
-	registry := crdt.NewRegistry(func(ctx context.Context, owner userid.UserID) (*crdt.Manager, error) {
-		mgr := crdt.NewManager(owner, newMemJournal(), allowAllAuth{}, nil, time.Now)
-		if err := mgr.Bootstrap(ctx); err != nil {
-			return nil, err
-		}
-		return mgr, nil
-	}, nil)
-	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	layoutEngine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(layoutEngine.Close)
 	// One notifier for both services, as hub/server.go wires it: the
 	// connector delivers DEREGISTER to a worker deleted mid-connect,
 	// and the management service sends it to a connected one. Every
@@ -169,9 +167,9 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	if options.connectorStore != nil {
 		connectorSt = options.connectorStore(st)
 	}
-	effects := service.NewWorkerDeregisterEffects(auth.NewDelegationScopeCache(st), notif, registry.BroadcastWorkersChanged)
+	effects := service.NewWorkerDeregisterEffects(auth.NewDelegationScopeCache(st), notif, broadcaster)
 	if options.deregisterEffects != nil {
-		effects = options.deregisterEffects(notif, registry)
+		effects = options.deregisterEffects(notif, broadcaster)
 	}
 	connectorSvc := service.NewWorkerConnectorService(service.WorkerConnectorServiceDeps{Hasher: hubtestutil.TestSecretHasher(),
 		Store:             connectorSt,
@@ -179,7 +177,8 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 		ChannelManager:    cMgr,
 		PendingRequests:   pendingReqs,
 		Notifier:          notif,
-		Registry:          registry,
+		LayoutEngine:      layoutEngine,
+		Broadcaster:       broadcaster,
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             clock,
 		DeregisterEffects: effects,
@@ -196,7 +195,7 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	probes := make(chan time.Time)
 	mux.Handle(channelwire.WSRouteWorker, service.NewWorkerStreamHandler(connectorSvc).WithForcedKeepaliveProbesForTest(probes, probeTimeout))
 
-	mgmtSvc := service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, service.NewWorkerDeregisterEffects(nil, notif, registry.BroadcastWorkersChanged), mailer, mail.Renderer{}, set)
+	mgmtSvc := service.NewWorkerManagementService(st, hubtestutil.TestSecretHasher(), wMgr, service.NewWorkerDeregisterEffects(nil, notif, broadcaster), mailer, mail.Renderer{}, set)
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(connectServer, mgmtSvc)
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 
@@ -214,7 +213,8 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 		wMgr:            wMgr,
 		notifier:        notif,
 		channelMgr:      cMgr,
-		registry:        registry,
+		broadcaster:     broadcaster,
+		layoutEngine:    layoutEngine,
 		connector:       connectorSvc,
 		probes:          probes,
 	}
@@ -1970,36 +1970,23 @@ func TestConnect_RefusesWhenTheAccountIsAtItsLiveWorkerCap(t *testing.T) {
 	require.NoError(t, thirdStream.Close())
 }
 
-// subscribeUserEvents subscribes to userID's CRDT manager the way a
-// /ws/userevents connection whose credential holds worker:read does, with a
-// filter that admits no workspace, and returns the events it receives.
-func (e *regKeyEnv) subscribeUserEvents(t *testing.T, userID string) <-chan *leapmuxv1.WatchUserEvent {
+// subscribeUserEvents subscribes to userID's SyncBroadcaster notifications.
+func (e *regKeyEnv) subscribeUserEvents(t *testing.T, userID string) <-chan syncbus.Notification {
 	t.Helper()
-	mgr, err := e.registry.Get(context.Background(), userID)
-	require.NoError(t, err)
-	events := make(chan *leapmuxv1.WatchUserEvent, 64)
-	_, unsub := mgr.Subscribe(&crdt.Subscriber{
-		UserID:         userID,
-		Filter:         crdt.SubscriberFilter{WorkspaceIDs: map[string]bool{}},
-		MayReadWorkers: true,
-		Send: func(evt *crdt.MarshaledEvent) error {
-			events <- evt.Event
-			return nil
-		},
-	})
+	ch, unsub := e.broadcaster.Subscribe(context.Background(), userid.MustNew(userID), false)
 	t.Cleanup(unsub)
-	return events
+	return ch
 }
 
-// requireWorkersChanged waits for the next workers_changed event on events,
-// skipping any other event, and fails with failMsg at the test deadline.
-func requireWorkersChanged(t *testing.T, events <-chan *leapmuxv1.WatchUserEvent, failMsg string) {
+// requireWorkersChanged waits for the next DomainWorkers notification on
+// events, skipping any other domain, and fails with failMsg at the test deadline.
+func requireWorkersChanged(t *testing.T, events <-chan syncbus.Notification, failMsg string) {
 	t.Helper()
 	deadline := testutil.DeadlineContext(t)
 	for {
 		select {
-		case evt := <-events:
-			if evt.GetWorkersChanged() != nil {
+		case note := <-events:
+			if note.Domains&syncbus.DomainWorkers != 0 {
 				return
 			}
 		case <-deadline.Done():
@@ -2049,14 +2036,14 @@ func TestDeregisterNotifiesTheOwnersUserEvents(t *testing.T) {
 	requireWorkersChanged(t, events, "the owner's /ws/userevents subscriber heard nothing about the deregistration")
 }
 
-// workersChangedSoFar counts the workers_changed events already delivered to
-// events, without waiting for more.
-func workersChangedSoFar(events <-chan *leapmuxv1.WatchUserEvent) int {
+// workersChangedSoFar counts the DomainWorkers notifications already delivered
+// to events, without waiting for more.
+func workersChangedSoFar(events <-chan syncbus.Notification) int {
 	n := 0
 	for {
 		select {
-		case evt := <-events:
-			if evt.GetWorkersChanged() != nil {
+		case note := <-events:
+			if note.Domains&syncbus.DomainWorkers != 0 {
 				n++
 			}
 		default:
@@ -2067,9 +2054,8 @@ func workersChangedSoFar(events <-chan *leapmuxv1.WatchUserEvent) int {
 
 // The client loads a worker's name only while the list reads the worker online,
 // and a worker registers before it connects. So the list must be re-fetched when
-// the worker comes online and when it goes offline, not only when it registers.
-// A connection that replaces a live one leaves the worker online, so it
-// announces nothing.
+// the worker comes online, when a new socket replaces an existing connection,
+// and when it goes offline -- not only when it registers.
 func TestConnectAndDisconnectNotifyTheOwnersUserEvents(t *testing.T) {
 	t.Parallel()
 	env := setupRegKeyEnv(t)
@@ -2101,17 +2087,19 @@ func TestConnectAndDisconnectNotifyTheOwnersUserEvents(t *testing.T) {
 	// The hub announces after Register published the connection.
 	assert.True(t, env.wMgr.OnlineForTrustedPath(workerID), "a list read after the announcement shows the worker online")
 
-	// The hub drains the greeting only after Register returned, so once the
-	// replacement's identity arrived, any announcement of its Register was
-	// already delivered. The superseded handler announces from its teardown,
-	// which ends before its stream does.
+	// Replacing an existing connection wakes subscribers so clients receive a
+	// fresh WorkersDelta when a new socket supersedes a dead or stale socket,
+	// while the superseded connection's teardown must not mark the worker
+	// offline or emit an extra offline wake.
 	second := connectStream(postQuantumHello(0x31))
+	requireWorkersChanged(t, events, "the owner heard nothing when a replacement worker socket connected")
 	for {
 		if _, err := first.Receive(); err != nil {
 			break
 		}
 	}
-	assert.Zero(t, workersChangedSoFar(events), "a replacement leaves the worker online and announces nothing")
+	assert.True(t, env.wMgr.OnlineForTrustedPath(workerID), "a replacement leaves the worker online under the new connection")
+	assert.Zero(t, workersChangedSoFar(events), "tearing down the superseded connection must not emit a second offline announcement")
 
 	require.NoError(t, second.Close())
 	requireWorkersChanged(t, events, "the owner heard nothing when the worker went offline")

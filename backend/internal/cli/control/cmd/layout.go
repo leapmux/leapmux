@@ -13,24 +13,16 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
-// Layout / tile-tree mutation commands. Every mutator follows the
-// projection-driven CRDT contract:
+// Layout / tile-tree mutation commands. Every mutator follows the normalized
+// LayoutService contract:
 //
-//  1. Bootstrap the user CRDT via a unary GetMaterialized call.
-//  2. Resolve parent_id chains from the materialized state when the op
-//     batch needs them (e.g. replaceGridWithLeaf inherits the grid's
-//     parent).
-//  3. Mint fresh node ids for every new entity.
-//  4. Submit a single OpBatch — atomic per-batch commit/reject.
-//
-// The in-place mutation model (T flips kind LEAF → SPLIT / GRID, two
-// new children minted) matches the frontend layout-store helpers, so
-// CLI-driven mutations converge with browser-driven mutations under
-// the same plan-aligned op shape.
+//  1. Bootstrap the user layout via a unary GetLayoutSnapshot call.
+//  2. Resolve parent_id chains and tab guards from the snapshot.
+//  3. Mint fresh node IDs for every newly created tile.
+//  4. Submit high-level LayoutCommand envelopes to ExecuteLayoutCommands.
 
 func newTileCommand() *cobra.Command {
 	withTabsUsage := `what happens to the tabs on the tile: "close" closes them, or "move" moves them to the neighbouring tile (required when the tile has tabs)`
@@ -78,8 +70,8 @@ func newTileCommand() *cobra.Command {
 				{Command: "leapmux tile make-grid ab12cd34 --rows 2 --cols 2"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.Int("rows", 0, fmt.Sprintf("rows of the grid, from 1 to %d", crdt.MaxGridDimension))
-				fs.Int("cols", 0, fmt.Sprintf("columns of the grid, from 1 to %d", crdt.MaxGridDimension))
+				fs.Int("rows", 0, fmt.Sprintf("rows of the grid, from 1 to %d", maxGridDimension))
+				fs.Int("cols", 0, fmt.Sprintf("columns of the grid, from 1 to %d", maxGridDimension))
 				cli.MarkRequired(fs, "rows")
 				cli.MarkRequired(fs, "cols")
 			},
@@ -149,10 +141,8 @@ func newTileCommand() *cobra.Command {
 		cli.NewLeaf(cli.Leaf{
 			Use:   "swap <tile-a> <tile-b>",
 			Short: "Swap the positions of two tiles in the same workspace",
-			Long: `Swap two tiles in the same workspace. Sibling tiles swap positions in place
-(reissued_ids: false). Tiles with different parents are cloned into each
-other's slots with fresh tile IDs (reissued_ids: true), and their tabs move to
-the cloned tiles.`,
+			Long: `Swap two tiles in the same workspace. Both tiles exchange parent and position
+slots in place while keeping their tile IDs and tabs.`,
 			Mutates: true,
 			Args: map[string]string{
 				"tile-a": resolve.KindTile.Help(),
@@ -198,10 +188,9 @@ envelope, its data, or the tree alone.`,
 			Use:              "watch [workspace]",
 			Short:            "Print every change of your layouts as it happens, one event per line",
 			QuietUnsupported: true,
-			Long: `Print every change of your layouts as it happens: the CRDT operations, the
-presence of other clients, and the creation, renaming and deletion of
-workspaces. The first event is the snapshot. Without a workspace, it watches
-every workspace.`,
+			Long: `Print every change of your layouts as it happens: layout sync deltas, the
+presence of other clients, and workspace updates. The first event is the
+snapshot. Without a workspace, it watches every workspace.`,
 			Examples: []cli.Example{
 				{Command: "leapmux layout watch --json"},
 			},
@@ -211,15 +200,14 @@ every workspace.`,
 	)
 }
 
-// openTile resolves the tile target input, bootstraps the CRDT of its
+// openTile resolves the tile target input, loads the layout snapshot of its
 // workspace, and checks that the tile is live there. It returns the open
-// CRDT call, the workspace id and the tile id.
+// layout call, the workspace id and the tile id.
 //
-// For a bare tile id prefix, openTile bootstraps the materialized snapshot
-// once and resolves both the tile id and its workspace from that snapshot
-// instead of issuing separate GetMaterialized, LocateTile, and GetMaterialized
-// calls.
-func (s *session) openTile(input string) (cc *crdtCall, workspaceID, tileID string, err error) {
+// For a bare tile id prefix, openTile loads the layout snapshot once and
+// resolves both the tile id and its workspace from that snapshot instead of
+// issuing separate GetLayoutSnapshot, LocateTile, and GetLayoutSnapshot calls.
+func (s *session) openTile(input string) (lc *layoutCall, workspaceID, tileID string, err error) {
 	trimmed := strings.TrimSpace(input)
 	if trimmed != "" &&
 		trimmed != resolve.SelfTarget &&
@@ -228,12 +216,12 @@ func (s *session) openTile(input string) (cc *crdtCall, workspaceID, tileID stri
 		!strings.HasPrefix(trimmed, "title:") &&
 		!strings.HasPrefix(trimmed, "name:") &&
 		len(trimmed) >= resolve.MinPrefixLength {
-		cc, err = s.openCRDT()
+		lc, err = s.openLayout()
 		if err != nil {
 			return nil, "", "", err
 		}
 		var ok bool
-		tileID, ok, err = lookupTileInState(cc.bs.State, "", trimmed)
+		tileID, ok, err = lookupTileInState(lc.bs.State, "", trimmed)
 		if err != nil {
 			return nil, "", "", err
 		}
@@ -241,14 +229,14 @@ func (s *session) openTile(input string) (cc *crdtCall, workspaceID, tileID stri
 			return nil, "", "", cli.Newf(cli.CodeNotFound, "no tile matches id prefix %s", trimmed).
 				WithHint(`list tiles with "leapmux layout get"`)
 		}
-		workspaceID = nodeWorkspaceFromState(cc.bs.State, tileID)
+		workspaceID = nodeWorkspaceFromState(lc.bs.State, tileID)
 		if workspaceID == "" {
 			return nil, "", "", cli.Newf(cli.CodeNotFound, "tile %s does not belong to any workspace", tileID)
 		}
-		if err := preflightTile(cc.bs.State, workspaceID, tileID); err != nil {
+		if err := preflightTile(lc.bs.State, workspaceID, tileID); err != nil {
 			return nil, "", "", err
 		}
-		return cc, workspaceID, tileID, nil
+		return lc, workspaceID, tileID, nil
 	}
 
 	target, err := s.resolveOne(resolve.KindTile, input)
@@ -271,26 +259,21 @@ func (s *session) openTile(input string) (cc *crdtCall, workspaceID, tileID stri
 		workspaceID = got.WorkspaceID
 		tileID = got.TileID
 	}
-	cc, err = s.openCRDT(workspaceID)
+	lc, err = s.openLayout(workspaceID)
 	if err != nil {
 		return nil, "", "", err
 	}
-	if err := preflightTile(cc.bs.State, workspaceID, tileID); err != nil {
+	if err := preflightTile(lc.bs.State, workspaceID, tileID); err != nil {
 		return nil, "", "", err
 	}
-	return cc, workspaceID, tileID, nil
+	return lc, workspaceID, tileID, nil
 }
 
-// lookupTileInState matches handle against live nodes in state by exact ID or
-// unique prefix of at least resolve.MinPrefixLength characters. When wsID is
-// non-empty, only live nodes belonging to wsID are considered. Returns
-// (tileID, true, nil) on a unique match, ("", false, nil) when no node matches,
-// or ("", false, err) when multiple nodes share the prefix.
-func lookupTileInState(state *leapmuxv1.UserMaterialized, wsID, handle string) (string, bool, error) {
-	nodes := state.GetNodes()
+func lookupTileInState(state *layoutSnapshot, wsID, handle string) (string, bool, error) {
+	nodes := state.Nodes
 	liveIDs := make([]string, 0, len(nodes))
 	for nodeID, node := range nodes {
-		if node == nil || !crdt.HLCIsZero(node.GetTombstoneAt()) {
+		if node == nil {
 			continue
 		}
 		if wsID != "" && nodeWorkspaceFromState(state, nodeID) != wsID {
@@ -308,7 +291,7 @@ func lookupTileInState(state *leapmuxv1.UserMaterialized, wsID, handle string) (
 		for _, nodeID := range ambiguous {
 			cands = append(cands, cli.Candidate{
 				ID:   nodeID,
-				Kind: kindLabel(nodes[nodeID].GetKind().GetValue()),
+				Kind: kindLabel(nodes[nodeID].GetKind()),
 			})
 		}
 		err := cli.Newf(cli.CodeAmbiguousTarget, "%d tiles match id prefix %s", len(cands), handle).
@@ -496,13 +479,12 @@ type layoutTab struct {
 // buildLayoutTreeForWorkspace projects one workspace's main tile tree, its
 // live floating windows, and the live tabs placed on nodes belonging to that
 // workspace, ordered by LexoRank position.
-func buildLayoutTreeForWorkspace(state *leapmuxv1.UserMaterialized, wsID string) layoutTree {
-	rec := state.GetWorkspaces()[wsID]
-	childrenByParent := crdt.LiveChildrenByParent(state)
+func buildLayoutTreeForWorkspace(state *layoutSnapshot, wsID string) layoutTree {
+	rec := state.Workspaces[wsID]
 	out := layoutTree{
 		WorkspaceID: wsID,
 		RootNodeID:  rec.GetRootNodeId(),
-		Tree:        projectLayoutNode(state, childrenByParent, rec.GetRootNodeId()),
+		Tree:        projectLayoutNode(state, rec.GetRootNodeId()),
 		TabsByTile:  map[string][]layoutTab{},
 	}
 
@@ -522,19 +504,16 @@ func buildLayoutTreeForWorkspace(state *leapmuxv1.UserMaterialized, wsID string)
 	collectNodes(out.Tree)
 
 	var floatIDs []string
-	for id, fw := range state.GetFloatingWindows() {
-		if fw == nil || !crdt.HLCIsZero(fw.GetTombstoneAt()) {
-			continue
-		}
-		if fw.GetWorkspaceId().GetValue() != wsID {
+	for id, fw := range state.FloatingWindows {
+		if fw == nil || fw.GetWorkspaceId() != wsID {
 			continue
 		}
 		floatIDs = append(floatIDs, id)
 	}
 	sort.Strings(floatIDs)
 	for _, id := range floatIDs {
-		fw := state.GetFloatingWindows()[id]
-		fwTree := projectLayoutNode(state, childrenByParent, fw.GetRootNodeId())
+		fw := state.FloatingWindows[id]
+		fwTree := projectLayoutNode(state, fw.GetRootNodeId())
 		collectNodes(fwTree)
 		out.FloatingWindows = append(out.FloatingWindows, layoutFloatingWindow{
 			ID:         id,
@@ -543,18 +522,18 @@ func buildLayoutTreeForWorkspace(state *leapmuxv1.UserMaterialized, wsID string)
 		})
 	}
 
-	for _, t := range state.GetTabs() {
-		if t == nil || !crdt.HLCIsZero(t.GetTombstoneAt()) {
+	for _, t := range state.Tabs {
+		if t == nil {
 			continue
 		}
-		tile := t.GetTileId().GetValue()
+		tile := t.GetTileId()
 		if tile == "" || !wsNodes[tile] {
 			continue
 		}
 		out.TabsByTile[tile] = append(out.TabsByTile[tile], layoutTab{
-			ID:       t.GetTabId(),
-			Type:     resolve.TabTypeWireName(t.GetTabType()),
-			Position: t.GetPosition().GetValue(),
+			ID:       t.GetTab().GetTabId(),
+			Type:     resolve.TabTypeWireName(t.GetTab().GetTabType()),
+			Position: t.GetPosition(),
 		})
 	}
 	for tile := range out.TabsByTile {
@@ -582,29 +561,29 @@ func runLayoutTree(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	cc, err := s.openCRDT(ws.ID)
+	lc, err := s.openLayout(ws.ID)
 	if err != nil {
 		return nil, err
 	}
-	if rec := cc.bs.State.GetWorkspaces()[ws.ID]; rec == nil {
+	if rec := lc.bs.State.Workspaces[ws.ID]; rec == nil {
 		return nil, cli.Newf(cli.CodeNotFound, "no such workspace: %s", ws.ID)
 	}
-	tree := buildLayoutTreeForWorkspace(cc.bs.State, ws.ID)
+	tree := buildLayoutTreeForWorkspace(lc.bs.State, ws.ID)
 	if len(tree.TabsByTile) > 0 {
 		var wsTabs []*leapmuxv1.WorkspaceTab
-		for _, t := range cc.bs.State.GetTabs() {
-			if t == nil || !crdt.HLCIsZero(t.GetTombstoneAt()) {
+		for _, t := range lc.bs.State.Tabs {
+			if t == nil {
 				continue
 			}
-			tile := t.GetTileId().GetValue()
+			tile := t.GetTileId()
 			if _, ok := tree.TabsByTile[tile]; !ok {
 				continue
 			}
 			wsTabs = append(wsTabs, &leapmuxv1.WorkspaceTab{
-				Tab:         &leapmuxv1.TabIdent{TabId: t.GetTabId(), TabType: t.GetTabType()},
+				Tab:         t.GetTab(),
 				WorkspaceId: ws.ID,
 				TileId:      tile,
-				WorkerId:    t.GetWorkerId().GetValue(),
+				WorkerId:    t.GetWorkerId(),
 			})
 		}
 		if len(wsTabs) > 0 {

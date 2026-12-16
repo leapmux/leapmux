@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
 	gendb "github.com/leapmux/leapmux/internal/hub/store/mysql/generated/db"
@@ -216,7 +217,7 @@ func (s *oauthClientStore) List(ctx context.Context, p store.ListOAuthClientsPar
 	return store.NewPage(mapped, p.Limit), nil
 }
 
-func (s *oauthClientStore) Update(ctx context.Context, p store.UpdateOAuthClientParams) (int64, error) {
+func (s *oauthClientStore) Update(ctx context.Context, p store.UpdateOAuthClientParams) (int64, []store.CredentialEvent, error) {
 	// The guard is visible AT the query, deliberately: an unminted caller must
 	// be refused before it binds. A zero id unwraps to "", which would MATCH
 	// every blank-owner row instead of none -- and although a hub-wide app's
@@ -224,26 +225,56 @@ func (s *oauthClientStore) Update(ctx context.Context, p store.UpdateOAuthClient
 	// reasoning userid.OwnerFilter exists to remove.
 	owner, ok := userid.OwnerFilter(p.CallerUserID)
 	if !ok {
-		return 0, store.ErrInvalidArgument
+		return 0, nil, store.ErrInvalidArgument
 	}
 	sealed, err := sqlutil.SealOAuthClientFields(s.conn.ks, p.ClientID, p.ClientName, p.ClientURI, p.RedirectURIs, p.Scopes, p.GrantTypes)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return s.conn.rowsAffected(s.conn.q.UpdateOAuthClient(ctx, gendb.UpdateOAuthClientParams{
-		BuiltinSource: store.OAuthClientSourceBuiltin,
-		ClientID:      p.ClientID,
-		ClientName:    sealed.ClientName,
-		ClientUri:     sealed.ClientURI,
-		RedirectUris:  sealed.RedirectURIs,
-		Scopes:        sealed.Scopes,
-		GrantTypes:    sealed.GrantTypes,
-		CallerIsAdmin: p.CallerIsAdmin,
-		CallerUserID:  sql.NullString{String: owner, Valid: true},
-	}))
+	return store.RunCredentialMutationBatch(ctx, s.conn.withTransaction, func(ctx context.Context, conn *mysqlConn) (int64, []store.CredentialEvent, error) {
+		policy, err := conn.q.GetOAuthClientPolicyForUpdate(ctx, p.ClientID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil, nil
+		}
+		if err != nil {
+			return 0, nil, conn.queryError(err)
+		}
+		n, err := conn.rowsAffected(conn.q.UpdateOAuthClient(ctx, gendb.UpdateOAuthClientParams{
+			BuiltinSource: store.OAuthClientSourceBuiltin,
+			ClientID:      p.ClientID,
+			ClientName:    sealed.ClientName,
+			ClientUri:     sealed.ClientURI,
+			RedirectUris:  sealed.RedirectURIs,
+			Scopes:        sealed.Scopes,
+			GrantTypes:    sealed.GrantTypes,
+			CallerIsAdmin: p.CallerIsAdmin,
+			CallerUserID:  sql.NullString{String: owner, Valid: true},
+		}))
+		if err != nil || n == 0 {
+			return 0, nil, err
+		}
+		beforeScopes, decryptErr := conn.ks.OpenString(policy.Scopes, sqlutil.OAuthClientScopesAAD(p.ClientID))
+		events, err := store.ResolveOAuthClientScopeChangeEvents(
+			beforeScopes, decryptErr, p.Scopes, policy.PolicyGeneration+1,
+			func() ([]store.OAuthClientScopeToken, error) {
+				return conn.lockedScopeTokensOf(conn.q.LockLiveAPITokenRefsForOAuthClient(ctx, p.ClientID))
+			},
+			func() ([]store.OAuthClientTokenOwner, error) {
+				rows, err := conn.q.LockLiveAPITokensForOAuthClient(ctx, p.ClientID)
+				if err != nil {
+					return nil, conn.queryError(err)
+				}
+				return oauthTokenOwnersFromLockedRows(rows), nil
+			},
+		)
+		if err != nil {
+			return 0, nil, err
+		}
+		return n, events, nil
+	}, emitCredentialEvents)
 }
 
-func (s *oauthClientStore) SetElevationAllowed(ctx context.Context, p store.SetOAuthClientElevationAllowedParams) (int64, error) {
+func (s *oauthClientStore) SetElevationAllowed(ctx context.Context, p store.SetOAuthClientElevationAllowedParams) (int64, []store.CredentialEvent, error) {
 	// The guard is visible AT the query, deliberately: an unminted caller must
 	// be refused before it binds. A zero id unwraps to "", which would MATCH
 	// every blank-owner row instead of none -- and although a hub-wide app's
@@ -251,14 +282,34 @@ func (s *oauthClientStore) SetElevationAllowed(ctx context.Context, p store.SetO
 	// reasoning userid.OwnerFilter exists to remove.
 	owner, ok := userid.OwnerFilter(p.CallerUserID)
 	if !ok {
-		return 0, store.ErrInvalidArgument
+		return 0, nil, store.ErrInvalidArgument
 	}
-	return s.conn.rowsAffected(s.conn.q.SetOAuthClientElevationAllowed(ctx, gendb.SetOAuthClientElevationAllowedParams{
-		ClientID:         p.ClientID,
-		ElevationAllowed: p.ElevationAllowed,
-		CallerIsAdmin:    p.CallerIsAdmin,
-		CallerUserID:     sql.NullString{String: owner, Valid: true},
-	}))
+	return store.RunCredentialMutationBatch(ctx, s.conn.withTransaction, func(ctx context.Context, conn *mysqlConn) (int64, []store.CredentialEvent, error) {
+		policy, err := conn.q.GetOAuthClientPolicyForUpdate(ctx, p.ClientID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil, nil
+		}
+		if err != nil {
+			return 0, nil, conn.queryError(err)
+		}
+		n, err := conn.rowsAffected(conn.q.SetOAuthClientElevationAllowed(ctx, gendb.SetOAuthClientElevationAllowedParams{
+			ClientID:         p.ClientID,
+			ElevationAllowed: p.ElevationAllowed,
+			CallerIsAdmin:    p.CallerIsAdmin,
+			CallerUserID:     sql.NullString{String: owner, Valid: true},
+		}))
+		if err != nil || n == 0 {
+			return 0, nil, err
+		}
+		if policy.ElevationAllowed == p.ElevationAllowed {
+			return n, nil, nil
+		}
+		rows, err := conn.q.LockLiveAPITokensForOAuthClient(ctx, p.ClientID)
+		if err != nil {
+			return 0, nil, conn.queryError(err)
+		}
+		return n, store.OAuthClientTokenEvents(store.RevocationEventKindAPITokenPolicy, oauthTokenOwnersFromLockedRows(rows), 0), nil
+	}, emitCredentialEvents)
 }
 
 func (s *oauthClientStore) SetIcon(ctx context.Context, p store.SetOAuthClientIconParams) (int64, error) {
@@ -314,17 +365,17 @@ func (s *oauthClientStore) Revoke(ctx context.Context, p store.OAuthClientOwners
 
 // Delete hard-deletes an app that never held a credential.
 //
-// It clears the app's DEVICE GRANTS and AUTHORIZATION CODES first, in the same
-// transaction. Those reference the app under the same RESTRICT key but are
-// one-shot artifacts of a flow -- ten minutes of life each -- so an
-// app that ran a single abandoned device flow would otherwise be undeletable,
-// and the operator met a foreign-key error naming a table they have no surface
-// for. api_tokens is deliberately not cleared: a revoked credential is history,
-// and the delete refuses while one exists.
+// It clears the app's AUTHORIZATION CODES first, in the same transaction.
+// Those point at the app under the same RESTRICT foreign key but are one-shot
+// artifacts of a flow, so an app that ran a single abandoned authorization
+// flow would otherwise be undeletable, and the operator would meet a
+// foreign-key error naming a table they have no surface for. api_tokens is
+// deliberately not cleared: a revoked credential is history, and the delete
+// refuses while one exists.
 //
-// One TRANSACTION, because two of the three statements must not land without
-// the third: clearing the grants and then failing the delete would discard live
-// device flows for an app that survives.
+// One TRANSACTION, because the code delete must not land without the client
+// delete: clearing authorization codes and then failing the delete would
+// discard live authorization flows for an app that survives.
 func (s *oauthClientStore) Delete(ctx context.Context, p store.OAuthClientOwnershipParams) (int64, error) {
 	// The guard is visible AT the query, deliberately: an unminted caller must
 	// be refused before it binds. A zero id unwraps to "", which would MATCH
@@ -365,52 +416,94 @@ func (s *oauthClientStore) Delete(ctx context.Context, p store.OAuthClientOwners
 	return deleted, nil
 }
 
-func (s *oauthClientStore) ListTokenRefs(ctx context.Context, clientID string) ([]store.APITokenRef, error) {
-	return s.conn.tokenRefsOf(s.conn.q.ListAPITokenIDsForOAuthClient(ctx, clientID))
+func (s *oauthClientStore) RevokeTokens(ctx context.Context, clientID string) (int64, []store.CredentialEvent, error) {
+	return store.RunCredentialMutationBatch(ctx, s.conn.withTransaction, func(ctx context.Context, conn *mysqlConn) (int64, []store.CredentialEvent, error) {
+		rows, err := conn.q.LockLiveAPITokensForOAuthClient(ctx, clientID)
+		if err != nil {
+			return 0, nil, conn.queryError(err)
+		}
+		return revokeLockedAPITokens(ctx, conn, rows)
+	}, emitCredentialEvents)
 }
 
-func (s *oauthClientStore) ListUserTokenRefs(ctx context.Context, clientID string, user userid.UserID) ([]store.APITokenRef, error) {
-	if user.IsZero() {
-		return nil, store.ErrInvalidArgument
+func (s *oauthClientStore) RevokeUserTokens(ctx context.Context, clientID string, user userid.UserID) (int64, []store.CredentialEvent, error) {
+	owner, ok := userid.OwnerFilter(user)
+	if !ok {
+		return 0, nil, store.ErrInvalidArgument
 	}
-	rows, err := s.conn.q.ListUserAPITokenIDsForOAuthClient(ctx, gendb.ListUserAPITokenIDsForOAuthClientParams{
-		ClientID: clientID,
-		UserID:   user.String(),
-	})
-	converted := make([]gendb.ListAPITokenIDsForOAuthClientRow, len(rows))
+	return store.RunCredentialMutationBatch(ctx, s.conn.withTransaction, func(ctx context.Context, conn *mysqlConn) (int64, []store.CredentialEvent, error) {
+		rows, err := conn.q.LockLiveUserAPITokensForOAuthClient(ctx, gendb.LockLiveUserAPITokensForOAuthClientParams{
+			ClientID: clientID,
+			UserID:   owner,
+		})
+		if err != nil {
+			return 0, nil, conn.queryError(err)
+		}
+		converted := make([]gendb.LockLiveAPITokensForOAuthClientRow, len(rows))
+		for i, r := range rows {
+			converted[i] = gendb.LockLiveAPITokensForOAuthClientRow(r)
+		}
+		return revokeLockedAPITokens(ctx, conn, converted)
+	}, emitCredentialEvents)
+}
+
+func revokeLockedAPITokens(
+	ctx context.Context,
+	conn *mysqlConn,
+	rows []gendb.LockLiveAPITokensForOAuthClientRow,
+) (int64, []store.CredentialEvent, error) {
+	if len(rows) == 0 {
+		return 0, nil, nil
+	}
+	ids := make([]string, len(rows))
+	owners := make([]store.OAuthClientTokenOwner, len(rows))
 	for i, r := range rows {
-		converted[i] = gendb.ListAPITokenIDsForOAuthClientRow(r)
+		ids[i] = r.ID
+		owners[i] = store.OAuthClientTokenOwner{ID: r.ID, UserID: r.UserID}
 	}
-	return s.conn.tokenRefsOf(converted, err)
-}
-
-func (s *oauthClientStore) RevokeTokens(ctx context.Context, clientID string) (int64, error) {
-	return s.conn.rowsAffected(s.conn.q.RevokeAPITokensForOAuthClient(ctx, clientID))
-}
-
-func (s *oauthClientStore) RevokeUserTokens(ctx context.Context, clientID string, user userid.UserID) (int64, error) {
-	if user.IsZero() {
-		return 0, store.ErrInvalidArgument
+	now := sqltime.MySQLNullTimeOf(time.Now().UTC())
+	var revoked int64
+	if err := sqlutil.ChunkRange(len(ids), 500, func(start, end int) error {
+		n, err := conn.rowsAffected(conn.q.RevokeAPITokensByIDs(ctx, gendb.RevokeAPITokensByIDsParams{
+			Now: now,
+			Ids: ids[start:end],
+		}))
+		if err != nil {
+			return err
+		}
+		revoked += n
+		return nil
+	}); err != nil {
+		return 0, nil, err
 	}
-	return s.conn.rowsAffected(s.conn.q.RevokeUserAPITokensForOAuthClient(ctx, gendb.RevokeUserAPITokensForOAuthClientParams{
-		ClientID: clientID,
-		UserID:   user.String(),
-	}))
+	return revoked, store.OAuthClientTokenEvents(store.RevocationEventKindAPIToken, owners, 0), nil
 }
 
-// tokenRefsOf maps the listing statements' rows onto the store shape both
-// cascades' callers read.
-func (c *mysqlConn) tokenRefsOf(rows []gendb.ListAPITokenIDsForOAuthClientRow, err error) ([]store.APITokenRef, error) {
+func oauthTokenOwnersFromLockedRows(rows []gendb.LockLiveAPITokensForOAuthClientRow) []store.OAuthClientTokenOwner {
+	owners := make([]store.OAuthClientTokenOwner, len(rows))
+	for i, r := range rows {
+		owners[i] = store.OAuthClientTokenOwner{ID: r.ID, UserID: r.UserID}
+	}
+	return owners
+}
+
+// lockedScopeTokensOf opens each locked token's granted_scopes for
+// scope-ceiling diffing, marking any undecryptable ciphertext as
+// ScopeUnreadable so one corrupt row degrades fail-closed instead of aborting
+// an app scope update.
+func (c *mysqlConn) lockedScopeTokensOf(rows []gendb.LockLiveAPITokenRefsForOAuthClientRow, err error) ([]store.OAuthClientScopeToken, error) {
 	if err != nil {
 		return nil, c.queryError(err)
 	}
-	out := make([]store.APITokenRef, 0, len(rows))
+	out := make([]store.OAuthClientScopeToken, 0, len(rows))
 	for _, r := range rows {
-		grantedScopes, err := c.ks.OpenString(r.GrantedScopes, sqlutil.APITokenGrantedScopesAAD(r.ID))
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, store.APITokenRef{ID: r.ID, UserID: r.UserID, GrantedScopes: grantedScopes})
+		grantedScopes, openErr := c.ks.OpenString(r.GrantedScopes, sqlutil.APITokenGrantedScopesAAD(r.ID))
+		out = append(out, store.OAuthClientScopeToken{
+			ID:              r.ID,
+			UserID:          r.UserID,
+			GrantedScopes:   grantedScopes,
+			ScopeUnreadable: openErr != nil,
+		})
 	}
 	return out, nil
 }

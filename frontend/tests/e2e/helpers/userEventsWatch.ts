@@ -1,10 +1,10 @@
 import type { Page } from '@playwright/test'
 import type { Buffer } from 'node:buffer'
-import type { WatchUserEvent } from '../../../src/generated/proto/leapmux/v1/user_ops_pb'
+import type { WatchUserEvent } from '../../../src/generated/proto/leapmux/v1/user_sync_pb'
 import { fromBinary } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { WS_USER_EVENTS_ROUTE } from '../../../src/generated/contracts/wire'
-import { WatchUserEventSchema } from '../../../src/generated/proto/leapmux/v1/user_ops_pb'
+import { WatchUserEventSchema } from '../../../src/generated/proto/leapmux/v1/user_sync_pb'
 import { unframeBytes } from '../../../src/lib/channelFraming'
 import { retryUntilPass } from './retryUntilPass'
 
@@ -52,10 +52,13 @@ export function decodeUserEventsFrame(payload: string | Buffer): WatchUserEvent 
 /** Apply one event to `state`, as the app applies it to its own stores. */
 export function applyUserEvent(state: UserEventsState, event: WatchUserEvent): void {
   switch (event.event.case) {
-    case 'initial':
-    case 'delta':
+    case 'bootstrap':
       if (event.event.value.subscriberClientId)
         state.subscriberClientId = event.event.value.subscriberClientId
+      return
+    case 'delta':
+      if (event.event.value.workers !== undefined)
+        state.workersChanged++
       return
     case 'presence': {
       const { workspaceId, activeClientId } = event.event.value
@@ -63,10 +66,7 @@ export function applyUserEvent(state: UserEventsState, event: WatchUserEvent): v
         state.activeClients.delete(workspaceId)
       else
         state.activeClients.set(workspaceId, activeClientId)
-      return
     }
-    case 'workersChanged':
-      state.workersChanged++
   }
 }
 

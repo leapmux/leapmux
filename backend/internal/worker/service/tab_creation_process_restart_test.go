@@ -15,7 +15,6 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/stretchr/testify/assert"
@@ -91,7 +90,7 @@ func TestCreationRestart_RecoversAFileAfterProcessTermination(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		response, err := hub.manager.PublishTab(r.Context(), hub.workerID, request, nil)
+		response, err := hub.engine.PublishTab(r.Context(), hub.owner, hub.workerID, request, nil)
 		if err != nil || response.GetPublished() == nil {
 			http.Error(w, "publication did not commit", http.StatusInternalServerError)
 			return
@@ -149,7 +148,7 @@ func TestCreationRestart_RecoversAFileAfterProcessTermination(t *testing.T) {
 	payload, err := fresh.TabPayloads.Get(ctx, hub.owner.String(), row.TabID)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(directory, row.TabID+".txt"), payload.GetFile().GetFilePath())
-	assert.Len(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), 1)
+	assert.Len(t, hub.tabs(t), 1)
 	_, err = hub.store.WorkerTabPublications().Get(ctx, store.WorkerTabPublicationKey{UserID: hub.owner, WorkerID: hub.workerID, TabID: row.TabID})
 	assert.NoError(t, err)
 }

@@ -23,6 +23,11 @@ var (
 )
 
 func (svc *Service) resumeControlResponseFinalization(ctx context.Context, answer db.ControlResponseAnswer) error {
+	if answer.State == storedStatePending {
+		if _, active := svc.activeControlDeliveryOrigin(answer.DeliveryID); active {
+			return nil
+		}
+	}
 	return resumeControlDelivery(answer.State, func() error { return svc.finalizeControlResponse(ctx, answer) })
 }
 

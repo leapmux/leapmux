@@ -38,7 +38,7 @@ WITH pending AS MATERIALIZED (
 )
 UPDATE revocation_events AS event
 SET seq = $1 + pending.seq_offset,
-    published_at = NOW()
+    published_at = $3
 FROM pending
 WHERE event.id = pending.id
 `
@@ -50,6 +50,7 @@ func insertRevocationEvent(
 	subjectID string,
 	userID string,
 	userAuthGeneration int64,
+	policyGeneration int64,
 ) error {
 	return mapErr(conn.q.InsertRevocationEvent(ctx, gendb.InsertRevocationEventParams{
 		ID:                 id.Generate(),
@@ -57,14 +58,33 @@ func insertRevocationEvent(
 		SubjectID:          subjectID,
 		UserID:             userID,
 		UserAuthGeneration: userAuthGeneration,
+		PolicyGeneration:   policyGeneration,
 	}))
 }
 
-// emitCredentialEvent inserts the durable revocation event for a credential
+// emitCredentialEvent inserts one durable revocation event for a credential
 // mutation. Shared by every RunCredentialMutation call site so the kind ->
 // insert mapping lives in one place per backend instead of an inline closure.
 func emitCredentialEvent(ctx context.Context, conn *pgConn, event store.CredentialEvent) error {
-	return insertRevocationEvent(ctx, conn, event.Kind, event.SubjectID, event.UserID, event.UserAuthGeneration)
+	return insertRevocationEvent(ctx, conn, event.Kind, event.SubjectID, event.UserID, event.UserAuthGeneration, event.PolicyGeneration)
+}
+
+// emitCredentialEvents inserts a batch of durable revocation events in bounded
+// multi-row INSERT chunks so app-wide revocations and policy updates avoid N
+// round-trips inside a single open transaction.
+func emitCredentialEvents(ctx context.Context, conn *pgConn, events []store.CredentialEvent) error {
+	if len(events) == 1 {
+		return emitCredentialEvent(ctx, conn, events[0])
+	}
+	return sqlutil.ChunkRange(len(events), sqlutil.RevocationEventsInsertChunkSize, func(start, end int) error {
+		chunk := events[start:end]
+		args := make([]any, 0, len(chunk)*6)
+		for _, ev := range chunk {
+			args = append(args, id.Generate(), ev.Kind, ev.SubjectID, ev.UserID, ev.UserAuthGeneration, ev.PolicyGeneration)
+		}
+		_, err := conn.exec.Exec(ctx, sqlutil.BuildRevocationEventsInsert(len(chunk), true), args...)
+		return mapErr(err)
+	})
 }
 
 // revokedCredentialEvent maps a single-token revoke query result into the
@@ -102,7 +122,7 @@ func newRevocationEventStore(conn *pgConn) *revocationEventStore {
 				return seq, mapErr(err)
 			},
 			PublishRows: func(ctx context.Context, conn *pgConn, limit int32, lastSeq int64) (int64, error) {
-				return rowsAffected(conn.exec.Exec(ctx, publishPendingRevocationEventsQuery, lastSeq, limit))
+				return rowsAffected(conn.exec.Exec(ctx, publishPendingRevocationEventsQuery, lastSeq, limit, pgtime.NullOf(time.Now().UTC())))
 			},
 			SetSequence: func(ctx context.Context, conn *pgConn, sequence int64) error {
 				return mapErr(conn.q.SetRevocationEventSequence(ctx, sequence))
@@ -168,6 +188,7 @@ func (s *revocationEventStore) ListPublishedAfter(
 				SubjectID:          row.SubjectID,
 				UserID:             row.UserID,
 				UserAuthGeneration: row.UserAuthGeneration,
+				PolicyGeneration:   row.PolicyGeneration,
 				CreatedAt:          createdAt,
 			},
 			PublishedAt: publishedAt,

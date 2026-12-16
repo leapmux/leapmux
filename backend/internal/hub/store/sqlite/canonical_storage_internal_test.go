@@ -148,34 +148,23 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	err = st.OAuthAuthorizationCodes().Consume(ctx, canonCodeHash, time.Now().UTC())
 	require.NoError(t, err)
 
-	// lifecycle_outbox.consumed_at.
-	require.NoError(t, st.LifecycleOutbox().Insert(ctx, store.InsertLifecycleOutboxParams{
-		UserID:  userid.MustNew(user.ID),
-		OpType:  leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE,
-		Payload: []byte("payload"),
-	}))
-	pending, err := st.LifecycleOutbox().ListPending(ctx, store.ListPendingLifecycleOutboxParams{
-		UserID: userid.MustNew(user.ID),
-		Limit:  10,
-	})
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
-	require.NoError(t, st.LifecycleOutbox().MarkConsumed(ctx, store.MarkLifecycleOutboxConsumedParams{
-		ID:         pending[0].ID,
-		ConsumedAt: now,
+	// user_command_receipts.expires_at via InsertCommandReceipt with non-UTC future.
+	require.NoError(t, st.CommandReceipts().InsertCommandReceipt(ctx, store.InsertCommandReceiptParams{
+		UserID:          userid.MustNew(user.ID),
+		IdempotencyKey:  "canon-idem",
+		PrincipalID:     user.ID,
+		RequestHash:     storetest.FixtureSecretHash("canon-req"),
+		ResponsePayload: []byte("canon-resp"),
+		ExpiresAt:       future,
 	}))
 
-	// user_recent_batch_ids.expires_at.
-	require.NoError(t, st.UserRecentBatchIDs().Insert(ctx, store.InsertUserRecentBatchIDParams{
-		UserID:              userid.MustNew(user.ID),
-		BatchID:             "canon-batch",
-		BodyHash:            []byte("hash"),
-		PrincipalID:         user.ID,
-		CanonicalPhysicalMs: 1,
-		CanonicalLogical:    1,
-		OpCount:             1,
-		Epoch:               1,
-		ExpiresAt:           future,
+	// workspace_checkout_pins.created_at via UpsertCheckoutPin with non-UTC now.
+	require.NoError(t, st.Layout().UpsertCheckoutPin(ctx, store.UpsertCheckoutPinParams{
+		UserID:      userid.MustNew(user.ID),
+		WorkspaceID: workspaceID,
+		PinID:       id.Generate(),
+		WorkerID:    worker.ID,
+		CreatedAt:   now,
 	}))
 
 	// user_sessions: expires_at is Go-bound by Create; created_at and
@@ -247,8 +236,9 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, consumedSalt)
 
-	// users.pending_email_expires_at and pending_email_unblocked_at are
-	// Go-bound by SetPendingEmail.
+	// users.pending_email_expires_at, pending_email_unblocked_at, and
+	// pending_email_updated_at are Go-bound by SetPendingEmail and
+	// ClearPendingEmailCode.
 	minted, err := st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
 		ID:                      user.ID,
 		PendingEmail:            "canon-pending@example.com",
@@ -259,6 +249,23 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, minted)
+
+	codelessUser := storetest.SeedUser(t, st, "canon-codeless-user")
+	minted, err = st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
+		ID:                      codelessUser.ID,
+		PendingEmail:            "canon-codeless@example.com",
+		PendingEmailToken:       "canon-token-2",
+		PendingEmailExpiresAt:   ptr(future),
+		PendingEmailUnblockedAt: now.Add(time.Minute),
+		Now:                     now,
+	})
+	require.NoError(t, err)
+	require.True(t, minted)
+	require.NoError(t, st.Users().ClearPendingEmailCode(ctx, store.ClearPendingEmailCodeParams{
+		ID:          codelessUser.ID,
+		UnblockedAt: now.Add(10 * time.Second),
+		Now:         now,
+	}))
 
 	minted, err = st.Users().SetPendingRecovery(ctx, store.SetPendingRecoveryParams{
 		ID:                         user.ID,
@@ -332,6 +339,9 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		LeaseDuration: time.Hour,
 	})
 	require.NoError(t, err)
+
+	// user_client_acks.updated_at via UpsertClientAck with non-UTC now.
+	require.NoError(t, st.UserSync().UpsertClientAck(ctx, userid.MustNew(user.ID), "canon-tab:prefs", 1, now))
 
 	// Soft-delete paths, run last so every fixture above wrote against live
 	// rows: users.deleted_at through Users().Delete; workers.deleted_at and

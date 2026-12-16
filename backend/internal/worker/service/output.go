@@ -25,6 +25,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/semanticevents"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
@@ -32,7 +33,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
-	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/internal/worker/spantrack"
 	"github.com/leapmux/leapmux/internal/worker/todoevents"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
@@ -381,6 +381,21 @@ type OutputHandler struct {
 	// process the Worker already replaced. See acceptTurnPublish.
 	turnPublisher sync.Map
 
+	// settleSeqs holds monotonic per-agent settle counters that survive child
+	// activity retirement and are cleared on ForgetAgentGenerationState.
+	settleSeqs sync.Map // agentID -> *atomic.Uint64
+
+	// onActivityPublished runs after an activity transition is decided and
+	// drained, outside both st.mu and the root transcript mutation lock.
+	onActivityPublished func(agentID string, decision activityPublishDecision)
+
+	// Option 1b PrivateEvents callbacks wired by service.New.
+	onAgentStateChanged      func(agentID string)
+	onControlsChanged        func(agentID string)
+	onAgentTurnEnd           func(agentID string)
+	onAgentInputReplyChanged func(agentID string)
+	onGitRefresh             func(workingDir string)
+
 	// wakeLock prevents system sleep while there is agent/terminal activity.
 	wakeLock *wakelock.ActivityTracker
 
@@ -565,6 +580,28 @@ func (h *OutputHandler) SetBackgroundWorkFunc(fn func(rootAgentID string)) {
 	h.backgroundWorkChanged = fn
 }
 
+// SetActivityPublishedFunc wires post-unlock activity transition notifications
+// (Needs Attention recording and Option 1b AgentStateLevel publication).
+func (h *OutputHandler) SetActivityPublishedFunc(fn func(agentID string, decision activityPublishDecision)) {
+	h.onActivityPublished = fn
+}
+
+// SetPrivateEventCallbacks wires Option 1b PrivateEvents publishers from Service
+// into OutputHandler.
+func (h *OutputHandler) SetPrivateEventCallbacks(
+	onAgentStateChanged func(agentID string),
+	onControlsChanged func(agentID string),
+	onAgentTurnEnd func(agentID string),
+	onAgentInputReplyChanged func(agentID string),
+	onGitRefresh func(workingDir string),
+) {
+	h.onAgentStateChanged = onAgentStateChanged
+	h.onControlsChanged = onControlsChanged
+	h.onAgentTurnEnd = onAgentTurnEnd
+	h.onAgentInputReplyChanged = onAgentInputReplyChanged
+	h.onGitRefresh = onGitRefresh
+}
+
 // SetRequeueDroppedInputFunc wires the input queue that takes back the steer a
 // provider dropped. Call it before any agent output is processed.
 func (h *OutputHandler) SetRequeueDroppedInputFunc(fn func(agentID string, dropped agent.SteerRequest) (bool, error)) {
@@ -601,7 +638,8 @@ func (h *OutputHandler) retireAgentState(agentID string) (rootID string, retired
 			mutation.Unlock()
 			return "", nil, nil, false
 		}
-		if !h.cleanupChildMapsLocked(agentID, removal) {
+		completed, decision := h.cleanupChildMapsLocked(agentID, removal)
+		if !completed {
 			mutation.Unlock()
 			continue
 		}
@@ -632,6 +670,7 @@ func (h *OutputHandler) retireAgentState(agentID string) (rootID string, retired
 		}
 		h.enqueueProgressClears(retiredIDs)
 		mutation.Unlock()
+		h.notifyActivityPublished(agentID, decision)
 		return rootID, retiredIDs, retiredSink, true
 	}
 }
@@ -674,11 +713,13 @@ func (h *OutputHandler) cleanupChildMaps(childID string) {
 			mutation.Unlock()
 			return
 		}
-		if !h.cleanupChildMapsLocked(childID, removal) {
+		completed, decision := h.cleanupChildMapsLocked(childID, removal)
+		if !completed {
 			mutation.Unlock()
 			continue
 		}
 		mutation.Unlock()
+		h.notifyActivityPublished(childID, decision)
 		h.clearBlockingControlsForCleanup(childID, rootID, target)
 		h.watcher.DrainAgentEvents(childID)
 		// The child's retries die with its transcript, outside the
@@ -689,15 +730,16 @@ func (h *OutputHandler) cleanupChildMaps(childID string) {
 }
 
 // cleanupChildMapsLocked removes data before the current child's sink detaches.
-func (h *OutputHandler) cleanupChildMapsLocked(childID string, removal *activityRemoval) bool {
-	if !h.removeActivityLocked(removal) {
-		return false
+func (h *OutputHandler) cleanupChildMapsLocked(childID string, removal *activityRemoval) (bool, activityPublishDecision) {
+	completed, decision := h.removeActivityLocked(removal)
+	if !completed {
+		return false, activityPublishDecision{}
 	}
 	h.notifMu.Delete(childID)
 	h.lastNotifThread.Delete(childID)
 	h.trackers.delete(childID)
 	h.todos.Delete(childID)
-	return true
+	return true, decision
 }
 
 // ForgetChildSinks clears a root's entire cached childSinks map. Called on
@@ -799,7 +841,7 @@ func (h *OutputHandler) claimControlResponseAnswer(
 	defer release()
 	identity := controlDeliveryIdentity{
 		agentID: params.AgentID, kind: leapmuxv1.ControlDeliveryKind_CONTROL_DELIVERY_KIND_CONTROL_RESPONSE,
-		operationID: params.RequestID, instanceID: params.ClaimToken,
+		operationID: params.RequestID, instanceID: params.ClaimToken, deliveryID: params.DeliveryID,
 	}
 	reserveRow := func(queries *db.Queries) (int64, string, error) {
 		if !reserveTranscriptRow {
@@ -851,6 +893,7 @@ func (h *OutputHandler) claimControlResponseAnswer(
 func (h *OutputHandler) ForgetAgentGenerationState(agentID string) {
 	h.bgTaskMeta.Delete(agentID)
 	h.currentOutputGen.Delete(agentID)
+	h.settleSeqs.Delete(agentID)
 }
 
 func (h *OutputHandler) currentOutputGeneration(agentID string) int64 {
@@ -933,14 +976,11 @@ func (publication *controlPublication) enqueueCancellation(handler *OutputHandle
 func (h *OutputHandler) enqueueControlCancel(agentID, requestID, claimToken string) (bool, error) {
 	changed := h.recordControlRequestsRemoved(agentID, "", controlRequestInstance{RequestID: requestID, ClaimToken: claimToken})
 	state, err := controlResponseState(bgCtx(), h, agentID, requestID, claimToken)
-	h.watcher.EnqueueAgentEvent(agentID, &leapmuxv1.AgentEvent{
-		AgentId: agentID,
-		Event: &leapmuxv1.AgentEvent_ControlCancel{
-			ControlCancel: &leapmuxv1.AgentControlCancelRequest{
-				RequestId:     requestID,
-				ClaimToken:    claimToken,
-				ResponseState: state,
-			},
+	h.watcher.RecordAgentFact(agentID, semanticevents.AgentFactInput{
+		ControlCancel: &semanticevents.AgentControlCancelFact{
+			RequestID:     requestID,
+			ClaimToken:    claimToken,
+			ResponseState: state,
 		},
 	})
 	return changed, err
@@ -958,6 +998,9 @@ func (h *OutputHandler) finishControlPublication(st *agentActivity, agentID, roo
 		h.refreshActivityForEntry(st, agentID, rootAgentID)
 	}
 	h.watcher.DrainAgentEvents(agentID)
+	if h.onControlsChanged != nil {
+		h.onControlsChanged(agentID)
+	}
 }
 
 func (s *agentOutputSink) finishControlPublication(st *agentActivity, publication controlPublication, release func()) {
@@ -1421,6 +1464,9 @@ func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agen
 		// that already began admits nothing, and the refused edge is lost
 		// with the process.
 		if published {
+			if s.h.onAgentTurnEnd != nil {
+				s.h.onAgentTurnEnd(s.agentID)
+			}
 			if finish := s.h.beginActivityRefresh(s.rootAgentID); finish != nil {
 				go func() {
 					defer finish()
@@ -1461,9 +1507,7 @@ func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agen
 		}
 	}
 	content.WriteReceipt.RecordStoredWrite(true)
-	end := &leapmuxv1.AgentEvent{
-		AgentId: s.agentID, Event: &leapmuxv1.AgentEvent_TurnEnd{TurnEnd: &leapmuxv1.AgentTurnEnd{}},
-	}
+	turnEndFact := semanticevents.AgentFactInput{TurnEnd: true}
 	owner.activity.mu.Lock()
 	if owner.currentLocked() {
 		tracker := s.currentSpanTracker()
@@ -1475,12 +1519,12 @@ func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agen
 		}
 		s.sessionInfoMu.Unlock()
 		owner.activity.acceptTurnEndLocked(count, countKnown)
-		s.h.watcher.EnqueueAgentEvent(s.agentID, end)
+		s.h.watcher.RecordAgentFact(s.agentID, turnEndFact)
 		published = true
 	} else if _, stored := content.WriteReceipt.StoredMessageSequence(); (stored || content.IdempotencyKey != "") && s.h.watcher.recordAgentFact != nil {
 		// The stored row or native claim proves a completion of the older turn.
 		// Only the current scope can change live activity.
-		s.h.watcher.recordAgentFact(s.agentID, end)
+		s.h.watcher.recordAgentFact(s.agentID, turnEndFact)
 	}
 	owner.activity.mu.Unlock()
 	return nil
@@ -1982,16 +2026,10 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 	if stateErr != nil {
 		publication.recordFailure("could not read the control response state", "agent_id", s.agentID, "request_id", requestID, "error", stateErr)
 	}
-	event := &leapmuxv1.AgentEvent{
-		AgentId: s.agentID,
-		Event: &leapmuxv1.AgentEvent_ControlRequest{
-			ControlRequest: prepared,
-		},
-	}
 	if isNewClaim {
-		s.h.watcher.EnqueueAgentEvent(s.agentID, event)
-	} else {
-		s.h.watcher.EnqueueAgentEventLiveOnly(s.agentID, event)
+		s.h.watcher.RecordAgentFact(s.agentID, semanticevents.AgentFactInput{
+			ControlRequest: prepared,
+		})
 	}
 	return nil
 }
@@ -2115,16 +2153,8 @@ func (s *agentOutputSink) UpdateSessionHandle(handle string) {
 			slog.Error(failureMessage, "agent_id", s.agentID, "error", failure)
 			return
 		}
-		if broadcast && s.h.watcher != nil {
-			s.h.watcher.BroadcastAgentEvent(s.agentID, &leapmuxv1.AgentEvent{
-				AgentId: s.agentID,
-				Event: &leapmuxv1.AgentEvent_StatusChange{
-					StatusChange: &leapmuxv1.AgentStatusChange{
-						AgentProvider: s.agentProvider,
-						ResumeHandle:  handle,
-					},
-				},
-			})
+		if broadcast && s.h.onAgentStateChanged != nil {
+			s.h.onAgentStateChanged(s.agentID)
 		}
 	}()
 	if !s.registeredCurrent() {
@@ -2309,13 +2339,30 @@ func (s *agentOutputSink) UpdatePermissionMode(mode string) {
 		}
 	}
 
-	// Broadcast statusChange so frontends update their permission mode display.
+	// Broadcast updated option groups on FULL WatchEvents, record semantic ACTIVE
+	// status, and publish updated AgentStateLevel on PrivateEvents.
 	if fetchErr == nil {
 		sc := s.buildStatusChange(dbAgent, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, dbAgent.AgentSessionID)
-		s.h.watcher.BroadcastAgentEvent(s.agentID, &leapmuxv1.AgentEvent{
+		optChanged := &leapmuxv1.AgentOptionGroupsChanged{
+			OptionGroups: sc.GetOptionGroups(),
+		}
+		if s.h.agents != nil {
+			optChanged.PermissionPresets = s.h.agents.Registry().PermissionPresets(dbAgent.AgentProvider)
+		}
+		if dbAgent.PendingPermissionPreset.Valid {
+			p := leapmuxv1.PermissionPresetKind(dbAgent.PendingPermissionPreset.Int64)
+			optChanged.PendingPermissionPreset = &p
+		}
+		s.h.watcher.EnqueueAgentEventAndFact(s.agentID, &leapmuxv1.AgentEvent{
 			AgentId: s.agentID,
-			Event:   &leapmuxv1.AgentEvent_StatusChange{StatusChange: sc},
+			Event:   &leapmuxv1.AgentEvent_OptionGroupsChanged{OptionGroupsChanged: optChanged},
+		}, semanticevents.AgentFactInput{
+			Status: &semanticevents.AgentStatusFact{Status: sc.GetStatus()},
 		})
+		s.h.watcher.DrainAgentEvents(s.agentID)
+		if s.h.onAgentStateChanged != nil {
+			s.h.onAgentStateChanged(s.agentID)
+		}
 	}
 
 	// Broadcast settings_changed notification for the chat view.
@@ -2400,13 +2447,9 @@ func (s *agentOutputSink) BroadcastGitStatus() {
 			"agent_id", s.agentID, "error", err)
 		return
 	}
-	sc := &leapmuxv1.AgentStatusChange{
-		GitStatus: gitutil.GetGitStatus(bgCtx(), dbAgent.WorkingDir),
+	if s.h.onGitRefresh != nil && dbAgent.WorkingDir != "" {
+		s.h.onGitRefresh(dbAgent.WorkingDir)
 	}
-	s.h.watcher.BroadcastAgentEvent(s.agentID, &leapmuxv1.AgentEvent{
-		AgentId: s.agentID,
-		Event:   &leapmuxv1.AgentEvent_StatusChange{StatusChange: sc},
-	})
 }
 
 // dedupExemptSessionInfoKeys identifies updates that always broadcast.
@@ -3082,13 +3125,15 @@ func (h *OutputHandler) publishMessageWrite(write messageWrite, seq int64) {
 	if write.params.InputTurnOutcome != nil {
 		h.enqueueInputReplyChanged(agentID)
 	}
+	if h.onAgentStateChanged != nil {
+		h.onAgentStateChanged(agentID)
+	}
 }
 
 func (h *OutputHandler) enqueueInputReplyChanged(agentID string) {
-	h.watcher.EnqueueAgentEvent(agentID, &leapmuxv1.AgentEvent{
-		AgentId: agentID,
-		Event:   &leapmuxv1.AgentEvent_InputReplyChanged{InputReplyChanged: &leapmuxv1.AgentInputReplyChanged{}},
-	})
+	if h.onAgentInputReplyChanged != nil {
+		h.onAgentInputReplyChanged(agentID)
+	}
 }
 
 // persistMessageWithTodoEvent stores one provider message and applies its extracted
@@ -3180,6 +3225,9 @@ func (h *OutputHandler) persistMessageWithTodoEvent(
 	}
 	if mutated {
 		h.enqueueTodoChange(agentID, items)
+		if h.onAgentStateChanged != nil {
+			h.onAgentStateChanged(agentID)
+		}
 	}
 	return result, nil
 }

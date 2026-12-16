@@ -1,12 +1,11 @@
 import { createSignal, untrack } from 'solid-js'
 
 /**
- * The workers whose watch stream this client lost.
+ * The workers whose private state stream this client lost.
  *
- * `useWatchEventsStreams` reports each change, and `useWorkspaceConnection`
- * writes it here. A reader of a tab combines this answer with the status that
- * the worker reported (see `terminalDisplayStatus`), so no tab holds a copy
- * that can outlive an outage.
+ * `useWorkerPrivateStreams` reports each change here. A reader of a tab
+ * combines this answer with the status that the worker reported (see
+ * `terminalDisplayStatus`), so no tab holds a copy that can outlive an outage.
  *
  * This is the view of THIS client. `~/lib/workerLiveness` holds the view of the
  * hub, from the worker list. The two can differ: a client can lose its stream

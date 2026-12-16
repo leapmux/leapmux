@@ -259,6 +259,8 @@ message UpdateUserSettingRequest {
   string partial_json = 2;
   // When supplied, require the authenticated account to match before writing.
   string expected_user_id = 3;
+  string client_id = 4;
+  uint64 client_seq = 5;
 }
 
 message UpdateUserSettingResponse {
@@ -269,6 +271,8 @@ message ResetUserSettingRequest {
   string key = 1;
   // When supplied, require the authenticated account to match before writing.
   string expected_user_id = 2;
+  string client_id = 3;
+  uint64 client_seq = 4;
 }
 
 message ResetUserSettingResponse {

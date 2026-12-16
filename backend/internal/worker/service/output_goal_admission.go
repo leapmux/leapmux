@@ -257,9 +257,7 @@ func (h *OutputHandler) commitGoalPreparation(admission *goalAdmission, prepared
 		}
 	}
 	if prepared.capabilities != nil {
-		// AgentAlive reads the Manager map only. It calls no provider or lifecycle lock.
-		// Project liveness under the goal mutex so an earlier read cannot publish after a later exit projection.
-		prepared.publication.goal = GoalChangedEvent(admission.agentID, h.GoalSnapshotFrom(goalColumnsOfRow(row)), *prepared.capabilities)
+		prepared.publication.goalChanged = true
 	}
 	h.enqueueGoalPublication(admission.agentID, prepared.publication)
 	return goalCommitted, goalFailure{}
@@ -274,17 +272,4 @@ func sameGoalPreparationInputs(left, right db.GetAgentGoalRow) bool {
 
 func sameGoalTime(left, right sqltime.SQLiteNullTime) bool {
 	return left.Valid == right.Valid && (!left.Valid || left.Time.Equal(right.Time))
-}
-
-// enqueueEvent admits typed immutable data under the existing root read lease.
-// The caller drains watchers after this method releases the lease.
-func (admission *goalAdmission) enqueueEvent(event *leapmuxv1.AgentEvent) bool {
-	mutation := admission.mutationMutex()
-	mutation.RLock()
-	defer mutation.RUnlock()
-	if !admission.currentLocked() {
-		return false
-	}
-	admission.h.watcher.EnqueueAgentEvent(admission.agentID, event)
-	return true
 }

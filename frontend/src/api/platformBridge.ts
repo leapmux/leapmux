@@ -67,7 +67,6 @@ import {
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import * as setup from '~/generated/proto/leapmux/v1/setup_pb'
 import { arrayBufferToBase64 } from '~/lib/base64'
-import { formatHlcWire } from '~/lib/crdt/hlc'
 import { trailingDebounce } from '~/lib/debounce'
 import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
@@ -903,7 +902,13 @@ function loadTauriNotification() {
 
 /** A positive 32-bit notification id, which is the range that the plugin takes. */
 function randomNotificationId(): number {
-  return (crypto.getRandomValues(new Uint32Array(1))[0]! % 0x7FFFFFFF) + 1
+  const buf = new Uint32Array(1)
+  let id = 0
+  while (id === 0) {
+    crypto.getRandomValues(buf)
+    id = buf[0]! & 0x7FFFFFFF
+  }
+  return id
 }
 
 function newNotificationClickRouter() {
@@ -2210,21 +2215,15 @@ export const platformBridge = {
   // The Go sidecar opens the user-events WebSocket on behalf of the
   // webview. Each attempt replaces the prior subscription so the Hub sends
   // a fresh bootstrap. The sidecar uses relayId to reject superseded opens.
-  // A resume cursor crosses IPC as a wire HLC string and an epoch string.
   async openUserEventsRelay(
     relayId: number,
     receiver: RelayReceiver,
     workspaceIds: string[] = [],
-    resume?: { hlc: { physical: bigint, logical: bigint, clientId: string }, epoch: bigint } | null,
+    opts?: { clientId?: string | null } | null,
   ): Promise<boolean> {
     return openRelay({ kind: 'userEvents', receiver }, relayId, {
       workspaceIds,
-      resumeHlc: resume
-        ? formatHlcWire(resume.hlc)
-        : null,
-      resumeEpoch: resume
-        ? resume.epoch.toString()
-        : null,
+      clientId: opts?.clientId || null,
     })
   },
   async closeUserEventsRelay(relayId: number): Promise<void> {

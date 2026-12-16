@@ -230,7 +230,7 @@ func runningSwitchFixture(t *testing.T, provider leapmuxv1.AgentProvider, setup 
 	starter.mu.Lock()
 	starter.launches = nil
 	starter.mu.Unlock()
-	registerAgentWatch(svc, w.channelID, "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, w)
+	registerAgentWatch(svc, w.channelID, "agent-1", w)
 
 	switchTo := func(model string) {
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
@@ -484,7 +484,18 @@ func TestUpdateAgentSettings_RunningModelSwitchBroadcastsTheObservedEffort(t *te
 				return optionids.GroupByID(groups, agent.OptionIDEffort).GetObservedValue()
 			}
 			assert.EventuallyWithT(t, func(c *assert.CollectT) {
-				changes := agentStatusChanges(t, w, "agent-1")
+				var changes []*leapmuxv1.AgentOptionGroupsChanged
+				for _, stream := range w.streamsSnapshot() {
+					var resp leapmuxv1.WatchEventsResponse
+					if proto.Unmarshal(stream.GetPayload(), &resp) != nil {
+						continue
+					}
+					if ae := resp.GetAgentEvent(); ae != nil && ae.GetAgentId() == "agent-1" {
+						if oc := ae.GetOptionGroupsChanged(); oc != nil {
+							changes = append(changes, oc)
+						}
+					}
+				}
 				if !assert.NotEmpty(c, changes) {
 					return
 				}

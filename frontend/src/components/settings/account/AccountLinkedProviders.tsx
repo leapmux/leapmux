@@ -5,7 +5,10 @@ import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { StatusLine } from '~/components/common/StatusLine'
 import { useAuth } from '~/context/AuthContext'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { storageAccountId } from '~/lib/browserStorage'
 import { elevationPrompting } from '~/lib/elevationPrompt'
+import { useAccountStateChanged } from '~/lib/sync/accountStateBus'
 import * as styles from './accountFields.css'
 import { createAccountAction } from './createAccountAction'
 import * as listStyles from './credentialList.css'
@@ -26,6 +29,12 @@ export const AccountLinkedProviders: Component = () => {
   const action = createAccountAction<string>()
 
   const providers = () => auth.user()?.oauthProviders ?? []
+
+  useAccountStateChanged(
+    [AccountStateDomain.CREDENTIALS],
+    () => auth.storageAccount?.() ?? storageAccountId(),
+    () => { void (auth.refreshProfile ?? auth.refreshUser)?.() },
+  )
 
   const detach = async (providerId: string) => {
     await action.run({

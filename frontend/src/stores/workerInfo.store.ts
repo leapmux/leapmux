@@ -9,6 +9,7 @@
  */
 
 import type { WorkerInfo } from '~/lib/workerInfoCache'
+import type { WorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
 import { batch, getOwner, onCleanup, untrack } from 'solid-js'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { workerSystem } from '~/api/workerRpc'
@@ -23,6 +24,7 @@ import { createInflightCache } from '~/lib/inflightCache'
 import { isSafeRecordKey, loadStringRecord, ownString, persistStringRecord, reactiveString } from '~/lib/persistedStringMap'
 import { shallowEqualExcept } from '~/lib/shallowEqual'
 import { clearWorkerInfo, getWorkerInfo, setWorkerInfo } from '~/lib/workerInfoCache'
+import { workerMetaSync } from '~/lib/workerMetaSync'
 
 /**
  * How long a cached snapshot stays "fresh enough" to skip the round trip
@@ -91,10 +93,12 @@ export interface WorkerInfoStore {
   /** Convenience: cached OS, or undefined. */
   getOs: (workerId: string) => string | undefined
   /**
-   * Apply a confirmed or live-broadcast Worker rename immediately across the
-   * reactive store, the sync Worker-name cache, and persisted WorkerInfo.
+   * Adopt an authoritative `WorkerIdentityState` name from the Worker's
+   * private event stream (bootstrap or live update) into `namesByWorker` and
+   * `infoByWorker`, advancing the mutation epoch so stale `GetWorkerSystemInfo`
+   * responses cannot clobber it.
    */
-  applyRenamed: (workerId: string, name: string) => void
+  applyIdentity: (workerId: string, name: string) => void
   /** Forget a deregistered Worker's cached name from the sync name map. */
   removeName: (workerId: string) => void
   /**
@@ -108,7 +112,10 @@ export interface WorkerInfoStore {
  * Build a fresh store instance with its own reactive `infoMap`. Use for
  * test isolation; production code reads {@link workerInfoStore} instead.
  */
-export function createWorkerInfoStore(): WorkerInfoStore {
+export function createWorkerInfoStore(opts?: {
+  metaSync?: WorkerMetaSyncRegistry
+}): WorkerInfoStore {
+  const metaSync = opts?.metaSync ?? workerMetaSync
   /**
    * Everything this store knows about a worker, keyed by id.
    *
@@ -316,8 +323,12 @@ export function createWorkerInfoStore(): WorkerInfoStore {
    */
   function workerInfo(workerId: string): WorkerInfo | null {
     const cached = snapshot(workerId)
-    if (cached)
+    if (cached) {
+      const pendingName = metaSync.pendingWorkerName(workerId)
+      if (pendingName !== undefined && cached.name !== pendingName)
+        return { ...cached, name: pendingName }
       return cached
+    }
     startPersistedRead(workerId)
     return null
   }
@@ -417,19 +428,22 @@ export function createWorkerInfoStore(): WorkerInfoStore {
     return effective
   }
 
-  function applyRenamed(workerId: string, name: string): void {
+  function applyIdentity(workerId: string, name: string): void {
     const trimmed = name.trim()
     if (!workerId || !trimmed)
       return
+    // Always advance the mutation epoch and clear any prior removal mark so an
+    // earlier in-flight `GetWorkerSystemInfo` RPC cannot overwrite an
+    // authoritative `WorkerIdentityState` even when the cached name already matches.
+    const myEpoch = bumpMutationEpoch(workerId)
+    removedEpochByWorker.delete(workerId)
     const existing = untrack(() => snapshot(workerId))
     const currentCached = ownString(unwrap(namesByWorker), workerId)
     if (existing && existing.name === trimmed && currentCached === trimmed)
       return
-    const myEpoch = bumpMutationEpoch(workerId)
-    removedEpochByWorker.delete(workerId)
     if (existing) {
-      // Preserve `existing.updatedAt` and `freshnessByWorker` so renaming does
-      // not mask stale non-name fields (`version`, `os`, `sshHostsEnabled`)
+      // Preserve `existing.updatedAt` and `freshnessByWorker` so identity updates
+      // do not mask stale non-name fields (`version`, `os`, `sshHostsEnabled`)
       // from refreshing on the normal TTL cadence.
       const updated: WorkerInfo = { ...existing, name: trimmed }
       batch(() => {
@@ -531,6 +545,9 @@ export function createWorkerInfoStore(): WorkerInfoStore {
     getName(workerId: string): string {
       if (!isSafeRecordKey(workerId))
         return ''
+      const pendingName = metaSync.pendingWorkerName(workerId)
+      if (pendingName)
+        return pendingName
       const infoRow = infoByWorker[workerId]
       const infoName = infoRow && typeof infoRow === 'object'
         ? infoRow.name
@@ -548,7 +565,7 @@ export function createWorkerInfoStore(): WorkerInfoStore {
     getOs(workerId: string): string | undefined {
       return store.workerInfo(workerId)?.os
     },
-    applyRenamed,
+    applyIdentity,
     removeName,
     pruneNames,
   }

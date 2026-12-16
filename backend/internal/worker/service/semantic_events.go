@@ -97,17 +97,17 @@ func (svc *Service) bindSemanticEvents() {
 	}
 }
 
-func (svc *Service) recordTerminalFact(tabID string, event *leapmuxv1.TerminalEvent) {
+func (svc *Service) recordTerminalFact(tabID string, input semanticevents.TerminalFactInput) {
 	tab := eventjournal.Tab{Type: leapmuxv1.TabType_TAB_TYPE_TERMINAL, ID: tabID}
 	if journal := svc.semanticEvents.journal.Load(); journal != nil && journal.OwnedBy(svc.RegisteredBy()) {
-		journal.Record(tab, semanticevents.TerminalFact(event))
+		journal.Record(tab, semanticevents.TerminalFact(input))
 	}
 }
 
-func (svc *Service) recordAgentFact(agentID string, event *leapmuxv1.AgentEvent) {
+func (svc *Service) recordAgentFact(agentID string, input semanticevents.AgentFactInput) {
 	tab := eventjournal.Tab{Type: leapmuxv1.TabType_TAB_TYPE_AGENT, ID: agentID}
 	if journal := svc.semanticEvents.journal.Load(); journal != nil && journal.OwnedBy(svc.RegisteredBy()) {
-		fact := semanticevents.AgentFact(event, func(claim string) []byte {
+		fact := semanticevents.AgentFact(input, func(claim string) []byte {
 			return journal.RequestInstance(agentID, claim)
 		})
 		journal.Record(tab, fact)

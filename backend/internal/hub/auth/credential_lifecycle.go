@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/hub/store"
 )
 
 // warnBlankRevocationTarget records that an eviction-lane call was skipped for
@@ -20,12 +20,18 @@ func warnBlankRevocationTarget(op string, attrs ...any) {
 	slog.Warn("revocation skipped: no user id", append([]any{"op", op}, attrs...)...)
 }
 
+func warnInvalidBearerTarget(op string, kind BearerKind, tokenID string, attrs ...any) {
+	base := []any{"op", op, "kind_valid", kind.IsValid(), "token_id_empty", tokenID == ""}
+	slog.Warn("bearer lifecycle effect skipped: invalid bearer target", append(base, attrs...)...)
+}
+
 // CredentialChannelCloser is the channel teardown surface required by
 // credential lifecycle effects. Implementations must preserve generation
-// selectivity for user-wide revocation.
+// selectivity for user-wide revocation and bearer policy narrowing.
 type CredentialChannelCloser interface {
 	CloseChannelsBySession(sessionID string) int
 	CloseChannelsByBearer(ref BearerRef) int
+	CloseChannelsByBearerPolicyGeneration(ref BearerRef, policyGeneration int64) int
 	CloseChannelsByUserRevocation(userID string, userAuthGeneration int64) int
 	// RestampSessionGeneration advances the recorded generation of a session's
 	// channels so a following user-wide revocation spares the surviving session.
@@ -310,110 +316,87 @@ func (e *CredentialLifecycleEffects) RevokeUserPreservingSession(userID, session
 	e.UserRevoked(userID, generation)
 }
 
-// BearerRescoped applies a grant change made OUTSIDE a rotation.
-//
-// It takes BOTH sets rather than the new one alone, so the caller cannot pick
-// the wrong effect: whether a change is a widening or a narrowing is a property
-// of the pair, and a method that took only `after` would make every caller
-// re-derive it, which is where the two would disagree.
-//
-// A WIDENING is cache-only: nothing already running exceeds the new grant.
-// A NARROWING is the full teardown, for the reason BearerRotated gives -- an
-// open Noise channel carries the scope set announced at its handshake, and the
-// Hub cannot renegotiate a session it cannot read, so closing it is the only
-// way to withdraw authority.
-//
-// The one write that narrows a stored grant today is the REFRESH leg, and it
-// goes through BearerRotated instead, which folds this effect into the
-// rotation so a narrowing refresh cannot leave channels running at the
-// withdrawn authority. An app registration's `scopes` edit reaches this method
-// through applyCeilingChange, which passes the grant NARROWED TO the ceiling
-// either side of the edit: the stored consent column is untouched, so
-// restoring the permission restores what the account already agreed to, and
-// only each credential's reachable set moves. This is the effect rule for any
-// write that moves one, kept beside the rotation it mirrors so the two cannot
-// answer differently.
-func (e *CredentialLifecycleEffects) BearerRescoped(kind BearerKind, tokenID string, before, after authscope.ScopeSet) {
-	e.BearerRescopedBatch(kind, []RescopeOp{{TokenID: tokenID, Before: before, After: after}})
-}
-
-// RescopeOp pairs one credential's row id with the grant either side of the
-// edit that moved it. Both sets, for the reason BearerRescoped states:
-// widening-versus-narrowing is a property of the pair.
-type RescopeOp struct {
-	TokenID string
-	Before  authscope.ScopeSet
-	After   authscope.ScopeSet
-}
-
-// BearerRescopedBatch applies ONE ceiling edit to every credential it moved,
-// with the widen-or-narrow decision stated once: the set is partitioned by the
-// same `after.Contains(before)` rule the single states, the cache-only rows
-// invalidate as one batch, and the narrowed rows take the full teardown as one
-// batch. An edit touching N credentials therefore costs the validation hot
-// path's mutex twice -- once per effect class -- rather than N times, and a
-// future edit to the partition rule lands here alone.
-func (e *CredentialLifecycleEffects) BearerRescopedBatch(kind BearerKind, ops []RescopeOp) {
-	if e == nil || !kind.IsValid() || len(ops) == 0 {
+// ApplyBearerEvents applies the in-process lifecycle effects for committed
+// bearer events returned by a store mutation. It groups events by kind (and by
+// PolicyGeneration for scope-narrowing events) so each effect class pays one
+// registry lock acquisition rather than one per credential. The bearer table is
+// derived from each event's kind so callers cannot mismatch kind and event.
+func (e *CredentialLifecycleEffects) ApplyBearerEvents(events []store.CredentialEvent) {
+	if e == nil || len(events) == 0 {
 		return
 	}
-	var cacheOnly, revoked []BearerRef
-	for _, op := range ops {
-		if op.TokenID == "" {
+	var (
+		apiRevokedIDs        []string
+		delegationRevokedIDs []string
+		apiPolicyIDs         []string
+		narrowedGens         []int64
+	)
+	narrowedByGen := make(map[int64][]string)
+	for _, ev := range events {
+		if ev.SubjectID == "" {
 			continue
 		}
-		ref := NewBearerRef(kind, op.TokenID)
-		if op.After.Contains(op.Before) {
-			cacheOnly = append(cacheOnly, ref)
-		} else {
-			revoked = append(revoked, ref)
+		switch ev.Kind {
+		case store.RevocationEventKindAPIToken:
+			apiRevokedIDs = append(apiRevokedIDs, ev.SubjectID)
+		case store.RevocationEventKindDelegationToken:
+			delegationRevokedIDs = append(delegationRevokedIDs, ev.SubjectID)
+		case store.RevocationEventKindAPITokenPolicy:
+			apiPolicyIDs = append(apiPolicyIDs, ev.SubjectID)
+		case store.RevocationEventKindAPITokenNarrowed:
+			if _, seen := narrowedByGen[ev.PolicyGeneration]; !seen {
+				narrowedGens = append(narrowedGens, ev.PolicyGeneration)
+			}
+			narrowedByGen[ev.PolicyGeneration] = append(narrowedByGen[ev.PolicyGeneration], ev.SubjectID)
+		default:
+			slog.Warn("ApplyBearerEvents skipped unsupported event kind",
+				"kind", ev.Kind, "subject_id", ev.SubjectID)
 		}
 	}
-	if e.contexts != nil {
-		if len(cacheOnly) > 0 {
-			e.contexts.InvalidateBearers(cacheOnly)
-		}
-		if len(revoked) > 0 {
-			e.contexts.EvictBearers(revoked)
-		}
+	if len(apiRevokedIDs) > 0 {
+		e.BearerRevokedBatch(BearerKindAPI, apiRevokedIDs)
 	}
-	if e.channels != nil {
-		for _, ref := range revoked {
-			e.channels.CloseChannelsByBearer(ref)
-		}
+	if len(delegationRevokedIDs) > 0 {
+		e.BearerRevokedBatch(BearerKindDelegation, delegationRevokedIDs)
+	}
+	for _, gen := range narrowedGens {
+		e.BearerPolicyNarrowedBatch(BearerKindAPI, narrowedByGen[gen], gen)
+	}
+	if len(apiPolicyIDs) > 0 {
+		e.BearerPolicyInvalidatedBatch(BearerKindAPI, apiPolicyIDs)
 	}
 }
 
-// BearerElevationPolicyChanged drops the cached UserInfo of one credential
-// after its APP's elevation_allowed flag moved.
+// BearerPolicyInvalidated drops the cached UserInfo for one bearer after an
+// app-level policy change (elevation_allowed toggled, or effective scope
+// ceiling widened) without canceling leases or closing open channels.
 //
-// The flag is read at VALIDATION -- loadBearer zeroes the credential's
-// elevation window when the app lacks it -- so turning it off is meant to
-// close every live window on the next request. That is only true if the next
-// request actually reaches loadBearer, and validateTokenCached holds the whole
-// UserInfo for 30 seconds. Without this call the property the column's own
-// comment states is off by up to that window, on exactly the write an owner
-// makes because they no longer trust the app.
+// Validation re-reads app policy on cache miss (loadBearer zeroes the
+// credential's elevation window when the app lacks elevation_allowed, and
+// intersects granted_scopes with the app ceiling), while validateTokenCached
+// caches UserInfo for 30 seconds. Dropping the cache makes the change take
+// effect on the next request rather than up to one cache TTL later.
 //
-// CACHE-ONLY in both directions, and that is the difference from
-// BearerRescoped. An elevation window controls Hub-side writes; it is not
-// announced into a Noise channel and no open channel carries it, so there is
-// nothing to tear down -- withdrawing it needs the next validation to read the
-// row, and nothing more.
-//
-// Its body coincides with BearerRotatedCacheOnly's today, and it is a separate
-// method rather than a call to it because the two answer different questions:
-// that one is the watcher's idempotent replay of a rotation, and a change to
-// either reason must not silently move the other.
-func (e *CredentialLifecycleEffects) BearerElevationPolicyChanged(kind BearerKind, tokenID string) {
-	e.BearerElevationPolicyChangedBatch(kind, []string{tokenID})
+// CACHE-ONLY in both cases: an elevation window controls Hub-side writes and
+// is never announced into a Noise channel, and a widened ceiling withdraws no
+// authority from already-open channels. Kept separate from
+// BearerRotatedCacheOnly because the two answer different domain events
+// (app policy change vs. refresh-rotation replay).
+func (e *CredentialLifecycleEffects) BearerPolicyInvalidated(kind BearerKind, tokenID string) {
+	if e == nil {
+		return
+	}
+	if !kind.IsValid() || tokenID == "" {
+		warnInvalidBearerTarget("BearerPolicyInvalidated", kind, tokenID)
+		return
+	}
+	e.BearerPolicyInvalidatedBatch(kind, []string{tokenID})
 }
 
-// BearerElevationPolicyChangedBatch is BearerElevationPolicyChanged for a SET
-// of rows, as one registry invalidation: one lock acquisition and one
-// generation bump for the whole flag change, instead of one lock cycle per
-// credential of the app whose flag moved.
-func (e *CredentialLifecycleEffects) BearerElevationPolicyChangedBatch(kind BearerKind, tokenIDs []string) {
+// BearerPolicyInvalidatedBatch drops the cached UserInfo for a batch of bearers
+// under one lock acquisition and one revocation-generation bump without
+// canceling leases or closing open channels.
+func (e *CredentialLifecycleEffects) BearerPolicyInvalidatedBatch(kind BearerKind, tokenIDs []string) {
 	if e == nil || !kind.IsValid() || len(tokenIDs) == 0 {
 		return
 	}
@@ -426,6 +409,45 @@ func (e *CredentialLifecycleEffects) BearerElevationPolicyChangedBatch(kind Bear
 	}
 	if len(refs) > 0 && e.contexts != nil {
 		e.contexts.InvalidateBearers(refs)
+	}
+}
+
+// BearerPolicyNarrowed applies a policy-generation-selective scope narrowing
+// replay for one bearer, sparing holders that already observe policyGeneration.
+func (e *CredentialLifecycleEffects) BearerPolicyNarrowed(kind BearerKind, tokenID string, policyGeneration int64) {
+	if e == nil {
+		return
+	}
+	if !kind.IsValid() || tokenID == "" {
+		warnInvalidBearerTarget("BearerPolicyNarrowed", kind, tokenID, "policy_generation", policyGeneration)
+		return
+	}
+	e.BearerPolicyNarrowedBatch(kind, []string{tokenID}, policyGeneration)
+}
+
+// BearerPolicyNarrowedBatch applies a policy-generation-selective scope
+// narrowing replay to a batch of bearers at the same policyGeneration.
+func (e *CredentialLifecycleEffects) BearerPolicyNarrowedBatch(kind BearerKind, tokenIDs []string, policyGeneration int64) {
+	if e == nil || !kind.IsValid() || len(tokenIDs) == 0 {
+		return
+	}
+	refs := make([]BearerRef, 0, len(tokenIDs))
+	for _, tokenID := range tokenIDs {
+		if tokenID == "" {
+			continue
+		}
+		refs = append(refs, NewBearerRef(kind, tokenID))
+	}
+	if len(refs) == 0 {
+		return
+	}
+	if e.contexts != nil {
+		e.contexts.EvictBearersAtPolicyGeneration(refs, policyGeneration)
+	}
+	if e.channels != nil {
+		for _, ref := range refs {
+			e.channels.CloseChannelsByBearerPolicyGeneration(ref, policyGeneration)
+		}
 	}
 }
 

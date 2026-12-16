@@ -12,6 +12,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
 // fakeRevStore is a store.Store whose only exercised method is
@@ -612,15 +613,29 @@ func TestApplyEventDispatchesUserInfo(t *testing.T) {
 	})
 }
 
-// recordingCloser records the sessions a teardown closed, so a test can
-// assert that applyEvent DISPATCHED rather than only that it did not panic.
-type recordingCloser struct{ sessions []string }
+// recordingCloser records the sessions and bearers a teardown closed, so a
+// test can assert that applyEvent DISPATCHED rather than only that it did not
+// panic.
+type recordingCloser struct {
+	sessions        []string
+	bearers         []auth.BearerRef
+	narrowedBearers []auth.BearerRef
+	narrowedGens    []int64
+}
 
 func (c *recordingCloser) CloseChannelsBySession(sessionID string) int {
 	c.sessions = append(c.sessions, sessionID)
 	return 0
 }
-func (*recordingCloser) CloseChannelsByBearer(auth.BearerRef) int        { return 0 }
+func (c *recordingCloser) CloseChannelsByBearer(ref auth.BearerRef) int {
+	c.bearers = append(c.bearers, ref)
+	return 0
+}
+func (c *recordingCloser) CloseChannelsByBearerPolicyGeneration(ref auth.BearerRef, policyGen int64) int {
+	c.narrowedBearers = append(c.narrowedBearers, ref)
+	c.narrowedGens = append(c.narrowedGens, policyGen)
+	return 0
+}
 func (*recordingCloser) CloseChannelsByUserRevocation(string, int64) int { return 0 }
 func (*recordingCloser) RestampSessionGeneration(string, int64)          {}
 
@@ -655,10 +670,11 @@ func TestApplyEventClosesStreamsForBothSessionKinds(t *testing.T) {
 // applyEvent's unlocked window.
 type panickingCloser struct{}
 
-func (panickingCloser) CloseChannelsBySession(string) int               { panic("boom in teardown") }
-func (panickingCloser) CloseChannelsByBearer(auth.BearerRef) int        { return 0 }
-func (panickingCloser) CloseChannelsByUserRevocation(string, int64) int { return 0 }
-func (panickingCloser) RestampSessionGeneration(string, int64)          {}
+func (panickingCloser) CloseChannelsBySession(string) int                               { panic("boom in teardown") }
+func (panickingCloser) CloseChannelsByBearer(auth.BearerRef) int                        { return 0 }
+func (panickingCloser) CloseChannelsByBearerPolicyGeneration(auth.BearerRef, int64) int { return 0 }
+func (panickingCloser) CloseChannelsByUserRevocation(string, int64) int                 { return 0 }
+func (panickingCloser) RestampSessionGeneration(string, int64)                          {}
 
 type blockingCloser struct {
 	started chan struct{}
@@ -671,9 +687,10 @@ func (c *blockingCloser) CloseChannelsBySession(string) int {
 	return 1
 }
 
-func (*blockingCloser) CloseChannelsByBearer(auth.BearerRef) int        { return 0 }
-func (*blockingCloser) CloseChannelsByUserRevocation(string, int64) int { return 0 }
-func (*blockingCloser) RestampSessionGeneration(string, int64)          {}
+func (*blockingCloser) CloseChannelsByBearer(auth.BearerRef) int                        { return 0 }
+func (*blockingCloser) CloseChannelsByBearerPolicyGeneration(auth.BearerRef, int64) int { return 0 }
+func (*blockingCloser) CloseChannelsByUserRevocation(string, int64) int                 { return 0 }
+func (*blockingCloser) RestampSessionGeneration(string, int64)                          {}
 
 type singleSessionEventStore struct {
 	store.RevocationEventStore
@@ -849,4 +866,101 @@ func TestLeaseReleaseContextSurvivesDeadlineElapsingMidCheck(t *testing.T) {
 	remaining := time.Until(deadline)
 	assert.Greater(t, remaining, leaseReleaseTimeout/2,
 		"an elapsed caller deadline is excluded from the cap; the release gets the full budget")
+}
+
+func TestApplyEventAPITokenPolicyDropsCacheWithoutClosingChannels(t *testing.T) {
+	t.Parallel()
+	_, contexts := auth.NewInterceptor(auth.InterceptorOptions{ServingCtx: t.Context()})
+	t.Cleanup(contexts.Stop)
+	closer := &recordingCloser{}
+	w := &Watcher{
+		lifecycle: auth.NewCredentialLifecycleEffects(contexts, closer, nil),
+	}
+	w.applyEvent(store.PublishedRevocationEvent{
+		Seq: 1,
+		Event: store.RevocationEvent{
+			ID:        "evt-policy",
+			Kind:      store.RevocationEventKindAPITokenPolicy,
+			SubjectID: "tok-policy",
+			UserID:    "user-1",
+		},
+	})
+	assert.Empty(t, closer.bearers, "API token policy invalidation must not close open channels")
+	assert.Empty(t, closer.narrowedBearers, "API token policy invalidation must not trigger narrowing teardown")
+
+	// Apply a narrowed event and verify policy-generation-selective dispatch.
+	w.applyEvent(store.PublishedRevocationEvent{
+		Seq: 2,
+		Event: store.RevocationEvent{
+			ID:               "evt-narrowed",
+			Kind:             store.RevocationEventKindAPITokenNarrowed,
+			SubjectID:        "tok-narrow",
+			UserID:           "user-1",
+			PolicyGeneration: 3,
+		},
+	})
+	assert.Empty(t, closer.bearers, "API token narrowing must use policy-generation-selective closer")
+	assert.Equal(t, []auth.BearerRef{auth.NewBearerRef(auth.BearerKindAPI, "tok-narrow")}, closer.narrowedBearers)
+	assert.Equal(t, []int64{3}, closer.narrowedGens)
+}
+
+func TestConsumePageLockedBatchesContiguousPolicyAndNarrowedEvents(t *testing.T) {
+	t.Parallel()
+	_, contexts := auth.NewInterceptor(auth.InterceptorOptions{ServingCtx: t.Context()})
+	t.Cleanup(contexts.Stop)
+	closer := &recordingCloser{}
+	events := []store.PublishedRevocationEvent{
+		{Seq: 1, Event: store.RevocationEvent{ID: "p1", Kind: store.RevocationEventKindAPITokenPolicy, SubjectID: "tok-p1", UserID: "u-1"}},
+		{Seq: 2, Event: store.RevocationEvent{ID: "p2", Kind: store.RevocationEventKindAPITokenPolicy, SubjectID: "tok-p2", UserID: "u-1"}},
+		{Seq: 3, Event: store.RevocationEvent{ID: "n1", Kind: store.RevocationEventKindAPITokenNarrowed, SubjectID: "tok-n1", UserID: "u-1", PolicyGeneration: 2}},
+		{Seq: 4, Event: store.RevocationEvent{ID: "n2", Kind: store.RevocationEventKindAPITokenNarrowed, SubjectID: "tok-n2", UserID: "u-1", PolicyGeneration: 2}},
+		{Seq: 5, Event: store.RevocationEvent{ID: "n3", Kind: store.RevocationEventKindAPITokenNarrowed, SubjectID: "tok-n3", UserID: "u-1", PolicyGeneration: 3}},
+	}
+	rev := &deadlineCapturingEvents{pages: [][]store.PublishedRevocationEvent{events}}
+	w := attachLease(&Watcher{
+		store:     fakeRevStore{rev: rev},
+		lifecycle: auth.NewCredentialLifecycleEffects(contexts, closer, nil),
+	}, "holder-batch", time.Hour)
+	w.lease.seeded = true
+	w.lease.leaseExpiresAt = time.Now().Add(time.Hour)
+
+	// Register pre-narrowing and post-narrowing leases across tokens to verify
+	// contiguous same-generation narrowing batches and splits cleanly when the
+	// policy generation changes.
+	oldCtx1, cancelOld1 := context.WithCancel(context.Background())
+	_, _ = contexts.RegisterAuthenticatedLease(context.Background(), &auth.UserInfo{
+		ID: userid.MustNew("u-1"), Credential: auth.APICredential("tok-n1"), ClientPolicyGeneration: 1,
+	}, cancelOld1)
+	oldCtx2, cancelOld2 := context.WithCancel(context.Background())
+	_, _ = contexts.RegisterAuthenticatedLease(context.Background(), &auth.UserInfo{
+		ID: userid.MustNew("u-1"), Credential: auth.APICredential("tok-n2"), ClientPolicyGeneration: 1,
+	}, cancelOld2)
+	newCtx2, cancelNew2 := context.WithCancel(context.Background())
+	relNew2, _ := contexts.RegisterAuthenticatedLease(context.Background(), &auth.UserInfo{
+		ID: userid.MustNew("u-1"), Credential: auth.APICredential("tok-n2"), ClientPolicyGeneration: 2,
+	}, cancelNew2)
+	t.Cleanup(relNew2)
+	oldCtx3, cancelOld3 := context.WithCancel(context.Background())
+	_, _ = contexts.RegisterAuthenticatedLease(context.Background(), &auth.UserInfo{
+		ID: userid.MustNew("u-1"), Credential: auth.APICredential("tok-n3"), ClientPolicyGeneration: 2,
+	}, cancelOld3)
+
+	require.NoError(t, w.lease.mu.Lock(context.Background()))
+	defer w.lease.mu.Unlock()
+	applied, drained, err := w.consumePageLocked(context.Background(), 10)
+	require.NoError(t, err)
+	assert.Equal(t, int32(5), applied)
+	assert.True(t, drained)
+	assert.Equal(t, int64(5), w.lease.lastSeq)
+	assert.Empty(t, closer.bearers)
+	assert.Equal(t, []auth.BearerRef{
+		auth.NewBearerRef(auth.BearerKindAPI, "tok-n1"),
+		auth.NewBearerRef(auth.BearerKindAPI, "tok-n2"),
+		auth.NewBearerRef(auth.BearerKindAPI, "tok-n3"),
+	}, closer.narrowedBearers)
+	assert.Equal(t, []int64{2, 2, 3}, closer.narrowedGens)
+	assert.ErrorIs(t, oldCtx1.Err(), context.Canceled)
+	assert.ErrorIs(t, oldCtx2.Err(), context.Canceled)
+	assert.NoError(t, newCtx2.Err(), "post-narrowing lease at gen 2 must survive gen-2 narrowing batch")
+	assert.ErrorIs(t, oldCtx3.Err(), context.Canceled, "gen-2 lease must be canceled by gen-3 narrowing")
 }

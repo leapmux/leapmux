@@ -12,7 +12,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 )
 
 // The busy-tab guard, shared by `tab close` and the `tile` verbs that tombstone
@@ -258,7 +257,7 @@ func inspectTabsBusy(call workerCaller, tabs []tabRef) ([]tabBusyReason, error) 
 // inspectTabsBusyOnChannel runs the busy probe for tabs over an already-open
 // Worker channel w. ListAgents and InspectTerminalProcesses run concurrently
 // when tabs include both agents and terminals.
-func inspectTabsBusyOnChannel(ctx context.Context, w workerCall, tabs []crdt.TabRef) (busy []tabBusyReason, probeErr error) {
+func inspectTabsBusyOnChannel(ctx context.Context, w workerCall, tabs []layoutTabRef) (busy []tabBusyReason, probeErr error) {
 	if len(tabs) == 0 {
 		return nil, nil
 	}
@@ -292,13 +291,13 @@ type tabRef struct {
 }
 
 // groupTabsByWorker groups tabs by their hosting Worker in first-seen order.
-// Tabs whose CRDT record carries no worker_id are returned in workerless so
+// Tabs whose layout record carries no worker_id are returned in workerless so
 // callers can record probe errors without aborting inspection of the rest.
-func groupTabsByWorker(tabs []crdt.TabRef, state *leapmuxv1.UserMaterialized) (byWorker map[string][]crdt.TabRef, order []string, workerless []crdt.TabRef) {
-	byWorker = make(map[string][]crdt.TabRef)
-	stateTabs := state.GetTabs()
+func groupTabsByWorker(tabs []layoutTabRef, state *layoutSnapshot) (byWorker map[string][]layoutTabRef, order []string, workerless []layoutTabRef) {
+	byWorker = make(map[string][]layoutTabRef)
+	stateTabs := state.Tabs
 	for _, t := range tabs {
-		workerID := stateTabs[t.TabID].GetWorkerId().GetValue()
+		workerID := stateTabs[t.TabID].GetWorkerId()
 		if workerID == "" {
 			workerless = append(workerless, t)
 			continue

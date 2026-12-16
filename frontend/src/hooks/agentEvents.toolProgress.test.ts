@@ -5,12 +5,12 @@ import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { AgentChatMessageSchema, AgentProvider, ContentCompression, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
-import { applyNotificationMetadata, dropFinishedToolProgress, handleAgentInactive, handleAgentMessage, handleAgentSessionInfo, handleControlRequest, handleResultDivider, wireRunningToolToUpdate } from '~/hooks/agentEvents'
+import { applyNotificationMetadata, dropFinishedToolProgress, handleAgentInactive, handleAgentMessage, handleAgentSessionInfo, handleResultDivider, wireRunningToolToUpdate } from '~/hooks/agentEvents'
 import { parseMessageContent } from '~/lib/messageParser'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import '~/components/chat/providers'
 
@@ -308,7 +308,7 @@ describe('handleAgentSessionInfo running_tool', () => {
   // The handler consumes it without creating a transcript row.
   it('never adds the payload to the message window', () => {
     createRoot((dispose) => {
-      installTestBridge({ workspaceId: 'tool-progress-messages' })
+      installTestLayoutBridge({ workspaceId: 'tool-progress-messages' })
       const s = {
         ...stores(),
         ...createTestTabStores('tool-progress-messages'),
@@ -507,7 +507,7 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
 
   /** Supply the stores that each boundary handler requires, with two spans that run. */
   function boundaryStores() {
-    const harness = installTestBridge({ workspaceId: WS })
+    const harness = installTestLayoutBridge({ workspaceId: WS })
     void harness
     const tabs = createTestTabStores(WS)
     const chatStore = createChatStore()
@@ -686,7 +686,7 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
         agentProvider: AgentProvider.REASONIX,
         payload: new TextEncoder().encode(JSON.stringify({ method: 'x' })),
       } as unknown as AgentControlRequest
-      handleControlRequest('a1', req, 'live', s)
+      s.controlStore.reconcileAgentControls('a1', [req])
       expect(s.controlStore.getRequests('a1')[0]?.agentProvider).toBe(AgentProvider.REASONIX)
       expect(running(s.chatStore)).toHaveLength(2)
       expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.elapsedSeconds).toBe(30)

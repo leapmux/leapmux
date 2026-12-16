@@ -39,7 +39,7 @@ func TestCreationCancellation_ReplaysPendingRemoveResult(t *testing.T) {
 		close(entered)
 		select {
 		case <-release:
-			return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, Message: "Tab creation was canceled."}}}, nil
+			return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, Message: "Tab creation was canceled."}}}, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
@@ -240,8 +240,8 @@ func TestCreationCancellation_OrdersPayloadRegistrationBeforeRevocation(t *testi
 			t.Parallel()
 			svc, dispatcher, _ := setupTestService(t)
 			ctx := creationOutcomeContext(t)
-			events := make(chan *leapmuxv1.WorkerPrivateEvent, 4)
-			svc.PrivateEvents.subscribers["user-1"] = map[string]privateEventSubscriber{"ordering": testPrivateEventSubscriber(t, events)}
+			owner := userid.MustNew("user-1")
+			events := subscribeTestPrivateEvents(t, svc.PrivateEvents, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS)
 			persisted, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			finish := sync.OnceFunc(func() { close(release) })
 			defer func() { finish(); svc.creations.stop(); <-done }()
@@ -260,6 +260,8 @@ func TestCreationCancellation_OrdersPayloadRegistrationBeforeRevocation(t *testi
 			case <-ctx.Done():
 				t.Fatal("creation did not persist its payload")
 			}
+			firstEvt := testutil.Receive(t, events, "registration event before cancellation")
+			assert.NotNil(t, firstEvt.GetStateUpdate().GetTabPayloadRegistered(), "registration must precede cancellation revocation")
 			closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{
 				Tab:            &leapmuxv1.TabIdent{TabType: kind, TabId: "payload-order"},
 				WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
@@ -271,17 +273,11 @@ func TestCreationCancellation_OrdersPayloadRegistrationBeforeRevocation(t *testi
 				t.Fatal("creation did not finish after cancellation")
 			}
 			require.Len(t, registration.rejections(), 1)
-			// The close also publishes its outcome. Only the payload events
-			// state the order under test.
-			var payloadEvents []*leapmuxv1.WorkerPrivateEvent
-			for len(events) > 0 {
-				if event := <-events; event.GetTabCloseFinished() == nil {
-					payloadEvents = append(payloadEvents, event)
-				}
-			}
-			require.Len(t, payloadEvents, 2)
-			assert.NotNil(t, payloadEvents[0].GetTabPayloadRegistered(), "registration must precede cancellation revocation")
-			assert.NotNil(t, payloadEvents[1].GetTabPayloadRevoked(), "revocation must be the final payload event")
+			secondEvt := testutil.Receive(t, events, "revocation event after cancellation")
+			assert.NotNil(t, secondEvt.GetStateUpdate().GetTabPayloadRevoked(), "revocation must be the final payload event")
+			svc.PrivateEvents.PublishTabPayloadRevoked(owner, "sentinel", kind)
+			sentinelEvt := testutil.Receive(t, events, "sentinel payload event")
+			assert.Equal(t, "sentinel", sentinelEvt.GetStateUpdate().GetTabPayloadRevoked().GetTabId(), "no further payload event may follow revocation")
 			_, err := svc.TabPayloads.Get(ctx, "user-1", "payload-order")
 			require.ErrorIs(t, err, ErrTabPayloadNotFound)
 		})
@@ -298,7 +294,7 @@ func TestCreationCancellation_RejectsImageWorktreeRemoval(t *testing.T) {
 		close(entered)
 		select {
 		case <-release:
-			return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN, Message: "canceled"}}}, nil
+			return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, Message: "canceled"}}}, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}

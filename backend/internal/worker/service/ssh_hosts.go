@@ -431,7 +431,7 @@ func (svc *Service) publishSshHosts(ctx context.Context, owner userid.UserID) {
 // for WatchWorkerPrivateEvents when SshEnabled is true. Returns nil when SSH is
 // disabled or when SQLite read fails so a transient DB error never wipes client
 // state with an empty list.
-func (svc *Service) snapshotSshHostsForPrivateEvents(ctx context.Context, owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+func (svc *Service) snapshotSshHostsForPrivateEvents(ctx context.Context, owner userid.UserID) []*leapmuxv1.WorkerStateUpdate {
 	if !svc.SshEnabled || svc.Queries == nil {
 		return nil
 	}
@@ -444,7 +444,7 @@ func (svc *Service) snapshotSshHostsForPrivateEvents(ctx context.Context, owner 
 		}
 		return nil
 	}
-	return []*leapmuxv1.WorkerPrivateEvent{sshHostsChangedEvent(hosts)}
+	return []*leapmuxv1.WorkerStateUpdate{sshHostsChangedUpdate(hosts)}
 }
 
 func (svc *Service) loadCachedSshHosts(ctx context.Context, owner userid.UserID, hubScope string) ([]sshHostCacheEntry, error) {

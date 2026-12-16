@@ -178,12 +178,15 @@ func TestTabPayload_RevokeRemovesAndEmits(t *testing.T) {
 	// nobody and the wait below reports an event the bus never had to send.
 	subscribed := make(chan struct{})
 	go func() {
-		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"), nil,
-			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"), PrivateSubscribeOptions{},
+			func(context.Context, userid.UserID) PrivateSnapshotResult {
 				close(subscribed)
-				return nil
+				return PrivateSnapshotResult{}
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					return nil
+				}
 				got <- evt
 				return nil
 			})
@@ -194,8 +197,8 @@ func TestTabPayload_RevokeRemovesAndEmits(t *testing.T) {
 
 	select {
 	case evt := <-got:
-		require.NotNil(t, evt.GetTabPayloadRevoked(), "expected TabPayloadRevoked")
-		assert.Equal(t, "t1", evt.GetTabPayloadRevoked().GetTabId())
+		require.NotNil(t, evt.GetStateUpdate().GetTabPayloadRevoked(), "expected TabPayloadRevoked")
+		assert.Equal(t, "t1", evt.GetStateUpdate().GetTabPayloadRevoked().GetTabId())
 	case <-time.After(30 * time.Second):
 		t.Fatal("revoke did not produce a private event")
 	}
@@ -268,16 +271,20 @@ func TestTabPayload_SnapshotAndSubscribe_RaceFreeBootstrap(t *testing.T) {
 	// could instead beat the registration and be lost outright.
 	subscribed := make(chan struct{})
 	go func() {
-		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"), nil,
-			func(_ context.Context, owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"), PrivateSubscribeOptions{},
+			func(_ context.Context, owner userid.UserID) PrivateSnapshotResult {
+				vers := bus.SnapshotDomainVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS)
 				close(subscribed)
 				snap, err := store.SnapshotForOwner(subCtx, owner)
 				if err != nil {
-					return nil
+					return PrivateSnapshotResult{Versions: vers}
 				}
-				return snap
+				return PrivateSnapshotResult{Updates: snap, Versions: vers}
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					return nil
+				}
 				got <- evt
 				return nil
 			})
@@ -301,8 +308,8 @@ func TestTabPayload_SnapshotAndSubscribe_RaceFreeBootstrap(t *testing.T) {
 		}
 	}
 	// The first event must be the bootstrap row (tBootstrap).
-	assert.Equal(t, "tBootstrap", collected[0].GetTabPayloadRegistered().GetTabId())
-	assert.Equal(t, "tLive", collected[1].GetTabPayloadRegistered().GetTabId())
+	assert.Equal(t, "tBootstrap", collected[0].GetStateUpdate().GetTabPayloadRegistered().GetTabId())
+	assert.Equal(t, "tLive", collected[1].GetStateUpdate().GetTabPayloadRegistered().GetTabId())
 }
 
 func TestTabPayload_RegisterRequiresAllFields(t *testing.T) {

@@ -164,18 +164,19 @@ const userKey contextKey = iota
 // validateRow (a bearer) each state their own answer, and a fourth producer
 // cannot inherit one by accident.
 type UserInfo struct {
-	ID                  userid.UserID
-	Username            string
-	IsAdmin             bool
-	Email               string
-	EmailVerified       bool
-	Credential          CredentialIdentity
-	Scopes              authscope.ScopeSet
-	AuthenticatedAt     time.Time
-	CredentialExpiresAt CredentialDeadline
-	Elevation           Elevation
-	UserAuthGeneration  int64
-	AuthGeneration      uint64
+	ID                     userid.UserID
+	Username               string
+	IsAdmin                bool
+	Email                  string
+	EmailVerified          bool
+	Credential             CredentialIdentity
+	Scopes                 authscope.ScopeSet
+	AuthenticatedAt        time.Time
+	CredentialExpiresAt    CredentialDeadline
+	Elevation              Elevation
+	UserAuthGeneration     int64
+	ClientPolicyGeneration int64
+	AuthGeneration         uint64
 	// Solo marks solo mode's synthetic user. LoadSoloUser is the only
 	// producer; every authenticated path leaves it false.
 	Solo bool
@@ -518,11 +519,12 @@ func CreateSessionAt(ctx context.Context, st store.Store, hasher SecretHasher, u
 	now = now.UTC()
 	expiresAt := sessionExpiry(now, options.Lifetime)
 	params := store.CreateSessionParams{
-		ID:         sessionID,
-		SecretHash: hasher.Hash(secret),
-		UserID:     userID,
-		ExpiresAt:  expiresAt,
-		IPAddress:  peer.ClientIP(ctx),
+		ID:           sessionID,
+		SecretHash:   hasher.Hash(secret),
+		UserID:       userID,
+		LastActiveAt: now,
+		ExpiresAt:    expiresAt,
+		IPAddress:    peer.ClientIP(ctx),
 	}
 	var elevation Elevation
 	if options.Proof == SignInProvedFactor || options.Proof == SignInProvedFactorWithFullWindow {

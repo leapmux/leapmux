@@ -7,7 +7,6 @@ import (
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/userid"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -349,118 +348,127 @@ func (s *Suite) testCleanupBoundaries(t *testing.T) {
 		})
 	})
 
-	t.Run("lifecycle outbox consumed-before sweep is millisecond-exact", func(t *testing.T) {
+	t.Run("stale codeless pending email sweep is millisecond-exact", func(t *testing.T) {
 		st := s.NewStore(t)
-		user := SeedUser(t, st, "boundary-outbox-user")
 		cutoff := boundaryCutoff()
 
-		insert := func() int64 {
-			require.NoError(t, st.LifecycleOutbox().Insert(ctx, store.InsertLifecycleOutboxParams{
-				UserID:  userid.MustNew(user.ID),
-				OpType:  leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE,
-				Payload: []byte("payload"),
-			}))
-			pending, err := st.LifecycleOutbox().ListPending(ctx, store.ListPendingLifecycleOutboxParams{
-				UserID: userid.MustNew(user.ID),
-				Limit:  100,
-			})
-			require.NoError(t, err)
-			require.NotEmpty(t, pending)
-			return pending[len(pending)-1].ID
-		}
-		for _, consumedAt := range []time.Time{
+		for i, clearedAt := range []time.Time{
 			cutoff.Add(-time.Millisecond), cutoff, cutoff.Add(time.Millisecond),
 		} {
-			require.NoError(t, st.LifecycleOutbox().MarkConsumed(ctx, store.MarkLifecycleOutboxConsumedParams{
-				ID:         insert(),
-				ConsumedAt: consumedAt,
+			user := SeedUser(t, st, "boundary-codeless-email-user-"+string(rune('a'+i)))
+			expiry := cutoff.Add(time.Hour)
+			minted, err := st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
+				ID:                      user.ID,
+				PendingEmail:            user.Username + "@example.com",
+				PendingEmailToken:       "TOKEN2",
+				PendingEmailExpiresAt:   &expiry,
+				PendingEmailUnblockedAt: clearedAt.Add(time.Minute),
+				Now:                     clearedAt,
+			})
+			mustSetPendingEmail(t, minted, err)
+			require.NoError(t, st.Users().ClearPendingEmailCode(ctx, store.ClearPendingEmailCodeParams{
+				ID:          user.ID,
+				UnblockedAt: time.Time{},
+				Now:         clearedAt,
 			}))
 		}
-		// Unconsumed rows must survive any cutoff (consumed_at IS NOT NULL filter).
-		unconsumedID := insert()
 
 		assertBoundarySweep(t, cutoff, func(c time.Time) (int64, error) {
-			return st.LifecycleOutbox().DeleteConsumedBefore(ctx, c)
+			return st.Cleanup().ClearStalePendingEmails(ctx, c)
 		})
-		pending, err := st.LifecycleOutbox().ListPending(ctx, store.ListPendingLifecycleOutboxParams{UserID: userid.MustNew(user.ID), Limit: 100})
-		require.NoError(t, err)
-		require.Len(t, pending, 1)
-		assert.Equal(t, unconsumedID, pending[0].ID)
 	})
 
-	t.Run("recent batch id expiry sweep is millisecond-exact", func(t *testing.T) {
+	t.Run("command receipt expiry sweep is millisecond-exact", func(t *testing.T) {
 		st := s.NewStore(t)
-		user := SeedUser(t, st, "boundary-user")
+		user := SeedUser(t, st, "boundary-receipt-user")
+		uid := userid.MustNew(user.ID)
 		cutoff := boundaryCutoff()
 
-		insert := func(batchID string, expiresAt time.Time) {
-			require.NoError(t, st.UserRecentBatchIDs().Insert(ctx, store.InsertUserRecentBatchIDParams{
-				UserID:              userid.MustNew(user.ID),
-				BatchID:             batchID,
-				BodyHash:            []byte("hash"),
-				PrincipalID:         user.ID,
-				CanonicalPhysicalMs: 1,
-				CanonicalLogical:    1,
-				OpCount:             1,
-				Epoch:               1,
-				ExpiresAt:           expiresAt,
+		insert := func(key string, expiresAt time.Time) {
+			require.NoError(t, st.CommandReceipts().InsertCommandReceipt(ctx, store.InsertCommandReceiptParams{
+				UserID:          uid,
+				IdempotencyKey:  key,
+				PrincipalID:     user.ID,
+				RequestHash:     FixtureSecretHash(key),
+				ResponsePayload: []byte("resp-" + key),
+				ExpiresAt:       expiresAt,
 			}))
 		}
-		insert("batch-expired", cutoff.Add(-time.Millisecond))
-		insert("batch-at-cutoff", cutoff)
-		insert("batch-live", cutoff.Add(time.Millisecond))
+		insert("receipt-expired", cutoff.Add(-time.Millisecond))
+		insert("receipt-at-cutoff", cutoff)
+		insert("receipt-live", cutoff.Add(time.Millisecond))
 
-		deleted, err := st.UserRecentBatchIDs().DeleteExpired(ctx, userid.MustNew(user.ID), cutoff, 2)
+		deleted, err := st.Cleanup().DeleteExpiredCommandReceipts(ctx, cutoff)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, deleted)
 
-		_, err = st.UserRecentBatchIDs().Get(ctx, userid.MustNew(user.ID), "batch-expired")
+		_, err = st.CommandReceipts().GetCommandReceipt(ctx, uid, "receipt-expired")
 		assert.ErrorIs(t, err, store.ErrNotFound)
-		for _, keep := range []string{"batch-at-cutoff", "batch-live"} {
-			_, err := st.UserRecentBatchIDs().Get(ctx, userid.MustNew(user.ID), keep)
+		for _, keep := range []string{"receipt-at-cutoff", "receipt-live"} {
+			_, err := st.CommandReceipts().GetCommandReceipt(ctx, uid, keep)
 			assert.NoError(t, err)
 		}
 	})
 
-	t.Run("dedup cleanup preserves accepted epochs and other owners", func(t *testing.T) {
+	t.Run("altcha salt expiry sweep is millisecond-exact", func(t *testing.T) {
 		st := s.NewStore(t)
-		owner := userid.MustNew(SeedUser(t, st, "dedup-owner").ID)
-		other := userid.MustNew(SeedUser(t, st, "dedup-other").ID)
 		cutoff := boundaryCutoff()
-		rows := []struct {
-			owner     userid.UserID
-			id        string
-			epoch     int64
+
+		for _, tc := range []struct {
+			salt      string
 			expiresAt time.Time
-			deleted   bool
 		}{
-			{owner, "old-expired", 1, cutoff.Add(-time.Millisecond), true},
-			{owner, "previous-expired", 2, cutoff.Add(-time.Millisecond), false},
-			{owner, "current-expired", 3, cutoff.Add(-time.Millisecond), false},
-			{owner, "old-at-cutoff", 1, cutoff, false},
-			{owner, "old-live", 1, cutoff.Add(time.Millisecond), false},
-			{other, "old-expired", 1, cutoff.Add(-time.Millisecond), false},
+			{"salt-before", cutoff.Add(-time.Millisecond)},
+			{"salt-at", cutoff},
+			{"salt-after", cutoff.Add(time.Millisecond)},
+		} {
+			n, err := st.AltchaSalts().ConsumeAltchaSalt(ctx, store.ConsumeAltchaSaltParams{
+				Salt:      tc.salt,
+				ExpiresAt: tc.expiresAt,
+			})
+			require.NoError(t, err)
+			require.EqualValues(t, 1, n)
 		}
-		for _, row := range rows {
-			require.NoError(t, st.UserRecentBatchIDs().Insert(ctx, store.InsertUserRecentBatchIDParams{
-				UserID: row.owner, BatchID: row.id, BodyHash: []byte("hash"), PrincipalID: row.owner.String(),
-				CanonicalPhysicalMs: 1, CanonicalLogical: 1, OpCount: 1,
-				Epoch: row.epoch, ExpiresAt: row.expiresAt,
+
+		assertBoundarySweep(t, cutoff, func(c time.Time) (int64, error) {
+			return st.Cleanup().DeleteExpiredAltchaSalts(ctx, c)
+		})
+	})
+
+	t.Run("pin reservation expiry sweep is millisecond-exact", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "boundary-pin-user")
+		uid := userid.MustNew(user.ID)
+		cutoffMS := boundaryCutoff().UnixMilli()
+
+		for _, tc := range []struct {
+			pinID     string
+			expiresMS int64
+		}{
+			{"pin-before", cutoffMS - 1},
+			{"pin-at", cutoffMS},
+			{"pin-after", cutoffMS + 1},
+		} {
+			require.NoError(t, st.Workspaces().ReservePin(ctx, store.PinReservation{
+				OwnerUserID: uid,
+				WorkerID:    "worker-pin",
+				PinID:       tc.pinID,
+				ExpiresMS:   tc.expiresMS,
 			}))
 		}
-		deleted, err := st.UserRecentBatchIDs().DeleteExpired(ctx, userid.UserID{}, cutoff, 2)
+
+		// ExpirePinReservations uses <= cutoffMS: both before and at cutoff are reaped.
+		deleted, err := st.Cleanup().ExpirePinReservations(ctx, cutoffMS)
 		require.NoError(t, err)
-		assert.Zero(t, deleted)
-		deleted, err = st.UserRecentBatchIDs().DeleteExpired(ctx, owner, cutoff, 2)
+		assert.EqualValues(t, 2, deleted)
+
+		live, err := st.Workspaces().LivePinReservations(ctx, uid, "worker-pin", []string{"pin-before", "pin-at", "pin-after"}, cutoffMS)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"pin-after"}, live)
+
+		// Advancing by 1ms reaps the remaining pin.
+		deleted, err = st.Cleanup().ExpirePinReservations(ctx, cutoffMS+1)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, deleted)
-		for _, row := range rows {
-			_, err := st.UserRecentBatchIDs().Get(ctx, row.owner, row.id)
-			if row.deleted {
-				assert.ErrorIs(t, err, store.ErrNotFound)
-			} else {
-				assert.NoError(t, err, "cleanup must preserve %s for %s", row.id, row.owner.String())
-			}
-		}
 	})
 }

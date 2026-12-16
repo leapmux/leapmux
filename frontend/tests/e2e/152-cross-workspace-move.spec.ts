@@ -9,18 +9,12 @@ import { gotoWorkspace, tabById, tiles, waitForLayoutSave, workspaceRow } from '
 /**
  * Cross-workspace tab move convergence and workspace isolation.
  *
- * The plan's invariant: a cross-workspace tab move is one CRDT op
- * batch (`SetTabRegister(tile_id=newTileInW2)` + position). The hub
- * resolves the new owning workspace via the new tile's ancestor
- * chain. Source-only subscribers see `EntityRemoved`; destination-
- * only subscribers see `EntityMaterialized`. Both views update
- * without flickering through a "no workspace" intermediate state.
+ * The plan's invariant: a cross-workspace tab move is one `MoveTabCommand`
+ * updating the destination tile, position, and any separated parent links.
+ * The hub resolves the new owning workspace from the target tile's tree.
  *
- * The sidebar drag-to-workspace gesture's CRDT contract — a single
- * `SetTabRegister(tile_id=newTileInW2)` + `SetTabRegister(position)`
- * batch instead of tombstone-then-re-add — is exercised at the unit
- * level in `src/stores/tab.store.crdt.test.ts`
- * (`moveTabToWorkspace emits a single batch with tile_id + position`).
+ * The sidebar drag-to-workspace gesture's contract is exercised at the unit
+ * level in `src/components/shell/crossWorkspaceMove.test.ts`.
  * The full UI gesture E2E currently depends on per-workspace worker-
  * provider availability that the dev fixture only populates after an
  * agent is already open — covered here by the projection-isolation
@@ -95,9 +89,8 @@ test.describe('Cross-workspace projection isolation', () => {
     await gotoWorkspace(page, adminToken, emptyWorkspace.workspaceId)
 
     // Create a sibling workspace via the hub API; the userevents WS
-    // stream should deliver `WorkspaceCreated` and the sidebar
-    // should pick it up. The sidebar's row is keyed off the
-    // workspace list, which the UserCRDT lifecycle events feed.
+    // stream should deliver a `UserSyncDelta` carrying `workspaces` and the
+    // sidebar should pick it up.
     const newWsTitle = 'sibling-via-userevents-stream'
     const newWsId = await createWorkspaceViaAPI(hubUrl, adminToken, newWsTitle)
     await expect(workspaceRow(page, newWsId)).toContainText(newWsTitle)

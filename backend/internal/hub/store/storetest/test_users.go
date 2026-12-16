@@ -45,11 +45,12 @@ func (s *Suite) testUsers(t *testing.T) {
 		// their INSERTs and exercise the foreign keys directly.
 		require.ErrorIs(t, st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
 			ID: "sess-blank-owner", UserID: userid.UserID{},
-			ExpiresAt: time.Now().Add(time.Hour).UTC(),
+			LastActiveAt: time.Now().UTC(),
+			ExpiresAt:    time.Now().Add(time.Hour).UTC(),
 		}), store.ErrNotFound, "the session API must refuse a missing owner")
 
 		require.Error(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-			ID: "ws-blank-owner", OwnerUserID: userid.UserID{}, Title: "blank-owner",
+			ID: "ws-blank-owner", OwnerUserID: userid.UserID{}, Title: "blank-owner", RootNodeID: id.Generate(),
 		}), "a workspace has no blank-id owner to reference")
 
 		keysErr := st.Workers().Create(ctx, store.CreateWorkerParams{
@@ -678,6 +679,7 @@ func (s *Suite) testUsers(t *testing.T) {
 		require.NoError(t, st.Users().ClearPendingEmailCode(ctx, store.ClearPendingEmailCodeParams{
 			ID:          user.ID,
 			UnblockedAt: issued.Add(10 * time.Second),
+			Now:         issued,
 		}))
 
 		after, err := st.Users().GetByID(ctx, user.ID)
@@ -725,6 +727,7 @@ func (s *Suite) testUsers(t *testing.T) {
 		require.NoError(t, st.Users().ClearPendingEmailCode(ctx, store.ClearPendingEmailCodeParams{
 			ID:          user.ID,
 			UnblockedAt: time.Time{},
+			Now:         afterWindow,
 		}))
 		immediately := issued.Add(12 * time.Second)
 		minted, err = st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{

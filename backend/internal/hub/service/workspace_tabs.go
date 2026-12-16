@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"connectrpc.com/connect/v2"
@@ -14,9 +13,8 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 )
 
-// ListTabs reads the materialized rendered-tab view, filtered to the
-// requested workspaces. Mutations now flow through UserCRDT.SubmitOps;
-// this RPC is read-only.
+// ListTabs reads live tabs directly from layout_tabs, filtered to the caller's
+// accessible workspaces. Mutations flow through LayoutService.ExecuteLayoutCommands.
 func (s *WorkspaceService) ListTabs(
 	ctx context.Context,
 	req *leapmuxv1.ListTabsRequest,
@@ -40,27 +38,22 @@ func (s *WorkspaceService) ListTabs(
 				return &leapmuxv1.ListTabsResponse{}, nil
 			}
 		}
-		rows, err := s.store.WorkspaceTabIndex().ListRenderedByIDPrefix(ctx, store.ListRenderedTabsByIDPrefixParams{
+		rows, err := s.store.Layout().ListTabsByIDPrefix(ctx, store.ListLayoutTabsByIDPrefixParams{
 			UserID:       user.ID,
 			WorkspaceIDs: workspaceIDs,
 			IDPrefix:     req.GetIdPrefix(),
 		})
 		if err != nil {
-			return nil, storeConnectError(err, "list rendered tabs")
+			return nil, storeConnectError(err, "list tabs")
 		}
 		return &leapmuxv1.ListTabsResponse{
-			Tabs: workspaceTabsToProto(rows),
+			Tabs: layoutTabsToWorkspaceTabsProto(rows),
 		}, nil
 	}
 
 	workspaceIDs, err := resolveAllowedWorkspacesForUser(
 		ctx, s.store, req.GetWorkspaceIds(), user)
 	if err != nil {
-		// Only a delegation-scope PermissionDenied is a genuine authorization
-		// failure; an uncoded transient store failure must surface as a retryable
-		// Internal, not a permanent PermissionDenied the frontend stops retrying.
-		// Keying on the specific authz code (not "any coded error") keeps this
-		// robust if the resolver's error coding changes. Mirrors ws_userevents.
 		if connect.CodeOf(err) == connect.CodePermissionDenied {
 			return nil, err
 		}
@@ -69,19 +62,11 @@ func (s *WorkspaceService) ListTabs(
 
 	var pbTabs []*leapmuxv1.WorkspaceTab
 	if len(workspaceIDs) > 0 {
-		// user.ID is the row owner, not merely the caller: every workspace
-		// resolveAllowedWorkspacesForUser returned passed an owner-only access
-		// check against this same id, so the tabs the caller may see are the
-		// ones stamped with it. Without the predicate the (user_id, tab_id) key
-		// lets another tenant's row for one of these workspaces come back too.
-		rows, err := s.store.WorkspaceTabIndex().ListRenderedByWorkspaceIDs(ctx, store.ListRenderedTabsByWorkspaceIDsParams{
-			UserID:       user.ID,
-			WorkspaceIDs: workspaceIDs,
-		})
+		rows, err := s.store.Layout().ListTabsByWorkspaces(ctx, user.ID, workspaceIDs)
 		if err != nil {
-			return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("list rendered tabs: %w", err))
+			return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("list tabs: %w", err))
 		}
-		pbTabs = workspaceTabsToProto(rows)
+		pbTabs = layoutTabsToWorkspaceTabsProto(rows)
 	}
 
 	return &leapmuxv1.ListTabsResponse{
@@ -89,11 +74,8 @@ func (s *WorkspaceService) ListTabs(
 	}, nil
 }
 
-// LocateTab finds a tab by (tab_type, tab_id) without a workspace
-// filter. The store layer scopes the search to workspaces the user
-// owns, so the lookup is safe without leaking other users' tabs. Used
-// by the `leapmux control` CLI to derive a spawning tab's full context
-// (workspace / tile / worker) from just the env-injected tab id.
+// LocateTab finds a tab by (tab_type, tab_id) across all non-deleted workspaces
+// owned by the authenticated user.
 func (s *WorkspaceService) LocateTab(
 	ctx context.Context,
 	req *leapmuxv1.LocateTabRequest,
@@ -105,11 +87,7 @@ func (s *WorkspaceService) LocateTab(
 	if req.GetTabId() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "tab_id is required")
 	}
-	// One lookup for every credential kind. A delegation bearer used to take a
-	// separate arm that pinned the search to its mint-scope workspace; with the
-	// workspace axis gone it is scoped exactly like a session -- to the tabs its
-	// user owns -- so the search is the same search.
-	row, err := s.store.WorkspaceTabIndex().LocateAccessibleRendered(ctx, store.LocateAccessibleRenderedTabParams{
+	row, err := s.store.Layout().LocateTab(ctx, store.LocateLayoutTabParams{
 		UserID:  user.ID,
 		TabType: req.GetTabType(),
 		TabID:   req.GetTabId(),
@@ -121,25 +99,12 @@ func (s *WorkspaceService) LocateTab(
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("locate tab: %w", err))
 	}
 	return &leapmuxv1.LocateTabResponse{
-		Tab: workspaceTabToProto(row),
+		Tab: layoutTabToWorkspaceTabProto(row),
 	}, nil
 }
 
-// LocateTile resolves a tile_id to its workspace_id by walking the
-// in-memory CRDT state of the caller's user tenancy. After the walk
-// identifies the owning workspace, we re-verify it via loadWorkspaceForRead so a
-// caller cannot resolve a tile in a workspace it does not own. Returns NotFound
-// when the tile isn't visible to the caller.
-//
-// There is no delegation-scope arm any more: a delegation bearer authenticates AS
-// its owner and carries no workspace bound, so it reaches every workspace that
-// owner has -- see the note on LocateTab, and `docs/admin/security-and-auth.md` for
-// what that bound now is. The CRDT registry is keyed by user id, so this always
-// resolves against exactly one UserCRDT manager: the authenticated user's own.
-//
-// The CLI's universal resolver uses this when a script only knows a tile id (e.g.,
-// from an event stream's `layout_changed` notice) and needs the workspace context
-// for follow-up CRDT mutations.
+// LocateTile resolves a tile_id to its workspace_id directly via layout_nodes
+// joined with non-deleted workspaces owned by the caller.
 func (s *WorkspaceService) LocateTile(
 	ctx context.Context,
 	req *leapmuxv1.LocateTileRequest,
@@ -152,45 +117,27 @@ func (s *WorkspaceService) LocateTile(
 	if tileID == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "tile_id is required")
 	}
-	if s.registry == nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "crdt registry not configured")
-	}
-	userID := user.ID.String()
-	notFound := connect.Errorf(connect.CodeNotFound, "tile not found in any accessible workspace")
-	mgr, err := s.registry.Get(ctx, userID)
+	node, err := s.store.Layout().LocateTile(ctx, user.ID, tileID)
 	if err != nil {
-		// A transient failure bootstrapping the manager must NOT collapse to
-		// NotFound: NotFound is a permanent answer -- the CLI tile resolver stops
-		// looking -- so a store blip during bootstrap would report a live tile as
-		// gone. Surface a retryable Internal instead, and log the ids the wrapped
-		// error doesn't carry.
-		slog.Warn("locate tile: get crdt manager failed", "user_id", userID, "tile_id", tileID, "error", err)
-		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("get crdt manager: %w", err))
-	}
-	workspaceID := mgr.LocateTileWorkspace(tileID)
-	if workspaceID == "" {
-		return nil, notFound
-	}
-	// Found the owning workspace. Verify the caller can read it; collapse
-	// Denied / NotFound to NotFound so we don't leak existence to a caller
-	// whose ownership has since changed.
-	if _, err := readWorkspaceOrNotFound(ctx, s.store, workspaceID, user, notFound); err != nil {
-		return nil, err
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, connect.Errorf(connect.CodeNotFound, "tile not found in any accessible workspace")
+		}
+		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("locate tile: %w", err))
 	}
 	return &leapmuxv1.LocateTileResponse{
-		WorkspaceId: workspaceID,
+		WorkspaceId: node.WorkspaceID,
 	}, nil
 }
 
-func workspaceTabsToProto(rows []store.WorkspaceTabRow) []*leapmuxv1.WorkspaceTab {
+func layoutTabsToWorkspaceTabsProto(rows []store.LayoutTab) []*leapmuxv1.WorkspaceTab {
 	pbTabs := make([]*leapmuxv1.WorkspaceTab, 0, len(rows))
 	for i := range rows {
-		pbTabs = append(pbTabs, workspaceTabToProto(&rows[i]))
+		pbTabs = append(pbTabs, layoutTabToWorkspaceTabProto(&rows[i]))
 	}
 	return pbTabs
 }
 
-func workspaceTabToProto(row *store.WorkspaceTabRow) *leapmuxv1.WorkspaceTab {
+func layoutTabToWorkspaceTabProto(row *store.LayoutTab) *leapmuxv1.WorkspaceTab {
 	if row == nil {
 		return nil
 	}

@@ -95,4 +95,32 @@ test.describe('Preferences scope overrides', () => {
     await expect.poll(() => resolvedMonoFamily(page)).toBe(before)
     await expect.poll(() => getBrowserPrefJson(page, leapmuxServer.adminUserId, 'monoFontOverride')).toBe('null')
   })
+
+  test('shows Overridden on this device and Reset for a promoted dual-tier toggle', async ({ page, leapmuxServer }) => {
+    const dialog = await openPreferencesAs(page, leapmuxServer.adminToken, 'chat')
+    const row = dialog.locator('[data-setting-id="chat.expandAgentThoughts"]')
+    const toggle = row.locator('input[role="switch"]')
+    const overrideReset = dialog.getByTestId('setting-override-reset-chat.expandAgentThoughts')
+
+    await expect(preferenceScopeChip(page, 'chat.expandAgentThoughts')).toHaveText(/Account default/)
+    await expect(toggle).toBeChecked()
+    await expect(row.getByText('Overridden on this device')).toBeHidden()
+    await expect(overrideReset).toBeHidden()
+
+    await setPreferenceScope(page, 'chat.expandAgentThoughts', 'device')
+    await expect(preferenceScopeChip(page, 'chat.expandAgentThoughts')).toHaveText(/This device/)
+    await expect(row.getByText('Overridden on this device')).toBeVisible()
+    await expect(overrideReset).toBeVisible()
+
+    await toggle.uncheck()
+    await expect(toggle).not.toBeChecked()
+    await expect.poll(() => getBrowserPrefValue(page, leapmuxServer.adminUserId, 'expandAgentThoughts')).toBe(false)
+
+    await overrideReset.click()
+    await expect(preferenceScopeChip(page, 'chat.expandAgentThoughts')).toHaveText(/Account default/)
+    await expect(row.getByText('Overridden on this device')).toBeHidden()
+    await expect(overrideReset).toBeHidden()
+    await expect(toggle).toBeChecked()
+    await expect.poll(() => getBrowserPrefValue(page, leapmuxServer.adminUserId, 'expandAgentThoughts')).toBeNull()
+  })
 })

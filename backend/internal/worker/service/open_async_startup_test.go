@@ -20,9 +20,12 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/codex"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
@@ -78,16 +81,22 @@ func holdAgentStartup(t *testing.T, svc *Service) heldAgentStartup {
 	announceEntry := sync.OnceFunc(func() { close(entered) })
 	announceReturn := sync.OnceFunc(func() { close(returned) })
 	release := sync.OnceFunc(func() { close(released) })
-	svc.startAgentFn = func(ctx context.Context, _ agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+	svc.startAgentFn = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
 		announceEntry()
 		defer announceReturn()
 		select {
 		case <-released:
 		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		return map[string]string{}, nil
+		if _, err := svc.Agents.StartAgentWith(ctx, opts, sink, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+			return agenttest.NewRunningAgent(opts.AgentID), nil
+		}); err != nil {
+			return nil, err
+		}
+		return opts.Options, nil
 	}
-	t.Cleanup(func() { release(); drainAllInFlight(svc) })
+	t.Cleanup(func() { release(); drainAllInFlight(svc); svc.Agents.StopAll(time.Second); drainAllInFlight(svc) })
 	return heldAgentStartup{entered: entered, returned: returned, release: release}
 }
 
@@ -99,7 +108,7 @@ func waitForFullStartupAgentWatch(t *testing.T, writer *testResponseWriter, agen
 			return false
 		}
 		for _, state := range ack.GetAgentStates() {
-			if state.GetAgentId() == agentID && state.GetMode() == leapmuxv1.WatchMode_WATCH_MODE_FULL && state.GetReplayId() == 1 {
+			if state.GetAgentId() == agentID && state.GetReplayId() == 1 {
 				return true
 			}
 		}
@@ -108,7 +117,7 @@ func waitForFullStartupAgentWatch(t *testing.T, writer *testResponseWriter, agen
 }
 
 // TestOpenAgent_DelayedStartupBroadcastsActive asserts the goroutine
-// emits ACTIVE once startAgent eventually returns.
+// publishes ACTIVE once startAgent eventually returns.
 func TestOpenAgent_DelayedStartupBroadcastsActive(t *testing.T) {
 	t.Parallel()
 
@@ -127,32 +136,25 @@ func TestOpenAgent_DelayedStartupBroadcastsActive(t *testing.T) {
 	agentID := openResp.GetAgent().GetId()
 	require.NotEmpty(t, agentID)
 
-	// Watch the agent to capture broadcasts.
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+
+	// Watch the agent to confirm FULL watch acknowledgment during startup.
 	wWatch := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, ReplayId: 1}},
 	}, wWatch)
 	waitForFullStartupAgentWatch(t, wWatch, agentID)
 	startup.release()
 
 	require.Eventually(t, func() bool {
-		for _, s := range wWatch.streamsSnapshot() {
-			var resp leapmuxv1.WatchEventsResponse
-			if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
-				continue
-			}
-			ae := resp.GetAgentEvent()
-			if ae == nil {
-				continue
-			}
-			if sc := ae.GetStatusChange(); sc != nil {
-				if sc.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
-					return true
-				}
+		for _, evt := range rec.snapshot() {
+			st := evt.GetStateUpdate().GetAgentState()
+			if st != nil && st.GetAgentId() == agentID && st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
+				return true
 			}
 		}
 		return false
-	}, 5*time.Second, 20*time.Millisecond, "expected ACTIVE broadcast after delayed startup")
+	}, 5*time.Second, 20*time.Millisecond, "expected ACTIVE state update after delayed startup")
 }
 
 func TestOpenAgent_SettingsChangedDuringStartupSurviveActiveBroadcast(t *testing.T) {
@@ -160,7 +162,6 @@ func TestOpenAgent_SettingsChangedDuringStartupSurviveActiveBroadcast(t *testing
 
 	ctx := context.Background()
 	svc, d, w := setupTestService(t)
-	defer drainAllInFlight(svc)
 
 	startCalled := make(chan agent.Options, 1)
 	releaseStart := make(chan struct{})
@@ -171,14 +172,27 @@ func TestOpenAgent_SettingsChangedDuringStartupSurviveActiveBroadcast(t *testing
 			released = true
 		}
 	}
-	defer release()
+	defer func() {
+		release()
+		drainAllInFlight(svc)
+		svc.Agents.StopAll(time.Second)
+		drainAllInFlight(svc)
+	}()
 
-	svc.startAgentFn = func(ctx context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
-		startCalled <- opts
+	svc.startAgentFn = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+		select {
+		case startCalled <- opts:
+		default:
+		}
 		select {
 		case <-releaseStart:
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		}
+		if _, err := svc.Agents.StartAgentWith(ctx, opts, sink, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+			return agenttest.NewRunningAgent(opts.AgentID), nil
+		}); err != nil {
+			return nil, err
 		}
 		return opts.Options, nil
 	}
@@ -218,42 +232,45 @@ func TestOpenAgent_SettingsChangedDuringStartupSurviveActiveBroadcast(t *testing
 	require.NoError(t, err)
 	require.Equal(t, codex.CollaborationPlan, loadOptions(testRegistry, row.Options, row.AgentProvider)[contracts.CodexOptionCollaborationMode])
 
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+
 	wWatch := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, ReplayId: 1}},
 	}, wWatch)
-	// the test dispatch helper returns once the request is SUBMITTED; the session
-	// goroutine registers the watch afterwards. Releasing startup before that
-	// lands would broadcast ACTIVE to nobody, and the assertion below would then
-	// spend its whole budget waiting for an event that was never going to
-	// arrive. Wait for the registration, not for a length of time.
 	waitAgentWatchCount(t, svc, agentID, 1)
 
 	release()
 
-	var activeStatus *leapmuxv1.AgentStatusChange
+	require.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot() {
+			st := evt.GetStateUpdate().GetAgentState()
+			if st != nil && st.GetAgentId() == agentID && st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 20*time.Millisecond, "expected ACTIVE state update after releasing startup")
+
+	var lastOptGroups []*leapmuxv1.AvailableOptionGroup
 	require.Eventually(t, func() bool {
 		for _, s := range wWatch.streamsSnapshot() {
 			var resp leapmuxv1.WatchEventsResponse
 			if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
 				continue
 			}
-			sc := resp.GetAgentEvent().GetStatusChange()
-			if sc == nil || sc.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
-				continue
+			if og := resp.GetAgentEvent().GetOptionGroupsChanged(); og != nil {
+				lastOptGroups = og.GetOptionGroups()
 			}
-			activeStatus = sc
-			return true
 		}
-		return false
-	}, 5*time.Second, 20*time.Millisecond, "expected ACTIVE broadcast after releasing startup")
-
-	require.NotNil(t, activeStatus)
-	assert.Equal(t, codex.CollaborationPlan, optionids.CurrentValue(activeStatus.GetOptionGroups(), contracts.CodexOptionCollaborationMode))
+		return len(lastOptGroups) > 0
+	}, 5*time.Second, 20*time.Millisecond, "expected OptionGroupsChanged on FULL watch")
+	assert.Equal(t, codex.CollaborationPlan, optionids.CurrentValue(lastOptGroups, contracts.CodexOptionCollaborationMode))
 
 	row, err = svc.Queries.GetAgentByID(ctx, agentID)
 	require.NoError(t, err)
 	assert.Equal(t, codex.CollaborationPlan, loadOptions(testRegistry, row.Options, row.AgentProvider)[contracts.CodexOptionCollaborationMode])
+	assert.Equal(t, codex.CollaborationPlan, optionids.CurrentValue(svc.optionGroupsForAgent(&row), contracts.CodexOptionCollaborationMode))
 }
 
 func TestRelaunchForStartupSettingsChangeUsesInjectedStarter(t *testing.T) {
@@ -337,7 +354,6 @@ func TestOpenAgent_RawPermissionModeChangedDuringStartupSurvivesActiveBroadcast(
 
 	ctx := context.Background()
 	svc, d, w := setupTestService(t)
-	defer drainAllInFlight(svc)
 
 	startCalled := make(chan agent.Options, 1)
 	releaseStart := make(chan struct{})
@@ -348,16 +364,29 @@ func TestOpenAgent_RawPermissionModeChangedDuringStartupSurvivesActiveBroadcast(
 			released = true
 		}
 	}
-	defer release()
+	defer func() {
+		release()
+		drainAllInFlight(svc)
+		svc.Agents.StopAll(time.Second)
+		drainAllInFlight(svc)
+	}()
 
-	svc.startAgentFn = func(ctx context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
-		startCalled <- opts
+	svc.startAgentFn = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
+		select {
+		case startCalled <- opts:
+		default:
+		}
 		select {
 		case <-releaseStart:
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		confirmed := opts.Options
+		if _, err := svc.Agents.StartAgentWith(ctx, opts, sink, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+			return agenttest.NewRunningAgent(opts.AgentID), nil
+		}); err != nil {
+			return nil, err
+		}
+		confirmed := maps.Clone(opts.Options)
 		confirmed[agent.OptionIDPermissionMode] = contracts.ClaudeModeDefault
 		return confirmed, nil
 	}
@@ -391,42 +420,45 @@ func TestOpenAgent_RawPermissionModeChangedDuringStartupSurvivesActiveBroadcast(
 	require.NoError(t, err)
 	require.Equal(t, contracts.ClaudeModePlan, loadOptions(testRegistry, row.Options, row.AgentProvider)[agent.OptionIDPermissionMode])
 
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+
 	wWatch := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, ReplayId: 1}},
 	}, wWatch)
-	// the test dispatch helper returns once the request is SUBMITTED; the session
-	// goroutine registers the watch afterwards. Releasing startup before that
-	// lands broadcasts ACTIVE to nobody, and the assertion below then spends its
-	// whole budget waiting for an event that was never going to arrive. Wait for
-	// the registration itself, not for a length of time.
 	waitAgentWatchCount(t, svc, agentID, 1)
 
 	release()
 
-	var activeStatus *leapmuxv1.AgentStatusChange
+	require.Eventually(t, func() bool {
+		for _, evt := range rec.snapshot() {
+			st := evt.GetStateUpdate().GetAgentState()
+			if st != nil && st.GetAgentId() == agentID && st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 20*time.Millisecond, "expected ACTIVE state update after releasing startup")
+
+	var lastOptGroups []*leapmuxv1.AvailableOptionGroup
 	require.Eventually(t, func() bool {
 		for _, s := range wWatch.streamsSnapshot() {
 			var resp leapmuxv1.WatchEventsResponse
 			if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
 				continue
 			}
-			sc := resp.GetAgentEvent().GetStatusChange()
-			if sc == nil || sc.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
-				continue
+			if og := resp.GetAgentEvent().GetOptionGroupsChanged(); og != nil {
+				lastOptGroups = og.GetOptionGroups()
 			}
-			activeStatus = sc
-			return true
 		}
-		return false
-	}, 5*time.Second, 20*time.Millisecond, "expected ACTIVE broadcast after releasing startup")
-
-	require.NotNil(t, activeStatus)
-	assert.Equal(t, contracts.ClaudeModePlan, optionids.CurrentValue(activeStatus.GetOptionGroups(), agent.OptionIDPermissionMode))
+		return len(lastOptGroups) > 0
+	}, 5*time.Second, 20*time.Millisecond, "expected OptionGroupsChanged on FULL watch")
+	assert.Equal(t, contracts.ClaudeModePlan, optionids.CurrentValue(lastOptGroups, agent.OptionIDPermissionMode))
 
 	row, err = svc.Queries.GetAgentByID(ctx, agentID)
 	require.NoError(t, err)
 	assert.Equal(t, contracts.ClaudeModePlan, loadOptions(testRegistry, row.Options, row.AgentProvider)[agent.OptionIDPermissionMode])
+	assert.Equal(t, contracts.ClaudeModePlan, optionids.CurrentValue(svc.optionGroupsForAgent(&row), agent.OptionIDPermissionMode))
 }
 
 func TestPersistConfirmedAgentSettingsPreservesLatePermissionModeChange(t *testing.T) {
@@ -863,35 +895,23 @@ func TestOpenTerminal_CatchUpReplaySurfacesStartupMessage(t *testing.T) {
 	terminalID := openResp.GetTerminalId()
 	require.NotEmpty(t, terminalID)
 
-	wWatch := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Terminals: []*leapmuxv1.WatchTerminalEntry{{
-			TerminalId: terminalID,
-			Mode:       leapmuxv1.WatchMode_WATCH_MODE_FULL,
-		}},
-	}, wWatch)
-	waitWatchUpdateAck(t, wWatch)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
 
-	// Catch-up replay runs on the watchSession apply loop after the ack.
 	require.Eventually(t, func() bool {
-		for _, s := range wWatch.streamsSnapshot() {
-			var resp leapmuxv1.WatchEventsResponse
-			if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
+		for _, evt := range rec.snapshot() {
+			ts := evt.GetStateUpdate().GetTerminalState()
+			if ts == nil || ts.GetTerminalId() != terminalID {
 				continue
 			}
-			sc := resp.GetTerminalEvent().GetStatusChange()
-			if sc == nil {
-				continue
-			}
-			if sc.GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING {
-				assert.Equal(t, "Starting zsh…", sc.GetStartupMessage(),
-					"catch-up replay must surface the phase label the OpenTerminal sync prologue registered")
+			if ts.GetStatus() == leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING {
+				assert.Equal(t, "Starting zsh…", ts.GetStartupMessage(),
+					"PrivateEvents bootstrap must surface the phase label the OpenTerminal sync prologue registered")
 				return true
 			}
 		}
 		return false
 	}, 2*time.Second, 10*time.Millisecond,
-		"expected a STARTING statusChange in the catch-up replay")
+		"expected a STARTING TerminalStateLevel in the PrivateEvents bootstrap")
 }
 
 // TestOpenTerminal_ResolvesDefaultShellForStartupMessage covers the
@@ -1078,39 +1098,25 @@ func TestOpenAgent_CatchUpReplaySurfacesStartupMessage(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond,
 		"expected runAgentStartup to reach phase 2 before startAgent blocks")
 
-	wWatch := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
-	}, wWatch)
-	waitWatchUpdateAck(t, wWatch)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 
-	require.Eventually(t, func() bool {
-		for _, s := range wWatch.streamsSnapshot() {
-			var resp leapmuxv1.WatchEventsResponse
-			if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
-				continue
-			}
-			sc := resp.GetAgentEvent().GetStatusChange()
-			if sc == nil || sc.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_STARTING {
-				continue
-			}
-			assert.Equal(t, "Starting Claude Code…", sc.GetStartupMessage(),
-				"catch-up replay must surface the phase label stored in the registry")
-			return true
+	var foundStarting bool
+	for _, evt := range rec.snapshot() {
+		st := evt.GetStateUpdate().GetAgentState()
+		if st == nil || st.GetAgentId() != agentID || st.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_STARTING {
+			continue
 		}
-		return false
-	}, 2*time.Second, 10*time.Millisecond,
-		"expected a STARTING statusChange in the catch-up replay")
+		assert.Equal(t, "Starting Claude Code…", st.GetStartupMessage(),
+			"PrivateEvents bootstrap snapshot must surface the phase label stored in the registry")
+		foundStarting = true
+		break
+	}
+	require.True(t, foundStarting, "expected a STARTING AgentStateLevel in the PrivateEvents bootstrap snapshot")
 }
 
-// TestOpenAgent_ActiveBroadcastCarriesGitStatus asserts that the final
-// ACTIVE broadcast emitted by runAgentStartup carries the gitStatus
-// computed in the pre-startAgent phase. Phase-ordering of the
-// intermediate STARTING broadcasts is not asserted here (they may land
-// before the test's WatchEvents subscription registers, since the
-// runAgentStartup goroutine fires concurrently with the RPC response);
-// TestBuildAgentStatusChange verifies the phase/error/gitStatus field
-// mapping directly, race-free.
+// TestOpenAgent_ActiveBroadcastCarriesGitStatus asserts that once
+// runAgentStartup finishes, PrivateEvents delivers ACTIVE for the agent
+// and a GitRepoStateLevel for its git repository.
 func TestOpenAgent_ActiveBroadcastCarriesGitStatus(t *testing.T) {
 	t.Parallel()
 
@@ -1128,28 +1134,30 @@ func TestOpenAgent_ActiveBroadcastCarriesGitStatus(t *testing.T) {
 	agentID := openResp.GetAgent().GetId()
 	require.NotEmpty(t, agentID)
 
+	rec := startPrivateEventRecorder(t, svc,
+		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS,
+		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS,
+	)
+
 	wWatch := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, ReplayId: 1}},
 	}, wWatch)
 	waitForFullStartupAgentWatch(t, wWatch, agentID)
 	startup.release()
 
 	require.Eventually(t, func() bool {
-		for _, s := range wWatch.streamsSnapshot() {
-			var resp leapmuxv1.WatchEventsResponse
-			if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
-				continue
+		var sawActive, sawGit bool
+		for _, evt := range rec.snapshot() {
+			if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID && st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
+				sawActive = true
 			}
-			sc := resp.GetAgentEvent().GetStatusChange()
-			if sc == nil || sc.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
-				continue
+			if gr := evt.GetStateUpdate().GetGitRepo(); gr != nil && gr.GetStatus() != nil {
+				sawGit = true
 			}
-			assert.NotNil(t, sc.GetGitStatus(), "ACTIVE broadcast must carry gitStatus")
-			return true
 		}
-		return false
-	}, 5*time.Second, 20*time.Millisecond, "expected ACTIVE broadcast with gitStatus")
+		return sawActive && sawGit
+	}, 5*time.Second, 20*time.Millisecond, "expected ACTIVE AgentStateLevel and GitRepoStateLevel")
 }
 
 // TestBuildAgentStatusChange covers the per-status AgentStatusChange
@@ -1268,30 +1276,24 @@ func TestOpenAgent_StartupFailurePhaseCarriesGitStatus(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &openResp))
 	agentID := openResp.GetAgent().GetId()
 
-	wWatch := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
-		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: agentID, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, Mode: leapmuxv1.WatchMode_WATCH_MODE_FULL, ReplayId: 1}},
-	}, wWatch)
+	rec := startPrivateEventRecorder(t, svc,
+		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS,
+		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS,
+	)
 
 	require.Eventually(t, func() bool {
-		for _, s := range wWatch.streamsSnapshot() {
-			var resp leapmuxv1.WatchEventsResponse
-			if err := proto.Unmarshal(s.GetPayload(), &resp); err != nil {
-				continue
+		var sawFailed, sawGit bool
+		for _, evt := range rec.snapshot() {
+			if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID && st.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED {
+				assert.NotEmpty(t, st.GetStartupError(), "STARTUP_FAILED must carry the error")
+				sawFailed = true
 			}
-			sc := resp.GetAgentEvent().GetStatusChange()
-			if sc == nil {
-				continue
-			}
-			if sc.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED {
-				assert.NotEmpty(t, sc.GetStartupError(), "STARTUP_FAILED must carry the error")
-				assert.NotNil(t, sc.GetGitStatus(),
-					"STARTUP_FAILED must still carry gitStatus computed pre-startAgent")
-				return true
+			if gr := evt.GetStateUpdate().GetGitRepo(); gr != nil && gr.GetStatus() != nil {
+				sawGit = true
 			}
 		}
-		return false
-	}, 5*time.Second, 20*time.Millisecond, "expected STARTUP_FAILED broadcast")
+		return sawFailed && sawGit
+	}, 5*time.Second, 20*time.Millisecond, "expected STARTUP_FAILED AgentStateLevel and GitRepoStateLevel")
 }
 
 // A failed startup retains its open row and persisted error for the startup panel.
@@ -1371,20 +1373,54 @@ func TestOpenAgent_BroadcastsRollbackLabelOnStartFailure(t *testing.T) {
 		return nil, errors.New("forced start failure")
 	}
 
-	// Subscribe synchronously inside the OpenAgent sync prologue — before
-	// runAgentStartup is spawned — so every phase broadcast lands on the
-	// watcher. Catch-up replay alone is racy: it only surfaces the current
-	// registry message, so if the goroutine advances to phase 1 before a
-	// post-OpenAgent WatchEvents dispatch reads the registry, the phase-0
-	// "Creating worktree" label is lost (observed on Windows CI).
-	wWatch := newTestWriter()
-	svc.createAgentRecordFn = func(ctx context.Context, queries *db.Queries, params db.CreateAgentParams) error {
-		if err := queries.CreateAgent(ctx, params); err != nil {
-			return err
-		}
-		registerAgentWatch(svc, wWatch.channelID, params.ID, leapmuxv1.WatchMode_WATCH_MODE_FULL, wWatch)
-		return nil
+	// Subscribe on PrivateEvents before OpenAgent runs so every published
+	// AgentStateLevel phase transition is observed in publication order (even
+	// if rapid state transitions coalesce on the async delivery loop).
+	var statesMu sync.Mutex
+	var publishedStates []*leapmuxv1.AgentStateLevel
+	subCtx, subCancel := context.WithCancel(context.Background())
+	subDone := make(chan error, 1)
+	bootstrapped := make(chan struct{})
+	var bootOnce sync.Once
+	caller := channel.LocalAgentCaller(svc.RegisteredBy())
+	subOpts := PrivateSubscribeOptions{
+		Domains: map[leapmuxv1.WorkerStateDomain]bool{
+			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS: true,
+		},
+		Visible: func(evt *leapmuxv1.WorkerPrivateEvent) bool {
+			if !privateEventVisible(caller, evt) {
+				return false
+			}
+			if st := evt.GetStateUpdate().GetAgentState(); st != nil {
+				statesMu.Lock()
+				publishedStates = append(publishedStates, proto.CloneOf(st))
+				statesMu.Unlock()
+			}
+			return true
+		},
 	}
+	go func() {
+		subDone <- svc.PrivateEvents.SnapshotAndSubscribe(
+			subCtx,
+			svc.RegisteredBy(),
+			subOpts,
+			func(ctx context.Context, _ userid.UserID) PrivateSnapshotResult {
+				return svc.buildPrivateEventsSnapshot(ctx, caller, subOpts)
+			},
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
+				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
+					bootOnce.Do(func() { close(bootstrapped) })
+				}
+				return nil
+			},
+		)
+	}()
+	t.Cleanup(func() {
+		subCancel()
+		err := <-subDone
+		_ = err
+	})
+	<-bootstrapped
 
 	repoDir := initRepo(t)
 	branchName := "feature/rollback-label"
@@ -1421,27 +1457,24 @@ func TestOpenAgent_BroadcastsRollbackLabelOnStartFailure(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED, status)
 
-	// Walk the full sequence. Because the watcher is subscribed before
-	// runAgentStartup spawns, every STARTING broadcast lands live; we
-	// require the phase-0 label AND the rollback label to both appear
-	// before the STARTUP_FAILED.
+	// Walk the full sequence of published AgentStateLevel updates for agentID.
 	phase0Index, rollbackIndex, failedIndex := -1, -1, -1
 	var failedError string
-	for index, s := range wWatch.streamsSnapshot() {
-		var resp leapmuxv1.WatchEventsResponse
-		require.NoError(t, proto.Unmarshal(s.GetPayload(), &resp))
-		sc := resp.GetAgentEvent().GetStatusChange()
-		if sc == nil {
+	statesMu.Lock()
+	snapshot := append([]*leapmuxv1.AgentStateLevel(nil), publishedStates...)
+	statesMu.Unlock()
+	for index, st := range snapshot {
+		if st.GetAgentId() != agentID {
 			continue
 		}
-		switch sc.GetStatus() {
+		switch st.GetStatus() {
 		case leapmuxv1.AgentStatus_AGENT_STATUS_STARTING:
-			if strings.Contains(sc.GetStartupMessage(), "Creating worktree") && strings.Contains(sc.GetStartupMessage(), branchName) {
+			if strings.Contains(st.GetStartupMessage(), "Creating worktree") && strings.Contains(st.GetStartupMessage(), branchName) {
 				if phase0Index < 0 {
 					phase0Index = index
 				}
 			}
-			if strings.Contains(sc.GetStartupMessage(), "Rolling back worktree") && strings.Contains(sc.GetStartupMessage(), branchName) {
+			if strings.Contains(st.GetStartupMessage(), "Rolling back worktree") && strings.Contains(st.GetStartupMessage(), branchName) {
 				if rollbackIndex < 0 {
 					rollbackIndex = index
 				}
@@ -1450,7 +1483,7 @@ func TestOpenAgent_BroadcastsRollbackLabelOnStartFailure(t *testing.T) {
 			if failedIndex < 0 {
 				failedIndex = index
 			}
-			failedError = sc.GetStartupError()
+			failedError = st.GetStartupError()
 		default:
 			// Only the STARTING progress messages and the terminal
 			// STARTUP_FAILED matter to this assertion.

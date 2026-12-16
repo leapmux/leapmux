@@ -117,6 +117,15 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
       if (archivedSection && expandSection)
         expandSection(archivedSection.id)
     },
+    ...(props.onPendingWorkspaceMove !== undefined
+      ? { onPendingWorkspaceMove: props.onPendingWorkspaceMove }
+      : {}),
+    ...(props.onDropPendingWorkspaceMove !== undefined
+      ? { onDropPendingWorkspaceMove: props.onDropPendingWorkspaceMove }
+      : {}),
+    ...(props.isSyncConnected !== undefined
+      ? { isSyncConnected: props.isSyncConnected }
+      : {}),
   })
 
   const sections = createMemo(() =>

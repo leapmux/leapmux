@@ -128,12 +128,13 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		uaNeedle := addNeedle("user_sessions", "user_agent", "needle-04-user-sessions-user-agent")
 		ipNeedle := addNeedle("user_sessions", "ip_address", "needle-05-user-sessions-ip-address")
 		require.NoError(t, st.Sessions().Create(ctx, store.CreateSessionParams{
-			SecretHash: FixtureSecretHash("enc-session-secret"),
-			ID:         sessID,
-			UserID:     uid,
-			ExpiresAt:  now.Add(24 * time.Hour),
-			UserAgent:  uaNeedle,
-			IPAddress:  ipNeedle,
+			SecretHash:   FixtureSecretHash("enc-session-secret"),
+			ID:           sessID,
+			UserID:       uid,
+			LastActiveAt: now,
+			ExpiresAt:    now.Add(24 * time.Hour),
+			UserAgent:    uaNeedle,
+			IPAddress:    ipNeedle,
 		}))
 		gotSess, err := st.Sessions().GetByID(ctx, sessID, now)
 		require.NoError(t, err)
@@ -143,12 +144,13 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		// Edge case: empty strings in user_sessions.
 		emptySessID := id.Generate()
 		require.NoError(t, st.Sessions().Create(ctx, store.CreateSessionParams{
-			SecretHash: FixtureSecretHash("enc-empty-session-secret"),
-			ID:         emptySessID,
-			UserID:     uid,
-			ExpiresAt:  now.Add(24 * time.Hour),
-			UserAgent:  "",
-			IPAddress:  "",
+			SecretHash:   FixtureSecretHash("enc-empty-session-secret"),
+			ID:           emptySessID,
+			UserID:       uid,
+			LastActiveAt: now,
+			ExpiresAt:    now.Add(24 * time.Hour),
+			UserAgent:    "",
+			IPAddress:    "",
 		}))
 		gotEmptySess, err := st.Sessions().GetByID(ctx, emptySessID, now)
 		require.NoError(t, err)
@@ -162,6 +164,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 			ID:          wsID,
 			OwnerUserID: uid,
 			Title:       wsTitleNeedle,
+			RootNodeID:  id.Generate(),
 		}))
 		gotWS, err := st.Workspaces().GetByID(ctx, wsID)
 		require.NoError(t, err)
@@ -175,6 +178,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 			ID:          emptyWSID,
 			OwnerUserID: uid,
 			Title:       "",
+			RootNodeID:  id.Generate(),
 		}))
 		gotEmptyWS, err := st.Workspaces().GetByID(ctx, emptyWSID)
 		require.NoError(t, err)
@@ -195,57 +199,19 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, secNameNeedle, gotSec.Name)
 
-		// 5. user_state (1 encrypted column: state_payload)
-		stateNeedle := addNeedle("user_state", "state_payload", "needle-08-user-state-payload")
-		stateParams, err := store.NewUpsertUserStateParams(&leapmuxv1.UserCrdtState{
-			UserId: userID,
-			Workspaces: map[string]*leapmuxv1.WorkspaceContentsRecord{
-				stateNeedle: {},
-			},
-		})
-		require.NoError(t, err)
-		require.NoError(t, st.UserState().Upsert(ctx, stateParams))
-		gotState, err := st.UserState().Get(ctx, uid)
-		require.NoError(t, err)
-		assert.Equal(t, stateParams.StatePayload(), gotState.StatePayload)
-
-		// 6. user_op_batches (2 encrypted columns: batch_payload, transitions_payload)
-		batchNeedle := addNeedle("user_op_batches", "batch_payload", "needle-09-user-op-batches-batch-payload")
-		transNeedle := addNeedle("user_op_batches", "transitions_payload", "needle-10-user-op-batches-transitions-payload")
-		require.NoError(t, st.UserOpBatches().Insert(ctx, store.InsertUserOpBatchParams{
-			UserID:             uid,
-			PhysicalMs:         1000,
-			Logical:            1,
-			BatchID:            "batch-enc-1",
-			BatchPayload:       []byte(batchNeedle),
-			TransitionsPayload: []byte(transNeedle),
-			OpCount:            1,
-		}))
-		gotBatches, err := st.UserOpBatches().ListAfter(ctx, store.ListUserOpBatchesAfterParams{
+		// 5. user_command_receipts (1 encrypted column: response_payload)
+		receiptNeedle := addNeedle("user_command_receipts", "response_payload", "needle-08-user-command-receipt-response")
+		require.NoError(t, st.CommandReceipts().InsertCommandReceipt(ctx, store.InsertCommandReceiptParams{
 			UserID:          uid,
-			AfterPhysicalMs: 0,
-			AfterLogical:    0,
-			Limit:           10,
-		})
-		require.NoError(t, err)
-		require.Len(t, gotBatches, 1)
-		assert.Equal(t, []byte(batchNeedle), gotBatches[0].BatchPayload)
-		assert.Equal(t, []byte(transNeedle), gotBatches[0].TransitionsPayload)
-
-		// 7. lifecycle_outbox (1 encrypted column: payload)
-		outboxNeedle := addNeedle("lifecycle_outbox", "payload", "needle-11-lifecycle-outbox-payload")
-		require.NoError(t, st.LifecycleOutbox().Insert(ctx, store.InsertLifecycleOutboxParams{
-			UserID:  uid,
-			OpType:  leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE,
-			Payload: []byte(outboxNeedle),
+			IdempotencyKey:  "idem-enc-1",
+			PrincipalID:     userID,
+			RequestHash:     FixtureSecretHash("cmd-req-hash"),
+			ResponsePayload: []byte(receiptNeedle),
+			ExpiresAt:       now.Add(24 * time.Hour),
 		}))
-		gotOutbox, err := st.LifecycleOutbox().ListPending(ctx, store.ListPendingLifecycleOutboxParams{
-			UserID: uid,
-			Limit:  10,
-		})
+		gotReceiptRow, err := st.CommandReceipts().GetCommandReceipt(ctx, uid, "idem-enc-1")
 		require.NoError(t, err)
-		require.Len(t, gotOutbox, 1)
-		assert.Equal(t, []byte(outboxNeedle), gotOutbox[0].Payload)
+		assert.Equal(t, []byte(receiptNeedle), gotReceiptRow.ResponsePayload)
 
 		// 8. worker_tab_publications (1 encrypted column: response_payload)
 		worker := SeedWorker(t, st, userID)
@@ -569,12 +535,13 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 
 		sessID := id.Generate()
 		require.NoError(t, stV1.Sessions().Create(ctx, store.CreateSessionParams{
-			SecretHash: FixtureSecretHash("rot-sess"),
-			ID:         sessID,
-			UserID:     uid,
-			ExpiresAt:  now.Add(24 * time.Hour),
-			UserAgent:  "rot-ua",
-			IPAddress:  "10.0.0.1",
+			SecretHash:   FixtureSecretHash("rot-sess"),
+			ID:           sessID,
+			UserID:       uid,
+			LastActiveAt: now,
+			ExpiresAt:    now.Add(24 * time.Hour),
+			UserAgent:    "rot-ua",
+			IPAddress:    "10.0.0.1",
 		}))
 
 		wsID := id.Generate()
@@ -582,6 +549,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 			ID:          wsID,
 			OwnerUserID: uid,
 			Title:       "rot-workspace",
+			RootNodeID:  id.Generate(),
 		}))
 		receipt := store.WorkspaceCreationRequest{OwnerUserID: uid, RequestID: id.Generate(), WorkspaceID: wsID, OriginalTitle: "rot-original"}
 		require.NoError(t, saveCreation(stV1, receipt))
@@ -596,27 +564,13 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
 		}))
 
-		stateParams, err := store.NewUpsertUserStateParams(&leapmuxv1.UserCrdtState{
-			UserId:     userID,
-			Workspaces: map[string]*leapmuxv1.WorkspaceContentsRecord{"rot-ws": {}},
-		})
-		require.NoError(t, err)
-		require.NoError(t, stV1.UserState().Upsert(ctx, stateParams))
-
-		require.NoError(t, stV1.UserOpBatches().Insert(ctx, store.InsertUserOpBatchParams{
-			UserID:             uid,
-			PhysicalMs:         2000,
-			Logical:            1,
-			BatchID:            "rot-batch-1",
-			BatchPayload:       []byte("rot-batch-payload"),
-			TransitionsPayload: []byte("rot-trans-payload"),
-			OpCount:            1,
-		}))
-
-		require.NoError(t, stV1.LifecycleOutbox().Insert(ctx, store.InsertLifecycleOutboxParams{
-			UserID:  uid,
-			OpType:  leapmuxv1.WorkspaceLifecycleOp_WORKSPACE_LIFECYCLE_OP_CREATE,
-			Payload: []byte("rot-outbox-payload"),
+		require.NoError(t, stV1.CommandReceipts().InsertCommandReceipt(ctx, store.InsertCommandReceiptParams{
+			UserID:          uid,
+			IdempotencyKey:  "rot-idem-1",
+			PrincipalID:     userID,
+			RequestHash:     FixtureSecretHash("rot-cmd-req"),
+			ResponsePayload: []byte("rot-cmd-resp"),
+			ExpiresAt:       now.Add(24 * time.Hour),
 		}))
 
 		worker := SeedWorker(t, stV1, userID)
@@ -780,20 +734,9 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "rot-section", sec.Name)
 
-		us, err := stV2.UserState().Get(ctx, uid)
+		cmdReceipt, err := stV2.CommandReceipts().GetCommandReceipt(ctx, uid, "rot-idem-1")
 		require.NoError(t, err)
-		assert.Equal(t, stateParams.StatePayload(), us.StatePayload)
-
-		batches, err := stV2.UserOpBatches().ListAfter(ctx, store.ListUserOpBatchesAfterParams{UserID: uid, Limit: 10})
-		require.NoError(t, err)
-		require.Len(t, batches, 1)
-		assert.Equal(t, []byte("rot-batch-payload"), batches[0].BatchPayload)
-		assert.Equal(t, []byte("rot-trans-payload"), batches[0].TransitionsPayload)
-
-		outbox, err := stV2.LifecycleOutbox().ListPending(ctx, store.ListPendingLifecycleOutboxParams{UserID: uid, Limit: 10})
-		require.NoError(t, err)
-		require.Len(t, outbox, 1)
-		assert.Equal(t, []byte("rot-outbox-payload"), outbox[0].Payload)
+		assert.Equal(t, []byte("rot-cmd-resp"), cmdReceipt.ResponsePayload)
 
 		pub, err := stV2.WorkerTabPublications().Get(ctx, pubKey)
 		require.NoError(t, err)

@@ -54,6 +54,10 @@ func (r *teardownRecorder) CloseChannelsByBearer(ref auth.BearerRef) int {
 	return 0
 }
 
+func (r *teardownRecorder) CloseChannelsByBearerPolicyGeneration(ref auth.BearerRef, _ int64) int {
+	return r.CloseChannelsByBearer(ref)
+}
+
 func (r *teardownRecorder) CloseChannelsByUserRevocation(userID string, _ int64) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()

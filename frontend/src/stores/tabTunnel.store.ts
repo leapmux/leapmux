@@ -1,6 +1,6 @@
 import type { WorkerTabTunnel } from '~/lib/workerPrivateEvents'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
-import { cmpStr } from '~/lib/crdt'
+import { cmpStr } from '~/lib/sync/id'
 
 /**
  * One tunnel session that a process of a tab holds open, and the Worker that

@@ -374,6 +374,7 @@ func TestHubEventStreamer_ForwardsTopicsAndLayoutCursor(t *testing.T) {
 		},
 		LayoutWorkspaceId: "ws-layout",
 		LayoutAfterCursor: wantCursor,
+		ClientId:          "cli-tab-1",
 	})
 	require.NoError(t, err)
 
@@ -396,6 +397,7 @@ func TestHubEventStreamer_ForwardsTopicsAndLayoutCursor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, wantCursor, gotCursor)
 	assert.Equal(t, "ws-a,ws-b", q.Get(contracts.WSParamWorkspaceIDs))
+	assert.Equal(t, "cli-tab-1", q.Get(contracts.WSParamClientID))
 }
 
 func TestHubEventStreamer_PropagatesConnectCodesForCloseAndHandshakeErrors(t *testing.T) {

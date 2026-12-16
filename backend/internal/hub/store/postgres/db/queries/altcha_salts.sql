@@ -12,4 +12,10 @@ INSERT INTO altcha_used_salts (salt, expires_at) VALUES ($1, $2) ON CONFLICT (sa
 SELECT EXISTS (SELECT 1 FROM altcha_used_salts WHERE salt = $1);
 
 -- name: DeleteExpiredAltchaSalts :execrows
-DELETE FROM altcha_used_salts WHERE expires_at < $1;
+-- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility.
+WITH to_delete AS (
+    SELECT s.salt FROM altcha_used_salts s
+    WHERE s.expires_at < sqlc.arg(now)
+    LIMIT 1000
+)
+DELETE FROM altcha_used_salts WHERE salt IN (SELECT salt FROM to_delete);

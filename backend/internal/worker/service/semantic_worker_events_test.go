@@ -11,6 +11,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/semanticevents"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
@@ -82,10 +83,7 @@ func TestWatchWorkerSemanticEventsReplaysAClosedTabFromAnEmptyWorker(t *testing.
 
 	tabID := openTerminalViaRPC(t, svc, dispatcher, opened, t.TempDir())
 	broadcastBell := func(id string) {
-		svc.Watchers.BroadcastTerminalEvent(id, &leapmuxv1.TerminalEvent{
-			TerminalId: id,
-			Event:      &leapmuxv1.TerminalEvent_Bell{Bell: &leapmuxv1.TerminalBell{}},
-		})
+		svc.Watchers.RecordTerminalFact(id, semanticevents.TerminalFactInput{Bell: true})
 	}
 	broadcastBell(tabID)
 	// A Worker feed admission waits for the queued publication.

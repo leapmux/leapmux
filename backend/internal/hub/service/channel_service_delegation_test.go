@@ -105,11 +105,11 @@ func (e *bearerChannelEnv) seedUserWorkspaceWorker(t *testing.T) (userID, wsA, w
 
 	wsA = id.Generate()
 	require.NoError(t, e.store.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-		ID: wsA, OwnerUserID: userid.MustNew(userID), Title: "ws-A",
+		ID: wsA, OwnerUserID: userid.MustNew(userID), Title: "ws-A", RootNodeID: id.Generate(),
 	}))
 	wsB = id.Generate()
 	require.NoError(t, e.store.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-		ID: wsB, OwnerUserID: userid.MustNew(userID), Title: "ws-B",
+		ID: wsB, OwnerUserID: userid.MustNew(userID), Title: "ws-B", RootNodeID: id.Generate(),
 	}))
 
 	workerID = id.Generate()

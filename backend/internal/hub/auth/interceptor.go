@@ -456,6 +456,69 @@ func (c *AuthContextRegistry) InvalidateBearers(refs []BearerRef) {
 	c.state.revocationMu.Unlock()
 }
 
+// EvictBearersAtPolicyGeneration evicts cached bearer entries and cancels
+// authenticated leases for refs whose observed ClientPolicyGeneration predates
+// policyGen, sparing post-narrowing reconnects that already observe policyGen.
+// A non-positive policyGen fails safe and evicts every current holder.
+func (c *AuthContextRegistry) EvictBearersAtPolicyGeneration(refs []BearerRef, policyGen int64) {
+	if c == nil || c.state == nil {
+		return
+	}
+	valid := dedupeBearerRefs(refs)
+	if len(valid) == 0 {
+		return
+	}
+	var leases []*authenticatedLease
+	c.state.revocationMu.Lock()
+	var toUpdate []BearerRef
+	for _, ref := range valid {
+		if existing, ok := c.state.bearerPolicyGenerations.Load(ref); ok && policyGen > 0 {
+			if mark, ok := existing.(bearerPolicyMark); ok && mark.policyGeneration >= policyGen {
+				continue
+			}
+		}
+		toUpdate = append(toUpdate, ref)
+	}
+	if len(toUpdate) > 0 {
+		for _, ref := range toUpdate {
+			c.state.evictBearerCacheEntriesAtPolicyGeneration(ref, policyGen)
+		}
+		gen := c.state.bumpGeneration()
+		now := time.Now()
+		for _, ref := range toUpdate {
+			c.state.bearerPolicyGenerations.Store(ref, bearerPolicyMark{
+				revocationMark:   revocationMark{generation: gen, recordedAt: now},
+				policyGeneration: policyGen,
+			})
+			leases = append(leases, c.state.removeIndexedLeasesLocked(func(lease *authenticatedLease) bool {
+				leaseRef, ok := lease.user.Credential.BearerRef()
+				return ok && leaseRef == ref && ShouldEvictForPolicyGeneration(lease.user.ClientPolicyGeneration, policyGen)
+			}, c.state.leasesByBearer[ref])...)
+		}
+	}
+	c.state.revocationMu.Unlock()
+	c.state.cancelLeases(leases)
+}
+
+func (c *credentialCaches) evictBearerCacheEntriesAtPolicyGeneration(ref BearerRef, policyGen int64) {
+	value, ok := c.bearerKeysByToken.Load(ref)
+	if !ok {
+		return
+	}
+	value.(*sync.Map).Range(func(key, _ any) bool {
+		cacheKey := key.(bearerCacheKeyParts)
+		entry, ok := c.bearers.Load(cacheKey)
+		if !ok {
+			return true
+		}
+		cached, ok := entry.(cachedSession)
+		if !ok || cached.user == nil || ShouldEvictForPolicyGeneration(cached.user.ClientPolicyGeneration, policyGen) {
+			c.deleteBearerCacheEntry(cacheKey)
+		}
+		return true
+	})
+}
+
 // EvictBearer drops a cached bearer-token validation by bearer reference.
 // Required so token revocation is immediate, not lagged by the cache TTL.
 // A batch of one through EvictBearers, so the single and the batch share one
@@ -790,8 +853,7 @@ func (c *AuthContextRegistry) CurrentCredentialExpiry(ctx context.Context, user 
 	// failure or a gone/expired session degrades to the connect-time value.
 	if c.sessionExpiry != nil {
 		if exp, ok, err := c.sessionExpiry(ctx, sessionID); err != nil {
-			slog.DebugContext(ctx, "current credential expiry: session expiry lookup failed",
-				"session_id", sessionID, "error", err)
+			slog.DebugContext(ctx, "current credential expiry: session expiry lookup failed", "error", err)
 		} else if ok {
 			return user.CredentialExpiresAt.Later(DeadlineAt(exp))
 		}
@@ -862,6 +924,9 @@ func (c *AuthContextRegistry) isAuthContextCurrentLocked(user *UserInfo) bool {
 	}
 	if ref, ok := user.Credential.BearerRef(); ok {
 		if bearerRevokedAfter(&c.state.bearerRevocations, ref, gen) {
+			return false
+		}
+		if bearerPolicyNarrowedAfter(&c.state.bearerPolicyGenerations, ref, user, gen) {
 			return false
 		}
 	}
@@ -1183,6 +1248,10 @@ func (a *authInterceptor) tryAuthenticateBearer(ctx context.Context, authHeader 
 				a.state.revocationMu.Unlock()
 				continue
 			}
+			if bearerPolicyNarrowedAfter(&a.state.bearerPolicyGenerations, cacheKey.bearerRef(), u, validationGen) {
+				a.state.revocationMu.Unlock()
+				continue
+			}
 			if userInvalidatedAfter(&a.state.userInvalidations, u.ID.String(), validationGen) {
 				a.state.revocationMu.Unlock()
 				continue
@@ -1267,6 +1336,7 @@ func (a *authInterceptor) bearerCacheFresh(key bearerCacheKeyParts, cs cachedSes
 	// without widening that window.
 	return !a.bearerRevoked(key, cs.user, cs.gen) &&
 		!bearerRevokedAfter(&a.state.bearerInvalidations, key.bearerRef(), cs.gen) &&
+		!bearerPolicyNarrowedAfter(&a.state.bearerPolicyGenerations, key.bearerRef(), cs.user, cs.gen) &&
 		!userInvalidatedAfter(&a.state.userInvalidations, cs.user.ID.String(), cs.gen)
 }
 
@@ -1528,5 +1598,6 @@ func (a *authInterceptor) sweepCachesOnce() {
 	sweepRevocationMarks(&a.state.userInvalidations, revocationCutoff)
 	sweepRevocationMarks(&a.state.bearerRevocations, revocationCutoff)
 	sweepRevocationMarks(&a.state.bearerInvalidations, revocationCutoff)
+	sweepRevocationMarks(&a.state.bearerPolicyGenerations, revocationCutoff)
 	a.state.revocationMu.Unlock()
 }

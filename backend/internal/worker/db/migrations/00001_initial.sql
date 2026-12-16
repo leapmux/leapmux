@@ -1263,7 +1263,30 @@ CREATE TABLE worker_settings (
     updated_at   DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+-- Cross-device Needs Attention state per agent or terminal tab.
+-- tab_type stores TabType ordinals restricted to AGENT (1) and TERMINAL (2).
+-- attention_kind stores TabAttentionKind ordinals (1=ERROR, 2=EXIT, 3=COMPLETED, 4=ACTIVITY).
+-- Monotonic attention_seq increases on every unacknowledged attention event;
+-- ack_seq increases via MAX(ack_seq, MIN(through_seq, attention_seq)) when any client views or dismisses the tab.
+CREATE TABLE tab_attention (
+    tab_id         TEXT PRIMARY KEY NOT NULL CHECK (tab_id <> ''),
+    tab_type       INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type IN (1, 2)),
+    attention_seq  INTEGER NOT NULL DEFAULT 0 CHECK (typeof(attention_seq) = 'integer' AND attention_seq >= 0),
+    ack_seq        INTEGER NOT NULL DEFAULT 0 CHECK (typeof(ack_seq) = 'integer' AND ack_seq >= 0),
+    attention_kind INTEGER CHECK (attention_kind IS NULL OR typeof(attention_kind) = 'integer') CHECK (attention_kind BETWEEN 1 AND 4),
+    exit_code      INTEGER CHECK (exit_code IS NULL OR typeof(exit_code) = 'integer'),
+    occurred_at    DATETIME,
+    updated_at     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    CHECK (ack_seq <= attention_seq),
+    CHECK ((attention_seq = 0 AND attention_kind IS NULL AND occurred_at IS NULL)
+        OR (attention_seq > 0 AND attention_kind IS NOT NULL AND occurred_at IS NOT NULL))
+);
+CREATE INDEX idx_tab_attention_unacked
+    ON tab_attention(tab_type, tab_id)
+    WHERE attention_seq > ack_seq;
+
 -- +goose Down
+DROP TABLE IF EXISTS tab_attention;
 DROP TABLE IF EXISTS worker_settings;
 DROP TABLE IF EXISTS provider_option_catalogs;
 DROP TABLE IF EXISTS artifact_publication_receipts;

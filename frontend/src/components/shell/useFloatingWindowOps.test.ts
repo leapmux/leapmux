@@ -1,20 +1,19 @@
 import { createRoot } from 'solid-js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { setCRDTBridge } from '~/lib/crdt'
+import { setLayoutBridge } from '~/lib/layout'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
-import { emitAddTab } from '~/stores/tabOps'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { useFloatingWindowOps } from './useFloatingWindowOps'
 
-afterEach(() => setCRDTBridge(null))
+afterEach(() => setLayoutBridge(null))
 
 describe('useFloatingWindowOps with draft tabs', () => {
   it('does not detach a hidden real tab when a draft tab covers the focused tile', () => {
     createRoot((dispose) => {
-      installTestBridge({ rootTileId: 'root-leaf' })
+      installTestLayoutBridge({ rootTileId: 'root-leaf' })
       const { view, selection, layoutStore, projection } = createTestTabStores('ws-test')
       const drafts = createDraftTabStore()
       const floatingWindowStore = createFloatingWindowStore({
@@ -24,7 +23,7 @@ describe('useFloatingWindowOps with draft tabs', () => {
         projection,
       })
 
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'bg-agent',
         tileId: 'root-leaf',
@@ -53,7 +52,7 @@ describe('useFloatingWindowOps with draft tabs', () => {
 
   it('keeps the source tile open when detaching its last real tab leaves a live draft behind', () => {
     createRoot((dispose) => {
-      installTestBridge({ rootTileId: 'root-leaf' })
+      installTestLayoutBridge({ rootTileId: 'root-leaf' })
       const { view, selection, layoutStore, projection } = createTestTabStores('ws-test')
       const drafts = createDraftTabStore()
       const floatingWindowStore = createFloatingWindowStore({
@@ -65,7 +64,7 @@ describe('useFloatingWindowOps with draft tabs', () => {
 
       const rightTile = layoutStore.splitTile('root-leaf', 'horizontal')!
       const leftTile = layoutStore.getAllTileIds().find(id => id !== rightTile)!
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'a1',
         tileId: leftTile,
@@ -91,7 +90,7 @@ describe('useFloatingWindowOps with draft tabs', () => {
 
   it('keeps a single-tile floating window open when removing its last real tab leaves a live draft behind', () => {
     createRoot((dispose) => {
-      installTestBridge({ rootTileId: 'root-leaf' })
+      installTestLayoutBridge({ rootTileId: 'root-leaf' })
       const { view, selection, layoutStore, projection } = createTestTabStores('ws-test')
       const drafts = createDraftTabStore()
       const floatingWindowStore = createFloatingWindowStore({
@@ -102,7 +101,7 @@ describe('useFloatingWindowOps with draft tabs', () => {
       })
 
       const win = floatingWindowStore.addWindow()!
-      emitAddTab({
+      addTestTab({
         type: TabType.AGENT,
         id: 'fw-tab',
         tileId: win.tileId,

@@ -19,17 +19,16 @@ import { GitRepoStatusSchema, TabType, WorktreeAction } from '~/generated/proto/
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { KEY_MRU_AGENT_PROVIDERS, localStorageClearForTests, localStorageGet, localStorageSet } from '~/lib/browserStorage'
 import { ChannelError, channelNotOpenError } from '~/lib/channelError'
-import { tombstoneTab } from '~/lib/crdt'
+import { getTabInstanceId } from '~/lib/sync/clientId'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createControlStore } from '~/stores/control.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { protoToAgentTabFields } from '~/stores/tab.helpers'
-import { emitAddTab } from '~/stores/tabOps'
 import { deferred, flush } from '~/test-support/async'
 import { testControlRequest } from '~/test-support/controlRequests'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { answerCloseTab, holdCloseTab } from '~/test-support/tabCloseOutcomes'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
@@ -123,7 +122,7 @@ function addAgent(
 ) {
   const { id, type: _type, tileId: _tileId, position: _position, workerId, ...meta } = fields as Record<string, any>
   nextPosition += 1
-  emitAddTab({
+  addTestTab({
     type: TabType.AGENT,
     id,
     tileId,
@@ -145,7 +144,7 @@ function addAgent(
 function setup(storeWorkspaceId: string = 'ws-1', getWorkerId: () => string = () => 'w-1') {
   const agentSessionStore = createAgentSessionStore()
   const controlStore = createControlStore()
-  const harness = installTestBridge({ workspaceId: 'ws-1' })
+  const harness = installTestLayoutBridge({ workspaceId: 'ws-1' })
   publisher = createCanonicalTabPublisher(harness)
   const stores = createTestTabStores(storeWorkspaceId)
 
@@ -205,7 +204,7 @@ function setup(storeWorkspaceId: string = 'ws-1', getWorkerId: () => string = ()
     /** Same, for a TERMINAL tab (the non-agent active-tab path). */
     addTerminal: (id: string, meta: Record<string, unknown> = {}) => {
       nextPosition += 1
-      emitAddTab({
+      addTestTab({
         type: TabType.TERMINAL,
         id,
         tileId: harness.rootTileId,
@@ -497,7 +496,7 @@ describe('useAgentOperations', () => {
         close: vi.fn(),
         value: () => null,
       }
-      installTestBridge({ workspaceId: 'ws-1' })
+      installTestLayoutBridge({ workspaceId: 'ws-1' })
       const stores = createTestTabStores('ws-1')
       const chatStore = {
         getMessages: vi.fn().mockReturnValue([]),
@@ -1402,12 +1401,16 @@ describe('useAgentOperations', () => {
           await flush()
 
           expect(view.getAgentTab('a-real'), 'the tab that exists is retired').toBeUndefined()
-          // A tombstone for an unknown id does not merely no-op: applying one
-          // MATERIALIZES a record for it. Its absence is the proof no op went.
+          expect(harness.speculativeState.tabs['a-never-opened']).toBeUndefined()
+          const closedTabIds = harness.submittedCommands.flatMap(cmd =>
+            cmd.kind.case === 'closeTabs'
+              ? cmd.kind.value.tabs.map(t => t.tabId)
+              : [],
+          )
           expect(
-            harness.pending.state.speculativeState.tabs['a-never-opened'],
-            'no op is emitted for an id with no tab record',
-          ).toBeUndefined()
+            closedTabIds,
+            'no closeTabs command is emitted for an id with no tab record',
+          ).not.toContain('a-never-opened')
         }
         finally {
           dispose()
@@ -1520,13 +1523,11 @@ describe('useAgentOperations', () => {
             })
           }
           const clearAgent = vi.spyOn(controlStore, 'clearAgent')
-          const batches = harness.pending.state.pendingBatches.length
+          const commands = harness.submittedCommands.length
           const reply = holdCloseTab()
           mockCloseTab.mockImplementationOnce(reply.implementation)
-          // The Hub applies the native tombstone that the Worker's sweep published.
-          const sweep = () => publisher.deliver([
-            tombstoneTab(publisher.context, TabType.AGENT, 'a-late'),
-          ])
+          // The Hub removes the native tab that the Worker's sweep retired.
+          const sweep = () => publisher.remove('a-late')
 
           const closing = ops.handleAgentClose('a-root', KEEP_WORKTREE, 'w-1')
           if (first === 'event') {
@@ -1545,7 +1546,7 @@ describe('useAgentOperations', () => {
           expect(clearAgent).toHaveBeenCalledWith('a-late')
           expect(releaseAgentComposerActionState).toHaveBeenCalledWith('a-late')
           // The client published nothing: the view leaves through the Hub event alone.
-          expect(harness.pending.state.pendingBatches.length).toBe(batches)
+          expect(harness.submittedCommands.length).toBe(commands)
           if (first === 'reply') {
             expect(view.getAgentTab('a-late')).toBeDefined()
             sweep()
@@ -1575,7 +1576,7 @@ describe('useAgentOperations', () => {
               workingDir: '/tmp',
             })
           }
-          const batches = harness.pending.state.pendingBatches.length
+          const commands = harness.submittedCommands.length
           mockCloseTab.mockImplementationOnce(answerCloseTab({
             teardownState,
             descendantAgentIds: ['a-late'],
@@ -1586,7 +1587,7 @@ describe('useAgentOperations', () => {
 
           expect(view.getAgentTab('a-late')).toBeDefined()
           expect(chatStore.forgetAgent).not.toHaveBeenCalledWith('a-late')
-          expect(harness.pending.state.pendingBatches.length).toBe(batches)
+          expect(harness.submittedCommands.length).toBe(commands)
         }
         finally {
           dispose()
@@ -1611,7 +1612,7 @@ describe('useAgentOperations', () => {
               workingDir: '/tmp',
             })
           }
-          const batches = harness.pending.state.pendingBatches.length
+          const commands = harness.submittedCommands.length
           const err = new Error('network down')
           mockShowWarnToast.mockClear()
           mockCloseTab.mockRejectedValueOnce(err)
@@ -1622,7 +1623,7 @@ describe('useAgentOperations', () => {
           expect(mockShowWarnToast).toHaveBeenCalledWith('Failed to close agent', err)
           expect(view.getAgentTab('a-late')).toBeDefined()
           expect(chatStore.forgetAgent).not.toHaveBeenCalledWith('a-late')
-          expect(harness.pending.state.pendingBatches.length).toBe(batches)
+          expect(harness.submittedCommands.length).toBe(commands)
         }
         finally {
           dispose()
@@ -1632,7 +1633,7 @@ describe('useAgentOperations', () => {
 
     it('ignores a committed reply that arrives after the account changed', async () => {
       await createRoot(async (dispose) => {
-        let other: ReturnType<typeof installTestBridge> | undefined
+        let other: ReturnType<typeof installTestLayoutBridge> | undefined
         try {
           const { ops, add, harness, chatStore, releaseAgentComposerActionState } = setup()
           for (const id of ['a-root', 'a-late']) {
@@ -1648,14 +1649,14 @@ describe('useAgentOperations', () => {
               workingDir: '/tmp',
             })
           }
-          const batches = harness.pending.state.pendingBatches.length
+          const commands = harness.submittedCommands.length
           const reply = holdCloseTab()
           mockCloseTab.mockImplementationOnce(reply.implementation)
 
           const closing = ops.handleAgentClose('a-root', KEEP_WORKTREE, 'w-1')
           await flush()
           // A sign-in under another account installs another bridge.
-          other = installTestBridge({ workspaceId: 'ws-1' })
+          other = installTestLayoutBridge({ workspaceId: 'ws-1' })
           reply.deliver({
             teardownState: TabTeardownState.CONFIRMED,
             descendantAgentIds: ['a-late'],
@@ -1665,7 +1666,7 @@ describe('useAgentOperations', () => {
 
           expect(chatStore.forgetAgent).not.toHaveBeenCalledWith('a-late')
           expect(releaseAgentComposerActionState).not.toHaveBeenCalledWith('a-late')
-          expect(harness.pending.state.pendingBatches.length).toBe(batches)
+          expect(harness.submittedCommands.length).toBe(commands)
         }
         finally {
           other?.dispose()
@@ -1706,7 +1707,9 @@ describe('useAgentOperations', () => {
             requestId: 'plan',
             claimToken: 'claim',
             decision,
+            clientId: getTabInstanceId(),
           })
+          expect(vi.mocked(workerAgent.answerControl).mock.calls[0]?.[1]).not.toHaveProperty('clientSeq')
           expect(workerAgent.recordControlResponse).not.toHaveBeenCalled()
         }
         finally {

@@ -105,7 +105,10 @@ func (r *sessionCloseRecorder) CloseChannelsBySession(sessionID string) int {
 	return 0
 }
 
-func (*sessionCloseRecorder) CloseChannelsByBearer(auth.BearerRef) int        { return 0 }
+func (*sessionCloseRecorder) CloseChannelsByBearer(auth.BearerRef) int { return 0 }
+func (*sessionCloseRecorder) CloseChannelsByBearerPolicyGeneration(auth.BearerRef, int64) int {
+	return 0
+}
 func (*sessionCloseRecorder) CloseChannelsByUserRevocation(string, int64) int { return 0 }
 func (*sessionCloseRecorder) RestampSessionGeneration(string, int64)          {}
 
@@ -454,7 +457,8 @@ func TestAuthService_GetCurrentUser_DoesNotDeriveTheProviderOptionFromAFailedCou
 	sessionID := id.Generate()
 	require.NoError(t, st.Sessions().Create(ctx, store.CreateSessionParams{SecretHash: hubtestutil.TestSecretHasher().Hash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
 		ID: sessionID, UserID: userid.MustNew(userID),
-		ExpiresAt: time.Now().UTC().Add(time.Hour),
+		LastActiveAt: time.Now().UTC(),
+		ExpiresAt:    time.Now().UTC().Add(time.Hour),
 	}))
 
 	svc := service.NewAuthService(servicetest.AuthServiceDeps(

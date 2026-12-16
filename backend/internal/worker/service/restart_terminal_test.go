@@ -613,6 +613,8 @@ func TestRestartTerminal_PreservesTitle(t *testing.T) {
 	terminalID := openTerminalViaRPC(t, svc, d, w, t.TempDir())
 
 	const newTitle = "user-renamed: ~/dir"
+	writer := newTestWriter()
+	renameDone := make(chan struct{})
 	func() {
 		// The post-spawn read precedes the interruption check. Hold the
 		// startup lock so the rename lands before that check can finish.
@@ -624,10 +626,25 @@ func TestRestartTerminal_PreservesTitle(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("terminal startup did not read the title")
 		}
-		writer := newTestWriter()
-		dispatch(d, leapmuxv1connect.WorkerTerminalServiceRenameTerminalProcedure, &leapmuxv1.RenameTerminalRequest{TerminalId: terminalID, Title: newTitle}, writer)
-		require.Empty(t, writer.errors)
+		go func() {
+			defer close(renameDone)
+			dispatch(d, leapmuxv1connect.WorkerTerminalServiceRenameTerminalProcedure, &leapmuxv1.RenameTerminalRequest{TerminalId: terminalID, Title: newTitle}, writer)
+		}()
+		// RenameTerminal commits the DB + in-memory title before calling
+		// publishTerminalState (which reads TerminalStartup.status under mu).
+		// Wait for the rename commit before releasing TerminalStartup.mu so
+		// the rename still lands strictly ahead of interruptionOf.
+		testutil.AssertEventually(t, func() bool {
+			meta, ok := svc.Terminals.GetMeta(terminalID)
+			return ok && meta.Title == newTitle
+		}, "rename must land before interruption check")
 	}()
+	select {
+	case <-renameDone:
+	case <-ctx.Done():
+		t.Fatal("RenameTerminal did not finish")
+	}
+	require.Empty(t, writer.errors)
 	svc.TerminalStartup.WaitForInFlight()
 
 	exitTerminalAndWait(t, svc, d, terminalID, "")

@@ -90,8 +90,8 @@ ORDER BY created_at DESC;
 
 -- name: RevokeDelegationTokensByUserFast :execresult
 UPDATE delegation_tokens
-SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-WHERE user_id = ? AND revoked_at IS NULL;
+SET revoked_at = sqlc.arg(now)
+WHERE user_id = sqlc.arg(user_id) AND revoked_at IS NULL;
 
 -- name: TouchDelegationToken :exec
 UPDATE delegation_tokens
@@ -120,20 +120,22 @@ WHERE delegation_tokens.id = sqlc.arg(id)
 
 -- name: RevokeDelegationToken :one
 UPDATE delegation_tokens
-SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-WHERE id = ? AND revoked_at IS NULL
+SET revoked_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id) AND revoked_at IS NULL
 RETURNING id, user_id;
 
 -- name: DeleteRevokedDelegationTokensBefore :execresult
--- Raw compare: every revoked_at write path stores the canonical strftime
--- layout (RevokeDelegationToken and RevokeDelegationTokensByUserFast both SET
--- strftime('%Y-%m-%dT%H:%M:%fZ','now')), and the Go side binds a SQLiteTime
--- cutoff (same canonical layout), so the lexicographic < is byte-exact. This is
--- sargable: the partial idx_delegation_tokens_revoked_at serves an
--- upper-bounded SEARCH of just the cutoff-eligible rows instead of reading
+-- Raw compare: every revoked_at write path binds a SQLiteNullTime in the
+-- canonical strftime layout on the hub clock, and the Go side binds a
+-- SQLiteTime cutoff (same canonical layout), so the lexicographic < is
+-- byte-exact. This is sargable: the partial idx_delegation_tokens_revoked_at
+-- serves a capped SEARCH of just the cutoff-eligible rows instead of reading
 -- every revoked row on each hourly sweep of this high-churn table.
-DELETE FROM delegation_tokens
-WHERE revoked_at IS NOT NULL AND revoked_at < sqlc.arg(cutoff);
+DELETE FROM delegation_tokens WHERE rowid IN (
+    SELECT t.rowid FROM delegation_tokens t
+    WHERE t.revoked_at IS NOT NULL AND t.revoked_at < sqlc.arg(cutoff)
+    LIMIT 1000
+);
 
 -- name: DeleteExpiredDelegationTokensBefore :execresult
 -- Raw compare: expires_at is stored canonical (CreateDelegationToken binds a
@@ -141,8 +143,11 @@ WHERE revoked_at IS NOT NULL AND revoked_at < sqlc.arg(cutoff);
 -- layout), so the lexicographic < is byte-exact and sargable for the partial
 -- idx_delegation_tokens_expires_at -- the hourly sweep of this high-churn table
 -- seeks just the expired live rows.
-DELETE FROM delegation_tokens
-WHERE expires_at < sqlc.arg(now) AND revoked_at IS NULL;
+DELETE FROM delegation_tokens WHERE rowid IN (
+    SELECT t.rowid FROM delegation_tokens t
+    WHERE t.expires_at < sqlc.arg(now) AND t.revoked_at IS NULL
+    LIMIT 1000
+);
 
 -- name: ListAllDelegationTokensByIDExact :many
 SELECT sqlc.embed(t), COALESCE(u.username, '') AS owner_username, CAST(u.id IS NULL AS BOOLEAN) AS owner_deleted

@@ -53,8 +53,11 @@ WHERE code_hash = ? AND consumed_at IS NULL AND expires_at > sqlc.arg(now);
 -- name: DeleteExpiredOAuthAuthorizationCodes :execresult
 -- Raw compare against a SQLiteTime instant (same canonical layout); see
 -- DeleteExpiredDelegationTokensBefore for the pattern.
-DELETE FROM oauth_authorization_codes
-WHERE expires_at < sqlc.arg(now);
+DELETE FROM oauth_authorization_codes WHERE rowid IN (
+    SELECT c.rowid FROM oauth_authorization_codes c
+    WHERE c.expires_at < sqlc.arg(now)
+    LIMIT 1000
+);
 
 -- name: ConsumeActiveAuthorizationCodesForUserClient :execresult
 -- The sibling of ConsumeApprovedDeviceAuthorizationsForUserClient: a

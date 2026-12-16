@@ -15,9 +15,11 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
-vi.mock('~/lib/crdt/bridge', () => ({
-  getCRDTBridge: () => ({
+vi.mock('~/lib/layout', () => ({
+  getLayoutBridge: () => ({
     workspaceId: () => 'workspace',
+    latestSeqForTile: () => 0,
+    flushThrough: vi.fn(),
   }),
 }))
 
@@ -35,7 +37,7 @@ function agent(id: string): AgentTab {
   }
 }
 
-function harness(tombstoned = false) {
+function harness() {
   const [child, setChild] = createSignal<AgentTab>()
   const deps: OpenSubagentTabDeps = {
     view: {
@@ -53,11 +55,6 @@ function harness(tombstoned = false) {
     metadata: {
       patch: vi.fn(),
     } as unknown as OpenSubagentTabDeps['metadata'],
-    speculativeTabs: () => tombstoned
-      ? {
-          child: { tombstoneAt: {} },
-        }
-      : {},
     revealTab: vi.fn(),
   }
   return { deps, setChild }
@@ -155,16 +152,16 @@ describe('openSubagentTab', () => {
   })
 
   it('uses the same authenticated route when reopening a closed transcript', async () => {
-    const { deps, setChild } = harness(true)
+    const { deps, setChild } = harness()
     vi.mocked(workerTab.openNativeAgentTab).mockResolvedValue(publication())
-    await expect(openSubagentTab(deps, row)).resolves.toBe('revived')
+    await expect(openSubagentTab(deps, row)).resolves.toBe('opened')
     setChild(agent('child'))
     expect(workerTab.openNativeAgentTab).toHaveBeenCalledTimes(1)
     expect(deps.revealTab).toHaveBeenCalledWith(agent('child'))
   })
 
-  it.each([false, true])('uses the hosted root for an unplaced native parent (revive %s)', async (revive) => {
-    const { deps, setChild } = harness(revive)
+  it('uses the hosted root for an unplaced native parent', async () => {
+    const { deps, setChild } = harness()
     const originalLookup = deps.view.getAgentTab
     const liveChild = () => originalLookup('child')
     deps.view.getAgentTab = id => id === 'root'
@@ -182,7 +179,7 @@ describe('openSubagentTab', () => {
           : undefined
     vi.mocked(workerTab.openNativeAgentTab).mockResolvedValue(publication())
     const nested = { ...row, rootAgentId: 'root', parentAgentId: 'unplaced' }
-    await expect(openSubagentTab(deps, nested)).resolves.toBe(revive ? 'revived' : 'opened')
+    await expect(openSubagentTab(deps, nested)).resolves.toBe('opened')
     expect(workerTab.openNativeAgentTab).toHaveBeenCalledWith('root-worker', {
       creation: {
         tabId: 'child',

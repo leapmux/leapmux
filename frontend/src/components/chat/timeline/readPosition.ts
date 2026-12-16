@@ -32,6 +32,8 @@ export interface ReadPositionDeps {
   enabled: Accessor<boolean>
   /** True while the pane is shown and the timeline is loaded. */
   shown: Accessor<boolean>
+  /** Optional reactive synced read position pushed by Worker AgentStateLevel. */
+  synced?: Accessor<StoredReadPosition | undefined>
   now?: () => number
 }
 
@@ -83,6 +85,7 @@ export function createReadPosition(deps: ReadPositionDeps): ReadPosition {
   let trailingSeq: bigint | undefined
   let trailingTimer: ReturnType<typeof setTimeout> | undefined
   let deferredAbsence: ReturnPoint | undefined
+  let highestSyncedSeq = 0n
   let prevActive = false
   let disposed = false
 
@@ -152,6 +155,8 @@ export function createReadPosition(deps: ReadPositionDeps): ReadPosition {
     if (pendingAdvanceSeq !== undefined) {
       const seq = pendingAdvanceSeq
       pendingAdvanceSeq = undefined
+      if (seq > highestSyncedSeq)
+        highestSyncedSeq = seq
       inFlight = 'advance'
       lastReportSentMs = now()
       void deps.advance(seq).then(
@@ -194,6 +199,8 @@ export function createReadPosition(deps: ReadPositionDeps): ReadPosition {
     pendingAdvanceSeq = undefined
     if (seq === undefined || !untrack(deps.enabled))
       return
+    if (seq > highestSyncedSeq)
+      highestSyncedSeq = seq
     // A report sent on pagehide or cleanup passes any in-flight read, so ignore that read's response.
     visitGeneration++
     lastReportSentMs = now()
@@ -294,6 +301,35 @@ export function createReadPosition(deps: ReadPositionDeps): ReadPosition {
       const point = deferredAbsence
       deferredAbsence = undefined
       setReturnPoint(point)
+    }
+  })
+
+  createEffect(() => {
+    const enabled = deps.enabled()
+    const remote = deps.synced?.()
+    if (!enabled || remote === undefined || remote.seq <= highestSyncedSeq)
+      return
+    highestSyncedSeq = remote.seq
+    const currentMax = untrack(deps.maxSeq)
+    const currentReturnPoint = untrack(returnPoint)
+    if (currentReturnPoint !== undefined) {
+      if (remote.seq >= currentMax) {
+        deferredAbsence = undefined
+        setReturnPoint(undefined)
+      }
+      else if (remote.seq > currentReturnPoint.seq) {
+        setReturnPoint({
+          seq: remote.seq,
+          atMs: remote.readAtMs ?? currentReturnPoint.atMs,
+        })
+      }
+      return
+    }
+    if (deferredAbsence !== undefined && remote.seq > deferredAbsence.seq) {
+      deferredAbsence = {
+        seq: remote.seq,
+        atMs: remote.readAtMs ?? deferredAbsence.atMs,
+      }
     }
   })
 

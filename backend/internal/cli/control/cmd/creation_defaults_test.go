@@ -22,7 +22,7 @@ func TestAgentOpenDefaultsToTheCallingTabsPlacement(t *testing.T) {
 		leafNode("first-leaf", "root", "a").
 		leafNode("calling-leaf", "root", "b").
 		tabOnWorker(tabID, "calling-leaf", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
-	hub := &recordingHub{workers: workerRows("worker-A"), materialized: state, locateTab: &leapmuxv1.WorkspaceTab{
+	hub := &recordingHub{workers: workerRows("worker-A"), layout: state, locateTab: &leapmuxv1.WorkspaceTab{
 		Tab:         &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
 		WorkspaceId: workspaceID, TileId: "calling-leaf", WorkerId: "worker-A",
 	}}
@@ -59,8 +59,7 @@ func TestAgentOpenChildUsesTheInitiatingAgentOrTerminal(t *testing.T) {
 			tabID := fullTestID("calling-tab")
 			state := newStateBuilder().workspace("ws", "root-1").leafNode("root-1", "", "m").
 				tabOnWorker(tabID, "root-1", "worker-A", caller.kind).st
-			state.Tabs[tabID].ParentTabId = &leapmuxv1.LWWString{}
-			hub := &recordingHub{workers: workerRows("worker-A"), materialized: state, locateTab: &leapmuxv1.WorkspaceTab{
+			hub := &recordingHub{workers: workerRows("worker-A"), layout: state, locateTab: &leapmuxv1.WorkspaceTab{
 				Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: caller.kind}, WorkspaceId: "ws", TileId: "root-1", WorkerId: "worker-A",
 			}}
 			startSpawnIPC(t, hub, worker)

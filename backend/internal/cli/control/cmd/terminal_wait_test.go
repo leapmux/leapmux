@@ -11,12 +11,16 @@ import (
 	"testing/synctest"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control/streamevents"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
@@ -95,14 +99,6 @@ func dataEvent(data string, endOffset int64, snapshot bool) *leapmuxv1.TerminalE
 func closedEvent(code int32) *leapmuxv1.TerminalEvent {
 	return &leapmuxv1.TerminalEvent{TerminalId: "t-1", Event: &leapmuxv1.TerminalEvent_Closed{
 		Closed: &leapmuxv1.TerminalClosed{ExitCode: &code},
-	}}
-}
-
-// closedEventWithoutCode is the TerminalClosed of a shell whose exit the Worker
-// holds no record of.
-func closedEventWithoutCode() *leapmuxv1.TerminalEvent {
-	return &leapmuxv1.TerminalEvent{TerminalId: "t-1", Event: &leapmuxv1.TerminalEvent_Closed{
-		Closed: &leapmuxv1.TerminalClosed{},
 	}}
 }
 
@@ -515,14 +511,12 @@ func TestAwaitScreenText_ReplaysASnapshotFromScratch(t *testing.T) {
 	assert.Equal(t, "server ready", result.Line)
 }
 
-// sideEvents are the events of a terminal that carry no output and no change
-// of its shell: a bell, a notification, a title and a progress report.
+// sideEvents are TerminalEvent frames that carry no output and no status
+// transition that ends a wait.
 func sideEvents() []*leapmuxv1.TerminalEvent {
 	return []*leapmuxv1.TerminalEvent{
-		{TerminalId: "t-1", Event: &leapmuxv1.TerminalEvent_Bell{Bell: &leapmuxv1.TerminalBell{}}},
-		{TerminalId: "t-1", Event: &leapmuxv1.TerminalEvent_Notification{Notification: &leapmuxv1.TerminalNotification{}}},
-		{TerminalId: "t-1", Event: &leapmuxv1.TerminalEvent_TitleChanged{TitleChanged: &leapmuxv1.TerminalTitleChanged{}}},
-		{TerminalId: "t-1", Event: &leapmuxv1.TerminalEvent_Progress{Progress: &leapmuxv1.TerminalProgress{}}},
+		{TerminalId: "t-1"},
+		statusEvent(leapmuxv1.TerminalStatus_TERMINAL_STATUS_UNSPECIFIED, ""),
 	}
 }
 
@@ -645,264 +639,508 @@ func TestAwaitScreenText_ArmsNoTimerWithoutATimeout(t *testing.T) {
 	assert.False(t, armed)
 }
 
-// statusReads answers each status read of awaitShellExit from the channel
-// that the test feeds, and reports each read as it starts.
-type statusReads struct {
-	started chan struct{}
-	answers chan terminalStatusRead
+type fakeTerminalExitSession struct {
+	events      []*leapmuxv1.WorkerPrivateEvent
+	endErr      error
+	closeStream bool
 }
 
-func newStatusReads() *statusReads {
-	return &statusReads{started: make(chan struct{}, 8), answers: make(chan terminalStatusRead, 8)}
+type fakeTerminalExitHandle struct {
+	mu      sync.Mutex
+	endErr  error
+	done    chan struct{}
+	once    sync.Once
+	stopCtx func() bool
 }
 
-func (r *statusReads) read(ctx context.Context) (*leapmuxv1.TerminalInfo, error) {
-	select {
-	case r.started <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
+func (h *fakeTerminalExitHandle) finish(err error) {
+	h.once.Do(func() {
+		h.mu.Lock()
+		h.endErr = err
+		h.mu.Unlock()
+		close(h.done)
+	})
+}
+
+func (h *fakeTerminalExitHandle) Cancel() {
+	if h.stopCtx != nil {
+		h.stopCtx()
 	}
-	select {
-	case answer := <-r.answers:
-		return answer.info, answer.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	h.finish(nil)
+}
+
+func (h *fakeTerminalExitHandle) Done() <-chan struct{} { return h.done }
+
+func (h *fakeTerminalExitHandle) EndErr() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.endErr
+}
+
+// fakeTerminalExitTransport is a self-contained streamevents.PrivateTransport
+// for testing awaitShellExit over filtered WatchWorkerPrivateEvents streams.
+type fakeTerminalExitTransport struct {
+	mu       sync.Mutex
+	openErrs []error
+	sessions []fakeTerminalExitSession
+	requests []*leapmuxv1.WatchWorkerPrivateEventsRequest
+	opens    int
+}
+
+func newFakeTerminalExitTransport() *fakeTerminalExitTransport {
+	return &fakeTerminalExitTransport{}
+}
+
+func (tr *fakeTerminalExitTransport) failNextOpen(err error) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	tr.openErrs = append(tr.openErrs, err)
+}
+
+func (tr *fakeTerminalExitTransport) enqueueSession(s fakeTerminalExitSession) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	tr.sessions = append(tr.sessions, s)
+}
+
+func (tr *fakeTerminalExitTransport) OpenWorkerPrivateEvents(
+	ctx context.Context,
+	req *leapmuxv1.WatchWorkerPrivateEventsRequest,
+	onEvent func(*leapmuxv1.WorkerPrivateEvent),
+) (streamevents.PrivateStreamHandle, error) {
+	tr.mu.Lock()
+	tr.opens++
+	if len(tr.openErrs) > 0 {
+		err := tr.openErrs[0]
+		tr.openErrs = tr.openErrs[1:]
+		tr.mu.Unlock()
+		return nil, err
+	}
+	h := &fakeTerminalExitHandle{done: make(chan struct{})}
+	h.stopCtx = context.AfterFunc(ctx, func() { h.finish(context.Cause(ctx)) })
+	tr.requests = append(tr.requests, req)
+	var scripted *fakeTerminalExitSession
+	if len(tr.sessions) > 0 {
+		s := tr.sessions[0]
+		tr.sessions = tr.sessions[1:]
+		scripted = &s
+	}
+	tr.mu.Unlock()
+
+	if scripted != nil {
+		for _, evt := range scripted.events {
+			if onEvent != nil {
+				onEvent(evt)
+			}
+		}
+		if scripted.closeStream {
+			if h.stopCtx != nil {
+				h.stopCtx()
+			}
+			h.finish(scripted.endErr)
+		}
+	}
+	return h, nil
+}
+
+func (tr *fakeTerminalExitTransport) source(clock quartz.Clock) terminalExitSource {
+	return terminalExitSource{
+		openTransport: func(context.Context) (streamevents.PrivateTransport, func(), error) {
+			return tr, func() {}, nil
+		},
+		clock: clock,
 	}
 }
 
-func feedOutputs(outs ...feedOutput) chan feedOutput {
-	ch := make(chan feedOutput, len(outs)+8)
-	for _, out := range outs {
-		ch <- out
-	}
-	return ch
+func (tr *fakeTerminalExitTransport) openCount() int {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return tr.opens
 }
 
-func terminalFeedEvent(te *leapmuxv1.TerminalEvent) feedOutput {
-	return feedOutput{kind: feedTerminalEvent, terminal: te}
+func (tr *fakeTerminalExitTransport) lastRequest() *leapmuxv1.WatchWorkerPrivateEventsRequest {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return tr.requests[len(tr.requests)-1]
+}
+
+func terminalStatePrivateEvent(level *leapmuxv1.TerminalStateLevel) *leapmuxv1.WorkerPrivateEvent {
+	return &leapmuxv1.WorkerPrivateEvent{
+		Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{
+			StateUpdate: &leapmuxv1.WorkerStateUpdate{
+				Update: &leapmuxv1.WorkerStateUpdate_TerminalState{TerminalState: level},
+			},
+		},
+	}
+}
+
+func terminalRemovedPrivateEvent(terminalID string) *leapmuxv1.WorkerPrivateEvent {
+	return &leapmuxv1.WorkerPrivateEvent{
+		Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{
+			StateUpdate: &leapmuxv1.WorkerStateUpdate{
+				Update: &leapmuxv1.WorkerStateUpdate_TerminalRemoved{
+					TerminalRemoved: &leapmuxv1.TerminalStateRemoved{TerminalId: terminalID},
+				},
+			},
+		},
+	}
+}
+
+func bootstrapCompletePrivateEvent(bootID string) *leapmuxv1.WorkerPrivateEvent {
+	return &leapmuxv1.WorkerPrivateEvent{
+		Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{
+			StateUpdate: &leapmuxv1.WorkerStateUpdate{
+				Update: &leapmuxv1.WorkerStateUpdate_BootstrapComplete{
+					BootstrapComplete: &leapmuxv1.WorkerBootstrapComplete{WorkerBootId: bootID},
+				},
+			},
+		},
+	}
 }
 
 var exitSpec = terminalWaitSpec{mode: terminalWaitExit}
 
-func TestAwaitShellExit_PrintsTheExitCodeOfTheShell(t *testing.T) {
+func TestAwaitShellExit_SubscribesFilteredTerminalDomainAndPrintsExitCode(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
-	feed := feedOutputs(terminalFeedEvent(statusEvent(terminalReady, "")), terminalFeedEvent(closedEvent(3)))
-	result, outcome, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), feed, newStatusReads().read, newTerminalWaiter("t-1", exitSpec))
+	tr := newFakeTerminalExitTransport()
+	tr.enqueueSession(fakeTerminalExitSession{
+		events: []*leapmuxv1.WorkerPrivateEvent{
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalReady}),
+			bootstrapCompletePrivateEvent("boot-1"),
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalExited, ExitCode: int32Ptr(3)}),
+		},
+	})
+	result, outcome, err := awaitShellExit(ctx, tr.source(testutil.NewQuartzMock(t)), newTerminalWaiter("t-1", exitSpec))
 	require.NoError(t, err)
 	assert.Equal(t, terminalWaitHeld, outcome)
 	assert.Equal(t, terminalWaitResult{ID: "t-1", Status: "exited", Reached: true, ExitCode: int32Ptr(3), mode: terminalWaitExit}, result)
+
+	req := tr.lastRequest()
+	assert.Equal(t, []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS}, req.GetDomains())
+	assert.Equal(t, []string{"t-1"}, req.GetTerminalIds())
+	assert.Empty(t, req.GetAgentIds())
 }
 
-// A TerminalClosed with no code is a shell that ended without a record of its
-// exit, not one that exited with 0: the wait ends, and prints no code.
+// A TerminalStateLevel with EXITED and no ExitCode is a shell that ended
+// without a record of its exit, not one that exited with 0: the wait ends and
+// prints no code.
 func TestAwaitShellExit_PrintsNoExitCodeThatTheWorkerDoesNotRecord(t *testing.T) {
 	ctx := testutil.DeadlineContext(t)
-	feed := feedOutputs(terminalFeedEvent(statusEvent(terminalReady, "")), terminalFeedEvent(closedEventWithoutCode()))
-	result, outcome, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), feed, newStatusReads().read, newTerminalWaiter("t-1", exitSpec))
+	tr := newFakeTerminalExitTransport()
+	tr.enqueueSession(fakeTerminalExitSession{
+		events: []*leapmuxv1.WorkerPrivateEvent{
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalReady}),
+			bootstrapCompletePrivateEvent("boot-1"),
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalExited}),
+		},
+	})
+	result, outcome, err := awaitShellExit(ctx, tr.source(testutil.NewQuartzMock(t)), newTerminalWaiter("t-1", exitSpec))
 	require.NoError(t, err)
 	assert.Equal(t, terminalWaitHeld, outcome)
 	assert.Equal(t, terminalWaitResult{ID: "t-1", Status: "exited", Reached: true, mode: terminalWaitExit}, result)
 }
 
-// A notify watch replays nothing, so a shell that ended before the Worker
-// registered the watch shows only in the read of the record after the
-// acknowledgement. The record states the exit code, unless the Worker holds no
-// record of the exit.
-func TestAwaitShellExit_ReadsTheRecordAfterEachFirstAcknowledgement(t *testing.T) {
+// A shell that exited or failed startup before WatchWorkerPrivateEvents
+// subscribed resolves directly from the bootstrap TerminalStateLevel without
+// needing a follow-up ListTerminals call.
+func TestAwaitShellExit_ResolvesFromBootstrapTerminalState(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
-		record *leapmuxv1.TerminalInfo
-		want   terminalWaitResult
+		level   *leapmuxv1.TerminalStateLevel
+		outcome terminalWaitOutcome
+		want    terminalWaitResult
 	}{
-		"a record with the exit code": {
-			&leapmuxv1.TerminalInfo{TerminalId: "t-1", Status: terminalExited, ExitCode: int32Ptr(7)},
+		"bootstrap exited with exit code": {
+			&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalExited, ExitCode: int32Ptr(7)},
+			terminalWaitHeld,
 			terminalWaitResult{ID: "t-1", Status: "exited", Reached: true, ExitCode: int32Ptr(7), mode: terminalWaitExit},
 		},
-		"a record with no exit code": {
-			&leapmuxv1.TerminalInfo{TerminalId: "t-1", Status: terminalExited},
+		"bootstrap exited without exit code": {
+			&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalExited},
+			terminalWaitHeld,
 			terminalWaitResult{ID: "t-1", Status: "exited", Reached: true, mode: terminalWaitExit},
+		},
+		"bootstrap startup failed": {
+			&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalStartupFailed, StartupError: "no such shell"},
+			terminalWaitStartupFailed,
+			terminalWaitResult{ID: "t-1", Status: "startup_failed", StartupError: "no such shell", mode: terminalWaitExit},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := testutil.DeadlineContext(t)
-			reads := newStatusReads()
-			feed := feedOutputs(feedOutput{kind: feedLevels, first: false}, feedOutput{kind: feedLevels, first: true})
-			reads.answers <- terminalStatusRead{info: tc.record}
-			result, outcome, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), feed, reads.read, newTerminalWaiter("t-1", exitSpec))
+			tr := newFakeTerminalExitTransport()
+			tr.enqueueSession(fakeTerminalExitSession{
+				events: []*leapmuxv1.WorkerPrivateEvent{
+					terminalStatePrivateEvent(tc.level),
+					bootstrapCompletePrivateEvent("boot-1"),
+				},
+			})
+			result, outcome, err := awaitShellExit(ctx, tr.source(testutil.NewQuartzMock(t)), newTerminalWaiter("t-1", exitSpec))
 			require.NoError(t, err)
-			assert.Equal(t, terminalWaitHeld, outcome)
-			assert.Len(t, reads.started, 1, "only the first levels of a session start a read")
+			assert.Equal(t, tc.outcome, outcome)
 			assert.Equal(t, tc.want, result)
+			assert.Equal(t, 1, tr.openCount())
 		})
 	}
 }
 
-// A status change to EXITED states no exit code, and the TerminalClosed of
-// the same exit can arrive after it. The wait reads the record instead of
-// ending without the code.
-func TestAwaitShellExit_ReadsTheRecordAfterAStatusChangeToExited(t *testing.T) {
-	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
-	reads := newStatusReads()
-	feed := feedOutputs(terminalFeedEvent(statusEvent(terminalExited, "")))
-	var (
-		wg      sync.WaitGroup
-		waitErr error
-	)
-	wg.Go(func() {
-		select {
-		case <-reads.started:
-			reads.answers <- terminalStatusRead{info: &leapmuxv1.TerminalInfo{TerminalId: "t-1", Status: terminalExited, ExitCode: int32Ptr(4)}}
-		case <-ctx.Done():
-			waitErr = ctx.Err()
-		}
-	})
-	defer func() {
-		cancel()
-		wg.Wait()
-	}()
-	result, outcome, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), feed, reads.read, newTerminalWaiter("t-1", exitSpec))
-	wg.Wait()
-	require.NoError(t, waitErr)
-	require.NoError(t, err)
-	assert.Equal(t, terminalWaitHeld, outcome)
-	assert.Equal(t, terminalWaitResult{ID: "t-1", Status: "exited", Reached: true, ExitCode: int32Ptr(4), mode: terminalWaitExit}, result)
-}
-
-// The TerminalClosed that follows the status change can end the wait before
-// the read of the record returns, or after it. Both carry the exit code, so
-// the result is the same in either order.
-func TestAwaitShellExit_EndsWithTheCodeWhenAClosedEventFollowsAnExitedStatus(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
-	reads := newStatusReads()
-	reads.answers <- terminalStatusRead{info: &leapmuxv1.TerminalInfo{TerminalId: "t-1", Status: terminalExited, ExitCode: int32Ptr(4)}}
-	feed := feedOutputs(terminalFeedEvent(statusEvent(terminalExited, "")), terminalFeedEvent(closedEvent(4)))
-	result, outcome, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), feed, reads.read, newTerminalWaiter("t-1", exitSpec))
-	require.NoError(t, err)
-	assert.Equal(t, terminalWaitHeld, outcome)
-	assert.Equal(t, terminalWaitResult{ID: "t-1", Status: "exited", Reached: true, ExitCode: int32Ptr(4), mode: terminalWaitExit}, result)
-}
-
-func TestAwaitShellExit_GoesOnAfterAStatusReadOfARunningShell(t *testing.T) {
-	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
-	reads := newStatusReads()
-	feed := feedOutputs(feedOutput{kind: feedLevels, first: true})
-	var (
-		wg      sync.WaitGroup
-		waitErr error
-	)
-	wg.Go(func() {
-		select {
-		case <-reads.started:
-			reads.answers <- terminalStatusRead{info: &leapmuxv1.TerminalInfo{TerminalId: "t-1", Status: terminalReady}}
-			feed <- feedOutput{kind: feedDown, err: errWatchEnded}
-			feed <- terminalFeedEvent(closedEvent(0))
-		case <-ctx.Done():
-			waitErr = ctx.Err()
-		}
-	})
-	defer func() {
-		cancel()
-		wg.Wait()
-	}()
-	result, outcome, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), feed, reads.read, newTerminalWaiter("t-1", exitSpec))
-	wg.Wait()
-	require.NoError(t, waitErr)
-	require.NoError(t, err)
-	assert.Equal(t, terminalWaitHeld, outcome)
-	assert.Equal(t, int32Ptr(0), result.ExitCode)
-}
-
-func TestAwaitShellExit_CancelsAndJoinsInFlightStatusReadOnExit(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
-	started := make(chan struct{}, 1)
-	canceled := make(chan struct{}, 1)
-	readStatus := func(readCtx context.Context) (*leapmuxv1.TerminalInfo, error) {
-		started <- struct{}{}
-		<-readCtx.Done()
-		canceled <- struct{}{}
-		return nil, readCtx.Err()
-	}
-	feed := feedOutputs(feedOutput{kind: feedLevels, first: true})
-	var (
-		wg      sync.WaitGroup
-		waitErr error
-	)
-	wg.Go(func() {
-		select {
-		case <-started:
-			feed <- terminalFeedEvent(closedEvent(9))
-		case <-ctx.Done():
-			waitErr = ctx.Err()
-		}
-	})
-	result, outcome, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), feed, readStatus, newTerminalWaiter("t-1", exitSpec))
-	wg.Wait()
-	require.NoError(t, waitErr)
-	require.NoError(t, err)
-	assert.Equal(t, terminalWaitHeld, outcome)
-	assert.Equal(t, int32Ptr(9), result.ExitCode)
-	select {
-	case <-canceled:
-	default:
-		t.Fatal("awaitShellExit returned before canceling and joining the in-flight status read")
-	}
-}
-
-// The events that carry no change of the shell, and the events of agents,
-// neither end a wait for exit nor start a read of the record.
-func TestAwaitShellExit_GoesOnAfterTheEventsThatStateNoExit(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
-	reads := newStatusReads()
-	var outs []feedOutput
-	for _, te := range sideEvents() {
-		outs = append(outs, terminalFeedEvent(te))
-	}
-	outs = append(outs, feedOutput{kind: feedAgentEvent}, terminalFeedEvent(closedEvent(5)))
-	result, outcome, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), feedOutputs(outs...), reads.read, newTerminalWaiter("t-1", exitSpec))
-	require.NoError(t, err)
-	assert.Equal(t, terminalWaitHeld, outcome)
-	assert.Equal(t, terminalWaitResult{ID: "t-1", Status: "exited", Reached: true, ExitCode: int32Ptr(5), mode: terminalWaitExit}, result)
-	assert.Empty(t, reads.started, "no event before the exit started a read of the record")
-}
-
-func TestAwaitShellExit_ReturnsAFailedStatusRead(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
-	reads := newStatusReads()
-	cause := errors.New("the worker did not answer")
-	reads.answers <- terminalStatusRead{err: cause}
-	_, _, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), feedOutputs(feedOutput{kind: feedLevels, first: true}), reads.read, newTerminalWaiter("t-1", exitSpec))
-	assert.ErrorIs(t, err, cause)
-}
-
 func TestAwaitShellExit_EndsWithoutTheConditionWhenTheShellFailsToStart(t *testing.T) {
 	ctx := testutil.DeadlineContext(t)
-	feed := feedOutputs(terminalFeedEvent(statusEvent(terminalStartupFailed, "spawn failed")))
-	result, outcome, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), feed, newStatusReads().read, newTerminalWaiter("t-1", exitSpec))
+	tr := newFakeTerminalExitTransport()
+	tr.enqueueSession(fakeTerminalExitSession{
+		events: []*leapmuxv1.WorkerPrivateEvent{
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalStarting}),
+			bootstrapCompletePrivateEvent("boot-1"),
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalStartupFailed, StartupError: "spawn failed"}),
+		},
+	})
+	result, outcome, err := awaitShellExit(ctx, tr.source(testutil.NewQuartzMock(t)), newTerminalWaiter("t-1", exitSpec))
 	require.NoError(t, err)
 	assert.Equal(t, terminalWaitStartupFailed, outcome)
+	assert.Equal(t, "startup_failed", result.Status)
 	assert.Equal(t, "spawn failed", result.StartupError)
 	assert.False(t, result.Reached)
 }
 
-func TestAwaitShellExit_EndsWhenTheTerminalCloses(t *testing.T) {
+// Updates for other terminals, non-terminal state domains, and live commands
+// do not end the wait.
+func TestAwaitShellExit_GoesOnAfterNonExitAndUnrelatedUpdates(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
-	feed := feedOutputs(
-		// A rejection that the subscription retries by itself, and one of an
-		// agent, change nothing.
-		feedOutput{kind: feedRejected, rejectedTerminal: true, rejection: &leapmuxv1.WatchRejection{EntityId: "t-1", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_LOOKUP_FAILED}},
-		feedOutput{kind: feedRejected, rejection: &leapmuxv1.WatchRejection{EntityId: "a-1", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_NOT_FOUND}},
-		feedOutput{kind: feedRejected, rejectedTerminal: true, rejection: &leapmuxv1.WatchRejection{EntityId: "t-1", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_NOT_FOUND}},
-	)
-	_, _, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), feed, newStatusReads().read, newTerminalWaiter("t-1", exitSpec))
-	e := cli.FromError(err)
-	assert.Equal(t, cli.CodeNotFound, e.Code)
-	assert.Equal(t, cli.ExitWaitEnded, e.ExitCode(), "a terminal that closed ends the wait without its condition")
+	tr := newFakeTerminalExitTransport()
+	tr.enqueueSession(fakeTerminalExitSession{
+		events: []*leapmuxv1.WorkerPrivateEvent{
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-2", Status: terminalExited, ExitCode: int32Ptr(99)}),
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalReady}),
+			bootstrapCompletePrivateEvent("boot-1"),
+			{Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{StateUpdate: &leapmuxv1.WorkerStateUpdate{
+				Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: &leapmuxv1.AgentStateLevel{AgentId: "a-1"}},
+			}}},
+			{Payload: &leapmuxv1.WorkerPrivateEvent_Command{Command: &leapmuxv1.WorkerLiveCommand{
+				Command: &leapmuxv1.WorkerLiveCommand_TerminalSignal{TerminalSignal: &leapmuxv1.TerminalSignalEvent{TerminalId: "t-1"}},
+			}}},
+			terminalRemovedPrivateEvent("t-2"),
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalExited, ExitCode: int32Ptr(5)}),
+		},
+	})
+	result, outcome, err := awaitShellExit(ctx, tr.source(testutil.NewQuartzMock(t)), newTerminalWaiter("t-1", exitSpec))
+	require.NoError(t, err)
+	assert.Equal(t, terminalWaitHeld, outcome)
+	assert.Equal(t, terminalWaitResult{ID: "t-1", Status: "exited", Reached: true, ExitCode: int32Ptr(5), mode: terminalWaitExit}, result)
 }
 
-func TestAwaitShellExit_ReturnsARefusal(t *testing.T) {
+func TestAwaitShellExit_EndsWhenTerminalRemoved(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
-	cause := errors.New("permission denied")
-	_, _, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), feedOutputs(feedOutput{kind: feedRefused, err: cause}), newStatusReads().read, newTerminalWaiter("t-1", exitSpec))
-	assert.ErrorIs(t, err, cause)
+	tr := newFakeTerminalExitTransport()
+	tr.enqueueSession(fakeTerminalExitSession{
+		events: []*leapmuxv1.WorkerPrivateEvent{
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalReady}),
+			bootstrapCompletePrivateEvent("boot-1"),
+			terminalRemovedPrivateEvent("t-2"),
+			terminalRemovedPrivateEvent("t-1"),
+		},
+	})
+	_, _, err := awaitShellExit(ctx, tr.source(testutil.NewQuartzMock(t)), newTerminalWaiter("t-1", exitSpec))
+	e := cli.FromError(err)
+	assert.Equal(t, cli.CodeNotFound, e.Code)
+	assert.Equal(t, cli.ExitWaitEnded, e.ExitCode(), "a removed terminal ends the wait without its condition")
+	assert.Contains(t, e.Message, "closed during the wait")
+}
+
+func TestAwaitShellExit_EndsAsClosedWhenAbsentAtBootstrapComplete(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	tr := newFakeTerminalExitTransport()
+	tr.enqueueSession(fakeTerminalExitSession{
+		events: []*leapmuxv1.WorkerPrivateEvent{
+			// Another terminal in bootstrap does not count for t-1.
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-2", Status: terminalReady}),
+			bootstrapCompletePrivateEvent("boot-1"),
+		},
+	})
+	_, _, err := awaitShellExit(ctx, tr.source(testutil.NewQuartzMock(t)), newTerminalWaiter("t-1", exitSpec))
+	e := cli.FromError(err)
+	assert.Equal(t, cli.CodeNotFound, e.Code)
+	assert.Equal(t, cli.ExitWaitEnded, e.ExitCode())
+	assert.Contains(t, e.Message, "closed during the wait")
+}
+
+func TestAwaitShellExit_ReconnectsAfterTransientDrop(t *testing.T) {
+	t.Parallel()
+	t.Run("sees exit in reconnect bootstrap", func(t *testing.T) {
+		ctx := testutil.DeadlineContext(t)
+		clock := testutil.NewQuartzMock(t)
+		reconnectTimer := clock.Trap().NewTimer(terminalExitReconnectTimerTag)
+		defer reconnectTimer.Close()
+
+		tr := newFakeTerminalExitTransport()
+		tr.enqueueSession(fakeTerminalExitSession{
+			events: []*leapmuxv1.WorkerPrivateEvent{
+				terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalReady}),
+				bootstrapCompletePrivateEvent("boot-1"),
+			},
+			closeStream: true,
+			endErr:      errWatchEnded,
+		})
+		tr.enqueueSession(fakeTerminalExitSession{
+			events: []*leapmuxv1.WorkerPrivateEvent{
+				terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalExited, ExitCode: int32Ptr(9)}),
+				bootstrapCompletePrivateEvent("boot-2"),
+			},
+		})
+
+		type ended struct {
+			result  terminalWaitResult
+			outcome terminalWaitOutcome
+			err     error
+		}
+		done := make(chan ended, 1)
+		go func() {
+			result, outcome, err := awaitShellExit(ctx, tr.source(clock), newTerminalWaiter("t-1", exitSpec))
+			done <- ended{result, outcome, err}
+		}()
+
+		delay := testutil.WaitForTimer(t, ctx, reconnectTimer)
+		assert.Equal(t, activityReconnectInitial, delay)
+		clock.Advance(delay).MustWait(ctx)
+
+		got := receive(t, ctx, done)
+		require.NoError(t, got.err)
+		assert.Equal(t, terminalWaitHeld, got.outcome)
+		assert.Equal(t, int32Ptr(9), got.result.ExitCode)
+		assert.Equal(t, 2, tr.openCount())
+	})
+
+	t.Run("detects terminal closed during reconnect gap via absent bootstrap", func(t *testing.T) {
+		ctx := testutil.DeadlineContext(t)
+		clock := testutil.NewQuartzMock(t)
+		reconnectTimer := clock.Trap().NewTimer(terminalExitReconnectTimerTag)
+		defer reconnectTimer.Close()
+
+		tr := newFakeTerminalExitTransport()
+		tr.enqueueSession(fakeTerminalExitSession{
+			events: []*leapmuxv1.WorkerPrivateEvent{
+				terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalReady}),
+				bootstrapCompletePrivateEvent("boot-1"),
+			},
+			closeStream: true,
+			endErr:      errWatchEnded,
+		})
+		tr.enqueueSession(fakeTerminalExitSession{
+			events: []*leapmuxv1.WorkerPrivateEvent{
+				bootstrapCompletePrivateEvent("boot-2"),
+			},
+		})
+
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := awaitShellExit(ctx, tr.source(clock), newTerminalWaiter("t-1", exitSpec))
+			done <- err
+		}()
+
+		delay := testutil.WaitForTimer(t, ctx, reconnectTimer)
+		clock.Advance(delay).MustWait(ctx)
+
+		err := receive(t, ctx, done)
+		e := cli.FromError(err)
+		assert.Equal(t, cli.CodeNotFound, e.Code)
+		assert.Equal(t, cli.ExitWaitEnded, e.ExitCode())
+		assert.Contains(t, e.Message, "closed during the wait")
+		assert.Equal(t, 2, tr.openCount())
+	})
+}
+
+func TestAwaitShellExit_ReturnsUpfrontPermissionDeniedWithoutRetrying(t *testing.T) {
+	t.Parallel()
+	t.Run("upfront open refusal", func(t *testing.T) {
+		ctx := testutil.DeadlineContext(t)
+		clock := testutil.NewQuartzMock(t)
+		tr := newFakeTerminalExitTransport()
+		tr.failNextOpen(&channelwire.RPCError{Code: int32(codes.PermissionDenied), Message: "permission denied"})
+
+		_, _, err := awaitShellExit(ctx, tr.source(clock), newTerminalWaiter("t-1", exitSpec))
+		require.Error(t, err)
+		assert.Equal(t, cli.CodePermissionDenied, cli.FromError(err).Code)
+		assert.Equal(t, 1, tr.openCount())
+		_, armed := clock.Peek()
+		assert.False(t, armed, "upfront refusal must not arm a reconnect timer")
+	})
+
+	t.Run("stream error before first bootstrap", func(t *testing.T) {
+		ctx := testutil.DeadlineContext(t)
+		clock := testutil.NewQuartzMock(t)
+		tr := newFakeTerminalExitTransport()
+		tr.enqueueSession(fakeTerminalExitSession{
+			closeStream: true,
+			endErr:      connect.NewError(connect.CodePermissionDenied, "permission denied"),
+		})
+
+		_, _, err := awaitShellExit(ctx, tr.source(clock), newTerminalWaiter("t-1", exitSpec))
+		require.Error(t, err)
+		assert.Equal(t, cli.CodePermissionDenied, cli.FromError(err).Code)
+		assert.Equal(t, 1, tr.openCount())
+		_, armed := clock.Peek()
+		assert.False(t, armed, "pre-bootstrap refusal must not arm a reconnect timer")
+	})
+
+	t.Run("refused for good on reconnect after bootstrap", func(t *testing.T) {
+		ctx := testutil.DeadlineContext(t)
+		clock := testutil.NewQuartzMock(t)
+		reconnectTimer := clock.Trap().NewTimer(terminalExitReconnectTimerTag)
+		defer reconnectTimer.Close()
+
+		tr := newFakeTerminalExitTransport()
+		tr.enqueueSession(fakeTerminalExitSession{
+			events: []*leapmuxv1.WorkerPrivateEvent{
+				terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalReady}),
+				bootstrapCompletePrivateEvent("boot-1"),
+			},
+			closeStream: true,
+			endErr:      errWatchEnded,
+		})
+		tr.enqueueSession(fakeTerminalExitSession{
+			closeStream: true,
+			endErr:      &channelwire.RPCError{Code: int32(codes.PermissionDenied), Message: "credential revoked"},
+		})
+
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := awaitShellExit(ctx, tr.source(clock), newTerminalWaiter("t-1", exitSpec))
+			done <- err
+		}()
+
+		delay := testutil.WaitForTimer(t, ctx, reconnectTimer)
+		clock.Advance(delay).MustWait(ctx)
+
+		err := receive(t, ctx, done)
+		require.Error(t, err)
+		assert.Equal(t, cli.CodePermissionDenied, cli.FromError(err).Code)
+		assert.Equal(t, 2, tr.openCount())
+	})
+}
+
+func TestAwaitShellExit_DrainsExitRacingWithStreamEOF(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	tr := newFakeTerminalExitTransport()
+	tr.enqueueSession(fakeTerminalExitSession{
+		events: []*leapmuxv1.WorkerPrivateEvent{
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalExited, ExitCode: int32Ptr(42)}),
+		},
+		closeStream: true,
+	})
+	result, outcome, err := awaitShellExit(ctx, tr.source(testutil.NewQuartzMock(t)), newTerminalWaiter("t-1", exitSpec))
+	require.NoError(t, err)
+	assert.Equal(t, terminalWaitHeld, outcome)
+	assert.Equal(t, terminalWaitResult{
+		ID:       "t-1",
+		Status:   "exited",
+		Reached:  true,
+		ExitCode: int32Ptr(42),
+		mode:     terminalWaitExit,
+	}, result)
 }
 
 func TestAwaitShellExit_EndsWhenTheTimeoutPasses(t *testing.T) {
@@ -912,6 +1150,13 @@ func TestAwaitShellExit_EndsWhenTheTimeoutPasses(t *testing.T) {
 		newTimer := clock.Trap().NewTimer(terminalWaitTimerTag)
 		defer newTimer.Close()
 		spec := terminalWaitSpec{mode: terminalWaitExit, timeout: time.Minute}
+		tr := newFakeTerminalExitTransport()
+		tr.enqueueSession(fakeTerminalExitSession{
+			events: []*leapmuxv1.WorkerPrivateEvent{
+				terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalReady}),
+				bootstrapCompletePrivateEvent("boot-1"),
+			},
+		})
 		type ended struct {
 			result  terminalWaitResult
 			outcome terminalWaitOutcome
@@ -919,7 +1164,7 @@ func TestAwaitShellExit_EndsWhenTheTimeoutPasses(t *testing.T) {
 		}
 		done := make(chan ended, 1)
 		go func() {
-			result, outcome, err := awaitShellExit(ctx, clock, feedOutputs(terminalFeedEvent(statusEvent(terminalReady, ""))), newStatusReads().read, newTerminalWaiter("t-1", spec))
+			result, outcome, err := awaitShellExit(ctx, tr.source(clock), newTerminalWaiter("t-1", spec))
 			done <- ended{result, outcome, err}
 		}()
 		assert.Equal(t, time.Minute, testutil.WaitForTimer(t, ctx, newTimer))
@@ -936,8 +1181,10 @@ func TestAwaitShellExit_EndsWhenTheTimeoutPasses(t *testing.T) {
 func TestAwaitShellExit_EndsWithItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	cancel()
-	_, _, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), make(chan feedOutput), newStatusReads().read, newTerminalWaiter("t-1", exitSpec))
+	tr := newFakeTerminalExitTransport()
+	_, _, err := awaitShellExit(ctx, tr.source(testutil.NewQuartzMock(t)), newTerminalWaiter("t-1", exitSpec))
 	assert.ErrorIs(t, err, context.Canceled)
+	assert.Zero(t, tr.openCount())
 }
 
 func TestTerminalWaitResult_RenderText(t *testing.T) {
@@ -1145,11 +1392,18 @@ func TestConsumeScreenOutput_SkipsRedundantFinalObserveWhenNoTrailingBytes(t *te
 	assert.Equal(t, 2, calls)
 }
 
-func TestAwaitShellExit_ResolvesImmediatelyOnExitedStatusWithExitCode(t *testing.T) {
+func TestAwaitShellExit_ResolvesImmediatelyOnLiveTerminalStateWithExitCode(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
-	reads := newStatusReads()
-	feed := feedOutputs(terminalFeedEvent(statusEventWithExitCode(terminalExited, 42)))
-	result, outcome, err := awaitShellExit(ctx, testutil.NewQuartzMock(t), feed, reads.read, newTerminalWaiter("t-1", exitSpec))
+	tr := newFakeTerminalExitTransport()
+	tr.enqueueSession(fakeTerminalExitSession{
+		events: []*leapmuxv1.WorkerPrivateEvent{
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalReady}),
+			bootstrapCompletePrivateEvent("boot-1"),
+			terminalStatePrivateEvent(&leapmuxv1.TerminalStateLevel{TerminalId: "t-1", Status: terminalExited, ExitCode: int32Ptr(42)}),
+		},
+	})
+	result, outcome, err := awaitShellExit(ctx, tr.source(testutil.NewQuartzMock(t)), newTerminalWaiter("t-1", exitSpec))
 	require.NoError(t, err)
 	assert.Equal(t, terminalWaitHeld, outcome)
 	assert.Equal(t, terminalWaitResult{
@@ -1159,7 +1413,7 @@ func TestAwaitShellExit_ResolvesImmediatelyOnExitedStatusWithExitCode(t *testing
 		ExitCode: int32Ptr(42),
 		mode:     terminalWaitExit,
 	}, result)
-	assert.Empty(t, reads.started, "StatusChange with exit_code must finish without calling ListTerminals")
+	assert.Equal(t, 1, tr.openCount())
 }
 
 func TestAwaitScreen_CapturesExitCodeFromExitedStatusChange(t *testing.T) {

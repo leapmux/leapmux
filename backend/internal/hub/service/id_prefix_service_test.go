@@ -153,7 +153,7 @@ func TestIDPrefix_AdminUserService(t *testing.T) {
 		} {
 			require.NoError(t, st.Sessions().Create(ctx, store.CreateSessionParams{
 				ID: s.id, UserID: userid.MustNew(s.uid), SecretHash: storetest.FixtureSecretHash(s.id),
-				ExpiresAt: exp, UserAgent: "ua", IPAddress: "127.0.0.1",
+				LastActiveAt: time.Now().UTC(), ExpiresAt: exp, UserAgent: "ua", IPAddress: "127.0.0.1",
 			}))
 		}
 
@@ -489,12 +489,12 @@ func TestIDPrefix_WorkspaceAndSectionServices(t *testing.T) {
 		{wsOther, alice.ID, "WS Other"},
 	} {
 		require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-			ID: ws.id, OwnerUserID: userid.MustNew(ws.owner), Title: ws.title,
+			ID: ws.id, OwnerUserID: userid.MustNew(ws.owner), Title: ws.title, RootNodeID: "root-" + ws.id,
 		}))
 	}
 
 	t.Run("WorkspaceService.ListWorkspaces filters by id_prefix", func(t *testing.T) {
-		wsSvc := service.NewWorkspaceService(st, nil, nil)
+		wsSvc := service.NewWorkspaceService(st, nil)
 
 		resp, err := wsSvc.ListWorkspaces(aliceCtx, &leapmuxv1.ListWorkspacesRequest{IdPrefix: "wspA"})
 		require.NoError(t, err)
@@ -513,17 +513,21 @@ func TestIDPrefix_WorkspaceAndSectionServices(t *testing.T) {
 		tab1 := idPrefixMakeID(t, "tabA", "1")
 		tab2 := idPrefixMakeID(t, "tabA", "2")
 		tabOther := idPrefixMakeID(t, "tabB", "1")
-		for _, row := range []store.UpsertTabParams{
-			{UserID: aliceUID, WorkspaceID: ws1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab1, WorkerID: wAlice.ID, TileID: "t1", Position: "a0", Rendered: true},
-			{UserID: aliceUID, WorkspaceID: ws2, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab2, WorkerID: wAlice.ID, TileID: "t2", Position: "a1", Rendered: true},
-			{UserID: aliceUID, WorkspaceID: ws1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tabOther, WorkerID: wAlice.ID, TileID: "t3", Position: "a2", Rendered: true},
-			{UserID: bobUID, WorkspaceID: wsBob, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab1, WorkerID: wBob.ID, TileID: "tb", Position: "a0", Rendered: true},
+		for _, row := range []store.UpsertLayoutTabParams{
+			{UserID: aliceUID, WorkspaceID: ws1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab1, WorkerID: wAlice.ID, TileID: "t1", Position: "a0"},
+			{UserID: aliceUID, WorkspaceID: ws2, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab2, WorkerID: wAlice.ID, TileID: "t2", Position: "a1"},
+			{UserID: aliceUID, WorkspaceID: ws1, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tabOther, WorkerID: wAlice.ID, TileID: "t3", Position: "a2"},
+			{UserID: bobUID, WorkspaceID: wsBob, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: tab1, WorkerID: wBob.ID, TileID: "tb", Position: "a0"},
 		} {
-			require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, row))
+			require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
+				UserID: row.UserID, NodeID: row.TileID, WorkspaceID: row.WorkspaceID,
+				Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+			}))
+			require.NoError(t, st.Layout().UpsertTab(ctx, row))
 		}
 
 		spy := &idPrefixSpyStore{Store: st}
-		wsSvc := service.NewWorkspaceService(spy, nil, nil)
+		wsSvc := service.NewWorkspaceService(spy, nil)
 
 		// Without workspace_ids: queries ListRenderedByIDPrefix directly without ListAccessible.
 		allMatching, err := wsSvc.ListTabs(aliceCtx, &leapmuxv1.ListTabsRequest{IdPrefix: "tabA"})

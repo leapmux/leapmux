@@ -16,13 +16,19 @@ type userRevocationMark struct {
 	userAuthGeneration int64
 }
 
+type bearerPolicyMark struct {
+	revocationMark
+	policyGeneration int64
+}
+
 type revocationLedger struct {
-	sessionRevocations  sync.Map // sessionID -> revocationMark
-	userRevocations     sync.Map // userID -> userRevocationMark
-	userInvalidations   sync.Map // userID -> revocationMark (cache-only, not auth rejection)
-	bearerRevocations   sync.Map // bearer kind + tokenID -> revocationMark
-	bearerInvalidations sync.Map // bearer kind + tokenID -> revocationMark (cache-only)
-	revocationGen       atomic.Uint64
+	sessionRevocations      sync.Map // sessionID -> revocationMark
+	userRevocations         sync.Map // userID -> userRevocationMark
+	userInvalidations       sync.Map // userID -> revocationMark (cache-only, not auth rejection)
+	bearerRevocations       sync.Map // bearer kind + tokenID -> revocationMark
+	bearerInvalidations     sync.Map // bearer kind + tokenID -> revocationMark (cache-only)
+	bearerPolicyGenerations sync.Map // bearer kind + tokenID -> bearerPolicyMark (policy-generation-selective narrowing)
+	revocationGen           atomic.Uint64
 }
 
 // bumpGeneration advances the ordering sequence used to compare validation
@@ -42,6 +48,34 @@ func (r *revocationLedger) bumpGeneration() uint64 {
 // drift out of agreement -- which is why it is exported.
 func ShouldEvictForUserGeneration(cachedGeneration, revokeGeneration int64) bool {
 	return revokeGeneration <= 0 || cachedGeneration < revokeGeneration
+}
+
+// ShouldEvictForPolicyGeneration reports whether a bearer context observed at
+// observedPolicyGen must be evicted by a scope-ceiling narrowing event at
+// eventPolicyGen. A non-positive eventPolicyGen fails safe and evicts every
+// current holder; otherwise only holders strictly older than eventPolicyGen
+// are evicted, so clients that reconnected under the narrowed policy survive
+// durable watcher replay.
+func ShouldEvictForPolicyGeneration(observedPolicyGen, eventPolicyGen int64) bool {
+	return eventPolicyGen <= 0 || observedPolicyGen < eventPolicyGen
+}
+
+func bearerPolicyNarrowedAfter(m *sync.Map, ref BearerRef, user *UserInfo, cacheGeneration uint64) bool {
+	if m == nil || !ref.IsValid() || user == nil {
+		return false
+	}
+	v, ok := m.Load(ref)
+	if !ok {
+		return false
+	}
+	mark, ok := v.(bearerPolicyMark)
+	if !ok {
+		return false
+	}
+	if mark.policyGeneration > 0 {
+		return user.ClientPolicyGeneration < mark.policyGeneration
+	}
+	return cacheGeneration < mark.generation
 }
 
 func userRevokedAfter(m *sync.Map, user *UserInfo, cacheGeneration uint64) bool {
@@ -117,6 +151,8 @@ func sweepRevocationMarks(m *sync.Map, cutoff time.Time) {
 		case revocationMark:
 			recordedAt = mark.recordedAt
 		case userRevocationMark:
+			recordedAt = mark.recordedAt
+		case bearerPolicyMark:
 			recordedAt = mark.recordedAt
 		}
 		if !recordedAt.IsZero() && recordedAt.Before(cutoff) {

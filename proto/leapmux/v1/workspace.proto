@@ -7,7 +7,7 @@ import "leapmux/v1/common.proto";
 import "leapmux/v1/storage.proto";
 
 // WorkspaceService manages workspace metadata + read-only tab views.
-// Layout / tab mutations live on UserCRDT (see user_ops.proto). The
+// Layout / tab mutations live on LayoutService (see layout.proto). The
 // WorkspaceCreated / WorkspaceRenamed / WorkspaceDeleted lifecycle
 // events are broadcast on the `/ws/userevents` WebSocket subscription
 // (see backend/internal/hub/service/ws_userevents.go).
@@ -48,7 +48,7 @@ service WorkspaceService {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
   // ListTabs returns the materialized tab list across one or more
-  // workspaces. Reads the rendered rows of `workspace_tab_owned`.
+  // workspaces. Reads the live rows of `layout_tabs`.
   rpc ListTabs(ListTabsRequest) returns (ListTabsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
   }
@@ -57,17 +57,16 @@ service WorkspaceService {
   // workspace the caller can access. Used by the `leapmux control` CLI
   // to derive the spawning tab's context (workspace, tile,
   // worker) from a single env-injected anchor (LEAPMUX_CONTROL_TAB_ID
-  // + LEAPMUX_CONTROL_TAB_TYPE). Reads the rendered rows of `workspace_tab_owned`.
+  // + LEAPMUX_CONTROL_TAB_TYPE). Reads the live rows of `layout_tabs`.
   rpc LocateTab(LocateTabRequest) returns (LocateTabResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
   }
   // LocateTile resolves a tile by tile_id without requiring
-  // workspace_id. The hub walks the user's accessible CRDT state
-  // (from the in-memory `crdt.Manager` for the user), finds
-  // the workspace whose tile-tree contains the node, and verifies
-  // the caller can read that workspace. Returns NotFound when the
-  // tile isn't visible to the caller. Used by the `leapmux control`
-  // CLI universal resolver when a script knows only a tile id.
+  // workspace_id. The hub looks up the node in `layout_nodes`
+  // for the user and verifies the caller can read that workspace.
+  // Returns NotFound when the tile isn't visible to the caller. Used by
+  // the `leapmux control` CLI universal resolver when a script knows
+  // only a tile id.
   rpc LocateTile(LocateTileRequest) returns (LocateTileResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
   }
@@ -154,6 +153,8 @@ message CreateWorkspaceRequest {
   string title = 1;
   string section_id = 2;
   string request_id = 3;
+  string client_id = 4;
+  uint64 client_seq = 5;
 }
 
 message CreateWorkspaceResponse {
@@ -189,6 +190,8 @@ message Workspace {
 message RenameWorkspaceRequest {
   string workspace_id = 1;
   string title = 2;
+  string client_id = 3;
+  uint64 client_seq = 4;
 }
 
 message RenameWorkspaceResponse {}
@@ -203,6 +206,8 @@ message MoveWorkspaceRequest {
   // the workspace. The Hub refuses the move with FailedPrecondition when the
   // stored state differs, and with InvalidArgument for UNSPECIFIED.
   WorkspaceArchiveState expected_archive_state = 4;
+  string client_id = 5;
+  uint64 client_seq = 6;
 }
 
 message MoveWorkspaceResponse {
@@ -211,13 +216,15 @@ message MoveWorkspaceResponse {
 
 message DeleteWorkspaceRequest {
   string workspace_id = 1;
+  string client_id = 2;
+  uint64 client_seq = 3;
 }
 
 message DeleteWorkspaceResponse {
   // Workers that hosted tabs at delete time, and the tabs each one must tear
-  // down. Read from the workspace_tab_owned TABLE inside the delete transaction, so the
+  // down. Read from the `layout_tabs` table inside the delete transaction, so the
   // worker set and the per-worker tab list are one atomic snapshot of the
-  // authoritative projection -- including tabs hidden by projection-repair.
+  // authoritative layout state.
   //
   // The Worker stores no workspace id, so a cleanup call has to name its tabs
   // explicitly. Returning them here rather than making each caller resolve its
@@ -227,8 +234,6 @@ message DeleteWorkspaceResponse {
   // strict SUBSET of the owned projection -- so a projection-hidden tab was
   // structurally unreachable rather than merely reclaimed late.
   repeated WorkerTabs worker_tabs = 1;
-  // The Hub committed the delete and still has lifecycle work to drain.
-  bool lifecycle_pending = 2;
 }
 
 // WorkerTabs groups one worker's tabs for a fan-out.
@@ -237,7 +242,7 @@ message WorkerTabs {
   repeated TabIdent tabs = 2;
 }
 
-// --- Workspace Tabs (read-only views; mutations via UserCRDT) ---
+// --- Workspace Tabs (read-only views; mutations via LayoutService) ---
 
 message WorkspaceTab {
   TabIdent tab = 1;

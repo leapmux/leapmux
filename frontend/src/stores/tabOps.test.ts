@@ -1,95 +1,75 @@
 /// <reference types="vitest/globals" />
 import type { Tab } from './tab.types'
-import type { LayoutBatchOutcome } from '~/lib/crdt/bridge'
-import type { installTestBridge } from '~/test-support/crdtBridge'
+import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { LayoutBridge, LayoutCommandOutcome, LayoutState } from '~/lib/layout'
+import type { SyncCommandEnvelope } from '~/lib/sync/syncEngine'
+import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { describe, expect, it, vi } from 'vitest'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
-  HLCSchema,
-  LWWNodeKindSchema,
-  LWWStringSchema,
+  LayoutCommandCommittedSchema,
+  LayoutCommandRejectedSchema,
+  LayoutCommandRejectionReason,
   NodeKind,
-  NodeRecordSchema,
-  TabRecordSchema,
-} from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { BatchRejectionReason, BatchRejectionSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import { getCRDTBridge } from '~/lib/crdt/bridge'
+} from '~/generated/proto/leapmux/v1/layout_pb'
+import { TabArtifactViewMode, TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { LayoutTabPlacementSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { applyLayoutCommand, emptyLayoutState, setLayoutBridge } from '~/lib/layout'
+import { createSyncEngine } from '~/lib/sync/syncEngine'
 import { deferred } from '~/test-support/async'
-import { withTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { tabKey } from './tab.helpers'
 import {
-  emitAddTab,
   emitMergeTabsIntoTile,
   emitMoveTabToTile,
   emitMoveTabToWorkspace,
-  emitReassignTabsToTile,
   emitRemoveTab,
   emitRemoveTabs,
   emitReorderTabs,
   emitSetTabPosition,
+  emitSetTabPresentation,
   hasLiveTabRecord,
   positionAfterKey,
   positionAtEnd,
+  removeArtifactTabConfirmed,
   setTabParent,
 } from './tabOps'
 
-/**
- * The op-emission contract, ported from the deleted `tab.store.crdt.test.ts`.
- *
- * `tabOps` is now the ONLY way a CRDT-carried field changes — there is no
- * local write to accompany an op, and no `{ silent: true }` escape hatch (its
- * only purpose was suppressing emission for writes that came *from* the
- * projection, which no longer happens). So the exact ops each helper puts on
- * the wire are the whole of its observable behaviour, and these tests pin them.
- */
-
-type Harness = ReturnType<typeof installTestBridge>
-
-/** Seed a leaf under the seeded root so tabs can resolve via the parent chain. */
-function seedLeafChild(harness: Harness, leafId: string) {
-  const hlc = create(HLCSchema, { physical: 2n, logical: 0n, clientId: 'seed' })
-  harness.pending.state.confirmedState.nodes[leafId] = create(NodeRecordSchema, {
-    nodeId: leafId,
-    parentId: harness.rootTileId,
-    kind: create(LWWNodeKindSchema, { value: NodeKind.LEAF, hlc }),
-    position: create(LWWStringSchema, { value: 'N', hlc }),
-  })
-  harness.pending.recomputeSpeculative()
+function seedLeafChild(harness: TestLayoutBridgeHandle, leafId: string) {
+  harness.mutateConfirmed(state => ({
+    ...state,
+    nodes: {
+      ...state.nodes,
+      [leafId]: {
+        nodeId: leafId,
+        workspaceId: harness.workspaceId,
+        parentId: harness.rootTileId,
+        kind: NodeKind.LEAF,
+        direction: 0,
+        ratios: [],
+        gridRows: 0,
+        gridCols: 0,
+        rowRatios: [],
+        colRatios: [],
+        position: 'N',
+      },
+    },
+  }))
 }
 
-/** The ops of the most recently submitted batch. */
-function lastOps(harness: Harness) {
-  return harness.pending.state.pendingBatches.at(-1)?.ops ?? []
+function lastCommand(harness: TestLayoutBridgeHandle) {
+  return harness.submittedCommands.at(-1)
 }
 
-/** The register each `setTabRegister` op writes, in order. */
-function lastFields(harness: Harness): string[] {
-  return lastOps(harness).map(o => (o.body.case === 'setTabRegister'
-    ? o.body.value.field.case ?? ''
-    : ''))
-}
-
-/**
- * The rank the most recent batch's `setTabRegister(position)` op wrote.
- *
- * Read from the OP, not from the emitter's return value: `emitReorderTabs`
- * returns a batch id like every sibling emitter, so asserting the rank against
- * its return would have been asserting a batch id.
- */
-function lastPosition(harness: Harness): string {
-  for (const op of lastOps(harness)) {
-    if (op.body.case === 'setTabRegister' && op.body.value.field.case === 'position')
-      return op.body.value.field.value
-  }
+function lastReorderPosition(harness: TestLayoutBridgeHandle): string {
+  const cmd = lastCommand(harness)
+  if (cmd?.kind.case === 'reorderTabs')
+    return cmd.kind.value.placements[0]?.position ?? ''
   return ''
 }
 
-function batchCount(harness: Harness): number {
-  return harness.pending.state.pendingBatches.length
-}
-
-/** A `Tab`-shaped value for the helpers that take tab lists. */
 function tab(id: string, tileId: string, position: string, type = TabType.AGENT): Tab {
   return {
     type,
@@ -101,438 +81,494 @@ function tab(id: string, tileId: string, position: string, type = TabType.AGENT)
 }
 
 describe('tabOps', () => {
-  describe('emitAddTab', () => {
-    it('enqueues SetTabRegister for tile_id, position and worker_id', () => {
-      withTestBridge((harness) => {
-        emitAddTab({
-          type: TabType.AGENT,
-          id: 'a1',
-          tileId: harness.rootTileId,
-          position: 'N',
-          workerId: 'wkr-1',
-        })
-        expect(lastOps(harness)).toHaveLength(3)
-        expect(lastFields(harness)).toEqual(['tileId', 'position', 'workerId'])
-      })
-    })
-
-    it('lands in speculativeState synchronously — the op IS the optimistic update', () => {
-      withTestBridge((harness) => {
-        emitAddTab({
-          type: TabType.AGENT,
-          id: 'a1',
-          tileId: harness.rootTileId,
-          position: 'N',
-        })
-        // No local write accompanies the emit, so if pending ops were not
-        // applied on enqueue the tab would not exist anywhere until the hub
-        // acked it, and every optimistic open would flicker.
-        expect(harness.pending.state.speculativeState.tabs.a1).toBeDefined()
-        expect(harness.pending.state.speculativeState.tabs.a1?.tileId?.value).toBe(harness.rootTileId)
-      })
-    })
-
-    it('omits the worker_id op when there is no worker', () => {
-      withTestBridge((harness) => {
-        emitAddTab({
-          type: TabType.AGENT,
-          id: 'a1',
-          tileId: harness.rootTileId,
-          position: 'N',
-        })
-        expect(lastFields(harness)).toEqual(['tileId', 'position'])
-      })
-    })
-  })
-
   describe('emitRemoveTab', () => {
-    it('enqueues a single TombstoneTab op', () => {
-      withTestBridge((harness) => {
-        emitAddTab({
+    it('enqueues a CloseTabsCommand for a single tab and removes it speculatively', () => {
+      withTestLayoutBridge((harness) => {
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: harness.rootTileId,
           position: 'N',
         })
-        const before = batchCount(harness)
+        const before = harness.submittedCommands.length
 
-        emitRemoveTab(TabType.AGENT, 'a1')
+        const seq = emitRemoveTab(TabType.AGENT, 'a1')
 
-        expect(batchCount(harness)).toBe(before + 1)
-        expect(lastOps(harness)).toHaveLength(1)
-        expect(lastOps(harness)[0]?.body.case).toBe('tombstoneTab')
-      })
-    })
-
-    // One tombstone is the whole cleanup: it removes the tab from every
-    // workspace's view at once and from peer clients, with no second
-    // representation to keep in step.
-    it('removes the tab from the speculative state', () => {
-      withTestBridge((harness) => {
-        emitAddTab({
-          type: TabType.AGENT,
-          id: 'a1',
-          tileId: harness.rootTileId,
-          position: 'N',
-        })
-        emitRemoveTab(TabType.AGENT, 'a1')
-        const rec = harness.pending.state.speculativeState.tabs.a1
-        expect(rec?.tombstoneAt, 'the record carries a tombstone').toBeDefined()
-        expect(rec?.tombstoneAt?.physical).not.toBe(0n)
+        expect(seq).toBeGreaterThan(0)
+        expect(harness.submittedCommands.length).toBe(before + 1)
+        const cmd = lastCommand(harness)
+        expect(cmd?.kind.case).toBe('closeTabs')
+        if (cmd?.kind.case === 'closeTabs')
+          expect(cmd.kind.value.tabs.map(t => t.tabId)).toEqual(['a1'])
+        expect(harness.speculativeState.tabs.a1).toBeUndefined()
       })
     })
   })
 
   describe('emitRemoveTabs', () => {
-    /**
-     * A batch is the unit the hub charges for: it dedups the batch id,
-     * validates it, commits it to the journal in its own transaction, and swaps
-     * the state once. Retiring a subagent subtree one `emitRemoveTab` at a time
-     * paid all of that per id.
-     */
-    it('tombstones every id in ONE batch', () => {
-      withTestBridge((harness) => {
+    it('closes every id in one CloseTabsCommand', () => {
+      withTestLayoutBridge((harness) => {
         for (const id of ['a1', 'a2', 'a3']) {
-          emitAddTab({
+          addTestTab({
             type: TabType.AGENT,
             id,
             tileId: harness.rootTileId,
             position: id,
           })
         }
-        const before = batchCount(harness)
+        const before = harness.submittedCommands.length
 
-        emitRemoveTabs(TabType.AGENT, ['a1', 'a2', 'a3'])
+        const seq = emitRemoveTabs(TabType.AGENT, ['a1', 'a2', 'a3'])
 
-        expect(batchCount(harness), 'one batch, not three').toBe(before + 1)
-        expect(lastOps(harness)).toHaveLength(3)
-        expect(lastOps(harness).map(op => op.body.case)).toEqual([
-          'tombstoneTab',
-          'tombstoneTab',
-          'tombstoneTab',
-        ])
+        expect(seq).toBeGreaterThan(0)
+        expect(harness.submittedCommands.length).toBe(before + 1)
+        const cmd = lastCommand(harness)
+        expect(cmd?.kind.case).toBe('closeTabs')
+        if (cmd?.kind.case === 'closeTabs')
+          expect(cmd.kind.value.tabs.map(t => t.tabId)).toEqual(['a1', 'a2', 'a3'])
         for (const id of ['a1', 'a2', 'a3'])
-          expect(harness.pending.state.speculativeState.tabs[id]?.tombstoneAt).toBeDefined()
+          expect(harness.speculativeState.tabs[id]).toBeUndefined()
       })
     })
 
-    // An empty batch is a round trip that says nothing.
     it('emits nothing for an empty list', () => {
-      withTestBridge((harness) => {
-        emitAddTab({
+      withTestLayoutBridge((harness) => {
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: harness.rootTileId,
           position: 'N',
         })
-        const before = batchCount(harness)
+        const before = harness.submittedCommands.length
 
-        expect(emitRemoveTabs(TabType.AGENT, [])).toBeNull()
-        expect(batchCount(harness)).toBe(before)
+        expect(emitRemoveTabs(TabType.AGENT, [])).toBe(0)
+        expect(harness.submittedCommands.length).toBe(before)
+      })
+    })
+  })
+
+  describe('removeArtifactTabConfirmed', () => {
+    it('returns committed placements on success, undefined on NOT_FOUND, and throws on unknown or refusals', async () => {
+      await withTestLayoutBridge(async (harness) => {
+        const placement = create(LayoutTabPlacementSchema, {
+          workspaceId: harness.workspaceId,
+          workerId: 'w-1',
+          tileId: harness.rootTileId,
+        })
+        harness.onCommit = () => ({
+          kind: 'committed',
+          value: create(LayoutCommandCommittedSchema, {
+            rev: 7n,
+            closedArtifactPlacements: { 'art-1': placement },
+          }),
+        })
+        const committed = await removeArtifactTabConfirmed('art-1')
+        expect(committed?.closedArtifactPlacements['art-1']?.tileId).toBe(harness.rootTileId)
+
+        harness.onCommit = () => ({
+          kind: 'rejected',
+          reason: create(LayoutCommandRejectedSchema, {
+            reason: LayoutCommandRejectionReason.NOT_FOUND,
+            message: 'already closed',
+          }),
+        })
+        await expect(removeArtifactTabConfirmed('art-1')).resolves.toBeUndefined()
+
+        harness.onCommit = () => ({ kind: 'unknown', idempotencyKey: 'k-1' })
+        await expect(removeArtifactTabConfirmed('art-1')).rejects.toThrow('Failed to close the artifact viewer.')
+
+        const refusal = new ConnectError('The test refused this viewer close.', Code.PermissionDenied)
+        harness.onCommit = () => ({ kind: 'rejected', reason: refusal })
+        await expect(removeArtifactTabConfirmed('art-1')).rejects.toBe(refusal)
+
+        harness.onCommit = () => ({
+          kind: 'rejected',
+          reason: create(LayoutCommandRejectedSchema, {
+            reason: LayoutCommandRejectionReason.FORBIDDEN_WORKSPACE,
+            message: 'forbidden workspace',
+          }),
+        })
+        await expect(removeArtifactTabConfirmed('art-1')).rejects.toThrow('You do not have permission to edit this workspace.')
       })
     })
   })
 
   describe('hasLiveTabRecord', () => {
-    /**
-     * The guard on every tab id that arrives from OUTSIDE the CRDT -- today the
-     * worker's descendant-agent list. The hub cannot resolve a workspace for an
-     * id it has no record for, and it rejects the whole batch for it, so an
-     * unfiltered list does not merely waste an op: it takes every real
-     * tombstone in the batch down with it.
-     */
-    it('answers for a live tab, an unknown id, and a tombstoned one', () => {
-      withTestBridge((harness) => {
-        emitAddTab({
+    it('answers for a live tab, an unknown id, and a closed one', () => {
+      withTestLayoutBridge((harness) => {
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: harness.rootTileId,
           position: 'N',
         })
 
-        expect(hasLiveTabRecord('a1'), 'a tab this account holds').toBe(true)
-        expect(hasLiveTabRecord('never-opened'), 'a subagent nobody opened').toBe(false)
+        expect(hasLiveTabRecord('a1')).toBe(true)
+        expect(hasLiveTabRecord('never-opened')).toBe(false)
 
         emitRemoveTab(TabType.AGENT, 'a1')
-        expect(hasLiveTabRecord('a1'), 'a tab already retired').toBe(false)
+        expect(hasLiveTabRecord('a1')).toBe(false)
       })
     })
   })
 
   describe('emitSetTabPosition', () => {
-    it('emits a single SetTabRegister(position)', () => {
-      withTestBridge((harness) => {
-        emitAddTab({
+    it('emits a ReorderTabsCommand for the tab', () => {
+      withTestLayoutBridge((harness) => {
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: harness.rootTileId,
           position: 'M',
         })
-        const before = batchCount(harness)
+        const before = harness.submittedCommands.length
 
         emitSetTabPosition(TabType.AGENT, 'a1', 'V')
 
-        expect(batchCount(harness)).toBe(before + 1)
-        expect(lastFields(harness)).toEqual(['position'])
+        expect(harness.submittedCommands.length).toBe(before + 1)
+        expect(lastCommand(harness)?.kind.case).toBe('reorderTabs')
+        expect(lastReorderPosition(harness)).toBe('V')
       })
+    })
+  })
+
+  describe('emitSetTabPresentation', () => {
+    it('emits SetTabPresentationCommand and updates speculative presentation synchronously', () => {
+      withTestLayoutBridge((harness) => {
+        addTestTab({
+          type: TabType.FILE,
+          id: 'f1',
+          tileId: harness.rootTileId,
+          position: 'M',
+        })
+        addTestTab({
+          type: TabType.ARTIFACT,
+          id: 'art1',
+          tileId: harness.rootTileId,
+          position: 'N',
+        })
+
+        expect(emitSetTabPresentation(TabType.FILE, 'f1', {})).toBe(0)
+        expect(emitSetTabPresentation(TabType.FILE, 'f1', {
+          displayMode: 'source',
+          fileViewMode: 'unified-diff',
+          fileDiffBase: 'head-vs-staged',
+        })).toBeGreaterThan(0)
+        expect(harness.speculativeState.tabs.f1).toMatchObject({
+          displayMode: TabDisplayMode.SOURCE,
+          fileViewMode: TabFileViewMode.UNIFIED_DIFF,
+          fileDiffBase: 'head-vs-staged',
+        })
+
+        expect(emitSetTabPresentation(TabType.ARTIFACT, 'art1', {
+          artifactViewMode: 'source',
+        })).toBeGreaterThan(0)
+        expect(harness.speculativeState.tabs.art1?.artifactViewMode).toBe(TabArtifactViewMode.SOURCE)
+      })
+    })
+
+    it('preserves disjoint presentation field updates and coalesces same-field updates within the 16 ms SyncEngine window', async () => {
+      vi.useFakeTimers()
+      const initial: LayoutState = {
+        ...emptyLayoutState('u-pres'),
+        workspaces: {
+          'ws-test': { workspaceId: 'ws-test', rootNodeId: 'main-tile', pins: [] },
+        },
+        nodes: {
+          'main-tile': {
+            nodeId: 'main-tile',
+            workspaceId: 'ws-test',
+            kind: NodeKind.LEAF,
+            parentId: '',
+            position: '',
+            direction: SplitDirection.UNSPECIFIED,
+            ratios: [],
+            gridRows: 0,
+            gridCols: 0,
+            rowRatios: [],
+            colRatios: [],
+          },
+        },
+        tabs: {
+          f1: {
+            tabType: TabType.FILE,
+            tabId: 'f1',
+            workspaceId: 'ws-test',
+            tileId: 'main-tile',
+            workerId: 'w-1',
+            position: 'n',
+            parentTabId: '',
+            parentRev: 0n,
+            nativeRootAgentId: '',
+          },
+        },
+      }
+      const dispatched: SyncCommandEnvelope<LayoutCommand>[][] = []
+      const engine = createSyncEngine<LayoutState | null, LayoutCommand>({
+        lane: 'layout',
+        initialState: initial,
+        reducer: applyLayoutCommand,
+        send: async (entries) => {
+          dispatched.push([...entries])
+          return entries.map(() => ({ kind: 'committed' as const, value: undefined }))
+        },
+      })
+      const bridge: LayoutBridge = {
+        workspaceId: () => 'ws-test',
+        confirmedState: engine.confirmed,
+        speculativeState: engine.speculative,
+        enqueue: (cmd, opts) => engine.enqueue(cmd, opts),
+        commit: async () => ({ kind: 'unknown', idempotencyKey: '' }),
+        submitConfirmed: async () => ({ kind: 'unknown', idempotencyKey: '' }),
+        flushThrough: seq => engine.flushThrough(seq),
+        flushNow: opts => engine.flushNow(opts),
+        latestSeqForTile: () => 0,
+      }
+      setLayoutBridge(bridge)
+      try {
+        emitSetTabPresentation(TabType.FILE, 'f1', { fileViewMode: 'unified-diff' })
+        emitSetTabPresentation(TabType.FILE, 'f1', { fileDiffBase: 'head-vs-staged' })
+        emitSetTabPresentation(TabType.FILE, 'f1', { displayMode: 'split' })
+        emitSetTabPresentation(TabType.FILE, 'f1', { fileViewMode: 'split-diff' })
+
+        expect(engine.speculative()?.tabs.f1).toMatchObject({
+          fileViewMode: TabFileViewMode.SPLIT_DIFF,
+          fileDiffBase: 'head-vs-staged',
+          displayMode: TabDisplayMode.SPLIT,
+        })
+        expect(engine.pendingCount()).toBe(3)
+
+        await vi.advanceTimersByTimeAsync(16)
+        expect(dispatched).toHaveLength(1)
+        expect(dispatched[0]).toHaveLength(3)
+        const sentModes = dispatched[0]!.map(e => (e.cmd.kind.case === 'setTabPresentation'
+          ? e.cmd.kind.value
+          : null))
+        expect(sentModes.some(v => v?.fileViewMode === TabFileViewMode.SPLIT_DIFF)).toBe(true)
+        expect(sentModes.some(v => v?.fileDiffBase === 'head-vs-staged')).toBe(true)
+        expect(sentModes.some(v => v?.displayMode === TabDisplayMode.SPLIT)).toBe(true)
+      }
+      finally {
+        setLayoutBridge(null)
+        engine.dispose()
+        vi.useRealTimers()
+      }
     })
   })
 
   describe('emitMoveTabToTile', () => {
-    it('emits SetTabRegister(tile_id) when the tile changes', () => {
-      withTestBridge((harness) => {
+    it('emits MoveTabCommand when the tile changes', () => {
+      withTestLayoutBridge((harness) => {
         seedLeafChild(harness, 'leaf-2')
-        emitAddTab({
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: harness.rootTileId,
           position: 'N',
         })
-        const before = batchCount(harness)
+        const before = harness.submittedCommands.length
 
         emitMoveTabToTile(TabType.AGENT, 'a1', 'leaf-2')
 
-        expect(batchCount(harness)).toBe(before + 1)
-        expect(lastFields(harness)).toEqual(['tileId'])
+        expect(harness.submittedCommands.length).toBe(before + 1)
+        const cmd = lastCommand(harness)
+        expect(cmd?.kind.case).toBe('moveTab')
+        if (cmd?.kind.case === 'moveTab') {
+          expect(cmd.kind.value.tab?.tabId).toBe('a1')
+          expect(cmd.kind.value.targetTileId).toBe('leaf-2')
+        }
       })
     })
 
-    // Drags fire a drop on the tile the tab already occupies constantly; each
-    // no-op emit would be a batch the hub has to accept and every peer has to
-    // apply.
     it('is a no-op when the target tile is the current one', () => {
-      withTestBridge((harness) => {
-        emitAddTab({
+      withTestLayoutBridge((harness) => {
+        addTestTab({
           type: TabType.AGENT,
           id: 'a1',
           tileId: harness.rootTileId,
           position: 'N',
         })
-        const before = batchCount(harness)
+        const before = harness.submittedCommands.length
 
-        expect(emitMoveTabToTile(TabType.AGENT, 'a1', harness.rootTileId)).toBeNull()
-
-        expect(batchCount(harness)).toBe(before)
-      })
-    })
-  })
-
-  describe('emitReassignTabsToTile', () => {
-    it('emits one batch with one tile_id op per moved tab', () => {
-      withTestBridge((harness) => {
-        seedLeafChild(harness, 'leaf-x')
-        seedLeafChild(harness, 'leaf-y')
-        seedLeafChild(harness, 'leaf-z')
-        const tabs = [
-          tab('a1', 'leaf-x', 'M'),
-          tab('a2', 'leaf-y', 'M'),
-          tab('t1', 'leaf-x', 'V', TabType.TERMINAL),
-        ]
-        const before = batchCount(harness)
-
-        emitReassignTabsToTile(tabs, ['leaf-x', 'leaf-y'], 'leaf-z')
-
-        expect(batchCount(harness), 'one batch, not one per tab').toBe(before + 1)
-        expect(lastFields(harness)).toEqual(['tileId', 'tileId', 'tileId'])
-      })
-    })
-
-    it('skips tabs that are not on one of the old tiles', () => {
-      withTestBridge((harness) => {
-        seedLeafChild(harness, 'leaf-x')
-        seedLeafChild(harness, 'leaf-z')
-        const tabs = [
-          tab('a1', 'leaf-x', 'M'),
-          tab('elsewhere', 'other-tile', 'M'),
-        ]
-        emitReassignTabsToTile(tabs, ['leaf-x'], 'leaf-z')
-        expect(lastOps(harness)).toHaveLength(1)
-      })
-    })
-
-    it('emits nothing when no tab matches', () => {
-      withTestBridge((harness) => {
-        seedLeafChild(harness, 'leaf-z')
-        const before = batchCount(harness)
-        expect(emitReassignTabsToTile([
-          tab('a1', 'other', 'M'),
-        ], ['leaf-x'], 'leaf-z')).toBeNull()
-        expect(batchCount(harness)).toBe(before)
+        expect(emitMoveTabToTile(TabType.AGENT, 'a1', harness.rootTileId)).toBe(0)
+        expect(harness.submittedCommands.length).toBe(before)
       })
     })
   })
 
   describe('emitMergeTabsIntoTile', () => {
-    it('emits tile_id + position for each moved tab, in one batch', () => {
-      withTestBridge((harness) => {
+    it('emits MoveTabCommand with monotonically ordered positions for each moved tab', () => {
+      withTestLayoutBridge((harness) => {
         seedLeafChild(harness, 'leaf-src')
         seedLeafChild(harness, 'leaf-dst')
         const sourceTabs = [
           tab('a1', 'leaf-src', 'M'),
           tab('t1', 'leaf-src', 'V', TabType.TERMINAL),
         ]
-        const before = batchCount(harness)
+        const before = harness.submittedCommands.length
 
         emitMergeTabsIntoTile(sourceTabs, [], 'leaf-dst')
 
-        expect(batchCount(harness)).toBe(before + 1)
-        // 2 tabs x (tile_id + position) = 4 ops in one batch.
-        expect(lastFields(harness)).toEqual([
-          'tileId',
-          'position',
-          'tileId',
-          'position',
-        ])
+        const emitted = harness.submittedCommands.slice(before)
+        expect(emitted).toHaveLength(2)
+        expect(emitted.every(c => c.kind.case === 'moveTab')).toBe(true)
+        const positions = emitted.map(c => c.kind.case === 'moveTab'
+          ? c.kind.value.position
+          : '')
+        expect(positions[0]! < positions[1]!).toBe(true)
       })
     })
 
     it('emits nothing for an empty source', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         seedLeafChild(harness, 'leaf-dst')
-        const before = batchCount(harness)
-        expect(emitMergeTabsIntoTile([], [], 'leaf-dst')).toBeNull()
-        expect(batchCount(harness)).toBe(before)
+        const before = harness.submittedCommands.length
+        expect(emitMergeTabsIntoTile([], [], 'leaf-dst')).toBe(0)
+        expect(harness.submittedCommands.length).toBe(before)
       })
     })
   })
 
   describe('emitMoveTabToWorkspace', () => {
-    // Deliberately NOT tombstone-then-re-add: the hub's remove-wins rule would
-    // silently drop the re-add and the tab would disappear mid-move.
-    it('emits a single batch with tile_id + position', () => {
-      withTestBridge((harness) => {
-        const before = batchCount(harness)
+    it('emits MoveTabCommand with clearSeparatedParents=true', () => {
+      withTestLayoutBridge((harness) => {
+        const before = harness.submittedCommands.length
 
         emitMoveTabToWorkspace(TabType.AGENT, 'a1', 'tile-W2', 'M')
 
-        expect(batchCount(harness)).toBe(before + 1)
-        expect(lastFields(harness)).toEqual(['tileId', 'position'])
-        expect(lastOps(harness).some(o => o.body.case === 'tombstoneTab')).toBe(false)
+        expect(harness.submittedCommands.length).toBe(before + 1)
+        const cmd = lastCommand(harness)
+        expect(cmd?.kind.case).toBe('moveTab')
+        if (cmd?.kind.case === 'moveTab') {
+          expect(cmd.kind.value.targetTileId).toBe('tile-W2')
+          expect(cmd.kind.value.position).toBe('M')
+          expect(cmd.kind.value.clearSeparatedParents).toBe(true)
+        }
       })
     })
   })
 
   describe('emitReorderTabs', () => {
-    it('emits SetTabRegister(position) for the moved tab only', () => {
-      withTestBridge((harness) => {
-        // Lowercase seeds: LexoRank mints lowercase ranks, and comparing a
-        // generated rank against an uppercase literal is always true (0x61 >
-        // 0x41) -- which would make every ordering assertion below vacuous.
+    it('emits ReorderTabsCommand for the moved tab only', () => {
+      withTestLayoutBridge((harness) => {
+        for (const [id, pos] of [
+          ['a1', 'b'],
+          ['a2', 'd'],
+          ['a3', 'f'],
+        ] as const) {
+          addTestTab({
+            type: TabType.AGENT,
+            id,
+            tileId: harness.rootTileId,
+            position: pos,
+          })
+        }
         const tabs = [
           tab('a1', harness.rootTileId, 'b'),
           tab('a2', harness.rootTileId, 'd'),
           tab('a3', harness.rootTileId, 'f'),
         ]
-        const before = batchCount(harness)
+        const before = harness.submittedCommands.length
 
-        const newPos = emitReorderTabs(
+        const seq = emitReorderTabs(
           tabs,
           tabKey({ type: TabType.AGENT, id: 'a1' }),
           tabKey({ type: TabType.AGENT, id: 'a3' }),
         )
 
-        expect(newPos, 'a real move returns its batch id').toBeTruthy()
-        expect(batchCount(harness)).toBe(before + 1)
-        expect(lastFields(harness)).toEqual(['position'])
-        // The subtle half, and the reason the doc calls it out: with `moved`
-        // spliced out first, a FORWARD drag inserts AFTER the target. A
-        // `toBeTruthy()` check alone passes for an off-by-one that lands the
-        // tab between 'd' and 'f' instead.
-        const moved = lastPosition(harness)
+        expect(seq).toBeGreaterThan(0)
+        expect(harness.submittedCommands.length).toBe(before + 1)
+        expect(lastCommand(harness)?.kind.case).toBe('reorderTabs')
+        const moved = lastReorderPosition(harness)
         expect(moved > 'f', `expected a position after 'f', got ${moved}`).toBe(true)
       })
     })
 
     it('lands a backward drag BEFORE the target', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
+        for (const [id, pos] of [
+          ['a1', 'b'],
+          ['a2', 'd'],
+          ['a3', 'f'],
+        ] as const) {
+          addTestTab({
+            type: TabType.AGENT,
+            id,
+            tileId: harness.rootTileId,
+            position: pos,
+          })
+        }
         const tabs = [
           tab('a1', harness.rootTileId, 'b'),
           tab('a2', harness.rootTileId, 'd'),
           tab('a3', harness.rootTileId, 'f'),
         ]
 
-        // Drag the last tab onto the first: it must come to rest before 'b',
-        // not between 'b' and 'd'.
-        const newPos = emitReorderTabs(
+        const seq = emitReorderTabs(
           tabs,
           tabKey({ type: TabType.AGENT, id: 'a3' }),
           tabKey({ type: TabType.AGENT, id: 'a1' }),
         )
 
-        expect(newPos, 'a real move returns its batch id').toBeTruthy()
-        const moved = lastPosition(harness)
+        expect(seq).toBeGreaterThan(0)
+        const moved = lastReorderPosition(harness)
         expect(moved < 'b', `expected a position before 'b', got ${moved}`).toBe(true)
       })
     })
 
-    // The degenerate case the doc warns about: "always insert before target"
-    // would make dragging onto the right neighbour a no-op.
     it('still moves when dropped on the immediate right neighbour', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
+        for (const [id, pos] of [
+          ['a1', 'b'],
+          ['a2', 'd'],
+        ] as const) {
+          addTestTab({
+            type: TabType.AGENT,
+            id,
+            tileId: harness.rootTileId,
+            position: pos,
+          })
+        }
         const tabs = [
           tab('a1', harness.rootTileId, 'b'),
           tab('a2', harness.rootTileId, 'd'),
         ]
-        const newPos = emitReorderTabs(
+        const seq = emitReorderTabs(
           tabs,
           tabKey({ type: TabType.AGENT, id: 'a1' }),
           tabKey({ type: TabType.AGENT, id: 'a2' }),
         )
-        expect(newPos, 'the drag must produce a real move').toBeTruthy()
-        const moved = lastPosition(harness)
+        expect(seq).toBeGreaterThan(0)
+        const moved = lastReorderPosition(harness)
         expect(moved > 'd', `expected a position after 'd', got ${moved}`).toBe(true)
       })
     })
 
-    // Every sibling emitter returns the batch id so a caller can correlate
-    // the submitter's later `BatchResult` with the batch it enqueued. This one
-    // used to return the computed rank instead. Both are `string | null`, so
-    // the correlation would type-check and then silently never match.
-    it('returns the batch id, like every sibling emitter', () => {
-      withTestBridge((harness) => {
-        const tabs = [
-          tab('a1', harness.rootTileId, 'b'),
-          tab('a2', harness.rootTileId, 'd'),
-        ]
-        const batchId = emitReorderTabs(
-          tabs,
-          tabKey({ type: TabType.AGENT, id: 'a1' }),
-          tabKey({ type: TabType.AGENT, id: 'a2' }),
-        )
-        // A LexoRank would pass `toBeTruthy()`; only a real batch id is findable
-        // here, which is what a rollback handler needs to key on.
-        expect(harness.pending.state.pendingBatches.at(-1)?.batchId).toBe(batchId)
-      })
-    })
-
     it('is a no-op when the tab is dropped on itself', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         const tabs = [
           tab('a1', harness.rootTileId, 'A'),
           tab('a2', harness.rootTileId, 'B'),
         ]
-        const before = batchCount(harness)
+        const before = harness.submittedCommands.length
         const key = tabKey({ type: TabType.AGENT, id: 'a1' })
-        expect(emitReorderTabs(tabs, key, key)).toBeNull()
-        expect(batchCount(harness)).toBe(before)
+        expect(emitReorderTabs(tabs, key, key)).toBe(0)
+        expect(harness.submittedCommands.length).toBe(before)
       })
     })
 
     it('is a no-op when either key names no tab in the tile', () => {
-      withTestBridge((harness) => {
+      withTestLayoutBridge((harness) => {
         const tabs = [
           tab('a1', harness.rootTileId, 'A'),
         ]
-        const before = batchCount(harness)
-        expect(emitReorderTabs(tabs, tabKey({ type: TabType.AGENT, id: 'a1' }), 'ghost')).toBeNull()
-        expect(batchCount(harness)).toBe(before)
+        const before = harness.submittedCommands.length
+        expect(emitReorderTabs(tabs, tabKey({ type: TabType.AGENT, id: 'a1' }), 'ghost')).toBe(0)
+        expect(harness.submittedCommands.length).toBe(before)
       })
     })
   })
 
-  // LexoRank placement, shared by every insert path. A wrong answer here shows
-  // up as a tab landing in the wrong slot after a drop or a cross-workspace
-  // move, with no error anywhere.
   describe('position helpers', () => {
     it('returns a position that sorts after every existing tab from positionAtEnd', () => {
       const tabs = [
@@ -559,8 +595,6 @@ describe('tabOps', () => {
     })
 
     it('appends when positionAfterKey receives no key', () => {
-      // "after nothing" means the end, not the front: the callers that pass
-      // undefined are dropping onto empty tile space, which appends.
       const tabs = [
         tab('a1', 't', 'B'),
         tab('a2', 't', 'C'),
@@ -580,44 +614,57 @@ describe('tabOps', () => {
 })
 
 describe('setTabParent', () => {
-  it('waits for acknowledgment when the same parent change is already speculative', async () => {
-    await withTestBridge(async (harness) => {
-      const pending = harness.pending
+  it('waits for acknowledgment and rolls back speculative parent on rejection', async () => {
+    await withTestLayoutBridge(async (harness) => {
       for (const tabId of ['child', 'parent']) {
-        pending.state.confirmedState.tabs[tabId] = create(TabRecordSchema, {
-          tabId,
-          tabType: TabType.AGENT,
-          tileId: { value: harness.rootTileId },
-          parentTabId: { value: '' },
+        addTestTab({
+          type: TabType.AGENT,
+          id: tabId,
+          tileId: harness.rootTileId,
+          position: tabId,
         })
       }
-      pending.recomputeSpeculative()
-      const reply = deferred<LayoutBatchOutcome>()
-      const bridge = getCRDTBridge()!
-      bridge.commit = vi.fn(async (batch) => {
-        pending.submit(batch)
-        const outcome = await reply.promise
-        if (outcome.kind === 'rejected')
-          pending.consumeBatchRejected(batch.batchId, outcome.rejection)
-        return outcome
-      })
+      const reply = deferred<LayoutCommandOutcome>()
+      harness.onCommit = vi.fn(async () => reply.promise)
 
-      const tab = { type: TabType.AGENT, id: 'child' } as Tab
-      const attempted = setTabParent(tab, 'parent')
-      expect(pending.state.speculativeState.tabs.child?.parentTabId?.value).toBe('parent')
+      const tabRef = { type: TabType.AGENT, id: 'child' } as Tab
+      const attempted = setTabParent(tabRef, 'parent')
+      expect(harness.speculativeState.tabs.child?.parentTabId).toBe('parent')
       const reported = vi.fn()
-      const repeated = setTabParent(tab, 'parent').then(reported)
+      const repeated = setTabParent(tabRef, 'parent').then(reported)
       await Promise.resolve()
       expect(reported).not.toHaveBeenCalled()
 
       reply.resolve({
         kind: 'rejected',
-        rejection: create(BatchRejectionSchema, { reason: BatchRejectionReason.BATCH_REJECTION_FORBIDDEN_WORKSPACE }),
+        reason: create(LayoutCommandRejectedSchema, {
+          reason: LayoutCommandRejectionReason.FORBIDDEN_WORKSPACE,
+        }),
       })
       await expect(attempted).resolves.toBe(false)
       await repeated
       expect(reported).toHaveBeenCalledExactlyOnceWith(false)
-      expect(pending.state.speculativeState.tabs.child?.parentTabId?.value).toBe('')
+      expect(harness.speculativeState.tabs.child?.parentTabId).toBe('')
+    })
+  })
+})
+
+describe('removeArtifactTabConfirmed', () => {
+  it('throws on unknown transport failures instead of silently returning undefined', async () => {
+    await withTestLayoutBridge(async (harness) => {
+      addTestTab({
+        type: TabType.ARTIFACT,
+        id: 'art-1',
+        tileId: harness.rootTileId,
+        position: 'a',
+      })
+      harness.onCommit = vi.fn(async () => ({
+        kind: 'unknown' as const,
+        idempotencyKey: 'k1',
+        reason: new ConnectError('hub unreachable', Code.Unavailable),
+      }))
+
+      await expect(removeArtifactTabConfirmed('art-1')).rejects.toThrow('hub unreachable')
     })
   })
 })

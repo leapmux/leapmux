@@ -334,6 +334,17 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 				require.ErrorIs(t, err, sql.ErrNoRows)
 			},
 		},
+		{
+			name:   "ListUnackedTabAttention",
+			index:  "idx_tab_attention_unacked",
+			seek:   "SCAN tab_attention USING INDEX idx_tab_attention_unacked",
+			forbid: "USE TEMP B-TREE FOR ORDER BY",
+			run: func(t *testing.T) {
+				rows, err := q.ListUnackedTabAttention(t.Context())
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.run(t)

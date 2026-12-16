@@ -1,6 +1,6 @@
 -- name: CreateWorkspace :exec
-INSERT INTO workspaces (id, owner_user_id, title)
-VALUES ($1, $2, $3);
+INSERT INTO workspaces (id, owner_user_id, title, root_node_id)
+VALUES ($1, $2, $3, $4);
 
 -- name: ClaimWorkspaceCreation :exec
 INSERT INTO workspace_creation_keys (owner_user_id, request_id)
@@ -29,8 +29,21 @@ WHERE owner_user_id = $1 AND worker_id = $2 AND pin_id = $3 AND expires_ms > $4;
 SELECT pin_id FROM checkout_pin_reservations
 WHERE owner_user_id = $1 AND worker_id = $2 AND expires_ms > $3 AND pin_id = ANY(sqlc.arg(pin_ids)::TEXT[]);
 
--- name: ExpirePinReservations :exec
-DELETE FROM checkout_pin_reservations WHERE expires_ms <= $1;
+-- name: ExpirePinReservations :execrows
+-- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility.
+WITH to_delete AS (
+    SELECT r.pin_id FROM checkout_pin_reservations r
+    WHERE r.expires_ms <= sqlc.arg(expires_ms)
+    LIMIT 1000
+)
+DELETE FROM checkout_pin_reservations WHERE pin_id IN (SELECT pin_id FROM to_delete);
+
+-- name: ExpirePinReservationsByIDs :execrows
+DELETE FROM checkout_pin_reservations
+WHERE owner_user_id = $1
+  AND worker_id = $2
+  AND expires_ms <= $3
+  AND pin_id = ANY(sqlc.arg(pin_ids)::TEXT[]);
 
 -- name: GetWorkspaceByID :one
 SELECT * FROM workspaces WHERE id = $1 AND deleted_at IS NULL;
@@ -63,10 +76,10 @@ UPDATE workspaces SET title = $1 WHERE id = $2 AND owner_user_id = $3;
 -- instead of reporting success for a workspace the winner already deleted
 -- (and queueing a second lifecycle-outbox row / channel-close pass). Matches
 -- SoftDeleteAllWorkspacesByUser's guard.
-UPDATE workspaces SET deleted_at = NOW() WHERE id = $1 AND owner_user_id = $2 AND deleted_at IS NULL;
+UPDATE workspaces SET deleted_at = sqlc.arg(now) WHERE id = sqlc.arg(id) AND owner_user_id = sqlc.arg(owner_user_id) AND deleted_at IS NULL;
 
 -- name: SoftDeleteAllWorkspacesByUser :exec
-UPDATE workspaces SET deleted_at = NOW() WHERE owner_user_id = $1 AND deleted_at IS NULL;
+UPDATE workspaces SET deleted_at = sqlc.arg(now) WHERE owner_user_id = sqlc.arg(owner_user_id) AND deleted_at IS NULL;
 
 -- name: HardDeleteWorkspacesBefore :execresult
 -- NOTE: Use CTE form (not LIMIT in subquery) for CockroachDB compatibility.

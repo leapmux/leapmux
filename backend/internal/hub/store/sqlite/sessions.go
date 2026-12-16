@@ -67,6 +67,9 @@ func (c *sqliteConn) fromDBActiveSessionRow(r gendb.ListAllActiveSessionsRow) (s
 }
 
 func (s *sessionStore) Create(ctx context.Context, p store.CreateSessionParams) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
 	userAgent, err := s.conn.ks.SealString(p.UserAgent, sqlutil.UserSessionUserAgentAAD(p.ID))
 	if err != nil {
 		return err
@@ -81,6 +84,7 @@ func (s *sessionStore) Create(ctx context.Context, p store.CreateSessionParams) 
 			SecretHash:         p.SecretHash,
 			ID:                 p.ID,
 			UserID:             p.UserID.String(),
+			LastActiveAt:       sqltime.NewSQLiteTime(p.LastActiveAt),
 			ExpiresAt:          sqltime.NewSQLiteTime(p.ExpiresAt),
 			UserAgent:          userAgent,
 			IpAddress:          ipAddress,
@@ -107,29 +111,12 @@ func (s *sessionStore) GetByID(ctx context.Context, id string, now time.Time) (*
 }
 
 func (s *sessionStore) Touch(ctx context.Context, p store.TouchSessionParams, now time.Time) (int64, error) {
-	// sqlite Touch is an inline query rather than a generated one (unlike
-	// postgres/mysql). last_active_at is written SQL-side by strftime('now'); the
-	// expires_at write and the last_active_at WHERE comparand are bound as
-	// SQLiteTime values, whose Value() emits the same canonical strftime layout
-	// the read-side liveness/cursor filters in user_sessions.sql compare as raw
-	// strings. See the ListAllActiveSessions comment there for the full storage
-	// invariant and the modernc driver-layout hazard that makes binding a raw
-	// time.Time unsafe. The explicit SQLiteTime conversions below enforce the
-	// canonical layout. ExecContext accepts raw time.Time arguments too;
-	// TestTouchStoresExpiresAtCanonical checks the stored layout and liveness.
-	res, err := s.conn.exec.ExecContext(ctx,
-		`UPDATE user_sessions
-		 SET last_active_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-		     expires_at = ?
-		 WHERE id = ? AND last_active_at < ?
-		   AND expires_at > ?`,
-		sqltime.NewSQLiteTime(p.ExpiresAt), p.ID, sqltime.NewSQLiteTime(p.LastActiveAt), sqltime.NewSQLiteTime(now),
-	)
-	if err != nil {
-		return 0, s.conn.queryError(err)
-	}
-	n, err := res.RowsAffected()
-	return n, s.conn.queryError(err)
+	return s.conn.rowsAffected(s.conn.q.TouchUserSession(ctx, gendb.TouchUserSessionParams{
+		Now:          sqltime.NewSQLiteTime(now),
+		ExpiresAt:    sqltime.NewSQLiteTime(p.ExpiresAt),
+		ID:           p.ID,
+		LastActiveAt: sqltime.NewSQLiteTime(p.LastActiveAt),
+	}))
 }
 
 func (s *sessionStore) Delete(ctx context.Context, id string) (int64, error) {

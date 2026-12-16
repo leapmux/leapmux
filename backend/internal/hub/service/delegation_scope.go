@@ -8,12 +8,11 @@ import (
 )
 
 // workerScopePredicate adapts a resolved worker scope to the predicate
-// crdt.SubmitInput takes, collapsing an UNBOUNDED scope to nil.
+// layout.ExecuteInput takes, collapsing an UNBOUNDED scope to nil.
 //
-// The nil is load-bearing, not a micro-optimisation: a non-nil predicate makes the
-// validator wrap its AuthChecker in the scoped decorator, and handing that decorator
-// an always-true predicate would add a wrapper that constrains nothing. nil says
-// "this credential carries no worker bound" in the one way the crdt package reads.
+// The nil is load-bearing, not a micro-optimisation: layout.Engine composes a
+// non-nil predicate before authChecker.CanUseWorker, whereas nil means
+// "this credential carries no extra delegation worker bound".
 //
 // It is now the ONLY narrowing a delegation bearer carries. The workspace axis
 // that used to sit beside it is gone: a Worker serves one user and stores no
@@ -28,27 +27,22 @@ func workerScopePredicate(scope auth.DelegationWorkerScope) func(string) bool {
 	return scope.Allows
 }
 
-// submitWorkerBound is the ONE function that answers "may this caller bind a
-// tab to this worker" for SubmitOps, and it composes BOTH limits.
+// submitWorkerBound is the ONE function that answers "may this caller target
+// this worker" for LayoutService.ExecuteLayoutCommands, and it composes BOTH limits.
 //
-// SubmitOps is one procedure that mutates the whole layout document, so
-// workspace:write is the honest method scope -- every client-submittable op
-// body is layout. What a scope can still narrow is SetTabRegisterOp.worker_id,
-// which points a tab at a MACHINE, and two separate rules limit it:
+// ExecuteLayoutCommands is one procedure that mutates the layout tables, so
+// workspace:write is the honest method scope. What a scope can still narrow is
+// any command targeting a MACHINE (tab close, reparent, checkout pin), and
+// two separate rules limit it:
 //
 //   - the delegation limit, which stops a bearer minted by worker A from
-//     binding a tab to worker B, and
+//     targeting worker B, and
 //   - worker:read, without which an app was never granted the right to reach
-//     a machine at all. An app given workspace:write alone could otherwise
-//     bind a tab to any worker its owner has -- the layout write is the reach.
+//     a machine at all.
 //
-// They compose in one place because taking one without the other is the whole
-// failure mode. Two call sites would each look complete, and the seam already
-// exists as a single predicate, so a caller physically cannot pass half of it.
-//
-// A nil result means UNBOUNDED, which is what the crdt package reads for "no
-// narrowing" -- so the unscoped, non-delegation caller still returns nil and
-// the decorator is not installed at all.
+// A nil result means UNBOUNDED (no extra delegation narrowing beyond
+// authChecker.CanUseWorker), which is what layout.Engine reads for an unscoped,
+// non-delegation caller.
 func submitWorkerBound(user *auth.UserInfo, scope auth.DelegationWorkerScope) func(string) bool {
 	// A caller the transport could not attribute reaches no machine. This is
 	// the arm where nil would be read as UNBOUNDED, so it is stated before the

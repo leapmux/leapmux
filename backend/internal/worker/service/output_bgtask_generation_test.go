@@ -728,7 +728,7 @@ func TestBackgroundTaskExitPublicationAllowsReadersAndSourceReplacement(t *testi
 		replacement := newTestRootOutputSink(t, svc.Output, "exit-observer-generation", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 		require.NoError(t, replacement.UpsertBackgroundTask(bgtask.Upsert{RowKey: "replacement", Kind: bgtask.KindWorkflow, Title: "Replacement workflow", Status: bgtask.StatusRunning}))
 	}
-	registerAgentWatch(svc, writer.channelID, "exit-observer-generation", leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, "exit-observer-generation", writer)
 	svc.HandleAgentProcessExit(agent.ProcessExit{AgentID: "exit-observer-generation", Stopped: true, Output: original})
 	assert.True(t, entered.Load())
 	assert.True(t, cacheFree.Load())

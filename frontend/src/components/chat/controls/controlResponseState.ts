@@ -46,21 +46,69 @@ export function controlPayloadFaultNotice(fault: ControlPayloadFault | undefined
   }
 }
 
-export function controlResponseStateNotice(state: ControlResponseState | undefined): string {
+export interface ControlResponseNoticeOptions {
+  originClientId?: string | undefined
+  ownClientId?: string | undefined
+  submitting?: boolean | undefined
+}
+
+export interface ControlResponseNotice {
+  text: string
+  testId?: 'control-submitting-notice' | 'control-peer-answering-notice'
+}
+
+/**
+ * Whether another connected client (including CLI) currently holds the in-flight
+ * `PENDING` delivery for this request while this client is not submitting locally.
+ */
+export function isPeerAnsweringControlRequest(
+  request: Pick<ControlRequest, 'responseState' | 'originClientId'> | null | undefined,
+  ownClientId?: string,
+  submitting = false,
+): boolean {
+  if (submitting || request?.responseState !== ControlResponseState.PENDING)
+    return false
+  const origin = request.originClientId
+  return Boolean(origin) && origin !== ownClientId
+}
+
+export function controlResponseNotice(
+  state: ControlResponseState | undefined,
+  options: ControlResponseNoticeOptions = {},
+): ControlResponseNotice | null {
+  if (options.submitting) {
+    return {
+      text: 'Submitting response...',
+      testId: 'control-submitting-notice',
+    }
+  }
   switch (state) {
     case ControlResponseState.DELIVERED:
-      return 'The response action is complete. Save its transcript entry without repeating the action.'
+      return { text: 'The response action is complete. Save its transcript entry without repeating the action.' }
     case ControlResponseState.UNCERTAIN:
-      return 'LeapMux cannot confirm response delivery. It will not send another response.'
+      return { text: 'LeapMux cannot confirm response delivery. It will not send another response.' }
     case ControlResponseState.PENDING:
-      return 'LeapMux has a saved response but no delivery receipt yet.'
+      if (options.originClientId && options.originClientId !== options.ownClientId) {
+        return {
+          text: 'Another client is answering this request...',
+          testId: 'control-peer-answering-notice',
+        }
+      }
+      return { text: 'LeapMux has a saved response but no delivery receipt yet.' }
     case ControlResponseState.UNSPECIFIED:
-      return 'Check the response state before sending an answer.'
+      return { text: 'Check the response state before sending an answer.' }
     case ControlResponseState.COMPLETED:
-      return 'The response is complete.'
+      return { text: 'The response is complete.' }
     case ControlResponseState.CANCELED:
-      return 'This request is no longer pending.'
+      return { text: 'This request is no longer pending.' }
     default:
-      return ''
+      return null
   }
+}
+
+export function controlResponseStateNotice(
+  state: ControlResponseState | undefined,
+  options?: ControlResponseNoticeOptions,
+): string {
+  return controlResponseNotice(state, options)?.text ?? ''
 }

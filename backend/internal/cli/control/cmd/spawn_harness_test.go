@@ -19,7 +19,6 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -91,35 +90,35 @@ type recordingHub struct {
 	// answers to a channel open, the way a hub answers for an offline worker.
 	refuseChannelOpen error
 
-	// unlocatableTab makes LocateTab answer NotFound even when materialized
-	// is set, the way the hub answers for a quake terminal, which has no CRDT
+	// unlocatableTab makes LocateTab answer NotFound even when layout
+	// is set, the way the hub answers for a quake terminal, which has no layout
 	// tab.
 	unlocatableTab bool
 
 	// locateTabErr simulates a failed read without asserting that the tab is absent.
 	locateTabErr error
 
-	// onSubmitOps, when non-nil, answers SubmitOps. A test that needs the
-	// CRDT write to fail in a particular way, or to block, supplies it.
-	onSubmitOps   func(ctx context.Context) ([]byte, error)
-	onSubmitBatch func(*leapmuxv1.OpBatch) (*leapmuxv1.BatchResult, error)
+	// onExecuteCommands, when non-nil, answers ExecuteLayoutCommands. A test
+	// that needs the layout write to fail in a particular way, or to block,
+	// supplies it.
+	onExecuteCommands func(ctx context.Context) ([]byte, error)
+	onExecuteCommand  func(*leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error)
 
-	// onGetMaterialized, when non-nil, answers GetMaterialized instead of the
-	// materialized snapshot. A test that needs the CRDT bootstrap to fail, or to
-	// stay in flight, supplies it.
-	onGetMaterialized func(ctx context.Context) ([]byte, error)
+	// onGetLayoutSnapshot, when non-nil, answers GetLayoutSnapshot instead of
+	// the layout snapshot. A test that needs the layout bootstrap to fail, or
+	// to stay in flight, supplies it.
+	onGetLayoutSnapshot func(ctx context.Context) ([]byte, error)
 
-	// materialized, when non-nil, answers GetMaterialized with this
-	// snapshot. A command that bootstraps the CRDT (every `tab`
-	// mutation) needs one before it can preflight its target, so a
-	// test that drives such a command end to end supplies the tree
-	// its tab lives in.
-	materialized *leapmuxv1.UserMaterialized
+	// layout, when non-nil, answers GetLayoutSnapshot with this snapshot.
+	// A command that bootstraps the layout (every `tab` mutation) needs one
+	// before it can preflight its target, so a test that drives such a command
+	// end to end supplies the tree its tab lives in.
+	layout *leapmuxv1.LayoutStateSnapshot
 
 	// locateTab, when non-nil, is the tab LocateTab answers with. It
-	// stands alone from materialized, because a command can resolve a
-	// tab without bootstrapping the CRDT: `tab rename` reads only
-	// (tab id, tab type, worker id) and submits no op. A test of such
+	// stands alone from layout, because a command can resolve a
+	// tab without bootstrapping the layout: `tab rename` reads only
+	// (tab id, tab type, worker id) and submits no command. A test of such
 	// a command declares the tab here instead of supplying a tree it
 	// never reads.
 	locateTab *leapmuxv1.WorkspaceTab
@@ -274,7 +273,7 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 		if err := proto.Unmarshal(payload, &req); err != nil {
 			return nil, err
 		}
-		if h.materialized.GetWorkspaces()[req.GetWorkspaceId()] != nil {
+		if indexLayoutSnapshot(h.layout).Workspaces[req.GetWorkspaceId()] != nil {
 			return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{Workspace: &leapmuxv1.Workspace{Id: req.GetWorkspaceId()}})
 		}
 		return nil, connect.NewError(connect.CodeNotFound, "workspace not found")
@@ -283,12 +282,17 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 		if err := proto.Unmarshal(payload, &req); err != nil {
 			return nil, err
 		}
-		row := h.materialized.GetTabs()[req.GetTabId()]
-		if row != nil && crdt.HLCIsZero(row.GetTombstoneAt()) {
-			tileID := row.GetTileId().GetValue()
+		snap := indexLayoutSnapshot(h.layout)
+		row := snap.Tabs[req.GetTabId()]
+		if row != nil {
+			tileID := row.GetTileId()
+			wsID := row.GetWorkspaceId()
+			if wsID == "" {
+				wsID = nodeWorkspaceFromState(snap, tileID)
+			}
 			return proto.Marshal(&leapmuxv1.LocateTabResponse{Tab: &leapmuxv1.WorkspaceTab{
-				Tab: identForTab(refForTab(row)), WorkerId: row.GetWorkerId().GetValue(), TileId: tileID,
-				WorkspaceId: nodeWorkspaceFromState(h.materialized, tileID), ParentTabId: row.GetParentTabId().GetValue(),
+				Tab: identForTab(refForTab(row)), WorkerId: row.GetWorkerId(), TileId: tileID,
+				WorkspaceId: wsID, ParentTabId: row.GetParentTabId(),
 			}})
 		}
 		return nil, connect.NewError(connect.CodeNotFound, "tab not found")
@@ -297,11 +301,11 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 		if err := proto.Unmarshal(payload, &req); err != nil {
 			return nil, err
 		}
-		if wsID := nodeWorkspaceFromState(h.materialized, req.GetTileId()); wsID != "" {
+		if wsID := nodeWorkspaceFromState(indexLayoutSnapshot(h.layout), req.GetTileId()); wsID != "" {
 			return proto.Marshal(&leapmuxv1.LocateTileResponse{WorkspaceId: wsID})
 		}
 		return nil, connect.NewError(connect.CodeNotFound, "tile not found")
-	case procedure == leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure && h.materialized != nil:
+	case procedure == leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure && h.layout != nil:
 		return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{
 			Workspace: &leapmuxv1.Workspace{Id: "ws-1", CreatedBy: "u-spawn", Title: "First"},
 		})
@@ -309,7 +313,7 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 		return nil, h.locateTabErr
 	case procedure == leapmuxv1connect.WorkspaceServiceLocateTabProcedure && h.unlocatableTab:
 		return nil, connect.NewError(connect.CodeNotFound, "tab not found")
-	case procedure == leapmuxv1connect.WorkspaceServiceLocateTabProcedure && (h.locateTab != nil || h.materialized != nil):
+	case procedure == leapmuxv1connect.WorkspaceServiceLocateTabProcedure && (h.locateTab != nil || h.layout != nil):
 		h.mu.Lock()
 		h.locates++
 		relocated := h.locates > 1 && h.relocatedTab != nil
@@ -330,40 +334,45 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 	// The layout verbs resolve a TILE the same way `tab` verbs resolve a tab.
 	// The snapshot already states which workspace the tile is in, so answering
 	// from it keeps one source of truth for the tree in a test.
-	case procedure == leapmuxv1connect.WorkspaceServiceLocateTileProcedure && h.materialized != nil:
+	case procedure == leapmuxv1connect.WorkspaceServiceLocateTileProcedure && h.layout != nil:
 		return proto.Marshal(&leapmuxv1.LocateTileResponse{WorkspaceId: "ws-1"})
-	case procedure == leapmuxv1connect.UserCRDTGetMaterializedProcedure && h.onGetMaterialized != nil:
-		return h.onGetMaterialized(ctx)
-	case procedure == leapmuxv1connect.UserCRDTGetMaterializedProcedure && h.materialized != nil:
-		return proto.Marshal(&leapmuxv1.GetMaterializedResponse{State: h.materialized})
-	case procedure == leapmuxv1connect.UserCRDTSubmitOpsProcedure && h.onSubmitBatch != nil:
-		var request leapmuxv1.SubmitOpsRequest
+	case procedure == leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure && h.onGetLayoutSnapshot != nil:
+		return h.onGetLayoutSnapshot(ctx)
+	case procedure == leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure && h.layout != nil:
+		return proto.Marshal(&leapmuxv1.GetLayoutSnapshotResponse{Snapshot: h.layout})
+	case procedure == leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure && h.onExecuteCommand != nil:
+		var request leapmuxv1.ExecuteLayoutCommandsRequest
 		if err := proto.Unmarshal(payload, &request); err != nil {
 			return nil, err
 		}
-		results := make([]*leapmuxv1.BatchResult, 0, len(request.GetBatches()))
-		for _, batch := range request.GetBatches() {
-			result, err := h.onSubmitBatch(batch)
+		results := make([]*leapmuxv1.LayoutCommandResult, 0, len(request.GetCommands()))
+		for _, env := range request.GetCommands() {
+			result, err := h.onExecuteCommand(env)
 			if err != nil {
 				return nil, err
 			}
-			result.BatchId = batch.GetBatchId()
+			if result.GetClientSeq() == 0 {
+				result.ClientSeq = env.GetClientSeq()
+			}
+			if result.GetIdempotencyKey() == "" {
+				result.IdempotencyKey = env.GetIdempotencyKey()
+			}
 			if result.GetOutcome() == nil {
-				result.Outcome = &leapmuxv1.BatchResult_Committed{Committed: &leapmuxv1.BatchCommitted{Epoch: batch.GetEpoch()}}
+				result.Outcome = &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}}
 			}
 			results = append(results, result)
 		}
-		return proto.Marshal(&leapmuxv1.SubmitOpsResponse{Results: results})
-	case procedure == leapmuxv1connect.UserCRDTSubmitOpsProcedure && h.onSubmitOps != nil:
-		raw, err := h.onSubmitOps(ctx)
+		return proto.Marshal(&leapmuxv1.ExecuteLayoutCommandsResponse{Results: results, Rev: 1})
+	case procedure == leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure && h.onExecuteCommands != nil:
+		raw, err := h.onExecuteCommands(ctx)
 		if err != nil {
 			return nil, err
 		}
-		var response leapmuxv1.SubmitOpsResponse
+		var response leapmuxv1.ExecuteLayoutCommandsResponse
 		if err := proto.Unmarshal(raw, &response); err != nil {
 			return nil, err
 		}
-		return marshalBatchFixture(payload, &response)
+		return marshalCommandFixture(payload, &response)
 	case procedure == leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure && h.getWorkerErr != nil:
 		return nil, h.getWorkerErr
 	case procedure == leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure && h.workers != nil:
@@ -392,7 +401,7 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 			workers = filtered
 		}
 		return proto.Marshal(&leapmuxv1.ListWorkersResponse{Workers: workers, Page: &leapmuxv1.PageResponse{}})
-	case procedure == leapmuxv1connect.WorkspaceServiceListTabsProcedure && (h.tabs != nil || h.locateTab != nil || h.materialized != nil):
+	case procedure == leapmuxv1connect.WorkspaceServiceListTabsProcedure && (h.tabs != nil || h.locateTab != nil || h.layout != nil):
 		var req leapmuxv1.ListTabsRequest
 		if len(payload) > 0 {
 			if err := proto.Unmarshal(payload, &req); err != nil {
@@ -428,28 +437,35 @@ func (h *recordingHub) listedTabs() []*leapmuxv1.WorkspaceTab {
 		out = append(out, h.locateTab)
 		seen[h.locateTab.GetTab().GetTabId()] = true
 	}
-	tabMap := h.materialized.GetTabs()
-	ids := make([]string, 0, len(tabMap))
-	for id := range tabMap {
+	snap := indexLayoutSnapshot(h.layout)
+	ids := make([]string, 0, len(snap.Tabs))
+	for id := range snap.Tabs {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	for _, id := range ids {
-		rec := tabMap[id]
-		if seen[id] || rec == nil || !crdt.HLCIsZero(rec.GetTombstoneAt()) {
+		rec := snap.Tabs[id]
+		if seen[id] || rec == nil {
 			continue
 		}
-		workerID := rec.GetWorkerId().GetValue()
+		workerID := rec.GetWorkerId()
 		if workerID == "" {
 			// The hub places every tab on a worker. A snapshot that leaves the
-			// register unset means the spawn's own worker.
+			// field unset means the spawn's own worker.
 			workerID = "worker-A"
 		}
+		wsID := rec.GetWorkspaceId()
+		if wsID == "" {
+			wsID = nodeWorkspaceFromState(snap, rec.GetTileId())
+		}
+		if wsID == "" {
+			wsID = "ws-1"
+		}
 		out = append(out, &leapmuxv1.WorkspaceTab{
-			Tab:         &leapmuxv1.TabIdent{TabType: rec.GetTabType(), TabId: id},
-			TileId:      rec.GetTileId().GetValue(),
+			Tab:         &leapmuxv1.TabIdent{TabType: rec.GetTab().GetTabType(), TabId: id},
+			TileId:      rec.GetTileId(),
 			WorkerId:    workerID,
-			WorkspaceId: "ws-1",
+			WorkspaceId: wsID,
 		})
 	}
 	return out
@@ -631,18 +647,29 @@ func startSpawnIPC(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatc
 	return spawnedIPC{Server: srv, TabTunnels: tabTunnels, Events: events, StopWorker: stopWorker}
 }
 
-// marshalBatchFixture expands an empty result fixture into the exact receipt
-// for the request. Explicit outcomes keep their own IDs for rejection tests.
-func marshalBatchFixture(payload []byte, response *leapmuxv1.SubmitOpsResponse) ([]byte, error) {
-	var request leapmuxv1.SubmitOpsRequest
+// marshalCommandFixture expands an empty result fixture into the exact receipt
+// for the request. Explicit outcomes keep their own fields for rejection tests.
+func marshalCommandFixture(payload []byte, response *leapmuxv1.ExecuteLayoutCommandsResponse) ([]byte, error) {
+	var request leapmuxv1.ExecuteLayoutCommandsRequest
 	if err := proto.Unmarshal(payload, &request); err != nil {
 		return nil, err
 	}
-	for i, result := range response.GetResults() {
-		if i < len(request.GetBatches()) && result.GetBatchId() == "" && result.GetOutcome() == nil {
-			result.BatchId = request.GetBatches()[i].GetBatchId()
-			result.Outcome = &leapmuxv1.BatchResult_Committed{Committed: &leapmuxv1.BatchCommitted{Epoch: request.GetBatches()[i].GetEpoch()}}
+	if len(response.GetResults()) == 0 && len(request.GetCommands()) > 0 {
+		response.Results = make([]*leapmuxv1.LayoutCommandResult, len(request.GetCommands()))
+		for i := range response.Results {
+			response.Results[i] = &leapmuxv1.LayoutCommandResult{}
 		}
+	}
+	for i, result := range response.GetResults() {
+		if i < len(request.GetCommands()) && result.GetOutcome() == nil {
+			env := request.GetCommands()[i]
+			result.ClientSeq = env.GetClientSeq()
+			result.IdempotencyKey = env.GetIdempotencyKey()
+			result.Outcome = &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: max(response.GetRev(), 1)}}
+		}
+	}
+	if response.Rev == 0 {
+		response.Rev = 1
 	}
 	return proto.Marshal(response)
 }

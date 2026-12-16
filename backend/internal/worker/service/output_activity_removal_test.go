@@ -266,7 +266,7 @@ func TestUncachedChildCleanupPreservesAReplacementDuringExternalPreparation(t *t
 	services := parent.ChildSink(childID)
 	child := requireChildOutputSink(t, root, childID)
 	writer := &turnAdmissionWatchingWriter{testResponseWriter: &testResponseWriter{channelID: "uncached-replacement-wire"}, onEvent: func(*leapmuxv1.AgentEvent) {}}
-	registerAgentWatch(svc, writer.channelID, childID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, childID, writer)
 	queued := make(chan struct{})
 	var queuedOnce sync.Once
 	publish := child.progress.publish
@@ -524,13 +524,16 @@ func TestChildRetirementWatcherPreservesReplacementProgressOnTheWire(t *testing.
 	childServices := parent.ChildSink(childID)
 	child := requireChildOutputSink(t, root, childID)
 	childServices.UpdateSessionID("original-native")
-	writer := &turnAdmissionWatchingWriter{testResponseWriter: &testResponseWriter{channelID: "child-retirement-reentry"}}
+	writer := &turnAdmissionWatchingWriter{testResponseWriter: &testResponseWriter{channelID: "child-retirement-reentry"}, onEvent: func(*leapmuxv1.AgentEvent) {}}
 	var once sync.Once
 	result := make(chan error, 1)
 	var replacement *agentOutputSink
-	writer.onEvent = func(event *leapmuxv1.AgentEvent) {
-		activity := event.GetActivityChanged()
-		if event.AgentId != childID || activity == nil || activity.State != leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE {
+	prevActivityPublished := svc.Output.onActivityPublished
+	svc.Output.SetActivityPublishedFunc(func(agentID string, decision activityPublishDecision) {
+		if prevActivityPublished != nil {
+			prevActivityPublished(agentID, decision)
+		}
+		if agentID != childID || decision.state != leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE {
 			return
 		}
 		once.Do(func() {
@@ -560,8 +563,8 @@ func TestChildRetirementWatcherPreservesReplacementProgressOnTheWire(t *testing.
 				result <- errors.New("the replacement progress did not enter the publication queue")
 			}
 		})
-	}
-	registerAgentWatch(svc, writer.channelID, childID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	})
+	registerAgentWatch(svc, writer.channelID, childID, writer)
 	childServices.SetTurnState(agent.TurnState{Active: true}, 1)
 	require.NoError(t, parent.CloseBackgroundTask("child-native", bgtask.StatusSucceeded))
 	activity, exists := svc.Output.activity.Load(childID)

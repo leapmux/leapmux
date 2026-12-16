@@ -43,8 +43,8 @@ import {
 } from '~/lib/browserStorage'
 import { enqueueKvPut, enqueueKvTransform, KV_OPEN_TIMEOUT_MS, kvInstanceIdForTests, peekKvPending, readKvRow, readTrustRowForTests, updateKvTransaction, writeTrustRowForTests } from '~/lib/browserStorageDb'
 import { IDB_NATIVE_SCHEMA_VERSION, IDB_TRUST_DATABASE_NAME } from '~/lib/idb'
-import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { seedKeyPin, testKeyPinHex } from '~/test-support/keyPins'
+import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 
 // The IndexedDB half of the storage gateway: what the mirror loads, what the
 // write queue commits, what a refused write reports, and what crosses to
@@ -1661,9 +1661,8 @@ describe('cross-tab changes', () => {
   })
 
   // Some embedded webviews expose the constructor and then refuse to construct
-  // one, which `~/lib/crdt/clientIdentity` documents at length. Losing cross-tab
-  // sync there is acceptable; throwing at module evaluation, which would take
-  // the whole app down, is not.
+  // one. Losing cross-tab sync there is acceptable; throwing at module evaluation,
+  // which would take the whole app down, is not.
   it('loads and stores with no BroadcastChannel at all', async () => {
     // A FRESH module graph, because the channel is constructed once at module
     // evaluation. The gateway this returns is a second instance of the one

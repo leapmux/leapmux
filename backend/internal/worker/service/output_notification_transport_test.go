@@ -165,11 +165,11 @@ func TestNotificationJournalTransportMeasuresCompactGrowthAndContinuesReplay(t *
 	writeNotificationTransportReceipt(t, notificationTransportByteMetrics(t, last, payload, envelope, stored, originals, transport.writer.MaxPayloadBudget()))
 	replay := newReplaySink(transport.writer, 9007199254740993, nil, nil)
 	broadcastReplayAgentEvent(replay, "transport-owner", last)
-	broadcastReplayAgentEvent(replay, "transport-owner", &leapmuxv1.AgentEvent{AgentId: "transport-owner", Event: &leapmuxv1.AgentEvent_TurnEnd{TurnEnd: &leapmuxv1.AgentTurnEnd{}}})
+	broadcastReplayAgentEvent(replay, "transport-owner", &leapmuxv1.AgentEvent{AgentId: "transport-owner", Event: &leapmuxv1.AgentEvent_CatchUpComplete{CatchUpComplete: &leapmuxv1.CatchUpComplete{}}})
 	assert.True(t, replay.alive())
 	events := transport.snapshot()
 	require.Len(t, events, 4)
-	assert.NotNil(t, events[3].GetTurnEnd())
+	assert.NotNil(t, events[3].GetCatchUpComplete())
 	assert.Equal(t, uint64(9007199254740993), events[2].GetReplay().GetReplayId())
 	assert.Equal(t, uint64(9007199254740993), events[3].GetReplay().GetReplayId())
 	assert.Equal(t, events[1].GetAgentMessage(), events[2].GetAgentMessage())
@@ -191,7 +191,8 @@ func TestNotificationJournalTransportDeliversConsolidatedLiveAndReplay(t *testin
 	sink := agent.NewModelProgressResetSink(newTestRootOutputSink(t, svc.Output, ownerID, provider))
 	sink.UpdateSessionID("native")
 	live := newEncryptedNotificationTransport(t)
-	registerAgentWatch(svc, live.writer.ChannelID(), ownerID, leapmuxv1.WatchMode_WATCH_MODE_FULL, live.writer)
+	registerAgentWatch(svc, live.writer.ChannelID(), ownerID, live.writer)
+	privateRec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	random := rand.New(rand.NewPCG(1, 2))
 	inputs := make([]agent.MessageContent, 0, 40)
 	for index := range 40 {
@@ -260,8 +261,8 @@ func TestNotificationJournalTransportDeliversConsolidatedLiveAndReplay(t *testin
 	agentAfter, err := svc.Queries.GetAgentByID(t.Context(), ownerID)
 	require.NoError(t, err)
 	assert.Equal(t, agentBefore.MessageSeqHwm, agentAfter.MessageSeqHwm)
-	for _, event := range live.snapshot() {
-		assert.Nil(t, event.GetTurnEnd())
+	for _, evt := range privateRec.snapshot() {
+		assert.Nil(t, evt.GetCommand().GetAgentTurnEnd())
 	}
 	info := requireRootOutputSink(t, svc.Output, ownerID).progress.snapshotInfo()
 	assert.Equal(t, int64(17), info[contracts.SessionInfoKeyThinkingTokens])
@@ -272,7 +273,7 @@ func TestNotificationJournalTransportDeliversConsolidatedLiveAndReplay(t *testin
 	require.NoError(t, err)
 	assert.Greater(t, dividerRow.Seq, before.Seq)
 	liveOrdered := live.snapshot()
-	lastNotice, dividerIndex, completionIndex := -1, -1, -1
+	lastNotice, dividerIndex := -1, -1
 	for index, event := range liveOrdered {
 		if message := event.GetAgentMessage(); message != nil {
 			if message.Id == before.ID && message.Seq == before.Seq {
@@ -285,20 +286,23 @@ func TestNotificationJournalTransportDeliversConsolidatedLiveAndReplay(t *testin
 				assert.Equal(t, divider.Original, content)
 			}
 		}
-		if event.GetTurnEnd() != nil {
-			completionIndex = index
-		}
 	}
 	require.NotEqual(t, -1, lastNotice)
 	require.NotEqual(t, -1, dividerIndex)
-	require.NotEqual(t, -1, completionIndex)
 	assert.Less(t, lastNotice, dividerIndex)
-	assert.Less(t, dividerIndex, completionIndex)
+	require.Eventually(t, func() bool {
+		for _, evt := range privateRec.snapshot() {
+			if te := evt.GetCommand().GetAgentTurnEnd(); te != nil && te.GetAgentId() == ownerID {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond, "turn end live command must be delivered on PrivateEvents")
 	replayed := newEncryptedNotificationTransport(t)
 	row, err := svc.Queries.GetAgentByID(t.Context(), ownerID)
 	require.NoError(t, err)
 	const replayID = uint64(9007199254740993)
-	svc.replayAgentCatchUp(newReplaySink(replayed.writer, replayID, nil, nil), &leapmuxv1.WatchAgentEntry{AgentId: ownerID}, row, nil)
+	svc.replayAgentCatchUp(newReplaySink(replayed.writer, replayID, nil, nil), &leapmuxv1.WatchAgentEntry{AgentId: ownerID}, row)
 	replayMessages := 0
 	for _, event := range replayed.snapshot() {
 		assert.NotNil(t, event.GetReplay())
@@ -345,11 +349,11 @@ func TestNotificationJournalTransportRejectsOversizedVisiblePayloadAndContinuesR
 	require.ErrorIs(t, broadcastWatchEvent(transport.writer, response), channel.ErrMessageRejected)
 	replay := newReplaySink(transport.writer, 23, nil, nil)
 	broadcastReplayAgentEvent(replay, "transport-owner", oversized)
-	broadcastReplayAgentEvent(replay, "transport-owner", &leapmuxv1.AgentEvent{AgentId: "transport-owner", Event: &leapmuxv1.AgentEvent_TurnEnd{TurnEnd: &leapmuxv1.AgentTurnEnd{}}})
+	broadcastReplayAgentEvent(replay, "transport-owner", &leapmuxv1.AgentEvent{AgentId: "transport-owner", Event: &leapmuxv1.AgentEvent_CatchUpComplete{CatchUpComplete: &leapmuxv1.CatchUpComplete{}}})
 	assert.True(t, replay.alive())
 	events := transport.snapshot()
 	require.Len(t, events, 1)
-	assert.NotNil(t, events[0].GetTurnEnd())
+	assert.NotNil(t, events[0].GetCatchUpComplete())
 	assert.Equal(t, uint64(23), events[0].GetReplay().GetReplayId())
 }
 

@@ -56,7 +56,7 @@ WHEN NEW.agent_id = 'enrichment-log-owner' BEGIN SELECT RAISE(ABORT, 'to-do inse
 	receipt := agent.NewMessageEnrichmentReceipt()
 	supplement := []byte(`{"create_task":true,"retained_overlay":0}`)
 	writer := &testResponseWriter{channelID: "enrichment-log-wire"}
-	registerAgentWatch(svc, writer.channelID, agentID, leapmuxv1.WatchMode_WATCH_MODE_FULL, writer)
+	registerAgentWatch(svc, writer.channelID, agentID, writer)
 	svc.Output.WaitActivityRefreshes()
 	mutation := svc.Output.transcriptMutationMutex(agentID)
 	var logs int

@@ -4,7 +4,6 @@ import { expect } from '@playwright/test'
 import {
   accountStorageKey,
   KEY_BROWSER_PREFS,
-  KEY_CLIENT_ID,
   PREFIX_DIRECTORY_TREE,
   PREFIX_DIRECTORY_TREE_EXPANDED,
   storageAccountFor,
@@ -34,11 +33,10 @@ import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
  * real tab covers the join.
  */
 
-/** The four databases this app declares, and the stores each one must hold. */
+/** The three databases this app declares, and the stores each one must hold. */
 const DECLARED = {
   'leapmux-kv': ['entries'],
   [IDB_TRUST_DATABASE_NAME]: ['entries'],
-  'leapmux-crdt-state': ['checkpointChunks', 'checkpoints', 'opLog'],
   'leapmux-render-cache': ['artifacts'],
 } as const
 
@@ -72,17 +70,10 @@ test.describe('browser storage medium', () => {
       'no leapmux key may survive in localStorage',
     ).toEqual([])
 
-    // sessionStorage KEEPS its per-tab family: it dies with the tab, and that
-    // lifetime is load-bearing for the CRDT client identity and per-tab cache
-    // state (such as file scroll positions and directory listings). IndexedDB
-    // is per origin and cannot express per-tab lifetime.
+    // sessionStorage keeps only per-tab transient caches (file scroll,
+    // directory tree, email draft) and no retired CRDT client-id key.
     const sessionKeys = await webStorageKeys(page, 'session')
-    expect(
-      sessionKeys,
-      'the CRDT client identity must still be a per-tab sessionStorage key',
-    ).toContain(accountStorageKey(adminAccount, KEY_CLIENT_ID))
-    // And it is still SCOPED: nothing of the app's own sits at a flat name.
-    expect(sessionKeys.filter(key => key.startsWith('leapmux:'))).not.toEqual([])
+    expect(sessionKeys).not.toContain(accountStorageKey(adminAccount, 'client-id'))
 
     // The row the theme override wrote, read back through the same layout the
     // app composes. `v` is the unwrapped value -- a structured clone, not a
@@ -92,16 +83,10 @@ test.describe('browser storage medium', () => {
     expect(palette, 'the palette must be readable as a structured value').toBe('nord')
   })
 
-  test('builds the CRDT checkpoint database with its declared stores', async ({ page, leapmuxServer }) => {
+  test('does not create the retired CRDT checkpoint database', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
 
-    // The CRDT runtime opens this on its first checkpoint write, which follows
-    // the projection the shell hydrates from -- hence the poll rather than a
-    // read straight after the load.
-    await expect.poll(
-      async () => (await databaseStores(page, 'leapmux-crdt-state')) ?? [],
-      'the checkpoint database must exist with all three declared stores',
-    ).toEqual([...DECLARED['leapmux-crdt-state']])
+    expect(await databaseStores(page, 'leapmux-crdt-state')).toBeNull()
   })
 
   // The THIRD database, and the one the rest of the suite never names. It caches

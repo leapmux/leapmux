@@ -388,6 +388,8 @@ message InspectAgentActivityResponse {
 message RenameAgentRequest {
   string agent_id = 1;
   string title = 2;
+  string client_id = 3;
+  uint64 client_seq = 4;
 }
 
 message RenameAgentResponse {
@@ -418,7 +420,7 @@ enum QueuedInputDispatch {
 
 message AgentInfo {
   // Identity. No workspace_id: the Worker does not know which workspace hosts
-  // the tab -- the CRDT projection does, from the tab's tile.
+  // the tab -- Hub layout state does, from the tab's tile.
   string id = 1;
   string title = 2;
 
@@ -1587,6 +1589,10 @@ message AgentControlRequest {
   // What the request asks, as the provider's Worker package reads its payload.
   // A client draws this and answers it with AnswerControl.
   ControlPrompt prompt = 9;
+  // Populated in-memory while response_state == CONTROL_RESPONSE_STATE_PENDING.
+  string origin_client_id = 10;
+  // True when raw payload bytes exceeded 64 KiB and were omitted from AgentControlsState.
+  bool payload_truncated = 11;
 }
 
 // ControlResponseState describes the worker's evidence for one response instance.
@@ -1644,6 +1650,8 @@ message AnswerControlRequest {
   string claim_token = 3;
   ControlDecision decision = 4;
   NativeControlAnswer native_response = 5;
+  // Caller tabInstanceId for in-memory origin_client_id tagging while delivery is PENDING.
+  string client_id = 6;
 }
 
 message NativeControlAnswer {

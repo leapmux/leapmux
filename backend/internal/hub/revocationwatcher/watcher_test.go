@@ -64,12 +64,14 @@ func authenticateAPIBearer(
 }
 
 type fakeCloser struct {
-	mu             sync.Mutex
-	sessionClosed  []string
-	bearerClosed   []string
-	bearerRefs     []auth.BearerRef
-	userClosed     []string
-	userGeneration []int64
+	mu                 sync.Mutex
+	sessionClosed      []string
+	bearerClosed       []string
+	bearerRefs         []auth.BearerRef
+	narrowedBearers    []string
+	narrowedPolicyGens []int64
+	userClosed         []string
+	userGeneration     []int64
 }
 
 func (c *fakeCloser) CloseChannelsBySession(sessionID string) int {
@@ -84,6 +86,14 @@ func (c *fakeCloser) CloseChannelsByBearer(ref auth.BearerRef) int {
 	defer c.mu.Unlock()
 	c.bearerClosed = append(c.bearerClosed, ref.TokenID())
 	c.bearerRefs = append(c.bearerRefs, ref)
+	return 1
+}
+
+func (c *fakeCloser) CloseChannelsByBearerPolicyGeneration(ref auth.BearerRef, policyGen int64) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.narrowedBearers = append(c.narrowedBearers, ref.TokenID())
+	c.narrowedPolicyGens = append(c.narrowedPolicyGens, policyGen)
 	return 1
 }
 
@@ -113,6 +123,12 @@ func (c *fakeCloser) bearerRefSnapshot() []auth.BearerRef {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]auth.BearerRef(nil), c.bearerRefs...)
+}
+
+func (c *fakeCloser) narrowedBearerSnapshot() ([]string, []int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.narrowedBearers...), append([]int64(nil), c.narrowedPolicyGens...)
 }
 
 func (c *fakeCloser) userSnapshot() []string {

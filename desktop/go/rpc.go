@@ -327,7 +327,7 @@ func (s *RPCSession) emitEvent(event *desktoppb.Event) {
 // A relay stream is ORDERED and its consumer cannot detect, let alone tolerate, a
 // gap: `channel:message` carries Noise ciphertext whose implicit nonce counter
 // advances per message, so ONE dropped frame permanently desyncs every subsequent
-// decrypt, and `userevents:message` carries CRDT ops with no gap detection. Logging
+// decrypt, and `userevents:message` carries partial state-sync deltas. Logging
 // and carrying on converts a delivery failure into silent, unbounded corruption on a
 // relay that still reports healthy -- leaving the frame budget's headroom as the only
 // thing between the app and that corruption.
@@ -550,21 +550,10 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 
 	case *desktoppb.Request_OpenUserEventsRelay:
 		req := m.OpenUserEventsRelay
-		// Validate the resume cursor. The hub's ParseResumeCursor rejects a
-		// malformed resume_after_hlc / resume_epoch with HTTP 400 (a malformed
-		// cursor is a client bug, not a legacy client). The sidecar is the ONLY
-		// path between the desktop frontend and the hub, so it applies the SAME
-		// strictness: a malformed field rejects the relay-open RPC (the frontend
-		// treats it as a failed open → reconnect, and on the next attempt sends
-		// a well-formed cursor or none) rather than silently degrading to a
-		// full-snapshot connect. Degrade+log would let a frontend serialization
-		// regression limp along on full snapshots with a warn buried in sidecar
-		// logs the frontend never surfaces — exactly the silent failure the
-		// hub's 400 exists to catch.
-		cursor, epoch, err := channelwire.ParseResumeCursor(req.GetResumeHlc(), req.GetResumeEpoch())
-		if err != nil {
-			slog.Warn("userevents relay: rejected malformed resume cursor",
-				"resume_hlc", req.GetResumeHlc(), "resume_epoch", req.GetResumeEpoch(), "error", err)
+		clientID := req.GetClientId()
+		if err := channelwire.ValidateUserEventsClientID(clientID); err != nil {
+			slog.Warn("userevents relay: rejected malformed client_id",
+				"client_id", clientID, "error", err)
 			s.writeError(id, err)
 			return
 		}
@@ -572,8 +561,7 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			ctx,
 			req.GetRelayId(),
 			req.GetWorkspaceIds(),
-			cursor,
-			epoch,
+			clientID,
 		))
 
 	case *desktoppb.Request_CloseUserEventsRelay:

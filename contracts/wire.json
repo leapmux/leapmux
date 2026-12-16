@@ -27,8 +27,7 @@
     },
     "queryParams": {
       "workspaceIds": "workspace_ids",
-      "resumeAfterHlc": "resume_after_hlc",
-      "resumeEpoch": "resume_epoch"
+      "clientId": "client_id"
     },
     "subprotocols": {
       "userEventsRelay": "userevents-relay",

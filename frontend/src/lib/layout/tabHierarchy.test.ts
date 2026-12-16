@@ -1,0 +1,136 @@
+import type { LayoutState } from './state'
+import { describe, expect, it } from 'vitest'
+import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { emptyLayoutState } from './state'
+import {
+  buildCloseTabsCommand,
+  canNotifyOnTabCompletion,
+  canSetTabParent,
+  planTabClose,
+} from './tabHierarchy'
+
+function hierarchyState(): LayoutState {
+  return {
+    ...emptyLayoutState('user-1'),
+    workspaces: {
+      'ws-1': { workspaceId: 'ws-1', rootNodeId: 'root-1', pins: [] },
+      'ws-2': { workspaceId: 'ws-2', rootNodeId: 'root-2', pins: [] },
+    },
+    nodes: {
+      'root-1': {
+        nodeId: 'root-1',
+        workspaceId: 'ws-1',
+        kind: NodeKind.LEAF,
+        parentId: '',
+        position: '',
+        direction: SplitDirection.UNSPECIFIED,
+        ratios: [],
+        gridRows: 0,
+        gridCols: 0,
+        rowRatios: [],
+        colRatios: [],
+      },
+      'root-2': {
+        nodeId: 'root-2',
+        workspaceId: 'ws-2',
+        kind: NodeKind.LEAF,
+        parentId: '',
+        position: '',
+        direction: SplitDirection.UNSPECIFIED,
+        ratios: [],
+        gridRows: 0,
+        gridCols: 0,
+        rowRatios: [],
+        colRatios: [],
+      },
+    },
+    tabs: {
+      'agent-root': {
+        tabType: TabType.AGENT,
+        tabId: 'agent-root',
+        workspaceId: 'ws-1',
+        tileId: 'root-1',
+        workerId: 'w-1',
+        position: 'a',
+        parentTabId: '',
+        parentRev: 3n,
+        nativeRootAgentId: '',
+      },
+      'child-file': {
+        tabType: TabType.FILE,
+        tabId: 'child-file',
+        workspaceId: 'ws-1',
+        tileId: 'root-1',
+        workerId: 'w-1',
+        position: 'b',
+        parentTabId: 'agent-root',
+        parentRev: 7n,
+        nativeRootAgentId: '',
+      },
+      'native-sub': {
+        tabType: TabType.AGENT,
+        tabId: 'native-sub',
+        workspaceId: 'ws-1',
+        tileId: 'root-1',
+        workerId: 'w-1',
+        position: 'c',
+        parentTabId: '',
+        parentRev: 1n,
+        nativeRootAgentId: 'agent-root',
+      },
+      'other-ws-agent': {
+        tabType: TabType.AGENT,
+        tabId: 'other-ws-agent',
+        workspaceId: 'ws-2',
+        tileId: 'root-2',
+        workerId: 'w-1',
+        position: 'a',
+        parentTabId: '',
+        parentRev: 1n,
+        nativeRootAgentId: '',
+      },
+    },
+  }
+}
+
+describe('tabHierarchy', () => {
+  it('plans ordinary subtree closes with expectedParentRev guards and optional native companions', () => {
+    const state = hierarchyState()
+    const topo = planTabClose(state, ['agent-root'], true)
+    expect(topo.ordinary.map(t => t.tabId)).toEqual(['agent-root', 'child-file'])
+    expect(topo.native.map(t => t.tabId)).toEqual(['native-sub'])
+    expect(topo.guards.map(g => ({
+      id: g.tab?.tabId,
+      parent: g.expectedParentTabId,
+      rev: g.expectedParentRev,
+    }))).toEqual([
+      { id: 'agent-root', parent: '', rev: 3n },
+      { id: 'child-file', parent: 'agent-root', rev: 7n },
+    ])
+
+    const cmd = buildCloseTabsCommand(topo)
+    expect(cmd.kind.case).toBe('closeTabs')
+    if (cmd.kind.case === 'closeTabs') {
+      expect(cmd.kind.value.tabs.map(t => t.tabId)).toEqual(['agent-root', 'child-file', 'native-sub'])
+      expect(cmd.kind.value.guards).toHaveLength(2)
+    }
+  })
+
+  it('enforces parent eligibility rules (same workspace, parentable type, cycle-free, non-native)', () => {
+    const state = hierarchyState()
+    expect(canSetTabParent(state, 'child-file', '')).toBe(true)
+    expect(canSetTabParent(state, 'child-file', 'agent-root')).toBe(true)
+    expect(canSetTabParent(state, 'agent-root', 'child-file')).toBe(false)
+    expect(canSetTabParent(state, 'child-file', 'other-ws-agent')).toBe(false)
+    expect(canSetTabParent(state, 'native-sub', 'agent-root')).toBe(false)
+  })
+
+  it('notifies only on placed ordinary root agent tabs', () => {
+    const state = hierarchyState()
+    expect(canNotifyOnTabCompletion(state, 'agent-root')).toBe(true)
+    expect(canNotifyOnTabCompletion(state, 'child-file')).toBe(false)
+    expect(canNotifyOnTabCompletion(state, 'native-sub')).toBe(false)
+    expect(canNotifyOnTabCompletion(null, 'agent-root')).toBe(false)
+  })
+})

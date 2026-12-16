@@ -1,5 +1,5 @@
 import { createEffect, onCleanup, untrack } from 'solid-js'
-import { userCRDTClient } from '~/api/clients'
+import { layoutClient } from '~/api/clients'
 import { monotonicNow } from '~/lib/monotonicNow'
 
 /**
@@ -163,5 +163,5 @@ export function claimPresenceWhenReady(opts: PresenceClaimOpts): void {
 }
 
 async function defaultSender(workspaceId: string): Promise<void> {
-  await userCRDTClient.updatePresence({ workspaceId })
+  await layoutClient.updatePresence({ workspaceId })
 }

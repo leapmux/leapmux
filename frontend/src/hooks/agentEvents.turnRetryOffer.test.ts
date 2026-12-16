@@ -8,7 +8,7 @@ import { clearPerTurnLiveState, handleAgentSessionInfo, handleResultDivider } fr
 import { parseMessageContent } from '~/lib/messageParser'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import '~/components/chat/providers'
 
@@ -206,7 +206,7 @@ describe('the turn-retry offer is cleared at turn and agent boundaries', () => {
 
   /** Supply the stores that a turn-end divider requires. */
   function boundaryStores(): AgentMessageStores {
-    installTestBridge({ workspaceId: WS })
+    installTestLayoutBridge({ workspaceId: WS })
     const tabs = createTestTabStores(WS)
     return {
       agentSessionStore: createAgentSessionStore(),

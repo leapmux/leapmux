@@ -24,16 +24,9 @@ func goalCacheReplay(t *testing.T, dispatcher testRPCDispatcher) []*leapmuxv1.Ag
 	return decodeAgentEvents(writer.testResponseWriter)
 }
 
-func goalCacheReplayedGoal(t *testing.T, events []*leapmuxv1.AgentEvent) *leapmuxv1.AgentGoalSnapshot {
+func goalCacheReplayedGoal(t *testing.T, svc *Service) *leapmuxv1.AgentGoalSnapshot {
 	t.Helper()
-	var goal *leapmuxv1.AgentGoalSnapshot
-	for _, event := range events {
-		if event.GetGoalChanged() != nil {
-			goal = event.GetGoalChanged()
-		}
-	}
-	require.NotNil(t, goal, "the actual catch-up stream must project the stored goal")
-	return goal
+	return bootstrapAgentGoal(t, svc, "goal-publication-owner")
 }
 
 func goalCacheProgressStages(t *testing.T, events []*leapmuxv1.AgentEvent) []string {
@@ -60,7 +53,7 @@ func TestGoalCacheReplacementPublishesEqualCounters(t *testing.T) {
 				goalPublicationStages(t, decodeAgentEvents(writer.testResponseWriter)[before:]),
 				"a replacement card needs its counters even when their bytes equal the previous goal's counters")
 			replay := goalCacheReplay(t, dispatcher)
-			assert.Equal(t, "Goal B", goalCacheReplayedGoal(t, replay).GetGoal().GetObjective())
+			assert.Equal(t, "Goal B", goalCacheReplayedGoal(t, svc).GetGoal().GetObjective())
 			assert.Equal(t, []string{"progress:" + strconv.FormatInt(tokens, 10)}, goalCacheProgressStages(t, replay))
 			assert.Equal(t, 2, goalNotificationCount(t, svc, "goal-publication-owner"))
 		})
@@ -94,7 +87,7 @@ func TestGoalCacheReplacementWithoutCountersDropsPreviousProgress(t *testing.T) 
 			assert.NotContains(t, sink.sessionInfoSnapshot(), contracts.SessionInfoKeyGoalProgress,
 				"an accepted replacement without counters must remove the previous goal's cached counters")
 			replay := goalCacheReplay(t, dispatcher)
-			replayed := goalCacheReplayedGoal(t, replay).GetGoal()
+			replayed := goalCacheReplayedGoal(t, svc).GetGoal()
 			require.NotNil(t, replayed)
 			assert.Equal(t, update.Objective, replayed.GetObjective())
 			assert.Equal(t, update.NativeID, replayed.GetNativeId())
@@ -114,7 +107,7 @@ func TestGoalCacheClearDropsProgressFromActualReplay(t *testing.T) {
 			sink := requireRootOutputSink(t, svc.Output, "goal-publication-owner")
 			assert.NotContains(t, sink.sessionInfoSnapshot(), contracts.SessionInfoKeyGoalProgress)
 			replay := goalCacheReplay(t, dispatcher)
-			assert.Nil(t, goalCacheReplayedGoal(t, replay).GetGoal())
+			assert.Nil(t, goalCacheReplayedGoal(t, svc).GetGoal())
 			assert.Empty(t, goalCacheProgressStages(t, replay), "a clear must remove the cached counters before real catch-up")
 		})
 	}
@@ -147,7 +140,7 @@ func TestGoalCacheSameGoalChangesPreserveProgress(t *testing.T) {
 			sink := requireRootOutputSink(t, svc.Output, "goal-publication-owner")
 			assert.Contains(t, sink.sessionInfoSnapshot(), contracts.SessionInfoKeyGoalProgress)
 			replay := goalCacheReplay(t, dispatcher)
-			assert.Equal(t, "Standing goal", goalCacheReplayedGoal(t, replay).GetGoal().GetObjective())
+			assert.Equal(t, "Standing goal", goalCacheReplayedGoal(t, svc).GetGoal().GetObjective())
 			assert.Equal(t, []string{"progress:23"}, goalCacheProgressStages(t, replay),
 				"same-goal status, detail, and identity enrichment preserve the actual cached progress")
 		})

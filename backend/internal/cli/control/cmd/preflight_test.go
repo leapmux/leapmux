@@ -15,35 +15,94 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 )
 
-// stateBuilder accumulates a minimal UserMaterialized covering the
-// shapes preflightTile / preflightTab inspect: workspaces with root
-// node ids, live + tombstoned nodes parented in a tree, and live +
-// tombstoned tabs anchored to specific tiles. Used by the
-// table-driven preflight tests below.
+// stateBuilder accumulates a minimal LayoutStateSnapshot covering the
+// shapes preflightTile / preflightTab and layout tests inspect: workspaces
+// with root node ids, nodes parented in a tree, floating windows, and live
+// tabs anchored to specific tiles.
 type stateBuilder struct {
-	st *leapmuxv1.UserMaterialized
+	st *leapmuxv1.LayoutStateSnapshot
 }
 
 func newStateBuilder() *stateBuilder {
 	return &stateBuilder{
-		st: &leapmuxv1.UserMaterialized{
-			Nodes:      map[string]*leapmuxv1.NodeRecord{},
-			Tabs:       map[string]*leapmuxv1.TabRecord{},
-			Workspaces: map[string]*leapmuxv1.WorkspaceContentsRecord{},
+		st: &leapmuxv1.LayoutStateSnapshot{
+			UserId: "u-1",
+			Rev:    1,
 		},
 	}
 }
 
+func (b *stateBuilder) syncWorkspaces() {
+	nodeByID := make(map[string]*leapmuxv1.LayoutNodeRecord, len(b.st.Nodes))
+	for _, n := range b.st.Nodes {
+		nodeByID[n.GetNodeId()] = n
+	}
+	wsByRoot := make(map[string]string, len(b.st.Workspaces)+len(b.st.FloatingWindows))
+	for _, ws := range b.st.Workspaces {
+		wsByRoot[ws.GetRootNodeId()] = ws.GetWorkspaceId()
+	}
+	for _, fw := range b.st.FloatingWindows {
+		wsByRoot[fw.GetRootNodeId()] = fw.GetWorkspaceId()
+	}
+	resolveWS := func(nodeID string) string {
+		cur := nodeID
+		visited := map[string]bool{}
+		for cur != "" && !visited[cur] {
+			visited[cur] = true
+			if wsID, ok := wsByRoot[cur]; ok {
+				return wsID
+			}
+			n := nodeByID[cur]
+			if n == nil {
+				return ""
+			}
+			cur = n.GetParentId()
+		}
+		return ""
+	}
+	for _, n := range b.st.Nodes {
+		if wsID := resolveWS(n.GetNodeId()); wsID != "" {
+			n.WorkspaceId = wsID
+		}
+	}
+	for _, tab := range b.st.Tabs {
+		if wsID := resolveWS(tab.GetTileId()); wsID != "" {
+			tab.WorkspaceId = wsID
+		}
+	}
+}
+
 func (b *stateBuilder) workspace(workspaceID, rootNodeID string) *stateBuilder {
-	b.st.Workspaces[workspaceID] = &leapmuxv1.WorkspaceContentsRecord{
+	b.st.Workspaces = append(b.st.Workspaces, &leapmuxv1.WorkspaceLayoutSummary{
 		WorkspaceId: workspaceID,
 		RootNodeId:  rootNodeID,
-	}
+	})
+	b.syncWorkspaces()
+	return b
+}
+
+func (b *stateBuilder) floatingWindow(windowID, workspaceID, rootNodeID string, x, y, width, height, opacity float64) *stateBuilder {
+	b.st.FloatingWindows = append(b.st.FloatingWindows, &leapmuxv1.LayoutFloatingWindowRecord{
+		WindowId:    windowID,
+		WorkspaceId: workspaceID,
+		RootNodeId:  rootNodeID,
+		X:           x,
+		Y:           y,
+		Width:       width,
+		Height:      height,
+		Opacity:     opacity,
+	})
+	b.syncWorkspaces()
 	return b
 }
 
 func (b *stateBuilder) node(nodeID, parentID string) *stateBuilder {
-	b.st.Nodes[nodeID] = &leapmuxv1.NodeRecord{NodeId: nodeID, ParentId: parentID}
+	b.st.Nodes = append(b.st.Nodes, &leapmuxv1.LayoutNodeRecord{
+		NodeId:   nodeID,
+		ParentId: parentID,
+		Kind:     leapmuxv1.NodeKind_NODE_KIND_LEAF,
+	})
+	b.syncWorkspaces()
 	return b
 }
 
@@ -51,12 +110,13 @@ func (b *stateBuilder) node(nodeID, parentID string) *stateBuilder {
 // Used by `firstLiveLeaf` tests where the DFS ordering depends on the
 // child position field that the bare `node` helper leaves unset.
 func (b *stateBuilder) leafNode(nodeID, parentID, position string) *stateBuilder {
-	b.st.Nodes[nodeID] = &leapmuxv1.NodeRecord{
+	b.st.Nodes = append(b.st.Nodes, &leapmuxv1.LayoutNodeRecord{
 		NodeId:   nodeID,
 		ParentId: parentID,
-		Kind:     &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_LEAF},
-		Position: &leapmuxv1.LWWString{Value: position},
-	}
+		Kind:     leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		Position: position,
+	})
+	b.syncWorkspaces()
 	return b
 }
 
@@ -64,54 +124,57 @@ func (b *stateBuilder) leafNode(nodeID, parentID, position string) *stateBuilder
 // position. Children are added via leafNode/splitNode parented to this
 // id.
 func (b *stateBuilder) splitNode(nodeID, parentID, position string) *stateBuilder {
-	b.st.Nodes[nodeID] = &leapmuxv1.NodeRecord{
-		NodeId:   nodeID,
-		ParentId: parentID,
-		Kind:     &leapmuxv1.LWWNodeKind{Value: leapmuxv1.NodeKind_NODE_KIND_SPLIT},
-		Position: &leapmuxv1.LWWString{Value: position},
-	}
-	return b
-}
-
-func (b *stateBuilder) tombstonedNode(nodeID, parentID string) *stateBuilder {
-	b.st.Nodes[nodeID] = &leapmuxv1.NodeRecord{
-		NodeId: nodeID, ParentId: parentID,
-		TombstoneAt: &leapmuxv1.HLC{Physical: 1, Logical: 0, ClientId: "x"},
-	}
+	b.st.Nodes = append(b.st.Nodes, &leapmuxv1.LayoutNodeRecord{
+		NodeId:    nodeID,
+		ParentId:  parentID,
+		Kind:      leapmuxv1.NodeKind_NODE_KIND_SPLIT,
+		Position:  position,
+		Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_VERTICAL,
+	})
+	b.syncWorkspaces()
 	return b
 }
 
 func (b *stateBuilder) tab(tabID, tileID string, tabType leapmuxv1.TabType) *stateBuilder {
-	b.st.Tabs[tabID] = &leapmuxv1.TabRecord{
-		TabId:   tabID,
-		TabType: tabType,
-		TileId:  &leapmuxv1.LWWString{Value: tileID},
-	}
+	b.st.Tabs = append(b.st.Tabs, &leapmuxv1.LayoutTabRecord{
+		Tab:    &leapmuxv1.TabIdent{TabId: tabID, TabType: tabType},
+		TileId: tileID,
+	})
+	b.syncWorkspaces()
 	return b
 }
 
-// tabAt is the position-aware variant used by resolvePositionSpec
-// tests. The base `tab` helper leaves Position nil, which is fine for
-// preflight tests but indistinguishable from the empty-rank case the
-// LexoRank math relies on.
+// tabAt is the position-aware variant used by resolvePositionSpec tests.
 func (b *stateBuilder) tabAt(tabID, tileID, position string, tabType leapmuxv1.TabType) *stateBuilder {
-	b.st.Tabs[tabID] = &leapmuxv1.TabRecord{
-		TabId:    tabID,
-		TabType:  tabType,
-		TileId:   &leapmuxv1.LWWString{Value: tileID},
-		Position: &leapmuxv1.LWWString{Value: position},
-	}
+	b.st.Tabs = append(b.st.Tabs, &leapmuxv1.LayoutTabRecord{
+		Tab:      &leapmuxv1.TabIdent{TabId: tabID, TabType: tabType},
+		TileId:   tileID,
+		Position: position,
+	})
+	b.syncWorkspaces()
 	return b
 }
 
-func (b *stateBuilder) tombstonedTab(tabID, tileID string, tabType leapmuxv1.TabType) *stateBuilder {
-	b.st.Tabs[tabID] = &leapmuxv1.TabRecord{
-		TabId:       tabID,
-		TabType:     tabType,
-		TileId:      &leapmuxv1.LWWString{Value: tileID},
-		TombstoneAt: &leapmuxv1.HLC{Physical: 1, Logical: 0, ClientId: "x"},
+func (b *stateBuilder) indexed() *layoutSnapshot {
+	return indexLayoutSnapshot(b.st)
+}
+
+func (b *stateBuilder) nodeRecord(nodeID string) *leapmuxv1.LayoutNodeRecord {
+	for _, n := range b.st.Nodes {
+		if n.GetNodeId() == nodeID {
+			return n
+		}
 	}
-	return b
+	return nil
+}
+
+func (b *stateBuilder) tabRecord(tabID string) *leapmuxv1.LayoutTabRecord {
+	for _, t := range b.st.Tabs {
+		if t.GetTab().GetTabId() == tabID {
+			return t
+		}
+	}
+	return nil
 }
 
 func TestPreflightTile_AcceptsLiveTileInWorkspace(t *testing.T) {
@@ -119,7 +182,7 @@ func TestPreflightTile_AcceptsLiveTileInWorkspace(t *testing.T) {
 		workspace("ws-1", "root-1").
 		node("root-1", "").
 		node("child-A", "root-1").
-		st
+		indexed()
 	code, msg := captureEmit(t, func() error {
 		return preflightTile(state, "ws-1", "child-A")
 	})
@@ -127,7 +190,7 @@ func TestPreflightTile_AcceptsLiveTileInWorkspace(t *testing.T) {
 }
 
 func TestPreflightTile_RejectsEmptyTileID(t *testing.T) {
-	state := newStateBuilder().workspace("ws-1", "root-1").node("root-1", "").st
+	state := newStateBuilder().workspace("ws-1", "root-1").node("root-1", "").indexed()
 	code, _ := captureEmit(t, func() error {
 		return preflightTile(state, "ws-1", "")
 	})
@@ -135,25 +198,12 @@ func TestPreflightTile_RejectsEmptyTileID(t *testing.T) {
 }
 
 func TestPreflightTile_RejectsUnknownTile(t *testing.T) {
-	state := newStateBuilder().workspace("ws-1", "root-1").node("root-1", "").st
+	state := newStateBuilder().workspace("ws-1", "root-1").node("root-1", "").indexed()
 	code, msg := captureEmit(t, func() error {
 		return preflightTile(state, "ws-1", "ghost")
 	})
 	assert.Equal(t, "not_found", code)
 	assert.Contains(t, msg, "ghost")
-}
-
-func TestPreflightTile_RejectsTombstonedTile(t *testing.T) {
-	state := newStateBuilder().
-		workspace("ws-1", "root-1").
-		node("root-1", "").
-		tombstonedNode("dead", "root-1").
-		st
-	code, msg := captureEmit(t, func() error {
-		return preflightTile(state, "ws-1", "dead")
-	})
-	assert.Equal(t, "not_found", code)
-	assert.Contains(t, msg, "tombstoned")
 }
 
 func TestPreflightTile_RejectsWrongWorkspace(t *testing.T) {
@@ -164,7 +214,7 @@ func TestPreflightTile_RejectsWrongWorkspace(t *testing.T) {
 		node("root-1", "").
 		node("root-2", "").
 		node("child-A", "root-1").
-		st
+		indexed()
 	code, msg := captureEmit(t, func() error {
 		return preflightTile(state, "ws-2", "child-A")
 	})
@@ -181,7 +231,7 @@ func TestPreflightTile_EmptyWorkspaceSkipsPlacementCheck(t *testing.T) {
 		node("root-1", "").
 		node("root-2", "").
 		node("child-A", "root-1").
-		st
+		indexed()
 	code, _ := captureEmit(t, func() error {
 		return preflightTile(state, "", "child-A")
 	})
@@ -193,7 +243,7 @@ func TestPreflightTab_AcceptsLiveAgent(t *testing.T) {
 		workspace("ws-1", "root-1").
 		node("root-1", "").
 		tab("agent-A", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
+		indexed()
 	code, msg := captureEmit(t, func() error {
 		return preflightTab(state, "ws-1", "agent-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
 	})
@@ -205,7 +255,7 @@ func TestPreflightTab_RejectsTypeMismatch(t *testing.T) {
 		workspace("ws-1", "root-1").
 		node("root-1", "").
 		tab("agent-A", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
+		indexed()
 	code, msg := captureEmit(t, func() error {
 		return preflightTab(state, "ws-1", "agent-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 	})
@@ -214,21 +264,8 @@ func TestPreflightTab_RejectsTypeMismatch(t *testing.T) {
 	assert.Contains(t, msg, "expected terminal")
 }
 
-func TestPreflightTab_RejectsTombstoned(t *testing.T) {
-	state := newStateBuilder().
-		workspace("ws-1", "root-1").
-		node("root-1", "").
-		tombstonedTab("agent-A", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
-	code, msg := captureEmit(t, func() error {
-		return preflightTab(state, "ws-1", "agent-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
-	})
-	assert.Equal(t, "not_found", code)
-	assert.Contains(t, msg, "tombstoned")
-}
-
 func TestPreflightTab_RejectsUnknownTab(t *testing.T) {
-	state := newStateBuilder().workspace("ws-1", "root-1").node("root-1", "").st
+	state := newStateBuilder().workspace("ws-1", "root-1").node("root-1", "").indexed()
 	code, _ := captureEmit(t, func() error {
 		return preflightTab(state, "ws-1", "ghost", leapmuxv1.TabType_TAB_TYPE_AGENT)
 	})
@@ -242,7 +279,7 @@ func TestPreflightTab_RejectsTabInOtherWorkspace(t *testing.T) {
 		node("root-1", "").
 		node("root-2", "").
 		tab("agent-A", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
+		indexed()
 	code, msg := captureEmit(t, func() error {
 		return preflightTab(state, "ws-2", "agent-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
 	})
@@ -255,7 +292,7 @@ func TestPreflightTab_UnspecifiedTypeSkipsTypeCheck(t *testing.T) {
 		workspace("ws-1", "root-1").
 		node("root-1", "").
 		tab("agent-A", "root-1", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
+		indexed()
 	code, _ := captureEmit(t, func() error {
 		return preflightTab(state, "ws-1", "agent-A", leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED)
 	})
@@ -269,7 +306,7 @@ func TestNodeWorkspaceFromState_WalksParentChain(t *testing.T) {
 		node("root-1", "").
 		node("mid", "root-1").
 		node("leaf", "mid").
-		st
+		indexed()
 	assert.Equal(t, "ws-1", nodeWorkspaceFromState(state, "leaf"))
 	assert.Equal(t, "ws-1", nodeWorkspaceFromState(state, "mid"))
 	assert.Equal(t, "ws-1", nodeWorkspaceFromState(state, "root-1"))
@@ -281,7 +318,7 @@ func TestNodeWorkspaceFromState_EmptyForOrphan(t *testing.T) {
 		workspace("ws-1", "root-1").
 		node("root-1", "").
 		node("orphan", "missing-parent").
-		st
+		indexed()
 	assert.Empty(t, nodeWorkspaceFromState(state, "orphan"))
 }
 
@@ -292,7 +329,7 @@ func TestNodeWorkspaceFromState_BreaksCycleSafely(t *testing.T) {
 	state := newStateBuilder().
 		node("a", "b").
 		node("b", "a").
-		st
+		indexed()
 	assert.Empty(t, nodeWorkspaceFromState(state, "a"))
 }
 
@@ -303,23 +340,11 @@ func TestNodeWorkspaceFromState_ResolvesLiveFloatingWindows(t *testing.T) {
 		node("fw-root", "").
 		node("fw-split", "fw-root").
 		node("fw-leaf", "fw-split").
-		node("dead-fw-root", "").
-		node("dead-fw-leaf", "dead-fw-root").
+		node("orphan-fw-root", "").
+		node("orphan-fw-leaf", "orphan-fw-root").
 		tab("tab-in-fw", "fw-leaf", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		st
-	state.FloatingWindows = map[string]*leapmuxv1.FloatingWindowRecord{
-		"fw-1": {
-			WindowId:    "fw-1",
-			WorkspaceId: &leapmuxv1.LWWString{Value: "ws-1"},
-			RootNodeId:  "fw-root",
-		},
-		"fw-dead": {
-			WindowId:    "fw-dead",
-			WorkspaceId: &leapmuxv1.LWWString{Value: "ws-1"},
-			RootNodeId:  "dead-fw-root",
-			TombstoneAt: &leapmuxv1.HLC{Physical: 1, Logical: 0, ClientId: "x"},
-		},
-	}
+		floatingWindow("fw-1", "ws-1", "fw-root", 100, 100, 640, 420, 1.0).
+		indexed()
 
 	assert.Equal(t, "ws-1", nodeWorkspaceFromState(state, "fw-root"))
 	assert.Equal(t, "ws-1", nodeWorkspaceFromState(state, "fw-leaf"))
@@ -331,8 +356,8 @@ func TestNodeWorkspaceFromState_ResolvesLiveFloatingWindows(t *testing.T) {
 	assert.Equal(t, "ws-1", wsID)
 	assert.Equal(t, "root-1", rootID)
 	assert.False(t, isFloat)
-	assert.Empty(t, nodeWorkspaceFromState(state, "dead-fw-root"))
-	assert.Empty(t, nodeWorkspaceFromState(state, "dead-fw-leaf"))
+	assert.Empty(t, nodeWorkspaceFromState(state, "orphan-fw-root"))
+	assert.Empty(t, nodeWorkspaceFromState(state, "orphan-fw-leaf"))
 	assert.NoError(t, preflightTile(state, "ws-1", "fw-leaf"))
 	assert.NoError(t, preflightTab(state, "ws-1", "tab-in-fw", leapmuxv1.TabType_TAB_TYPE_AGENT))
 }

@@ -1,8 +1,12 @@
 package service
 
 import (
+	"container/list"
 	"context"
 	"errors"
+	"fmt"
+	"hash/fnv"
+	"sort"
 	"sync"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -10,58 +14,217 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
-// PrivateEventsBus is the worker-local pub/sub for the E2EE-only events of
-// WorkerPrivateEvent: the tab facts (TabRenamed, TabPayloadRegistered,
-// TabPayloadRevoked, TabStatusChanged, TabTunnelsChanged), SSH host inventory
-// snapshots (SshHostsChanged), and the commands to the frontends
-// (QuakePanelCommand, UserNotification, TabRevealCommand). It mirrors the
-// hub-side WorkspaceEventBus shape but lives on the worker so titles and
-// paths never leave E2EE.
+const (
+	defaultPrivateCommandRingCap = 256
+	clientAckLRUCapPerOwner      = 256
+)
+
+// privateStateKey identifies one coalescing state slot on PrivateEventsBus.
+// Keyed strictly by (domain, entityKey) — never by proto variant — so
+// AgentStateRemoved, TerminalStateRemoved, and TabPayloadRevoked overwrite any
+// un-flushed level or registration for the same entity in place.
+type privateStateKey struct {
+	domain    leapmuxv1.WorkerStateDomain
+	entityKey string
+}
+
+type pendingStateEntry struct {
+	update       *leapmuxv1.WorkerStateUpdate
+	entityVer    uint64
+	rev          uint64
+	ackedSeq     uint64
+	minClientSeq uint64
+}
+
+type clientAckEntry struct {
+	clientID string
+	seq      uint64
+}
+
+type clientAckLRU struct {
+	cap   int
+	list  *list.List
+	index map[string]*list.Element
+}
+
+func newClientAckLRU(capacity int) *clientAckLRU {
+	return &clientAckLRU{
+		cap:   capacity,
+		list:  list.New(),
+		index: make(map[string]*list.Element),
+	}
+}
+
+func (l *clientAckLRU) record(clientID string, seq uint64) {
+	if clientID == "" || seq == 0 {
+		return
+	}
+	if elem, ok := l.index[clientID]; ok {
+		entry := elem.Value.(*clientAckEntry)
+		if seq > entry.seq {
+			entry.seq = seq
+		}
+		l.list.MoveToFront(elem)
+		return
+	}
+	elem := l.list.PushFront(&clientAckEntry{clientID: clientID, seq: seq})
+	l.index[clientID] = elem
+	for l.list.Len() > l.cap {
+		oldest := l.list.Back()
+		if oldest == nil {
+			break
+		}
+		l.list.Remove(oldest)
+		delete(l.index, oldest.Value.(*clientAckEntry).clientID)
+	}
+}
+
+func (l *clientAckLRU) get(clientID string) uint64 {
+	if l == nil || clientID == "" {
+		return 0
+	}
+	if elem, ok := l.index[clientID]; ok {
+		return elem.Value.(*clientAckEntry).seq
+	}
+	return 0
+}
+
+// PrivateSubscribeOptions configures one WatchWorkerPrivateEvents subscription.
+type PrivateSubscribeOptions struct {
+	ClientID    string
+	Domains     map[leapmuxv1.WorkerStateDomain]bool
+	AgentIDs    map[string]bool
+	TerminalIDs map[string]bool
+	Visible     func(*leapmuxv1.WorkerPrivateEvent) bool
+}
+
+// PrivateSnapshotResult carries the state updates produced by a snapshot pass
+// together with the per-entity version map captured immediately before each
+// domain's read.
+type PrivateSnapshotResult struct {
+	Updates  []*leapmuxv1.WorkerStateUpdate
+	Versions map[privateStateKey]uint64
+}
+
+// PrivateEventsBus is the worker-local coalescing pub/sub for E2EE-only
+// WorkerPrivateEvent traffic (Option 1b).
 //
-// Subscribers are keyed by OWNER, not by workspace. A worker stores no
-// workspace id, so a per-workspace bus had nothing to key on -- and the
-// per-workspace shape was actively wrong for the thing it fed: a client had
-// to open one stream per (workspace, worker) pair derived from the tabs it
-// could already see, which left a workspace with no tabs yet unsubscribed and
-// its first tab's events undelivered.
-//
-// The owner axis is not tenancy bookkeeping the worker gate already covers --
-// it is the same id-uniqueness requirement worker_tab_payloads is keyed by (a
-// FILE tab id is minted client-side and unique only within a user). Keying the
-// bus the same way keeps "which rows may this subscriber see?" answered
-// identically at the bus and at the store.
-//
-// Shutdown shape, and why it looks like this.
-//
-// `closed` is a plain bool under `mu`, NOT an atomic. An atomic read outside
-// the lock is a check on state the lock protects, and the gap between the two
-// is long enough to lose a whole Stop: a subscriber that read "open" and then
-// blocked on the mutex would wake up after Stop had already emptied the map.
-//
-// Each subscriber has a context for its snapshot, queued sends, and retirement.
-// Publishers leave the event channels open and cancel an overloaded subscriber.
+// State updates coalesce per (domain, entityKey) in each subscriber's
+// pendingState map, so slow consumers or snapshot-time bursts never disconnect
+// on state updates. Live commands ride a capped 256-slot FIFO ring that sheds
+// oldest non-critical notifications first and cancels with
+// errPrivateEventOverflow only on extreme critical command floods.
 type PrivateEventsBus struct {
-	mu          sync.RWMutex
-	subscribers map[string]map[string]privateEventSubscriber
-	closed      bool
-	bufSize     int
+	workerBootID   string
+	publishStripes [64]sync.Mutex
+
+	mu             sync.RWMutex
+	subscribers    map[string]map[string]*privateEventSubscriber
+	entityVersions map[leapmuxv1.WorkerStateDomain]map[string]uint64
+	clientAcks     map[string]*clientAckLRU
+	rev            uint64
+	closed         bool
+	cmdBufSize     int
 }
 
 type privateEventSubscriber struct {
-	events  chan *leapmuxv1.WorkerPrivateEvent
-	ctx     context.Context
-	cancel  context.CancelCauseFunc
-	visible func(*leapmuxv1.WorkerPrivateEvent) bool
+	clientID    string
+	domains     map[leapmuxv1.WorkerStateDomain]bool
+	agentIDs    map[string]bool
+	terminalIDs map[string]bool
+	ctx         context.Context
+	cancel      context.CancelCauseFunc
+	visible     func(*leapmuxv1.WorkerPrivateEvent) bool
+
+	mu           sync.Mutex
+	buffering    bool
+	pendingState map[privateStateKey]pendingStateEntry
+	cmdRing      []*leapmuxv1.WorkerLiveCommand
+	notifyCh     chan struct{}
 }
 
 var errPrivateEventOverflow = errors.New("the private event subscription fell behind")
 
-// NewPrivateEventsBus returns a ready-to-use bus.
+// NewPrivateEventsBus returns a ready-to-use coalescing bus with a fresh
+// per-boot ID.
 func NewPrivateEventsBus() *PrivateEventsBus {
 	return &PrivateEventsBus{
-		subscribers: make(map[string]map[string]privateEventSubscriber),
-		bufSize:     32,
+		workerBootID:   id.Generate(),
+		subscribers:    make(map[string]map[string]*privateEventSubscriber),
+		entityVersions: make(map[leapmuxv1.WorkerStateDomain]map[string]uint64),
+		clientAcks:     make(map[string]*clientAckLRU),
+		cmdBufSize:     defaultPrivateCommandRingCap,
 	}
+}
+
+// BootID returns this Worker process's unique per-boot identifier.
+func (b *PrivateEventsBus) BootID() string {
+	return b.workerBootID
+}
+
+// LockEntityPublish acquires the 64-stripe mutex for (domain, entityKey)
+// outside b.mu so concurrent writers for the same entity serialize their
+// SQLite reload + PublishState sequence without holding b.mu across I/O.
+func (b *PrivateEventsBus) LockEntityPublish(domain leapmuxv1.WorkerStateDomain, entityKey string) func() {
+	h := fnv.New32a()
+	var dom [4]byte
+	d := uint32(domain)
+	dom[0] = byte(d >> 24)
+	dom[1] = byte(d >> 16)
+	dom[2] = byte(d >> 8)
+	dom[3] = byte(d)
+	_, _ = h.Write(dom[:])
+	_, _ = h.Write([]byte(entityKey))
+	stripe := &b.publishStripes[h.Sum32()%uint32(len(b.publishStripes))]
+	stripe.Lock()
+	return stripe.Unlock
+}
+
+// SnapshotDomainVersions copies the current per-entity versions for domain
+// under b.mu.RLock(). Call immediately BEFORE reading domain's backing store
+// during a bootstrap snapshot.
+func (b *PrivateEventsBus) SnapshotDomainVersions(domain leapmuxv1.WorkerStateDomain) map[privateStateKey]uint64 {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	domMap := b.entityVersions[domain]
+	if len(domMap) == 0 {
+		return nil
+	}
+	out := make(map[privateStateKey]uint64, len(domMap))
+	for entityKey, v := range domMap {
+		out[privateStateKey{domain: domain, entityKey: entityKey}] = v
+	}
+	return out
+}
+
+// ClientAck returns the highest acknowledged client sequence for (owner, clientID).
+func (b *PrivateEventsBus) ClientAck(owner userid.UserID, clientID string) uint64 {
+	if owner.IsZero() || clientID == "" {
+		return 0
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.clientAckLocked(owner.String(), clientID)
+}
+
+func (b *PrivateEventsBus) clientAckLocked(ownerKey, clientID string) uint64 {
+	lru := b.clientAcks[ownerKey]
+	if lru == nil {
+		return 0
+	}
+	return lru.get(clientID)
+}
+
+func (b *PrivateEventsBus) recordClientAckLocked(ownerKey, clientID string, clientSeq uint64) {
+	if clientID == "" || clientSeq == 0 {
+		return
+	}
+	lru := b.clientAcks[ownerKey]
+	if lru == nil {
+		lru = newClientAckLRU(clientAckLRUCapPerOwner)
+		b.clientAcks[ownerKey] = lru
+	}
+	lru.record(clientID, clientSeq)
 }
 
 // Stop retires every live subscriber and stops accepting new ones. Idempotent.
@@ -80,8 +243,7 @@ func (b *PrivateEventsBus) Stop() {
 }
 
 // HasSubscribers reports whether owner currently has at least one active
-// subscriber on this bus. Publishers that build expensive snapshots can skip
-// that work when no subscriber is listening.
+// subscriber on this bus.
 func (b *PrivateEventsBus) HasSubscribers(owner userid.UserID) bool {
 	if owner.IsZero() {
 		return false
@@ -96,85 +258,501 @@ func (b *PrivateEventsBus) HasSubscribers(owner userid.UserID) bool {
 	return false
 }
 
-// publish broadcasts evt to every subscriber owned by owner. An unminted
-// owner reaches nobody: SnapshotAndSubscribe refuses to register one, so no
-// key can exist for it.
-func (b *PrivateEventsBus) publish(owner userid.UserID, evt *leapmuxv1.WorkerPrivateEvent) {
+// classifyWorkerStateUpdate returns the coalescing (domain, entityKey) for a
+// WorkerStateUpdate variant. Returns (_, false) for nil/unknown/bootstrap.
+func classifyWorkerStateUpdate(u *leapmuxv1.WorkerStateUpdate) (privateStateKey, bool) {
+	if u == nil || u.Update == nil {
+		return privateStateKey{}, false
+	}
+	switch v := u.Update.(type) {
+	case *leapmuxv1.WorkerStateUpdate_BootstrapComplete:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_UNSPECIFIED, entityKey: "bootstrap"}, false
+	case *leapmuxv1.WorkerStateUpdate_WorkerIdentity:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO, entityKey: "identity"}, true
+	case *leapmuxv1.WorkerStateUpdate_AgentState:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, entityKey: v.AgentState.GetAgentId()}, true
+	case *leapmuxv1.WorkerStateUpdate_AgentRemoved:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, entityKey: v.AgentRemoved.GetAgentId()}, true
+	case *leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, entityKey: "input-queue:" + v.AgentInputQueueRevision.GetAgentId()}, true
+	case *leapmuxv1.WorkerStateUpdate_TerminalState:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, entityKey: v.TerminalState.GetTerminalId()}, true
+	case *leapmuxv1.WorkerStateUpdate_TerminalRemoved:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, entityKey: v.TerminalRemoved.GetTerminalId()}, true
+	case *leapmuxv1.WorkerStateUpdate_AgentControls:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS, entityKey: v.AgentControls.GetAgentId()}, true
+	case *leapmuxv1.WorkerStateUpdate_TabAttention:
+		tab := v.TabAttention.GetTab()
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION, entityKey: tabAttentionEntityKey(tab.GetTabType(), tab.GetTabId())}, true
+	case *leapmuxv1.WorkerStateUpdate_GitRepo:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS, entityKey: v.GitRepo.GetToplevel()}, true
+	case *leapmuxv1.WorkerStateUpdate_TabPayloadRegistered:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, entityKey: v.TabPayloadRegistered.GetTabId()}, true
+	case *leapmuxv1.WorkerStateUpdate_TabPayloadRevoked:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, entityKey: v.TabPayloadRevoked.GetTabId()}, true
+	case *leapmuxv1.WorkerStateUpdate_TabStatusChanged:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_STATUSES, entityKey: fmt.Sprintf("%d:%s", v.TabStatusChanged.GetTabType(), v.TabStatusChanged.GetTabId())}, true
+	case *leapmuxv1.WorkerStateUpdate_TabTunnelsChanged:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_TUNNELS, entityKey: "all"}, true
+	case *leapmuxv1.WorkerStateUpdate_SshHostsChanged:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS, entityKey: "all"}, true
+	case *leapmuxv1.WorkerStateUpdate_UserNotificationCleared:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_NOTIFICATIONS, entityKey: "cleared:" + v.UserNotificationCleared.GetId()}, true
+	case *leapmuxv1.WorkerStateUpdate_TabCloseFinished:
+		tab := v.TabCloseFinished.GetTab()
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CLOSE_OUTCOMES, entityKey: fmt.Sprintf("%d:%s:%s", tab.GetTabType(), tab.GetTabId(), v.TabCloseFinished.GetCloseId())}, true
+	case *leapmuxv1.WorkerStateUpdate_ArtifactRevisionSubscriptionReady:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ARTIFACTS, entityKey: "ready"}, true
+	default:
+		return privateStateKey{}, false
+	}
+}
+
+// classifyWorkerLiveCommand returns the WorkerStateDomain for a
+// WorkerLiveCommand variant.
+func classifyWorkerLiveCommand(c *leapmuxv1.WorkerLiveCommand) (leapmuxv1.WorkerStateDomain, bool) {
+	if c == nil || c.Command == nil {
+		return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_UNSPECIFIED, false
+	}
+	switch v := c.Command.(type) {
+	case *leapmuxv1.WorkerLiveCommand_QuakePanelCommand:
+		return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, true
+	case *leapmuxv1.WorkerLiveCommand_UserNotification:
+		return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_NOTIFICATIONS, true
+	case *leapmuxv1.WorkerLiveCommand_TabRevealCommand:
+		switch v.TabRevealCommand.GetTabType() {
+		case leapmuxv1.TabType_TAB_TYPE_AGENT:
+			return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, true
+		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+			return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, true
+		case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
+			return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ARTIFACTS, true
+		default:
+			return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, true
+		}
+	case *leapmuxv1.WorkerLiveCommand_ArtifactRevisionsChanged:
+		return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ARTIFACTS, true
+	case *leapmuxv1.WorkerLiveCommand_AgentTurnEnd:
+		return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, true
+	case *leapmuxv1.WorkerLiveCommand_AgentInputReplyChanged:
+		return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, true
+	case *leapmuxv1.WorkerLiveCommand_TerminalSignal:
+		return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, true
+	default:
+		return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_UNSPECIFIED, false
+	}
+}
+
+func isSheddableLiveCommand(c *leapmuxv1.WorkerLiveCommand) bool {
+	if c == nil {
+		return false
+	}
+	switch c.Command.(type) {
+	case *leapmuxv1.WorkerLiveCommand_UserNotification, *leapmuxv1.WorkerLiveCommand_TerminalSignal:
+		return true
+	default:
+		return false
+	}
+}
+
+func tabIdentEntityIDs(tabType leapmuxv1.TabType, tabID string) (agentID, terminalID string) {
+	switch tabType {
+	case leapmuxv1.TabType_TAB_TYPE_AGENT:
+		return tabID, ""
+	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+		return "", tabID
+	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
+		leapmuxv1.TabType_TAB_TYPE_FILE,
+		leapmuxv1.TabType_TAB_TYPE_IMAGE,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
+		leapmuxv1.TabType_TAB_TYPE_BROWSER:
+	}
+	return "", ""
+}
+
+func isRemovalOrOneShotStateUpdate(u *leapmuxv1.WorkerStateUpdate) bool {
+	if u == nil {
+		return false
+	}
+	switch u.Update.(type) {
+	case *leapmuxv1.WorkerStateUpdate_AgentRemoved,
+		*leapmuxv1.WorkerStateUpdate_TerminalRemoved,
+		*leapmuxv1.WorkerStateUpdate_TabPayloadRevoked,
+		*leapmuxv1.WorkerStateUpdate_UserNotificationCleared,
+		*leapmuxv1.WorkerStateUpdate_TabCloseFinished:
+		return true
+	default:
+		return false
+	}
+}
+
+func stateUpdateEntityFilter(u *leapmuxv1.WorkerStateUpdate) (agentID, terminalID string) {
+	if u == nil {
+		return "", ""
+	}
+	switch v := u.Update.(type) {
+	case *leapmuxv1.WorkerStateUpdate_AgentState:
+		return v.AgentState.GetAgentId(), ""
+	case *leapmuxv1.WorkerStateUpdate_AgentRemoved:
+		return v.AgentRemoved.GetAgentId(), ""
+	case *leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision:
+		return v.AgentInputQueueRevision.GetAgentId(), ""
+	case *leapmuxv1.WorkerStateUpdate_AgentControls:
+		return v.AgentControls.GetAgentId(), ""
+	case *leapmuxv1.WorkerStateUpdate_TerminalState:
+		return "", v.TerminalState.GetTerminalId()
+	case *leapmuxv1.WorkerStateUpdate_TerminalRemoved:
+		return "", v.TerminalRemoved.GetTerminalId()
+	case *leapmuxv1.WorkerStateUpdate_TabAttention:
+		tab := v.TabAttention.GetTab()
+		return tabIdentEntityIDs(tab.GetTabType(), tab.GetTabId())
+	case *leapmuxv1.WorkerStateUpdate_TabCloseFinished:
+		tab := v.TabCloseFinished.GetTab()
+		return tabIdentEntityIDs(tab.GetTabType(), tab.GetTabId())
+	case *leapmuxv1.WorkerStateUpdate_TabStatusChanged:
+		return tabIdentEntityIDs(v.TabStatusChanged.GetTabType(), v.TabStatusChanged.GetTabId())
+	}
+	return "", ""
+}
+
+func liveCommandEntityFilter(c *leapmuxv1.WorkerLiveCommand) (agentID, terminalID string) {
+	if c == nil {
+		return "", ""
+	}
+	switch v := c.Command.(type) {
+	case *leapmuxv1.WorkerLiveCommand_AgentTurnEnd:
+		return v.AgentTurnEnd.GetAgentId(), ""
+	case *leapmuxv1.WorkerLiveCommand_AgentInputReplyChanged:
+		return v.AgentInputReplyChanged.GetAgentId(), ""
+	case *leapmuxv1.WorkerLiveCommand_TerminalSignal:
+		return "", v.TerminalSignal.GetTerminalId()
+	case *leapmuxv1.WorkerLiveCommand_TabRevealCommand:
+		return tabIdentEntityIDs(v.TabRevealCommand.GetTabType(), v.TabRevealCommand.GetTabId())
+	}
+	return "", ""
+}
+
+func (s *privateEventSubscriber) matchesDomain(domain leapmuxv1.WorkerStateDomain) bool {
+	if len(s.domains) == 0 {
+		return true
+	}
+	return s.domains[domain]
+}
+
+func (s *privateEventSubscriber) matchesEntity(agentID, terminalID string) bool {
+	if agentID != "" && len(s.agentIDs) > 0 && !s.agentIDs[agentID] {
+		return false
+	}
+	if terminalID != "" && len(s.terminalIDs) > 0 && !s.terminalIDs[terminalID] {
+		return false
+	}
+	return true
+}
+
+func (s *privateEventSubscriber) matchesStateUpdate(domain leapmuxv1.WorkerStateDomain, u *leapmuxv1.WorkerStateUpdate) bool {
+	if !s.matchesDomain(domain) {
+		return false
+	}
+	agentID, terminalID := stateUpdateEntityFilter(u)
+	if !s.matchesEntity(agentID, terminalID) {
+		return false
+	}
+	if s.visible != nil {
+		probe := &leapmuxv1.WorkerPrivateEvent{
+			Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{StateUpdate: u},
+		}
+		if !s.visible(probe) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *privateEventSubscriber) matchesLiveCommand(domain leapmuxv1.WorkerStateDomain, c *leapmuxv1.WorkerLiveCommand) bool {
+	if !s.matchesDomain(domain) {
+		return false
+	}
+	agentID, terminalID := liveCommandEntityFilter(c)
+	if !s.matchesEntity(agentID, terminalID) {
+		return false
+	}
+	if s.visible != nil {
+		probe := &leapmuxv1.WorkerPrivateEvent{
+			Payload: &leapmuxv1.WorkerPrivateEvent_Command{Command: c},
+		}
+		if !s.visible(probe) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *privateEventSubscriber) signalLocked() {
+	if s.buffering {
+		return
+	}
+	select {
+	case s.notifyCh <- struct{}{}:
+	default:
+	}
+}
+
+// PublishState coalesces update into every matching subscriber for owner.
+func (b *PrivateEventsBus) PublishState(owner userid.UserID, update *leapmuxv1.WorkerStateUpdate) {
+	b.PublishStateWithVersion(owner, update, 0, "", 0)
+}
+
+// PublishStateWithAck publishes update and atomically records (clientID, clientSeq)
+// in clientAcks under b.mu so acked_client_seq never advances ahead of its state update.
+func (b *PrivateEventsBus) PublishStateWithAck(owner userid.UserID, update *leapmuxv1.WorkerStateUpdate, clientID string, clientSeq uint64) {
+	b.PublishStateWithVersion(owner, update, 0, clientID, clientSeq)
+}
+
+// PublishStateWithVersion publishes update with optional explicit entityVer
+// (0 auto-increments). An out-of-order publish with 0 < entityVer < latestVer
+// is dropped immediately.
+func (b *PrivateEventsBus) PublishStateWithVersion(owner userid.UserID, update *leapmuxv1.WorkerStateUpdate, entityVer uint64, clientID string, clientSeq uint64) {
 	if owner.IsZero() {
 		return
 	}
-	// The sends happen UNDER the read lock rather than against a copied slice.
-	// Every send is select+default, so it never waits on a consumer and the
-	// hold is bounded by the subscriber count -- and holding it means a
-	// subscriber cannot be retired between the copy and the send.
+	key, ok := classifyWorkerStateUpdate(update)
+	if !ok {
+		return
+	}
+	ownerKey := owner.String()
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return
+	}
+	domMap := b.entityVersions[key.domain]
+	latestVer := domMap[key.entityKey]
+	if entityVer == 0 {
+		entityVer = latestVer + 1
+	} else if entityVer < latestVer {
+		return
+	}
+	if isRemovalOrOneShotStateUpdate(update) {
+		if domMap != nil {
+			delete(domMap, key.entityKey)
+			if len(domMap) == 0 {
+				delete(b.entityVersions, key.domain)
+			}
+		}
+	} else {
+		if domMap == nil {
+			domMap = make(map[string]uint64)
+			b.entityVersions[key.domain] = domMap
+		}
+		domMap[key.entityKey] = entityVer
+	}
+	b.rev++
+	rev := b.rev
+	prevAck := b.clientAckLocked(ownerKey, clientID)
+	ackAdvanced := clientID != "" && clientSeq > prevAck
+	b.recordClientAckLocked(ownerKey, clientID, clientSeq)
+
+	for _, sub := range b.subscribers[ownerKey] {
+		if sub.ctx.Err() != nil {
+			continue
+		}
+		if !sub.matchesStateUpdate(key.domain, update) {
+			continue
+		}
+		ackedSeq := b.clientAckLocked(ownerKey, sub.clientID)
+		sub.mu.Lock()
+		minClientSeq := sub.pendingState[key].minClientSeq
+		if ackAdvanced && clientID == sub.clientID {
+			if minClientSeq == 0 || clientSeq < minClientSeq {
+				minClientSeq = clientSeq
+			}
+		}
+		sub.pendingState[key] = pendingStateEntry{
+			update:       update,
+			entityVer:    entityVer,
+			rev:          rev,
+			ackedSeq:     ackedSeq,
+			minClientSeq: minClientSeq,
+		}
+		sub.signalLocked()
+		sub.mu.Unlock()
+	}
+}
+
+// PublishCommand enqueues a non-coalescing live command onto every matching
+// subscriber's capped FIFO ring.
+func (b *PrivateEventsBus) PublishCommand(owner userid.UserID, cmd *leapmuxv1.WorkerLiveCommand) {
+	if owner.IsZero() {
+		return
+	}
+	domain, ok := classifyWorkerLiveCommand(cmd)
+	if !ok {
+		return
+	}
+	ownerKey := owner.String()
+
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	if b.closed {
 		return
 	}
-	for _, sub := range b.subscribers[owner.String()] {
+	capSize := b.cmdBufSize
+	if capSize <= 0 {
+		capSize = defaultPrivateCommandRingCap
+	}
+	for _, sub := range b.subscribers[ownerKey] {
 		if sub.ctx.Err() != nil {
 			continue
 		}
-		if sub.visible != nil && !sub.visible(evt) {
+		if !sub.matchesLiveCommand(domain, cmd) {
 			continue
 		}
-		select {
-		case sub.events <- evt:
-		default:
+		sub.mu.Lock()
+		if len(sub.cmdRing) >= capSize {
+			shedIdx := -1
+			for i, existing := range sub.cmdRing {
+				if isSheddableLiveCommand(existing) {
+					shedIdx = i
+					break
+				}
+			}
+			if shedIdx >= 0 {
+				copy(sub.cmdRing[shedIdx:], sub.cmdRing[shedIdx+1:])
+				sub.cmdRing[len(sub.cmdRing)-1] = cmd
+				sub.signalLocked()
+				sub.mu.Unlock()
+				continue
+			}
+			if isSheddableLiveCommand(cmd) {
+				// Ring is full of critical commands; shed this incoming
+				// non-critical notification rather than dropping the stream.
+				sub.mu.Unlock()
+				continue
+			}
+			sub.mu.Unlock()
 			sub.cancel(errPrivateEventOverflow)
+			continue
 		}
+		sub.cmdRing = append(sub.cmdRing, cmd)
+		sub.signalLocked()
+		sub.mu.Unlock()
 	}
 }
 
-func (b *PrivateEventsBus) PublishArtifactRevisionsChanged(owner userid.UserID, artifactID string) {
-	b.publish(owner, &leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_ArtifactRevisionsChanged{
-			ArtifactRevisionsChanged: &leapmuxv1.ArtifactRevisionsChanged{ArtifactId: artifactID},
+// --- Typed State Publishers ---
+
+func (b *PrivateEventsBus) PublishWorkerIdentity(owner userid.UserID, name, clientID string, clientSeq uint64) {
+	b.PublishStateWithAck(owner, workerIdentityStateUpdate(name), clientID, clientSeq)
+}
+
+func workerIdentityStateUpdate(name string) *leapmuxv1.WorkerStateUpdate {
+	return &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_WorkerIdentity{
+			WorkerIdentity: &leapmuxv1.WorkerIdentityState{Name: name},
+		},
+	}
+}
+
+func (b *PrivateEventsBus) PublishAgentState(owner userid.UserID, level *leapmuxv1.AgentStateLevel, clientID string, clientSeq uint64) {
+	if level == nil {
+		return
+	}
+	b.PublishStateWithAck(owner, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: level},
+	}, clientID, clientSeq)
+}
+
+func (b *PrivateEventsBus) PublishAgentRemoved(owner userid.UserID, agentID string) {
+	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_AgentRemoved{
+			AgentRemoved: &leapmuxv1.AgentStateRemoved{AgentId: agentID},
 		},
 	})
 }
 
-// PublishTabRenamed broadcasts a TabRenamed private event to owner's
-// subscribers. originClientID is included so receivers can suppress echoes of
-// their own renames.
-func (b *PrivateEventsBus) PublishTabRenamed(owner userid.UserID, tabID string, tabType leapmuxv1.TabType, title, originClientID string) {
-	b.publish(owner, &leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_TabRenamed{
-			TabRenamed: &leapmuxv1.TabRenamed{
-				TabId:          tabID,
-				TabType:        tabType,
-				Title:          title,
-				OriginClientId: originClientID,
+func (b *PrivateEventsBus) PublishAgentInputQueueRevision(owner userid.UserID, agentID string, revision uint64) {
+	b.PublishStateWithVersion(owner, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision{
+			AgentInputQueueRevision: &leapmuxv1.AgentInputQueueRevisionLevel{
+				AgentId:  agentID,
+				Revision: revision,
+			},
+		},
+	}, revision, "", 0)
+}
+
+func (b *PrivateEventsBus) PublishTerminalState(owner userid.UserID, level *leapmuxv1.TerminalStateLevel, clientID string, clientSeq uint64) {
+	if level == nil {
+		return
+	}
+	b.PublishStateWithAck(owner, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TerminalState{TerminalState: level},
+	}, clientID, clientSeq)
+}
+
+func (b *PrivateEventsBus) PublishTerminalRemoved(owner userid.UserID, terminalID string, isQuake bool) {
+	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TerminalRemoved{
+			TerminalRemoved: &leapmuxv1.TerminalStateRemoved{TerminalId: terminalID, IsQuake: isQuake},
+		},
+	})
+}
+
+func (b *PrivateEventsBus) PublishAgentControls(owner userid.UserID, agentID string, requests []*leapmuxv1.AgentControlRequest) {
+	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_AgentControls{
+			AgentControls: &leapmuxv1.AgentControlsState{
+				AgentId:  agentID,
+				Requests: requests,
 			},
 		},
 	})
 }
 
-// PublishTabPayloadRegistered broadcasts a TabPayloadRegistered event to
-// owner's subscribers. The payload is plaintext on the wire — the bus only
-// carries E2EE-bound traffic, so callers must ensure the surrounding
-// transport is E2EE.
-//
-// The payload is the STORED one, not the one the client sent: its working_dir
-// is the resolved value, and a peer that groups the tab by what it hears here
-// has to see the same dir the worker will answer branch-context questions with.
+func (b *PrivateEventsBus) PublishTabAttention(owner userid.UserID, state *leapmuxv1.TabAttentionState) {
+	if state == nil {
+		return
+	}
+	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TabAttention{TabAttention: state},
+	})
+}
+
+func (b *PrivateEventsBus) PublishGitRepoState(owner userid.UserID, toplevel string, status *leapmuxv1.GitRepoStatus) {
+	b.PublishState(owner, gitRepoStateUpdate(toplevel, status))
+}
+
+func gitRepoStateUpdate(toplevel string, status *leapmuxv1.GitRepoStatus) *leapmuxv1.WorkerStateUpdate {
+	return &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_GitRepo{
+			GitRepo: &leapmuxv1.GitRepoStateLevel{
+				Toplevel: toplevel,
+				Status:   status,
+			},
+		},
+	}
+}
+
 func (b *PrivateEventsBus) PublishTabPayloadRegistered(owner userid.UserID, tabID string, payload *leapmuxv1.TabPayload) {
-	b.publish(owner, &leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_TabPayloadRegistered{
+	b.PublishState(owner, tabPayloadRegisteredUpdate(tabID, payload))
+}
+
+func tabPayloadRegisteredUpdate(tabID string, payload *leapmuxv1.TabPayload) *leapmuxv1.WorkerStateUpdate {
+	return &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
 			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{
 				TabId:   tabID,
 				Payload: payload,
 			},
 		},
-	})
+	}
 }
 
-// PublishTabPayloadRevoked broadcasts a TabPayloadRevoked event to owner's
-// subscribers.
 func (b *PrivateEventsBus) PublishTabPayloadRevoked(owner userid.UserID, tabID string, kind leapmuxv1.TabType) {
-	b.publish(owner, &leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_TabPayloadRevoked{
+	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRevoked{
 			TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{
 				TabId:   tabID,
 				TabType: kind,
@@ -183,55 +761,13 @@ func (b *PrivateEventsBus) PublishTabPayloadRevoked(owner userid.UserID, tabID s
 	})
 }
 
-// PublishQuakePanelCommand broadcasts a QuakePanelCommand to owner's
-// subscribers.
-//
-// The only publisher is the Control CLI's SetQuakePanel. A frontend toggles its
-// own panel in-process and never round-trips, so there is no echo to suppress
-// and the event carries no origin client id.
-//
-// Nothing is stored, and that is deliberate rather than an omission: the panel's
-// open state is per-client, like which tab is active in a tile. This event is
-// therefore excluded from the bootstrap replay in SnapshotAndSubscribe -- see
-// the comment there.
-func (b *PrivateEventsBus) PublishQuakePanelCommand(owner userid.UserID, workingDir string, action leapmuxv1.QuakePanelAction) {
-	b.publish(owner, &leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_QuakePanelCommand{
-			QuakePanelCommand: &leapmuxv1.QuakePanelCommand{
-				WorkingDir: workingDir,
-				Action:     action,
-			},
-		},
-	})
-}
-
-// PublishTabRevealCommand broadcasts a TabRevealCommand for the tab tabID of
-// kind tabType to owner's subscribers. Like a QuakePanelCommand it is
-// live-only: which tab a client shows is client-local state, and a replay on
-// reconnect would move the user to a tab that they left.
-func (b *PrivateEventsBus) PublishTabRevealCommand(owner userid.UserID, tabType leapmuxv1.TabType, tabID string) {
-	b.publish(owner, &leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_TabRevealCommand{
-			TabRevealCommand: &leapmuxv1.TabRevealCommand{TabId: tabID, TabType: tabType},
-		},
-	})
-}
-
-// PublishTabStatusChanged broadcasts a TabStatusChanged for the tab tabID of
-// kind tabType to owner's subscribers. A nil status reports that the status
-// was cleared.
-//
-// TabStatusStore is the only publisher, and it publishes under its own lock,
-// so the events of one tab leave in the order the store applied them.
 func (b *PrivateEventsBus) PublishTabStatusChanged(owner userid.UserID, tabType leapmuxv1.TabType, tabID string, status *leapmuxv1.TabStatus) {
-	b.publish(owner, tabStatusChangedEvent(tabType, tabID, status))
+	b.PublishState(owner, tabStatusChangedUpdate(tabType, tabID, status))
 }
 
-// tabStatusChangedEvent builds the TabStatusChanged event of one tab, for the
-// live publish and for the bootstrap replay alike.
-func tabStatusChangedEvent(tabType leapmuxv1.TabType, tabID string, status *leapmuxv1.TabStatus) *leapmuxv1.WorkerPrivateEvent {
-	return &leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_TabStatusChanged{
+func tabStatusChangedUpdate(tabType leapmuxv1.TabType, tabID string, status *leapmuxv1.TabStatus) *leapmuxv1.WorkerStateUpdate {
+	return &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TabStatusChanged{
 			TabStatusChanged: &leapmuxv1.TabStatusChanged{
 				TabId:   tabID,
 				TabType: tabType,
@@ -241,100 +777,125 @@ func tabStatusChangedEvent(tabType leapmuxv1.TabType, tabID string, status *leap
 	}
 }
 
-// PublishTabTunnelsChanged broadcasts the whole list of owner's tab tunnel
-// sessions to owner's subscribers. An empty list reports that none is open.
-//
-// TabTunnelStore is the only publisher, and it publishes under its own lock,
-// so the lists leave in the order the store changed.
 func (b *PrivateEventsBus) PublishTabTunnelsChanged(owner userid.UserID, sessions []*leapmuxv1.TabTunnelInfo) {
-	b.publish(owner, tabTunnelsChangedEvent(sessions))
+	b.PublishState(owner, tabTunnelsChangedUpdate(sessions))
 }
 
-// tabTunnelsChangedEvent builds the TabTunnelsChanged event of one owner's
-// list, for the live publish and for the bootstrap replay alike.
-func tabTunnelsChangedEvent(sessions []*leapmuxv1.TabTunnelInfo) *leapmuxv1.WorkerPrivateEvent {
-	return &leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_TabTunnelsChanged{
+func tabTunnelsChangedUpdate(sessions []*leapmuxv1.TabTunnelInfo) *leapmuxv1.WorkerStateUpdate {
+	return &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TabTunnelsChanged{
 			TabTunnelsChanged: &leapmuxv1.TabTunnelsChanged{Sessions: sessions},
 		},
 	}
 }
 
-// PublishTabCloseFinished broadcasts the outcome of the close closeID of tab to
-// owner's subscribers. tabCloseOutcomes is the only publisher: it keeps the
-// outcome before it publishes, so the bootstrap of a later subscription
-// replays it.
 func (b *PrivateEventsBus) PublishTabCloseFinished(owner userid.UserID, tab *leapmuxv1.TabIdent, closeID string, outcome *leapmuxv1.TabCloseOutcome) {
-	b.publish(owner, tabCloseFinishedEvent(tab, closeID, outcome))
+	b.PublishState(owner, tabCloseFinishedUpdate(tab, closeID, outcome))
 }
 
-// tabCloseFinishedEvent builds the TabCloseFinished event of one close, for
-// the live publish and for the bootstrap replay alike.
-func tabCloseFinishedEvent(tab *leapmuxv1.TabIdent, closeID string, outcome *leapmuxv1.TabCloseOutcome) *leapmuxv1.WorkerPrivateEvent {
-	return &leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_TabCloseFinished{
+func tabCloseFinishedUpdate(tab *leapmuxv1.TabIdent, closeID string, outcome *leapmuxv1.TabCloseOutcome) *leapmuxv1.WorkerStateUpdate {
+	return &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_TabCloseFinished{
 			TabCloseFinished: &leapmuxv1.TabCloseFinished{Tab: tab, CloseId: closeID, Outcome: outcome},
 		},
 	}
 }
 
-// PublishSshHostsChanged broadcasts the complete list of SSH hosts supervised
-// by this Worker for owner. Callers serialize reads and publishes under
-// Service.sshPublishMu so overlapping status updates and deletes keep order.
 func (b *PrivateEventsBus) PublishSshHostsChanged(owner userid.UserID, hosts []*leapmuxv1.SshHost) {
-	b.publish(owner, sshHostsChangedEvent(hosts))
+	b.PublishState(owner, sshHostsChangedUpdate(hosts))
 }
 
-// sshHostsChangedEvent builds an SshHostsChanged event for live publishes and
-// WatchWorkerPrivateEvents bootstrap snapshots alike.
-func sshHostsChangedEvent(hosts []*leapmuxv1.SshHost) *leapmuxv1.WorkerPrivateEvent {
-	return &leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_SshHostsChanged{
+func sshHostsChangedUpdate(hosts []*leapmuxv1.SshHost) *leapmuxv1.WorkerStateUpdate {
+	return &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_SshHostsChanged{
 			SshHostsChanged: &leapmuxv1.SshHostsChanged{Hosts: hosts},
 		},
 	}
 }
 
-// PublishWorkerRenamed broadcasts a live WorkerRenamed event to owner's
-// subscribers when this Worker's display name changes.
-func (b *PrivateEventsBus) PublishWorkerRenamed(owner userid.UserID, name string) {
-	b.publish(owner, &leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_WorkerRenamed{
-			WorkerRenamed: &leapmuxv1.WorkerRenamed{Name: name},
+func (b *PrivateEventsBus) PublishUserNotificationCleared(owner userid.UserID, cleared *leapmuxv1.UserNotificationCleared) {
+	if cleared == nil {
+		return
+	}
+	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_UserNotificationCleared{
+			UserNotificationCleared: cleared,
 		},
 	})
 }
 
-// SnapshotAndSubscribe registers the subscriber under the bus mutex, takes the
-// snapshot after releasing it, then streams that snapshot before any live event.
-// This is the bootstrap-replay pattern the CRDT plan requires for
-// TabPayloadRegistered events: the worker registers the live subscriber, reads
-// the caller's `worker_tab_payloads` rows, and sends them as
-// `TabPayloadRegistered` events ahead of any live traffic.
-//
-// Register-then-snapshot, not snapshot-then-register: registering first means
-// concurrent changes enter the subscriber's queue or retire the subscription
-// on overflow. An event can appear in both the snapshot and the live stream.
-// The client applies these state updates by tab ID.
-//
-// Quake commands, notification events and tab reveals belong to the live
-// stream. Replaying them would change the client view on every reconnect.
-// TabStatusChanged and TabTunnelsChanged describe current state, which is why
-// the production snapshotFn replays each status that is set, and the list of
-// the open tab tunnel sessions.
-//
-// snapshotFn receives the owner and returns the events that precede the live
-// stream. The bus releases its mutex before calling it so the SQLite read can
-// proceed while publishers fill the live queue.
-//
-// An unminted owner is refused rather than registered under a blank key: it
-// would receive nothing (publish refuses the same id) while still holding a
-// buffered channel and a map entry for the life of the stream.
+// --- Typed Live Command Publishers ---
+
+func (b *PrivateEventsBus) PublishArtifactRevisionsChanged(owner userid.UserID, artifactID string) {
+	b.PublishCommand(owner, &leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_ArtifactRevisionsChanged{
+			ArtifactRevisionsChanged: &leapmuxv1.ArtifactRevisionsChanged{ArtifactId: artifactID},
+		},
+	})
+}
+
+func (b *PrivateEventsBus) PublishQuakePanelCommand(owner userid.UserID, workingDir string, action leapmuxv1.QuakePanelAction) {
+	b.PublishCommand(owner, &leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_QuakePanelCommand{
+			QuakePanelCommand: &leapmuxv1.QuakePanelCommand{
+				WorkingDir: workingDir,
+				Action:     action,
+			},
+		},
+	})
+}
+
+func (b *PrivateEventsBus) PublishTabRevealCommand(owner userid.UserID, tabType leapmuxv1.TabType, tabID string) {
+	b.PublishCommand(owner, &leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_TabRevealCommand{
+			TabRevealCommand: &leapmuxv1.TabRevealCommand{TabId: tabID, TabType: tabType},
+		},
+	})
+}
+
+func (b *PrivateEventsBus) PublishUserNotification(owner userid.UserID, note *leapmuxv1.UserNotification) {
+	if note == nil {
+		return
+	}
+	b.PublishCommand(owner, &leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_UserNotification{UserNotification: note},
+	})
+}
+
+func (b *PrivateEventsBus) PublishAgentTurnEnd(owner userid.UserID, agentID string) {
+	b.PublishCommand(owner, &leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_AgentTurnEnd{
+			AgentTurnEnd: &leapmuxv1.AgentTurnEndEvent{AgentId: agentID},
+		},
+	})
+}
+
+func (b *PrivateEventsBus) PublishAgentInputReplyChanged(owner userid.UserID, agentID string) {
+	b.PublishCommand(owner, &leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_AgentInputReplyChanged{
+			AgentInputReplyChanged: &leapmuxv1.AgentInputReplyEvent{AgentId: agentID},
+		},
+	})
+}
+
+func (b *PrivateEventsBus) PublishTerminalSignal(owner userid.UserID, signal *leapmuxv1.TerminalSignalEvent) {
+	if signal == nil {
+		return
+	}
+	b.PublishCommand(owner, &leapmuxv1.WorkerLiveCommand{
+		Command: &leapmuxv1.WorkerLiveCommand_TerminalSignal{TerminalSignal: signal},
+	})
+}
+
+// SnapshotAndSubscribe registers the subscriber in buffering mode under b.mu,
+// runs snapshotFn outside b.mu, streams snapshot state updates followed by
+// WorkerBootstrapComplete, then switches buffering off and streams coalesced
+// state updates and live commands in a single writer loop.
 func (b *PrivateEventsBus) SnapshotAndSubscribe(
 	ctx context.Context,
 	owner userid.UserID,
-	visible func(*leapmuxv1.WorkerPrivateEvent) bool,
-	snapshotFn func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent,
+	opts PrivateSubscribeOptions,
+	snapshotFn func(context.Context, userid.UserID) PrivateSnapshotResult,
 	sendFn func(context.Context, *leapmuxv1.WorkerPrivateEvent) error,
 ) error {
 	if owner.IsZero() {
@@ -344,27 +905,32 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 	subID := id.Generate()
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	sub := privateEventSubscriber{
-		events:  make(chan *leapmuxv1.WorkerPrivateEvent, b.bufSize),
-		ctx:     ctx,
-		cancel:  cancel,
-		visible: visible,
+	sub := &privateEventSubscriber{
+		clientID:     opts.ClientID,
+		domains:      opts.Domains,
+		agentIDs:     opts.AgentIDs,
+		terminalIDs:  opts.TerminalIDs,
+		ctx:          ctx,
+		cancel:       cancel,
+		visible:      opts.Visible,
+		buffering:    true,
+		pendingState: make(map[privateStateKey]pendingStateEntry),
+		notifyCh:     make(chan struct{}, 1),
 	}
 
 	b.mu.Lock()
-	// Re-checked HERE, under the lock, not before it. The pre-lock read this
-	// replaced could observe "open", lose the CPU, and resume after Stop had
-	// finished -- registering a subscriber nothing would ever wake.
 	if b.closed {
 		b.mu.Unlock()
 		return nil
 	}
 	byID, ok := b.subscribers[ownerKey]
 	if !ok {
-		byID = make(map[string]privateEventSubscriber)
+		byID = make(map[string]*privateEventSubscriber)
 		b.subscribers[ownerKey] = byID
 	}
 	byID[subID] = sub
+	snapshotRev := b.rev
+	snapshotAckedSeq := b.clientAckLocked(ownerKey, opts.ClientID)
 	b.mu.Unlock()
 
 	defer func() {
@@ -378,42 +944,145 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 		b.mu.Unlock()
 	}()
 
-	// Snapshot AFTER releasing the lock. The registration above is what makes
-	// that safe: every publication reaches the queue or retires this subscriber.
-	//
-	// It used to run under the WRITE lock, and the only production snapshotFn
-	// issues a SQLite query on a context with no deadline. Every publisher takes
-	// the read lock, so one subscriber's query stalled every other client's tab
-	// renames and file-tab events on that worker for its duration -- limited only
-	// by the connection pool, because SQLite waits for a lock without a
-	// practical limit (`sqlitedb.Open`). The sibling decision in
-	// crdt.Manager backgrounds an analogous DB lookup for exactly this reason.
-	var snapshot []*leapmuxv1.WorkerPrivateEvent
+	var snap PrivateSnapshotResult
 	if snapshotFn != nil {
-		snapshot = snapshotFn(ctx, owner)
+		snap = snapshotFn(ctx, owner)
 	}
 
-	for _, evt := range snapshot {
+	for _, update := range snap.Updates {
 		if ctx.Err() != nil {
 			break
 		}
-		if visible != nil && !visible(evt) {
+		key, ok := classifyWorkerStateUpdate(update)
+		if !ok {
 			continue
+		}
+		if !sub.matchesStateUpdate(key.domain, update) {
+			continue
+		}
+		evt := &leapmuxv1.WorkerPrivateEvent{
+			Rev:            snapshotRev,
+			AckedClientSeq: snapshotAckedSeq,
+			Payload:        &leapmuxv1.WorkerPrivateEvent_StateUpdate{StateUpdate: update},
 		}
 		if err := sendFn(ctx, evt); err != nil && ctx.Err() == nil {
 			return err
 		}
 	}
 
+	if ctx.Err() == nil {
+		bootEvt := &leapmuxv1.WorkerPrivateEvent{
+			Rev:            snapshotRev,
+			AckedClientSeq: snapshotAckedSeq,
+			Payload: &leapmuxv1.WorkerPrivateEvent_StateUpdate{
+				StateUpdate: &leapmuxv1.WorkerStateUpdate{
+					Update: &leapmuxv1.WorkerStateUpdate_BootstrapComplete{
+						BootstrapComplete: &leapmuxv1.WorkerBootstrapComplete{
+							WorkerBootId: b.workerBootID,
+						},
+					},
+				},
+			},
+		}
+		if err := sendFn(ctx, bootEvt); err != nil && ctx.Err() == nil {
+			return err
+		}
+	}
+
+	// Switch buffering off and discard only state updates already reflected in
+	// the domain snapshots AND carrying no newer client_seq ack than the
+	// bootstrap frame reported.
+	sub.mu.Lock()
+	for key, entry := range sub.pendingState {
+		snapVer := snap.Versions[key]
+		if entry.entityVer != 0 && entry.entityVer <= snapVer && entry.ackedSeq <= snapshotAckedSeq {
+			delete(sub.pendingState, key)
+		}
+	}
+	sub.buffering = false
+	if len(sub.pendingState) > 0 || len(sub.cmdRing) > 0 {
+		sub.signalLocked()
+	}
+	sub.mu.Unlock()
+
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
-		case evt := <-sub.events:
+		case <-sub.notifyCh:
 			if ctx.Err() != nil {
 				break
 			}
-			if err := sendFn(ctx, evt); err != nil && ctx.Err() == nil {
-				return err
+			var stateBatch []pendingStateEntry
+			var cmdBatch []*leapmuxv1.WorkerLiveCommand
+			// Acquire b.mu.RLock before sub.mu.Lock (matching PublishStateWithVersion
+			// and PublishCommand lock order) so curRev/curAck are read atomically
+			// with the drained batches and never advance ahead of an undrained state
+			// update.
+			b.mu.RLock()
+			sub.mu.Lock()
+			if len(sub.pendingState) > 0 {
+				stateBatch = make([]pendingStateEntry, 0, len(sub.pendingState))
+				for k, entry := range sub.pendingState {
+					stateBatch = append(stateBatch, entry)
+					delete(sub.pendingState, k)
+				}
+			}
+			if len(sub.cmdRing) > 0 {
+				cmdBatch = sub.cmdRing
+				sub.cmdRing = nil
+			}
+			curRev := b.rev
+			curAck := b.clientAckLocked(ownerKey, opts.ClientID)
+			sub.mu.Unlock()
+			b.mu.RUnlock()
+
+			if len(stateBatch) > 1 {
+				sort.Slice(stateBatch, func(i, j int) bool {
+					return stateBatch[i].rev < stateBatch[j].rev
+				})
+			}
+
+			// Cap each state frame's acked_client_seq below any unsettled
+			// clientSeq belonging to a later frame in stateBatch (which can
+			// happen if a coalesced overwrite moved an earlier seq to a higher rev).
+			frameAcks := make([]uint64, len(stateBatch))
+			var suffixMinSeq uint64
+			for i := len(stateBatch) - 1; i >= 0; i-- {
+				ack := stateBatch[i].ackedSeq
+				if suffixMinSeq > 0 && ack >= suffixMinSeq {
+					ack = suffixMinSeq - 1
+				}
+				frameAcks[i] = ack
+				if s := stateBatch[i].minClientSeq; s > 0 && (suffixMinSeq == 0 || s < suffixMinSeq) {
+					suffixMinSeq = s
+				}
+			}
+
+			for i, entry := range stateBatch {
+				if ctx.Err() != nil {
+					break
+				}
+				evt := &leapmuxv1.WorkerPrivateEvent{
+					Rev:            entry.rev,
+					AckedClientSeq: frameAcks[i],
+					Payload:        &leapmuxv1.WorkerPrivateEvent_StateUpdate{StateUpdate: entry.update},
+				}
+				if err := sendFn(ctx, evt); err != nil && ctx.Err() == nil {
+					return err
+				}
+			}
+			for _, cmd := range cmdBatch {
+				if ctx.Err() != nil {
+					break
+				}
+				evt := &leapmuxv1.WorkerPrivateEvent{
+					Rev:            curRev,
+					AckedClientSeq: curAck,
+					Payload:        &leapmuxv1.WorkerPrivateEvent_Command{Command: cmd},
+				}
+				if err := sendFn(ctx, evt); err != nil && ctx.Err() == nil {
+					return err
+				}
 			}
 		}
 	}

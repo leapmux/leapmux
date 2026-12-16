@@ -1,37 +1,29 @@
 /** Each agent-event handler receives explicit stores and runs independently of the connection hook. */
-import type { AgentActivityState, AgentChatMessage, AgentControlRequest, AgentStatusChange, AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentChatMessage, AgentStatusChange, AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentOptionGroupsChanged } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
-import type { AgentSettledEventDetail } from '~/lib/agentSettledEvent'
 import type { ParsedMessageContent } from '~/lib/messageParser'
 import type { RateLimitInfo, RateLimitUpdate } from '~/models/agentSession'
-import type { AgentActivityStore } from '~/stores/agentActivity.store'
 import type { createAgentSessionStore, LiveGenerationProgress, LiveModelAPIRetry, SessionMetadataDelivery } from '~/stores/agentSession.store'
 import type { createChatStore } from '~/stores/chat.store'
 import type { GoalProgress } from '~/stores/chatGoal'
 import type { ToolProgressRetry, ToolProgressUpdate } from '~/stores/chatToolProgress'
 import type { createControlStore } from '~/stores/control.store'
-import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { AgentTab, TabAttentionKind } from '~/stores/tab.types'
-import type { LiveWrite, TabMetadataStore } from '~/stores/tabMetadata.store'
+import type { AgentTab } from '~/stores/tab.types'
+import type { TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { workspaceArtifactDiscovery } from '~/components/artifacts/artifactDiscovery'
 import { classifyAgentMessage } from '~/components/chat/messageClassifier'
-import { controlPayloadIsObject } from '~/components/chat/model/controlPrompt'
-import { controlEditorRoleFromWire, controlPayloadFaultFromWire, controlPromptFromWire } from '~/components/chat/model/controlPromptWire'
 import { compactionContextTokens } from '~/components/chat/notificationEntries'
 import { providerFor, resolvedSpanRole, resolveMessageForRendering } from '~/components/chat/providers/registry'
 import { prepareMessage } from '~/components/chat/rowPreparation'
 import { mergeStableOptionGroupRefs, OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { COMPACTION_FIELD, GOAL_PROGRESS_FIELD, MODEL_API_RETRY_FIELD, MODEL_API_RETRY_PHASE, PROMPT_SUGGESTION_FIELD, RATE_LIMIT_FIELD, RATE_LIMIT_UPDATE_FIELD, RATE_LIMIT_UPDATE_MODE, RUNNING_TOOL_FIELD, RUNNING_TOOL_RETRY_FIELD, SESSION_INFO_KEY, TURN_RETRY_OFFER_FIELD } from '~/generated/contracts/session-info'
 import { NOTIFICATION_TYPE } from '~/generated/contracts/worker-vocab'
-import { AgentStatus, ControlResponseState, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
+import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
-import { isTabOnScreen } from '~/hooks/watchPlan'
-import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
 import { assignDefined, isObject, pickBoolean, pickCounter, pickNumber, pickString } from '~/lib/jsonPick'
-import { createLogger } from '~/lib/logger'
 import { extractContextUsage, extractPlanFilePath, extractPlanUpdated, extractResultMetadata, extractSettingsChanges, getInnerMessage, normalizeContextUsage, parseMessageContent } from '~/lib/messageParser'
 import { messageSpanIdentity } from '~/lib/messageSpan'
 import { parseCalendarResetDate } from '~/lib/rateLimitUtils'
@@ -39,14 +31,7 @@ import { emitSettingsChanged } from '~/lib/settingsChangedEvent'
 import { updateSettingsLabelCache } from '~/lib/settingsLabelCache'
 import { compactionContextUsage } from '~/stores/agentSession.store'
 import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
-import { migrateErrorHintFromForResolvedRepo, upsertRepoGitFromProtoStatus } from '~/stores/repoGit'
 import { deriveOptionGroupTabFields, tabKey } from '~/stores/tab.helpers'
-import { recordTabAttentionEvent } from '~/stores/tabMetadata.store'
-
-const log = createLogger('agentEvents')
-
-/** Shared by control-request decoding. */
-const TEXT_DECODER = new TextDecoder()
 
 /**
  * Translate the neutral snake_case rate-limit payload into camelCase RateLimitInfo values.
@@ -760,53 +745,47 @@ export function resolveSettingsTabFields(
 }
 
 /**
- * Build one tab update for a statusChange event.
- * Include status and native session ID only when the event supplies a non-UNSPECIFIED status.
- * This prevents a git-only update from replacing valid state with protobuf defaults.
- * Apply startup transitions and the previously reconciled settings fields. Include the reported repository identity also.
- *
- * The caller writes this complete update once.
- * tabMetadata.patch suppresses unchanged object values at the shared write boundary.
- * This pure helper requires no previous tab or per-producer equality checks.
+ * Apply an OptionGroupsChanged frame from FULL WatchEvents to the agent tab:
+ * - Prime the settings label cache when the agent's provider is known.
+ * - Reconcile optionGroups and optionValues through resolveSettingsTabFields so
+ *   in-flight per-axis edits keep their optimistic values.
+ * - Mirror permissionPresets and pendingPermissionPreset onto tabMetadata.
+ * - Record a live catalog write epoch when optionGroups are present so a
+ *   concurrent ListAgents reply cannot overwrite newer live groups.
+ * - Stop the aggregate settings spinner when this agent has no pending change.
  */
-export function buildAgentStatusTabUpdate(
-  sc: AgentStatusChange,
-  hasStatus: boolean,
-  settingsFields: Partial<AgentTab>,
-): Partial<AgentTab> {
-  return {
-    ...(hasStatus
-      ? { agentStatus: sc.status, agentSessionId: sc.agentSessionId, resumeHandle: sc.resumeHandle }
-      : sc.resumeHandle
-        ? { resumeHandle: sc.resumeHandle }
-        : {}),
-    // A full status always states the queue-head dispatch. A sparse event
-    // leaves the field UNSPECIFIED, which means no update.
-    ...(hasStatus
-      ? { queuedInputDispatch: sc.queuedInputDispatch }
-      : {}),
-    // Set the server's startup error on STARTUP_FAILED and clear it on ACTIVE.
-    // Other status values retain the existing error.
-    ...(sc.status === AgentStatus.STARTUP_FAILED
-      ? { startupError: sc.startupError }
-      : {}),
-    ...(sc.status === AgentStatus.ACTIVE
-      ? { startupError: '' }
-      : {}),
-    // Show the startup phase and any pending prompt while the status is STARTING.
-    // Clear both on another explicit status. Retain them when the event supplies no status.
-    ...(sc.status === AgentStatus.STARTING
-      ? { startupMessage: sc.startupMessage, startupPrompt: sc.startupPrompt ?? null }
-      : hasStatus
-        ? { startupMessage: '', startupPrompt: null }
-        : {}),
-    // Include the confirmed catalog and the current values after pending-axis suppression.
+export function handleAgentOptionGroupsChanged(
+  agentId: string,
+  ev: AgentOptionGroupsChanged,
+  stores: Pick<AgentMessageStores, 'view' | 'metadata'>,
+  settingsLoading: ReturnType<typeof createLoadingSignal>,
+): void {
+  const { view, metadata } = stores
+  const prev = view.getAgentTab(agentId)
+  const prevMeta = metadata.get(agentId)
+  const hasOptionGroups = ev.optionGroups.length > 0
+  const hasPermissionPresets = ev.permissionPresets.length > 0
+  const hasPendingPresetChange = ev.pendingPermissionPreset !== undefined || prevMeta?.pendingPermissionPreset != null
+  if (!hasOptionGroups && !hasPermissionPresets && !hasPendingPresetChange)
+    return
+  if (hasOptionGroups && prev?.agentProvider !== undefined)
+    updateSettingsLabelCache(prev.agentProvider, ev.optionGroups)
+  const pendingSettings = settingsLoading.isPending(agentId)
+  const settingsFields = resolveSettingsTabFields(prev, ev.optionGroups, settingsLoading.pendingAxes(agentId))
+  const update: Partial<TabMetadata> = {
     ...settingsFields,
-    // The tab stores repository identity. repoGitStore stores the complete git state.
-    ...(sc.gitStatus?.toplevel
-      ? { gitToplevel: sc.gitStatus.toplevel }
+    ...(hasPermissionPresets
+      ? {
+          permissionPresets: [...ev.permissionPresets],
+        }
       : {}),
+    pendingPermissionPreset: ev.pendingPermissionPreset ?? null,
   }
+  metadata.patchLive(agentId, update, hasOptionGroups
+    ? ['catalog']
+    : [])
+  if (!pendingSettings)
+    settingsLoading.stop()
 }
 
 function statusMetadataDelivery(catchUpPhase: CatchUpPhase, replayId: bigint): SessionMetadataDelivery {
@@ -818,7 +797,7 @@ function statusMetadataDelivery(catchUpPhase: CatchUpPhase, replayId: bigint): S
 /** Clear live turn state and unanswered prompts. Keep delivered responses until recording finishes. */
 export function handleAgentInactive(
   agentId: string,
-  sc: AgentStatusChange,
+  _sc: AgentStatusChange,
   catchUpPhase: CatchUpPhase,
   // Reuse the message stores and add the control store that this handler requires.
   stores: AgentMessageStores & { controlStore: ReturnType<typeof createControlStore> },
@@ -828,296 +807,4 @@ export function handleAgentInactive(
   stores.chatStore.clearLiveCompaction(agentId)
   stores.agentSessionStore.clearModelAPIRetry(agentId, statusMetadataDelivery(catchUpPhase, replayId))
   clearPerTurnLiveState(agentId, stores)
-  // A process exit changes the worker's activity state. handleAgentSettled owns the resulting alert.
-  // An INACTIVE status does not establish a turn boundary.
-  // onTurnEndRefresh owns the git and directory-tree refresh after a turn ends.
-}
-
-/** Apply a request or response-state snapshot. Replay retains recoverable responses without a new notification. */
-export function handleControlRequest(
-  agentId: string,
-  cr: AgentControlRequest,
-  catchUpPhase: CatchUpPhase,
-  stores: AgentMessageStores & { controlStore: ReturnType<typeof createControlStore> },
-): void {
-  const { view, controlStore } = stores
-  if (cr.responseState === ControlResponseState.COMPLETED || cr.responseState === ControlResponseState.CANCELED) {
-    controlStore.cancelRequest(agentId, cr)
-    return
-  }
-  // A saved response can still need local recording after its provider stops,
-  // and a non-blocking question belongs to the conversation: a reader who
-  // returns later must still find it. A blocking request of an inactive agent
-  // with no saved response is dropped: its provider no longer waits.
-  const agentEntry = view.getAgentTab(agentId)
-  const hasSavedResponse = cr.responseState === ControlResponseState.DELIVERED
-    || cr.responseState === ControlResponseState.PENDING || cr.responseState === ControlResponseState.UNCERTAIN
-  if (catchUpPhase !== 'live' && agentEntry?.agentStatus === AgentStatus.INACTIVE && !hasSavedResponse && !cr.nonBlocking)
-    return
-  // Retain an unreadable control request because the provider still waits for its answer.
-  // The view must show these items:
-  // - The request.
-  // - Its failure reason, which the Worker states in the prompt.
-  // - The Stop control.
-  // The decoded payload is the instance's fingerprint (`addRequest`) and the banner's raw
-  // copy. A payload that is no JSON object decodes to an empty object, and the original
-  // bytes stay. An unrecognized request is still a JSON object, so it decodes as it stands.
-  const payloadFault = controlPayloadFaultFromWire(cr.prompt)
-  let payload: Record<string, unknown> = {}
-  if (controlPayloadIsObject(payloadFault)) {
-    try {
-      payload = JSON.parse(TEXT_DECODER.decode(cr.payload)) as Record<string, unknown>
-    }
-    catch (err) {
-      log.warn('Keeping a control request whose payload the Worker read but the browser cannot decode', { agentId, requestId: cr.requestId, err })
-    }
-  }
-  controlStore.addRequest(agentId, {
-    requestId: cr.requestId,
-    agentId,
-    agentSessionId: cr.agentSessionId,
-    prompt: controlPromptFromWire(cr.prompt),
-    editorRole: controlEditorRoleFromWire(cr.prompt),
-    payload,
-    ...(payloadFault
-      ? { payloadFault }
-      : {}),
-    originalPayload: cr.payload,
-    agentProvider: cr.agentProvider,
-    claimToken: cr.claimToken,
-    sourceSeq: cr.sourceSeq,
-    responseState: cr.responseState,
-    ...(cr.nonBlocking
-      ? { nonBlocking: true }
-      : {}),
-  })
-  if (catchUpPhase === 'live') {
-    // Set the hidden tab's badge when its agent needs an answer.
-    // Use the same tile visibility rule as FULL watch mode.
-    badgeOffScreenAgentTab(agentId, stores, 'input')
-    // A control request can change WORKING to WAITING_FOR_USER.
-    // handleAgentSettled plays that alert once.
-    // onTurnEndRefresh refreshes git and the directory tree after the turn ends.
-    // Let the activity handler send the alert. Let the turn-end handler request the refresh.
-  }
-}
-
-/**
- * Require an existing agent tab in the active workspace and its tile's selected key.
- * A mounted tab can remain hidden behind another tab in the same tile.
- */
-export function isAgentTabOnScreen(
-  agentId: string,
-  view: Pick<TabView, 'getAgentTab'>,
-  selection: TabSelectionStore,
-  getActiveWorkspaceId: () => string | null,
-  isTileCoveredByDraft?: (tileId: string) => boolean,
-): boolean {
-  return isTabOnScreen(
-    view.getAgentTab(agentId),
-    getActiveWorkspaceId(),
-    tileId => (isTileCoveredByDraft?.(tileId)
-      ? null
-      : selection.activeKeyForTile(tileId)),
-  )
-}
-
-function badgeOffScreenAgentTab(
-  agentId: string,
-  stores: Pick<AgentMessageStores, 'metadata' | 'selection' | 'getActiveWorkspaceId' | 'view' | 'isTileCoveredByDraft'>,
-  attentionKind: TabAttentionKind,
-): void {
-  if (!isAgentTabOnScreen(agentId, stores.view, stores.selection, stores.getActiveWorkspaceId, stores.isTileCoveredByDraft)) {
-    recordTabAttentionEvent(stores.metadata, agentId, {
-      kind: attentionKind,
-      at: Date.now(),
-    })
-  }
-}
-
-/**
- * Apply the Worker's activity state and notify on its settled transition.
- * The store detects the transition before the sound callback runs.
- * Initial and repeated idle reports create no notification.
- * A live transition still notifies during replay.
- * CatchUpStart supplies the replay baseline through AgentActivityStore.seedPublished.
- * Report the browser receipt after the synchronous sound callback returns.
- */
-export function handleActivityChanged(
-  agentId: string,
-  // The proto message supplies an optional numToolUses field.
-  value: { state: AgentActivityState, numToolUses?: number | undefined, settleCause?: AgentSettleCause | undefined },
-  stores: Pick<AgentMessageStores, 'metadata' | 'selection' | 'getActiveWorkspaceId' | 'view'> & {
-    agentActivityStore: AgentActivityStore
-    onAgentSettled?: (agentId: string, numToolUses?: number) => void
-    canNotifyOnCompletion?: ((agentId: string) => boolean) | undefined
-  },
-): void {
-  if (!stores.agentActivityStore.apply(agentId, value.state))
-    return
-  handleAgentSettled(agentId, value.numToolUses, stores, value.settleCause)
-  const detail: AgentSettledEventDetail = {
-    agentId,
-    state: value.state,
-    ...(value.numToolUses === undefined
-      ? {}
-      : { numToolUses: value.numToolUses }),
-  }
-  window.dispatchEvent(new CustomEvent(AGENT_SETTLED_EVENT, { detail }))
-}
-
-/**
- * Set the hidden tab's badge and invoke the activity alert after the worker reports that the agent settled.
- * A turn can end while a subagent still runs, so a turn-end event alone must not trigger this alert.
- * A prompt or process exit can produce a transition out of WORKING.
- *
- * numToolUses identifies the completed turn's tool count when the provider supplies it.
- * An absent count permits an alert.
- * A prompt or process exit can omit the count. A provider can also omit it.
- * An explicit zero lets the sound callback suppress an alert for a turn with no tool use.
- *
- * The caller reaches this handler only after a live activity transition, including while replay occurs.
- * CatchUpStart supplies the replay baseline through AgentActivityStore.seedPublished without an alert.
- */
-export function handleAgentSettled(
-  agentId: string,
-  numToolUses: number | undefined,
-  stores: Pick<AgentMessageStores, 'metadata' | 'selection' | 'getActiveWorkspaceId' | 'view' | 'isTileCoveredByDraft'> & {
-    onAgentSettled?: (agentId: string, numToolUses?: number) => void
-    canNotifyOnCompletion?: ((agentId: string) => boolean) | undefined
-  },
-  cause: AgentSettleCause = AgentSettleCause.UNSPECIFIED,
-): void {
-  const tab = stores.view.getAgentTab(agentId)
-  if (!tab)
-    return
-  const attention = cause === AgentSettleCause.INPUT_REQUIRED || cause === AgentSettleCause.PROCESS_EXIT
-  if (attention) {
-    badgeOffScreenAgentTab(
-      agentId,
-      stores,
-      cause === AgentSettleCause.PROCESS_EXIT
-        ? 'exit'
-        : 'input',
-    )
-  }
-  const canNotify = stores.canNotifyOnCompletion?.(agentId) ?? (tab.parentTabId === '')
-  if (!canNotify)
-    return
-  if (!attention && !isAgentTabOnScreen(agentId, stores.view, stores.selection, stores.getActiveWorkspaceId, stores.isTileCoveredByDraft)) {
-    recordTabAttentionEvent(stores.metadata, agentId, {
-      kind: 'completed',
-      at: Date.now(),
-    })
-  }
-  stores.onAgentSettled?.(agentId, numToolUses)
-}
-
-/**
- * Apply the worker's status snapshot to the agent tab:
- * - Reconcile the confirmed settings catalog and pending optimistic values.
- * - Apply one consolidated metadata update.
- * - Stop the settings spinner when this agent has no pending change.
- * - Clear live turn state after INACTIVE status.
- *
- * An explicit status reports the worker online, because only a live worker
- * sends one.
- * Ignore an event that supplies none of these fields:
- * - An explicit status.
- * - Git data.
- * - Settings groups.
- * The worker owns the durable input queue and dispatches its queued input when the provider becomes ready.
- */
-export function handleAgentStatusChange(
-  agentId: string,
-  sc: AgentStatusChange,
-  catchUpPhase: CatchUpPhase,
-  stores: AgentMessageStores & { controlStore: ReturnType<typeof createControlStore>, repoGitStore: ReturnType<typeof createRepoGitStore> },
-  settingsLoading: ReturnType<typeof createLoadingSignal>,
-  /** Report the agent's worker online. Takes no argument: a status never reports a worker offline. */
-  markWorkerOnline: () => void,
-  streamWorkerId = '',
-  replayId = 0n,
-): void {
-  const hasStatus = sc.status !== AgentStatus.UNSPECIFIED
-  // Only a live worker sends a status, so an explicit one reports it online.
-  // A sparse event (a git refresh, a catalog confirmation) leaves the online
-  // state alone, as it leaves the other fields it does not carry.
-  if (hasStatus)
-    markWorkerOnline()
-
-  // Skip an event that supplies none of these fields:
-  // - An explicit status.
-  // - A relocated resume handle.
-  // - Git data.
-  // - Settings groups.
-  // Continuous reconcileLaggingTails handles catch-up independently.
-  // An empty status event must not allocate an update or notify reactive readers.
-  const hasPayload = hasStatus || !!sc.resumeHandle || sc.gitStatus !== undefined || sc.optionGroups.length > 0
-  if (!hasPayload)
-    return
-
-  // Stop the aggregate settings spinner only when this agent has no pending change.
-  // The separate pendingAxes set protects optimistic values for each axis.
-  const pendingSettings = settingsLoading.isPending(agentId)
-  const previousSessionId = stores.view.getAgentTab(agentId)?.agentSessionId
-  // The FULL replay already opened a fresh retry receipt. Its session info
-  // precedes the status that confirms the same native lifetime.
-  if (catchUpPhase === 'live' && hasStatus && sc.status !== AgentStatus.INACTIVE && sc.agentSessionId
-    && previousSessionId && previousSessionId !== sc.agentSessionId) {
-    stores.agentSessionStore.clearModelAPIRetry(agentId, statusMetadataDelivery(catchUpPhase, replayId))
-  }
-  applyAgentStatusTabUpdate(agentId, sc, stores, settingsLoading, streamWorkerId)
-  if (
-    catchUpPhase === 'live'
-    && sc.status === AgentStatus.STARTING
-    && sc.startupPrompt !== undefined
-  ) {
-    badgeOffScreenAgentTab(agentId, stores, 'input')
-  }
-  if (catchUpPhase === 'live' && sc.status === AgentStatus.STARTUP_FAILED)
-    badgeOffScreenAgentTab(agentId, stores, 'error')
-  if (!pendingSettings)
-    settingsLoading.stop()
-  if (sc.status === AgentStatus.INACTIVE)
-    handleAgentInactive(agentId, sc, catchUpPhase, stores, replayId)
-}
-
-/**
- * Apply the status event's settings and repository data.
- * Apply its tab fields in the same metadata update.
- */
-function applyAgentStatusTabUpdate(
-  agentId: string,
-  sc: AgentStatusChange,
-  stores: Pick<AgentMessageStores, 'chatStore' | 'view' | 'metadata'> & { repoGitStore: ReturnType<typeof createRepoGitStore> },
-  settingsLoading: ReturnType<typeof createLoadingSignal>,
-  streamWorkerId = '',
-): void {
-  const { view, metadata, repoGitStore } = stores
-  const prev = view.getAgentTab(agentId)
-  if (sc.optionGroups.length > 0)
-    updateSettingsLabelCache(sc.agentProvider, sc.optionGroups)
-  const workerId = prev?.workerId || streamWorkerId || ''
-  const migrateHint = prev
-    ? migrateErrorHintFromForResolvedRepo(workerId, prev, sc.gitStatus)
-    : undefined
-  upsertRepoGitFromProtoStatus(repoGitStore, workerId, sc.gitStatus, migrateHint !== undefined
-    ? { migrateErrorHintFrom: migrateHint }
-    : {})
-  const settingsFields = resolveSettingsTabFields(prev, sc.optionGroups, settingsLoading.pendingAxes(agentId))
-  // Write the consolidated tab update once.
-  // Record live status and catalog writes in their respective epochs.
-  // A pending ListAgents response then cannot replace the newer live fields.
-  // See TabMetadataStore.liveStatusEpoch and TabMetadataStore.liveCatalogEpoch.
-  const hasStatus = sc.status !== AgentStatus.UNSPECIFIED
-  const update = buildAgentStatusTabUpdate(sc, hasStatus, settingsFields)
-  const writes: LiveWrite[] = []
-  if (hasStatus)
-    writes.push('status')
-  if (sc.optionGroups.length > 0)
-    writes.push('catalog')
-  if (sc.gitStatus !== undefined)
-    writes.push('git')
-  metadata.patchLive(agentId, update, writes)
 }

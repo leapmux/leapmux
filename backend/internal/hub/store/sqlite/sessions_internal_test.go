@@ -32,9 +32,10 @@ func seedFractionalSession(t *testing.T, st store.Store, expiresAt time.Time) (s
 	user := storetest.SeedUser(t, st, "fractional-session-user")
 	sessionID := id.Generate()
 	require.NoError(t, st.Sessions().Create(context.Background(), store.CreateSessionParams{SecretHash: storetest.FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-		ID:        sessionID,
-		UserID:    userid.MustNew(user.ID),
-		ExpiresAt: expiresAt,
+		ID:           sessionID,
+		UserID:       userid.MustNew(user.ID),
+		LastActiveAt: time.Now().UTC(),
+		ExpiresAt:    expiresAt,
 	}))
 	return sessionID, user.ID
 }
@@ -103,9 +104,10 @@ func TestListAllActiveSessionsPreservesFractionalCursorPrecision(t *testing.T) {
 	const tieBelowID, tieCursorID = "tie-a", "tie-b"
 	for _, sessID := range []string{tieBelowID, tieCursorID} {
 		require.NoError(t, st.Sessions().Create(context.Background(), store.CreateSessionParams{SecretHash: storetest.FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-			ID:        sessID,
-			UserID:    userid.MustNew(userID),
-			ExpiresAt: time.Now().Add(time.Hour),
+			ID:           sessID,
+			UserID:       userid.MustNew(userID),
+			LastActiveAt: time.Now().UTC(),
+			ExpiresAt:    time.Now().Add(time.Hour),
 		}))
 	}
 
@@ -149,9 +151,10 @@ func TestCreateUserSessionStoresExpiresAtCanonical(t *testing.T) {
 	expiresAt := time.Date(2026, 7, 20, 12, 34, 56, 789_456_789, time.UTC)
 	sessionID := id.Generate()
 	require.NoError(t, st.Sessions().Create(context.Background(), store.CreateSessionParams{SecretHash: storetest.FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-		ID:        sessionID,
-		UserID:    userid.MustNew(user.ID),
-		ExpiresAt: expiresAt,
+		ID:           sessionID,
+		UserID:       userid.MustNew(user.ID),
+		LastActiveAt: time.Now().UTC(),
+		ExpiresAt:    expiresAt,
 	}))
 
 	// CAST strips the DATETIME decltype so modernc returns expires_at's stored
@@ -276,9 +279,10 @@ func TestKeysetCursorTrailingZeroMillisecondTie(t *testing.T) {
 	mk := func() string {
 		sessionID := id.Generate()
 		require.NoError(t, st.Sessions().Create(context.Background(), store.CreateSessionParams{SecretHash: storetest.FixtureSecretHash("ssssssssssssssssssssssssssssssssssssssssssssssss"),
-			ID:        sessionID,
-			UserID:    userid.MustNew(user.ID),
-			ExpiresAt: time.Now().Add(time.Hour),
+			ID:           sessionID,
+			UserID:       userid.MustNew(user.ID),
+			LastActiveAt: time.Now().UTC(),
+			ExpiresAt:    time.Now().Add(time.Hour),
 		}))
 		return sessionID
 	}

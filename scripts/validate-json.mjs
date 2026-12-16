@@ -18,12 +18,6 @@ export const RULES = [
   // Each cross-language contract requires a sibling schema.
   { include: 'contracts/*.json' },
   // Both language suites use these conformance fixtures.
-  // The two CRDT corpora share one schema because they have the same shape.
-  // One corpus is maintained manually. A generator writes the other.
-  {
-    include: 'testdata/crdt_projection_{conformance,corpus}.json',
-    schema: 'testdata/crdt_projection.schema.json',
-  },
   { include: 'testdata/*.json' },
   // Backend packages keep their local test fixtures beside their tests.
   { include: 'backend/**/testdata/*.json' },

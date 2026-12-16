@@ -82,6 +82,33 @@ describe('createTurnEndRefreshGate', () => {
 
       expect(refresh).toHaveBeenCalledTimes(1)
     })
+
+    it('drops a turn end from an agent outside the active workspace even on the same worker', () => {
+      const { gate, refresh } = makeGate({
+        isAgentInActiveWorkspace: id => id === 'a-active',
+      })
+      gate.notify('a-bg')
+      vi.advanceTimersByTime(TURN_END_REFRESH_WINDOW_MS * 2)
+      expect(refresh).not.toHaveBeenCalled()
+
+      gate.notify('a-active')
+      expect(refresh).toHaveBeenCalledTimes(1)
+    })
+
+    it('drops the trailing refresh when the user switches away from the agent\'s workspace', () => {
+      let activeWorkspace = 'ws-1'
+      const workspaceByAgent: Record<string, string> = { 'a-1': 'ws-1', 'a-2': 'ws-1' }
+      const { gate, refresh } = makeGate({
+        isAgentInActiveWorkspace: id => workspaceByAgent[id] === activeWorkspace,
+      })
+      gate.notify('a-1')
+      gate.notify('a-2')
+      expect(refresh).toHaveBeenCalledTimes(1)
+
+      activeWorkspace = 'ws-2'
+      vi.advanceTimersByTime(TURN_END_REFRESH_WINDOW_MS)
+      expect(refresh).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe('the trailing edge asks again', () => {

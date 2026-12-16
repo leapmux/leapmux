@@ -32,13 +32,12 @@ import (
 	"github.com/leapmux/leapmux/tunnel"
 )
 
-// feedHarness runs one workerFeed against a fakeWatchTransport.
+// feedHarness runs one workerFeed against a fakeEventsPrivateTransport.
 type feedHarness struct {
 	t     *testing.T
 	ctx   context.Context
 	clock *quartz.Mock
-	watch *fakeWatchTransport
-	reads *agentReads
+	priv  *fakeEventsPrivateTransport
 	feed  *workerFeed
 	out   chan feedOutput
 	// openErrs fails the next opens of the transport, one error each.
@@ -46,7 +45,7 @@ type feedHarness struct {
 	openErrs []error
 }
 
-func startFeedHarness(t *testing.T, interest watchInterest, beforeStart func(clock *quartz.Mock)) *feedHarness {
+func startFeedHarness(t *testing.T, filter streamevents.PrivateStreamFilter, configure func(*feedHarness)) *feedHarness {
 	t.Helper()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	var wg sync.WaitGroup
@@ -55,12 +54,18 @@ func startFeedHarness(t *testing.T, interest watchInterest, beforeStart func(clo
 		cancel()
 		wg.Wait()
 	})
-	h := &feedHarness{t: t, ctx: ctx, clock: testutil.NewQuartzMock(t), watch: newFakeWatchTransport(), reads: newAgentReads(), out: make(chan feedOutput, 64)}
-	if beforeStart != nil {
-		beforeStart(h.clock)
+	h := &feedHarness{
+		t:     t,
+		ctx:   ctx,
+		clock: testutil.NewQuartzMock(t),
+		priv:  newFakeEventsPrivateTransport(),
+		out:   make(chan feedOutput, 64),
+	}
+	if configure != nil {
+		configure(h)
 	}
 	h.feed = newWorkerFeed("worker-A", workerFeedSource{
-		openTransport: func(context.Context) (streamevents.Transport, func(), error) {
+		openTransport: func(context.Context) (streamevents.PrivateTransport, func(), error) {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			if len(h.openErrs) > 0 {
@@ -68,12 +73,11 @@ func startFeedHarness(t *testing.T, interest watchInterest, beforeStart func(clo
 				h.openErrs = h.openErrs[1:]
 				return nil, nil, err
 			}
-			return h.watch, func() {}, nil
+			return h.priv, func() {}, nil
 		},
-		readAgents: h.reads.read,
-		clock:      h.clock,
+		filter: filter,
+		clock:  h.clock,
 	}, h.out)
-	h.feed.setInterest(interest)
 	h.feed.start(ctx, &wg)
 	return h
 }
@@ -93,192 +97,136 @@ func (h *feedHarness) requireNoOutput() {
 	}
 }
 
-func (h *feedHarness) requireNoRead() {
-	h.t.Helper()
+// workerFeed forwards the upfront filter to WatchWorkerPrivateEvents, delivers
+// bootstrap state updates and live events in wire order, and emits
+// feedBootstrapComplete once per session.
+func TestWorkerFeed_DeliversBootstrapAndLiveEventsInWireOrder(t *testing.T) {
+	t.Parallel()
+	filter := streamevents.PrivateStreamFilter{
+		Domains: []leapmuxv1.WorkerStateDomain{
+			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS,
+			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS,
+		},
+		AgentIDs:    []string{"a-1"},
+		TerminalIDs: []string{"t-1"},
+	}
+	h := startFeedHarness(t, filter, nil)
+
+	started := h.next()
+	assert.Equal(t, feedSessionStarted, started.kind)
+	assert.Equal(t, 1, started.session)
+
+	req := receive(t, h.ctx, h.priv.opened)
+	assert.Equal(t, filter.Domains, req.GetDomains())
+	assert.Equal(t, []string{"a-1"}, req.GetAgentIds())
+	assert.Equal(t, []string{"t-1"}, req.GetTerminalIds())
+
+	h.priv.push(privateStateEvent(agentStateLevelUpdate("a-1", statusActive, working)))
+	h.priv.push(bootstrapCompleteEvent())
+	// A duplicate BootstrapComplete in the same session must not emit again.
+	h.priv.push(bootstrapCompleteEvent())
+	h.priv.push(agentStateLevelEvent(&leapmuxv1.AgentStateLevel{AgentId: "a-1", PublishedActivityState: idle}))
+	h.priv.push(terminalBellPrivateEvent("t-1"))
+
+	initial := h.next()
+	assert.Equal(t, feedEvent, initial.kind)
+	assert.Equal(t, 1, initial.session)
+	assert.Equal(t, working, initial.event.GetStateUpdate().GetAgentState().GetPublishedActivityState())
+
+	boot := h.next()
+	assert.Equal(t, feedBootstrapComplete, boot.kind)
+	assert.Equal(t, 1, boot.session)
+
+	change := h.next()
+	assert.Equal(t, feedEvent, change.kind)
+	assert.Equal(t, idle, change.event.GetStateUpdate().GetAgentState().GetPublishedActivityState())
+
+	bell := h.next()
+	assert.Equal(t, feedEvent, bell.kind)
+	assert.NotNil(t, bell.event.GetCommand().GetTerminalSignal().GetBell())
+	h.requireNoOutput()
+}
+
+// A Worker that does not deliver BootstrapComplete before watchBootstrapTimeout
+// emits feedDown while keeping the stream open so a late BootstrapComplete
+// still brings the feed live.
+func TestWorkerFeed_BootstrapTimeoutReportsDownAndLateBootstrapRecovers(t *testing.T) {
+	t.Parallel()
+	var bootTimer *quartz.Trap
+	h := startFeedHarness(t, streamevents.PrivateStreamFilter{}, func(h *feedHarness) {
+		bootTimer = trapNewTimer(t, h.clock, feedBootstrapTimerTag)
+	})
+	assert.Equal(t, feedSessionStarted, h.next().kind)
+	assert.Equal(t, watchBootstrapTimeout, testutil.WaitForTimer(t, h.ctx, bootTimer))
+	receive(t, h.ctx, h.priv.opened)
+	h.requireNoOutput()
+
+	h.clock.Advance(watchBootstrapTimeout).MustWait(h.ctx)
+	down := h.next()
+	assert.Equal(t, feedDown, down.kind)
+	assert.True(t, down.retrying)
+	assert.ErrorIs(t, down.err, errNoWatchBootstrap)
+
+	h.priv.push(bootstrapCompleteEvent())
+	boot := h.next()
+	assert.Equal(t, feedBootstrapComplete, boot.kind)
+	assert.Equal(t, 1, boot.session)
+
+	h.priv.push(terminalBellPrivateEvent("t-1"))
+	assert.Equal(t, feedEvent, h.next().kind)
 	select {
-	case agents := <-h.reads.started:
-		h.t.Fatalf("unexpected read of %v", agents)
+	case <-h.priv.opened:
+		t.Fatal("late bootstrap recovery must reuse the open session")
 	default:
 	}
 }
 
-// A change that arrives during the read of the agents can be newer than the
-// read, so the feed sends it after the rows. Sent before them, the stale row
-// would make the stream drop the newer change as a repeat.
-func TestWorkerFeed_HoldsTheEventsThatArriveDuringTheRead(t *testing.T) {
-	h := startFeedHarness(t, watchInterest{agents: []string{"a-1"}, terminals: []string{"t-1"}}, nil)
-	req := receive(t, h.ctx, h.watch.opened)
-	assert.Equal(t, []string{"a-1"}, watchedAgents(t, req))
-	assert.Equal(t, []string{"t-1"}, watchedTerminals(t, req))
-
-	h.watch.push(turnEndFrame("a-1"))
-	assert.Equal(t, feedAgentEvent, h.next().kind, "an event before the acknowledgement passes at once")
-
-	h.watch.ack()
-	assert.Equal(t, []string{"a-1"}, receive(t, h.ctx, h.reads.started))
-	h.watch.push(activityChangedFrame("a-1", idle))
-	h.watch.push(bellFrame("t-1"))
-	h.requireNoOutput()
-	h.reads.answer(agentLevelRow("a-1", statusActive, working))
-
-	levels := h.next()
-	assert.Equal(t, feedLevels, levels.kind)
-	assert.True(t, levels.first)
-	assert.Equal(t, 1, levels.session)
-	assert.Equal(t, working, levels.levels["a-1"].GetPublishedActivityState())
-	change := h.next()
-	assert.Equal(t, feedAgentEvent, change.kind)
-	assert.Equal(t, idle, change.agent.GetActivityChanged().GetState())
-	bell := h.next()
-	assert.Equal(t, feedTerminalEvent, bell.kind)
-	assert.NotNil(t, bell.terminal.GetBell(), "the notify frames of a terminal reach the feed")
-}
-
-// A watch with no agent needs no read: its acknowledgement makes it live.
-func TestWorkerFeed_AWatchOfTerminalsIsLiveAtItsAcknowledgement(t *testing.T) {
-	h := startFeedHarness(t, watchInterest{terminals: []string{"t-1"}}, nil)
-	receive(t, h.ctx, h.watch.opened)
-	h.watch.ack()
-	levels := h.next()
-	assert.Equal(t, feedLevels, levels.kind)
-	assert.True(t, levels.first)
-	assert.Empty(t, levels.levels)
-	h.requireNoRead()
-}
-
-// A revision travels on the same stream, and its acknowledgement reads only
-// the agents that the session did not read. An acknowledgement during a read
-// asks for one read more, however many arrive.
-func TestWorkerFeed_ReadsOnlyTheAgentsThatJoined(t *testing.T) {
-	h := startFeedHarness(t, watchInterest{agents: []string{"a-1"}}, nil)
-	receive(t, h.ctx, h.watch.opened)
-	h.watch.ack()
-	assert.Equal(t, []string{"a-1"}, receive(t, h.ctx, h.reads.started))
-
-	h.feed.setInterest(watchInterest{agents: []string{"a-1", "a-2"}})
-	assert.Equal(t, []string{"a-1", "a-2"}, watchedAgents(t, receive(t, h.ctx, h.watch.updated)))
-	h.watch.ack()
-	h.feed.setInterest(watchInterest{agents: []string{"a-1", "a-2", "a-3"}})
-	receive(t, h.ctx, h.watch.updated)
-	h.watch.ack()
-	h.requireNoRead()
-	h.reads.answer(agentLevelRow("a-1", statusActive, idle))
-	first := h.next()
-	assert.True(t, first.first)
-	assert.Contains(t, first.levels, "a-1")
-
-	assert.Equal(t, []string{"a-2", "a-3"}, receive(t, h.ctx, h.reads.started), "one read covers both revisions")
-	h.reads.answer(agentLevelRow("a-2", statusActive, idle), agentLevelRow("a-3", statusActive, idle))
-	second := h.next()
-	assert.False(t, second.first)
-	assert.Len(t, second.levels, 2)
-
-	h.feed.setInterest(watchInterest{agents: []string{"a-2", "a-3"}})
-	receive(t, h.ctx, h.watch.updated)
-	h.watch.ack()
-	// The sequencer reads the interest when it takes the acknowledgement. An
-	// event after the acknowledgement comes out after it was taken.
-	h.watch.push(turnEndFrame("a-2"))
-	assert.Equal(t, feedAgentEvent, h.next().kind)
-	h.requireNoRead()
-	h.feed.setInterest(watchInterest{agents: []string{"a-1", "a-2", "a-3"}})
-	receive(t, h.ctx, h.watch.updated)
-	h.watch.ack()
-	assert.Equal(t, []string{"a-1"}, receive(t, h.ctx, h.reads.started), "an agent that left and returned is read again")
-}
-
-// A session that ends during a read sends the events that the read held,
-// then the end, and drops the read: it can no longer make the session live.
-func TestWorkerFeed_ASessionThatEndsDuringAReadDropsTheRead(t *testing.T) {
+// A session that ends before bootstrap delivers any frames received so far,
+// reports feedDown, waits for backoff, and starts session 2.
+func TestWorkerFeed_SessionEndsBeforeBootstrapRetriesAfterBackoff(t *testing.T) {
+	t.Parallel()
 	var reconnect *quartz.Trap
-	h := startFeedHarness(t, watchInterest{agents: []string{"a-1"}}, func(clock *quartz.Mock) {
-		reconnect = trapNewTimer(t, clock, feedReconnectTimerTag)
+	h := startFeedHarness(t, streamevents.PrivateStreamFilter{}, func(h *feedHarness) {
+		reconnect = trapNewTimer(t, h.clock, feedReconnectTimerTag)
 	})
-	receive(t, h.ctx, h.watch.opened)
-	h.watch.ack()
-	receive(t, h.ctx, h.reads.started)
-	h.watch.push(turnEndFrame("a-1"))
-	h.watch.endStreamWithErr(connect.NewError(connect.CodeUnavailable, "worker disconnected"))
+	assert.Equal(t, feedSessionStarted, h.next().kind)
+	receive(t, h.ctx, h.priv.opened)
+
+	h.priv.push(agentTurnEndPrivateEvent("a-1"))
+	h.priv.endStreamWithErr(connect.NewError(connect.CodeUnavailable, "worker disconnected"))
 
 	held := h.next()
-	assert.Equal(t, feedAgentEvent, held.kind, "a held event is real, so it still goes out")
+	assert.Equal(t, feedEvent, held.kind, "an event before disconnect still goes out")
 	down := h.next()
 	assert.Equal(t, feedDown, down.kind)
 	assert.True(t, down.retrying)
 	assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(down.err), "the end reason of the stream")
-	h.reads.answer(agentLevelRow("a-1", statusActive, idle))
-	h.requireNoOutput()
 
-	h.clock.Advance(testutil.WaitForTimer(t, h.ctx, reconnect)).MustWait(h.ctx)
-	receive(t, h.ctx, h.watch.opened)
-	h.watch.ack()
-	assert.Equal(t, []string{"a-1"}, receive(t, h.ctx, h.reads.started))
-	h.reads.answer(agentLevelRow("a-1", statusActive, working))
-	levels := h.next()
-	assert.True(t, levels.first)
-	assert.Equal(t, 2, levels.session)
-	assert.Equal(t, working, levels.levels["a-1"].GetPublishedActivityState(), "the result of the stale read never went out")
-}
+	wait := testutil.WaitForTimer(t, h.ctx, reconnect)
+	assert.Equal(t, activityReconnectInitial, wait, "a session that delivered resets backoff to initial")
+	h.clock.Advance(wait).MustWait(h.ctx)
 
-// Each tab that an acknowledgement rejects reaches the stream, marked as an
-// agent or a terminal, before the levels that the acknowledgement asks for.
-func TestWorkerFeed_ReportsTheTabsThatAnAcknowledgementRejects(t *testing.T) {
-	h := startFeedHarness(t, watchInterest{agents: []string{"a-1", "a-2"}, terminals: []string{"t-1"}}, nil)
-	receive(t, h.ctx, h.watch.opened)
-	h.watch.push(&leapmuxv1.WatchEventsResponse{Event: &leapmuxv1.WatchEventsResponse_UpdateAck{UpdateAck: &leapmuxv1.WatchUpdateAck{
-		UpdateId:          h.watch.lastRequest().GetUpdateId(),
-		RejectedAgents:    []*leapmuxv1.WatchRejection{{EntityId: "a-2", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_NOT_FOUND}},
-		RejectedTerminals: []*leapmuxv1.WatchRejection{{EntityId: "t-1", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_FORBIDDEN}},
-	}}})
+	started2 := h.next()
+	assert.Equal(t, feedSessionStarted, started2.kind)
+	assert.Equal(t, 2, started2.session)
+	receive(t, h.ctx, h.priv.opened)
+	h.priv.push(privateStateEvent(agentStateLevelUpdate("a-1", statusActive, working)))
+	h.priv.push(bootstrapCompleteEvent())
 
-	agent := h.next()
-	assert.Equal(t, feedRejected, agent.kind)
-	assert.Equal(t, "a-2", agent.rejection.GetEntityId())
-	assert.Equal(t, leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_NOT_FOUND, agent.rejection.GetReason())
-	assert.False(t, agent.rejectedTerminal)
-	terminal := h.next()
-	assert.Equal(t, feedRejected, terminal.kind)
-	assert.Equal(t, "t-1", terminal.rejection.GetEntityId())
-	assert.True(t, terminal.rejectedTerminal)
-
-	assert.Equal(t, []string{"a-1", "a-2"}, receive(t, h.ctx, h.reads.started), "a rejection does not hold the acknowledgement back")
-	h.reads.answer(agentLevelRow("a-1", statusActive, idle))
-	levels := h.next()
-	assert.Equal(t, feedLevels, levels.kind)
-	assert.True(t, levels.first)
-}
-
-// An item that a session sends after the next session started belongs to a
-// watch that ended, so the feed drops it.
-func TestWorkerFeed_DropsTheLateItemsOfAnEndedSession(t *testing.T) {
-	out := make(chan feedOutput, 8)
-	q := newFeedSequencer(&workerFeed{workerID: "worker-A", source: workerFeedSource{clock: testutil.NewQuartzMock(t)}, out: out})
-	t.Cleanup(q.stopAckTimer)
-	ctx := testutil.DeadlineContext(t)
-	require.True(t, q.input(ctx, feedInput{kind: inputSessionStarted, session: 2}))
-
-	late := []feedInput{
-		{kind: inputAgent, session: 1, agent: &leapmuxv1.AgentEvent{AgentId: "a-1", Event: &leapmuxv1.AgentEvent_TurnEnd{TurnEnd: &leapmuxv1.AgentTurnEnd{}}}},
-		{kind: inputTerminal, session: 1, terminal: &leapmuxv1.TerminalEvent{TerminalId: "t-1", Event: &leapmuxv1.TerminalEvent_Bell{Bell: &leapmuxv1.TerminalBell{}}}},
-		{kind: inputDown, session: 1, err: errWatchEnded},
-		{kind: inputAck, session: 1, ack: &leapmuxv1.WatchUpdateAck{}},
-	}
-	for _, in := range late {
-		require.True(t, q.input(ctx, in))
-	}
-	require.Empty(t, out, "no late item of session 1 reaches the stream")
-	assert.True(t, q.firstOwed, "a late end of session 1 does not end session 2")
-
-	require.True(t, q.input(ctx, feedInput{kind: inputTerminal, session: 2, terminal: late[1].terminal}))
-	assert.Equal(t, feedTerminalEvent, receive(t, ctx, out).kind, "an item of the current session passes")
+	ev2 := h.next()
+	assert.Equal(t, feedEvent, ev2.kind)
+	assert.Equal(t, 2, ev2.session)
+	boot2 := h.next()
+	assert.Equal(t, feedBootstrapComplete, boot2.kind)
+	assert.Equal(t, 2, boot2.session)
 }
 
 // A refusal for good ends the feed without a reconnect.
 func TestWorkerFeed_EndsWhenTheWorkerRefusesForGood(t *testing.T) {
-	h := startFeedHarness(t, watchInterest{agents: []string{"a-1"}}, nil)
-	h.mu.Lock()
-	h.openErrs = []error{&codedRPCError{Code: stageChannelOpenFailed, Cause: connect.NewError(connect.CodePermissionDenied, "no access to the worker")}}
-	h.mu.Unlock()
+	h := startFeedHarness(t, streamevents.PrivateStreamFilter{}, func(h *feedHarness) {
+		h.openErrs = []error{&codedRPCError{Code: stageChannelOpenFailed, Cause: connect.NewError(connect.CodePermissionDenied, "no access to the worker")}}
+	})
+	assert.Equal(t, feedSessionStarted, h.next().kind)
 	refused := h.next()
 	assert.Equal(t, feedRefused, refused.kind)
 	assert.Equal(t, cli.CodePermissionDenied, cli.FromError(refused.err).Code)
@@ -288,12 +236,11 @@ func TestWorkerFeed_EndsWhenTheWorkerRefusesForGood(t *testing.T) {
 // An offline Worker is down, and wakeUp ends the wait for the next session.
 func TestWorkerFeed_WakeUpEndsTheBackoff(t *testing.T) {
 	var reconnect *quartz.Trap
-	h := startFeedHarness(t, watchInterest{terminals: []string{"t-1"}}, func(clock *quartz.Mock) {
-		reconnect = trapNewTimer(t, clock, feedReconnectTimerTag)
+	h := startFeedHarness(t, streamevents.PrivateStreamFilter{}, func(h *feedHarness) {
+		reconnect = trapNewTimer(t, h.clock, feedReconnectTimerTag)
+		h.openErrs = []error{&codedRPCError{Code: stageChannelOpenFailed, Cause: errors.New("the worker is offline")}}
 	})
-	h.mu.Lock()
-	h.openErrs = []error{&codedRPCError{Code: stageChannelOpenFailed, Cause: errors.New("the worker is offline")}}
-	h.mu.Unlock()
+	assert.Equal(t, feedSessionStarted, h.next().kind)
 	down := h.next()
 	assert.Equal(t, feedDown, down.kind)
 	assert.True(t, down.retrying)
@@ -301,51 +248,41 @@ func TestWorkerFeed_WakeUpEndsTheBackoff(t *testing.T) {
 	assert.Equal(t, activityReconnectInitial, testutil.WaitForTimer(t, h.ctx, reconnect))
 
 	h.feed.wakeUp()
-	receive(t, h.ctx, h.watch.opened)
-	h.watch.ack()
-	assert.True(t, h.next().first)
+	started2 := h.next()
+	assert.Equal(t, feedSessionStarted, started2.kind)
+	assert.Equal(t, 2, started2.session)
+	receive(t, h.ctx, h.priv.opened)
+	h.priv.push(bootstrapCompleteEvent())
+	boot := h.next()
+	assert.Equal(t, feedBootstrapComplete, boot.kind)
+	assert.Equal(t, 2, boot.session)
 }
 
 // A wake that arrives while a session runs is no news for the wait after
 // it: that wait lasts its backoff.
 func TestWorkerFeed_AWakeDuringASessionDoesNotCutTheNextWait(t *testing.T) {
 	var reconnect *quartz.Trap
-	h := startFeedHarness(t, watchInterest{terminals: []string{"t-1"}}, func(clock *quartz.Mock) {
-		reconnect = trapNewTimer(t, clock, feedReconnectTimerTag)
+	h := startFeedHarness(t, streamevents.PrivateStreamFilter{}, func(h *feedHarness) {
+		reconnect = trapNewTimer(t, h.clock, feedReconnectTimerTag)
 	})
-	receive(t, h.ctx, h.watch.opened)
-	h.watch.ack()
-	h.next()
+	assert.Equal(t, feedSessionStarted, h.next().kind)
+	receive(t, h.ctx, h.priv.opened)
+	h.priv.push(bootstrapCompleteEvent())
+	assert.Equal(t, feedBootstrapComplete, h.next().kind)
 	h.feed.wakeUp()
-	h.watch.endStreamWithErr(nil)
-	assert.Equal(t, feedDown, h.next().kind)
+	h.priv.endStreamWithErr(nil)
+	down := h.next()
+	assert.Equal(t, feedDown, down.kind)
+	assert.ErrorIs(t, down.err, errWatchEnded)
 	wait := testutil.WaitForTimer(t, h.ctx, reconnect)
 	select {
-	case <-h.watch.opened:
+	case <-h.priv.opened:
 		t.Fatal("a wake from before the drop ended the backoff")
 	default:
 	}
 	h.clock.Advance(wait).MustWait(h.ctx)
-	receive(t, h.ctx, h.watch.opened)
-}
-
-// The interest of a feed lists each tab once, as a notify watch.
-func TestWatchInterest(t *testing.T) {
-	w := watchInterest{agents: []string{"a-1", "a-2"}, terminals: []string{"t-1"}}
-	assert.False(t, w.empty())
-	assert.True(t, watchInterest{}.empty())
-	assert.True(t, w.equal(watchInterest{agents: []string{"a-1", "a-2"}, terminals: []string{"t-1"}}))
-	assert.False(t, w.equal(watchInterest{agents: []string{"a-1"}, terminals: []string{"t-1"}}))
-	assert.False(t, w.equal(watchInterest{agents: []string{"a-1", "a-2"}}))
-	assert.Equal(t, []string{"a-1", "a-2", "t-1"}, w.tabIDs())
-	req := w.request()
-	assert.Equal(t, []string{"a-1", "a-2"}, watchedAgents(t, req))
-	assert.Equal(t, []string{"t-1"}, watchedTerminals(t, req))
-	for _, entry := range req.GetAgents() {
-		assert.Zero(t, entry.GetReplayId(), "a notify watch replays nothing")
-		assert.Equal(t, leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_UNSPECIFIED, entry.GetReplay())
-	}
-	assert.Empty(t, watchInterest{}.request().GetAgents())
+	assert.Equal(t, feedSessionStarted, h.next().kind)
+	receive(t, h.ctx, h.priv.opened)
 }
 
 func TestRefusedForGood(t *testing.T) {
@@ -359,7 +296,7 @@ func TestRefusedForGood(t *testing.T) {
 		{connect.NewError(connect.CodeUnavailable, "down"), false},
 		{&codedRPCError{Code: stageChannelOpenFailed, Cause: errors.New("offline")}, false},
 		{errWatchEnded, false},
-		{errNoWatchAck, false},
+		{errNoWatchBootstrap, false},
 		{connect.NewError(connect.CodePermissionDenied, "no"), true},
 		{connect.NewError(connect.CodeUnauthenticated, "expired"), true},
 		{connect.NewError(connect.CodeUnimplemented, "old worker"), true},
@@ -375,35 +312,35 @@ func TestRefusedForGood(t *testing.T) {
 }
 
 // When noReconnect is true, a retryable error emits a non-retrying feedDown
-// and stops both connect and feedSequencer cleanly without leaking goroutines.
-func TestWorkerFeed_NoReconnectEmitsNonRetryingDownAndStopsSequencer(t *testing.T) {
+// and exits cleanly without leaking goroutines.
+func TestWorkerFeed_NoReconnectEmitsNonRetryingDownAndExits(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
-	watch := newFakeWatchTransport()
+	priv := newFakeEventsPrivateTransport()
 	out := make(chan feedOutput, 8)
 	feed := newWorkerFeed("worker-A", workerFeedSource{
-		openTransport: func(context.Context) (streamevents.Transport, func(), error) {
-			return watch, func() {}, nil
+		openTransport: func(context.Context) (streamevents.PrivateTransport, func(), error) {
+			return priv, func() {}, nil
 		},
-		readAgents: newAgentReads().read,
-		clock:      testutil.NewQuartzMock(t),
+		clock: testutil.NewQuartzMock(t),
 	}, out)
 	feed.noReconnect = true
-	feed.setInterest(watchInterest{terminals: []string{"t-1"}})
 
 	var wg sync.WaitGroup
 	feed.start(ctx, &wg)
-	receive(t, ctx, watch.opened)
-	watch.ack()
-	require.Equal(t, feedLevels, receive(t, ctx, out).kind)
+	require.Equal(t, feedSessionStarted, receive(t, ctx, out).kind)
+	receive(t, ctx, priv.opened)
+	priv.push(bootstrapCompleteEvent())
+	require.Equal(t, feedBootstrapComplete, receive(t, ctx, out).kind)
 
-	watch.endStreamWithErr(connect.NewError(connect.CodeUnavailable, "worker restarting"))
+	priv.endStreamWithErr(connect.NewError(connect.CodeUnavailable, "worker restarting"))
 	down := receive(t, ctx, out)
 	assert.Equal(t, feedDown, down.kind)
 	assert.False(t, down.retrying, "noReconnect must report retrying=false")
 	assert.Equal(t, connect.CodeUnavailable, connect.CodeOf(down.err))
 
-	// Both connect and feedSequencer must exit on their own without canceling ctx.
+	// connect must exit on its own without canceling ctx.
 	done := make(chan struct{})
 	go func() {
 		wg.Wait()
@@ -577,28 +514,22 @@ func (h *testEventsChannelHub) CloseChannel(_ context.Context, req *leapmuxv1.Cl
 	return &leapmuxv1.CloseChannelResponse{}, nil
 }
 
-// TestSharedWorkerChannels_MultiplexesWatchListAndPrivateAndIsolatesRefusal
-// proves that WatchEvents, ListAgents, and WatchWorkerPrivateEvents share ONE
-// E2EE channel per Worker in hub mode, and that a PermissionDenied refusal on
-// WatchWorkerPrivateEvents leaves WatchEvents undisturbed on the same channel.
-func TestSharedWorkerChannels_MultiplexesWatchListAndPrivateAndIsolatesRefusal(t *testing.T) {
+// TestSharedWorkerChannels_MultiplexesStreamsAndIsolatesRefusal proves that
+// concurrent WatchWorkerPrivateEvents consumers share ONE E2EE channel per
+// Worker in hub mode, and that a PermissionDenied refusal on one stream leaves
+// sibling streams undisturbed on the same channel.
+func TestSharedWorkerChannels_MultiplexesStreamsAndIsolatesRefusal(t *testing.T) {
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancel()
 
 	worker := newEventsWorker(agentLevelRow("ag-1", statusActive, idle))
 	hub, client := startTestEventsChannelHub(t, func(d *channel.Dispatcher) {
-		for _, proc := range []string{
-			leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure,
-			leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure,
-			leapmuxv1connect.WorkerAgentServiceListAgentsProcedure,
-		} {
-			d.Handle(proc, channel.Registration{}, worker.DispatchWith)
-		}
+		d.Handle(leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, channel.Registration{}, worker.DispatchWith)
 	})
 
 	channels := newSharedWorkerChannels(client)
 	feedOut := make(chan feedOutput, 16)
-	privOut := make(chan workerPrivateOutput, 16)
+	siblingOut := make(chan feedOutput, 16)
 	var wg sync.WaitGroup
 	defer func() {
 		cancel()
@@ -606,40 +537,45 @@ func TestSharedWorkerChannels_MultiplexesWatchListAndPrivateAndIsolatesRefusal(t
 	}()
 
 	feed := newWorkerFeed("worker-A", workerFeedSourceWithChannels(client, "worker-A", channels), feedOut)
-	feed.setInterest(watchInterest{agents: []string{"ag-1"}})
 	feed.start(ctx, &wg)
 
-	priv := newPrivateFeed("worker-A", workerPrivateSourceOf(client, "worker-A", channels), quartz.NewReal(), false, privOut)
-	wg.Go(func() { priv.run(ctx) })
+	require.Equal(t, feedSessionStarted, receive(t, ctx, feedOut).kind)
+	feedStream := receive(t, ctx, worker.privateStreams)
+	initialEv := receive(t, ctx, feedOut)
+	require.Equal(t, feedEvent, initialEv.kind)
+	assert.Equal(t, "ag-1", initialEv.event.GetStateUpdate().GetAgentState().GetAgentId())
+	require.Equal(t, feedBootstrapComplete, receive(t, ctx, feedOut).kind)
 
-	watch := receive(t, ctx, worker.watches)
-	receive(t, ctx, watch.seen)
-	levels := receive(t, ctx, feedOut)
-	require.Equal(t, feedLevels, levels.kind)
-	require.True(t, levels.first)
+	siblingFeed := newWorkerFeed("worker-A", workerFeedSourceWithChannels(client, "worker-A", channels), siblingOut)
+	siblingFeed.start(ctx, &wg)
 
-	privStream := receive(t, ctx, worker.privateStreams)
-	privStream.sendEvent(&leapmuxv1.WorkerPrivateEvent{
-		Event: &leapmuxv1.WorkerPrivateEvent_TabRenamed{
-			TabRenamed: &leapmuxv1.TabRenamed{TabId: "ag-1", Title: "Shared"},
-		},
-	})
-	privEv := receive(t, ctx, privOut)
-	require.Equal(t, privateEvent, privEv.kind)
-	assert.Equal(t, "Shared", privEv.event.GetTabRenamed().GetTitle())
-	assert.Equal(t, int32(1), hub.opens.Load(), "WatchEvents, ListAgents, and WatchWorkerPrivateEvents must share one E2EE channel")
+	require.Equal(t, feedSessionStarted, receive(t, ctx, siblingOut).kind)
+	siblingStream := receive(t, ctx, worker.privateStreams)
+	// Drain bootstrap frames delivered to the sibling stream.
+	require.Equal(t, feedEvent, receive(t, ctx, siblingOut).kind)
+	require.Equal(t, feedBootstrapComplete, receive(t, ctx, siblingOut).kind)
 
-	// Refusing WatchWorkerPrivateEvents with PermissionDenied must NOT close the
-	// shared channel or disturb WatchEvents.
-	privStream.fail <- &leapmuxv1.RpcError{Code: int32(codes.PermissionDenied), Message: "private stream denied"}
-	refused := receive(t, ctx, privOut)
-	assert.Equal(t, privateRefused, refused.kind)
-	assert.Equal(t, cli.CodePermissionDenied, cli.FromError(refused.err).Code)
+	siblingStream.sendEvent(tabStatusPrivateEvent("ag-1", &leapmuxv1.TabStatus{Text: "Shared"}))
+	privEv := receive(t, ctx, siblingOut)
+	require.Equal(t, feedEvent, privEv.kind)
+	assert.Equal(t, "Shared", privEv.event.GetStateUpdate().GetTabStatusChanged().GetStatus().GetText())
+	assert.Equal(t, int32(1), hub.opens.Load(), "concurrent Worker streams must share one E2EE channel")
 
-	watch.frames <- turnEndFrame("ag-1")
+	// Refusing one stream with PermissionDenied must NOT close the shared
+	// channel or disturb the sibling workerFeed.
+	siblingStream.fail <- &leapmuxv1.RpcError{Code: int32(codes.PermissionDenied), Message: "private stream denied"}
+	refused := receive(t, ctx, siblingOut)
+	require.Equal(t, feedRefused, refused.kind)
+	require.Error(t, refused.err)
+	var rpcErr *channelwire.RPCError
+	require.ErrorAs(t, refused.err, &rpcErr)
+	assert.Equal(t, int32(codes.PermissionDenied), rpcErr.Code)
+
+	feedStream.sendEvent(agentTurnEndPrivateEvent("ag-1"))
 	ev := receive(t, ctx, feedOut)
-	assert.Equal(t, feedAgentEvent, ev.kind)
-	assert.Equal(t, int32(1), hub.opens.Load(), "WatchEvents must stay on the same single channel after private refusal")
+	assert.Equal(t, feedEvent, ev.kind)
+	assert.Equal(t, "ag-1", ev.event.GetCommand().GetAgentTurnEnd().GetAgentId())
+	assert.Equal(t, int32(1), hub.opens.Load(), "workerFeed must stay on the same single channel after sibling refusal")
 }
 
 func TestSharedWorkerChannels_AcquireAndRelease(t *testing.T) {
@@ -831,62 +767,4 @@ func TestSharedWorkerChannels_AcquireAndRelease(t *testing.T) {
 		assert.Nil(t, p.entries["worker-A"])
 		p.mu.Unlock()
 	})
-}
-
-type failingUpdateHandle struct {
-	done   chan struct{}
-	endErr error
-}
-
-func (h *failingUpdateHandle) Update(*leapmuxv1.WatchEventsRequest) error {
-	close(h.done)
-	return context.Canceled
-}
-
-func (h *failingUpdateHandle) Cancel() {}
-
-func (h *failingUpdateHandle) Done() <-chan struct{} { return h.done }
-
-func (h *failingUpdateHandle) EndErr() error { return h.endErr }
-
-type failingUpdateTransport struct {
-	handle *failingUpdateHandle
-	opened chan struct{}
-}
-
-func (t *failingUpdateTransport) OpenWatchEvents(_ context.Context, _ *leapmuxv1.WatchEventsRequest, _ func(*leapmuxv1.WatchEventsResponse)) (streamevents.Handle, error) {
-	close(t.opened)
-	return t.handle, nil
-}
-
-// TestWorkerFeed_RevisionRacingStreamErrorReportsServerError reproduces the
-// race where an interest revision calls sub.Update while the server closes the
-// stream with an error: runSession must surface the stream's EndErr rather than
-// the secondary context.Canceled write error.
-func TestWorkerFeed_RevisionRacingStreamErrorReportsServerError(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
-	serverErr := cli.Newf(cli.CodeUnavailable, "the worker restarts")
-	handle := &failingUpdateHandle{done: make(chan struct{}), endErr: serverErr}
-	opened := make(chan struct{})
-	feed := newWorkerFeed("worker-A", workerFeedSource{
-		openTransport: func(context.Context) (streamevents.Transport, func(), error) {
-			return &failingUpdateTransport{handle: handle, opened: opened}, func() {}, nil
-		},
-		clock: testutil.NewQuartzMock(t),
-	}, make(chan feedOutput, 4))
-	feed.setInterest(watchInterest{agents: []string{"ag-1"}})
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := feed.runSession(ctx, 1)
-		done <- err
-	}()
-	receive(t, ctx, opened)
-	// Trigger a revision on the live session so handle.Update races stream end.
-	feed.setInterest(watchInterest{agents: []string{"ag-1", "ag-2"}})
-
-	err := receive(t, ctx, done)
-	require.ErrorIs(t, err, serverErr)
-	assert.Equal(t, cli.CodeUnavailable, cli.FromError(err).Code)
-	assert.Equal(t, "the worker restarts", cli.FromError(err).Message)
 }

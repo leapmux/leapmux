@@ -214,13 +214,9 @@ func (s *delegationTokenStore) Revoke(ctx context.Context, id string) (int64, er
 		if err != nil {
 			return nil, conn.queryError(err)
 		}
-		revokedAt, err := mysqlRevocationNow(ctx, conn)
-		if err != nil {
-			return nil, err
-		}
 		n, err := conn.rowsAffected(conn.q.RevokeDelegationTokenAt(ctx, gendb.RevokeDelegationTokenAtParams{
 			ID:        row.ID,
-			RevokedAt: sqltime.MySQLNullTimeOf(revokedAt),
+			RevokedAt: sqltime.MySQLNullTimeOf(time.Now().UTC()),
 		}))
 		if err != nil {
 			return nil, err
@@ -240,5 +236,8 @@ func (s *delegationTokenStore) RevokeByUser(ctx context.Context, userID userid.U
 		// having changed nothing. See userid.OwnerFilter.
 		return 0, store.ErrInvalidArgument
 	}
-	return s.conn.rowsAffected(s.conn.q.RevokeDelegationTokensByUserFast(ctx, owner))
+	return s.conn.rowsAffected(s.conn.q.RevokeDelegationTokensByUserFast(ctx, gendb.RevokeDelegationTokensByUserFastParams{
+		Now:    sqltime.MySQLNullTimeOf(time.Now().UTC()),
+		UserID: owner,
+	}))
 }

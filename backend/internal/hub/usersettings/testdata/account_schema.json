@@ -289,6 +289,61 @@
     ]
   },
   {
+    "key": "expand_agent_thoughts",
+    "category": "chat",
+    "title": "Expand agent thoughts",
+    "fields": [
+      {
+        "name": "",
+        "kind": "bool"
+      }
+    ]
+  },
+  {
+    "key": "show_hidden_messages",
+    "category": "chat",
+    "title": "Show hidden messages",
+    "fields": [
+      {
+        "name": "",
+        "kind": "bool"
+      }
+    ]
+  },
+  {
+    "key": "steer_on_send",
+    "category": "chat",
+    "title": "Send and steer",
+    "fields": [
+      {
+        "name": "",
+        "kind": "bool"
+      }
+    ]
+  },
+  {
+    "key": "show_composer_status_bar",
+    "category": "chat",
+    "title": "Composer status bar",
+    "fields": [
+      {
+        "name": "",
+        "kind": "bool"
+      }
+    ]
+  },
+  {
+    "key": "directory_picker_show_hidden",
+    "category": "files",
+    "title": "Hidden files in directory picker",
+    "fields": [
+      {
+        "name": "",
+        "kind": "bool"
+      }
+    ]
+  },
+  {
     "key": "keybindings",
     "category": "shortcuts",
     "title": "Keyboard shortcuts",

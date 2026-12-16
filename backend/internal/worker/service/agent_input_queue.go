@@ -624,11 +624,10 @@ func (a *agentInputQueueAdapter) QueueChanged(snapshot inputqueue.Snapshot) {
 			InputQueueChanged: &leapmuxv1.AgentInputQueueChanged{Snapshot: a.svc.queueSnapshotProto(snapshot)},
 		},
 	})
-	a.svc.Watchers.EnqueueAgentEvent(snapshot.AgentID, &leapmuxv1.AgentEvent{
-		AgentId: snapshot.AgentID,
-		Event:   &leapmuxv1.AgentEvent_InputQueueRevision{InputQueueRevision: snapshot.Revision},
-	})
 	a.svc.Watchers.DrainAgentEvents(snapshot.AgentID)
+	if a.svc.PrivateEvents != nil {
+		a.svc.PrivateEvents.PublishAgentInputQueueRevision(a.svc.RegisteredBy(), snapshot.AgentID, uint64(snapshot.Revision))
+	}
 }
 
 func (a *agentInputQueueAdapter) InputAccepted(message inputqueue.AcceptedTranscript) {

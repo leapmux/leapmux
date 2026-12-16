@@ -1,6 +1,14 @@
 import type { SettingValue } from '~/generated/proto/leapmux/v1/settings_pb'
-import { createSignal } from 'solid-js'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createRoot, createSignal } from 'solid-js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import {
+  resetBrowserStorageForTests,
+  resetStorageAccountForTests,
+  setStorageAccountForTests,
+  storageAccountId,
+} from '~/lib/browserStorage'
+import { clearAccountStateBusForTest, emitAccountStateChanged } from '~/lib/sync/accountStateBus'
 
 import { createAdminSettingsStore } from './adminSettings.store'
 
@@ -307,5 +315,166 @@ describe('createAdminSettingsStore system-info convergence', () => {
     await store.update('public_url', '"https://hub.example"')
     expect(store.state.writeError).toBeNull()
     expect(store.values().get('public_url')?.effectiveJson).toBe('"https://hub.example"')
+  })
+})
+
+describe('createAdminSettingsStore AccountStateChanged subscription', () => {
+  beforeEach(() => {
+    listSettings.mockReset()
+    loadSystemInfo.mockReset().mockResolvedValue(undefined)
+    clearAccountStateBusForTest()
+    resetBrowserStorageForTests()
+    setStorageAccountForTests('admin-user-1')
+  })
+
+  afterEach(() => {
+    clearAccountStateBusForTest()
+    resetBrowserStorageForTests()
+  })
+
+  it('refetches admin settings and refreshes system info on ADMIN_SETTINGS while mounted and loaded', async () => {
+    listSettings
+      .mockResolvedValueOnce({
+        descriptors: [],
+        values: [
+          value('public_url', '"https://old.example"', true),
+        ],
+      })
+      .mockResolvedValueOnce({
+        descriptors: [],
+        values: [
+          value('public_url', '"https://new.example"', true),
+        ],
+      })
+
+    await createRoot(async (dispose) => {
+      try {
+        const store = createAdminSettingsStore(() => true)
+        await store.load()
+        expect(listSettings).toHaveBeenCalledTimes(1)
+        expect(loadSystemInfo).not.toHaveBeenCalled()
+
+        emitAccountStateChanged({
+          accountKey: storageAccountId()!,
+          domain: AccountStateDomain.ADMIN_SETTINGS,
+        })
+        await Promise.resolve()
+        await Promise.resolve()
+
+        expect(listSettings).toHaveBeenCalledTimes(2)
+        expect(loadSystemInfo).toHaveBeenCalledExactlyOnceWith(true)
+        expect(store.values().get('public_url')?.effectiveJson).toBe('"https://new.example"')
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('does not refetch before load, when disabled, for other accounts or domains, or after dispose', async () => {
+    listSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        value('public_url', '"https://hub.example"', true),
+      ],
+    })
+
+    const [enabled, setEnabled] = createSignal(true)
+    const { store, dispose } = createRoot(disposeRoot => ({
+      store: createAdminSettingsStore(enabled),
+      dispose: disposeRoot,
+    }))
+
+    const accountKey = storageAccountId()!
+
+    // Before load: !store.state.loaded prevents refetch.
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.ADMIN_SETTINGS })
+    await Promise.resolve()
+    expect(listSettings).not.toHaveBeenCalled()
+    expect(loadSystemInfo).not.toHaveBeenCalled()
+
+    await store.load()
+    listSettings.mockClear()
+    loadSystemInfo.mockClear()
+
+    // Other domains are ignored.
+    for (const domain of [AccountStateDomain.PROFILE, AccountStateDomain.CREDENTIALS, AccountStateDomain.APPS])
+      emitAccountStateChanged({ accountKey, domain })
+    await Promise.resolve()
+    expect(listSettings).not.toHaveBeenCalled()
+    expect(loadSystemInfo).not.toHaveBeenCalled()
+
+    // Another accountKey is ignored.
+    emitAccountStateChanged({ accountKey: `${accountKey}:other`, domain: AccountStateDomain.ADMIN_SETTINGS })
+    await Promise.resolve()
+    expect(listSettings).not.toHaveBeenCalled()
+    expect(loadSystemInfo).not.toHaveBeenCalled()
+
+    // Unset storage account is ignored.
+    resetStorageAccountForTests()
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.ADMIN_SETTINGS })
+    await Promise.resolve()
+    expect(listSettings).not.toHaveBeenCalled()
+    expect(loadSystemInfo).not.toHaveBeenCalled()
+    setStorageAccountForTests('admin-user-1')
+
+    // Disabled (!enabled()) prevents refetch.
+    setEnabled(false)
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.ADMIN_SETTINGS })
+    await Promise.resolve()
+    expect(listSettings).not.toHaveBeenCalled()
+    expect(loadSystemInfo).not.toHaveBeenCalled()
+
+    // Re-enable, then dispose (unmount) — events after disposal must not refetch.
+    setEnabled(true)
+    dispose()
+    emitAccountStateChanged({ accountKey, domain: AccountStateDomain.ADMIN_SETTINGS })
+    await Promise.resolve()
+    expect(listSettings).not.toHaveBeenCalled()
+    expect(loadSystemInfo).not.toHaveBeenCalled()
+  })
+
+  it('does not subscribe when created outside a reactive owner and tolerates system-info failure on refetch', async () => {
+    listSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        value('public_url', '"https://hub.example"', true),
+      ],
+    })
+
+    // Created outside createRoot (getOwner() === null).
+    const unowned = createAdminSettingsStore(() => true)
+    await unowned.load()
+    listSettings.mockClear()
+    emitAccountStateChanged({
+      accountKey: storageAccountId()!,
+      domain: AccountStateDomain.ADMIN_SETTINGS,
+    })
+    await Promise.resolve()
+    expect(listSettings).not.toHaveBeenCalled()
+    expect(loadSystemInfo).not.toHaveBeenCalled()
+
+    // Inside owner: rejected loadSystemInfo(true) is swallowed without unhandled rejection.
+    loadSystemInfo.mockRejectedValueOnce(new Error('hub unreachable'))
+    await createRoot(async (dispose) => {
+      try {
+        const owned = createAdminSettingsStore(() => true)
+        await owned.load()
+        listSettings.mockClear()
+
+        emitAccountStateChanged({
+          accountKey: storageAccountId()!,
+          domain: AccountStateDomain.ADMIN_SETTINGS,
+        })
+        await Promise.resolve()
+        await Promise.resolve()
+
+        expect(listSettings).toHaveBeenCalledTimes(1)
+        expect(loadSystemInfo).toHaveBeenCalledExactlyOnceWith(true)
+      }
+      finally {
+        dispose()
+      }
+    })
   })
 })

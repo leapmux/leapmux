@@ -2,26 +2,17 @@ import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { withCleanup } from './helpers/cleanup'
-import { countRows } from './helpers/storage'
-import { gotoWorkspace, openWorkspace, tiles } from './helpers/ui'
+import { databaseStores } from './helpers/storage'
+import { gotoWorkspace, openWorkspace, tiles, waitForLayoutSave } from './helpers/ui'
 
 /**
- * A new tab resumes from a sibling tab's persisted checkpoint (issue #358).
+ * Same-profile sibling tabs bootstrap cleanly from unified Hub layout sync.
  *
- * ONE browser context, TWO pages, and that is the whole point: IndexedDB is
- * per-ORIGIN, so both tabs see the same checkpoint store, while sessionStorage
- * is per-TAB, so the second tab mints a fresh CRDT client id and finds no
- * checkpoint under it. Before this change that meant no resume cursor and a
- * full `UserMaterialized` snapshot on every new tab; now it seeds from the
- * sibling and RESUMEs.
- *
- * Two separate contexts -- which 150-crdt-convergence and 151-active-client-ding
- * use -- have separate IndexedDB and could never exercise this.
- *
- * What is asserted is that the new tab PRESENTS A CURSOR (`resume_after_hlc` on
- * its `/ws/userevents` URL). Whether the hub then honours it is
- * `SubscribeWithACL`'s decision and is covered by hub tests; the contract this
- * change owns is the client half.
+ * ONE browser context, TWO pages: both tabs share IndexedDB and cookies
+ * (including account-scoped local draft persistence in `KEY_DRAFT_TABS`), while
+ * a separate browser context receives only the Hub-committed layout without
+ * local drafts. Neither tab creates the retired `leapmux-crdt-state` checkpoint
+ * database or sends an HLC resume cursor on `/ws/userevents`.
  */
 
 /** Collect every `/ws/userevents` URL this page opens, from now on. */
@@ -34,32 +25,15 @@ function userEventsUrls(page: Page): string[] {
   return urls
 }
 
-/**
- * Wait until this origin's checkpoint store holds at least `n` owner rows.
- *
- * The write is asynchronous and off the interaction path, so a tab can be fully
- * interactive before its checkpoint lands. Polling the store beats a sleep: it
- * waits for the actual precondition (a sibling row exists to seed FROM) rather
- * than for a guess at how long that takes.
- *
- * `countRows` opens with NO VERSION, so the probe can neither trigger the
- * schema repair of the app nor need updating when the stored version changes.
- * An absent database or store counts as no row.
- */
-async function waitForCheckpointOwners(page: Page, n: number): Promise<void> {
-  await expect.poll(
-    async () => await countRows(page, 'leapmux-crdt-state', 'checkpoints') ?? 0,
-    `the checkpoint store holds at least ${n} owner rows`,
-  ).toBeGreaterThanOrEqual(n)
-}
-
-test.describe('new-tab checkpoint seeding', () => {
-  test('a second tab in the same profile resumes from its sibling\'s checkpoint', async ({ browser, leapmuxServer, emptyWorkspace }) => {
+test.describe('same-profile sibling tab layout bootstrap', () => {
+  test('a second tab in the same profile bootstraps Hub layout cleanly while drafts stay local to the profile', async ({ browser, leapmuxServer, emptyWorkspace }) => {
     const { hubUrl, adminToken } = leapmuxServer
     const wsId = emptyWorkspace.workspaceId
 
-    // One context for both tabs, so they share IndexedDB.
+    // One context for sibling tabs A & B (shared IndexedDB + cookies), plus a
+    // second context simulating another device that must never see local drafts.
     const context = await browser.newContext({ baseURL: hubUrl })
+    const remoteContext = await browser.newContext({ baseURL: hubUrl })
     await withCleanup(async () => {
       const pageA = await context.newPage()
       await gotoWorkspace(pageA, adminToken, wsId)
@@ -67,41 +41,44 @@ test.describe('new-tab checkpoint seeding', () => {
       const prompt = pageA.locator('[data-testid="launcher-editor"] .ProseMirror')
       await prompt.fill('local sibling text')
       await expect(pageA.getByTestId('draft-tab')).toHaveCount(1)
-      // A mutation, so the CRDT holds something a seeded tab can be seen to
-      // have received rather than rebuilt.
+      const saved = waitForLayoutSave(pageA)
       await pageA.locator('[data-testid="split-horizontal"]').first().click()
       await expect(tiles(pageA)).toHaveCount(2)
+      await saved
 
-      // Tab A's checkpoint must exist before tab B can seed from it.
-      await waitForCheckpointOwners(pageA, 1)
+      // Remote device context: bootstraps the committed 2-tile layout from the
+      // Hub without receiving pageA's local draft.
+      const remotePage = await remoteContext.newPage()
+      await gotoWorkspace(remotePage, adminToken, wsId)
+      await expect(tiles(remotePage)).toHaveCount(2)
+      await expect(remotePage.getByTestId('draft-tab')).toHaveCount(0)
+      await expect(remotePage.getByText('local sibling text')).toHaveCount(0)
 
-      // Tab B: same context (shared IndexedDB), fresh sessionStorage.
+      // Tab B: same context (shared cookies and account-scoped IndexedDB).
       const pageB = await context.newPage()
       const urlsB = userEventsUrls(pageB)
       await openWorkspace(pageB, wsId)
       await expect(tiles(pageB)).toHaveCount(2)
-      await expect(pageB.getByTestId('draft-tab')).toHaveCount(0)
-      await expect(pageB.locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('')
+      await expect(pageB.getByTestId('draft-tab')).toHaveCount(1)
+      await expect(pageB.locator('[data-testid="launcher-editor"] .ProseMirror').filter({ visible: true }).first()).toHaveText('local sibling text')
 
-      await expect.poll(() => urlsB.at(0) ?? '').toContain('resume_after_hlc=')
-
-      // TWO owner rows, not one: B copied the checkpoint under its OWN client
-      // id rather than adopting A's key, which is what keeps one writer per
-      // owner and leaves A's own persistence untouched.
-      await waitForCheckpointOwners(pageB, 2)
+      await expect.poll(() => urlsB.at(0) ?? '').toContain('/ws/userevents')
+      expect(urlsB.at(0)).not.toContain('resume_after_hlc=')
+      expect(await databaseStores(pageB, 'leapmux-crdt-state')).toBeNull()
       await expect(prompt.filter({ visible: true }).first()).toHaveText('local sibling text')
 
-      // And A is unharmed -- it still converges with B afterwards.
-      await pageB.locator('[data-testid="split-vertical"]').nth(1).click()
+      // Tab A, Tab B, and remotePage stay converged across subsequent layout edits.
+      await remotePage.locator('[data-testid="split-vertical"]').nth(1).click()
+      await expect(tiles(remotePage)).toHaveCount(3)
       await expect(tiles(pageB)).toHaveCount(3)
       await expect(tiles(pageA)).toHaveCount(3)
-    }, () => context.close())
+    }, async () => {
+      await remoteContext.close()
+      await context.close()
+    })
   })
 
-  test('a tab opened after its sibling closed still seeds from the dead row', async ({ browser, leapmuxServer, emptyWorkspace }) => {
-    // The browser-restart case: sessionStorage died with the tab, but the
-    // checkpoint rows survive in IndexedDB. The issue's trigger table listed
-    // this separately from "new tab"; one mechanism covers both.
+  test('a tab opened after its sibling closed bootstraps the committed layout from the Hub', async ({ browser, leapmuxServer, emptyWorkspace }) => {
     const { hubUrl, adminToken } = leapmuxServer
     const wsId = emptyWorkspace.workspaceId
 
@@ -113,19 +90,22 @@ test.describe('new-tab checkpoint seeding', () => {
       const prompt = pageA.locator('[data-testid="launcher-editor"] .ProseMirror')
       await prompt.fill('local sibling text')
       await expect(pageA.getByTestId('draft-tab')).toHaveCount(1)
+      const saved = waitForLayoutSave(pageA)
       await pageA.locator('[data-testid="split-horizontal"]').first().click()
       await expect(tiles(pageA)).toHaveCount(2)
-      await waitForCheckpointOwners(pageA, 1)
+      await saved
       await pageA.close()
 
       const pageC = await context.newPage()
       const urlsC = userEventsUrls(pageC)
       await openWorkspace(pageC, wsId)
       await expect(tiles(pageC)).toHaveCount(2)
-      await expect(pageC.getByTestId('draft-tab')).toHaveCount(0)
-      await expect(pageC.locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('')
+      await expect(pageC.getByTestId('draft-tab')).toHaveCount(1)
+      await expect(pageC.locator('[data-testid="launcher-editor"] .ProseMirror').filter({ visible: true }).first()).toHaveText('local sibling text')
 
-      await expect.poll(() => urlsC.at(0) ?? '').toContain('resume_after_hlc=')
+      await expect.poll(() => urlsC.at(0) ?? '').toContain('/ws/userevents')
+      expect(urlsC.at(0)).not.toContain('resume_after_hlc=')
+      expect(await databaseStores(pageC, 'leapmux-crdt-state')).toBeNull()
     }, () => context.close())
   })
 })

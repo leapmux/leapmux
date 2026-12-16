@@ -3,10 +3,10 @@ import type { TerminalEventSchema, WatchEventsResponse } from '~/generated/proto
 import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentStatus, AvailableOptionGroupSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentChatMessageSchema, AgentProvider, AgentStatus, AvailableOptionGroupSchema, ContentCompression, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { AgentEventSchema, WatchAgentEntrySchema, WatchEventsResponseSchema, WatchMode, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
+import { AgentEventSchema, WatchAgentEntrySchema, WatchEventsResponseSchema, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
@@ -15,9 +15,8 @@ import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createControlStore } from '~/stores/control.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { emitAddTab } from '~/stores/tabOps'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
 import { testWatchStreams } from '~/test-support/watchEvents'
 
@@ -27,7 +26,6 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
     ...actual,
     workerAgent: {
       ...actual.workerAgent,
-      // Return an empty page so the hook completes its history request.
       listAgentMessages: vi.fn().mockResolvedValue({ messages: [], hasMore: false }),
     },
     channelManager: {
@@ -44,7 +42,6 @@ vi.mock('~/components/common/Toast', () => ({
   showWarnToastUnlessDisconnected: vi.fn(),
 }))
 
-// Capture the stream hook's options so each test sends frames through the dispatcher.
 vi.mock('~/hooks/useWatchEventsStreams', async () => {
   const { testWatchStreams } = await import('~/test-support/watchEvents')
   return { useWatchEventsStreams: testWatchStreams.useWatchEventsStreams }
@@ -60,9 +57,9 @@ const WORKER = 'w-1'
 const deliverWatchEvent = testWatchStreams.deliverFor(WORKER)
 
 function mountConnection(initial: AgentStatus) {
-  const harness = installTestBridge({ workspaceId: WS })
+  const harness = installTestLayoutBridge({ workspaceId: WS })
   const { view, metadata, selection } = createTestTabStores(WS)
-  emitAddTab({
+  addTestTab({
     type: TabType.AGENT,
     id: 'a1',
     tileId: harness.rootTileId,
@@ -76,7 +73,6 @@ function mountConnection(initial: AgentStatus) {
     dispose = d
     useWorkspaceConnection({
       workerOnline: createWorkerOnlineStore(),
-      revealTab: vi.fn(),
       chatStore: createChatStore(),
       agentInputQueueStore: createAgentInputQueueStore(),
       view,
@@ -95,7 +91,6 @@ function mountConnection(initial: AgentStatus) {
   testWatchStreams.getOptions().onReplayRequested?.(WORKER, 1n, [
     create(WatchAgentEntrySchema, {
       agentId: 'a1',
-      mode: WatchMode.FULL,
       replay: WatchReplayMode.LATEST,
       cursorSeq: 0n,
       replayId: 1n,
@@ -128,140 +123,34 @@ function agentEvent(event: NonNullable<MessageInitShape<typeof AgentEventSchema>
   })
 }
 
-function controlRequest(): NonNullable<MessageInitShape<typeof AgentEventSchema>['event']> {
-  return {
-    case: 'controlRequest',
-    value: {
-      requestId: 'req-1',
-      payload: new TextEncoder().encode(JSON.stringify({ tool_name: 'Bash' })),
-    },
-  }
-}
-
-/**
- * Verify live status writes through the real hook.
- * A pending ListAgents request can return a status older than a live event.
- * useTabHydrators compares TabMetadataStore.liveStatusEpoch across that request to detect an intervening write.
- * A writer that omits the count lets the older reply replace its status.
- */
-describe('useWorkspaceConnection live status writers', () => {
-  it('counts a statusChange event', () => {
-    const { dispose, status, epoch } = mountConnection(AgentStatus.STARTING)
-
-    deliverWatchEvent(agentEvent({
-      case: 'statusChange',
-      value: {
-        status: AgentStatus.ACTIVE,
-        optionGroups: [],
-      },
-    }))
-
-    expect(status()).toBe(AgentStatus.ACTIVE)
-    expect(epoch()).toBe(1)
-    dispose()
-  })
-
-  it('counts the live event that revives an INACTIVE tab', () => {
-    const { dispose, status, epoch } = mountConnection(AgentStatus.INACTIVE)
-
-    deliverWatchEvent(agentEvent(controlRequest()))
-
-    expect(status(), 'a live request proves that the agent runs').toBe(AgentStatus.ACTIVE)
-    expect(epoch()).toBe(1)
-    dispose()
-  })
-
-  it('does not count a live event that writes no status', () => {
-    const { dispose, status, epoch } = mountConnection(AgentStatus.ACTIVE)
-
-    deliverWatchEvent(agentEvent(controlRequest()))
-
-    expect(status()).toBe(AgentStatus.ACTIVE)
-    expect(epoch(), 'the tab was ACTIVE already, so the event wrote none').toBe(0)
-    dispose()
-  })
-
-  it('does not revive an INACTIVE tab from a replayed event, and does not count it', () => {
-    const { dispose, status, epoch } = mountConnection(AgentStatus.INACTIVE)
-
-    deliverWatchEvent(agentEvent(controlRequest(), true))
-
-    expect(status()).toBe(AgentStatus.INACTIVE)
-    expect(epoch()).toBe(0)
-    dispose()
-  })
-})
-
-/**
- * Verify live catalog writes through the real hook.
- * A pending ListAgents request can return a catalog older than a live event.
- * useTabHydrators compares TabMetadataStore.liveCatalogEpoch across that request to detect an intervening write.
- * Catalog and status have separate counts because one event can change either or both.
- */
 describe('useWorkspaceConnection live catalog writers', () => {
   const catalog = () => [
     create(AvailableOptionGroupSchema, { id: 'model', currentValue: 'opus' }),
   ]
 
-  it('counts a catalog and a status that arrive in one event, each on its own count', () => {
-    const { dispose, status, epoch, catalogEpoch } = mountConnection(AgentStatus.STARTING)
-
-    deliverWatchEvent(agentEvent({
-      case: 'statusChange',
-      value: {
-        status: AgentStatus.ACTIVE,
-        optionGroups: catalog(),
-      },
-    }))
-
-    expect(status()).toBe(AgentStatus.ACTIVE)
-    expect(epoch()).toBe(1)
-    expect(catalogEpoch()).toBe(1)
-    dispose()
-  })
-
-  it('counts a settings refresh that has no status as a catalog and not as a status', () => {
+  it('counts an optionGroupsChanged event as a catalog write and not a status write', () => {
     const { dispose, status, epoch, catalogEpoch } = mountConnection(AgentStatus.ACTIVE)
 
     deliverWatchEvent(agentEvent({
-      case: 'statusChange',
+      case: 'optionGroupsChanged',
       value: {
-        status: AgentStatus.UNSPECIFIED,
         optionGroups: catalog(),
       },
     }))
 
     expect(status()).toBe(AgentStatus.ACTIVE)
-    expect(epoch(), 'the event says nothing about the lifecycle').toBe(0)
+    expect(epoch()).toBe(0)
     expect(catalogEpoch()).toBe(1)
     dispose()
   })
 
-  it('counts a status event that carries no catalog as a status and not as a catalog', () => {
+  it('does not count an empty optionGroupsChanged event', () => {
     const { dispose, epoch, catalogEpoch } = mountConnection(AgentStatus.ACTIVE)
 
     deliverWatchEvent(agentEvent({
-      case: 'statusChange',
+      case: 'optionGroupsChanged',
       value: {
-        status: AgentStatus.INACTIVE,
         optionGroups: [],
-      },
-    }))
-
-    expect(epoch()).toBe(1)
-    expect(catalogEpoch(), 'an empty catalog means "unchanged"').toBe(0)
-    dispose()
-  })
-
-  it('counts a git-only event as neither', () => {
-    const { dispose, epoch, catalogEpoch } = mountConnection(AgentStatus.ACTIVE)
-
-    deliverWatchEvent(agentEvent({
-      case: 'statusChange',
-      value: {
-        status: AgentStatus.UNSPECIFIED,
-        optionGroups: [],
-        gitStatus: { toplevel: '/repo', branch: 'main' },
       },
     }))
 
@@ -269,12 +158,35 @@ describe('useWorkspaceConnection live catalog writers', () => {
     expect(catalogEpoch()).toBe(0)
     dispose()
   })
+
+  it('does not revive an INACTIVE agent tab on a live agentMessage', () => {
+    const { dispose, status, epoch } = mountConnection(AgentStatus.INACTIVE)
+
+    deliverWatchEvent(agentEvent({
+      case: 'agentMessage',
+      value: create(AgentChatMessageSchema, {
+        id: 'm1',
+        source: MessageSource.AGENT,
+        content: new TextEncoder().encode(JSON.stringify({
+          type: 'assistant',
+          message: { content: [] },
+        })),
+        contentCompression: ContentCompression.NONE,
+        agentProvider: AgentProvider.CLAUDE_CODE,
+        seq: 1n,
+      }),
+    }))
+
+    expect(status()).toBe(AgentStatus.INACTIVE)
+    expect(epoch()).toBe(0)
+    dispose()
+  })
 })
 
 function mountTerminalConnection(initial: TerminalStatus | undefined) {
-  const harness = installTestBridge({ workspaceId: WS })
+  const harness = installTestLayoutBridge({ workspaceId: WS })
   const { view, metadata, selection } = createTestTabStores(WS)
-  emitAddTab({
+  addTestTab({
     type: TabType.TERMINAL,
     id: 't1',
     tileId: harness.rootTileId,
@@ -289,7 +201,6 @@ function mountTerminalConnection(initial: TerminalStatus | undefined) {
     dispose = d
     useWorkspaceConnection({
       workerOnline: createWorkerOnlineStore(),
-      revealTab: vi.fn(),
       chatStore: createChatStore(),
       agentInputQueueStore: createAgentInputQueueStore(),
       view,
@@ -321,12 +232,6 @@ function terminalEvent(event: NonNullable<MessageInitShape<typeof TerminalEventS
   })
 }
 
-/**
- * Verify live terminal status writes through the real hook.
- * A pending ListTerminals request can return a status older than a live event.
- * useTabHydrators compares TabMetadataStore.liveStatusEpoch across that request to detect an intervening write.
- * A writer that omits the count lets the older reply replace its status.
- */
 describe('useWorkspaceConnection live terminal status writers', () => {
   it('counts a statusChange event', () => {
     const { dispose, status, epoch } = mountTerminalConnection(TerminalStatus.STARTING)
@@ -367,10 +272,17 @@ describe('useWorkspaceConnection live terminal status writers', () => {
     dispose()
   })
 
-  it('does not count a bell', () => {
+  it('does not count a data frame', () => {
     const { dispose, epoch } = mountTerminalConnection(TerminalStatus.READY)
 
-    deliverWatchEvent(terminalEvent({ case: 'bell', value: {} }))
+    deliverWatchEvent(terminalEvent({
+      case: 'data',
+      value: {
+        data: new Uint8Array([65]),
+        isSnapshot: false,
+        endOffset: 1n,
+      },
+    }))
 
     expect(epoch()).toBe(0)
     dispose()

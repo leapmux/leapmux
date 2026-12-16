@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,25 +43,25 @@ func (s *renewFaultTokens) Renew(ctx context.Context, p store.RenewDelegationTok
 // ownedTabLookupFault fails the tab-ownership lookup of the renew route. A nil
 // error passes the call through to the wrapped store.
 type ownedTabLookupFault struct {
-	store.WorkspaceTabIndexStore
+	store.LayoutStore
 	err error
 }
 
-func (s ownedTabLookupFault) GetOwned(ctx context.Context, p store.GetOwnedTabParams) (*store.WorkspaceTabRow, error) {
+func (s ownedTabLookupFault) GetTab(ctx context.Context, userID userid.UserID, tabID string) (*store.LayoutTab, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
-	return s.WorkspaceTabIndexStore.GetOwned(ctx, p)
+	return s.LayoutStore.GetTab(ctx, userID, tabID)
 }
 
 type renewFaultStore struct {
 	store.Store
-	tokens   *renewFaultTokens
-	tabIndex ownedTabLookupFault
+	tokens *renewFaultTokens
+	layout ownedTabLookupFault
 }
 
-func (s renewFaultStore) DelegationTokens() store.DelegationTokenStore    { return s.tokens }
-func (s renewFaultStore) WorkspaceTabIndex() store.WorkspaceTabIndexStore { return s.tabIndex }
+func (s renewFaultStore) DelegationTokens() store.DelegationTokenStore { return s.tokens }
+func (s renewFaultStore) Layout() store.LayoutStore                    { return s.layout }
 
 // A store fault on any step of the renew route is the hub's failure. The route
 // must answer 500 without the cause, keep the expiry of the token, and move
@@ -91,9 +92,9 @@ func TestWorkerDelegation_Renew_ClassifiesStoreFaultsWithoutMutation(t *testing.
 				renewErr:             tc.renewErr,
 			}
 			serveDelegationRoutesOver(t, env, renewFaultStore{
-				Store:    env.store,
-				tokens:   tokens,
-				tabIndex: ownedTabLookupFault{WorkspaceTabIndexStore: env.store.WorkspaceTabIndex(), err: tc.ownedErr},
+				Store:  env.store,
+				tokens: tokens,
+				layout: ownedTabLookupFault{LayoutStore: env.store.Layout(), err: tc.ownedErr},
 			})
 
 			response := renewRequest(t, env, env.workerAuthToken, map[string]any{

@@ -98,7 +98,6 @@ func serveRegisterEnv(t *testing.T, st store.Store, address string) *registerEnv
 		ChannelManager:    cMgr,
 		PendingRequests:   pendingReqs,
 		Notifier:          notif,
-		Registry:          nil,
 		QueuePool:         sendq.NewMaxBytesPoolForTest(),
 		Clock:             quartz.NewReal(),
 		DeregisterEffects: service.NewWorkerDeregisterEffects(nil, notif, nil),
