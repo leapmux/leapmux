@@ -24,7 +24,6 @@ export const trigger = fullWidthFieldTrigger
 export const menu = style({
   minWidth: 0,
   maxHeight: 'min(22rem, 45dvh)',
-  overflowY: 'auto',
 })
 
 export const empty = style({

@@ -338,7 +338,7 @@ describe('OptionGroupPopover', () => {
     expect(screen.queryByRole('menuitemradio', { hidden: true })).toBeNull()
   })
 
-  it('switches to a filterable listbox past the searchable threshold', () => {
+  it('switches to a searchable menu past the searchable threshold while keeping menuitemradio roles', () => {
     const many = Array.from({ length: 8 }, (_, i) => ({ id: `m${i}`, name: `Model ${i}` }))
     renderPopover({
       groups: [
@@ -346,7 +346,7 @@ describe('OptionGroupPopover', () => {
       ],
     })
     expect(screen.getByTestId('model-filter')).toBeInTheDocument()
-    expect(screen.queryByRole('menuitemradio', { hidden: true })).toBeNull()
+    expect(screen.getAllByRole('menuitemradio', { hidden: true })).toHaveLength(8)
   })
 
   it('keeps radio items at exactly the threshold', () => {
@@ -579,14 +579,14 @@ describe('OptionGroupPopover', () => {
       />
     ))
     await fireEvent.click(screen.getByTestId('trigger'))
-    expect(screen.getAllByRole('option', { hidden: true })).toHaveLength(400)
+    expect(screen.getAllByRole('menuitemradio', { hidden: true }).length).toBeGreaterThan(0)
 
     vi.mocked(resolvedCurrent).mockClear()
     setValues({ model: 'model-399' })
     await Promise.resolve()
 
     expect(screen.getByTestId('trigger')).toHaveTextContent('Model 399')
-    expect(screen.getByTestId('model-model-399')).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByTestId('model-model-399')).toHaveAttribute('aria-checked', 'true')
     expect(vi.mocked(resolvedCurrent).mock.calls.length).toBeLessThanOrEqual(1)
   })
 

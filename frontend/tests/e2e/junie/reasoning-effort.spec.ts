@@ -104,9 +104,9 @@ junieTest.describe('Junie settings', () => {
       value: 'low',
       // The prepare step runs on the live catalog, so the picker lists the proxy models that Junie reports.
       prepare: async () => {
-        const proxyModel = (await openModelPicker(page)).getByRole('option', { name: 'GPT-5.3-codex', exact: true })
+        const proxyModel = (await openModelPicker(page)).getByRole('menuitemradio', { name: 'GPT-5.3-codex', exact: true })
         await expect(proxyModel).toHaveCount(1)
-        await expect(proxyModel).toHaveAttribute('aria-selected', 'true')
+        await expect(proxyModel).toHaveAttribute('aria-checked', 'true')
         proxyModelOptionID = await proxyModel.getAttribute('data-testid') ?? ''
         if (!proxyModelOptionID)
           throw new Error('Junie did not identify the native proxy model option')

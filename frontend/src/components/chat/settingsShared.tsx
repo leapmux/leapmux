@@ -1,8 +1,7 @@
 import type { Accessor, JSX } from 'solid-js'
 import type { SettingsItem } from './settingsGroups'
-import { Index, Show } from 'solid-js'
-import { DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
-import { FilterableListbox } from '~/components/common/FilterableListbox'
+import { Show } from 'solid-js'
+import { SelectMenuPanel } from '~/components/common/SelectMenu'
 import { Tooltip } from '~/components/common/Tooltip'
 import { OPTION_GROUP_SEARCHABLE_THRESHOLD } from './settingsGroups'
 
@@ -10,7 +9,7 @@ import { OPTION_GROUP_SEARCHABLE_THRESHOLD } from './settingsGroups'
  * Props for {@link OptionGroupMenuItems}.
  */
 export interface OptionGroupMenuItemsProps {
-  /** Display label for the group (used only for tooltips / fallbacks). */
+  /** Display label for the group (used for tooltips, filter aria-label, and fallbacks). */
   label: string
   /** The group's options as {@link SettingsItem}s. */
   items: SettingsItem[]
@@ -26,90 +25,58 @@ export interface OptionGroupMenuItemsProps {
   disabledReason?: string
   /**
    * The host popover's open accessor. A popover keeps its children mounted
-   * across a close, so the filterable branch needs this to reset its filter and
-   * take focus on each open — see {@link FilterableListbox}'s `resetKey`.
+   * across a close, so the searchable panel resets its filter and takes focus
+   * on each open.
    */
   openKey?: Accessor<unknown>
+  /** Optional Escape handler to dismiss the enclosing popover from the filter input. */
+  onEscape?: () => void
 }
 
 /**
- * Menu items for a single option group. Place them directly inside a
- * `DropdownMenu` (submenu or chip popover). Two modes:
- *
- * - **≤ 7 options**: each option is a `<button role="menuitemradio">` with a
- *   disabled OAT radio showing the selected state.
- * - **> 7 options**: a `FilterableListbox` (the same filter control used by the
- *   code-language popover) with keyboard navigation.
+ * Menu items for a single option group rendered inside `DropdownMenu`
+ * (submenu or composer axis chip). Uses the unified `SelectMenuPanel` for both
+ * short (≤ 7) and searchable (> 7) lists, keeping the read-only summary span
+ * when a large (> 7) group is disabled.
  */
 export function OptionGroupMenuItems(props: OptionGroupMenuItemsProps): JSX.Element {
   const useFilterable = () => props.items.length > OPTION_GROUP_SEARCHABLE_THRESHOLD
 
   return (
     <Show
-      when={useFilterable()}
+      when={!(useFilterable() && props.disabled)}
       fallback={(
-        <Index each={props.items}>
-          {(item) => {
-            const row = () => (
-              <DropdownMenuCheckableItem
-                kind="radio"
-                label={item().label}
-                checked={props.current === item().value}
-                {...(props.disabled !== undefined
-                  ? { disabled: props.disabled }
-                  : {})}
-                data-testid={`${props.testIdPrefix}-${item().value}`}
-                onSelect={() => props.onChange(item().value)}
-              />
-            )
-            // ONE text, and the reason the group is disabled outranks the
-            // option's own description: an option that nobody can pick has
-            // nothing to say about itself that matters more than the reason.
-            // Two nested Tooltips would otherwise resolve the outer one's
-            // target to the inner one's wrapper rather than to the button.
-            const tip = () => (props.disabled
-              ? props.disabledReason
-              : item().tooltip)
-            // Wrap only when there is tooltip text. A Tooltip mounts its own
-            // wrapper and listeners even with nothing to show, and most option
-            // values carry no description.
-            return (
-              <Show when={tip()} fallback={row()}>
-                {tip => <Tooltip text={tip()}>{row()}</Tooltip>}
-              </Show>
-            )
-          }}
-        </Index>
+        <Tooltip text={props.disabledReason ?? ''}>
+          <span>
+            {props.items.find(i => i.value === props.current)?.label || props.label}
+          </span>
+        </Tooltip>
       )}
     >
-      <Show
-        when={!props.disabled}
-        fallback={(
-          // Read-only group: the list is not offered, so show the current
-          // selection. The label alone would leave the user with no way to see
-          // which value the agent actually runs.
-          // Through <Tooltip>, like every hover text in the app: `title` on a
-          // DOM element is banned with no exception, a disabled control
-          // included. See the header of ~/components/common/Tooltip.
-          <Tooltip text={props.disabledReason ?? ''}>
-            <span>
-              {props.items.find(i => i.value === props.current)?.label || props.label}
-            </span>
-          </Tooltip>
-        )}
-      >
-        <FilterableListbox
-          items={props.items}
-          ariaLabel={props.label}
-          current={props.current}
-          testIdPrefix={props.testIdPrefix}
-          onSelect={props.onChange}
-          autoFocus
-          {...(props.openKey !== undefined
-            ? { resetKey: props.openKey }
-            : {})}
-        />
-      </Show>
+      <SelectMenuPanel
+        options={props.items}
+        value={props.current}
+        onSelect={props.onChange}
+        ariaLabel={props.label}
+        filter={useFilterable()}
+        wrapList={useFilterable()}
+        filterTestId={`${props.testIdPrefix}-filter`}
+        optionTestIdPrefix={props.testIdPrefix}
+        revealClippedLabel={false}
+        {...(props.disabled !== undefined
+          ? { disabled: props.disabled }
+          : {})}
+        {...(props.disabledReason !== undefined
+          ? { disabledReason: props.disabledReason }
+          : {})}
+        autoFocus={useFilterable()}
+        {...(props.openKey !== undefined
+          ? { resetKey: props.openKey }
+          : {})}
+        {...(props.onEscape !== undefined
+          ? { onEscape: props.onEscape }
+          : {})}
+      />
     </Show>
   )
 }

@@ -235,7 +235,7 @@ describe('SessionSelect', () => {
   })
 
   // The filter box is passed explicitly, so it is present at ANY list length --
-  // LoadingMenu would otherwise only derive one past a dozen entries, and
+  // SelectMenu would otherwise only derive one past SELECT_MENU_FILTER_THRESHOLD, and
   // finding one session by eye is the work this field exists to remove.
   it('offers a filter box even for a short list', () => {
     renderSelect({

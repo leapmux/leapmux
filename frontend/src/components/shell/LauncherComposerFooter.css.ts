@@ -1,5 +1,4 @@
 import { style } from '@vanilla-extract/css'
-import { overlineProperties } from '~/styles/shared.css'
 
 export const bar = style({
   display: 'flex',
@@ -117,64 +116,15 @@ export const shortcutHint = style({
   opacity: 0.8,
 })
 
-// Never set bare `display: flex` on a `[popover]` panel: `popoverBase` in
-// `DropdownMenu` already applies `display: flex` under `&:popover-open`.
 export const moreMenu = style({
-  minWidth: '240px',
-  maxWidth: '320px',
-  padding: 'var(--space-2)',
-  flexDirection: 'column',
-  gap: 'var(--space-2)',
+  minWidth: '220px',
+  maxWidth: '300px',
 })
 
-export const moreSection = style({
-  display: 'flex',
-  flexDirection: 'column',
+export const moreSubmenuRight = style({
+  display: 'inline-flex',
+  alignItems: 'center',
   gap: 'var(--space-1)',
-})
-
-export const moreSectionTitle = style({
-  ...overlineProperties,
-  padding: '0 var(--space-1)',
-})
-
-export const moreOptionRow = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  padding: 'var(--space-1)',
-  borderRadius: 'var(--radius-medium)',
-  fontSize: 'var(--text-8)',
-})
-
-export const morePresetBtn = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  width: '100%',
-  padding: 'var(--space-1) var(--space-2)',
-  border: 'none',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'transparent',
-  color: 'var(--foreground)',
-  fontFamily: 'var(--font-sans)',
-  fontSize: 'var(--text-8)',
-  textAlign: 'left',
-  cursor: 'pointer',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--muted)',
-    },
-    '&[data-active="true"]': {
-      backgroundColor: 'var(--secondary)',
-      fontWeight: 'var(--font-medium)',
-    },
-  },
-})
-
-export const checkIcon = style({
-  color: 'var(--primary)',
+  marginLeft: 'auto',
   flexShrink: 0,
 })

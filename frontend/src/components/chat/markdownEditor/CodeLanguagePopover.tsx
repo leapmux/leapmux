@@ -1,7 +1,8 @@
 import type { Accessor, Component, Setter } from 'solid-js'
+import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import { createEffect } from 'solid-js'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
-import { FilterableListbox } from '~/components/common/FilterableListbox'
+import { SelectMenuPanel } from '~/components/common/SelectMenu'
 import { LANGUAGES } from '~/lib/languages'
 import * as styles from './MarkdownEditor.css'
 
@@ -16,17 +17,20 @@ export interface CodeLanguagePopoverProps {
   onApply: (langId: string) => void
 }
 
-/** Map languages to FilterableItem shape. */
-const LANGUAGE_ITEMS = LANGUAGES.map(lang => ({
+/** Map languages to SelectMenuOption shape. */
+const LANGUAGE_OPTIONS: readonly SelectMenuOption[] = LANGUAGES.map(lang => ({
   label: lang.label,
   value: lang.id,
-  secondary: lang.id,
+  detail: {
+    text: () => lang.id,
+    mono: true,
+  },
 }))
 
 export const CodeLanguagePopover: Component<CodeLanguagePopoverProps> = (props) => {
   let popoverRef: HTMLElement | undefined
 
-  // The listbox stays mounted (NOT gated on `open`) so the popover always has its
+  // The panel stays mounted (NOT gated on `open`) so the popover always has its
   // content in the DOM. That removes the race where the popover was shown/measured
   // before the (open-gated) list had rendered -- which positioned an empty/wrong-
   // sized box that only corrected on a later event, showing as an empty/misplaced
@@ -39,7 +43,7 @@ export const CodeLanguagePopover: Component<CodeLanguagePopoverProps> = (props) 
     props.setFilter('')
     requestAnimationFrame(() => {
       // Bail if the popover closed again before this frame (rapid open->close): the
-      // listbox stays mounted, so the input still resolves, and focusing it would pull
+      // panel stays mounted, so the input still resolves, and focusing it would pull
       // focus/caret onto a now-hidden popover.
       if (!props.open())
         return
@@ -52,6 +56,7 @@ export const CodeLanguagePopover: Component<CodeLanguagePopoverProps> = (props) 
   return (
     <DropdownMenu
       as="div"
+      structured
       anchorRef={props.anchorRef}
       open={props.open}
       popoverRef={(el) => { popoverRef = el }}
@@ -68,17 +73,21 @@ export const CodeLanguagePopover: Component<CodeLanguagePopoverProps> = (props) 
         }
       }}
     >
-      <FilterableListbox
-        items={LANGUAGE_ITEMS}
+      <SelectMenuPanel
+        options={LANGUAGE_OPTIONS}
+        value=""
         ariaLabel="Code language"
-        placeholder="Filter languages..."
-        testIdPrefix="code-lang"
+        filter
+        filterPlaceholder="Filter languages..."
+        filterTestId="code-lang-filter"
+        optionTestIdPrefix="code-lang"
+        revealClippedLabel={false}
         onSelect={langId => props.onApply(langId === 'plaintext'
           ? ''
           : langId)}
         onEscape={() => popoverRef?.hidePopover()}
-        filter={props.filter}
-        setFilter={props.setFilter}
+        query={props.filter}
+        setQuery={props.setFilter}
         resetKey={props.open}
       />
     </DropdownMenu>

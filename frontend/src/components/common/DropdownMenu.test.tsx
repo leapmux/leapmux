@@ -12,7 +12,7 @@ import { pointerEvent } from '~/test-support/pointer'
 import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
 import { createMockVisualViewport } from '~/test-support/visualViewportStub'
 import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from './DropdownMenu'
-import { FilterableListbox } from './FilterableListbox'
+import { SelectMenuPanel } from './SelectMenu'
 import { Tooltip } from './Tooltip'
 
 // The jsdom popover stubs (showPopover/hidePopover/togglePopover plus the
@@ -873,15 +873,34 @@ describe('DropdownMenuCheckableItem', () => {
     expect((screen.getByRole('checkbox', { hidden: true }) as HTMLInputElement).checked).toBe(false)
   })
 
-  it('renders a menuitemradio for kind="radio"', () => {
+  it('renders a menuitemradio with data-selected and trailing check icon, without a native radio input', () => {
     render(() => <DropdownMenuCheckableItem kind="radio" label="Extra High" checked onSelect={() => {}} />)
 
     const item = screen.getByRole('menuitemradio')
     expect(item).toHaveAttribute('aria-checked', 'true')
-    const radio = document.querySelector('input[type="radio"]') as HTMLInputElement
-    expect(radio.checked).toBe(true)
-    expect(radio).toBeDisabled()
+    expect(item).toHaveAttribute('data-selected', 'true')
+    expect(item.querySelector('input[type="radio"]')).toBeNull()
+    expect(item.querySelector('svg')).not.toBeNull()
     expect(screen.getByText('Extra High')).toBeInTheDocument()
+  })
+
+  it('renders both detail text and the trailing check icon on a selected radio item', () => {
+    render(() => (
+      <DropdownMenuCheckableItem
+        kind="radio"
+        label="gpu-box-01"
+        detail={() => 'SSH'}
+        detailMono
+        checked
+        data-testid="worker-row"
+        onSelect={() => {}}
+      />
+    ))
+
+    const item = screen.getByRole('menuitemradio')
+    expect(item).toHaveAttribute('data-selected', 'true')
+    expect(screen.getByText('SSH')).toBeInTheDocument()
+    expect(item.querySelector('svg')).not.toBeNull()
   })
 
   it('calls onSelect when activated', () => {
@@ -1006,7 +1025,7 @@ describe('DropdownMenuCheckableItem', () => {
   })
 
   // A caller that wraps no tooltip of its own sets the flag, and its clipped
-  // labels keep a route back. `LoadingMenu` is that caller.
+  // labels keep a route back. `SelectMenu` is that caller.
   it('reveals the whole label on hover once the caller asks for it', () => {
     vi.useFakeTimers()
     try {
@@ -1595,7 +1614,7 @@ describe('DropdownMenu roving focus across a nested submenu', () => {
     expect(inner.matches(':popover-open')).toBe(true)
   })
 
-  it('keeps focus inside a nested FilterableListbox filter input on ArrowDown and Home', () => {
+  it('keeps focus inside a nested SelectMenuPanel filter input on ArrowDown and Home', () => {
     HTMLElement.prototype.scrollIntoView = vi.fn()
     render(() => (
       <DropdownMenu
@@ -1608,12 +1627,16 @@ describe('DropdownMenu roving focus across a nested submenu', () => {
           id="inner-listbox"
           data-testid="inner-listbox-popover"
           as="div"
+          structured
           trigger={p => <button role="menuitem" data-testid="inner-listbox-trigger" {...p}>Model</button>}
         >
-          <FilterableListbox
+          <SelectMenuPanel
             ariaLabel="Models"
-            testIdPrefix="nested-lb"
-            items={[
+            filter
+            filterTestId="nested-lb-filter"
+            optionTestIdPrefix="nested-lb"
+            value=""
+            options={[
               { label: 'Model A', value: 'a' },
               { label: 'Model B', value: 'b' },
             ]}

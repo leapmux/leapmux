@@ -769,6 +769,30 @@ describe('SettingRow scope chip', () => {
     await vi.waitFor(() => expect(clearOverride).toHaveBeenCalledOnce())
   })
 
+  it('closes the scope chip menu when clicking the open trigger again', () => {
+    render(() => (
+      <SettingRow
+        descriptor={descriptor({ scope: 'dual' })}
+        binding={binding({
+          overridden: () => false,
+        })}
+      />
+    ))
+    const chip = screen.getByTestId('scope-chip-test.row')
+    const popover = document.querySelector<HTMLElement>('[popover]')!
+    expect(chip).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.pointerDown(chip)
+    fireEvent.click(chip)
+    expect(chip).toHaveAttribute('aria-expanded', 'true')
+
+    // Simulate browser light-dismiss on pointerdown before click; trigger must not bounce back open.
+    fireEvent.pointerDown(chip)
+    popover.hidePopover()
+    fireEvent.click(chip)
+    expect(chip).toHaveAttribute('aria-expanded', 'false')
+  })
+
   it('dual rows show the override state on the chip and an Overridden on this device status note with Reset', () => {
     const clearOverride = vi.fn()
     render(() => (

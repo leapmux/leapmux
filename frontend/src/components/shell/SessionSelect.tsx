@@ -1,9 +1,9 @@
 import type { Component } from 'solid-js'
-import type { LoadingMenuOptionDetail } from '~/components/common/LoadingMenu'
+import type { SelectMenuOptionDetail } from '~/components/common/SelectMenu'
 import type { AgentSessionSummary } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createMemo } from 'solid-js'
 import { RelativeTimeAgo } from '~/components/chat/RelativeTime'
-import { LoadingMenu } from '~/components/common/LoadingMenu'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { RESUME_SESSION_ERROR_ID, RESUME_SESSION_LABEL, typeAHandleLabel } from '~/components/shell/resumeSession'
 import { formatCompactAge } from '~/lib/dateFormat'
 
@@ -73,7 +73,7 @@ export function sessionOptionLabel(session: AgentSessionSummary): string {
  * attempts at one task can be told apart by nothing else. The detail column
  * never shrinks.
  *
- * `text` keeps the filter working over the age. `LoadingMenu` matches the
+ * `text` keeps the filter working over the age. `SelectMenu` matches the
  * detail beside the label, so typing `d` still narrows to sessions from days
  * ago. It is read at FILTER time and against the same clock the element draws
  * from, so the two can never state different ages; the element beside it is
@@ -87,7 +87,7 @@ export function sessionOptionLabel(session: AgentSessionSummary): string {
  */
 export function sessionOptionDetail(
   session: AgentSessionSummary,
-): LoadingMenuOptionDetail | undefined {
+): SelectMenuOptionDetail | undefined {
   const updated = session.updatedAt
     ? new Date(session.updatedAt)
     : null
@@ -113,7 +113,7 @@ export function sessionOptionDetail(
  * keeps its place at the right end however long the title is.
  */
 export const SessionSelect: Component<SessionSelectProps> = (props) => {
-  // A memo, and it is load-bearing: `LoadingMenu`'s `visible` memo re-reads
+  // A memo, and it is load-bearing: `SelectMenu`'s `visible` memo re-reads
   // `options` on every filter keystroke and its `<For>` reconciles by
   // reference, so a plain `.map()` here would rebuild every row per keystroke.
   // `BranchSelect` documents the same constraint.
@@ -152,7 +152,7 @@ export const SessionSelect: Component<SessionSelectProps> = (props) => {
   })
 
   return (
-    <LoadingMenu
+    <SelectMenu
       ariaLabel={RESUME_SESSION_LABEL}
       ariaInvalid={props.invalid}
       // The error id is omitted when the field is valid: the attribute target
@@ -167,13 +167,13 @@ export const SessionSelect: Component<SessionSelectProps> = (props) => {
         : {})}
       // Unreachable, and required, so it is stated rather than left to puzzle a
       // reader: `options` always holds the "start a new session" row, so
-      // `LoadingMenu`'s empty state -- which tests `options.length === 0` --
+      // `SelectMenu`'s empty state -- which tests `options.length === 0` --
       // cannot render here. The prop has no optional form, and the row is the
       // one way a user takes a pick back, so it stays at every length.
       emptyLabel="No sessions found"
       placeholder={NEW_SESSION_LABEL}
-      // Explicit, because `LoadingMenu` would otherwise derive it from the
-      // option count and only offer a filter box past a dozen entries. This
+      // Explicit, because `SelectMenu` would otherwise derive it from the
+      // option count and only offer a filter box past the threshold. This
       // list runs to the worker's cap, and finding one session by eye is the
       // work the filter removes at any length.
       filter

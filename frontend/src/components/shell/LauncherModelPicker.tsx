@@ -1,4 +1,4 @@
-import type { Accessor, Component, JSX, Setter } from 'solid-js'
+import type { Accessor, Component, Setter } from 'solid-js'
 import type { AgentProvider, AvailableAgentProvider, AvailableOption } from '~/generated/proto/leapmux/v1/agent_pb'
 import Bot from 'lucide-solid/icons/bot'
 import Check from 'lucide-solid/icons/check'
@@ -7,7 +7,15 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { batch, createMemo, createSignal, For, Show } from 'solid-js'
 import { OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
-import { DropdownMenu } from '~/components/common/DropdownMenu'
+import {
+  DropdownMenu,
+  DropdownMenuCheckableItem,
+  DropdownMenuEmpty,
+  DropdownMenuHeader,
+  DropdownMenuList,
+  DropdownMenuSectionHeader,
+} from '~/components/common/DropdownMenu'
+import * as sharedMenuCss from '~/components/common/DropdownMenu.css'
 import { Icon } from '~/components/common/Icon'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { Tooltip } from '~/components/common/Tooltip'
@@ -45,7 +53,6 @@ export function selectPreviewModels(
     const idx = models.findIndex(m => m.id === id)
     if (idx < 0 || indices.has(idx))
       return
-    // Evict the furthest non-pinned slot so total count stays capped at `limit`.
     let evicted = false
     const sorted = [...indices].sort((a, b) => b - a)
     for (const candidate of sorted) {
@@ -59,7 +66,6 @@ export function selectPreviewModels(
     if (evicted || indices.size < limit)
       indices.add(idx)
   }
-  // Pin selectedId before defaultId so the active selection wins when limit === 1.
   pin(selectedId)
   pin(defaultId)
   return [...indices]
@@ -111,35 +117,11 @@ interface ProviderSection {
   supportsCatalogRefresh: boolean
 }
 
-const PickerRadioItem: Component<{
-  selected: boolean
-  class: string
-  testId: string
-  onClick: () => void
-  children: JSX.Element
-}> = props => (
-  <button
-    type="button"
-    role="menuitemradio"
-    aria-checked={props.selected}
-    class={props.class}
-    data-testid={props.testId}
-    data-selected={props.selected
-      ? 'true'
-      : undefined}
-    onClick={() => props.onClick()}
-  >
-    {props.children}
-    <Show when={props.selected}>
-      <Icon icon={Check} size="xs" class={styles.checkIcon} />
-    </Show>
-  </button>
-)
-
 const ProviderModelSection: Component<{
   section: Accessor<ProviderSection>
   activeProvider: Accessor<AgentProvider | undefined>
   selectedModelId: Accessor<string>
+  query: Accessor<string>
   searching: Accessor<boolean>
   singleProvider: Accessor<boolean>
   expandedProviders: Accessor<ReadonlySet<AgentProvider>>
@@ -197,17 +179,16 @@ const ProviderModelSection: Component<{
           ? 'true'
           : undefined}
       >
-        <PickerRadioItem
-          selected={isProviderHeaderSelected()}
+        <DropdownMenuCheckableItem
+          kind="radio"
+          label={props.section().label}
+          leading={<AgentProviderIcon provider={provider()} size={styles.PROVIDER_ICON_PX} />}
+          checked={isProviderHeaderSelected()}
           class={styles.providerHeader}
-          testId={`agent-provider-option-${provider()}`}
-          onClick={() => props.onChoose(provider(), undefined)}
-        >
-          <span class={styles.providerHeaderLeft}>
-            <AgentProviderIcon provider={provider()} size={styles.PROVIDER_ICON_PX} />
-            <span>{props.section().label}</span>
-          </span>
-        </PickerRadioItem>
+          highlight={props.query()}
+          data-testid={`agent-provider-option-${provider()}`}
+          onSelect={() => props.onChoose(provider(), undefined)}
+        />
         <Show when={showHeaderActions()}>
           <div class={styles.providerHeaderActions}>
             <Show when={showExpandBtn()}>
@@ -259,19 +240,18 @@ const ProviderModelSection: Component<{
         {(opt) => {
           const isSelected = () => effectiveModelId() === opt.id
           return (
-            <PickerRadioItem
-              selected={isSelected()}
+            <DropdownMenuCheckableItem
+              kind="radio"
+              label={opt.name || opt.id}
+              {...(opt.id === props.section().defaultModelId
+                ? { tag: 'default' }
+                : {})}
+              highlight={props.query()}
+              checked={isSelected()}
               class={styles.modelItem}
-              testId={`launcher-model-option-${provider()}-${opt.id}`}
-              onClick={() => props.onChoose(provider(), opt.id)}
-            >
-              <span class={styles.modelItemName}>
-                {opt.name || opt.id}
-                <Show when={opt.id === props.section().defaultModelId}>
-                  <span class={styles.modelDefaultTag}>default</span>
-                </Show>
-              </span>
-            </PickerRadioItem>
+              data-testid={`launcher-model-option-${provider()}-${opt.id}`}
+              onSelect={() => props.onChoose(provider(), opt.id)}
+            />
           )
         }}
       </For>
@@ -301,7 +281,80 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
   const [showAllModelsFor, setShowAllModelsFor] = createSignal<ReadonlySet<AgentProvider>>(new Set())
   const [recentVersion, setRecentVersion] = createSignal(0)
   let menuRef: HTMLElement | undefined
+  let listRef: HTMLDivElement | undefined
   let searchInputRef: HTMLInputElement | undefined
+  let highlightedEl: HTMLElement | undefined
+
+  const clearHighlight = () => {
+    highlightedEl?.removeAttribute('data-highlighted')
+    highlightedEl = undefined
+  }
+
+  const setHighlightEl = (el: HTMLElement | undefined) => {
+    if (highlightedEl === el)
+      return
+    highlightedEl?.removeAttribute('data-highlighted')
+    highlightedEl = el
+    if (el) {
+      el.setAttribute('data-highlighted', 'true')
+      el.scrollIntoView({ block: 'nearest' })
+    }
+  }
+
+  const radioRows = (): HTMLElement[] =>
+    listRef
+      ? [
+          ...listRef.querySelectorAll<HTMLElement>('[role="menuitemradio"]:not(:disabled)'),
+        ]
+      : []
+
+  const closeMenu = () => {
+    try {
+      menuRef?.hidePopover()
+    }
+    catch {
+      // Already closed or not mounted in popover top layer.
+    }
+  }
+
+  const handleSearchKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      closeMenu()
+      return
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      e.stopPropagation()
+      const rows = radioRows()
+      if (rows.length === 0)
+        return
+      const currentIdx = highlightedEl
+        ? rows.indexOf(highlightedEl)
+        : -1
+      const nextIdx = e.key === 'ArrowDown'
+        ? (currentIdx < 0
+            ? 0
+            : Math.min(currentIdx + 1, rows.length - 1))
+        : (currentIdx < 0
+            ? rows.length - 1
+            : Math.max(currentIdx - 1, 0))
+      setHighlightEl(rows[nextIdx])
+      return
+    }
+    if (e.key === 'Enter') {
+      const rows = radioRows()
+      if (rows.length === 0)
+        return
+      e.preventDefault()
+      e.stopPropagation()
+      const target = (highlightedEl && rows.includes(highlightedEl))
+        ? highlightedEl
+        : (rows.find(el => el.getAttribute('data-testid')?.startsWith('launcher-model-option-')) ?? rows[0])
+      target?.click()
+    }
+  }
 
   const catalogByProvider = createMemo(() => {
     const map = new Map<AgentProvider, AvailableAgentProvider>()
@@ -393,15 +446,6 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
     return props.availableProviders() === undefined
       ? 'Agents unavailable'
       : 'No agents available'
-  }
-
-  const closeMenu = () => {
-    try {
-      menuRef?.hidePopover()
-    }
-    catch {
-      // Already closed or not mounted in popover top layer.
-    }
   }
 
   const choose = (provider: AgentProvider, modelId: string | undefined) => {
@@ -500,10 +544,12 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
     >
       <DropdownMenu
         as="div"
+        structured
         class={styles.menu}
         data-testid="launcher-model-picker-menu"
         popoverRef={(el) => { menuRef = el }}
         onToggle={(open) => {
+          clearHighlight()
           batch(() => {
             if (open) {
               setQuery('')
@@ -546,46 +592,47 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
           </Tooltip>
         )}
       >
-        <div class={styles.menuHeader}>
-          <input
-            ref={(el) => { searchInputRef = el }}
-            type="text"
-            class={styles.searchInput}
-            placeholder="Search agent or model…"
-            aria-label="Search agent or model"
-            data-testid="launcher-model-picker-search"
-            value={query()}
-            onInput={e => setQuery(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.stopPropagation()
-                closeMenu()
-              }
-            }}
-          />
-          <Show when={props.onRefresh}>
+        <DropdownMenuHeader
+          search={{
+            'value': query(),
+            'placeholder': 'Search agent or model…',
+            'ariaLabel': 'Search agent or model',
+            'data-testid': 'launcher-model-picker-search',
+            'inputRef': (el) => { searchInputRef = el },
+            'onInput': (val) => {
+              clearHighlight()
+              setQuery(val)
+            },
+            'onKeyDown': handleSearchKeyDown,
+          }}
+          actions={props.onRefresh && (
             <RefreshButton
               onClick={() => props.onRefresh?.()}
               loading={props.loading ?? false}
               title="Refresh available providers"
             />
-          </Show>
-        </div>
-        <div class={styles.list} role="menu" aria-label="Agent and model">
+          )}
+        />
+        <DropdownMenuList
+          class={styles.list}
+          role="menu"
+          aria-label="Agent and model"
+          listRef={(el) => { listRef = el }}
+        >
           <Show when={menuOpen()}>
             <Show
               when={matchedModelsByProvider().size > 0}
               fallback={(
-                <div class={styles.empty}>
+                <DropdownMenuEmpty>
                   {visibleProviders().length === 0
                     ? emptyTriggerLabel()
                     : 'No matching agents or models'}
-                </div>
+                </DropdownMenuEmpty>
               )}
             >
               <Show when={recentItems().length > 0}>
                 <div class={styles.recentSection} data-testid="launcher-recent-models">
-                  <div class={styles.sectionLabel}>Recent</div>
+                  <DropdownMenuSectionHeader>Recent</DropdownMenuSectionHeader>
                   <For each={recentItems()}>
                     {(item) => {
                       const isSelected = () => {
@@ -595,10 +642,14 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                         return resolveEffectiveModelId(props.modelId(), mg?.currentValue, mg?.defaultValue) === item.modelId
                       }
                       return (
-                        <PickerRadioItem
-                          selected={isSelected()}
-                          class={styles.recentItem}
-                          testId={`launcher-recent-model-${item.provider}-${item.modelId}`}
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={isSelected()}
+                          data-selected={isSelected()
+                            ? 'true'
+                            : undefined}
+                          data-testid={`launcher-recent-model-${item.provider}-${item.modelId}`}
                           onClick={() => choose(item.provider, item.modelId)}
                         >
                           <span class={styles.recentItemLeft}>
@@ -609,7 +660,10 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                               <span class={styles.recentModel}>{item.modelLabel}</span>
                             </span>
                           </span>
-                        </PickerRadioItem>
+                          <Show when={isSelected()}>
+                            <Icon icon={Check} size="xs" class={sharedMenuCss.checkIcon} aria-hidden="true" />
+                          </Show>
+                        </button>
                       )
                     }}
                   </For>
@@ -625,6 +679,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                           section={sec}
                           activeProvider={activeProvider}
                           selectedModelId={props.modelId}
+                          query={query}
                           searching={() => normalizedQuery().length > 0}
                           singleProvider={() => visibleProviders().length === 1}
                           expandedProviders={expandedProviders}
@@ -643,7 +698,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
               </For>
             </Show>
           </Show>
-        </div>
+        </DropdownMenuList>
       </DropdownMenu>
     </Show>
   )

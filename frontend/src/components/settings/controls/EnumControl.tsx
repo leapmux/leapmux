@@ -1,9 +1,9 @@
 import type { Component } from 'solid-js'
 import type { PillOptions } from '~/components/common/pillOptions'
 import { Show } from 'solid-js'
-import { LoadingMenu } from '~/components/common/LoadingMenu'
 import { PillGroup } from '~/components/common/PillGroup'
 import { isPillOptions } from '~/components/common/pillOptions'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import * as styles from '../SettingRow.css'
 
 export interface EnumOption {
@@ -30,7 +30,7 @@ function fixedPillOptions(options: readonly EnumOption[]): PillOptions<string> |
 
 /**
  * Render a short option list as a PillGroup with radio semantics.
- * Render a longer list through LoadingMenu, as the AGENTS.md dropdown rule requires.
+ * Render a longer list through SelectMenu, as the AGENTS.md dropdown rule requires.
  * The Show expression selects its branch again when the option count changes.
  *
  * Both branches derive selection from props.value.
@@ -48,11 +48,11 @@ export const EnumControl: Component<EnumControlProps> = (props) => {
   return (
     <>
       <Show
-        // An empty list uses the menu branch. `LoadingMenu` then shows the
+        // An empty list uses the menu branch. `SelectMenu` then shows the
         // disabled trigger that states this condition.
         when={pills()}
         fallback={(
-          <LoadingMenu
+          <SelectMenu
             ariaLabel={props.ariaLabel}
             value={props.value}
             onChange={props.onChange}

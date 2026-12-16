@@ -4,7 +4,7 @@ import type { SettingsItem } from '~/components/chat/settingsGroups'
 import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createMemo, createSignal } from 'solid-js'
-import { OPTION_ID_EFFORT, optionGroup, optionSideEffectText, resolvedCurrent, unsetEffortLabel } from '~/components/chat/settingsGroups'
+import { OPTION_GROUP_SEARCHABLE_THRESHOLD, OPTION_ID_EFFORT, optionGroup, optionSideEffectText, resolvedCurrent, unsetEffortLabel } from '~/components/chat/settingsGroups'
 import { OptionGroupMenuItems } from '~/components/chat/settingsShared'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { shallowEqualArraysDeep } from '~/lib/shallowEqual'
@@ -77,6 +77,7 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
   // without it: it would keep the filter text the user typed last time, and its
   // focus would have landed on a `display: none` input.
   const [open, setOpen] = createSignal(false)
+  let popoverEl: HTMLElement | undefined
 
   // A memo, not a plain thunk. `mergeStableOptionGroupRefs` keeps each group's
   // object identity but hands out a fresh ARRAY whenever any one group changes,
@@ -160,12 +161,18 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
    * A click that lands on a withdrawn option therefore does nothing but close
    * the menu, and the next open shows the list without it.
    */
+  const closePopover = () => {
+    if (popoverEl?.matches(':popover-open'))
+      popoverEl.hidePopover()
+  }
+
   const applyIfStillOffered = (value: string) => {
     if (!items().some(it => it.value === value))
       return
     props.onChange?.({
       sets: { [props.groupId]: value },
     })
+    closePopover()
   }
 
   // A memo, not a thunk: each option row reads it to mark itself selected, and a resolution scans the whole option
@@ -193,8 +200,8 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
   // both render the options read-only, and the reasons differ, so the tooltip does.
   // The composer-wide reason comes from the caller, which resolved it once for
   // every surface; only the per-group reason is this component's to write.
-  const readOnly = () => !!props.disabledReason || !group()?.mutable
-  const readOnlyReason = () => {
+  const readOnly = createMemo(() => !!props.disabledReason || !group()?.mutable)
+  const readOnlyReason = createMemo(() => {
     if (props.disabledReason)
       return props.disabledReason
     const shown = group()
@@ -204,7 +211,7 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
     // fixes the mode when a thread gets its first message, and the reader can act
     // on that reason where the generic one says nothing.
     return shown?.readOnlyReason || 'This setting is controlled by the agent'
-  }
+  })
   // Set only when there is a reason: exactOptionalPropertyTypes rejects an
   // explicit `undefined` for the items' optional `disabledReason`. One read of
   // `readOnlyReason`, so the branch keeps the narrowed type.
@@ -215,8 +222,15 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
       : { disabledReason: reason }
   }
 
+  const isFilterable = () => shownItems().length > OPTION_GROUP_SEARCHABLE_THRESHOLD && !readOnly()
+
   return (
     <DropdownMenu
+      as={isFilterable()
+        ? 'div'
+        : 'menu'}
+      structured={isFilterable()}
+      popoverRef={(el) => { popoverEl = el }}
       trigger={triggerProps => props.trigger(triggerProps, {
         label: label(),
         currentLabel: currentLabel(),
@@ -247,6 +261,7 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
         disabled={readOnly()}
         {...readOnlyReasonProps()}
         openKey={open}
+        onEscape={closePopover}
       />
     </DropdownMenu>
   )

@@ -1,13 +1,15 @@
 import type { Accessor, Component } from 'solid-js'
 import type { LauncherModelPickerProps } from './LauncherModelPicker'
 import type { AgentProvider, AvailableOptionGroup, PermissionPreset, PermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
-import Check from 'lucide-solid/icons/check'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Layers from 'lucide-solid/icons/layers'
 import Paperclip from 'lucide-solid/icons/paperclip'
 import SendHorizontal from 'lucide-solid/icons/send-horizontal'
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import * as composerStyles from '~/components/chat/composer/composer.css'
 import { OptionAxisChip } from '~/components/chat/composer/OptionAxisChip'
+import { OptionGroupPopover } from '~/components/chat/composer/OptionGroupPopover'
 import { pluginFor } from '~/components/chat/providers/registry'
 import {
   activePermissionPreset,
@@ -22,10 +24,16 @@ import {
   OPTION_ID_MODEL,
   optionGroup,
 } from '~/components/chat/settingsGroups'
-import { DropdownMenu } from '~/components/common/DropdownMenu'
+import {
+  DropdownMenu,
+  DropdownMenuCheckableItem,
+  DropdownMenuDivider,
+  DropdownMenuSectionHeader,
+} from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
+import { menuItemDetail, menuSubTrigger } from '~/styles/shared.css'
 import * as styles from './LauncherComposerFooter.css'
 import { LauncherModelPicker } from './LauncherModelPicker'
 
@@ -225,10 +233,40 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
       optionGroups={props.optionGroups()}
       optionValues={props.optionValues()}
       onChange={handleOptionChipChange}
+      size="bar"
       {...(props.onPickerClose === undefined
         ? {}
         : { onClose: props.onPickerClose })}
       testIdPrefix={testIdPrefix}
+    />
+  )
+
+  const renderMoreOptionSubmenu = (groupId: string, testIdPrefix: string) => (
+    <OptionGroupPopover
+      groupId={groupId}
+      optionGroups={props.optionGroups()}
+      optionValues={props.optionValues()}
+      onChange={handleOptionChipChange}
+      popoverClass={composerStyles.subPopover}
+      popoverTestId={`${testIdPrefix}-popover`}
+      itemTestIdPrefix={testIdPrefix}
+      trigger={(triggerProps, view) => (
+        <button
+          type="button"
+          role="menuitem"
+          class={menuSubTrigger}
+          data-testid={`${testIdPrefix}-trigger`}
+          {...triggerProps}
+        >
+          <span>{view.label}</span>
+          <span class={styles.moreSubmenuRight}>
+            <Show when={view.currentLabel}>
+              {val => <span class={menuItemDetail}>{val()}</span>}
+            </Show>
+            <Icon icon={ChevronRight} size="xs" />
+          </span>
+        </button>
+      )}
     />
   )
 
@@ -335,56 +373,45 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
               </Tooltip>
             )}
           >
-            <Show when={usablePresets().length > 0}>
-              <div class={styles.moreSection}>
-                <div class={styles.moreSectionTitle}>Permissions</div>
+            <div role="menu" aria-label="More agent options">
+              <Show when={usablePresets().length > 0}>
+                <DropdownMenuSectionHeader>Permissions</DropdownMenuSectionHeader>
                 <For each={usablePresets()}>
                   {(item) => {
                     const active = () => currentActivePreset() === item.specKind
                     return (
-                      <button
-                        type="button"
-                        class={styles.morePresetBtn}
+                      <DropdownMenuCheckableItem
+                        kind="radio"
+                        label={item.label}
+                        checked={active()}
                         data-testid={`launcher-preset-${item.kind}`}
-                        data-active={active()
-                          ? 'true'
-                          : undefined}
-                        onClick={() => {
+                        onSelect={() => {
                           props.onApplyPermissionPreset(item.proto)
                           if (moreMenuEl?.isConnected && moreMenuEl.matches(':popover-open'))
                             moreMenuEl.hidePopover()
                         }}
-                      >
-                        <span>{item.label}</span>
-                        <Show when={active()}>
-                          <Icon icon={Check} size="xs" class={styles.checkIcon} />
-                        </Show>
-                      </button>
+                      />
                     )
                   }}
                 </For>
-              </div>
-            </Show>
-            <Show when={collapsedAndExtraGroups().length > 0}>
-              <div class={styles.moreSection}>
-                <div class={styles.moreSectionTitle}>Settings</div>
+              </Show>
+              <Show when={usablePresets().length > 0 && collapsedAndExtraGroups().length > 0}>
+                <DropdownMenuDivider />
+              </Show>
+              <Show when={collapsedAndExtraGroups().length > 0}>
+                <DropdownMenuSectionHeader>Settings</DropdownMenuSectionHeader>
                 <For each={collapsedAndExtraGroups()}>
-                  {group => (
-                    <div class={styles.moreOptionRow}>
-                      <span>{group.label || group.id}</span>
-                      {renderOptionChip(
-                        group.id,
-                        group.id === effortGroupKey()
-                          ? 'launcher-effort'
-                          : group.id === modeGroupKey()
-                            ? 'launcher-mode'
-                            : `launcher-opt-${group.id}`,
-                      )}
-                    </div>
+                  {group => renderMoreOptionSubmenu(
+                    group.id,
+                    group.id === effortGroupKey()
+                      ? 'launcher-effort'
+                      : group.id === modeGroupKey()
+                        ? 'launcher-mode'
+                        : `launcher-opt-${group.id}`,
                   )}
                 </For>
-              </div>
-            </Show>
+              </Show>
+            </div>
           </DropdownMenu>
         </Show>
       </div>

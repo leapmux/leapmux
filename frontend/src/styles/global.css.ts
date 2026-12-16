@@ -614,18 +614,27 @@ const { oatOverride } = declareAppLayers()
 globalStyle('[role^="menuitem"]', {
   '@layer': {
     [oatOverride]: {
-      display: 'flex',
-      width: '100%',
-      justifyContent: 'start',
-      padding: 'var(--space-2) var(--space-3)',
-      alignItems: 'center',
-      gap: 'var(--space-2)',
-      fontSize: 'var(--text-7)',
-      textAlign: 'start',
-      color: 'var(--foreground)',
-      background: 'none',
-      border: 'none',
-      borderRadius: 'var(--radius-small)',
+      'display': 'flex',
+      'width': '100%',
+      'minHeight': '28px',
+      'justifyContent': 'start',
+      'padding': 'var(--space-1) var(--space-3)',
+      'alignItems': 'center',
+      'gap': 'var(--space-2)',
+      'fontSize': 'var(--text-8)',
+      'fontWeight': 'var(--font-normal)',
+      'lineHeight': 1.4,
+      'textAlign': 'start',
+      'color': 'var(--foreground)',
+      'background': 'none',
+      'border': 'none',
+      'borderRadius': 0,
+      '@media': {
+        '(pointer: coarse)': {
+          minHeight: '36px',
+          fontSize: 'var(--text-7)',
+        },
+      },
     },
   },
 })
@@ -645,7 +654,24 @@ globalStyle('[role^="menuitem"]', {
 globalStyle('[role^="menuitem"]:is(:hover, :focus):not(:disabled, [aria-disabled="true"])', {
   '@layer': {
     [oatOverride]: {
-      background: 'var(--accent)',
+      background: 'var(--muted)',
+    },
+  },
+})
+
+globalStyle('[role="menuitemradio"][data-selected="true"]', {
+  '@layer': {
+    [oatOverride]: {
+      background: 'var(--secondary)',
+      fontWeight: 'var(--font-medium)',
+    },
+  },
+})
+
+globalStyle('[role="menuitemradio"][data-highlighted="true"]:not(:disabled, [aria-disabled="true"])', {
+  '@layer': {
+    [oatOverride]: {
+      background: 'var(--muted)',
     },
   },
 })

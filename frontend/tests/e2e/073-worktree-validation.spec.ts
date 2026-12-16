@@ -33,7 +33,7 @@ test.describe('repository branch discovery', () => {
     await expect(dialog.getByTestId('git-mode-trigger')).toContainText('Use current state')
     await chooseGitMode(page, 'Switch to branch')
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
-    // Each read clicks the menu trigger, which `LoadingMenu` disables while it loads. A click that times out on the
+    // Each read clicks the menu trigger, which `SelectMenu` disables while it loads. A click that times out on the
     // disabled trigger throws, so the wait retries the read.
     await retryUntilPass(async () => {
       const options = await menuOptionTexts(dialog, 'branch-select-menu')

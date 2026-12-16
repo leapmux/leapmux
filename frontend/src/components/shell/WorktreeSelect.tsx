@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { LoadingMenu } from '~/components/common/LoadingMenu'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { tildify } from '~/lib/paths'
 
 export interface WorktreeOption {
@@ -18,7 +18,7 @@ interface WorktreeSelectProps {
 }
 
 export const WorktreeSelect: Component<WorktreeSelectProps> = props => (
-  <LoadingMenu
+  <SelectMenu
     ariaLabel="Worktree"
     value={props.value}
     onChange={props.onChange}

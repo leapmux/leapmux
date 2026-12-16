@@ -1,16 +1,15 @@
 import type { Accessor } from 'solid-js'
+import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import Bot from 'lucide-solid/icons/bot'
-import ChevronDown from 'lucide-solid/icons/chevron-down'
-import { createMemo, For, Show } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
-import { ClippedText } from '~/components/common/ClippedText'
-import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { LabeledField } from '~/components/common/LabeledField'
 import { RefreshButton } from '~/components/common/RefreshButton'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { sortAgentProvidersByName } from '~/lib/agentProviders'
-import { clippedText, fieldTriggerChevron } from '~/styles/shared.css'
+import { clippedText } from '~/styles/shared.css'
 import * as styles from './AgentProviderSelector.css'
 
 interface AgentProviderSelectorProps {
@@ -36,6 +35,13 @@ export function AgentProviderSelector(props: AgentProviderSelectorProps) {
       ? 'Agent availability unknown'
       : 'No agents available'
   }
+  const options = createMemo((): SelectMenuOption[] =>
+    providers().map(provider => ({
+      value: String(provider),
+      label: agentProviderLabel(provider),
+      leading: () => <AgentProviderIcon provider={provider} size={16} />,
+    })),
+  )
 
   return (
     <LabeledField
@@ -61,50 +67,21 @@ export function AgentProviderSelector(props: AgentProviderSelectorProps) {
           </button>
         )}
       >
-        <DropdownMenu
-          as="div"
-          class={styles.menu}
+        <SelectMenu
+          variant="field"
+          ariaLabel="Agent Provider"
+          value={currentProvider() !== undefined
+            ? String(currentProvider())
+            : ''}
+          options={options()}
+          emptyLabel={emptyLabel()}
+          placeholder="Select an agent provider"
+          triggerClass={styles.trigger}
           data-testid="agent-provider-selector-menu"
-          trigger={triggerProps => (
-            <button
-              type="button"
-              aria-label="Agent Provider"
-              aria-expanded={triggerProps['aria-expanded']}
-              ref={triggerProps.ref}
-              onPointerDown={triggerProps.onPointerDown}
-              onClick={triggerProps.onClick}
-              class={styles.trigger}
-              data-testid="agent-provider-selector-trigger"
-            >
-              <span class={styles.triggerValue}>
-                <Show when={currentProvider()} fallback={<ClippedText text="Select an agent provider" />}>
-                  {selection => (
-                    <>
-                      <AgentProviderIcon provider={selection()} size={16} />
-                      <ClippedText text={agentProviderLabel(selection())} />
-                    </>
-                  )}
-                </Show>
-              </span>
-              <Icon icon={ChevronDown} size="xs" class={fieldTriggerChevron} />
-            </button>
-          )}
-        >
-          <div role="menu" aria-label="Agent Provider">
-            <For each={providers()}>
-              {provider => (
-                <DropdownMenuCheckableItem
-                  kind="radio"
-                  label={agentProviderLabel(provider)}
-                  leading={<AgentProviderIcon provider={provider} size={16} />}
-                  checked={provider === currentProvider()}
-                  data-testid={`agent-provider-option-${provider}`}
-                  onSelect={() => props.onChange(provider)}
-                />
-              )}
-            </For>
-          </div>
-        </DropdownMenu>
+          triggerTestId="agent-provider-selector-trigger"
+          optionTestIdPrefix="agent-provider-option"
+          onChange={val => props.onChange(Number(val) as AgentProvider)}
+        />
       </Show>
     </LabeledField>
   )

@@ -158,8 +158,23 @@ export const popoverMenuClamp = style([
   {
     maxHeight: `min(${dialogHeight}, ${VIEWPORT_MAX_HEIGHT})`,
     overflow: 'auto',
+    backgroundColor: 'var(--background)',
+    border: '1px solid var(--border)',
+    boxShadow: 'var(--shadow-medium)',
+    padding: 'var(--space-1) 0',
+    listStyle: 'none',
   },
 ])
+
+/**
+ * Applied on top of `popoverMenuClamp` when a menu manages its own sticky header
+ * and inner scrollable list (`DropdownMenuHeader` + `DropdownMenuList`). Zero
+ * padding and hidden overflow keep the header edge-to-edge without double scrollbars.
+ */
+export const popoverStructuredMenu = style({
+  padding: 0,
+  overflow: 'hidden',
+})
 
 /**
  * The extra clamp a FIELD-shaped menu takes: never wider than its own trigger.
@@ -172,7 +187,7 @@ export const popoverMenuClamp = style([
  * always a field: a kebab is a 24px icon button, and capping its menu at its
  * trigger leaves a 24px column with every row unreadable. Only a caller that
  * knows its trigger is field-shaped asks for this -- `DropdownMenu`'s
- * `matchTriggerWidth`, which `LoadingMenu` sets and nothing else does.
+ * `matchTriggerWidth`, which `SelectMenu` sets for field triggers.
  *
  * `min-width` is restated because Oat's own `ot-dropdown [popover]` rule sets
  * `min-width: 12rem`, and a min-width ALWAYS beats a max-width -- a trigger

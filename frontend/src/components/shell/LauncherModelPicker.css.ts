@@ -1,23 +1,8 @@
 import { style } from '@vanilla-extract/css'
-import { chipBase, overlineProperties } from '~/styles/shared.css'
+import { chipBase } from '~/styles/shared.css'
 
 export const PROVIDER_ICON_PX = 15
 const MODEL_INDENT = `calc(var(--space-3) + ${PROVIDER_ICON_PX}px + var(--space-2))`
-
-const menuRowBase = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  width: '100%',
-  border: 'none',
-  borderRadius: 0,
-  backgroundColor: 'transparent',
-  fontFamily: 'var(--font-sans)',
-  fontSize: 'var(--text-8)',
-  textAlign: 'left',
-  cursor: 'pointer',
-})
 
 export const trigger = style([
   chipBase,
@@ -96,43 +81,10 @@ export const triggerChevron = style({
 export const menu = style({
   width: '300px',
   maxWidth: 'min(340px, 90vw)',
-  padding: '0',
-  overflow: 'hidden',
-})
-
-export const menuHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  padding: 'var(--space-2)',
-  borderBottom: '1px solid var(--border)',
-})
-
-export const searchInput = style({
-  flex: 1,
-  minWidth: 0,
-  height: '28px',
-  padding: '0 var(--space-2)',
-  margin: 0,
-  fontSize: 'var(--text-8)',
-  fontFamily: 'var(--font-sans)',
-  borderRadius: 'var(--radius-medium)',
-  border: '1px solid var(--border)',
-  backgroundColor: 'var(--background)',
-  color: 'var(--foreground)',
 })
 
 export const list = style({
   maxHeight: '320px',
-  overflowY: 'auto',
-  padding: 'var(--space-1) 0',
-})
-
-export const empty = style({
-  padding: 'var(--space-3)',
-  fontSize: 'var(--text-8)',
-  color: 'var(--muted-foreground)',
-  textAlign: 'center',
 })
 
 export const recentSection = style({
@@ -142,29 +94,6 @@ export const recentSection = style({
   marginBottom: 'var(--space-1)',
   borderBottom: '1px solid var(--border)',
 })
-
-export const sectionLabel = style({
-  ...overlineProperties,
-  padding: 'var(--space-1) var(--space-3) 2px',
-})
-
-export const recentItem = style([
-  menuRowBase,
-  {
-    padding: 'var(--space-1) var(--space-3)',
-    color: 'var(--foreground)',
-    fontWeight: 'var(--font-normal)',
-    selectors: {
-      '&:hover': {
-        backgroundColor: 'var(--muted)',
-      },
-      '&[data-selected="true"]': {
-        backgroundColor: 'var(--secondary)',
-        fontWeight: 'var(--font-medium)',
-      },
-    },
-  },
-])
 
 export const recentItemLeft = style({
   display: 'inline-flex',
@@ -210,30 +139,10 @@ export const providerHeaderRow = style({
 })
 
 export const providerHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
   flex: '1 1 auto',
   minWidth: 0,
   padding: 'var(--space-1) var(--space-2) var(--space-1) var(--space-3)',
-  border: 'none',
-  borderRadius: 0,
-  backgroundColor: 'transparent',
-  color: 'var(--foreground)',
-  fontFamily: 'var(--font-sans)',
-  fontSize: 'var(--text-8)',
   fontWeight: 'var(--font-semibold)',
-  textAlign: 'left',
-  cursor: 'pointer',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--muted)',
-    },
-    '&[data-selected="true"]': {
-      backgroundColor: 'var(--secondary)',
-    },
-  },
 })
 
 export const providerHeaderActions = style({
@@ -296,67 +205,34 @@ export const providerExpandBtn = style({
   },
 })
 
-export const providerHeaderLeft = style({
-  display: 'inline-flex',
+export const modelItem = style({
+  paddingLeft: MODEL_INDENT,
+})
+
+export const showMoreBtn = style({
+  display: 'flex',
   alignItems: 'center',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-})
-
-export const modelItem = style([
-  menuRowBase,
-  {
-    padding: `var(--space-1) var(--space-3) var(--space-1) ${MODEL_INDENT}`,
-    color: 'var(--foreground)',
-    fontWeight: 'var(--font-normal)',
-    selectors: {
-      '&:hover': {
-        backgroundColor: 'var(--muted)',
-      },
-      '&[data-selected="true"]': {
-        backgroundColor: 'var(--secondary)',
-        fontWeight: 'var(--font-medium)',
-      },
-    },
-  },
-])
-
-export const showMoreBtn = style([
-  menuRowBase,
-  {
-    justifyContent: 'flex-start',
-    padding: `var(--space-1) var(--space-3) var(--space-1) ${MODEL_INDENT}`,
-    color: 'var(--muted-foreground)',
-    fontWeight: 'var(--font-medium)',
-    selectors: {
-      '&:hover': {
-        backgroundColor: 'var(--muted)',
-        color: 'var(--foreground)',
-      },
-      '&:focus-visible': {
-        outline: '2px solid var(--ring)',
-        outlineOffset: '-2px',
-      },
-    },
-  },
-])
-
-export const modelItemName = style({
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  minWidth: 0,
-})
-
-export const modelDefaultTag = style({
-  marginLeft: 'var(--space-1)',
-  fontFamily: 'var(--font-mono)',
-  fontSize: '10px',
+  justifyContent: 'flex-start',
+  width: '100%',
+  minHeight: '28px',
+  padding: `var(--space-1) var(--space-3) var(--space-1) ${MODEL_INDENT}`,
+  border: 'none',
+  borderRadius: 0,
+  backgroundColor: 'transparent',
   color: 'var(--muted-foreground)',
-  flexShrink: 0,
-})
-
-export const checkIcon = style({
-  color: 'var(--primary)',
-  flexShrink: 0,
+  fontFamily: 'var(--font-sans)',
+  fontSize: 'var(--text-8)',
+  fontWeight: 'var(--font-medium)',
+  textAlign: 'left',
+  cursor: 'pointer',
+  selectors: {
+    '&:hover': {
+      backgroundColor: 'var(--muted)',
+      color: 'var(--foreground)',
+    },
+    '&:focus-visible': {
+      outline: '2px solid var(--ring)',
+      outlineOffset: '-2px',
+    },
+  },
 })

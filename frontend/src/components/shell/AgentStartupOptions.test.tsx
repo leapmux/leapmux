@@ -69,7 +69,8 @@ describe('AgentStartupOptions', () => {
       },
     ]
     render(() => <AgentStartupOptions groups={many} selected={{}} onChange={() => {}} />)
-    const trigger = screen.getByRole('button', { name: 'Option A' })
+    const trigger = screen.getByRole('button', { name: 'Approval mode' })
+    expect(trigger).toHaveTextContent('Option A')
     expect(trigger.className).not.toBe('')
   })
 })

@@ -201,8 +201,10 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   await page.reload()
   await expect(viewer.getByRole('cell', { name: '0044' })).toBeVisible()
   // Selecting Version 1 switches the same tab back in place without opening a new tab.
-  await viewer.locator('summary').getByText('Version 2', { exact: true }).click()
-  await viewer.getByRole('button', { name: /^Version 1\b/u }).click()
+  const versionTrigger = viewer.getByTestId('artifact-version-trigger')
+  await expect(versionTrigger).toHaveText('Version 2')
+  await versionTrigger.click()
+  await viewer.getByRole('menuitemradio', { name: /^Version 1\b/u }).click()
   await expect(viewer.getByRole('cell', { name: '0042' })).toBeVisible()
   expect(await selectedTabRow(page, 'CSV table').getAttribute('data-tab-id')).toBe(originalTabID)
   const desktopViewport = page.viewportSize()

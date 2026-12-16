@@ -2,18 +2,15 @@ import type { JSX } from 'solid-js'
 import type { ArtifactBody } from './artifactData'
 import type { Size2D } from '~/components/common/panZoomMath'
 import type { ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
-import ChevronDown from 'lucide-solid/icons/chevron-down'
-import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
-import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
-import { Icon } from '~/components/common/Icon'
+import { createEffect, createMemo, createSignal, Match, Show, Switch } from 'solid-js'
 import { PANZOOM_EXCLUDE_CLASS } from '~/components/common/panZoomController'
 import { PanZoomViewport } from '~/components/common/PanZoomViewport'
 import { PillGroup } from '~/components/common/PillGroup'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { clamp } from '~/lib/clamp'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { usePrefersReducedMotion } from '~/lib/prefersReducedMotion'
-import { clippedText, fieldTriggerChevron } from '~/styles/shared.css'
 import { artifactViewAddress } from './artifactData'
 import { inspectArtifactRaster } from './artifactRasterSource'
 import { blobBytes, useManagedImageUrl } from './artifactRasterUrl'
@@ -28,7 +25,6 @@ import {
   artifactCompareLayer,
   artifactCompareOpacity,
   artifactCompareOverlayLayer,
-  artifactCompareSelect,
   artifactCompareShell,
   artifactCompareSplit,
   artifactCompareSplitCaption,
@@ -306,36 +302,19 @@ export function ArtifactRasterCompare(props: {
       <div class={artifactCompareBar}>
         <div class={artifactCompareGroup}>
           <span>Compare:</span>
-          <DropdownMenu
-            aria-label="Base revision"
-            trigger={triggerProps => (
-              <button
-                type="button"
-                class={artifactCompareSelect}
-                aria-label="Base revision"
-                data-testid="artifact-compare-base-select"
-                {...triggerProps}
-              >
-                <span class={clippedText}>{formatRevisionOption(baseView())}</span>
-                <Icon icon={ChevronDown} size="xs" class={fieldTriggerChevron} aria-hidden="true" />
-              </button>
-            )}
-          >
-            <For each={candidateBases()}>
-              {(item) => {
-                const revId = item.revision?.ref?.revisionId ?? ''
-                return (
-                  <DropdownMenuCheckableItem
-                    kind="radio"
-                    label={formatRevisionOption(item)}
-                    checked={effectiveBaseId() === revId}
-                    revealClippedLabel
-                    onSelect={() => setSelectedBaseId(revId)}
-                  />
-                )
-              }}
-            </For>
-          </DropdownMenu>
+          <SelectMenu
+            variant="chip"
+            ariaLabel="Base revision"
+            triggerTestId="artifact-compare-base-select"
+            value={effectiveBaseId()}
+            options={candidateBases().map(item => ({
+              value: item.revision?.ref?.revisionId ?? '',
+              label: formatRevisionOption(item),
+            }))}
+            emptyLabel="No other revisions"
+            filter={false}
+            onChange={setSelectedBaseId}
+          />
           <span>{`vs v${currentOrdinal()}`}</span>
           <Show when={deltaLabel()}>
             {label => <span class={artifactCompareDelta} data-testid="artifact-compare-delta">{`(${label()})`}</span>}

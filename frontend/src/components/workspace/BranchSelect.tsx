@@ -1,7 +1,7 @@
 import type { Accessor, Component } from 'solid-js'
 import type { GitBranchEntry } from '~/generated/proto/leapmux/v1/git_pb'
 import { createEffect, createMemo, createSignal } from 'solid-js'
-import { LoadingMenu } from '~/components/common/LoadingMenu'
+import { SelectMenu } from '~/components/common/SelectMenu'
 
 /**
  * Walk `branches` once, separating local from remote entries. Exported
@@ -98,7 +98,7 @@ export const BranchSelect: Component<BranchSelectProps> = (props) => {
   // whenever it changes, so Local and Remote still read apart.
   //
   // MEMOIZED. A repository's branch list is unbounded, so this menu carries a
-  // filter box -- and `LoadingMenu`'s `visible` memo re-reads
+  // filter box -- and `SelectMenu`'s `visible` memo re-reads
   // `options` on every keystroke. A plain function handed `<For>` a fresh object
   // for every branch each time, and `<For>` reconciles by reference, so each
   // character typed tore down and rebuilt every row instead of hiding the ones
@@ -109,7 +109,7 @@ export const BranchSelect: Component<BranchSelectProps> = (props) => {
   // `placeholder` -- so the prompt showed twice, once on the trigger and once
   // as a selectable row whose only effect was to put the value back to "". It
   // also made `options` one entry long in a repository with NO branches, which
-  // is why `LoadingMenu` could not derive its own empty state until it went.
+  // is why `SelectMenu` could not derive its own empty state until it went.
   const options = createMemo(() => [
     ...props.local.map(b => ({
       value: props.baseLocalNames
@@ -132,7 +132,7 @@ export const BranchSelect: Component<BranchSelectProps> = (props) => {
   ])
 
   return (
-    <LoadingMenu
+    <SelectMenu
       ariaLabel="Branch"
       value={props.value}
       onChange={props.onChange}
@@ -150,7 +150,7 @@ export const BranchSelect: Component<BranchSelectProps> = (props) => {
       options={options()}
       // A repository's branch list is unbounded, and a native select gave
       // type-ahead over it for free. This is what buys that back.
-      // STATED, although `LoadingMenu` would derive it from the count anyway: a
+      // STATED, although `SelectMenu` would derive it from the count anyway: a
       // repository's branch list is unbounded, so this menu wants the box even
       // in a repository that happens to hold three branches today.
       filter

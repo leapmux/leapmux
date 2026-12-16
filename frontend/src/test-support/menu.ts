@@ -1,4 +1,4 @@
-// The testids below are WRITTEN by `~/components/common/LoadingMenu` (its
+// The testids below are WRITTEN by `~/components/common/SelectMenu` (its
 // `data-testid` on the trigger and on each option). The Playwright counterpart
 // in `tests/e2e/helpers/ui.ts` encodes the same two templates -- the two cannot
 // share query code, because one drives the DOM and the other drives a Locator,
@@ -12,7 +12,7 @@ import { fireEvent, screen, within } from '@solidjs/testing-library'
  *
  * Three things differ from a `<select>` and all bite silently:
  *
- *   - `LoadingMenu` mounts its rows at the FIRST open, so a menu nobody opened
+ *   - `SelectMenu` mounts its rows at the FIRST open, so a menu nobody opened
  *     has no rows to read. Every reader and picker here opens such a menu first,
  *     as a user does (see {@link openMenu}).
  *   - Once mounted, the rows stay mounted whether or not the menu is open, so an
@@ -84,7 +84,7 @@ export function menuOptionLabels(testId: string): string[] {
 /**
  * Open one menu, as a user does, by clicking its trigger, unless it is open.
  *
- * `LoadingMenu` mounts its rows at the first open, because `DropdownMenu`
+ * `SelectMenu` mounts its rows at the first open, because `DropdownMenu`
  * renders its children while closed, and a menu nobody opened would otherwise
  * pay for one row per option. The readers and pickers below call this for a
  * menu with no rows. The E2E counterpart is `openMenu` in

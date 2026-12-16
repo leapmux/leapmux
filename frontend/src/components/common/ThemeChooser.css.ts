@@ -83,11 +83,3 @@ export const triggerText = style({
     },
   },
 })
-
-/** Heads the light and dark halves of the variant menu when both offer a pick. */
-export const variantGroup = style({
-  padding: 'var(--space-2) var(--space-3) var(--space-1)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-bold)',
-  color: 'var(--muted-foreground)',
-})

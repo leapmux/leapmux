@@ -539,7 +539,7 @@ describe('WorkerSelector', () => {
     expect(call.knownHubWorkerIds?.has('w-offline-known')).toBe(true)
   })
 
-  it('keeps LoadingMenu row DOM nodes and focus stable across SshHostsChanged progress ticks', async () => {
+  it('keeps SelectMenu row DOM nodes and focus stable across SshHostsChanged progress ticks', async () => {
     const host = makeSshHost({
       id: 'ssh-tick',
       target: 'tick-box',

@@ -1,6 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { body as dialogBody } from '~/components/common/Dialog.css'
-import { chipBase, overlineProperties } from '~/styles/shared.css'
+import { chipBase } from '~/styles/shared.css'
 import { bodyHeight } from '~/styles/tokens'
 
 export const bar = style({
@@ -130,44 +130,6 @@ export const chipChevron = style({
   color: 'var(--muted-foreground)',
   flexShrink: 0,
   opacity: 0.75,
-})
-
-export const chipMenu = style({
-  minWidth: '220px',
-  maxWidth: 'min(360px, calc(100vw - 24px))',
-  padding: 'var(--space-1)',
-})
-
-export const chipMenuHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  padding: 'var(--space-1) var(--space-2)',
-  borderBottom: '1px solid var(--border)',
-  marginBottom: 'var(--space-1)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-semibold)',
-  color: 'var(--muted-foreground)',
-})
-
-export const chipMenuList = style({
-  display: 'flex',
-  flexDirection: 'column',
-  maxHeight: '280px',
-  overflowY: 'auto',
-})
-
-export const chipMenuEmpty = style({
-  padding: 'var(--space-2)',
-  fontSize: 'var(--text-8)',
-  color: 'var(--muted-foreground)',
-  textAlign: 'center',
-})
-
-export const chipMenuGroup = style({
-  ...overlineProperties,
-  padding: 'var(--space-1) var(--space-2) 2px',
 })
 
 // Never set bare `display: flex` on a `[popover]` panel: it beats the UA

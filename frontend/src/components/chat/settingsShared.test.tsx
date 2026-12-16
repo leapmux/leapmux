@@ -368,7 +368,7 @@ describe('OptionGroupMenuItems', () => {
     expect(onChange).toHaveBeenCalledWith('high')
   })
 
-  it('renders an unchecked radio input inside each item', () => {
+  it('marks the active radio item with data-selected and trailing check icon without a native radio input', () => {
     render(() => (
       <OptionGroupMenuItems
         label="Effort"
@@ -379,14 +379,17 @@ describe('OptionGroupMenuItems', () => {
       />
     ))
 
-    // The current item's radio is checked.
-    const lowRadio = screen.getByTestId('effort-low').querySelector('input[type="radio"]') as HTMLInputElement
-    expect(lowRadio.checked).toBe(true)
-    expect(lowRadio.disabled).toBe(true) // display-only
+    const lowItem = screen.getByTestId('effort-low')
+    expect(lowItem).toHaveAttribute('aria-checked', 'true')
+    expect(lowItem).toHaveAttribute('data-selected', 'true')
+    expect(lowItem.querySelector('input[type="radio"]')).toBeNull()
+    expect(lowItem.querySelector('svg')).not.toBeNull()
 
-    const highRadio = screen.getByTestId('effort-high').querySelector('input[type="radio"]') as HTMLInputElement
-    expect(highRadio.checked).toBe(false)
-    expect(highRadio.disabled).toBe(true)
+    const highItem = screen.getByTestId('effort-high')
+    expect(highItem).toHaveAttribute('aria-checked', 'false')
+    expect(highItem).not.toHaveAttribute('data-selected')
+    expect(highItem.querySelector('input[type="radio"]')).toBeNull()
+    expect(highItem.querySelector('svg')).toBeNull()
   })
 
   it('disables items and suppresses onChange when disabled=true', async () => {
@@ -423,7 +426,7 @@ describe('OptionGroupMenuItems', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('renders a FilterableListbox for >7 options', () => {
+  it('renders a searchable SelectMenuPanel with sticky top filter and menuitemradio rows for >7 options', () => {
     const manyItems = Array.from({ length: 9 }, (_, i) => ({ label: `Model ${i}`, value: `m${i}` }))
     render(() => (
       <OptionGroupMenuItems
@@ -435,15 +438,14 @@ describe('OptionGroupMenuItems', () => {
       />
     ))
 
-    // FilterableListbox renders a filter input + rows with data-listbox-item.
     expect(screen.getByTestId('model-filter')).toBeInTheDocument()
-    const rows = document.querySelectorAll('[data-listbox-item]')
+    const rows = screen.getAllByRole('menuitemradio')
     expect(rows).toHaveLength(9)
-    // No menuitemradio buttons.
-    expect(screen.queryByRole('menuitemradio')).toBeNull()
+    expect(screen.getByTestId('model-m0')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('model-m0')).toHaveAttribute('data-selected', 'true')
   })
 
-  it('fires onChange from the onSelect of the filterableListbox', async () => {
+  it('fires onChange from the searchable SelectMenuPanel', async () => {
     const manyItems = Array.from({ length: 9 }, (_, i) => ({ label: `Model ${i}`, value: `m${i}` }))
     const onChange = vi.fn()
     render(() => (

@@ -42,20 +42,6 @@ export const librarySearchInput = style({
   fontSize: 'var(--text-8)',
 })
 
-export const librarySelect = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  height: '28px',
-  padding: '0 var(--space-2)',
-  borderRadius: 'var(--radius-medium)',
-  border: '1px solid var(--border)',
-  backgroundColor: 'var(--card)',
-  color: 'var(--foreground)',
-  fontSize: 'var(--text-8)',
-  cursor: 'pointer',
-})
-
 export const libraryCheckboxLabel = style({
   display: 'inline-flex',
   alignItems: 'center',

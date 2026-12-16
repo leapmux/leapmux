@@ -594,7 +594,7 @@ test('persists pre-launch Model, Effort, and Mode selections onto the spawned li
   // Open the unified Model picker and select a non-default Claude model that supports effort.
   await launcher.getByTestId('launcher-model-picker-trigger').click()
   await expect(page.getByRole('menu', { name: 'Agent and model' })).toBeVisible()
-  const claudeModels = page.locator(`[data-testid^="launcher-model-option-${AgentProvider.CLAUDE_CODE}-"]`)
+  const claudeModels = page.locator(`[role="menuitemradio"][data-testid^="launcher-model-option-${AgentProvider.CLAUDE_CODE}-"]`)
   if (!await claudeModels.first().isVisible()) {
     const toggle = page.getByTestId(`launcher-provider-toggle-${AgentProvider.CLAUDE_CODE}`)
     if (await toggle.isVisible())

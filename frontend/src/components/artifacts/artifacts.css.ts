@@ -1,5 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css'
-import { controlReset, fieldTrigger } from '~/styles/shared.css'
+import { controlReset } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 export const artifactCard = style({
@@ -399,95 +399,96 @@ export const artifactVersionGroup = style({
   flexShrink: 0,
 })
 
-export const artifactVersionDetails = style({
-  display: 'flex',
-  alignItems: 'center',
-  position: 'relative',
-  border: 'none',
-  borderRadius: 0,
-  overflow: 'visible',
-  margin: 0,
-  flexShrink: 0,
-})
-
-export const artifactVersionSummary = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  height: '24px',
-  padding: '0 var(--space-2)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 500,
-  lineHeight: 1,
-  color: 'var(--muted-foreground)',
-  backgroundColor: 'var(--faint)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-full)',
-  whiteSpace: 'nowrap',
-  cursor: 'pointer',
-  userSelect: 'none',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--muted)',
-      color: 'var(--foreground)',
-    },
-    '&::after': {
-      width: '0.85em',
-      height: '0.85em',
-    },
-    'details[open] > &': {
-      backgroundColor: 'var(--muted)',
-      color: 'var(--foreground)',
-      borderBottom: '1px solid var(--border)',
+export const artifactVersionTrigger = style([
+  controlReset,
+  {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 'var(--space-1)',
+    height: '24px',
+    padding: '0 var(--space-2)',
+    fontSize: 'var(--text-8)',
+    fontWeight: 500,
+    lineHeight: 1,
+    color: 'var(--muted-foreground)',
+    backgroundColor: 'var(--faint)',
+    border: '1px solid var(--border)',
+    borderRadius: 'var(--radius-full)',
+    whiteSpace: 'nowrap',
+    cursor: 'pointer',
+    userSelect: 'none',
+    selectors: {
+      '&:hover': {
+        backgroundColor: 'var(--muted)',
+        color: 'var(--foreground)',
+      },
+      '&[aria-expanded="true"]': {
+        backgroundColor: 'var(--muted)',
+        color: 'var(--foreground)',
+      },
     },
   },
-})
+])
 
 export const artifactVersionMenu = style({
-  position: 'absolute',
-  top: 'calc(100% + var(--space-1))',
-  left: 0,
-  zIndex: 'var(--z-dropdown)',
-  margin: 0,
   minWidth: '16rem',
   maxWidth: '22rem',
-  maxHeight: '16rem',
-  overflowY: 'auto',
-  padding: 'var(--space-1)',
-  backgroundColor: 'var(--card)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  boxShadow: 'var(--shadow-medium)',
-  animation: 'none',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: '2px',
 })
 
 export const artifactVersionOption = style([
   controlReset,
   {
-    'boxSizing': 'border-box',
-    'display': 'flex',
-    'flexDirection': 'column',
-    'alignItems': 'stretch',
-    'gap': '2px',
-    'width': '100%',
-    'padding': '6px var(--space-2)',
-    'borderRadius': 'var(--radius-small)',
-    'fontSize': 'var(--text-8)',
-    'lineHeight': 1.35,
-    'color': 'var(--foreground)',
-    'textAlign': 'left',
-    'cursor': 'pointer',
-    ':hover': {
-      backgroundColor: 'var(--muted)',
+    boxSizing: 'border-box',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: '2px',
+    width: '100%',
+    padding: '6px var(--space-3)',
+    borderRadius: 0,
+    fontSize: 'var(--text-8)',
+    lineHeight: 1.35,
+    color: 'var(--foreground)',
+    textAlign: 'left',
+    cursor: 'pointer',
+    selectors: {
+      '&:hover:not(:disabled)': {
+        backgroundColor: 'var(--muted)',
+      },
+      '&[data-selected="true"]': {
+        backgroundColor: 'var(--secondary)',
+        color: 'var(--foreground)',
+      },
+      '&:disabled': {
+        opacity: 1,
+        cursor: 'default',
+      },
     },
-    ':disabled': {
-      backgroundColor: 'var(--faint)',
-      color: 'var(--foreground)',
-      opacity: 1,
-      cursor: 'default',
+  },
+])
+
+export const artifactVersionAction = style([
+  controlReset,
+  {
+    boxSizing: 'border-box',
+    display: 'flex',
+    alignItems: 'center',
+    width: '100%',
+    minHeight: '28px',
+    padding: 'var(--space-1) var(--space-3)',
+    borderRadius: 0,
+    fontSize: 'var(--text-8)',
+    color: 'var(--foreground)',
+    textAlign: 'left',
+    cursor: 'pointer',
+    selectors: {
+      '&:hover:not(:disabled)': {
+        backgroundColor: 'var(--muted)',
+      },
+      '&:disabled': {
+        opacity: 0.5,
+        cursor: 'default',
+      },
     },
   },
 ])
@@ -507,6 +508,18 @@ export const artifactVersionOptionLabel = style({
   fontWeight: 500,
   whiteSpace: 'nowrap',
   color: 'var(--foreground)',
+})
+
+export const artifactVersionOptionMeta = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  flexShrink: 0,
+})
+
+export const artifactVersionCheck = style({
+  color: 'var(--primary)',
+  flexShrink: 0,
 })
 
 export const artifactVersionOptionTime = style({
@@ -703,27 +716,6 @@ export const artifactCompareGroup = style({
   gap: 'var(--space-2)',
   flexWrap: 'wrap',
 })
-
-export const artifactCompareSelect = style([
-  controlReset,
-  fieldTrigger,
-  {
-    display: 'inline-flex',
-    gap: 'var(--space-1)',
-    maxWidth: '18rem',
-    height: '26px',
-    padding: '0 var(--space-2)',
-    backgroundColor: 'var(--card)',
-    fontSize: 'var(--text-8)',
-    cursor: 'pointer',
-    selectors: {
-      '&:hover:not(:disabled)': {
-        backgroundColor: 'var(--faint)',
-        borderColor: 'var(--muted-foreground)',
-      },
-    },
-  },
-])
 
 export const artifactCompareDelta = style({
   fontFamily: 'var(--font-mono)',

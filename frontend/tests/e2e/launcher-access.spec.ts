@@ -273,7 +273,7 @@ test('corrects the File parent with the keyboard after it moves to another works
     const open = launcher.getByRole('button', { name: 'Open file', exact: true })
     await expect(open).toBeDisabled()
     await launcher.getByRole('button', { name: 'Choose parent tab' }).press('Enter')
-    const search = page.getByRole('searchbox', { name: 'Filter tabs' })
+    const search = page.getByRole('textbox', { name: 'Filter tabs' })
     await expect(search).toBeFocused()
     await page.keyboard.type('Replacement parent')
     await page.keyboard.press('ArrowDown')

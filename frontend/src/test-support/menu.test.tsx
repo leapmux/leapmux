@@ -1,6 +1,6 @@
 import { render, screen } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
-import { LoadingMenu } from '~/components/common/LoadingMenu'
+import { SelectMenu } from '~/components/common/SelectMenu'
 import { menuOptionValues, menuTrigger, pickMenuValue } from './menu'
 
 const MENU = 'probe-menu'
@@ -9,7 +9,7 @@ function renderMenu(options: { disabled?: boolean } = {}) {
   const onChange = vi.fn()
   const onOpen = vi.fn()
   render(() => (
-    <LoadingMenu
+    <SelectMenu
       ariaLabel="Thing"
       value=""
       onChange={onChange}

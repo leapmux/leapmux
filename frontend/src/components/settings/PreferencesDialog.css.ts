@@ -95,16 +95,10 @@ export const navSelectValue = style({
   whiteSpace: 'nowrap',
 })
 
-/** Compact section menu: themed popover, not the OS native picker. */
+/** Compact section menu width limits; surface chrome comes from `popoverMenuClamp`. */
 export const navMenu = style({
-  margin: 0,
   minWidth: '16rem',
   maxWidth: 'min(24rem, calc(100vw - 2rem))',
-  padding: 'var(--space-1)',
-  backgroundColor: 'var(--background)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  boxShadow: 'var(--shadow-medium)',
 })
 
 export const navButton = style({

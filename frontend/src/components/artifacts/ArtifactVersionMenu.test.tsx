@@ -97,19 +97,23 @@ describe('ArtifactVersionMenu', () => {
       />
     ))
 
-    const v3 = screen.getByRole('button', { name: /Version 3/ })
+    fireEvent.click(screen.getByTestId('artifact-version-trigger'))
+    const v3 = screen.getByRole('menuitemradio', { name: /Version 3/ })
     expect(v3).toBeDisabled()
+    expect(v3).toHaveAttribute('aria-checked', 'true')
+    expect(v3).toHaveAttribute('data-selected', 'true')
     expect(v3).toHaveAttribute('aria-current', 'true')
     expect(v3).toHaveTextContent('2m ago')
     expect(v3).toHaveTextContent('Added rollback checklist')
     expect(v3).not.toHaveTextContent('Rollout Plan')
 
-    const v2 = screen.getByRole('button', { name: /Version 2/ })
+    const v2 = screen.getByRole('menuitemradio', { name: /Version 2/ })
     expect(v2).toBeEnabled()
+    expect(v2).toHaveAttribute('aria-checked', 'false')
     expect(v2).toHaveTextContent('1h ago')
     expect(v2).not.toHaveTextContent('Rollout Plan')
 
-    const v1 = screen.getByRole('button', { name: /Version 1/ })
+    const v1 = screen.getByRole('menuitemradio', { name: /Version 1/ })
     expect(v1).toHaveTextContent('Draft Migration Plan')
     expect(v1).toHaveTextContent('Initial outline')
     expect(v1).not.toHaveTextContent('ago')
@@ -138,19 +142,55 @@ describe('ArtifactVersionMenu', () => {
       />
     ))
 
-    const details = container.querySelector('details')!
-    details.open = true
-    const v2 = screen.getByRole('button', { name: 'Version 2' })
+    expect(container.querySelector('details')).toBeNull()
+    const trigger = screen.getByTestId('artifact-version-trigger')
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+
+    const v2 = screen.getByRole('menuitemradio', { name: 'Version 2' })
     expect(v2).toBeDisabled()
     expect(v2).not.toHaveTextContent('Queue Report')
 
-    const v1 = screen.getByRole('button', { name: 'Version 1' })
+    const v1 = screen.getByRole('menuitemradio', { name: 'Version 1' })
     expect(v1).not.toHaveTextContent('Queue Report')
     fireEvent.click(v1)
-    expect(details.open).toBe(false)
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       ref: expect.objectContaining({ artifactId: 'family', revisionId: 'rev-1' }),
     }))
+  })
+
+  it('dismisses the top-layer version menu on Escape and outside click', () => {
+    render(() => (
+      <ArtifactVersionMenu
+        versions={[
+          revisionView({ revisionId: 'rev-2', ordinal: 2n, title: 'V2' }),
+          revisionView({ revisionId: 'rev-1', ordinal: 1n, title: 'V1' }),
+        ]}
+        current={2n}
+        earlier={0n}
+        loading={false}
+        failed={false}
+        onOpen={vi.fn()}
+        onLoadMore={vi.fn()}
+        onRetry={vi.fn()}
+      />
+    ))
+
+    const trigger = screen.getByTestId('artifact-version-trigger')
+    const menu = screen.getByTestId('artifact-version-menu')
+    expect(menu).toHaveAttribute('popover', 'auto')
+
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+    // Native popover="auto" light-dismiss hides the popover on outside pointer interaction.
+    fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    menu.hidePopover()
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('invokes onLoadMore and reflects loading via aria-busy and disabled pagination button', () => {
@@ -170,8 +210,9 @@ describe('ArtifactVersionMenu', () => {
       />
     ))
 
+    fireEvent.click(screen.getByTestId('artifact-version-trigger'))
     expect(container.querySelector('[aria-busy="false"]')).not.toBeNull()
-    const loadMoreBtn = screen.getByRole('button', { name: 'Earlier versions' })
+    const loadMoreBtn = screen.getByRole('menuitem', { name: 'Earlier versions' })
     expect(loadMoreBtn).toBeEnabled()
     fireEvent.click(loadMoreBtn)
     expect(onLoadMore).toHaveBeenCalledOnce()
@@ -191,8 +232,9 @@ describe('ArtifactVersionMenu', () => {
         onRetry={vi.fn()}
       />
     ))
+    fireEvent.click(screen.getByTestId('artifact-version-trigger'))
     expect(loadingContainer.querySelector('[aria-busy="true"]')).not.toBeNull()
-    expect(screen.getByRole('button', { name: 'Earlier versions' })).toBeDisabled()
+    expect(screen.getByRole('menuitem', { name: 'Earlier versions' })).toBeDisabled()
   })
 
   it('renders error status and invokes onRetry when failed is true', () => {
@@ -210,8 +252,9 @@ describe('ArtifactVersionMenu', () => {
       />
     ))
 
+    fireEvent.click(screen.getByTestId('artifact-version-trigger'))
     expect(screen.getByText('Revision history is unavailable.')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Retry' }))
     expect(onRetry).toHaveBeenCalledOnce()
   })
 })

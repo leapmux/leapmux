@@ -1,11 +1,11 @@
 import type { Accessor, Component } from 'solid-js'
-import type { LoadingMenuOption } from '~/components/common/LoadingMenu'
+import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import Terminal from 'lucide-solid/icons/terminal'
 import { createMemo, Show } from 'solid-js'
 import { LabeledField } from '~/components/common/LabeledField'
-import { LoadingMenu } from '~/components/common/LoadingMenu'
 import { RefreshButton } from '~/components/common/RefreshButton'
-import { ContextChipMenu } from './ContextChipMenu'
+import { SelectMenu } from '~/components/common/SelectMenu'
+import * as contextCss from './LauncherContextBar.css'
 
 /**
  * Narrow slice of {@link useAvailableShells}' result that this component
@@ -33,7 +33,7 @@ interface ShellSelectorProps {
  * chip trigger in `LauncherContextBar`).
  */
 export const ShellSelector: Component<ShellSelectorProps> = (props) => {
-  const options = createMemo<LoadingMenuOption[]>(() => props.state.shells().map(s => ({
+  const options = createMemo<SelectMenuOption[]>(() => props.state.shells().map(s => ({
     value: s,
     label: s === props.state.defaultShell()
       ? `${s} (default)`
@@ -67,7 +67,7 @@ export const ShellSelector: Component<ShellSelectorProps> = (props) => {
             />
           )}
         >
-          <LoadingMenu
+          <SelectMenu
             ariaLabel="Shell"
             value={props.state.shell()}
             onChange={props.state.setShell}
@@ -81,25 +81,30 @@ export const ShellSelector: Component<ShellSelectorProps> = (props) => {
         </LabeledField>
       )}
     >
-      <ContextChipMenu
-        label="Shell"
-        icon={Terminal}
-        chipLabel={chipLabel()}
-        value={props.state.shell()}
-        options={options()}
-        emptyLabel={props.state.loading()
-          ? 'Loading shells…'
-          : 'No shells available'}
-        onChange={props.state.setShell}
-        onRefresh={() => void props.state.refresh()}
-        refreshing={props.state.loading()}
-        refreshTitle="Refresh shells"
-        refreshTestId="shell-selector-refresh"
-        testId="shell-select-menu"
-        {...(props.onClose
-          ? { onClose: props.onClose }
-          : {})}
-      />
+      <div class={contextCss.chipItem}>
+        <SelectMenu
+          variant="chip"
+          ariaLabel="Shell"
+          headerTitle="Shell"
+          icon={Terminal}
+          triggerLabel={chipLabel()}
+          value={props.state.shell()}
+          options={options()}
+          {...(props.state.loading()
+            ? { loadingLabel: 'Loading shells…' }
+            : {})}
+          emptyLabel="No shells available"
+          onChange={props.state.setShell}
+          onRefresh={() => void props.state.refresh()}
+          refreshing={props.state.loading()}
+          refreshTitle="Refresh shells"
+          refreshTestId="shell-selector-refresh"
+          data-testid="shell-select-menu"
+          {...(props.onClose
+            ? { onClose: props.onClose }
+            : {})}
+        />
+      </div>
     </Show>
   )
 }

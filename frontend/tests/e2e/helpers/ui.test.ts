@@ -1421,7 +1421,7 @@ describe('offeredSettingsOptions', () => {
     const { page, log, rowSelectors } = menuWith(['permissionMode-default', 'permissionMode-danger-full-access', 'permissionMode-plan'])
     expect(await offeredSettingsOptions(page, 'permissionMode')).toEqual(['default', 'danger-full-access', 'plan'])
     // A label element and the filter box carry the same test ID prefix, so the rows come from their role alone.
-    expect(rowSelectors).toEqual(['[role="menuitemradio"], [role="option"]'])
+    expect(rowSelectors).toEqual(['[role="menuitemradio"]'])
     expect(log.at(-2)).toBe('close-menus')
   })
 
@@ -1435,8 +1435,8 @@ describe('offeredSettingsOptions', () => {
 })
 
 describe('expectNoSettingsOptionChosen', () => {
-  const OPTION_ROWS = '[role="menuitemradio"], [role="option"]'
-  const SELECTED_ROWS = '[role="menuitemradio"][aria-checked="true"], [role="option"][aria-selected="true"]'
+  const OPTION_ROWS = '[role="menuitemradio"]'
+  const SELECTED_ROWS = '[role="menuitemradio"][aria-checked="true"]'
 
   /** A settings menu with `rows` option rows, `selected` of them selected. It records each count check. */
   function menuWith(counts: { rows: number, selected: number }) {

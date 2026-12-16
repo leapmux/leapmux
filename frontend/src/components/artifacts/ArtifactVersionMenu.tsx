@@ -1,22 +1,26 @@
 import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
 import Check from 'lucide-solid/icons/check'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
 import { For, Show } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
+import { DropdownMenu, DropdownMenuDivider, DropdownMenuEmpty, DropdownMenuList } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { formatCompactAge, formatLocalDateTime } from '~/lib/dateFormat'
 import { artifactViewAddress } from './artifactData'
 import {
-  artifactVersionDetails,
+  artifactVersionAction,
+  artifactVersionCheck,
   artifactVersionGroup,
   artifactVersionMenu,
   artifactVersionOption,
   artifactVersionOptionHeader,
   artifactVersionOptionLabel,
+  artifactVersionOptionMeta,
   artifactVersionOptionSummary,
   artifactVersionOptionTime,
   artifactVersionOptionTitle,
-  artifactVersionSummary,
+  artifactVersionTrigger,
   artifactVersionUpdateButton,
 } from './artifacts.css'
 
@@ -45,7 +49,7 @@ export interface ArtifactVersionMenuProps {
 }
 
 export function ArtifactVersionMenu(props: ArtifactVersionMenuProps) {
-  let detailsRef: HTMLDetailsElement | undefined
+  let popoverEl: HTMLElement | undefined
   const newest = () => props.versions[0]
   const activeTitle = () => {
     const explicit = props.currentTitle?.trim()
@@ -55,16 +59,33 @@ export function ArtifactVersionMenu(props: ArtifactVersionMenuProps) {
   }
   const open = (view: ArtifactRevisionView) => {
     const address = artifactViewAddress(view)
-    if (detailsRef)
-      detailsRef.open = false
+    if (popoverEl?.matches(':popover-open'))
+      popoverEl.hidePopover()
     if (address)
       props.onOpen(address)
   }
   return (
     <div class={artifactVersionGroup}>
-      <details ref={detailsRef} class={artifactVersionDetails}>
-        <summary class={artifactVersionSummary}>{`Version ${props.current}`}</summary>
-        <div class={artifactVersionMenu} aria-busy={props.loading}>
+      <DropdownMenu
+        as="div"
+        structured
+        aria-label="Artifact versions"
+        class={artifactVersionMenu}
+        popoverRef={(el) => { popoverEl = el }}
+        data-testid="artifact-version-menu"
+        trigger={triggerProps => (
+          <button
+            type="button"
+            class={artifactVersionTrigger}
+            data-testid="artifact-version-trigger"
+            {...triggerProps}
+          >
+            <span>{`Version ${props.current}`}</span>
+            <Icon icon={ChevronDown} size="xs" aria-hidden="true" />
+          </button>
+        )}
+      >
+        <DropdownMenuList role="menu" aria-label="Artifact versions" aria-busy={props.loading}>
           <For each={props.versions}>
             {view => (
               <Show when={view.revision}>
@@ -82,29 +103,36 @@ export function ArtifactVersionMenu(props: ArtifactVersionMenuProps) {
                   return (
                     <button
                       type="button"
-                      class={artifactVersionOption}
-                      disabled={isCurrent()}
+                      role="menuitemradio"
+                      aria-checked={isCurrent()}
+                      data-selected={isCurrent()
+                        ? 'true'
+                        : undefined}
                       aria-current={isCurrent()
                         ? 'true'
                         : undefined}
+                      class={artifactVersionOption}
+                      disabled={isCurrent()}
                       onClick={() => open(view)}
                     >
                       <span class={artifactVersionOptionHeader}>
                         <span class={artifactVersionOptionLabel}>
                           {`Version ${revision().ordinal}`}
+                        </span>
+                        <span class={artifactVersionOptionMeta}>
+                          <Show when={time()}>
+                            {formatted => (
+                              <Tooltip text={formatted().full}>
+                                <span class={artifactVersionOptionTime}>
+                                  {formatted().age}
+                                </span>
+                              </Tooltip>
+                            )}
+                          </Show>
                           <Show when={isCurrent()}>
-                            <Icon icon={Check} size="xs" aria-hidden="true" />
+                            <Icon icon={Check} size="xs" class={artifactVersionCheck} aria-hidden="true" />
                           </Show>
                         </span>
-                        <Show when={time()}>
-                          {formatted => (
-                            <Tooltip text={formatted().full}>
-                              <span class={artifactVersionOptionTime}>
-                                {formatted().age}
-                              </span>
-                            </Tooltip>
-                          )}
-                        </Show>
                       </span>
                       <Show when={renamedTitle()}>
                         {title => <ClippedText class={artifactVersionOptionTitle} text={title()} />}
@@ -119,14 +147,30 @@ export function ArtifactVersionMenu(props: ArtifactVersionMenuProps) {
             )}
           </For>
           <Show when={props.earlier > 0n}>
-            <button type="button" class={artifactVersionOption} disabled={props.loading} onClick={() => props.onLoadMore()}>Earlier versions</button>
+            <DropdownMenuDivider />
+            <button
+              type="button"
+              role="menuitem"
+              class={artifactVersionAction}
+              disabled={props.loading}
+              onClick={() => props.onLoadMore()}
+            >
+              Earlier versions
+            </button>
           </Show>
           <Show when={props.failed}>
-            <span role="status">Revision history is unavailable.</span>
-            <button type="button" class={artifactVersionOption} onClick={() => props.onRetry()}>Retry</button>
+            <DropdownMenuEmpty role="status">Revision history is unavailable.</DropdownMenuEmpty>
+            <button
+              type="button"
+              role="menuitem"
+              class={artifactVersionAction}
+              onClick={() => props.onRetry()}
+            >
+              Retry
+            </button>
           </Show>
-        </div>
-      </details>
+        </DropdownMenuList>
+      </DropdownMenu>
       <Show when={(newest()?.revision?.ordinal ?? 0n) > props.current
         ? newest()
         : undefined}

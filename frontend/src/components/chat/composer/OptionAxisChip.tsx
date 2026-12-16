@@ -28,6 +28,12 @@ export interface OptionAxisChipProps {
    * The responsive stylesheet hooks the resulting attribute.
    */
   optional?: boolean
+  /**
+   * Visual size of the trigger chip:
+   * - `'compact'` (default): slim muted chip for the agent tab's `ComposerStatusBar`.
+   * - `'bar'`: 28px composer-bar chip matching `LauncherModelPicker` inside `LauncherComposerFooter`.
+   */
+  size?: 'compact' | 'bar'
   /** data-testid prefix for the popover + trigger. */
   testIdPrefix?: string
   /** Called when the axis popover closes, so launchers can restore focus. */
@@ -66,7 +72,9 @@ export function OptionAxisChip(props: OptionAxisChipProps): JSX.Element {
         <Tooltip text={view.label}>
           <button
             type="button"
-            class={styles.axisChip}
+            class={props.size === 'bar'
+              ? styles.axisChipBar
+              : styles.axisChip}
             data-testid={props.testIdPrefix
               ? `${props.testIdPrefix}-trigger`
               : undefined}

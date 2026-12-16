@@ -93,13 +93,11 @@ export function formatEffectiveValue(control: SettingControl, value: unknown): s
  */
 export const SettingRow: Component<SettingRowProps> = (props) => {
   const d = () => props.descriptor
-  const [menuOpen, setMenuOpen] = createSignal(false)
   // Inline error from a write or reset initiated by this row.
   const [writeError, setWriteError] = createSignal<{ message: string, numericDraft: boolean }>()
   const [discardRevision, setDiscardRevision] = createSignal(0)
   const errorId = createUniqueId()
   const currentError = () => writeError()?.message ?? props.error
-  let chipRef: HTMLButtonElement | undefined
 
   /** Defers the `custom` editor below; see the `custom` case of `control`. */
   const reveal = createRevealed()
@@ -334,47 +332,40 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
     if (scope === 'dual') {
       const overridden = () => props.binding.overridden?.() === true
       return (
-        <>
-          <button
-            ref={chipRef}
-            type="button"
-            class={styles.scopeChip}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen()}
-            data-testid={`scope-chip-${d().id}`}
-            onClick={() => setMenuOpen(o => !o)}
-          >
-            {overridden()
-              ? 'This device'
-              : 'Account default'}
-            <Icon icon={ChevronDown} size="xs" aria-hidden="true" />
-          </button>
-          <DropdownMenu
-            open={menuOpen}
-            onToggle={setMenuOpen}
-            anchorRef={() => chipRef}
-            aria-label={`${d().label} scope`}
-          >
-            <DropdownMenuCheckableItem
-              kind="radio"
-              label="Use account default"
-              checked={!overridden()}
-              onSelect={() => {
-                props.binding.clearOverride?.()
-                setMenuOpen(false)
-              }}
-            />
-            <DropdownMenuCheckableItem
-              kind="radio"
-              label="Override on this device"
-              checked={overridden()}
-              onSelect={() => {
-                props.binding.beginOverride?.()
-                setMenuOpen(false)
-              }}
-            />
-          </DropdownMenu>
-        </>
+        <DropdownMenu
+          aria-label={`${d().label} scope`}
+          trigger={triggerProps => (
+            <button
+              {...triggerProps}
+              type="button"
+              class={styles.scopeChip}
+              aria-haspopup="menu"
+              data-testid={`scope-chip-${d().id}`}
+            >
+              {overridden()
+                ? 'This device'
+                : 'Account default'}
+              <Icon icon={ChevronDown} size="xs" aria-hidden="true" />
+            </button>
+          )}
+        >
+          <DropdownMenuCheckableItem
+            kind="radio"
+            label="Use account default"
+            checked={!overridden()}
+            onSelect={() => {
+              props.binding.clearOverride?.()
+            }}
+          />
+          <DropdownMenuCheckableItem
+            kind="radio"
+            label="Override on this device"
+            checked={overridden()}
+            onSelect={() => {
+              props.binding.beginOverride?.()
+            }}
+          />
+        </DropdownMenu>
       )
     }
     const note = {
