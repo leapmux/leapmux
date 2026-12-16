@@ -1,4 +1,4 @@
-import type { AllowedDeclaration, PreviewDiagnostic, PreviewResponse, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle, ProjectionUpdateTarget } from './artifactHtmlProtocol'
+import type { AllowedDeclaration, PreviewDiagnostic, PreviewDiagnosticsSummary, PreviewTreePayload, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle, ProjectionUpdateTarget } from './artifactHtmlProtocol'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { isObject } from '~/lib/jsonPick'
 import {
@@ -87,37 +87,33 @@ function readNodes(value: unknown): value is ProjectionNode[] {
   return true
 }
 
-export function readPreviewTree(value: Record<string, unknown>): Pick<Extract<PreviewResponse, { type: 'tree' }>, 'nodes' | 'style' | 'keyframes' | 'scripts' | 'diagnostics' | 'omittedDiagnostics'> | undefined {
+export function readPreviewTree(value: Record<string, unknown>): PreviewTreePayload | undefined {
   const { nodes, style, keyframes, scripts } = value
   if (!readNodes(nodes) || !readStyles(style) || !readKeyframes(keyframes) || style.length + keyframes.length > HTML_PREVIEW_LIMITS.styleRules
     || typeof scripts !== 'boolean') {
     return undefined
   }
-  let diagnostics: PreviewDiagnostic[] | undefined
+  let diagnostics: PreviewDiagnosticsSummary | undefined
   if (value.diagnostics !== undefined) {
-    if (!Array.isArray(value.diagnostics) || value.diagnostics.length > HTML_PREVIEW_LIMITS.maxDiagnostics)
+    if (!isObject(value.diagnostics) || !Array.isArray(value.diagnostics.items)
+      || value.diagnostics.items.length === 0 || value.diagnostics.items.length > HTML_PREVIEW_LIMITS.maxDiagnostics) {
       return undefined
-    const parsedDiagnostics: PreviewDiagnostic[] = []
-    for (const item of value.diagnostics) {
+    }
+    const items: PreviewDiagnostic[] = []
+    for (const item of value.diagnostics.items) {
       const entry = readPreviewDiagnostic(item)
       if (entry === undefined)
         return undefined
-      parsedDiagnostics.push(entry)
+      items.push(entry)
     }
-    if (parsedDiagnostics.length > 0)
-      diagnostics = parsedDiagnostics
-  }
-  let omittedDiagnostics: number | undefined
-  if (value.omittedDiagnostics !== undefined) {
-    if (typeof value.omittedDiagnostics !== 'number' || !Number.isSafeInteger(value.omittedDiagnostics)
-      || value.omittedDiagnostics < 0 || value.omittedDiagnostics > MAX_ARTIFACT_MARKUP_BYTES) {
+    const omitted = value.diagnostics.omitted
+    if (typeof omitted !== 'number' || !Number.isSafeInteger(omitted)
+      || omitted < 0 || omitted > MAX_ARTIFACT_MARKUP_BYTES) {
       return undefined
     }
-    if (value.omittedDiagnostics > 0) {
-      if (!diagnostics || diagnostics.length === 0)
-        return undefined
-      omittedDiagnostics = value.omittedDiagnostics
-    }
+    if (omitted > 0 && items.length < HTML_PREVIEW_LIMITS.maxDiagnostics)
+      return undefined
+    diagnostics = { items, omitted }
   }
   return {
     nodes,
@@ -125,12 +121,11 @@ export function readPreviewTree(value: Record<string, unknown>): Pick<Extract<Pr
     keyframes,
     scripts,
     diagnostics,
-    omittedDiagnostics,
   }
 }
 
 export function readPreviewDiagnostic(value: unknown): PreviewDiagnostic | undefined {
-  if (!isObject(value) || typeof value.reason !== 'string' || value.reason.length === 0 || value.reason.length > 240
+  if (!isObject(value) || typeof value.reason !== 'string' || value.reason.length === 0 || value.reason.length > HTML_PREVIEW_LIMITS.maxDiagnosticLength
     || (value.line !== undefined && (typeof value.line !== 'number' || !Number.isSafeInteger(value.line) || value.line < 1 || value.line > MAX_ARTIFACT_MARKUP_BYTES))) {
     return undefined
   }

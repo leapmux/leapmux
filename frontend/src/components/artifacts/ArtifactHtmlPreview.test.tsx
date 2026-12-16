@@ -6,7 +6,7 @@ import { MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
-import { parseArtifactHtml } from '~/lib/artifactHtmlParser'
+import { parseArtifactHtml, toPreviewTreePayload } from '~/lib/artifactHtmlParser'
 import { HTML_PREVIEW_LIMITS, isControlProjectionTag } from '~/lib/artifactHtmlProtocol'
 import { LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
 import { isTypingContext } from '~/lib/textInputBehavior'
@@ -51,9 +51,8 @@ class PreviewWorker {
         const tree = parseArtifactHtml(data.markup!)
         port.postMessage({
           ...data,
-          ...tree,
+          ...toPreviewTreePayload(tree),
           type: 'tree',
-          scripts: tree.scripts.length > 0,
         })
         port.postMessage({ ...data, type: 'done' })
       }
@@ -632,7 +631,7 @@ describe('ArtifactHtmlPreview', () => {
 
     await waitFor(() => expect(previewRoot().querySelector('.card')).not.toBeNull())
     const stylesheet = previewRoot().querySelector('style')?.textContent ?? ''
-    expect(stylesheet).toContain(':host{color:rgb(10,20,30)}')
+    expect(stylesheet).toContain(':host{color:rgb(10, 20, 30)}')
     expect(stylesheet).toContain(':host > div > .card{border-radius:6px}')
     expect(stylesheet).not.toContain('html.dark')
 
@@ -702,16 +701,26 @@ describe('ArtifactHtmlPreview', () => {
         [hidden] { display: none !important; }
         @media (max-width: 768px) {
           .panel { flex-direction: column; }
+          .item { width: 100%; }
+        }
+        .divider { height: 1px; }
+        @media (max-width: 768px) {
+          .divider { height: 2px; }
         }
       </style>
-      <div class="panel" style="color: teal !important">Visible</div>
+      <div class="panel" style="color: teal !important"><span class="item">Visible</span></div>
     `
     render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode(markup)} visible />)
     await waitFor(() => expect(previewRoot().querySelector('.panel')).not.toBeNull())
     expect(screen.queryByTestId('artifact-html-diagnostic')).toBeNull()
     const stylesheet = previewRoot().querySelector('style')?.textContent ?? ''
     expect(stylesheet).toContain('[hidden]{display:none !important}')
-    expect(stylesheet).toContain('@media (max-width:768px){.panel{flex-direction:column}}')
+    const firstMediaIdx = stylesheet.indexOf('@media (max-width:768px){.panel{flex-direction:column}.item{width:100%}}')
+    const dividerIdx = stylesheet.indexOf('.divider{height:1px}')
+    const secondMediaIdx = stylesheet.indexOf('@media (max-width:768px){.divider{height:2px}}')
+    expect(firstMediaIdx).toBeGreaterThan(-1)
+    expect(dividerIdx).toBeGreaterThan(firstMediaIdx)
+    expect(secondMediaIdx).toBeGreaterThan(dividerIdx)
     const panel = previewRoot().querySelector<HTMLElement>('.panel')!
     expect(panel.style.getPropertyValue('color')).toBe('teal')
     expect(panel.style.getPropertyPriority('color')).toBe('important')
@@ -738,12 +747,15 @@ describe('ArtifactHtmlPreview', () => {
     const toggle = screen.getByTestId('artifact-html-diagnostic-toggle')
     expect(toggle).toHaveTextContent('(+2 more)')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).not.toHaveAttribute('aria-controls')
     expect(screen.queryByTestId('artifact-html-diagnostic-list')).toBeNull()
 
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(toggle).toHaveAttribute('aria-controls')
     expect(toggle).toHaveTextContent('Hide 2 more')
     const list = screen.getByTestId('artifact-html-diagnostic-list')
+    expect(list.closest('[role="status"]')).toBeNull()
     expect(list).toHaveTextContent('Line 4: Unsupported value for "position": "fixed".')
     expect(list).toHaveTextContent('Line 5: Unsupported CSS selector ".c::before".')
 

@@ -2,7 +2,7 @@ import type { ParsedArtifactHtml } from './artifactHtmlParser'
 import type { PreviewRequest, PreviewRequestIdentity, PreviewResponse, ProjectionControlValue, ProjectionNode } from './artifactHtmlProtocol'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { isObject } from '~/lib/jsonPick'
-import { parseArtifactHtml } from './artifactHtmlParser'
+import { parseArtifactHtml, toPreviewTreePayload } from './artifactHtmlParser'
 import { HTML_PREVIEW_LIMITS, isControlProjectionTag, isProjectionNodeID, matchesPreviewIdentity } from './artifactHtmlProtocol'
 
 type PreviewGuest = Awaited<ReturnType<typeof import('./artifactHtmlGuest')['createArtifactHtmlGuest']>>
@@ -136,16 +136,7 @@ function servePreview(port: MessagePort, connection: PreviewRequestIdentity) {
         post({
           ...identity,
           type: 'tree',
-          nodes: parsed.nodes,
-          style: parsed.style,
-          keyframes: parsed.keyframes,
-          scripts: parsed.scripts.length > 0,
-          ...(parsed.diagnostics.length > 0
-            ? { diagnostics: parsed.diagnostics }
-            : {}),
-          ...(parsed.omittedDiagnostics > 0
-            ? { omittedDiagnostics: parsed.omittedDiagnostics }
-            : {}),
+          ...toPreviewTreePayload(parsed),
         })
         post({ ...identity, type: 'done' })
         return

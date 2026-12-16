@@ -6,6 +6,7 @@ export const HTML_PREVIEW_LIMITS = {
   styleRules: 500,
   declarations: 32,
   maxDiagnostics: 50,
+  maxDiagnosticLength: 240,
   timers: 32,
   pendingJobs: 32,
   rate: 30,
@@ -132,7 +133,7 @@ const tokenList = /^[a-z_][\w-]{0,63}(?: [a-z_][\w-]{0,63}){0,24}$/iu
 const lengthValue = /^-?(?:\d{1,5}(?:\.\d{1,5})?|\.\d{1,5})(?:px|rem|em|%|deg|vh|vw|ch|fr)?$/u
 const mathLengthAtom = /^-?(?:\d{1,5}(?:\.\d{1,5})?|\.\d{1,5})(?:px|rem|em|%|vh|vw|ch)?$/u
 const dimensionList = /^[-\d.,\s]{1,1600}$/u
-const paint = /^(?:#[a-f\d]{3,8}|[a-z]{1,24}|rgba?\([\d.,% /]{1,64}\)|hsla?\([\d.,% /a-z]{1,64}\)|oklch\([\d.,% /]{1,64}\)|oklab\([\d.,% /]{1,64}\))$/iu
+const paint = /^(?:#[a-f\d]{3,8}|[a-z]{1,24}|rgba?\([\d.,% /]{1,64}\)|hsla?\([\d.,% /a-z]{1,64}\)|oklch\([-\d.,+% /a-z]{1,64}\)|oklab\([-\d.,+% /]{1,64}\))$/iu
 const pathData = /^[mlhvcsqtaz0-9e+.,\s-]{1,4096}$/iu
 const transformValue = /^(?:none|(?:(?:translate|translateX|translateY|rotate|scale|scaleX|scaleY)\([-\d,. %a-z]{1,40}\) ?){1,4})$/u
 export const rasterSource = /^data:image\/(?:png|jpeg);base64,[a-z\d+/]+={0,2}$/iu
@@ -400,7 +401,7 @@ export type PreviewRequest = PreviewRequestIdentity & (
 )
 
 export type PreviewResponse = PreviewRequestIdentity & (
-  | { type: 'tree', nodes: ProjectionNode[], style: ProjectionStyle[], keyframes: ProjectionKeyframes[], scripts: boolean, diagnostics?: PreviewDiagnostic[] | undefined, omittedDiagnostics?: number | undefined }
+  | { type: 'tree', nodes: ProjectionNode[], style: ProjectionStyle[], keyframes: ProjectionKeyframes[], scripts: boolean, diagnostics?: PreviewDiagnosticsSummary | undefined }
   | { type: 'patch', ops: ProjectionPatch[] }
   | { type: 'timerScheduled', timerId: string, delayMs: number, frame: boolean }
   | { type: 'timerCancelled', timerId: string }
@@ -411,6 +412,8 @@ export type PreviewResponse = PreviewRequestIdentity & (
 
 export interface ProjectionKeyframes { name: string, steps: { percent: number, declarations: AllowedDeclaration[] }[] }
 export interface PreviewDiagnostic { line?: number | undefined, reason: string }
+export interface PreviewDiagnosticsSummary { items: PreviewDiagnostic[], omitted: number }
+export type PreviewTreePayload = Pick<Extract<PreviewResponse, { type: 'tree' }>, 'nodes' | 'style' | 'keyframes' | 'scripts' | 'diagnostics'>
 
 function allowNumericAriaValue(name: string, value: string): boolean {
   return (name === 'aria-valuenow' || name === 'aria-valuemin' || name === 'aria-valuemax')
@@ -600,7 +603,7 @@ const allowedSimplePseudo = new Set([
   ':first-of-type',
   ':last-of-type',
 ])
-const nthChildPseudo = /^:nth-(?:last-)?(?:child|of-type)\((?:odd|even|-?\d{1,3}n(?:[+-]\d{1,3})?|\d{1,3})\)$/iu
+const nthChildPseudo = /^:nth-(?:last-)?(?:child|of-type)\((?:odd|even|[+-]?\d{0,3}n(?:\s*[+-]\s*\d{1,3})?|[+-]?\d{1,3})\)$/iu
 
 function isAllowedAttrSelector(token: string): boolean {
   const match = simpleAttrSelector.exec(token)
@@ -669,7 +672,7 @@ function tokenizeCompound(segment: string): string[] | undefined {
   return tokens
 }
 
-function allowCompoundSegment(segment: string, pseudoDepth: 0 | 1 | 2): boolean {
+function allowCompoundSegment(segment: string, allowFunctionalPseudo: boolean): boolean {
   const tokens = tokenizeCompound(segment)
   if (!tokens || tokens.length === 0 || tokens.length > SELECTOR_LIMITS.maxCompoundTokens)
     return false
@@ -685,12 +688,10 @@ function allowCompoundSegment(segment: string, pseudoDepth: 0 | 1 | 2): boolean 
         return false
     }
     else if (ch === ':') {
-      if (pseudoDepth === 0)
-        return false
       const lower = token.toLowerCase()
       if (allowedSimplePseudo.has(lower) || nthChildPseudo.test(lower))
         continue
-      if (pseudoDepth < 2)
+      if (!allowFunctionalPseudo)
         return false
       let prefixLen = 0
       if (lower.startsWith(':not('))
@@ -704,7 +705,7 @@ function allowCompoundSegment(segment: string, pseudoDepth: 0 | 1 | 2): boolean 
         const items = splitCssArgs(inner, ',')
         if (!items || items.length === 0 || items.length > 6)
           return false
-        if (items.every(item => !item.includes(' ') && allowCompoundSegment(item, 1)))
+        if (items.every(item => allowCompoundSegment(item, false)))
           continue
       }
       return false
@@ -767,8 +768,17 @@ function splitSelectorParts(value: string): string[] | undefined {
 
 const combinators = new Set(['>', '+', '~'])
 
-function validateSelector(value: string, allowPseudo: boolean): boolean {
-  if (value.length === 0 || value.length > SELECTOR_LIMITS.maxLength)
+const hostChildPrefix = ':host > div > '
+
+export function allowProjectionSelector(value: string): boolean {
+  const hasHostWrapper = value.startsWith(hostChildPrefix)
+  const maxLength = SELECTOR_LIMITS.maxLength + (hasHostWrapper
+    ? hostChildPrefix.length
+    : 0)
+  const maxSegments = SELECTOR_LIMITS.maxSegments + (hasHostWrapper
+    ? 1
+    : 0)
+  if (value.length === 0 || value.length > maxLength)
     return false
   const parts = splitSelectorParts(value)
   if (!parts || parts.length === 0)
@@ -782,25 +792,20 @@ function validateSelector(value: string, allowPseudo: boolean): boolean {
       expectSegment = true
       continue
     }
-    if (part === ':host' && allowPseudo && segments === 0) {
+    if (part === ':host' && segments === 0) {
       segments++
       expectSegment = false
       continue
     }
-    if (!allowCompoundSegment(part, allowPseudo
-      ? 2
-      : 0)) {
+    if (!allowCompoundSegment(part, true))
       return false
-    }
     segments++
-    if (segments > SELECTOR_LIMITS.maxSegments)
+    if (segments > maxSegments)
       return false
     expectSegment = false
   }
   return !expectSegment && segments > 0
 }
-
-export const allowProjectionSelector = (value: string) => validateSelector(value, true)
 
 function splitCssArgs(value: string, delimiter: ',' | ' '): string[] | undefined {
   const parts: string[] = []
@@ -830,6 +835,8 @@ function splitCssArgs(value: string, delimiter: ',' | ' '): string[] | undefined
       const trimmed = current.trim()
       if (trimmed)
         parts.push(trimmed)
+      else if (delimiter === ',')
+        return undefined
       current = ''
       continue
     }
@@ -840,6 +847,8 @@ function splitCssArgs(value: string, delimiter: ',' | ' '): string[] | undefined
   const trimmed = current.trim()
   if (trimmed)
     parts.push(trimmed)
+  else if (delimiter === ',' && parts.length > 0)
+    return undefined
   return parts
 }
 
@@ -915,18 +924,24 @@ function tokenizeCalcExpression(expr: string): string[] | undefined {
   return tokens
 }
 
-function isCalcExpression(expr: string, allowVars: boolean, requireOperator: boolean): boolean {
+function isZeroMathAtom(atom: string): boolean {
+  return mathLengthAtom.test(atom) && Number.parseFloat(atom) === 0
+}
+
+function isZeroMathOperand(token: string): boolean {
+  return isZeroMathAtom(token) || isCssVarRef(token, isZeroMathAtom)
+}
+
+function isCalcExpression(expr: string, allowVars: boolean): boolean {
   const tokens = tokenizeCalcExpression(expr.trim())
   if (!tokens || tokens.length === 0 || tokens.length > 7 || tokens.length % 2 === 0)
-    return false
-  if (requireOperator && tokens.length < 3)
     return false
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!
     if (i % 2 === 1) {
       if (token !== '+' && token !== '-' && token !== '*' && token !== '/')
         return false
-      if (token === '/' && /^[+-]?0(?:\.0+)?$/u.test(tokens[i + 1] ?? ''))
+      if (token === '/' && isZeroMathOperand(tokens[i + 1] ?? ''))
         return false
     }
     else if (!isMathOperand(token, allowVars)) {
@@ -941,16 +956,16 @@ function isMathLengthValue(value: string, allowVars: boolean): boolean {
     return false
   const lower = value.toLowerCase()
   if (lower.startsWith('calc('))
-    return isCalcExpression(value.slice(5, -1), allowVars, false)
+    return isCalcExpression(value.slice(5, -1), allowVars)
   if (lower.startsWith('min(') || lower.startsWith('max(')) {
     const args = splitCssArgs(value.slice(4, -1), ',')
     return args !== undefined && args.length >= 2 && args.length <= 4
-      && args.every(arg => isCalcExpression(arg, allowVars, false))
+      && args.every(arg => isCalcExpression(arg, allowVars))
   }
   if (lower.startsWith('clamp(')) {
     const args = splitCssArgs(value.slice(6, -1), ',')
     return args !== undefined && args.length === 3
-      && args.every(arg => isCalcExpression(arg, allowVars, false))
+      && args.every(arg => isCalcExpression(arg, allowVars))
   }
   return false
 }
@@ -976,7 +991,7 @@ function isLiteralPaint(value: string): boolean {
 }
 
 const colorMixSpace = /^in (?:srgb|srgb-linear|lab|oklab|lch|oklch|hsl|hwb|xyz)(?: (?:shorter|longer|increasing|decreasing) hue)?$/iu
-const colorMixPercent = /^\d{1,3}(?:\.\d{1,2})?%$/u
+const colorMixPercent = /^(?:\d{1,3}(?:\.\d{1,2})?|\.\d{1,2})%$/u
 
 function isColorMixValue(value: string, allowVars: boolean): boolean {
   const lower = value.toLowerCase()
@@ -1008,10 +1023,14 @@ function isColorMixValue(value: string, allowVars: boolean): boolean {
   return true
 }
 
+function isPaintValue(value: string, allowVars: boolean): boolean {
+  if (isLiteralPaint(value) || isColorMixValue(value, allowVars))
+    return true
+  return allowVars && isCssVarRef(value, fallback => isLiteralPaint(fallback) || isColorMixValue(fallback, false))
+}
+
 function isPaintOrVar(value: string): boolean {
-  return isLiteralPaint(value)
-    || isColorMixValue(value, true)
-    || isCssVarRef(value, fallback => isLiteralPaint(fallback) || isColorMixValue(fallback, false))
+  return isPaintValue(value, true)
 }
 
 const gradientDirections = new Set([
@@ -1050,14 +1069,11 @@ function isGradientValue(value: string, allowVars: boolean): boolean {
     startIndex = 1
   if (stops.length - startIndex < 2)
     return false
-  const checkPaint = allowVars
-    ? isPaintOrVar
-    : isLiteralPaint
   for (let i = startIndex; i < stops.length; i++) {
     const tokens = splitCssArgs(stops[i]!, ' ')
     if (!tokens || tokens.length < 1 || tokens.length > 3)
       return false
-    if (!checkPaint(tokens[0]!))
+    if (!isPaintValue(tokens[0]!, allowVars))
       return false
     for (let j = 1; j < tokens.length; j++) {
       if (!lengthValue.test(tokens[j]!))
@@ -1067,71 +1083,42 @@ function isGradientValue(value: string, allowVars: boolean): boolean {
   return true
 }
 
-function isBoxShadowValue(value: string, allowVars: boolean): boolean {
+function isShadowValue(value: string, allowVars: boolean, allowInset: boolean): boolean {
   if (value === 'none')
     return true
-  if (allowVars && isCssVarRef(value, fallback => isBoxShadowValue(fallback, false)))
+  if (allowVars && isCssVarRef(value, fallback => isShadowValue(fallback, false, allowInset)))
     return true
   const shadows = splitCssArgs(value, ',')
   if (!shadows || shadows.length === 0 || shadows.length > 3)
     return false
-  const checkPaint = allowVars
-    ? isPaintOrVar
-    : isLiteralPaint
+  const maxTokens = allowInset
+    ? 6
+    : 4
+  const maxLengths = allowInset
+    ? 4
+    : 3
   return shadows.every((shadow) => {
     const tokens = splitCssArgs(shadow, ' ')
-    if (!tokens || tokens.length < 2 || tokens.length > 6)
+    if (!tokens || tokens.length < 2 || tokens.length > maxTokens)
       return false
     let lengths = 0
     let hasInset = false
     let hasColor = false
     for (const token of tokens) {
-      if (token === 'inset' && !hasInset) {
+      if (allowInset && token === 'inset' && !hasInset) {
         hasInset = true
       }
       else if (lengthValue.test(token)) {
         lengths++
       }
-      else if (!hasColor && checkPaint(token)) {
+      else if (!hasColor && isPaintValue(token, allowVars)) {
         hasColor = true
       }
       else {
         return false
       }
     }
-    return lengths >= 2 && lengths <= 4
-  })
-}
-
-function isTextShadowValue(value: string, allowVars: boolean): boolean {
-  if (value === 'none')
-    return true
-  if (allowVars && isCssVarRef(value, fallback => isTextShadowValue(fallback, false)))
-    return true
-  const shadows = splitCssArgs(value, ',')
-  if (!shadows || shadows.length === 0 || shadows.length > 3)
-    return false
-  const checkPaint = allowVars
-    ? isPaintOrVar
-    : isLiteralPaint
-  return shadows.every((shadow) => {
-    const tokens = splitCssArgs(shadow, ' ')
-    if (!tokens || tokens.length < 2 || tokens.length > 4)
-      return false
-    let lengths = 0
-    let hasColor = false
-    for (const token of tokens) {
-      if (lengthValue.test(token)) {
-        lengths++
-      }
-      else if (!hasColor && checkPaint(token)) {
-        hasColor = true
-      }
-      else {
-        return false
-      }
-    }
-    return lengths >= 2 && lengths <= 3
+    return lengths >= 2 && lengths <= maxLengths
   })
 }
 
@@ -1145,13 +1132,14 @@ function isFontFamilyValue(value: string, allowVars: boolean): boolean {
     && families.every(family => fontFamilyToken.test(family))
 }
 
-const borderStyles = new Set([
+const borderStyleValues = [
   'solid',
   'dotted',
   'dashed',
   'double',
   'none',
-])
+] as const
+const borderStyles: ReadonlySet<string> = new Set(borderStyleValues)
 
 function isBorderShorthand(value: string): boolean {
   if (value === 'none' || value === '0')
@@ -1317,13 +1305,6 @@ const overflowValues = [
   'scroll',
 ] as const
 
-const borderStyleValues = [
-  'solid',
-  'dotted',
-  'dashed',
-  'double',
-  'none',
-] as const
 const timingFunctions = [
   'linear',
   'ease',
@@ -1340,8 +1321,15 @@ const flexDirectionValues = [
   'column-reverse',
 ] as const
 const flexWrapValues = ['wrap', 'nowrap', 'wrap-reverse'] as const
+const alignmentWithAutoValues = [...alignmentValues, 'auto'] as const
+const textDecorationLineValues = [
+  'none',
+  'underline',
+  'line-through',
+  'overline',
+] as const
 const alignmentSet: ReadonlySet<string> = new Set(alignmentValues)
-const alignmentWithAutoSet: ReadonlySet<string> = new Set([...alignmentValues, 'auto'])
+const alignmentWithAutoSet: ReadonlySet<string> = new Set(alignmentWithAutoValues)
 const flexDirectionSet: ReadonlySet<string> = new Set(flexDirectionValues)
 const flexWrapSet: ReadonlySet<string> = new Set(flexWrapValues)
 
@@ -1428,11 +1416,11 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
   ],
   'visibility': ['visible', 'hidden', 'collapse'],
   'align-items': alignmentValues,
-  'align-self': [...alignmentValues, 'auto'],
+  'align-self': alignmentWithAutoValues,
   'align-content': alignmentValues,
   'justify-content': alignmentValues,
   'justify-items': alignmentValues,
-  'justify-self': [...alignmentValues, 'auto'],
+  'justify-self': alignmentWithAutoValues,
   'flex-direction': flexDirectionValues,
   'flex-wrap': flexWrapValues,
   'grid-auto-flow': [
@@ -1480,18 +1468,8 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
     'lowercase',
     'capitalize',
   ],
-  'text-decoration': [
-    'none',
-    'underline',
-    'line-through',
-    'overline',
-  ],
-  'text-decoration-line': [
-    'none',
-    'underline',
-    'line-through',
-    'overline',
-  ],
+  'text-decoration': textDecorationLineValues,
+  'text-decoration-line': textDecorationLineValues,
   'text-decoration-style': [
     'solid',
     'double',
@@ -1511,9 +1489,9 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
   'font-kerning': ['auto', 'normal', 'none'],
   'text-rendering': [
     'auto',
-    'optimizeSpeed',
-    'optimizeLegibility',
-    'geometricPrecision',
+    'optimizespeed',
+    'optimizelegibility',
+    'geometricprecision',
   ],
   'font-variant-numeric': [
     'normal',
@@ -1715,6 +1693,8 @@ export function allowProjectionImportant(property: string): boolean {
 
 const mediaLength = /^(?:0|(?:\d{1,5}(?:\.\d{1,4})?|\.\d{1,4})(?:px|rem|em))$/iu
 const mediaTypeToken = /^(?:not )?(?:all|screen|print)$/iu
+const mediaHoverValues = ['none', 'hover'] as const
+const mediaPointerValues = ['none', 'coarse', 'fine'] as const
 const mediaEnumFeatures: Readonly<Record<string, readonly string[]>> = {
   'orientation': ['portrait', 'landscape'],
   'prefers-color-scheme': ['light', 'dark'],
@@ -1725,10 +1705,10 @@ const mediaEnumFeatures: Readonly<Record<string, readonly string[]>> = {
     'less',
     'custom',
   ],
-  'hover': ['none', 'hover'],
-  'any-hover': ['none', 'hover'],
-  'pointer': ['none', 'coarse', 'fine'],
-  'any-pointer': ['none', 'coarse', 'fine'],
+  'hover': mediaHoverValues,
+  'any-hover': mediaHoverValues,
+  'pointer': mediaPointerValues,
+  'any-pointer': mediaPointerValues,
 }
 const mediaDimensionFeatures = new Set([
   'width',
@@ -1804,87 +1784,117 @@ function allowCustomPropertyValue(value: string): boolean {
   const lower = value.toLowerCase()
   if (lower.includes('var(') || lower.includes('url('))
     return false
-  return isLiteralPaint(value)
-    || isColorMixValue(value, false)
+  return isPaintValue(value, false)
     || isLiteralLength(value)
-    || isBoxShadowValue(value, false)
-    || isTextShadowValue(value, false)
+    || isShadowValue(value, false, true)
     || isGradientValue(value, false)
     || isFontFamilyValue(value, false)
 }
 
-const customRuleProperties: ReadonlySet<string> = new Set([
-  'color',
-  'background-color',
-  'border-color',
-  'border-top-color',
-  'border-right-color',
-  'border-bottom-color',
-  'border-left-color',
-  'border-block-color',
-  'border-inline-color',
-  'outline-color',
-  'text-decoration-color',
-  'caret-color',
-  'column-rule-color',
-  'accent-color',
-  'fill',
-  'stroke',
-  'background',
-  'background-image',
-  'border',
-  'border-top',
-  'border-right',
-  'border-bottom',
-  'border-left',
-  'border-block',
-  'border-inline',
-  'border-block-start',
-  'border-block-end',
-  'border-inline-start',
-  'border-inline-end',
-  'outline',
-  'box-shadow',
-  'text-shadow',
-  'font-family',
-  'flex',
-  'flex-flow',
-  'place-items',
-  'place-content',
-  'place-self',
-  'aspect-ratio',
-  'z-index',
-  'order',
-  'opacity',
-  'fill-opacity',
-  'stroke-opacity',
-  'stroke-width',
-  'flex-grow',
-  'flex-shrink',
-  'stroke-dasharray',
-  'stroke-dashoffset',
-  'transform',
-  'animation',
-  'animation-name',
-  'transition',
-  'transition-property',
-  'animation-duration',
-  'transition-duration',
-  'animation-delay',
-  'transition-delay',
-  'grid-template-columns',
-  'grid-template-rows',
-  'grid-auto-columns',
-  'grid-auto-rows',
-  'grid-column',
-  'grid-row',
-])
+const smallNumberValue = /^(?:\d{1,2}(?:\.\d{1,4})?|\.\d{1,4})$/u
+const isSmallNumber = (value: string) => smallNumberValue.test(value)
+const isTimeValue = (value: string) => timeValue.test(value)
+const isGridPlacement = (value: string) => gridPlacement.test(value)
+function isZIndexValue(value: string) {
+  if (value === 'auto')
+    return true
+  if (!integerRange.test(value))
+    return false
+  const parsed = Number(value)
+  return parsed >= -10 && parsed <= 100
+}
+function isOrderValue(value: string) {
+  if (!integerRange.test(value))
+    return false
+  const parsed = Number(value)
+  return parsed >= -20 && parsed <= 20
+}
+const isBackgroundValue = (value: string) => value === 'none' || isPaintOrVar(value) || isGradientValue(value, true)
+const isBackgroundImageValue = (value: string) => value === 'none' || isGradientValue(value, true)
+const isBoxShadowDecl = (value: string) => isShadowValue(value, true, true)
+const isTextShadowDecl = (value: string) => isShadowValue(value, true, false)
+const isFontFamilyDecl = (value: string) => isFontFamilyValue(value, true)
+const isPlacePair = (value: string) => isAlignmentPair(value, false)
+const isPlaceSelfPair = (value: string) => isAlignmentPair(value, true)
+const isAspectRatioDecl = (value: string) => aspectRatioValue.test(value)
+const isStrokeDasharrayDecl = (value: string) => value === 'none' || /^[\d.,\s]{1,120}$/u.test(value)
+const isStrokeDashoffsetDecl = (value: string) => lengthValue.test(value)
+const isTransformDecl = (value: string) => transformValue.test(value)
+const isAnimationNameDecl = (value: string) => identityToken.test(value)
+const isTransitionPropertyDecl = (value: string) => value.split(/, */u).every(part => dynamicStyles.has(part))
+
+const customPropertyValidators: Readonly<Record<string, (value: string) => boolean>> = {
+  'color': isPaintOrVar,
+  'background-color': isPaintOrVar,
+  'border-color': isPaintOrVar,
+  'border-top-color': isPaintOrVar,
+  'border-right-color': isPaintOrVar,
+  'border-bottom-color': isPaintOrVar,
+  'border-left-color': isPaintOrVar,
+  'border-block-color': isPaintOrVar,
+  'border-inline-color': isPaintOrVar,
+  'outline-color': isPaintOrVar,
+  'text-decoration-color': isPaintOrVar,
+  'caret-color': isPaintOrVar,
+  'column-rule-color': isPaintOrVar,
+  'accent-color': isPaintOrVar,
+  'fill': isPaintOrVar,
+  'stroke': isPaintOrVar,
+  'background': isBackgroundValue,
+  'background-image': isBackgroundImageValue,
+  'border': isBorderShorthand,
+  'border-top': isBorderShorthand,
+  'border-right': isBorderShorthand,
+  'border-bottom': isBorderShorthand,
+  'border-left': isBorderShorthand,
+  'border-block': isBorderShorthand,
+  'border-inline': isBorderShorthand,
+  'border-block-start': isBorderShorthand,
+  'border-block-end': isBorderShorthand,
+  'border-inline-start': isBorderShorthand,
+  'border-inline-end': isBorderShorthand,
+  'outline': isBorderShorthand,
+  'box-shadow': isBoxShadowDecl,
+  'text-shadow': isTextShadowDecl,
+  'font-family': isFontFamilyDecl,
+  'flex': isFlexShorthand,
+  'flex-flow': isFlexFlowShorthand,
+  'place-items': isPlacePair,
+  'place-content': isPlacePair,
+  'place-self': isPlaceSelfPair,
+  'aspect-ratio': isAspectRatioDecl,
+  'z-index': isZIndexValue,
+  'order': isOrderValue,
+  'opacity': isSmallNumber,
+  'fill-opacity': isSmallNumber,
+  'stroke-opacity': isSmallNumber,
+  'stroke-width': isSmallNumber,
+  'flex-grow': isSmallNumber,
+  'flex-shrink': isSmallNumber,
+  'stroke-dasharray': isStrokeDasharrayDecl,
+  'stroke-dashoffset': isStrokeDashoffsetDecl,
+  'transform': isTransformDecl,
+  'animation': isAnimationShorthand,
+  'animation-name': isAnimationNameDecl,
+  'transition': isTransitionShorthand,
+  'transition-property': isTransitionPropertyDecl,
+  'animation-duration': isTimeValue,
+  'transition-duration': isTimeValue,
+  'animation-delay': isTimeValue,
+  'transition-delay': isTimeValue,
+  'grid-template-columns': isGridTemplateValue,
+  'grid-template-rows': isGridTemplateValue,
+  'grid-auto-columns': isGridTemplateValue,
+  'grid-auto-rows': isGridTemplateValue,
+  'grid-column': isGridPlacement,
+  'grid-row': isGridPlacement,
+}
 
 export function isKnownProjectionProperty(property: string): boolean {
   return customPropertyName.test(property)
     || measurementProperties.has(property)
     || Object.hasOwn(enumStyles, property)
-    || customRuleProperties.has(property)
+    || Object.hasOwn(customPropertyValidators, property)
 }
 
 export function allowProjectionDeclaration(property: string, value: string): boolean {
@@ -1895,110 +1905,8 @@ export function allowProjectionDeclaration(property: string, value: string): boo
   if (measurementProperties.has(property))
     return isBoxValue(value)
   if (Object.hasOwn(enumStyles, property))
-    return enumStyles[property]!.includes(value)
-  switch (property) {
-    case 'color':
-    case 'background-color':
-    case 'border-color':
-    case 'border-top-color':
-    case 'border-right-color':
-    case 'border-bottom-color':
-    case 'border-left-color':
-    case 'border-block-color':
-    case 'border-inline-color':
-    case 'outline-color':
-    case 'text-decoration-color':
-    case 'caret-color':
-    case 'column-rule-color':
-    case 'accent-color':
-    case 'fill':
-    case 'stroke':
-      return isPaintOrVar(value)
-    case 'background':
-      return value === 'none' || isPaintOrVar(value) || isGradientValue(value, true)
-    case 'background-image':
-      return value === 'none' || isGradientValue(value, true)
-    case 'border':
-    case 'border-top':
-    case 'border-right':
-    case 'border-bottom':
-    case 'border-left':
-    case 'border-block':
-    case 'border-inline':
-    case 'border-block-start':
-    case 'border-block-end':
-    case 'border-inline-start':
-    case 'border-inline-end':
-    case 'outline':
-      return isBorderShorthand(value)
-    case 'box-shadow':
-      return isBoxShadowValue(value, true)
-    case 'text-shadow':
-      return isTextShadowValue(value, true)
-    case 'font-family':
-      return isFontFamilyValue(value, true)
-    case 'flex':
-      return isFlexShorthand(value)
-    case 'flex-flow':
-      return isFlexFlowShorthand(value)
-    case 'place-items':
-    case 'place-content':
-      return isAlignmentPair(value, false)
-    case 'place-self':
-      return isAlignmentPair(value, true)
-    case 'aspect-ratio':
-      return aspectRatioValue.test(value)
-    case 'z-index': {
-      if (value === 'auto')
-        return true
-      if (!integerRange.test(value))
-        return false
-      const parsed = Number(value)
-      return parsed >= -10 && parsed <= 100
-    }
-    case 'order': {
-      if (!integerRange.test(value))
-        return false
-      const parsed = Number(value)
-      return parsed >= -20 && parsed <= 20
-    }
-    case 'opacity':
-    case 'fill-opacity':
-    case 'stroke-opacity':
-    case 'stroke-width':
-    case 'flex-grow':
-    case 'flex-shrink':
-      return /^\d{1,2}(?:\.\d{1,4})?$/u.test(value)
-    case 'stroke-dasharray':
-      return value === 'none' || /^[\d.,\s]{1,120}$/u.test(value)
-    case 'stroke-dashoffset':
-      return lengthValue.test(value)
-    case 'transform':
-      return transformValue.test(value)
-    case 'animation':
-      return isAnimationShorthand(value)
-    case 'animation-name':
-      return identityToken.test(value)
-    case 'transition':
-      return isTransitionShorthand(value)
-    case 'transition-property':
-      return value.split(/, */u).every(part => dynamicStyles.has(part))
-    case 'animation-duration':
-    case 'transition-duration':
-    case 'animation-delay':
-    case 'transition-delay':
-      return timeValue.test(value)
-    case 'grid-template-columns':
-    case 'grid-template-rows':
-    case 'grid-auto-columns':
-    case 'grid-auto-rows':
-      return isGridTemplateValue(value)
-    case 'grid-column':
-    case 'grid-row':
-      return gridPlacement.test(value)
-    default:
-      return false
-  }
+    return enumStyles[property]!.includes(value.toLowerCase())
+  return Object.hasOwn(customPropertyValidators, property) && customPropertyValidators[property]!(value)
 }
 
 export function matchesPreviewIdentity(value: unknown, identity: PreviewRequestIdentity): value is Record<string, unknown> & PreviewRequestIdentity {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseArtifactHtml } from './artifactHtmlParser'
+import { parseArtifactHtml, toPreviewTreePayload } from './artifactHtmlParser'
 import { HTML_PREVIEW_LIMITS, projectionUpdateTargets } from './artifactHtmlProtocol'
 import { readPreviewTree, readProjectionPatches } from './artifactHtmlValidation'
 
@@ -10,26 +10,28 @@ describe('parseArtifactHtml', () => {
       <p class="badge">Queued</p><svg viewBox="0 0 10 10"><circle id="dot" r="3"></circle></svg>
       <script>document.getElementById('dot').setAttribute('r', 5)</script>
     `)
-    expect(document.diagnostic).toBeUndefined()
+    expect(document.diagnostics).toEqual([])
     expect(document.scripts).toMatchObject([
       { line: 4 },
     ])
     expect(document.nodes.find(node => node.tag === 'circle')?.attributes).toContainEqual({ name: 'r', value: '3' })
     expect(document.style[0]?.selector).toBe('.badge')
     expect(document.keyframes[0]?.steps.map(step => step.percent)).toEqual([0, 100])
-    expect(readPreviewTree({ ...document, scripts: true })).toBeDefined()
+    expect(readPreviewTree(toPreviewTreePayload(document))).toBeDefined()
   })
 
   it('reports an unsupported external resource at its source line and preserves safe content', () => {
     const document = parseArtifactHtml('<h1>Safe view</h1>\n<link rel="stylesheet" href="https://example.test/style.css">\n<p>Still here</p>')
-    expect(document.diagnostic).toMatchObject({ line: 2 })
+    expect(document.diagnostics[0]).toMatchObject({ line: 2 })
     expect(document.nodes.flatMap(node => node.text ?? [])).toEqual(expect.arrayContaining(['Safe view', 'Still here']))
     expect(document.nodes.some(node => node.attributes.some(attribute => attribute.name === 'href'))).toBe(false)
   })
 
   it('validates attributes on transparent wrappers at their source lines', () => {
     const parsed = parseArtifactHtml('<!doctype html>\n<html lang="en">\n<head><title>Report</title></head>\n<body\n  data-layout="compact"><p>Summary</p></body></html>')
-    expect(parsed.diagnostic).toEqual({ line: 5, reason: 'Unsupported data-layout attribute on <body>.' })
+    expect(parsed.diagnostics).toEqual([
+      { line: 5, reason: 'Unsupported data-layout attribute on <body>.' },
+    ])
     expect(parsed.nodes.slice(-2)).toMatchObject([
       { tag: 'p' },
       { tag: '#text', text: 'Summary' },
@@ -39,14 +41,14 @@ describe('parseArtifactHtml', () => {
   it('accepts exactly the projection limit with trailing comments and a stylesheet', () => {
     const markup = '<p>Row</p>'.repeat(HTML_PREVIEW_LIMITS.nodes / 2)
     const parsed = parseArtifactHtml(`${markup}<!-- report footer --><style>p {color: teal}</style>`)
-    expect(parsed.diagnostic).toBeUndefined()
+    expect(parsed.diagnostics).toEqual([])
     expect(parsed.nodes).toHaveLength(HTML_PREVIEW_LIMITS.nodes)
     expect(parsed.style).toHaveLength(1)
   })
 
   it('caps HTML tree construction even for comments that never enter the projection', () => {
     const parsed = parseArtifactHtml(`<p>Summary</p>${'<!-- note -->'.repeat(HTML_PREVIEW_LIMITS.nodes * 4)}`)
-    expect(parsed.diagnostic?.reason).toContain('HTML tree exceeds')
+    expect(parsed.diagnostics[0]?.reason).toContain('HTML tree exceeds')
     expect(parsed.nodes).toMatchObject([
       { tag: 'p' },
       { tag: '#text', text: 'Summary' },
@@ -55,7 +57,7 @@ describe('parseArtifactHtml', () => {
 
   it('reports the number of nodes beyond the projection limit without returning them', () => {
     const document = parseArtifactHtml('<p>x</p>'.repeat(HTML_PREVIEW_LIMITS.nodes))
-    expect(document.diagnostic?.reason).toContain('structure limit')
+    expect(document.diagnostics[0]?.reason).toContain('structure limit')
     expect(document.nodes).toHaveLength(HTML_PREVIEW_LIMITS.nodes)
   })
 
@@ -111,7 +113,7 @@ describe('parseArtifactHtml', () => {
       </body>
       </html>
     `)
-    expect(parsed.diagnostic).toBeUndefined()
+    expect(parsed.diagnostics).toEqual([])
     expect(parsed.style.map(rule => rule.selector)).toEqual(expect.arrayContaining([
       ':host',
       '*',
@@ -121,7 +123,7 @@ describe('parseArtifactHtml', () => {
       'tr:last-child td',
       '.chip:not(.muted)',
     ]))
-    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+    expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeDefined()
   })
 
   it('still rejects url(), position: fixed, nested var() chains, oversized z-index, and unsafe selectors', () => {
@@ -135,7 +137,7 @@ describe('parseArtifactHtml', () => {
       '<style>a[href="https://evil.test"] { color: red; }</style>',
     ]
     for (const markup of rejected)
-      expect(parseArtifactHtml(markup).diagnostic, markup).toBeDefined()
+      expect(parseArtifactHtml(markup).diagnostics.length, markup).toBeGreaterThan(0)
   })
 
   it('allows safe state and SVG patches while still blocking protected attributes', () => {
@@ -177,8 +179,8 @@ describe('parseArtifactHtml', () => {
       <section id="summary">Done</section>
     `
     const parsed = parseArtifactHtml(markup)
-    expect(parsed.diagnostic).toBeUndefined()
-    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+    expect(parsed.diagnostics).toEqual([])
+    expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeDefined()
 
     const anchorId = parsed.nodes.find(node => node.tag === 'a')!.id
     const elements = projectionUpdateTargets(parsed.nodes)
@@ -207,7 +209,7 @@ describe('parseArtifactHtml', () => {
       '<form><button>Submit</button></form>',
     ]
     for (const candidate of rejected)
-      expect(parseArtifactHtml(candidate).diagnostic, candidate).toBeDefined()
+      expect(parseArtifactHtml(candidate).diagnostics.length, candidate).toBeGreaterThan(0)
   })
 
   it('allows textarea, select, option, and optgroup mockup controls and enforces attribute boundaries', () => {
@@ -223,8 +225,8 @@ describe('parseArtifactHtml', () => {
       <textarea id="notes" name="notes" rows="4" cols="40" maxlength="500" placeholder="Add notes" readonly>Line 1\nLine 2</textarea>
     `
     const parsed = parseArtifactHtml(markup)
-    expect(parsed.diagnostic).toBeUndefined()
-    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+    expect(parsed.diagnostics).toEqual([])
+    expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeDefined()
 
     const elements = projectionUpdateTargets(parsed.nodes)
     const selectId = parsed.nodes.find(node => node.tag === 'select')!.id
@@ -258,7 +260,7 @@ describe('parseArtifactHtml', () => {
       '<div label="nope">nope</div>',
     ]
     for (const candidate of rejectedControls)
-      expect(parseArtifactHtml(candidate).diagnostic, candidate).toBeDefined()
+      expect(parseArtifactHtml(candidate).diagnostics.length, candidate).toBeGreaterThan(0)
   })
 
   it('normalizes root selector chains to :host, maps child combinators across the surface wrapper, and drops qualified root rules without blocking preview', () => {
@@ -288,7 +290,7 @@ describe('parseArtifactHtml', () => {
       <div class="card"><span class="title">Hello</span></div>
     `
     const parsed = parseArtifactHtml(markup)
-    expect(parsed.diagnostic).toBeUndefined()
+    expect(parsed.diagnostics).toEqual([])
     expect(parsed.style.map(rule => rule.selector)).toEqual([
       ':host',
       ':host',
@@ -303,14 +305,16 @@ describe('parseArtifactHtml', () => {
       ':host > div > .Upper',
       '.kept',
     ])
-    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+    expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeDefined()
 
     // Non-root unsupported selectors still emit a diagnostic.
     const invalidNonRoot = parseArtifactHtml('<style>div::before { color: red; }</style><div>Hi</div>')
-    expect(invalidNonRoot.diagnostic).toEqual({
-      line: 1,
-      reason: 'Unsupported CSS selector "div::before".',
-    })
+    expect(invalidNonRoot.diagnostics).toEqual([
+      {
+        line: 1,
+        reason: 'Unsupported CSS selector "div::before".',
+      },
+    ])
   })
 
   it('allows !important on non-motion properties while rejecting it on motion properties and inside @keyframes', () => {
@@ -321,7 +325,6 @@ describe('parseArtifactHtml', () => {
       </style>
       <p style="visibility: hidden !important" hidden>Hidden</p>
     `)
-    expect(allowed.diagnostic).toBeUndefined()
     expect(allowed.diagnostics).toEqual([])
     expect(allowed.style).toEqual([
       {
@@ -340,7 +343,7 @@ describe('parseArtifactHtml', () => {
     expect(allowed.nodes.find(node => node.tag === 'p')?.declarations).toEqual([
       { property: 'visibility', value: 'hidden', important: true },
     ])
-    expect(readPreviewTree({ ...allowed, scripts: false })).toBeDefined()
+    expect(readPreviewTree(toPreviewTreePayload(allowed))).toBeDefined()
 
     const blocked = parseArtifactHtml([
       '<!doctype html>',
@@ -358,7 +361,6 @@ describe('parseArtifactHtml', () => {
       { line: 4, reason: '!important is not supported on "animation" ("animation: pulse 1s infinite !important").' },
       { line: 6, reason: '!important is not allowed inside @keyframes ("opacity: 0 !important").' },
     ])
-    expect(blocked.diagnostic).toEqual(blocked.diagnostics[0])
 
     // Host tree validation independently rejects tampered motion/keyframe !important flags.
     expect(readPreviewTree({
@@ -414,7 +416,7 @@ describe('parseArtifactHtml', () => {
       </style>
       <div class="grid"></div>
     `)
-    expect(parsed.diagnostic).toBeUndefined()
+    expect(parsed.diagnostics).toEqual([])
     expect(parsed.style.map(rule => ({ selector: rule.selector, media: rule.media }))).toEqual([
       { selector: '.grid', media: undefined },
       { selector: '.grid', media: '(max-width:768px)' },
@@ -423,7 +425,7 @@ describe('parseArtifactHtml', () => {
       { selector: '.grid', media: '(prefers-reduced-motion:reduce)' },
       { selector: '.footer', media: undefined },
     ])
-    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+    expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeDefined()
 
     const unsafeMedia = parseArtifactHtml([
       '<style>',
@@ -495,8 +497,8 @@ describe('parseArtifactHtml', () => {
       </style>
       <div class="panel"></div>
     `)
-    expect(parsed.diagnostic).toBeUndefined()
-    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+    expect(parsed.diagnostics).toEqual([])
+    expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeDefined()
 
     const rejected = [
       '<style>.x { width: calc(10px / 0); }</style>',
@@ -509,7 +511,7 @@ describe('parseArtifactHtml', () => {
       '<style>:is(:where(div)) { color: red; }</style>',
     ]
     for (const markup of rejected)
-      expect(parseArtifactHtml(markup).diagnostic, markup).toBeDefined()
+      expect(parseArtifactHtml(markup).diagnostics.length, markup).toBeGreaterThan(0)
   })
 
   it('reports exact lines, specific snippets, and capped overflow for multiple diagnostics', () => {
@@ -544,8 +546,7 @@ describe('parseArtifactHtml', () => {
       { line: 15, reason: 'Duplicate id attribute "dup" on <div>.' },
       { line: 16, reason: 'Unsupported href attribute "javascript:alert(1)" on <a>.' },
     ])
-    expect(parsed.diagnostic).toEqual(parsed.diagnostics[0])
-    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+    expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeDefined()
 
     const overflowLines = Array.from(
       { length: HTML_PREVIEW_LIMITS.maxDiagnostics + 5 },
@@ -554,7 +555,7 @@ describe('parseArtifactHtml', () => {
     const overflow = parseArtifactHtml(`<style>\n${overflowLines}\n</style>`)
     expect(overflow.diagnostics).toHaveLength(HTML_PREVIEW_LIMITS.maxDiagnostics)
     expect(overflow.omittedDiagnostics).toBe(5)
-    expect(readPreviewTree({ ...overflow, scripts: false })).toBeDefined()
+    expect(readPreviewTree(toPreviewTreePayload(overflow))).toBeDefined()
   })
 
   it('enforces edge-case boundaries for media queries, math/color functions, selectors, keyframes, and tree validation', () => {
@@ -576,7 +577,7 @@ describe('parseArtifactHtml', () => {
       <ul><li>One</li></ul>
     `)
     expect(valid.diagnostics).toEqual([])
-    expect(readPreviewTree({ ...valid, scripts: false })).toBeDefined()
+    expect(readPreviewTree(toPreviewTreePayload(valid))).toBeDefined()
 
     const rejected = [
       '<style>@media (600px <= width >= 400px) { .a { color: red; } }</style>',
@@ -629,30 +630,53 @@ describe('parseArtifactHtml', () => {
       keyframes: [],
       scripts: false,
     }
-    expect(readPreviewTree({ ...baseTree, omittedDiagnostics: 2 })).toBeUndefined()
     expect(readPreviewTree({
       ...baseTree,
       diagnostics: [
         { reason: 'x' },
       ],
-      omittedDiagnostics: -1,
     })).toBeUndefined()
     expect(readPreviewTree({
       ...baseTree,
-      diagnostics: [
-        { reason: 'x' },
-      ],
-      omittedDiagnostics: 1.5,
+      diagnostics: { items: [], omitted: 0 },
     })).toBeUndefined()
     expect(readPreviewTree({
       ...baseTree,
-      diagnostics: Array.from({ length: HTML_PREVIEW_LIMITS.maxDiagnostics + 1 }, (_, i) => ({ reason: `e${i}` })),
+      diagnostics: { items: [], omitted: 2 },
     })).toBeUndefined()
     expect(readPreviewTree({
       ...baseTree,
-      diagnostics: [
-        { reason: '' },
-      ],
+      diagnostics: {
+        items: [
+          { reason: 'x' },
+        ],
+        omitted: -1,
+      },
+    })).toBeUndefined()
+    expect(readPreviewTree({
+      ...baseTree,
+      diagnostics: {
+        items: [
+          { reason: 'x' },
+        ],
+        omitted: 1.5,
+      },
+    })).toBeUndefined()
+    expect(readPreviewTree({
+      ...baseTree,
+      diagnostics: {
+        items: Array.from({ length: HTML_PREVIEW_LIMITS.maxDiagnostics + 1 }, (_, i) => ({ reason: `e${i}` })),
+        omitted: 0,
+      },
+    })).toBeUndefined()
+    expect(readPreviewTree({
+      ...baseTree,
+      diagnostics: {
+        items: [
+          { reason: '' },
+        ],
+        omitted: 0,
+      },
     })).toBeUndefined()
     expect(readPreviewTree({
       nodes: [],
@@ -666,6 +690,105 @@ describe('parseArtifactHtml', () => {
       ],
       keyframes: [],
       scripts: false,
+    })).toBeUndefined()
+  })
+
+  it('reproduces deep-review CSS parser, selector, color, math, and tree-validation edge cases', () => {
+    // RIPPLE-2 + ALTITUDE-7: signed oklab channels & oklch angle units
+    // RIPPLE-1 + TRAPS-3 + RIPPLE-4: nth-* An+B with +, omitted 1/-1 coefficient, quoted spaces in :is/:not
+    // RIPPLE-3 + ALTITUDE-1: css-tree stripped spaces (0#fff, 0-4px, 10%0, 16/9, 1/3)
+    // RIPPLE-5 + ALTITUDE-8: literal color-mix inside custom-property shadows/gradients and var() fallbacks
+    // TRAPS-8: lowercase text-rendering keywords
+    // TRAPS-9: leading-dot opacity and color-mix percentages
+    // RIPPLE-6: 8-segment authored selector with leading body >
+    const valid = parseArtifactHtml(`
+      <style>
+        :root {
+          --ok: oklab(0.65 -0.15 -0.08 / 0.9);
+          --oklch-deg: oklch(0.7 0.15 180deg);
+          --shadow: 0 1px 2px color-mix(in srgb, #000 20%, transparent);
+          --grad: linear-gradient(color-mix(in oklab, #0f766e 30%, white), #fff);
+        }
+        li:nth-child(2n+1) { color: oklab(0.5 -0.1 -0.1); }
+        li:nth-last-child(-n+3) { opacity: .8; fill-opacity: .5; stroke-opacity: .25; }
+        li:nth-child(n+2) { color: color-mix(in srgb, red .5%, blue); }
+        li:not(:nth-child(2n+1)) { text-rendering: optimizelegibility; }
+        :is([data-status="in progress"], [data-status="queued"]) {
+          text-shadow: 0 1px 0 #fff, 0 -2px 4px rgba(0, 0, 0, 0.25);
+          inset-inline: 0 -4px;
+          padding: 10% 0;
+          aspect-ratio: 16 / 9;
+          grid-column: 1 / 3;
+        }
+        .fallback { text-shadow: var(--shadow, 0 1px 2px color-mix(in srgb, #000 20%, transparent)); }
+        body > .s1 > .s2 > .s3 > .s4 > .s5 > .s6 > .s7 { color: #111; }
+      </style>
+      <ul><li>One</li></ul>
+    `)
+    expect(valid.diagnostics).toEqual([])
+    expect(readPreviewTree(toPreviewTreePayload(valid))).toBeDefined()
+
+    // REMOVALS-1: invalid !foo priority must be rejected, while uppercase !IMPORTANT is accepted
+    const badPriority = parseArtifactHtml('<style>.a { color: red !foo; } .b { color: teal !IMPORTANT; }</style>')
+    expect(badPriority.diagnostics).toHaveLength(1)
+    expect(badPriority.style[0]?.declarations).toEqual([])
+    expect(badPriority.style[1]?.declarations).toEqual([
+      { property: 'color', value: 'teal', important: true },
+    ])
+
+    // Surrogate-pair-safe truncation in diagnostic snippets never emits an unpaired surrogate.
+    const emojiAttr = parseArtifactHtml(`<div data-1bad="${'a'.repeat(62)}😀tail">x</div>`)
+    expect(emojiAttr.diagnostics).toEqual([
+      { line: 1, reason: `Unsupported data-1bad attribute "${'a'.repeat(62)}…" on <div>.` },
+    ])
+
+    // REMOVALS-2: empty comma-separated items must be rejected across all comma validators
+    const emptyCommaCases = [
+      '<style>:not(.a,) { color: red; }</style>',
+      '<style>:is(.a, , .b) { color: red; }</style>',
+      '<style>.a { width: min(1px, , 2px); }</style>',
+      '<style>.a { color: color-mix(in srgb, , red 50%, blue); }</style>',
+      '<style>@media (min-width: 600px), { .a { color: red; } }</style>',
+    ]
+    for (const markup of emptyCommaCases)
+      expect(parseArtifactHtml(markup).diagnostics.length, markup).toBeGreaterThan(0)
+
+    // TRAPS-5: all syntactic forms of zero divisor must be rejected
+    const zeroDivisors = [
+      '<style>.a { width: calc(10px / .0); }</style>',
+      '<style>.a { width: calc(10px / -.0); }</style>',
+      '<style>.a { width: calc(10px / 00); }</style>',
+      '<style>.a { width: calc(10px / 00.0); }</style>',
+      '<style>.a { width: calc(10px / 0px); }</style>',
+      '<style>.a { width: calc(10px / var(--d, 0)); }</style>',
+    ]
+    for (const markup of zeroDivisors)
+      expect(parseArtifactHtml(markup).diagnostics.length, markup).toBeGreaterThan(0)
+
+    // SWEEP-2: incomplete @media and @keyframes give specific diagnostics instead of "Unsupported CSS at-rule"
+    const incompleteAtRules = parseArtifactHtml([
+      '<style>',
+      '@media { .a { color: red; } }',
+      '@media (max-width: 768px);',
+      '@keyframes { from { opacity: 0; } }',
+      '@keyframes fade;',
+      '</style>',
+    ].join('\n'))
+    expect(incompleteAtRules.diagnostics.every(d => !d.reason.startsWith('Unsupported CSS at-rule'))).toBe(true)
+    expect(incompleteAtRules.diagnostics).toHaveLength(4)
+
+    // SCAN-10: omitted > 0 requires items.length === maxDiagnostics
+    expect(readPreviewTree({
+      nodes: [],
+      style: [],
+      keyframes: [],
+      scripts: false,
+      diagnostics: {
+        items: [
+          { reason: 'Only one' },
+        ],
+        omitted: 5,
+      },
     })).toBeUndefined()
   })
 })

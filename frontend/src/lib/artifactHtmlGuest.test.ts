@@ -432,7 +432,7 @@ describe('createArtifactHtmlGuest', () => {
         });
       </script>
     `)
-    expect(parsed.diagnostic).toBeUndefined()
+    expect(parsed.diagnostics).toEqual([])
     const toggleId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'toggle'))!.id
     const menuId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'menu'))!.id
     const outsideId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'outside'))!.id
@@ -507,7 +507,7 @@ describe('createArtifactHtmlGuest', () => {
         out.textContent = [Boolean(panel), hadBefore, matched, hadAfter].join(',');
       </script>
     `)
-    expect(parsed.diagnostic).toBeUndefined()
+    expect(parsed.diagnostics).toEqual([])
     const btnId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'btn'))!.id
     const outId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'out'))!.id
     const guest = await createArtifactHtmlGuest(parsed, {
@@ -556,7 +556,7 @@ describe('createArtifactHtmlGuest', () => {
         });
       </script>
     `)
-    expect(parsed.diagnostic).toBeUndefined()
+    expect(parsed.diagnostics).toEqual([])
     const envId = parsed.nodes.find(node => node.tag === 'select')!.id
     const notesId = parsed.nodes.find(node => node.tag === 'textarea')!.id
     const statusId = parsed.nodes.find(node => node.tag === 'p')!.id
@@ -641,7 +641,7 @@ describe('createArtifactHtmlGuest', () => {
         document.getElementById('out').textContent = [initialTier, initialBio, afterUnknown, selectedState, pro.selected].join('|');
       </script>
     `)
-    expect(parsed.diagnostic).toBeUndefined()
+    expect(parsed.diagnostics).toEqual([])
     const tierId = parsed.nodes.find(node => node.tag === 'select')!.id
     const proId = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'opt-pro'))!.id
     const bioId = parsed.nodes.find(node => node.tag === 'textarea')!.id
@@ -684,7 +684,7 @@ describe('createArtifactHtmlGuest', () => {
     ]
     for (const markup of cases) {
       const parsed = parseArtifactHtml(markup)
-      expect(parsed.diagnostic, markup).toBeUndefined()
+      expect(parsed.diagnostics, markup).toEqual([])
       const guest = await createArtifactHtmlGuest(parsed, {
         now: () => 0,
       })
@@ -746,7 +746,7 @@ describe('createArtifactHtmlGuest', () => {
         document.getElementById('out').textContent = checks.join(',');
       </script>
     `)
-    expect(parsed.diagnostic).toBeUndefined()
+    expect(parsed.diagnostics).toEqual([])
     const guest = await createArtifactHtmlGuest(parsed, {
       now: () => 0,
     })
@@ -793,6 +793,39 @@ describe('createArtifactHtmlGuest', () => {
           type: 'patch',
           ops: [
             { nodeId: outId, text: 'true,true,true' },
+          ],
+        },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('matches long sibling chains with general-sibling (~) and adjacent-sibling (+) combinators in linear time without stack overflow', async () => {
+    const items = `<span class="start"></span>${'<span class="item"></span>'.repeat(300)}`
+    const parsed = parseArtifactHtml(`
+      <div>${items}</div>
+      <p id="out"></p>
+      <script>
+        const missed = document.querySelectorAll('.miss ~ span ~ span ~ span ~ span ~ span ~ span ~ span').length;
+        const matched = document.querySelectorAll('.start ~ .item ~ .item ~ .item').length;
+        const adj = document.querySelectorAll('.start + .item').length;
+        document.getElementById('out').textContent = [missed, matched, adj].join(',');
+      </script>
+    `)
+    expect(parsed.diagnostics).toEqual([])
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      const outId = parsed.nodes.find(node => node.tag === 'p')!.id
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { nodeId: outId, text: '0,256,1' },
           ],
         },
         { type: 'done' },

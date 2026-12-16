@@ -22,7 +22,7 @@ export const diagnosticPanel = style({
   minWidth: 0,
 })
 
-export const diagnosticSummary = style({
+export const diagnosticText = style({
   overflowWrap: 'anywhere',
 })
 
@@ -65,10 +65,6 @@ export const diagnosticList = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 'var(--space-1)',
-})
-
-export const diagnosticListItem = style({
-  overflowWrap: 'anywhere',
 })
 
 export const diagnosticOverflow = style({
