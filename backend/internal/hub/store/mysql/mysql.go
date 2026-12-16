@@ -73,7 +73,7 @@ func OpenWithoutMigrate(cfg config.MySQLConfig, ks *keystore.Keystore) (store.St
 	if ks == nil {
 		return nil, errors.New("open mysql: keystore is required")
 	}
-	dsn, err := normalizeMySQLDSN(cfg.DSN)
+	dsn, dbName, err := parseNormalizedMySQLDSN(cfg.DSN)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +102,7 @@ func OpenWithoutMigrate(cfg config.MySQLConfig, ks *keystore.Keystore) (store.St
 
 	enforceTiDBConstraints(context.Background(), sqlDB)
 
-	mig, err := newMigrator(sqlDB)
+	mig, err := newMigrator(sqlDB, dbName)
 	if err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("init mysql migrator: %w", err)
@@ -247,9 +247,14 @@ func tidbVariableIsOn(value string) bool {
 }
 
 func normalizeMySQLDSN(dsn string) (string, error) {
+	formatted, _, err := parseNormalizedMySQLDSN(dsn)
+	return formatted, err
+}
+
+func parseNormalizedMySQLDSN(dsn string) (string, string, error) {
 	cfg, err := mysqldriver.ParseDSN(dsn)
 	if err != nil {
-		return "", fmt.Errorf("parse mysql dsn: %w", err)
+		return "", "", fmt.Errorf("parse mysql dsn: %w", err)
 	}
 	cfg.ParseTime = true
 	cfg.Loc = time.UTC
@@ -267,7 +272,7 @@ func normalizeMySQLDSN(dsn string) (string, error) {
 		cfg.Params = map[string]string{}
 	}
 	cfg.Params["time_zone"] = "'+00:00'"
-	return cfg.FormatDSN(), nil
+	return cfg.FormatDSN(), cfg.DBName, nil
 }
 
 func (s *mysqlStore) Users() store.UserStore       { return &userStore{conn: s.conn} }
