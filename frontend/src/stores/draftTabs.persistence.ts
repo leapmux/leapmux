@@ -1,14 +1,16 @@
 import type {
   AgentDraftForm,
+  AgentWorkerState,
   BrowserDraftForm,
   CheckoutDraftBase,
-  DirectoryMemory,
+  CheckoutWorkerState,
   DraftSeed,
   DraftTab,
   DraftTabStore,
   LaunchMode,
   ParentChoice,
   TerminalDraftForm,
+  TerminalWorkerState,
 } from './draftTabs.store'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { GitModeIntent, GitModeToken } from '~/hooks/useGitModeState'
@@ -26,6 +28,29 @@ export type PersistedGitModeIntent
     | { mode: 'create-worktree', worktreeBranch: string, worktreeBranchError: string | null, worktreeBaseBranch: string }
     | { mode: 'use-worktree', useWorktreePath: string }
 
+export interface PersistedCheckoutWorkerState {
+  workingDir: string
+  directoryChoice: 'suggested' | 'selected' | 'retained'
+  checkoutPinId: string
+  git?: PersistedGitModeIntent | undefined
+  initialGitMode: GitModeToken
+}
+
+export interface PersistedAgentWorkerState extends PersistedCheckoutWorkerState {
+  scratch: boolean
+  additionalDirs: string[]
+  provider?: AgentProvider | undefined
+  lastProvider?: AgentProvider | undefined
+  options: Record<string, string>
+  startupOptions: Record<string, string>
+  resume: string
+}
+
+export interface PersistedTerminalWorkerState extends PersistedCheckoutWorkerState {
+  shell: string
+  shellStartDir: string
+}
+
 /**
  * Exact persisted fields shared by checkout-targeted draft forms (`agent` and `terminal`).
  * Deliberately omits transient UI fields (`error`, `optionsOpen`, `initialShell`)
@@ -39,12 +64,12 @@ export interface PersistedCheckoutDraftBase {
   title: string
   generatedTitle?: boolean | undefined
   directoryChoice: 'suggested' | 'selected' | 'retained'
-  directoriesByWorker: Record<string, DirectoryMemory | undefined>
   git?: PersistedGitModeIntent | undefined
   initialGitMode: GitModeToken
 }
 
 export interface PersistedAgentForm extends PersistedCheckoutDraftBase {
+  stateByWorker: Record<string, PersistedAgentWorkerState | undefined>
   scratch: boolean
   additionalDirs: string[]
   prompt: string
@@ -57,6 +82,7 @@ export interface PersistedAgentForm extends PersistedCheckoutDraftBase {
 }
 
 export interface PersistedTerminalForm extends PersistedCheckoutDraftBase {
+  stateByWorker: Record<string, PersistedTerminalWorkerState | undefined>
   shell: string
   shellStartDir: string
   initialCommand: string
@@ -225,16 +251,20 @@ function deserializeParentChoice(raw: unknown, fallback: ParentChoice): ParentCh
   return fallback
 }
 
-function serializeCheckoutBase(form: CheckoutDraftBase): PersistedCheckoutDraftBase {
-  const directoriesByWorker: Record<string, DirectoryMemory | undefined> = {}
-  for (const [workerId, entry] of Object.entries(form.directoriesByWorker)) {
-    if (entry) {
-      directoriesByWorker[workerId] = {
-        workingDir: entry.workingDir,
-        directoryChoice: entry.directoryChoice,
-      }
-    }
+function serializeCheckoutWorkerState(entry: CheckoutWorkerState): PersistedCheckoutWorkerState {
+  const persisted: PersistedCheckoutWorkerState = {
+    workingDir: entry.workingDir,
+    directoryChoice: entry.directoryChoice,
+    checkoutPinId: entry.checkoutPinId,
+    initialGitMode: gitModeToken(entry.initialGitMode),
   }
+  const git = serializeGitIntent(entry.git)
+  if (git !== undefined)
+    persisted.git = git
+  return persisted
+}
+
+function serializeCheckoutBase(form: CheckoutDraftBase): PersistedCheckoutDraftBase {
   const persisted: PersistedCheckoutDraftBase = {
     workerId: form.workerId,
     workingDir: form.workingDir,
@@ -242,7 +272,6 @@ function serializeCheckoutBase(form: CheckoutDraftBase): PersistedCheckoutDraftB
     parent: serializeParentChoice(form.parent),
     title: form.title,
     directoryChoice: form.directoryChoice,
-    directoriesByWorker,
     initialGitMode: gitModeToken(form.initialGitMode),
   }
   if (form.generatedTitle !== undefined)
@@ -260,8 +289,34 @@ function serializeAgentForm(form: AgentDraftForm): PersistedAgentForm {
   const startupOptions: Record<string, string> = {}
   for (const [key, value] of Object.entries(form.startupOptions))
     startupOptions[key] = value
+  const stateByWorker: Record<string, PersistedAgentWorkerState | undefined> = {}
+  for (const [workerId, entry] of Object.entries(form.stateByWorker)) {
+    if (!entry)
+      continue
+    const entryOptions: Record<string, string> = {}
+    for (const [k, v] of Object.entries(entry.options))
+      entryOptions[k] = v
+    const entryStartupOptions: Record<string, string> = {}
+    for (const [k, v] of Object.entries(entry.startupOptions))
+      entryStartupOptions[k] = v
+    stateByWorker[workerId] = {
+      ...serializeCheckoutWorkerState(entry),
+      scratch: entry.scratch,
+      additionalDirs: [...entry.additionalDirs],
+      ...(entry.provider !== undefined
+        ? { provider: entry.provider }
+        : {}),
+      ...(entry.lastProvider !== undefined
+        ? { lastProvider: entry.lastProvider }
+        : {}),
+      options: entryOptions,
+      startupOptions: entryStartupOptions,
+      resume: entry.resume,
+    }
+  }
   return {
     ...serializeCheckoutBase(form),
+    stateByWorker,
     scratch: form.scratch,
     additionalDirs: [...form.additionalDirs],
     prompt: form.prompt,
@@ -279,8 +334,21 @@ function serializeAgentForm(form: AgentDraftForm): PersistedAgentForm {
 }
 
 function serializeTerminalForm(form: TerminalDraftForm, origin: DraftSeed): PersistedTerminalForm {
+  const stateByWorker: Record<string, PersistedTerminalWorkerState | undefined> = {}
+  for (const [workerId, entry] of Object.entries(form.stateByWorker)) {
+    if (!entry)
+      continue
+    stateByWorker[workerId] = {
+      ...serializeCheckoutWorkerState(entry),
+      shell: entry.initialShell !== undefined && entry.shell === entry.initialShell && entry.shell !== (origin.shell ?? '')
+        ? ''
+        : entry.shell,
+      shellStartDir: entry.shellStartDir,
+    }
+  }
   return {
     ...serializeCheckoutBase(form),
+    stateByWorker,
     // Omit an untouched auto-loaded default shell so reload does not treat it as an explicit edit.
     shell: form.initialShell !== undefined && form.shell === form.initialShell && form.shell !== (origin.shell ?? '')
       ? ''
@@ -311,26 +379,29 @@ function stringMap(raw: unknown): Record<string, string> {
   return out
 }
 
-function deserializeCheckoutBase(raw: unknown, origin: DraftSeed): CheckoutDraftBase {
+function deserializeCheckoutWorkerState(entry: Record<string, unknown>): CheckoutWorkerState | undefined {
+  if (typeof entry.workingDir !== 'string')
+    return undefined
+  return {
+    workingDir: entry.workingDir,
+    directoryChoice: entry.directoryChoice === 'selected' || entry.directoryChoice === 'retained'
+      ? entry.directoryChoice
+      : 'suggested',
+    checkoutPinId: typeof entry.checkoutPinId === 'string'
+      ? entry.checkoutPinId
+      : '',
+    git: deserializeGitIntent(entry.git),
+    initialGitMode: gitModeFromToken(entry.initialGitMode) ?? GitMode.Current,
+  }
+}
+
+function deserializeCheckoutBase(raw: unknown, origin: DraftSeed): Omit<CheckoutDraftBase, 'stateByWorker'> {
   const rec = isObject(raw)
     ? raw
     : {}
   const directoryChoice = rec.directoryChoice === 'selected' || rec.directoryChoice === 'retained'
     ? rec.directoryChoice
     : 'suggested'
-  const directoriesByWorker: Record<string, DirectoryMemory | undefined> = {}
-  if (isObject(rec.directoriesByWorker)) {
-    for (const [workerId, entry] of Object.entries(rec.directoriesByWorker)) {
-      if (isObject(entry) && typeof entry.workingDir === 'string') {
-        directoriesByWorker[workerId] = {
-          workingDir: entry.workingDir,
-          directoryChoice: entry.directoryChoice === 'selected' || entry.directoryChoice === 'retained'
-            ? entry.directoryChoice
-            : 'suggested',
-        }
-      }
-    }
-  }
   const initialGitMode = gitModeFromToken(rec.initialGitMode) ?? GitMode.Current
   const parent = deserializeParentChoice(rec.parent, { placement: 'top-level' })
   return {
@@ -351,7 +422,6 @@ function deserializeCheckoutBase(raw: unknown, origin: DraftSeed): CheckoutDraft
       ? { generatedTitle: rec.generatedTitle }
       : {}),
     directoryChoice,
-    directoriesByWorker,
     optionsOpen: parent.placement === 'child',
     git: deserializeGitIntent(rec.git),
     initialGitMode,
@@ -363,8 +433,37 @@ function deserializeAgentForm(raw: unknown, origin: DraftSeed): AgentDraftForm {
   const rec = isObject(raw)
     ? raw
     : {}
+  const stateByWorker: Record<string, AgentWorkerState | undefined> = {}
+  if (isObject(rec.stateByWorker)) {
+    for (const [workerId, entry] of Object.entries(rec.stateByWorker)) {
+      if (!isObject(entry))
+        continue
+      const base = deserializeCheckoutWorkerState(entry)
+      if (!base)
+        continue
+      stateByWorker[workerId] = {
+        ...base,
+        scratch: entry.scratch === true,
+        additionalDirs: Array.isArray(entry.additionalDirs)
+          ? entry.additionalDirs.filter((d): d is string => typeof d === 'string')
+          : [],
+        ...(typeof entry.provider === 'number'
+          ? { provider: entry.provider as AgentProvider }
+          : {}),
+        ...(typeof entry.lastProvider === 'number'
+          ? { lastProvider: entry.lastProvider as AgentProvider }
+          : {}),
+        options: stringMap(entry.options),
+        startupOptions: stringMap(entry.startupOptions),
+        resume: typeof entry.resume === 'string'
+          ? entry.resume
+          : '',
+      }
+    }
+  }
   return {
     ...deserializeCheckoutBase(rec, origin),
+    stateByWorker,
     scratch: rec.scratch === true,
     additionalDirs: Array.isArray(rec.additionalDirs)
       ? rec.additionalDirs.filter((d): d is string => typeof d === 'string')
@@ -392,8 +491,28 @@ function deserializeTerminalForm(raw: unknown, origin: DraftSeed): TerminalDraft
   const rec = isObject(raw)
     ? raw
     : {}
+  const stateByWorker: Record<string, TerminalWorkerState | undefined> = {}
+  if (isObject(rec.stateByWorker)) {
+    for (const [workerId, entry] of Object.entries(rec.stateByWorker)) {
+      if (!isObject(entry))
+        continue
+      const base = deserializeCheckoutWorkerState(entry)
+      if (!base)
+        continue
+      stateByWorker[workerId] = {
+        ...base,
+        shell: typeof entry.shell === 'string'
+          ? entry.shell
+          : '',
+        shellStartDir: typeof entry.shellStartDir === 'string'
+          ? entry.shellStartDir
+          : '',
+      }
+    }
+  }
   return {
     ...deserializeCheckoutBase(rec, origin),
+    stateByWorker,
     shell: typeof rec.shell === 'string'
       ? rec.shell
       : (origin.shell ?? ''),

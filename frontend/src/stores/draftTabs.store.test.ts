@@ -2,7 +2,7 @@ import { unwrap } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
-import { createDraftTabStore, draftTabLabel, hasMeaningfulFormContent, isDraftDirty, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
+import { createDraftTabStore, draftTabLabel, hasAuthoredFormContent, hasMeaningfulFormContent, isDraftDirty, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
 
 describe('draftTabs', () => {
   it('resumes remote relocation after the last local close releases the same draft', () => {
@@ -444,5 +444,126 @@ describe('draftTabs', () => {
     ])
     drafts.resetAfterBackgroundLaunch(d.id)
     expect(getAttachments(draftAttachmentKey(d.id))).toEqual([])
+  })
+
+  it('distinguishes authored content from configuration in hasAuthoredFormContent and labels attachment-only drafts', () => {
+    const drafts = createDraftTabStore()
+    const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'agent' })
+    drafts.editForm(d.id, 'agent', {
+      workingDir: '/repo',
+      directoryChoice: 'selected',
+      options: { effort: 'high' },
+      scratch: true,
+    })
+    expect(hasMeaningfulFormContent(d.forms, d.origin, 'agent')).toBe(true)
+    expect(hasAuthoredFormContent(d.forms, d.origin, 'agent')).toBe(false)
+
+    drafts.editForm(d.id, 'agent', {
+      attachments: [
+        {
+          id: 'a1',
+          filename: 'diagram.png',
+          mimeType: 'image/png',
+          size: 42,
+        },
+      ],
+    })
+    expect(hasAuthoredFormContent(d.forms, d.origin, 'agent')).toBe(true)
+    expect(draftTabLabel(d)).toBe('diagram.png')
+
+    drafts.editForm(d.id, 'agent', {
+      attachments: [
+        {
+          id: 'a1',
+          filename: 'diagram.png',
+          mimeType: 'image/png',
+          size: 42,
+        },
+        {
+          id: 'a2',
+          filename: 'notes.txt',
+          mimeType: 'text/plain',
+          size: 12,
+        },
+      ],
+    })
+    expect(draftTabLabel(d)).toBe('2 attachments')
+
+    drafts.editForm(d.id, 'terminal', { shell: '/bin/zsh' })
+    expect(hasMeaningfulFormContent(d.forms, d.origin, 'terminal')).toBe(true)
+    expect(hasAuthoredFormContent(d.forms, d.origin, 'terminal')).toBe(false)
+    drafts.editForm(d.id, 'terminal', { initialCommand: 'ls -la' })
+    expect(hasAuthoredFormContent(d.forms, d.origin, 'terminal')).toBe(true)
+
+    drafts.editForm(d.id, 'browser', { workerId: 'w1', networkWorkerId: 'w2' })
+    expect(hasMeaningfulFormContent(d.forms, d.origin, 'browser')).toBe(true)
+    expect(hasAuthoredFormContent(d.forms, d.origin, 'browser')).toBe(false)
+    drafts.editForm(d.id, 'browser', { url: 'localhost:3000' })
+    expect(hasAuthoredFormContent(d.forms, d.origin, 'browser')).toBe(true)
+
+    // Whitespace-only values and untouched seeded initialCommand do not count as authored.
+    const seeded = drafts.openDraft({
+      workspaceId: 'ws',
+      tileId: 'tile-2',
+      mode: 'terminal',
+      initialCommand: 'make test',
+    })
+    drafts.editForm(seeded.id, 'agent', { prompt: '   \n\t  ' })
+    drafts.editForm(seeded.id, 'browser', { url: '   ' })
+    expect(hasAuthoredFormContent(seeded.forms, seeded.origin, 'agent')).toBe(false)
+    expect(hasAuthoredFormContent(seeded.forms, seeded.origin, 'terminal')).toBe(false)
+    expect(hasAuthoredFormContent(seeded.forms, seeded.origin, 'browser')).toBe(false)
+  })
+
+  it('replaces a draft in place while preserving tile placement and cleaning up old attachments', async () => {
+    const { draftAttachmentKey, getAttachments, setAttachments } = await import('~/components/chat/attachments')
+    const drafts = createDraftTabStore()
+    const current = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1', mode: 'agent' })
+    drafts.update(current.id, { leftId: 'tab-left', rightId: 'tab-right', implicit: true })
+    setAttachments(draftAttachmentKey(current.id), [
+      {
+        id: 'old-att',
+        filename: 'old.png',
+        mimeType: 'image/png',
+        data: new Uint8Array([1]),
+      } as never,
+    ])
+
+    const replacement = drafts.openDraft({ workspaceId: 'ws', tileId: 'other-tile', mode: 'agent' }, [], undefined, false)
+    drafts.editForm(replacement.id, 'agent', { prompt: 'Restored prompt' })
+    const snap = structuredClone(unwrap(replacement))
+    drafts.remove(replacement.id)
+    setAttachments(draftAttachmentKey(snap.id), [
+      {
+        id: 'new-att',
+        filename: 'new.png',
+        mimeType: 'image/png',
+        data: new Uint8Array([2]),
+      } as never,
+    ])
+
+    const restored = drafts.replaceDraft(current.id, snap, true)
+    expect(restored.id).toBe(snap.id)
+    expect(restored.tileId).toBe('tile-1')
+    expect(restored.leftId).toBe('tab-left')
+    expect(restored.rightId).toBe('tab-right')
+    expect(restored.implicit).toBe(false)
+    expect(drafts.get(current.id)).toBeUndefined()
+    expect(drafts.selected('tile-1')?.id).toBe(snap.id)
+    expect(getAttachments(draftAttachmentKey(current.id))).toEqual([])
+    expect(getAttachments(draftAttachmentKey(snap.id))).toHaveLength(1)
+
+    // Same-id replacement keeps its attachments, and missing id falls back to restoreDraft.
+    const sameId = drafts.replaceDraft(snap.id, snap, true)
+    expect(sameId.id).toBe(snap.id)
+    expect(getAttachments(draftAttachmentKey(snap.id))).toHaveLength(1)
+
+    const missingSnap = {
+      ...snap,
+      id: 'missing-replacement',
+    }
+    const added = drafts.replaceDraft('does-not-exist', missingSnap, false)
+    expect(added.id).toBe('missing-replacement')
+    expect(drafts.get('missing-replacement')).toBeDefined()
   })
 })

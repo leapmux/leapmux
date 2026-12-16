@@ -25,7 +25,7 @@ export interface WorkerDialogContextOptions {
   suggestDefaultDir?: boolean | Accessor<boolean>
   /**
    * Optional caller-owned per-Worker in-session directory lookup (such as a
-   * draft form's `directoriesByWorker`). When provided, the context reads
+   * draft form's `stateByWorker`). When provided, the context reads
    * per-Worker session memory from this lookup instead of keeping a second
    * internal map.
    */

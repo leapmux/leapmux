@@ -40,7 +40,6 @@ import { createAgentComposerActionStateStore } from '~/components/chat/agentComp
 import { pluginFor } from '~/components/chat/providers/registry'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { BootSplash } from '~/components/common/BootSplash'
-import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
 import { Dialog } from '~/components/common/Dialog'
@@ -1602,6 +1601,8 @@ export const AppShell: Component = () => {
     browser: tabOps.submitBrowserDraft,
     ensureWorkspace: ensureWorkspaceForDraft,
     onDraftClosed: (draft, atts, closeOpts) => closedTabReopen.recordClosedDraft(draft, atts, closeOpts),
+    closedTabs,
+    onDismissUndoToast: entryId => closedTabReopen.dismissUndoToastForEntry(entryId),
   })
 
   const openSubagentDeps = {
@@ -3417,9 +3418,6 @@ export const AppShell: Component = () => {
                     onActivateLocalLink={handleActivateLocalLink}
                   />
 
-                  <Show when={launcher.confirmation()} keyed>
-                    {request => <ConfirmDialog title="Confirm draft change" confirmLabel="Continue" onConfirm={() => launcher.answer(true)} onCancel={() => launcher.answer(false)}>{request.message}</ConfirmDialog>}
-                  </Show>
                   <workerSection.Dialogs />
 
                   <Show when={bootSplashMounted()}>

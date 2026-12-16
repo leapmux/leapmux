@@ -336,7 +336,9 @@ function fakeLauncher(drafts: DraftTabStore) {
     blocked: () => undefined,
     bind: vi.fn(),
     close: vi.fn<Launcher['close']>(draft => drafts.closeDraft(draft.id)),
-    confirmation: () => undefined,
+    restorableDraft: () => undefined,
+    restoreSavedDraft: () => false,
+    dismissSavedDraft: () => false,
     workspaceLabel: (id: string) => id,
     workspaceBlock: () => undefined,
   } satisfies Partial<Launcher>

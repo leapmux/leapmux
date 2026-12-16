@@ -924,9 +924,6 @@ export async function captureRemoteWorkersClip(
       await recorder.clickLocator(mlOption, 300)
       await recorder.wait(600)
 
-      const confirmation = p.getByRole('dialog', { name: 'Confirm draft change' })
-      if (await confirmation.isVisible())
-        await recorder.clickLocator(confirmation.getByRole('button', { name: 'Continue' }), 280)
       const choosePrimary = launcher.getByTestId('choose-primary')
       if (await choosePrimary.isVisible().catch(() => false))
         await recorder.clickLocator(choosePrimary, 280)

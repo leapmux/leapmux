@@ -126,6 +126,7 @@ export interface AgentLaunchFieldsProps {
   editorDisabledPlaceholder?: string | undefined
   suppressAutoFocus?: (() => boolean) | undefined
   focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
+  writePromptRef?: ((write: ((markdown: string) => void) | undefined) => void) | undefined
   submitRef?: ((submit: (() => void) | undefined) => void) | undefined
   submitBackgroundRef?: ((submit: (() => void) | undefined) => void) | undefined
   refreshRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
@@ -306,6 +307,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     draftId: () => launch.draft.id,
     provider: agentProvider,
     prompt: () => form.prompt,
+    metadata: () => form.attachments,
     onMetadataChange: (attachments, user) => edit({ attachments }, user),
   })
 
@@ -478,6 +480,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     writePrompt = undefined
     focusPrompt = undefined
     props.focusPromptRef?.(undefined)
+    props.writePromptRef?.(undefined)
   })
 
   const handleEditorSend = (markdown: string, chord: SendChord) => {
@@ -659,6 +662,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             contentRef: (get, set) => {
               readPrompt = get
               writePrompt = set
+              props.writePromptRef?.(set)
             },
             focusRef: (focus) => {
               focusPrompt = focus

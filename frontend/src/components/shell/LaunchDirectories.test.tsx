@@ -4,7 +4,9 @@ import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-lib
 import { createSignal, Show } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { workerPrivate } from '~/api/workerRpc'
+import * as toast from '~/components/common/Toast'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
+import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ListScratchFoldersResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import { GitMode } from '~/hooks/useGitModeState'
@@ -56,11 +58,7 @@ describe('LaunchDirectories', () => {
   it.each(['unmount', 'account change'] as const)('ignores an SSH refresh that completes after %s', async (transition) => {
     const held = deferred<void>()
     const refetch = vi.fn(() => held.promise)
-    const confirm = vi.fn()
-    const binding = {
-      ...testLaunch('agent', 'host', '/primary'),
-      confirm,
-    }
+    const binding = testLaunch('agent', 'host', '/primary')
     binding.edit({
       additionalDirs: ['/extra'],
     })
@@ -102,7 +100,6 @@ describe('LaunchDirectories', () => {
       expect(selection).toBeDefined()
       await selection
 
-      expect(confirm).not.toHaveBeenCalled()
       expect(binding.form).toMatchObject({
         workerId: 'host',
         workingDir: '/primary',
@@ -114,29 +111,39 @@ describe('LaunchDirectories', () => {
     }
   })
 
-  it('keeps grants on a capability change and needs consent before switching to Scratch', () => {
+  it('keeps grants on a capability change and switches to Scratch immediately with Undo toast when additional dirs are present', () => {
+    using infoToast = vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
     const launch = testLaunch('agent', 'host')
     const [capability, setCapability] = createSignal<AdditionalDirectoryCapability>('supported')
-    const [confirmation, setConfirmation] = createSignal<() => void>()
-    render(() => (
-      <>
+    const registry = {
+      workers: () => [],
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: vi.fn(),
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+    function Harness() {
+      const dialog = useWorkerDialog({
+        worker: { exact: true, preselectedWorkerId: 'host', defaultWorkingDir: '' },
+      })
+      const location = useLaunchLocation(launch, dialog)
+      return (
         <LaunchDirectories
-          binding={{
-            ...launch,
-            confirm: (_message, accept) => setConfirmation(() => accept),
-          }}
-          location={{
-            workerId: () => 'host',
-            setLocation: (workingDir, patch) => launch.edit({ workingDir, directoryChoice: 'selected', ...patch }),
-          }}
+          binding={launch}
+          location={location}
           tree={createDirectoryTreeState()}
           repoGitStore={createRepoGitStore()}
           agent
           additionalDirectoryCapability={capability()}
         />
-        <button type="button" onClick={() => setConfirmation(undefined)} disabled={!confirmation()}>Cancel change</button>
-        <button type="button" onClick={() => confirmation()?.()} disabled={!confirmation()}>Confirm change</button>
-      </>
+      )
+    }
+    render(() => (
+      <WorkerRegistryProvider registry={registry}>
+        <Harness />
+      </WorkerRegistryProvider>
     ))
     const useFolder = (path: string) => {
       fireEvent.input(screen.getByLabelText('Folder path'), {
@@ -156,19 +163,20 @@ describe('LaunchDirectories', () => {
 
     fireEvent.click(screen.getByTestId('choose-primary'))
     fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel change' }))
+    expect(launch.form).toMatchObject({ scratch: true, workingDir: '', additionalDirs: [] })
+    expect(screen.queryByTestId('primary-directory')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('additional-directory')).not.toBeInTheDocument()
+    expect(infoToast).toHaveBeenCalledWith(
+      'Switched to Scratch folder',
+      expect.objectContaining({ label: 'Undo' }),
+    )
+    infoToast.mock.calls[0]![1]!.run()
     expect(launch.form).toMatchObject({
       scratch: false,
       workingDir: '/a',
       additionalDirs: ['/b'],
     })
     expect(screen.getByTestId('additional-directory')).toHaveTextContent('/b')
-    fireEvent.click(screen.getByTestId('choose-primary'))
-    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm change' }))
-    expect(launch.form).toMatchObject({ scratch: true, workingDir: '', additionalDirs: [] })
-    expect(screen.queryByTestId('primary-directory')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('additional-directory')).not.toBeInTheDocument()
   })
 
   it('splits POSIX and Windows folder paths into basename and parent labels', () => {
@@ -302,15 +310,23 @@ describe('LaunchDirectories', () => {
     expect(launch.form.additionalDirs).toEqual(['/src/recent-2'])
   })
 
-  it('switches Workers without confirmation when the folder is only auto-suggested and clears startupOptions', () => {
-    const confirm = vi.fn()
-    const binding = {
-      ...testLaunch('agent', 'host', '/suggested'),
-      confirm,
-    }
+  it('switches Workers without confirmation and preserves per-Worker state across round-trip switches', () => {
+    const binding = testLaunch('agent', 'host', '/explicit')
     binding.edit({
-      directoryChoice: 'suggested',
+      directoryChoice: 'selected',
+      checkoutPinId: 'pin-host',
+      additionalDirs: ['/extra-host'],
+      provider: AgentProvider.CLAUDE_CODE,
+      lastProvider: AgentProvider.CLAUDE_CODE,
+      options: { model: 'sonnet' },
       startupOptions: { workspaceTrust: 'agent' },
+      resume: 'sess-123',
+      git: {
+        mode: GitMode.CreateWorktree,
+        worktreeBranch: 'feat-host',
+        worktreeBranchError: null,
+        worktreeBaseBranch: 'main',
+      },
     }, false)
     const registry = {
       workers: () => [],
@@ -324,7 +340,8 @@ describe('LaunchDirectories', () => {
     let switchWorker!: (id: string) => void
     function Harness() {
       const dialog = useWorkerDialog({
-        worker: { exact: false, preselectedWorkerId: 'host', defaultWorkingDir: '/suggested' },
+        worker: { exact: true, preselectedWorkerId: 'host', defaultWorkingDir: '/explicit' },
+        gitMode: { initialIntent: binding.form.git! },
       })
       const location = useLaunchLocation(binding, dialog)
       switchWorker = id => location.setWorkerId(id, () => true)
@@ -336,15 +353,36 @@ describe('LaunchDirectories', () => {
       </WorkerRegistryProvider>
     ))
     switchWorker('other')
-    expect(confirm).not.toHaveBeenCalled()
-    expect(binding.form.workerId).toBe('other')
-    expect(binding.form.startupOptions).toEqual({})
+    expect(binding.form).toMatchObject({
+      workerId: 'other',
+      additionalDirs: [],
+      checkoutPinId: '',
+      options: {},
+      startupOptions: {},
+      resume: '',
+    })
+    expect(binding.form.provider).toBeUndefined()
+    expect(binding.form.git?.mode ?? GitMode.Current).toBe(GitMode.Current)
 
-    // When directoryChoice is 'selected', switching Workers MUST ask for confirmation.
-    binding.edit({ workingDir: '/explicit', directoryChoice: 'selected' })
-    switchWorker('third')
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(binding.form.workerId).toBe('other')
+    // Returning to 'host' restores all worker-scoped state without loss.
+    switchWorker('host')
+    expect(binding.form).toMatchObject({
+      workerId: 'host',
+      workingDir: '/explicit',
+      directoryChoice: 'selected',
+      checkoutPinId: 'pin-host',
+      additionalDirs: ['/extra-host'],
+      provider: AgentProvider.CLAUDE_CODE,
+      lastProvider: AgentProvider.CLAUDE_CODE,
+      options: { model: 'sonnet' },
+      startupOptions: { workspaceTrust: 'agent' },
+      resume: 'sess-123',
+      git: {
+        mode: GitMode.CreateWorktree,
+        worktreeBranch: 'feat-host',
+        worktreeBaseBranch: 'main',
+      },
+    })
   })
 
   it('hides redundant Choose folder button when picker is already open and trims whitespace from typed paths', () => {
@@ -411,7 +449,6 @@ describe('LaunchDirectories', () => {
   })
 
   it('resets initialGitMode and initialShell on Worker switch so untouched sticky-Git and Terminal drafts stay clean', () => {
-    const confirm = vi.fn()
     const registry = {
       workers: () => [],
       sshGatewayWorkers: () => [],
@@ -423,10 +460,7 @@ describe('LaunchDirectories', () => {
     }
 
     // 1. Sticky CreateWorktree on an untouched Agent draft: switching Workers resets initialGitMode too.
-    const agentBinding = {
-      ...testLaunch('agent', 'host', '/suggested'),
-      confirm,
-    }
+    const agentBinding = testLaunch('agent', 'host', '/suggested')
     agentBinding.edit({
       directoryChoice: 'suggested',
       git: {
@@ -459,20 +493,14 @@ describe('LaunchDirectories', () => {
       </WorkerRegistryProvider>
     ))
     switchAgentWorker('other')
-    expect(confirm).not.toHaveBeenCalled()
     expect(agentBinding.form.initialGitMode).toBe(GitMode.Current)
     expect(isDraftDirty(agentBinding.draft)).toBe(false)
-    // A second Worker switch must NOT ask for confirmation either.
     switchAgentWorker('third')
-    expect(confirm).not.toHaveBeenCalled()
     expect(agentBinding.form.workerId).toBe('third')
     agentView.unmount()
 
     // 2. Untouched Terminal draft with auto-loaded default shell: switching Workers clears initialShell.
-    const termBinding = {
-      ...testLaunch('terminal', 'host', '/suggested'),
-      confirm,
-    }
+    const termBinding = testLaunch('terminal', 'host', '/suggested')
     termBinding.edit({ directoryChoice: 'suggested' }, false)
     termBinding.edit({ shell: '/bin/zsh' }, false)
     expect(termBinding.form.initialShell).toBe('/bin/zsh')
@@ -525,45 +553,63 @@ describe('LaunchDirectories', () => {
     expect(launch.form.checkoutPinId).toBe('')
   })
 
-  it('ignores a deferred Scratch confirmation after the launcher unmounts or leaves editing', () => {
+  it('ignores a Scratch Undo callback after the launcher unmounts or leaves editing', () => {
+    using infoToast = vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
     const [editing, setEditing] = createSignal(true)
-    let pendingConfirm: (() => void) | undefined
     const launch = {
       ...testLaunch('agent', 'host', '/work/repo'),
       isEditing: editing,
-      confirm: (_msg: string, accept: () => void) => { pendingConfirm = accept },
     }
-    launch.edit({ directoryChoice: 'selected' }, false)
+    launch.edit({
+      directoryChoice: 'selected',
+      additionalDirs: ['/extra'],
+    }, false)
+    const registry = {
+      workers: () => [],
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: vi.fn(),
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+    function Harness() {
+      const dialog = useWorkerDialog({
+        worker: { exact: true, preselectedWorkerId: 'host', defaultWorkingDir: '/work/repo' },
+      })
+      const location = useLaunchLocation(launch, dialog)
+      return (
+        <LaunchDirectories
+          binding={launch}
+          location={location}
+          tree={createDirectoryTreeState()}
+          repoGitStore={createRepoGitStore()}
+          agent
+          additionalDirectoryCapability="supported"
+        />
+      )
+    }
     const view = render(() => (
-      <LaunchDirectories
-        binding={launch}
-        location={{
-          workerId: () => 'host',
-          setLocation: (workingDir, patch) => launch.edit({ workingDir, directoryChoice: 'selected', ...patch }),
-        }}
-        tree={createDirectoryTreeState()}
-        repoGitStore={createRepoGitStore()}
-        agent
-        additionalDirectoryCapability="supported"
-      />
+      <WorkerRegistryProvider registry={registry}>
+        <Harness />
+      </WorkerRegistryProvider>
     ))
     fireEvent.click(screen.getByTestId('choose-primary'))
     fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
-    expect(pendingConfirm).toBeDefined()
+    expect(launch.form.scratch).toBe(true)
+    expect(infoToast).toHaveBeenCalledOnce()
+    const undo = infoToast.mock.calls[0]![1]!.run
+
     setEditing(false)
-    pendingConfirm!()
-    expect(launch.form.scratch).toBe(false)
-    expect(launch.form.workingDir).toBe('/work/repo')
+    undo()
+    expect(launch.form.scratch).toBe(true)
+    expect(launch.form.workingDir).toBe('')
 
     setEditing(true)
-    pendingConfirm = undefined
-    fireEvent.click(screen.getByTestId('choose-primary'))
-    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
-    expect(pendingConfirm).toBeDefined()
     view.unmount()
-    pendingConfirm!()
-    expect(launch.form.scratch).toBe(false)
-    expect(launch.form.workingDir).toBe('/work/repo')
+    undo()
+    expect(launch.form.scratch).toBe(true)
+    expect(launch.form.workingDir).toBe('')
   })
 
   it('resets cross-Worker checkoutPinId and git state when fixedWorkerId changes externally', () => {
@@ -658,10 +704,7 @@ describe('LaunchDirectories', () => {
         return '/home/remembered-user'
       return '/home/first-user'
     })
-    const binding = {
-      ...testLaunch('agent', 'w-first', ''),
-      confirm: vi.fn(),
-    }
+    const binding = testLaunch('agent', 'w-first', '')
     binding.edit({ directoryChoice: 'suggested' }, false)
     const registry = {
       workers: () => [],
@@ -705,13 +748,9 @@ describe('LaunchDirectories', () => {
       expect(binding.form.workerId).toBe('w-home')
       expect(binding.form.workingDir).toBe('/home/worker-user')
 
-      // Pick a custom folder on w-home, switch away, and switch back -> restores custom pick.
+      // Pick a custom folder on w-home, switch away, and switch back -> restores custom pick immediately.
       location.setLocation('/home/worker-user/project')
       location.setWorkerId('w-remembered', () => true)
-      // Confirmation requested because w-home was explicitly selected.
-      expect(binding.confirm).toHaveBeenCalledOnce()
-      const accept = (binding.confirm as ReturnType<typeof vi.fn>).mock.calls[0]![1] as () => void
-      accept()
       expect(binding.form.workerId).toBe('w-remembered')
       expect(binding.form.workingDir).toBe('/srv/remembered-repo')
 
@@ -724,19 +763,17 @@ describe('LaunchDirectories', () => {
     }
   })
 
-  it('switches to Scratch without confirmation when the folder is only a suggested default', () => {
-    const confirm = vi.fn()
-    const launch = {
-      ...testLaunch('agent', 'host', '/home/worker-user'),
-      confirm,
-    }
-    launch.edit({ directoryChoice: 'suggested' }, false)
+  it('switches to Scratch without an Undo toast when only a single folder is selected', () => {
+    using infoToast = vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
+    const launch = testLaunch('agent', 'host', '/home/worker-user')
+    launch.edit({ directoryChoice: 'selected' }, false)
     render(() => (
       <LaunchDirectories
         binding={launch}
         location={{
           workerId: () => 'host',
           setLocation: (workingDir, patch) => launch.edit({ workingDir, directoryChoice: 'selected', ...patch }),
+          restoreLocation: vi.fn(),
         }}
         tree={createDirectoryTreeState()}
         repoGitStore={createRepoGitStore()}
@@ -746,16 +783,13 @@ describe('LaunchDirectories', () => {
     ))
     fireEvent.click(screen.getByTestId('choose-primary'))
     fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
-    expect(confirm).not.toHaveBeenCalled()
+    expect(infoToast).not.toHaveBeenCalled()
     expect(launch.form).toMatchObject({ scratch: true, workingDir: '' })
   })
 
-  it('confirms before replacing a retained Scratch folder via Scratch button or Worker switch', () => {
-    const confirm = vi.fn()
-    const launch = {
-      ...testLaunch('agent', 'host', '/scratch/retained-1'),
-      confirm,
-    }
+  it('replaces a retained Scratch folder immediately via Scratch button or Worker switch and restores it on return', () => {
+    using infoToast = vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
+    const launch = testLaunch('agent', 'host', '/scratch/retained-1')
     launch.edit({ directoryChoice: 'retained' }, false)
 
     const registry = {
@@ -790,16 +824,138 @@ describe('LaunchDirectories', () => {
       </WorkerRegistryProvider>
     ))
 
-    // Clicking "Use Scratch folder" must prompt confirmation when a retained Scratch folder is active.
+    // Switching Workers preserves the retained Scratch folder for the original Worker.
+    location.setWorkerId('other-worker', () => true)
+    expect(launch.form.workerId).toBe('other-worker')
+    location.setWorkerId('host', () => true)
+    expect(launch.form.workerId).toBe('host')
+    expect(launch.form.workingDir).toBe('/scratch/retained-1')
+    expect(launch.form.directoryChoice).toBe('retained')
+
+    // Clicking "Use Scratch folder" switches immediately without a modal or toast (no extra dirs/custom git).
     fireEvent.click(screen.getByTestId('choose-primary'))
     fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(launch.form.workingDir).toBe('/scratch/retained-1')
+    expect(launch.form).toMatchObject({ scratch: true, workingDir: '' })
+    expect(infoToast).not.toHaveBeenCalled()
+  })
 
-    // Switching Workers must also prompt confirmation when a retained Scratch folder is active.
-    location.setWorkerId('other-worker', () => true)
-    expect(confirm).toHaveBeenCalledTimes(2)
-    expect(launch.form.workerId).toBe('host')
+  it('preserves Terminal per-Worker state across switches and offers Undo when Scratch clears custom Git options', () => {
+    const dismissToast = vi.fn()
+    using infoToast = vi.spyOn(toast, 'showInfoToast').mockReturnValue(dismissToast)
+    const registry = {
+      workers: () => [],
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: vi.fn(),
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+
+    // 1. Terminal per-Worker state round-trip.
+    const termBinding = testLaunch('terminal', 'w-a', '/term-a')
+    termBinding.edit({
+      directoryChoice: 'selected',
+      shell: '/bin/fish',
+      shellStartDir: '/term-a/sub',
+      git: {
+        mode: GitMode.CreateBranch,
+        createBranch: 'feat-term',
+        createBranchError: null,
+        createBranchBase: 'main',
+      },
+    }, false)
+    let switchTermWorker!: (id: string) => void
+    function TermHarness() {
+      const dialog = useWorkerDialog({
+        worker: { exact: true, preselectedWorkerId: 'w-a', defaultWorkingDir: '/term-a' },
+        gitMode: { initialIntent: termBinding.form.git! },
+      })
+      const location = useLaunchLocation(termBinding, dialog)
+      switchTermWorker = id => location.setWorkerId(id, () => true)
+      return null
+    }
+    const termView = render(() => (
+      <WorkerRegistryProvider registry={registry}>
+        <TermHarness />
+      </WorkerRegistryProvider>
+    ))
+    switchTermWorker('w-b')
+    expect(termBinding.form).toMatchObject({ workerId: 'w-b', shell: '', shellStartDir: '' })
+    switchTermWorker('w-a')
+    expect(termBinding.form).toMatchObject({
+      workerId: 'w-a',
+      workingDir: '/term-a',
+      shell: '/bin/fish',
+      shellStartDir: '/term-a/sub',
+      git: {
+        mode: GitMode.CreateBranch,
+        createBranch: 'feat-term',
+        createBranchBase: 'main',
+      },
+    })
+    termView.unmount()
+
+    // 2. Agent Scratch switch with custom Git (no additionalDirs) offers Undo and dismisses toast on Worker switch.
+    const agentBinding = testLaunch('agent', 'w-a', '/repo-a')
+    agentBinding.edit({
+      directoryChoice: 'selected',
+      git: {
+        mode: GitMode.CreateWorktree,
+        worktreeBranch: 'wt-custom',
+        worktreeBranchError: null,
+        worktreeBaseBranch: 'main',
+      },
+    }, false)
+    let agentLocation!: ReturnType<typeof useLaunchLocation>
+    function AgentHarness() {
+      const dialog = useWorkerDialog({
+        worker: { exact: true, preselectedWorkerId: 'w-a', defaultWorkingDir: '/repo-a' },
+        gitMode: { initialIntent: agentBinding.form.git! },
+      })
+      agentLocation = useLaunchLocation(agentBinding, dialog)
+      return (
+        <LaunchDirectories
+          binding={agentBinding}
+          location={agentLocation}
+          tree={createDirectoryTreeState()}
+          repoGitStore={createRepoGitStore()}
+          agent
+          additionalDirectoryCapability="supported"
+        />
+      )
+    }
+    render(() => (
+      <WorkerRegistryProvider registry={registry}>
+        <AgentHarness />
+      </WorkerRegistryProvider>
+    ))
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
+    expect(agentBinding.form.scratch).toBe(true)
+    expect(infoToast).toHaveBeenCalledWith('Switched to Scratch folder', expect.objectContaining({ label: 'Undo' }))
+
+    // Undo restores custom Git mode and primary folder.
+    infoToast.mock.calls[0]![1]!.run()
+    expect(agentBinding.form).toMatchObject({
+      scratch: false,
+      workingDir: '/repo-a',
+      git: {
+        mode: GitMode.CreateWorktree,
+        worktreeBranch: 'wt-custom',
+        worktreeBaseBranch: 'main',
+      },
+    })
+
+    // Switching Workers dismisses any active Scratch Undo toast and guards against stale Undo execution.
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
+    const staleUndo = infoToast.mock.calls[1]![1]!.run
+    agentLocation.setWorkerId('w-b', () => true)
+    expect(dismissToast).toHaveBeenCalled()
+    staleUndo()
+    expect(agentBinding.form.workerId).toBe('w-b')
+    expect(agentBinding.form.workingDir).not.toBe('/repo-a')
   })
 
   it('closes the folder picker and discards an unconfirmed typed path when switching Workers', () => {

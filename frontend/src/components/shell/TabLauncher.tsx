@@ -6,6 +6,7 @@ import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { TabView } from '~/stores/tabView'
 import ArrowUpRight from 'lucide-solid/icons/arrow-up-right'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
 import { browserEndpointIssue, BrowserLaunchFields } from '~/components/browser/BrowserLaunchFields'
@@ -164,6 +165,7 @@ export const TabLauncher: Component<{
   let container: HTMLDivElement | undefined
   let checkedInitialAutoFull = false
   let focusPrompt: (() => void) | undefined
+  let writePrompt: ((markdown: string) => void) | undefined
   let submitForeground: (() => void) | undefined
   let submitBackground: (() => void) | undefined
   let refreshFields: (() => Promise<void>) | undefined
@@ -560,6 +562,7 @@ export const TabLauncher: Component<{
                           editorDisabledPlaceholder={statusText()}
                           suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
                           focusPromptRef={(fn) => { focusPrompt = fn }}
+                          writePromptRef={(fn) => { writePrompt = fn }}
                           submitRef={(fn) => { submitForeground = fn }}
                           submitBackgroundRef={(fn) => { submitBackground = fn }}
                           refreshRef={(fn) => { refreshFields = fn }}
@@ -673,6 +676,43 @@ export const TabLauncher: Component<{
                   </Match>
                 </Switch>
               </fieldset>
+              <Show when={launcher.restorableDraft(draft)}>
+                {offer => (
+                  <div class={css.restoreChipRow} data-testid="launcher-restore-draft">
+                    <div class={css.restoreChip}>
+                      <button
+                        type="button"
+                        class={css.restoreChipAction}
+                        data-testid="launcher-restore-draft-action"
+                        onClick={() => {
+                          if (launcher.restoreSavedDraft(draft)) {
+                            if (draft.mode === 'agent' && drafts.get(draft.id) === draft)
+                              writePrompt?.(draft.forms.agent.prompt)
+                            restoreFocus()
+                          }
+                        }}
+                      >
+                        <Icon icon={RotateCcw} size="xs" class={css.restoreChipIcon} />
+                        <span class={css.restoreChipText}>
+                          Restore &ldquo;
+                          {offer().label}
+                          &rdquo;
+                        </span>
+                      </button>
+                      <Tooltip text="Dismiss saved draft" ariaLabel>
+                        <button
+                          type="button"
+                          class={css.restoreChipDismiss}
+                          data-testid="launcher-restore-draft-dismiss"
+                          onClick={() => launcher.dismissSavedDraft(draft)}
+                        >
+                          <Icon icon={X} size="xs" />
+                        </button>
+                      </Tooltip>
+                    </div>
+                  </div>
+                )}
+              </Show>
               <PendingLaunches launcher={launcher} />
             </div>
             <Show when={isWelcomeScreen() || showTipOfTheDay()}>

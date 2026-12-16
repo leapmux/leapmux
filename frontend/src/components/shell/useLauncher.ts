@@ -2,13 +2,14 @@ import type { NewTabTarget } from './AppShellDialogs'
 import type { AgentCreationSubmission, TabCreationCoordinator, TabCreationOrigin, TerminalCreationSubmission } from './useTabCreation'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
+import type { ClosedTabEntry, ClosedTabItem, ClosedTabStore } from '~/stores/closedTabs.store'
 import type { DraftForms, DraftSeed, DraftTab, DraftTabStore, FormLaunchMode, LaunchMode, ParentChoice } from '~/stores/draftTabs.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { FileTab, Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
-import { createEffect, createSignal, untrack } from 'solid-js'
+import { batch, createEffect, createSignal, untrack } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { draftAttachmentKey, getAttachments, setAttachments } from '~/components/chat/attachments'
 import { showInfoToast, showWarningNotificationToast, showWarnToast } from '~/components/common/Toast'
@@ -17,12 +18,16 @@ import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import { formatErrorMessage } from '~/lib/errors'
 import { parentDirectory } from '~/lib/paths'
+import { generateId } from '~/lib/sync/id'
 import { rememberLastWorkerDirectory, resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import {
   draftCheckoutPinId,
+  draftTabLabel,
   FORM_LAUNCH_MODES,
+  hasAuthoredFormContent,
   hasMeaningfulFormContent,
   isDraftDirty,
+  newDraft,
   NO_WORKSPACE_TILE_ID,
   parentChoiceTabId,
 } from '~/stores/draftTabs.store'
@@ -41,7 +46,6 @@ export interface LaunchBinding<M extends FormLaunchMode = FormLaunchMode> {
   edit: (patch: Partial<DraftForms[M]>, user?: boolean) => void
   pins: readonly import('~/stores/checkoutPins.store').ResolvedPin[]
   recent: string[]
-  confirm: (message: string, action: () => void) => void
   isPinReady?: (pinId: string) => boolean
 }
 
@@ -124,7 +128,40 @@ interface LauncherOptions {
    */
   ensureWorkspace?: (draftId: string) => Promise<{ workspaceId: string, tileId: string } | undefined>
   /** Record a closed editing dirty draft and its in-memory attachments for unified reopen. */
-  onDraftClosed?: ((draft: DraftTab, attachments: readonly FileAttachment[], opts?: { showUndoToast?: boolean }) => void) | undefined
+  onDraftClosed?: ((
+    draft: DraftTab,
+    attachments: readonly FileAttachment[],
+    opts?: { showUndoToast?: boolean, toastMessage?: string, toastActionLabel?: string },
+  ) => void) | undefined
+  /** Persisted closed-tab stack used to offer inline restore on empty drafts. */
+  closedTabs?: Pick<ClosedTabStore, 'forWorkspace' | 'removeById'> | undefined
+  /** Dismiss an active Undo toast when its closed-tab entry is restored or dismissed inline. */
+  onDismissUndoToast?: ((entryId: string) => void) | undefined
+}
+
+export interface RestorableDraftOffer {
+  entryId: string
+  label: string
+}
+
+type DraftClosedItem = Extract<ClosedTabItem, { kind: 'draft' }>
+
+function findRestorableClosedDraft(
+  entries: readonly ClosedTabEntry[],
+  mode: FormLaunchMode,
+): { entry: ClosedTabEntry, item: DraftClosedItem } | undefined {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!
+    if (entry.items.length !== 1)
+      continue
+    const item = entry.items[0]!
+    if (item.kind !== 'draft' || item.draft.mode !== mode)
+      continue
+    if (!hasAuthoredFormContent(item.draft.forms, item.draft.origin, mode))
+      continue
+    return { entry, item }
+  }
+  return undefined
 }
 
 export function useLauncher(opts: LauncherOptions) {
@@ -143,7 +180,6 @@ export function useLauncher(opts: LauncherOptions) {
     /** Selected directory to remember on confirmation when creating a worktree. */
     selectedDir?: string
   }[]>([])
-  const [confirmation, setConfirmation] = createSignal<{ message: string, action: () => void, generation: number }>()
   const [expandedDraftId, setExpandedDraftId] = createSignal<string | null>(null)
   const refreshHandlers = new Map<string, () => Promise<void> | void>()
   function registerRefresh(draftId: string, handler: () => Promise<void> | void): () => void {
@@ -212,19 +248,6 @@ export function useLauncher(opts: LauncherOptions) {
       setExpandedDraftId(null)
     }
   })
-  function confirm(message: string, action: () => void) {
-    setConfirmation({
-      message,
-      action,
-      generation: drafts.generation(),
-    })
-  }
-  function answer(accept: boolean) {
-    const request = confirmation()
-    setConfirmation(undefined)
-    if (accept && request?.generation === drafts.generation())
-      request.action()
-  }
   function selectedParent(draft: DraftTab) {
     const id = parentChoiceTabId(draft.sharedParent)
     if (!id)
@@ -258,7 +281,37 @@ export function useLauncher(opts: LauncherOptions) {
   function changeMode(draft: DraftTab, mode: LaunchMode): boolean {
     if (draft.phase !== 'editing' || draft.mode === mode || !launcherModes(draft.origin).some(choice => choice.key === mode))
       return false
-    drafts.promote(draft.id)
+    const previousMode = draft.mode
+    batch(() => {
+      drafts.promote(draft.id)
+      if ((previousMode === 'agent' && mode === 'terminal') || (previousMode === 'terminal' && mode === 'agent')) {
+        const source = draft.forms[previousMode]
+        const target = draft.forms[mode]
+        const isScratchSource = previousMode === 'agent' && draft.forms.agent.scratch
+        const canCarryLocation = Boolean(
+          source.workerId
+          && source.workingDir
+          && !isScratchSource
+          && source.directoryChoice !== 'retained'
+          && target.directoryChoice === 'suggested'
+          && !hasMeaningfulFormContent(draft.forms, draft.origin, mode)
+          && (
+            target.workerId !== source.workerId
+            || target.workingDir !== source.workingDir
+            || target.checkoutPinId !== source.checkoutPinId
+            || target.directoryChoice !== source.directoryChoice
+          ),
+        )
+        if (canCarryLocation) {
+          drafts.editForm(draft.id, mode, {
+            workerId: source.workerId,
+            workingDir: source.workingDir,
+            checkoutPinId: source.checkoutPinId,
+            directoryChoice: source.directoryChoice,
+          }, false)
+        }
+      }
+    })
     if (mode === 'file' && openFile(draft))
       return false
     drafts.update(draft.id, { mode })
@@ -398,7 +451,6 @@ export function useLauncher(opts: LauncherOptions) {
       shortcutsActive: () => isEditing() && (d.workspaceId
         ? opts.activeWorkspace() === d.workspaceId && layout.focusedTileId() === d.tileId
         : !opts.activeWorkspace()),
-      confirm,
       isPinReady: (id: string) => opts.pins.ready(id),
       edit: (patch, user) => {
         if (drafts.get(d.id) === d)
@@ -499,6 +551,69 @@ export function useLauncher(opts: LauncherOptions) {
       }
     }
 
+    let salvagedUnusedModes = false
+    const salvageUnusedModes = (targetDraft: DraftTab) => {
+      if (salvagedUnusedModes || background || !targetDraft.workspaceId)
+        return
+      salvagedUnusedModes = true
+      const unusedModes = FORM_LAUNCH_MODES.filter(m =>
+        m !== mode && hasAuthoredFormContent(targetDraft.forms, targetDraft.origin, m),
+      )
+      if (unusedModes.length === 0)
+        return
+      const baseOrigin = structuredClone(unwrap(targetDraft.origin))
+      const sourceAttachments = unusedModes.includes('agent')
+        ? [
+            ...getAttachments(draftAttachmentKey(targetDraft.id)),
+          ]
+        : []
+      for (let i = 0; i < unusedModes.length; i++) {
+        const unusedMode = unusedModes[i]!
+        const freshForms = newDraft(baseOrigin, drafts.generation()).forms
+        const clonedModeForm = structuredClone(unwrap(targetDraft.forms[unusedMode]))
+        const snapshot: DraftTab = {
+          id: generateId(),
+          generation: drafts.generation(),
+          workspaceId: targetDraft.workspaceId,
+          tileId: targetDraft.tileId,
+          ...(targetDraft.leftId !== undefined
+            ? { leftId: targetDraft.leftId }
+            : {}),
+          ...(targetDraft.rightId !== undefined
+            ? { rightId: targetDraft.rightId }
+            : {}),
+          origin: baseOrigin,
+          mode: unusedMode,
+          ...(targetDraft.sharedParent !== undefined
+            ? {
+                sharedParent: structuredClone(unwrap(targetDraft.sharedParent)),
+              }
+            : {}),
+          forms: {
+            ...freshForms,
+            [unusedMode]: clonedModeForm,
+          },
+          phase: 'editing',
+          hidden: false,
+          implicit: false,
+          review: '',
+        }
+        const label = draftTabLabel(snapshot)
+        const modeLabel = launchModeChoices[unusedMode].label
+        opts.onDraftClosed?.(
+          snapshot,
+          unusedMode === 'agent'
+            ? sourceAttachments
+            : [],
+          {
+            showUndoToast: i === unusedModes.length - 1,
+            toastMessage: `Saved unused ${modeLabel} draft: ${label}`,
+            toastActionLabel: 'Restore',
+          },
+        )
+      }
+    }
+
     const buildOrigin = (
       targetDraft: DraftTab,
       overrides: Pick<TabCreationOrigin, 'retryKey' | 'select' | 'onParentInvalid' | 'onError'>,
@@ -514,6 +629,7 @@ export function useLauncher(opts: LauncherOptions) {
         onCommitted: (receipt, current, primaryDirectory) => {
           if (generation !== drafts.generation() || !current() || !drafts.get(targetDraft.id))
             return
+          salvageUnusedModes(targetDraft)
           drafts.update(targetDraft.id, { phase: 'published' })
           input?.onCommitted?.(receipt, current, primaryDirectory)
           const checkoutForm = mode === 'agent' || mode === 'terminal'
@@ -553,7 +669,10 @@ export function useLauncher(opts: LauncherOptions) {
             }
           }
         },
-        onObserved: () => drafts.remove(targetDraft.id),
+        onObserved: () => {
+          salvageUnusedModes(targetDraft)
+          drafts.remove(targetDraft.id)
+        },
       }
     }
     const run = async (): Promise<boolean> => {
@@ -676,13 +795,93 @@ export function useLauncher(opts: LauncherOptions) {
             ...origin,
           })
     }
-    if (!background && FORM_LAUNCH_MODES.some(m => m !== mode && hasMeaningfulFormContent(d.forms, d.origin, m))) {
-      confirm('Opening this tab discards the edits in the other modes. Continue?', () => {
-        void run()
-      })
-      return Promise.resolve(false)
-    }
     return run()
+  }
+  function restorableDraft(d: DraftTab): RestorableDraftOffer | undefined {
+    if (!opts.closedTabs || d.phase !== 'editing' || !d.workspaceId || d.origin.forkId || d.mode === 'file')
+      return undefined
+    if (hasAuthoredFormContent(d.forms, d.origin, d.mode))
+      return undefined
+    const match = findRestorableClosedDraft(opts.closedTabs.forWorkspace(d.workspaceId), d.mode)
+    if (!match)
+      return undefined
+    return {
+      entryId: match.entry.id,
+      label: draftTabLabel(match.item.draft),
+    }
+  }
+  function restoreSavedDraft(d: DraftTab): boolean {
+    if (!opts.closedTabs || d.phase !== 'editing' || !d.workspaceId || d.origin.forkId || d.mode === 'file')
+      return false
+    if (drafts.get(d.id) !== d)
+      return false
+    const mode = d.mode
+    if (hasAuthoredFormContent(d.forms, d.origin, mode))
+      return false
+    const match = findRestorableClosedDraft(opts.closedTabs.forWorkspace(d.workspaceId), mode)
+    if (!match)
+      return false
+    const removed = opts.closedTabs.removeById(d.workspaceId, match.entry.id)
+    if (!removed)
+      return false
+    opts.onDismissUndoToast?.(match.entry.id)
+    const { draft: savedDraft, attachments: savedAttachments } = match.item
+    const canReplaceWholeDraft = !isDraftDirty(d) && !d.origin.exact
+    if (canReplaceWholeDraft) {
+      const snapshot = structuredClone(unwrap(savedDraft))
+      if (drafts.get(snapshot.id))
+        snapshot.id = generateId()
+      const hasAttachments = Boolean(savedAttachments && savedAttachments.length > 0)
+      if (hasAttachments) {
+        setAttachments(draftAttachmentKey(snapshot.id), [...savedAttachments!])
+      }
+      else if (snapshot.forms.agent.attachments.length > 0) {
+        snapshot.forms.agent.attachments = []
+      }
+      const wasExpanded = expandedDraftId() === d.id
+      batch(() => {
+        const restored = drafts.replaceDraft(d.id, snapshot, true)
+        if (wasExpanded)
+          setExpandedDraftId(restored.id)
+      })
+      return true
+    }
+    if (mode === 'agent') {
+      const hasAttachments = Boolean(savedAttachments && savedAttachments.length > 0)
+      if (hasAttachments)
+        setAttachments(draftAttachmentKey(d.id), [...savedAttachments!])
+      drafts.editForm(d.id, 'agent', {
+        prompt: savedDraft.forms.agent.prompt,
+        ...(hasAttachments
+          ? {
+              attachments: structuredClone(unwrap(savedDraft.forms.agent.attachments)),
+            }
+          : {}),
+      }, true)
+      return true
+    }
+    if (mode === 'terminal') {
+      drafts.editForm(d.id, 'terminal', {
+        initialCommand: savedDraft.forms.terminal.initialCommand,
+      }, true)
+      return true
+    }
+    drafts.editForm(d.id, 'browser', {
+      url: savedDraft.forms.browser.url,
+    }, true)
+    return true
+  }
+  function dismissSavedDraft(d: DraftTab): boolean {
+    if (!opts.closedTabs || !d.workspaceId || d.mode === 'file')
+      return false
+    const offer = restorableDraft(d)
+    if (!offer)
+      return false
+    const removed = opts.closedTabs.removeById(d.workspaceId, offer.entryId)
+    if (!removed)
+      return false
+    opts.onDismissUndoToast?.(offer.entryId)
+    return true
   }
   return {
     drafts,
@@ -706,11 +905,10 @@ export function useLauncher(opts: LauncherOptions) {
     close,
     open,
     submit,
+    restorableDraft,
+    restoreSavedDraft,
+    dismissSavedDraft,
     retry: opts.retry,
-    answer,
-    confirmation: () => confirmation()?.generation === drafts.generation()
-      ? confirmation()
-      : undefined,
   }
 }
 
