@@ -213,7 +213,6 @@ export const diffPlainSeparatorPill = style({
   color: 'var(--code-muted-foreground)',
   whiteSpace: 'nowrap',
   overflow: 'hidden',
-  textOverflow: 'ellipsis',
 })
 
 export const diffPlainHeader = style({

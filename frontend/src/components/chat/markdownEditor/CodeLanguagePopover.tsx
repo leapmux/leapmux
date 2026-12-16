@@ -28,7 +28,6 @@ const LANGUAGE_OPTIONS: readonly SelectMenuOption[] = LANGUAGES.map(lang => ({
 }))
 
 export const CodeLanguagePopover: Component<CodeLanguagePopoverProps> = (props) => {
-  let popoverRef: HTMLElement | undefined
   // Defer mounting the language list until the first open so closed editors pay
   // zero row-creation cost, then keep it mounted once opened so subsequent
   // opens measure and position synchronously without an empty-frame flash.
@@ -40,7 +39,6 @@ export const CodeLanguagePopover: Component<CodeLanguagePopoverProps> = (props) 
       structured
       anchorRef={props.anchorRef}
       open={props.open}
-      popoverRef={(el) => { popoverRef = el }}
       class={styles.codeLangPopoverContent}
       data-testid="code-lang-popover"
       onBeforeToggle={(opening) => {
@@ -77,10 +75,6 @@ export const CodeLanguagePopover: Component<CodeLanguagePopoverProps> = (props) 
         onSelect={langId => props.onApply(langId === 'plaintext'
           ? ''
           : langId)}
-        onEscape={() => {
-          if (popoverRef?.matches(':popover-open'))
-            popoverRef.hidePopover()
-        }}
         query={props.filter}
         setQuery={props.setFilter}
       />

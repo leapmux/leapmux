@@ -578,7 +578,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
     return (
       <div class={styles.sshSubtitle} data-testid="worker-version-mismatch">
         <ClippedText
-          class={`${styles.sshSubtitleText} ${styles.sshSubtitleWarning}`}
+          class={styles.sshSubtitleWarning}
           testId="worker-version-mismatch-text"
           text={sshEntry()
             ? `Update available (${workerLabel()})`
@@ -673,7 +673,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               </span>
               <Show
                 when={inline()}
-                fallback={<ClippedText class={`${styles.sshSubtitleText} ${toneClass()}`} testId="ssh-host-stage" text={info().text} />}
+                fallback={<ClippedText class={toneClass() || undefined} testId="ssh-host-stage" text={info().text} />}
               >
                 {action => (
                   <>
@@ -717,9 +717,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
         </Show>
         <Show when={showGatewayLabel()}>
           <div class={styles.sshSubtitle} data-testid="ssh-host-gateway">
-            <span class={styles.sshSubtitleText}>
-              {`via ${gatewayNameFor(getEntry().gatewayWorkerId)}`}
-            </span>
+            <ClippedText text={`via ${gatewayNameFor(getEntry().gatewayWorkerId)}`} />
           </div>
         </Show>
       </>

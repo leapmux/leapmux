@@ -270,7 +270,6 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
           rowsMounted={!useFilterable() || everOpened()}
           autoFocus={useFilterable()}
           open={open}
-          onEscape={closePopover}
         />
       </Show>
     </DropdownMenu>

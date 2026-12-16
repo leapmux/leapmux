@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { fullWidthFieldTrigger, menuSectionHeader, overlineProperties } from '~/styles/shared.css'
+import { clippedText, fullWidthFieldTrigger, menuSectionHeader, overlineProperties } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 /**
@@ -84,12 +84,7 @@ export const navSelect = style([
   },
 ])
 
-export const navSelectValue = style({
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const navSelectValue = clippedText
 
 /** Compact section menu width limits; surface chrome comes from `popoverMenuClamp`. */
 export const navMenu = style({

@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { clippedText } from '~/styles/shared.css'
 
 export const inline = style({
   display: 'flex',
@@ -15,11 +16,7 @@ export const chipBranch = style({
   },
 })
 
-export const modeTriggerLabel = style({
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const modeTriggerLabel = clippedText
 
 export const subContentInline = style({
   display: 'flex',

@@ -523,12 +523,21 @@ test.describe('nested popovers', () => {
     await expect(infoCard).toBeVisible()
     await expect(plusMenu).toBeVisible()
 
-    // And a dismiss still reaches BOTH, so the nesting does not strand the
-    // outer menu open behind the inner one.
+    // And a dismiss still reaches BOTH, marking each closed popover inert and
+    // exiting focus back to its trigger so the outer menu stays keyboard-active
+    // during Oat's 250ms exit transition.
     await page.keyboard.press('Escape')
+    await expect(infoCard).toHaveAttribute('inert', '')
     await expect(infoCard).toBeHidden()
     await page.keyboard.press('Escape')
+    await expect(plusMenu).toHaveAttribute('inert', '')
     await expect(plusMenu).toBeHidden()
+
+    // Reopening clears `inert` so the menu is interactive again.
+    const reopened = await openPlusMenu(page)
+    await expect(reopened).not.toHaveAttribute('inert', '')
+    await page.keyboard.press('Escape')
+    await expect(reopened).toBeHidden()
   })
 })
 

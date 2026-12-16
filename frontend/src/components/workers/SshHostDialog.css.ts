@@ -119,7 +119,6 @@ export const discoveryMeta = style({
   color: 'var(--muted-foreground)',
   fontFamily: 'var(--font-mono)',
   overflow: 'hidden',
-  textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
 })
 

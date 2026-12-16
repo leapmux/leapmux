@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { clippedText } from '~/styles/shared.css'
 
 export const pickCard = style({
   display: 'flex',
@@ -28,9 +29,10 @@ export const pickElementBadge = style({
   minWidth: 0,
   maxWidth: '100%',
   overflow: 'hidden',
-  textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
 })
+
+export const pickElementLabel = clippedText
 
 export const pickRefChip = style({
   display: 'inline-flex',
@@ -44,16 +46,15 @@ export const pickRefChip = style({
   flexShrink: 0,
 })
 
-export const pickUrlPill = style({
-  color: 'var(--muted-foreground)',
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--text-8)',
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  flex: '1 1 120px',
-})
+export const pickUrlPill = style([
+  clippedText,
+  {
+    color: 'var(--muted-foreground)',
+    fontFamily: 'var(--font-mono)',
+    fontSize: 'var(--text-8)',
+    flex: '1 1 120px',
+  },
+])
 
 export const pickActions = style({
   display: 'inline-flex',

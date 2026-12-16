@@ -1,7 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { body as dialogBody } from '~/components/common/Dialog.css'
 import { chipTrigger, triggerChevron, triggerIcon } from '~/components/common/SelectMenu.css'
-import { chipBase } from '~/styles/shared.css'
+import { chipBase, clippedText } from '~/styles/shared.css'
 import { bodyHeight } from '~/styles/tokens'
 
 export const bar = style({
@@ -76,21 +76,16 @@ export const chipIconAddon = style([
 
 export const chipIcon = triggerIcon
 
-export const chipLabel = style({
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  minWidth: 0,
-})
+export const chipLabel = clippedText
 
-export const chipMeta = style({
-  color: 'var(--muted-foreground)',
-  fontWeight: 'var(--font-normal)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  maxWidth: '140px',
-})
+export const chipMeta = style([
+  clippedText,
+  {
+    color: 'var(--muted-foreground)',
+    fontWeight: 'var(--font-normal)',
+    maxWidth: '140px',
+  },
+])
 
 export const chipChevron = triggerChevron
 

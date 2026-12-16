@@ -2,7 +2,7 @@ import type { StartupOptionGroup } from '../chat/providers/capabilities'
 import { createMemo, For, Show } from 'solid-js'
 import { LabeledField } from '~/components/common/LabeledField'
 import { PillGroup } from '~/components/common/PillGroup'
-import { isPillOptions } from '~/components/common/pillOptions'
+import { toPillOptions } from '~/components/common/pillOptions'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { resolveStartupOptionValues } from '../chat/providers/startupOptions'
 
@@ -13,12 +13,6 @@ export function AgentStartupOptions(props: {
   disabled?: boolean
 }) {
   const selected = () => resolveStartupOptionValues(props.groups, props.selected)
-  const pills = (group: StartupOptionGroup) => {
-    const options = group.options.map(option => ({ key: option.value, label: option.label }))
-    return isPillOptions(options)
-      ? options
-      : undefined
-  }
   return (
     <For each={props.groups}>
       {(group) => {
@@ -26,7 +20,7 @@ export function AgentStartupOptions(props: {
         return (
           <LabeledField label={group.label}>
             <Show
-              when={pills(group)}
+              when={toPillOptions(group.options)}
               fallback={(
                 <SelectMenu
                   variant="field"

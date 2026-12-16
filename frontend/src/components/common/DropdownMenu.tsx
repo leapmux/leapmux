@@ -18,6 +18,7 @@ import { Icon } from './Icon'
 import { dismissActiveTooltip } from './Tooltip'
 
 export const DropdownMenuOpen = createStableContext<Accessor<boolean> | undefined>('common/DropdownMenuOpen')
+export const DropdownMenuClose = createStableContext<(() => void) | undefined>('common/DropdownMenuClose')
 
 /**
  * Marks a dropdown's trigger element. An enclosing popover's dismiss handler
@@ -104,6 +105,7 @@ function showMenuPopover(popover: HTMLElement): boolean {
     popover.setAttribute('popover', 'manual')
     popover.setAttribute('data-ctx-hold-inert', '')
   }
+  popover.inert = false
   popover.showPopover()
   return manual
 }
@@ -211,6 +213,12 @@ export interface DropdownMenuProps {
    * popover that never closes cannot be a menu.
    */
   'as'?: 'menu' | 'div' | 'card'
+
+  /**
+   * Whether an ordinary click inside the popover dismisses it.
+   * Defaults to `true` when `as` is `'menu'` (or omitted) and `false` for `'div'` or `'card'`.
+   */
+  'dismissOnClick'?: boolean | undefined
 
   /** Positioning options. Default: { placement: 'auto' }. */
   'placement'?: PopoverPositionOptions | undefined
@@ -600,6 +608,7 @@ export function DropdownMenuList(props: {
   'id'?: string | undefined
   'children': JSX.Element
   'class'?: string | undefined
+  'style'?: JSX.CSSProperties | undefined
   'role'?: 'menu' | undefined
   'aria-label'?: string | undefined
   'aria-busy'?: boolean | undefined
@@ -612,6 +621,7 @@ export function DropdownMenuList(props: {
       role={props.role}
       aria-label={props['aria-label']}
       aria-busy={props['aria-busy']}
+      style={props.style}
       class={props.class
         ? `${menuStyles.menuList} ${props.class}`
         : menuStyles.menuList}
@@ -1126,6 +1136,22 @@ export function DropdownMenu(props: DropdownMenuProps) {
     }
   }
 
+  const resolveTriggerFocusTarget = (): HTMLElement | undefined => {
+    if (!(triggerEl instanceof HTMLElement))
+      return undefined
+    if (triggerEl.style.display === 'contents') {
+      return triggerEl.querySelector<HTMLElement>(
+        'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ) ?? undefined
+    }
+    return triggerEl
+  }
+
+  const close = () => {
+    if (popoverEl?.matches(':popover-open'))
+      popoverEl.hidePopover()
+  }
+
   const handleToggle = (_e: Event) => {
     // Read the post-transition state from the popover element rather than
     // ToggleEvent.newState. Spec-wise both are equivalent (the toggle event
@@ -1140,6 +1166,8 @@ export function DropdownMenu(props: DropdownMenuProps) {
     setIsOpen(opening)
 
     if (opening) {
+      if (popoverEl)
+        popoverEl.inert = false
       attachOpenListeners()
       applyCaps()
 
@@ -1206,12 +1234,35 @@ export function DropdownMenu(props: DropdownMenuProps) {
       // can only be swapped while it is closed -- which it now is.
       disarmPressDismiss?.()
       popoverEl?.setAttribute('popover', 'auto')
+      // Make the closing popover inert and exit focus immediately so Oat's
+      // 250ms `display allow-discrete` transition cannot retain focus or
+      // intercept keyboard input meant for the parent menu or page.
+      if (popoverEl) {
+        const active = document.activeElement
+        const hadFocusInside = active instanceof HTMLElement && popoverEl.contains(active)
+        popoverEl.inert = true
+        if (hadFocusInside) {
+          active.blur()
+          const focusTarget = resolveTriggerFocusTarget()
+          if (
+            focusTarget
+            && focusTarget.isConnected
+            && !focusTarget.hasAttribute('disabled')
+            && !focusTarget.closest('[inert]')
+            && !focusTarget.closest('[popover]:not(:popover-open)')
+          ) {
+            focusTarget.focus({ preventScroll: true })
+          }
+        }
+      }
     }
 
     props.onToggle?.(opening)
   }
 
   const handleBeforeToggle = (e: ToggleEvent) => {
+    if (e.newState === 'open' && popoverEl)
+      popoverEl.inert = false
     props.onBeforeToggle?.(e.newState === 'open')
   }
 
@@ -1338,6 +1389,8 @@ export function DropdownMenu(props: DropdownMenuProps) {
     if (isOpen() !== actuallyOpen) {
       setIsOpen(actuallyOpen)
       if (!actuallyOpen) {
+        if (popoverEl)
+          popoverEl.inert = true
         clearTimeout(typeAheadTimer)
         typeAheadBuffer = ''
         cancelOpenTimers()
@@ -1383,6 +1436,8 @@ export function DropdownMenu(props: DropdownMenuProps) {
       wasOpenOnPointerDown = false
       return
     }
+    if (popoverEl && !popoverEl.matches(':popover-open'))
+      popoverEl.inert = false
     popoverEl?.togglePopover()
   }
 
@@ -1478,11 +1533,8 @@ export function DropdownMenu(props: DropdownMenuProps) {
         onKeyDown={handleMenuKeyDown}
         onClick={(e: MouseEvent) => {
           e.stopPropagation()
-          // A `div` popover is a panel of content, not a set of commands, so no
-          // click inside it dismisses it -- see `as`. A panel that dismissed on
-          // a click could not hold selectable text: the press starts the
-          // selection and the release closes the popover under it.
-          if (props.as === 'div' || props.as === 'card')
+          const shouldDismiss = props.dismissOnClick ?? (props.as === undefined || props.as === 'menu')
+          if (!shouldDismiss)
             return
           // A click on a nested dropdown's trigger opens that submenu; it must
           // not also dismiss this popover, which would close the submenu with
@@ -1493,12 +1545,13 @@ export function DropdownMenu(props: DropdownMenuProps) {
           // The item's own handler runs first and may have closed this popover
           // already. `hidePopover()` on a popover that is not showing throws
           // InvalidStateError, so read the native state before the call.
-          if (popoverEl?.matches(':popover-open'))
-            popoverEl.hidePopover()
+          close()
         }}
       >
         <DropdownMenuOpen.Provider value={isOpen}>
-          {props.children}
+          <DropdownMenuClose.Provider value={close}>
+            {props.children}
+          </DropdownMenuClose.Provider>
         </DropdownMenuOpen.Provider>
       </Dynamic>
     </ot-dropdown>

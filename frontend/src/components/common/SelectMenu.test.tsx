@@ -1344,4 +1344,34 @@ describe('SelectMenuPanel', () => {
       globalThis.cancelAnimationFrame = origCancel
     }
   })
+
+  it('latches the open list height while a filter query is active and clears it on empty query or close', () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ value: `opt-${i}`, label: `Option ${i}` }))
+    renderMenu({ options: many, value: 'opt-0' })
+    openMenu(MENU)
+
+    const list = within(screen.getByTestId(MENU)).getByRole('menu')
+    Object.defineProperty(list, 'offsetHeight', { value: 280, configurable: true })
+    expect(list.style.height).toBe('')
+
+    const input = screen.getByRole('combobox', { name: 'Filter Thing' })
+    fireEvent.input(input, {
+      target: { value: 'Option 1' },
+    })
+    expect(list.style.height).toBe('280px')
+
+    // Clearing the filter query releases the latched height.
+    fireEvent.input(input, {
+      target: { value: '' },
+    })
+    expect(list.style.height).toBe('')
+
+    // Re-entering a query latches again, and closing the popover clears it.
+    fireEvent.input(input, {
+      target: { value: 'Option 2' },
+    })
+    expect(list.style.height).toBe('280px')
+    screen.getByTestId(MENU).hidePopover()
+    expect(list.style.height).toBe('')
+  })
 })

@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { chipBase } from '~/styles/shared.css'
+import { chipBase, clippedText } from '~/styles/shared.css'
 
 export const PROVIDER_ICON_PX = 15
 const MODEL_INDENT = `calc(var(--space-3) + ${PROVIDER_ICON_PX}px + var(--space-2))`
@@ -22,7 +22,6 @@ export const trigger = style([
     lineHeight: 1,
     whiteSpace: 'nowrap',
     overflow: 'hidden',
-    textOverflow: 'ellipsis',
     userSelect: 'none',
     transition: 'background-color var(--transition-fast), color var(--transition-fast)',
     selectors: {
@@ -52,7 +51,6 @@ export const triggerLabel = style({
   gap: 'var(--space-1)',
   minWidth: 0,
   overflow: 'hidden',
-  textOverflow: 'ellipsis',
 })
 
 export const triggerProvider = style({
@@ -65,13 +63,13 @@ export const triggerSep = style({
   flexShrink: 0,
 })
 
-export const triggerModel = style({
-  color: 'var(--foreground)',
-  fontWeight: 'var(--font-normal)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const triggerModel = style([
+  clippedText,
+  {
+    color: 'var(--foreground)',
+    fontWeight: 'var(--font-normal)',
+  },
+])
 
 export const triggerChevron = style({
   color: 'var(--muted-foreground)',
@@ -118,13 +116,13 @@ export const recentProvider = style({
   whiteSpace: 'nowrap',
 })
 
-export const recentModel = style({
-  color: 'var(--foreground)',
-  fontWeight: 'var(--font-medium)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const recentModel = style([
+  clippedText,
+  {
+    color: 'var(--foreground)',
+    fontWeight: 'var(--font-medium)',
+  },
+])
 
 export const providerGroup = style({
   display: 'flex',

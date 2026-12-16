@@ -60,13 +60,6 @@ export const sshSubtitle = style({
   minWidth: 0,
 })
 
-export const sshSubtitleText = style({
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
-
 export const sshSubtitleWarning = style({
   color: 'var(--warning-text)',
 })

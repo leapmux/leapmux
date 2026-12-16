@@ -1,8 +1,7 @@
 import type { Component } from 'solid-js'
-import type { PillOptions } from '~/components/common/pillOptions'
 import { createMemo, Show } from 'solid-js'
 import { PillGroup } from '~/components/common/PillGroup'
-import { isPillOptions } from '~/components/common/pillOptions'
+import { toPillOptions } from '~/components/common/pillOptions'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import * as styles from '../SettingRow.css'
 
@@ -21,13 +20,6 @@ export interface EnumControlProps {
   onChange: (value: string) => void | Promise<boolean | void>
 }
 
-function fixedPillOptions(options: readonly EnumOption[]): PillOptions<string> | undefined {
-  const pills = options.map(option => ({ key: option.value, label: option.label }))
-  return isPillOptions(pills)
-    ? pills
-    : undefined
-}
-
 /**
  * Render a short option list as a PillGroup with radio semantics.
  * Render a longer list through SelectMenu, as the CONTRIBUTING.md dropdown rule requires.
@@ -44,7 +36,7 @@ export const EnumControl: Component<EnumControlProps> = (props) => {
   const selectedHelp = (): string | undefined =>
     props.options.find(o => o.value === props.value)?.help
 
-  const pills = () => fixedPillOptions(props.options)
+  const pills = () => toPillOptions(props.options)
   const menuOptions = createMemo(() => props.options.map(o => ({ value: o.value, label: o.label })))
   return (
     <>

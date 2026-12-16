@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { clippedText } from '~/styles/shared.css'
 import { compactAction, compactActionLabelled, compactActionSize, compactTextSize } from '~/styles/tokens'
 
 export const root = style({
@@ -55,16 +56,16 @@ export const itemDraggable = style({
 })
 
 export const body = style({ flex: 1, minWidth: 0 })
-export const preview = style({
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  // A literal, unlike `metadata` below, and for the reason `compactTextSize`
-  // records: Oat's scale stops at `--text-8` (0.75rem) and `--text-7`
-  // (0.875rem), and this line wants a size between the two. One reader, so it
-  // needs no name.
-  fontSize: '0.82rem',
-})
+export const preview = style([
+  clippedText,
+  {
+    // A literal, unlike `metadata` below, and for the reason `compactTextSize`
+    // records: Oat's scale stops at `--text-8` (0.75rem) and `--text-7`
+    // (0.875rem), and this line wants a size between the two. One reader, so it
+    // needs no name.
+    fontSize: '0.82rem',
+  },
+])
 export const metadata = style({
   color: 'var(--muted-foreground)',
   fontSize: compactTextSize,

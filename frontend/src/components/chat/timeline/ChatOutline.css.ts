@@ -1,7 +1,7 @@
 import { globalStyle, keyframes, style } from '@vanilla-extract/css'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { floatingCardSurface, touchScrollContain } from '~/styles/popover.css'
-import { controlReset, overlineProperties } from '~/styles/shared.css'
+import { clippedText, controlReset, overlineProperties } from '~/styles/shared.css'
 import {
   SLIDE_PANEL_MEDIUM_SHADOW_REACH_PX,
   slideClosedTransform,
@@ -282,17 +282,17 @@ export const episodeLabel = style({
   fontWeight: 'var(--font-normal)',
 })
 
-export const episodeMeta = style({
-  width: '100%',
-  boxSizing: 'border-box',
-  paddingLeft: `calc(${iconSize.xs}px + var(--space-2))`,
-  fontSize: 'var(--text-8)',
-  color: 'var(--muted-foreground)',
-  fontVariantNumeric: 'tabular-nums',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const episodeMeta = style([
+  clippedText,
+  {
+    width: '100%',
+    boxSizing: 'border-box',
+    paddingLeft: `calc(${iconSize.xs}px + var(--space-2))`,
+    fontSize: 'var(--text-8)',
+    color: 'var(--muted-foreground)',
+    fontVariantNumeric: 'tabular-nums',
+  },
+])
 
 globalStyle(`${episodeRowCurrent} .${episodeMeta}`, {
   color: 'var(--accent-foreground)',

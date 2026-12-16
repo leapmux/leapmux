@@ -21,6 +21,7 @@ import { ClippedText } from '~/components/common/ClippedText'
 import {
   DropdownMenu,
   DropdownMenuCheckableItem,
+  DropdownMenuClose,
   DropdownMenuDivider,
   DropdownMenuEmpty,
   DropdownMenuFooter,
@@ -193,6 +194,7 @@ export interface SelectMenuPanelProps {
  */
 export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
   const menuOpen = useContext(DropdownMenuOpen)
+  const menuClose = useContext(DropdownMenuClose)
   const listId = createUniqueId()
   const [internalQuery, setInternalQuery] = createSignal('')
   const query = () => (props.query
@@ -200,6 +202,7 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
     : internalQuery())
   const setQuery = (value: string) => (props.setQuery ?? setInternalQuery)(value)
   const [highlightedIndex, setHighlightedIndex] = createSignal(-1)
+  const [latchedListHeight, setLatchedListHeight] = createSignal<number | undefined>(undefined)
   let listRef: HTMLDivElement | undefined
   let inputRef: HTMLInputElement | undefined
 
@@ -335,12 +338,15 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
       if (wasOpen)
         needsResetOnOpen = true
       wasOpen = false
+      setLatchedListHeight(undefined)
       return
     }
     wasOpen = true
     untrack(() => {
-      if (!props.query && (needsResetOnOpen || resetKeyChanged)) {
-        setInternalQuery('')
+      if (needsResetOnOpen || resetKeyChanged) {
+        setLatchedListHeight(undefined)
+        if (!props.query)
+          setInternalQuery('')
         needsResetOnOpen = false
       }
       const rows = drawn().options
@@ -364,6 +370,11 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
         })
       }
     })
+  })
+
+  createEffect(() => {
+    if (trimmedQuery() === '')
+      setLatchedListHeight(undefined)
   })
 
   const handleSearchKeyDown = (e: KeyboardEvent) => {
@@ -409,13 +420,15 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
         }
         break
       }
-      case 'Escape':
-        if (props.onEscape) {
+      case 'Escape': {
+        const dismiss = props.onEscape ?? menuClose
+        if (dismiss) {
           e.preventDefault()
           e.stopPropagation()
-          props.onEscape()
+          dismiss()
         }
         break
+      }
     }
   }
 
@@ -445,6 +458,14 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
       'data-testid': props.filterTestId ?? 'loading-menu-filter',
       'inputRef': (el: HTMLInputElement) => { inputRef = el },
       'onInput': (val: string) => {
+        if (latchedListHeight() === undefined && val.trim() !== '' && listRef) {
+          const openHeight = listRef.offsetHeight
+          if (openHeight > 0)
+            setLatchedListHeight(openHeight)
+        }
+        else if (val.trim() === '') {
+          setLatchedListHeight(undefined)
+        }
         setQuery(val)
         setHighlightedIndex(findFirstEnabledIndex(drawn().options))
       },
@@ -552,6 +573,9 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
           role="menu"
           aria-label={props.ariaLabel}
           class={styles.list}
+          style={latchedListHeight() !== undefined
+            ? { height: `${latchedListHeight()}px` }
+            : undefined}
           listRef={(el) => { listRef = el }}
         >
           {renderRows()}
@@ -834,7 +858,6 @@ export const SelectMenu: Component<SelectMenuProps> = (props) => {
         rowsMounted={everOpened()}
         autoFocus
         open={openSignal}
-        onEscape={closePopover}
         query={props.query}
         setQuery={props.setQuery}
       />

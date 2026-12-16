@@ -1,6 +1,6 @@
 /// <reference types="vitest/globals" />
 import { cleanup, fireEvent, render, renderHook, screen } from '@solidjs/testing-library'
-import { createSignal, mergeProps } from 'solid-js'
+import { createSignal, mergeProps, useContext } from 'solid-js'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useVisualViewportInset } from '~/hooks/useVisualViewportInset'
 import { DIALOG_HEIGHT_VAR, popoverCard, popoverFieldMenuClamp, popoverMenuClamp, TRIGGER_WIDTH_VAR } from '~/styles/popover.css'
@@ -14,6 +14,7 @@ import { createMockVisualViewport } from '~/test-support/visualViewportStub'
 import {
   DropdownMenu,
   DropdownMenuCheckableItem,
+  DropdownMenuClose,
   DropdownMenuFooter,
   DropdownMenuHeader,
   DropdownMenuItemContent,
@@ -1779,5 +1780,91 @@ describe('DropdownMenu roving focus across a nested submenu', () => {
     fireEvent.pointerDown(trigger)
     expect(onToggle).toHaveBeenLastCalledWith(false)
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('sets inert on close, restores focus to trigger when focus was inside, and clears inert on reopen', () => {
+    render(() => (
+      <>
+        <button type="button" data-testid="outside-btn">Outside</button>
+        <DropdownMenu
+          id="inert-menu"
+          data-testid="inert-popover"
+          trigger={p => <button type="button" data-testid="inert-trigger" {...p}>Open</button>}
+        >
+          <button type="button" role="menuitem" data-testid="inert-item">Item</button>
+        </DropdownMenu>
+      </>
+    ))
+
+    const trigger = screen.getByTestId('inert-trigger')
+    const popover = screen.getByTestId('inert-popover')
+    const item = screen.getByTestId('inert-item')
+    const outside = screen.getByTestId('outside-btn')
+
+    fireEvent.click(trigger)
+    expect(popover.inert).toBe(false)
+    item.focus()
+    expect(document.activeElement).toBe(item)
+
+    // Closing while focus is inside sets inert and returns focus to the trigger.
+    popover.hidePopover()
+    expect(popover.inert).toBe(true)
+    expect(document.activeElement).toBe(trigger)
+
+    // Reopening clears inert.
+    fireEvent.click(trigger)
+    expect(popover.inert).toBe(false)
+
+    // Closing after focus already moved to an outside control does NOT steal focus back.
+    outside.focus()
+    popover.hidePopover()
+    expect(popover.inert).toBe(true)
+    expect(document.activeElement).toBe(outside)
+  })
+
+  it('decouples click-dismissal via dismissOnClick and exposes DropdownMenuClose context', () => {
+    function CloseTrigger() {
+      const close = useContext(DropdownMenuClose)
+      return <button type="button" data-testid="ctx-close" onClick={() => close?.()}>Close via context</button>
+    }
+    render(() => (
+      <>
+        <DropdownMenu
+          id="div-dismiss"
+          as="div"
+          dismissOnClick
+          data-testid="div-dismiss-popover"
+          trigger={p => <button type="button" data-testid="div-dismiss-trigger" {...p}>Open Div</button>}
+        >
+          <button type="button" data-testid="div-dismiss-btn">Action</button>
+        </DropdownMenu>
+        <DropdownMenu
+          id="menu-stay"
+          as="menu"
+          dismissOnClick={false}
+          data-testid="menu-stay-popover"
+          trigger={p => <button type="button" data-testid="menu-stay-trigger" {...p}>Open Menu</button>}
+        >
+          <button type="button" data-testid="menu-stay-btn">Stay</button>
+          <CloseTrigger />
+        </DropdownMenu>
+      </>
+    ))
+
+    // `as="div" dismissOnClick` closes on ordinary interior clicks.
+    fireEvent.click(screen.getByTestId('div-dismiss-trigger'))
+    const divPopover = screen.getByTestId('div-dismiss-popover')
+    expect(divPopover.matches(':popover-open')).toBe(true)
+    fireEvent.click(screen.getByTestId('div-dismiss-btn'))
+    expect(divPopover.matches(':popover-open')).toBe(false)
+
+    // `as="menu" dismissOnClick={false}` stays open on ordinary clicks, and closes via DropdownMenuClose.
+    fireEvent.click(screen.getByTestId('menu-stay-trigger'))
+    const menuPopover = screen.getByTestId('menu-stay-popover')
+    expect(menuPopover.matches(':popover-open')).toBe(true)
+    fireEvent.click(screen.getByTestId('menu-stay-btn'))
+    expect(menuPopover.matches(':popover-open')).toBe(true)
+    fireEvent.click(screen.getByTestId('ctx-close'))
+    expect(menuPopover.matches(':popover-open')).toBe(false)
   })
 })

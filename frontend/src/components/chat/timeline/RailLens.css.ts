@@ -1,7 +1,7 @@
 import { globalStyle, keyframes, style } from '@vanilla-extract/css'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { floatingCardSurface } from '~/styles/popover.css'
-import { overlineProperties } from '~/styles/shared.css'
+import { clippedText, overlineProperties } from '~/styles/shared.css'
 import { CHAT_NAV_RAIL_GAP } from '../chatChromeVars'
 
 /** Custom property carrying the measured rail height to cap the lens inside the rail limits. */
@@ -138,15 +138,15 @@ globalStyle(`${rowCurrent} .${rowTime}`, {
   opacity: 0.82,
 })
 
-export const rowLabel = style({
-  flex: '1 1 auto',
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-})
+export const rowLabel = style([
+  clippedText,
+  {
+    flex: '1 1 auto',
+  },
+])
 
 export const rowLabelCurrent = style({
+  overflow: 'hidden',
   whiteSpace: 'normal',
   display: '-webkit-box',
   WebkitBoxOrient: 'vertical',

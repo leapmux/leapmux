@@ -35,6 +35,19 @@ export function isPillOptions<K>(options: readonly PillOptionSpec<K>[]): options
 }
 
 /**
+ * Convert `{ value, label }` option objects into `PillOptions` when the list
+ * fits within `PILL_OPTION_LIMIT` (1–4 entries); return `undefined` otherwise.
+ */
+export function toPillOptions<K extends string = string>(
+  options: readonly { readonly value: K, readonly label: string }[],
+): PillOptions<K> | undefined {
+  const pills = options.map(option => ({ key: option.value, label: option.label }))
+  return isPillOptions(pills)
+    ? pills
+    : undefined
+}
+
+/**
  * Replace every repeated label with the item's distinct text.
  * A unique label keeps its original text and position.
  * PillGroup rejects duplicate keys but permits duplicate labels.

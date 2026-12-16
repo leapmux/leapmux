@@ -26,7 +26,7 @@ export interface ClippedTextProps {
    */
   showWhen?: 'always' | 'clipped'
   /** Extra classes for the span: the font face, the colour, the flex sizing. */
-  class?: string
+  class?: string | undefined
   /** `data-testid` for the span, so a test can select the label itself. */
   testId?: string | undefined
   /** Let keyboard users reveal truncated text outside a focusable control. */
