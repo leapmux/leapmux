@@ -167,7 +167,7 @@ describe('createTabParentDraft', () => {
     expect(screen.getByText('No matching tabs')).toBeInTheDocument()
 
     fireEvent.input(filter, {
-      target: { value: 'Build' },
+      target: { value: 'Build Shell Terminal' },
     })
     const option = screen.getByRole('menuitemradio', { name: /Build Shell/ })
     fireEvent.click(option)

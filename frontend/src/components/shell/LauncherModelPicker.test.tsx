@@ -438,4 +438,46 @@ describe('LauncherModelPicker', () => {
     expect(screen.getByTestId('launcher-model-picker-menu').matches(':popover-open')).toBe(false)
     expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveAttribute('aria-expanded', 'false')
   })
+
+  it('clears keyboard highlight on pointer hover and prevents form submit on zero-match Enter', () => {
+    const onSelect = vi.fn()
+    const onSubmit = vi.fn((e: SubmitEvent) => e.preventDefault())
+    const catalogs = makeCatalogs()
+
+    render(() => (
+      <form onSubmit={onSubmit}>
+        <LauncherModelPicker
+          provider={() => AgentProvider.CLAUDE_CODE}
+          modelId={() => 'opus'}
+          catalogs={() => catalogs}
+          availableProviders={() => catalogs.map(c => c.provider)}
+          onSelect={onSelect}
+        />
+      </form>
+    ))
+
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    const search = screen.getByTestId('launcher-model-picker-search')
+    fireEvent.input(search, {
+      target: { value: 'codex' },
+    })
+    fireEvent.keyDown(search, { key: 'ArrowDown' })
+    fireEvent.keyDown(search, { key: 'ArrowDown' })
+
+    const gptRow = screen.getByTestId(`launcher-model-option-${AgentProvider.CODEX}-gpt-5.4`)
+    expect(gptRow).toHaveAttribute('data-highlighted', 'true')
+
+    fireEvent.mouseEnter(screen.getByTestId(`launcher-model-option-${AgentProvider.CODEX}-o4-mini`))
+    expect(gptRow).not.toHaveAttribute('data-highlighted')
+
+    // Zero-match Enter must call preventDefault() so an enclosing form does not submit.
+    fireEvent.input(search, {
+      target: { value: 'no-such-model-xyz' },
+    })
+    const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    search.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
 })

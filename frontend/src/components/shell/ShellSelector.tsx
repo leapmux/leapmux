@@ -41,7 +41,7 @@ export const ShellSelector: Component<ShellSelectorProps> = (props) => {
   })))
 
   const chipLabel = () => {
-    if (props.state.loading())
+    if (props.state.loading() && options().length === 0)
       return 'Loading shells…'
     const current = props.state.shell()
     if (!current) {

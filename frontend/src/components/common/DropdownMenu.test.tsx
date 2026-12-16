@@ -11,7 +11,14 @@ import { createManualFrames } from '~/test-support/manualFrames'
 import { pointerEvent } from '~/test-support/pointer'
 import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
 import { createMockVisualViewport } from '~/test-support/visualViewportStub'
-import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from './DropdownMenu'
+import {
+  DropdownMenu,
+  DropdownMenuCheckableItem,
+  DropdownMenuFooter,
+  DropdownMenuHeader,
+  DropdownMenuItemContent,
+  DropdownMenuList,
+} from './DropdownMenu'
 import { SelectMenuPanel } from './SelectMenu'
 import { Tooltip } from './Tooltip'
 
@@ -1673,5 +1680,92 @@ describe('DropdownMenu roving focus across a nested submenu', () => {
     expect(document.activeElement).toBe(input)
     fireEvent.keyDown(input, { key: 'Home' })
     expect(document.activeElement).toBe(input)
+  })
+
+  it('skips DropdownMenuHeader and DropdownMenuFooter chrome buttons during arrow navigation', () => {
+    render(() => (
+      <DropdownMenu
+        id="chrome-skip"
+        as="div"
+        structured
+        data-testid="chrome-skip-popover"
+        trigger={p => <button data-testid="chrome-skip-trigger" {...p}>Open</button>}
+      >
+        <DropdownMenuHeader
+          title="Workers"
+          actions={<button type="button" data-testid="header-refresh">Refresh</button>}
+        />
+        <DropdownMenuList role="menu" aria-label="Workers">
+          <button type="button" role="menuitemradio" data-testid="opt-1">One</button>
+          <button type="button" role="menuitemradio" data-testid="opt-2">Two</button>
+        </DropdownMenuList>
+        <DropdownMenuFooter>
+          <button type="button" data-testid="footer-more">Load more</button>
+        </DropdownMenuFooter>
+      </DropdownMenu>
+    ))
+
+    fireEvent.click(screen.getByTestId('chrome-skip-trigger'))
+    const popover = screen.getByTestId('chrome-skip-popover')
+    fireEvent.keyDown(popover, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByTestId('opt-1'))
+    fireEvent.keyDown(popover, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByTestId('opt-2'))
+    fireEvent.keyDown(popover, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(screen.getByTestId('opt-1'))
+  })
+
+  it('does not steal focus from a plain input inside a structured popover on ArrowDown or ArrowUp', () => {
+    render(() => (
+      <DropdownMenu
+        id="input-arrows"
+        as="div"
+        structured
+        data-testid="input-arrows-popover"
+        trigger={p => <button data-testid="input-arrows-trigger" {...p}>Open</button>}
+      >
+        <input type="text" data-testid="plain-input" />
+        <button type="button" role="menuitem" data-testid="plain-item">Item</button>
+      </DropdownMenu>
+    ))
+
+    fireEvent.click(screen.getByTestId('input-arrows-trigger'))
+    const input = screen.getByTestId('plain-input')
+    input.focus()
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(input)
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('notifies onToggle(false) and clears aria-expanded on pointerDown after silent modal auto-dismiss', () => {
+    const onToggle = vi.fn()
+    render(() => (
+      <DropdownMenu
+        id="silent-dismiss"
+        data-testid="silent-dismiss-popover"
+        onToggle={onToggle}
+        trigger={p => <button data-testid="silent-dismiss-trigger" {...p}>Open</button>}
+      >
+        <button type="button" role="menuitem">Alpha</button>
+      </DropdownMenu>
+    ))
+
+    const trigger = screen.getByTestId('silent-dismiss-trigger')
+    const popover = screen.getByTestId('silent-dismiss-popover')
+    fireEvent.click(trigger)
+    expect(onToggle).toHaveBeenLastCalledWith(true)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+
+    const matchesSpy = vi.spyOn(popover, 'matches').mockImplementation(sel =>
+      sel === ':popover-open'
+        ? false
+        : HTMLElement.prototype.matches.call(popover, sel),
+    )
+    onTestFinished(() => matchesSpy.mockRestore())
+
+    fireEvent.pointerDown(trigger)
+    expect(onToggle).toHaveBeenLastCalledWith(false)
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
   })
 })

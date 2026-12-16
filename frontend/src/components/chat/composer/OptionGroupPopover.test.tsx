@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { resolvedCurrent } from '~/components/chat/settingsGroups'
+import { MAX_DRAWN_OPTIONS } from '~/components/common/SelectMenu'
 import { reasonOf } from '~/test-support/tooltipReason'
 import { OptionGroupPopover } from './OptionGroupPopover'
 
@@ -376,11 +377,10 @@ describe('OptionGroupPopover', () => {
     // pointerdown and their click and the pick is lost -- the model picker goes
     // effectively unclickable under load.
     //
-    // Two guards hold this today and either one alone is sufficient: `<Index>`
-    // in OptionGroupMenuItems keys rows by position, and the `items` memo's
-    // value comparator hands back the previous array. This test asserts the
-    // OUTCOME, so it survives a change to either mechanism and fails once both
-    // are gone -- which is the state the invariant actually cares about.
+    // The `items` memo's value comparator hands back the previous array whenever
+    // option ids and labels are unchanged, so `<For>` inside `SelectMenuPanel`
+    // reuses every row DOM node across broadcasts. This test asserts the
+    // OUTCOME directly so it catches any regression that rebuilds rows.
     const options = [
       { id: 'opus', name: 'Opus' },
       { id: 'sonnet', name: 'Sonnet' },
@@ -581,7 +581,7 @@ describe('OptionGroupPopover', () => {
       />
     ))
     await fireEvent.click(screen.getByTestId('trigger'))
-    expect(screen.getAllByRole('menuitemradio', { hidden: true }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('menuitemradio', { hidden: true }).length).toBeLessThanOrEqual(MAX_DRAWN_OPTIONS + 1)
 
     vi.mocked(resolvedCurrent).mockClear()
     setValues({ model: 'model-399' })
@@ -673,5 +673,67 @@ describe('OptionGroupPopover', () => {
     await fireEvent.click(screen.getByTestId('model-model-9'))
     expect(onChange).not.toHaveBeenCalled()
     expect(popover.matches(':popover-open')).toBe(false)
+  })
+
+  it('keeps the popover open and trigger DOM stable when catalog size crosses the filter threshold or currentLabel updates', async () => {
+    const seven = Array.from({ length: 7 }, (_, i) => ({ id: `m${i}`, name: `Model ${i}` }))
+    const eight = [
+      ...seven,
+      { id: 'm7', name: 'Model 7' },
+    ]
+    const [groups, setGroups] = createSignal([
+      group({ options: seven, currentValue: 'm0' }),
+    ])
+    const [disabledReason, setDisabledReason] = createSignal<string | undefined>(undefined)
+    render(() => (
+      <OptionGroupPopover
+        groupId="model"
+        optionGroups={groups()}
+        optionValues={{}}
+        onChange={() => {}}
+        disabledReason={disabledReason()}
+        popoverTestId="model-popover"
+        trigger={(triggerProps, view) => (
+          <button data-testid="trigger" {...triggerProps}>{view.currentLabel}</button>
+        )}
+      />
+    ))
+
+    const triggerBefore = screen.getByTestId('trigger')
+    await fireEvent.click(triggerBefore)
+    const popoverBefore = screen.getByTestId('model-popover')
+    expect(popoverBefore.matches(':popover-open')).toBe(true)
+
+    // Growing past the filter threshold and toggling disabledReason must not remount the open popover or trigger.
+    setGroups([
+      group({ options: eight, currentValue: 'm1' }),
+    ])
+    setDisabledReason('Agent is busy')
+    await Promise.resolve()
+
+    expect(screen.getByTestId('trigger')).toBe(triggerBefore)
+    expect(triggerBefore).toHaveTextContent('Model 1')
+    expect(screen.getByTestId('model-popover')).toBe(popoverBefore)
+    expect(popoverBefore.matches(':popover-open')).toBe(true)
+  })
+
+  it('renders the read-only searchable fallback inside a styled empty block', async () => {
+    const ten = Array.from({ length: 10 }, (_, i) => ({ id: `m${i}`, name: `Model ${i}` }))
+    render(() => (
+      <OptionGroupPopover
+        groupId="model"
+        optionGroups={[
+          group({ options: ten, currentValue: 'm2', mutable: false }),
+        ]}
+        optionValues={{}}
+        popoverTestId="model-popover"
+        trigger={triggerProps => <button data-testid="trigger" {...triggerProps} />}
+      />
+    ))
+
+    await fireEvent.click(screen.getByTestId('trigger'))
+    const fallback = screen.getByText('Model 2')
+    expect(fallback.tagName).toBe('DIV')
+    expect(fallback.className).not.toBe('')
   })
 })

@@ -44,7 +44,7 @@ export interface OptionGroupPopoverProps {
    * and each settings submenu -- instead of each inventing its own wording for
    * the same condition.
    */
-  disabledReason?: string
+  disabledReason?: string | undefined
   /** Renders the button that opens the popover. */
   trigger: (triggerProps: DropdownTriggerProps, view: OptionGroupTriggerView) => JSX.Element
   /** Class for the popover panel. */

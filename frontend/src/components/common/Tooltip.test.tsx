@@ -1430,4 +1430,44 @@ describe('createAnchoredTooltip', () => {
     expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
     expect(group.getAttribute('aria-describedby')).toBeNull()
   })
+
+  it('preserves caller aria-describedby IDs added dynamically after mount', () => {
+    vi.useFakeTimers()
+    try {
+      const [errorId, setErrorId] = createSignal<string | undefined>(undefined)
+      render(() => (
+        <Tooltip text="Helpful hint">
+          <button
+            type="button"
+            aria-describedby={errorId()}
+          >
+            Action
+          </button>
+        </Tooltip>
+      ))
+
+      const btn = screen.getByRole('button', { name: 'Action' })
+      expect(btn.getAttribute('aria-describedby')).toBeNull()
+
+      // Caller attaches an error description after mount.
+      setErrorId('dynamic-error-id')
+      expect(btn.getAttribute('aria-describedby')).toBe('dynamic-error-id')
+
+      // Showing the tooltip appends its ID without dropping the caller's ID.
+      fireEvent.mouseEnter(btn)
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
+      const popover = screen.getByRole('tooltip', { hidden: true })
+      const describedWhileOpen = (btn.getAttribute('aria-describedby') ?? '').split(/\s+/)
+      expect(describedWhileOpen).toContain('dynamic-error-id')
+      expect(describedWhileOpen).toContain(popover.id)
+
+      // Hiding the tooltip removes only its own ID and keeps the caller's dynamic ID.
+      fireEvent.mouseLeave(btn)
+      vi.advanceTimersByTime(HIDE_DELAY_MS)
+      expect(btn.getAttribute('aria-describedby')).toBe('dynamic-error-id')
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
 })

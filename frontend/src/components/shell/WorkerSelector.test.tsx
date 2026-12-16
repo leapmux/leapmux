@@ -756,6 +756,30 @@ describe('WorkerSelector', () => {
     pickMenuValue('worker-select-menu', 'w-2')
     expect(setWorkerId).toHaveBeenCalledWith('w-2')
   })
+
+  it('keeps loaded worker options visible in chip variant while refreshing', () => {
+    render(() => (
+      <WorkerSelector
+        variant="chip"
+        state={{
+          workerId: () => 'w-1',
+          setWorkerId: vi.fn(),
+          workers: () => [
+            makeWorker('w-1'),
+            makeWorker('w-2'),
+          ],
+          workersRefreshing: () => true,
+          refreshWorkers: vi.fn(),
+          prefetchOnlineWorkerInfos: vi.fn(),
+        }}
+      />
+    ))
+    const trigger = screen.getByTestId('worker-select-menu-trigger')
+    expect(trigger).not.toHaveTextContent('Loading workers...')
+    openMenu('worker-select-menu')
+    expect(screen.getByTestId('loading-menu-option-w-1')).toBeInTheDocument()
+    expect(screen.getByTestId('loading-menu-option-w-2')).toBeInTheDocument()
+  })
 })
 
 describe('encodeManagedSshHostMenuValue', () => {

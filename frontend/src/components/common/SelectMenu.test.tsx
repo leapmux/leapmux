@@ -3,7 +3,7 @@ import Monitor from 'lucide-solid/icons/monitor'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clippedText } from '~/styles/shared.css'
-import { hoverForTooltip, stubClipped } from '~/test-support/clipStub'
+import { hoverForTooltip, stubClipped, unhoverTooltip } from '~/test-support/clipStub'
 import { menuOptions, menuOptionValues, menuTrigger, menuTriggerText, openMenu, pickMenuValue } from '~/test-support/menu'
 import { limitDrawnOptions, MAX_DRAWN_OPTIONS, SELECT_MENU_FILTER_THRESHOLD, SelectMenu, SelectMenuPanel } from './SelectMenu'
 
@@ -32,7 +32,7 @@ function renderMenu(overrides: Partial<Parameters<typeof SelectMenu>[0]> = {}) {
 }
 
 describe('SelectMenu', () => {
-  it('checks the option the value names, marks it data-selected, and omits native radio inputs', () => {
+  it('checks the option the value specifies, marks it data-selected, and omits native radio inputs', () => {
     renderMenu({ value: 'b' })
     openMenu(MENU)
     const items = within(screen.getByTestId(MENU)).getAllByRole('menuitemradio', { hidden: true })
@@ -654,11 +654,13 @@ describe('SelectMenu', () => {
         const trigLabel = menuTrigger(MENU).querySelector<HTMLElement>(`.${clippedText}`)!
         stubClipped(trigLabel)
         expect(hoverForTooltip(trigLabel)?.textContent).toBe('A picked option far wider than the field')
+        unhoverTooltip(trigLabel)
 
         openMenu(MENU)
         const rowLabel = screen.getByTestId('loading-menu-option-a-label')
         stubClipped(rowLabel)
         expect(hoverForTooltip(rowLabel)?.textContent).toBe('A picked option far wider than the field')
+        unhoverTooltip(rowLabel)
       }
       finally {
         vi.useRealTimers()
@@ -1035,5 +1037,258 @@ describe('SelectMenuPanel', () => {
     expect(screen.getByTestId('panel-opt-bravo')).toBeInTheDocument()
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(onSelect).toHaveBeenLastCalledWith('alpha')
+  })
+
+  it('recovers from loading to loaded options and shows the selected label', () => {
+    const [loading, setLoading] = createSignal(true)
+    const [options, setOptions] = createSignal<readonly { value: string, label: string }[]>([])
+    render(() => (
+      <SelectMenu
+        ariaLabel="Thing"
+        value="b"
+        onChange={vi.fn()}
+        loadingLabel={loading()
+          ? 'Loading things...'
+          : undefined}
+        emptyLabel="No things"
+        options={options()}
+        data-testid={MENU}
+      />
+    ))
+    expect(menuTrigger(MENU)).toBeDisabled()
+    expect(menuTriggerText(MENU)).toContain('Loading things...')
+
+    setOptions([
+      { value: 'a', label: 'Alpha' },
+      { value: 'b', label: 'Beta' },
+    ])
+    setLoading(false)
+
+    expect(menuTrigger(MENU)).toBeEnabled()
+    expect(menuTriggerText(MENU)).toContain('Beta')
+  })
+
+  it('shows option tooltips when enabled and gives disabledReason precedence when disabled', () => {
+    vi.useFakeTimers()
+    try {
+      const [disabled, setDisabled] = createSignal(false)
+      render(() => (
+        <SelectMenu
+          ariaLabel="Thing"
+          value="a"
+          onChange={vi.fn()}
+          emptyLabel="No things"
+          disabled={disabled()}
+          disabledReason="Menu is locked"
+          options={[
+            { value: 'a', label: 'Alpha', tooltip: 'Alpha details' },
+            {
+              value: 'b',
+              label: 'Beta',
+              disabled: true,
+              tooltip: 'Hidden when disabled',
+            },
+          ]}
+          data-testid={MENU}
+        />
+      ))
+
+      openMenu(MENU)
+      const alphaRow = screen.getByTestId('loading-menu-option-a')
+      expect(hoverForTooltip(alphaRow)?.textContent).toBe('Alpha details')
+      unhoverTooltip(alphaRow)
+
+      // Disabled option suppresses option.tooltip and falls back to disabledReason.
+      const betaRow = screen.getByTestId('loading-menu-option-b')
+      expect(hoverForTooltip(betaRow.parentElement!)?.textContent).toBe('Menu is locked')
+      unhoverTooltip(betaRow.parentElement!)
+
+      setDisabled(true)
+      // Opening while disabled closes the menu, and disabledReason is attached to the trigger.
+      expect(screen.getByTestId(MENU).matches(':popover-open')).toBe(false)
+      expect(hoverForTooltip(menuTrigger(MENU).parentElement!)?.textContent).toBe('Menu is locked')
+      unhoverTooltip(menuTrigger(MENU).parentElement!)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('exposes ARIA combobox attributes, skips disabled rows on input/hover/arrows, and wraps navigation', () => {
+    const onChange = vi.fn()
+    renderMenu({
+      filter: true,
+      onChange,
+      options: [
+        { value: 'd1', label: 'Alpha Disabled', disabled: true },
+        { value: 'e1', label: 'Alpha One' },
+        { value: 'd2', label: 'Alpha Mid Disabled', disabled: true },
+        { value: 'e2', label: 'Alpha Two' },
+      ],
+    })
+    openMenu(MENU)
+
+    const input = screen.getByRole('combobox', { name: 'Filter Thing' })
+    const list = within(screen.getByTestId(MENU)).getByRole('menu')
+    expect(input).toHaveAttribute('aria-controls', list.id)
+    expect(input).toHaveAttribute('aria-autocomplete', 'list')
+    expect(input).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.input(input, {
+      target: { value: 'Alpha' },
+    })
+    const e1 = screen.getByTestId('loading-menu-option-e1')
+    const e2 = screen.getByTestId('loading-menu-option-e2')
+    const d1 = screen.getByTestId('loading-menu-option-d1')
+    expect(e1).toHaveAttribute('data-highlighted', 'true')
+    expect(input).toHaveAttribute('aria-activedescendant', e1.id)
+
+    // Hovering a disabled row must not move the highlight onto it.
+    fireEvent.mouseEnter(d1)
+    expect(d1).not.toHaveAttribute('data-highlighted')
+    expect(e1).toHaveAttribute('data-highlighted', 'true')
+
+    // ArrowDown skips d2 to reach e2, then wraps to e1.
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(e2).toHaveAttribute('data-highlighted', 'true')
+    expect(input).toHaveAttribute('aria-activedescendant', e2.id)
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(e1).toHaveAttribute('data-highlighted', 'true')
+
+    // ArrowUp wraps from e1 to e2.
+    fireEvent.keyDown(input, { key: 'ArrowUp' })
+    expect(e2).toHaveAttribute('data-highlighted', 'true')
+
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('e2')
+  })
+
+  it('ignores Enter while loadingLabel is shown', () => {
+    const onChange = vi.fn()
+    renderMenu({
+      filter: true,
+      loadingLabel: 'Loading...',
+      onRefresh: vi.fn(),
+      onChange,
+    })
+    openMenu(MENU)
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Filter Thing' }), { key: 'Enter' })
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('does not leak opaque option values into filter matches, highlights detail matches, and keeps clipped tooltip during filtering', () => {
+    vi.useFakeTimers()
+    try {
+      renderMenu({
+        filter: true,
+        options: [
+          {
+            value: 'opaque-uuid-9999',
+            label: 'Primary Worker With Very Long Clipped Label',
+            detail: {
+              text: () => 'us-east-1',
+              mono: true,
+            },
+            searchText: 'region-alias',
+          },
+          { value: 'other', label: 'Secondary' },
+        ],
+      })
+      openMenu(MENU)
+      const input = screen.getByRole('combobox', { name: 'Filter Thing' })
+
+      // Opaque value must not match.
+      fireEvent.input(input, {
+        target: { value: 'opaque-uuid' },
+      })
+      expect(menuOptionValues(MENU)).toEqual([])
+
+      // searchText matches.
+      fireEvent.input(input, {
+        target: { value: 'region-alias' },
+      })
+      expect(menuOptionValues(MENU)).toEqual(['opaque-uuid-9999'])
+
+      // Detail matches and renders highlighted <strong> text.
+      fireEvent.input(input, {
+        target: { value: 'east' },
+      })
+      expect(menuOptionValues(MENU)).toEqual(['opaque-uuid-9999'])
+      const row = screen.getByTestId('loading-menu-option-opaque-uuid-9999')
+      expect(row.querySelector('strong')?.textContent).toBe('east')
+
+      // Highlighted label still reveals full text on hover when clipped.
+      fireEvent.input(input, {
+        target: { value: 'Primary' },
+      })
+      const rowLabel = screen.getByTestId('loading-menu-option-opaque-uuid-9999-label')
+      expect(rowLabel.querySelector('strong')?.textContent).toBe('Primary')
+      stubClipped(rowLabel)
+      expect(hoverForTooltip(rowLabel)?.textContent).toBe('Primary Worker With Very Long Clipped Label')
+      unhoverTooltip(rowLabel)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('applies detail.mono and dynamic triggerTooltip on triggers', () => {
+    vi.useFakeTimers()
+    try {
+      const [tip, setTip] = createSignal<string | undefined>('First tip')
+      render(() => (
+        <SelectMenu
+          ariaLabel="Thing"
+          value="a"
+          onChange={vi.fn()}
+          emptyLabel="No things"
+          triggerTooltip={tip()}
+          options={[
+            {
+              value: 'a',
+              label: 'Alpha',
+              detail: {
+                text: () => 'v1.2.3',
+                mono: true,
+              },
+            },
+          ]}
+          data-testid={MENU}
+        />
+      ))
+      const trigger = menuTrigger(MENU)
+      expect(trigger).toHaveTextContent('v1.2.3')
+      expect(hoverForTooltip(trigger)?.textContent).toBe('First tip')
+      unhoverTooltip(trigger)
+
+      setTip('Updated tip')
+      expect(hoverForTooltip(trigger)?.textContent).toBe('Updated tip')
+      unhoverTooltip(trigger)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('clears an abandoned internal filter query on reopen', () => {
+    renderMenu({
+      filter: true,
+      options: [
+        { value: 'a', label: 'Alpha' },
+        { value: 'b', label: 'Beta' },
+      ],
+    })
+    openMenu(MENU)
+    const input = screen.getByRole('combobox', { name: 'Filter Thing' }) as HTMLInputElement
+    fireEvent.input(input, {
+      target: { value: 'Beta' },
+    })
+    expect(menuOptions(MENU)).toEqual(['Beta'])
+
+    // Close without selecting, then reopen: query resets and full list returns.
+    screen.getByTestId(MENU).hidePopover()
+    openMenu(MENU)
+    expect(input.value).toBe('')
+    expect(menuOptions(MENU)).toEqual(['Alpha', 'Beta'])
   })
 })
