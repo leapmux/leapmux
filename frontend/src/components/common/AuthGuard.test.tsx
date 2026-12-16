@@ -4,6 +4,7 @@ import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthGuard } from '~/components/common/AuthGuard'
 import { SoloAccess } from '~/generated/proto/leapmux/v1/system_pb'
+import { pageTitle, resetPageTitleForTests } from '~/lib/pageTitle'
 import { settle } from '~/test-support/async'
 
 // Mock the auth context module
@@ -97,6 +98,7 @@ describe('AuthGuard', () => {
     ceremoniesInBrowser.mockReturnValue(false)
     setSystemInfoLoaded(true)
     setLoadFailure(null)
+    resetPageTitleForTests()
   })
 
   it('renders children for an authenticated user', () => {
@@ -120,6 +122,8 @@ describe('AuthGuard', () => {
 
     expect(screen.getByTestId('password-setup-gate')).toBeInTheDocument()
     expect(screen.queryByText('Protected Content')).not.toBeInTheDocument()
+    expect(pageTitle()).toBe('Set Password – LeapMux Web')
+    expect(document.title).toBe('Set Password – LeapMux Web')
     // A blocking screen, not a redirect: there is nowhere to send them.
     expect(navigations).toEqual([])
   })
@@ -139,6 +143,8 @@ describe('AuthGuard', () => {
 
     expect(await screen.findByText('Continue in your browser')).toBeInTheDocument()
     expect(screen.queryByTestId('password-setup-gate')).not.toBeInTheDocument()
+    expect(pageTitle()).toBe('Set Password – LeapMux Web')
+    expect(document.title).toBe('Set Password – LeapMux Web')
   })
 
   it('leaves a signed-in TCP visitor alone after setup', () => {

@@ -1721,7 +1721,6 @@ export const DOM_SHARED_TEST_FILES = [
   'src/lib/layout/tabHierarchy.test.ts',
   'src/lib/mermaidSanitize.test.ts',
   'src/lib/ownedTimers.test.ts',
-  'src/lib/pageTitle.test.ts',
   'src/lib/pierreConstants.test.ts',
   'src/lib/popoverPosition.test.ts',
   'src/lib/postAuthNavigate.test.ts',

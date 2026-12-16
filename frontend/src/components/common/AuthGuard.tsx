@@ -189,7 +189,7 @@ export const AuthGuard: ParentComponent = (props) => {
         {props.children}
       </Match>
       <Match when={branch() === 'password-setup'}>
-        <HubPage>
+        <HubPage title="Set Password">
           <PasswordSetupGate />
         </HubPage>
       </Match>

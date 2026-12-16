@@ -31,6 +31,7 @@ export default createHandler((event) => {
         <html lang="en">
           <head>
             <meta charset="utf-8" />
+            <title>LeapMux</title>
             {/*
               `interactive-widget=resizes-content` is what makes the software
               keyboard shrink the LAYOUT viewport on Chromium (Android, and a

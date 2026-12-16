@@ -29,7 +29,7 @@ import { SetDevtoolsRequestSchema, SetDevtoolsResponseSchema, SetupCliCommandSta
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
-import { decodeProxyResponse as decodeProxyResponseEnvelope, DESKTOP_SESSION_HEADER, desktopFetch, desktopHub, desktopSetup, getCapabilities, localWorkerId, localWorkerStatus, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen } from './platformBridge'
+import { decodeProxyResponse as decodeProxyResponseEnvelope, DESKTOP_SESSION_HEADER, desktopFetch, desktopHub, desktopSetup, getCapabilities, localWorkerId, localWorkerStatus, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen, windowSetTitle } from './platformBridge'
 import { TauriRelayWebSocket } from './tauriRelaySocket'
 
 // Only `openExternalUrl` reaches a toast from this module, and its contract is
@@ -1837,6 +1837,132 @@ describe('windowExitFullscreen', () => {
   it('is inert outside the Tauri app (no window global)', async () => {
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
     await expect(windowExitFullscreen()).resolves.toBeUndefined()
+  })
+})
+
+describe('windowSetTitle', () => {
+  afterEach(() => {
+    clearMocks()
+    resetDesktopBridgeStateForTests()
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+  })
+
+  it('invokes set_title on the current window and deduplicates identical consecutive titles', async () => {
+    const calls: Array<{ cmd: string, args: Record<string, unknown> }> = []
+    mockWindows('main')
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args: (args ?? {}) as Record<string, unknown> })
+      return null
+    })
+
+    await windowSetTitle('Agent · Repo – LeapMux Desktop')
+    await windowSetTitle('Agent · Repo – LeapMux Desktop')
+
+    const titleCalls = calls.filter(c => c.cmd === 'plugin:window|set_title')
+    expect(titleCalls).toHaveLength(1)
+    expect(titleCalls[0]!.args).toMatchObject({ label: 'main', value: 'Agent · Repo – LeapMux Desktop' })
+  })
+
+  it('coalesces concurrent updates into latest-wins order', async () => {
+    const seen: string[] = []
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    mockWindows('main')
+    mockIPC(async (cmd, args) => {
+      if (cmd !== 'plugin:window|set_title')
+        return null
+      const value = String((args as Record<string, unknown>).value)
+      seen.push(value)
+      if (seen.length === 1)
+        await firstGate
+      return null
+    })
+
+    const first = windowSetTitle('First')
+    await Promise.resolve()
+    void windowSetTitle('Second')
+    void windowSetTitle('Third')
+    releaseFirst()
+    await first
+
+    expect(seen).toEqual(['First', 'Third'])
+  })
+
+  it('skips a second IPC call when concurrent updates revert to the in-flight title', async () => {
+    const seen: string[] = []
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    mockWindows('main')
+    mockIPC(async (cmd, args) => {
+      if (cmd !== 'plugin:window|set_title')
+        return null
+      seen.push(String((args as Record<string, unknown>).value))
+      await firstGate
+      return null
+    })
+
+    const first = windowSetTitle('First')
+    await Promise.resolve()
+    void windowSetTitle('Second')
+    void windowSetTitle('First')
+    releaseFirst()
+    await first
+
+    expect(seen).toEqual(['First'])
+  })
+
+  it('drops an in-flight update invalidated by resetDesktopBridgeStateForTests', async () => {
+    const seen: string[] = []
+    let releaseStale!: () => void
+    const staleGate = new Promise<void>((resolve) => {
+      releaseStale = resolve
+    })
+    mockWindows('main')
+    mockIPC(async (cmd, args) => {
+      if (cmd !== 'plugin:window|set_title')
+        return null
+      const value = String((args as Record<string, unknown>).value)
+      seen.push(value)
+      if (value === 'Stale')
+        await staleGate
+      return null
+    })
+
+    const stale = windowSetTitle('Stale')
+    await Promise.resolve()
+    void windowSetTitle('Queued stale')
+    resetDesktopBridgeStateForTests()
+    await windowSetTitle('Fresh')
+    releaseStale()
+    await stale
+
+    expect(seen).toEqual(['Stale', 'Fresh'])
+  })
+
+  it('swallows IPC errors and retries on the next call with the same title', async () => {
+    let attempts = 0
+    mockWindows('main')
+    mockIPC((cmd) => {
+      if (cmd !== 'plugin:window|set_title')
+        return null
+      attempts++
+      if (attempts === 1)
+        throw new Error('permission denied')
+      return null
+    })
+
+    await expect(windowSetTitle('Retry title')).resolves.toBeUndefined()
+    await expect(windowSetTitle('Retry title')).resolves.toBeUndefined()
+    expect(attempts).toBe(2)
+  })
+
+  it('is inert outside the Tauri app (no window global)', async () => {
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+    await expect(windowSetTitle('Tab · Workspace – LeapMux Web')).resolves.toBeUndefined()
   })
 })
 

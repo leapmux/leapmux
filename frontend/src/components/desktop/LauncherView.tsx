@@ -8,6 +8,7 @@ import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
+import { setPageTitle } from '~/lib/pageTitle'
 import { formatVersionLine } from '~/lib/systemInfo'
 import { motion } from '~/styles/tokens'
 import * as styles from './LauncherView.css'
@@ -127,6 +128,7 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
   }
 
   onMount(async () => {
+    setPageTitle('')
     try {
       const [, { config, buildInfo, launchVisibility }] = await Promise.all([
         getRuntimeState(),

@@ -1,5 +1,7 @@
 import type { Component } from 'solid-js'
 import { A } from '@solidjs/router'
+import { createEffect } from 'solid-js'
+import { setPageTitle } from '~/lib/pageTitle'
 import { pageCard } from '~/styles/shared.css'
 import * as styles from './NotFoundPage.css'
 
@@ -11,6 +13,10 @@ interface NotFoundPageProps {
 }
 
 export const NotFoundPage: Component<NotFoundPageProps> = (props) => {
+  createEffect(() => {
+    setPageTitle(props.title ?? 'Not Found')
+  })
+
   return (
     <div class={styles.container}>
       <div class={pageCard}>

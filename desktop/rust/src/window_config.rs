@@ -79,6 +79,19 @@ fn the_main_webview_cannot_create_native_webviews() {
 }
 
 #[test]
+fn the_main_webview_can_set_its_window_title() {
+    let capability: Capability = serde_json::from_str(include_str!("../capabilities/default.json"))
+        .expect("the default capability must parse as JSON");
+    assert!(
+        capability
+            .permissions
+            .iter()
+            .any(|entry| entry.identifier().as_ref() == "core:window:allow-set-title"),
+        "the default capability must grant core:window:allow-set-title so the native window frame title stays in sync with pageTitle"
+    );
+}
+
+#[test]
 fn the_notice_window_loads_only_the_bundled_notice() {
     match crate::notice_window_url() {
         tauri::WebviewUrl::App(path) => assert_eq!(path, std::path::Path::new("NOTICE.html")),

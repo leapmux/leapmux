@@ -12,6 +12,7 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-set-size",
+    "core:window:allow-set-title",
     "core:window:allow-set-fullscreen",
     "core:window:allow-show",
     "core:window:allow-center",

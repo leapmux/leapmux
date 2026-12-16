@@ -113,7 +113,7 @@ import { createClosedTabsPersistence } from '~/stores/closedTabs.persistence'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
 import { createControlStore } from '~/stores/control.store'
 import { createDraftTabsPersistence, useDraftBeforeUnloadGuard } from '~/stores/draftTabs.persistence'
-import { createDraftTabStore } from '~/stores/draftTabs.store'
+import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import { createLayoutStore, useLayoutFocusSweep } from '~/stores/layout.store'
 import { createQuakeTerminalStore, quakeKeyForTab, quakeKeyId } from '~/stores/quakeTerminal.store'
@@ -936,17 +936,6 @@ export const AppShell: Component = () => {
     pruneWorkspaceMru(new Set(workspaceStore.state.workspaces.map(w => w.id)))
   })
 
-  // Dynamic page title
-  createEffect(() => {
-    if (!isWorkspaceRoute())
-      return
-    const ws = workspaceStore.state.workspaces.find(s => s.id === workspace.activeWorkspaceId())
-    if (ws)
-      setWorkspaceTitle(ws.title)
-    else
-      setDashboardTitle()
-  })
-
   // Active workspace object
   const activeWorkspace = createMemo(() => {
     const id = workspace.activeWorkspaceId()
@@ -1035,6 +1024,24 @@ export const AppShell: Component = () => {
       : null
   })
   const activeTabType = createMemo(() => activeTab()?.type ?? null)
+
+  // Dynamic page title: `[tab title] · [workspace name] – LeapMux [Web|Desktop]`.
+  createEffect(() => {
+    if (!isWorkspaceRoute())
+      return
+    const ws = activeWorkspace()
+    if (!ws) {
+      setDashboardTitle()
+      return
+    }
+    const item = displayedItem()
+    const tabTitle = item?.kind === 'crdt'
+      ? tabDisplayLabel(item.tab)
+      : item?.kind === 'draft'
+        ? draftTabLabel(item.draft)
+        : undefined
+    setWorkspaceTitle(ws.title, tabTitle)
+  })
 
   // Automatic Git status refreshes from AppShell wait until the active tab's
   // working tree is ready. See isTabReadyForGitStatus for the startup checks.

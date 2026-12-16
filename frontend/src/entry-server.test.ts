@@ -17,4 +17,9 @@ describe('entry-server icon link sizes', () => {
     const frameSizes = frames.map(size => `${size}x${size}`).toSorted()
     expect(declaredSizes).toEqual(frameSizes)
   })
+
+  it('declares a fallback document title before client hydration runs', () => {
+    const source = readFileSync(join(import.meta.dirname, 'entry-server.tsx'), 'utf8')
+    expect(source).toContain('<title>LeapMux</title>')
+  })
 })
