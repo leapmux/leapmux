@@ -13,7 +13,7 @@ import { createLogger } from '~/lib/logger'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { isMac } from '~/lib/shortcuts/platform'
 import { claimSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
-import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, onTerminalGeometryChange, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer } from '~/lib/terminal'
+import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, onTerminalGeometryChange, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, shouldTerminalHandleKeyEvent } from '~/lib/terminal'
 import { attachTerminalIme } from '~/lib/terminalIme'
 import { themeStore } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
@@ -401,6 +401,7 @@ interface TerminalContainerProps {
   fontSize: number
   theme: ITheme
   contentReady: boolean
+  exited: boolean
   startupMessage?: string
   onInput: (id: string, data: Uint8Array) => void
   onResize: (id: string, cols: number, rows: number) => void
@@ -458,6 +459,10 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     // app shell (`UntrustedLinkConfirmProvider`), and this component is the
     // newest thing that can reach a live one. See `TerminalInstance.setConfirmLink`.
     instance.setConfirmLink(confirmLink)
+    instance.exited = props.exited
+    createEffect(() => {
+      instance.exited = props.exited
+    })
 
     // xterm's `Terminal.open()` is idempotent in a way that breaks
     // re-mount: on the second call it sees `this.element` already set and
@@ -498,19 +503,13 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       // the e2e input hook) route through the same gate as keystrokes.
       inst.sendInput = send
 
-      // Attached on every platform: the IME rules below are not macOS-specific,
-      // and this handler is the only hook that runs before xterm's composition
-      // machinery (CoreBrowserTerminal._keyDown consults it first).
-      inst.terminal.attachCustomKeyEventHandler((e: KeyboardEvent) => {
-        // Composed keystrokes belong to the IME layer; see ~/lib/terminalIme.
-        if (inst.ime?.shouldBypassKeyEvent(e))
-          return false
-        // On macOS, suppress CMD+Arrow and ALT+Arrow so xterm.js doesn't
-        // process them — the shortcut system sends the correct escape sequences.
-        if (isMac() && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && (e.metaKey || e.altKey))
-          return false
-        return true
-      })
+      // Attached on every platform: the IME rules, clipboard/OS shortcut
+      // pass-throughs (required because Kitty keyboard mode otherwise cancels
+      // `metaKey` and `Ctrl+Shift+C`/`V` chords and sends CSI-u sequences), and
+      // the exited-tab Ctrl+D autorepeat guard all run before xterm's key and
+      // composition machinery (`CoreBrowserTerminal._keyDown` consults this first).
+      inst.terminal.attachCustomKeyEventHandler((e: KeyboardEvent) =>
+        shouldTerminalHandleKeyEvent(e, inst, isMac()))
 
       inst.terminal.onData(emit)
 
@@ -861,6 +860,7 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
                     contentReady={(terminal()?.contentReady ?? false)
                       || displayStatus() === TerminalStatus.EXITED
                       || displayStatus() === TERMINAL_DISCONNECTED}
+                    exited={terminal()?.status === TerminalStatus.EXITED}
                     onInput={props.onInput}
                     onResize={props.onResize}
                     onContentReady={props.onContentReady}

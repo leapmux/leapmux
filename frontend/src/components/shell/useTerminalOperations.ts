@@ -22,16 +22,16 @@ import { useAvailableShells } from '~/hooks/useAvailableShells'
 import { createInflightCache } from '~/lib/inflightCache'
 import { createSharedInputQueues } from '~/lib/inputQueue'
 import { createKeyedQueue } from '~/lib/keyedQueue'
-import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS, ENTER_KEY_CR } from '~/lib/terminal'
+import { CTRL_D_EOT, DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS, ENTER_KEY_CR } from '~/lib/terminal'
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { emitRemoveTab } from '~/stores/tabOps'
 import { resolveLaunchSeed } from './useLauncher'
 
-// xterm emits Enter as a single CR byte on a non-modifier press.
-// We gate the EXITED-tab restart flow on exactly that one byte so a stray
-// keystroke (or the autorepeat from a held key) doesn't fire a restart.
-// The byte itself lives in ~/lib/terminal with the other PTY wire constants.
+// xterm emits Enter as a single CR byte and Ctrl+D as a single EOT byte on
+// non-modifier / Ctrl presses. We limit the EXITED-tab restart and close flows
+// to those exact single bytes so stray keystrokes do not trigger them. The
+// byte constants live in ~/lib/terminal with the other PTY wire constants.
 
 // The pending input queue for each terminal, drained one SendInput at a time
 // by the hook below. Created at MODULE scope, like the terminal instances it
@@ -73,6 +73,8 @@ export interface UseTerminalOperationsProps {
   isQuakeTerminal: (terminalId: string) => boolean
   /** Whether this client's watch stream reaches a worker. See `WorkerOnlineStore.isOnline`. */
   isWorkerStreamOnline: (workerId: string) => boolean
+  /** Close an exited terminal tab through the normal tab-close flow (worktree guard, focus migration, undo). */
+  onCloseExitedTab: (tab: TerminalTab) => Promise<boolean> | void
 }
 
 export function useTerminalOperations(props: UseTerminalOperationsProps) {
@@ -247,24 +249,35 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     if (props.isQuakeTerminal(terminalId))
       return
 
-    // On an exited terminal, the only key that does something is Enter,
-    // which restarts the shell. Other input is silently swallowed.
+    // On an exited terminal, Enter restarts the shell and Ctrl+D closes the
+    // tab through the normal tab-close flow. Other input is silently swallowed.
     if (tab.status === TerminalStatus.EXITED) {
-      if (data.length !== 1 || data[0] !== ENTER_KEY_CR)
+      if (data.length !== 1)
         return
       if (restartInflight.has(terminalId))
         return
-      try {
-        await restartInflight.run(terminalId, async () => {
-          await workerTerminal.restartTerminal(tab.workerId ?? '', {
-            terminalId,
-            cols: tab.cols ?? DEFAULT_TERMINAL_COLS,
-            rows: tab.rows ?? DEFAULT_TERMINAL_ROWS,
+      if (data[0] === ENTER_KEY_CR) {
+        try {
+          await restartInflight.run(terminalId, async () => {
+            await workerTerminal.restartTerminal(tab.workerId ?? '', {
+              terminalId,
+              cols: tab.cols ?? DEFAULT_TERMINAL_COLS,
+              rows: tab.rows ?? DEFAULT_TERMINAL_ROWS,
+            })
           })
-        })
+        }
+        catch (err) {
+          showWarnToast('Failed to restart terminal', err)
+        }
+        return
       }
-      catch (err) {
-        showWarnToast('Failed to restart terminal', err)
+      if (data[0] === CTRL_D_EOT) {
+        try {
+          await props.onCloseExitedTab(tab)
+        }
+        catch (err) {
+          showWarnToast('Failed to close terminal', err)
+        }
       }
     }
   }

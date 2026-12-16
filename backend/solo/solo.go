@@ -589,7 +589,7 @@ func (i *Instance) workerExited(ctx context.Context, cause error) {
 //
 // The order is what makes the Worker's last words deliverable. worker.Run
 // already runs its drain before tearing its own stream down, and that drain
-// broadcasts the terminal "[Worker disconnected - Press Enter to restart]"
+// broadcasts the terminal "[Worker disconnected - Press Enter to restart or Ctrl+D to close]"
 // notice -- documented in Service.Shutdown as the only chance a browser has to
 // learn its terminal died, because the process is about to exit and nothing
 // replays afterwards. Cancelling both at once defeated it from the other side:

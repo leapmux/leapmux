@@ -66,13 +66,14 @@ const utf8Encoder = new TextEncoder()
 export const DEFAULT_TERMINAL_COLS = 80
 export const DEFAULT_TERMINAL_ROWS = 25
 
-// The bytes a terminal puts on the wire for Enter and for erase-one-
-// character, matching what xterm itself sends for those keys. Kept beside
-// the dimension constants for the same reason: every module that speaks
-// the PTY's input dialect — the restart-on-Enter gate in
-// useTerminalOperations, the IME replacement path in terminalIme —
-// shares one source of truth instead of redefining the byte it needs.
+// The bytes a terminal puts on the wire for Enter, Ctrl+D (EOT), and
+// erase-one-character, matching what xterm itself sends for those keys. Kept
+// beside the dimension constants for the same reason: every module that speaks
+// the PTY's input dialect — the exited-tab Enter/Ctrl+D gate in
+// useTerminalOperations, the IME replacement path in terminalIme — shares one
+// source of truth instead of redefining the byte it needs.
 export const ENTER_KEY_CR = 0x0D
+export const CTRL_D_EOT = 0x04
 export const ERASE_CHARACTER = '\x7F'
 
 type ResolvedTerminalRenderer = 'webgl' | 'canvas'
@@ -144,6 +145,13 @@ export interface TerminalInstance {
   setConfirmLink: (confirm: UntrustedLinkConfirm) => void
   /** Send raw input data to the PTY backing this terminal. */
   sendInput?: (data: Uint8Array) => void
+  /**
+   * Whether this terminal's shell is currently EXITED. Updated reactively by
+   * `TerminalContainer` so the instance-scoped custom key handler can suppress
+   * held `Ctrl+D` autorepeat without capturing stale mount-time props across
+   * cross-tile remounts.
+   */
+  exited?: boolean
   /**
    * The IME layer, attached once the terminal is open (it needs
    * `terminal.element`). Owns every composed keystroke; see `./terminalIme`
@@ -602,6 +610,89 @@ export function createTerminalInstance(
     },
   }
   return instance
+}
+
+/**
+ * Custom key event gate passed to `terminal.attachCustomKeyEventHandler`.
+ *
+ * Returns `false` when xterm must ignore the event (so the IME layer, browser
+ * clipboard/OS shortcuts, LeapMux shortcuts, or the exited-tab Ctrl+D
+ * autorepeat guard take precedence), and `true` to let xterm encode it.
+ */
+export function shouldTerminalHandleKeyEvent(
+  e: KeyboardEvent,
+  inst: Pick<TerminalInstance, 'terminal' | 'ime' | 'exited'>,
+  mac: boolean,
+): boolean {
+  // Composed keystrokes belong to the IME layer; see ./terminalIme.
+  if (inst.ime?.shouldBypassKeyEvent(e))
+    return false
+
+  if (mac) {
+    // Under Kitty keyboard mode, xterm encodes `metaKey` chords as `SUPER`
+    // CSI-u sequences and cancels the DOM event with `preventDefault()`,
+    // blocking native macOS Copy/Paste/Cut (`Cmd+C`, `Cmd+V`, `Cmd+X`),
+    // `Cmd+A`, and browser/OS shortcuts. Returning `false` restores native
+    // handling and also keeps `Cmd+Arrow` out of xterm so LeapMux's shortcut
+    // system sends line-start/line-end.
+    if (e.metaKey || e.key === 'Meta') {
+      if (
+        e.type === 'keydown'
+        && e.metaKey
+        && !e.ctrlKey
+        && !e.altKey
+        && !e.shiftKey
+        && e.key.toLowerCase() === 'a'
+      ) {
+        inst.terminal.selectAll()
+        e.preventDefault()
+      }
+      return false
+    }
+    // Suppress ALT+Arrow on macOS so LeapMux's shortcut system sends
+    // word-left / word-right escape sequences.
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.altKey)
+      return false
+  }
+  else {
+    // On Linux and Windows, keep standard terminal clipboard shortcuts working
+    // when Kitty keyboard mode is active (otherwise xterm cancels them and
+    // emits CSI-u / CSI-~ sequences).
+    if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
+      const key = e.key.toLowerCase()
+      if (key === 'v')
+        return false
+      if (key === 'c' && inst.terminal.hasSelection()) {
+        if (e.type === 'keydown') {
+          void copyTextToClipboard(inst.terminal.getSelection(), { announceFailure: false })
+          e.preventDefault()
+        }
+        return false
+      }
+    }
+    if (e.key === 'Insert' && !e.altKey && !e.metaKey && (e.shiftKey !== e.ctrlKey))
+      return false
+  }
+
+  // Prevent a held `Ctrl+D` that just exited a fast shell from closing the tab
+  // on OS key autorepeat: require a fresh `Ctrl+D` press once the terminal is
+  // EXITED. Call `preventDefault()` so Windows/Linux browsers do not trigger
+  // Bookmark Page on the suppressed repeat.
+  if (
+    inst.exited
+    && e.type === 'keydown'
+    && e.repeat
+    && e.ctrlKey
+    && !e.altKey
+    && !e.metaKey
+    && !e.shiftKey
+    && (e.key.toLowerCase() === 'd' || e.keyCode === 68)
+  ) {
+    e.preventDefault()
+    return false
+  }
+
+  return true
 }
 
 /**

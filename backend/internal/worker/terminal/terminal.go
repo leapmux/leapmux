@@ -170,6 +170,32 @@ func (sb *ScreenBuffer) WriteAndDeliver(owner uint64, data []byte, deliver Outpu
 	}
 }
 
+// ResetModesAndDeliver prepends a non-destructive terminal mode reset (tailored
+// to the tracker's current alt-screen state) to suffix, writes the combined
+// bytes into the screen buffer, and delivers them atomically under deliverMu.
+// Returns the exact bytes written, or nil if owner no longer owns this buffer.
+func (sb *ScreenBuffer) ResetModesAndDeliver(owner uint64, suffix []byte, deliver OutputHandler) []byte {
+	sb.deliverMu.Lock()
+	defer sb.deliverMu.Unlock()
+
+	sb.mu.Lock()
+	if owner != sb.geometry.owner {
+		sb.mu.Unlock()
+		return nil
+	}
+	reset := sb.tracker.modeResetSequence()
+	data := make([]byte, len(reset)+len(suffix))
+	copy(data, reset)
+	copy(data[len(reset):], suffix)
+	endOffset, signals := sb.writeLocked(data)
+	geometry := sb.geometry.current()
+	sb.mu.Unlock()
+	if deliver != nil {
+		deliver(Output{Data: data, EndOffset: endOffset, Signals: signals, ScreenEpoch: geometry.Epoch, GeometryRevision: geometry.Revision})
+	}
+	return data
+}
+
 // InputModes returns the modes that the program in the terminal enabled and
 // that change the bytes of an input: the application cursor key mode and
 // bracketed paste. The tracker reads them from the output, so they miss a mode
@@ -516,7 +542,7 @@ func spawnEnv(environ []string, workingDir string, extraEnv []string) []string {
 // owns the long-running Terminal — its lifetime is independent of ctx
 // once Start returns successfully.
 func Start(ctx context.Context, opts Options, clock quartz.Clock, outputFn OutputHandler) (*Terminal, error) {
-	return startWithScreenBuffer(ctx, opts, clock, NewScreenBuffer(), outputFn)
+	return startWithScreenBuffer(ctx, opts, clock, NewScreenBuffer(), false, outputFn)
 }
 
 // startWithScreenBuffer is the actual spawn implementation, parameterized
@@ -527,6 +553,7 @@ func startWithScreenBuffer(
 	opts Options,
 	clock quartz.Clock,
 	screenBuf *ScreenBuffer,
+	resetModes bool,
 	outputFn OutputHandler,
 ) (*Terminal, error) {
 	launch, err := spawnTerminal(ctx, opts, clock, screenBuf, outputFn)
@@ -538,7 +565,7 @@ func startWithScreenBuffer(
 		launch.abort()
 		return nil, err
 	}
-	launch.activate()
+	launch.activate(resetModes)
 	if err := launch.releaseAndAck(ctx); err != nil {
 		launch.abort()
 		return nil, err
@@ -699,8 +726,11 @@ func (l *pendingTerminalLaunch) awaitReady(ctx context.Context) error {
 
 // activate claims screenBuf geometry ownership and flushes any startup output
 // buffered before activation, keeping output chronological and preventing a
-// failed spawn or restart from mutating a shared ScreenBuffer.
-func (l *pendingTerminalLaunch) activate() {
+// failed spawn or restart from mutating a shared ScreenBuffer. When resetModes
+// is true (on restart), a non-destructive mode reset precedes the new shell's
+// output so sticky modes from an abruptly terminated TUI cannot leak into the
+// replacement shell.
+func (l *pendingTerminalLaunch) activate(resetModes bool) {
 	t := l.terminal
 	t.startupMu.Lock()
 	if t.activated {
@@ -709,7 +739,10 @@ func (l *pendingTerminalLaunch) activate() {
 	}
 	owner := t.screenBuf.beginGeometry(l.cols, l.rows, t.screenOutput)
 	t.screenOwner = owner
-	if len(t.startupBuf) > 0 {
+	if resetModes {
+		t.screenBuf.ResetModesAndDeliver(owner, t.startupBuf, t.screenOutput)
+		t.startupBuf = nil
+	} else if len(t.startupBuf) > 0 {
 		t.screenBuf.WriteAndDeliver(owner, t.startupBuf, t.screenOutput)
 		t.startupBuf = nil
 	}
@@ -1113,7 +1146,7 @@ func (t *Terminal) ScreenSnapshot() ([]byte, int64) {
 // screen buffer with Respawn. Manager.RestartTerminal checks IsExited and calls
 // Stop before Respawn. Other callers must enforce that ordering.
 func (t *Terminal) Respawn(ctx context.Context, opts Options, outputFn OutputHandler) (*Terminal, error) {
-	return startWithScreenBuffer(ctx, opts, t.clock, t.screenBuf, outputFn)
+	return startWithScreenBuffer(ctx, opts, t.clock, t.screenBuf, true, outputFn)
 }
 
 // ScreenSnapshotSince returns the bytes a subscriber needs to advance
@@ -1145,6 +1178,25 @@ func (t *Terminal) AppendOutput(data []byte) {
 		return
 	}
 	t.outputFn(data)
+}
+
+// ResetModesAndAppendOutput injects a non-destructive terminal mode reset
+// followed by suffix into the screen buffer and output stream without writing
+// to the PTY, returning the exact bytes written.
+func (t *Terminal) ResetModesAndAppendOutput(suffix []byte) []byte {
+	t.startupMu.Lock()
+	if !t.activated {
+		reset := DefaultModeResetSequence()
+		data := make([]byte, len(reset)+len(suffix))
+		copy(data, reset)
+		copy(data[len(reset):], suffix)
+		t.appendStartupBytesLocked(data)
+		t.startupMu.Unlock()
+		return data
+	}
+	owner := t.screenOwner
+	t.startupMu.Unlock()
+	return t.screenBuf.ResetModesAndDeliver(owner, suffix, t.screenOutput)
 }
 
 func (t *Terminal) readOutput() {

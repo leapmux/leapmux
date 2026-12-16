@@ -76,7 +76,7 @@ func TestLateTerminalWritesPreserveConcurrentClose(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, row.ClosedAt.Valid, "a late writer must retain the concurrent close")
 			if writer == "exit" {
-				assert.Contains(t, string(row.Screen), "[Terminal process exited (7) - Press Enter to restart]")
+				assert.Contains(t, string(row.Screen), "[Terminal process exited (7) - Press Enter to restart or Ctrl+D to close]")
 				assert.Equal(t, "Concurrent title", row.Title)
 			} else {
 				assert.Equal(t, "Updated title", row.Title)
@@ -160,7 +160,7 @@ func TestRestartTerminal_HappyPath(t *testing.T) {
 	exitTerminalAndWait(t, svc, d, terminalID, "")
 	testutil.AssertEventually(t, func() bool {
 		row, err := svc.Queries.GetTerminal(ctx, terminalID)
-		return err == nil && bytes.Contains(row.Screen, []byte("[Terminal process exited (0) - Press Enter to restart]"))
+		return err == nil && bytes.Contains(row.Screen, []byte("[Terminal process exited (0) - Press Enter to restart or Ctrl+D to close]"))
 	}, "first exit notice in DB")
 
 	require.Equal(t, int64(1), ipc.count.Load(), "TerminalSpawning should fire once on initial open")
@@ -199,7 +199,7 @@ func TestRestartTerminal_HappyPath(t *testing.T) {
 		exitTerminalAndWait(t, svc, d, terminalID, " 7")
 		testutil.AssertEventually(t, func() bool {
 			row, err := svc.Queries.GetTerminal(ctx, terminalID)
-			return err == nil && bytes.Contains(row.Screen, []byte("[Terminal process exited (7) - Press Enter to restart]"))
+			return err == nil && bytes.Contains(row.Screen, []byte("[Terminal process exited (7) - Press Enter to restart or Ctrl+D to close]"))
 		}, "second exit notice with code 7")
 	}
 }
@@ -365,7 +365,7 @@ func TestRestartTerminal_AfterWorkerRestart(t *testing.T) {
 	workingDir := t.TempDir()
 	// A large retained screen prevents the ordinary startup prompt from
 	// satisfying the offset check without the persisted baseline.
-	persistedScreen := append(bytes.Repeat([]byte("old output\r\n"), 6000), []byte("[Worker disconnected - Press Enter to restart]\r\n")...)
+	persistedScreen := append(bytes.Repeat([]byte("old output\r\n"), 6000), []byte("[Worker disconnected - Press Enter to restart or Ctrl+D to close]\r\n")...)
 	require.NoError(t, svc.Queries.UpsertTerminal(ctx, db.UpsertTerminalParams{
 		ID:         id,
 		WorkingDir: workingDir,
@@ -460,7 +460,7 @@ func TestPersistTerminalOnExit_ShutdownDoesNotClobberRealExitCode(t *testing.T) 
 
 	row, err := svc.Queries.GetTerminal(ctx, "term-race")
 	require.NoError(t, err)
-	assert.Contains(t, string(row.Screen), "[Terminal process exited (42) - Press Enter to restart]", "exit handler's notice text must survive")
+	assert.Contains(t, string(row.Screen), "[Terminal process exited (42) - Press Enter to restart or Ctrl+D to close]", "exit handler's notice text must survive")
 	assert.NotContains(t, string(row.Screen), "Worker disconnected",
 		"Shutdown must not append the worker-disconnected notice when the exit handler already finished")
 }
@@ -479,7 +479,7 @@ func TestPersistTerminalOnExitSavesObservedNegativeStatus(t *testing.T) {
 
 	row, err := svc.Queries.GetTerminal(t.Context(), terminalID)
 	require.NoError(t, err)
-	assert.Contains(t, string(row.Screen), "[Terminal process exited (-1) - Press Enter to restart]", "an observed negative status must still render its exit notice")
+	assert.Contains(t, string(row.Screen), "[Terminal process exited (-1) - Press Enter to restart or Ctrl+D to close]", "an observed negative status must still render its exit notice")
 	assert.Equal(t, "latest title", row.Title, "the latest snapshot must not be skipped")
 }
 
@@ -496,7 +496,7 @@ func TestPersistTerminalDisconnectedKeepsItsOwnNotice(t *testing.T) {
 
 	row, err := svc.Queries.GetTerminal(t.Context(), terminalID)
 	require.NoError(t, err)
-	assert.Equal(t, 1, strings.Count(string(row.Screen), "Worker disconnected - Press Enter to restart"))
+	assert.Equal(t, 1, strings.Count(string(row.Screen), "Worker disconnected - Press Enter to restart or Ctrl+D to close"))
 	assert.NotContains(t, string(row.Screen), "Terminal process exited (-1)")
 	assert.False(t, svc.persistTerminalDisconnected("missing-terminal"))
 }
@@ -513,10 +513,10 @@ func TestFormatTerminalExitedNotice(t *testing.T) {
 		code int
 		want string
 	}{
-		{name: "zero", code: 0, want: "[Terminal process exited (0) - Press Enter to restart]"},
-		{name: "positive", code: 255, want: "[Terminal process exited (255) - Press Enter to restart]"},
-		{name: "negative non-sentinel", code: -2, want: "[Terminal process exited (-2) - Press Enter to restart]"},
-		{name: "negative one", code: -1, want: "[Terminal process exited (-1) - Press Enter to restart]"},
+		{name: "zero", code: 0, want: "[Terminal process exited (0) - Press Enter to restart or Ctrl+D to close]"},
+		{name: "positive", code: 255, want: "[Terminal process exited (255) - Press Enter to restart or Ctrl+D to close]"},
+		{name: "negative non-sentinel", code: -2, want: "[Terminal process exited (-2) - Press Enter to restart or Ctrl+D to close]"},
+		{name: "negative one", code: -1, want: "[Terminal process exited (-1) - Press Enter to restart or Ctrl+D to close]"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -530,6 +530,51 @@ func TestFormatTerminalExitedNotice(t *testing.T) {
 			assert.True(t, strings.HasSuffix(got, "\r\n"))
 		})
 	}
+}
+
+func TestPersistTerminalOnExit_ResetsStickyModes(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	svc, _, _ := setupTestService(t)
+	startTestTerminal(t, svc, ctx, "term-tui-exit")
+	testutil.FreezeTerminalOutput(t, svc.Terminals, "term-tui-exit")
+	require.True(t, svc.Terminals.AppendOutput("term-tui-exit", []byte("before\r\n\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[>1u")))
+
+	require.True(t, svc.persistTerminalOnExit("term-tui-exit", -1))
+
+	row, err := svc.Queries.GetTerminal(ctx, "term-tui-exit")
+	require.NoError(t, err)
+	screen := string(row.Screen)
+	resetIdx := strings.Index(screen, "\x1b[?1049l\x1b[?9;1000;1002;1003;1004;1006;1015;1016;2004;2026l\x1b[!p\x1b[<99u")
+	noticeIdx := strings.Index(screen, "[Terminal process exited (-1) - Press Enter to restart or Ctrl+D to close]")
+	require.GreaterOrEqual(t, resetIdx, 0, "persisted screen must include the mode reset sequence")
+	require.Greater(t, noticeIdx, resetIdx, "mode reset must precede the exit notice")
+
+	liveSnap, ok := svc.Terminals.SnapshotTerminal("term-tui-exit")
+	require.True(t, ok)
+	assert.False(t, strings.HasPrefix(string(liveSnap.Screen), "\x1b[?1049h"), "live mode tracker must no longer emit alt-screen prefix")
+	assert.False(t, strings.HasPrefix(string(liveSnap.Screen), "\x1b[?1000h"), "live mode tracker must no longer emit mouse prefix")
+}
+
+func TestPersistTerminalDisconnected_ResetsStickyModes(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	svc, _, _ := setupTestService(t)
+	startTestTerminal(t, svc, ctx, "term-tui-disconnect")
+	testutil.FreezeTerminalOutput(t, svc.Terminals, "term-tui-disconnect")
+	require.True(t, svc.Terminals.AppendOutput("term-tui-disconnect", []byte("before\r\n\x1b[?1000h\x1b[?1006h\x1b[>1u")))
+
+	require.True(t, svc.persistTerminalDisconnected("term-tui-disconnect"))
+
+	row, err := svc.Queries.GetTerminal(ctx, "term-tui-disconnect")
+	require.NoError(t, err)
+	screen := string(row.Screen)
+	resetIdx := strings.Index(screen, "\x1b[?1047l\x1b[?9;1000;1002;1003;1004;1006;1015;1016;2004;2026l\x1b[!p\x1b[<99u")
+	noticeIdx := strings.Index(screen, "[Worker disconnected - Press Enter to restart or Ctrl+D to close]")
+	require.GreaterOrEqual(t, resetIdx, 0, "disconnect snapshot must emit normal-screen mode reset")
+	require.Greater(t, noticeIdx, resetIdx, "mode reset must precede the disconnect notice")
 }
 
 // TestRestartTerminal_StartupInProgress: a RestartTerminal that lands

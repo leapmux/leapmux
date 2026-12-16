@@ -435,7 +435,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	// stream is torn down, not merely before client.Stop(): Client.Connect
 	// unregisters every watcher via channelMgr.CloseAll() as it unwinds,
 	// so a Shutdown deferred behind ConnectWithReconnect broadcasts the
-	// "[Worker disconnected - Press Enter to restart]" notice to an empty
+	// "[Worker disconnected - Press Enter to restart or Ctrl+D to close]" notice to an empty
 	// registry and only reaches the database. The sync.Once lets all exit paths
 	// (ctx, a deregistration, the deferred fallback) converge on one invocation.
 	var shutdownOnce sync.Once

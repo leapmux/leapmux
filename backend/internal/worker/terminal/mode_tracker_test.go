@@ -637,3 +637,93 @@ func TestModeTracker_OtherCSIFinalPIsNoReset(t *testing.T) {
 		assert.True(t, tr.bracketedPaste, "%q", seq)
 	}
 }
+
+func TestModeTracker_ModeResetSequenceClearsAllTrackedModes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("alt screen active uses 1049l", func(t *testing.T) {
+		t.Parallel()
+		tr := &modeTracker{}
+		feedString(tr, everyModeSet)
+		seq := tr.modeResetSequence()
+		assert.True(t, strings.HasPrefix(string(seq), "\x1b[?1049l"))
+		assert.Contains(t, string(seq), "\x1b[!p")
+		assert.Contains(t, string(seq), "\x1b[<99u")
+
+		tr.feed(seq)
+		titleOnly := &modeTracker{title: []byte("build")}
+		assert.Equal(t, string(titleOnly.snapshotPrefix()), string(tr.snapshotPrefix()),
+			"modeResetSequence must clear every sticky mode while preserving the title")
+		assert.False(t, tr.altScreen)
+		assert.Equal(t, mouseTrackOff, tr.mouseTrack)
+		assert.Equal(t, mouseEncOff, tr.mouseEncoding)
+		assert.False(t, tr.bracketedPaste)
+		assert.False(t, tr.appCursorKeys)
+		assert.False(t, tr.cursorHidden)
+		assert.False(t, tr.autoWrapOff)
+	})
+
+	t.Run("normal screen active uses 1047l", func(t *testing.T) {
+		t.Parallel()
+		tr := &modeTracker{}
+		feedString(tr, "\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?25l")
+		seq := tr.modeResetSequence()
+		assert.True(t, strings.HasPrefix(string(seq), "\x1b[?1047l"),
+			"normal screen must not emit 1049l, which restores a stale saved cursor")
+
+		tr.feed(seq)
+		assert.Nil(t, tr.snapshotPrefix())
+		assert.Equal(t, mouseTrackOff, tr.mouseTrack)
+		assert.Equal(t, mouseEncOff, tr.mouseEncoding)
+		assert.False(t, tr.bracketedPaste)
+		assert.False(t, tr.cursorHidden)
+	})
+}
+
+func TestScreenBuffer_ResetModesAndDeliver(t *testing.T) {
+	t.Parallel()
+
+	sb := NewScreenBuffer()
+	owner := sb.beginGeometry(80, 24, nil)
+	sb.WriteAndDeliver(owner, []byte("start\r\n"+everyModeSet), nil)
+
+	var delivered []Output
+	notice := []byte("\r\n[done]\r\n")
+	written := sb.ResetModesAndDeliver(owner, notice, func(out Output) {
+		delivered = append(delivered, out)
+	})
+
+	require.Len(t, delivered, 1)
+	assert.Equal(t, written, delivered[0].Data)
+	assert.True(t, strings.HasPrefix(string(written), "\x1b[?1049l"))
+	assert.True(t, strings.HasSuffix(string(written), string(notice)))
+	assert.False(t, sb.InputModes().ApplicationCursorKeys)
+	assert.False(t, sb.InputModes().BracketedPaste)
+
+	snap, _ := sb.Snapshot()
+	assert.True(t, strings.HasPrefix(string(snap), "\x1b]0;build\astart\r\n"),
+		"snapshot prefix must keep only the title and not re-enable alt screen or mouse tracking")
+
+	// Empty suffix still emits the reset sequence on its own (used by RestartTerminal).
+	delivered = delivered[:0]
+	resetOnly := sb.ResetModesAndDeliver(owner, nil, func(out Output) {
+		delivered = append(delivered, out)
+	})
+	require.Len(t, delivered, 1)
+	assert.Equal(t, DefaultModeResetSequence(), resetOnly)
+	assert.Equal(t, resetOnly, delivered[0].Data)
+
+	// Stale owner must write and deliver nothing.
+	delivered = delivered[:0]
+	stale := sb.ResetModesAndDeliver(owner+99, []byte("ignored"), func(out Output) {
+		delivered = append(delivered, out)
+	})
+	assert.Nil(t, stale)
+	assert.Empty(t, delivered)
+
+	// Manager returns (nil, false) for an unknown terminal id.
+	m := NewManager()
+	got, ok := m.ResetModesAndAppendOutput("unknown-id", []byte("notice"))
+	assert.False(t, ok)
+	assert.Nil(t, got)
+}

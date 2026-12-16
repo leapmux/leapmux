@@ -1688,7 +1688,8 @@ func terminalProgressState(state terminal.ProgressState) leapmuxv1.TerminalProgr
 }
 
 // makeTerminalExitFn builds the ExitHandler that runs when the shell
-// process exits: append the "Press Enter to restart" notice, persist
+// process exits: append the exit notice ("Press Enter to restart or Ctrl+D to
+// close"), persist
 // the final screen + metadata to the DB so a worker restart still finds
 // an exited row, and broadcast TerminalClosed. Does not set closed_at —
 // only explicit user close does that. Clears the bell-coalesce timer so a

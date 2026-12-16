@@ -10,7 +10,7 @@ import { stubDocumentFonts } from '~/test-support/documentFonts'
 import { stubMatchMedia } from '~/test-support/matchMediaStub'
 import { TEST_USER_ID } from '~/test-support/testAccount'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from './browserStorage'
-import { applyTerminalData, attachWebgl, createTerminalInstance, detachWebgl, getTerminalRendererPreference, getTerminalThemePreference, loadTerminalFonts, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalRendererPreference, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, terminalThemeFor } from './terminal'
+import { applyTerminalData, attachWebgl, createTerminalInstance, detachWebgl, getTerminalRendererPreference, getTerminalThemePreference, loadTerminalFonts, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalRendererPreference, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, shouldTerminalHandleKeyEvent, terminalThemeFor } from './terminal'
 
 // The clipboard is mocked for the whole file, because the only thing here that
 // reaches it is copy-on-select, and its contract is the ARGUMENTS it passes.
@@ -419,7 +419,7 @@ describe('applyTerminalData delta overlap', () => {
     const { instance } = recordingInstance()
     try {
       const encode = (value: string) => new TextEncoder().encode(value)
-      const screen = encode('output\r\n[Worker disconnected - Press Enter to restart]\r\n')
+      const screen = encode('output\r\n[Worker disconnected - Press Enter to restart or Ctrl+D to close]\r\n')
       const earlier = vi.fn(() => [instance.suppressInput, instance.lastParsedOffset])
       const prior = { data: screen, endOffset: screen.length, onParsed: earlier }
       applyTerminalData(instance, kind === 'delta'
@@ -436,7 +436,7 @@ describe('applyTerminalData delta overlap', () => {
       await new Promise<void>(resolve => instance.terminal.write('', resolve))
       const buffer = instance.terminal.buffer.active
       const lines = Array.from({ length: buffer.length }, (_, index) => buffer.getLine(index)?.translateToString(true))
-      expect(lines.filter(Boolean)).toEqual(['output', '[Worker disconnected - Press Enter to restart]', 'next'])
+      expect(lines.filter(Boolean)).toEqual(['output', '[Worker disconnected - Press Enter to restart or Ctrl+D to close]', 'next'])
       // The previous screen still owns its parsed offset until the queued reset runs.
       expect(earlier).toHaveReturnedWith([true, screen.length])
       expect(instance.suppressInput).toBe(false)
@@ -1262,5 +1262,162 @@ describe('createTerminalInstance link handling', () => {
     await flush()
 
     expect(openExternalUrl).not.toHaveBeenCalled()
+  })
+
+  it('clears sticky alt-screen, mouse, bracketed-paste, and Kitty keyboard modes without erasing normal scrollback', async () => {
+    const instance = createTerminalInstance()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    try {
+      instance.terminal.open(host)
+      const writeSync = (text: string) => new Promise<void>(resolve => instance.terminal.write(text, resolve))
+
+      // Simulate a TUI that prints normal-buffer output, enters alt screen,
+      // and enables mouse tracking, SGR encoding, bracketed paste, and Kitty keyboard.
+      await writeSync('normal-before\r\n\x1B[?1049h\x1B[?1000h\x1B[?1006h\x1B[?2004h\x1B[>1u')
+      expect(instance.terminal.buffer.active.type).toBe('alternate')
+      expect(instance.terminal.modes.mouseTrackingMode).toBe('vt200')
+      expect(instance.terminal.modes.bracketedPasteMode).toBe(true)
+
+      // Apply the exact backend non-destructive mode reset sequence.
+      await writeSync('\x1B[?1049l\x1B[?9;1000;1002;1003;1004;1006;1015;1016;2004;2026l\x1B[!p\x1B[<99u\r\n[Terminal process exited (0) - Press Enter to restart or Ctrl+D to close]\r\n')
+
+      expect(instance.terminal.buffer.active.type).toBe('normal')
+      expect(instance.terminal.modes.mouseTrackingMode).toBe('none')
+      expect(instance.terminal.modes.bracketedPasteMode).toBe(false)
+
+      // Verify Kitty keyboard protocol was cleared: Ctrl+D emits legacy 0x04, not CSI 100;5 u.
+      const emitted: string[] = []
+      instance.terminal.onData(data => emitted.push(data))
+      instance.terminal.textarea!.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'd',
+        code: 'KeyD',
+        keyCode: 68,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }))
+      expect(emitted).toEqual(['\x04'])
+
+      // Normal-buffer scrollback before the TUI and the exit notice both survive.
+      const buffer = instance.terminal.buffer.active
+      const text = Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)?.translateToString(true) ?? '').join('\n')
+      expect(text).toContain('normal-before')
+      expect(text).toContain('[Terminal process exited (0) - Press Enter to restart or Ctrl+D to close]')
+    }
+    finally {
+      instance.dispose()
+      host.remove()
+    }
+  })
+
+  it('prevents Kitty keyboard mode from swallowing macOS Cmd+C/Cmd+V while still encoding Ctrl+C', async () => {
+    const instance = createTerminalInstance()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    try {
+      instance.terminal.open(host)
+      instance.terminal.attachCustomKeyEventHandler(e => shouldTerminalHandleKeyEvent(e, instance, true))
+      await new Promise<void>(resolve => instance.terminal.write('\x1B[>1u', resolve))
+
+      const emitted: string[] = []
+      instance.terminal.onData(data => emitted.push(data))
+      const textarea = instance.terminal.textarea!
+
+      const cmdC = new KeyboardEvent('keydown', {
+        key: 'c',
+        code: 'KeyC',
+        keyCode: 67,
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+      textarea.dispatchEvent(cmdC)
+      expect(cmdC.defaultPrevented).toBe(false)
+
+      const cmdV = new KeyboardEvent('keydown', {
+        key: 'v',
+        code: 'KeyV',
+        keyCode: 86,
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+      textarea.dispatchEvent(cmdV)
+      expect(cmdV.defaultPrevented).toBe(false)
+      expect(emitted).toEqual([])
+
+      // Ctrl+C must still be encoded by Kitty keyboard protocol for the TUI.
+      const ctrlC = new KeyboardEvent('keydown', {
+        key: 'c',
+        code: 'KeyC',
+        keyCode: 67,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+      textarea.dispatchEvent(ctrlC)
+      expect(ctrlC.defaultPrevented).toBe(true)
+      expect(emitted).toEqual(['\x1B[99;5u'])
+    }
+    finally {
+      instance.dispose()
+      host.remove()
+    }
+  })
+
+  it('prevents Kitty keyboard mode from swallowing Linux/Windows Ctrl+Shift+V', async () => {
+    const instance = createTerminalInstance()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    try {
+      instance.terminal.open(host)
+      instance.terminal.attachCustomKeyEventHandler(e => shouldTerminalHandleKeyEvent(e, instance, false))
+      await new Promise<void>(resolve => instance.terminal.write('\x1B[>1u', resolve))
+
+      const emitted: string[] = []
+      instance.terminal.onData(data => emitted.push(data))
+      const ctrlShiftV = new KeyboardEvent('keydown', {
+        key: 'V',
+        code: 'KeyV',
+        keyCode: 86,
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+      instance.terminal.textarea!.dispatchEvent(ctrlShiftV)
+      expect(ctrlShiftV.defaultPrevented).toBe(false)
+      expect(emitted).toEqual([])
+    }
+    finally {
+      instance.dispose()
+      host.remove()
+    }
+  })
+
+  it('keeps the cursor at the bottom when resetting modes on the normal screen after DECSC', async () => {
+    const instance = createTerminalInstance()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    try {
+      instance.terminal.open(host)
+      const writeSync = (text: string) => new Promise<void>(resolve => instance.terminal.write(text, resolve))
+
+      // Save cursor at row 0 via DECSC, then print two lines and enable mouse + Kitty mode
+      // WITHOUT entering alt screen. The normal-screen reset (1047l, not 1049l) must not
+      // restore the saved cursor and overwrite line 0 with the exit notice.
+      await writeSync('\x1B7line-one\r\nline-two\x1B[?1000h\x1B[?1006h\x1B[>1u')
+      await writeSync('\x1B[?1047l\x1B[?9;1000;1002;1003;1004;1006;1015;1016;2004;2026l\x1B[!p\x1B[<99u\r\n[exit]\r\n')
+
+      const buffer = instance.terminal.buffer.active
+      const lines = Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)?.translateToString(true) ?? '').filter(Boolean)
+      expect(lines).toEqual(['line-one', 'line-two', '[exit]'])
+      expect(instance.terminal.modes.mouseTrackingMode).toBe('none')
+    }
+    finally {
+      instance.dispose()
+      host.remove()
+    }
   })
 })

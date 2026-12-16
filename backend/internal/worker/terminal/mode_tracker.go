@@ -662,6 +662,38 @@ func (t *modeTracker) snapshotPrefix() []byte {
 	return out
 }
 
+// modeResetBody clears sticky interactive modes without erasing the screen or
+// scrollback buffer:
+//   - DEC private modes 9, 1000, 1002, 1003 (mouse tracking)
+//   - DEC private modes 1004 (focus reporting), 1006, 1015, 1016 (mouse encoding)
+//   - DEC private modes 2004 (bracketed paste), 2026 (synchronized output)
+//   - DECSTR (CSI ! p) resets cursor visibility, scroll margins, SGR attributes,
+//     charsets, origin mode, autowrap, app cursor/keypad keys, color scheme
+//     updates, win32 input mode, and xterm.js's main and alt Kitty keyboard stacks.
+//   - CSI < 99 u pops any remaining Kitty keyboard entries in external terminals
+//     attached via `leapmux terminal attach` whose DECSTR does not clear the stack.
+const modeResetBody = "\x1b[?9;1000;1002;1003;1004;1006;1015;1016;2004;2026l\x1b[!p\x1b[<99u"
+
+// DefaultModeResetSequence returns a non-destructive escape sequence that
+// restores default interactive terminal modes when no live screen buffer state
+// is available. It uses CSI ? 1047 l rather than 1049 l so a terminal already
+// on the normal buffer never jumps the cursor to a stale saved position.
+func DefaultModeResetSequence() []byte {
+	return []byte("\x1b[?1047l" + modeResetBody)
+}
+
+// modeResetSequence returns a non-destructive escape sequence that restores
+// default interactive modes for this tracker's state without clearing the
+// screen or scrollback. When altScreen is active it uses CSI ? 1049 l so the
+// normal buffer's saved cursor restores; otherwise it uses CSI ? 1047 l so the
+// cursor stays where it is on the normal buffer.
+func (t *modeTracker) modeResetSequence() []byte {
+	if t.altScreen {
+		return []byte("\x1b[?1049l" + modeResetBody)
+	}
+	return DefaultModeResetSequence()
+}
+
 // isDefault reports whether every tracked field equals its zero/default
 // value. Used to short-circuit snapshotPrefix to a nil return.
 func (t *modeTracker) isDefault() bool {

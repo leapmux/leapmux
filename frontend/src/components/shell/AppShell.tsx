@@ -25,7 +25,7 @@ import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
-import type { ArtifactViewMode, FileOpenSource, Tab, TabItemOps } from '~/stores/tab.types'
+import type { ArtifactViewMode, FileOpenSource, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
@@ -1353,6 +1353,10 @@ export const AppShell: Component = () => {
     releaseAgentComposerActionState: agentComposerActionStates.releaseAgent,
   })
 
+  // Late-bound so Ctrl+D on an exited terminal routes through tabOps.handleTabClose
+  // (preserving worktree confirmation, focus migration, undo toast, and offline handling).
+  let closeExitedTerminalTab: ((tab: TerminalTab) => Promise<boolean>) | undefined
+
   // Terminal operations hook
   const termOps = useTerminalOperations({
     creation,
@@ -1367,6 +1371,7 @@ export const AppShell: Component = () => {
     setNewShellLoading,
     isQuakeTerminal: terminalId => quakeStore.isQuakeTerminal(terminalId),
     isWorkerStreamOnline: workerOnline.isOnline,
+    onCloseExitedTab: tab => closeExitedTerminalTab?.(tab),
   })
   resendUnsentSizesRef = termOps.resendUnsentSizes
 
@@ -1421,6 +1426,7 @@ export const AppShell: Component = () => {
     },
     onFocusExistingTab: () => archivedPreviewDialog.close(),
   })
+  closeExitedTerminalTab = tab => tabOps.handleTabClose(tab)
 
   /**
    * Focus the composer, unless a tab rename is open.
