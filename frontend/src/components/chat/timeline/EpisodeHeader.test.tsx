@@ -356,9 +356,12 @@ describe('EpisodeHeader', () => {
       multi.unmount()
 
       const single = renderEpisodeHeader({
-        promptLabel: 'Single **line** prompt',
+        promptLabel: 'Single **line** prompt with `code`',
       })
       const singleLabel = single.getByTestId('chat-episode-header-label')
+      expect(singleLabel.textContent).toBe('Single line prompt with code')
+      expect(singleLabel.querySelector('strong')?.textContent).toBe('line')
+      expect(singleLabel.querySelector('code')?.textContent).toBe('code')
       stubFitting(singleLabel)
       expect(hoverForTooltip(singleLabel)).toBeNull()
       unhoverTooltip(singleLabel)

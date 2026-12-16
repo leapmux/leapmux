@@ -1378,7 +1378,7 @@ describe('AgentInputQueue message preview tooltip', () => {
       items: [
         item('short', { text: 'Short follow-up' }),
         item('long', { text: longSingleLine }),
-        item('multi', { text: 'First line\n\nSecond **line**\n\n- Third item' }),
+        item('multi', { text: 'First `line`\n\nSecond **line**\n\n- Third item' }),
         item('att', { text: '' }),
       ],
     })
@@ -1389,6 +1389,7 @@ describe('AgentInputQueue message preview tooltip', () => {
     unhoverTooltip(shortLabel)
 
     const longLabel = screen.getByTestId('queued-input-preview-long')
+    expect(longLabel.querySelector('strong')?.textContent).toBe(`${'x'.repeat(198)}…`)
     stubClipped(longLabel)
     const longTooltip = hoverForTooltip(longLabel)
     expect(longTooltip).not.toBeNull()
@@ -1398,6 +1399,7 @@ describe('AgentInputQueue message preview tooltip', () => {
 
     const multiLabel = screen.getByTestId('queued-input-preview-multi')
     expect(multiLabel.textContent).toBe('First line')
+    expect(multiLabel.querySelector('code')?.textContent).toBe('line')
     stubFitting(multiLabel)
     const multiTooltip = hoverForTooltip(multiLabel)
     expect(multiTooltip).not.toBeNull()

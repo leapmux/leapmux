@@ -1,12 +1,13 @@
 import type { JSX } from 'solid-js'
+import type { InlinePreviewNode } from '~/lib/inlineMarkdownPreview'
 import { createMemo } from 'solid-js'
 import { Tooltip } from '~/components/common/Tooltip'
+import { extractFirstLineInlineMarkdown } from '~/lib/inlineMarkdownPreview'
 import { truncatePreview } from '~/lib/textTruncate'
 import { clippedText } from '~/styles/shared.css'
 import * as styles from './ClippedMarkdownPreview.css'
 import { MarkdownLocalLinkProvider } from './markdownLocalLinks'
 import { MarkdownText } from './MarkdownText'
-import { firstNonEmptyLine } from './rendererUtils'
 
 export interface ClippedMarkdownPreviewProps {
   /**
@@ -25,13 +26,35 @@ export interface ClippedMarkdownPreviewProps {
   testId?: string | undefined
 }
 
+function renderInlineNode(node: InlinePreviewNode): JSX.Element {
+  switch (node.kind) {
+    case 'text':
+      return node.value
+    case 'code':
+      return <code>{node.value}</code>
+    case 'strong':
+      return <strong>{renderInlineNodes(node.children)}</strong>
+    case 'em':
+      return <em>{renderInlineNodes(node.children)}</em>
+    case 'del':
+      return <del>{renderInlineNodes(node.children)}</del>
+  }
+}
+
+function renderInlineNodes(nodes: readonly InlinePreviewNode[]): JSX.Element {
+  return nodes.map(renderInlineNode)
+}
+
 /**
- * Single-line ellipsized label backed by a lazy multi-line Markdown tooltip.
+ * Single-line ellipsized inline Markdown label backed by a lazy multi-line
+ * Markdown tooltip.
  *
- * Shows the first non-empty line in the row. When the preview holds additional
- * lines beyond that first line, the tooltip always appears on hover so hidden
- * lines remain reachable even when line 1 fits horizontally; otherwise it
- * appears only when the single-line label is visually clipped.
+ * Renders the first non-empty line synchronously as safe phrasing JSX
+ * (`<strong>`, `<em>`, `<del>`, `<code>`, and text — never block elements or
+ * interactive links) so it stays valid inside `<button>` controls and draggable
+ * rows with zero worker flicker. When the preview holds content beyond that
+ * first line, the tooltip always appears on hover; otherwise it appears only
+ * when the single-line label is visually clipped.
  *
  * Sole owner of `clippedText` on its label span, matching `ClippedText`.
  */
@@ -46,16 +69,13 @@ export function ClippedMarkdownPreview(props: ClippedMarkdownPreviewProps): JSX.
     return trimmed || undefined
   })
 
-  const displayText = createMemo(() => firstNonEmptyLine(preview()) ?? props.fallback)
+  const firstLine = createMemo(() => extractFirstLineInlineMarkdown(preview()))
 
-  const hasHiddenLines = createMemo(() => {
-    const p = preview()
-    return p !== undefined && p !== displayText()
-  })
+  const hasHiddenContent = createMemo(() => firstLine()?.hasMore === true)
 
   const spanClass = () => (props.class
-    ? `${clippedText} ${props.class}`
-    : clippedText)
+    ? `${clippedText} ${styles.inlineLabel} ${props.class}`
+    : `${clippedText} ${styles.inlineLabel}`)
 
   const renderMarkdownTooltip = (): JSX.Element => {
     const markdown = preview()
@@ -72,18 +92,20 @@ export function ClippedMarkdownPreview(props: ClippedMarkdownPreviewProps): JSX.
 
   return (
     <Tooltip
-      text={preview() === undefined
-        ? displayText()
+      text={firstLine() === null
+        ? props.fallback
         : undefined}
-      contentFactory={preview() !== undefined
+      contentFactory={firstLine() !== null
         ? renderMarkdownTooltip
         : undefined}
-      showWhen={hasHiddenLines()
+      showWhen={hasHiddenContent()
         ? 'always'
         : 'clipped'}
     >
       <span class={spanClass()} data-testid={props.testId}>
-        {displayText()}
+        {firstLine() !== null
+          ? renderInlineNodes(firstLine()!.nodes)
+          : props.fallback}
       </span>
     </Tooltip>
   )

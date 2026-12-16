@@ -729,9 +729,13 @@ function buildDetailsNode(
     ? { start: startPoint, end: endPoint }
     : undefined
 
-  const children = summaryNode
-    ? [summaryNode, ...bodyChildren]
-    : bodyChildren
+  // Synthesize the HTML default "Details" summary when none was supplied so
+  // every Markdown disclosure card renders with consistent styling instead of
+  // an unstyleable UA shadow-DOM summary.
+  const effectiveSummary = summaryNode ?? makeDetailsSummaryNode([
+    { type: 'text', value: 'Details' },
+  ])
+  const children = [effectiveSummary, ...bodyChildren]
   return makeDetailsNode(frame.openToken.open === true, children, detailsPos)
 }
 

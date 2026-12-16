@@ -350,10 +350,25 @@ globalStyle(markdownDetails, {
 })
 
 globalStyle(`${markdownDetails} > summary`, {
-  padding: 'var(--space-2) var(--space-3)',
+  display: 'block',
+  position: 'relative',
+  paddingBlock: 'var(--space-2)',
+  paddingInlineStart: 'var(--space-3)',
+  paddingInlineEnd: 'calc(var(--space-3) + 1.5em)',
   fontWeight: 'var(--font-medium)',
   color: 'var(--foreground)',
   cursor: 'pointer',
+})
+
+globalStyle(`${markdownDetails} > summary::after`, {
+  position: 'absolute',
+  insetInlineEnd: 'var(--space-3)',
+  top: '50%',
+  transform: 'translateY(-50%)',
+})
+
+globalStyle(`${markdownDetails}[open] > summary::after`, {
+  transform: 'translateY(-50%) rotate(180deg)',
 })
 
 globalStyle(`${markdownDetails} > summary:hover`, {

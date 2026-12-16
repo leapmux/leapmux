@@ -1352,7 +1352,7 @@ describe('<details> and <summary> rendering', () => {
 
       const noSummary = render('<details>\n\nBody only\n\n</details>')
       expect(noSummary, name).toContain(`<details ${MARKDOWN_DETAILS_ATTRIBUTE}="0">`)
-      expect(noSummary, name).not.toContain('<summary>')
+      expect(noSummary, name).toContain('<summary>Details</summary>')
       expect(noSummary, name).toContain('<p>Body only</p>')
     }
   })
@@ -1504,10 +1504,10 @@ describe('<details> and <summary> rendering', () => {
     expect(malformed).not.toContain('<details')
     expect(malformed).toContain('&#x3C;details attr="unterminated>Body&#x3C;/details>')
 
-    // Unclosed `<summary>` stays literal text in the body; a second `<summary>` stays literal text.
+    // Unclosed `<summary>` stays literal text in the body while `<details>` gets the default summary; a second `<summary>` stays literal text.
     const unclosedSummary = expectHtmlDoc(renderPlainOrSource('<details>\n<summary>No close\n\nBody\n</details>'))
     expect(unclosedSummary).toContain(`<details ${MARKDOWN_DETAILS_ATTRIBUTE}="0">`)
-    expect(unclosedSummary).not.toContain('<summary>')
+    expect(unclosedSummary).toContain('<summary>Details</summary>')
     expect(unclosedSummary).toContain('&#x3C;summary>No close')
     expect(unclosedSummary).toContain('<p>Body</p>')
 

@@ -20,17 +20,22 @@ describe('ClippedMarkdownPreview', () => {
     vi.restoreAllMocks()
   })
 
-  it('suppresses the tooltip for a fitting single-line message and shows rendered Markdown when clipped', async () => {
+  it('renders inline Markdown on line 1, suppresses tooltip when fitting, and opens Markdown tooltip when clipped', async () => {
     const view = render(() => (
       <ClippedMarkdownPreview
-        text="Check **auth** and `tokens`"
+        text="Check **auth**, *retry*, ~~old~~, and `tokens`"
         truncate
         fallback="Empty"
         testId="preview-label"
       />
     ))
     const label = view.getByTestId('preview-label')
-    expect(label.textContent).toBe('Check **auth** and `tokens`')
+    expect(label.textContent).toBe('Check auth, retry, old, and tokens')
+    expect(label.querySelector('strong')?.textContent).toBe('auth')
+    expect(label.querySelector('em')?.textContent).toBe('retry')
+    expect(label.querySelector('del')?.textContent).toBe('old')
+    expect(label.querySelector('code')?.textContent).toBe('tokens')
+    expect(label.querySelector('a, p, div')).toBeNull()
 
     stubFitting(label)
     expect(hoverForTooltip(label)).toBeNull()
@@ -86,8 +91,8 @@ describe('ClippedMarkdownPreview', () => {
     view.unmount()
   })
 
-  it('renders fallback text with a clipped plain-text tooltip when text is absent or blank', () => {
-    for (const text of [undefined, '   \n  ']) {
+  it('renders fallback text with a clipped plain-text tooltip when text is absent, blank, or rule-only', () => {
+    for (const text of [undefined, '   \n  ', '---']) {
       const view = render(() => (
         <ClippedMarkdownPreview text={text} truncate fallback="(attachments only)" testId="preview-label" />
       ))
@@ -126,6 +131,8 @@ describe('ClippedMarkdownPreview', () => {
       </MarkdownLocalLinkProvider>
     ))
     const label = view.getByTestId('preview-label')
+    expect(label.textContent).toBe('Inspect app.ts')
+    expect(label.querySelector('a')).toBeNull()
     stubFitting(label)
     const tooltip = hoverForTooltip(label)
     expect(tooltip).not.toBeNull()

@@ -1,12 +1,29 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { markdownContent } from './markdownEditor/markdownContent.css'
 
-/** Cap tooltip previews to five lines so bullet-heavy messages stay compact. */
-const TOOLTIP_MAX_LINES = 5
+/**
+ * Inline single-line Markdown label styling so compact `<code>` chips fit
+ * cleanly inside a 24px header or queue row without changing line height.
+ */
+export const inlineLabel = style({})
+
+globalStyle(`${inlineLabel} code`, {
+  padding: '0 0.25em',
+  fontSize: '0.9em',
+  borderRadius: 'var(--radius-small)',
+  backgroundColor: 'var(--muted)',
+  fontFamily: 'var(--font-mono)',
+})
+
+/**
+ * Safety cap on tooltip height: `truncatePreview` already limits content to
+ * 200 graphemes, so ordinary 3–5 line previews render cleanly with their
+ * trailing ellipsis while pathological short-bullet lists stay capped.
+ */
 const TOOLTIP_LINE_HEIGHT = 1.5
 
 export const tooltipBody = style({
-  maxHeight: `calc(${TOOLTIP_LINE_HEIGHT}em * ${TOOLTIP_MAX_LINES})`,
+  maxHeight: 'min(35vh, 14rem)',
   overflow: 'hidden',
   lineHeight: TOOLTIP_LINE_HEIGHT,
 })
