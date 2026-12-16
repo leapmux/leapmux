@@ -57,10 +57,17 @@ describe('showInfoToast', () => {
     showInfoToast('The browser refused to copy the selection without a click.', { label: 'Copy', run })
 
     const mounted = shown[0]!.el
-    expect(mounted.querySelector('.toast-message')?.firstChild?.textContent).toBe('The browser refused to copy the selection without a click.')
+    expect(mounted.querySelector('.toast-message')?.textContent).toBe('The browser refused to copy the selection without a click.')
+    const actions = mounted.querySelector<HTMLElement>(':scope > .toast-actions')
+    expect(actions).not.toBeNull()
+    expect(actions?.style.gridColumn).toBe('1 / -1')
+    expect(actions?.style.display).toBe('flex')
+    expect(actions?.style.justifyContent).toBe('flex-end')
     const button = mounted.querySelector<HTMLButtonElement>('.toast-actions > [data-toast-action]')
     expect(button?.textContent).toBe('Copy')
     expect(button?.type).toBe('button')
+    expect(button?.classList.contains('outline')).toBe(true)
+    expect(button?.classList.contains('small')).toBe(true)
     expect(run).not.toHaveBeenCalled()
 
     button!.click()
