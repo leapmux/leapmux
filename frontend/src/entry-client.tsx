@@ -4,6 +4,7 @@ import { showWarnToast } from '~/components/common/Toast'
 import { removeStaticBootSplash, setBootPhase } from '~/lib/bootSplashTheme'
 import { installIgnorableErrorSuppressor } from '~/lib/ignorableErrorEvents'
 import { installGlobalErrorSink } from '~/lib/installGlobalErrorSink'
+import { setPageTitle } from '~/lib/pageTitle'
 import { scheduleRenderPipelineWarmup } from '~/lib/renderPipelineWarmup'
 
 // This module executing IS the checklist's "Loading bundles" done: advance to
@@ -35,6 +36,10 @@ if (import.meta.env.DEV)
 // the toast and logs at warn level, so the sink deliberately does neither and
 // the fault is reported exactly once.
 installGlobalErrorSink({ report: showWarnToast })
+
+// Synchronize HTML title, CustomTitlebar, and the desktop window frame to the
+// runtime base title ("LeapMux Web" or "LeapMux Desktop") before any route mounts.
+setPageTitle('')
 
 mount(() => <StartClient />, document.getElementById('app')!)
 

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageGet, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { pageTitle, resetPageTitleForTests, setWorkspaceTitle } from '~/lib/pageTitle'
 import { applyTheme, DEFAULT_THEME_VALUE } from '~/lib/themeStore'
 import { TEST_USER_ID } from '~/test-support/testAccount'
 import { LauncherView } from './LauncherView'
@@ -59,7 +60,16 @@ describe('LauncherView', () => {
 
   afterEach(() => {
     localStorageClearForTests()
+    resetPageTitleForTests()
     applyTheme(DEFAULT_THEME_VALUE)
+  })
+
+  it('resets a stale workspace title to the base app title on mount', async () => {
+    setWorkspaceTitle('Old Workspace', 'Old Tab')
+    render(() => <LauncherView onConnected={() => {}} />)
+    expect(await screen.findByText('lease release failed')).toBeInTheDocument()
+    expect(pageTitle()).toBe('LeapMux Web')
+    expect(document.title).toBe('LeapMux Web')
   })
 
   it('surfaces a cleanup warning carried across committed navigation', async () => {

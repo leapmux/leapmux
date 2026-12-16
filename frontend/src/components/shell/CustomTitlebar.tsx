@@ -7,6 +7,7 @@ import { createSignal, onCleanup, Show } from 'solid-js'
 import { observeWindowMode, openWebInspector, quitApp, windowClose, windowExitFullscreen, windowMinimize, windowToggleMaximize } from '~/api/platformBridge'
 import { DropdownMenu, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { IconButton } from '~/components/common/IconButton'
+import { pageTitle } from '~/lib/pageTitle'
 import { getShortcutHintsText, shortcutHint } from '~/lib/shortcuts/display'
 import { getPlatform } from '~/lib/shortcuts/platform'
 import { isDesktopApp } from '~/lib/systemInfo'
@@ -137,8 +138,9 @@ export const CustomTitlebar: Component<CustomTitlebarProps> = (props) => {
           </button>
         </Show>
       </DropdownMenu>
-      <div class={styles.dragRegion} data-tauri-drag-region />
-      <div class={styles.titleText}>LeapMux Desktop</div>
+      <div class={styles.dragRegion} data-tauri-drag-region>
+        <div class={styles.titleText} data-testid="titlebar-title">{pageTitle()}</div>
+      </div>
 
       <Show when={props.variant !== 'minimal'}>
         <WorkspaceActions {...(props as WorkspaceCustomTitlebarProps)} />

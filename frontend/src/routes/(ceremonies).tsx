@@ -6,8 +6,9 @@ import { SignedOutOnly } from '~/components/common/SignedOutOnly'
 import { normalizeRoutePath } from '~/lib/postAuthNavigate'
 
 /**
- * How the `(ceremonies)` layout wraps one ceremony route: the signed-out gate
- * and the optional desktop slot, declared ON the route module it configures.
+ * How the `(ceremonies)` layout wraps one ceremony route: the signed-out gate,
+ * the page title, and the optional desktop slot, declared ON the route module
+ * it configures.
  *
  * `gate` picks what `SignedOutOnly` does with a signed-in arrival:
  *
@@ -24,6 +25,7 @@ import { normalizeRoutePath } from '~/lib/postAuthNavigate'
  */
 export interface CeremonyConfig {
   gate: 'redirect' | 'explain' | false
+  title: string
   inDesktop?: (isCurrentArrival: () => boolean) => JSX.Element
 }
 
@@ -93,7 +95,7 @@ export function ceremonyConfigFor(address: string): CeremonyConfig {
  *
  * This layout owns the `<HubPage>` wrapper every ceremony route needs — a new
  * route under the group renders through it by existing — and reads the route's
- * `ceremonyConfig` for the two decisions that differ per route. The gate wraps
+ * `ceremonyConfig` for the gate, page title, and optional desktop slot. The gate wraps
  * the PAGE and HubPage wraps the CONTENT, so `SignedOutOnly` still runs when
  * HubPage falls back to its desktop view; `login` passes `BrowserSignIn` as
  * that view, because the desktop app cannot use the Hub's own sign-in form.
@@ -107,7 +109,7 @@ export default function CeremonyLayout(props: { children?: JSX.Element }) {
   return (
     <Show keyed when={location.pathname}>
       {(pathname) => {
-        const { gate, inDesktop } = ceremonyConfigFor(pathname)
+        const { gate, title, inDesktop } = ceremonyConfigFor(pathname)
         // This owner survives the guard hiding a form that just signed in.
         // A different pathname ends this arrival. Query and fragment changes
         // stay on the same arrival and can update its destination.
@@ -117,7 +119,7 @@ export default function CeremonyLayout(props: { children?: JSX.Element }) {
         })
         const isCurrentArrival = () => mounted && location.pathname === pathname
         const page = () => (
-          <HubPage inDesktop={inDesktop && (() => inDesktop(isCurrentArrival))}>
+          <HubPage title={title} inDesktop={inDesktop && (() => inDesktop(isCurrentArrival))}>
             {props.children}
           </HubPage>
         )

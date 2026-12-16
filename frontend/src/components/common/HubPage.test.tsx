@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import { MemoryRouter, Route } from '@solidjs/router'
 import { cleanup, render, screen } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { pageTitle, resetPageTitleForTests, setPageTitle } from '~/lib/pageTitle'
 import { HubPage } from './HubPage'
 
 const ceremoniesInBrowser = vi.hoisted(() => vi.fn<() => boolean>())
@@ -43,6 +44,7 @@ describe('HubPage', () => {
   beforeEach(() => {
     ceremoniesInBrowser.mockReset()
     childConstructed.mockClear()
+    resetPageTitleForTests()
   })
 
   it('renders the children in a browser', () => {
@@ -82,5 +84,40 @@ describe('HubPage', () => {
     ))
     expect(screen.getByTestId('custom-desktop')).toBeInTheDocument()
     expect(childConstructed).not.toHaveBeenCalled()
+  })
+
+  it('sets the page title whether rendering children or the remote-mode fallback', () => {
+    ceremoniesInBrowser.mockReturnValue(false)
+    renderPage(() => (
+      <HubPage title="Login">
+        <Child />
+      </HubPage>
+    ))
+    expect(pageTitle()).toBe('Login – LeapMux Web')
+    expect(document.title).toBe('Login – LeapMux Web')
+    cleanup()
+
+    ceremoniesInBrowser.mockReturnValue(true)
+    renderPage(() => (
+      <HubPage title="Verify email" inDesktop={() => <CustomDesktop />}>
+        <Child />
+      </HubPage>
+    ))
+    expect(pageTitle()).toBe('Verify email – LeapMux Web')
+    expect(document.title).toBe('Verify email – LeapMux Web')
+  })
+
+  it('leaves the existing page title unchanged when title is omitted', () => {
+    setPageTitle('Existing')
+    ceremoniesInBrowser.mockReturnValue(false)
+
+    renderPage(() => (
+      <HubPage>
+        <Child />
+      </HubPage>
+    ))
+
+    expect(pageTitle()).toBe('Existing – LeapMux Web')
+    expect(document.title).toBe('Existing – LeapMux Web')
   })
 })

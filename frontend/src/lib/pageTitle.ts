@@ -1,32 +1,82 @@
 /**
- * Single source of truth for the document.title format used across the app.
+ * Single source of truth for the application window title across every surface:
+ * HTML `document.title`, `CustomTitlebar`, and the Tauri desktop window frame.
  *
- * The title shape is `${part} - LeapMux` (or just `LeapMux` when no part is
- * provided). Routes and the active-workspace effect should use these helpers
- * rather than mutating `document.title` directly so the format stays
- * consistent — and so it stays unit-testable without rendering the route.
+ * The title shape is:
+ * - Workspace with active tab: `${tabTitle} · ${workspaceName} – LeapMux ${Web|Desktop}`
+ * - Workspace without active tab: `${workspaceName} – LeapMux ${Web|Desktop}`
+ * - Other pages: `${part} – LeapMux ${Web|Desktop}` (or bare `LeapMux ${Web|Desktop}` when empty)
+ *
+ * Routes and the active-workspace effect should call these helpers rather than
+ * mutating `document.title` directly so all three surfaces stay in sync.
  */
 
-const SUFFIX = 'LeapMux'
+import { createSignal } from 'solid-js'
+import { getCapabilities, isTauriApp, windowSetTitle } from '~/api/platformBridge'
 
-/** Set the document title to "${part} - LeapMux", falling back to bare "LeapMux" if part is empty. */
-export function setPageTitle(part: string): void {
-  document.title = part
-    ? `${part} - ${SUFFIX}`
-    : SUFFIX
+const [currentTitle, setCurrentTitle] = createSignal<string | null>(null)
+
+function normalizeTitleSegment(value: string | undefined | null): string {
+  return value
+    ? value.replace(/[\r\n]+/g, ' ').trim()
+    : ''
+}
+
+/** Product suffix for the current runtime: "LeapMux Desktop" or "LeapMux Web". */
+export function appTitleSuffix(): string {
+  return isTauriApp() && getCapabilities().mode !== 'tauri-mobile-distributed'
+    ? 'LeapMux Desktop'
+    : 'LeapMux Web'
+}
+
+/** Format an optional title prefix with the runtime suffix. */
+export function formatPageTitle(part?: string | null): string {
+  const suffix = appTitleSuffix()
+  const normalized = normalizeTitleSegment(part)
+  return normalized
+    ? `${normalized} – ${suffix}`
+    : suffix
+}
+
+/** Reactive application title shared by document.title, CustomTitlebar, and the desktop window frame. */
+export function pageTitle(): string {
+  return currentTitle() ?? appTitleSuffix()
 }
 
 /**
- * Title for a workspace route. Falls back to "Untitled" when the workspace
- * has no title set (e.g. while loading or for a freshly-created tab).
+ * Set the application title to "${part} – LeapMux [Web|Desktop]", falling back
+ * to bare "LeapMux [Web|Desktop]" when part is empty.
  */
-export function setWorkspaceTitle(workspaceTitle: string | undefined | null): void {
-  setPageTitle(workspaceTitle && workspaceTitle.length > 0
-    ? workspaceTitle
-    : 'Untitled')
+export function setPageTitle(part: string): void {
+  const next = formatPageTitle(part)
+  setCurrentTitle(next)
+  if (typeof document !== 'undefined')
+    document.title = next
+  void windowSetTitle(next)
+}
+
+/**
+ * Title for a workspace route: "${tabTitle} · ${workspaceName} – LeapMux [Web|Desktop]"
+ * when a tab is active, or "${workspaceName} – LeapMux [Web|Desktop]" otherwise.
+ * Falls back to "Untitled" when the workspace has no title set.
+ */
+export function setWorkspaceTitle(
+  workspaceTitle: string | undefined | null,
+  tabTitle?: string | undefined | null,
+): void {
+  const workspaceName = normalizeTitleSegment(workspaceTitle) || 'Untitled'
+  const activeTabTitle = normalizeTitleSegment(tabTitle)
+  setPageTitle(activeTabTitle
+    ? `${activeTabTitle} · ${workspaceName}`
+    : workspaceName)
 }
 
 /** Title shown when the user is on the home route without an active workspace. */
 export function setDashboardTitle(): void {
   setPageTitle('Dashboard')
+}
+
+/** Reset the reactive title signal so tests do not leak titles across cases. */
+export function resetPageTitleForTests(): void {
+  setCurrentTitle(null)
 }

@@ -13,7 +13,6 @@ import { useAuth } from '~/context/AuthContext'
 import { CAPTCHA_ACTION } from '~/generated/contracts/captcha'
 import { createCaptchaForm } from '~/lib/captchaForm'
 import { formatErrorMessage } from '~/lib/errors'
-import { setPageTitle } from '~/lib/pageTitle'
 import { followDestination, postSignInDestination } from '~/lib/postAuthNavigate'
 import { stringParam } from '~/lib/searchParam'
 import { isEmailEnabled } from '~/lib/systemInfo'
@@ -24,6 +23,7 @@ export const ceremonyConfig: CeremonyConfig = {
   // A gate would bounce the visitor the provider round trip parked here
   // mid-flow, single-use signup token and all.
   gate: false,
+  title: 'Complete Sign Up',
 }
 
 const OAuthCompleteSignupPage: Component = () => {
@@ -53,7 +53,6 @@ const OAuthCompleteSignupPage: Component = () => {
   const emailRequired = () => isEmailEnabled()
 
   onMount(async () => {
-    setPageTitle('Complete Sign Up')
     if (!signupToken()) {
       setTokenError('Missing signup token.')
       setLoading(false)

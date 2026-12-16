@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openWebInspector, quitApp, windowClose, windowExitFullscreen, windowMinimize, windowToggleMaximize } from '~/api/platformBridge'
 import { localStorageClearForTests } from '~/lib/browserStorage'
+import { resetPageTitleForTests, setDashboardTitle, setPageTitle, setWorkspaceTitle } from '~/lib/pageTitle'
 
 import { editorApp } from '~/test-support/externalAppFixtures'
 /// <reference types="vitest/globals" />
@@ -105,6 +106,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  resetPageTitleForTests()
   initialMode.value = 'normal'
 })
 
@@ -330,5 +332,37 @@ describe('CustomTitlebar open-in-app slot', () => {
     const remote = renderTitlebar(() => undefined)
     await new Promise(r => setTimeout(r, 0))
     expect(remote.container.querySelector('[data-testid="open-in-app"]')).toBeNull()
+  })
+})
+
+describe('CustomTitlebar title text', () => {
+  it('displays the reactive pageTitle matching document.title across workspace, tab, and dashboard changes', () => {
+    renderTitlebar()
+    const titleEl = screen.getByTestId('titlebar-title')
+    expect(titleEl).toHaveTextContent('LeapMux Web')
+
+    setWorkspaceTitle('LeapMux', 'Fix window title')
+    expect(titleEl).toHaveTextContent('Fix window title · LeapMux – LeapMux Web')
+    expect(titleEl.textContent).toBe(document.title)
+
+    setWorkspaceTitle('LeapMux')
+    expect(titleEl).toHaveTextContent('LeapMux – LeapMux Web')
+    expect(titleEl.textContent).toBe(document.title)
+
+    setDashboardTitle()
+    expect(titleEl).toHaveTextContent('Dashboard – LeapMux Web')
+    expect(titleEl.textContent).toBe(document.title)
+  })
+
+  it('displays the same reactive pageTitle in the minimal variant', () => {
+    setPageTitle('Login')
+    renderMinimalTitlebar()
+    const titleEl = screen.getByTestId('titlebar-title')
+    expect(titleEl).toHaveTextContent('Login – LeapMux Web')
+    expect(titleEl.textContent).toBe(document.title)
+
+    setPageTitle('')
+    expect(titleEl).toHaveTextContent('LeapMux Web')
+    expect(titleEl.textContent).toBe(document.title)
   })
 })

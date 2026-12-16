@@ -853,7 +853,7 @@ const MOBILE_CAPABILITIES = caps('tauri-mobile-distributed', {
 const DESKTOP_PENDING_CAPABILITIES = caps('tauri-desktop-distributed')
 
 export function isTauriApp(): boolean {
-  return typeof window.__TAURI_INTERNALS__ !== 'undefined'
+  return typeof window !== 'undefined' && typeof window.__TAURI_INTERNALS__ !== 'undefined'
 }
 
 export function isTunnelAvailable(): boolean {
@@ -1636,6 +1636,59 @@ export const windowToggleMaximize = () => tauriWindowOp(w => w.toggleMaximize())
 // "Exit Full Screen" control.
 export const windowExitFullscreen = () => tauriWindowOp(w => w.setFullscreen(false))
 
+let desiredWindowTitle: string | undefined
+let appliedWindowTitle: string | undefined
+let windowTitleSyncing = false
+let windowTitleGen = 0
+
+function nextPendingWindowTitle(gen: number): string | undefined {
+  if (gen !== windowTitleGen || !isTauriApp())
+    return undefined
+  if (desiredWindowTitle === undefined || desiredWindowTitle === appliedWindowTitle)
+    return undefined
+  return desiredWindowTitle
+}
+
+/**
+ * Sync the native desktop window frame title with the frontend page title.
+ * Coalesces rapid changes into latest-wins order so out-of-order IPC replies
+ * cannot leave a stale title on the OS window, and skips redundant IPC when
+ * the title has not changed.
+ */
+export async function windowSetTitle(title: string): Promise<void> {
+  if (!isTauriApp())
+    return
+  desiredWindowTitle = title
+  if (windowTitleSyncing || desiredWindowTitle === appliedWindowTitle)
+    return
+  const gen = windowTitleGen
+  windowTitleSyncing = true
+  try {
+    const { getCurrentWindow } = await loadTauriWindow()
+    if (gen !== windowTitleGen || !isTauriApp())
+      return
+    const win = getCurrentWindow()
+    for (
+      let next = nextPendingWindowTitle(gen);
+      next !== undefined;
+      next = nextPendingWindowTitle(gen)
+    ) {
+      await win.setTitle(next)
+      if (gen !== windowTitleGen)
+        return
+      appliedWindowTitle = next
+    }
+  }
+  catch (err) {
+    if (gen === windowTitleGen)
+      log.warn('windowSetTitle failed', err)
+  }
+  finally {
+    if (gen === windowTitleGen)
+      windowTitleSyncing = false
+  }
+}
+
 /**
  * Subscribe to window display-mode changes (normal / maximized / fullscreen).
  * Invokes `onChange` with the current mode on attach and whenever Tauri reports
@@ -2103,6 +2156,10 @@ export async function refreshRuntimeState(): Promise<DesktopRuntimeState> {
 
 export function resetDesktopBridgeStateForTests(): void {
   resetDesktopSessionBindingsForTests()
+  windowTitleGen++
+  desiredWindowTitle = undefined
+  appliedWindowTitle = undefined
+  windowTitleSyncing = false
   notificationClicks = newNotificationClickRouter()
   tunnelSession.resetForTests()
   localWorkerSession.resetForTests()

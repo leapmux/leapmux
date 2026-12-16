@@ -1,11 +1,9 @@
 import type { CeremonyConfig } from '~/routes/(ceremonies)'
 import { useNavigate, useSearchParams } from '@solidjs/router'
-import { onMount } from 'solid-js'
 import { VerifyEmailPage } from '~/components/common/VerifyEmailPage'
 import { ContinueInBrowser } from '~/components/desktop/ContinueInBrowser'
 import { useAuth } from '~/context/AuthContext'
 import { openHubPage } from '~/lib/hubSite'
-import { setPageTitle } from '~/lib/pageTitle'
 import { postVerificationDestination } from '~/lib/postAuthNavigate'
 import { stringParam } from '~/lib/searchParam'
 
@@ -36,12 +34,10 @@ function DesktopVerifyEmail(props: { isCurrentArrival: () => boolean }) {
 export const ceremonyConfig: CeremonyConfig = {
   // A gate would bounce the signed-in visitor this page serves mid-flow.
   gate: false,
+  title: 'Verify email',
   inDesktop: isCurrentArrival => <DesktopVerifyEmail isCurrentArrival={isCurrentArrival} />,
 }
 
 export default function VerifyEmailRoute() {
-  onMount(() => {
-    setPageTitle('Verify email')
-  })
   return <VerifyEmailPage />
 }

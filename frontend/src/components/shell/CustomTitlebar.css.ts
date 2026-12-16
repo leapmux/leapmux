@@ -18,17 +18,19 @@ export const titlebar = style({
 
 export const dragRegion = style({
   flex: 1,
+  minWidth: 0,
   height: '100%',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  paddingInline: 'var(--space-2)',
   WebkitAppRegion: 'drag',
 } as any)
 
 export const titleText = style([
   clippedText,
   {
-    position: 'absolute',
-    left: '50%',
-    transform: 'translateX(-50%)',
-    maxWidth: '50%',
+    maxWidth: '100%',
     pointerEvents: 'none',
     userSelect: 'none',
     WebkitAppRegion: 'drag',

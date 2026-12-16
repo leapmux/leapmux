@@ -15,6 +15,7 @@ import { DESKTOP_SESSION_HEADER } from '~/api/platformBridge'
 import { SignInRecoveryGate } from '~/components/common/SignInRecoveryGate'
 import { AuthProvider, useAuth } from '~/context/AuthContext'
 import { GetCurrentUserResponseSchema } from '~/generated/proto/leapmux/v1/auth_pb'
+import { pageTitle, resetPageTitleForTests } from '~/lib/pageTitle'
 import CeremonyLayout, { ceremonyConfigFor, ceremonyConfigs } from '~/routes/(ceremonies)'
 import { deferred, settle } from '~/test-support/async'
 
@@ -77,11 +78,33 @@ vi.mock('~/lib/clipboard', () => ({
   copyTextToClipboard: vi.fn(async () => true),
 }))
 
+const mockWindowSetTitle = vi.hoisted(() => vi.fn(async (_title: string) => {}))
+
 vi.mock('~/api/platformBridge', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/api/platformBridge')>()
   return {
     DESKTOP_SESSION_HEADER: actual.DESKTOP_SESSION_HEADER,
     isTauriApp: ceremoniesInBrowser,
+    getCapabilities: () => ceremoniesInBrowser()
+      ? {
+          mode: 'tauri-desktop-distributed',
+          tunnels: true,
+          localWorker: true,
+          appControl: true,
+          windowControl: true,
+          systemPermissions: true,
+          localSolo: false,
+        }
+      : {
+          mode: 'web',
+          tunnels: false,
+          localWorker: false,
+          appControl: false,
+          windowControl: false,
+          systemPermissions: false,
+          localSolo: false,
+        },
+    windowSetTitle: mockWindowSetTitle,
     desktopHub: () => ceremoniesInBrowser()
       ? { kind: 'remote', url: 'https://hub.example' }
       : null,
@@ -160,6 +183,8 @@ describe('ceremonyConfig', () => {
     for (const [modulePath, mod] of Object.entries(routeModules)) {
       expect(mod.ceremonyConfig, `${modulePath} must export ceremonyConfig`).toBeDefined()
       expect(['redirect', 'explain', false], modulePath).toContain(mod.ceremonyConfig!.gate)
+      expect(typeof mod.ceremonyConfig!.title, modulePath).toBe('string')
+      expect(mod.ceremonyConfig!.title.trim().length, modulePath).toBeGreaterThan(0)
       if (mod.ceremonyConfig!.inDesktop !== undefined)
         expect(typeof mod.ceremonyConfig!.inDesktop, modulePath).toBe('function')
     }
@@ -409,6 +434,24 @@ describe('CeremonyLayout', () => {
       expect(navigations, address).toEqual([])
       cleanup()
     }
+  })
+
+  it('sets the route page title in both web and desktop remote-Hub modes', async () => {
+    resetPageTitleForTests()
+    mockWindowSetTitle.mockClear()
+
+    ceremoniesInBrowser.mockReturnValue(false)
+    renderCeremony('/login')
+    await vi.waitFor(() => expect(document.title).toBe('Login – LeapMux Web'))
+    expect(pageTitle()).toBe('Login – LeapMux Web')
+    cleanup()
+
+    ceremoniesInBrowser.mockReturnValue(true)
+    renderCeremony('/login')
+    await vi.waitFor(() => expect(document.title).toBe('Login – LeapMux Desktop'))
+    expect(pageTitle()).toBe('Login – LeapMux Desktop')
+    expect(mockWindowSetTitle).toHaveBeenCalledWith('Login – LeapMux Desktop')
+    cleanup()
   })
 })
 
