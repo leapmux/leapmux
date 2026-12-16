@@ -103,12 +103,12 @@ export const touchScrollContain = style({
  * overflow instead.
  *
  * Deliberately NOT folded into `popoverBase`, although every consumer of this
- * class composes that one. `popoverBase` also carries the link and code-language
- * popovers in `~/components/chat/markdownEditor/MarkdownEditor.css.ts`, and that
- * file records why `overflow-y` must not reach them: with `overflow-y` inherited
+ * class composes that one. `popoverBase` also carries the link popover in
+ * `~/components/chat/markdownEditor/MarkdownEditor.css.ts`, and that file
+ * records why `overflow-y` must not reach it: with `overflow-y` inherited
  * from the popover chrome, CSS computes `overflow-x` to `auto` as well, and the
  * link card grew a horizontal scrollbar that pushed its remove button out of
- * view. One of them also sets a competing `max-width` of its own.
+ * view. It also sets a competing `max-width` of its own.
  */
 export const popoverColumnClamp = style([
   popoverBase,

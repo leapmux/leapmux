@@ -98,6 +98,7 @@ describe('ArtifactVersionMenu', () => {
     ))
 
     fireEvent.click(screen.getByTestId('artifact-version-trigger'))
+    expect(screen.getByText('Revisions')).toBeInTheDocument()
     const v3 = screen.getByRole('menuitemradio', { name: /Version 3/ })
     expect(v3).toBeDisabled()
     expect(v3).toHaveAttribute('aria-checked', 'true')

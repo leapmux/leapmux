@@ -435,5 +435,7 @@ describe('LauncherModelPicker', () => {
     fireEvent.keyDown(search, { key: 'Enter' })
 
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(AgentProvider.CODEX, 'gpt-5.4')
+    expect(screen.getByTestId('launcher-model-picker-menu').matches(':popover-open')).toBe(false)
+    expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveAttribute('aria-expanded', 'false')
   })
 })

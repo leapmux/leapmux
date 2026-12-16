@@ -206,6 +206,7 @@ describe('DropdownMenu', () => {
     ))
     const popover = screen.getByTestId('dyn-div')
     expect(popover.tagName).toBe('DIV')
+    popover.showPopover()
 
     popover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(hide).toHaveBeenCalled()
@@ -1581,6 +1582,24 @@ describe('DropdownMenu roving focus across a nested submenu', () => {
     fireEvent.keyDown(inner, { key: 'Escape' })
     expect(inner.matches(':popover-open')).toBe(false)
     expect(outer.matches(':popover-open')).toBe(true)
+  })
+
+  it('lets Escape bubble to the open parent menu when focus remains inside an already-closed inner submenu', () => {
+    const outer = renderNested()
+    fireEvent.click(screen.getByTestId('sub-trigger'))
+    const inner = screen.getByTestId('inner-popover')
+    const innerItem = screen.getByTestId('hidden-item')
+
+    // Simulate clicking an inner item: focus lands on it and the inner popover
+    // closes immediately, while Oat's 250ms allow-discrete transition keeps the
+    // button rendered and focused until the transition ends.
+    innerItem.focus()
+    inner.hidePopover()
+    expect(inner.matches(':popover-open')).toBe(false)
+    expect(outer.matches(':popover-open')).toBe(true)
+
+    fireEvent.keyDown(innerItem, { key: 'Escape' })
+    expect(outer.matches(':popover-open')).toBe(false)
   })
 
   it('advances focus by one item on ArrowDown inside an open submenu without bubbling to the outer menu', () => {

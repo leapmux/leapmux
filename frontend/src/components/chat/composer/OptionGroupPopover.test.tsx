@@ -633,4 +633,43 @@ describe('OptionGroupPopover', () => {
     // ...and the frozen menu still shows the rows the user opened.
     expect(screen.queryByTestId('model-opus[1m]')).toBeNull()
   })
+
+  it('closes a searchable popover without firing onChange when clicking a withdrawn frozen option', async () => {
+    const initialOptions = Array.from({ length: 10 }, (_, i) => ({
+      id: `model-${i}`,
+      name: `Model ${i}`,
+    }))
+    const [groups, setGroups] = createSignal([
+      group({ options: initialOptions, currentValue: 'model-0' }),
+    ])
+    const onChange = vi.fn()
+    render(() => (
+      <OptionGroupPopover
+        groupId="model"
+        optionGroups={groups()}
+        optionValues={{}}
+        onChange={onChange}
+        popoverTestId="model-popover"
+        trigger={triggerProps => <button data-testid="trigger" {...triggerProps} />}
+      />
+    ))
+
+    await fireEvent.click(screen.getByTestId('trigger'))
+    const popover = screen.getByTestId('model-popover')
+    expect(popover.matches(':popover-open')).toBe(true)
+
+    // Replace catalog while open, withdrawing model-9.
+    setGroups([
+      group({
+        options: initialOptions.slice(0, 9),
+        currentValue: 'model-0',
+      }),
+    ])
+    await Promise.resolve()
+
+    // Clicking the frozen withdrawn option must not apply it and must close the popover.
+    await fireEvent.click(screen.getByTestId('model-model-9'))
+    expect(onChange).not.toHaveBeenCalled()
+    expect(popover.matches(':popover-open')).toBe(false)
+  })
 })

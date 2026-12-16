@@ -589,13 +589,13 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     enabledModeList().map(mode => ({
       value: String(mode),
       label: GIT_MODE_LABELS[mode],
+      group: 'Git mode',
     })),
   )
   const renderModeMenu = () => (
     <SelectMenu
       variant="chip"
       ariaLabel="Git mode"
-      headerTitle="Git mode"
       value={String(activeMode())}
       options={modeMenuOptions()}
       emptyLabel="No git modes"

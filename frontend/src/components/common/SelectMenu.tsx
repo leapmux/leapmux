@@ -3,7 +3,7 @@ import type { Accessor, Component, JSX } from 'solid-js'
 import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { PopoverAnchor, PopoverPositionOptions } from '~/lib/popoverPosition'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
-import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import {
   DropdownMenu,
@@ -203,10 +203,24 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
     alwaysDrawn,
   ))
 
+  let focusRafId: number | undefined
+  let scrollRafId: number | undefined
+  onCleanup(() => {
+    if (focusRafId !== undefined)
+      cancelAnimationFrame(focusRafId)
+    if (scrollRafId !== undefined)
+      cancelAnimationFrame(scrollRafId)
+  })
+
   const scrollHighlightedIntoView = () => {
-    requestAnimationFrame(() => {
+    if (scrollRafId !== undefined)
+      cancelAnimationFrame(scrollRafId)
+    scrollRafId = requestAnimationFrame(() => {
+      scrollRafId = undefined
+      if (props.resetKey !== undefined && !props.resetKey())
+        return
       const el = listRef?.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[highlightedIndex()]
-      el?.scrollIntoView({ block: 'nearest' })
+      el?.scrollIntoView?.({ block: 'nearest' })
     })
   }
 
@@ -218,10 +232,20 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
   })
 
   createEffect(() => {
-    props.resetKey?.()
+    const key = props.resetKey?.()
+    if (focusRafId !== undefined) {
+      cancelAnimationFrame(focusRafId)
+      focusRafId = undefined
+    }
+    if (scrollRafId !== undefined) {
+      cancelAnimationFrame(scrollRafId)
+      scrollRafId = undefined
+    }
     untrack(() => {
       if (!props.query)
         setInternalQuery('')
+      if (props.resetKey !== undefined && !key)
+        return
       const rows = drawn().options
       const selected = rows.findIndex(o => o.value === props.value && !o.disabled)
       const firstEnabled = rows.findIndex(o => !o.disabled)
@@ -236,7 +260,10 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
       if (selected > 0)
         scrollHighlightedIntoView()
       if (props.autoFocus && filtering()) {
-        requestAnimationFrame(() => {
+        focusRafId = requestAnimationFrame(() => {
+          focusRafId = undefined
+          if (props.resetKey !== undefined && !props.resetKey())
+            return
           inputRef?.focus()
           inputRef?.select()
         })

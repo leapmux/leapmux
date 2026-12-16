@@ -1733,10 +1733,7 @@ export async function applyPermissionPreset(page: Page, kind: 'smart' | 'bypass'
       const groupMenu = await openSettingsMenu(page, groupId)
       const selected = groupMenu.getByTestId(`${groupId}-${value}`)
       await expect(selected).toBeEnabled()
-      const selectedAttribute = (await selected.getAttribute('role')) === 'option'
-        ? 'aria-selected'
-        : 'aria-checked'
-      await expect(selected).toHaveAttribute(selectedAttribute, 'true')
+      await expect(selected).toHaveAttribute('aria-checked', 'true')
     }
     await closeComposerMenus(page)
     return

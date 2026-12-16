@@ -297,7 +297,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
     highlightedEl = el
     if (el) {
       el.setAttribute('data-highlighted', 'true')
-      el.scrollIntoView({ block: 'nearest' })
+      el.scrollIntoView?.({ block: 'nearest' })
     }
   }
 

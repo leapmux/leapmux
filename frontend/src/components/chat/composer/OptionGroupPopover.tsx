@@ -167,8 +167,10 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
   }
 
   const applyIfStillOffered = (value: string) => {
-    if (!items().some(it => it.value === value))
+    if (!items().some(it => it.value === value)) {
+      closePopover()
       return
+    }
     props.onChange?.({
       sets: { [props.groupId]: value },
     })

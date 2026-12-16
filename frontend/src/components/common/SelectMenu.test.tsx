@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clippedText } from '~/styles/shared.css'
 import { hoverForTooltip, stubClipped } from '~/test-support/clipStub'
 import { menuOptions, menuOptionValues, menuTrigger, menuTriggerText, openMenu, pickMenuValue } from '~/test-support/menu'
-import { limitDrawnOptions, MAX_DRAWN_OPTIONS, SELECT_MENU_FILTER_THRESHOLD, SelectMenu } from './SelectMenu'
+import { limitDrawnOptions, MAX_DRAWN_OPTIONS, SELECT_MENU_FILTER_THRESHOLD, SelectMenu, SelectMenuPanel } from './SelectMenu'
 
 afterEach(() => {
   cleanup()
@@ -229,9 +229,16 @@ describe('SelectMenu', () => {
       fireEvent.keyDown(input, { key: 'ArrowDown' })
       expect(screen.getByTestId('loading-menu-option-opt-5')).toHaveAttribute('data-highlighted', 'true')
 
+      fireEvent.keyDown(input, { key: 'ArrowUp' })
+      expect(screen.getByTestId('loading-menu-option-opt-2')).toHaveAttribute('data-highlighted', 'true')
+
+      fireEvent.keyDown(input, { key: 'ArrowDown' })
+      expect(screen.getByTestId('loading-menu-option-opt-5')).toHaveAttribute('data-highlighted', 'true')
+
       fireEvent.keyDown(input, { key: 'Enter' })
       expect(onChange).toHaveBeenCalledExactlyOnceWith('opt-5')
       expect(menuTrigger(MENU)).toHaveAttribute('aria-expanded', 'false')
+      expect(input.value).toBe('')
     })
 
     it('closes the menu on Escape from the search input', () => {
@@ -282,11 +289,17 @@ describe('SelectMenu', () => {
         refreshTestId: 'worker-refresh',
         value: 'a',
       })
+      const trigger = menuTrigger(MENU)
+      expect(trigger).toHaveTextContent('Alpha')
+      expect(trigger.querySelector('svg')).not.toBeNull()
+
       openMenu(MENU)
-      expect(menuTrigger(MENU)).toHaveAttribute('aria-expanded', 'true')
+      const menu = screen.getByTestId(MENU)
+      expect(within(menu).getByText('Worker')).toBeInTheDocument()
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
       fireEvent.click(screen.getByTestId('worker-refresh'))
       expect(onRefresh).toHaveBeenCalledOnce()
-      expect(menuTrigger(MENU)).toHaveAttribute('aria-expanded', 'true')
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
     })
 
     it('renders ghost variant with configurable size', () => {
@@ -407,6 +420,32 @@ describe('SelectMenu', () => {
       expect(screen.getByTestId('loading-menu-more')).toHaveTextContent('5 more options are not shown. Type to filter the list.')
     })
 
+    it('states one left-out option in the singular', () => {
+      renderMenu({
+        options: options(MAX_DRAWN_OPTIONS + 1),
+        filter: true,
+      })
+      openMenu(MENU)
+
+      expect(screen.getByTestId('loading-menu-more')).toHaveTextContent('1 more option is not shown.')
+    })
+
+    it('finds a row past the limit through the filter', () => {
+      const { onChange } = renderMenu({
+        options: options(MAX_DRAWN_OPTIONS + 5),
+        filter: true,
+      })
+      openMenu(MENU)
+      fireEvent.input(screen.getByTestId('loading-menu-filter'), {
+        target: { value: `Option ${MAX_DRAWN_OPTIONS + 3}` },
+      })
+
+      expect(menuOptionValues(MENU)).toEqual([`opt-${MAX_DRAWN_OPTIONS + 3}`])
+      expect(screen.queryByTestId('loading-menu-more')).toBeNull()
+      pickMenuValue(MENU, `opt-${MAX_DRAWN_OPTIONS + 3}`)
+      expect(onChange).toHaveBeenCalledWith(`opt-${MAX_DRAWN_OPTIONS + 3}`)
+    })
+
     it('keeps pinned rows and the currently selected row past the limit', () => {
       const current = `opt-${MAX_DRAWN_OPTIONS + 3}`
       renderMenu({
@@ -421,6 +460,87 @@ describe('SelectMenu', () => {
       expect(values).toContain(current)
       expect(values).toContain('escape')
       expect(screen.getByTestId('loading-menu-more')).toHaveTextContent('4 more options are not shown.')
+    })
+
+    it('draws the row of the current value once, beside the rows that the limit counts', () => {
+      renderMenu({
+        value: 'opt-3',
+        options: options(MAX_DRAWN_OPTIONS + 5),
+        filter: true,
+      })
+
+      const values = menuOptionValues(MENU)
+      expect(values).toHaveLength(MAX_DRAWN_OPTIONS + 1)
+      expect(values.filter(value => value === 'opt-3')).toHaveLength(1)
+      expect(values.at(-1)).toBe(`opt-${MAX_DRAWN_OPTIONS}`)
+      expect(screen.getByTestId('loading-menu-more')).toHaveTextContent('4 more options are not shown.')
+    })
+
+    it('follows a value that moves past the limit while the menu is open', () => {
+      const moved = `opt-${MAX_DRAWN_OPTIONS + 3}`
+      const [value, setValue] = createSignal('opt-0')
+      render(() => (
+        <SelectMenu
+          ariaLabel="Thing"
+          value={value()}
+          onChange={() => {}}
+          emptyLabel="No things"
+          options={options(MAX_DRAWN_OPTIONS + 5)}
+          filter
+          data-testid={MENU}
+        />
+      ))
+      openMenu(MENU)
+      const before = menuOptionValues(MENU)
+      expect(before).toHaveLength(MAX_DRAWN_OPTIONS + 1)
+      expect(before.at(-1)).toBe(`opt-${MAX_DRAWN_OPTIONS}`)
+      expect(before).not.toContain(moved)
+
+      setValue(moved)
+
+      const after = menuOptionValues(MENU)
+      expect(after).toHaveLength(MAX_DRAWN_OPTIONS + 1)
+      expect(after).not.toContain(`opt-${MAX_DRAWN_OPTIONS}`)
+      expect(after.at(-1)).toBe(moved)
+    })
+
+    it('leaves out the row of the current value when the query does not match it', () => {
+      const current = `opt-${MAX_DRAWN_OPTIONS + 3}`
+      renderMenu({
+        value: current,
+        options: [
+          ...options(MAX_DRAWN_OPTIONS + 5),
+          { value: 'other', label: 'Other' },
+        ],
+        filter: true,
+      })
+      openMenu(MENU)
+      fireEvent.input(screen.getByTestId('loading-menu-filter'), {
+        target: { value: 'Other' },
+      })
+
+      expect(menuOptionValues(MENU)).toEqual(['other'])
+    })
+
+    it('asks for a narrower query when a typed query still matches too many rows, and reverts once cleared', () => {
+      renderMenu({
+        options: options(MAX_DRAWN_OPTIONS + 5),
+        filter: true,
+      })
+      openMenu(MENU)
+      const filter = screen.getByTestId('loading-menu-filter')
+      fireEvent.input(filter, {
+        target: { value: 'Option' },
+      })
+
+      expect(menuOptionValues(MENU)).toHaveLength(MAX_DRAWN_OPTIONS)
+      expect(screen.getByTestId('loading-menu-more')).toHaveTextContent('5 more options are not shown. Type more to narrow the list.')
+
+      fireEvent.input(filter, {
+        target: { value: '  ' },
+      })
+
+      expect(screen.getByTestId('loading-menu-more')).toHaveTextContent('5 more options are not shown. Type to filter the list.')
     })
 
     it('mounts every row when filter is false', () => {
@@ -450,10 +570,46 @@ describe('SelectMenu', () => {
       openMenu(MENU)
       expect(screen.getByTestId('loading-menu-option-a-label').textContent).toBe('Alpha')
       expect(screen.getByTestId('loading-menu-option-a').textContent).toContain('3d ago')
+      expect(screen.getByTestId('loading-menu-option-b').textContent?.trim()).toBe('Beta')
       fireEvent.input(screen.getByTestId('loading-menu-filter'), {
         target: { value: '3d' },
       })
       expect(menuOptionValues(MENU)).toEqual(['a'])
+    })
+
+    it('prefers the caller-rendered detail over its text and invokes render separately for trigger and row', () => {
+      const drawDetail = vi.fn(() => <em>three days</em>)
+      renderMenu({
+        value: 'a',
+        options: [
+          {
+            value: 'a',
+            label: 'Alpha',
+            detail: {
+              text: () => '3d ago',
+              render: drawDetail,
+            },
+          },
+        ],
+      })
+      // Once while closed for the trigger; row mounts lazily on open.
+      expect(drawDetail).toHaveBeenCalledTimes(1)
+      openMenu(MENU)
+      // Twice: once for the trigger and once for the row, so neither steals one DOM node from the other.
+      expect(drawDetail).toHaveBeenCalledTimes(2)
+      expect(menuTrigger(MENU).querySelector('em')?.textContent).toBe('three days')
+      const row = screen.getByTestId('loading-menu-option-a')
+      expect(row.querySelector('em')?.textContent).toBe('three days')
+      expect(row.textContent).not.toContain('3d ago')
+    })
+
+    it('shows the selected option detail on the trigger, and suppresses it while loading', () => {
+      const { unmount } = renderMenu({ value: 'a', options: dated })
+      expect(menuTriggerText(MENU)).toContain('3d ago')
+      unmount()
+
+      renderMenu({ value: 'a', options: dated, loadingLabel: 'Loading things...' })
+      expect(menuTriggerText(MENU)).not.toContain('3d ago')
     })
 
     it('mounts no row until opened and keeps rows mounted across reopen', () => {
@@ -481,6 +637,19 @@ describe('SelectMenu', () => {
       openMenu(MENU)
       expect(screen.getByTestId('loading-menu-option-a')).toBe(row)
       expect(drawDetail).toHaveBeenCalledOnce()
+    })
+
+    it('mounts its rows before the popover shows, so its first frame holds them', () => {
+      renderMenu()
+      const popover = screen.getByTestId(MENU)
+      let rowsWhenShown = -1
+      popover.addEventListener('toggle', () => {
+        rowsWhenShown = within(popover).queryAllByRole('menuitemradio', { hidden: true }).length
+      }, { once: true, capture: true })
+
+      openMenu(MENU)
+
+      expect(rowsWhenShown).toBe(2)
     })
 
     it('gives the whole clipped label on hover for both row and trigger', () => {
@@ -512,9 +681,13 @@ describe('SelectMenu', () => {
       expect(menuTrigger(MENU).getAttribute('aria-describedby')).toBe('why-not')
       unmount()
 
-      renderMenu()
+      const { unmount: unmountDefault } = renderMenu()
       expect(menuTrigger(MENU).getAttribute('aria-invalid')).toBeNull()
       expect(menuTrigger(MENU).getAttribute('aria-describedby')).toBeNull()
+      unmountDefault()
+
+      renderMenu({ ariaInvalid: false })
+      expect(menuTrigger(MENU).getAttribute('aria-invalid')).toBeNull()
     })
   })
 
@@ -526,19 +699,98 @@ describe('SelectMenu', () => {
       { value: 'd', label: 'Delta' },
     ]
 
-    it('moves with arrow keys, Home/End, and type-ahead', () => {
-      renderMenu({ options: LETTERS })
+    const openLettersMenu = (overrides: Partial<Parameters<typeof SelectMenu>[0]> = {}) => {
+      const result = renderMenu({ options: LETTERS, ...overrides })
       const popover = screen.getByTestId(MENU)
       popover.showPopover()
+      return { ...result, popover }
+    }
+
+    const focusedLabel = () => (document.activeElement as HTMLElement | null)?.textContent?.trim()
+
+    it('moves down and up with arrow keys, wraps at both ends, and jumps with Home/End', () => {
+      const { popover } = openLettersMenu()
 
       fireEvent.keyDown(popover, { key: 'ArrowDown' })
-      expect((document.activeElement as HTMLElement | null)?.textContent?.trim()).toBe('Alpha')
+      expect(focusedLabel()).toBe('Alpha')
+      fireEvent.keyDown(popover, { key: 'ArrowDown' })
+      expect(focusedLabel()).toBe('Beta')
+      fireEvent.keyDown(popover, { key: 'ArrowUp' })
+      expect(focusedLabel()).toBe('Alpha')
+      fireEvent.keyDown(popover, { key: 'ArrowUp' })
+      expect(focusedLabel()).toBe('Delta')
+      fireEvent.keyDown(popover, { key: 'ArrowDown' })
+      expect(focusedLabel()).toBe('Alpha')
       fireEvent.keyDown(popover, { key: 'End' })
-      expect((document.activeElement as HTMLElement | null)?.textContent?.trim()).toBe('Delta')
+      expect(focusedLabel()).toBe('Delta')
       fireEvent.keyDown(popover, { key: 'Home' })
-      expect((document.activeElement as HTMLElement | null)?.textContent?.trim()).toBe('Alpha')
-      fireEvent.keyDown(popover, { key: 'g' })
-      expect((document.activeElement as HTMLElement | null)?.textContent?.trim()).toBe('Gamma')
+      expect(focusedLabel()).toBe('Alpha')
+    })
+
+    it('jumps by first letter, expires the type-ahead buffer, matches multi-character prefixes, and cycles repeated letters', () => {
+      vi.useFakeTimers()
+      try {
+        const { popover, unmount } = openLettersMenu()
+        fireEvent.keyDown(popover, { key: 'g' })
+        expect(focusedLabel()).toBe('Gamma')
+
+        // Inside the buffer window: "gd" matches nothing, keeping focus on Gamma.
+        fireEvent.keyDown(popover, { key: 'd' })
+        expect(focusedLabel()).toBe('Gamma')
+
+        vi.advanceTimersByTime(1000)
+        fireEvent.keyDown(popover, { key: 'd' })
+        expect(focusedLabel()).toBe('Delta')
+        unmount()
+
+        const { popover: prefixPopover, unmount: unmountPrefix } = openLettersMenu({
+          options: [
+            { value: 'br', label: 'Bravo' },
+            { value: 'be', label: 'Beta' },
+          ],
+        })
+        fireEvent.keyDown(prefixPopover, { key: 'b' })
+        expect(focusedLabel()).toBe('Bravo')
+        fireEvent.keyDown(prefixPopover, { key: 'e' })
+        expect(focusedLabel()).toBe('Beta')
+        unmountPrefix()
+
+        const { popover: cyclePopover } = openLettersMenu({
+          options: [
+            { value: 'b1', label: 'Bravo' },
+            { value: 'b2', label: 'Beta' },
+          ],
+        })
+        fireEvent.keyDown(cyclePopover, { key: 'b' })
+        expect(focusedLabel()).toBe('Bravo')
+        fireEvent.keyDown(cyclePopover, { key: 'b' })
+        expect(focusedLabel()).toBe('Beta')
+        fireEvent.keyDown(cyclePopover, { key: 'b' })
+        expect(focusedLabel()).toBe('Bravo')
+      }
+      finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('skips disabled options in non-filtered mode and leaves typed characters to a focused filter input', () => {
+      const { popover, unmount } = openLettersMenu()
+      const rows = [
+        ...popover.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+      ]
+      rows[1]!.setAttribute('disabled', '')
+      fireEvent.keyDown(popover, { key: 'ArrowDown' })
+      expect(focusedLabel()).toBe('Alpha')
+      fireEvent.keyDown(popover, { key: 'ArrowDown' })
+      expect(focusedLabel()).toBe('Gamma')
+      unmount()
+
+      const many = Array.from({ length: 15 }, (_, i) => ({ value: `v${i}`, label: `Option ${i}` }))
+      const { popover: filteredPopover } = openLettersMenu({ options: many })
+      const input = screen.getByTestId('loading-menu-filter') as HTMLInputElement
+      input.focus()
+      fireEvent.keyDown(filteredPopover, { key: 'o' })
+      expect(document.activeElement).toBe(input)
     })
 
     it('keeps the trigger DOM node stable when a conditional loadingLabel spread toggles', () => {
@@ -561,6 +813,66 @@ describe('SelectMenu', () => {
       setLoading(false)
       expect(menuTrigger(MENU)).toBe(triggerBefore)
       expect(triggerBefore).toHaveTextContent('No things')
+    })
+
+    it('invokes onOpen when opening and onClose when closing', () => {
+      const onOpen = vi.fn()
+      const onClose = vi.fn()
+      renderMenu({ onOpen, onClose })
+
+      expect(onOpen).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
+
+      openMenu(MENU)
+      expect(onOpen).toHaveBeenCalledOnce()
+      expect(onClose).not.toHaveBeenCalled()
+
+      screen.getByTestId(MENU).hidePopover()
+      expect(onOpen).toHaveBeenCalledOnce()
+      expect(onClose).toHaveBeenCalledOnce()
+    })
+
+    it('does not focus the search input while closed or after closing', () => {
+      const outside = document.createElement('button')
+      document.body.append(outside)
+      const rafCallbacks: FrameRequestCallback[] = []
+      const rafSpy = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+        rafCallbacks.push(cb)
+        return rafCallbacks.length
+      })
+      const cancelSpy = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => {})
+      try {
+        const flushRaf = () => {
+          while (rafCallbacks.length > 0)
+            rafCallbacks.shift()?.(0)
+        }
+
+        renderMenu({
+          options: Array.from({ length: 10 }, (_, i) => ({
+            value: `opt-${i}`,
+            label: `Option ${i}`,
+          })),
+          onClose: () => outside.focus(),
+        })
+        outside.focus()
+        flushRaf()
+        expect(document.activeElement).toBe(outside)
+
+        openMenu(MENU)
+        flushRaf()
+        const input = screen.getByTestId('loading-menu-filter')
+        expect(document.activeElement).toBe(input)
+
+        screen.getByTestId(MENU).hidePopover()
+        expect(document.activeElement).toBe(outside)
+        flushRaf()
+        expect(document.activeElement).toBe(outside)
+      }
+      finally {
+        rafSpy.mockRestore()
+        cancelSpy.mockRestore()
+        outside.remove()
+      }
     })
   })
 })
@@ -590,5 +902,148 @@ describe('limitDrawnOptions', () => {
     const limited = limitDrawnOptions(list, 2, isExempt)
     expect(limited.options.map(o => o.value)).toEqual(['pin-1', 'a', 'b', 'pin-2'])
     expect(limited.hidden).toBe(1)
+  })
+
+  it('keeps only exempt options at a limit of zero, keeps every option at infinity, and keeps an empty list empty', () => {
+    expect(limitDrawnOptions([
+      option('a'),
+      option('pin', true),
+    ], 0, isExempt)).toEqual({
+      options: [
+        option('pin', true),
+      ],
+      hidden: 1,
+    })
+
+    const list = [
+      option('a'),
+      option('b'),
+    ]
+    expect(limitDrawnOptions(list, Number.POSITIVE_INFINITY, isExempt)).toEqual({
+      options: list,
+      hidden: 0,
+    })
+    expect(limitDrawnOptions([], 0, isExempt)).toEqual({
+      options: [],
+      hidden: 0,
+    })
+  })
+})
+
+describe('SelectMenuPanel', () => {
+  it('clamps highlightedIndex when options shrink underneath an open searchable list', () => {
+    const big = Array.from({ length: 9 }, (_, i) => ({ value: `m${i}`, label: `Model ${i}` }))
+    const [options, setOptions] = createSignal(big)
+    const onSelect = vi.fn()
+    render(() => (
+      <SelectMenuPanel
+        ariaLabel="Test options"
+        options={options()}
+        value=""
+        emptyLabel="Empty"
+        filter
+        filterTestId="panel-filter"
+        optionTestIdPrefix="panel-opt"
+        onSelect={onSelect}
+      />
+    ))
+
+    const input = screen.getByTestId('panel-filter')
+    for (let i = 0; i < 8; i++)
+      fireEvent.keyDown(input, { key: 'ArrowDown' })
+
+    setOptions(big.slice(0, 3))
+
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('m2')
+  })
+
+  it('opens on the selected row and falls back to the first row when the selection is absent', () => {
+    const [resetKey, setResetKey] = createSignal(0)
+    const onSelect = vi.fn()
+    const { unmount } = render(() => (
+      <SelectMenuPanel
+        ariaLabel="Test options"
+        options={[
+          { value: 'alpha', label: 'Alpha' },
+          { value: 'bravo', label: 'Bravo' },
+          { value: 'charlie', label: 'Charlie' },
+        ]}
+        value="charlie"
+        emptyLabel="Empty"
+        filter
+        filterTestId="panel-filter"
+        optionTestIdPrefix="panel-opt"
+        resetKey={resetKey}
+        onSelect={onSelect}
+      />
+    ))
+
+    setResetKey(1)
+    fireEvent.keyDown(screen.getByTestId('panel-filter'), { key: 'Enter' })
+    expect(onSelect).toHaveBeenLastCalledWith('charlie')
+    unmount()
+
+    const [fallbackKey, setFallbackKey] = createSignal(0)
+    const onFallbackSelect = vi.fn()
+    render(() => (
+      <SelectMenuPanel
+        ariaLabel="Test options"
+        options={[
+          { value: 'alpha', label: 'Alpha' },
+          { value: 'bravo', label: 'Bravo' },
+        ]}
+        value="gone"
+        emptyLabel="Empty"
+        filter
+        filterTestId="panel-filter"
+        optionTestIdPrefix="panel-opt"
+        resetKey={fallbackKey}
+        onSelect={onFallbackSelect}
+      />
+    ))
+
+    setFallbackKey(1)
+    fireEvent.keyDown(screen.getByTestId('panel-filter'), { key: 'Enter' })
+    expect(onFallbackSelect).toHaveBeenLastCalledWith('alpha')
+  })
+
+  it('resets highlightedIndex and clears internal filter text when resetKey changes', () => {
+    const [resetKey, setResetKey] = createSignal(1)
+    const onSelect = vi.fn()
+    render(() => (
+      <SelectMenuPanel
+        ariaLabel="Test options"
+        options={[
+          { value: 'alpha', label: 'Alpha' },
+          { value: 'bravo', label: 'Bravo' },
+          { value: 'charlie', label: 'Charlie' },
+        ]}
+        value=""
+        emptyLabel="Empty"
+        filter
+        filterTestId="panel-filter"
+        optionTestIdPrefix="panel-opt"
+        resetKey={resetKey}
+        onSelect={onSelect}
+      />
+    ))
+
+    const input = screen.getByTestId('panel-filter') as HTMLInputElement
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSelect).toHaveBeenLastCalledWith('charlie')
+
+    fireEvent.input(input, {
+      target: { value: 'alph' },
+    })
+    expect(screen.queryByTestId('panel-opt-bravo')).toBeNull()
+
+    setResetKey(2)
+    expect(input.value).toBe('')
+    expect(screen.getByTestId('panel-opt-bravo')).toBeInTheDocument()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSelect).toHaveBeenLastCalledWith('alpha')
   })
 })

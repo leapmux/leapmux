@@ -3,7 +3,13 @@ import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import { For, Show } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
-import { DropdownMenu, DropdownMenuDivider, DropdownMenuEmpty, DropdownMenuList } from '~/components/common/DropdownMenu'
+import {
+  DropdownMenu,
+  DropdownMenuDivider,
+  DropdownMenuEmpty,
+  DropdownMenuList,
+  DropdownMenuSectionHeader,
+} from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { formatCompactAge, formatLocalDateTime } from '~/lib/dateFormat'
@@ -86,6 +92,9 @@ export function ArtifactVersionMenu(props: ArtifactVersionMenuProps) {
         )}
       >
         <DropdownMenuList role="menu" aria-label="Artifact versions" aria-busy={props.loading}>
+          <Show when={props.versions.length > 0}>
+            <DropdownMenuSectionHeader>Revisions</DropdownMenuSectionHeader>
+          </Show>
           <For each={props.versions}>
             {view => (
               <Show when={view.revision}>

@@ -990,12 +990,16 @@ export function DropdownMenu(props: DropdownMenuProps) {
   }
 
   const handleMenuKeyDown = (e: KeyboardEvent) => {
-    if (e.defaultPrevented)
+    // Ignore keys once this popover is already closed: during Oat's 250ms
+    // `display allow-discrete` close transition, focus can remain on a clicked
+    // row inside a closed nested submenu. Swallowing Escape or arrow keys here
+    // would stop them from bubbling to the still-open parent menu.
+    if (e.defaultPrevented || !popoverEl?.matches(':popover-open'))
       return
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
-      popoverEl?.hidePopover()
+      popoverEl.hidePopover()
       return
     }
     // A panel of content is not a set of commands, so it takes no roving focus
