@@ -1086,8 +1086,73 @@ func TestIsExistingBinaryCompatible_DevCommit(t *testing.T) {
 
 func TestEnsureRemoteBinary_ForceRefresh(t *testing.T) {
 	t.Parallel()
-	_, runner, cfg := startTrustedSSHTestServer(t, nil)
 	ctx := context.Background()
+
+	hostBin := append(hostTargetBinaryBytes(t), []byte("prerelease-host")...)
+	hostArchive, hostSum := buildReleaseTarGz(t, hostBin)
+	hostRole, err := ReleaseRole(runtime.GOOS, runtime.GOARCH)
+	require.NoError(t, err)
+
+	otherOS, otherArch := "linux", "amd64"
+	if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
+		otherOS, otherArch = "linux", "arm64"
+	}
+	crossRole, err := ReleaseRole(otherOS, otherArch)
+	require.NoError(t, err)
+	var crossBin []byte
+	if otherArch == "amd64" {
+		crossBin = append(makeMinimalELF64(62, 2, 0, 0x401000), []byte("prerelease-cross")...)
+	} else {
+		crossBin = append(makeMinimalELF64(183, 2, 0, 0x401000), []byte("prerelease-cross")...)
+	}
+	crossArchive, crossSum := buildReleaseTarGz(t, crossBin)
+
+	defaultCrossBin := append(makeMinimalELF64(62, 2, 0, 0x401000), []byte("default-channel-cross")...)
+	if otherArch == "arm64" {
+		defaultCrossBin = append(makeMinimalELF64(183, 2, 0, 0x401000), []byte("default-channel-cross")...)
+	}
+	defaultCrossArchive, defaultCrossSum := buildReleaseTarGz(t, defaultCrossBin)
+
+	var (
+		prereleaseHits atomic.Int32
+		defaultHits    atomic.Int32
+		serveEmpty     atomic.Bool
+		srvURL         string
+	)
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/prerelease.txt":
+			prereleaseHits.Add(1)
+			if serveEmpty.Load() {
+				_, _ = fmt.Fprint(w, "# LeapMux release index.\n# channel: prerelease\n# status: none\n")
+				return
+			}
+			_, _ = fmt.Fprintf(w, "# channel: prerelease\n# status: released\n# version: 0.0.1-dev\n")
+			_, _ = fmt.Fprintf(w, "%s %s %d %s/host.tar.gz\n", hostRole, hostSum, len(hostArchive), srvURL)
+			_, _ = fmt.Fprintf(w, "%s %s %d %s/cross.tar.gz\n", crossRole, crossSum, len(crossArchive), srvURL)
+		case "/default.txt":
+			defaultHits.Add(1)
+			_, _ = fmt.Fprintf(w, "%s %s %d %s/default-cross.tar.gz\n", crossRole, defaultCrossSum, len(defaultCrossArchive), srvURL)
+		case "/host.tar.gz":
+			_, _ = w.Write(hostArchive)
+		case "/cross.tar.gz":
+			_, _ = w.Write(crossArchive)
+		case "/default-cross.tar.gz":
+			_, _ = w.Write(defaultCrossArchive)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+	srvURL = ts.URL
+
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw})
+	require.NoError(t, os.WriteFile(caFile, caPEM, 0o600))
+
+	_, runner, cfg := startTrustedSSHTestServer(t, map[string]string{
+		"CURL_CA_BUNDLE": caFile,
+	})
 
 	remoteDir := filepath.Join(t.TempDir(), "remote-refresh")
 	cfg = &leapmuxv1.SshHostConfig{
@@ -1112,7 +1177,7 @@ func TestEnsureRemoteBinary_ForceRefresh(t *testing.T) {
 	probe.ExistingBinaryPath = "/usr/local/bin/leapmux"
 	probe.ExistingBinaryVersion = "0.0.1-dev · f9a8603"
 
-	// With ForceRefresh=true on same-arch, skip cached & PATH and upload localBin.
+	// 1. With ForceRefresh=true on same-arch, skip cached & PATH and upload localBin.
 	gotPath, err := ensureRemoteBinaryOnSession(ctx, sess, cfg, probe, BootstrapOptions{
 		ExpectedVersion: "0.0.1-dev",
 		LocalBinaryPath: localBin,
@@ -1124,64 +1189,137 @@ func TestEnsureRemoteBinary_ForceRefresh(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, freshBytes, gotBytes)
 
-	// Cross-arch -dev ForceRefresh without override/custom releases URL returns
-	// actionable BINARY_UNAVAILABLE error (even when BinaryProvider is non-nil
-	// with default ReleasesURL).
-	otherOS := "linux"
-	otherArch := "amd64"
-	if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
-		otherOS = "darwin"
-		otherArch = "arm64"
+	provider := &BinaryProvider{
+		ReleasesURL: ts.URL,
+		HTTPClient:  ts.Client(),
+		CacheDir:    t.TempDir(),
 	}
+
+	// 2. Cross-arch -dev ForceRefresh defaults to the prerelease channel and
+	// downloads the remote binary (via Step 5 when remote lacks curl/wget).
 	crossProbe := *probe
 	crossProbe.OS = otherOS
 	crossProbe.Arch = otherArch
-	_, err = ensureRemoteBinaryOnSession(ctx, sess, cfg, &crossProbe, BootstrapOptions{
+	crossProbe.HasCurl = false
+	crossProbe.HasWget = false
+	gotPath, err = ensureRemoteBinaryOnSession(ctx, sess, cfg, &crossProbe, BootstrapOptions{
 		ExpectedVersion: "0.0.1-dev",
 		LocalBinaryPath: localBin,
-		BinaryProvider:  &BinaryProvider{CacheDir: t.TempDir()},
+		BinaryProvider:  provider,
 		ForceRefresh:    true,
 	}, nil)
-	require.Error(t, err)
-	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))
-	assert.Contains(t, err.Error(), EnvSSHWorkerBinary)
-	assert.Contains(t, err.Error(), "--worker-binary")
+	require.NoError(t, err)
+	gotBytes, err = os.ReadFile(gotPath)
+	require.NoError(t, err)
+	assert.Equal(t, crossBin, gotBytes)
+	assert.Equal(t, int32(1), prereleaseHits.Load(), "-dev build must fetch prerelease.txt by default")
+	assert.Equal(t, int32(0), defaultHits.Load(), "-dev build must not fetch default.txt when Channel is unset")
+	assert.Empty(t, provider.Channel, "caller BinaryProvider must not be mutated")
 
-	// Same-arch -dev ForceRefresh with binary_source=DOWNLOAD also returns the
-	// actionable dev-binary error instead of attempting an HTTPS download.
+	// 3. Same-arch -dev ForceRefresh with binary_source=DOWNLOAD skips localBin
+	// and downloads from prerelease.txt directly on the remote host.
 	downloadCfg := &leapmuxv1.SshHostConfig{
 		Target:        cfg.GetTarget(),
 		RemoteDataDir: remoteDir,
 		BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD,
 	}
-	_, err = ensureRemoteBinaryOnSession(ctx, sess, downloadCfg, probe, BootstrapOptions{
+	gotPath, err = ensureRemoteBinaryOnSession(ctx, sess, downloadCfg, probe, BootstrapOptions{
 		ExpectedVersion: "0.0.1-dev",
 		LocalBinaryPath: localBin,
+		BinaryProvider:  provider,
 		ForceRefresh:    true,
 	}, nil)
-	require.Error(t, err)
-	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))
-	assert.Contains(t, err.Error(), EnvSSHWorkerBinary)
+	require.NoError(t, err)
+	gotBytes, err = os.ReadFile(gotPath)
+	require.NoError(t, err)
+	assert.Equal(t, hostBin, gotBytes, "DOWNLOAD must install prerelease archive, not LocalBinaryPath")
 
-	// Cross-arch -dev initial connect (ForceRefresh=false) without cached/PATH
-	// binary or custom releases URL also refuses DefaultReleasesURL instead of
-	// silently downloading a mismatched official release.
+	// 4. Cross-arch -dev initial connect (ForceRefresh=false) without cached or
+	// PATH binary also resolves from prerelease.txt.
 	crossNoCacheProbe := crossProbe
 	crossNoCacheProbe.CachedBinaryPath = ""
 	crossNoCacheProbe.ExistingBinaryPath = ""
 	crossNoCacheProbe.ExistingBinaryVersion = ""
-	_, err = ensureRemoteBinaryOnSession(ctx, sess, cfg, &crossNoCacheProbe, BootstrapOptions{
+	gotPath, err = ensureRemoteBinaryOnSession(ctx, sess, cfg, &crossNoCacheProbe, BootstrapOptions{
 		ExpectedVersion: "0.0.1-dev",
 		LocalBinaryPath: localBin,
-		BinaryProvider:  &BinaryProvider{CacheDir: t.TempDir()},
+		BinaryProvider:  provider,
 		ForceRefresh:    false,
+	}, nil)
+	require.NoError(t, err)
+	gotBytes, err = os.ReadFile(gotPath)
+	require.NoError(t, err)
+	assert.Equal(t, crossBin, gotBytes)
+
+	// 5. Explicit BinaryProvider.Channel overrides the -dev prerelease default.
+	explicitDefaultProvider := &BinaryProvider{
+		ReleasesURL: ts.URL,
+		Channel:     "default",
+		HTTPClient:  ts.Client(),
+		CacheDir:    t.TempDir(),
+	}
+	gotPath, err = ensureRemoteBinaryOnSession(ctx, sess, cfg, &crossProbe, BootstrapOptions{
+		ExpectedVersion: "0.0.1-dev",
+		LocalBinaryPath: localBin,
+		BinaryProvider:  explicitDefaultProvider,
+		ForceRefresh:    true,
+	}, nil)
+	require.NoError(t, err)
+	gotBytes, err = os.ReadFile(gotPath)
+	require.NoError(t, err)
+	assert.Equal(t, defaultCrossBin, gotBytes)
+	assert.Equal(t, int32(1), defaultHits.Load(), "explicit Channel=default must be honored for -dev builds")
+
+	// 6. When prerelease.txt has no matching archive (e.g. status: none), AUTO
+	// fetches the index only once and returns BINARY_UNAVAILABLE with dev guidance.
+	serveEmpty.Store(true)
+	hitsBefore := prereleaseHits.Load()
+	crossWithCurl := crossProbe
+	crossWithCurl.HasCurl = true
+	crossWithCurl.HasTar = true
+	_, err = ensureRemoteBinaryOnSession(ctx, sess, cfg, &crossWithCurl, BootstrapOptions{
+		ExpectedVersion: "0.0.1-dev",
+		LocalBinaryPath: localBin,
+		BinaryProvider:  provider,
+		ForceRefresh:    true,
 	}, nil)
 	require.Error(t, err)
 	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))
+	assert.Equal(t, hitsBefore+1, prereleaseHits.Load(), "index lookup failure must not fetch prerelease.txt twice")
+	assert.Contains(t, err.Error(), "release index contains no archive")
 	assert.Contains(t, err.Error(), EnvSSHWorkerBinary)
 	assert.Contains(t, err.Error(), "--worker-binary")
+	assert.Contains(t, err.Error(), "binary_source=existing")
 
-	// Untagged dev gateway with an unvalidatable LocalBinaryPath still reuses
+	// 7. binary_source=DOWNLOAD without remote tar or curl/wget fails fast without
+	// fetching the release index, and includes the dev remediation hint.
+	hitsBefore = prereleaseHits.Load()
+	_, err = ensureRemoteBinaryOnSession(ctx, sess, downloadCfg, &crossProbe, BootstrapOptions{
+		ExpectedVersion: "0.0.1-dev",
+		LocalBinaryPath: localBin,
+		BinaryProvider:  provider,
+		ForceRefresh:    true,
+	}, nil)
+	require.Error(t, err)
+	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))
+	assert.Equal(t, hitsBefore, prereleaseHits.Load(), "DOWNLOAD without remote curl/wget must fail before fetching release index")
+	assert.Contains(t, err.Error(), EnvSSHWorkerBinary)
+
+	crossNoTar := crossWithCurl
+	crossNoTar.HasTar = false
+	_, err = ensureRemoteBinaryOnSession(ctx, sess, downloadCfg, &crossNoTar, BootstrapOptions{
+		ExpectedVersion: "0.0.1-dev",
+		LocalBinaryPath: localBin,
+		BinaryProvider:  provider,
+		ForceRefresh:    true,
+	}, nil)
+	require.Error(t, err)
+	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))
+	assert.Equal(t, hitsBefore, prereleaseHits.Load(), "DOWNLOAD without remote tar must fail before fetching release index")
+	assert.Contains(t, err.Error(), EnvSSHWorkerBinary)
+	serveEmpty.Store(false)
+
+	// 8. Untagged dev gateway with an unvalidatable LocalBinaryPath still reuses
 	// a compatible remote PATH binary under AUTO when ForceRefresh=false.
 	invalidLocal := filepath.Join(t.TempDir(), "not-a-binary")
 	require.NoError(t, os.WriteFile(invalidLocal, []byte("not-an-executable-header"), 0o600))
@@ -1194,4 +1332,111 @@ func TestEnsureRemoteBinary_ForceRefresh(t *testing.T) {
 	}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, noCacheProbe.ExistingBinaryPath, reusedPath)
+}
+
+func TestBinaryProviderWithDefaultChannel(t *testing.T) {
+	t.Setenv(EnvChannel, "")
+	t.Setenv(EnvReleasesURL, "")
+
+	var nilProvider *BinaryProvider
+	fromNil := nilProvider.withDefaultChannel("prerelease")
+	assert.Equal(t, DefaultReleasesURL, fromNil.effectiveReleasesURL())
+	ch, err := fromNil.effectiveChannel()
+	require.NoError(t, err)
+	assert.Equal(t, "prerelease", ch)
+
+	base := &BinaryProvider{CacheDir: "/tmp/custom-cache"}
+	fromBase := base.withDefaultChannel("prerelease")
+	assert.Empty(t, base.Channel, "withDefaultChannel must not mutate receiver")
+	assert.Equal(t, "/tmp/custom-cache", fromBase.CacheDir)
+	ch, err = fromBase.effectiveChannel()
+	require.NoError(t, err)
+	assert.Equal(t, "prerelease", ch)
+
+	whitespaceField := &BinaryProvider{Channel: "   "}
+	ch, err = whitespaceField.withDefaultChannel("prerelease").effectiveChannel()
+	require.NoError(t, err)
+	assert.Equal(t, "prerelease", ch)
+
+	explicit := &BinaryProvider{Channel: "default"}
+	ch, err = explicit.withDefaultChannel("prerelease").effectiveChannel()
+	require.NoError(t, err)
+	assert.Equal(t, "default", ch)
+
+	t.Setenv(EnvChannel, "  ")
+	ch, err = base.withDefaultChannel("prerelease").effectiveChannel()
+	require.NoError(t, err)
+	assert.Equal(t, "prerelease", ch)
+
+	t.Setenv(EnvChannel, "stable")
+	ch, err = base.withDefaultChannel("prerelease").effectiveChannel()
+	require.NoError(t, err)
+	assert.Equal(t, "stable", ch)
+}
+
+func TestFormatReleaseDownloadError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("preserves non-BINARY_UNAVAILABLE SshError on dev version", func(t *testing.T) {
+		t.Parallel()
+		orig := &SshError{
+			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSUPPORTED_PLATFORM,
+			Message: "unsupported remote platform freebsd/amd64",
+		}
+		got := formatReleaseDownloadError("fallback", orig, "0.0.1-dev")
+		assert.Same(t, orig, got)
+		assert.NotContains(t, got.Error(), EnvSSHWorkerBinary)
+	})
+
+	t.Run("preserves BINARY_UNAVAILABLE SshError on release version", func(t *testing.T) {
+		t.Parallel()
+		orig := &SshError{
+			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
+			Message: "release index contains no archive",
+		}
+		got := formatReleaseDownloadError("fallback", orig, "1.2.3")
+		assert.Same(t, orig, got)
+		assert.NotContains(t, got.Error(), EnvSSHWorkerBinary)
+	})
+
+	t.Run("appends dev guidance to BINARY_UNAVAILABLE SshError while keeping original message", func(t *testing.T) {
+		t.Parallel()
+		orig := &SshError{
+			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
+			Message: "release index contains no archive",
+		}
+		got := formatReleaseDownloadError("unused-fallback-message", orig, "0.0.1-dev")
+		var se *SshError
+		require.ErrorAs(t, got, &se)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, se.Code)
+		assert.True(t, strings.HasPrefix(se.Message, "release index contains no archive;"))
+		assert.NotContains(t, se.Message, "unused-fallback-message")
+		assert.Contains(t, se.Message, EnvSSHWorkerBinary)
+		assert.Contains(t, se.Message, "--worker-binary")
+		assert.Contains(t, se.Message, "binary_source=existing")
+		assert.ErrorIs(t, got, orig)
+	})
+
+	t.Run("wraps plain error without dev guidance on release version", func(t *testing.T) {
+		t.Parallel()
+		cause := errors.New("HTTP 503")
+		got := formatReleaseDownloadError("remote release download failed: HTTP 503", cause, "1.2.3")
+		var se *SshError
+		require.ErrorAs(t, got, &se)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, se.Code)
+		assert.Equal(t, "remote release download failed: HTTP 503", se.Message)
+		assert.ErrorIs(t, got, cause)
+	})
+
+	t.Run("wraps plain error with dev guidance on dev version", func(t *testing.T) {
+		t.Parallel()
+		cause := errors.New("HTTP 503")
+		got := formatReleaseDownloadError("remote release download failed: HTTP 503", cause, "0.0.1-dev")
+		var se *SshError
+		require.ErrorAs(t, got, &se)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, se.Code)
+		assert.True(t, strings.HasPrefix(se.Message, "remote release download failed: HTTP 503;"))
+		assert.Contains(t, se.Message, EnvSSHWorkerBinary)
+		assert.ErrorIs(t, got, cause)
+	})
 }

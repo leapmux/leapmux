@@ -622,7 +622,7 @@ globalStyle('[role^="menuitem"]', {
       'padding': 'var(--space-1) var(--space-3)',
       'alignItems': 'center',
       'gap': 'var(--space-2)',
-      'fontSize': 'var(--text-8)',
+      'fontSize': 'var(--text-7)',
       'fontWeight': 'var(--font-normal)',
       'lineHeight': 1.4,
       'textAlign': 'start',
@@ -633,7 +633,7 @@ globalStyle('[role^="menuitem"]', {
       '@media': {
         '(pointer: coarse)': {
           minHeight: '36px',
-          fontSize: 'var(--text-7)',
+          fontSize: 'var(--text-6)',
         },
       },
     },

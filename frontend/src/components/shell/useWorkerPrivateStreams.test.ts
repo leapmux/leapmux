@@ -319,11 +319,12 @@ describe('useWorkerPrivateStreams', () => {
         expect(pins.ready(pinId)).toBe(true)
 
         stream.onDisconnected?.()
-        expect(pins.forWorkspace(WS)).toEqual([
+        expect(pins.forWorkspace(WS)).toMatchObject([
           {
             pinId,
             workerId,
             path,
+            gitToplevel: path,
             state: 'offline',
           },
         ])
@@ -336,11 +337,12 @@ describe('useWorkerPrivateStreams', () => {
 
         resolve.mockReturnValueOnce(reconnect.promise)
         stream.onSubscribed()
-        expect(pins.forWorkspace(WS)).toEqual([
+        expect(pins.forWorkspace(WS)).toMatchObject([
           {
             pinId,
             workerId,
             path,
+            gitToplevel: path,
             state: 'loading',
           },
         ])

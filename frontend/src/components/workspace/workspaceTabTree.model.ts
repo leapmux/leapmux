@@ -748,17 +748,26 @@ export function buildTree(
 
   for (const pin of pins) {
     const { workerId, path, gitToplevel, pinId } = pin
-    if (pin.state !== 'ready' || !path) {
-      const status = pin.state === 'offline'
-        ? 'Worker offline'
-        : pin.state.charAt(0).toUpperCase() + pin.state.slice(1)
+    // Keep pins with transient connectivity or verification states in their
+    // regular checkout/directory place (or as a plain "Pinned location" before
+    // the first resolution) so row labels stay stable while a Worker is offline
+    // or retrying. Only affirmative disk states (missing, replaced, inaccessible)
+    // append a status suffix.
+    const showStatus = pin.state === 'missing' || pin.state === 'replaced' || pin.state === 'inaccessible'
+    if (showStatus || !path) {
+      const locationLabel = path
+        ? compactDirectoryLabel(tildifyForWorker(path, workerInfoFn?.(workerId)))
+        : 'Pinned location'
+      const displayLabel = showStatus
+        ? `${locationLabel} · ${pin.state.charAt(0).toUpperCase() + pin.state.slice(1)}`
+        : 'Pinned location'
       unavailable.push({
         kind: 'unavailable',
         key: compositeKey('pin', pinId),
         pinIds: [pinId],
         workerId,
         nodes: [],
-        displayLabel: `${path || 'Pinned location'} · ${status}`,
+        displayLabel,
       })
       continue
     }

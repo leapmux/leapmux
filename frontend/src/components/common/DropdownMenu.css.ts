@@ -63,7 +63,7 @@ export const menuSearchInput = style({
   'height': '28px',
   'padding': '0 var(--space-2)',
   'margin': 0,
-  'fontSize': 'var(--text-8)',
+  'fontSize': 'var(--text-7)',
   'fontFamily': 'var(--font-sans)',
   'borderRadius': 'var(--radius-medium)',
   'border': '1px solid var(--border)',
@@ -107,7 +107,7 @@ export const menuDivider = style({
 
 export const menuEmpty = style({
   padding: 'var(--space-3)',
-  fontSize: 'var(--text-8)',
+  fontSize: 'var(--text-7)',
   color: 'var(--muted-foreground)',
   textAlign: 'center',
 })

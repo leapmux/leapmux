@@ -423,68 +423,93 @@ func ensureRemoteBinaryOnSession(
 	if provider == nil {
 		provider = &BinaryProvider{}
 	}
+	// Prerelease and local -dev builds default to the prerelease channel so they
+	// resolve published prerelease archives even after a stable release exists,
+	// while still honoring an explicit BinaryProvider.Channel or LEAPMUX_CHANNEL.
+	if version.IsDevVersion(expectedVer) {
+		provider = provider.withDefaultChannel("prerelease")
+	}
 
-	// Local -dev builds cannot be uploaded when remote OS/arch differs (or when
-	// binary_source=DOWNLOAD forbids upload) and have no official release archive
-	// unless a custom releases URL was configured. Fail with an actionable remedy
-	// on both initial connects and explicit refreshes instead of silently
-	// bootstrapping a mismatched official release.
-	if version.IsDevVersion(expectedVer) &&
-		strings.TrimRight(provider.effectiveReleasesURL(), "/") == strings.TrimRight(DefaultReleasesURL, "/") {
-		return "", &SshError{
-			Code: leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
-			Message: fmt.Sprintf(
-				"cannot resolve %s/%s remote binary from %s/%s dev gateway %q; set %s on the gateway Worker (or pass --worker-binary <path> in local fallback mode), connect through a %s/%s gateway Worker, or install/update leapmux on remote PATH and use binary_source=existing",
-				probe.OS, probe.Arch, runtime.GOOS, runtime.GOARCH, expectedVer, EnvSSHWorkerBinary, probe.OS, probe.Arch,
-			),
+	canRemoteDownload := probe.HasTar && (probe.HasCurl || probe.HasWget)
+	if binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD && !canRemoteDownload {
+		dlErr := errors.New("remote host lacks tar or curl/wget for direct download")
+		return "", formatReleaseDownloadError(
+			fmt.Sprintf("remote release download failed: %v", dlErr),
+			dlErr,
+			expectedVer,
+		)
+	}
+
+	entry, err := provider.FetchReleaseEntry(ctx, probe.OS, probe.Arch)
+	if err != nil {
+		if binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD {
+			return "", formatReleaseDownloadError(
+				fmt.Sprintf("remote release download failed: %v", err),
+				err,
+				expectedVer,
+			)
 		}
+		return "", formatReleaseDownloadError(
+			fmt.Sprintf("failed to obtain leapmux binary for %s/%s: %v", probe.OS, probe.Arch, err),
+			err,
+			expectedVer,
+		)
 	}
 
 	// Step 4: Remote direct HTTPS download when binary_source is AUTO or DOWNLOAD.
-	var prefetchedEntry *ReleaseEntry
-	if binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO || binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD {
-		remotePath, fetched, dlErr := sess.DownloadBinary(ctx, probe, provider, cacheVer, onProgress)
+	if (binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO || binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD) && canRemoteDownload {
+		remotePath, dlErr := sess.downloadBinaryEntry(ctx, probe, entry, cacheVer, onProgress)
 		if dlErr == nil {
 			return remotePath, nil
 		}
-		prefetchedEntry = fetched
 		if binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD {
-			return "", &SshError{
-				Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
-				Message: fmt.Sprintf("remote release download failed: %v", dlErr),
-				Cause:   dlErr,
-			}
+			return "", formatReleaseDownloadError(
+				fmt.Sprintf("remote release download failed: %v", dlErr),
+				dlErr,
+				expectedVer,
+			)
 		}
 		// Under AUTO, fall through to Step 5 (local download + SSH upload) for
 		// air-gapped remote hosts.
 	}
 
 	// Step 5: Local download + local cache + SSH stdin upload fallback.
-	var (
-		localBin string
-		err      error
-	)
-	if prefetchedEntry != nil {
-		localBin, err = provider.resolveLocalOrDownloadEntry(ctx, probe.OS, probe.Arch, *prefetchedEntry, onProgress)
-	} else {
-		localBin, err = provider.ResolveLocalOrDownload(ctx, probe.OS, probe.Arch, onProgress)
-	}
+	localBin, err := provider.resolveLocalOrDownloadEntry(ctx, probe.OS, probe.Arch, entry, onProgress)
 	if err != nil {
-		var se *SshError
-		if errors.As(err, &se) {
-			return "", se
-		}
-		return "", &SshError{
-			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
-			Message: fmt.Sprintf("failed to obtain leapmux binary for %s/%s: %v", probe.OS, probe.Arch, err),
-			Cause:   err,
-		}
+		return "", formatReleaseDownloadError(
+			fmt.Sprintf("failed to obtain leapmux binary for %s/%s: %v", probe.OS, probe.Arch, err),
+			err,
+			expectedVer,
+		)
 	}
 	sum, err := sha256File(localBin)
 	if err != nil {
 		return "", fmt.Errorf("hash locally cached binary: %w", err)
 	}
 	return sess.UploadBinary(ctx, probe, localBin, sum, cacheVer, onProgress)
+}
+
+func formatReleaseDownloadError(fallbackMsg string, err error, expectedVer string) error {
+	var se *SshError
+	hasSshErr := errors.As(err, &se)
+	if hasSshErr && (se.Code != leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE || !version.IsDevVersion(expectedVer)) {
+		return se
+	}
+	msg := fallbackMsg
+	if hasSshErr {
+		msg = se.Message
+	}
+	if version.IsDevVersion(expectedVer) {
+		msg += fmt.Sprintf(
+			"; for local dev builds, set %s on the gateway Worker (or pass --worker-binary <path> in local fallback mode), or install leapmux on remote PATH and use binary_source=existing",
+			EnvSSHWorkerBinary,
+		)
+	}
+	return &SshError{
+		Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
+		Message: msg,
+		Cause:   err,
+	}
 }
 
 // isExistingBinaryCompatible reports whether a remote `leapmux version` banner

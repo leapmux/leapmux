@@ -103,6 +103,19 @@ func (p *BinaryProvider) effectiveChannel() (string, error) {
 	}
 }
 
+// withDefaultChannel returns a shallow copy of p that defaults to channel when
+// neither p.Channel nor LEAPMUX_CHANNEL is explicitly configured.
+func (p *BinaryProvider) withDefaultChannel(channel string) *BinaryProvider {
+	var out BinaryProvider
+	if p != nil {
+		out = *p
+	}
+	if strings.TrimSpace(out.Channel) == "" && strings.TrimSpace(os.Getenv(EnvChannel)) == "" {
+		out.Channel = channel
+	}
+	return &out
+}
+
 func (p *BinaryProvider) effectiveCacheDir() (string, error) {
 	if p != nil && strings.TrimSpace(p.CacheDir) != "" {
 		return strings.TrimSpace(p.CacheDir), nil

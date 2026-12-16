@@ -219,7 +219,7 @@ export const showMoreBtn = style({
   backgroundColor: 'transparent',
   color: 'var(--muted-foreground)',
   fontFamily: 'var(--font-sans)',
-  fontSize: 'var(--text-8)',
+  fontSize: 'var(--text-7)',
   fontWeight: 'var(--font-medium)',
   textAlign: 'left',
   cursor: 'pointer',

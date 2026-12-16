@@ -258,7 +258,7 @@ On any gateway Worker (or the local CLI in zero-gateway mode), operators can con
 | --- | --- |
 | `LEAPMUX_SSH_WORKER_BINARY` | Local `leapmux` executable uploaded first after checking its ELF or Mach-O header against the remote platform (useful for air-gapped or custom builds). |
 | `LEAPMUX_RELEASES_URL` | Custom HTTPS releases base URL (default `https://leapmux.dev/releases`; HTTP URLs are always refused). |
-| `LEAPMUX_CHANNEL` | Release index channel: `default`, `stable`, or `prerelease`. |
+| `LEAPMUX_CHANNEL` | Release index channel: `default`, `stable`, or `prerelease` (defaults to `prerelease` for `-dev` builds and `default` for release builds). |
 | `LEAPMUX_SSH_CONFIG` | Custom OpenSSH config path read instead of `~/.ssh/config`. |
 | `LEAPMUX_SSH_KNOWN_HOSTS` | Custom OpenSSH `UserKnownHostsFile` path used for host-key checks and trust writes. |
 

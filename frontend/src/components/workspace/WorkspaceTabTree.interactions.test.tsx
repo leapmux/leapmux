@@ -3158,3 +3158,157 @@ it('skips resolvePendingReason on hydrated workspaces and preserves PendingPlace
   ])
   expect(screen.getByTestId('tab-tree-pending-group').querySelector('svg')).toBe(svgBefore)
 })
+
+it('keeps a pinned checkout label stable without status text while its worker goes offline and retries', () => {
+  const [online, setOnline] = createSignal(true)
+  const [state, setState] = createSignal<'ready' | 'offline' | 'loading' | 'unknown'>('ready')
+  const resolvePins = vi.fn()
+  const pins = {
+    forWorkspace: () => [
+      {
+        workerId: 'w-pin',
+        pinId: 'pin-1',
+        path: '/home/dev/app',
+        gitToplevel: '/home/dev/app',
+        repoLabel: 'app',
+        branchName: 'main',
+        state: state(),
+      },
+    ],
+    ready: () => state() === 'ready' && online(),
+    resolvePins,
+    captureAccount: () => () => true,
+  } as unknown as CheckoutPinsStore
+  renderTree(() => (
+    <CheckoutPinsContext.Provider value={pins}>
+      <WorkspaceTabTree
+        tabs={[]}
+        workspaceId="ws"
+        activeTabKey={null}
+        onTabClick={vi.fn()}
+        repoGitStore={repoGitStore}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={online}
+        isWorkerKnownOnline={online}
+        branchActions={stubBranchRefActions()}
+        startActions={stubWorkspaceStartActions()}
+      />
+    </CheckoutPinsContext.Provider>
+  ))
+
+  const row = screen.getByTestId('tab-tree-branch-group')
+  expect(row).toHaveTextContent('app · main')
+  expect(within(row).getByRole('button', { name: 'New tab here' })).toBeInTheDocument()
+  // Ready pin online: Retry is not offered in the row menu.
+  expect(screen.queryByRole('menuitem', { name: 'Retry', hidden: true })).not.toBeInTheDocument()
+
+  // Worker drops offline: same row and label, no "Worker offline" suffix, launch and Retry hidden.
+  setOnline(false)
+  setState('offline')
+  expect(screen.getByTestId('tab-tree-branch-group')).toBe(row)
+  expect(screen.queryByTestId('tab-tree-unavailable-pin')).not.toBeInTheDocument()
+  expect(row).toHaveTextContent('app · main')
+  expect(row).not.toHaveTextContent('Worker offline')
+  expect(within(row).queryByRole('button', { name: 'New tab here' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: 'Retry', hidden: true })).not.toBeInTheDocument()
+
+  // Retry cycles through loading and unknown without changing the row label.
+  setOnline(true)
+  setState('loading')
+  expect(screen.getByTestId('tab-tree-branch-group')).toBe(row)
+  expect(row).toHaveTextContent('app · main')
+  expect(row).not.toHaveTextContent('Loading')
+
+  setState('unknown')
+  expect(screen.getByTestId('tab-tree-branch-group')).toBe(row)
+  expect(row).toHaveTextContent('app · main')
+  expect(row).not.toHaveTextContent('Unknown')
+
+  // While online with an unverified pin, Retry in the row menu re-resolves the pin.
+  fireEvent.keyDown(row, { key: 'F10', shiftKey: true })
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Retry', hidden: true }))
+  expect(resolvePins).toHaveBeenCalledExactlyOnceWith(['pin-1'])
+})
+
+it('keeps pinned home and directory labels tildified and stable across offline and retry states', () => {
+  const [online, setOnline] = createSignal(true)
+  const [state, setState] = createSignal<'ready' | 'offline' | 'loading' | 'unknown'>('ready')
+  const resolvePins = vi.fn()
+  const pins = {
+    forWorkspace: () => [
+      {
+        workerId: 'w-dir',
+        pinId: 'pin-home',
+        path: '/home/dev',
+        state: state(),
+      },
+      {
+        workerId: 'w-dir',
+        pinId: 'pin-notes',
+        path: '/home/dev/notes',
+        state: state(),
+      },
+    ],
+    ready: () => state() === 'ready' && online(),
+    resolvePins,
+    captureAccount: () => () => true,
+  } as unknown as CheckoutPinsStore
+  renderTree(() => (
+    <CheckoutPinsContext.Provider value={pins}>
+      <WorkspaceTabTree
+        tabs={[]}
+        workspaceId="ws"
+        activeTabKey={null}
+        onTabClick={vi.fn()}
+        repoGitStore={repoGitStore}
+        workerInfoFn={() => ({
+          name: 'RemoteBox',
+          os: 'linux',
+          arch: 'amd64',
+          homeDir: '/home/dev',
+          version: '1',
+          commitHash: '',
+          buildTime: '',
+          updatedAt: 1,
+        })}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={online}
+        isWorkerKnownOnline={online}
+        branchActions={stubBranchRefActions()}
+        startActions={stubWorkspaceStartActions()}
+      />
+    </CheckoutPinsContext.Provider>
+  ))
+
+  const rows = screen.getAllByTestId('tab-tree-directory-group')
+  expect(rows).toHaveLength(2)
+  const [homeRow, notesRow] = rows as [HTMLElement, HTMLElement]
+  expect(homeRow).toHaveTextContent('~')
+  expect(notesRow).toHaveTextContent('~/notes')
+  expect(screen.queryByRole('menuitem', { name: 'Retry', hidden: true })).not.toBeInTheDocument()
+
+  // Going offline keeps both labels tildified without expanding /home/dev or showing status text.
+  setOnline(false)
+  setState('offline')
+  expect(screen.getAllByTestId('tab-tree-directory-group')).toEqual([homeRow, notesRow])
+  expect(screen.queryByTestId('tab-tree-unavailable-pin')).not.toBeInTheDocument()
+  expect(homeRow).toHaveTextContent('~')
+  expect(homeRow).not.toHaveTextContent('/home/dev')
+  expect(homeRow).not.toHaveTextContent('Worker offline')
+  expect(notesRow).toHaveTextContent('~/notes')
+  expect(notesRow).not.toHaveTextContent('/home/dev')
+  expect(notesRow).not.toHaveTextContent('Worker offline')
+  expect(within(homeRow).queryByRole('button', { name: 'New tab here' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: 'Retry', hidden: true })).not.toBeInTheDocument()
+
+  // Coming online while pin verification is unknown keeps labels unchanged and exposes Retry.
+  setOnline(true)
+  setState('unknown')
+  expect(homeRow).toHaveTextContent('~')
+  expect(notesRow).toHaveTextContent('~/notes')
+  fireEvent.keyDown(notesRow, { key: 'F10', shiftKey: true })
+  const retryItems = screen.getAllByRole('menuitem', { name: 'Retry', hidden: true })
+  expect(retryItems).toHaveLength(2)
+  fireEvent.click(retryItems[1]!)
+  expect(resolvePins).toHaveBeenCalledExactlyOnceWith(['pin-notes'])
+})

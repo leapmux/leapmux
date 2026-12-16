@@ -899,6 +899,106 @@ describe('pinned places', () => {
       kind: 'unavailable',
       nodes: [],
       pinIds: ['c'],
+      displayLabel: '/repo · Replaced',
+    })
+  })
+
+  it('keeps pinned checkout, directory, and unresolved labels stable across offline, loading, and unknown states', () => {
+    const workerInfo = makeWorkerInfo({ homeDir: '/home/dev' })
+    const checkoutPin = {
+      workerId: 'w',
+      pinId: 'pin-checkout',
+      path: '/home/dev/app',
+      gitToplevel: '/home/dev/app',
+      repoLabel: 'app',
+      branchName: 'main',
+      isWorktree: false,
+    }
+    const homePin = {
+      workerId: 'w',
+      pinId: 'pin-home',
+      path: '/home/dev',
+    }
+    const dirPin = {
+      workerId: 'w',
+      pinId: 'pin-dir',
+      path: '/home/dev/notes',
+    }
+    const unresolvedPin = {
+      workerId: 'w',
+      pinId: 'pin-cold',
+      path: '',
+    }
+
+    const stableStates = [
+      'ready',
+      'offline',
+      'loading',
+      'unknown',
+    ] as const
+    for (const state of stableStates) {
+      const tree = buildTree([], repoGitStore, [], () => workerInfo, undefined, [
+        { ...checkoutPin, state },
+        { ...homePin, state },
+        { ...dirPin, state },
+        { ...unresolvedPin, state },
+      ])
+      expect(tree.places.map(p => ({ kind: p.kind, displayLabel: p.displayLabel }))).toEqual([
+        { kind: 'checkout', displayLabel: 'app · main' },
+        { kind: 'directory', displayLabel: '~' },
+        { kind: 'directory', displayLabel: '~/notes' },
+        { kind: 'unavailable', displayLabel: 'Pinned location' },
+      ])
+    }
+
+    for (const [state, suffix] of [
+      ['missing', 'Missing'],
+      ['replaced', 'Replaced'],
+      ['inaccessible', 'Inaccessible'],
+    ] as const) {
+      const tree = buildTree([], repoGitStore, [], () => workerInfo, undefined, [
+        { ...checkoutPin, state },
+        { ...homePin, state },
+        { ...dirPin, state },
+        { ...unresolvedPin, state },
+      ])
+      expect(tree.places.map(p => ({ kind: p.kind, displayLabel: p.displayLabel }))).toEqual([
+        { kind: 'unavailable', displayLabel: `~/app · ${suffix}` },
+        { kind: 'unavailable', displayLabel: `~ · ${suffix}` },
+        { kind: 'unavailable', displayLabel: `~/notes · ${suffix}` },
+        { kind: 'unavailable', displayLabel: `Pinned location · ${suffix}` },
+      ])
+    }
+  })
+
+  it('merges an offline checkout pin with its live tab place instead of creating an unavailable row', () => {
+    const workerInfo = makeWorkerInfo({ homeDir: '/home/dev' })
+    seedRepo('w', '/home/dev/app', {
+      branch: 'main',
+      originUrl: 'https://github.com/org/app.git',
+    })
+    const liveTab = makeAgent({
+      id: 't1',
+      workerId: 'w',
+      workingDir: '/home/dev/app',
+      gitToplevel: '/home/dev/app',
+    })
+    const tree = buildTree([liveTab], repoGitStore, [], () => workerInfo, undefined, [
+      {
+        workerId: 'w',
+        pinId: 'pin-offline',
+        path: '/home/dev/app',
+        gitToplevel: '/home/dev/app',
+        repoLabel: 'app',
+        branchName: 'main',
+        state: 'offline',
+      },
+    ])
+    expect(tree.places).toHaveLength(1)
+    expect(tree.places[0]).toMatchObject({
+      kind: 'checkout',
+      displayLabel: 'app · main',
+      pinIds: ['pin-offline'],
     })
   })
 })

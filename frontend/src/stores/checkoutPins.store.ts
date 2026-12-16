@@ -140,10 +140,10 @@ export function createCheckoutPinsStore(opts: PinOptions) {
         const known = old.get(pinId)
         if (known && known.state !== 'loading') {
           next ??= new Map(old)
+          // Preserve last-known location metadata across offline and reconnect
+          // retries so sidebar labels stay stable while pins re-verify.
           next.set(pinId, {
-            pinId,
-            workerId: known.workerId,
-            path: known.path,
+            ...known,
             state: 'loading',
           })
         }
@@ -177,17 +177,24 @@ export function createCheckoutPinsStore(opts: PinOptions) {
         const locations = new Map(response?.locations.map(loc => [loc.pinId, loc]))
         const rows = await Promise.all(pinIds.map(async (pinId): Promise<ResolvedPin> => {
           const loc = locations.get(pinId)
-          const path = loc?.path || cache().get(pinId)?.path || ''
+          const known = cache().get(pinId)
+          const path = loc?.path || known?.path || ''
           const base = { workerId, pinId, path }
           if (!current(pinId) || loc?.state !== CheckoutPinState.READY || !loc.path) {
+            const state = unavailable(loc?.state ?? CheckoutPinState.UNKNOWN)
+            if (state === 'unknown' && known?.workerId === workerId)
+              return { ...known, path, state }
             return {
               ...base,
-              state: unavailable(loc?.state ?? CheckoutPinState.UNKNOWN),
+              state,
             }
           }
           const git = await workerGit.getGitInfo(workerId, { path }, { signal }).catch(() => undefined)
-          if (!git || (git.errorHint && git.checkoutDiscovery !== GitCheckoutDiscovery.NO_WORKTREE))
+          if (!git || (git.errorHint && git.checkoutDiscovery !== GitCheckoutDiscovery.NO_WORKTREE)) {
+            if (known?.workerId === workerId)
+              return { ...known, path, state: 'unknown' }
             return { ...base, state: 'unknown' }
+          }
           if (!git.isGitRepo)
             return { ...base, state: 'ready' }
           return {
@@ -378,9 +385,7 @@ export function createCheckoutPinsStore(opts: PinOptions) {
         onProbeFailure: () => {
           if (isCurrent()) {
             setCache(old => new Map(old).set(pin.pinId, {
-              pinId: pin.pinId,
-              workerId: pin.workerId,
-              path: pin.path,
+              ...pin,
               state: 'unknown',
             }))
           }

@@ -179,6 +179,10 @@ const LocationItems: Component<{
   const pins = useContext(CheckoutPinsContext)
   const sel = useRowSelection()
   const identity = () => props.pinIds?.[0]
+  const needsPinRetry = () => {
+    const ids = props.pinIds
+    return !!ids?.length && !props.disabledReason && typeof pins?.ready === 'function' && !ids.some(id => pins.ready(id))
+  }
   const change = async () => {
     if (!pins)
       return
@@ -208,6 +212,9 @@ const LocationItems: Component<{
       </Show>
       <Show when={identity() && props.checkout}>
         <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => pins?.inspectPin(sel.workspaceId(), identity()!)}>Inspect changes</DisabledReasonMenuItem>
+      </Show>
+      <Show when={needsPinRetry()}>
+        <button type="button" role="menuitem" onClick={() => props.pinIds && void pins?.resolvePins(props.pinIds)}>Retry</button>
       </Show>
       <DisabledReasonMenuItem
         reason={identity()

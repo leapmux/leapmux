@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { touchScrollContain } from '~/styles/popover.css'
 import { clippedText, fullWidthFieldTrigger } from '~/styles/shared.css'
-import { extractStyleCallBlock } from '~/test-support/styleSource'
+import { extractBalancedBlock, extractStyleCallBlock } from '~/test-support/styleSource'
 import { menuHeaderTitle, menuList } from './DropdownMenu.css'
 import { fieldTrigger } from './SelectMenu.css'
 
@@ -15,6 +15,8 @@ import { fieldTrigger } from './SelectMenu.css'
 const here = dirname(fileURLToPath(import.meta.url))
 const dropdownCssSource = readFileSync(join(here, 'DropdownMenu.css.ts'), 'utf8')
 const selectCssSource = readFileSync(join(here, 'SelectMenu.css.ts'), 'utf8')
+const globalCssSource = readFileSync(join(here, '../../styles/global.css.ts'), 'utf8')
+const launcherModelPickerCssSource = readFileSync(join(here, '../shell/LauncherModelPicker.css.ts'), 'utf8')
 
 describe('SelectMenu styles', () => {
   it('contains vertical touch scrolling and shrinks cleanly when the host popover clamps', () => {
@@ -39,7 +41,24 @@ describe('SelectMenu styles', () => {
 
   it('raises the search input font size to 16px on narrow screens to prevent iOS Safari auto-zoom', () => {
     const block = extractStyleCallBlock(dropdownCssSource, 'menuSearchInput')
+    expect(block).toMatch(/['"]?fontSize['"]?:\s*'var\(--text-7\)'/)
     expect(block).toMatch(/breakpoints\.sm\s*-\s*1/)
     expect(block).toMatch(/fontSize:\s*'16px'/)
+  })
+
+  it('uses --text-7 for dropdown and select menu items, empty state, and show-more button (and --text-6 on coarse pointers)', () => {
+    const emptyBlock = extractStyleCallBlock(dropdownCssSource, 'menuEmpty')
+    expect(emptyBlock).toMatch(/fontSize:\s*'var\(--text-7\)'/)
+
+    const showMoreBlock = extractStyleCallBlock(launcherModelPickerCssSource, 'showMoreBtn')
+    expect(showMoreBlock).toMatch(/fontSize:\s*'var\(--text-7\)'/)
+
+    const marker = 'globalStyle(\'[role^="menuitem"]\','
+    const start = globalCssSource.indexOf(marker)
+    expect(start).toBeGreaterThan(-1)
+    const menuItemBlock = extractBalancedBlock(globalCssSource, globalCssSource.indexOf('(', start), '(', ')')
+    expect(menuItemBlock).toBeDefined()
+    expect(menuItemBlock).toMatch(/'fontSize':\s*'var\(--text-7\)'/)
+    expect(menuItemBlock).toMatch(/'\(pointer: coarse\)'[\s\S]*?fontSize:\s*'var\(--text-6\)'/)
   })
 })

@@ -3,7 +3,7 @@ import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { workerGit, workerPrivate } from '~/api/workerRpc'
 import { MAX_ARTIFACT_BATCH } from '~/generated/contracts/artifacts'
-import { GetGitFileStatusResponseSchema, GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { GetGitFileStatusResponseSchema, GetGitInfoResponseSchema, GitCheckoutDiscovery } from '~/generated/proto/leapmux/v1/git_pb'
 import {
   AddCheckoutPinCommandSchema,
   LayoutCommandCommittedSchema,
@@ -225,6 +225,19 @@ describe('checkoutPins', () => {
       .mockReturnValueOnce(cold.promise)
       .mockReturnValueOnce(reconnect.promise)
       .mockReturnValueOnce(resubscribe.promise)
+    vi.mocked(workerGit.getGitInfo)
+      .mockResolvedValueOnce(create(GetGitInfoResponseSchema, {
+        isGitRepo: true,
+        repoRoot: '/checkout',
+        repoDirName: 'checkout',
+        currentBranch: 'main',
+      }))
+      .mockResolvedValueOnce(create(GetGitInfoResponseSchema, {
+        isGitRepo: true,
+        repoRoot: '/checkout',
+        repoDirName: 'checkout',
+        currentBranch: 'reconnected',
+      }))
     const pins = createCheckoutPinsStore({
       online,
       visible: () => true,
@@ -237,23 +250,160 @@ describe('checkoutPins', () => {
     cold.resolve(response(CheckoutPinState.READY))
     await settle()
     expect(pins.ready(pinId)).toBe(true)
+    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({
+      path: '/checkout',
+      state: 'ready',
+      gitToplevel: '/checkout',
+      repoLabel: 'checkout',
+      branchName: 'main',
+    })
 
     setOnline(false)
-    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({ path: '/checkout', state: 'offline' })
+    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({
+      path: '/checkout',
+      state: 'offline',
+      gitToplevel: '/checkout',
+      repoLabel: 'checkout',
+      branchName: 'main',
+    })
     expect(pins.ready(pinId)).toBe(false)
     setOnline(true)
     await settle()
-    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({ path: '/checkout', state: 'loading' })
+    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({
+      path: '/checkout',
+      state: 'loading',
+      gitToplevel: '/checkout',
+      repoLabel: 'checkout',
+      branchName: 'main',
+    })
     expect(pins.ready(pinId)).toBe(false)
     reconnect.resolve(response(CheckoutPinState.READY))
     await settle()
     expect(pins.ready(pinId)).toBe(true)
+    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({
+      path: '/checkout',
+      state: 'ready',
+      branchName: 'reconnected',
+    })
 
     pins.refreshWorker(workerId)
     expect(pins.ready(pinId)).toBe(false)
     resubscribe.resolve(response(CheckoutPinState.REPLACED))
     await settle()
-    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({ path: '/checkout', state: 'replaced' })
+    expect(pins.forWorkspace(workspaceId)[0]).toEqual({
+      workerId,
+      pinId,
+      path: '/checkout',
+      state: 'replaced',
+    })
+    expect(pins.ready(pinId)).toBe(false)
+  }))
+
+  it('preserves last-known git metadata on transient resolve or git probe failures and clears it on missing or inaccessible', () => withTestLayoutBridge(async (harness) => {
+    const { workspaceId } = harness
+    const workerId = generateId()
+    const pinId = generateId()
+    addConfirmedPin(harness, workspaceId, pinId, workerId)
+    function response(state: CheckoutPinState, path = '/checkout') {
+      return create(ResolveCheckoutPinsResponseSchema, {
+        locations: [
+          { pinId, state, path },
+        ],
+      })
+    }
+    vi.mocked(workerPrivate.resolveCheckoutPins)
+      .mockResolvedValueOnce(response(CheckoutPinState.READY))
+      .mockRejectedValueOnce(new Error('transient rpc error'))
+      .mockResolvedValueOnce(response(CheckoutPinState.UNKNOWN, ''))
+      .mockResolvedValueOnce(response(CheckoutPinState.READY))
+      .mockResolvedValueOnce(response(CheckoutPinState.READY))
+      .mockResolvedValueOnce(response(CheckoutPinState.MISSING))
+      .mockResolvedValueOnce(response(CheckoutPinState.READY))
+      .mockResolvedValueOnce(response(CheckoutPinState.INACCESSIBLE))
+    vi.mocked(workerGit.getGitInfo)
+      .mockResolvedValueOnce(create(GetGitInfoResponseSchema, {
+        isGitRepo: true,
+        repoRoot: '/checkout',
+        repoDirName: 'checkout',
+        currentBranch: 'main',
+      }))
+      .mockRejectedValueOnce(new Error('git probe timed out'))
+      .mockResolvedValueOnce(create(GetGitInfoResponseSchema, {
+        isGitRepo: false,
+        errorHint: 'git failed',
+        checkoutDiscovery: GitCheckoutDiscovery.UNSPECIFIED,
+      }))
+      .mockResolvedValueOnce(create(GetGitInfoResponseSchema, {
+        isGitRepo: true,
+        repoRoot: '/checkout',
+        repoDirName: 'checkout',
+        currentBranch: 'recovered',
+      }))
+
+    const pins = createCheckoutPinsStore({
+      online: () => true,
+      visible: () => true,
+      repoGit: createRepoGitStore(),
+      retryablePinEdits: () => [],
+      retryPinEdit: vi.fn(),
+    })
+    await settle()
+    expect(pins.ready(pinId)).toBe(true)
+
+    const expectedMeta = {
+      workerId,
+      pinId,
+      path: '/checkout',
+      gitToplevel: '/checkout',
+      repoLabel: 'checkout',
+      branchName: 'main',
+      state: 'unknown',
+    }
+
+    // 1. resolveCheckoutPins rejects -> keeps last-known git metadata with state 'unknown'.
+    await pins.retryPin(pinId)
+    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject(expectedMeta)
+    expect(pins.ready(pinId)).toBe(false)
+
+    // 2. resolveCheckoutPins returns UNKNOWN with empty path -> keeps last-known path & metadata.
+    await pins.retryPin(pinId)
+    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject(expectedMeta)
+    expect(pins.ready(pinId)).toBe(false)
+
+    // 3. getGitInfo rejects -> keeps last-known metadata with state 'unknown'.
+    await pins.retryPin(pinId)
+    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject(expectedMeta)
+    expect(pins.ready(pinId)).toBe(false)
+
+    // 4. getGitInfo returns errorHint -> keeps last-known metadata with state 'unknown'.
+    await pins.retryPin(pinId)
+    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject(expectedMeta)
+    expect(pins.ready(pinId)).toBe(false)
+
+    // 5. Affirmative MISSING clears git metadata.
+    await pins.retryPin(pinId)
+    expect(pins.forWorkspace(workspaceId)[0]).toEqual({
+      workerId,
+      pinId,
+      path: '/checkout',
+      state: 'missing',
+    })
+    expect(pins.ready(pinId)).toBe(false)
+
+    // 6. Recover to READY, then affirmative INACCESSIBLE clears git metadata.
+    await pins.retryPin(pinId)
+    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({
+      state: 'ready',
+      gitToplevel: '/checkout',
+      branchName: 'recovered',
+    })
+    await pins.retryPin(pinId)
+    expect(pins.forWorkspace(workspaceId)[0]).toEqual({
+      workerId,
+      pinId,
+      path: '/checkout',
+      state: 'inaccessible',
+    })
     expect(pins.ready(pinId)).toBe(false)
   }))
 
@@ -376,7 +526,12 @@ describe('pin inspection', () => {
     expect(pins.ready(pinId)).toBe(true)
 
     await pins.refreshInspection()
-    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({ path: '/repo', state: 'unknown' })
+    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({
+      path: '/repo',
+      gitToplevel: '/repo',
+      branchName: 'dev',
+      state: 'unknown',
+    })
     expect(pins.inspected()).toBeUndefined()
     await pins.retryPin(pinId)
     expect(pins.ready(pinId)).toBe(true)

@@ -654,11 +654,25 @@ func (s *SingleSession) DownloadBinary(
 	if err != nil {
 		return "", nil, err
 	}
+	remotePath, err := s.downloadBinaryEntry(ctx, probe, entry, cacheVer, onProgress)
+	return remotePath, &entry, err
+}
+
+func (s *SingleSession) downloadBinaryEntry(
+	ctx context.Context,
+	probe *RemoteProbe,
+	entry ReleaseEntry,
+	cacheVer string,
+	onProgress ProgressFunc,
+) (string, error) {
+	if !probe.HasTar || (!probe.HasCurl && !probe.HasWget) {
+		return "", errors.New("remote host lacks tar or curl/wget for direct download")
+	}
 	if containsWhitespaceOrControl(entry.URL) || entry.URL == "" {
-		return "", &entry, fmt.Errorf("invalid release download URL %q", entry.URL)
+		return "", fmt.Errorf("invalid release download URL %q", entry.URL)
 	}
 	if !isPlainPosixToken(entry.SHA256) {
-		return "", &entry, fmt.Errorf("invalid release SHA-256 %q", entry.SHA256)
+		return "", fmt.Errorf("invalid release SHA-256 %q", entry.SHA256)
 	}
 	if onProgress != nil {
 		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, fmt.Sprintf("Downloading %s on remote host", entry.Role), -1)
@@ -670,24 +684,24 @@ func (s *SingleSession) DownloadBinary(
 	}
 	safeSubdir := sanitizePathToken(cacheVer)
 	if _, err := fmt.Fprintf(s.proc.Stdin, "DOWNLOAD %s %s %s %s\n", safeSubdir, tool, entry.SHA256, entry.URL); err != nil {
-		return "", &entry, s.classifyFailure(ctx, fmt.Errorf("send DOWNLOAD: %w", err))
+		return "", s.classifyFailure(ctx, fmt.Errorf("send DOWNLOAD: %w", err))
 	}
 	resLine, err := readSessionLine(s.br)
 	if err != nil {
-		return "", &entry, s.classifyFailure(ctx, fmt.Errorf("read DOWNLOAD reply: %w", err))
+		return "", s.classifyFailure(ctx, fmt.Errorf("read DOWNLOAD reply: %w", err))
 	}
 	if msg, isErr := strings.CutPrefix(resLine, sessionErrPrefix); isErr {
-		return "", &entry, errors.New(msg)
+		return "", errors.New(msg)
 	}
 	remotePath, ok := strings.CutPrefix(resLine, sessionDownloadOKPrefix)
 	remotePath = strings.TrimSpace(remotePath)
 	if !ok || remotePath == "" {
-		return "", &entry, fmt.Errorf("unexpected DOWNLOAD reply %q", resLine)
+		return "", fmt.Errorf("unexpected DOWNLOAD reply %q", resLine)
 	}
 	if onProgress != nil {
 		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, "Remote download verified", 100)
 	}
-	return remotePath, &entry, nil
+	return remotePath, nil
 }
 
 // ExecBridge executes `exec "$BIN" _ssh-bridge` on the remote `/bin/sh -s`
