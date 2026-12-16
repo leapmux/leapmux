@@ -1363,7 +1363,6 @@ describe('AgentInputQueue reveal clock', () => {
 describe('AgentInputQueue message preview tooltip', () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    HTMLElement.prototype.showPopover = vi.fn()
     _resetMarkdownCache()
   })
 

@@ -11,7 +11,6 @@ import { MarkdownLocalLinkProvider } from './markdownLocalLinks'
 describe('ClippedMarkdownPreview', () => {
   beforeEach(() => {
     vi.useFakeTimers()
-    HTMLElement.prototype.showPopover = vi.fn()
     _resetMarkdownCache()
   })
 

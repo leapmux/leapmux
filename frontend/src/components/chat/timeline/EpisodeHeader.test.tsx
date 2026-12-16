@@ -337,7 +337,6 @@ describe('EpisodeHeader', () => {
 
   it('shows a multi-line Markdown tooltip for multi-line or clipped episode prompt labels', async () => {
     vi.useFakeTimers()
-    HTMLElement.prototype.showPopover = vi.fn()
     _resetMarkdownCache()
     try {
       const multi = renderEpisodeHeader({
