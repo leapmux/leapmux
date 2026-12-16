@@ -1757,3 +1757,69 @@ func TestBridgeSocketPathHonorsAbsoluteRuntimeVarsAndIgnoresRelative(t *testing.
 	assert.Equal(t, filepath.Join(explicitRun, "ssh"), dir)
 	assert.Equal(t, filepath.Join(explicitRun, "ssh", "b-0123456789abcdef.sock"), sock)
 }
+
+func TestWakeOrSpawnDetachedWorker_RestartWorker(t *testing.T) {
+	home := testutil.ShortTempDir(t, "rb-restart-")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(home, "run"))
+
+	hubKey := "abcdef0123456789"
+	env := BootstrapEnvelope{
+		HubKey:          hubKey,
+		WorkerName:      "devbox",
+		RegistrationKey: "reg-key-1",
+		TransportMode:   BridgeTransportDirect,
+		DirectHubURL:    "https://hub.example.test",
+	}
+	dataDir, err := RemoteDataDirPath(env)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dataDir)
+	})
+
+	regFn := func(_ context.Context, _ *hubtransport.Endpoint, _ workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+		return &workerhub.RegistrationResult{WorkerID: "wrk-restart", AuthToken: "tok-1"}, nil
+	}
+
+	// 1. Start initial detached worker.
+	initJSON, err := json.Marshal(env)
+	require.NoError(t, err)
+	var initOut bytes.Buffer
+	require.NoError(t, RunRemoteBridge(context.Background(), bytes.NewReader(append(initJSON, '\n')), &initOut, RemoteBridgeOptions{
+		WorkerCommand:         helperWorkerCommand(t),
+		RegisterFunc:          regFn,
+		StartupObserveTimeout: 10 * time.Second,
+	}))
+	obsBefore, err := lifecycle.Observe(context.Background(), dataDir)
+	require.NoError(t, err)
+	require.Equal(t, lifecycle.ProcessRunning, obsBefore.Process.State)
+	require.NotNil(t, obsBefore.Process.PID)
+	require.Positive(t, *obsBefore.Process.PID)
+
+	// 2. RestartWorker=true stops the old daemon and spawns a new PID while
+	// preserving registration credentials.
+	restartEnv := env
+	restartEnv.RegistrationKey = ""
+	restartEnv.RestartWorker = true
+	restartJSON, err := json.Marshal(restartEnv)
+	require.NoError(t, err)
+	var restartOut bytes.Buffer
+	require.NoError(t, RunRemoteBridge(context.Background(), bytes.NewReader(append(restartJSON, '\n')), &restartOut, RemoteBridgeOptions{
+		WorkerCommand:         helperWorkerCommand(t),
+		StartupObserveTimeout: 10 * time.Second,
+	}))
+	var reply BridgeSingleShotReply
+	require.NoError(t, json.Unmarshal(bytes.TrimSpace(restartOut.Bytes()), &reply))
+	assert.True(t, reply.OK)
+	assert.Equal(t, "wrk-restart", reply.WorkerID)
+	assert.True(t, reply.ReusedState)
+
+	obsAfter, err := lifecycle.Observe(context.Background(), dataDir)
+	require.NoError(t, err)
+	assert.Equal(t, lifecycle.ProcessRunning, obsAfter.Process.State)
+	require.NotNil(t, obsAfter.Process.PID)
+	assert.Positive(t, *obsAfter.Process.PID)
+	assert.NotEqual(t, *obsBefore.Process.PID, *obsAfter.Process.PID, "RestartWorker must replace the running worker PID")
+}

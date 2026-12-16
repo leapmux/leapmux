@@ -1,6 +1,6 @@
-import type { CheckoutPlace, DirectoryPlace, PendingPlace, PlaceGroup, TabTree, ViewersPlace } from './workspaceTabTree.model'
+import type { CheckoutPlace, DirectoryPlace, PendingPlace, PendingReason, PlaceGroup, TabTree, ViewersPlace } from './workspaceTabTree.model'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
-import type { AgentTab, ArtifactTab, FileTab, ImageTab, Tab, TerminalTab } from '~/stores/tab.types'
+import type { AgentTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab } from '~/stores/tab.types'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AgentProvider, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -107,6 +107,17 @@ function makeArtifact(overrides: Partial<ArtifactTab> & { id: string }): Artifac
   }
 }
 
+function makeBrowser(overrides: Partial<BrowserTab> & { id: string }): BrowserTab {
+  return {
+    type: TabType.BROWSER,
+    workspaceId: 'ws-1',
+    tileId: 'tile-1',
+    position: 'n',
+    parentTabId: '',
+    ...overrides,
+  }
+}
+
 function checkoutsOf(tree: TabTree): CheckoutPlace[] {
   return tree.places.filter((p): p is CheckoutPlace => p.kind === 'checkout')
 }
@@ -162,7 +173,7 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
       'viewers',
       'pending',
     ])
-    expect(checkoutsOf(tree)[0]?.displayLabel).toBe('repo-a / main')
+    expect(checkoutsOf(tree)[0]?.displayLabel).toBe('repo-a · main')
     expect(directoriesOf(tree)[0]?.displayLabel).toBe('~/notes')
     expect(viewersOf(tree)[0]?.displayLabel).toBe('Viewers')
     expect(pendingsOf(tree)[0]?.displayLabel).toBe('Pending')
@@ -184,8 +195,8 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
 
     expect(before.key).toBe(checkoutPlaceKey('w1', '/repo'))
     expect(after.key).toBe(before.key)
-    expect(before.displayLabel).toBe('app / main')
-    expect(after.displayLabel).toBe('app / feat/flat-places')
+    expect(before.displayLabel).toBe('app · main')
+    expect(after.displayLabel).toBe('app · feat/flat-places')
   })
 
   it('disambiguates colliding short repo names and same-branch clones across workers/paths', () => {
@@ -204,9 +215,9 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     ]
     const places = checkoutsOf(buildTree(tabs, repoGitStore, undefined, id => infoByWorker[id] ?? null))
     expect(places.map(p => p.displayLabel)).toEqual([
-      'org-a/app / main (laptop)',
-      'org-a/app / main (server)',
-      'org-b/app / main',
+      'org-a/app · main (laptop)',
+      'org-a/app · main (server)',
+      'org-b/app · main',
     ])
   })
 
@@ -222,9 +233,9 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     ]
     const places = checkoutsOf(buildTree(tabs, repoGitStore))
     expect(places.map(p => [p.displayLabel, p.branchName])).toEqual([
-      ['zeta / main', 'main'],
-      [`zeta / ${NO_BRANCH_LABEL}`, null],
-      ['local-z / main', 'main'],
+      ['zeta · main', 'main'],
+      [`zeta · ${NO_BRANCH_LABEL}`, null],
+      ['local-z · main', 'main'],
     ])
   })
 
@@ -258,7 +269,7 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
       kind: 'checkout',
       gitToplevel: '/repo-b',
       branchName: 'feat',
-      displayLabel: 'repo-b / feat',
+      displayLabel: 'repo-b · feat',
       diffAdded: 3,
     })
 
@@ -321,8 +332,8 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
 
     const places = checkoutsOf(buildTree([mainTab, wtTab], repoGitStore))
     expect(places.map(p => p.displayLabel)).toEqual([
-      'leapmux / hotfix-auth',
-      'leapmux / main',
+      'leapmux · hotfix-auth',
+      'leapmux · main',
     ])
   })
 
@@ -353,11 +364,11 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     ]
     const places = checkoutsOf(buildTree(tabs, repoGitStore, undefined, () => makeWorkerInfo({})))
     expect(places.map(p => p.displayLabel)).toEqual([
-      'github.com/org/app / main',
-      'gitlab.com/org/app / main',
-      'sub-a/svc / main (…/clone-1/svc)',
-      'sub-a/svc / main (…/clone-2/svc)',
-      'sub-b/svc / main',
+      'github.com/org/app · main',
+      'gitlab.com/org/app · main',
+      'sub-a/svc · main (…/clone-1/svc)',
+      'sub-a/svc · main (…/clone-2/svc)',
+      'sub-b/svc · main',
     ])
   })
 
@@ -496,7 +507,9 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
           ? 'gpu-box'
           : 'dev',
       }),
-      id => id !== 'w-off',
+      id => (id === 'w-off'
+        ? 'offline'
+        : 'loading'),
     )
 
     expect(checkoutsOf(tree).map(p => p.nodes.map(n => n.tab.id))).toEqual([
@@ -510,7 +523,7 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     ])
     expect(pendingsOf(tree)).toHaveLength(1)
     expect(pendingsOf(tree)[0]).toMatchObject({
-      offline: true,
+      reason: 'offline',
       displayLabel: 'Offline (gpu-box)',
     })
     expect(pendingsOf(tree)[0]?.nodes.map(n => n.tab.id)).toEqual(['b-offline-worker'])
@@ -536,11 +549,11 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
       repoGitStore,
       ['tile-1'],
       () => makeWorkerInfo({ name: 'dev' }),
-      () => true,
+      () => 'loading',
     )
     expect(viewersOf(tree)).toHaveLength(0)
     expect(pendingsOf(tree)).toHaveLength(1)
-    expect(pendingsOf(tree)[0]?.offline).toBe(false)
+    expect(pendingsOf(tree)[0]?.reason).toBe('loading')
     expect(pendingsOf(tree)[0]?.nodes.map(n => n.tab.id)).toEqual(['b-unhydrated'])
   })
 
@@ -551,10 +564,12 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
       repoGitStore,
       undefined,
       () => makeWorkerInfo({ name: 'gpu-box' }),
-      id => id !== 'w-off',
+      id => (id === 'w-off'
+        ? 'offline'
+        : 'loading'),
     )
     expect(pendingsOf(tree)[0]).toMatchObject({
-      offline: true,
+      reason: 'offline',
       displayLabel: 'Offline (gpu-box)',
     })
   })
@@ -711,6 +726,102 @@ describe('tabBuildKey', () => {
       shellStartDir: '/start',
     })
     expect(tabBuildKey(term, repoGitStore)).not.toBe(tabBuildKey({ ...term, shellStartDir: '/other' }, repoGitStore))
+
+    const browser = makeBrowser({ id: 'b1', workerId: 'w1' })
+    expect(tabBuildKey(browser, repoGitStore)).not.toBe(
+      tabBuildKey({ ...browser, url: 'https://example.com' }, repoGitStore),
+    )
+    expect(tabBuildKey(browser, repoGitStore)).not.toBe(
+      tabBuildKey({ ...browser, offline: true }, repoGitStore),
+    )
+  })
+})
+
+describe('diagnostic PendingPlace grouping', () => {
+  it('groups pending tabs by diagnostic reason with descriptive labels', () => {
+    const infoByWorker: Record<string, WorkerInfo> = {
+      w1: makeWorkerInfo({ name: 'devbox' }),
+      w2: makeWorkerInfo({ name: 'gpu-1' }),
+      w3: makeWorkerInfo({ name: 'mac-mini' }),
+      w4: makeWorkerInfo({ name: 'old-box' }),
+      w5: makeWorkerInfo({ name: 'offline-box' }),
+      w6: makeWorkerInfo({ name: 'fresh-box' }),
+      w7: makeWorkerInfo({ name: 'flaky-box' }),
+    }
+    const reasons: Record<string, PendingReason> = {
+      w1: 'version_mismatch',
+      w2: 'stalled',
+      w3: 'key_pin_rejected',
+      w4: 'unavailable',
+      w5: 'offline',
+      w6: 'loading',
+      w7: 'disconnected',
+    }
+    const tabs: Tab[] = [
+      makeAgent({ id: 'a1', workerId: 'w1' }),
+      makeAgent({ id: 'a1b', workerId: 'w1' }),
+      makeAgent({ id: 'a2', workerId: 'w2' }),
+      makeAgent({ id: 'a3', workerId: 'w3' }),
+      makeAgent({ id: 'a4', workerId: 'w4' }),
+      makeAgent({ id: 'a5', workerId: 'w5' }),
+      makeAgent({ id: 'a6', workerId: 'w6' }),
+      makeAgent({ id: 'a7', workerId: 'w7' }),
+    ]
+    const callsByWorker = new Map<string, number>()
+    const tree = buildTree(
+      tabs,
+      repoGitStore,
+      undefined,
+      id => infoByWorker[id] ?? null,
+      (id) => {
+        callsByWorker.set(id, (callsByWorker.get(id) ?? 0) + 1)
+        return reasons[id] ?? 'loading'
+      },
+      [],
+    )
+    expect(callsByWorker.get('w1')).toBe(1)
+    const places = pendingsOf(tree)
+    expect(places.map(p => ({
+      label: p.displayLabel,
+      reason: p.reason,
+      workerId: p.workerId,
+    }))).toEqual([
+      {
+        label: 'Connection failed (flaky-box)',
+        reason: 'disconnected',
+        workerId: 'w7',
+      },
+      {
+        label: 'Connection stalled (gpu-1)',
+        reason: 'stalled',
+        workerId: 'w2',
+      },
+      {
+        label: 'Key verification needed (mac-mini)',
+        reason: 'key_pin_rejected',
+        workerId: 'w3',
+      },
+      {
+        label: 'Offline (offline-box)',
+        reason: 'offline',
+        workerId: 'w5',
+      },
+      {
+        label: 'Pending',
+        reason: 'loading',
+        workerId: '',
+      },
+      {
+        label: 'Unavailable (old-box)',
+        reason: 'unavailable',
+        workerId: 'w4',
+      },
+      {
+        label: 'Update required (devbox)',
+        reason: 'version_mismatch',
+        workerId: 'w1',
+      },
+    ])
   })
 })
 

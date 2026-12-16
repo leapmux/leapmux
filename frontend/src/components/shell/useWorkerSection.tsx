@@ -24,12 +24,10 @@ import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { AddTunnelDialog } from '~/components/workers/AddTunnelDialog'
 import { RegisterWorkerDialog } from '~/components/workers/RegisterWorkerDialog'
 import { SshHostDialog } from '~/components/workers/SshHostDialog'
-import {
-  formatSshTargetSummary,
-  sshHostDisplayName,
-} from '~/components/workers/sshHostFormat'
+import { formatSshTargetSummary, sshHostDisplayName } from '~/components/workers/sshHostFormat'
 import * as workerStyles from '~/components/workers/workerSection.css'
 import { WorkerSettingsDialog } from '~/components/workers/WorkerSettingsDialog'
+import { UpdateSshWorkerDialog, WorkerVersionMismatchDialog } from '~/components/workers/WorkerVersionDialogs'
 import { TAURI_EVENT_TUNNELS_CHANGED } from '~/generated/contracts/desktop'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { formatErrorMessage } from '~/lib/errors'
@@ -107,6 +105,12 @@ export interface WorkerSection {
   openWorkerSettings: (worker: Worker) => void
   renameWorker: (target: WorkerRenameTarget) => Promise<void>
   openRegisterWorker: (opts?: OpenRegisterWorkerOptions) => void
+  /** Whether `workerId` has an online SSH gateway capable of running Update & restart. */
+  canUpdateSshWorker: (workerId: string) => boolean
+  /** Opens the SSH update dialog when an online SSH gateway owns `workerId`, or the standalone mismatch instructions dialog otherwise. */
+  openWorkerRemediation: (workerId: string) => void
+  /** Opens the standalone Worker version mismatch instructions dialog for `workerId`. */
+  openVersionMismatchDetails: (workerId: string) => void
   sshHostActions: SshHostActions
   Dialogs: Component
 }
@@ -137,6 +141,8 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   const [removeStopRemoteWorker, setRemoveStopRemoteWorker] = createSignal(false)
   const [removeBusy, setRemoveBusy] = createSignal(false)
   const [removeError, setRemoveError] = createSignal<string | null>(null)
+  const [updateSshTarget, setUpdateSshTarget] = createSignal<ManagedSshHost | null>(null)
+  const [versionMismatchWorkerId, setVersionMismatchWorkerId] = createSignal<string | null>(null)
   const tunnelStore = createTunnelStore(opts.workerTrustScope)
 
   const sshGatewayWorkers = createMemo<SshGatewayWorker[]>(() => deriveCurrentSshGatewayWorkers(workers()))
@@ -422,6 +428,8 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       setRemoveSshTarget(null)
       setRemoveError(null)
       setRemoveBusy(false)
+      setUpdateSshTarget(null)
+      setVersionMismatchWorkerId(null)
     }
     lastTrustScope = scope
   })
@@ -465,6 +473,33 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     setRemoveStopRemoteWorker(false)
     setRemoveError(null)
     setRemoveSshTarget(entry)
+  }
+
+  function updatableSshHostFor(workerId: string): ManagedSshHost | undefined {
+    return sshHostsStore.hosts().find(entry => entry.host.workerId === workerId && canConnect(entry))
+  }
+
+  function canUpdateSshWorker(workerId: string): boolean {
+    return Boolean(updatableSshHostFor(workerId))
+  }
+
+  function openUpdateSshHost(entry: ManagedSshHost): void {
+    if (!canConnect(entry))
+      return
+    setUpdateSshTarget(entry)
+  }
+
+  function openVersionMismatchDetails(workerId: string): void {
+    setVersionMismatchWorkerId(workerId)
+  }
+
+  function openWorkerRemediation(workerId: string): void {
+    const linked = updatableSshHostFor(workerId)
+    if (linked) {
+      openUpdateSshHost(linked)
+      return
+    }
+    openVersionMismatchDetails(workerId)
   }
 
   async function confirmRemoveSshHost(entry: ManagedSshHost): Promise<void> {
@@ -772,6 +807,28 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
           </ConfirmDialog>
         )}
       </Show>
+
+      <Show when={updateSshTarget()} keyed>
+        {entry => (
+          <UpdateSshWorkerDialog
+            entry={entry}
+            onConfirm={({ refreshBinary }) => {
+              setUpdateSshTarget(null)
+              void sshConnections.updateAndRestart(entry, { refreshBinary })
+            }}
+            onCancel={() => setUpdateSshTarget(null)}
+          />
+        )}
+      </Show>
+
+      <Show when={versionMismatchWorkerId()} keyed>
+        {workerId => (
+          <WorkerVersionMismatchDialog
+            workerId={workerId}
+            onClose={() => setVersionMismatchWorkerId(null)}
+          />
+        )}
+      </Show>
     </>
   )
 
@@ -796,6 +853,9 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     openWorkerSettings: setDeregisterTarget,
     renameWorker,
     openRegisterWorker,
+    canUpdateSshWorker,
+    openWorkerRemediation,
+    openVersionMismatchDetails,
     sshHostActions: {
       onOpenConnect: openConnectSsh,
       onConnect: sshConnections.connect,
@@ -804,6 +864,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       onEdit: entry => setSshDialogMode({ kind: 'edit', host: entry }),
       onRemove: openRemoveSshHost,
       onVerifyKey: sshConnections.verifyKey,
+      onUpdateWorker: openUpdateSshHost,
       onForgetPassword: handleForgetSshHostPassword,
     },
     Dialogs,

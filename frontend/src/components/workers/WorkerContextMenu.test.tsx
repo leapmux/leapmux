@@ -14,6 +14,7 @@ import {
   SshHostState,
   SshHostStatusSchema,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import * as systemInfo from '~/lib/systemInfo'
 import { WorkerContextMenu } from './WorkerContextMenu'
 
 const showInfoToast = vi.hoisted(() => vi.fn())
@@ -815,6 +816,73 @@ describe('WorkerContextMenu', () => {
       ))
       screen.getByRole('button').click()
       expect(screen.queryByTestId('worker-menu-rename')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('version mismatch and SSH update action', () => {
+    it('shows Hub version mismatch in info rows and invokes onUpdateWorker from the SSH menu', () => {
+      const hubSpy = vi.spyOn(systemInfo, 'getBackendBuildInfo').mockReturnValue({
+        version: '0.0.1-dev',
+        commitHash: 'fad9377',
+        commitTime: '',
+        buildTime: '',
+        branch: 'main',
+      })
+      try {
+        const onUpdateWorker = vi.fn()
+        const entry = {
+          gatewayWorkerId: 'gw-1',
+          host: create(SshHostSchema, {
+            id: 'h-1',
+            workerId: 'w-ssh',
+            config: create(SshHostConfigSchema, { target: 'devbox' }),
+            status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+          }),
+        }
+        render(() => (
+          <WorkerContextMenu
+            worker={{
+              info: {
+                name: 'devbox',
+                os: 'linux',
+                arch: 'amd64',
+                homeDir: '/home/dev',
+                version: '0.0.1-dev',
+                commitHash: 'f9a8603',
+                buildTime: '',
+                updatedAt: 1,
+              },
+              autoRegistered: false,
+              online: true,
+              hasTunnels: false,
+              onAddTunnel: vi.fn(),
+              onDeleteAllTunnels: vi.fn(),
+              onDeregister: vi.fn(),
+            }}
+            sshHost={entry}
+            sshActions={{
+              onVerifyKey: vi.fn(),
+              onConnect: vi.fn(),
+              onDisconnect: vi.fn(),
+              onEdit: vi.fn(),
+              onRemove: vi.fn(),
+              onUpdateWorker,
+            }}
+          />
+        ))
+
+        screen.getByRole('button').click()
+        expect(screen.getByText('Hub version:')).toBeInTheDocument()
+        expect(screen.getByText('0.0.1-dev (fad9377) (mismatch)')).toBeInTheDocument()
+
+        const updateItem = screen.getByTestId('worker-menu-update-ssh')
+        expect(updateItem).toHaveTextContent('Update & restart Worker…')
+        updateItem.click()
+        expect(onUpdateWorker).toHaveBeenCalledExactlyOnceWith(entry)
+      }
+      finally {
+        hubSpy.mockRestore()
+      }
     })
   })
 })

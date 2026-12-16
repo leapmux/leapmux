@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -38,11 +39,14 @@ var ErrChannelShed = errors.New("worker connection shed the channel: it held the
 // identify Hub-side saturation instead of a worker that had already disconnected.
 var ErrControlSaturated = errors.New("worker connection control queue saturated")
 
+var nextWorkerConnID atomic.Uint64
+
 // Conn represents a connected worker's bidirectional stream. Sends enqueue
 // onto a handler-drained queue; the worker stream handler alone holds the
 // matching SendPump and is the only goroutine that ever writes.
 type Conn struct {
 	WorkerID string
+	connID   uint64
 	// Greeting, when non-nil at Register, is enqueued before the connection is
 	// published -- at the head of the queue, with a single handler drain, so
 	// it is mechanically the first frame written. Register clears it after a
@@ -205,6 +209,7 @@ func NewConn(ctx context.Context, cancel context.CancelFunc, cfg ConnConfig) (*C
 	workerID, onChannelShed := cfg.WorkerID, cfg.OnChannelShed
 	c := &Conn{
 		WorkerID: workerID,
+		connID:   nextWorkerConnID.Add(1),
 		Greeting: cfg.Greeting,
 		owner:    cfg.Owner,
 		ctx:      ctx,
@@ -252,6 +257,15 @@ func NewConn(ctx context.Context, cancel context.CancelFunc, cfg ConnConfig) (*C
 		},
 	})
 	return c, &SendPump{c: c}
+}
+
+// ConnID returns the process-unique monotonic identifier assigned to this
+// worker connection instance.
+func (c *Conn) ConnID() uint64 {
+	if c == nil {
+		return 0
+	}
+	return c.connID
 }
 
 // Owner returns the account this worker is registered to, as recorded at

@@ -368,7 +368,7 @@ describe.each([
       },
     }).map(item => item.data)).toEqual([imageData])
     if (provider === AgentProvider.CURSOR)
-      expect(container.textContent).toContain('probe / echo')
+      expect(container.textContent).toContain('probe · echo')
     if (provider === AgentProvider.GITHUB_COPILOT)
       expect(container.textContent).toMatch(/"count"\s*:\s*0/)
   })

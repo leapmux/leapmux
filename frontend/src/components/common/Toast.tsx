@@ -199,16 +199,22 @@ function fillToastMessage(el: HTMLElement, content: string | NotificationToastCo
 }
 
 /**
- * Add the button of an action below the text of a toast. The label is set
- * through `textContent`, as the text is. The click handler is not set here: the
- * host mounts a copy of the toast (see `renderToast`).
+ * Add the button of an action as a right-aligned footer row spanning the full
+ * width of the toast. The label is set through `textContent`, as the text is.
+ * The click handler is not set here: the host mounts a copy of the toast (see
+ * `renderToast`).
  */
 function appendToastAction(el: HTMLElement, action: ToastAction) {
   const actions = document.createElement('div')
   actions.className = 'toast-actions'
-  actions.style.marginTop = 'var(--space-2)'
+  actions.style.gridColumn = '1 / -1'
+  actions.style.display = 'flex'
+  actions.style.flexWrap = 'wrap'
+  actions.style.justifyContent = 'flex-end'
+  actions.style.gap = 'var(--space-2)'
   const button = document.createElement('button')
   button.type = 'button'
+  button.className = 'outline small'
   button.setAttribute('data-toast-action', '')
   button.textContent = action.label
   actions.appendChild(button)
@@ -258,23 +264,25 @@ function renderToast(
   if (typeof content !== 'string' && content.id)
     toast.dataset.notificationId = content.id
   toast.setAttribute('data-variant', variant)
-  toast.style.display = 'flex'
+  toast.style.display = 'grid'
+  toast.style.gridTemplateColumns = 'minmax(0, 1fr) auto'
   toast.style.alignItems = 'start'
-  toast.style.gap = 'var(--space-3)'
+  toast.style.columnGap = 'var(--space-3)'
+  toast.style.rowGap = 'var(--space-2)'
 
   const msgEl = document.createElement('div')
   msgEl.className = 'toast-message'
-  msgEl.style.flex = '1'
   msgEl.style.minWidth = '0'
   fillToastMessage(msgEl, content)
-  if (action)
-    appendToastAction(msgEl, action)
   toast.appendChild(msgEl)
 
   const closeBtn = document.createElement('button')
   closeBtn.setAttribute('data-close', '')
   closeBtn.textContent = '\u00D7'
   toast.appendChild(closeBtn)
+
+  if (action)
+    appendToastAction(toast, action)
 
   // Oat's toastEl() mounts `el.cloneNode(true)`, never the node it was handed,
   // and cloneNode copies attributes but not property-assigned handlers. So a

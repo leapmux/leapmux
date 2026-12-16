@@ -1306,7 +1306,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				ctx,
 				caller.UserID,
 				opts,
-				func(ctx context.Context, _ userid.UserID) PrivateSnapshotResult {
+				func(ctx context.Context, _ userid.UserID) (PrivateSnapshotResult, error) {
 					return svc.buildPrivateEventsSnapshot(ctx, caller, opts)
 				},
 				func(ctx context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
@@ -1319,6 +1319,8 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			)
 			if errors.Is(err, errPrivateEventOverflow) {
 				_ = sendStreamWhileActive(parent, sender, channelwire.NewStreamError(int32(codes.Unavailable), "private event subscription fell behind. Subscribe again"))
+			} else if err != nil && ctx.Err() == nil {
+				_ = sendStreamWhileActive(parent, sender, channelwire.NewStreamError(int32(codes.Unavailable), "private event stream failed. Subscribe again"))
 			}
 		})
 

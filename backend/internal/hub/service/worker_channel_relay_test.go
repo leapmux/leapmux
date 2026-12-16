@@ -21,7 +21,7 @@ func TestProcessWorkerMessage_RoutingFailureClosesChannelAndChunkState(t *testin
 	t.Parallel()
 
 	channels := channelmgr.New(0)
-	channels.RegisterWithAuthInfo("channel", "worker", "user", channelmgr.AuthInfo{}, nil)
+	channels.RegisterForWorkerConn("channel", "worker", 0, "user", channelmgr.AuthInfo{}, nil)
 	var mu sync.Mutex
 	var sent []*leapmuxv1.ConnectResponse
 	conn := workermgrtest.NewConnWithWrite(t, "worker", func(msg *leapmuxv1.ConnectResponse) error {
@@ -63,8 +63,8 @@ func TestProcessWorkerMessage_WorkerCloseRetiresTheBoundChannel(t *testing.T) {
 	logs := testutil.CaptureDefaultLogger(t)
 
 	channels := channelmgr.New(0)
-	channels.RegisterWithAuthInfo("channel", "worker", "user", channelmgr.AuthInfo{}, nil)
-	channels.RegisterWithAuthInfo("other", "worker", "user", channelmgr.AuthInfo{}, nil)
+	channels.RegisterForWorkerConn("channel", "worker", 0, "user", channelmgr.AuthInfo{}, nil)
+	channels.RegisterForWorkerConn("other", "worker", 0, "user", channelmgr.AuthInfo{}, nil)
 	var sent []*leapmuxv1.ChannelMessage
 	channels.BindUser("user", "relay", func(msg *leapmuxv1.ChannelMessage) error {
 		sent = append(sent, msg)
@@ -108,7 +108,7 @@ func TestProcessWorkerMessage_RejectsChannelOwnedByAnotherWorker(t *testing.T) {
 	t.Parallel()
 
 	channels := channelmgr.New(0)
-	channels.RegisterWithAuthInfo("channel", "owner", "user", channelmgr.AuthInfo{}, nil)
+	channels.RegisterForWorkerConn("channel", "owner", 0, "user", channelmgr.AuthInfo{}, nil)
 	conn := workermgrtest.NewConnWithWrite(t, "attacker", func(*leapmuxv1.ConnectResponse) error {
 		t.Fatal("attacking worker must not receive a close for another worker's channel")
 		return nil

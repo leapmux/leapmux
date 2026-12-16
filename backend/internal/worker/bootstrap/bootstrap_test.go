@@ -228,6 +228,32 @@ func TestBuildTabSync_TerminalsFromDB(t *testing.T) {
 	assert.Equal(t, "term-1", tab.GetTabId())
 }
 
+func TestBuildTabSync_ExcludesClosedTerminals(t *testing.T) {
+	t.Parallel()
+	queries := setupTestDB(t)
+	ctx := context.Background()
+
+	require.NoError(t, queries.UpsertTerminal(ctx, db.UpsertTerminalParams{
+		ID:     "term-open",
+		Cols:   80,
+		Rows:   24,
+		Screen: []byte("open"),
+	}))
+	require.NoError(t, queries.UpsertTerminal(ctx, db.UpsertTerminalParams{
+		ID:     "term-closed",
+		Cols:   80,
+		Rows:   24,
+		Screen: []byte("closed"),
+	}))
+	_, err := queries.CloseTerminal(ctx, "term-closed")
+	require.NoError(t, err)
+
+	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"), "worker-1")
+	require.NoError(t, err)
+	require.Len(t, sync.GetTabs(), 1, "soft-closed terminals must not be reported in BuildTabSync")
+	assert.Equal(t, "term-open", sync.GetTabs()[0].GetTabId())
+}
+
 func TestBuildTabSync_MixedAgentsAndTerminals(t *testing.T) {
 	queries := setupTestDB(t)
 	ctx := context.Background()

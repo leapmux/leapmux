@@ -177,12 +177,13 @@ func mimoAgentVariants(agents []mimoAgentInfo) map[string]mimoAgentVariant {
 	return variants
 }
 
-// mimoModelDisplayName labels a model with its provider, as MiMo's own picker
-// does: two providers can serve models of one name.
+// mimoModelDisplayName labels a model with its provider because two providers
+// can serve models with the same name. Uses ` · ` so model IDs containing `/`
+// stay unambiguous.
 func mimoModelDisplayName(provider mimoProviderInfo, model mimoModelInfo, modelID string) string {
 	name := agent.NameOrID(model.Name, modelID)
 	providerName := agent.NameOrID(provider.Name, provider.ID)
-	return providerName + " / " + name
+	return providerName + " · " + name
 }
 
 // mimoEfforts lists a model's variants for the effort menu: Auto first, then the

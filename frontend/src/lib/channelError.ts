@@ -30,6 +30,8 @@ export interface ChannelErrorOpts {
   fatal?: boolean
   /** See ChannelError.disconnected. */
   disconnected?: boolean
+  /** True when the channel open failed because the Worker's changed key pin was rejected. */
+  keyPinRejected?: boolean
 }
 
 export class ChannelError extends Error {
@@ -63,6 +65,8 @@ export class ChannelError extends Error {
    * anyone rewords a string.
    */
   readonly disconnected: boolean
+  /** True when the channel open failed because the Worker's changed key pin was rejected. */
+  readonly keyPinRejected: boolean
 
   constructor(source: ChannelErrorSource, message: string, opts: ChannelErrorOpts = {}) {
     super(message)
@@ -72,7 +76,14 @@ export class ChannelError extends Error {
     this.reason = opts.reason
     this.fatal = opts.fatal ?? false
     this.disconnected = opts.disconnected ?? source === 'transport'
+    this.keyPinRejected = opts.keyPinRejected ?? false
   }
+}
+
+/** Reports whether an error represents a rejected Worker key pin. */
+export function isKeyPinRejectedError(err: unknown): boolean {
+  return (err instanceof ChannelError && err.keyPinRejected)
+    || (err instanceof Error && err.name === 'KeyPinRejectedError')
 }
 
 /**

@@ -404,6 +404,35 @@ _Common: `<host>`, `--trust-host-key` (see [common arguments and flags](#common-
 leapmux ssh reconnect gpu-box
 ```
 
+### `leapmux ssh update`
+
+Update the remote LeapMux binary and restart the detached SSH Worker.
+
+_Mutates state._
+
+```text
+leapmux ssh update <host> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--restart-only` | restart the remote Worker daemon without refreshing its binary |
+| `--worker-binary string` | local Worker binary to upload (CLI local fallback only; rejected when routing through a gateway Worker) |
+| `--no-wait` | start updating asynchronously without waiting for the Worker to come online |
+| `--timeout duration` | maximum time to wait for binary refresh and Worker restart (default: 3m0s) |
+
+_Common: `<host>`, `--trust-host-key` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux ssh update gpu-box
+
+# Restart the remote Worker without re-downloading or re-uploading its binary.
+leapmux ssh update gpu-box --restart-only
+
+# Upload a cross-compiled Linux binary directly in zero-gateway mode.
+leapmux ssh update gpu-box --worker-binary ./leapmux-linux-amd64
+```
+
 ### `leapmux ssh remove`
 
 Remove a saved SSH host and deregister its linked Worker by default.

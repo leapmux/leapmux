@@ -816,9 +816,9 @@ func recordPayloadEvents(t *testing.T, svc *Service) *payloadEvents {
 		defer close(done)
 		var once sync.Once
 		_ = svc.PrivateEvents.SnapshotAndSubscribe(ctx, userid.MustNew("user-1"), PrivateSubscribeOptions{},
-			func(context.Context, userid.UserID) PrivateSnapshotResult {
+			func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
 				once.Do(func() { close(ready) })
-				return PrivateSnapshotResult{}
+				return PrivateSnapshotResult{}, nil
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				if registered := evt.GetStateUpdate().GetTabPayloadRegistered(); registered.GetPayload().GetBrowser() != nil {

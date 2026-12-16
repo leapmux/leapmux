@@ -25,7 +25,7 @@ export interface AttentionItem {
   tier: AttentionTier
   /** Concise human-readable reason (e.g. "Needs permission", "Exited (1)", "Ready"). */
   reasonLabel: string
-  /** Compact context subtitle: `<Workspace> · <shortRepo> / <branch>` or `<Workspace> · ~/dir` or `<Workspace> · <Parent>`. */
+  /** Compact context subtitle: `<Workspace> · <shortRepo> · <branch>` or `<Workspace> · ~/dir` or `<Workspace> · <Parent>`. */
   subtitle: string
   /** Count of pending control requests on this tab (Tier 1 only; 0 otherwise). */
   pendingCount: number

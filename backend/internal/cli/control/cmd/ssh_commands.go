@@ -121,7 +121,14 @@ func runSshDisconnect(inv *cli.Invocation) (any, error) {
 	return sshHostRowOf(entry.Host, sshGateway{}), nil
 }
 
-func runSshReconnect(inv *cli.Invocation) (any, error) {
+type managedSshConnectOptions struct {
+	restartWorker bool
+	refreshBinary bool
+	workerBinary  string
+	abortedMsg    string
+}
+
+func runManagedSshHostConnect(inv *cli.Invocation, opts managedSshConnectOptions) (any, error) {
 	if err := rejectSshMutationInsideTab(); err != nil {
 		return nil, err
 	}
@@ -154,16 +161,22 @@ func runSshReconnect(inv *cli.Invocation) (any, error) {
 	noWait := boolFlag(inv, "no-wait")
 
 	if entry.Gateway.WorkerID != "" {
+		if opts.workerBinary != "" {
+			return nil, cli.Usagef("--worker-binary is only supported for CLI local fallback (not when routing through a gateway Worker)").
+				WithHint("set LEAPMUX_SSH_WORKER_BINARY on the gateway Worker process to override the uploaded Worker binary")
+		}
 		// Always ask the gateway Supervisor for an atomic ForceReconnect so
-		// `leapmux ssh reconnect` never relies on stale ListSshHosts state.
+		// reconnect/update never relies on stale ListSshHosts state.
 		updated, err := connectOrEnsureGatewaySshHost(ctx, inv, c, gatewayConnectOptions{
 			gateway:        entry.Gateway,
 			workerOnline:   workerOnlineStatusMap(workers),
 			existing:       entry.Host,
 			forceReconnect: true,
+			restartWorker:  opts.restartWorker,
+			refreshBinary:  opts.refreshBinary,
 			trustFlag:      trustFlag,
 			waitOnline:     !noWait,
-			abortedMsg:     "host key not trusted; reconnection aborted",
+			abortedMsg:     opts.abortedMsg,
 		})
 		if err != nil {
 			return nil, err
@@ -172,10 +185,36 @@ func runSshReconnect(inv *cli.Invocation) (any, error) {
 	}
 
 	cfg := entry.Host.GetConfig()
-	return connectLocalSshFallback(
-		ctx, inv, c, cfg, "", trustFlag, noWait,
-		fmt.Sprintf(`run "leapmux ssh bridge %s"`, cfg.GetTarget()),
-	)
+	return connectLocalSshFallback(ctx, inv, c, localSshFallbackOptions{
+		cfg:           cfg,
+		workerBinary:  opts.workerBinary,
+		trustFlag:     trustFlag,
+		noWait:        noWait,
+		restartWorker: opts.restartWorker,
+		refreshBinary: opts.refreshBinary,
+		bridgeHint:    fmt.Sprintf(`run "leapmux ssh bridge %s"`, cfg.GetTarget()),
+	})
+}
+
+func runSshReconnect(inv *cli.Invocation) (any, error) {
+	return runManagedSshHostConnect(inv, managedSshConnectOptions{
+		abortedMsg: "host key not trusted; reconnection aborted",
+	})
+}
+
+func runSshUpdate(inv *cli.Invocation) (any, error) {
+	restartOnly := boolFlag(inv, "restart-only")
+	workerBinary := strings.TrimSpace(stringFlag(inv, "worker-binary"))
+	if restartOnly && workerBinary != "" {
+		return nil, cli.Usagef("--restart-only cannot be combined with --worker-binary").
+			WithHint("drop --restart-only to upload the override binary, or drop --worker-binary to restart without refreshing")
+	}
+	return runManagedSshHostConnect(inv, managedSshConnectOptions{
+		restartWorker: true,
+		refreshBinary: !restartOnly,
+		workerBinary:  workerBinary,
+		abortedMsg:    "host key not trusted; update aborted",
+	})
 }
 
 func runSshRemove(inv *cli.Invocation) (any, error) {

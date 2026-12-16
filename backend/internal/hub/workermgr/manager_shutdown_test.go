@@ -398,7 +398,7 @@ func TestRegister_RefusedOnceFenced(t *testing.T) {
 	replaced, err := m.Register(late)
 
 	require.ErrorIs(t, err, ErrRegistryFenced, "a fenced registry must refuse a late registration")
-	assert.False(t, replaced)
+	assert.Nil(t, replaced)
 	assert.True(t, cancelled.Load(), "the refused connection's handler must still be ended")
 	assert.Zero(t, writes.Load(), "a refused connection must not write a greeting")
 	assert.ErrorIs(t, late.Send(&leapmuxv1.ConnectResponse{}), ErrConnectionClosed)

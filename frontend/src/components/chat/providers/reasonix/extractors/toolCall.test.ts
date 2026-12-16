@@ -42,11 +42,11 @@ describe('reasonix Model Context Protocol names', () => {
     // No label: every provider's MCP card heads itself with the server and the
     // tool, which identifies what actually ran.
     expect(named.label).toBeUndefined()
-    expect(named.title).toBe('server / lookup')
+    expect(named.title).toBe('server · lookup')
   })
 
   it('keeps every further separator in the tool half', () => {
-    expect(call({ title: 'mcp__server__group__lookup' }).title).toBe('server / group__lookup')
+    expect(call({ title: 'mcp__server__group__lookup' }).title).toBe('server · group__lookup')
   })
 
   // An empty half labels the call with nothing, which states less than the raw name.
@@ -58,15 +58,15 @@ describe('reasonix Model Context Protocol names', () => {
   ])('refuses the name %s', (name) => {
     const named = call({ title: name })
     // Unsplit: the row keeps the raw name rather than heading itself with a
-    // server / tool pair it could not read.
-    expect(named.title).not.toContain(' / ')
+    // server · tool pair it could not read.
+    expect(named.title).not.toContain(' · ')
     expect(named.name).toBe(name)
   })
 
   it('splits a capability identifier into its server and its tool', () => {
     const named = capability('mcp-tool:server/lookup')
     expect(named.label).toBeUndefined()
-    expect(named.title).toBe('server / lookup')
+    expect(named.title).toBe('server · lookup')
     expect(named.kind === 'mcp'
       ? named.request.args
       : undefined).toEqual({ query: 'needle' })
@@ -78,7 +78,7 @@ describe('reasonix Model Context Protocol names', () => {
     'mcp-tool:lookup',
     'mcp-tool:',
   ])('refuses the capability identifier %s', (id) => {
-    expect(capability(id).title).not.toContain(' / ')
+    expect(capability(id).title).not.toContain(' · ')
   })
 })
 

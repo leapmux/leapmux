@@ -400,6 +400,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/lib/ansiControls.test.ts',
   'src/lib/applyTerminalData.test.ts',
   'src/lib/binarySearch.test.ts',
+  'src/lib/buildComparison.test.ts',
   'src/lib/bundledLanguage.test.ts',
   'src/lib/bytes.test.ts',
   'src/lib/channelError.test.ts',

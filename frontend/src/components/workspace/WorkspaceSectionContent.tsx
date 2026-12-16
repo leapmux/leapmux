@@ -1,6 +1,8 @@
 import type { Component } from 'solid-js'
 import type { BranchRefActions } from './branchActions'
 import type { WorkspaceStartActions } from './workspaceStartActions'
+import type { PendingPlaceActions } from './WorkspaceTabTree'
+import type { PendingReason } from './workspaceTabTree.model'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
@@ -85,6 +87,8 @@ export interface WorkspaceSectionContentProps {
    */
   workerInfoFn?: (id: string) => WorkerInfo | null
   isWorkerKnownOnline?: (workerId: string) => boolean
+  resolvePendingReason?: (workerId: string) => PendingReason
+  pendingActions?: PendingPlaceActions
   /**
    * Whether a worker runs on THIS machine, so the row menu may offer the two
    * actions that open the LOCAL Finder and the LOCAL editor. See
@@ -474,6 +478,9 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                           {...(props.isWorkerKnownOnline !== undefined
                             ? { isWorkerOnline: props.isWorkerKnownOnline }
                             : {})}
+                          {...(props.resolvePendingReason !== undefined
+                            ? { resolvePendingReason: props.resolvePendingReason }
+                            : {})}
                           isLocalWorkerFn={props.isLocalWorkerFn}
                           {...(props.startActions !== undefined
                             ? { startActions: props.startActions }
@@ -531,6 +538,12 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                           : {})}
                         {...(props.isWorkerKnownOnline !== undefined
                           ? { isWorkerKnownOnline: props.isWorkerKnownOnline }
+                          : {})}
+                        {...(props.resolvePendingReason !== undefined
+                          ? { resolvePendingReason: props.resolvePendingReason }
+                          : {})}
+                        {...(props.pendingActions !== undefined
+                          ? { pendingActions: props.pendingActions }
                           : {})}
                         isLocalWorkerFn={props.isLocalWorkerFn}
                         isWorkerStreamOnline={props.isWorkerStreamOnline}

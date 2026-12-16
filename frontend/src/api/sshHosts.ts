@@ -392,18 +392,25 @@ export async function deleteSshHost(params: {
 }
 
 type ResetPermission
-  = | { registrationRecovery?: 'automatic' | 'confirm', linkedTestGrantId?: string }
-    | {
-      registrationRecovery: 'confirmed'
-      validateResetTarget: () => boolean
-      host: SshHost
-      forceReconnect: true
-      resetStaleRegistration: true
-      registrationKey?: never
-      trustHostKey?: never
-      expectedHostKeyFingerprint?: never
-      linkedTestGrantId?: never
-    }
+  = | {
+    registrationRecovery?: 'automatic' | 'confirm'
+    linkedTestGrantId?: string
+    restartWorker?: boolean
+    refreshBinary?: boolean
+  }
+  | {
+    registrationRecovery: 'confirmed'
+    validateResetTarget: () => boolean
+    host: SshHost
+    forceReconnect: true
+    resetStaleRegistration: true
+    registrationKey?: never
+    trustHostKey?: never
+    expectedHostKeyFingerprint?: never
+    linkedTestGrantId?: never
+    restartWorker?: never
+    refreshBinary?: never
+  }
 
 export type ConnectSshHostParams = ResetPermission & {
   forceReconnect?: boolean
@@ -426,7 +433,12 @@ function assertSshRelayAvailable(): void {
     throw fatalCloseError(refusal)
 }
 
-async function retryConnectSshHost(req: InternalConnectRetryRequest): Promise<SshHost> {
+interface RetryConnectSshHostRequest extends InternalConnectRetryRequest {
+  restartWorker?: boolean
+  refreshBinary?: boolean
+}
+
+async function retryConnectSshHost(req: RetryConnectSshHostRequest): Promise<SshHost> {
   const { gatewayWorkerId, id, expectedAttemptId } = req
   const forceMintKey = req.forceMintKey ?? false
   const resetStaleRegistration = req.resetStaleRegistration ?? false
@@ -495,10 +507,22 @@ async function retryConnectSshHost(req: InternalConnectRetryRequest): Promise<Ss
       const acceptReply = sshHostsStore.captureHostReply(gatewayWorkerId, id)
       // Always use waitBootstrapped: false so slow remote uploads/downloads report
       // live status through WatchWorkerPrivateEvents instead of hitting RPC timeouts.
+      const preserveRestart = !resetStaleRegistration && Boolean(req.restartWorker || req.refreshBinary)
       const resp = await workerSshHost.connectSshHost(
         gatewayWorkerId,
         {
           id,
+          ...(preserveRestart
+            ? {
+                forceReconnect: true,
+                ...(req.restartWorker
+                  ? { restartWorker: true }
+                  : {}),
+                ...(req.refreshBinary
+                  ? { refreshBinary: true }
+                  : {}),
+              }
+            : {}),
           options: create(SshConnectOptionsSchema, {
             trustHostKey: false,
             waitBootstrapped: false,
@@ -556,6 +580,8 @@ async function dispatchTrackedHostConnect(params: {
   trustHostKey: boolean
   expectedHostKeyFingerprint: string
   resetStaleRegistration: boolean
+  restartWorker?: boolean
+  refreshBinary?: boolean
   disconnectErrorMessage: string
   sendRpc: (
     options: SshConnectOptions,
@@ -572,11 +598,22 @@ async function dispatchTrackedHostConnect(params: {
 
   // Claim the dispatching slot synchronously before awaiting key minting so
   // concurrent non-superseding callers coalesce onto one key and one RPC.
+  const connectRunner = params.restartWorker || params.refreshBinary
+    ? (req: InternalConnectRetryRequest) => retryConnectSshHost({
+        ...req,
+        ...(params.restartWorker
+          ? { restartWorker: true }
+          : {}),
+        ...(params.refreshBinary
+          ? { refreshBinary: true }
+          : {}),
+      })
+    : retryConnectSshHost
   const handle = sshKeyLifecycle.trackAttempt(
     gatewayWorkerId,
     id,
     params.suppliedKey,
-    retryConnectSshHost,
+    connectRunner,
     { isLocalGateway: params.isLocalGateway, onAttempt: params.onAttempt, registrationRecovery },
   )
   function assertDispatchEligible(): void {
@@ -685,6 +722,12 @@ export async function connectSshHost(params: ConnectSshHostParams): Promise<SshH
   const expectedHostKeyFingerprint = params.expectedHostKeyFingerprint ?? ''
   const forceMintKey = params.forceMintKey ?? false
   const resetStaleRegistration = params.resetStaleRegistration ?? false
+  const restartWorker = params.registrationRecovery === 'confirmed'
+    ? false
+    : (params.restartWorker ?? false)
+  const refreshBinary = params.registrationRecovery === 'confirmed'
+    ? false
+    : (params.refreshBinary ?? false)
   const suppliedKey = normalizeKeyLease(params.registrationKey)
   const linkedTestGrantId = params.registrationRecovery === 'confirmed'
     ? undefined
@@ -699,7 +742,7 @@ export async function connectSshHost(params: ConnectSshHostParams): Promise<SshH
     throw new Error('The SSH connection changed. Reconnect and review the current host.')
   }
 
-  if (!params.forceReconnect && !suppliedKey && !forceMintKey && !resetStaleRegistration && !trustHostKey && !linkedTestGrantId) {
+  if (!params.forceReconnect && !suppliedKey && !forceMintKey && !resetStaleRegistration && !restartWorker && !refreshBinary && !trustHostKey && !linkedTestGrantId) {
     const active = sshKeyLifecycle.activeAttemptOf(gatewayWorkerId, id)
     if (active) {
       if (active.phase === 'dispatching' && active.dispatchPromise) {
@@ -741,6 +784,8 @@ export async function connectSshHost(params: ConnectSshHostParams): Promise<SshH
     trustHostKey,
     expectedHostKeyFingerprint,
     resetStaleRegistration,
+    restartWorker,
+    refreshBinary,
     disconnectErrorMessage: 'Gateway Worker disconnected before SSH host connected.',
     sendRpc: (options, callOpts) =>
       workerSshHost.connectSshHost(
@@ -750,6 +795,12 @@ export async function connectSshHost(params: ConnectSshHostParams): Promise<SshH
           options,
           ...(params.forceReconnect
             ? { forceReconnect: true }
+            : {}),
+          ...(restartWorker
+            ? { restartWorker: true }
+            : {}),
+          ...(refreshBinary
+            ? { refreshBinary: true }
             : {}),
           ...(params.registrationRecovery === 'confirmed'
             ? {

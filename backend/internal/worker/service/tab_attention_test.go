@@ -74,8 +74,8 @@ func TestTabAttention_RecordUpgradeQuakeAndClear(t *testing.T) {
 			Domains: map[leapmuxv1.WorkerStateDomain]bool{
 				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION: true,
 			},
-		}, func(context.Context, userid.UserID) PrivateSnapshotResult {
-			return PrivateSnapshotResult{}
+		}, func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
+			return PrivateSnapshotResult{}, nil
 		}, func(_ context.Context, ev *leapmuxv1.WorkerPrivateEvent) error {
 			events <- ev
 			return nil

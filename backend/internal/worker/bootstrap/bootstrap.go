@@ -815,7 +815,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 				}
 			}
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
-			ids, err = queries.ListAllTerminalIDs(ctx)
+			ids, err = queries.ListAllOpenTerminalIDs(ctx)
 		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER:
 			// Worker publication supplies the canonical worker_id for payload tabs.
 			// The validator requires it on live tabs, so layout_tabs includes

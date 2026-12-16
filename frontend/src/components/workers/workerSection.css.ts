@@ -206,3 +206,30 @@ export const emptyActionButton = style({
   fontSize: 'var(--text-8)',
   lineHeight: 1.25,
 })
+
+export const mismatchVersions = style({
+  display: 'grid',
+  gridTemplateColumns: 'auto 1fr',
+  gap: 'var(--space-1) var(--space-3)',
+  marginBlock: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-3)',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--secondary)',
+  border: '1px solid var(--border)',
+  fontSize: 'var(--text-7)',
+})
+
+export const mismatchVersionLabel = style({
+  color: 'var(--muted-foreground)',
+  fontWeight: 'var(--font-medium)',
+})
+
+export const mismatchVersionValue = style({
+  fontFamily: 'var(--font-mono)',
+  color: 'var(--foreground)',
+  overflowWrap: 'anywhere',
+})
+
+export const mismatchCliRow = style({
+  marginTop: 'var(--space-2)',
+})

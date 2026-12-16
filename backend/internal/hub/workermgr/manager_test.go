@@ -120,13 +120,13 @@ func TestRegister_ReturnsReplacedFlag(t *testing.T) {
 
 	replaced, err := m.Register(conn1)
 	require.NoError(t, err)
-	assert.False(t, replaced)
+	assert.Nil(t, replaced)
 	replaced, err = m.Register(conn2)
 	require.NoError(t, err)
-	assert.True(t, replaced)
+	assert.Equal(t, conn1, replaced)
 	replaced, err = m.Register(conn3)
 	require.NoError(t, err)
-	assert.False(t, replaced)
+	assert.Nil(t, replaced)
 
 	assert.Equal(t, conn2, m.ConnForTrustedPath("w1"))
 	assert.False(t, m.Unregister("w1", conn1))
@@ -152,7 +152,7 @@ func TestRegister_FencesReplacedConnection(t *testing.T) {
 	newConn, _ := newTestConn(t, "w1", nil, nil)
 	replaced2, err2 := m.Register(newConn)
 	require.NoError(t, err2)
-	assert.True(t, replaced2)
+	assert.Equal(t, oldConn, replaced2)
 	assert.ErrorIs(t, oldConn.Send(&leapmuxv1.ConnectResponse{}), ErrConnectionClosed)
 	assert.Zero(t, oldSends)
 	assert.True(t, cancelled)
@@ -272,7 +272,7 @@ func TestRegisterSendsGreetingBeforePublishing(t *testing.T) {
 
 	replaced, err := m.Register(conn)
 	require.NoError(t, err)
-	assert.False(t, replaced)
+	assert.Nil(t, replaced)
 	assert.Nil(t, conn.Greeting, "Register clears Greeting after enqueue")
 	assert.Same(t, conn, m.ConnForTrustedPath("w1"), "conn must be published after Register")
 	assert.Zero(t, rec.Len(), "greeting is queued, not written, until Drain")
@@ -300,7 +300,7 @@ func TestRegisterRefusesGreetingOnAFencedConn(t *testing.T) {
 
 	replaced, err := m.Register(conn)
 	require.ErrorIs(t, err, ErrConnectionClosed)
-	assert.False(t, replaced)
+	assert.Nil(t, replaced)
 	assert.Nil(t, m.ConnForTrustedPath("w1"), "a conn whose greeting cannot be enqueued must not be published")
 }
 
@@ -310,7 +310,7 @@ func TestRegisterWithoutGreetingPublishes(t *testing.T) {
 	conn, _ := newTestConn(t, "w1", nil, nil)
 	replaced, err := m.Register(conn)
 	require.NoError(t, err)
-	assert.False(t, replaced)
+	assert.Nil(t, replaced)
 	assert.NotNil(t, m.ConnForTrustedPath("w1"))
 }
 
@@ -378,13 +378,13 @@ func TestManager_OwnerConnsForTrustedPathFollowsAReplacement(t *testing.T) {
 	reconnected, _ := newOwnedTestConn(t, "w1", "alice", nil, nil)
 	replaced, err := m.Register(reconnected)
 	require.NoError(t, err)
-	require.True(t, replaced)
+	require.Equal(t, first, replaced)
 	assert.Equal(t, []*Conn{reconnected}, m.OwnerConnsForTrustedPath("alice"))
 
 	moved, _ := newOwnedTestConn(t, "w1", "bob", nil, nil)
 	replaced, err = m.Register(moved)
 	require.NoError(t, err)
-	require.True(t, replaced)
+	require.Equal(t, reconnected, replaced)
 	assert.Empty(t, m.OwnerConnsForTrustedPath("alice"), "the worker id left alice's list")
 	assert.Equal(t, []*Conn{moved}, m.OwnerConnsForTrustedPath("bob"))
 

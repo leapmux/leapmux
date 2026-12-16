@@ -166,9 +166,16 @@ type ConnectOptions struct {
 	RequireResetConfirmation bool
 	ExpectedResetTarget      *leapmuxv1.SshRegistrationResetTarget
 	// ForceReconnect replaces a bridge or ordinary attempt without an
-	// intermediate DISCONNECTED state. Only a separate registration reset
-	// stops the remote Worker. An active confirmed reset rejects replacement.
+	// intermediate DISCONNECTED state. Only RestartWorker or a separate
+	// registration reset stops the remote Worker. An active confirmed reset
+	// rejects replacement.
 	ForceReconnect bool
+	// RestartWorker asks `_ssh-bridge` to gracefully stop the running detached
+	// remote Worker and spawn a fresh one using the resolved binary.
+	RestartWorker bool
+	// RefreshBinary skips the remote cached binary (and remote PATH under AUTO)
+	// so provisioning fetches or uploads a fresh binary before launching.
+	RefreshBinary bool
 	// Async schedules the connect attempt on the supervisor's background
 	// lifecycle context and returns immediately with CONNECTING state.
 	Async bool
@@ -506,11 +513,11 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 		forcePending := opts.ForceReconnect && !forcedOnce
 
 		// Already connected with an active supervised bridge: return immediately
-		// unless ResetStaleRegistration or ForceReconnect asks to tear down and
-		// establish a fresh connection. Direct-mode hosts have h.live == nil
-		// (no liveness monitor), so Connect must re-run remote bootstrap to
-		// verify or restart the detached Worker.
-		if h.live != nil && h.status.GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED && h.activeAttempt == nil && !opts.ResetStaleRegistration && !forcePending {
+		// unless ResetStaleRegistration, ForceReconnect, RestartWorker, or
+		// RefreshBinary asks to tear down and establish a fresh connection.
+		// Direct-mode hosts have h.live == nil (no liveness monitor), so Connect
+		// must re-run remote bootstrap to verify or restart the detached Worker.
+		if h.live != nil && h.status.GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED && h.activeAttempt == nil && !opts.ResetStaleRegistration && !forcePending && !opts.RestartWorker && !opts.RefreshBinary {
 			releaseSupersedeHandoffLocked()
 			workerID := h.spec.WorkerID
 			snap := ConnectResult{
@@ -554,6 +561,8 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			hasValidGrant := trimmedGrantID != "" && s.authBroker != nil &&
 				s.authBroker.HasValidGrant(trimmedGrantID, s.gatewayWorkerID, spec.ID, spec.Config, connectAllowedActions)
 			shouldSupersede := forcePending ||
+				(opts.RestartWorker && !existing.opts.RestartWorker) ||
+				(opts.RefreshBinary && !existing.opts.RefreshBinary) ||
 				(trimmedRegKey != "" && existing.opts.RegistrationKey == "") ||
 				(opts.ResetStaleRegistration && (!existing.opts.ResetStaleRegistration || (trimmedRegKey != "" && trimmedRegKey != existing.opts.RegistrationKey))) ||
 				(opts.TrustHostKey && (!existing.opts.TrustHostKey || opts.ExpectedHostKeyFingerprint != existing.opts.ExpectedHostKeyFingerprint)) ||
@@ -640,6 +649,8 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			prevAwaiting    *awaitingRegSession
 		)
 		canHandoffLive := !opts.TrustHostKey &&
+			!opts.RestartWorker &&
+			!opts.RefreshBinary &&
 			h.live != nil &&
 			!forcePending &&
 			opts.ResetStaleRegistration &&
@@ -668,6 +679,8 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 
 		canHandoffAwaiting := handoffLive == nil &&
 			!opts.TrustHostKey &&
+			!opts.RestartWorker &&
+			!opts.RefreshBinary &&
 			h.awaitingReg != nil &&
 			!forcePending &&
 			trimmedRegKey != "" &&

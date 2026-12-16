@@ -953,3 +953,26 @@ func TestCheckLocalDaemons(t *testing.T) {
 		assert.Contains(t, check.Detail, "no local daemon running. Cannot select the data directory of worker (")
 	})
 }
+
+func TestDoctorRenderText_SshWorkerUpdateHint(t *testing.T) {
+	t.Parallel()
+
+	report := doctorReport{
+		CLIVersion: "0.4.2",
+		Healthy:    true,
+		Workers: []doctorWorkerCheck{
+			{ID: "wrk-ssh", Name: "devbox", Online: true, Version: "0.4.1", Status: "warn"},
+			{ID: "wrk-space", Name: "GPU Box", Online: true, Version: "0.4.1", Status: "warn"},
+			{ID: "wrk-std", Name: "server", Online: true, Version: "0.4.1", Status: "warn"},
+		},
+		SshHosts: []doctorSshHostCheck{
+			{ID: "ssh-1", Target: "devbox.internal", Name: "devbox", State: "connected", WorkerID: "wrk-ssh"},
+			{ID: "ssh-2", Target: "gpu-box.internal", Name: "GPU Box", State: "connected", WorkerID: "wrk-space"},
+		},
+	}
+	var out strings.Builder
+	require.NoError(t, report.RenderText(&out))
+	assert.Contains(t, out.String(), `run "leapmux ssh update devbox" to update and restart this SSH Worker`)
+	assert.Contains(t, out.String(), `run "leapmux ssh update 'GPU Box'" to update and restart this SSH Worker`)
+	assert.Contains(t, out.String(), `upgrade worker or CLI so versions match`)
+}

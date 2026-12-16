@@ -399,13 +399,13 @@ func TestArtifactPrivateEventsFilterBeforeOverflow(t *testing.T) {
 				PrivateSubscribeOptions{
 					Visible: func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
 				},
-				func(snapshotCtx context.Context, _ userid.UserID) PrivateSnapshotResult {
+				func(snapshotCtx context.Context, _ userid.UserID) (PrivateSnapshotResult, error) {
 					close(sub.ready)
 					select {
 					case <-releaseSnapshot:
 					case <-snapshotCtx.Done():
 					}
-					return PrivateSnapshotResult{}
+					return PrivateSnapshotResult{}, nil
 				},
 				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					if evt.GetStateUpdate().GetBootstrapComplete() != nil {

@@ -294,7 +294,7 @@ describe('reasonix capability tools', () => {
       content: acpTextContent('Session documentation'),
     })
     await settleWorkerReplies()
-    expect(container.textContent).toContain('docs / search')
+    expect(container.textContent).toContain('docs · search')
     expect(container.textContent).toContain('sessions')
     expect(container.textContent).toContain('Session documentation')
     expect(container.textContent).not.toContain('capability_id')

@@ -194,10 +194,10 @@ test.describe('worktree close safety', () => {
 
     const groups = page.getByTestId('tab-tree-branch-group').filter({ visible: true })
     const mainRow = groups.filter({
-      has: page.getByText('pinned-main-safety-bare / main', { exact: true }),
+      has: page.getByText('pinned-main-safety-bare · main', { exact: true }),
     })
     const linkedRow = groups.filter({
-      has: page.getByText(`pinned-main-safety-bare / ${branch}`, { exact: true }),
+      has: page.getByText(`pinned-main-safety-bare · ${branch}`, { exact: true }),
     })
     await clickBranchMenuItem(page, mainRow, 'Pin checkout')
     await expect(mainRow.getByLabel('Pinned')).toBeVisible()

@@ -35,7 +35,7 @@ func TestBuildMiMoCatalog(t *testing.T) {
 
 	alpha := agent.FindAvailableModel(catalog.models, "mock/alpha")
 	require.NotNil(t, alpha)
-	assert.Equal(t, "Mock / Alpha", alpha.DisplayName, "two providers can serve models of one name")
+	assert.Equal(t, "Mock · Alpha", alpha.DisplayName, "two providers can serve models of one name")
 	assert.Equal(t, int64(128000), alpha.ContextWindow)
 	assert.Equal(t, []string{agent.EffortAuto, "high", "low"}, effortIDs(alpha),
 		"Auto comes first, the strongest variant next, and the `default` variant is Auto already")
@@ -90,7 +90,7 @@ func TestBuildMiMoCatalogSkipsWhatItCannotIdentify(t *testing.T) {
 		"the names sort without case, and the id orders two equal names")
 	zeta := agent.FindAvailableModel(catalog.models, "mock/zeta-key")
 	require.NotNil(t, zeta)
-	assert.Equal(t, "mock / zeta", zeta.DisplayName, "a provider with no name is labeled by its id")
+	assert.Equal(t, "mock · zeta", zeta.DisplayName, "a provider with no name is labeled by its id")
 	assert.Equal(t, "mock/a", catalog.defaultModel, "with no ranking, the first visible model is the default")
 	assert.True(t, agent.FindAvailableModel(catalog.models, "mock/a").IsDefault)
 	assert.Equal(t, 1, countDefaults(catalog.models), "exactly one model is the default")

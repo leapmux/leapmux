@@ -378,7 +378,7 @@ describe('buildAttentionQueue', () => {
     })
 
     expect(items.map(i => [i.tab.id, i.reasonLabel, i.subtitle])).toEqual([
-      ['a-git', 'Failed to start', 'Work · app / feat/ux'],
+      ['a-git', 'Failed to start', 'Work · app · feat/ux'],
       ['t-dir', 'New output', 'Work · ~/scripts'],
     ])
   })

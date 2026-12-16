@@ -400,7 +400,9 @@ func TestPrivateEventsSnapshot_IncludesTheTabTunnels(t *testing.T) {
 	require.NoError(t, err)
 	id, _ := openTabTunnel(t, svc.TabTunnels, tabTunnelOwner, "a")
 
-	events := svc.buildPrivateEventsSnapshot(context.Background(), channel.LocalAgentCaller(tabTunnelOwner), PrivateSubscribeOptions{}).Updates
+	snap, err := svc.buildPrivateEventsSnapshot(context.Background(), channel.LocalAgentCaller(tabTunnelOwner), PrivateSubscribeOptions{})
+	require.NoError(t, err)
+	events := snap.Updates
 
 	var statuses, tunnelLists int
 	for _, evt := range events {

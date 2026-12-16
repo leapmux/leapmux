@@ -235,7 +235,7 @@ func startPrivateEventRecorder(t *testing.T, svc *Service, domains ...leapmuxv1.
 			ctx,
 			svc.RegisteredBy(),
 			opts,
-			func(ctx context.Context, _ userid.UserID) PrivateSnapshotResult {
+			func(ctx context.Context, _ userid.UserID) (PrivateSnapshotResult, error) {
 				return svc.buildPrivateEventsSnapshot(ctx, caller, opts)
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {

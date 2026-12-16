@@ -144,6 +144,8 @@ function stageProgressPercent(
       return 82
     case SshHostStage.STARTING_WORKER:
       return 76
+    case SshHostStage.RESTARTING_WORKER:
+      return 74
     case SshHostStage.REGISTERING:
       return 68
     case SshHostStage.UPLOADING_BINARY:

@@ -102,6 +102,7 @@ type BootstrapEnvelope struct {
 	Ephemeral              bool                `json:"ephemeral,omitempty"`
 	EphemeralRunID         string              `json:"ephemeral_run_id,omitempty"`
 	StopWorker             bool                `json:"stop_worker,omitempty"`
+	RestartWorker          bool                `json:"restart_worker,omitempty"`
 	ExpectedResetWorkerID  string              `json:"expected_reset_worker_id,omitempty"`
 	ResetStaleRegistration bool                `json:"reset_stale_registration,omitempty"`
 	AwaitRegistrationAck   bool                `json:"await_registration_ack,omitempty"`
@@ -1290,24 +1291,33 @@ func wakeOrSpawnDetachedWorker(
 	defer releaseOp()
 
 	cleanedName := validate.CleanName(env.WorkerName)
-	reconnected, recErr := lifecycle.ReconnectWithOptions(ctx, lifecycle.RoleWorker, dataDir, lifecycle.ReconnectOptions{
-		DisplayName: cleanedName,
-	})
-	if recErr != nil {
-		if errors.Is(recErr, lifecycle.ErrInstanceStopping) {
-			waitCtx, cancel := context.WithTimeout(ctx, opts.StopTimeout)
-			waitErr := lifecycle.WaitForRuntimeRelease(waitCtx, paths)
-			cancel()
-			if waitErr != nil {
-				return fmt.Errorf("wait for stopping worker to exit: %w", waitErr)
-			}
-			reconnected = false
-		} else {
-			return fmt.Errorf("reconnect running worker: %w", recErr)
+	if env.RestartWorker {
+		stopCtx, stopCancel := context.WithTimeout(ctx, opts.StopTimeout)
+		_, stopErr := lifecycle.Stop(stopCtx, lifecycle.RoleWorker, dataDir)
+		stopCancel()
+		if stopErr != nil {
+			return fmt.Errorf("stop running worker for restart: %w", stopErr)
 		}
-	}
-	if reconnected {
-		return nil
+	} else {
+		reconnected, recErr := lifecycle.ReconnectWithOptions(ctx, lifecycle.RoleWorker, dataDir, lifecycle.ReconnectOptions{
+			DisplayName: cleanedName,
+		})
+		if recErr != nil {
+			if errors.Is(recErr, lifecycle.ErrInstanceStopping) {
+				waitCtx, cancel := context.WithTimeout(ctx, opts.StopTimeout)
+				waitErr := lifecycle.WaitForRuntimeRelease(waitCtx, paths)
+				cancel()
+				if waitErr != nil {
+					return fmt.Errorf("wait for stopping worker to exit: %w", waitErr)
+				}
+				reconnected = false
+			} else {
+				return fmt.Errorf("reconnect running worker: %w", recErr)
+			}
+		}
+		if reconnected {
+			return nil
+		}
 	}
 
 	stateDir, err := accountpaths.StateDirForDataDir(dataDir)

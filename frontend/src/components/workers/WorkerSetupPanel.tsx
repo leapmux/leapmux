@@ -33,17 +33,21 @@ export function formatHubHost(origin: string): string {
   return extractUrlHost(origin) || origin
 }
 
-interface CopyableCliLineProps {
+export interface CopyableCliLineProps {
   command: string
   tooltip: string
   testId: string
   copyTestId: string
+  class?: string
 }
 
-const CopyableCliLine: Component<CopyableCliLineProps> = (props) => {
+export const CopyableCliLine: Component<CopyableCliLineProps> = (props) => {
   const { copied, copy } = useCopyButton(() => props.command)
   return (
-    <div class={styles.cliRow}>
+    <div class={props.class
+      ? `${styles.cliRow} ${props.class}`
+      : styles.cliRow}
+    >
       <pre class={styles.command} data-testid={props.testId}>{props.command}</pre>
       <Tooltip text={props.tooltip} ariaLabel>
         <button

@@ -1,4 +1,5 @@
 import type { JSX } from 'solid-js'
+import type { PendingReason } from './workspaceTabTree.model'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
@@ -2993,4 +2994,153 @@ it('targets each checkout and folder action with its own Worker and pin', () => 
     checkoutPinId: checkout.pinId,
     tabs: [],
   })
+})
+
+it('renders diagnostic PendingPlaceRow actions and clicks them without toggling group collapse', () => {
+  const onUpdateWorker = vi.fn()
+  const onRetryStream = vi.fn()
+  const onVerifyWorkerKey = vi.fn()
+  const reasons: Record<string, 'version_mismatch' | 'stalled' | 'disconnected' | 'key_pin_rejected'> = {
+    'w-ssh': 'version_mismatch',
+    'w-stalled': 'stalled',
+    'w-disc': 'disconnected',
+    'w-pin': 'key_pin_rejected',
+  }
+  const names: Record<string, string> = {
+    'w-ssh': 'devbox',
+    'w-stalled': 'gpu-1',
+    'w-disc': 'flaky-1',
+    'w-pin': 'mac-mini',
+  }
+  const pendingTab = (id: string, workerId: string): Tab => ({
+    id,
+    type: TabType.AGENT,
+    workspaceId: 'ws-pending',
+    tileId: 'tile-1',
+    position: 'a',
+    parentTabId: '',
+    workerId,
+  })
+  renderTree(() => (
+    <WorkspaceTabTree
+      repoGitStore={repoGitStore}
+      tabs={[
+        pendingTab('a1', 'w-ssh'),
+        pendingTab('a2', 'w-stalled'),
+        pendingTab('a3', 'w-pin'),
+        pendingTab('a4', 'w-disc'),
+      ]}
+      activeTabKey={null}
+      onTabClick={vi.fn()}
+      workspaceId="ws-pending"
+      workerInfoFn={id => ({
+        name: names[id] ?? id,
+        os: 'linux',
+        arch: 'amd64',
+        homeDir: '/home/dev',
+        version: '0.0.1-dev',
+        commitHash: 'f9a8603',
+        buildTime: '',
+        updatedAt: 1,
+      })}
+      isLocalWorkerFn={() => false}
+      isWorkerStreamOnline={() => false}
+      resolvePendingReason={id => reasons[id] ?? 'loading'}
+      pendingActions={{
+        canUpdateSshWorker: id => id === 'w-ssh',
+        onUpdateWorker,
+        onRetryStream,
+        onVerifyWorkerKey,
+      }}
+    />
+  ))
+
+  const rows = screen.getAllByTestId('tab-tree-pending-group')
+  expect(rows).toHaveLength(4)
+  expect(screen.getByText('Update required (devbox)')).toBeInTheDocument()
+  expect(screen.getByText('Connection failed (flaky-1)')).toBeInTheDocument()
+  expect(screen.getByText('Connection stalled (gpu-1)')).toBeInTheDocument()
+  expect(screen.getByText('Key verification needed (mac-mini)')).toBeInTheDocument()
+
+  // All groups start expanded; clicking the inline buttons must not toggle aria-expanded.
+  for (const row of rows) {
+    const toggle = within(row).getByRole('button', { name: 'Toggle group' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  }
+
+  fireEvent.click(screen.getByTestId('pending-action-update'))
+  for (const btn of screen.getAllByTestId('pending-action-retry'))
+    fireEvent.click(btn)
+  fireEvent.click(screen.getByTestId('pending-action-verify'))
+
+  expect(onUpdateWorker).toHaveBeenCalledExactlyOnceWith('w-ssh')
+  expect(onRetryStream).toHaveBeenCalledTimes(2)
+  expect(onRetryStream).toHaveBeenCalledWith('w-stalled')
+  expect(onRetryStream).toHaveBeenCalledWith('w-disc')
+  expect(onVerifyWorkerKey).toHaveBeenCalledExactlyOnceWith('w-pin')
+
+  for (const row of rows) {
+    const toggle = within(row).getByRole('button', { name: 'Toggle group' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  }
+})
+
+it('skips resolvePendingReason on hydrated workspaces and preserves PendingPlaceRow icon DOM across unrelated tab updates', () => {
+  const resolvePendingReason = vi.fn((): PendingReason => 'version_mismatch')
+  const hydratedTab = {
+    ...makeTab(TabType.AGENT, 'hydrated-1', 'Hydrated'),
+    workspaceId: 'ws-eff',
+    tileId: 'tile-1',
+    position: 'a',
+    workerId: 'w-1',
+    workingDir: '/home/dev/project',
+  } as Tab
+  const pending = {
+    ...makeTab(TabType.AGENT, 'pend-1', 'Pending'),
+    workspaceId: 'ws-eff',
+    tileId: 'tile-1',
+    position: 'b',
+    workerId: 'w-1',
+    workingDir: '',
+  } as Tab
+
+  const [tabs, setTabs] = createSignal<Tab[]>([hydratedTab])
+  renderTree(() => (
+    <WorkspaceTabTree
+      repoGitStore={repoGitStore}
+      tabs={tabs()}
+      activeTabKey={null}
+      onTabClick={vi.fn()}
+      workspaceId="ws-eff"
+      isLocalWorkerFn={() => false}
+      isWorkerStreamOnline={() => true}
+      resolvePendingReason={resolvePendingReason}
+    />
+  ))
+
+  // Hydrated workspace with zero pending tabs must never call resolvePendingReason.
+  expect(resolvePendingReason).not.toHaveBeenCalled()
+
+  // Adding a pending tab resolves reason and mounts the warning SVG icon.
+  setTabs([hydratedTab, pending])
+  expect(resolvePendingReason).toHaveBeenCalled()
+  const row = screen.getByTestId('tab-tree-pending-group')
+  const svgBefore = row.querySelector('svg')
+  expect(svgBefore).not.toBeNull()
+
+  // Adding another unrelated hydrated directory tab rebuilds the tree, but
+  // PendingPlaceRow must preserve the exact same SVG DOM element.
+  setTabs([
+    hydratedTab,
+    pending,
+    {
+      ...makeTab(TabType.AGENT, 'hydrated-2', 'Hydrated 2'),
+      workspaceId: 'ws-eff',
+      tileId: 'tile-1',
+      position: 'c',
+      workerId: 'w-1',
+      workingDir: '/home/dev/other',
+    } as Tab,
+  ])
+  expect(screen.getByTestId('tab-tree-pending-group').querySelector('svg')).toBe(svgBefore)
 })

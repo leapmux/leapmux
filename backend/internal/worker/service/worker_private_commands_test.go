@@ -372,8 +372,8 @@ func TestNotify_ReachesOnlyTheCallersSubscribers(t *testing.T) {
 	go func() {
 		defer close(done)
 		_ = svc.PrivateEvents.SnapshotAndSubscribe(ctx, userid.MustNew("user-2"), PrivateSubscribeOptions{},
-			func(context.Context, userid.UserID) PrivateSnapshotResult {
-				return PrivateSnapshotResult{}
+			func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
+				return PrivateSnapshotResult{}, nil
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
@@ -841,9 +841,9 @@ func TestWatchWorkerPrivateEvents_ReplaysEachSetStatus(t *testing.T) {
 	assert.Equal(t, uint32(75), second.GetStatus().GetProgressPercent())
 }
 
-// The statuses live in memory, so a database that cannot answer the payload
-// read must not hide them from the bootstrap.
-func TestPrivateEventsSnapshot_KeepsTheStatusesWhenThePayloadReadFails(t *testing.T) {
+// A failed tab payload read must fail the entire snapshot instead of
+// returning partial in-memory statuses.
+func TestPrivateEventsSnapshot_FailsWhenThePayloadReadFails(t *testing.T) {
 	t.Parallel()
 	svc, d, _ := setupTestService(t)
 	seedAgent(t, svc, "agent-1")
@@ -857,10 +857,10 @@ func TestPrivateEventsSnapshot_KeepsTheStatusesWhenThePayloadReadFails(t *testin
 			leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_STATUSES: true,
 		},
 	}
-	updates := svc.buildPrivateEventsSnapshot(ctx, channel.LocalAgentCaller(userid.MustNew("user-1")), opts).Updates
+	snap, err := svc.buildPrivateEventsSnapshot(ctx, channel.LocalAgentCaller(userid.MustNew("user-1")), opts)
 
-	require.Len(t, updates, 1)
-	assert.Equal(t, "agent-1", updates[0].GetTabStatusChanged().GetTabId())
+	require.Error(t, err)
+	assert.Empty(t, snap.Updates)
 }
 
 // Each kind of tab close clears the tab's status and tells the frontends.
@@ -1252,8 +1252,8 @@ func TestTabStatusStore_PublishesTheChangesOfOneTabInTheOrderThatItStoresThem(t 
 	go func() {
 		defer close(done)
 		_ = bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{},
-			func(context.Context, userid.UserID) PrivateSnapshotResult {
-				return PrivateSnapshotResult{}
+			func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
+				return PrivateSnapshotResult{}, nil
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				if evt.GetStateUpdate().GetBootstrapComplete() != nil {

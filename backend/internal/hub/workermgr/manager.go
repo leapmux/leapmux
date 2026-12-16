@@ -181,8 +181,8 @@ func (m *Manager) SetMaxWorkersPerUser(n int64) {
 	m.maxWorkersPerUser.Store(n)
 }
 
-// Register adds a worker connection, replacing any existing one, and reports
-// whether it replaced one.
+// Register adds a worker connection, replacing any existing one, and returns
+// the superseded connection (nil if none was replaced).
 //
 // A non-nil c.Greeting is enqueued via SendControl BEFORE the connection is
 // published. With a single handler drain that makes it mechanically the first
@@ -206,7 +206,7 @@ func (m *Manager) SetMaxWorkersPerUser(n int64) {
 // later. Publishing a connection already known to be broken on the wire is
 // accepted because the alternative is a synchronous write on the registration
 // path, which is the bug this queue exists to eliminate.
-func (m *Manager) Register(c *Conn) (bool, error) {
+func (m *Manager) Register(c *Conn) (*Conn, error) {
 	// Cheap pre-check so a Hub that is already fencing does not enqueue a
 	// greeting onto a stream it is about to refuse -- the worker would
 	// otherwise read its identity and only then see the stream end. NOT the
@@ -214,11 +214,11 @@ func (m *Manager) Register(c *Conn) (bool, error) {
 	// below, and this one can go stale the instant it returns.
 	if m.isFenced() {
 		c.Fence()
-		return false, ErrRegistryFenced
+		return nil, ErrRegistryFenced
 	}
 	if c.Greeting != nil {
 		if err := c.SendControl(c.Greeting); err != nil {
-			return false, err
+			return nil, err
 		}
 		c.Greeting = nil
 	}
@@ -232,7 +232,7 @@ func (m *Manager) Register(c *Conn) (bool, error) {
 	if m.fenced {
 		m.mu.Unlock()
 		c.Fence()
-		return false, ErrRegistryFenced
+		return nil, ErrRegistryFenced
 	}
 	replaced := m.conns[c.WorkerID]
 	// addsMember is false exactly when this connection takes over a slot the
@@ -268,7 +268,7 @@ func (m *Manager) Register(c *Conn) (bool, error) {
 			// machines legitimately hold.
 			slog.Warn("refusing worker connection: account is at its live worker cap",
 				"user_id", c.owner, "worker_id", c.WorkerID, "held", held, "limit", limit)
-			return false, fmt.Errorf("%w: %d live workers is the configured maximum "+
+			return nil, fmt.Errorf("%w: %d live workers is the configured maximum "+
 				"(max_workers_per_user); disconnect or deregister one first", ErrTooManyWorkers, limit)
 		}
 		m.connsByOwner[c.owner]++
@@ -287,7 +287,7 @@ func (m *Manager) Register(c *Conn) (bool, error) {
 		// queue -- see Unregister.
 		replaced.Fence()
 	}
-	return replaced != nil, nil
+	return replaced, nil
 }
 
 // Unregister removes the given worker connection only if it is still the

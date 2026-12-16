@@ -83,6 +83,7 @@ export function createSidebarSshConnections(opts: SidebarSshOptions) {
           if (!isScopeLive(scope))
             return
           opts.wakeWorkerStreams(workerId)
+          void workerInfoStore.fetchWorkerInfo(workerId)
           void refetchWorkers()
         },
         onConnectError: (target, message) => {
@@ -255,6 +256,8 @@ export function createSidebarSshConnections(opts: SidebarSshOptions) {
   return {
     connect: (entry: ManagedSshHost) => void sshControllerFor(entry).connect(entry),
     reconnect: (entry: ManagedSshHost) => sshControllerFor(entry).reconnect(entry),
+    updateAndRestart: (entry: ManagedSshHost, updateOpts?: { refreshBinary?: boolean }) =>
+      sshControllerFor(entry).updateAndRestart(entry, updateOpts),
     verifyKey(entry: ManagedSshHost) {
       if (isScopeLive(opts.workerTrustScope()) && canConnect(entry))
         sshControllerFor(entry).openKeyDialog(entry)

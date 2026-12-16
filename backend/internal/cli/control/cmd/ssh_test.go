@@ -2051,6 +2051,79 @@ func TestSshGatewayFlows_ReuseSingleE2EEChannel(t *testing.T) {
 		assert.Equal(t, int32(2), h.opens.Load(), "ssh reconnect must open one channel to list and one channel to connect")
 	})
 
+	t.Run("ssh update sends ForceReconnect, RestartWorker, and RefreshBinary on ConnectSshHost", func(t *testing.T) {
+		saved := &leapmuxv1.SshHost{
+			Id:       "ssh-upd-1",
+			WorkerId: "wrk-upd-1",
+			Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+		}
+		gw := newDefaultGateway("gw-upd-1", "Upd GW", true, saved)
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-upd-1", Online: true})
+
+		_ = runControl(t, "ssh", "update", "gpu-box", "--via-worker", "gw-upd-1", "--hub", h.url).Data(t)
+		assert.Equal(t, 1, gw.connectCalls)
+		require.NotNil(t, gw.lastConnectReq)
+		assert.True(t, gw.lastConnectReq.GetForceReconnect())
+		assert.True(t, gw.lastConnectReq.GetRestartWorker())
+		assert.True(t, gw.lastConnectReq.GetRefreshBinary())
+
+		_ = runControl(t, "ssh", "update", "gpu-box", "--restart-only", "--via-worker", "gw-upd-1", "--hub", h.url).Data(t)
+		assert.Equal(t, 2, gw.connectCalls)
+		assert.True(t, gw.lastConnectReq.GetForceReconnect())
+		assert.True(t, gw.lastConnectReq.GetRestartWorker())
+		assert.False(t, gw.lastConnectReq.GetRefreshBinary())
+
+		f := runControl(t, "ssh", "update", "gpu-box", "--worker-binary", "/tmp/bin", "--via-worker", "gw-upd-1", "--hub", h.url).Failure(t)
+		assert.Equal(t, cli.CodeUsage, f.Code)
+
+		// Reject --restart-only combined with --worker-binary even before gateway/local dispatch.
+		fBoth := runControl(t, "ssh", "update", "gpu-box", "--restart-only", "--worker-binary", "/tmp/bin", "--hub", h.url).Failure(t)
+		assert.Equal(t, cli.CodeUsage, fBoth.Code)
+		assert.Contains(t, fBoth.Message, "--restart-only")
+	})
+
+	t.Run("ssh reconnect retry after REGISTRATION_REQUIRED omits ForceReconnect to allow parked-session handoff", func(t *testing.T) {
+		saved := &leapmuxv1.SshHost{
+			Id:       "ssh-reconn-reg",
+			WorkerId: "wrk-reconn-reg",
+			Config:   &leapmuxv1.SshHostConfig{Target: "reconn-box"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+		}
+		gw := newDefaultGateway("gw-reconn-reg", "Reconn Reg GW", true, saved)
+		var reqs []*leapmuxv1.ConnectSshHostRequest
+		gw.onConnect = func(_ context.Context, req *leapmuxv1.ConnectSshHostRequest) (*leapmuxv1.ConnectSshHostResponse, error) {
+			reqs = append(reqs, req)
+			if len(reqs) == 1 {
+				return &leapmuxv1.ConnectSshHostResponse{
+					Host: &leapmuxv1.SshHost{
+						Id:     saved.Id,
+						Config: saved.Config,
+						Status: &leapmuxv1.SshHostStatus{
+							State:     leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR,
+							ErrorCode: leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_REQUIRED,
+						},
+					},
+				}, nil
+			}
+			return &leapmuxv1.ConnectSshHostResponse{
+				Host: &leapmuxv1.SshHost{
+					Id:       saved.Id,
+					WorkerId: saved.WorkerId,
+					Config:   saved.Config,
+					Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+				},
+			}, nil
+		}
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-reconn-reg", Online: true})
+
+		_ = runControl(t, "ssh", "reconnect", "reconn-box", "--via-worker", "gw-reconn-reg", "--hub", h.url).Data(t)
+		require.Len(t, reqs, 2)
+		assert.True(t, reqs[0].GetForceReconnect(), "initial reconnect must request ForceReconnect")
+		assert.False(t, reqs[1].GetForceReconnect(), "REGISTRATION_REQUIRED retry must omit ForceReconnect so parked awaitingReg session hands off")
+		assert.NotEmpty(t, reqs[1].GetOptions().GetRegistrationKey())
+	})
+
 	t.Run("ssh trust --yes shares one channel across inspect and trust write", func(t *testing.T) {
 		gw := newDefaultGateway("gw-trust-reuse", "Trust Reuse GW", true)
 		gw.trustInspectResp = &leapmuxv1.SshHostKeyResult{

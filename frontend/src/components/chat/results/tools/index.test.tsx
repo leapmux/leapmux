@@ -84,7 +84,7 @@ describe('the tool kind renderer table', () => {
       if (kind === 'unspecified' || kind === 'other')
         expect(name).toBe('Semantic search')
       else if (kind === 'mcp')
-        expect(name).toBe('s / t')
+        expect(name).toBe('s · t')
       else
         expect(name).toBe(renderer.label)
     }

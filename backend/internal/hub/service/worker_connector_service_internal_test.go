@@ -21,6 +21,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/channelmgr"
 	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/store"
@@ -244,7 +246,7 @@ func TestWorkerInventorySegments_ForeignIdentityCollisionIsInvisible(t *testing.
 	require.NoError(t, err)
 }
 
-// closeWorkerChannels used to branch on a shutdown channel and skip everything below
+// closeWorkerConnChannels used to branch on a shutdown channel and skip everything below
 // it, which meant the Hub had two teardown paths for a disconnecting worker and
 // only ever exercised the second one on the way out. These pin the single path:
 // the channels go, whatever else is happening to the process.
@@ -263,11 +265,11 @@ func TestCloseWorkerChannels_ClosesTheWorkersChannels(t *testing.T) {
 		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
 	})
 
-	cMgr.RegisterWithAuthInfo("ch1", "w1", "u1", channelmgr.AuthInfo{}, nil)
-	cMgr.RegisterWithAuthInfo("ch2", "w1", "u1", channelmgr.AuthInfo{}, nil)
-	cMgr.RegisterWithAuthInfo("ch-other", "w2", "u1", channelmgr.AuthInfo{}, nil)
+	cMgr.RegisterForWorkerConn("ch1", "w1", 0, "u1", channelmgr.AuthInfo{}, nil)
+	cMgr.RegisterForWorkerConn("ch2", "w1", 0, "u1", channelmgr.AuthInfo{}, nil)
+	cMgr.RegisterForWorkerConn("ch-other", "w2", 0, "u1", channelmgr.AuthInfo{}, nil)
 
-	svc.closeWorkerChannels("w1")
+	svc.closeWorkerConnChannels("w1", 0)
 
 	assert.False(t, cMgr.Exists("ch1"))
 	assert.False(t, cMgr.Exists("ch2"))
@@ -284,8 +286,8 @@ func TestWorkerConnector_AShedChannelIsClosedOnTheHubAndTheWorker(t *testing.T) 
 	owner := storetest.SeedUser(t, st, "shed-owner")
 	worker, _ := hubtestutil.CreateTestWorker(t, st, owner.ID)
 	cm := channelmgr.New(0)
-	cm.RegisterWithAuthInfo("ch-1", worker.ID, owner.ID, channelmgr.AuthInfo{}, nil)
-	cm.RegisterWithAuthInfo("ch-2", worker.ID, owner.ID, channelmgr.AuthInfo{}, nil)
+	cm.RegisterForWorkerConn("ch-1", worker.ID, 0, owner.ID, channelmgr.AuthInfo{}, nil)
+	cm.RegisterForWorkerConn("ch-2", worker.ID, 0, owner.ID, channelmgr.AuthInfo{}, nil)
 	svc := NewWorkerConnectorService(WorkerConnectorServiceDeps{
 		Store: st, Hasher: hubtestutil.TestSecretHasher(), WorkerManager: workermgr.New(workermgr.DenyAllReach()),
 		ChannelManager: cm, Clock: quartz.NewReal(), QueuePool: sendq.NewMaxBytesPoolForTest(),
@@ -355,8 +357,8 @@ func TestWorkerConnector_AShedChannelIsClosedOnTheHubAndTheWorker(t *testing.T) 
 func TestWorkerConnector_CloseShedChannelClosesOnlyAChannelOfItsWorker(t *testing.T) {
 	t.Parallel()
 	cm := channelmgr.New(0)
-	cm.RegisterWithAuthInfo("ch-mine", "w1", "u1", channelmgr.AuthInfo{}, nil)
-	cm.RegisterWithAuthInfo("ch-other", "w2", "u1", channelmgr.AuthInfo{}, nil)
+	cm.RegisterForWorkerConn("ch-mine", "w1", 0, "u1", channelmgr.AuthInfo{}, nil)
+	cm.RegisterForWorkerConn("ch-other", "w2", 0, "u1", channelmgr.AuthInfo{}, nil)
 	var (
 		mu         sync.Mutex
 		toFrontend []*leapmuxv1.ChannelMessage
@@ -422,7 +424,7 @@ func TestCloseWorkerChannels_IsSilentWhenThereIsNothingToClose(t *testing.T) {
 	})
 	buf := testutil.CaptureDefaultLogger(t)
 
-	svc.closeWorkerChannels("w-with-no-channels")
+	svc.closeWorkerConnChannels("w-with-no-channels", 0)
 
 	assert.Empty(t, buf.String())
 }
@@ -574,6 +576,7 @@ func TestNewWorkerConnectorServiceRequiresAQueuePoolAndAClock(t *testing.T) {
 // A Receive with nothing to answer blocks, as a real stream does.
 type scriptedWorkerStream struct {
 	results chan workerReceiveResult
+	onSend  func(context.Context, *leapmuxv1.ConnectResponse) error
 }
 
 func newScriptedWorkerStream() *scriptedWorkerStream {
@@ -581,9 +584,21 @@ func newScriptedWorkerStream() *scriptedWorkerStream {
 }
 
 func (s *scriptedWorkerStream) Receive() (*leapmuxv1.ConnectRequest, error) {
-	result := <-s.results
+	result, ok := <-s.results
+	if !ok {
+		return nil, io.EOF
+	}
 	return result.msg, result.err
 }
+
+func (s *scriptedWorkerStream) Send(ctx context.Context, msg *leapmuxv1.ConnectResponse) error {
+	if s.onSend != nil {
+		return s.onSend(ctx, msg)
+	}
+	return nil
+}
+
+func (s *scriptedWorkerStream) startLiveness(context.Context, func(), func()) {}
 
 func (s *scriptedWorkerStream) feed(results ...workerReceiveResult) {
 	for _, result := range results {
@@ -863,4 +878,176 @@ func TestWorkerInventory_FailedCommitIsNotAcknowledged(t *testing.T) {
 	assert.Zero(t, sent.Load())
 	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "stale")
 	require.NoError(t, err)
+}
+
+type noopAuthFreshness struct{}
+
+func (noopAuthFreshness) IsAuthContextCurrent(*auth.UserInfo) bool { return true }
+func (noopAuthFreshness) CurrentCredentialExpiry(context.Context, *auth.UserInfo) auth.CredentialDeadline {
+	return auth.NeverExpires()
+}
+
+// A replacement Worker connection must tear down only the superseded
+// connection's channels, never deadlocking on or destroying a channel opened on
+// the replacement connection.
+func TestServeWorkerStream_ReplacementConnIsolatesChannels(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	owner := storetest.SeedUser(t, st, "replace-owner")
+	worker, _ := hubtestutil.CreateTestWorker(t, st, owner.ID)
+	wMgr := workermgr.New(NewWorkerReachAuthorizer(st))
+	cMgr := channelmgr.New(0)
+	pending := workermgr.NewPendingRequests(func() time.Duration { return 5 * time.Second })
+	svc := NewWorkerConnectorService(WorkerConnectorServiceDeps{
+		Store:             st,
+		Hasher:            hubtestutil.TestSecretHasher(),
+		WorkerManager:     wMgr,
+		ChannelManager:    cMgr,
+		PendingRequests:   pending,
+		Clock:             quartz.NewReal(),
+		QueuePool:         sendq.NewMaxBytesPoolForTest(),
+		DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil),
+	})
+	chSvc := NewChannelService(st, wMgr, cMgr, pending, noopAuthFreshness{})
+	helloReq := &leapmuxv1.ConnectRequest{
+		Payload: &leapmuxv1.ConnectRequest_Hello{
+			Hello: &leapmuxv1.WorkerHello{
+				Keys:           worker.PublicKeys.Proto(),
+				EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+			},
+		},
+	}
+
+	// Start OLD_conn: pause its 1st send (Greeting) so we can queue 33 frames
+	// (> connDrainMaxFrames=32) and cancel OLD_conn's stream context. When
+	// Greeting returns, DrainTurn yields after 32 frames, the main loop exits
+	// via ctx.Done(), defer calls Unregister (removed=true!), and then
+	// pump.Drain() blocks on the remaining send while NEW_conn connects and
+	// opens ch-new.
+	greetingEntered := make(chan struct{})
+	releaseGreeting := make(chan struct{})
+	oldDrainEntered := make(chan struct{})
+	releaseOldDrain := make(chan struct{})
+	var (
+		closeGreetingOnce sync.Once
+		closeOldDrainOnce sync.Once
+		closeReleaseOnce  sync.Once
+		closeOldRecvOnce  sync.Once
+		closeNewRecvOnce  sync.Once
+		oldSendCount      atomic.Int32
+	)
+	oldCtx, cancelOld := context.WithCancel(t.Context())
+	var oldConnRef atomic.Pointer[workermgr.Conn]
+	oldStream := newScriptedWorkerStream()
+	oldStream.onSend = func(_ context.Context, _ *leapmuxv1.ConnectResponse) error {
+		n := oldSendCount.Add(1)
+		if n == 1 {
+			close(greetingEntered)
+			<-releaseGreeting
+			return nil
+		}
+		if wMgr.ConnForTrustedPath(worker.ID) == nil {
+			closeOldDrainOnce.Do(func() { close(oldDrainEntered) })
+			<-releaseOldDrain
+			return nil
+		}
+		// If the main loop's select picks pump.Ready() before ctx.Done(), keep
+		// one frame queued so deferred pump.Drain() after Unregister always runs.
+		if oldCtx.Err() != nil {
+			if c := oldConnRef.Load(); c != nil {
+				_ = c.SendControl(&leapmuxv1.ConnectResponse{
+					Payload: &leapmuxv1.ConnectResponse_ReconcileNudge{ReconcileNudge: &leapmuxv1.ReconcileNudge{}},
+				})
+			}
+		}
+		return nil
+	}
+	oldStream.feed(workerReceiveResult{msg: helloReq})
+	oldDone := make(chan struct{})
+	go func() {
+		defer close(oldDone)
+		_ = svc.serveWorkerStream(oldCtx, worker, oldStream)
+	}()
+	t.Cleanup(func() {
+		cancelOld()
+		closeGreetingOnce.Do(func() { close(releaseGreeting) })
+		closeReleaseOnce.Do(func() { close(releaseOldDrain) })
+		closeOldRecvOnce.Do(func() { close(oldStream.results) })
+		<-oldDone
+	})
+
+	select {
+	case <-greetingEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("OLD_conn did not start Greeting send")
+	}
+	oldConn := wMgr.ConnForTrustedPath(worker.ID)
+	require.NotNil(t, oldConn)
+	oldConnRef.Store(oldConn)
+
+	require.NoError(t, oldConn.SendControl(&leapmuxv1.ConnectResponse{
+		Payload: &leapmuxv1.ConnectResponse_ReconcileNudge{ReconcileNudge: &leapmuxv1.ReconcileNudge{}},
+	}))
+	cancelOld()
+	closeOldRecvOnce.Do(func() { close(oldStream.results) })
+	closeGreetingOnce.Do(func() { close(releaseGreeting) })
+	select {
+	case <-oldDrainEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("OLD_conn did not enter deferred pump.Drain")
+	}
+
+	// While OLD_conn is stuck in pump.Drain() after Unregister, NEW_conn connects
+	// and serves OpenChannel for ch-new.
+	newStream := newScriptedWorkerStream()
+	newStream.onSend = func(_ context.Context, msg *leapmuxv1.ConnectResponse) error {
+		if openReq := msg.GetChannelOpen(); openReq != nil {
+			pending.Complete(msg.GetRequestId(), &leapmuxv1.ConnectRequest{
+				RequestId: msg.GetRequestId(),
+				Payload: &leapmuxv1.ConnectRequest_ChannelOpenResp{
+					ChannelOpenResp: &leapmuxv1.ChannelOpenResponse{
+						ChannelId:      openReq.GetChannelId(),
+						MaxMessageSize: openReq.GetMaxMessageSize(),
+					},
+				},
+			})
+		}
+		return nil
+	}
+	newStream.feed(workerReceiveResult{msg: helloReq})
+	newCtx, cancelNew := context.WithCancel(t.Context())
+	newDone := make(chan struct{})
+	go func() {
+		defer close(newDone)
+		_ = svc.serveWorkerStream(newCtx, worker, newStream)
+	}()
+	t.Cleanup(func() {
+		cancelNew()
+		closeNewRecvOnce.Do(func() { close(newStream.results) })
+		<-newDone
+	})
+
+	require.Eventually(t, func() bool {
+		c := wMgr.ConnForTrustedPath(worker.ID)
+		return c != nil && c != oldConn
+	}, 5*time.Second, time.Millisecond)
+
+	authCtx := auth.WithUser(t.Context(), &auth.UserInfo{
+		ID:     userid.MustNew(owner.ID),
+		Scopes: authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ),
+	})
+	openResp, err := chSvc.OpenChannel(authCtx, &leapmuxv1.OpenChannelRequest{WorkerId: worker.ID})
+	require.NoError(t, err)
+	newChID := openResp.GetChannelId()
+	require.True(t, cMgr.Exists(newChID))
+
+	// Now unblock OLD_conn's drain and let OLD_conn's disconnect defer finish.
+	closeReleaseOnce.Do(func() { close(releaseOldDrain) })
+	select {
+	case <-oldDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("OLD_conn did not exit")
+	}
+
+	assert.True(t, cMgr.Exists(newChID), "OLD_conn's disconnect defer must not destroy a channel opened on NEW_conn")
 }

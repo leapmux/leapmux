@@ -33,7 +33,7 @@ it('preserves failed text blocks with the same formatting as an error field', ()
 describe('mcpToolCallDisplayName', () => {
   it('returns "server / tool" when server is set', () => {
     expect(mcpToolCallDisplayName({ server: 'Tavily', tool: 'tavily_search' }))
-      .toBe('Tavily / tavily_search')
+      .toBe('Tavily · tavily_search')
   })
 
   it('returns just the tool when server is empty', () => {

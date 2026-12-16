@@ -291,6 +291,7 @@ describe('ChannelManager openChannel', () => {
         name: 'ChannelError',
         source: 'client',
         message: 'Worker public key rejected by user',
+        keyPinRejected: true,
       })
     }
     finally {

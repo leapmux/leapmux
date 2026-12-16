@@ -86,10 +86,12 @@ describe('sshHostStageLabel', () => {
       SshHostStage.RECONNECTING,
       SshHostStage.WORKER_DELETED,
       SshHostStage.AWAITING_AUTH,
+      SshHostStage.RESTARTING_WORKER,
     ]
     for (const stage of definedStages)
       expect(sshHostStageLabel(stage).length).toBeGreaterThan(0)
     expect(sshHostStageLabel(SshHostStage.AWAITING_AUTH)).toBe('Sign-in required')
+    expect(sshHostStageLabel(SshHostStage.RESTARTING_WORKER)).toBe('Restarting remote worker...')
   })
 })
 

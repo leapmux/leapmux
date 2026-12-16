@@ -1070,3 +1070,128 @@ func TestBinaryProviderEffectiveCacheDirFollowsXDG(t *testing.T) {
 		assert.Equal(t, filepath.Join(home, ".cache", "leapmux", "ssh-binaries"), got)
 	}
 }
+
+func TestIsExistingBinaryCompatible_DevCommit(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, isExistingBinaryCompatible("0.4.2 · abc1234", "0.4.2", "", false))
+	assert.False(t, isExistingBinaryCompatible("0.4.1 · abc1234", "0.4.2", "", true))
+	assert.True(t, isExistingBinaryCompatible("0.0.1-dev · fad9377 · Wed, 12/16/2026", "0.0.1-dev", "fad9377", false))
+	assert.True(t, isExistingBinaryCompatible("0.0.1-dev · 8472910 · Wed, 12/16/2026", "0.0.1-dev", "8472910", false))
+	assert.False(t, isExistingBinaryCompatible("0.0.1-dev · f9a8603 · Mon, 12/14/2026", "0.0.1-dev", "fad9377", true))
+	assert.False(t, isExistingBinaryCompatible("0.0.1-dev · Wed, 12/16/2026", "0.0.1-dev", "fad9377", true))
+	assert.False(t, isExistingBinaryCompatible("0.0.1-dev · f9a8603", "0.0.1-dev", "", false))
+	assert.True(t, isExistingBinaryCompatible("0.0.1-dev · f9a8603", "0.0.1-dev", "", true))
+}
+
+func TestEnsureRemoteBinary_ForceRefresh(t *testing.T) {
+	t.Parallel()
+	_, runner, cfg := startTrustedSSHTestServer(t, nil)
+	ctx := context.Background()
+
+	remoteDir := filepath.Join(t.TempDir(), "remote-refresh")
+	cfg = &leapmuxv1.SshHostConfig{
+		Target:        cfg.GetTarget(),
+		RemoteDataDir: remoteDir,
+		BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
+	}
+
+	localBin := filepath.Join(t.TempDir(), "leapmux-local")
+	freshBytes := append(hostTargetBinaryBytes(t), []byte("fresh-build")...)
+	testutil.WriteExecutable(t, localBin, string(freshBytes))
+
+	// Pre-populate cached binary so Probe sees CachedBinaryPath != "".
+	sess, err := OpenSingleSession(ctx, runner, cfg, nil)
+	require.NoError(t, err)
+	defer func() { _ = sess.Close() }()
+
+	cacheVer := CacheVersion("0.0.1-dev", "", localBin)
+	probe, err := sess.Probe(ctx, cacheVer, CacheVersion("0.0.1-dev", "", ""))
+	require.NoError(t, err)
+	probe.CachedBinaryPath = filepath.Join(remoteDir, "bin", cacheVer, "leapmux")
+	probe.ExistingBinaryPath = "/usr/local/bin/leapmux"
+	probe.ExistingBinaryVersion = "0.0.1-dev · f9a8603"
+
+	// With ForceRefresh=true on same-arch, skip cached & PATH and upload localBin.
+	gotPath, err := ensureRemoteBinaryOnSession(ctx, sess, cfg, probe, BootstrapOptions{
+		ExpectedVersion: "0.0.1-dev",
+		LocalBinaryPath: localBin,
+		ForceRefresh:    true,
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(remoteDir, "bin", cacheVer, "leapmux"), gotPath)
+	gotBytes, err := os.ReadFile(gotPath)
+	require.NoError(t, err)
+	assert.Equal(t, freshBytes, gotBytes)
+
+	// Cross-arch -dev ForceRefresh without override/custom releases URL returns
+	// actionable BINARY_UNAVAILABLE error (even when BinaryProvider is non-nil
+	// with default ReleasesURL).
+	otherOS := "linux"
+	otherArch := "amd64"
+	if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
+		otherOS = "darwin"
+		otherArch = "arm64"
+	}
+	crossProbe := *probe
+	crossProbe.OS = otherOS
+	crossProbe.Arch = otherArch
+	_, err = ensureRemoteBinaryOnSession(ctx, sess, cfg, &crossProbe, BootstrapOptions{
+		ExpectedVersion: "0.0.1-dev",
+		LocalBinaryPath: localBin,
+		BinaryProvider:  &BinaryProvider{CacheDir: t.TempDir()},
+		ForceRefresh:    true,
+	}, nil)
+	require.Error(t, err)
+	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))
+	assert.Contains(t, err.Error(), EnvSSHWorkerBinary)
+	assert.Contains(t, err.Error(), "--worker-binary")
+
+	// Same-arch -dev ForceRefresh with binary_source=DOWNLOAD also returns the
+	// actionable dev-binary error instead of attempting an HTTPS download.
+	downloadCfg := &leapmuxv1.SshHostConfig{
+		Target:        cfg.GetTarget(),
+		RemoteDataDir: remoteDir,
+		BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD,
+	}
+	_, err = ensureRemoteBinaryOnSession(ctx, sess, downloadCfg, probe, BootstrapOptions{
+		ExpectedVersion: "0.0.1-dev",
+		LocalBinaryPath: localBin,
+		ForceRefresh:    true,
+	}, nil)
+	require.Error(t, err)
+	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))
+	assert.Contains(t, err.Error(), EnvSSHWorkerBinary)
+
+	// Cross-arch -dev initial connect (ForceRefresh=false) without cached/PATH
+	// binary or custom releases URL also refuses DefaultReleasesURL instead of
+	// silently downloading a mismatched official release.
+	crossNoCacheProbe := crossProbe
+	crossNoCacheProbe.CachedBinaryPath = ""
+	crossNoCacheProbe.ExistingBinaryPath = ""
+	crossNoCacheProbe.ExistingBinaryVersion = ""
+	_, err = ensureRemoteBinaryOnSession(ctx, sess, cfg, &crossNoCacheProbe, BootstrapOptions{
+		ExpectedVersion: "0.0.1-dev",
+		LocalBinaryPath: localBin,
+		BinaryProvider:  &BinaryProvider{CacheDir: t.TempDir()},
+		ForceRefresh:    false,
+	}, nil)
+	require.Error(t, err)
+	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))
+	assert.Contains(t, err.Error(), EnvSSHWorkerBinary)
+	assert.Contains(t, err.Error(), "--worker-binary")
+
+	// Untagged dev gateway with an unvalidatable LocalBinaryPath still reuses
+	// a compatible remote PATH binary under AUTO when ForceRefresh=false.
+	invalidLocal := filepath.Join(t.TempDir(), "not-a-binary")
+	require.NoError(t, os.WriteFile(invalidLocal, []byte("not-an-executable-header"), 0o600))
+	noCacheProbe := *probe
+	noCacheProbe.CachedBinaryPath = ""
+	reusedPath, err := ensureRemoteBinaryOnSession(ctx, sess, cfg, &noCacheProbe, BootstrapOptions{
+		ExpectedVersion: "0.0.1-dev",
+		LocalBinaryPath: invalidLocal,
+		ForceRefresh:    false,
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, noCacheProbe.ExistingBinaryPath, reusedPath)
+}

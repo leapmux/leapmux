@@ -282,7 +282,7 @@ describe('codex mcpToolCall rendering', () => {
     })
     await settleWorkerReplies()
     const text = container.textContent ?? ''
-    expect(text).toContain('tavily / tavily_search')
+    expect(text).toContain('tavily · tavily_search')
     expect(text).toContain('Mcp tavily search body')
     // Args still show in the body for inspection.
     expect(text).toContain('"query"')
@@ -338,7 +338,7 @@ describe('codex dynamicToolCall rendering', () => {
     })
     await settleWorkerReplies()
     const text = container.textContent ?? ''
-    expect(text).toContain('openai / browser')
+    expect(text).toContain('openai · browser')
     expect(text).toContain('Page title: Example')
   })
 

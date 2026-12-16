@@ -2262,4 +2262,107 @@ describe('useWorkerSection', () => {
       })
     })
   })
+
+  describe('update and version mismatch remediation dialogs', () => {
+    it('opens the SSH update dialog, defaults refreshBinary to true, and forwards unchecked refreshBinary false', async () => {
+      mockConnectSshHost.mockReset()
+      mockListWorkers.mockReset().mockResolvedValue({
+        workers: [
+          worker('gw-1', true),
+          worker('w-ssh', true),
+        ],
+      })
+      mockWorkerInfo.mockImplementation((id: string) => {
+        if (id === 'gw-1') {
+          return {
+            name: 'Local GW',
+            sshHostsEnabled: true,
+            sshAvailable: true,
+            version: '0.0.1-dev',
+            commitHash: 'fad9377',
+          }
+        }
+        if (id === 'w-ssh')
+          return { name: 'devbox', version: '0.0.1-dev', commitHash: 'f9a8603' }
+        return null
+      })
+
+      const sshHost = create(SshHostSchema, {
+        id: 'ssh-upd-1',
+        workerId: 'w-ssh',
+        config: create(SshHostConfigSchema, { target: 'devbox', displayName: 'devbox' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+      })
+      mockConnectSshHost.mockResolvedValue(sshHost)
+
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      let disposeRender: (() => void) | undefined
+      await createRoot(async (dispose) => {
+        try {
+          sshHostsStore.setGatewayHosts('gw-1', [sshHost])
+          const s = mount(() => 'u1')
+          await flush()
+          disposeRender = render(() => createComponent(s.Dialogs, {}), container)
+
+          // canUpdateSshWorker agrees with openWorkerRemediation (true for online gateway, false for standalone).
+          expect(s.canUpdateSshWorker('w-ssh')).toBe(true)
+          expect(s.canUpdateSshWorker('w-standalone')).toBe(false)
+
+          // openWorkerRemediation routes an SSH Worker with an online gateway to the update dialog.
+          s.openWorkerRemediation('w-ssh')
+          await flush()
+          const dialog = document.body.querySelector('[data-testid="update-ssh-worker-dialog"]')
+          expect(dialog).not.toBeNull()
+          const checkbox = document.body.querySelector<HTMLInputElement>('[data-testid="update-ssh-refresh-binary"]')
+          expect(checkbox?.checked).toBe(true)
+
+          // Confirm with refreshBinary=true (default).
+          const confirmBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="confirm-update-ssh-worker"]')
+          confirmBtn?.click()
+          await flush()
+          expect(mockConnectSshHost).toHaveBeenLastCalledWith(expect.objectContaining({
+            gatewayWorkerId: 'gw-1',
+            id: 'ssh-upd-1',
+            forceReconnect: true,
+            restartWorker: true,
+            refreshBinary: true,
+          }))
+
+          // Reopen, uncheck refreshBinary, and confirm restart-only.
+          s.openWorkerRemediation('w-ssh')
+          await flush()
+          const checkbox2 = document.body.querySelector<HTMLInputElement>('[data-testid="update-ssh-refresh-binary"]')!
+          checkbox2.checked = false
+          checkbox2.dispatchEvent(new Event('change', { bubbles: true }))
+          const confirmBtn2 = document.body.querySelector<HTMLButtonElement>('[data-testid="confirm-update-ssh-worker"]')
+          confirmBtn2?.click()
+          await flush()
+          expect(mockConnectSshHost).toHaveBeenLastCalledWith(expect.objectContaining({
+            gatewayWorkerId: 'gw-1',
+            id: 'ssh-upd-1',
+            forceReconnect: true,
+            restartWorker: true,
+          }))
+          expect(mockConnectSshHost.mock.calls.at(-1)?.[0]).not.toHaveProperty('refreshBinary', true)
+
+          // Standalone Worker routes to the standalone version mismatch details dialog.
+          s.openWorkerRemediation('w-standalone')
+          await flush()
+          const detailsDialog = document.body.querySelector('[data-testid="worker-version-mismatch-dialog"]')
+          expect(detailsDialog).not.toBeNull()
+          expect(detailsDialog?.textContent).toContain('leapmux daemon worker restart')
+          document.body.querySelector<HTMLButtonElement>('[data-testid="close-version-mismatch-dialog"]')?.click()
+          await flush()
+          expect(document.body.querySelector('[data-testid="worker-version-mismatch-dialog"]')).toBeNull()
+        }
+        finally {
+          disposeRender?.()
+          container.remove()
+          sshHostsStore.reset()
+          dispose()
+        }
+      })
+    })
+  })
 })

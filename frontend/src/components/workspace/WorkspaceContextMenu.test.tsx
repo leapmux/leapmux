@@ -782,4 +782,27 @@ describe('WorkspaceContextMenu', () => {
     fireEvent.click(screen.getByTestId('workspace-collapse-all-groups'))
     expect(isWorkspaceTreeRowCollapsed('ws-offline-collapse', 'pending\0offline\0w-offline')).toBe(true)
   })
+
+  it('targets diagnostic pending place keys when resolvePendingReason is provided', () => {
+    const store = createRepoGitStore()
+    const mismatchTab = {
+      type: TabType.AGENT,
+      id: 'pending-mismatch-1',
+      title: 'Outdated agent',
+      workerId: 'w-outdated',
+      tileId: 'tile-1',
+      position: '0',
+    } as Tab
+    renderMenu({
+      workspaceId: 'ws-diag-collapse',
+      getTabs: () => [mismatchTab],
+      repoGitStore: store,
+      isWorkerOnline: () => true,
+      resolvePendingReason: () => 'version_mismatch',
+    })
+    openMenu()
+
+    fireEvent.click(screen.getByTestId('workspace-collapse-all-groups'))
+    expect(isWorkspaceTreeRowCollapsed('ws-diag-collapse', 'pending\0version_mismatch\0w-outdated')).toBe(true)
+  })
 })

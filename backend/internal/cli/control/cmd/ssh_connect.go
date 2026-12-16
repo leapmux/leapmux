@@ -180,6 +180,8 @@ type gatewayConnectOptions struct {
 	config         *leapmuxv1.SshHostConfig
 	useEnsure      bool
 	forceReconnect bool
+	restartWorker  bool
+	refreshBinary  bool
 	trustFlag      bool
 	waitOnline     bool
 	abortedMsg     string
@@ -297,12 +299,15 @@ func connectOrEnsureGatewaySshHost(
 			}
 		}
 
-		initConnectOpts := &leapmuxv1.SshConnectOptions{
-			TrustHostKey:               initTrust,
-			ExpectedHostKeyFingerprint: initFP,
-			WaitBootstrapped:           opts.waitOnline,
-			RegistrationKey:            regKey,
+		buildConnectOpts := func(trustHostKey bool, expectedFP string) *leapmuxv1.SshConnectOptions {
+			return &leapmuxv1.SshConnectOptions{
+				TrustHostKey:               trustHostKey,
+				ExpectedHostKeyFingerprint: expectedFP,
+				WaitBootstrapped:           opts.waitOnline,
+				RegistrationKey:            regKey,
+			}
 		}
+		initConnectOpts := buildConnectOpts(initTrust, initFP)
 		switch {
 		case needUpdate:
 			var resp leapmuxv1.UpdateSshHostResponse
@@ -336,6 +341,8 @@ func connectOrEnsureGatewaySshHost(
 				Id:             opts.existing.GetId(),
 				Options:        initConnectOpts,
 				ForceReconnect: opts.forceReconnect,
+				RestartWorker:  opts.restartWorker,
+				RefreshBinary:  opts.refreshBinary,
 			})
 			if cErr != nil {
 				return cErr
@@ -359,13 +366,11 @@ func connectOrEnsureGatewaySshHost(
 			}
 			var retryErr error
 			host, retryErr = connectHost(&leapmuxv1.ConnectSshHostRequest{
-				Id: host.GetId(),
-				Options: &leapmuxv1.SshConnectOptions{
-					TrustHostKey:               true,
-					ExpectedHostKeyFingerprint: fp,
-					WaitBootstrapped:           opts.waitOnline,
-					RegistrationKey:            regKey,
-				},
+				Id:             host.GetId(),
+				ForceReconnect: opts.forceReconnect,
+				RestartWorker:  opts.restartWorker,
+				RefreshBinary:  opts.refreshBinary,
+				Options:        buildConnectOpts(true, fp),
 			})
 			if retryErr != nil {
 				return retryErr
@@ -380,12 +385,16 @@ func connectOrEnsureGatewaySshHost(
 				return kErr
 			}
 			var retryErr error
+			// Omit ForceReconnect on ordinary reconnect retries so the gateway
+			// Supervisor can hand off its parked awaitingReg session instead of
+			// dialing a second SSH connection. Keep ForceReconnect when
+			// RestartWorker or RefreshBinary requires it.
 			host, retryErr = connectHost(&leapmuxv1.ConnectSshHostRequest{
-				Id: host.GetId(),
-				Options: &leapmuxv1.SshConnectOptions{
-					WaitBootstrapped: opts.waitOnline,
-					RegistrationKey:  regKey,
-				},
+				Id:             host.GetId(),
+				ForceReconnect: opts.restartWorker || opts.refreshBinary,
+				RestartWorker:  opts.restartWorker,
+				RefreshBinary:  opts.refreshBinary,
+				Options:        buildConnectOpts(false, ""),
 			})
 			if retryErr != nil {
 				return retryErr
@@ -611,36 +620,47 @@ func runSshConnect(inv *cli.Invocation) (any, error) {
 	}
 
 	// Zero online SSH gateways: run locally via LocalSshManager fallback.
-	return connectLocalSshFallback(
-		ctx, inv, c, cfg, workerBinary, trustFlag, noWait,
-		fmt.Sprintf(`run "leapmux ssh bridge %s" to hold the SSH bridge open, pass --transport direct if the remote host can reach the Hub directly, or start an SSH-enabled Worker`, target),
-	)
+	return connectLocalSshFallback(ctx, inv, c, localSshFallbackOptions{
+		cfg:          cfg,
+		workerBinary: workerBinary,
+		trustFlag:    trustFlag,
+		noWait:       noWait,
+		bridgeHint:   fmt.Sprintf(`run "leapmux ssh bridge %s" to hold the SSH bridge open, pass --transport direct if the remote host can reach the Hub directly, or start an SSH-enabled Worker`, target),
+	})
+}
+
+type localSshFallbackOptions struct {
+	cfg           *leapmuxv1.SshHostConfig
+	workerBinary  string
+	trustFlag     bool
+	noWait        bool
+	restartWorker bool
+	refreshBinary bool
+	bridgeHint    string
 }
 
 func connectLocalSshFallback(
 	ctx context.Context,
 	inv *cli.Invocation,
 	c *control.HubClient,
-	cfg *leapmuxv1.SshHostConfig,
-	workerBinary string,
-	trustFlag bool,
-	noWait bool,
-	bridgeHint string,
+	opts localSshFallbackOptions,
 ) (any, error) {
 	mgr, err := control.NewLocalSshManager(c, nil)
 	if err != nil {
 		return nil, err
 	}
-	if cfg.GetTransportMode() == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE {
+	if opts.cfg.GetTransportMode() == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE {
 		return nil, cli.Usagef("no online SSH-capable gateway Worker is available; persistent SSH bridge mode must stay running in the foreground").
-			WithHint("%s", bridgeHint)
+			WithHint("%s", opts.bridgeHint)
 	}
 	host, cleanup, err := connectLocalSshWithPrompt(ctx, inv, mgr, control.LocalConnectOptions{
-		Config:             cfg,
-		OverrideBinaryPath: workerBinary,
-		TrustHostKey:       trustFlag,
-		WaitOnline:         !noWait,
-		ForceDirect:        cfg.GetTransportMode() == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
+		Config:             opts.cfg,
+		OverrideBinaryPath: opts.workerBinary,
+		TrustHostKey:       opts.trustFlag,
+		WaitOnline:         !opts.noWait,
+		ForceDirect:        opts.cfg.GetTransportMode() == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
+		RestartWorker:      opts.restartWorker,
+		RefreshBinary:      opts.refreshBinary,
 	}, false)
 	if cleanup != nil {
 		_ = cleanup()

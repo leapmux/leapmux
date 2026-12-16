@@ -49,6 +49,8 @@ enum SshHostStage {
   // Unattended auto-connect or reconnect stopped because interactive SSH
   // authentication (key passphrase, password, or security key) is required.
   SSH_HOST_STAGE_AWAITING_AUTH = 11;
+  // Gracefully stopping the running remote Worker daemon before respawning it.
+  SSH_HOST_STAGE_RESTARTING_WORKER = 12;
 }
 
 // SshHostKeyState reports the host-key verification outcome against known_hosts.

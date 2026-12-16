@@ -1,6 +1,7 @@
 import type { TabTunnelActions } from './tabTunnelActions'
 import type { WorkerSectionContentProps } from './WorkerSectionContent'
 import type { TunnelInfo } from '~/api/platformBridge'
+import type { ManagedSshHost } from '~/api/sshHosts'
 import type { TunnelKeyApproval } from '~/api/workerRpc'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
@@ -30,6 +31,7 @@ import {
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { KEY_COLLAPSED_WORKERS, localStorageGet, setStorageAccountForTests } from '~/lib/browserStorage'
+import * as systemInfo from '~/lib/systemInfo'
 import { createTunnelStore } from '~/stores/tunnel.store'
 import { clippedText } from '~/styles/shared.css'
 import { deferred, settle } from '~/test-support/async'
@@ -2510,6 +2512,190 @@ describe('WorkerSectionContent ssh hosts unification', () => {
 
       expect(onRename).not.toHaveBeenCalled()
       expect(screen.getByTestId('worker-rename-input')).toBeInTheDocument()
+    })
+  })
+
+  describe('version mismatch indicators', () => {
+    it('shows amber warning dot, Update button for SSH Workers, Details for standalone, and never masks SSH errors', () => {
+      const hubSpy = vi.spyOn(systemInfo, 'getBackendBuildInfo').mockReturnValue({
+        version: '0.0.1-dev',
+        commitHash: 'fad9377',
+        commitTime: '',
+        buildTime: '',
+        branch: 'main',
+      })
+      try {
+        const onUpdateWorker = vi.fn()
+        const onOpenVersionMismatch = vi.fn()
+        const gateway = create(WorkerSchema, { id: 'gw-1', online: true })
+        const sshWorker = create(WorkerSchema, { id: 'w-ssh', online: true })
+        const standaloneWorker = create(WorkerSchema, { id: 'w-standalone', online: true })
+        const errorSshWorker = create(WorkerSchema, { id: 'w-err', online: true })
+
+        const sshEntry = {
+          gatewayWorkerId: 'gw-1',
+          host: create(SshHostSchema, {
+            id: 'h-1',
+            workerId: 'w-ssh',
+            config: create(SshHostConfigSchema, { target: 'devbox', displayName: 'devbox' }),
+            status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+          }),
+        }
+        const errorEntry = {
+          gatewayWorkerId: 'gw-1',
+          host: create(SshHostSchema, {
+            id: 'h-2',
+            workerId: 'w-err',
+            config: create(SshHostConfigSchema, { target: 'badhost', displayName: 'badhost' }),
+            status: create(SshHostStatusSchema, {
+              state: SshHostState.ERROR,
+              errorCode: SshErrorCode.HOST_KEY_CHANGED,
+            }),
+          }),
+        }
+        const localTunnelStore = createTunnelStore(authState.scope!)
+        render(() => (
+          <TunnelProvider store={localTunnelStore}>
+            <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+              <TestSection
+                workers={[
+                  gateway,
+                  sshWorker,
+                  standaloneWorker,
+                  errorSshWorker,
+                ]}
+                workerInfo={(id) => {
+                  if (id === 'gw-1') {
+                    return {
+                      ...defaultWorkerInfo,
+                      name: 'Local GW',
+                      version: '0.0.1-dev',
+                      commitHash: 'fad9377',
+                      sshHostsEnabled: true,
+                      sshAvailable: true,
+                    }
+                  }
+                  return {
+                    ...defaultWorkerInfo,
+                    name: id,
+                    version: '0.0.1-dev',
+                    commitHash: 'f9a8603',
+                  }
+                }}
+                sshHosts={[sshEntry, errorEntry]}
+                sshHostActions={{
+                  onConnect: vi.fn(),
+                  onReconnect: vi.fn(),
+                  onDisconnect: vi.fn(),
+                  onEdit: vi.fn(),
+                  onRemove: vi.fn(),
+                  onOpenConnect: vi.fn(),
+                  onVerifyKey: vi.fn(),
+                  onUpdateWorker,
+                }}
+                onOpenVersionMismatch={onOpenVersionMismatch}
+                onAddTunnel={vi.fn()}
+                onDeregister={vi.fn()}
+              />
+            </TabTunnelProvider>
+          </TunnelProvider>
+        ))
+
+        const updateBtn = screen.getByTestId('worker-update-ssh')
+        expect(updateBtn).toHaveTextContent('Update')
+        fireEvent.click(updateBtn)
+        expect(onUpdateWorker).toHaveBeenCalledExactlyOnceWith(sshEntry)
+
+        const detailsBtn = screen.getByTestId('worker-mismatch-details')
+        expect(detailsBtn).toHaveTextContent('Details')
+        fireEvent.click(detailsBtn)
+        expect(onOpenVersionMismatch).toHaveBeenCalledExactlyOnceWith('w-standalone')
+
+        // Higher-priority SSH error (HOST_KEY_CHANGED) must stay visible and not be replaced by mismatch text.
+        expect(screen.getByText('Host key changed')).toBeInTheDocument()
+        expect(screen.getAllByTestId('worker-version-mismatch')).toHaveLength(2)
+      }
+      finally {
+        hubSpy.mockRestore()
+      }
+    })
+
+    it('hides mismatch subtitle and preserves aria-live reconnecting status while SSH action is busy', () => {
+      const hubSpy = vi.spyOn(systemInfo, 'getBackendBuildInfo').mockReturnValue({
+        version: '0.0.1-dev',
+        commitHash: 'fad9377',
+        commitTime: '',
+        buildTime: '',
+        branch: '',
+      })
+      try {
+        const gateway = makeWorker('gw-1')
+        const sshWorker = makeWorker('w-ssh')
+        const sshEntry: ManagedSshHost = {
+          gatewayWorkerId: 'gw-1',
+          host: create(SshHostSchema, {
+            id: 'ssh-busy',
+            workerId: 'w-ssh',
+            config: create(SshHostConfigSchema, { target: 'devbox.internal', displayName: 'Devbox' }),
+            status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+          }),
+        }
+        const localTunnelStore = createTunnelStore(authState.scope!)
+        const sectionProps = {
+          workers: [gateway, sshWorker],
+          workerInfo: (id: string) => ({
+            ...defaultWorkerInfo,
+            name: id === 'gw-1'
+              ? 'Local GW'
+              : 'Devbox',
+            version: '0.0.1-dev',
+            commitHash: id === 'gw-1'
+              ? 'fad9377'
+              : 'f9a8603',
+            sshHostsEnabled: id === 'gw-1',
+            sshAvailable: id === 'gw-1',
+          }),
+          sshHosts: [sshEntry],
+          sshHostActions: {
+            onConnect: vi.fn(),
+            onReconnect: vi.fn(),
+            onDisconnect: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+            onOpenConnect: vi.fn(),
+            onVerifyKey: vi.fn(),
+            onUpdateWorker: vi.fn(),
+          },
+          onAddTunnel: vi.fn(),
+          onDeregister: vi.fn(),
+        }
+        const baseReconnect = makeWorkerReconnect(sectionProps)
+        const busyReconnect = {
+          ...baseReconnect,
+          sshAction: (e: ManagedSshHost) => e.host.id === 'ssh-busy'
+            ? {
+                kind: 'ssh' as const,
+                menuLabel: 'Reconnect SSH',
+                statusText: 'Reconnecting SSH for Devbox',
+                busy: true,
+                run: vi.fn(async () => {}),
+              }
+            : baseReconnect.sshAction(e),
+        }
+        render(() => (
+          <TunnelProvider store={localTunnelStore}>
+            <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+              <WorkerSectionContent {...sectionProps} workerReconnect={busyReconnect} />
+            </TabTunnelProvider>
+          </TunnelProvider>
+        ))
+
+        expect(screen.queryByTestId('worker-update-ssh')).not.toBeInTheDocument()
+        expect(screen.getByRole('status')).toHaveTextContent('Reconnecting SSH for Devbox')
+      }
+      finally {
+        hubSpy.mockRestore()
+      }
     })
   })
 })

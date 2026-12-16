@@ -153,6 +153,7 @@ const SSH_HOST_STAGE_LABELS: Record<SshHostStage, string> = {
   [SshHostStage.RECONNECTING]: 'Reconnecting...',
   [SshHostStage.WORKER_DELETED]: 'Worker removed',
   [SshHostStage.AWAITING_AUTH]: 'Sign-in required',
+  [SshHostStage.RESTARTING_WORKER]: 'Restarting remote worker...',
 }
 
 export function sshHostStageLabel(stage: SshHostStage | undefined): string {

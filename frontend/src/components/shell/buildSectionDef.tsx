@@ -224,6 +224,12 @@ export function buildSectionDef(
             : {})}
           workerInfoFn={ctx.workerInfoFn}
           isWorkerKnownOnline={workerId => isWorkerKnownOnline(ctx.workers, workerId)}
+          {...(ctx.resolvePendingReason !== undefined
+            ? { resolvePendingReason: ctx.resolvePendingReason }
+            : {})}
+          {...(ctx.pendingActions !== undefined
+            ? { pendingActions: ctx.pendingActions }
+            : {})}
           // Derived here, beside the liveness predicate and exactly the same
           // way: one line off `ctx.workers` and one flag, rather than a prop
           // threaded down the whole sidebar chain.
@@ -631,6 +637,9 @@ export function buildSectionDef(
           onDeregister={ctx.onDeregisterWorker}
           {...(ctx.onRenameWorker !== undefined
             ? { onRename: ctx.onRenameWorker }
+            : {})}
+          {...(ctx.onOpenVersionMismatch !== undefined
+            ? { onOpenVersionMismatch: ctx.onOpenVersionMismatch }
             : {})}
           onRegisterWorker={ctx.onRegisterWorker}
           workerReconnect={ctx.workerReconnect}

@@ -65,6 +65,8 @@ When **Verify SSH host key** opens during **Test connection**, the button reads 
 
 Once connected, the host appears in the **Workers** sidebar with a green status dot and an **SSH** badge. Saved hosts that are offline or awaiting action stay visible with status labels (**SSH disconnected**, **Sign-in required** with **Sign in**, **Unknown host key** with **Verify key**, or **Host key changed**).
 
+If a connected SSH Worker is running a different LeapMux build than the Hub, the **Workers** sidebar highlights it with an amber dot, an **Update available** subtitle, and an inline **Update** button (also available from the row's context menu as **Update & restart Worker…**). In the **Workspaces** sidebar, any tabs waiting on that host group under **Update required (<host>)** with an inline **Update** button instead of a generic **Pending** state.
+
 When multiple gateways exist, LeapMux disambiguates SSH hosts with `via <gateway>` in the sidebar and on offline **SAVED SSH HOSTS** in the **Worker** selector, and shows `Gateway: <name>` in the row's context menu.
 
 {{< screenshot src="worker-selector-ssh" alt="Worker menu in the launcher with connected and saved SSH hosts" caption="Select an online Worker or connect a saved SSH host in the launcher." >}}
@@ -170,6 +172,7 @@ If you lose the connection before you see the result, check the **Workers** list
 | **Disconnect** | Context menu → **Disconnect SSH** | `leapmux ssh disconnect <host>` *(requires `--stop-worker` in zero-gateway CLI mode)* | Closed *(no bridge in Direct mode)* | Keep running | Kept (appears offline unless Direct) |
 | **Disconnect & stop daemon** | — | `leapmux ssh disconnect <host> --stop-worker` | Closed | Terminated | Kept (offline) |
 | **Reconnect** | **Retry now**, **Reconnect**, or menu → **Reconnect SSH** | `leapmux ssh reconnect <host>` | Replaced if present | Reattach to work still running | Reused when valid |
+| **Update & restart** | Inline **Update** or menu → **Update & restart Worker…** | `leapmux ssh update <host>` *(add `--restart-only` to skip binary refresh, or `--worker-binary <path>` in zero-gateway mode)* | Replaced | Terminated during restart | Reused (same Worker ID) |
 | **Remove (default)** | Context menu → **Remove SSH host...** (default checkboxes) | `leapmux ssh remove <host>` | Closed | Terminated if online; orphaned if disconnected | Deregistered |
 | **Remove & force-stop** | Check **Stop remote Worker daemon (ends remote agents/shells)** | `leapmux ssh remove <host> --stop-worker` | Closed | Terminated over SSH | Deregistered |
 | **Remove record only** | Clear **Deregister linked LeapMux Worker** | `leapmux ssh remove <host> --keep-worker` | Closed | Keep running | Kept |
@@ -244,11 +247,12 @@ leapmux ssh trust gpu-box
 # Connect and wait until the remote Worker is online
 leapmux ssh connect gpu-box --name "GPU Box" --auto-connect
 
-# List, inspect, disconnect, reconnect, or remove saved SSH hosts
+# List, inspect, disconnect, reconnect, update, or remove saved SSH hosts
 leapmux ssh list
 leapmux ssh get gpu-box
 leapmux ssh disconnect gpu-box
 leapmux ssh reconnect gpu-box
+leapmux ssh update gpu-box
 leapmux ssh remove gpu-box --keep-worker
 
 # Hold a foreground SSH bridge against a remote Hub with no gateway Worker

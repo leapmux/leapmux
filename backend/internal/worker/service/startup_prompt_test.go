@@ -693,7 +693,7 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 		go func() {
 			defer close(subDone)
 			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, svc.RegisteredBy(), opts,
-				func(sctx context.Context, _ userid.UserID) PrivateSnapshotResult {
+				func(sctx context.Context, _ userid.UserID) (PrivateSnapshotResult, error) {
 					return svc.buildPrivateEventsSnapshot(sctx, caller, opts)
 				},
 				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {

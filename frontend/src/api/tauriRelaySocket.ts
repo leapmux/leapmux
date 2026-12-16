@@ -52,6 +52,9 @@ export class TauriRelayWebSocket {
   // the second call would fire closeChannelRelay again (idempotent at the sidecar
   // today, but a double-count hazard for any future relay-lifecycle logic).
   private relayReleased = false
+  private sendFailed = false
+  private sendFailTimer: ReturnType<typeof setTimeout> | null = null
+  private static readonly SEND_FAIL_CLOSE_GRACE_MS = 50
 
   constructor() {
     void this.open()
@@ -200,7 +203,7 @@ export class TauriRelayWebSocket {
     // CONNECTING and silently discards frames once CLOSING/CLOSED. This wrapper
     // instead buffers pre-OPEN and flushes on open so a send racing the relay open
     // is not silently dropped; after close it drops with a warning.
-    if (this.readyState === WebSocket.CLOSED) {
+    if (this.readyState === WebSocket.CLOSING || this.readyState === WebSocket.CLOSED) {
       log.warn('channel relay send after close, dropping frame')
       return
     }
@@ -222,13 +225,46 @@ export class TauriRelayWebSocket {
   // serialization messages can overtake each other and break the Noise
   // protocol's sequential nonce counter).
   private dispatchSend(data: ArrayBuffer | Uint8Array): void {
-    this.sendQueue = this.sendQueue.then(
-      () => platformBridge.sendChannelMessage(this.wrapperId, data),
-    ).catch((err) => {
-      log.warn('channel relay send failed', {
-        error: String(err),
-      })
+    this.sendQueue = this.sendQueue.then(() => {
+      if (this.sendFailed)
+        return
+      return platformBridge.sendChannelMessage(this.wrapperId, data)
+    }).catch((err) => {
+      this.failSend(err)
     })
+  }
+
+  // A failed relay send drops an outbound frame and desynchronizes Noise
+  // transport nonces, so leaving the socket OPEN stalls active RPCs. Move to
+  // CLOSING immediately so further sends drop, but give the native relay a
+  // brief grace window to deliver any already-queued fatal CloseEvent (such as
+  // 1008 auth/flood close) before tearing down the relay with synthetic 1006.
+  private failSend(err: unknown): void {
+    this.sendFailed = true
+    log.warn('channel relay send failed', {
+      error: String(err),
+    })
+    if (this.readyState === WebSocket.CLOSED || this.readyState === WebSocket.CLOSING)
+      return
+    this.readyState = WebSocket.CLOSING
+    this.pendingSends = []
+    this.sendFailTimer = setTimeout(() => {
+      this.sendFailTimer = null
+      if (!this.markClosed())
+        return
+      this.releaseRelay()
+      const errorEv = new ErrorEvent('error', {
+        message: String(err),
+      })
+      const closeEv = {
+        code: 1006,
+        reason: 'relay send failed',
+        wasClean: false,
+      } as CloseEvent
+      this.invokeHandler('onerror', this.onerror, errorEv)
+      this.dispatch('error', errorEv)
+      this.emitClose(closeEv)
+    }, TauriRelayWebSocket.SEND_FAIL_CLOSE_GRACE_MS)
   }
 
   private flushPendingSends(): void {
@@ -310,6 +346,10 @@ export class TauriRelayWebSocket {
   private markClosed(): boolean {
     if (this.readyState === WebSocket.CLOSED)
       return false
+    if (this.sendFailTimer !== null) {
+      clearTimeout(this.sendFailTimer)
+      this.sendFailTimer = null
+    }
     this.readyState = WebSocket.CLOSED
     this.pendingSends = []
     return true

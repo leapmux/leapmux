@@ -704,7 +704,7 @@ describe('PI_TOOL_REQUEST_OVERRIDES', () => {
       tool: 'lookup',
       args: { query: 'marker' },
     })
-    expect(toolCallDisplayName(call)).toBe('sample / lookup')
+    expect(toolCallDisplayName(call)).toBe('sample · lookup')
   })
 
   it('uses the original MCP identity for a shortened native tool display name', () => {
@@ -712,7 +712,7 @@ describe('PI_TOOL_REQUEST_OVERRIDES', () => {
       content: text('Found it'),
       details: { server: 'sample.with.long.name', tool: 'lookup/a' },
     }))
-    expect(toolCallDisplayName(call)).toBe('sample.with.long.name / lookup/a')
+    expect(toolCallDisplayName(call)).toBe('sample.with.long.name · lookup/a')
   })
 
   // An extension that identifies no server states its own wire name as the tool.
@@ -1342,6 +1342,6 @@ describe('registered Pi rows of one span', () => {
     expect(request.call.status).toBe('unstated')
     expect(request.call.result).toBeUndefined()
     expect(request.call.kind === 'mcp' && request.call.request).toMatchObject({ server: '', tool: toolName })
-    expect(toolCallDisplayName(result.call)).toBe('sample / lookup')
+    expect(toolCallDisplayName(result.call)).toBe('sample · lookup')
   })
 })
