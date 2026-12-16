@@ -22,7 +22,7 @@ import type { UserNotificationContent } from '~/lib/userNotification'
 import type { WorkerNotification, WorkerPrivateEventMeta, WorkerTabTunnel } from '~/lib/workerPrivateEvents'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { createRoot, createSignal } from 'solid-js'
+import { createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit, workerPrivate } from '~/api/workerRpc'
 import { AgentActivityState, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalSnapshotSchema, AgentProvider, AgentStatus, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -55,6 +55,8 @@ import {
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { ChannelError } from '~/lib/channelError'
+import { KeyPinRejectedError } from '~/lib/keyPinStore'
 import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
 import { generateId } from '~/lib/sync/id'
 import { awaitTabCloseOutcome } from '~/lib/tabCloseOutcomes'
@@ -110,6 +112,8 @@ interface OpenedStream {
   onSubscribed: () => void
   onDisconnected?: (() => void) | undefined
   onConnectError?: ((err: unknown) => void) | undefined
+  onBootstrapTimeout?: (() => void) | undefined
+  onFatalExit?: (() => void) | undefined
   closed: boolean
 }
 
@@ -166,6 +170,8 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onSubscribed: o.onSubscribed as OpenedStream['onSubscribed'],
     onDisconnected: o.onDisconnected as OpenedStream['onDisconnected'],
     onConnectError: o.onConnectError as OpenedStream['onConnectError'],
+    onBootstrapTimeout: o.onBootstrapTimeout as OpenedStream['onBootstrapTimeout'],
+    onFatalExit: o.onFatalExit as OpenedStream['onFatalExit'],
     closed: false,
   }
   opened.push(rec)
@@ -2882,6 +2888,255 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
         expect(onTerminalSignal).toHaveBeenCalledOnce()
       }
       finally { dispose() }
+    })
+  })
+
+  it('tracks stalled and key-pin-rejected diagnostics and forces workerInfo refresh on reconnect recovery', async () => {
+    const fetchSpy = vi.spyOn(workerInfoStore, 'fetchWorkerInfo').mockResolvedValue(null)
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestLayoutBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const quakeStore = createTestQuakeStore(stores.view)
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'a1',
+          tileId: harness.rootTileId,
+          position: 'a',
+          workerId: 'w1',
+        })
+        const result = useWorkerPrivateStreams({
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore,
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+        const stream = firstOpened()
+
+        expect(result.workerStreamStatus('w1')).toBe('connecting')
+
+        // Stalled bootstrap persists across retry subscribes and transient connect errors until bootstrap completes.
+        stream.onBootstrapTimeout?.()
+        expect(result.workerStreamStatus('w1')).toBe('stalled')
+        stream.onDisconnected?.()
+        expect(result.workerStreamStatus('w1')).toBe('stalled')
+        stream.onConnectError?.(new Error('transient open error'))
+        expect(result.workerStreamStatus('w1')).toBe('stalled')
+        stream.onSubscribed()
+        expect(result.workerStreamStatus('w1')).toBe('stalled')
+
+        // Key-pin rejection surfaces distinctly even when wrapped as a client ChannelError.
+        stream.onConnectError?.(new ChannelError('client', 'key mismatch', { keyPinRejected: true }))
+        expect(result.workerStreamStatus('w1')).toBe('key_pin_rejected')
+        stream.onConnectError?.(new KeyPinRejectedError('key mismatch'))
+        expect(result.workerStreamStatus('w1')).toBe('key_pin_rejected')
+
+        // Bootstrap completion recovers to ready and force-refreshes workerInfo after bootstrap timeout.
+        stream.onSubscribed()
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-2' }))
+        expect(result.workerStreamStatus('w1')).toBe('ready')
+        expect(fetchSpy).toHaveBeenCalledWith('w1', { force: true })
+      }
+      finally {
+        fetchSpy.mockRestore()
+        dispose()
+      }
+    })
+  })
+
+  it('removes dead stream entry on fatal exit so reconnectNow recreates the stream', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestLayoutBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const quakeStore = createTestQuakeStore(stores.view)
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'a1',
+          tileId: harness.rootTileId,
+          position: 'a',
+          workerId: 'w1',
+        })
+        const result = useWorkerPrivateStreams({
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore,
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+        expect(opened).toHaveLength(1)
+
+        opened[0]!.onFatalExit?.()
+        result.reconnectNow('w1')
+        await flush()
+        expect(opened).toHaveLength(2)
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('cleans up entry when onFatalExit fires synchronously during openWorkerPrivateEventStream', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestLayoutBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const quakeStore = createTestQuakeStore(stores.view)
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'a1',
+          tileId: harness.rootTileId,
+          position: 'a',
+          workerId: 'w1',
+        })
+        mockOpen.mockImplementationOnce((o: Record<string, unknown>) => {
+          ;(o.onFatalExit as (() => void) | undefined)?.()
+          return {
+            close: vi.fn(),
+            reconnectNow: vi.fn(),
+          }
+        })
+        const result = useWorkerPrivateStreams({
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore,
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+        expect(result.workerStreamStatus('w1')).toBe('disconnected')
+        expect(opened).toHaveLength(0)
+
+        // After the fatal close clears, reconnectNow must recreate the stream.
+        result.reconnectNow('w1')
+        await flush()
+        expect(opened).toHaveLength(1)
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('isolates workerStreamStatus reactive updates per worker', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestLayoutBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const quakeStore = createTestQuakeStore(stores.view)
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'a1',
+          tileId: harness.rootTileId,
+          position: 'a',
+          workerId: 'w1',
+        })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'a2',
+          tileId: harness.rootTileId,
+          position: 'b',
+          workerId: 'w2',
+        })
+        const result = useWorkerPrivateStreams({
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore,
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+        let w1Reads = 0
+        const w1Status = createMemo(() => {
+          w1Reads++
+          return result.workerStreamStatus('w1')
+        })
+        expect(w1Status()).toBe('connecting')
+        const readsBefore = w1Reads
+
+        const w2Stream = opened.find(s => s.workerId === 'w2')!
+        w2Stream.onBootstrapTimeout?.()
+        w2Stream.onDisconnected?.()
+        expect(w1Status()).toBe('connecting')
+        expect(w1Reads).toBe(readsBefore)
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('marks a worker persistently disconnected only after two consecutive pre-bootstrap failures and clears on bootstrap or fatal exit', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestLayoutBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const quakeStore = createTestQuakeStore(stores.view)
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'a1',
+          tileId: harness.rootTileId,
+          position: 'a',
+          workerId: 'w1',
+        })
+        const result = useWorkerPrivateStreams({
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore,
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+        const stream = firstOpened()
+
+        // Single pre-bootstrap disconnect does not trip persistent disconnect (no flicker).
+        stream.onSubscribed()
+        stream.onDisconnected?.()
+        expect(result.isWorkerStreamPersistentlyDisconnected('w1')).toBe(false)
+
+        // Second consecutive pre-bootstrap failure trips persistent disconnect and stays true across retry onSubscribed.
+        stream.onSubscribed()
+        stream.onDisconnected?.()
+        expect(result.isWorkerStreamPersistentlyDisconnected('w1')).toBe(true)
+        stream.onSubscribed()
+        expect(result.isWorkerStreamPersistentlyDisconnected('w1')).toBe(true)
+
+        // Completing bootstrap clears the persistent disconnect flag.
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-1' }))
+        expect(result.isWorkerStreamPersistentlyDisconnected('w1')).toBe(false)
+
+        // Post-bootstrap disconnect followed by two pre-bootstrap connect errors trips again, then fatal exit clears it.
+        stream.onDisconnected?.()
+        expect(result.isWorkerStreamPersistentlyDisconnected('w1')).toBe(false)
+        stream.onConnectError?.(new Error('first reconnect error'))
+        expect(result.isWorkerStreamPersistentlyDisconnected('w1')).toBe(false)
+        stream.onConnectError?.(new Error('second reconnect error'))
+        expect(result.isWorkerStreamPersistentlyDisconnected('w1')).toBe(true)
+        stream.onFatalExit?.()
+        expect(result.isWorkerStreamPersistentlyDisconnected('w1')).toBe(false)
+      }
+      finally {
+        dispose()
+      }
     })
   })
 })

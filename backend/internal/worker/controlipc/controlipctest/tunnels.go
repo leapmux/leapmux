@@ -296,9 +296,9 @@ func TabTunnelLists(t *testing.T, bus *service.PrivateEventsBus, owner userid.Us
 	go func() {
 		defer close(done)
 		_ = bus.SnapshotAndSubscribe(ctx, owner, service.PrivateSubscribeOptions{},
-			func(context.Context, userid.UserID) service.PrivateSnapshotResult {
+			func(context.Context, userid.UserID) (service.PrivateSnapshotResult, error) {
 				close(registered)
-				return service.PrivateSnapshotResult{}
+				return service.PrivateSnapshotResult{}, nil
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				if changed := evt.GetStateUpdate().GetTabTunnelsChanged(); changed != nil {

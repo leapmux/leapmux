@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
 import type { RepoStartPoint } from './repoStartPoints'
 import type { WorkspaceStartActions, WorkspaceStartAt } from './workspaceStartActions'
+import type { PendingReason } from './workspaceTabTree.model'
 import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
@@ -38,6 +39,7 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
   repoGitStore: RepoGitStore
   workerInfoFn?: (id: string) => WorkerInfo | null
   isWorkerOnline?: (workerId: string) => boolean
+  resolvePendingReason?: (workerId: string) => PendingReason
   /**
    * Whether a worker runs on THIS machine. See `~/lib/workerLocality`.
    *
@@ -94,12 +96,19 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
   const placeKeys = createMemo((): string[] => {
     if (!menuOpen())
       return []
+    const onlineFn = props.isWorkerOnline
+    const reasonFn = props.resolvePendingReason
+      ?? (onlineFn
+        ? (id: string): PendingReason => (onlineFn(id)
+            ? 'loading'
+            : 'offline')
+        : undefined)
     return buildTree(
       props.getTabs(),
       props.repoGitStore,
       undefined,
       props.workerInfoFn,
-      props.isWorkerOnline,
+      reasonFn,
       pins?.forWorkspace(props.workspaceId),
     ).places.filter(p => p.nodes.length > 0).map(p => p.key)
   })

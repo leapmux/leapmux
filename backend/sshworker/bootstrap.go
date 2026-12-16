@@ -71,6 +71,10 @@ type BootstrapOptions struct {
 
 	// ExpectedCommit overrides version.CommitHash (primarily for tests).
 	ExpectedCommit string
+
+	// ForceRefresh skips the remote cached binary (and remote PATH under AUTO)
+	// so an explicit update/restart fetches or uploads a fresh binary.
+	ForceRefresh bool
 }
 
 // CacheVersion returns the remote cache directory segment for a binary build.
@@ -81,7 +85,7 @@ func CacheVersion(ver, commit, localBinaryPath string) string {
 	if ver == "" {
 		ver = "dev"
 	}
-	if ver != "dev" && !strings.HasSuffix(ver, "-dev") {
+	if !version.IsDevVersion(ver) {
 		return sanitizePathToken(ver)
 	}
 	if commit = strings.TrimSpace(commit); commit != "" {
@@ -373,15 +377,24 @@ func ensureRemoteBinaryOnSession(
 		return sess.UploadBinary(ctx, probe, overridePath, sum, overrideSubdir, onProgress)
 	}
 
-	// Step 1: Reuse cached version-matched binary (not used under EXISTING).
-	if binarySource != leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING && probe.CachedBinaryPath != "" {
+	// Step 1: Reuse cached version-matched binary (not used under EXISTING or ForceRefresh).
+	if !opts.ForceRefresh && binarySource != leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING && probe.CachedBinaryPath != "" {
 		return probe.CachedBinaryPath, nil
 	}
 
+	validSameArchLocal := opts.LocalBinaryPath != "" &&
+		probe.OS == runtime.GOOS &&
+		probe.Arch == runtime.GOARCH &&
+		ValidateLocalBinaryForTarget(opts.LocalBinaryPath, probe.OS, probe.Arch) == nil
+	canUploadLocal := (binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO ||
+		binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UPLOAD) && validSameArchLocal
+
 	// Step 2: Reuse compatible binary already on remote PATH or ~/.local/bin/leapmux
-	// ONLY when binary_source is AUTO or EXISTING and its reported version matches.
-	if binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO || binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING {
-		if probe.ExistingBinaryPath != "" && isExistingBinaryCompatible(probe.ExistingBinaryVersion, expectedVer) {
+	// when binary_source is EXISTING, or under AUTO when ForceRefresh is false.
+	if binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING ||
+		(binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO && !opts.ForceRefresh) {
+		allowUnverifiedDev := binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING || !canUploadLocal
+		if probe.ExistingBinaryPath != "" && isExistingBinaryCompatible(probe.ExistingBinaryVersion, expectedVer, expectedCommit, allowUnverifiedDev) {
 			return probe.ExistingBinaryPath, nil
 		}
 		if binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING {
@@ -397,22 +410,34 @@ func ensureRemoteBinaryOnSession(
 	}
 
 	// Step 3: Upload host-arch LocalBinaryPath ONLY when binary_source is AUTO
-	// or UPLOAD AND (probe.OS, probe.Arch) matches the host runtime.
-	if (binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO || binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UPLOAD) &&
-		opts.LocalBinaryPath != "" &&
-		probe.OS == runtime.GOOS && probe.Arch == runtime.GOARCH {
-		if err := ValidateLocalBinaryForTarget(opts.LocalBinaryPath, probe.OS, probe.Arch); err == nil {
-			sum, hashErr := sha256File(opts.LocalBinaryPath)
-			if hashErr != nil {
-				return "", fmt.Errorf("hash local worker binary: %w", hashErr)
-			}
-			return sess.UploadBinary(ctx, probe, opts.LocalBinaryPath, sum, cacheVer, onProgress)
+	// or UPLOAD AND (probe.OS, probe.Arch) matches the host runtime and validates.
+	if canUploadLocal {
+		sum, hashErr := sha256File(opts.LocalBinaryPath)
+		if hashErr != nil {
+			return "", fmt.Errorf("hash local worker binary: %w", hashErr)
 		}
+		return sess.UploadBinary(ctx, probe, opts.LocalBinaryPath, sum, cacheVer, onProgress)
 	}
 
 	provider := opts.BinaryProvider
 	if provider == nil {
 		provider = &BinaryProvider{}
+	}
+
+	// Local -dev builds cannot be uploaded when remote OS/arch differs (or when
+	// binary_source=DOWNLOAD forbids upload) and have no official release archive
+	// unless a custom releases URL was configured. Fail with an actionable remedy
+	// on both initial connects and explicit refreshes instead of silently
+	// bootstrapping a mismatched official release.
+	if version.IsDevVersion(expectedVer) &&
+		strings.TrimRight(provider.effectiveReleasesURL(), "/") == strings.TrimRight(DefaultReleasesURL, "/") {
+		return "", &SshError{
+			Code: leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
+			Message: fmt.Sprintf(
+				"cannot resolve %s/%s remote binary from %s/%s dev gateway %q; set %s on the gateway Worker (or pass --worker-binary <path> in local fallback mode), connect through a %s/%s gateway Worker, or install/update leapmux on remote PATH and use binary_source=existing",
+				probe.OS, probe.Arch, runtime.GOOS, runtime.GOARCH, expectedVer, EnvSSHWorkerBinary, probe.OS, probe.Arch,
+			),
+		}
 	}
 
 	// Step 4: Remote direct HTTPS download when binary_source is AUTO or DOWNLOAD.
@@ -463,36 +488,26 @@ func ensureRemoteBinaryOnSession(
 }
 
 // isExistingBinaryCompatible reports whether a remote `leapmux version` banner
-// matches expectedVersion.
-func isExistingBinaryCompatible(existingVersionBanner, expectedVersion string) bool {
-	want := strings.TrimPrefix(strings.TrimSpace(expectedVersion), "v")
-	if want == "" {
+// matches expectedVersion (and expectedCommit on -dev builds). When expected
+// is an untagged -dev build (expectedCommit == ""), allowUnverifiedDev controls
+// whether an existing remote -dev binary is accepted.
+func isExistingBinaryCompatible(existingVersionBanner, expectedVersion, expectedCommit string, allowUnverifiedDev bool) bool {
+	wantVer := version.NormalizeVersion(expectedVersion)
+	if wantVer == "" {
 		return false
 	}
-	got := parseVersionToken(existingVersionBanner)
-	if got == "" {
+	gotVer, gotCommit := version.ParseBanner(existingVersionBanner)
+	if gotVer == "" || gotVer != wantVer {
 		return false
 	}
-	return got == want
-}
-
-func parseVersionToken(banner string) string {
-	line := strings.TrimSpace(banner)
-	if line == "" {
-		return ""
+	if !version.IsDevVersion(wantVer) {
+		return true
 	}
-	fields := strings.Fields(line)
-	for _, f := range fields {
-		lower := strings.ToLower(f)
-		if lower == "cli:" || lower == "leapmux" || lower == "version" {
-			continue
-		}
-		tok := strings.TrimPrefix(f, "v")
-		if tok != "" {
-			return tok
-		}
+	wantCommit := strings.TrimSpace(expectedCommit)
+	if wantCommit != "" {
+		return gotCommit == wantCommit
 	}
-	return ""
+	return allowUnverifiedDev
 }
 
 type sha256CacheEntry struct {

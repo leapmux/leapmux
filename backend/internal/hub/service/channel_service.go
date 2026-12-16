@@ -164,7 +164,7 @@ func (s *ChannelService) OpenChannel(
 	// The credential identity is recorded so per-token revoke paths
 	// (CloseChannelsByBearer / CloseChannelsByUserRevocation) can find every
 	// channel an `lmx_…` token authorized.
-	if !s.channelMgr.RegisterWithAuthInfo(channelID, workerID, user.ID.String(), channelAuthInfo(user), nil) {
+	if !s.channelMgr.RegisterForWorkerConn(channelID, workerID, conn.ConnID(), user.ID.String(), channelAuthInfo(user), nil) {
 		return nil, connect.Errorf(connect.CodeInternal, "channel id collision")
 	}
 	openAttempted := false
@@ -301,7 +301,7 @@ func (s *ChannelService) OpenChannel(
 	}) {
 		// The channel closed between handshake success and expiry scheduling --
 		// most likely a concurrent bearer/user revocation sweep that found the
-		// channel in the reverse index after RegisterWithAuthInfo published it and
+		// channel in the reverse index after RegisterForWorkerConn published it and
 		// tore it down. Re-validate auth so a revoked credential earns
 		// CodeUnauthenticated (the error it just earned) instead of a generic
 		// CodeUnavailable that reads as a transient server fault a client would

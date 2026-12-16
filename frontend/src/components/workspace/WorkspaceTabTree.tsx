@@ -7,6 +7,7 @@ import type {
   ChildContext,
   DirectoryPlace,
   PendingPlace,
+  PendingReason,
   PlaceGroup,
   TabNode,
   UnavailablePinPlace,
@@ -27,6 +28,8 @@ import Loader from 'lucide-solid/icons/loader'
 import PanelTop from 'lucide-solid/icons/panel-top'
 import Pin from 'lucide-solid/icons/pin'
 import Plus from 'lucide-solid/icons/plus'
+import ShieldAlert from 'lucide-solid/icons/shield-exclamation-point'
+import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import WifiOff from 'lucide-solid/icons/wifi-off'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, Match, on, Show, Switch, useContext } from 'solid-js'
@@ -74,6 +77,7 @@ import {
   buildTree,
   childContextFor,
   flattenTabNodes,
+  isPendingCandidateTab,
   NO_BRANCH_LABEL,
   tabBuildKey,
   workerProjectionsEqual,
@@ -1120,21 +1124,105 @@ const ViewersPlaceRow: Component<{ place: Accessor<ViewersPlace> }> = (props) =>
   )
 }
 
-const PendingPlaceRow: Component<{ place: Accessor<PendingPlace> }> = (props) => {
+export interface PendingPlaceActions {
+  /** Whether `workerId` has an online SSH gateway capable of running Update & restart. */
+  canUpdateSshWorker?: (workerId: string) => boolean
+  onUpdateWorker?: (workerId: string) => void
+  onRetryStream?: (workerId: string) => void
+  onVerifyWorkerKey?: (workerId: string) => void
+}
+
+const PendingPlaceRow: Component<{
+  place: Accessor<PendingPlace>
+  pendingActions?: PendingPlaceActions | undefined
+}> = (props) => {
+  const reason = createMemo(() => props.place().reason)
+  const workerId = createMemo(() => props.place().workerId)
+  const canUpdateSsh = createMemo(() => {
+    const id = workerId()
+    return reason() === 'version_mismatch' && id
+      ? (props.pendingActions?.canUpdateSshWorker?.(id) ?? false)
+      : false
+  })
+  const action = createMemo((): { label: string, testId: string, run: () => void } | undefined => {
+    const actions = props.pendingActions
+    if (!actions || !workerId())
+      return undefined
+    const curReason = reason()
+    if (curReason === 'version_mismatch' && actions.onUpdateWorker) {
+      return {
+        label: canUpdateSsh()
+          ? 'Update'
+          : 'Details',
+        testId: 'pending-action-update',
+        run: () => {
+          const targetId = workerId()
+          if (targetId)
+            actions.onUpdateWorker?.(targetId)
+        },
+      }
+    }
+    if ((curReason === 'stalled' || curReason === 'disconnected') && actions.onRetryStream) {
+      return {
+        label: 'Retry',
+        testId: 'pending-action-retry',
+        run: () => {
+          const targetId = workerId()
+          if (targetId)
+            actions.onRetryStream?.(targetId)
+        },
+      }
+    }
+    if (curReason === 'key_pin_rejected' && actions.onVerifyWorkerKey) {
+      return {
+        label: 'Verify',
+        testId: 'pending-action-verify',
+        run: () => {
+          const targetId = workerId()
+          if (targetId)
+            actions.onVerifyWorkerKey?.(targetId)
+        },
+      }
+    }
+    return undefined
+  })
+
   return (
     <PlaceRowShell
       placeKey={props.place().key}
       nodes={props.place().nodes}
       testId="tab-tree-pending-group"
       icon={(
-        <Show
-          when={props.place().offline}
-          fallback={<Loader size={14} class={css.groupIconMuted} />}
-        >
-          <WifiOff size={14} class={css.groupIconMuted} />
-        </Show>
+        <Switch fallback={<Loader size={14} class={css.groupIconMuted} />}>
+          <Match when={reason() === 'version_mismatch' || reason() === 'stalled' || reason() === 'disconnected'}>
+            <TriangleExclamationPoint size={14} class={css.groupIconWarning} />
+          </Match>
+          <Match when={reason() === 'key_pin_rejected'}>
+            <ShieldAlert size={14} class={css.groupIconWarning} />
+          </Match>
+          <Match when={reason() === 'offline' || reason() === 'unavailable'}>
+            <WifiOff size={14} class={css.groupIconMuted} />
+          </Match>
+        </Switch>
       )}
       label={<RowLabelWithStats label={props.place().displayLabel} stats={undefined} />}
+      trailing={(
+        <Show when={action()}>
+          {act => (
+            <button
+              type="button"
+              class={`outline ${css.pendingInlineAction}`}
+              data-testid={act().testId}
+              onClick={(e) => {
+                e.stopPropagation()
+                act().run()
+              }}
+            >
+              {act().label}
+            </button>
+          )}
+        </Show>
+      )}
     />
   )
 }
@@ -1151,6 +1239,8 @@ export interface WorkspaceTabTreeProps {
   tileOrder?: readonly string[]
   workerInfoFn?: (id: string) => WorkerInfo | null
   isWorkerKnownOnline?: (workerId: string) => boolean
+  resolvePendingReason?: (workerId: string) => PendingReason
+  pendingActions?: PendingPlaceActions
   branchActions?: BranchRefActions
   startActions?: WorkspaceStartActions
   isLocalWorkerFn: (workerId: string) => boolean
@@ -1212,19 +1302,29 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     [],
     { equals: workerProjectionsEqual },
   )
+  const effectiveResolvePendingReason = (): ((workerId: string) => PendingReason) | undefined => {
+    if (props.resolvePendingReason)
+      return props.resolvePendingReason
+    const onlineFn = props.isWorkerKnownOnline
+    if (!onlineFn)
+      return undefined
+    return (workerId: string): PendingReason => (onlineFn(workerId)
+      ? 'loading'
+      : 'offline')
+  }
   const onlineProjection = createMemo<readonly string[]>(
     () => {
-      const fn = props.isWorkerKnownOnline
-      if (!fn)
+      const reasonFn = effectiveResolvePendingReason()
+      if (!reasonFn)
         return []
-      const ids = new Set(places().map(p => p.workerId))
+      const ids = new Set<string>()
       for (const t of props.tabs) {
-        if (t.workerId)
+        if (t.workerId && isPendingCandidateTab(t))
           ids.add(t.workerId)
       }
-      return [...ids].sort().map(id => `${id}:${fn(id)
-        ? '1'
-        : '0'}`)
+      if (ids.size === 0)
+        return []
+      return [...ids].sort().map(id => `${id}:${reasonFn(id)}`)
     },
     [],
     { equals: shallowEqualArrays },
@@ -1243,7 +1343,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
         props.repoGitStore,
         props.tileOrder,
         props.workerInfoFn,
-        props.isWorkerKnownOnline,
+        effectiveResolvePendingReason(),
         places(),
       ),
     ),
@@ -1427,7 +1527,10 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
                     <ViewersPlaceRow place={place as Accessor<ViewersPlace>} />
                   </Match>
                   <Match when={place().kind === 'pending'}>
-                    <PendingPlaceRow place={place as Accessor<PendingPlace>} />
+                    <PendingPlaceRow
+                      place={place as Accessor<PendingPlace>}
+                      pendingActions={props.pendingActions}
+                    />
                   </Match>
                 </Switch>
               )}

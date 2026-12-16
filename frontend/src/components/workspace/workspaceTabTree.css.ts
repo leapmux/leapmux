@@ -50,6 +50,20 @@ export const groupIconMuted = style({
   color: 'var(--muted-foreground)',
 })
 
+export const groupIconWarning = style({
+  flexShrink: 0,
+  color: 'var(--warning-text)',
+})
+
+export const pendingInlineAction = style({
+  flexShrink: 0,
+  marginLeft: 'auto',
+  padding: '0 var(--space-2)',
+  height: '18px',
+  fontSize: 'var(--text-8)',
+  lineHeight: 1,
+})
+
 export const tabIcon = style({
   flexShrink: 0,
 })

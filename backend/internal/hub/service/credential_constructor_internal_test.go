@@ -65,10 +65,10 @@ func TestWorkerManagementConstructor_RequiresSecretHasher(t *testing.T) {
 func TestWorkerConnector_StorelessChannelCleanupNeedsNoHasher(t *testing.T) {
 	t.Parallel()
 	channels := channelmgr.New(0)
-	channels.RegisterWithAuthInfo("owned", "worker", "user", channelmgr.AuthInfo{}, nil)
-	channels.RegisterWithAuthInfo("other", "another-worker", "user", channelmgr.AuthInfo{}, nil)
+	channels.RegisterForWorkerConn("owned", "worker", 0, "user", channelmgr.AuthInfo{}, nil)
+	channels.RegisterForWorkerConn("other", "another-worker", 0, "user", channelmgr.AuthInfo{}, nil)
 	connector := NewWorkerConnectorService(WorkerConnectorServiceDeps{ChannelManager: channels, QueuePool: sendq.NewMaxBytesPoolForTest(), Clock: quartz.NewReal(), DeregisterEffects: NewWorkerDeregisterEffects(nil, nil, nil)})
-	connector.closeWorkerChannels("worker")
+	connector.closeWorkerConnChannels("worker", 0)
 	assert.False(t, channels.Exists("owned"))
 	assert.True(t, channels.Exists("other"))
 }

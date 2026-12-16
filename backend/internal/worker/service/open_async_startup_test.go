@@ -1404,7 +1404,7 @@ func TestOpenAgent_BroadcastsRollbackLabelOnStartFailure(t *testing.T) {
 			subCtx,
 			svc.RegisteredBy(),
 			subOpts,
-			func(ctx context.Context, _ userid.UserID) PrivateSnapshotResult {
+			func(ctx context.Context, _ userid.UserID) (PrivateSnapshotResult, error) {
 				return svc.buildPrivateEventsSnapshot(ctx, caller, subOpts)
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {

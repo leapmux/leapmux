@@ -37,7 +37,7 @@ func TestRegisterAndExists(t *testing.T) {
 	m := New(0)
 	assert.False(t, m.Exists("ch1"))
 
-	require.True(t, m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil))
 	assert.True(t, m.Exists("ch1"))
 	info, ok := m.GetChannelInfo("ch1")
 	require.True(t, ok)
@@ -47,7 +47,7 @@ func TestRegisterAndExists(t *testing.T) {
 
 func TestScheduleUnboundExpiryClosesAnUnboundChannel(t *testing.T) {
 	m := New(0)
-	require.True(t, m.RegisterWithAuthInfo("opening", "worker", "user", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("opening", "worker", 0, "user", AuthInfo{}, nil))
 	expired := make(chan ClosedChannel, 1)
 	require.True(t, m.ScheduleUnboundExpiry("opening", 0, func(closed ClosedChannel) {
 		expired <- closed
@@ -64,7 +64,7 @@ func TestScheduleUnboundExpiryClosesAnUnboundChannel(t *testing.T) {
 
 func TestFirstAuthorizedBindCancelsUnboundExpiry(t *testing.T) {
 	m := New(0)
-	require.True(t, m.RegisterWithAuthInfo("opening", "worker", "user", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("opening", "worker", 0, "user", AuthInfo{}, nil))
 	m.BindUser("user", "conn", noopSender, nil)
 	require.True(t, m.ScheduleUnboundExpiry("opening", time.Hour, func(ClosedChannel) {
 		t.Error("a bound channel must not expire as unbound")
@@ -82,7 +82,7 @@ func TestFirstAuthorizedBindCancelsUnboundExpiry(t *testing.T) {
 
 func TestDuplicateUnboundExpiryDoesNotLeaveAnEarlierTimer(t *testing.T) {
 	m := New(0)
-	require.True(t, m.RegisterWithAuthInfo("opening", "worker", "user", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("opening", "worker", 0, "user", AuthInfo{}, nil))
 	expired := make(chan ClosedChannel, 1)
 	require.True(t, m.ScheduleUnboundExpiry("opening", time.Hour, func(closed ClosedChannel) {
 		expired <- closed
@@ -111,9 +111,9 @@ func TestDuplicateUnboundExpiryDoesNotLeaveAnEarlierTimer(t *testing.T) {
 // untouched — previously an overwrite orphaned the old worker index.
 func TestRegisterWithAuthInfo_RejectsDuplicateID(t *testing.T) {
 	m := New(0)
-	require.True(t, m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil))
 
-	assert.False(t, m.RegisterWithAuthInfo("ch1", "w2", "u2", AuthInfo{}, nil),
+	assert.False(t, m.RegisterForWorkerConn("ch1", "w2", 0, "u2", AuthInfo{}, nil),
 		"duplicate channelID must be rejected")
 
 	info, ok := m.GetChannelInfo("ch1")
@@ -121,8 +121,8 @@ func TestRegisterWithAuthInfo_RejectsDuplicateID(t *testing.T) {
 	assert.Equal(t, "w1", info.WorkerID)
 	assert.Equal(t, "u1", info.UserID)
 
-	assert.Empty(t, m.UnregisterByWorker("w2"), "rejected register must not index the new worker")
-	removed := m.UnregisterByWorker("w1")
+	assert.Empty(t, m.UnregisterByWorkerConn("w2", 0), "rejected register must not index the new worker")
+	removed := m.UnregisterByWorkerConn("w1", 0)
 	require.Equal(t, []string{"ch1"}, removed)
 	assert.False(t, m.Exists("ch1"))
 }
@@ -131,11 +131,11 @@ func TestRegisterWithAuthInfo_RejectsDuplicateID(t *testing.T) {
 // map entry, the same channelID may be registered again.
 func TestRegisterWithAuthInfo_AllowsReuseAfterClose(t *testing.T) {
 	m := New(0)
-	require.True(t, m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil))
 	m.CloseByID("ch1")
 	assert.False(t, m.Exists("ch1"))
 
-	require.True(t, m.RegisterWithAuthInfo("ch1", "w2", "u2", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("ch1", "w2", 0, "u2", AuthInfo{}, nil))
 	info, ok := m.GetChannelInfo("ch1")
 	require.True(t, ok)
 	assert.Equal(t, "w2", info.WorkerID)
@@ -145,7 +145,7 @@ func TestRegisterWithAuthInfo_AllowsReuseAfterClose(t *testing.T) {
 func TestUnregister(t *testing.T) {
 	m := New(0)
 	cancelled := false
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, func() { cancelled = true })
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, func() { cancelled = true })
 
 	m.CloseByID("ch1")
 	assert.False(t, m.Exists("ch1"))
@@ -159,15 +159,15 @@ func TestUnregisterByWorker(t *testing.T) {
 
 	for _, id := range []string{"ch1", "ch2", "ch3"} {
 		channelID := id
-		m.RegisterWithAuthInfo(channelID, "w1", "u1", AuthInfo{}, func() {
+		m.RegisterForWorkerConn(channelID, "w1", 0, "u1", AuthInfo{}, func() {
 			mu.Lock()
 			cancelledIDs = append(cancelledIDs, channelID)
 			mu.Unlock()
 		})
 	}
-	m.RegisterWithAuthInfo("ch4", "w2", "u2", AuthInfo{}, nil) // Different worker.
+	m.RegisterForWorkerConn("ch4", "w2", 0, "u2", AuthInfo{}, nil) // Different worker.
 
-	removed := m.UnregisterByWorker("w1")
+	removed := m.UnregisterByWorkerConn("w1", 0)
 	assert.Len(t, removed, 3)
 	assert.True(t, m.Exists("ch4"))
 	assert.False(t, m.Exists("ch1"))
@@ -184,7 +184,7 @@ func TestGetWorkerIDNonexistent(t *testing.T) {
 
 func TestChannelConnBinding_TargetedRouting(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 
 	// Two connections for the same user.
 	var received1, received2 []*leapmuxv1.ChannelMessage
@@ -216,7 +216,7 @@ func TestChannelConnBinding_Nonexistent(t *testing.T) {
 
 func TestSendToFrontend_NoConnID(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 
 	// Channel without a bound conn — SendToFrontend should return false
 	// because there's no route. In practice this never happens because the
@@ -232,7 +232,7 @@ func TestSendToFrontend_NoConnID(t *testing.T) {
 
 func TestSendToFrontend_WithConnID(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 
 	var received []*leapmuxv1.ChannelMessage
 	m.BindUser("u1", "conn1", func(msg *leapmuxv1.ChannelMessage) error {
@@ -247,7 +247,7 @@ func TestSendToFrontend_WithConnID(t *testing.T) {
 	assert.Len(t, received, 1)
 
 	// Also works when a new channel is registered and associated.
-	m.RegisterWithAuthInfo("ch2", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch2", "w1", 0, "u1", AuthInfo{}, nil)
 	bindChannelConn(t, m, "ch2", "conn1")
 
 	msg2 := &leapmuxv1.ChannelMessage{ChannelId: "ch2", Ciphertext: []byte("also-routed")}
@@ -257,7 +257,7 @@ func TestSendToFrontend_WithConnID(t *testing.T) {
 
 func TestSendToFrontendOrdersCloseAfterInFlightMessage(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var mu sync.Mutex
@@ -302,7 +302,7 @@ func TestSendToFrontendOrdersCloseAfterInFlightMessage(t *testing.T) {
 
 func TestCloseByIDDoesNotBlockUnrelatedManagerOperations(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("blocked", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("blocked", "w1", 0, "u1", AuthInfo{}, nil)
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
@@ -325,7 +325,7 @@ func TestCloseByIDDoesNotBlockUnrelatedManagerOperations(t *testing.T) {
 
 	registered := make(chan struct{})
 	go func() {
-		m.RegisterWithAuthInfo("unrelated", "w2", "u2", AuthInfo{}, nil)
+		m.RegisterForWorkerConn("unrelated", "w2", 0, "u2", AuthInfo{}, nil)
 		close(registered)
 	}()
 	select {
@@ -339,7 +339,7 @@ func TestCloseByIDDoesNotBlockUnrelatedManagerOperations(t *testing.T) {
 
 func TestCloseByIDIfLeavesUnauthorizedChannelOpen(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "owner", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "owner", AuthInfo{}, nil)
 
 	closed := m.CloseByIDIf("ch1", func(info ChannelInfo) bool {
 		return info.UserID == "attacker"
@@ -351,7 +351,7 @@ func TestCloseByIDIfLeavesUnauthorizedChannelOpen(t *testing.T) {
 
 func TestUseAuthorizedChannelOrdersCloseAfterInFlightOperation(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn1", noopSender, nil)
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -403,7 +403,7 @@ func waitOrDeadlock(t *testing.T, msg string, fn func()) {
 
 func TestUseChannelOperationPanicReleasesChannelOpLock(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 
 	// A panic in the operation callback (in production, the worker-open
 	// SendAndWait) must not leave the channel's opMu held: teardown re-acquires
@@ -423,7 +423,7 @@ func TestUseChannelOperationPanicReleasesChannelOpLock(t *testing.T) {
 
 func TestUseChannelAuthorizePanicReleasesManagerLock(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 
 	// authorize runs under the manager-wide m.mu; a panic there must not freeze
 	// every other manager operation for every channel.
@@ -435,7 +435,7 @@ func TestUseChannelAuthorizePanicReleasesManagerLock(t *testing.T) {
 	}()
 
 	waitOrDeadlock(t, "Register blocked: authorize panic leaked the manager lock", func() {
-		m.RegisterWithAuthInfo("ch2", "w2", "u2", AuthInfo{}, nil)
+		m.RegisterForWorkerConn("ch2", "w2", 0, "u2", AuthInfo{}, nil)
 	})
 	// The channel's opMu must also be free for teardown.
 	waitOrDeadlock(t, "CloseByID blocked: authorize panic leaked the channel op lock", func() {
@@ -445,7 +445,7 @@ func TestUseChannelAuthorizePanicReleasesManagerLock(t *testing.T) {
 
 func TestCloseByIDIfPredicatePanicReleasesLocks(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 
 	// The teardown predicate runs under both opMu and m.mu; a panic must leak
 	// neither, or the manager deadlocks on the next operation.
@@ -457,14 +457,14 @@ func TestCloseByIDIfPredicatePanicReleasesLocks(t *testing.T) {
 	}()
 
 	waitOrDeadlock(t, "manager op blocked: teardown predicate panic leaked a lock", func() {
-		m.RegisterWithAuthInfo("ch2", "w2", "u2", AuthInfo{}, nil)
+		m.RegisterForWorkerConn("ch2", "w2", 0, "u2", AuthInfo{}, nil)
 		m.CloseByID("ch1")
 	})
 }
 
 func TestSendToFrontendIfAuthorizePanicReleasesLocks(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 
 	// The relay authorize predicate runs under opMu + m.mu.RLock; a panic must
 	// leak neither, or teardown (which re-acquires opMu) can no longer close the
@@ -483,8 +483,8 @@ func TestSendToFrontendIfAuthorizePanicReleasesLocks(t *testing.T) {
 
 func TestMultipleConnections_EachChannelTargeted(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
-	m.RegisterWithAuthInfo("ch2", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch2", "w1", 0, "u1", AuthInfo{}, nil)
 
 	// Two connections for the same user, each owning a different channel.
 	var received1, received2 []*leapmuxv1.ChannelMessage
@@ -515,7 +515,7 @@ func TestMultipleConnections_EachChannelTargeted(t *testing.T) {
 
 func TestUnbindUser_KeepsOtherConnection(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 
 	var received1, received2 []*leapmuxv1.ChannelMessage
 	m.BindUser("u1", "conn1", func(msg *leapmuxv1.ChannelMessage) error {
@@ -541,7 +541,7 @@ func TestUnbindUser_KeepsOtherConnection(t *testing.T) {
 
 func TestUnbindUser_LastConnection(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 
 	m.BindUser("u1", "conn1", func(msg *leapmuxv1.ChannelMessage) error {
 		return nil
@@ -581,16 +581,16 @@ func TestUnregisterByWorker_DoesNotCloseUserSender(t *testing.T) {
 		return nil
 	}, func() { userCancelled = true })
 
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
-	m.RegisterWithAuthInfo("ch2", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch2", "w1", 0, "u1", AuthInfo{}, nil)
 
-	// UnregisterByWorker removes channels but should NOT cancel user sender.
-	removed := m.UnregisterByWorker("w1")
+	// UnregisterByWorkerConn removes channels but should NOT cancel user sender.
+	removed := m.UnregisterByWorkerConn("w1", 0)
 	assert.Len(t, removed, 2)
 	assert.False(t, userCancelled)
 
 	// New channels for same user should still work after conn binding.
-	m.RegisterWithAuthInfo("ch3", "w2", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch3", "w2", 0, "u1", AuthInfo{}, nil)
 	bindChannelConn(t, m, "ch3", "conn1")
 	msg := &leapmuxv1.ChannelMessage{ChannelId: "ch3", Ciphertext: []byte("still works")}
 	assert.True(t, m.SendToFrontend(msg))
@@ -605,7 +605,7 @@ func TestUnregister_SendsCloseNotification(t *testing.T) {
 		return nil
 	}, nil)
 
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	bindChannelConn(t, m, "ch1", "conn1")
 
 	// Unregister sends conn1 a close notification: the CLOSE flag marks it,
@@ -631,7 +631,7 @@ func TestUnregister_CloseNotification_NoConnID(t *testing.T) {
 		return nil
 	}, nil)
 
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	// No bound conn -- close notification goes nowhere.
 	m.CloseByID("ch1")
 
@@ -644,10 +644,10 @@ func TestUnbindUserAndCleanup_RemovesBoundAndPreservesUnboundChannels(t *testing
 	m.BindUser("u1", "conn1", noopSender, nil)
 
 	var boundCancelled, unboundCancelled bool
-	m.RegisterWithAuthInfo("ch_bound", "w1", "u1", AuthInfo{}, func() { boundCancelled = true })
+	m.RegisterForWorkerConn("ch_bound", "w1", 0, "u1", AuthInfo{}, func() { boundCancelled = true })
 	bindChannelConn(t, m, "ch_bound", "conn1")
-	m.RegisterWithAuthInfo("ch_unbound", "w1", "u1", AuthInfo{}, func() { unboundCancelled = true })
-	m.RegisterWithAuthInfo("ch_other_user", "w1", "u2", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch_unbound", "w1", 0, "u1", AuthInfo{}, func() { unboundCancelled = true })
+	m.RegisterForWorkerConn("ch_other_user", "w1", 0, "u2", AuthInfo{}, nil)
 
 	removed := m.UnbindUserAndCleanup("u1", "conn1")
 
@@ -689,9 +689,9 @@ func TestUnbindUserAndCleanup_PreservesUnboundChannelsWhenAnotherConnExists(t *t
 	m.BindUser("u1", "old", noopSender, nil)
 	m.BindUser("u1", "new", noopSender, nil)
 
-	m.RegisterWithAuthInfo("ch_old_bound", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch_old_bound", "w1", 0, "u1", AuthInfo{}, nil)
 	bindChannelConn(t, m, "ch_old_bound", "old")
-	m.RegisterWithAuthInfo("ch_new_unbound", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch_new_unbound", "w1", 0, "u1", AuthInfo{}, nil)
 
 	removed := m.UnbindUserAndCleanup("u1", "old")
 
@@ -703,7 +703,7 @@ func TestUnbindUserAndCleanup_PreservesUnboundChannelsWhenAnotherConnExists(t *t
 
 func TestUnbindUserAndCleanup_UnknownConn(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 
 	removed := m.UnbindUserAndCleanup("u1", "never-bound")
 
@@ -744,7 +744,7 @@ func TestUnbindUserAndCleanup_RaceWithConcurrentBind(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			m.BindUser("u1", "new", noopSender, nil)
-			m.RegisterWithAuthInfo(newChannelID, "w1", "u1", AuthInfo{}, nil)
+			m.RegisterForWorkerConn(newChannelID, "w1", 0, "u1", AuthInfo{}, nil)
 		}()
 
 		wg.Wait()
@@ -762,7 +762,7 @@ func TestUnbindUserAndCleanup_RechecksConcurrentBindAfterChannelOperation(t *tes
 	releaseOperation := make(chan struct{})
 	m.BindUser("u1", "old", noopSender, nil)
 	m.BindUser("u1", "new", noopSender, nil)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 
 	operationDone := make(chan struct{})
 	go func() {
@@ -828,14 +828,14 @@ func TestUnregisterByWorker_SendsCloseNotifications(t *testing.T) {
 		return nil
 	}, nil)
 
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
-	m.RegisterWithAuthInfo("ch2", "w1", "u1", AuthInfo{}, nil)
-	m.RegisterWithAuthInfo("ch3", "w2", "u1", AuthInfo{}, nil) // Different worker, should not be removed.
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch2", "w1", 0, "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch3", "w2", 0, "u1", AuthInfo{}, nil) // Different worker, should not be removed.
 
 	bindChannelConn(t, m, "ch1", "conn1")
 	bindChannelConn(t, m, "ch2", "conn1")
 
-	removed := m.UnregisterByWorker("w1")
+	removed := m.UnregisterByWorkerConn("w1", 0)
 	assert.Len(t, removed, 2)
 
 	// Should have received close notifications for ch1 and ch2 (empty ciphertext).
@@ -859,9 +859,9 @@ func TestCloseByBearer_DropsOnlyMatchingChannels(t *testing.T) {
 	m := New(0)
 	var bearerCancelled, otherCancelled, cookieCancelled bool
 
-	m.RegisterWithAuthInfo("ch-bearer", "w1", "u1", AuthInfo{Credential: auth.APICredential("tok-revoke-me")}, func() { bearerCancelled = true })
-	m.RegisterWithAuthInfo("ch-other", "w1", "u1", AuthInfo{Credential: auth.APICredential("tok-keep")}, func() { otherCancelled = true })
-	m.RegisterWithAuthInfo("ch-cookie", "w1", "u1", AuthInfo{}, func() { cookieCancelled = true }) // no bearer
+	m.RegisterForWorkerConn("ch-bearer", "w1", 0, "u1", AuthInfo{Credential: auth.APICredential("tok-revoke-me")}, func() { bearerCancelled = true })
+	m.RegisterForWorkerConn("ch-other", "w1", 0, "u1", AuthInfo{Credential: auth.APICredential("tok-keep")}, func() { otherCancelled = true })
+	m.RegisterForWorkerConn("ch-cookie", "w1", 0, "u1", AuthInfo{}, func() { cookieCancelled = true }) // no bearer
 
 	closed := m.CloseByBearer(auth.NewBearerRef(auth.BearerKindAPI, "tok-revoke-me"))
 	closedIDs := make([]string, 0, len(closed))
@@ -881,10 +881,10 @@ func TestCloseByBearer_IsScopedByBearerKind(t *testing.T) {
 	m := New(0)
 	var apiCancelled, delegationCancelled bool
 
-	m.RegisterWithAuthInfo("ch-api", "w1", "u1", AuthInfo{
+	m.RegisterForWorkerConn("ch-api", "w1", 0, "u1", AuthInfo{
 		Credential: auth.APICredential("same-id"),
 	}, func() { apiCancelled = true })
-	m.RegisterWithAuthInfo("ch-delegation", "w1", "u1", AuthInfo{
+	m.RegisterForWorkerConn("ch-delegation", "w1", 0, "u1", AuthInfo{
 		Credential: auth.DelegationCredential("same-id", "worker-mint"),
 	}, func() { delegationCancelled = true })
 
@@ -906,7 +906,7 @@ func TestCloseByBearer_IsScopedByBearerKind(t *testing.T) {
 // channel (whose credential identity has no bearer row).
 func TestCloseByBearer_EmptyTokenIDIsNoop(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch-cookie", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch-cookie", "w1", 0, "u1", AuthInfo{}, nil)
 	closed := m.CloseByBearer(auth.NewBearerRef(auth.BearerKindAPI, ""))
 	assert.Empty(t, closed)
 	assert.True(t, m.Exists("ch-cookie"))
@@ -924,7 +924,7 @@ func TestScheduleExpiryPastDeadlineFiresImmediately(t *testing.T) {
 	clock := testutil.NewQuartzMock(t)
 	ctx := testutil.DeadlineContext(t)
 	m := New(0, WithClock(clock))
-	require.True(t, m.RegisterWithAuthInfo("past", "worker", "user", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("past", "worker", 0, "user", AuthInfo{}, nil))
 
 	expired := make(chan string, 1)
 	require.True(t, m.ScheduleExpiry("past", auth.DeadlineAt(clock.Now().Add(-time.Second)), func(ch ClosedChannel) {
@@ -945,8 +945,8 @@ func TestScheduleExpiryRearmsTimerAfterHeapEmpties(t *testing.T) {
 	clock := testutil.NewQuartzMock(t)
 	ctx := testutil.DeadlineContext(t)
 	m := New(0, WithClock(clock))
-	require.True(t, m.RegisterWithAuthInfo("first", "worker", "user", AuthInfo{}, nil))
-	require.True(t, m.RegisterWithAuthInfo("second", "worker", "user", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("first", "worker", 0, "user", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("second", "worker", 0, "user", AuthInfo{}, nil))
 
 	expired := make(chan string, 2)
 	require.True(t, m.ScheduleExpiry("first", auth.DeadlineAt(clock.Now().Add(time.Minute)), func(ch ClosedChannel) {
@@ -985,7 +985,7 @@ func TestScheduleUnboundExpiryHonorsDelayOnClock(t *testing.T) {
 	clock := testutil.NewQuartzMock(t)
 	ctx := testutil.DeadlineContext(t)
 	m := New(0, WithClock(clock))
-	require.True(t, m.RegisterWithAuthInfo("opening", "worker", "user", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("opening", "worker", 0, "user", AuthInfo{}, nil))
 
 	expired := make(chan ClosedChannel, 1)
 	require.True(t, m.ScheduleUnboundExpiry("opening", 30*time.Second, func(closed ClosedChannel) {
@@ -1011,9 +1011,9 @@ func TestScheduleExpiryReusesTimerAndHonorsRescheduleAndRemoval(t *testing.T) {
 	clock := testutil.NewQuartzMock(t)
 	ctx := testutil.DeadlineContext(t)
 	m := New(0, WithClock(clock))
-	m.RegisterWithAuthInfo("first", "worker", "user", AuthInfo{}, nil)
-	m.RegisterWithAuthInfo("rescheduled", "worker", "user", AuthInfo{}, nil)
-	m.RegisterWithAuthInfo("removed", "worker", "user", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("first", "worker", 0, "user", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("rescheduled", "worker", 0, "user", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("removed", "worker", 0, "user", AuthInfo{}, nil)
 
 	expired := make(chan string, 3)
 	now := clock.Now()
@@ -1082,7 +1082,7 @@ func TestExpirySweepRecoversFromCallbackPanic(t *testing.T) {
 	clock := testutil.NewQuartzMock(t)
 	ctx := testutil.DeadlineContext(t)
 	m := New(0, WithClock(clock))
-	m.RegisterWithAuthInfo("boom", "worker", "user", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("boom", "worker", 0, "user", AuthInfo{}, nil)
 
 	fired := make(chan struct{})
 	now := clock.Now()
@@ -1101,7 +1101,7 @@ func TestExpirySweepRecoversFromCallbackPanic(t *testing.T) {
 	// The panicking channel is still torn down and the manager keeps working --
 	// the sweep goroutine recovered rather than crashing the process.
 	assert.False(t, m.Exists("boom"), "expired channel must be removed despite the panic")
-	m.RegisterWithAuthInfo("after", "worker", "user", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("after", "worker", 0, "user", AuthInfo{}, nil)
 	assert.True(t, m.Exists("after"), "manager must remain usable after recovering the panic")
 }
 
@@ -1112,9 +1112,9 @@ func TestExpirySweepRecoversFromCallbackPanic(t *testing.T) {
 // the stuck one -- a security window, not just a latency one.
 func TestCloseDoesNotHeadOfLineBlockOnWedgedChannel(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch-wedged", "w", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch-wedged", "w", 0, "u1", AuthInfo{}, nil)
 	for _, id := range []string{"ch-a", "ch-b", "ch-c"} {
-		m.RegisterWithAuthInfo(id, "w", "u1", AuthInfo{}, nil)
+		m.RegisterForWorkerConn(id, "w", 0, "u1", AuthInfo{}, nil)
 	}
 
 	// Wedge ch-wedged: hold its opMu across a routed op that blocks.
@@ -1167,7 +1167,7 @@ func TestScheduleExpiryHonorsRescheduleDuringOpenWindow(t *testing.T) {
 	now := clock.Now()
 	connectExpiry := now.Add(20 * time.Millisecond)
 	extended := now.Add(10 * time.Second)
-	m.RegisterWithAuthInfo("opening", "worker", "user", AuthInfo{
+	m.RegisterForWorkerConn("opening", "worker", 0, "user", AuthInfo{
 		Credential:          auth.APICredential("tok-1"),
 		CredentialExpiresAt: auth.DeadlineAt(connectExpiry),
 	}, nil)
@@ -1206,7 +1206,7 @@ func TestScheduleExpiryHonorsRescheduleDuringOpenWindow(t *testing.T) {
 // from the manager (and already closed at the worker).
 func TestScheduleExpiryZeroExpiryRejectsRemovedChannel(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("gone", "worker", "user", AuthInfo{
+	m.RegisterForWorkerConn("gone", "worker", 0, "user", AuthInfo{
 		Credential: auth.APICredential("tok-1"), // zero CredentialExpiresAt -> never expires
 	}, nil)
 	// A concurrent revocation removes the channel during the open handshake.
@@ -1220,7 +1220,7 @@ func TestScheduleExpiryZeroExpiryRejectsRemovedChannel(t *testing.T) {
 // added for the removed case must not reject the healthy one.
 func TestScheduleExpiryZeroExpiryAcceptsLiveChannel(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("live", "worker", "user", AuthInfo{
+	m.RegisterForWorkerConn("live", "worker", 0, "user", AuthInfo{
 		Credential: auth.APICredential("tok-1"),
 	}, nil)
 
@@ -1238,7 +1238,7 @@ func TestScheduleExpiryZeroExpiryAcceptsLiveChannel(t *testing.T) {
 // this would return true.
 func TestScheduleExpiryRejectsNilOnExpire(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("live", "worker", "user", AuthInfo{
+	m.RegisterForWorkerConn("live", "worker", 0, "user", AuthInfo{
 		Credential: auth.APICredential("tok-1"),
 	}, nil)
 
@@ -1260,7 +1260,7 @@ func TestScheduleExpiryHonorsZeroClearDuringOpenWindow(t *testing.T) {
 	ctx := testutil.DeadlineContext(t)
 	m := New(0, WithClock(clock))
 	connectExpiry := clock.Now().Add(20 * time.Millisecond)
-	m.RegisterWithAuthInfo("opening", "worker", "user", AuthInfo{
+	m.RegisterForWorkerConn("opening", "worker", 0, "user", AuthInfo{
 		Credential:          auth.APICredential("tok-1"),
 		CredentialExpiresAt: auth.DeadlineAt(connectExpiry),
 	}, nil)
@@ -1295,7 +1295,7 @@ func TestRescheduleExpiryDoesNotRegressScheduledDeadline(t *testing.T) {
 	now := clock.Now()
 	late := now.Add(10 * time.Second)
 	early := now.Add(20 * time.Millisecond)
-	m.RegisterWithAuthInfo("ch", "worker", "user", AuthInfo{
+	m.RegisterForWorkerConn("ch", "worker", 0, "user", AuthInfo{
 		Credential:          auth.APICredential("tok-1"),
 		CredentialExpiresAt: auth.DeadlineAt(late),
 	}, nil)
@@ -1331,7 +1331,7 @@ func TestRescheduleExpiryExtendsAndClearsScheduledDeadline(t *testing.T) {
 	m := New(0)
 	now := time.Now()
 	ref := auth.NewBearerRef(auth.BearerKindAPI, "tok-1")
-	m.RegisterWithAuthInfo("ch", "worker", "user", AuthInfo{
+	m.RegisterForWorkerConn("ch", "worker", 0, "user", AuthInfo{
 		Credential:          auth.APICredential("tok-1"),
 		CredentialExpiresAt: auth.DeadlineAt(now.Add(time.Minute)),
 	}, nil)
@@ -1358,7 +1358,7 @@ func TestRescheduleExpiryExtendsAndClearsScheduledDeadline(t *testing.T) {
 // stray entry, and leaves the channel alive (never expires).
 func TestExpireDueChannelsDropsStrayZeroHeapEntryWithoutSpinning(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch", "worker", "user", AuthInfo{
+	m.RegisterForWorkerConn("ch", "worker", 0, "user", AuthInfo{
 		Credential:          auth.APICredential("tok-1"),
 		CredentialExpiresAt: auth.DeadlineAt(time.Now().Add(time.Hour)),
 	}, nil)
@@ -1398,8 +1398,8 @@ func TestExpireDueChannelsConcurrent_WedgedChannelDoesNotBlockOthers(t *testing.
 	m := New(0)
 	// Two live channels. A has the earlier deadline so it is the heap top and is
 	// processed first -- the position that, when wedged, blocks a sequential sweep.
-	m.RegisterWithAuthInfo("A", "w", "u", AuthInfo{Credential: auth.APICredential("ta"), CredentialExpiresAt: auth.DeadlineAt(time.Now().Add(time.Hour))}, nil)
-	m.RegisterWithAuthInfo("B", "w", "u", AuthInfo{Credential: auth.APICredential("tb"), CredentialExpiresAt: auth.DeadlineAt(time.Now().Add(2 * time.Hour))}, nil)
+	m.RegisterForWorkerConn("A", "w", 0, "u", AuthInfo{Credential: auth.APICredential("ta"), CredentialExpiresAt: auth.DeadlineAt(time.Now().Add(time.Hour))}, nil)
+	m.RegisterForWorkerConn("B", "w", 0, "u", AuthInfo{Credential: auth.APICredential("tb"), CredentialExpiresAt: auth.DeadlineAt(time.Now().Add(2 * time.Hour))}, nil)
 	require.True(t, m.ScheduleExpiry("A", auth.DeadlineAt(time.Now().Add(time.Hour)), func(ClosedChannel) {}))
 	bTorn := make(chan string, 1)
 	require.True(t, m.ScheduleExpiry("B", auth.DeadlineAt(time.Now().Add(2*time.Hour)), func(c ClosedChannel) { bTorn <- c.ChannelID }))
@@ -1442,16 +1442,16 @@ func TestCloseByUserRevocation_DropsOnlyOlderUserGeneration(t *testing.T) {
 	m := New(0)
 	var oldSessionCancelled, oldCacheCancelled, currentCancelled, otherCancelled bool
 
-	m.RegisterWithAuthInfo("ch-old-session", "w1", "u1", AuthInfo{
+	m.RegisterForWorkerConn("ch-old-session", "w1", 0, "u1", AuthInfo{
 		UserAuthGeneration: 0,
 	}, func() { oldSessionCancelled = true })
-	m.RegisterWithAuthInfo("ch-old-cache", "w1", "u1", AuthInfo{
+	m.RegisterForWorkerConn("ch-old-cache", "w1", 0, "u1", AuthInfo{
 		UserAuthGeneration: 0,
 	}, func() { oldCacheCancelled = true })
-	m.RegisterWithAuthInfo("ch-current", "w1", "u1", AuthInfo{
+	m.RegisterForWorkerConn("ch-current", "w1", 0, "u1", AuthInfo{
 		UserAuthGeneration: 1,
 	}, func() { currentCancelled = true })
-	m.RegisterWithAuthInfo("ch-other", "w1", "u2", AuthInfo{
+	m.RegisterForWorkerConn("ch-other", "w1", 0, "u2", AuthInfo{
 		UserAuthGeneration: 0,
 	}, func() { otherCancelled = true })
 
@@ -1474,10 +1474,10 @@ func TestCloseByUserRevocation_DropsOnlyOlderUserGeneration(t *testing.T) {
 
 func TestRestampSessionGenerationSparesSurvivingSession(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch-current", "w1", "u1", AuthInfo{
+	m.RegisterForWorkerConn("ch-current", "w1", 0, "u1", AuthInfo{
 		Credential: auth.SessionCredential("s-current"), UserAuthGeneration: 0,
 	}, nil)
-	m.RegisterWithAuthInfo("ch-old", "w1", "u1", AuthInfo{
+	m.RegisterForWorkerConn("ch-old", "w1", 0, "u1", AuthInfo{
 		Credential: auth.SessionCredential("s-old"), UserAuthGeneration: 0,
 	}, nil)
 
@@ -1502,7 +1502,7 @@ func TestRescheduleExpiryBySessionExtendsDeadline(t *testing.T) {
 	m := New(0, WithClock(clock))
 	expired := make(chan string, 1)
 	now := clock.Now()
-	m.RegisterWithAuthInfo("ch", "w1", "u1", AuthInfo{Credential: auth.SessionCredential("s1")}, nil)
+	m.RegisterForWorkerConn("ch", "w1", 0, "u1", AuthInfo{Credential: auth.SessionCredential("s1")}, nil)
 	require.True(t, m.ScheduleExpiry("ch", auth.DeadlineAt(now.Add(30*time.Millisecond)), func(cc ClosedChannel) {
 		expired <- cc.ChannelID
 	}))
@@ -1530,7 +1530,7 @@ func TestRescheduleExpiryByBearerClearsDeadlineOnZeroExpiry(t *testing.T) {
 	ctx := testutil.DeadlineContext(t)
 	m := New(0, WithClock(clock))
 	expired := make(chan string, 1)
-	m.RegisterWithAuthInfo("ch", "w1", "u1", AuthInfo{Credential: auth.APICredential("tok")}, nil)
+	m.RegisterForWorkerConn("ch", "w1", 0, "u1", AuthInfo{Credential: auth.APICredential("tok")}, nil)
 	require.True(t, m.ScheduleExpiry("ch", auth.DeadlineAt(clock.Now().Add(30*time.Millisecond)), func(cc ClosedChannel) {
 		expired <- cc.ChannelID
 	}))
@@ -1558,7 +1558,7 @@ func TestCloseByBearer_NotifiesFrontend(t *testing.T) {
 		msgs = append(msgs, msg)
 		return nil
 	}, nil)
-	m.RegisterWithAuthInfo("ch", "w1", "u1", AuthInfo{Credential: auth.APICredential("tok")}, nil)
+	m.RegisterForWorkerConn("ch", "w1", 0, "u1", AuthInfo{Credential: auth.APICredential("tok")}, nil)
 	bindChannelConn(t, m, "ch", "conn1")
 
 	closed := m.CloseByBearer(auth.NewBearerRef(auth.BearerKindAPI, "tok"))
@@ -1592,7 +1592,7 @@ func TestExpireDueChannelsBoundedFanOutClosesAll(t *testing.T) {
 	now := clock.Now()
 	for i := 0; i < n; i++ {
 		id := fmt.Sprintf("ch-%d", i)
-		m.RegisterWithAuthInfo(id, "worker", "user", AuthInfo{}, nil)
+		m.RegisterForWorkerConn(id, "worker", 0, "user", AuthInfo{}, nil)
 		require.True(t, m.ScheduleExpiry(id, auth.DeadlineAt(now.Add(20*time.Millisecond)), func(ch ClosedChannel) {
 			cur := concurrent.Add(1)
 			for {
@@ -1645,7 +1645,7 @@ func TestExpireDueChannelsBoundedFanOutClosesAll(t *testing.T) {
 // UnbindUserAndCleanup's own ConnID check exists to protect.
 func TestChannelInfoCarriesTheCurrentConnID(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn-old", func(*leapmuxv1.ChannelMessage) error { return nil }, nil)
 
 	_, ok, err := m.UseAuthorizedChannel("ch1", "conn-old",
@@ -1666,7 +1666,7 @@ func TestChannelInfoCarriesTheCurrentConnID(t *testing.T) {
 // alone.
 func TestCloseByIDIfSkipsAChannelReboundToAnotherConnection(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn-new", func(*leapmuxv1.ChannelMessage) error { return nil }, nil)
 
 	// The channel has moved on to a fresh relay connection.
@@ -1690,7 +1690,7 @@ func TestCloseByIDIfSkipsAChannelReboundToAnotherConnection(t *testing.T) {
 // must succeed and leave the binding unchanged (RLock-only, no write).
 func TestUseAuthorizedChannel_SameConnReusePreservesBinding(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn1", noopSender, nil)
 
 	info, ok, err := m.UseAuthorizedChannel("ch1", "conn1",
@@ -1729,7 +1729,7 @@ func TestUseAuthorizedChannel_SameConnReusePreservesBinding(t *testing.T) {
 // under Lock, or under RLock with a waiting writer, they deadlock.
 func TestUseAuthorizedChannel_ReuseAuthorizeHoldsRLockOnly(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn1", noopSender, nil)
 	require.True(t, bindChannelConn(t, m, "ch1", "conn1"))
 
@@ -1771,7 +1771,7 @@ func TestUseAuthorizedChannel_ReuseAuthorizeHoldsRLockOnly(t *testing.T) {
 // a real ConnID change must update the snapshot and leave stale-conn closes alone.
 func TestUseAuthorizedChannel_RebindUpdatesConnID(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn-old", noopSender, nil)
 	m.BindUser("u1", "conn-new", noopSender, nil)
 
@@ -1802,7 +1802,7 @@ func TestUseAuthorizedChannel_RebindUpdatesConnID(t *testing.T) {
 // path must succeed without ever writing ConnID.
 func TestUseChannelIf_NilBindLeavesConnIDEmpty(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 
 	info, ok, err := m.UseChannelIf("ch1", nil, func(ChannelInfo) error { return nil })
 	require.NoError(t, err)
@@ -1818,7 +1818,7 @@ func TestUseChannelIf_NilBindLeavesConnIDEmpty(t *testing.T) {
 // rewrite an already-bound ConnID (and must not require hasUserConn).
 func TestUseChannelIf_PreservesExistingConnID(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn1", noopSender, nil)
 	require.True(t, bindChannelConn(t, m, "ch1", "conn1"))
 	m.UnbindUser("u1", "conn1") // sender gone; bindModeNone must still operate
@@ -1837,7 +1837,7 @@ func TestUseChannelIf_PreservesExistingConnID(t *testing.T) {
 // bindModeConn("") is a NeedWrite that refuses when "" is not registered.
 func TestUseAuthorizedChannel_RefuseClearToEmptyString(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn1", noopSender, nil)
 	require.True(t, bindChannelConn(t, m, "ch1", "conn1"))
 
@@ -1857,7 +1857,7 @@ func TestUseAuthorizedChannel_RefuseClearToEmptyString(t *testing.T) {
 // Lock with the ConnID write, not under the RLock needBind peek).
 func TestUseAuthorizedChannel_RejectDoesNotBindConnID(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn1", noopSender, nil)
 
 	var calls atomic.Int32
@@ -1880,7 +1880,7 @@ func TestUseAuthorizedChannel_RejectDoesNotBindConnID(t *testing.T) {
 // failing under Lock during a real ConnID change: the prior binding must stay.
 func TestUseAuthorizedChannel_RejectOnRebindPreservesPriorConnID(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn-old", noopSender, nil)
 	m.BindUser("u1", "conn-new", noopSender, nil)
 	require.True(t, bindChannelConn(t, m, "ch1", "conn-old"))
@@ -1905,7 +1905,7 @@ func TestUseAuthorizedChannel_RejectOnRebindPreservesPriorConnID(t *testing.T) {
 // later authorize failure on the RLock reuse path must leave ConnID intact.
 func TestUseAuthorizedChannel_SteadyStateRejectPreservesConnID(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn1", noopSender, nil)
 	require.True(t, bindChannelConn(t, m, "ch1", "conn1"))
 
@@ -1930,7 +1930,7 @@ func TestUseAuthorizedChannel_SteadyStateRejectPreservesConnID(t *testing.T) {
 // a dead ConnID to a surviving unbound channel.
 func TestUseAuthorizedChannel_RefuseBindWhenTargetConnGone(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn-dead", noopSender, nil)
 	m.BindUser("u1", "conn-alive", noopSender, nil)
 
@@ -1953,7 +1953,7 @@ func TestUseAuthorizedChannel_RefuseBindWhenTargetConnGone(t *testing.T) {
 // without cleanup (channel kept alive by another conn).
 func TestUseAuthorizedChannel_RefuseReuseWhenBoundConnUnbound(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn1", noopSender, nil)
 	m.BindUser("u1", "conn2", noopSender, nil)
 	require.True(t, bindChannelConn(t, m, "ch1", "conn1"))
@@ -1975,7 +1975,7 @@ func TestUseAuthorizedChannel_RefuseReuseWhenBoundConnUnbound(t *testing.T) {
 // that was unbound must fail under Lock and leave the prior ConnID intact.
 func TestUseAuthorizedChannel_RefuseRebindWhenTargetConnGone(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn-old", noopSender, nil)
 	m.BindUser("u1", "conn-gone", noopSender, nil)
 	require.True(t, bindChannelConn(t, m, "ch1", "conn-old"))
@@ -1998,7 +1998,7 @@ func TestUseAuthorizedChannel_RefuseRebindWhenTargetConnGone(t *testing.T) {
 // while authorize runs proves the critical section is still a shared RLock.
 func TestUseChannelIf_RejectAuthorizeLeavesChannel(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 
 	authorizeEntered := make(chan struct{})
 	releaseAuthorize := make(chan struct{})
@@ -2043,7 +2043,7 @@ func TestUseChannelIf_RejectAuthorizeLeavesChannel(t *testing.T) {
 // and leaves ConnID unbound.
 func TestUseAuthorizedChannel_AuthorizePanicOnBindLockReleasesLocks(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn1", noopSender, nil)
 
 	var calls atomic.Int32
@@ -2063,7 +2063,7 @@ func TestUseAuthorizedChannel_AuthorizePanicOnBindLockReleasesLocks(t *testing.T
 	assert.Empty(t, got.ConnID, "panic before ConnID write must leave the channel unbound")
 
 	waitOrDeadlock(t, "Register blocked: bind authorize panic leaked m.mu", func() {
-		m.RegisterWithAuthInfo("ch2", "w2", "u2", AuthInfo{}, nil)
+		m.RegisterForWorkerConn("ch2", "w2", 0, "u2", AuthInfo{}, nil)
 	})
 	waitOrDeadlock(t, "CloseByID blocked: bind authorize panic leaked opMu", func() {
 		m.CloseByID("ch1")
@@ -2075,7 +2075,7 @@ func TestUseAuthorizedChannel_AuthorizePanicOnBindLockReleasesLocks(t *testing.T
 // authorize panic with a matching ConnID (not only nil-bind UseChannelIf).
 func TestUseAuthorizedChannel_AuthorizePanicOnReuseReleasesLocks(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn1", noopSender, nil)
 	require.True(t, bindChannelConn(t, m, "ch1", "conn1"))
 
@@ -2096,7 +2096,7 @@ func TestUseAuthorizedChannel_AuthorizePanicOnReuseReleasesLocks(t *testing.T) {
 	assert.Equal(t, "conn1", got.ConnID, "reuse panic must not clear the binding")
 
 	waitOrDeadlock(t, "Register blocked: reuse authorize panic leaked m.mu", func() {
-		m.RegisterWithAuthInfo("ch2", "w2", "u2", AuthInfo{}, nil)
+		m.RegisterForWorkerConn("ch2", "w2", 0, "u2", AuthInfo{}, nil)
 	})
 	waitOrDeadlock(t, "CloseByID blocked: reuse authorize panic leaked opMu", func() {
 		m.CloseByID("ch1")
@@ -2107,7 +2107,7 @@ func TestUseAuthorizedChannel_AuthorizePanicOnReuseReleasesLocks(t *testing.T) {
 // registration, not SendFunc — a registered conn with nil sendFn still binds.
 func TestUseAuthorizedChannel_HasUserConnIgnoresNilSendFn(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn1", nil, nil)
 
 	info, ok, err := m.UseAuthorizedChannel("ch1", "conn1",
@@ -2122,7 +2122,7 @@ func TestUseAuthorizedChannel_HasUserConnIgnoresNilSendFn(t *testing.T) {
 // refuse via the shared liveAndAuthorizeLocked helper (same gate as useChannel).
 func TestSendToFrontendIf_AuthorizeRejectSharesLiveGate(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	m.BindUser("u1", "conn1", noopSender, nil)
 	require.True(t, bindChannelConn(t, m, "ch1", "conn1"))
 
@@ -2151,7 +2151,7 @@ func TestUnbindUserAndCleanup_BlankUserClosesNothing(t *testing.T) {
 	m := New(0)
 
 	m.BindUser("", "conn1", noopSender, nil)
-	m.RegisterWithAuthInfo("ch_blank_owner", "w1", "", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch_blank_owner", "w1", 0, "", AuthInfo{}, nil)
 	bindChannelConn(t, m, "ch_blank_owner", "conn1")
 
 	removed := m.UnbindUserAndCleanup("", "conn1")
@@ -2161,8 +2161,31 @@ func TestUnbindUserAndCleanup_BlankUserClosesNothing(t *testing.T) {
 	// Control: a real owner still closes its own channel, so the assertion
 	// above means "refused" rather than "this fixture closes nothing".
 	m.BindUser("u1", "conn2", noopSender, nil)
-	m.RegisterWithAuthInfo("ch_owned", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch_owned", "w1", 0, "u1", AuthInfo{}, nil)
 	bindChannelConn(t, m, "ch_owned", "conn2")
 	removed = m.UnbindUserAndCleanup("u1", "conn2")
 	assert.NotEmpty(t, removed, "control: the owning id still unbinds its channel")
+}
+
+func TestUnregisterByWorkerConn_MatchesOnlyExactConnIDWhenNonZero(t *testing.T) {
+	t.Parallel()
+	m := New(0)
+
+	require.True(t, m.RegisterForWorkerConn("ch_conn1", "w1", 1, "u1", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("ch_conn2", "w1", 2, "u1", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("ch_zero", "w1", 0, "u1", AuthInfo{}, nil))
+	require.True(t, m.RegisterForWorkerConn("ch_other_worker", "w2", 1, "u1", AuthInfo{}, nil))
+
+	removed := m.UnregisterByWorkerConn("w1", 1)
+	assert.ElementsMatch(t, []string{"ch_conn1"}, removed)
+	assert.False(t, m.Exists("ch_conn1"))
+	assert.True(t, m.Exists("ch_conn2"), "channels bound to another connection must survive")
+	assert.True(t, m.Exists("ch_zero"), "channels with workerConnID 0 must not match a non-zero connection teardown")
+	assert.True(t, m.Exists("ch_other_worker"), "channels on another worker must survive")
+
+	removedAll := m.UnregisterByWorkerConn("w1", 0)
+	assert.ElementsMatch(t, []string{"ch_conn2", "ch_zero"}, removedAll)
+	assert.False(t, m.Exists("ch_conn2"))
+	assert.False(t, m.Exists("ch_zero"))
+	assert.True(t, m.Exists("ch_other_worker"))
 }

@@ -1,0 +1,95 @@
+{
+  "_readme": "Shared conformance corpus for Go version.CompareBuilds and TypeScript compareWorkerBuild. Both implementations must produce the same relation ('unknown', 'match', or 'mismatch') for every pair of builds.",
+  "cases": [
+    {
+      "name": "both builds nil",
+      "a": null,
+      "b": null,
+      "relation": "unknown"
+    },
+    {
+      "name": "left build nil",
+      "a": null,
+      "b": { "version": "1.0.0", "commitHash": "aaa1111" },
+      "relation": "unknown"
+    },
+    {
+      "name": "right build nil",
+      "a": { "version": "1.0.0", "commitHash": "aaa1111" },
+      "b": null,
+      "relation": "unknown"
+    },
+    {
+      "name": "empty version on one side returns unknown",
+      "a": { "version": "0.4.2", "commitHash": "" },
+      "b": { "version": "", "commitHash": "" },
+      "relation": "unknown"
+    },
+    {
+      "name": "matching release versions match ignoring leading v and commit hash",
+      "a": { "version": " v0.4.2 ", "commitHash": "aaa1111" },
+      "b": { "version": "0.4.2", "commitHash": "bbb2222" },
+      "relation": "match"
+    },
+    {
+      "name": "differing release versions mismatch",
+      "a": { "version": "0.4.1", "commitHash": "" },
+      "b": { "version": "0.4.2", "commitHash": "" },
+      "relation": "mismatch"
+    },
+    {
+      "name": "prerelease release versions compare verbatim",
+      "a": { "version": "1.2.0-rc.1", "commitHash": "" },
+      "b": { "version": "1.2.0-rc.2", "commitHash": "" },
+      "relation": "mismatch"
+    },
+    {
+      "name": "dev vs release mismatches even with identical commit",
+      "a": { "version": "0.0.1-dev", "commitHash": "f9a8603" },
+      "b": { "version": "0.4.2", "commitHash": "f9a8603" },
+      "relation": "mismatch"
+    },
+    {
+      "name": "dev builds with identical version and commit match",
+      "a": { "version": "0.0.1-dev", "commitHash": "fad9377" },
+      "b": { "version": "v0.0.1-dev", "commitHash": " fad9377 " },
+      "relation": "match"
+    },
+    {
+      "name": "dev builds with identical version and different commits mismatch",
+      "a": { "version": "0.0.1-dev", "commitHash": "f9a8603" },
+      "b": { "version": "0.0.1-dev", "commitHash": "fad9377" },
+      "relation": "mismatch"
+    },
+    {
+      "name": "tagged dev build vs untagged dev build with same version mismatches",
+      "a": { "version": "0.0.1-dev", "commitHash": "f9a8603" },
+      "b": { "version": "0.0.1-dev", "commitHash": "" },
+      "relation": "mismatch"
+    },
+    {
+      "name": "two untagged dev builds with identical version return unknown",
+      "a": { "version": "0.0.1-dev", "commitHash": "" },
+      "b": { "version": "0.0.1-dev", "commitHash": "" },
+      "relation": "unknown"
+    },
+    {
+      "name": "two untagged dev builds with different version strings mismatch",
+      "a": { "version": "0.1.0-dev", "commitHash": "" },
+      "b": { "version": "0.2.0-dev", "commitHash": "" },
+      "relation": "mismatch"
+    },
+    {
+      "name": "bare dev vs semver dev mismatches even without commits",
+      "a": { "version": "dev", "commitHash": "" },
+      "b": { "version": "0.0.1-dev", "commitHash": "" },
+      "relation": "mismatch"
+    },
+    {
+      "name": "two tagged dev builds with different version strings mismatch even with same commit",
+      "a": { "version": "0.1.0-dev", "commitHash": "fad9377" },
+      "b": { "version": "0.2.0-dev", "commitHash": "fad9377" },
+      "relation": "mismatch"
+    }
+  ]
+}

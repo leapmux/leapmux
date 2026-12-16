@@ -77,7 +77,9 @@ func TestSucceedTerminalStartup_ListTerminalsReportsTheReadyThatTheClientReceive
 			PrivateSubscribeOptions{Domains: map[leapmuxv1.WorkerStateDomain]bool{
 				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS: true,
 			}},
-			func(_ context.Context, _ userid.UserID) PrivateSnapshotResult { return PrivateSnapshotResult{} },
+			func(_ context.Context, _ userid.UserID) (PrivateSnapshotResult, error) {
+				return PrivateSnapshotResult{}, nil
+			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
 					bootOnce.Do(func() { close(bootstrapped) })

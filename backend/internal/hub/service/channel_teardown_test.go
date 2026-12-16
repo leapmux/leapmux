@@ -135,7 +135,7 @@ func (e *teardownEnv) registerExpiringChannel(t *testing.T, tokenID string, expi
 	t.Helper()
 	channelID = id.Generate()
 	deadline := auth.DeadlineAt(expiresAt)
-	e.channelMgr.RegisterWithAuthInfo(channelID, e.workerID, e.userID, channelmgr.AuthInfo{
+	e.channelMgr.RegisterForWorkerConn(channelID, e.workerID, 0, e.userID, channelmgr.AuthInfo{
 		Credential:          auth.DelegationCredential(tokenID, "worker-mint"),
 		CredentialExpiresAt: deadline,
 	}, nil)
@@ -191,7 +191,7 @@ func TestWorkerDelegationRevoke_TearsDownOpenChannels(t *testing.T) {
 	// running fake worker; the post-condition we care about is that
 	// a registered bearer-keyed channel is dropped on revoke.
 	channelID := id.Generate()
-	env.channelMgr.RegisterWithAuthInfo(channelID, env.workerID, env.userID, channelmgr.AuthInfo{
+	env.channelMgr.RegisterForWorkerConn(channelID, env.workerID, 0, env.userID, channelmgr.AuthInfo{
 		Credential: auth.DelegationCredential(tokenID, "worker-mint"),
 	}, nil)
 	require.True(t, env.channelMgr.Exists(channelID))
@@ -278,13 +278,13 @@ func TestWorkerDelegationRevoke_LeavesOtherChannelsUntouched(t *testing.T) {
 	otherBearerCh := id.Generate()
 	cookieCh := id.Generate()
 
-	env.channelMgr.RegisterWithAuthInfo(revokedCh, env.workerID, env.userID, channelmgr.AuthInfo{
+	env.channelMgr.RegisterForWorkerConn(revokedCh, env.workerID, 0, env.userID, channelmgr.AuthInfo{
 		Credential: auth.DelegationCredential(revokedToken, "worker-mint"),
 	}, nil)
-	env.channelMgr.RegisterWithAuthInfo(otherBearerCh, env.workerID, env.userID, channelmgr.AuthInfo{
+	env.channelMgr.RegisterForWorkerConn(otherBearerCh, env.workerID, 0, env.userID, channelmgr.AuthInfo{
 		Credential: auth.DelegationCredential(otherToken, "worker-mint"),
 	}, nil)
-	env.channelMgr.RegisterWithAuthInfo(cookieCh, env.workerID, env.userID, channelmgr.AuthInfo{}, nil)
+	env.channelMgr.RegisterForWorkerConn(cookieCh, env.workerID, 0, env.userID, channelmgr.AuthInfo{}, nil)
 
 	env.captureWorker(t)
 
@@ -322,11 +322,11 @@ func TestChannelService_CloseChannelsByUserRevocationNotifiesWorkers(t *testing.
 		PublicKeys: storetest.WorkerKeys(workerkeystest.SeededWorkerFill),
 	}))
 
-	env.channelMgr.RegisterWithAuthInfo(chA, workerA, env.userID, channelmgr.AuthInfo{
+	env.channelMgr.RegisterForWorkerConn(chA, workerA, 0, env.userID, channelmgr.AuthInfo{
 		Credential: auth.DelegationCredential(tokenID, "worker-mint"),
 	}, nil)
-	env.channelMgr.RegisterWithAuthInfo(chB, workerB, env.userID, channelmgr.AuthInfo{}, nil)
-	env.channelMgr.RegisterWithAuthInfo(chOther, workerA, otherUserID, channelmgr.AuthInfo{}, nil)
+	env.channelMgr.RegisterForWorkerConn(chB, workerB, 0, env.userID, channelmgr.AuthInfo{}, nil)
+	env.channelMgr.RegisterForWorkerConn(chOther, workerA, 0, otherUserID, channelmgr.AuthInfo{}, nil)
 
 	closesA := make(chan *leapmuxv1.ConnectResponse, 4)
 	closesB := make(chan *leapmuxv1.ConnectResponse, 4)
@@ -374,7 +374,7 @@ func TestChannelService_CloseChannelsByBearer_EmptyTokenIDIsNoop(t *testing.T) {
 
 	env := setupTeardownEnv(t)
 	chCookie := id.Generate()
-	env.channelMgr.RegisterWithAuthInfo(chCookie, env.workerID, env.userID, channelmgr.AuthInfo{}, nil)
+	env.channelMgr.RegisterForWorkerConn(chCookie, env.workerID, 0, env.userID, channelmgr.AuthInfo{}, nil)
 	assert.Equal(t, 0, env.channelSvc.CloseChannelsByBearer(auth.NewBearerRef(auth.BearerKindAPI, "")))
 	assert.True(t, env.channelMgr.Exists(chCookie))
 }

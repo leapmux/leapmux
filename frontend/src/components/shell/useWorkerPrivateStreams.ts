@@ -22,7 +22,8 @@ import type { TabStatusStore } from '~/stores/tabStatus.store'
 import type { TabTunnelStore } from '~/stores/tabTunnel.store'
 import type { TabView } from '~/stores/tabView'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
-import { createComputed, createEffect, createMemo, onCleanup, untrack } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { createStore, reconcile } from 'solid-js/store'
 import { invalidateArtifactHistory } from '~/components/artifacts/artifactHistory'
 import { dismissNotificationToast } from '~/components/common/Toast'
 import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -33,6 +34,7 @@ import { QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb
 import { clearPerTurnLiveState } from '~/hooks/agentEvents'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
 import { storageAccountUserId } from '~/lib/browserStorage'
+import { isKeyPinRejectedError } from '~/lib/channelError'
 import { sameKeys } from '~/lib/sameKeys'
 import { deliverTabCloseOutcome, pendingTabCloseWorkers } from '~/lib/tabCloseOutcomes'
 import { tabPayloadTypeForView } from '~/lib/tabPayload'
@@ -155,6 +157,14 @@ export interface WorkerBootstrapAttentionSnapshot {
   confirmedAttention: ReadonlyMap<string, ConfirmedAttentionSeq>
 }
 
+export type WorkerStreamDiagnostic
+  = | 'idle'
+    | 'connecting'
+    | 'ready'
+    | 'stalled'
+    | 'key_pin_rejected'
+    | 'disconnected'
+
 /**
  * The placed tab `tabId` that `workerId` hosts, or undefined when this client
  * does not know it.
@@ -190,6 +200,10 @@ interface PrivateStreamEntry {
   inSubscribedBootstrap: boolean
   /** Latest `worker_boot_id` reported by `WorkerBootstrapComplete`. */
   workerBootId: string | undefined
+  /** True after a disconnect, connect error, or bootstrap timeout so recovery refreshes cached BuildInfo. */
+  needsInfoRefresh: boolean
+  /** Consecutive disconnects or connect errors before `WorkerBootstrapComplete`. */
+  preBootstrapFailures: number
   seenAgentIds: Set<string>
   seenTerminalIds: Set<string>
   bootstrapAgentTitles: Map<string, string>
@@ -201,11 +215,35 @@ interface PrivateStreamEntry {
   settleSeqByAgent: Map<string, bigint>
 }
 
+const PRE_BOOTSTRAP_DISCONNECT_THRESHOLD = 2
+
 export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   const { isWaiting, setWaiting } = createWorkerRetryWaits()
   const metaSync = opts.metaSync ?? workerMetaSync
 
   const privateStreams = new Map<string, PrivateStreamEntry>()
+  const lastKnownBootIdByWorker = new Map<string, string>()
+  const [streamStatuses, setStreamStatuses] = createStore<Record<string, WorkerStreamDiagnostic | undefined>>({})
+  const [persistentDisconnects, setPersistentDisconnects] = createStore<Record<string, boolean | undefined>>({})
+  const [reopenVersion, setReopenVersion] = createSignal(0)
+
+  const setWorkerStreamStatus = (workerId: string, next: WorkerStreamDiagnostic | undefined) => {
+    if (untrack(() => streamStatuses[workerId]) === next)
+      return
+    setStreamStatuses(workerId, next)
+  }
+
+  const setPersistentDisconnect = (workerId: string, next: boolean | undefined) => {
+    if (untrack(() => persistentDisconnects[workerId]) === next)
+      return
+    setPersistentDisconnects(workerId, next)
+  }
+
+  const readWorkerStreamStatus = (workerId: string): WorkerStreamDiagnostic =>
+    streamStatuses[workerId] ?? 'idle'
+
+  const isWorkerStreamPersistentlyDisconnected = (workerId: string): boolean =>
+    Boolean(persistentDisconnects[workerId])
 
   let streamOwner: string | null = null
   let streamGeneration = -1
@@ -274,6 +312,9 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
     for (const entry of privateStreams.values())
       entry.close()
     privateStreams.clear()
+    lastKnownBootIdByWorker.clear()
+    setStreamStatuses(reconcile({}))
+    setPersistentDisconnects(reconcile({}))
     metaSync.resetAll()
     opts.metadata.flushCachedTitles?.()
   }
@@ -332,6 +373,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   }, new Set(), { equals: sameKeys })
 
   createEffect(() => {
+    reopenVersion()
     const workers = workerSnapshot()
     const gateways = gatewaySnapshot()
     const owner = opts.metadata.state.userId
@@ -410,6 +452,9 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
       if (!workers.has(workerId)) {
         entry.close()
         privateStreams.delete(workerId)
+        lastKnownBootIdByWorker.delete(workerId)
+        setWorkerStreamStatus(workerId, undefined)
+        setPersistentDisconnect(workerId, undefined)
         metaSync.resetWorker(workerId)
       }
     }
@@ -420,16 +465,16 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
       let active = true
       const isCurrent = () => active && opts.metadata.state.userId === owner
         && opts.metadata.state.accountGeneration === generation && opts.state()?.userId === ownerTenant
-      let subscription: ReturnType<typeof openWorkerPrivateEventStream>
+      let subscription: ReturnType<typeof openWorkerPrivateEventStream> | undefined
       const streamEntry: PrivateStreamEntry = {
         reconnectNow: () => {
-          if (isCurrent() && untrack(() => isWaiting(workerId)))
-            subscription.reconnectNow()
+          if (isCurrent() && (untrack(() => isWaiting(workerId)) || untrack(() => readWorkerStreamStatus(workerId)) === 'stalled'))
+            subscription?.reconnectNow()
         },
         close: () => {
           active = false
           setWaiting(workerId, false)
-          subscription.close()
+          subscription?.close()
           // Nothing reports this Worker's statuses or tunnel sessions any more.
           // An account switch closes every stream through this same path.
           forgetWorkerState(workerId)
@@ -439,6 +484,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         bootstrapping: true,
         inSubscribedBootstrap: false,
         workerBootId: undefined,
+        needsInfoRefresh: false,
+        preBootstrapFailures: 0,
         seenAgentIds: new Set(),
         seenTerminalIds: new Set(),
         bootstrapAgentTitles: new Map(),
@@ -519,6 +566,11 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         }
         opts.controlStore?.reconcileAgentControls(agentId, requests)
       }
+      // Register streamEntry and initial status before calling
+      // openWorkerPrivateEventStream so a synchronous onFatalExit (when
+      // fatalCloseInfo() is already latched) can clean up the entry cleanly.
+      privateStreams.set(workerId, streamEntry)
+      setWorkerStreamStatus(workerId, 'connecting')
       subscription = openWorkerPrivateEventStream({
         onRetryWaitChange: (waiting) => {
           if (isCurrent())
@@ -536,7 +588,18 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             return
           streamEntry.bootstrapping = false
           streamEntry.inSubscribedBootstrap = false
+          const prevBootId = lastKnownBootIdByWorker.get(workerId)
+          const bootChanged = Boolean(evt.workerBootId && prevBootId && prevBootId !== evt.workerBootId)
+          if (evt.workerBootId)
+            lastKnownBootIdByWorker.set(workerId, evt.workerBootId)
           streamEntry.workerBootId = evt.workerBootId
+          streamEntry.preBootstrapFailures = 0
+          setPersistentDisconnect(workerId, false)
+          setWorkerStreamStatus(workerId, 'ready')
+          if (streamEntry.needsInfoRefresh || bootChanged) {
+            streamEntry.needsInfoRefresh = false
+            void workerInfoStore.fetchWorkerInfo(workerId, { force: true })
+          }
           markWorkerOnline(workerId, true)
 
           metaSync.applyAuthoritative(
@@ -839,18 +902,61 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             streamEntry.seenControlAgentIds.clear()
             forgetWorkerState(workerId)
             opts.pins?.reconnectWorker(workerId)
+            if (untrack(() => readWorkerStreamStatus(workerId)) !== 'stalled')
+              setWorkerStreamStatus(workerId, 'connecting')
             markWorkerOnline(workerId, true)
+          }
+        },
+        onBootstrapTimeout: () => {
+          if (isCurrent()) {
+            streamEntry.needsInfoRefresh = true
+            setWorkerStreamStatus(workerId, 'stalled')
           }
         },
         onDisconnected: () => {
           if (isCurrent()) {
+            const wasBootstrapping = streamEntry.bootstrapping
+            streamEntry.bootstrapping = true
+            if (wasBootstrapping) {
+              streamEntry.preBootstrapFailures += 1
+              if (streamEntry.preBootstrapFailures >= PRE_BOOTSTRAP_DISCONNECT_THRESHOLD)
+                setPersistentDisconnect(workerId, true)
+            }
+            const cur = untrack(() => readWorkerStreamStatus(workerId))
+            if (cur !== 'stalled' && cur !== 'key_pin_rejected')
+              setWorkerStreamStatus(workerId, 'disconnected')
             opts.pins?.disconnectWorker(workerId)
             markWorkerOnline(workerId, false)
           }
         },
-        onConnectError: () => {
-          if (isCurrent())
+        onConnectError: (err) => {
+          if (isCurrent()) {
+            if (isKeyPinRejectedError(err)) {
+              setWorkerStreamStatus(workerId, 'key_pin_rejected')
+            }
+            else {
+              if (streamEntry.bootstrapping) {
+                streamEntry.preBootstrapFailures += 1
+                if (streamEntry.preBootstrapFailures >= PRE_BOOTSTRAP_DISCONNECT_THRESHOLD)
+                  setPersistentDisconnect(workerId, true)
+              }
+              if (untrack(() => readWorkerStreamStatus(workerId)) !== 'stalled') {
+                setWorkerStreamStatus(workerId, 'disconnected')
+              }
+            }
             markWorkerOnline(workerId, false)
+          }
+        },
+        onFatalExit: () => {
+          if (privateStreams.get(workerId) !== streamEntry)
+            return
+          active = false
+          streamEntry.preBootstrapFailures = 0
+          setPersistentDisconnect(workerId, false)
+          setWaiting(workerId, false)
+          privateStreams.delete(workerId)
+          forgetWorkerState(workerId)
+          setWorkerStreamStatus(workerId, 'disconnected')
         },
         onTabTunnelsChanged: (sessions) => {
           // The stream's Worker is the host of each session. The event does
@@ -972,13 +1078,22 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           opts.metadata.patchPayload(evt.tabId, tabPayloadMetadata(evt.payload))
         },
       })
-      privateStreams.set(workerId, streamEntry)
     }
   })
 
   return {
-    reconnectNow: (workerId: string) => privateStreams.get(workerId)?.reconnectNow(),
+    reconnectNow: (workerId: string) => {
+      const entry = privateStreams.get(workerId)
+      if (entry) {
+        entry.reconnectNow()
+        return
+      }
+      if (untrack(() => workerSnapshot().has(workerId)))
+        setReopenVersion(v => v + 1)
+    },
     isWaiting,
     workerBootId: (workerId: string) => privateStreams.get(workerId)?.workerBootId,
+    workerStreamStatus: readWorkerStreamStatus,
+    isWorkerStreamPersistentlyDisconnected,
   }
 }

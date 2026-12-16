@@ -15,8 +15,10 @@ import { MenuInfoButton } from '~/components/common/MenuInfoRows'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
 import { Spinner } from '~/components/common/Spinner'
 import { SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { compareWorkerBuild } from '~/lib/buildComparison'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { escapeMarkdownProse } from '~/lib/quoteUtils'
+import { getBackendBuildInfo } from '~/lib/systemInfo'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { formatSshTargetSummary, isSshAuthRequired, isSshHostKeyError, sshHostDisplayName } from './sshHostFormat'
 
@@ -52,7 +54,7 @@ export interface WorkerContextMenuProps extends ContextMenuTargetProps {
   sshAction?: WorkerRetryAction | undefined
   gatewayUnavailableReason?: GatewayUnavailableReason | undefined
   /** Omit SSH lifecycle actions when the current user cannot manage SSH hosts. */
-  sshActions?: Pick<SshHostActions, 'onVerifyKey' | 'onConnect' | 'onDisconnect' | 'onEdit' | 'onRemove' | 'onForgetPassword'> | undefined
+  sshActions?: Pick<SshHostActions, 'onVerifyKey' | 'onConnect' | 'onDisconnect' | 'onEdit' | 'onRemove' | 'onUpdateWorker' | 'onForgetPassword'> | undefined
 }
 
 export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
@@ -82,6 +84,11 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
         }
       }
       rows.push({ label: 'Version:', value: versionText })
+      if (props.worker?.online) {
+        const cmp = compareWorkerBuild(info, getBackendBuildInfo())
+        if (cmp.status === 'mismatch' && cmp.hubLabel)
+          rows.push({ label: 'Hub version:', value: `${cmp.hubLabel} (mismatch)` })
+      }
       if (info.buildTime)
         rows.push({ label: 'Built at:', value: <RelativeTimeAgo timestamp={info.buildTime} /> })
       rows.push({ label: 'OS:', value: `${info.os} (${info.arch})` })
@@ -296,6 +303,17 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
               <Show when={props.sshAction?.busy}><Spinner size="xs" /></Show>
               {sshConnectLabel()}
             </button>
+            <Show when={props.sshActions?.onUpdateWorker}>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="worker-menu-update-ssh"
+                disabled={sshBlocked()}
+                onClick={() => props.sshActions?.onUpdateWorker?.(host())}
+              >
+                Update &amp; restart Worker…
+              </button>
+            </Show>
             <Show when={isSshActive()}>
               <button
                 type="button"

@@ -322,8 +322,14 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
     }
     throw err instanceof ChannelError
       ? err
-      : new ChannelError('client', err instanceof Error
-          ? err.message
-          : formatErrorMessage(err))
+      : new ChannelError(
+          'client',
+          err instanceof Error
+            ? err.message
+            : formatErrorMessage(err),
+          err instanceof KeyPinRejectedError
+            ? { keyPinRejected: true }
+            : undefined,
+        )
   }
 }

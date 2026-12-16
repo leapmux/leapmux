@@ -2692,4 +2692,66 @@ describe('sshHosts gateway-Worker API', () => {
     expect(sshHostsStore.hostById('gw-1', 'h-monotonic')?.config?.target).toBe('newer.example')
     expect(sshHostsStore.hostById('gw-1', 'h-monotonic')?.status?.generation).toBe(6n)
   })
+
+  it('preserves forceReconnect, restartWorker, and refreshBinary on automatic REGISTRATION_REQUIRED retry', async () => {
+    const existing = makeHost('h-upd-reg', {
+      workerId: 'wrk-known',
+      target: 'upd.example',
+      state: SshHostState.CONNECTED,
+      generation: 1n,
+    })
+    sshHostsStore.setGatewayHosts('gw-1', [existing])
+
+    mocks.workerConnect
+      .mockResolvedValueOnce({
+        host: makeHost('h-upd-reg', {
+          workerId: 'wrk-known',
+          target: 'upd.example',
+          state: SshHostState.CONNECTING,
+          generation: 2n,
+        }),
+      })
+      .mockResolvedValueOnce({
+        host: makeHost('h-upd-reg', {
+          workerId: 'wrk-known',
+          target: 'upd.example',
+          state: SshHostState.CONNECTING,
+          generation: 3n,
+        }),
+      })
+
+    await connectSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h-upd-reg',
+      isLocalGateway: false,
+      forceReconnect: true,
+      restartWorker: true,
+      refreshBinary: true,
+    })
+
+    // Gateway emits REGISTRATION_REQUIRED on the update attempt, triggering internal retry.
+    const regReqHost = makeHost('h-upd-reg', {
+      workerId: 'wrk-known',
+      target: 'upd.example',
+      state: SshHostState.ERROR,
+      errorCode: SshErrorCode.REGISTRATION_REQUIRED,
+      generation: 2n,
+    })
+    sshHostsStore.setGatewayHosts('gw-1', [regReqHost])
+
+    await vi.waitFor(() => expect(mocks.workerConnect).toHaveBeenCalledTimes(2))
+    expect(mocks.workerConnect).toHaveBeenLastCalledWith(
+      'gw-1',
+      expect.objectContaining({
+        id: 'h-upd-reg',
+        forceReconnect: true,
+        restartWorker: true,
+        refreshBinary: true,
+        options: expect.objectContaining({
+          registrationKey: 'reg-key-1',
+        }),
+      }),
+      expect.anything(),
+    )
+  })
 })

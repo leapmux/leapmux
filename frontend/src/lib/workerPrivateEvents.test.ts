@@ -24,6 +24,8 @@ vi.mock('~/api/workerRpc', () => ({
     },
     getOrOpenChannel: vi.fn(),
     stream: vi.fn(),
+    call: vi.fn(),
+    closeChannel: vi.fn(),
     removeStreamListener: vi.fn(),
   },
 }))
@@ -104,6 +106,8 @@ function agentTitleEvent(agentId: string, title = 'T'): WorkerPrivateEvent {
 describe('openWorkerPrivateEventStream reconnect backoff', () => {
   const getOrOpenChannel = vi.mocked(channelManager.getOrOpenChannel)
   const stream = vi.mocked(channelManager.stream)
+  const call = vi.mocked(channelManager.call)
+  const closeChannel = vi.mocked(channelManager.closeChannel)
   const removeStreamListener = vi.mocked(channelManager.removeStreamListener)
   let streams: FakeStream[]
 
@@ -116,8 +120,12 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     streams = []
     getOrOpenChannel.mockReset()
     stream.mockReset()
+    call.mockReset()
+    closeChannel.mockReset()
     removeStreamListener.mockReset()
     getOrOpenChannel.mockResolvedValue('chan')
+    call.mockResolvedValue(new Uint8Array())
+    closeChannel.mockResolvedValue(undefined)
     stream.mockImplementation(() => {
       const s = makeFakeStream()
       streams.push(s.control)
@@ -446,11 +454,94 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     expect(removeStreamListener).not.toHaveBeenCalled()
     expect(seen).toEqual([])
   })
+
+  it('times out and backs off when bootstrapComplete never arrives', async () => {
+    const onBootstrapTimeout = vi.fn()
+    const { close: stop } = openWorkerPrivateEventStream({
+      workerId: 'w',
+      bootstrapTimeoutMs: 15_000,
+      onBootstrapTimeout,
+    })
+    try {
+      await tick(0)
+      expect(stream).toHaveBeenCalledTimes(1)
+
+      await tick(14_999)
+      expect(onBootstrapTimeout).not.toHaveBeenCalled()
+      expect(streamAt(0).cancel).not.toHaveBeenCalled()
+
+      await tick(1)
+      expect(onBootstrapTimeout).toHaveBeenCalledTimes(1)
+      expect(streamAt(0).cancel).toHaveBeenCalledOnce()
+
+      // First retry waits 250ms.
+      await tick(249)
+      expect(stream).toHaveBeenCalledTimes(1)
+      await tick(1)
+      expect(stream).toHaveBeenCalledTimes(2)
+
+      // A second bootstrap timeout must NOT reset backoff (15s > STREAM_HEALTHY_AFTER_MS):
+      // the next retry must back off to 500ms instead of 250ms.
+      await tick(15_000)
+      expect(onBootstrapTimeout).toHaveBeenCalledTimes(2)
+      await tick(499)
+      expect(stream).toHaveBeenCalledTimes(2)
+      await tick(1)
+      expect(stream).toHaveBeenCalledTimes(3)
+    }
+    finally {
+      stop()
+    }
+  })
+
+  it('attaches stream listeners before invoking onSubscribed so a synchronous error resolves', async () => {
+    const onDisconnected = vi.fn()
+    let firedSync = false
+    const { close: stop } = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onSubscribed: () => {
+        if (!firedSync) {
+          firedSync = true
+          streamAt(0).emitError(new Error('immediate failure'))
+        }
+      },
+      onDisconnected,
+    })
+    try {
+      await tick(0)
+      expect(onDisconnected).toHaveBeenCalledTimes(1)
+      await tick(250)
+      expect(stream).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      stop()
+    }
+  })
+
+  it('invokes onFatalExit when the loop stops due to fatalCloseInfo', async () => {
+    const onFatalExit = vi.fn()
+    const sub = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onFatalExit,
+    })
+    try {
+      await tick(0)
+      vi.mocked(channelManager.fatalCloseInfo).mockReturnValue({ code: 1008, reason: 'too_many_connections' })
+      streamAt(0).emitEnd()
+      await tick(0)
+      expect(onFatalExit).toHaveBeenCalledOnce()
+    }
+    finally {
+      sub.close()
+    }
+  })
 })
 
 describe('openWorkerPrivateEventStream Option 1b state updates and live commands', () => {
   const getOrOpenChannel = vi.mocked(channelManager.getOrOpenChannel)
   const stream = vi.mocked(channelManager.stream)
+  const call = vi.mocked(channelManager.call)
+  const closeChannel = vi.mocked(channelManager.closeChannel)
   let streams: FakeStream[]
 
   beforeEach(() => {
@@ -459,7 +550,11 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     streams = []
     getOrOpenChannel.mockReset()
     stream.mockReset()
+    call.mockReset()
+    closeChannel.mockReset()
     getOrOpenChannel.mockResolvedValue('chan')
+    call.mockResolvedValue(new Uint8Array())
+    closeChannel.mockResolvedValue(undefined)
     stream.mockImplementation(() => {
       const s = makeFakeStream()
       streams.push(s.control)
@@ -946,5 +1041,99 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     expect(onTerminalSignal).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 't2', isQuake: false }), { rev: 16n, ackedClientSeq: 3n })
     expect(onEventMeta).toHaveBeenCalledTimes(16)
     stop()
+  })
+
+  it('cancels an active stalled retry attempt when reconnectNow is called during the stall window', async () => {
+    const onBootstrapTimeout = vi.fn()
+    const sub = openWorkerPrivateEventStream({
+      workerId: 'w',
+      bootstrapTimeoutMs: 5_000,
+      onBootstrapTimeout,
+    })
+    await tick(0)
+    expect(streams).toHaveLength(1)
+
+    // First attempt stalls at bootstrapTimeoutMs -> enters stalled state and schedules backoff (~250ms).
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(onBootstrapTimeout).toHaveBeenCalledOnce()
+
+    // Backoff finishes and opens attempt #2, which is now hanging inside its 5_000ms stall window.
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(streams).toHaveLength(2)
+    expect(streams[1]!.cancel).not.toHaveBeenCalled()
+
+    // Clicking Retry while attempt #2 is hanging in its 5_000ms stall window must
+    // immediately cancel attempt #2 and open attempt #3 without waiting for timeout/backoff.
+    sub.reconnectNow()
+    await tick(0)
+    expect(streams[1]!.cancel).toHaveBeenCalledOnce()
+    expect(streams).toHaveLength(3)
+    sub.close()
+  })
+
+  it('keeps the E2EE channel open when the post-timeout Ping probe succeeds, and closes it when Ping fails', async () => {
+    // 1. Healthy ping -> channel stays open so sibling streams are undisturbed.
+    call.mockResolvedValueOnce(new Uint8Array())
+    const subHealthy = openWorkerPrivateEventStream({
+      workerId: 'w-healthy',
+      bootstrapTimeoutMs: 5_000,
+      bootstrapPingTimeoutMs: 1_000,
+    })
+    await tick(0)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(call).toHaveBeenCalledWith(
+      'chan',
+      '/leapmux.v1.WorkerSystemService/Ping',
+      expect.any(Uint8Array),
+      undefined,
+      expect.any(AbortSignal),
+    )
+    expect(closeChannel).not.toHaveBeenCalled()
+    subHealthy.close()
+
+    // 2. Failing ping -> channel is closed before reconnecting so a wedged channel recovers.
+    call.mockRejectedValueOnce(new Error('channel dead'))
+    const subWedged = openWorkerPrivateEventStream({
+      workerId: 'w-wedged',
+      bootstrapTimeoutMs: 5_000,
+      bootstrapPingTimeoutMs: 1_000,
+    })
+    await tick(0)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(closeChannel).toHaveBeenCalledExactlyOnceWith('chan')
+    subWedged.close()
+
+    // 3. Hung ping exceeding bootstrapPingTimeoutMs -> aborts probe and closes channel.
+    closeChannel.mockClear()
+    call.mockImplementationOnce((_ch, _method, _payload, _wait, signal) => new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(new Error('aborted')))
+    }))
+    const subTimeout = openWorkerPrivateEventStream({
+      workerId: 'w-ping-timeout',
+      bootstrapTimeoutMs: 5_000,
+      bootstrapPingTimeoutMs: 1_000,
+    })
+    await tick(0)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(closeChannel).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(closeChannel).toHaveBeenCalledExactlyOnceWith('chan')
+    subTimeout.close()
+
+    // 4. Closing the subscription while ping is in flight aborts the probe without closing the channel.
+    closeChannel.mockClear()
+    call.mockImplementationOnce((_ch, _method, _payload, _wait, signal) => new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(new Error('aborted')))
+    }))
+    const subStopped = openWorkerPrivateEventStream({
+      workerId: 'w-stopped',
+      bootstrapTimeoutMs: 5_000,
+      bootstrapPingTimeoutMs: 1_000,
+    })
+    await tick(0)
+    await vi.advanceTimersByTimeAsync(5_000)
+    subStopped.close()
+    await tick(0)
+    expect(closeChannel).not.toHaveBeenCalled()
   })
 })

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"strings"
@@ -886,7 +887,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	ctx context.Context,
 	caller channel.Caller,
 	opts PrivateSubscribeOptions,
-) PrivateSnapshotResult {
+) (PrivateSnapshotResult, error) {
 	res := PrivateSnapshotResult{
 		Versions: make(map[privateStateKey]uint64),
 	}
@@ -904,6 +905,12 @@ func (svc *Service) buildPrivateEventsSnapshot(
 			return
 		}
 		res.Updates = append(res.Updates, u)
+	}
+	failSnapshot := func(op string, err error) (PrivateSnapshotResult, error) {
+		if ctx.Err() == nil {
+			slog.Warn("private snapshot: "+op+" failed", "error", err)
+		}
+		return PrivateSnapshotResult{}, fmt.Errorf("%s: %w", op, err)
 	}
 
 	// 1. Worker identity.
@@ -930,23 +937,17 @@ func (svc *Service) buildPrivateEventsSnapshot(
 		}
 		ids, err := svc.Queries.ListAllOpenAgentIDs(ctx)
 		if err != nil {
-			if ctx.Err() == nil {
-				slog.Warn("private snapshot: list open agent IDs failed", "error", err)
-			}
-		} else {
-			openAgentIDs = filterIDsByAllowlist(ids, opts.AgentIDs)
-			if (needAgents || needControls) && len(openAgentIDs) > 0 {
-				for start := 0; start < len(openAgentIDs); start += privateSnapshotBatchSize {
-					end := min(start+privateSnapshotBatchSize, len(openAgentIDs))
-					batch, batchErr := svc.Queries.ListAgentsByIDs(ctx, openAgentIDs[start:end])
-					if batchErr != nil {
-						if ctx.Err() == nil {
-							slog.Warn("private snapshot: list agents batch failed", "error", batchErr)
-						}
-						break
-					}
-					openAgents = append(openAgents, batch...)
+			return failSnapshot("list open agent IDs", err)
+		}
+		openAgentIDs = filterIDsByAllowlist(ids, opts.AgentIDs)
+		if (needAgents || needControls) && len(openAgentIDs) > 0 {
+			for start := 0; start < len(openAgentIDs); start += privateSnapshotBatchSize {
+				end := min(start+privateSnapshotBatchSize, len(openAgentIDs))
+				batch, batchErr := svc.Queries.ListAgentsByIDs(ctx, openAgentIDs[start:end])
+				if batchErr != nil {
+					return failSnapshot("list agents batch", batchErr)
 				}
+				openAgents = append(openAgents, batch...)
 			}
 		}
 	}
@@ -1001,11 +1002,7 @@ func (svc *Service) buildPrivateEventsSnapshot(
 					AgentIds:         coldTodoIDs[start:end],
 				})
 				if todoErr != nil {
-					if ctx.Err() == nil {
-						slog.Warn("private snapshot: batch todo counts failed", "error", todoErr)
-					}
-					todoCounts = nil
-					break
+					return failSnapshot("batch todo counts", todoErr)
 				}
 				for _, r := range rows {
 					todoCounts[r.AgentID] = todoCountSummary{
@@ -1056,47 +1053,41 @@ func (svc *Service) buildPrivateEventsSnapshot(
 			}
 		}
 		if ctrlErr != nil || awaitingErr != nil {
-			if ctx.Err() == nil {
-				slog.Warn("private snapshot: batch control read failed", "controls_error", ctrlErr, "awaiting_error", awaitingErr)
+			return failSnapshot("batch controls", errors.Join(ctrlErr, awaitingErr))
+		}
+		// Only fetch answer rows for agents that actually have live or awaiting controls.
+		var activeControlAgentIDs []string
+		for i := range openAgents {
+			aid := openAgents[i].ID
+			if len(controlsByAgent[aid]) > 0 || len(awaitingByAgent[aid]) > 0 {
+				activeControlAgentIDs = append(activeControlAgentIDs, aid)
 			}
-		} else {
-			// Only fetch answer rows for agents that actually have live or awaiting controls.
-			var activeControlAgentIDs []string
-			for i := range openAgents {
-				aid := openAgents[i].ID
-				if len(controlsByAgent[aid]) > 0 || len(awaitingByAgent[aid]) > 0 {
-					activeControlAgentIDs = append(activeControlAgentIDs, aid)
-				}
+		}
+		answersByKey := make(map[agentControlSnapshotKey]db.ControlResponseAnswer)
+		for start := 0; start < len(activeControlAgentIDs); start += privateSnapshotBatchSize {
+			end := min(start+privateSnapshotBatchSize, len(activeControlAgentIDs))
+			rows, err := svc.Queries.ListControlResponseAnswersByAgentIDs(ctx, activeControlAgentIDs[start:end])
+			if err != nil {
+				return failSnapshot("batch control answers", err)
 			}
-			answersByKey := make(map[agentControlSnapshotKey]db.ControlResponseAnswer)
-			for start := 0; start < len(activeControlAgentIDs); start += privateSnapshotBatchSize {
-				end := min(start+privateSnapshotBatchSize, len(activeControlAgentIDs))
-				rows, err := svc.Queries.ListControlResponseAnswersByAgentIDs(ctx, activeControlAgentIDs[start:end])
-				if err != nil {
-					if ctx.Err() == nil {
-						slog.Warn("private snapshot: batch control answers failed", "error", err)
-					}
-					break
-				}
-				for _, r := range rows {
-					answersByKey[agentControlSnapshotKey{agentID: r.AgentID, requestID: r.RequestID, claimToken: r.ClaimToken}] = r
-				}
+			for _, r := range rows {
+				answersByKey[agentControlSnapshotKey{agentID: r.AgentID, requestID: r.RequestID, claimToken: r.ClaimToken}] = r
 			}
-			for i := range openAgents {
-				aid := openAgents[i].ID
-				controls := svc.buildAgentControlsFromPreloaded(aid, openAgents[i].AgentProvider, controlsByAgent[aid], awaitingByAgent[aid], answersByKey, true)
-				if len(controls) == 0 {
-					continue
-				}
-				appendUpdate(&leapmuxv1.WorkerStateUpdate{
-					Update: &leapmuxv1.WorkerStateUpdate_AgentControls{
-						AgentControls: &leapmuxv1.AgentControlsState{
-							AgentId:  aid,
-							Requests: controls,
-						},
+		}
+		for i := range openAgents {
+			aid := openAgents[i].ID
+			controls := svc.buildAgentControlsFromPreloaded(aid, openAgents[i].AgentProvider, controlsByAgent[aid], awaitingByAgent[aid], answersByKey, true)
+			if len(controls) == 0 {
+				continue
+			}
+			appendUpdate(&leapmuxv1.WorkerStateUpdate{
+				Update: &leapmuxv1.WorkerStateUpdate_AgentControls{
+					AgentControls: &leapmuxv1.AgentControlsState{
+						AgentId:  aid,
+						Requests: controls,
 					},
-				})
-			}
+				},
+			})
 		}
 	}
 
@@ -1109,38 +1100,32 @@ func (svc *Service) buildPrivateEventsSnapshot(
 		}
 		ids, err := svc.Queries.ListAllOpenTerminalIDs(ctx)
 		if err != nil {
-			if ctx.Err() == nil {
-				slog.Warn("private snapshot: list open terminal IDs failed", "error", err)
+			return failSnapshot("list open terminal IDs", err)
+		}
+		openTerminalIDs = filterIDsByAllowlist(ids, opts.TerminalIDs)
+		if needTerminals && len(openTerminalIDs) > 0 {
+			var coldGitDirs []string
+			for start := 0; start < len(openTerminalIDs); start += privateSnapshotBatchSize {
+				end := min(start+privateSnapshotBatchSize, len(openTerminalIDs))
+				batch, batchErr := svc.Queries.ListTerminalsByIDs(ctx, openTerminalIDs[start:end])
+				if batchErr != nil {
+					return failSnapshot("list terminals batch", batchErr)
+				}
+				for i := range batch {
+					rec := terminalRecordFromDB(batch[i])
+					level := svc.terminalStateLevel(&rec, 0)
+					appendUpdate(&leapmuxv1.WorkerStateUpdate{
+						Update: &leapmuxv1.WorkerStateUpdate_TerminalState{TerminalState: level},
+					})
+					if level.GitToplevel == "" {
+						if dir := gitutil.ResolveGitDir(level.ShellStartDir, level.WorkingDir); dir != "" {
+							coldGitDirs = append(coldGitDirs, dir)
+						}
+					}
+				}
 			}
-		} else {
-			openTerminalIDs = filterIDsByAllowlist(ids, opts.TerminalIDs)
-			if needTerminals && len(openTerminalIDs) > 0 {
-				var coldGitDirs []string
-				for start := 0; start < len(openTerminalIDs); start += privateSnapshotBatchSize {
-					end := min(start+privateSnapshotBatchSize, len(openTerminalIDs))
-					batch, batchErr := svc.Queries.ListTerminalsByIDs(ctx, openTerminalIDs[start:end])
-					if batchErr != nil {
-						if ctx.Err() == nil {
-							slog.Warn("private snapshot: list terminals batch failed", "error", batchErr)
-						}
-						break
-					}
-					for i := range batch {
-						rec := terminalRecordFromDB(batch[i])
-						level := svc.terminalStateLevel(&rec, 0)
-						appendUpdate(&leapmuxv1.WorkerStateUpdate{
-							Update: &leapmuxv1.WorkerStateUpdate_TerminalState{TerminalState: level},
-						})
-						if level.GitToplevel == "" {
-							if dir := gitutil.ResolveGitDir(level.ShellStartDir, level.WorkingDir); dir != "" {
-								coldGitDirs = append(coldGitDirs, dir)
-							}
-						}
-					}
-				}
-				if len(coldGitDirs) > 0 && svc.GitRepos != nil {
-					svc.GitRepos.TriggerColdDirs(coldGitDirs)
-				}
+			if len(coldGitDirs) > 0 && svc.GitRepos != nil {
+				svc.GitRepos.TriggerColdDirs(coldGitDirs)
 			}
 		}
 		if needTerminals && svc.QuakeTerminals != nil &&
@@ -1181,15 +1166,12 @@ func (svc *Service) buildPrivateEventsSnapshot(
 		}
 		attItems, err := svc.SnapshotTabAttention(ctx, attAgentIDs, attTermIDs)
 		if err != nil {
-			if ctx.Err() == nil {
-				slog.Warn("private snapshot: read tab attention failed", "error", err)
-			}
-		} else {
-			for _, item := range attItems {
-				appendUpdate(&leapmuxv1.WorkerStateUpdate{
-					Update: &leapmuxv1.WorkerStateUpdate_TabAttention{TabAttention: item},
-				})
-			}
+			return failSnapshot("read tab attention", err)
+		}
+		for _, item := range attItems {
+			appendUpdate(&leapmuxv1.WorkerStateUpdate{
+				Update: &leapmuxv1.WorkerStateUpdate_TabAttention{TabAttention: item},
+			})
 		}
 	}
 
@@ -1208,13 +1190,10 @@ func (svc *Service) buildPrivateEventsSnapshot(
 		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS)
 		payloads, err := svc.TabPayloads.SnapshotForOwner(ctx, caller.UserID)
 		if err != nil {
-			if ctx.Err() == nil {
-				slog.Warn("failed to read the tab payloads for a private-event bootstrap", "error", err)
-			}
-		} else {
-			for _, u := range payloads {
-				appendUpdate(u)
-			}
+			return failSnapshot("snapshot tab payloads", err)
+		}
+		for _, u := range payloads {
+			appendUpdate(u)
 		}
 	}
 
@@ -1237,7 +1216,11 @@ func (svc *Service) buildPrivateEventsSnapshot(
 	// SSH hosts.
 	if wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS) {
 		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS)
-		for _, u := range svc.snapshotSshHostsForPrivateEvents(ctx, caller.UserID) {
+		sshUpdates, err := svc.snapshotSshHostsForPrivateEvents(ctx, caller.UserID)
+		if err != nil {
+			return failSnapshot("snapshot ssh hosts", err)
+		}
+		for _, u := range sshUpdates {
 			appendUpdate(u)
 		}
 	}
@@ -1261,5 +1244,5 @@ func (svc *Service) buildPrivateEventsSnapshot(
 		})
 	}
 
-	return res
+	return res, nil
 }

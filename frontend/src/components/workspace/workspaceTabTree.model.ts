@@ -119,6 +119,12 @@ export function tabBuildKey(t: Tab, store: RepoGitStore): string {
     isFileTab(t)
       ? t.filePath ?? ''
       : '',
+    isBrowserTab(t)
+      ? (t.url ? '1' : '0')
+      : '',
+    isBrowserTab(t)
+      ? (t.offline ? '1' : '0')
+      : '',
     git.branchLabel ?? '',
     tabGitToplevelForKey(t, store, git),
     git.repoRoot ?? '',
@@ -259,11 +265,20 @@ export interface ViewersPlace {
   nodes: TabNode[]
 }
 
+export type PendingReason
+  = | 'loading'
+    | 'offline'
+    | 'unavailable'
+    | 'version_mismatch'
+    | 'key_pin_rejected'
+    | 'stalled'
+    | 'disconnected'
+
 export interface PendingPlace {
   kind: 'pending'
   key: string
   workerId: string
-  offline: boolean
+  reason: PendingReason
   displayLabel: string
   nodes: TabNode[]
 }
@@ -531,12 +546,50 @@ export function childContextFor(
   }
 }
 
+function formatPendingLabel(reason: PendingReason, workerName: string): string {
+  const withWorker = (prefix: string) => workerName
+    ? `${prefix} (${workerName})`
+    : prefix
+  switch (reason) {
+    case 'offline':
+      return withWorker('Offline')
+    case 'unavailable':
+      return withWorker('Unavailable')
+    case 'version_mismatch':
+      return withWorker('Update required')
+    case 'stalled':
+      return withWorker('Connection stalled')
+    case 'disconnected':
+      return withWorker('Connection failed')
+    case 'key_pin_rejected':
+      return withWorker('Key verification needed')
+    case 'loading':
+      return 'Pending'
+  }
+}
+
+/**
+ * Reports whether `tab` lacks a scratch, viewer, git checkout, or directory
+ * placement and can therefore land in a Pending/Diagnostic Place. Purely reads
+ * tab fields without touching `RepoGitStore` so callers inside `createMemo`
+ * never trigger lazy store writes.
+ */
+export function isPendingCandidateTab(tab: Tab): boolean {
+  if (isAgentTab(tab) && tab.scratchId && tab.workerId)
+    return false
+  if (isViewerPlaceTab(tab))
+    return false
+  if (tab.gitToplevel)
+    return false
+  return !effectiveTabDirectory(tab)
+}
+
 export function buildTree(
   tabs: Tab[],
   store: RepoGitStore,
   tileOrder?: readonly string[],
   workerInfoFn?: (id: string) => WorkerInfo | null,
-  isWorkerKnownOnline?: (workerId: string) => boolean,
+  resolvePendingReason?: (workerId: string) => PendingReason,
   pins: readonly ResolvedPin[] = [],
 ): TabTree {
   const tileIndex = new Map<string, number>()
@@ -573,7 +626,7 @@ export function buildTree(
   interface RawPending {
     key: string
     workerId: string
-    offline: boolean
+    reason: PendingReason
     nodes: TabNode[]
   }
 
@@ -581,6 +634,17 @@ export function buildTree(
   const directories = new Map<string, RawDirectory>()
   const viewerNodes: TabNode[] = []
   const pendings = new Map<string, RawPending>()
+  const pendingReasonCache = new Map<string, PendingReason>()
+  const resolveCachedPendingReason = (workerId: string): PendingReason => {
+    if (!workerId || !resolvePendingReason)
+      return 'loading'
+    let cached = pendingReasonCache.get(workerId)
+    if (cached === undefined) {
+      cached = resolvePendingReason(workerId)
+      pendingReasonCache.set(workerId, cached)
+    }
+    return cached
+  }
 
   const scratch = new Map<string, ScratchPlace>()
   const unavailable: UnavailablePinPlace[] = []
@@ -653,25 +717,28 @@ export function buildTree(
       continue
     }
 
-    // 4. Transient Pending / Offline Place.
-    const offline = Boolean(workerId && isWorkerKnownOnline && !isWorkerKnownOnline(workerId))
+    // 4. Transient Pending / Diagnostic Place.
+    const reason: PendingReason = resolveCachedPendingReason(workerId)
+    const isOffline = reason === 'offline' || reason === 'unavailable'
     // A hydrated live Browser tab with no workingDir (such as an offline
     // artifact preview opened from an Artifact tab) has no directory to place
     // it under, so route it to Viewers. Unhydrated tabs (no payload URL and
     // not offline yet) stay in Pending until GetTabPayload supplies workingDir.
-    if (isBrowserTab(tab) && !offline && (Boolean(tab.url) || tab.offline)) {
+    if (isBrowserTab(tab) && !isOffline && (Boolean(tab.url) || tab.offline)) {
       viewerNodes.push(root)
       continue
     }
-    const pKey = offline
-      ? compositeKey('pending', 'offline', workerId)
-      : 'pending'
+    const pKey = reason === 'loading'
+      ? 'pending'
+      : compositeKey('pending', reason, workerId)
     let pBucket = pendings.get(pKey)
     if (!pBucket) {
       pBucket = {
         key: pKey,
-        workerId: offline ? workerId : '',
-        offline,
+        workerId: reason === 'loading'
+          ? ''
+          : workerId,
+        reason,
         nodes: [],
       }
       pendings.set(pKey, pBucket)
@@ -930,7 +997,7 @@ export function buildTree(
     })
   }
 
-  // --- Finalize Pending / Offline Places ---
+  // --- Finalize Pending / Diagnostic Places ---
   const pendingPlaces: PendingPlace[] = [
     ...pendings.values(),
   ]
@@ -938,17 +1005,12 @@ export function buildTree(
       const workerName = p.workerId
         ? resolveWorkerDisplayName(p.workerId, workerInfoFn)
         : ''
-      const displayLabel = p.offline
-        ? (workerName
-            ? `Offline (${workerName})`
-            : 'Offline')
-        : 'Pending'
       return {
         kind: 'pending' as const,
         key: p.key,
         workerId: p.workerId,
-        offline: p.offline,
-        displayLabel,
+        reason: p.reason,
+        displayLabel: formatPendingLabel(p.reason, workerName),
         nodes: p.nodes,
       }
     })

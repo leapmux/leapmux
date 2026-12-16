@@ -179,9 +179,9 @@ func TestTabPayload_RevokeRemovesAndEmits(t *testing.T) {
 	subscribed := make(chan struct{})
 	go func() {
 		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"), PrivateSubscribeOptions{},
-			func(context.Context, userid.UserID) PrivateSnapshotResult {
+			func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
 				close(subscribed)
-				return PrivateSnapshotResult{}
+				return PrivateSnapshotResult{}, nil
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				if evt.GetStateUpdate().GetBootstrapComplete() != nil {
@@ -272,14 +272,14 @@ func TestTabPayload_SnapshotAndSubscribe_RaceFreeBootstrap(t *testing.T) {
 	subscribed := make(chan struct{})
 	go func() {
 		_ = bus.SnapshotAndSubscribe(subCtx, userid.MustNew("user-1"), PrivateSubscribeOptions{},
-			func(_ context.Context, owner userid.UserID) PrivateSnapshotResult {
+			func(_ context.Context, owner userid.UserID) (PrivateSnapshotResult, error) {
 				vers := bus.SnapshotDomainVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS)
 				close(subscribed)
 				snap, err := store.SnapshotForOwner(subCtx, owner)
 				if err != nil {
-					return PrivateSnapshotResult{Versions: vers}
+					return PrivateSnapshotResult{Versions: vers}, err
 				}
-				return PrivateSnapshotResult{Updates: snap, Versions: vers}
+				return PrivateSnapshotResult{Updates: snap, Versions: vers}, nil
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				if evt.GetStateUpdate().GetBootstrapComplete() != nil {

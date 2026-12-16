@@ -13,5 +13,6 @@ export interface SshHostActions {
   onEdit: (entry: ManagedSshHost) => void
   onRemove: (entry: ManagedSshHost) => void
   onVerifyKey: (entry: ManagedSshHost) => void
+  onUpdateWorker?: (entry: ManagedSshHost) => void
   onForgetPassword?: (entry: ManagedSshHost) => void
 }

@@ -540,8 +540,8 @@ func TestChannelRelay_DelegationCannotAttachUnscopedChannel(t *testing.T) {
 	wm := workermgr.New(workermgr.DenyAllReach())
 	unscopedChannelID := id.Generate()
 	scopedChannelID := id.Generate()
-	cm.RegisterWithAuthInfo(unscopedChannelID, workerID, fx.userID, channelmgr.AuthInfo{}, nil)
-	cm.RegisterWithAuthInfo(scopedChannelID, workerID, fx.userID, fx.authInfo, nil)
+	cm.RegisterForWorkerConn(unscopedChannelID, workerID, 0, fx.userID, channelmgr.AuthInfo{}, nil)
+	cm.RegisterForWorkerConn(scopedChannelID, workerID, 0, fx.userID, fx.authInfo, nil)
 
 	workerMsgs := make(chan *leapmuxv1.ConnectResponse, 4)
 	wconn := workermgrtest.NewConnWithWrite(t, workerID, func(msg *leapmuxv1.ConnectResponse) error {
@@ -651,8 +651,8 @@ func TestChannelRelay_OverflowClosesOnlyTheOverflowingChannel(t *testing.T) {
 	cm := channelmgr.New(0)
 	wm := workermgr.New(workermgr.DenyAllReach())
 	channelA, channelB := id.Generate(), id.Generate()
-	cm.RegisterWithAuthInfo(channelA, fx.workerID, fx.userID, fx.authInfo, nil)
-	cm.RegisterWithAuthInfo(channelB, fx.workerID, fx.userID, fx.authInfo, nil)
+	cm.RegisterForWorkerConn(channelA, fx.workerID, 0, fx.userID, fx.authInfo, nil)
+	cm.RegisterForWorkerConn(channelB, fx.workerID, 0, fx.userID, fx.authInfo, nil)
 	toWorker := &toWorkerRecorder{}
 	wconn := workermgrtest.NewConnWithWrite(t, fx.workerID, toWorker.write)
 	_, _ = wm.Register(wconn)
@@ -755,7 +755,7 @@ func TestChannelRelay_OverflowThatShedsAnotherChannelDoesNotDeadlock(t *testing.
 	cm.BindUser(userID, connID, writer.enqueue, cancel)
 	allow := func(channelmgr.ChannelInfo) bool { return true }
 	for _, channelID := range []string{channelA, channelB} {
-		cm.RegisterWithAuthInfo(channelID, workerID, userID, channelmgr.AuthInfo{}, nil)
+		cm.RegisterForWorkerConn(channelID, workerID, 0, userID, channelmgr.AuthInfo{}, nil)
 		_, bound, err := cm.UseAuthorizedChannel(channelID, connID, allow, nil)
 		require.NoError(t, err)
 		require.True(t, bound)
@@ -833,7 +833,7 @@ func TestChannelRelay_ShedOfAnOldConnectionLeavesAReboundChannelOpen(t *testing.
 		toFresh = append(toFresh, msg)
 		return nil
 	}, func() {})
-	cm.RegisterWithAuthInfo(channelID, workerID, userID, channelmgr.AuthInfo{}, nil)
+	cm.RegisterForWorkerConn(channelID, workerID, 0, userID, channelmgr.AuthInfo{}, nil)
 	_, bound, err := cm.UseAuthorizedChannel(channelID, "conn-fresh", func(channelmgr.ChannelInfo) bool { return true }, nil)
 	require.NoError(t, err)
 	require.True(t, bound, "precondition: the channel is bound to the fresh connection")

@@ -35,15 +35,16 @@ type SendFunc func(msg *leapmuxv1.ChannelMessage) error
 // the credential that opened the channel. User-wide revocation closes
 // channels with an older generation.
 type channel struct {
-	opMu        sync.Mutex
-	closed      bool
-	ChannelID   string
-	WorkerID    string
-	UserID      string
-	AuthInfo    AuthInfo
-	ConnID      string // Multiplexed connection that owns this channel (empty until first message).
-	expiresAt   auth.CredentialDeadline
-	expiryIndex int
+	opMu         sync.Mutex
+	closed       bool
+	ChannelID    string
+	WorkerID     string
+	WorkerConnID uint64
+	UserID       string
+	AuthInfo     AuthInfo
+	ConnID       string // Multiplexed connection that owns this channel (empty until first message).
+	expiresAt    auth.CredentialDeadline
+	expiryIndex  int
 	// pendingExpiry is a fresh deadline a rotation/slide recorded while the channel
 	// was still being opened -- registered and indexed, but before ScheduleExpiry
 	// armed its timer. ScheduleExpiry adopts it verbatim (including a NeverExpires
@@ -173,13 +174,18 @@ type ChannelInfo struct {
 	AuthInfo AuthInfo
 }
 
-// RegisterWithAuthInfo records the full authentication basis for a channel.
-// OpenChannel callers must provide UserAuthGeneration so user-wide revocation
-// can use the persisted credential epoch. Returns false when channelID is
-// already registered, leaving existing state unchanged — callers must treat
-// that as a programming error (production IDs are unique).
-func (m *Manager) RegisterWithAuthInfo(
-	channelID, workerID, userID string,
+// RegisterForWorkerConn records the authentication basis and originating Worker
+// connection instance ID for a channel. OpenChannel callers must provide
+// UserAuthGeneration so user-wide revocation can use the persisted credential
+// epoch. UnregisterByWorkerConn uses workerConnID to tear down only channels
+// belonging to a specific Worker connection without touching channels on a
+// replacement connection. Returns false when channelID is already registered,
+// leaving existing state unchanged — callers must treat that as a programming
+// error (production IDs are unique).
+func (m *Manager) RegisterForWorkerConn(
+	channelID, workerID string,
+	workerConnID uint64,
+	userID string,
 	authInfo AuthInfo,
 	cancel context.CancelFunc,
 ) bool {
@@ -189,12 +195,13 @@ func (m *Manager) RegisterWithAuthInfo(
 		return false
 	}
 	ch := &channel{
-		ChannelID:   channelID,
-		WorkerID:    workerID,
-		UserID:      userID,
-		AuthInfo:    authInfo,
-		expiryIndex: -1,
-		cancel:      cancel,
+		ChannelID:    channelID,
+		WorkerID:     workerID,
+		WorkerConnID: workerConnID,
+		UserID:       userID,
+		AuthInfo:     authInfo,
+		expiryIndex:  -1,
+		cancel:       cancel,
 	}
 	m.channels[channelID] = ch
 	m.indexChannel(ch)
@@ -673,12 +680,38 @@ func fanOutTeardown(ids []string, work func(id string)) {
 	wg.Wait()
 }
 
-// UnregisterByWorker removes all channels for a given worker (e.g. on disconnect).
-// Close notifications are sent to the owning frontend connection so clients can
-// detect dead channels without waiting for RPC timeouts.
-func (m *Manager) UnregisterByWorker(workerID string) []string {
-	channelIDs := snapshotIndexedChannelIDs(m, m.channelsByWorker, workerID)
-	closed := m.closeChannelIDs(channelIDs, nil)
+// UnregisterByWorkerConn removes channels for workerID that belong to
+// workerConnID (or all channels for workerID when workerConnID == 0).
+// Close notifications are sent to the owning frontend connection so clients
+// can detect dead channels without waiting for RPC timeouts.
+// Candidate IDs are filtered by WorkerConnID under m.mu BEFORE acquiring any
+// channel's opMu, so tearing down a superseded connection never blocks on an
+// in-flight OpenChannel bound to the replacement connection.
+func (m *Manager) UnregisterByWorkerConn(workerID string, workerConnID uint64) []string {
+	matchesConn := func(ch *channel) bool {
+		return workerConnID == 0 || ch.WorkerConnID == workerConnID
+	}
+	m.mu.RLock()
+	indexed := m.channelsByWorker[workerID]
+	channelIDs := make([]string, 0, len(indexed))
+	for chID := range indexed {
+		ch := m.channels[chID]
+		if ch == nil {
+			continue
+		}
+		if matchesConn(ch) {
+			channelIDs = append(channelIDs, chID)
+		}
+	}
+	m.mu.RUnlock()
+	if len(channelIDs) == 0 {
+		return nil
+	}
+	var pred func(*channel) bool
+	if workerConnID != 0 {
+		pred = matchesConn
+	}
+	closed := m.closeChannelIDs(channelIDs, pred)
 	ids := make([]string, len(closed))
 	for i, cc := range closed {
 		ids[i] = cc.ChannelID

@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
 func subscribeReady(
@@ -199,11 +200,11 @@ func TestPrivateEventsBus_CoalescesStateAndRemovalOverwritesLevel(t *testing.T) 
 
 	go func() {
 		done <- bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{},
-			func(context.Context, userid.UserID) PrivateSnapshotResult {
+			func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
 				vers := bus.SnapshotDomainVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 				close(snapshotStarted)
 				<-releaseSnapshot
-				return PrivateSnapshotResult{Versions: vers}
+				return PrivateSnapshotResult{Versions: vers}, nil
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				mu.Lock()
@@ -264,14 +265,14 @@ func TestPrivateEventsBus_SnapshotVersionsFlushOnlyNewerEntitiesAndFreezeAck(t *
 
 	go func() {
 		done <- bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{ClientID: clientID},
-			func(context.Context, userid.UserID) PrivateSnapshotResult {
+			func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
 				vers := bus.SnapshotDomainVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO)
 				close(snapshotStarted)
 				<-releaseSnapshot
 				return PrivateSnapshotResult{
 					Updates:  []*leapmuxv1.WorkerStateUpdate{workerIdentityStateUpdate("Initial")},
 					Versions: vers,
-				}
+				}, nil
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				mu.Lock()
@@ -329,10 +330,10 @@ func TestPrivateEventsBus_AckedClientSeqNeverLeadsStateUpdate(t *testing.T) {
 
 		go func() {
 			done <- bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{ClientID: clientID},
-				func(context.Context, userid.UserID) PrivateSnapshotResult {
+				func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
 					close(snapshotStarted)
 					<-releaseSnapshot
-					return PrivateSnapshotResult{}
+					return PrivateSnapshotResult{}, nil
 				},
 				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					mu.Lock()
@@ -385,10 +386,10 @@ func TestPrivateEventsBus_AckedClientSeqNeverLeadsStateUpdate(t *testing.T) {
 
 		go func() {
 			done <- bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{ClientID: clientID},
-				func(context.Context, userid.UserID) PrivateSnapshotResult {
+				func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
 					close(snapshotStarted)
 					<-releaseSnapshot
-					return PrivateSnapshotResult{}
+					return PrivateSnapshotResult{}, nil
 				},
 				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					mu.Lock()
@@ -521,9 +522,9 @@ func TestPrivateEventsBus_StopClosesSubscribers(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		_ = bus.SnapshotAndSubscribe(context.Background(), userid.MustNew("user-1"), PrivateSubscribeOptions{},
-			func(context.Context, userid.UserID) PrivateSnapshotResult {
+			func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
 				close(registered)
-				return PrivateSnapshotResult{}
+				return PrivateSnapshotResult{}, nil
 			}, func(_ context.Context, _ *leapmuxv1.WorkerPrivateEvent) error {
 				return nil
 			})
@@ -584,10 +585,10 @@ func TestPrivateEventsBus_CommandFloodCancelsSnapshotOnlyForCriticalCommands(t *
 		ended := make(chan error, 1)
 		go func() {
 			ended <- bus.SnapshotAndSubscribe(t.Context(), owner, PrivateSubscribeOptions{},
-				func(ctx context.Context, _ userid.UserID) PrivateSnapshotResult {
+				func(ctx context.Context, _ userid.UserID) (PrivateSnapshotResult, error) {
 					close(started)
 					<-ctx.Done()
-					return PrivateSnapshotResult{}
+					return PrivateSnapshotResult{}, nil
 				},
 				func(context.Context, *leapmuxv1.WorkerPrivateEvent) error {
 					return nil
@@ -682,9 +683,9 @@ func TestPrivateEventsBus_HasSubscribers(t *testing.T) {
 	go func() {
 		defer close(done)
 		_ = bus.SnapshotAndSubscribe(ctx, alice, PrivateSubscribeOptions{},
-			func(context.Context, userid.UserID) PrivateSnapshotResult {
+			func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
 				close(ready)
-				return PrivateSnapshotResult{}
+				return PrivateSnapshotResult{}, nil
 			},
 			func(context.Context, *leapmuxv1.WorkerPrivateEvent) error { return nil },
 		)
@@ -705,9 +706,9 @@ func TestPrivateEventsBus_HasSubscribers(t *testing.T) {
 	go func() {
 		defer close(done2)
 		_ = bus.SnapshotAndSubscribe(ctx2, alice, PrivateSubscribeOptions{},
-			func(context.Context, userid.UserID) PrivateSnapshotResult {
+			func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
 				close(ready2)
-				return PrivateSnapshotResult{}
+				return PrivateSnapshotResult{}, nil
 			},
 			func(context.Context, *leapmuxv1.WorkerPrivateEvent) error { return nil },
 		)
@@ -933,7 +934,7 @@ func TestPrivateEventsBus_DropsOutOfOrderOlderEntityVersion(t *testing.T) {
 
 		go func() {
 			done <- bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{},
-				func(context.Context, userid.UserID) PrivateSnapshotResult {
+				func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
 					vers := bus.SnapshotDomainVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 					close(snapshotStarted)
 					<-releaseSnapshot
@@ -947,7 +948,7 @@ func TestPrivateEventsBus_DropsOutOfOrderOlderEntityVersion(t *testing.T) {
 							}},
 						},
 						Versions: vers,
-					}
+					}, nil
 				},
 				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					mu.Lock()
@@ -1410,7 +1411,7 @@ func TestPrivateEventsBus_SnapshotPreservesConcurrentClientAck(t *testing.T) {
 
 	go func() {
 		done <- bus.SnapshotAndSubscribe(ctx, owner, PrivateSubscribeOptions{ClientID: clientID},
-			func(context.Context, userid.UserID) PrivateSnapshotResult {
+			func(context.Context, userid.UserID) (PrivateSnapshotResult, error) {
 				close(beforeDomainSnap)
 				<-releaseDomainSnap
 				vers := bus.SnapshotDomainVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
@@ -1421,7 +1422,7 @@ func TestPrivateEventsBus_SnapshotPreservesConcurrentClientAck(t *testing.T) {
 						}},
 					},
 					Versions: vers,
-				}
+				}, nil
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				mu.Lock()
@@ -1545,4 +1546,184 @@ func TestPrivateEventsBus_InputQueueRevisionRejectsStale(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, []uint64{5, 1, 6}, revs, "stale input queue revision must be ignored")
+}
+
+type failingFirstPayloadWriter struct {
+	*testResponseWriter
+	failOnce sync.Once
+	failErr  error
+}
+
+func (w *failingFirstPayloadWriter) SendStream(msg *leapmuxv1.InnerStreamMessage) error {
+	if len(msg.GetPayload()) > 0 {
+		var triggered bool
+		w.failOnce.Do(func() { triggered = true })
+		if triggered {
+			return w.failErr
+		}
+	}
+	return w.testResponseWriter.SendStream(msg)
+}
+
+func TestWatchWorkerPrivateEvents_SnapshotErrorSkipsBootstrapComplete(t *testing.T) {
+	t.Parallel()
+
+	svc, d, _ := setupTestService(t)
+	// Force SQLite read errors during buildPrivateEventsSnapshot.
+	require.NoError(t, svc.DB.Close())
+
+	w := newTestWriter()
+	payload, err := proto.Marshal(&leapmuxv1.WatchWorkerPrivateEventsRequest{
+		Domains: []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS},
+	})
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dispatchTestRequest(d, ctx, channel.LocalAgentCaller(svc.RegisteredBy()), &leapmuxv1.InnerRpcRequest{
+			Method:  leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure,
+			Payload: payload,
+		}, w)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		// Cancel if handler stayed open waiting for live events after swallowing DB error.
+		cancel()
+		<-done
+		t.Fatal("WatchWorkerPrivateEvents stayed open after SQLite snapshot failure instead of failing the stream")
+	}
+
+	frames := w.streamsSnapshot()
+	var sawError bool
+	for _, f := range frames {
+		if f.GetError() != nil {
+			sawError = true
+		}
+		if len(f.GetPayload()) > 0 {
+			var evt leapmuxv1.WorkerPrivateEvent
+			require.NoError(t, proto.Unmarshal(f.GetPayload(), &evt))
+			assert.Nil(t, evt.GetStateUpdate().GetBootstrapComplete(), "must not emit BootstrapComplete after snapshot failure")
+		}
+	}
+	assert.True(t, sawError, "must emit a stream error when snapshot fails")
+}
+
+func TestWatchWorkerPrivateEvents_NonOverflowSendErrorEmitsStreamError(t *testing.T) {
+	t.Parallel()
+
+	svc, d, _ := setupTestService(t)
+	base := newTestWriter()
+	w := &failingFirstPayloadWriter{
+		testResponseWriter: base,
+		failErr:            fmt.Errorf("frame rejected: oversized payload"),
+	}
+	payload, err := proto.Marshal(&leapmuxv1.WatchWorkerPrivateEventsRequest{
+		Domains: []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO},
+	})
+	require.NoError(t, err)
+	dispatchTestRequest(d, t.Context(), channel.LocalAgentCaller(svc.RegisteredBy()), &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure,
+		Payload: payload,
+	}, w)
+
+	frames := base.streamsSnapshot()
+	var sawError bool
+	for _, f := range frames {
+		if f.GetError() != nil {
+			sawError = true
+		}
+	}
+	assert.True(t, sawError, "non-overflow send error must emit a stream error frame instead of exiting silently")
+}
+
+type cancelOnBindWriter struct {
+	*testResponseWriter
+}
+
+func (w *cancelOnBindWriter) BindStream(ctrl channel.StreamController) (func(), bool) {
+	release, ok := w.testResponseWriter.BindStream(ctrl)
+	if ok && ctrl != nil {
+		// Cancel the stream-local context immediately while the parent context
+		// stays active, simulating a client-initiated cancellation mid-snapshot.
+		ctrl.OnCancel()
+	}
+	return release, ok
+}
+
+func TestWatchWorkerPrivateEvents_ClientCancelDoesNotEmitStreamError(t *testing.T) {
+	t.Parallel()
+
+	svc, d, _ := setupTestService(t)
+	base := newTestWriter()
+	w := &cancelOnBindWriter{testResponseWriter: base}
+	payload, err := proto.Marshal(&leapmuxv1.WatchWorkerPrivateEventsRequest{
+		Domains: []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS},
+	})
+	require.NoError(t, err)
+
+	dispatchTestRequest(d, t.Context(), channel.LocalAgentCaller(svc.RegisteredBy()), &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure,
+		Payload: payload,
+	}, w)
+
+	for _, f := range base.streamsSnapshot() {
+		assert.Nil(t, f.GetError(), "client-cancelled stream must not receive a spurious Unavailable error frame")
+	}
+}
+
+func TestWatchWorkerPrivateEvents_AttentionSnapshotErrorSkipsBootstrapComplete(t *testing.T) {
+	t.Parallel()
+
+	svc, d, _ := setupTestService(t)
+	// Seed one open agent so SnapshotTabAttention queries tab_attention instead
+	// of returning early on an empty ID list, then drop tab_attention.
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID:            "agent-att-err",
+		WorkingDir:    t.TempDir(),
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	_, err := svc.DB.ExecContext(t.Context(), `DROP TABLE tab_attention`)
+	require.NoError(t, err)
+
+	w := newTestWriter()
+	payload, err := proto.Marshal(&leapmuxv1.WatchWorkerPrivateEventsRequest{
+		Domains: []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION},
+	})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dispatchTestRequest(d, ctx, channel.LocalAgentCaller(svc.RegisteredBy()), &leapmuxv1.InnerRpcRequest{
+			Method:  leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure,
+			Payload: payload,
+		}, w)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		cancel()
+		<-done
+		t.Fatal("WatchWorkerPrivateEvents stayed open after tab_attention SQLite error instead of failing bootstrap")
+	}
+
+	var sawError bool
+	for _, f := range w.streamsSnapshot() {
+		if f.GetError() != nil {
+			sawError = true
+		}
+		if len(f.GetPayload()) > 0 {
+			var evt leapmuxv1.WorkerPrivateEvent
+			require.NoError(t, proto.Unmarshal(f.GetPayload(), &evt))
+			assert.Nil(t, evt.GetStateUpdate().GetBootstrapComplete(), "must not emit BootstrapComplete after attention read error")
+		}
+	}
+	assert.True(t, sawError, "must emit a stream error when tab_attention snapshot fails")
 }

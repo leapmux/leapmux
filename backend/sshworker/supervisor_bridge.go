@@ -583,6 +583,7 @@ func (s *Supervisor) runConnectAttempt(
 		LocalBinaryPath:    localBin,
 		OverrideBinaryPath: spec.OverrideBinaryPath,
 		BinaryProvider:     s.binaryProvider,
+		ForceRefresh:       opts.RefreshBinary,
 	}
 	onProgress := func(stage leapmuxv1.SshHostStage, detail string, percent int32) {
 		s.updateHostStage(spec, gen, stage, detail, percent, nil)
@@ -607,8 +608,19 @@ func (s *Supervisor) runConnectAttempt(
 	}
 
 	// 5. Up-front stale-registration check when a previously linked WorkerID is
-	// recorded on the host.
-	s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_REGISTERING, "Registering remote Worker", -1, nil)
+	// recorded on the host. Also refresh RemoteWorkerVersion when
+	// ensureRemoteBinaryOnSession replaced a stale PATH binary.
+	var updateRemoteVer func(st *leapmuxv1.SshHostStatus)
+	if remoteBin != probe.ExistingBinaryPath {
+		resolvedVer := ""
+		if strings.TrimSpace(spec.OverrideBinaryPath) == "" {
+			resolvedVer = cmp.Or(s.version, version.Value)
+		}
+		updateRemoteVer = func(st *leapmuxv1.SshHostStatus) {
+			st.RemoteWorkerVersion = resolvedVer
+		}
+	}
+	s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_REGISTERING, "Registering remote Worker", -1, updateRemoteVer)
 	resetStale := opts.ResetStaleRegistration
 	if !resetStale && spec.WorkerID != "" && s.callbacks != nil {
 		exists, checkErr := s.callbacks.CheckWorkerExists(ctx, spec.ID, spec.WorkerID)
@@ -645,6 +657,7 @@ func (s *Supervisor) runConnectAttempt(
 		RemoteDataDir:          cfg.GetRemoteDataDir(),
 		Ephemeral:              spec.EphemeralRunID != "",
 		EphemeralRunID:         spec.EphemeralRunID,
+		RestartWorker:          opts.RestartWorker,
 		ResetStaleRegistration: resetStale,
 		ExpectedResetWorkerID:  opts.ExpectedResetTarget.GetWorkerId(),
 		AwaitRegistrationAck:   s.callbacks != nil,
@@ -791,7 +804,7 @@ func (s *Supervisor) runConnectAttempt(
 			directErr      error
 		)
 		reportedWorkerID, directAwaiting, directErr = s.runDirectOnProcess(
-			ctx, spec, cfg, proc, br, env, usedKeys, keys,
+			ctx, spec, gen, cfg, proc, br, env, usedKeys, keys,
 		)
 		if directErr != nil {
 			return "", nil, directAwaiting, directErr
@@ -800,7 +813,11 @@ func (s *Supervisor) runConnectAttempt(
 
 	// 7. In bridge mode, wait for `worker_started` control event.
 	if live != nil {
-		s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_STARTING_WORKER, "Starting remote Worker", -1, nil)
+		if opts.RestartWorker {
+			s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_RESTARTING_WORKER, "Restarting remote Worker", -1, nil)
+		} else {
+			s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_STARTING_WORKER, "Starting remote Worker", -1, nil)
+		}
 		if _, err := awaitBridgeControlEvent(ctx, live, BridgeEventWorkerStarted, live.nextSeq); err != nil {
 			live.close(s.closeTimeoutFor(live.ephemeral))
 			return "", nil, nil, err
@@ -822,6 +839,7 @@ func (s *Supervisor) runConnectAttempt(
 func (s *Supervisor) runDirectOnProcess(
 	ctx context.Context,
 	spec HostSpec,
+	gen uint64,
 	cfg *leapmuxv1.SshHostConfig,
 	proc *BridgeProcess,
 	br *bufio.Reader,
@@ -919,6 +937,11 @@ func (s *Supervisor) runDirectOnProcess(
 		}
 
 		if awaitingAck {
+			if env.RestartWorker {
+				s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_RESTARTING_WORKER, "Restarting remote Worker", -1, nil)
+			} else {
+				s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_STARTING_WORKER, "Starting remote Worker", -1, nil)
+			}
 			cmdBytes, _ := json.Marshal(BridgeControlCommand{Command: BridgeCmdProceed})
 			if _, wErr := proc.Stdin.Write(append(cmdBytes, '\n')); wErr != nil {
 				return "", nil, ClassifyStderr(proc.Stderr(), wErr)

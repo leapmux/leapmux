@@ -643,7 +643,7 @@ func TestSshHostService_HubBridgeDialTakesStrictPrecedenceOverHubEndpoint(t *tes
 	assert.Zero(t, endpointAccepts.Load(), "HubEndpoint unix listener must accept 0 connections")
 }
 
-func sshPrivateSnapshot(ctx context.Context, svc *Service, owner userid.UserID, domains ...leapmuxv1.WorkerStateDomain) PrivateSnapshotResult {
+func sshPrivateSnapshot(ctx context.Context, svc *Service, owner userid.UserID, domains ...leapmuxv1.WorkerStateDomain) (PrivateSnapshotResult, error) {
 	caller := channel.LocalAgentCaller(owner)
 	var domMap map[leapmuxv1.WorkerStateDomain]bool
 	if len(domains) > 0 {
@@ -682,13 +682,16 @@ func TestSshHostService_PrivateEventsBootstrapAndPublishOrdering(t *testing.T) {
 
 		owner := userid.MustNew("user-1")
 		enabledSvc, _ := setupSshTestService(t, "https://hub.example.test", true, nil)
-		snap := sshPrivateSnapshot(context.Background(), enabledSvc, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS)
+		snap, err := sshPrivateSnapshot(context.Background(), enabledSvc, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS)
+		require.NoError(t, err)
 		require.Len(t, snap.Updates, 1)
 		require.NotNil(t, snap.Updates[0].GetSshHostsChanged(), "bootstrap must emit SshHostsChanged even when empty")
 		assert.Empty(t, snap.Updates[0].GetSshHostsChanged().GetHosts())
 
 		disabledSvc, _ := setupSshTestService(t, "https://hub.example.test", false, nil)
-		assert.Empty(t, sshPrivateSnapshot(context.Background(), disabledSvc, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS).Updates,
+		disabledSnap, err := sshPrivateSnapshot(context.Background(), disabledSvc, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS)
+		require.NoError(t, err)
+		assert.Empty(t, disabledSnap.Updates,
 			"bootstrap must omit SshHostsChanged when SSH supervision is disabled")
 	})
 
@@ -698,7 +701,9 @@ func TestSshHostService_PrivateEventsBootstrapAndPublishOrdering(t *testing.T) {
 		owner := userid.MustNew("user-1")
 		svc, _ := setupSshTestService(t, "https://hub.example.test", true, nil)
 		require.NoError(t, svc.DB.Close())
-		assert.Empty(t, sshPrivateSnapshot(context.Background(), svc, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS).Updates,
+		snap, err := sshPrivateSnapshot(context.Background(), svc, owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS)
+		require.Error(t, err)
+		assert.Empty(t, snap.Updates,
 			"DB read error must omit SshHostsChanged so client cache is not wiped")
 	})
 
@@ -728,7 +733,7 @@ func TestSshHostService_PrivateEventsBootstrapAndPublishOrdering(t *testing.T) {
 			var once sync.Once
 			opts := sshPrivateSubscribeOpts(owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS)
 			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, opts,
-				func(_ context.Context, u userid.UserID) PrivateSnapshotResult {
+				func(_ context.Context, u userid.UserID) (PrivateSnapshotResult, error) {
 					once.Do(func() { close(subReady) })
 					return svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
 				},
@@ -1535,10 +1540,10 @@ func TestSshHostService_AutoConnectRunsAsyncAndBatchesStartupPublishes(t *testin
 			var once sync.Once
 			opts := sshPrivateSubscribeOpts(owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS)
 			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, opts,
-				func(_ context.Context, u userid.UserID) PrivateSnapshotResult {
-					evts := svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
+				func(_ context.Context, u userid.UserID) (PrivateSnapshotResult, error) {
+					evts, err := svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
 					once.Do(func() { close(subReady) })
-					return evts
+					return evts, err
 				},
 				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					if sc := evt.GetStateUpdate().GetSshHostsChanged(); sc != nil {
@@ -1642,7 +1647,7 @@ func TestSshHostService_CacheAndPublishDeduplication(t *testing.T) {
 			var once sync.Once
 			opts := sshPrivateSubscribeOpts(owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS)
 			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, opts,
-				func(_ context.Context, u userid.UserID) PrivateSnapshotResult {
+				func(_ context.Context, u userid.UserID) (PrivateSnapshotResult, error) {
 					return svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
 				},
 				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
@@ -1752,10 +1757,10 @@ func TestSshHostService_CacheAndPublishDeduplication(t *testing.T) {
 			var once sync.Once
 			opts := sshPrivateSubscribeOpts(owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 			_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, opts,
-				func(_ context.Context, u userid.UserID) PrivateSnapshotResult {
-					evts := svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
+				func(_ context.Context, u userid.UserID) (PrivateSnapshotResult, error) {
+					evts, err := svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
 					once.Do(func() { close(subReady) })
-					return evts
+					return evts, err
 				},
 				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					subEvents <- evt
@@ -2439,10 +2444,10 @@ func TestSshHostService_ConnectForceReconnect(t *testing.T) {
 		var once sync.Once
 		opts := sshPrivateSubscribeOpts(owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, opts,
-			func(_ context.Context, u userid.UserID) PrivateSnapshotResult {
-				evts := svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
+			func(_ context.Context, u userid.UserID) (PrivateSnapshotResult, error) {
+				evts, err := svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
 				once.Do(func() { close(subReady) })
-				return evts
+				return evts, err
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				select {
@@ -3135,10 +3140,10 @@ func TestHandleUpdateSshHostConnectNowAdoptTestAndSelectiveParkInvalidation(t *t
 		var once sync.Once
 		opts := sshPrivateSubscribeOpts(owner, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, owner, opts,
-			func(_ context.Context, u userid.UserID) PrivateSnapshotResult {
-				evts := svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
+			func(_ context.Context, u userid.UserID) (PrivateSnapshotResult, error) {
+				evts, err := svc.buildPrivateEventsSnapshot(subCtx, channel.LocalAgentCaller(u), opts)
 				once.Do(func() { close(subReady) })
-				return evts
+				return evts, err
 			},
 			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				subEvents <- evt
@@ -3550,4 +3555,50 @@ func TestHandleDeleteSshHostForgetsHostCredentialsAndClearsParkedTests(t *testin
 		"deleted host's parked session must be cleared on DeleteSshHost")
 	assert.Equal(t, 1, svc.sshSupervisor.CancelParkedTestByConfigHash("user-1", svc.sshHubScopeURL(), sshworker.ParkedTestConfigHash(keepNorm)),
 		"unrelated host's parked session must remain untouched")
+}
+
+func TestHandleConnectSshHost_RestartValidation(t *testing.T) {
+	t.Parallel()
+
+	hubSrv := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	_, d := setupSshTestService(t, hubSrv.URL, true, nil)
+
+	createW := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceCreateSshHostProcedure, &leapmuxv1.CreateSshHostRequest{
+		Config: &leapmuxv1.SshHostConfig{Target: "restart-val.internal"},
+	})
+	require.Empty(t, createW.errors)
+	var createResp leapmuxv1.CreateSshHostResponse
+	require.NoError(t, proto.Unmarshal(createW.responses[0].GetPayload(), &createResp))
+	hostID := createResp.GetHost().GetId()
+
+	// Reject restart_worker without force_reconnect on ConnectSshHost.
+	noForce := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceConnectSshHostProcedure, &leapmuxv1.ConnectSshHostRequest{
+		Id:            hostID,
+		RestartWorker: true,
+	})
+	require.Len(t, noForce.errors, 1)
+	assert.Equal(t, int32(codes.InvalidArgument), noForce.errors[0].code)
+
+	// Reject refresh_binary without force_reconnect on ConnectSshHost.
+	noForceRefresh := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceConnectSshHostProcedure, &leapmuxv1.ConnectSshHostRequest{
+		Id:            hostID,
+		RefreshBinary: true,
+	})
+	require.Len(t, noForceRefresh.errors, 1)
+	assert.Equal(t, int32(codes.InvalidArgument), noForceRefresh.errors[0].code)
+
+	// Reject restart_worker combined with reset_stale_registration.
+	withReset := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceConnectSshHostProcedure, &leapmuxv1.ConnectSshHostRequest{
+		Id:             hostID,
+		ForceReconnect: true,
+		RestartWorker:  true,
+		Options: &leapmuxv1.SshConnectOptions{
+			ResetStaleRegistration: true,
+			RegistrationKey:        "key-1",
+		},
+	})
+	require.Len(t, withReset.errors, 1)
+	assert.Equal(t, int32(codes.InvalidArgument), withReset.errors[0].code)
 }

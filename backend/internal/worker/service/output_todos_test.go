@@ -1829,11 +1829,12 @@ func TestOutputTodos_AllMutationPathsPublishAgentStateLevel(t *testing.T) {
 		svc.Output.todos.Delete(agentID)
 		svc.Output.todos.Delete(secondAgentID)
 
-		snap := svc.buildPrivateEventsSnapshot(ctx, channel.LocalAgentCaller(userid.MustNew("user-1")), PrivateSubscribeOptions{
+		snap, err := svc.buildPrivateEventsSnapshot(ctx, channel.LocalAgentCaller(userid.MustNew("user-1")), PrivateSubscribeOptions{
 			Domains: map[leapmuxv1.WorkerStateDomain]bool{
 				leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS: true,
 			},
 		})
+		require.NoError(t, err)
 		byAgent := make(map[string]*leapmuxv1.AgentStateLevel)
 		for _, u := range snap.Updates {
 			if st := u.GetAgentState(); st != nil {

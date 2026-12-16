@@ -656,19 +656,26 @@ type LocalConnectOptions struct {
 	// ForceDirect overrides AUTO transport to DIRECT for this connect attempt
 	// without mutating the persisted transport_mode in ssh-hosts.json.
 	ForceDirect bool
+	// RestartWorker asks `_ssh-bridge` to gracefully stop and respawn the
+	// detached remote Worker with the resolved binary.
+	RestartWorker bool
+	// RefreshBinary skips the remote cached binary (and remote PATH under AUTO)
+	// to re-upload or re-download a fresh binary before launching.
+	RefreshBinary bool
 }
 
 // StartBridge connects host via a local sshworker.Supervisor and returns the
 // updated SshHost alongside a cleanup function that shuts down the supervisor.
-// If the host's linked Worker is already online on the Hub and forceBridge is
-// false, it reuses that Worker immediately without opening a duplicate bridge.
+// If the host's linked Worker is already online on the Hub and forceBridge,
+// RestartWorker, and RefreshBinary are false, it reuses that Worker
+// immediately without opening a duplicate bridge.
 func (m *LocalSshManager) StartBridge(ctx context.Context, opts LocalConnectOptions, forceBridge bool) (*leapmuxv1.SshHost, func() error, error) {
 	ownerID := m.ownerUserID(ctx)
 	host, err := m.Store.Upsert(m.Client.HubURL, ownerID, opts.Config)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !forceBridge && host.GetWorkerId() != "" {
+	if !forceBridge && !opts.RestartWorker && !opts.RefreshBinary && host.GetWorkerId() != "" {
 		online, checkErr := IsWorkerOnline(ctx, m.Client, host.GetWorkerId())
 		if checkErr == nil && online {
 			host.Status = &leapmuxv1.SshHostStatus{
@@ -769,6 +776,9 @@ func (m *LocalSshManager) StartBridge(ctx context.Context, opts LocalConnectOpti
 		TrustHostKey:               connectTrust,
 		ExpectedHostKeyFingerprint: connectFP,
 		WaitOnline:                 opts.WaitOnline,
+		ForceReconnect:             opts.RestartWorker || opts.RefreshBinary,
+		RestartWorker:              opts.RestartWorker,
+		RefreshBinary:              opts.RefreshBinary,
 	})
 	if err != nil {
 		_ = sup.Shutdown(context.Background())

@@ -569,4 +569,84 @@ describe('TauriRelayWebSocket', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(bridgeMocks.closeChannelRelay).toHaveBeenCalledTimes(1)
   })
+
+  it('closes with error and unclean close event when sendChannelMessage rejects', async () => {
+    bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
+    bridgeMocks.sendChannelMessage.mockRejectedValueOnce(new Error('ipc send broken'))
+    const socket = new TauriRelayWebSocket()
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
+
+    const errors: Event[] = []
+    const closes: CloseEvent[] = []
+    socket.onerror = ev => errors.push(ev)
+    socket.onclose = ev => closes.push(ev)
+
+    socket.send(new Uint8Array([1, 2, 3]))
+
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.CLOSED))
+    await vi.waitFor(() => expect(closes).toHaveLength(1))
+    expect(errors).toHaveLength(1)
+    expect(closes[0]).toMatchObject({
+      code: 1006,
+      reason: 'relay send failed',
+      wasClean: false,
+    })
+    await vi.waitFor(() => expect(bridgeMocks.closeChannelRelay).toHaveBeenCalledTimes(1))
+  })
+
+  it('does not emit a second close event when an in-flight send rejects after close', async () => {
+    bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
+    const pendingSend = deferred<void>()
+    bridgeMocks.sendChannelMessage.mockReturnValueOnce(pendingSend.promise)
+    const socket = new TauriRelayWebSocket()
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
+
+    const errors: Event[] = []
+    const closes: CloseEvent[] = []
+    socket.onerror = ev => errors.push(ev)
+    socket.onclose = ev => closes.push(ev)
+
+    socket.send(new Uint8Array([4, 5, 6]))
+    await vi.waitFor(() => expect(bridgeMocks.sendChannelMessage).toHaveBeenCalledOnce())
+
+    socket.close(1000, 'closed')
+    pendingSend.reject(new Error('send aborted after close'))
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect(errors).toHaveLength(0)
+    expect(closes).toHaveLength(1)
+    expect(closes[0]).toMatchObject({ code: 1000, reason: 'closed', wasClean: true })
+  })
+
+  it('preserves a queued native fatal close event that arrives right after sendChannelMessage rejects', async () => {
+    bridgeMocks.openChannelRelay.mockResolvedValueOnce(undefined)
+    bridgeMocks.sendChannelMessage.mockRejectedValueOnce(new Error('relay closed'))
+    const socket = new TauriRelayWebSocket()
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
+
+    const errors: Event[] = []
+    const closes: CloseEvent[] = []
+    socket.onerror = ev => errors.push(ev)
+    socket.onclose = ev => closes.push(ev)
+
+    socket.send(new Uint8Array([7, 8, 9]))
+    // Let the send rejection reach failSend, then deliver the sidecar's real fatal CloseEvent.
+    await new Promise(resolve => setTimeout(resolve, 0))
+    bridgeMocks.receivers[0]!.onMessage({
+      code: 1008,
+      reason: 'control_flood',
+      wasClean: false,
+    })
+
+    await vi.waitFor(() => expect(closes).toHaveLength(1))
+    await new Promise(resolve => setTimeout(resolve, 80))
+    expect(closes).toHaveLength(1)
+    expect(closes[0]).toMatchObject({
+      code: 1008,
+      reason: 'control_flood',
+      wasClean: false,
+    })
+    expect(errors).toHaveLength(0)
+    expect(bridgeMocks.closeChannelRelay).toHaveBeenCalledTimes(1)
+  })
 })

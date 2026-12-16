@@ -121,6 +121,12 @@ message ConnectSshHostRequest {
   // leaves the remote Worker running.
   bool force_reconnect = 3;
   SshRegistrationResetTarget expected_reset_target = 4;
+  // Gracefully stop the running detached remote Worker and respawn it with the
+  // resolved binary. Requires force_reconnect=true.
+  bool restart_worker = 5;
+  // Bypass the remote cached binary (and remote PATH under AUTO) to re-upload
+  // or re-download the remote binary. Requires force_reconnect=true.
+  bool refresh_binary = 6;
 }
 message ConnectSshHostResponse {
   SshHost host = 1;

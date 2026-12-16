@@ -16,7 +16,7 @@ import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions, WorkspaceStartAt } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
-import type { BranchRef } from '~/components/workspace/workspaceTabTree.model'
+import type { BranchRef, PendingReason } from '~/components/workspace/workspaceTabTree.model'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
@@ -77,6 +77,7 @@ import { isTabOnScreen } from '~/hooks/watchPlan'
 import { assertNever } from '~/lib/assertNever'
 import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
 import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
+import { compareWorkerBuild } from '~/lib/buildComparison'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
 import { formatErrorMessage } from '~/lib/errors'
@@ -93,7 +94,7 @@ import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/h
 import { sameKeys } from '~/lib/sameKeys'
 import { emitAccountStateChanged, emitUserSettingsPush } from '~/lib/sync/accountStateBus'
 import { generateId } from '~/lib/sync/id'
-import { printConsoleBanner } from '~/lib/systemInfo'
+import { getBackendBuildInfo, printConsoleBanner } from '~/lib/systemInfo'
 import { tabPayloadView } from '~/lib/tabPayload'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
 import { generateSlug } from '~/lib/wordSlugs'
@@ -3079,6 +3080,40 @@ export const AppShell: Component = () => {
     onAddTunnel: workerSection.openAddTunnel,
     onDeregisterWorker: workerSection.openWorkerSettings,
     onRenameWorker: workerSection.renameWorker,
+    onOpenVersionMismatch: workerSection.openVersionMismatchDetails,
+    resolvePendingReason: (workerId: string): PendingReason => {
+      const hubState = workerOnlineState(workerSection.workers(), workerId)
+      if (hubState === false)
+        return 'offline'
+      if (workerSection.workersLoaded() && hubState === undefined)
+        return 'unavailable'
+      const streamStatus = privateStreams.workerStreamStatus(workerId)
+      if (streamStatus === 'key_pin_rejected')
+        return 'key_pin_rejected'
+      if (compareWorkerBuild(workerSection.workerInfoFn(workerId), getBackendBuildInfo()).status === 'mismatch')
+        return 'version_mismatch'
+      if (streamStatus === 'stalled')
+        return 'stalled'
+      if (privateStreams.isWorkerStreamPersistentlyDisconnected(workerId) && !channelManager.fatalCloseInfo())
+        return 'disconnected'
+      return 'loading'
+    },
+    pendingActions: {
+      canUpdateSshWorker: workerSection.canUpdateSshWorker,
+      onUpdateWorker: workerSection.openWorkerRemediation,
+      onRetryStream: (workerId: string) => {
+        privateStreams.reconnectNow(workerId)
+      },
+      onVerifyWorkerKey: (workerId: string) => {
+        void channelManager.openChannelForKeyReview(workerId)
+          .then(() => {
+            privateStreams.reconnectNow(workerId)
+          })
+          .catch(() => {
+            // Rejection or review failure leaves the worker in key_pin_rejected state.
+          })
+      },
+    },
     onRegisterWorker: workerSection.openRegisterWorker,
     workerReconnect,
     sshHostActions: workerSection.sshHostActions,

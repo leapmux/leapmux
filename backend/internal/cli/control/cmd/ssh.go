@@ -152,6 +152,29 @@ func newSshCommand() *cobra.Command {
 		Run:      runSshReconnect,
 	})
 
+	updateCmd := cli.NewLeaf(cli.Leaf{
+		Use:     "update <host>",
+		Short:   "Update the remote LeapMux binary and restart the detached SSH Worker",
+		Mutates: true,
+		Args: map[string]string{
+			"host": "SSH host ID, unique ID prefix, display name, or target",
+		},
+		Examples: []cli.Example{
+			{Command: "leapmux ssh update gpu-box"},
+			{Comment: "Restart the remote Worker without re-downloading or re-uploading its binary.", Command: "leapmux ssh update gpu-box --restart-only"},
+			{Comment: "Upload a cross-compiled Linux binary directly in zero-gateway mode.", Command: "leapmux ssh update gpu-box --worker-binary ./leapmux-linux-amd64"},
+		},
+		Flags: func(fs *pflag.FlagSet) {
+			fs.Bool("restart-only", false, "restart the remote Worker daemon without refreshing its binary")
+			fs.String("worker-binary", "", "local Worker binary to upload (CLI local fallback only; rejected when routing through a gateway Worker)")
+			fs.Bool("trust-host-key", false, "trust an unknown host key on first contact (never bypasses a changed host key)")
+			fs.Bool("no-wait", false, "start updating asynchronously without waiting for the Worker to come online")
+			fs.Duration("timeout", defaultSshConnectTimeout, "maximum time to wait for binary refresh and Worker restart")
+		},
+		Complete: completeSshHostArg,
+		Run:      runSshUpdate,
+	})
+
 	removeCmd := cli.NewLeaf(cli.Leaf{
 		Use:         "remove <host>",
 		Aliases:     []string{"rm"},
@@ -251,6 +274,7 @@ func newSshCommand() *cobra.Command {
 		connectCmd,
 		disconnectCmd,
 		reconnectCmd,
+		updateCmd,
 		removeCmd,
 		testCmd,
 		configGroup,

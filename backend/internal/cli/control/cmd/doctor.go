@@ -1,12 +1,14 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -19,6 +21,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/sshworker"
@@ -141,7 +144,19 @@ func (r doctorReport) RenderText(w io.Writer) error {
 				return err
 			}
 			if wk.Status == "warn" && wk.Version != "" && wk.Version != r.CLIVersion {
-				if _, err := fmt.Fprintf(w, "         fix: upgrade worker or CLI so versions match (CLI is %s)\n", termsanitize.SingleLine(r.CLIVersion)); err != nil {
+				var sshFixTarget string
+				for _, host := range r.SshHosts {
+					if host.WorkerID != "" && host.WorkerID == wk.ID {
+						sshFixTarget = cmp.Or(host.Name, host.Target)
+						break
+					}
+				}
+				if sshFixTarget != "" {
+					quotedTarget := shellquote.ForOS(runtime.GOOS).Arg(termsanitize.SingleLine(sshFixTarget))
+					if _, err := fmt.Fprintf(w, "         fix: run \"leapmux ssh update %s\" to update and restart this SSH Worker (CLI is %s)\n", quotedTarget, termsanitize.SingleLine(r.CLIVersion)); err != nil {
+						return err
+					}
+				} else if _, err := fmt.Fprintf(w, "         fix: upgrade worker or CLI so versions match (CLI is %s)\n", termsanitize.SingleLine(r.CLIVersion)); err != nil {
 					return err
 				}
 			}
@@ -152,10 +167,7 @@ func (r doctorReport) RenderText(w io.Writer) error {
 			return err
 		}
 		for _, host := range r.SshHosts {
-			label := host.Name
-			if label == "" {
-				label = host.Target
-			}
+			label := cmp.Or(host.Name, host.Target)
 			tag := "[info]"
 			switch host.State {
 			case "connected":
@@ -567,7 +579,7 @@ func checkDoctorHubVersion(ctx context.Context, c control.Peer) doctorCheck {
 		}
 	}
 	hubBuild := version.FormatBuild(sysResp.GetBuild())
-	if hubBuild != "" && hubBuild != version.Format() {
+	if version.CompareBuilds(sysResp.GetBuild(), version.BuildInfoProto()) == version.BuildMismatch {
 		return doctorCheck{
 			Name:   "hub",
 			Status: "warn",
@@ -861,7 +873,7 @@ func probeDoctorWorkers(ctx context.Context, c control.Peer, workers []*leapmuxv
 			}
 			check.Name = infoResp.GetName()
 			check.Version = version.FormatBuild(infoResp.GetBuild())
-			if check.Version != "" && check.Version != version.Format() {
+			if version.CompareBuilds(infoResp.GetBuild(), version.BuildInfoProto()) == version.BuildMismatch {
 				check.Status = "warn"
 			}
 			if provOK {

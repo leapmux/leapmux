@@ -5345,3 +5345,69 @@ func TestSupervisorResetHostConfigPreservesMonotonicGeneration(t *testing.T) {
 	assert.Nil(t, sup2.hosts[spec2.ID].awaitingReg, "ResetHostConfig must clear and close awaitingReg")
 	sup2.mu.Unlock()
 }
+
+func TestSupervisorConnect_RestartWorkerWithoutForceReconnect_AndStageOrder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH shell helper test runs on Unix")
+	}
+	t.Parallel()
+
+	srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "worker_hosted_lifecycle", nil)
+	ctx := testutil.WallClockContext(t)
+	require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
+
+	var (
+		mu     sync.Mutex
+		stages []leapmuxv1.SshHostStage
+	)
+	sup, err := NewSupervisor(SupervisorConfig{
+		Runner:   runner,
+		Endpoint: endpoint,
+		Version:  "0.4.0",
+		OnStatusChange: func(_, _, _ string, st *leapmuxv1.SshHostStatus, _ int64) {
+			mu.Lock()
+			stages = append(stages, st.GetStage())
+			mu.Unlock()
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+	spec := HostSpec{ID: "host-restart", OwnerUserID: "usr-1", Config: cfg}
+	initial, err := sup.Connect(ctx, spec, ConnectOptions{RegistrationKey: "initial"})
+	require.NoError(t, err)
+	spec.WorkerID = initial.WorkerID
+	genBefore := initial.Status.GetGeneration()
+
+	mu.Lock()
+	stages = nil
+	mu.Unlock()
+
+	// Calling Connect with RestartWorker=true (without ForceReconnect=true) on
+	// an already-connected live bridge must not take the no-op fast path, and
+	// must emit RESTARTING_WORKER after REGISTERING rather than overwriting it
+	// with STARTING_WORKER.
+	res, err := sup.Connect(ctx, spec, ConnectOptions{RestartWorker: true})
+	require.NoError(t, err)
+	assert.Greater(t, res.Status.GetGeneration(), genBefore, "RestartWorker must reconnect even without ForceReconnect")
+
+	mu.Lock()
+	recorded := append([]leapmuxv1.SshHostStage(nil), stages...)
+	mu.Unlock()
+
+	regIdx := -1
+	restartIdx := -1
+	for i, st := range recorded {
+		if st == leapmuxv1.SshHostStage_SSH_HOST_STAGE_REGISTERING && regIdx == -1 {
+			regIdx = i
+		}
+		if st == leapmuxv1.SshHostStage_SSH_HOST_STAGE_RESTARTING_WORKER {
+			restartIdx = i
+		}
+		assert.NotEqual(t, leapmuxv1.SshHostStage_SSH_HOST_STAGE_STARTING_WORKER, st,
+			"RestartWorker bridge attempt must not overwrite RESTARTING_WORKER with STARTING_WORKER")
+	}
+	require.NotEqual(t, -1, regIdx, "expected REGISTERING stage in %v", recorded)
+	require.NotEqual(t, -1, restartIdx, "expected RESTARTING_WORKER stage in %v", recorded)
+	assert.Greater(t, restartIdx, regIdx, "RESTARTING_WORKER must occur after REGISTERING in %v", recorded)
+}

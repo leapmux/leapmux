@@ -11,6 +11,8 @@ import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
+import type { PendingPlaceActions } from '~/components/workspace/WorkspaceTabTree'
+import type { PendingReason } from '~/components/workspace/workspaceTabTree.model'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
@@ -117,6 +119,12 @@ export interface SidebarSharedOptionalProps {
   workerNameFn?: ((id: string) => string) | undefined
   /** Rename a Worker or SSH host inline from the Workers sidebar section. */
   onRenameWorker?: ((target: WorkerRenameTarget) => Promise<void>) | undefined
+  /** Open the standalone version mismatch details dialog for a Worker. */
+  onOpenVersionMismatch?: ((workerId: string) => void) | undefined
+  /** Diagnostic PendingPlace reason resolver for Workspaces sidebar tabs. */
+  resolvePendingReason?: ((workerId: string) => PendingReason) | undefined
+  /** Inline remediation callbacks for diagnostic PendingPlace rows. */
+  pendingActions?: PendingPlaceActions | undefined
 }
 
 /**

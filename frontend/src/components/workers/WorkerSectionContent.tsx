@@ -34,6 +34,7 @@ import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { SshErrorCode, SshHostStage, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { createTrustScopedConfirm } from '~/hooks/createTrustScopedConfirm'
 import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
+import { compareWorkerBuild } from '~/lib/buildComparison'
 import { formatErrorMessage } from '~/lib/errors'
 import { formatHostPort } from '~/lib/ipAddress'
 import {
@@ -43,6 +44,7 @@ import {
   managedSshHostKey,
   resolveGatewayName,
 } from '~/lib/sshGateways'
+import { getBackendBuildInfo } from '~/lib/systemInfo'
 import { cleanName } from '~/lib/validate'
 import { errorText, srOnly } from '~/styles/shared.css'
 import { isWorkerCollapsed, toggleWorkerCollapsed } from './collapsedWorkers'
@@ -75,6 +77,7 @@ export interface WorkerSectionContentProps {
   onDeregister: (worker: Worker) => void
   onRename?: ((target: WorkerRenameTarget) => Promise<void>) | undefined
   onRegisterWorker?: () => void
+  onOpenVersionMismatch?: ((workerId: string) => void) | undefined
   sshHostActions?: SshHostActions | undefined
 }
 
@@ -561,11 +564,70 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
     )
   }
 
+  function renderVersionMismatchLine(
+    workerId: string,
+    workerLabel: () => string,
+    linked: () => ManagedSshHost | undefined,
+  ) {
+    const sshEntry = () => {
+      const entry = linked()
+      return entry && props.sshHostActions?.onUpdateWorker && reconnect.gatewayAvailable(entry.gatewayWorkerId)
+        ? entry
+        : undefined
+    }
+    return (
+      <div class={styles.sshSubtitle} data-testid="worker-version-mismatch">
+        <ClippedText
+          class={`${styles.sshSubtitleText} ${styles.sshSubtitleWarning}`}
+          testId="worker-version-mismatch-text"
+          text={sshEntry()
+            ? `Update available (${workerLabel()})`
+            : `Version mismatch (${workerLabel()})`}
+        />
+        <Show
+          when={sshEntry()}
+          fallback={(
+            <Show when={props.onOpenVersionMismatch}>
+              {onOpen => (
+                <button
+                  type="button"
+                  class={`outline ${styles.sshInlineAction}`}
+                  data-testid="worker-mismatch-details"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onOpen()(workerId)
+                  }}
+                >
+                  Details
+                </button>
+              )}
+            </Show>
+          )}
+        >
+          {entry => (
+            <button
+              type="button"
+              class={`outline ${styles.sshInlineAction}`}
+              data-testid="worker-update-ssh"
+              onClick={(e) => {
+                e.stopPropagation()
+                props.sshHostActions?.onUpdateWorker?.(entry())
+              }}
+            >
+              Update
+            </button>
+          )}
+        </Show>
+      </div>
+    )
+  }
+
   function renderSshSubtitle(
     getEntry: () => ManagedSshHost,
     sshAction: () => WorkerRetryAction | undefined,
     menuTrigger: () => HTMLButtonElement | null,
     inlineRetry = sshAction,
+    mismatchWorker?: () => { workerId: string, workerLabel: string } | undefined,
   ) {
     const available = () => props.sshHostActions && reconnect.gatewayAvailable(getEntry().gatewayWorkerId)
     const inline = () => {
@@ -579,6 +641,15 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
       const canInteractiveSignIn = getCapabilities().sshInteractiveAuth && !entry.host.config?.nonInteractiveOnly && isLocalGatewayFor(entry.gatewayWorkerId)
       return formatSshSubtitle(entry.host, canInteractiveSignIn)
     })
+    const showMismatchInstead = () => {
+      const m = mismatchWorker?.()
+      if (!m)
+        return undefined
+      const host = getEntry().host
+      if (sshAction()?.busy || inline() || isSshInProgress(host) || isSshAuthRequired(host) || host.status?.state === SshHostState.ERROR)
+        return undefined
+      return m
+    }
     const toneClass = () => (info().tone === 'warning'
       ? styles.sshSubtitleWarning
       : info().tone === 'error'
@@ -586,57 +657,64 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
         : '')
     return (
       <>
-        <div
-          class={inline()
-            ? styles.retrySubtitle
-            : styles.sshSubtitle}
-          data-testid="ssh-host-subtitle"
+        <Show
+          when={showMismatchInstead()}
+          fallback={(
+            <div
+              class={inline()
+                ? styles.retrySubtitle
+                : styles.sshSubtitle}
+              data-testid="ssh-host-subtitle"
+            >
+              <span class={srOnly} role="status" aria-live="polite">
+                {sshAction()?.busy
+                  ? `Reconnecting SSH for ${sshHostDisplayName(getEntry().host)}`
+                  : ''}
+              </span>
+              <Show
+                when={inline()}
+                fallback={<ClippedText class={`${styles.sshSubtitleText} ${toneClass()}`} testId="ssh-host-stage" text={info().text} />}
+              >
+                {action => (
+                  <>
+                    <span class={`${styles.retryText} ${toneClass()}`} data-testid="ssh-host-stage">
+                      {action().statusText ?? info().text}
+                    </span>
+                    {renderRetryAction(action, () => sshHostDisplayName(getEntry().host), menuTrigger)}
+                  </>
+                )}
+              </Show>
+              <Show when={available() && info().showVerifyKey}>
+                <button
+                  type="button"
+                  class={`outline ${styles.sshInlineAction}`}
+                  data-testid="ssh-verify-key"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    props.sshHostActions?.onVerifyKey(getEntry())
+                  }}
+                >
+                  Verify key
+                </button>
+              </Show>
+              <Show when={available() && info().showSignIn}>
+                <button
+                  type="button"
+                  class={`outline ${styles.sshInlineAction}`}
+                  data-testid="ssh-sign-in"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    props.sshHostActions?.onConnect(getEntry())
+                  }}
+                >
+                  Sign in
+                </button>
+              </Show>
+            </div>
+          )}
         >
-          <span class={srOnly} role="status" aria-live="polite">
-            {sshAction()?.busy
-              ? `Reconnecting SSH for ${sshHostDisplayName(getEntry().host)}`
-              : ''}
-          </span>
-          <Show
-            when={inline()}
-            fallback={<ClippedText class={`${styles.sshSubtitleText} ${toneClass()}`} testId="ssh-host-stage" text={info().text} />}
-          >
-            {action => (
-              <>
-                <span class={`${styles.retryText} ${toneClass()}`} data-testid="ssh-host-stage">
-                  {action().statusText ?? info().text}
-                </span>
-                {renderRetryAction(action, () => sshHostDisplayName(getEntry().host), menuTrigger)}
-              </>
-            )}
-          </Show>
-          <Show when={available() && info().showVerifyKey}>
-            <button
-              type="button"
-              class={`outline ${styles.sshInlineAction}`}
-              data-testid="ssh-verify-key"
-              onClick={(e) => {
-                e.stopPropagation()
-                props.sshHostActions?.onVerifyKey(getEntry())
-              }}
-            >
-              Verify key
-            </button>
-          </Show>
-          <Show when={available() && info().showSignIn}>
-            <button
-              type="button"
-              class={`outline ${styles.sshInlineAction}`}
-              data-testid="ssh-sign-in"
-              onClick={(e) => {
-                e.stopPropagation()
-                props.sshHostActions?.onConnect(getEntry())
-              }}
-            >
-              Sign in
-            </button>
-          </Show>
-        </div>
+          {m => renderVersionMismatchLine(m().workerId, () => m().workerLabel, getEntry)}
+        </Show>
         <Show when={showGatewayLabel()}>
           <div class={styles.sshSubtitle} data-testid="ssh-host-gateway">
             <span class={styles.sshSubtitleText}>
@@ -781,6 +859,17 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               const ssh = linkedSsh()
               return ssh !== undefined && ssh.host.status?.state === SshHostState.ERROR && isSshHostKeyError(ssh.host)
             }
+            const buildComparison = createMemo(() =>
+              worker().online
+                ? compareWorkerBuild(props.workerInfo(workerId), getBackendBuildInfo())
+                : null,
+            )
+            const versionMismatch = () => {
+              const cmp = buildComparison()
+              return cmp && cmp.status === 'mismatch'
+                ? { workerId, workerLabel: cmp.workerLabel }
+                : undefined
+            }
             // The row element, for its right-click / long-press menu.
             const [rowEl, setRowEl] = createContextMenuAnchor()
             preserveRowFocus(rowEl, menuTrigger)
@@ -831,13 +920,15 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                              none`, so a hover on this dot never reaches it. The
                              accessible name carries the state instead. */
                           <StatusDot
-                            class={`${actionSlotResting} ${sshWarning()
+                            class={`${actionSlotResting} ${sshWarning() || versionMismatch()
                               ? styles.statusWarning
                               : statusClass[status()]}`}
                             label={sshWarning()
                               ? 'Host key verification required'
-                              : statusLabel[status()]}
-                            status={sshWarning()
+                              : versionMismatch()
+                                ? 'Version mismatch'
+                                : statusLabel[status()]}
+                            status={sshWarning() || versionMismatch()
                               ? 'warning'
                               : status()}
                           />
@@ -889,12 +980,19 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                 <Show
                   when={linkedSsh()}
                   fallback={(
-                    <Show when={workerAction()}>
+                    <Show
+                      when={workerAction()}
+                      fallback={(
+                        <Show when={versionMismatch()}>
+                          {m => renderVersionMismatchLine(m().workerId, () => m().workerLabel, () => undefined)}
+                        </Show>
+                      )}
+                    >
                       {action => renderRetryLine(action, () => workerName() || workerId, menuTrigger)}
                     </Show>
                   )}
                 >
-                  {entry => renderSshSubtitle(entry, sshAction, menuTrigger, inline)}
+                  {entry => renderSshSubtitle(entry, sshAction, menuTrigger, inline, versionMismatch)}
                 </Show>
                 <div class={`${shared.childrenWrapper} ${isExpanded(workerId)
                   ? shared.childrenWrapperExpanded

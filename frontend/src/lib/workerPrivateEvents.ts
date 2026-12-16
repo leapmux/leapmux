@@ -35,8 +35,10 @@ import type { TabPayloadView } from '~/lib/tabPayload'
 import type { TabStatusView } from '~/lib/tabStatus'
 import { channelManager } from '~/api/workerRpc'
 import { WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { createLogger } from '~/lib/logger'
 import { createExponentialBackoff, streamProvedHealthy } from '~/lib/retry'
+import { procedureOf } from '~/lib/rpcProcedure'
 import { laneClientId } from '~/lib/sync/clientId'
 import { tabPayloadView } from '~/lib/tabPayload'
 import { tabStatusView } from '~/lib/tabStatus'
@@ -84,6 +86,18 @@ export const WORKER_STREAM_RECONNECT_BACKOFF = {
   initialMs: 250,
   maxMs: 8000,
 } as const
+
+/**
+ * Maximum time to wait for `WorkerBootstrapComplete` after opening a private
+ * event stream before treating the stream as stalled and reconnecting.
+ */
+export const WORKER_BOOTSTRAP_TIMEOUT_MS = 15_000
+
+/**
+ * Timeout for the `WorkerSystemService.Ping` health probe run after a
+ * bootstrap timeout to decide whether the shared E2EE channel is wedged.
+ */
+export const WORKER_BOOTSTRAP_PING_TIMEOUT_MS = 3_000
 
 export interface OpenWorkerPrivateEventStreamOpts {
   onRetryWaitChange?: (waiting: boolean) => void
@@ -199,6 +213,23 @@ export interface OpenWorkerPrivateEventStreamOpts {
   onDisconnected?: () => void
   /** Opening the channel or stream failed before subscription started. */
   onConnectError?: (err: unknown) => void
+  /**
+   * Maximum time in milliseconds to wait for `WorkerBootstrapComplete` before
+   * cancelling the stalled stream and reconnecting. Defaults to
+   * {@link WORKER_BOOTSTRAP_TIMEOUT_MS}. Set `<= 0` to disable.
+   */
+  bootstrapTimeoutMs?: number
+  /**
+   * Maximum time in milliseconds to wait for the `WorkerSystemService.Ping`
+   * probe after a bootstrap timeout before closing the shared E2EE channel.
+   * Defaults to {@link WORKER_BOOTSTRAP_PING_TIMEOUT_MS}. Set `<= 0` to skip
+   * probing.
+   */
+  bootstrapPingTimeoutMs?: number
+  /** Fired when a stream fails to deliver `WorkerBootstrapComplete` within `bootstrapTimeoutMs`. */
+  onBootstrapTimeout?: () => void
+  /** Fired when the subscription loop exits permanently because `channelManager.fatalCloseInfo()` is set. */
+  onFatalExit?: () => void
 }
 
 /**
@@ -216,7 +247,15 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
   // Resolver for a pending reconnect wait, so teardown can wake the loop
   // immediately instead of letting it sit out the full backoff delay.
   let wakeReconnect: (() => void) | null = null
+  let bootstrapTimer: ReturnType<typeof setTimeout> | null = null
   let retryWaitVisible = false
+
+  function clearBootstrapTimer(): void {
+    if (bootstrapTimer !== null) {
+      clearTimeout(bootstrapTimer)
+      bootstrapTimer = null
+    }
+  }
 
   function setRetryWaitVisible(visible: boolean): void {
     if (retryWaitVisible === visible)
@@ -232,6 +271,62 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
     setRetryWaitVisible(false)
   }
 
+  let hasTimedOutBootstrap = false
+  let activeStalledCancel: (() => void) | null = null
+  let activeProbeAbort: AbortController | null = null
+  let retryImmediately = false
+
+  async function probeAndCloseIfUnhealthy(channelId: string): Promise<void> {
+    const pingTimeoutMs = opts.bootstrapPingTimeoutMs ?? WORKER_BOOTSTRAP_PING_TIMEOUT_MS
+    if (stopped || channelManager.fatalCloseInfo() || pingTimeoutMs <= 0)
+      return
+    const abort = new AbortController()
+    activeProbeAbort = abort
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      abort.abort()
+    }, pingTimeoutMs)
+    try {
+      await channelManager.call(
+        channelId,
+        procedureOf(WorkerSystemService.method.ping),
+        new Uint8Array(),
+        undefined,
+        abort.signal,
+      )
+    }
+    catch (err) {
+      // Close the shared channel only when ping actually failed or timed out —
+      // never when teardown or a manual reconnectNow aborted the probe.
+      if (!stopped && !channelManager.fatalCloseInfo() && (timedOut || !abort.signal.aborted)) {
+        log.warn('private event stream bootstrap ping probe failed; closing E2EE channel', {
+          workerId: opts.workerId,
+          channelId,
+          timedOut,
+          err,
+        })
+        await channelManager.closeChannel(channelId).catch(() => {})
+      }
+    }
+    finally {
+      clearTimeout(timer)
+      if (activeProbeAbort === abort)
+        activeProbeAbort = null
+    }
+  }
+
+  function invokeCallback(label: string, fn: (() => void) | undefined): void {
+    if (!fn)
+      return
+    try {
+      fn()
+    }
+    catch (err) {
+      log.warn(`the ${label} callback threw`, { workerId: opts.workerId, err })
+    }
+  }
+
   // Shared jittered backoff (matching useUserEvents / useWorkspaceConnection)
   // in place of the previous hand-rolled, jitter-free doubling closure.
   const reconnectBackoff = createExponentialBackoff<string>({ ...WORKER_STREAM_RECONNECT_BACKOFF })
@@ -243,13 +338,26 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
     finishReconnectWait()
   })
 
+  function stopResources(): void {
+    stopped = true
+    clearBootstrapTimer()
+    activeProbeAbort?.abort()
+    activeProbeAbort = null
+    unsubscribeFatalClose()
+    reconnectBackoff.cancelAll()
+  }
+
   const start = async () => {
     // eslint-disable-next-line no-unmodified-loop-condition
     while (!stopped && !channelManager.fatalCloseInfo()) {
       // Set once this attempt holds a stream. See `streamProvedHealthy`.
+      let activeChannelId: string | undefined
       let openedAt: number | undefined
+      let bootstrapCompleted = false
+      let bootstrapTimedOut = false
       try {
         const channelId = await channelManager.getOrOpenChannel(opts.workerId)
+        activeChannelId = channelId
         // Teardown may have run while we were awaiting the (genuinely async,
         // E2EE) channel open. At that instant currentClose was still null, so
         // the returned cleanup closed nothing -- bail before registering the
@@ -263,19 +371,30 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
         })
         currentClose = () => handle.cancel()
         openedAt = Date.now()
-        // Before the message listener: the bootstrap's first frame must find
-        // the caller's state already reset.
-        try {
-          opts.onSubscribed?.()
-        }
-        catch (err) {
-          log.warn('the subscribe callback threw', { workerId: opts.workerId, err })
-        }
+        const timeoutMs = opts.bootstrapTimeoutMs ?? WORKER_BOOTSTRAP_TIMEOUT_MS
 
         await new Promise<void>((resolve) => {
-          wakeStream = resolve
+          let settled = false
+          const finish = () => {
+            if (settled)
+              return
+            settled = true
+            activeStalledCancel = null
+            clearBootstrapTimer()
+            resolve()
+          }
+          const cancelActiveHandle = () => {
+            try {
+              handle.cancel()
+            }
+            catch { /* ignore */ }
+            finish()
+          }
+          if (hasTimedOutBootstrap)
+            activeStalledCancel = cancelActiveHandle
+          wakeStream = finish
           handle.onMessage((evt) => {
-            if (stopped || wakeStream !== resolve)
+            if (stopped || wakeStream !== finish)
               return
             // A frame that does not decode reaches onError below, so this try
             // holds for a throw from a callback alone. The stream stays healthy
@@ -290,6 +409,10 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                   const u = evt.payload.value.update
                   switch (u.case) {
                     case 'bootstrapComplete':
+                      bootstrapCompleted = true
+                      hasTimedOutBootstrap = false
+                      activeStalledCancel = null
+                      clearBootstrapTimer()
                       opts.onBootstrapComplete?.(u.value, meta)
                       break
                     case 'workerIdentity':
@@ -427,37 +550,60 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
               log.warn('a private event callback threw', { workerId: opts.workerId, err })
             }
           })
-          handle.onEnd(() => resolve())
+          handle.onEnd(() => finish())
           handle.onError((err) => {
             log.debug('private event stream error', { workerId: opts.workerId, err })
-            resolve()
+            finish()
           })
+          if (timeoutMs > 0) {
+            bootstrapTimer = setTimeout(() => {
+              bootstrapTimer = null
+              if (stopped || settled || bootstrapCompleted)
+                return
+              bootstrapTimedOut = true
+              hasTimedOutBootstrap = true
+              log.warn('private event stream bootstrap timed out; reconnecting', {
+                workerId: opts.workerId,
+                timeoutMs,
+              })
+              invokeCallback('bootstrap-timeout', opts.onBootstrapTimeout)
+              cancelActiveHandle()
+            }, timeoutMs)
+          }
+          // Attach handle listeners before notifying the caller so any
+          // synchronous close or error settles this attempt cleanly while still
+          // resetting caller state before async bootstrap frames arrive.
+          invokeCallback('subscribe', opts.onSubscribed)
         })
       }
       catch (err) {
         log.debug('failed to open private event stream; will retry', { workerId: opts.workerId, err })
         if (!stopped && openedAt === undefined) {
-          try {
-            opts.onConnectError?.(err)
-          }
-          catch (cbErr) {
-            log.warn('the connect-error callback threw', { workerId: opts.workerId, err: cbErr })
-          }
+          invokeCallback('connect-error', opts.onConnectError
+            ? () => opts.onConnectError?.(err)
+            : undefined)
         }
       }
+      clearBootstrapTimer()
+      activeStalledCancel = null
       wakeStream = null
       currentClose = null
-      if (!stopped && openedAt !== undefined) {
-        try {
-          opts.onDisconnected?.()
-        }
-        catch (err) {
-          log.warn('the disconnect callback threw', { workerId: opts.workerId, err })
-        }
-      }
+      if (!stopped && openedAt !== undefined)
+        invokeCallback('disconnect', opts.onDisconnected)
       if (stopped || channelManager.fatalCloseInfo())
-        return
-      if (streamProvedHealthy(openedAt))
+        break
+      if (bootstrapTimedOut && activeChannelId && !retryImmediately) {
+        await probeAndCloseIfUnhealthy(activeChannelId)
+        if (stopped || channelManager.fatalCloseInfo())
+          break
+      }
+      if (retryImmediately) {
+        retryImmediately = false
+        continue
+      }
+      // A stream that timed out waiting for WorkerBootstrapComplete never
+      // became healthy even when timeoutMs >= STREAM_HEALTHY_AFTER_MS.
+      if (!bootstrapTimedOut && streamProvedHealthy(openedAt))
         reconnectBackoff.reset(RECONNECT_KEY)
       await new Promise<void>((resolve) => {
         wakeReconnect = resolve
@@ -465,23 +611,44 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
         setRetryWaitVisible(true)
       })
     }
+    if (!stopped && channelManager.fatalCloseInfo()) {
+      stopResources()
+      invokeCallback('fatal-exit', opts.onFatalExit)
+    }
   }
 
   start().catch(err => log.warn('The private stream stopped.', { workerId: opts.workerId, err }))
 
   return {
     reconnectNow() {
-      if (stopped || !wakeReconnect || channelManager.fatalCloseInfo())
+      if (stopped || channelManager.fatalCloseInfo())
         return
-      reconnectBackoff.reset(RECONNECT_KEY)
-      finishReconnectWait()
+      if (wakeReconnect) {
+        reconnectBackoff.reset(RECONNECT_KEY)
+        finishReconnectWait()
+        return
+      }
+      if (activeProbeAbort) {
+        reconnectBackoff.reset(RECONNECT_KEY)
+        retryImmediately = true
+        const probe = activeProbeAbort
+        activeProbeAbort = null
+        probe.abort()
+        return
+      }
+      if (hasTimedOutBootstrap && activeStalledCancel) {
+        reconnectBackoff.reset(RECONNECT_KEY)
+        retryImmediately = true
+        const cancelStalled = activeStalledCancel
+        activeStalledCancel = null
+        cancelStalled()
+      }
     },
     close() {
       if (stopped)
         return
-      stopped = true
-      unsubscribeFatalClose()
-      reconnectBackoff.cancelAll()
+      stopResources()
+      activeStalledCancel = null
       wakeStream?.()
       wakeStream = null
       finishReconnectWait()

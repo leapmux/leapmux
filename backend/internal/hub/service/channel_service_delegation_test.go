@@ -324,11 +324,11 @@ func TestCloseChannel_DelegationRequiresSameBearerScope(t *testing.T) {
 	cookieChannelID := id.Generate()
 	otherDelegationChannelID := id.Generate()
 	scopedChannelID := id.Generate()
-	env.channelMgr.RegisterWithAuthInfo(cookieChannelID, workerID, userID, channelmgr.AuthInfo{}, nil)
-	env.channelMgr.RegisterWithAuthInfo(otherDelegationChannelID, workerID, userID, channelmgr.AuthInfo{
+	env.channelMgr.RegisterForWorkerConn(cookieChannelID, workerID, 0, userID, channelmgr.AuthInfo{}, nil)
+	env.channelMgr.RegisterForWorkerConn(otherDelegationChannelID, workerID, 0, userID, channelmgr.AuthInfo{
 		Credential: auth.DelegationCredential("other-token", "worker-mint"),
 	}, nil)
-	env.channelMgr.RegisterWithAuthInfo(scopedChannelID, workerID, userID, channelmgr.AuthInfo{
+	env.channelMgr.RegisterForWorkerConn(scopedChannelID, workerID, 0, userID, channelmgr.AuthInfo{
 		Credential: auth.DelegationCredential(tokenID, "worker-mint"),
 	}, nil)
 

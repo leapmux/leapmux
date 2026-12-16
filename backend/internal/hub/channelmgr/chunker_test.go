@@ -20,7 +20,7 @@ const (
 // ceiling is stricter than the hub default.
 func TestSetChannelMaxMessageSize_DerivesReassembledCeiling(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	const payload = 1 << 20 // 1 MiB — below the 16 MiB hub default
 	m.SetChannelMaxMessageSize("ch1", payload)
 
@@ -33,7 +33,7 @@ func TestSetChannelMaxMessageSize_DerivesReassembledCeiling(t *testing.T) {
 
 func TestSetChannelMaxMessageSize_SkipsEntryWhenEqualToDefault(t *testing.T) {
 	m := New(0)
-	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
+	m.RegisterForWorkerConn("ch1", "w1", 0, "u1", AuthInfo{}, nil)
 	// Negotiated payload equals the hub configured budget → reassembled
 	// ceiling matches the tracker default; no per-channel entry needed.
 	m.SetChannelMaxMessageSize("ch1", m.MaxMessageSize())

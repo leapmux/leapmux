@@ -556,17 +556,17 @@ func (s *WorkerConnectorService) registerGreetedConn(
 	worker *store.Worker,
 	hello *leapmuxv1.WorkerHello,
 	send func(context.Context, *leapmuxv1.ConnectResponse) error,
-) (conn *workermgr.Conn, pump *workermgr.SendPump, replaced bool, err error) {
+) (conn *workermgr.Conn, pump *workermgr.SendPump, replaced *workermgr.Conn, err error) {
 	credentialUnlock := s.credentialPublications.lock(worker.ID)
 	defer credentialUnlock()
 	credentialReadCtx, releaseCredentialRead := s.workerStoreContext(connCtx, workerCredentialReadTimeout, workerCredentialReadTimerTag)
 	current, err := s.store.Workers().GetByIDIncludeDeleted(credentialReadCtx, worker.ID)
 	releaseCredentialRead()
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("read worker before stream publication: %w", err)
+		return nil, nil, nil, fmt.Errorf("read worker before stream publication: %w", err)
 	}
 	if subtle.ConstantTimeCompare(current.AuthTokenHash, worker.AuthTokenHash) != 1 {
-		return nil, nil, false, errWorkerCredentialReplaced
+		return nil, nil, nil, errWorkerCredentialReplaced
 	}
 	owner := worker.RegisteredBy
 	unlock := s.identityDeliveries.lock(owner)
@@ -682,9 +682,10 @@ func (s *WorkerConnectorService) serveWorkerStream(reqCtx context.Context, worke
 	//  2. Drain writes every remaining frame while this handler still owns
 	//     the stream (write-after-finish proof).
 	//  3. Fence closes the queue and cancels Done.
-	//  4. closeWorkerChannels and the offline announcement only if we were
-	//     still the registered conn. A superseded conn leaves the worker
-	//     online under its replacement.
+	//  4. closeWorkerConnChannels closes channels bound to this conn (even when
+	//     superseded); the offline announcement runs only if we were still the
+	//     registered conn, so a superseded conn leaves the worker online under
+	//     its replacement.
 	// It is deferred right after Register succeeds, so a panic anywhere below
 	// still removes the conn: a conn left registered reads the worker online
 	// through a queue that nobody drains.
@@ -692,18 +693,16 @@ func (s *WorkerConnectorService) serveWorkerStream(reqCtx context.Context, worke
 		removed := s.workerMgr.Unregister(worker.ID, conn)
 		_ = pump.Drain()
 		conn.Fence()
+		s.closeWorkerConnChannels(worker.ID, conn.ConnID())
 		if removed {
-			s.closeWorkerChannels(worker.ID)
 			s.announceWorkersChanged(worker.RegisteredBy, 0)
 		}
 	}()
-	if replaced {
-		// A new worker process replaced an older connection. The old
-		// connection's Unregister will return false (it's no longer the
-		// current conn), so closeWorkerChannels won't run from its defer.
-		// We must close old channels now so the Frontend detects the
-		// disconnect and opens fresh channels to the new worker.
-		s.closeWorkerChannels(worker.ID)
+	if replaced != nil {
+		// A new worker process replaced an older connection. Close only the
+		// channels bound to the superseded connection so channels already
+		// opening on this replacement connection are neither blocked nor torn down.
+		s.closeWorkerConnChannels(worker.ID, replaced.ConnID())
 	}
 	// Always announce on both initial connect and socket replacement so
 	// connected clients receive a fresh WorkersDelta wake when a replacement
@@ -1117,7 +1116,8 @@ func (s *WorkerConnectorService) handleWorkspaceTabsSync(ctx context.Context, co
 	return nil
 }
 
-// closeWorkerChannels unregisters every channel a disconnected worker owned.
+// closeWorkerConnChannels unregisters channels owned by a disconnected worker
+// connection instance (or all channels for workerID when workerConnID == 0).
 //
 // Named for that one job rather than the general "cleanup" it used to promise:
 // with the DB work gone there is nothing else here, and a hook whose name
@@ -1130,10 +1130,10 @@ func (s *WorkerConnectorService) handleWorkspaceTabsSync(ctx context.Context, co
 // Keeping the skip meant a second teardown path that only ever ran at shutdown,
 // and an INFO line announcing it, usually after the relay disconnect had
 // already closed the very channels it claimed to be skipping.
-func (s *WorkerConnectorService) closeWorkerChannels(workerID string) {
-	// Close all channels associated with this worker.
+func (s *WorkerConnectorService) closeWorkerConnChannels(workerID string, workerConnID uint64) {
+	// Close channels associated with this worker connection instance.
 	if s.channelMgr != nil {
-		removed := s.channelMgr.UnregisterByWorker(workerID)
+		removed := s.channelMgr.UnregisterByWorkerConn(workerID, workerConnID)
 		if len(removed) > 0 {
 			slog.Info("closed channels for disconnected worker",
 				"worker_id", workerID,

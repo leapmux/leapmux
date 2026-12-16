@@ -428,12 +428,12 @@ func (svc *Service) publishSshHosts(ctx context.Context, owner userid.UserID) {
 }
 
 // snapshotSshHostsForPrivateEvents returns the bootstrap SshHostsChanged event
-// for WatchWorkerPrivateEvents when SshEnabled is true. Returns nil when SSH is
-// disabled or when SQLite read fails so a transient DB error never wipes client
-// state with an empty list.
-func (svc *Service) snapshotSshHostsForPrivateEvents(ctx context.Context, owner userid.UserID) []*leapmuxv1.WorkerStateUpdate {
+// for WatchWorkerPrivateEvents when SshEnabled is true. Returns (nil, nil) when
+// SSH is disabled and returns an error on SQLite read failure so
+// SnapshotAndSubscribe fails the stream instead of emitting an empty list.
+func (svc *Service) snapshotSshHostsForPrivateEvents(ctx context.Context, owner userid.UserID) ([]*leapmuxv1.WorkerStateUpdate, error) {
 	if !svc.SshEnabled || svc.Queries == nil {
-		return nil
+		return nil, nil
 	}
 	svc.sshPublishMu.Lock()
 	defer svc.sshPublishMu.Unlock()
@@ -442,9 +442,9 @@ func (svc *Service) snapshotSshHostsForPrivateEvents(ctx context.Context, owner 
 		if ctx.Err() == nil {
 			slog.Warn("failed to read ssh hosts for private-event bootstrap", "owner", owner, "error", err)
 		}
-		return nil
+		return nil, err
 	}
-	return []*leapmuxv1.WorkerStateUpdate{sshHostsChangedUpdate(hosts)}
+	return []*leapmuxv1.WorkerStateUpdate{sshHostsChangedUpdate(hosts)}, nil
 }
 
 func (svc *Service) loadCachedSshHosts(ctx context.Context, owner userid.UserID, hubScope string) ([]sshHostCacheEntry, error) {
@@ -909,7 +909,19 @@ func (svc *Service) handleConnectSshHost(ctx context.Context, caller channel.Cal
 		return
 	}
 	opts.ForceReconnect = req.GetForceReconnect()
+	opts.RestartWorker = req.GetRestartWorker()
+	opts.RefreshBinary = req.GetRefreshBinary()
 	target := req.GetExpectedResetTarget()
+	if opts.RestartWorker || opts.RefreshBinary {
+		if !opts.ForceReconnect {
+			sendInvalidArgument(sender, "restart_worker and refresh_binary require force_reconnect to be true")
+			return
+		}
+		if target != nil || opts.ResetStaleRegistration {
+			sendInvalidArgument(sender, "restart_worker and refresh_binary cannot be combined with a registration reset")
+			return
+		}
+	}
 	if opts.ResetStaleRegistration && (opts.ForceReconnect || opts.RequireResetConfirmation) || target != nil {
 		if !opts.ForceReconnect || !opts.ResetStaleRegistration || !opts.RequireResetConfirmation || !opts.Async ||
 			opts.TrustHostKey || opts.ExpectedHostKeyFingerprint != "" || target.GetConfig() == nil ||

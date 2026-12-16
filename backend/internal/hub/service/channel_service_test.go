@@ -235,7 +235,7 @@ func TestGetWorkerHandshakeParams(t *testing.T) {
 	conn := workermgrtest.NewConnWithHello(t, workerID, replacement, func(*leapmuxv1.ConnectResponse) error { return nil })
 	replaced, err := env.workerMgr.Register(conn)
 	require.NoError(t, err)
-	require.True(t, replaced)
+	require.NotNil(t, replaced)
 	env.requireHandshake(t, ctx, token, workerID, replacement)
 }
 
@@ -1283,7 +1283,7 @@ func TestCloseChannelsByBearer_DoesNotBlockOnWorkerSend(t *testing.T) {
 	requireWorkerConnectionRegistration(t, env.worker, conn)
 	t.Cleanup(func() { close(blocked) })
 
-	env.channels.RegisterWithAuthInfo("blocked-close", env.workerID, env.user.ID, channelmgr.AuthInfo{
+	env.channels.RegisterForWorkerConn("blocked-close", env.workerID, 0, env.user.ID, channelmgr.AuthInfo{
 		Credential: auth.APICredential("token-1"),
 	}, nil)
 	channelSvc := service.NewChannelService(env.store, env.worker, env.channels, env.pending, allowAllAuthFreshness{})
@@ -1333,10 +1333,10 @@ func TestCloseChannelsByUserRevocation_BlockedWorkerDoesNotStarveHealthyWorker(t
 	requireWorkerConnectionRegistration(t, env.worker, healthyConn)
 
 	for i := 0; i < 8; i++ {
-		env.channels.RegisterWithAuthInfo(id.Generate(), env.workerID, env.user.ID, channelmgr.AuthInfo{}, nil)
+		env.channels.RegisterForWorkerConn(id.Generate(), env.workerID, 0, env.user.ID, channelmgr.AuthInfo{}, nil)
 	}
 	healthyChannelID := id.Generate()
-	env.channels.RegisterWithAuthInfo(healthyChannelID, healthyWorkerID, env.user.ID, channelmgr.AuthInfo{}, nil)
+	env.channels.RegisterForWorkerConn(healthyChannelID, healthyWorkerID, 0, env.user.ID, channelmgr.AuthInfo{}, nil)
 	channelSvc := service.NewChannelService(env.store, env.worker, env.channels, env.pending, allowAllAuthFreshness{})
 
 	assert.Equal(t, 9, channelSvc.CloseChannelsByUserRevocation(env.user.ID, 1))
@@ -1372,7 +1372,7 @@ func TestCloseChannelsByUserRevocation_DoesNotBlockOnParkedWorkerWrites(t *testi
 			return nil
 		})
 		requireWorkerConnectionRegistration(t, env.worker, conn)
-		env.channels.RegisterWithAuthInfo(id.Generate(), workerID, env.user.ID, channelmgr.AuthInfo{}, nil)
+		env.channels.RegisterForWorkerConn(id.Generate(), workerID, 0, env.user.ID, channelmgr.AuthInfo{}, nil)
 	}
 	t.Cleanup(func() { close(blocked) })
 
@@ -1432,7 +1432,7 @@ func TestCloseChannel_Success(t *testing.T) {
 
 	// Register a channel in the channel manager.
 	channelID := id.Generate()
-	env.channelMgr.RegisterWithAuthInfo(channelID, workerID, adminUser.ID, channelmgr.AuthInfo{
+	env.channelMgr.RegisterForWorkerConn(channelID, workerID, 0, adminUser.ID, channelmgr.AuthInfo{
 		Credential: auth.SessionCredential(hubtestutil.SessionIDFromCookie(t, token)),
 	}, nil)
 
@@ -1460,7 +1460,7 @@ func TestCloseChannel_WrongUser(t *testing.T) {
 
 	// Register a channel owned by admin in channel manager.
 	channelID := id.Generate()
-	env.channelMgr.RegisterWithAuthInfo(channelID, workerID, adminUser.ID, channelmgr.AuthInfo{}, nil)
+	env.channelMgr.RegisterForWorkerConn(channelID, workerID, 0, adminUser.ID, channelmgr.AuthInfo{}, nil)
 
 	// Create a second user.
 	_, user2Token := env.createSecondUser(t)

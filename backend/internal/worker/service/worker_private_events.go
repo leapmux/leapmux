@@ -895,7 +895,7 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 	ctx context.Context,
 	owner userid.UserID,
 	opts PrivateSubscribeOptions,
-	snapshotFn func(context.Context, userid.UserID) PrivateSnapshotResult,
+	snapshotFn func(context.Context, userid.UserID) (PrivateSnapshotResult, error),
 	sendFn func(context.Context, *leapmuxv1.WorkerPrivateEvent) error,
 ) error {
 	if owner.IsZero() {
@@ -946,7 +946,11 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 
 	var snap PrivateSnapshotResult
 	if snapshotFn != nil {
-		snap = snapshotFn(ctx, owner)
+		var err error
+		snap, err = snapshotFn(ctx, owner)
+		if err != nil {
+			return err
+		}
 	}
 
 	for _, update := range snap.Updates {

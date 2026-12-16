@@ -35,7 +35,7 @@ func registerOwned(t *testing.T, m *Manager, workerID, owner string) (*Conn, boo
 	t.Helper()
 	conn, _ := newOwnedTestConn(t, workerID, owner, nil, nil)
 	replaced, err := m.Register(conn)
-	return conn, replaced, err
+	return conn, replaced != nil, err
 }
 
 // liveFor reads the per-account tally the cap is computed from. Reaching into

@@ -350,8 +350,10 @@ func TestWorkerStream_AnswersProbesWhileLastSeenWriteWaits(t *testing.T) {
 		}
 	}()
 	t.Cleanup(func() { _ = conn.CloseNow(); <-readDone })
+	workerConn := env.wMgr.ConnForTrustedPath(worker.ID)
+	require.NotNil(t, workerConn)
 	channelID := id.Generate()
-	require.True(t, env.channelMgr.RegisterWithAuthInfo(channelID, worker.ID, worker.RegisteredBy, channelmgr.AuthInfo{}, nil))
+	require.True(t, env.channelMgr.RegisterForWorkerConn(channelID, worker.ID, workerConn.ConnID(), worker.RegisteredBy, channelmgr.AuthInfo{}, nil))
 	probe := func() {
 		t.Helper()
 		select {
