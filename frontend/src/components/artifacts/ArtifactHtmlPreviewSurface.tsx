@@ -58,7 +58,13 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     untrack(() => props.onAnchorHandle)?.(handle)
   }
 
+  const disposeProjection = () => {
+    projection?.dispose()
+    projection = undefined
+  }
+
   onCleanup(() => {
+    disposeProjection()
     emitAnchorHandle(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
   })
 
@@ -72,9 +78,12 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     setImageUnavailable(false)
     setPhase('initializing')
     emitAnchorHandle(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
-    if (!props.visible || element === undefined)
+    if (!props.visible || element === undefined) {
+      disposeProjection()
       return
+    }
     if (bytes.length > MAX_ARTIFACT_MARKUP_BYTES) {
+      disposeProjection()
       resetDiagnostics([
         { reason: 'This document exceeds the HTML preview size limit. Open Source or download the original.' },
       ])
@@ -86,6 +95,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
       markup = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     }
     catch {
+      disposeProjection()
       resetDiagnostics([
         { reason: 'HTML preview requires UTF-8 text.' },
       ])
@@ -94,7 +104,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     }
     const shadow = element.shadowRoot ?? element.attachShadow({ mode: 'open' })
     function showTree(value: Tree) {
-      projection?.dispose()
+      disposeProjection()
       projection = mountArtifactHtmlProjection(
         shadow,
         value,
@@ -142,10 +152,13 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
         onFailure(problem) {
           batch(() => {
             const previous = tree()
-            if (previous)
+            if (previous) {
               showTree(previous)
-            else
+            }
+            else {
+              disposeProjection()
               emitAnchorHandle(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
+            }
             resetDiagnostics([problem])
             setPhase('stopped')
           })
@@ -153,6 +166,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
       })
     }
     catch {
+      disposeProjection()
       batch(() => {
         resetDiagnostics([
           { reason: 'The isolated preview is unavailable on this surface.' },
@@ -172,9 +186,6 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
       query?.removeEventListener('change', updateMotion)
       client?.dispose()
       client = undefined
-      projection?.dispose()
-      projection = undefined
-      emitAnchorHandle(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
     })
   })
 

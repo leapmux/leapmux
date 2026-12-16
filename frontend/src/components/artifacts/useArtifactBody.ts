@@ -22,6 +22,17 @@ function sameArtifactRead(
   )
 }
 
+function sameArtifactFamilyRead(
+  current: ArtifactReadRequest | undefined,
+  next: ArtifactReadRequest | undefined,
+): boolean {
+  const currentArtifactId = current?.source.ref?.artifactId
+  const nextArtifactId = next?.source.ref?.artifactId
+  return current !== undefined && next !== undefined
+    && current.worker === next.worker && current.form === next.form
+    && Boolean(currentArtifactId) && currentArtifactId === nextArtifactId
+}
+
 export function useArtifactBody(
   address: () => ArtifactAddress | undefined,
   workerId: () => string,
@@ -31,6 +42,7 @@ export function useArtifactBody(
     cache?: boolean | undefined
     active?: (() => boolean) | undefined
     keepLoaded?: boolean | undefined
+    keepPreviousOnSameArtifact?: boolean | undefined
   },
 ) {
   const [rawBody, setRawBody] = createSignal<ArtifactBody>()
@@ -71,6 +83,20 @@ export function useArtifactBody(
       : undefined
   })
 
+  const displayedBody = createMemo(() => {
+    const exact = body()
+    if (exact !== undefined)
+      return exact
+    if (opts?.keepPreviousOnSameArtifact !== true)
+      return undefined
+    const current = rawBody()
+    const loaded = loadedRead()
+    const read = selectedRead()
+    return current !== undefined && loaded !== undefined && read !== undefined && sameArtifactFamilyRead(loaded, read)
+      ? current
+      : undefined
+  })
+
   createEffect(() => {
     const read = selectedRead()
     const retryState = retryRequest()
@@ -81,6 +107,15 @@ export function useArtifactBody(
         setRawBody(undefined)
         setLoadedRead(undefined)
         setLoading(false)
+      })
+      return
+    }
+    const previousLoaded = untrack(loadedRead)
+    const previousBody = untrack(rawBody)
+    if (!skipCache && previousBody !== undefined && sameArtifactRead(previousLoaded, read)) {
+      batch(() => {
+        setLoading(false)
+        untrack(() => onBody?.(previousBody))
       })
       return
     }
@@ -97,9 +132,15 @@ export function useArtifactBody(
         return
       }
     }
+    const keepPrevious = opts?.keepPreviousOnSameArtifact === true
+      && !skipCache
+      && previousBody !== undefined
+      && sameArtifactFamilyRead(previousLoaded, read)
     batch(() => {
-      setRawBody(undefined)
-      setLoadedRead(undefined)
+      if (!keepPrevious) {
+        setRawBody(undefined)
+        setLoadedRead(undefined)
+      }
       setLoading(true)
     })
     const controller = new AbortController()
@@ -122,14 +163,19 @@ export function useArtifactBody(
       },
       (failure: unknown) => {
         if (!controller.signal.aborted) {
-          setError(failure)
-          setLoading(false)
+          batch(() => {
+            setRawBody(undefined)
+            setLoadedRead(undefined)
+            setError(failure)
+            setLoading(false)
+          })
         }
       },
     )
   })
   return {
     body,
+    displayedBody,
     error,
     loading,
     retry: () => {

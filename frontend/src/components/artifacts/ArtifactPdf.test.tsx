@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ArtifactPdf } from './ArtifactPdf'
-import { artifactViewState } from './artifactViewState'
+import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
 
 interface DeferredRender {
   pageNum: number
@@ -417,5 +417,50 @@ describe('ArtifactPdf', () => {
     const clamped = render(() => <ArtifactPdf bytes={rev1Bytes} title="Spec v1" visible view={rev1View} />)
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 3 / 3'))
     clamped.unmount()
+  })
+
+  it('keeps the toolbar and canvas mounted and preserves viewport state across in-place revision byte switches', async () => {
+    const familyView = artifactFamilyViewState('pdf-worker', 'pdf-family-1')
+    const [bytes, setBytes] = createSignal(new TextEncoder().encode('%PDF-1.7\nrev-1\n%%EOF\n'))
+    const view = render(() => <ArtifactPdf bytes={bytes()} title="Spec" visible view={familyView} />)
+
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'))
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
+
+    const canvas = screen.getByLabelText('Spec page 2')
+    await waitFor(() => expect(canvas.style.width).toBe('500px'))
+    const stage = canvas.parentElement!
+    stage.scrollTop = 190
+    stage.scrollLeft = 40
+    fireEvent.scroll(stage)
+
+    // Switch bytes in place while holding renders: toolbar and canvas must stay mounted with no loading flash.
+    pdfMockState.holdRenders = true
+    setBytes(new TextEncoder().encode('%PDF-1.7\nrev-2\n%%EOF\n'))
+    expect(screen.queryByText('Loading PDF preview…')).toBeNull()
+    expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3')
+    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+
+    await waitFor(() => expect(pdfMockState.deferredRenders.at(-1)?.pageNum).toBe(2))
+    pdfMockState.deferredRenders.at(-1)!.resolve()
+    expect(stage.scrollTop).toBe(190)
+    expect(stage.scrollLeft).toBe(40)
+
+    // Switching to a shorter PDF revision clamps pageNumber to the new page count.
+    pdfMockState.holdRenders = false
+    pdfMockState.numPages = 1
+    setBytes(new TextEncoder().encode('%PDF-1.7\nrev-3-short\n%%EOF\n'))
+    await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 1'))
+    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+
+    // Switching to a corrupt revision clears the toolbar and renders the error status.
+    pdfMockState.failWith = new Error('Corrupt PDF')
+    setBytes(new TextEncoder().encode('%PDF-1.7\nrev-4-bad\n%%EOF\n'))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('The PDF file could not be rendered.'))
+    expect(screen.queryByRole('toolbar', { name: 'PDF controls' })).toBeNull()
+
+    view.unmount()
   })
 })

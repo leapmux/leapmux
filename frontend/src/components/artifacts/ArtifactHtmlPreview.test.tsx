@@ -33,7 +33,9 @@ interface PreviewFrame {
 class PreviewWorker {
   static instances: PreviewWorker[] = []
   static holdPreparation = false
+  static holdInit = false
   port: MessagePort | undefined
+  finishInit?: () => void
   finishPreparation?: () => void
   requests: PreviewFrame[] = []
   inputRequests: PreviewFrame[] = []
@@ -48,13 +50,18 @@ class PreviewWorker {
     port.onmessage = ({ data }: MessageEvent<PreviewFrame>) => {
       this.requests.push(data)
       if (data.type === 'init') {
-        const tree = parseArtifactHtml(data.markup!)
-        port.postMessage({
-          ...data,
-          ...toPreviewTreePayload(tree),
-          type: 'tree',
-        })
-        port.postMessage({ ...data, type: 'done' })
+        const sendInit = () => {
+          const tree = parseArtifactHtml(data.markup!)
+          port.postMessage({
+            ...data,
+            ...toPreviewTreePayload(tree),
+            type: 'tree',
+          })
+          port.postMessage({ ...data, type: 'done' })
+        }
+        this.finishInit = sendInit
+        if (!PreviewWorker.holdInit)
+          sendInit()
       }
       else if (data.type === 'prepare') {
         this.finishPreparation = () => port.postMessage({ ...data, type: 'prepared' })
@@ -80,6 +87,7 @@ describe('ArtifactHtmlPreview', () => {
   afterEach(() => {
     PreviewWorker.instances = []
     PreviewWorker.holdPreparation = false
+    PreviewWorker.holdInit = false
     openExternalUrl.mockClear()
     isTauriAppMock.mockReturnValue(false)
     vi.unstubAllGlobals()
@@ -692,7 +700,6 @@ describe('ArtifactHtmlPreview', () => {
     expect(onReady).toHaveBeenCalled()
     view.unmount()
   })
-
   it('projects !important non-motion declarations and @media rules into the shadow stylesheet', async () => {
     vi.stubGlobal('Worker', PreviewWorker)
     const markup = `
@@ -790,5 +797,30 @@ describe('ArtifactHtmlPreview', () => {
     expect(previewRoot().textContent).toContain('transition: none !important')
     fireEvent.click(run)
     expect(previewRoot().textContent).not.toContain('transition: none !important')
+  })
+
+  it('keeps the previous shadow DOM mounted while the next HTML revision worker initializes', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const encoder = new TextEncoder()
+    const [bytes, setBytes] = createSignal(encoder.encode('<p id="rev">Revision one</p>'))
+    const view = render(() => <ArtifactHtmlPreviewSurface bytes={bytes()} visible />)
+
+    await waitFor(() => expect(previewRoot().textContent).toContain('Revision one'))
+
+    PreviewWorker.holdInit = true
+    setBytes(encoder.encode('<p id="rev">Revision two</p>'))
+    await waitFor(() => expect(PreviewWorker.instances[1]?.finishInit).toBeDefined())
+    // Previous shadow DOM stays mounted instead of blanking while worker 2 prepares the tree.
+    expect(previewRoot().textContent).toContain('Revision one')
+
+    PreviewWorker.instances[1]!.finishInit!()
+    await waitFor(() => expect(previewRoot().textContent).toContain('Revision two'))
+    expect(previewRoot().textContent).not.toContain('Revision one')
+
+    // Switching to invalid UTF-8 disposes the stale shadow DOM so old markup never remains under the diagnostic.
+    setBytes(new Uint8Array([0xFF, 0xFE]))
+    await screen.findByTestId('artifact-html-diagnostic')
+    expect(previewRoot().childNodes).toHaveLength(0)
+    view.unmount()
   })
 })

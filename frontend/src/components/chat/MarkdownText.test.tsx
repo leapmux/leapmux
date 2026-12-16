@@ -1696,6 +1696,59 @@ describe('MarkdownText rich segments (mermaid and carousel)', () => {
     expect(container.textContent).toContain('Chunk 2')
   })
 
+  it('keeps previous rendered DOM visible across non-prefix edits when keepPreviousWhileRendering is enabled', async () => {
+    const [text, setText] = createSignal('# Revision 1\n\nOriginal paragraph.')
+    let scope!: RenderReadinessScope
+
+    const { container } = render(() => {
+      scope = createRenderReadinessScope({ drawsOwnSkeleton: true })
+      return (
+        <MarkdownText
+          text={text()}
+          context={{
+            readiness: scope,
+            keepPreviousWhileRendering: true,
+          }}
+        />
+      )
+    })
+    await settleWorkerReplies()
+    expect(container.textContent).toContain('Original paragraph.')
+    expect(scope.measurable()).toBe(true)
+
+    const hold = holdMarkdownRenders()
+    setText('# Revision 2\n\nCompletely rewritten body.')
+
+    expect(container.querySelector('[data-testid="markdown-pending"]')).toBeNull()
+    expect(container.textContent).toContain('Original paragraph.')
+    expect(scope.pending()).toBe(false)
+    expect(scope.replacing()).toBe(true)
+    expect(scope.measurable()).toBe(false)
+
+    hold.release()
+    await settleWorkerReplies()
+    expect(container.textContent).toContain('Completely rewritten body.')
+    expect(scope.replacing()).toBe(false)
+    expect(scope.measurable()).toBe(true)
+
+    // Without keepPreviousWhileRendering, a non-prefix edit still shows the pending skeleton.
+    const [defaultText, setDefaultText] = createSignal('# First')
+    let defaultScope!: RenderReadinessScope
+    const defaultView = render(() => {
+      defaultScope = createRenderReadinessScope({ drawsOwnSkeleton: true })
+      return <MarkdownText text={defaultText()} context={{ readiness: defaultScope }} />
+    })
+    await settleWorkerReplies()
+    const defaultHold = holdMarkdownRenders()
+    setDefaultText('# Completely different')
+    expect(defaultView.container.querySelector('[data-testid="markdown-pending"]')).not.toBeNull()
+    expect(defaultScope.pending()).toBe(true)
+    expect(defaultScope.replacing()).toBe(false)
+    defaultHold.release()
+    await settleWorkerReplies()
+    defaultView.unmount()
+  })
+
   it('preserves failed local-image error text across streaming chunks, emits data-local-links-active on segments, respects nonInteractive, and keeps nested portal dialogs mounted across streaming updates', async () => {
     const readFileSpy = vi.spyOn(workerFile, 'readFile').mockRejectedValue(new Error('ENOENT'))
     const localCtx = makeLocalLinkContext()

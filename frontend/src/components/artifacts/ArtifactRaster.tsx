@@ -6,7 +6,7 @@ import ExternalLink from 'lucide-solid/icons/external-link'
 import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import { createEffect, createMemo, createUniqueId, onCleanup, Show } from 'solid-js'
-import { useRenderReadiness } from '~/components/chat/renderReadiness'
+import { useRenderReadiness, useReplacingReadiness } from '~/components/chat/renderReadiness'
 import { Icon } from '~/components/common/Icon'
 import { PanZoomViewport } from '~/components/common/PanZoomViewport'
 import * as panZoomStyles from '~/components/common/PanZoomViewport.css'
@@ -20,12 +20,18 @@ export function AnimationPlaybackLimit() {
   return <p role="status">Animation exceeds the playback limit.</p>
 }
 
+export interface ArtifactRasterView {
+  state: { rasterZoom: ZoomMode }
+  setState: (key: 'rasterZoom', value: ZoomMode) => void
+  playback: ReturnType<typeof createArtifactViewState>['playback']
+}
+
 export function ArtifactRaster(props: {
   source: InspectedArtifactRaster | undefined
   title: string
   visible: boolean
   inline?: boolean | undefined
-  view?: ReturnType<typeof createArtifactViewState> | undefined
+  view?: ArtifactRasterView | undefined
   openImage?: (() => void) | undefined
   readiness?: RenderReadiness | undefined
 }): JSX.Element {
@@ -58,8 +64,9 @@ export function ArtifactRaster(props: {
       posterOnly: source.animated && !playing(),
     }
   })
-  const { url, failed, setFailed } = useManagedImageUrl(imageRequest, { emptyFailed: visible })
+  const { url, loading, failed, setFailed } = useManagedImageUrl(imageRequest, { emptyFailed: visible })
   useRenderReadiness(() => ({ readiness: props.readiness }), () => visible() && !failed() && url() === undefined)
+  useReplacingReadiness(() => ({ readiness: props.readiness }), () => visible() && !failed() && url() !== undefined && loading())
   const zoom = () => view().state.rasterZoom
   const setZoom = (value: ZoomMode) => view().setState('rasterZoom', value)
 

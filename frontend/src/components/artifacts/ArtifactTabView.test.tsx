@@ -1,3 +1,4 @@
+import type { GetArtifactResponse } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -17,10 +18,13 @@ import {
 import * as clipboard from '~/lib/clipboard'
 import * as fileDownload from '~/lib/fileDownload'
 import * as systemInfo from '~/lib/systemInfo'
+import { deferred } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
-import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { clearArtifactBodyCache } from './artifactData'
 import { parseArtifactLinkHash } from './artifactLinks'
 import { ArtifactTabView } from './ArtifactTabView'
+import { peekArtifactFamilyViewState } from './artifactViewState'
 
 function singleFramePng() {
   const pngBytes = new Uint8Array(45)
@@ -47,6 +51,7 @@ function singleFramePng() {
 
 afterEach(() => {
   cleanup()
+  clearArtifactBodyCache()
   vi.restoreAllMocks()
 })
 
@@ -1681,18 +1686,19 @@ describe('ArtifactTabView', () => {
     await waitFor(() => expect(content.scrollTop).toBe(0))
   })
 
-  it('tracks scroll position independently per revision and defers fetches when address changes while hidden', async () => {
-    const revAddress = (revisionId: string) => create(ArtifactAddressSchema, {
-      ref: { artifactId: 'scroll-revs', revisionId },
+  it('shares scroll position across same-family revisions, resets for another artifact, and defers fetches when hidden', async () => {
+    const revAddress = (artifactId: string, revisionId: string) => create(ArtifactAddressSchema, {
+      ref: { artifactId, revisionId },
       source: {
         reference: { case: 'tabId', value: 'scroll-revs-viewer' },
       },
     })
-    const [address, setAddress] = createSignal(revAddress('rev-1'))
+    const [address, setAddress] = createSignal(revAddress('scroll-revs', 'rev-1'))
     const [visible, setVisible] = createSignal(true)
     const getArtifact = vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_, req) => {
+      const artId = req?.address?.ref?.artifactId ?? 'scroll-revs'
       const revId = req?.address?.ref?.revisionId ?? 'rev-1'
-      const bytes = new TextEncoder().encode(`# Body ${revId}\n\nParagraph ${revId}.`)
+      const bytes = new TextEncoder().encode(`# Body ${artId} ${revId}\n\nParagraph ${revId}.`)
       return create(GetArtifactResponseSchema, {
         view: {
           revision: {
@@ -1731,25 +1737,321 @@ describe('ArtifactTabView', () => {
     content.scrollTop = 260
     fireEvent.scroll(content)
 
-    // Switching to revision 2 resets scroll to top.
-    setAddress(revAddress('rev-2'))
+    // Switching to revision 2 of the same artifact preserves the current scroll offset.
+    setAddress(revAddress('scroll-revs', 'rev-2'))
     await screen.findByRole('heading', { name: 'Title rev-2' })
     await waitFor(() => expect(content).toHaveTextContent('Paragraph rev-2.'))
-    expect(content.scrollTop).toBe(0)
+    expect(content.scrollTop).toBe(260)
 
-    // Scroll revision 2, then hide and switch address while hidden -> must not fetch until visible.
+    // Scroll revision 2 to 120, hide, and switch address while hidden -> must not fetch until visible.
     content.scrollTop = 120
     fireEvent.scroll(content)
     const callsBeforeHide = getArtifact.mock.calls.length
     setVisible(false)
-    setAddress(revAddress('rev-1'))
+    setAddress(revAddress('scroll-revs', 'rev-1'))
     expect(getArtifact).toHaveBeenCalledTimes(callsBeforeHide)
 
-    // Showing again loads rev-1 and restores rev-1's scroll offset.
+    // Showing again serves cached rev-1 (zero extra RPCs) and restores the shared family scroll offset (120).
     setVisible(true)
     await screen.findByRole('heading', { name: 'Title rev-1' })
     await waitFor(() => expect(content).toHaveTextContent('Paragraph rev-1.'))
-    await waitFor(() => expect(content.scrollTop).toBe(260))
+    await waitFor(() => expect(content.scrollTop).toBe(120))
+    expect(getArtifact).toHaveBeenCalledTimes(callsBeforeHide)
+
+    // Switching to a different artifact family starts at top (0) without inheriting the previous family's scroll.
+    setAddress(revAddress('scroll-other', 'other-1'))
+    await screen.findByRole('heading', { name: 'Title other-1' })
+    await waitFor(() => expect(content).toHaveTextContent('Paragraph other-1.'))
+    expect(content.scrollTop).toBe(0)
+  })
+
+  it('keeps previous content, header controls, and scroll position stable without blinking during same-family revision switches', async () => {
+    const rev1Addr = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'smooth-doc', revisionId: 'rev-1' },
+      source: {
+        reference: { case: 'tabId', value: 'smooth-viewer' },
+      },
+    })
+    const rev2Addr = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'smooth-doc', revisionId: 'rev-2' },
+      source: {
+        reference: { case: 'tabId', value: 'smooth-viewer' },
+      },
+    })
+    const rev1Bytes = new TextEncoder().encode('# Architecture v1\n\nOriginal section content.')
+    const rev2Bytes = new TextEncoder().encode('# Architecture v2\n\nRewritten section content.')
+    const rev1 = create(ArtifactRevisionSchema, {
+      ref: rev1Addr.ref,
+      title: 'Architecture v1',
+      kind: ArtifactKind.MARKDOWN,
+      ordinal: 1n,
+      sourceSize: BigInt(rev1Bytes.length),
+    })
+    const rev2 = create(ArtifactRevisionSchema, {
+      ref: rev2Addr.ref,
+      title: 'Architecture v2',
+      kind: ArtifactKind.MARKDOWN,
+      ordinal: 2n,
+      sourceSize: BigInt(rev2Bytes.length),
+    })
+    const rev2Reply = deferred<GetArtifactResponse>()
+    const getArtifact = vi.spyOn(workerArtifact, 'getArtifact')
+      .mockResolvedValueOnce(create(GetArtifactResponseSchema, {
+        view: { revision: rev1, source: rev1Addr.source },
+        chunk: rev1Bytes,
+        totalSize: BigInt(rev1Bytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+      }))
+      .mockReturnValueOnce(rev2Reply.promise)
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: rev2, source: rev2Addr.source },
+        { revision: rev1, source: rev1Addr.source },
+      ],
+    }))
+
+    const [address, setAddress] = createSignal(rev1Addr)
+    render(() => (
+      <ArtifactTabView
+        workerId="smooth-worker"
+        workspaceId="workspace"
+        address={address()}
+        visible
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await screen.findByRole('heading', { level: 2, name: 'Architecture v1' })
+    const content = screen.getByTestId('artifact-tab-content')
+    await waitFor(() => expect(content).toHaveTextContent('Original section content.'))
+    await screen.findByText('Version 1', { selector: 'summary' })
+
+    content.scrollTop = 310
+    fireEvent.scroll(content)
+
+    // Switch to rev-2 while the RPC is still pending:
+    // - No "Loading revision…" placeholder replaces the body
+    // - Previous content stays mounted and scrollTop stays at 310
+    // - Header updates to Version 2 metadata from revision history without dropping controls
+    // - Byte-scoped actions disable while loading
+    setAddress(rev2Addr)
+    expect(screen.queryByText('Loading revision…')).toBeNull()
+    expect(content).toHaveTextContent('Original section content.')
+    expect(content).toHaveAttribute('aria-busy', 'true')
+    expect(content.scrollTop).toBe(310)
+    expect(screen.getByRole('heading', { level: 2, name: 'Architecture v2' })).toBeVisible()
+    expect(screen.getByText('Version 2', { selector: 'summary' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Download original' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save as revision' })).toBeDisabled()
+
+    // Hold Markdown worker replies as rev-2 bytes arrive:
+    // - No Markdown skeleton flashes; rev-1 DOM stays visible until rev-2 finishes rendering
+    const holdMd = holdWorkerReplies('lib/markdownWorker.ts')
+    try {
+      rev2Reply.resolve(create(GetArtifactResponseSchema, {
+        view: { revision: rev2, source: rev2Addr.source },
+        chunk: rev2Bytes,
+        totalSize: BigInt(rev2Bytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+      }))
+      await waitFor(() => expect(content).not.toHaveAttribute('aria-busy'))
+      expect(screen.queryByTestId('markdown-pending')).toBeNull()
+      expect(content).toHaveTextContent('Original section content.')
+      expect(content.scrollTop).toBe(310)
+      expect(screen.getByRole('button', { name: 'Download original' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Save as revision' })).toBeEnabled()
+
+      holdMd.release()
+      await settleWorkerReplies()
+    }
+    finally {
+      holdMd.release()
+    }
+
+    await waitFor(() => expect(content).toHaveTextContent('Rewritten section content.'))
+    expect(content.scrollTop).toBe(310)
+
+    // Scroll to 480 in rev-2, then switch back to rev-1:
+    // - Served synchronously from cache (zero new RPCs)
+    // - Keeps shared scroll position at 480 with no loading blink
+    content.scrollTop = 480
+    fireEvent.scroll(content)
+    setAddress(rev1Addr)
+    expect(screen.queryByText('Loading revision…')).toBeNull()
+    await waitFor(() => expect(content).toHaveTextContent('Original section content.'))
+    expect(content.scrollTop).toBe(480)
+    expect(getArtifact).toHaveBeenCalledTimes(2)
+
+    // Programmatic scrollTop (without a scroll event) before switching revisions is also captured and preserved.
+    content.scrollTop = 355
+    setAddress(rev2Addr)
+    await waitFor(() => expect(content).toHaveTextContent('Rewritten section content.'))
+    expect(content.scrollTop).toBe(355)
+  })
+
+  it('keeps source text mounted, disables Copy source while loading, and preserves source scroll across revisions', async () => {
+    const rev1Addr = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'src-doc', revisionId: 'src-1' },
+      source: {
+        reference: { case: 'tabId', value: 'src-viewer' },
+      },
+    })
+    const rev2Addr = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'src-doc', revisionId: 'src-2' },
+      source: {
+        reference: { case: 'tabId', value: 'src-viewer' },
+      },
+    })
+    const rev1Bytes = new TextEncoder().encode('# Source v1\nline 1\n')
+    const rev2Bytes = new TextEncoder().encode('# Source v2\nline 2\n')
+    const rev1 = create(ArtifactRevisionSchema, {
+      ref: rev1Addr.ref,
+      title: 'Source doc',
+      kind: ArtifactKind.MARKDOWN,
+      ordinal: 1n,
+      sourceSize: BigInt(rev1Bytes.length),
+    })
+    const rev2 = create(ArtifactRevisionSchema, {
+      ref: rev2Addr.ref,
+      title: 'Source doc',
+      kind: ArtifactKind.MARKDOWN,
+      ordinal: 2n,
+      sourceSize: BigInt(rev2Bytes.length),
+    })
+    const rev2Reply = deferred<GetArtifactResponse>()
+    vi.spyOn(workerArtifact, 'getArtifact')
+      .mockResolvedValueOnce(create(GetArtifactResponseSchema, {
+        view: { revision: rev1, source: rev1Addr.source },
+        chunk: rev1Bytes,
+        totalSize: BigInt(rev1Bytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+      }))
+      .mockReturnValueOnce(rev2Reply.promise)
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: rev2, source: rev2Addr.source },
+        { revision: rev1, source: rev1Addr.source },
+      ],
+    }))
+    const copySpy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
+
+    const [address, setAddress] = createSignal(rev1Addr)
+    render(() => (
+      <ArtifactTabView
+        workerId="src-worker"
+        workspaceId="workspace"
+        address={address()}
+        visible
+        viewMode="source"
+        onRevision={vi.fn()}
+      />
+    ))
+
+    const content = screen.getByTestId('artifact-tab-content')
+    await waitFor(() => expect(content.querySelector('pre')).toHaveTextContent('# Source v1'))
+    const copyBtn = () => screen.getByRole('button', { name: 'Copy source' })
+    expect(copyBtn()).toBeEnabled()
+
+    content.scrollTop = 140
+    fireEvent.scroll(content)
+
+    setAddress(rev2Addr)
+    expect(screen.queryByText('Loading revision…')).toBeNull()
+    expect(content.querySelector('pre')).toHaveTextContent('# Source v1')
+    expect(content.scrollTop).toBe(140)
+    expect(copyBtn()).toBeDisabled()
+
+    rev2Reply.resolve(create(GetArtifactResponseSchema, {
+      view: { revision: rev2, source: rev2Addr.source },
+      chunk: rev2Bytes,
+      totalSize: BigInt(rev2Bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    await waitFor(() => expect(content.querySelector('pre')).toHaveTextContent('# Source v2'))
+    expect(content.scrollTop).toBe(140)
+    expect(copyBtn()).toBeEnabled()
+    fireEvent.click(copyBtn())
+    await waitFor(() => expect(copySpy).toHaveBeenCalledExactlyOnceWith('# Source v2\nline 2\n'))
+  })
+
+  it('shares raster zoom across same-family image revisions in ArtifactTabView', async () => {
+    vi.spyOn(URL, 'createObjectURL')
+      .mockReturnValueOnce('blob:img-rev-1')
+      .mockReturnValueOnce('blob:img-rev-2')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const png1 = singleFramePng()
+    const png2 = singleFramePng()
+    const rev1Addr = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'zoom-img', revisionId: 'img-1' },
+      source: {
+        reference: { case: 'tabId', value: 'img-viewer' },
+      },
+    })
+    const rev2Addr = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'zoom-img', revisionId: 'img-2' },
+      source: {
+        reference: { case: 'tabId', value: 'img-viewer' },
+      },
+    })
+    const rev1 = create(ArtifactRevisionSchema, {
+      ref: rev1Addr.ref,
+      title: 'Screenshot v1',
+      kind: ArtifactKind.IMAGE,
+      mediaType: 'image/png',
+      ordinal: 1n,
+      sourceSize: BigInt(png1.length),
+    })
+    const rev2 = create(ArtifactRevisionSchema, {
+      ref: rev2Addr.ref,
+      title: 'Screenshot v2',
+      kind: ArtifactKind.IMAGE,
+      mediaType: 'image/png',
+      ordinal: 2n,
+      sourceSize: BigInt(png2.length),
+    })
+    vi.spyOn(workerArtifact, 'getArtifact')
+      .mockResolvedValueOnce(create(GetArtifactResponseSchema, {
+        view: { revision: rev1, source: rev1Addr.source },
+        chunk: png1,
+        totalSize: BigInt(png1.length),
+        representation: ArtifactRepresentation.SOURCE,
+      }))
+      .mockResolvedValueOnce(create(GetArtifactResponseSchema, {
+        view: { revision: rev2, source: rev2Addr.source },
+        chunk: png2,
+        totalSize: BigInt(png2.length),
+        representation: ArtifactRepresentation.SOURCE,
+      }))
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: rev2, source: rev2Addr.source },
+        { revision: rev1, source: rev1Addr.source },
+      ],
+    }))
+
+    const [address, setAddress] = createSignal(rev1Addr)
+    render(() => (
+      <ArtifactTabView
+        workerId="img-zoom-worker"
+        workspaceId="workspace"
+        address={address()}
+        visible
+        onRevision={vi.fn()}
+      />
+    ))
+
+    expect(await screen.findByRole('img', { name: 'Screenshot v1' })).toHaveAttribute('src', 'blob:img-rev-1')
+    const stageBefore = document.querySelector('[data-panzoom-stage]')
+    expect(stageBefore).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Actual size (100%)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    const zoomed = peekArtifactFamilyViewState('img-zoom-worker', 'zoom-img')?.state.rasterZoom
+    expect(typeof zoomed).toBe('number')
+
+    setAddress(rev2Addr)
+    expect(await screen.findByRole('img', { name: 'Screenshot v2' })).toHaveAttribute('src', 'blob:img-rev-2')
+    expect(document.querySelector('[data-panzoom-stage]')).toBe(stageBefore)
+    expect(peekArtifactFamilyViewState('img-zoom-worker', 'zoom-img')?.state.rasterZoom).toBe(zoomed)
   })
 
   it('keeps scroll offsets independent across Preview and Source views and captures programmatic scroll before hiding', async () => {

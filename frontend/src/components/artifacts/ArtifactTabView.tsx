@@ -52,7 +52,7 @@ import {
   artifactSource,
 } from './artifacts.css'
 import { ArtifactVersionMenu } from './ArtifactVersionMenu'
-import { artifactViewState, peekArtifactViewState } from './artifactViewState'
+import { artifactFamilyViewState, artifactViewState, peekArtifactFamilyViewState } from './artifactViewState'
 import { useArtifactBody } from './useArtifactBody'
 import { useArtifactRevisions } from './useArtifactRevisions'
 
@@ -104,39 +104,31 @@ export function ArtifactTabView(props: {
       ? entry
       : undefined
   }
-  const revision = () => currentKnown()?.revision
-  const origin = () => currentKnown()?.origin
-  const hydratedFamily = createMemo(() => {
+  const familyKnown = () => {
     const entry = known()
     const artifactId = props.address.ref?.artifactId
-    return Boolean(entry && artifactId && entry.workerId === props.workerId && entry.revision.ref?.artifactId === artifactId)
-  })
+    if (!entry || !artifactId)
+      return undefined
+    return entry.workerId === props.workerId && entry.revision.ref?.artifactId === artifactId
+      ? entry
+      : undefined
+  }
+  const hydratedFamily = createMemo(() => Boolean(familyKnown()))
   const revisions = useArtifactRevisions({
     workerId: () => props.workerId,
     address: () => props.address,
     active: () => props.visible && hydratedFamily(),
   })
-  const browserProvenance = () => {
-    const prov = revision()?.provenance?.source
-    return prov?.case === 'browser'
-      ? prov.value
-      : undefined
-  }
-  const linkOrigin = () => browserLinkOrigin()
-  const quoteDestination = () => props.visible && !props.workspaceArchived
-    ? props.selectionDestination?.(origin()?.agentId || undefined)
-    : undefined
-  const kind = () => revision()?.kind
-  const supportsSource = (value: ArtifactKind | undefined) => value !== undefined
-    && value !== ArtifactKind.BINARY
-    && value !== ArtifactKind.IMAGE
-    && value !== ArtifactKind.PDF
-  const supportsCompare = () => (kind() === ArtifactKind.IMAGE || kind() === ArtifactKind.SVG)
-    && revisions.versions().length >= 2
+  const listedCurrent = createMemo(() => {
+    const revisionId = props.address.ref?.revisionId
+    if (!revisionId)
+      return undefined
+    return revisions.versions().find(item => item.revision?.ref?.revisionId === revisionId)
+  })
   const representation = createMemo(() => requestedView() === 'source'
     ? ArtifactRepresentation.SOURCE
     : ArtifactRepresentation.PREVIEW)
-  const { body, error, retry } = useArtifactBody(
+  const { body, displayedBody, error, loading, retry } = useArtifactBody(
     () => props.address,
     () => props.workerId,
     representation,
@@ -154,12 +146,40 @@ export function ArtifactTabView(props: {
       })
     },
     {
+      cache: true,
       active: () => props.visible,
       keepLoaded: true,
+      keepPreviousOnSameArtifact: true,
     },
   )
+  const loadedRevision = () => currentKnown()?.revision
+  const revision = () => currentKnown()?.revision
+    ?? (error() === undefined
+      ? (listedCurrent()?.revision ?? familyKnown()?.revision)
+      : undefined)
+  const origin = () => currentKnown()?.origin
+    ?? (error() === undefined
+      ? (listedCurrent()?.origin ?? familyKnown()?.origin)
+      : undefined)
+  const browserProvenance = () => {
+    const prov = revision()?.provenance?.source
+    return prov?.case === 'browser'
+      ? prov.value
+      : undefined
+  }
+  const linkOrigin = () => browserLinkOrigin()
+  const quoteDestination = () => props.visible && !props.workspaceArchived
+    ? props.selectionDestination?.(origin()?.agentId || undefined)
+    : undefined
+  const kind = () => revision()?.kind
+  const supportsSource = (value: ArtifactKind | undefined) => value !== undefined
+    && value !== ArtifactKind.BINARY
+    && value !== ArtifactKind.IMAGE
+    && value !== ArtifactKind.PDF
+  const supportsCompare = () => (kind() === ArtifactKind.IMAGE || kind() === ArtifactKind.SVG)
+    && revisions.versions().length >= 2
   const document = createMemo(() => {
-    const loaded = body()
+    const loaded = displayedBody()
     if (loaded === undefined)
       return undefined
     // A Source request for a non-text revision displays Preview from the same
@@ -171,19 +191,22 @@ export function ArtifactTabView(props: {
     }
     return undefined
   })
-  const dataAvailability = createMemo<{ workerId: string, revisionId: string, available: boolean } | undefined>((previous) => {
+  const dataAvailability = createMemo<{ workerId: string, artifactId: string, revisionId: string, available: boolean } | undefined>((previous) => {
     const workerId = props.workerId
+    const artifactId = props.address.ref?.artifactId ?? ''
     const revisionId = props.address.ref?.revisionId
     const loaded = body()
     if (revisionId === undefined)
       return undefined
     if (loaded === undefined || loaded.revision.ref?.revisionId !== revisionId) {
-      return previous?.workerId === workerId && previous.revisionId === revisionId
+      return previous?.workerId === workerId
+        && (previous.revisionId === revisionId || (Boolean(artifactId) && previous.artifactId === artifactId))
         ? previous
         : undefined
     }
     return {
       workerId,
+      artifactId,
       revisionId,
       available: artifactDocumentHasData(document()),
     }
@@ -339,22 +362,23 @@ export function ArtifactTabView(props: {
   let expectedRestore: ArtifactScrollPosition | undefined
   interface ActiveScrollTarget {
     workerId: string
-    revisionId: string
+    familyId: string
     mode: ArtifactViewMode
     scrollStore?: Partial<Record<ArtifactViewMode, ArtifactScrollPosition>> | undefined
   }
   let activeScrollTarget: ActiveScrollTarget | undefined
+  const [committedScrollTarget, setCommittedScrollTarget] = createSignal<ActiveScrollTarget>()
 
   const saveScroll = (target: ActiveScrollTarget) => {
-    if (!bodyRef || !target.workerId || !target.revisionId)
+    if (!bodyRef || !target.workerId || !target.familyId)
       return
     const top = bodyRef.scrollTop
     const left = bodyRef.scrollLeft
-    let scrollStore = target.scrollStore ?? peekArtifactViewState(target.workerId, target.revisionId)?.scroll
+    let scrollStore = target.scrollStore ?? peekArtifactFamilyViewState(target.workerId, target.familyId)?.scroll
     if (!scrollStore) {
       if (top === 0 && left === 0)
         return
-      scrollStore = artifactViewState(target.workerId, target.revisionId).scroll
+      scrollStore = artifactFamilyViewState(target.workerId, target.familyId).scroll
     }
     target.scrollStore = scrollStore
     const existing = scrollStore[target.mode]
@@ -368,9 +392,9 @@ export function ArtifactTabView(props: {
   }
 
   const restoreScroll = (target: ActiveScrollTarget) => {
-    if (!bodyRef || !target.workerId || !target.revisionId)
+    if (!bodyRef || !target.workerId || !target.familyId)
       return
-    const scrollStore = target.scrollStore ?? peekArtifactViewState(target.workerId, target.revisionId)?.scroll
+    const scrollStore = target.scrollStore ?? peekArtifactFamilyViewState(target.workerId, target.familyId)?.scroll
     if (scrollStore)
       target.scrollStore = scrollStore
     const saved = scrollStore?.[target.mode]
@@ -407,59 +431,64 @@ export function ArtifactTabView(props: {
 
   const scrollTarget = createMemo(() => {
     const visible = scrollVisible()
-    const loaded = body()
+    const loaded = displayedBody()
     const workerId = props.workerId
-    const revisionId = props.address.ref?.revisionId ?? ''
+    const familyId = props.address.ref?.artifactId || props.address.ref?.revisionId || ''
     const mode = view()
-    if (!visible || !loaded || !revisionId || loaded.revision.ref?.revisionId !== revisionId)
+    if (!visible || !loaded || !familyId)
+      return undefined
+    const loadedFamilyId = loaded.revision.ref?.artifactId || loaded.revision.ref?.revisionId || ''
+    if (loadedFamilyId !== familyId)
       return undefined
     return {
       workerId,
-      revisionId,
+      familyId,
       mode,
     }
   })
 
-  // Capture the outgoing view's scroll before render effects swap DOM content.
+  // Capture the live viewport scroll before render effects swap DOM content
+  // (on hide, mode/artifact switch, or same-family revision switch), and publish
+  // the committed target via a signal so scroll restoration always runs after
+  // the matching DOM mounts — including on synchronous cache hits.
   createComputed(() => {
     const next = scrollTarget()
+    void props.address.ref?.revisionId
     const previous = activeScrollTarget
     const changed = Boolean(
       previous && (
         !next
         || previous.workerId !== next.workerId
-        || previous.revisionId !== next.revisionId
+        || previous.familyId !== next.familyId
         || previous.mode !== next.mode
       ),
     )
-    if (changed && previous && restoredActiveTarget && untrack(contentReadiness.measurable))
+    if (previous && restoredActiveTarget && untrack(contentReadiness.measurable))
       saveScroll(previous)
     if (!next) {
       activeScrollTarget = undefined
       restoredActiveTarget = false
       expectedRestore = undefined
+      setCommittedScrollTarget(undefined)
       return
     }
     if (!previous || changed) {
-      activeScrollTarget = {
+      const target: ActiveScrollTarget = {
         workerId: next.workerId,
-        revisionId: next.revisionId,
+        familyId: next.familyId,
         mode: next.mode,
       }
+      activeScrollTarget = target
       restoredActiveTarget = false
       expectedRestore = undefined
+      setCommittedScrollTarget(target)
     }
   })
 
   createEffect(() => {
-    const next = scrollTarget()
-    if (next && activeScrollTarget && contentReadiness.measurable())
-      restoreScroll(activeScrollTarget)
-  })
-
-  contentReadiness.onMeasurable(() => {
-    if (activeScrollTarget && untrack(scrollVisible))
-      restoreScroll(activeScrollTarget)
+    const target = committedScrollTarget()
+    if (target && contentReadiness.measurable())
+      restoreScroll(target)
   })
 
   createEffect(() => {
@@ -580,7 +609,7 @@ export function ArtifactTabView(props: {
       icon: Globe,
       testId: 'artifact-open-offline-browser',
       visible: () => canOpenInOfflineBrowser(),
-      disabled: () => !revision(),
+      disabled: () => !loadedRevision(),
       onClick: openInOfflineBrowserTab,
     },
     {
@@ -588,6 +617,7 @@ export function ArtifactTabView(props: {
       label: () => 'Save as revision',
       icon: BookmarkPlus,
       visible: () => canSaveRevision(),
+      disabled: () => !loadedRevision(),
       ref: (element) => {
         pickerTrigger = element
       },
@@ -613,7 +643,7 @@ export function ArtifactTabView(props: {
       label: () => 'Export as HTML',
       icon: FileCode,
       visible: () => canExportArtifactHtml(kind()),
-      disabled: () => !revision() || saving(),
+      disabled: () => !loadedRevision() || saving(),
       onClick: () => void exportHtml(),
     },
     {
@@ -621,7 +651,7 @@ export function ArtifactTabView(props: {
       label: () => downloadLabel(),
       icon: Download,
       visible: () => true,
-      disabled: () => !revision() || saving(),
+      disabled: () => !loadedRevision() || saving(),
       onClick: () => void download(),
     },
   ]
@@ -706,11 +736,14 @@ export function ArtifactTabView(props: {
             <Show when={!compact() && hasViewToggle()}>
               <span class={artifactHeaderDivider} aria-hidden="true" />
             </Show>
-            <Show when={view() === 'source' && body()?.representation === ArtifactRepresentation.SOURCE}>
+            <Show when={view() === 'source' && displayedBody()?.representation === ArtifactRepresentation.SOURCE}>
               <IconButton
                 icon={Copy}
                 size="lg"
                 title="Copy source"
+                state={body()?.representation === ArtifactRepresentation.SOURCE
+                  ? IconButtonState.Enabled
+                  : IconButtonState.Disabled}
                 onClick={() => void copySource().catch(() => setNotice('Could not copy the source.'))}
               />
             </Show>
@@ -758,14 +791,22 @@ export function ArtifactTabView(props: {
             </Show>
           </div>
         </header>
-        <div ref={bodyRef} class={artifactReaderBody} data-testid="artifact-tab-content" onScroll={recordScroll}>
+        <div
+          ref={bodyRef}
+          class={artifactReaderBody}
+          data-testid="artifact-tab-content"
+          aria-busy={loading()
+            ? 'true'
+            : undefined}
+          onScroll={recordScroll}
+        >
           <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
           <Show when={notice()}><p role="status">{notice()}</p></Show>
           <Show when={promoted()}>
             {address => <button type="button" class={artifactActionOutline} onClick={() => props.onRevision(address())}>Open saved revision</button>}
           </Show>
           <Show when={props.visible && canSaveRevision() && choosingRevision()
-            ? revision()
+            ? loadedRevision()
             : undefined}
           >
             {base => (
@@ -792,15 +833,15 @@ export function ArtifactTabView(props: {
               <p role="status">The saved revision is unavailable.</p>
               <button type="button" class={artifactActionOutline} onClick={retry}>Retry</button>
             </Match>
-            <Match when={!body() && props.visible}>
+            <Match when={!displayedBody() && props.visible}>
               <p role="status">Loading revision…</p>
             </Match>
-            <Match when={body()} keyed>
+            <Match when={displayedBody()}>
               {loaded => (
                 <Switch
                   fallback={(
                     <ArtifactDocument
-                      body={loaded}
+                      body={loaded()}
                       document={document()}
                       workerId={props.workerId}
                       visible={props.visible}
@@ -813,12 +854,12 @@ export function ArtifactTabView(props: {
                   )}
                 >
                   <Match when={view() === 'source'}>
-                    <pre class={artifactSource}>{artifactSourceText(loaded.bytes)}</pre>
+                    <pre class={artifactSource}>{artifactSourceText(loaded().bytes)}</pre>
                   </Match>
                   <Match when={view() === 'compare' && supportsCompare()}>
                     <ArtifactRasterCompare
                       workerId={props.workerId}
-                      body={loaded}
+                      body={loaded()}
                       versions={revisions.versions()}
                       visible={props.visible}
                     />
