@@ -457,18 +457,21 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	defer cancelRun()
 
 	// stopGracefully is the one shutdown order of a worker that was told to
-	// stop. Announcing Drained BEFORE cancelRun is the whole point: everything
-	// after it is local teardown, so a launcher waiting on it can stop the Hub
-	// as soon as the last frame is away instead of outliving a database close it
-	// has no stake in.
+	// stop. Cancelling runCtx BEFORE announcing Drained ensures
+	// ConnectWithReconnect already observes a cancelled context if a launcher
+	// stops the Hub and closes the stream as soon as Drained fires (so
+	// receiveEndError classifies the close as a worker stop rather than a Hub
+	// disconnect error). Announcing Drained immediately after cancelRun still
+	// lets the launcher stop the Hub before ConnectWithReconnect unwinds and
+	// the database closes.
 	var stopOnce sync.Once
 	stopGracefully := func() {
 		stopOnce.Do(func() {
 			runShutdown()
+			cancelRun()
 			if cfg.Drained != nil {
 				cfg.Drained()
 			}
-			cancelRun()
 		})
 	}
 

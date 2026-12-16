@@ -6085,6 +6085,9 @@ func TestClampNonNegativeInt32(t *testing.T) {
 }
 
 func TestDiffStatsForPath_FallbackClampsSummedInt32Overflow(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("The Git launcher is a POSIX script")
+	}
 	// t.Setenv mutates process-wide PATH, so t.Parallel() is impossible here.
 	binDir := t.TempDir()
 	fakeGit := `#!/bin/sh

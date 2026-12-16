@@ -853,8 +853,7 @@ func (c *AuthContextRegistry) CurrentCredentialExpiry(ctx context.Context, user 
 	// failure or a gone/expired session degrades to the connect-time value.
 	if c.sessionExpiry != nil {
 		if exp, ok, err := c.sessionExpiry(ctx, sessionID); err != nil {
-			slog.DebugContext(ctx, "current credential expiry: session expiry lookup failed",
-				"session_id", sessionID, "error", err)
+			slog.DebugContext(ctx, "current credential expiry: session expiry lookup failed", "error", err)
 		} else if ok {
 			return user.CredentialExpiresAt.Later(DeadlineAt(exp))
 		}
