@@ -121,6 +121,10 @@ func TestArtifactViewerCreationRecoversAfterDisconnectAndWorkerRestart(t *testin
 			require.NoError(t, database.Close())
 			freshDatabase := openRecoveryDatabase(t, path)
 			fresh, _ := newRecoveryService(t, hub.config(freshDatabase, directory))
+			// Give the post-restart recovery phase its own wall-clock budget so
+			// slow pre-restart shutdown and SQLite migration under parallel CI
+			// load cannot starve ResolvePendingTabCreations.
+			ctx = creationOutcomeContext(t)
 			key := db.GetTabCreationParams{UserID: hub.owner.String(), WorkerID: hub.workerID, TabID: tabID}
 			row, err := fresh.Queries.GetTabCreation(ctx, key)
 			require.NoError(t, err)
@@ -414,6 +418,10 @@ func TestArtifactViewerCancellationRecoversAfterWorkerRestart(t *testing.T) {
 	require.NoError(t, database.Close())
 
 	fresh, freshDispatcher := newRecoveryService(t, hub.config(openRecoveryDatabase(t, path), directory))
+	// Give the post-restart recovery phase its own wall-clock budget so slow
+	// pre-restart dispatches, shutdown, and SQLite reopening on loaded CI
+	// runners cannot starve ResolvePendingTabCreations.
+	ctx = creationOutcomeContext(t)
 	row, err := fresh.Queries.GetTabCreation(ctx, key)
 	require.NoError(t, err)
 	require.Equal(t, creationCancelRequested, row.State)

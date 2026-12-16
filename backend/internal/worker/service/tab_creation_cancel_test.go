@@ -136,7 +136,7 @@ func holdPayloadDeletionForCancellation(t *testing.T, ctx context.Context, svc *
 	_, err := svc.DB.ExecContext(ctx, "CREATE TRIGGER hold_canceled_payload BEFORE DELETE ON worker_tab_payloads BEGIN SELECT RAISE(ABORT, 'hold canceled payload'); END")
 	require.NoError(t, err)
 	release := sync.OnceFunc(func() {
-		_, err := svc.DB.ExecContext(ctx, "DROP TRIGGER hold_canceled_payload")
+		_, err := svc.DB.ExecContext(t.Context(), "DROP TRIGGER hold_canceled_payload")
 		assert.NoError(t, err)
 	})
 	t.Cleanup(release)
