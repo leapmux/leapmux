@@ -47,11 +47,11 @@ import {
 export const NO_BRANCH_LABEL = '(no branch)'
 
 /**
- * Shared `<shortRepo> / <branch>` formatting for checkout Places, cross-context
+ * Shared `<shortRepo> · <branch>` formatting for checkout Places, cross-context
  * child pills, and Needs Attention subtitles.
  */
 export function formatCheckoutLabel(shortRepo: string, branchName: string | null): string {
-  return `${shortRepo} / ${branchName?.trim() || NO_BRANCH_LABEL}`
+  return `${shortRepo} · ${branchName?.trim() || NO_BRANCH_LABEL}`
 }
 
 /**
@@ -221,7 +221,7 @@ export interface CheckoutDescriptor {
   repoLabel: string
   branchName: string | null
   isWorktree: boolean
-  /** Formatted label: `<shortRepo> / <branch>` (with disambiguation if needed). */
+  /** Formatted label: `<shortRepo> · <branch>` (with disambiguation if needed). */
   displayLabel: string
   homeDir: string
   flavor: PathFlavor | undefined

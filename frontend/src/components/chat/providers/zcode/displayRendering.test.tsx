@@ -299,7 +299,7 @@ describe('zcode result display hints', () => {
       />,
     ])
     await settleWorkerReplies()
-    expect(container.textContent).toContain('docs / lookup')
+    expect(container.textContent).toContain('docs · lookup')
     expect(container.textContent).toContain('Arguments')
     expect(container.textContent).toContain('renderer')
     expect(container.textContent).toContain('The tool response')

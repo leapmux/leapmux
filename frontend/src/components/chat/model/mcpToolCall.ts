@@ -42,10 +42,10 @@ export interface McpCallFacts {
   durationMs?: number
 }
 
-/** Display name fragment: "Server / tool" (or just "tool" when server is empty). */
+/** Display name fragment: "Server · tool" (or just "tool" when server is empty). */
 export function mcpToolCallDisplayName(source: { server: string, tool: string }): string {
   return source.server
-    ? `${source.server} / ${source.tool}`
+    ? `${source.server} · ${source.tool}`
     : source.tool
 }
 

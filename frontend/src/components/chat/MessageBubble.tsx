@@ -552,7 +552,7 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
   // different function and defeat the memos that capture it.
   //
   // The renderer's own `title` wins, because it is the layer that already has a
-  // human name for the row -- an MCP body says "Playwright / screenshot" where
+  // human name for the row -- an MCP body says "Playwright · screenshot" where
   // the span type says `mcp__playwright__screenshot`. Re-deriving that name
   // here would mean teaching a shared layer one provider's tool-name
   // convention, and it would be a second derivation of a name the renderer

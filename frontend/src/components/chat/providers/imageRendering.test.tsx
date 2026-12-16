@@ -754,7 +754,7 @@ describe('opening a tool-result image', () => {
 
   it('titles the tab the way the row titles itself, not the raw tool name', () => {
     // The MCP body already holds the provider-computed "Server / tool" pair,
-    // so the tab reads "Playwright / screenshot" rather than the span type's
+    // so the tab reads "Playwright · screenshot" rather than the span type's
     // `mcp__playwright__screenshot`.
     const onOpenImage = vi.fn()
     const { container } = renderToolResult(
@@ -769,7 +769,7 @@ describe('opening a tool-result image', () => {
     )
     container.querySelector('button')?.click()
     expect(onOpenImage).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'playwright / screenshot' }),
+      expect.objectContaining({ title: 'playwright · screenshot' }),
     )
   })
 

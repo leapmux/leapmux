@@ -28,7 +28,7 @@ describe('museMcpSpec', () => {
       throw new Error('The native MCP item requires an MCP call.')
     expect(call.id).toBe('01a1179d-9f69-7330-a6d1-b866388ce42f')
     expect(call.name).toBe('mcp__echo_probe__echo')
-    expect(call.title).toBe('echo_probe / echo')
+    expect(call.title).toBe('echo_probe · echo')
     expect(call.request).toEqual({
       server: 'echo_probe',
       tool: 'echo',

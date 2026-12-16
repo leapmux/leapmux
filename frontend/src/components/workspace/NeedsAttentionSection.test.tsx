@@ -23,7 +23,7 @@ function makeItem(id: string, overrides: Partial<AttentionItem> = {}): Attention
     workspaceTitle: 'Backend',
     tier: 'ready',
     reasonLabel: 'Ready',
-    subtitle: 'Backend · app / main',
+    subtitle: 'Backend · app · main',
     pendingCount: 0,
     timestamp: 100,
     dismissable: true,
@@ -62,7 +62,7 @@ describe('NeedsAttentionSection', () => {
     const rows = screen.getAllByTestId('needs-attention-row')
     expect(rows).toHaveLength(3)
     expect(within(rows[0]!).queryByTestId('needs-attention-reason')).toBeNull()
-    expect(rows[0]!).toHaveAttribute('aria-label', 'Agent a1 — Needs permission (Backend · app / main)')
+    expect(rows[0]!).toHaveAttribute('aria-label', 'Agent a1 — Needs permission (Backend · app · main)')
     expect(rows[0]!).toHaveAttribute('data-tier', 'action')
     expect(within(rows[0]!).queryByTestId('needs-attention-dismiss')).toBeNull()
     expect(rows[1]!).toHaveAttribute('data-tier', 'error')

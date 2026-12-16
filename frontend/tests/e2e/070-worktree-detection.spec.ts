@@ -289,7 +289,7 @@ test.describe('Worktree Detection', () => {
     // neither fact is anywhere else on the row. Hover the LABEL, which is the
     // element the tooltip listens on -- its wrapper is `display: contents` and
     // therefore has no box to hover.
-    await branchRow.getByText('test-repo-row-icons / main', { exact: true }).hover()
+    await branchRow.getByText('test-repo-row-icons · main', { exact: true }).hover()
     const branchTip = page.getByRole('tooltip')
     await expect(branchTip).toContainText('Branch')
     await expect(branchTip.getByTestId('working-tree-directory')).toContainText('test-repo-row-icons')
@@ -309,7 +309,7 @@ test.describe('Worktree Detection', () => {
     await expect(worktreeRow.getByTestId('worktree-icon')).toBeVisible()
     await expect(worktreeRow.getByTestId('branch-icon')).toHaveCount(0)
 
-    await worktreeRow.getByText(/ \/ row-icon-branch$/, { exact: true }).hover()
+    await worktreeRow.getByText(/ · row-icon-branch$/, { exact: true }).hover()
     const worktreeTip = page.getByRole('tooltip')
     await expect(worktreeTip).toContainText('Worktree')
     await expect(worktreeTip.getByTestId('working-tree-directory'))

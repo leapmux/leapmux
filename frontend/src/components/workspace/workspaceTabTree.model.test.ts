@@ -173,7 +173,7 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
       'viewers',
       'pending',
     ])
-    expect(checkoutsOf(tree)[0]?.displayLabel).toBe('repo-a / main')
+    expect(checkoutsOf(tree)[0]?.displayLabel).toBe('repo-a · main')
     expect(directoriesOf(tree)[0]?.displayLabel).toBe('~/notes')
     expect(viewersOf(tree)[0]?.displayLabel).toBe('Viewers')
     expect(pendingsOf(tree)[0]?.displayLabel).toBe('Pending')
@@ -195,8 +195,8 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
 
     expect(before.key).toBe(checkoutPlaceKey('w1', '/repo'))
     expect(after.key).toBe(before.key)
-    expect(before.displayLabel).toBe('app / main')
-    expect(after.displayLabel).toBe('app / feat/flat-places')
+    expect(before.displayLabel).toBe('app · main')
+    expect(after.displayLabel).toBe('app · feat/flat-places')
   })
 
   it('disambiguates colliding short repo names and same-branch clones across workers/paths', () => {
@@ -215,9 +215,9 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     ]
     const places = checkoutsOf(buildTree(tabs, repoGitStore, undefined, id => infoByWorker[id] ?? null))
     expect(places.map(p => p.displayLabel)).toEqual([
-      'org-a/app / main (laptop)',
-      'org-a/app / main (server)',
-      'org-b/app / main',
+      'org-a/app · main (laptop)',
+      'org-a/app · main (server)',
+      'org-b/app · main',
     ])
   })
 
@@ -233,9 +233,9 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     ]
     const places = checkoutsOf(buildTree(tabs, repoGitStore))
     expect(places.map(p => [p.displayLabel, p.branchName])).toEqual([
-      ['zeta / main', 'main'],
-      [`zeta / ${NO_BRANCH_LABEL}`, null],
-      ['local-z / main', 'main'],
+      ['zeta · main', 'main'],
+      [`zeta · ${NO_BRANCH_LABEL}`, null],
+      ['local-z · main', 'main'],
     ])
   })
 
@@ -269,7 +269,7 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
       kind: 'checkout',
       gitToplevel: '/repo-b',
       branchName: 'feat',
-      displayLabel: 'repo-b / feat',
+      displayLabel: 'repo-b · feat',
       diffAdded: 3,
     })
 
@@ -332,8 +332,8 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
 
     const places = checkoutsOf(buildTree([mainTab, wtTab], repoGitStore))
     expect(places.map(p => p.displayLabel)).toEqual([
-      'leapmux / hotfix-auth',
-      'leapmux / main',
+      'leapmux · hotfix-auth',
+      'leapmux · main',
     ])
   })
 
@@ -364,11 +364,11 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     ]
     const places = checkoutsOf(buildTree(tabs, repoGitStore, undefined, () => makeWorkerInfo({})))
     expect(places.map(p => p.displayLabel)).toEqual([
-      'github.com/org/app / main',
-      'gitlab.com/org/app / main',
-      'sub-a/svc / main (…/clone-1/svc)',
-      'sub-a/svc / main (…/clone-2/svc)',
-      'sub-b/svc / main',
+      'github.com/org/app · main',
+      'gitlab.com/org/app · main',
+      'sub-a/svc · main (…/clone-1/svc)',
+      'sub-a/svc · main (…/clone-2/svc)',
+      'sub-b/svc · main',
     ])
   })
 

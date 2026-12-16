@@ -100,7 +100,7 @@ export function ImageResultView(props: {
   /**
    * Display name for the tab this image opens into. Supplied by the renderer
    * that mounted it, which is the layer that already has one: an MCP body
-   * knows "Playwright / screenshot", an ACP row knows its `description`, and
+   * knows "Playwright · screenshot", an ACP row knows its `description`, and
    * only a bare Claude tool result has nothing better than its span type --
    * which the bubble fills in when this is absent.
    */

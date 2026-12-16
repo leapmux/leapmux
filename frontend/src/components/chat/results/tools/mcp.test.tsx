@@ -18,8 +18,8 @@ describe('mcp renderer', () => {
       server: 'Docs',
       tool: 'lookup',
     },
-    minimalTitlePart: 's / t',
-    titlePart: 'Docs / lookup',
+    minimalTitlePart: 's · t',
+    titlePart: 'Docs · lookup',
     result: {
       content: [
         { type: 'text', text: 'found it' },
