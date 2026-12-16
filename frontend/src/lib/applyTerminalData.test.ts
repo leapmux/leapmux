@@ -27,7 +27,6 @@ function makeStubInstance(): TerminalInstance & { _log: string[] } {
       return this.pendingSnapshotReplay !== undefined
     },
     webglAllowed: false,
-    transparentBackground: false,
     fontsReady: Promise.resolve(),
     // webglAddon stays absent (reads undefined), matching an instance without one.
     setConfirmLink: vi.fn(),

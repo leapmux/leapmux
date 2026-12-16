@@ -5,15 +5,16 @@ import type {
   OpenArtifactTabInfo,
 } from './artifactCatalog'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { createEffect, createMemo, createSelector, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSelector, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
 import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
-import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
+import { menuTrigger, sidebarActionsTop } from '~/components/tree/sidebarActions.css'
 import { ArtifactKind, ArtifactListScope } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { createOwnedTimers } from '~/lib/ownedTimers'
+import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import {
   artifactEntryKey,
@@ -95,6 +96,10 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
   })
 
   let locateFetchController: AbortController | undefined
+  onMount(() => {
+    if (listEl)
+      onCleanup(observeScrollbarWidth(listEl))
+  })
   onCleanup(() => {
     locateFetchController?.abort()
     locateFetchController = undefined
@@ -311,7 +316,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                   </span>
                   <ClippedText class={styles.sectionRowMeta} text={meta()} />
                 </button>
-                <div class={sidebarActions}>
+                <div class={sidebarActionsTop}>
                   <DropdownMenu
                     contextMenuFor={rowEl}
                     trigger={moreHorizontalTrigger({

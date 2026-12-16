@@ -398,7 +398,6 @@ const TabLeaf: Component<{
   isActive: boolean
   isEditing: boolean
   childContext?: ChildContext | undefined
-  provenanceLabel?: string | undefined
   onJumpToSourceAgent?: (() => void) | undefined
   editingValue: string
   onClick: () => void
@@ -567,13 +566,6 @@ const TabLeaf: Component<{
       <Show when={props.tab.type === CommonTabType.AGENT && !!props.tab.additionalDirs?.length && props.tab.additionalDirs}>
         {dirs => <Tooltip text={dirs().join('\n')}><span class={css.collapsedCountBadge}>{`+${dirs().length}`}</span></Tooltip>}
       </Show>
-      <Show when={props.provenanceLabel}>
-        {label => (
-          <span class={css.provenanceLabel} data-testid="tab-tree-provenance">
-            {`· ${label()}`}
-          </span>
-        )}
-      </Show>
       <Show when={props.childContext}>
         {ctx => <ChildContextPill context={ctx()} />}
       </Show>
@@ -728,9 +720,6 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
     <TabLeaf
       tab={props.tab}
       childContext={childContext()}
-      provenanceLabel={provenanceAgent()
-        ? tabDisplayLabel(provenanceAgent()!)
-        : undefined}
       onJumpToSourceAgent={provenanceAgent()
         ? () => {
             const agent = provenanceAgent()

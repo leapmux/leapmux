@@ -8,7 +8,7 @@ import { openPreferencesAs, setPreferenceScope } from './helpers/preferences'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm, focusActiveTerminal, getTerminalRows, getTerminalText, terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { agentTabs, createAndReopenEmptyWorkspace, getBrowserPrefValue, openAppAs, openPreferencesDialog, openTerminalLauncher, openTerminalViaUI, setInitialBrowserPref, setWorkingDir, sidebarLeaves, terminalTabs, visibleOnly } from './helpers/ui'
+import { agentTabs, createAndReopenEmptyWorkspace, getBrowserPrefValue, openAppAs, openPreferencesDialog, openTerminalLauncher, openTerminalViaUI, openWorkspace, setInitialBrowserPref, setWorkingDir, sidebarLeaves, terminalTabs, visibleOnly } from './helpers/ui'
 import { listTerminalsViaAPI, waitForTerminalExitViaAPI, waitForWorkerTabTitle } from './helpers/workerTabs'
 
 /** The notice that the Worker writes after a shell exits with code 0, through its closing bracket. */
@@ -23,10 +23,10 @@ test.describe('Terminal', () => {
     await expect(dialog.getByTestId('scope-chip-terminal.fontSize')).toHaveText('Account default')
     await expect(dialog.locator('[data-setting-id^="terminal."]').getByRole('heading')).toHaveText([
       'Terminal font size',
+      'Terminal background opacity',
       'Quake terminal position',
       'Quake terminal size',
       'Quake terminal animation',
-      'Quake terminal background opacity',
       'Terminal renderer',
     ])
     await dialog.getByRole('radio', { name: 'Canvas', exact: true }).click()
@@ -307,20 +307,142 @@ test.describe('Terminal', () => {
     await openTerminalViaUI(page)
     await waitForTerminalReady(page)
 
-    // xterm.css hardcodes `background-color: #000` on `.xterm-viewport`, which
-    // would cover the terminal theme's background. The viewport must stay
-    // transparent so the background xterm paints inline on `.xterm` shows.
+    // Every xterm instance uses allowTransparency so TerminalView's container
+    // owns the terminal background and opacity uniformly across tiled,
+    // floating, and Quake terminals.
     const viewport = activeXterm(page).locator('.xterm-viewport')
     const viewportBackground = await viewport.evaluate(el => getComputedStyle(el).backgroundColor)
     expect(viewportBackground).toBe('rgba(0, 0, 0, 0)')
+    expect(await activeXterm(page).evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
 
-    // The terminal theme defaults to Default Dark, and the wrapper carries
-    // `data-theme="dark"` under the default UI palette, so the background xterm
-    // paints equals the wrapper's own dark theme background.
-    const wrapper = page.locator('[data-terminal-id][data-active="true"]')
-    const painted = await activeXterm(page).evaluate(el => getComputedStyle(el).backgroundColor)
+    const view = page.locator('[data-testid="tile"] [data-testid="terminal-view"]').first()
+    expect(await view.evaluate(el => getComputedStyle(el).getPropertyValue('--terminal-opacity').trim())).toBe('90%')
+    const painted = await view.evaluate(el => getComputedStyle(el).backgroundColor)
     expect(painted).not.toBe('rgba(0, 0, 0, 0)')
-    expect(painted).toBe(await wrapper.evaluate(el => getComputedStyle(el).backgroundColor))
+    expect(painted).not.toBe('rgb(0, 0, 0)')
+  })
+
+  test('applies terminal background opacity to tiled and see-through floating terminals', async ({ page, leapmuxServer }) => {
+    const readPixel = async (locator: ReturnType<typeof page.locator>) =>
+      locator.evaluate((el) => {
+        const canvas = document.createElement('canvas')
+        canvas.width = 1
+        canvas.height = 1
+        const ctx = canvas.getContext('2d')
+        if (!ctx)
+          throw new Error('2D canvas context unavailable')
+        ctx.fillStyle = getComputedStyle(el).backgroundColor
+        ctx.fillRect(0, 0, 1, 1)
+        return [
+          ...ctx.getImageData(0, 0, 1, 1).data,
+        ]
+      })
+
+    await openAppAs(page, leapmuxServer.adminToken)
+    await setInitialBrowserPref(page, leapmuxServer.adminUserId, 'theme', { name: 'catppuccin', mode: 'light' })
+    await setInitialBrowserPref(page, leapmuxServer.adminUserId, 'terminalTheme', { name: 'nord', mode: 'dark' })
+    await setInitialBrowserPref(page, leapmuxServer.adminUserId, 'terminalBackgroundOpacity', 0.5)
+    await page.reload()
+    await createAndReopenEmptyWorkspace(page, 'Terminal opacity')
+
+    const launcher = await openTerminalLauncher(page)
+    await setWorkingDir(page, leapmuxServer.dataDir)
+    await launcher.getByTestId('launch-terminal').click()
+    await waitForTerminalReady(page)
+
+    // Non-floating tile: TerminalView paints at 50% alpha over the tile's opaque app --background.
+    const mainTileContent = page.locator('[data-testid="tile"] [data-tile-content]').first()
+    expect(await mainTileContent.getAttribute('data-transparent-content')).toBeNull()
+    expect((await readPixel(mainTileContent))[3]).toBe(255)
+
+    const mainView = page.locator('[data-testid="tile"] [data-testid="terminal-view"]').first()
+    expect(await mainView.evaluate(el => getComputedStyle(el).getPropertyValue('--terminal-opacity').trim())).toBe('50%')
+    const mainViewPixel = await readPixel(mainView)
+    expect(mainViewPixel[3]).toBeGreaterThanOrEqual(126)
+    expect(mainViewPixel[3]).toBeLessThanOrEqual(129)
+
+    // Pop out into a floating window: both the window shell and its terminal tile content turn transparent.
+    await page.getByTestId('pop-out-button').click()
+    const floatingWindow = page.getByTestId('floating-window').first()
+    await expect(floatingWindow).toBeVisible()
+    expect((await readPixel(floatingWindow))[3]).toBe(0)
+    expect((await readPixel(floatingWindow.getByTestId('floating-window-titlebar')))[3]).toBe(255)
+
+    const floatingContent = floatingWindow.locator('[data-tile-content]').first()
+    await expect(floatingContent).toHaveAttribute('data-transparent-content', 'true')
+    expect((await readPixel(floatingContent))[3]).toBe(0)
+
+    const floatingView = floatingWindow.getByTestId('terminal-view').first()
+    expect(await floatingView.evaluate(el => getComputedStyle(el).getPropertyValue('--terminal-opacity').trim())).toBe('50%')
+    const floatingViewPixel = await readPixel(floatingView)
+    expect(floatingViewPixel).toEqual(mainViewPixel)
+
+    // Opening a non-terminal draft tab in the floating window restores an opaque content surface.
+    const floatingMenu = floatingWindow
+      .locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible')
+      .first()
+    await floatingMenu.click()
+    await page.getByRole('menuitem', { name: 'New terminal...' }).click()
+    await expect(floatingContent).not.toHaveAttribute('data-transparent-content', 'true')
+    expect((await readPixel(floatingContent))[3]).toBe(255)
+  })
+
+  test('resizes visible terminals back when a desktop client regains user presence from a narrow client', async ({ page, browser, leapmuxServer }) => {
+    await openAppAs(page, leapmuxServer.adminToken)
+    const workspaceId = await createAndReopenEmptyWorkspace(page, 'Terminal presence resize')
+
+    const launcher = await openTerminalLauncher(page)
+    await setWorkingDir(page, leapmuxServer.dataDir)
+    await launcher.getByTestId('launch-terminal').click()
+    await waitForTerminalReady(page)
+    const terminalId = await terminalTabs(page).first().getAttribute('data-tab-id')
+    if (!terminalId)
+      throw new Error('The open terminal has no ID.')
+
+    const channel = await getTestChannel(leapmuxServer.hubUrl, leapmuxServer.adminToken)
+    const readWorkerDims = async () => {
+      const { terminals } = await channel.callWorker(
+        leapmuxServer.workerId,
+        WorkerTerminalService.method.listTerminals,
+        {
+          tabIds: [terminalId],
+        },
+      )
+      return {
+        cols: terminals[0]?.cols ?? 0,
+        rows: terminals[0]?.rows ?? 0,
+      }
+    }
+
+    let desktopDims = { cols: 0, rows: 0 }
+    await retryUntilPass(async () => {
+      desktopDims = await readWorkerDims()
+      expect(desktopDims.cols).toBeGreaterThan(60)
+    })
+
+    await withExtraClients(browser, leapmuxServer, 1, async ([mobilePage]) => {
+      await mobilePage.setViewportSize({ width: 390, height: 844 })
+      await openAppAs(mobilePage, leapmuxServer.adminToken)
+      await openWorkspace(mobilePage, workspaceId)
+      await waitForTerminalReady(mobilePage)
+      await mobilePage.bringToFront()
+      await activeXterm(mobilePage).click()
+
+      // Viewing the terminal on the narrow client resizes the Worker PTY down.
+      await retryUntilPass(async () => {
+        const mobileDims = await readWorkerDims()
+        expect(mobileDims.cols).toBeGreaterThan(0)
+        expect(mobileDims.cols).toBeLessThan(desktopDims.cols)
+      })
+
+      // Returning to the desktop client reclaims user presence and restores desktop dimensions
+      // without the desktop viewport itself changing size.
+      await page.bringToFront()
+      await activeXterm(page).click()
+      await retryUntilPass(async () => {
+        expect(await readWorkerDims()).toEqual(desktopDims)
+      })
+    })
   })
 
   test('should preserve terminal content when switching between tabs', async ({ page, authenticatedWorkspace }) => {

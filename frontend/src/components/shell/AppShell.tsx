@@ -91,6 +91,7 @@ import { parentDirectory } from '~/lib/paths'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
+import { createTerminalPresence } from '~/lib/presence/terminalPresence'
 import { sameKeys } from '~/lib/sameKeys'
 import { emitAccountStateChanged, emitUserSettingsPush } from '~/lib/sync/accountStateBus'
 import { generateId } from '~/lib/sync/id'
@@ -609,6 +610,12 @@ export const AppShell: Component = () => {
   claimPresenceWhenReady({
     bootstrapped: userEvents.bootstrapped,
     pingNow: heartbeat.pingNow,
+  })
+
+  const terminalPresence = createTerminalPresence({
+    bootstrapped: userEvents.bootstrapped,
+    activeClientId: activeClient.active,
+    effectiveClientId,
   })
 
   let focusInteractionRevision = 0
@@ -2777,6 +2784,7 @@ export const AppShell: Component = () => {
     },
     taskScope,
     landmarkLabels,
+    terminalPresence,
     ops: { agentOps, termOps },
     clientId: ownClientId,
     workspace: {
@@ -3213,6 +3221,8 @@ export const AppShell: Component = () => {
       onContentReady={id => tabMetadata.patch(id, { contentReady: true })}
       tabEditing={() => tabOps.isTabEditing()}
       isWorkerStreamOnline={workerOnline.isOnline}
+      presenceActive={terminalPresence.active()}
+      presenceEpoch={terminalPresence.epoch()}
     />
   )
 

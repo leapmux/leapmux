@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
-import { iconSize } from '~/styles/tokens'
+import { iconSize, sidebarActionRight } from '~/styles/tokens'
 
 export const node = style({
   'position': 'relative',
@@ -8,7 +8,7 @@ export const node = style({
   'alignItems': 'center',
   'gap': 'var(--space-1)',
   'minWidth': 0,
-  'padding': '2px var(--space-2)',
+  'padding': `2px ${sidebarActionRight} 2px var(--space-2)`,
   // Every row reserves the height of a row-action button, whether or not it
   // draws one. The row has no height of its own, so the tallest child sets it,
   // and a 24px kebab is taller than the 21px label line box. Without this, a

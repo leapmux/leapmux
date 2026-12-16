@@ -265,8 +265,8 @@ export const textarea = style({
     },
     '&::selection': {
       backgroundColor: 'var(--term-cmd-selection)',
-      color: 'var(--term-cmd-fg)',
-      WebkitTextFillColor: 'var(--term-cmd-fg)',
+      color: 'var(--term-cmd-selection-fg)',
+      WebkitTextFillColor: 'var(--term-cmd-selection-fg)',
     },
     '&:focus, &:focus-visible': {
       outline: 'none',

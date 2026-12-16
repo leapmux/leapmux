@@ -345,6 +345,7 @@ export const TerminalCommandInput: Component<TerminalCommandInputProps> = (props
         '--term-cmd-fg': terminalSurface().theme.foreground,
         '--term-cmd-cursor': terminalSurface().theme.cursor,
         '--term-cmd-selection': terminalSurface().theme.selectionBackground,
+        '--term-cmd-selection-fg': terminalSurface().theme.selectionForeground,
       }}
       onMouseDown={handleBoxMouseDown}
     >

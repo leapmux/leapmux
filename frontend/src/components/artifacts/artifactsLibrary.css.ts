@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { controlReset } from '~/styles/shared.css'
+import { sidebarActionRight } from '~/styles/tokens'
 
 export const libraryRoot = style({
   display: 'flex',
@@ -346,7 +347,7 @@ export const sectionRow = style({
   'display': 'flex',
   'alignItems': 'center',
   'gap': 'var(--space-1)',
-  'padding': 'var(--space-1) var(--space-2)',
+  'padding': `var(--space-1) ${sidebarActionRight} var(--space-1) var(--space-2)`,
   'minWidth': 0,
   '@media': {
     '(hover: hover)': {

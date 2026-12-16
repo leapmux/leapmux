@@ -11,7 +11,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
 import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer, primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
-import { attachWebgl, darkTerminalTheme, detachWebgl, lightTerminalTheme } from '~/lib/terminal'
+import { attachWebgl, detachWebgl, terminalThemeFor } from '~/lib/terminal'
 import { applyTheme, DEFAULT_THEME_VALUE } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
@@ -159,7 +159,6 @@ function makeMockTerminalInstance(): TerminalInstance {
     // to this mock during the on-screen effect; the acquire/release wiring is
     // still exercised and spyable.
     webglAllowed: false,
-    transparentBackground: false,
     fontsReady: Promise.resolve(),
     setConfirmLink: vi.fn(),
     dispose: vi.fn(),
@@ -738,7 +737,7 @@ describe('TerminalView', () => {
 
       expect(mockCreateTerminalInstance).toHaveBeenCalledWith(expect.objectContaining({
         fontSize: 14,
-        theme: darkTerminalTheme,
+        theme: terminalThemeFor('default', 'dark', undefined, true),
       }))
       expect(container.firstElementChild?.getAttribute('data-theme')).toBe('dark')
     }
@@ -799,7 +798,7 @@ describe('TerminalView', () => {
       // change through and re-apply the dark theme to the live instance.
       colorScheme()!({ matches: true })
       await waitFor(() => {
-        expect(instance.terminal.options.theme).toBe(darkTerminalTheme)
+        expect(instance.terminal.options.theme).toBe(terminalThemeFor('default', 'dark', undefined, true))
       })
 
       // Flip back to light: a second genuine change must also propagate,
@@ -807,7 +806,7 @@ describe('TerminalView', () => {
       // on the first one it saw.
       colorScheme()!({ matches: false })
       await waitFor(() => {
-        expect(instance.terminal.options.theme).toBe(lightTerminalTheme)
+        expect(instance.terminal.options.theme).toBe(terminalThemeFor('default', 'light', undefined, true))
       })
     }
     finally {
@@ -914,8 +913,8 @@ describe('TerminalView', () => {
         handler({ matches: true })
 
       await waitFor(() => {
-        expect(instanceA.terminal.options.theme).toBe(darkTerminalTheme)
-        expect(instanceB.terminal.options.theme).toBe(darkTerminalTheme)
+        expect(instanceA.terminal.options.theme).toBe(terminalThemeFor('default', 'dark', undefined, true))
+        expect(instanceB.terminal.options.theme).toBe(terminalThemeFor('default', 'dark', undefined, true))
       })
 
       // Exactly one write per instance for the flip — the second view finds the
@@ -2148,5 +2147,243 @@ describe('TerminalView soft-keyboard focus handoff', () => {
 
     expect(instance.terminal.focus).not.toHaveBeenCalled()
     expect(hasPendingSoftKeyboardTransfer()).toBe(true)
+  })
+})
+
+describe('TerminalView background and opacity', () => {
+  beforeEach(resetTerminalViewMocks)
+
+  it('sets --terminal-background and --terminal-opacity from preferences and reacts to updates', () => {
+    const instance = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+
+    let prefs!: ReturnType<typeof usePreferences>
+    const Capture = () => {
+      prefs = usePreferences()
+      return null
+    }
+
+    const { getByTestId } = render(() => (
+      <PreferencesProvider>
+        <Capture />
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            {
+              id: 'bg-opacity-term',
+              type: TabType.TERMINAL as const,
+              workspaceId: 'ws-1',
+              screen: new Uint8Array(),
+            },
+          ]}
+          activeTerminalId="bg-opacity-term"
+          visible
+          tileFocused
+          onInput={vi.fn()}
+          onResize={vi.fn()}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+
+    const view = getByTestId('terminal-view')
+    expect(view.style.getPropertyValue('--terminal-opacity')).toBe('90%')
+    expect(view.style.getPropertyValue('--terminal-background')).toBe(
+      terminalThemeFor('default', 'dark').background,
+    )
+
+    prefs.dual.terminalBackgroundOpacity.setBrowser(0.55)
+    expect(view.style.getPropertyValue('--terminal-opacity')).toBe('55%')
+
+    prefs.dual.terminalTheme.setBrowser({ name: 'nord', mode: 'dark' })
+    expect(view.style.getPropertyValue('--terminal-background')).toBe(
+      terminalThemeFor('nord', 'dark').background,
+    )
+    expect(instance.terminal.options.theme).toBe(
+      terminalThemeFor('nord', 'dark', undefined, true),
+    )
+  })
+})
+
+describe('TerminalView presence-based resize', () => {
+  beforeEach(resetTerminalViewMocks)
+
+  const setMockDims = (instance: TerminalInstance, cols: number, rows: number) => {
+    Object.assign(instance.terminal, { cols, rows })
+  }
+
+  it('re-reports terminal dimensions when regaining presence even when local cols and rows are unchanged', () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+
+    const instance = makeMockTerminalInstance()
+    setMockDims(instance, 120, 40)
+    // fit() leaves cols/rows unchanged (desktop window size never changed while mobile viewed the tab).
+    instance.fitAddon.fit = vi.fn()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+
+    const [presenceActive, setPresenceActive] = createSignal(true)
+    const [presenceEpoch, setPresenceEpoch] = createSignal(0)
+    const onResize = vi.fn()
+
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            {
+              id: 'presence-term',
+              type: TabType.TERMINAL as const,
+              workspaceId: 'ws-1',
+              cols: 120,
+              rows: 40,
+              screen: new Uint8Array(),
+            },
+          ]}
+          activeTerminalId="presence-term"
+          visible
+          tileFocused
+          presenceActive={presenceActive()}
+          presenceEpoch={presenceEpoch()}
+          onInput={vi.fn()}
+          onResize={onResize}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+
+    frames.runFrames()
+    expect(onResize).not.toHaveBeenCalled()
+
+    // Another client (e.g. mobile) takes presence.
+    setPresenceActive(false)
+    setPresenceEpoch(1)
+    frames.runFrames()
+    expect(onResize).not.toHaveBeenCalled()
+
+    // Desktop regains presence without its own container changing size.
+    setPresenceActive(true)
+    frames.runFrames()
+    expect(onResize).toHaveBeenCalledTimes(1)
+    expect(onResize).toHaveBeenCalledWith('presence-term', 120, 40)
+  })
+
+  it('defers presence-based resize for a hidden terminal until it becomes active', () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+
+    const instance = makeMockTerminalInstance()
+    setMockDims(instance, 110, 35)
+    instance.fitAddon.fit = vi.fn()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+
+    const [activeId, setActiveId] = createSignal<string | null>(null)
+    const [presenceActive, setPresenceActive] = createSignal(true)
+    const [presenceEpoch, setPresenceEpoch] = createSignal(0)
+    const onResize = vi.fn()
+
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            {
+              id: 'hidden-presence-term',
+              type: TabType.TERMINAL as const,
+              workspaceId: 'ws-1',
+              cols: 110,
+              rows: 35,
+              screen: new Uint8Array(),
+            },
+          ]}
+          activeTerminalId={activeId()}
+          visible
+          tileFocused
+          presenceActive={presenceActive()}
+          presenceEpoch={presenceEpoch()}
+          onInput={vi.fn()}
+          onResize={onResize}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+
+    // Another client takes and releases presence while this tab is hidden.
+    setPresenceActive(false)
+    setPresenceEpoch(1)
+    setPresenceActive(true)
+    frames.runFrames()
+    expect(onResize).not.toHaveBeenCalled()
+
+    // Switching back to the terminal tab syncs its size to the Worker.
+    setActiveId('hidden-presence-term')
+    frames.runFrames()
+    expect(onResize).toHaveBeenCalledTimes(1)
+    expect(onResize).toHaveBeenCalledWith('hidden-presence-term', 110, 35)
+  })
+
+  it('suppresses outgoing resize reports while another client holds presence', () => {
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+
+    const instance = makeMockTerminalInstance()
+    setMockDims(instance, 80, 24)
+    instance.fitAddon.fit = vi.fn(() => {
+      setMockDims(instance, 120, 40)
+    })
+    mockCreateTerminalInstance.mockReturnValue(instance)
+
+    const [presenceActive, setPresenceActive] = createSignal(false)
+    const onResize = vi.fn()
+
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            {
+              id: 'background-term',
+              type: TabType.TERMINAL as const,
+              workspaceId: 'ws-1',
+              cols: 80,
+              rows: 24,
+              screen: new Uint8Array(),
+            },
+          ]}
+          activeTerminalId="background-term"
+          visible
+          tileFocused
+          presenceActive={presenceActive()}
+          presenceEpoch={1}
+          onInput={vi.fn()}
+          onResize={onResize}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+
+    frames.runFrames()
+    // Local xterm fitted to its container, but did not steal PTY size from the active client.
+    expect(instance.terminal.cols).toBe(120)
+    expect(instance.terminal.rows).toBe(40)
+    expect(onResize).not.toHaveBeenCalled()
+
+    // Once this client regains presence, the fitted size is reported.
+    setPresenceActive(true)
+    frames.runFrames()
+    expect(onResize).toHaveBeenCalledTimes(1)
+    expect(onResize).toHaveBeenCalledWith('background-term', 120, 40)
   })
 })

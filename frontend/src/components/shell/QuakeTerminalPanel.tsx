@@ -9,8 +9,6 @@ import { IconButton } from '~/components/common/IconButton'
 import { TerminalView } from '~/components/terminal/TerminalView'
 import { usePreferences } from '~/context/PreferencesContext'
 import { createSlidePanel } from '~/hooks/createSlidePanel'
-import { resolveTerminalTheme } from '~/lib/terminal'
-import { themeStore } from '~/lib/themeStore'
 import * as styles from './QuakeTerminalPanel.css'
 
 export interface QuakeTerminalPanelProps {
@@ -35,6 +33,10 @@ export interface QuakeTerminalPanelProps {
   tabEditing?: () => boolean
   /** See TerminalViewProps.isWorkerStreamOnline. */
   isWorkerStreamOnline: (workerId: string) => boolean
+  /** See TerminalViewProps.presenceActive. */
+  presenceActive?: boolean
+  /** See TerminalViewProps.presenceEpoch. */
+  presenceEpoch?: number
 }
 
 /**
@@ -58,15 +60,6 @@ export interface QuakeTerminalPanelProps {
  */
 export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) => {
   const preferences = usePreferences()
-
-  // xterm leaves the quake panel background transparent so the opacity setting
-  // can affect the background without fading the text. The panel must use the
-  // resolved TERMINAL palette here. The app palette can differ from it.
-  const terminalBackground = createMemo(() => resolveTerminalTheme(
-    preferences.terminalTheme(),
-    preferences.theme(),
-    themeStore.systemMode() === 'dark',
-  ).background)
 
   const entry = createMemo(() => {
     const keyId = props.activeQuakeKeyId()
@@ -136,12 +129,9 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
           // whether it lands on height or width, so there is no second value to
           // keep in step. It rides on the clip because the clip is the box that
           // percentage resolves against -- the centre area -- and the panel
-          // inherits it from here. The opacity is formatted as a percentage
-          // because `color-mix` takes one directly.
+          // inherits it from here.
           '--quake-size': `${preferences.quakeSizePercent()}%`,
           '--quake-duration': `${preferences.quakeAnimationMs()}ms`,
-          '--quake-background': terminalBackground(),
-          '--quake-opacity': `${preferences.quakeBackgroundOpacity() * 100}%`,
         }}
       >
         <div
@@ -190,7 +180,8 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
               onInput={props.onInput}
               onResize={props.onResize}
               onContentReady={props.onContentReady}
-              transparentBackground
+              presenceActive={props.presenceActive ?? true}
+              presenceEpoch={props.presenceEpoch ?? 0}
             />
           </div>
         </div>

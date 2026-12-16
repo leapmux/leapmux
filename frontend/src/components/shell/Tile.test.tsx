@@ -16,6 +16,7 @@ interface RenderOpts {
   onClose?: () => void
   onFocus?: () => void
   pop?: TilePopAction
+  transparentContent?: boolean
 }
 
 function renderTile(opts: RenderOpts = {}) {
@@ -38,6 +39,9 @@ function renderTile(opts: RenderOpts = {}) {
         // explicit undefined.
         {...(opts.pop !== undefined
           ? { pop: opts.pop }
+          : {})}
+        {...(opts.transparentContent !== undefined
+          ? { transparentContent: opts.transparentContent }
           : {})}
       >
         <div data-testid="tile-content">content</div>
@@ -259,5 +263,18 @@ describe('tile', () => {
     finally {
       window.removeEventListener('error', onError)
     }
+  })
+
+  it('marks the content slot transparent only when requested', () => {
+    const first = renderTile()
+    const defaultSlot = first.container.querySelector('[data-tile-content]')
+    expect(defaultSlot).not.toBeNull()
+    expect(defaultSlot?.getAttribute('data-transparent-content')).toBeNull()
+    first.unmount()
+
+    const second = renderTile({ transparentContent: true })
+    const transparentSlot = second.container.querySelector('[data-tile-content]')
+    expect(transparentSlot).not.toBeNull()
+    expect(transparentSlot?.getAttribute('data-transparent-content')).toBe('true')
   })
 })

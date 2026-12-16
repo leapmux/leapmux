@@ -103,21 +103,23 @@ test.describe('unified flat places and needs attention section', () => {
     // Non-git folder Place renders and opens FolderContextMenu with Copy path.
     const dirRow = directoryGroupRow(subtree)
     await expect(dirRow).toContainText('flat-places-notes')
+    await dirRow.hover()
     await dirRow.getByTestId('folder-row-menu-trigger').click()
     await expect(dirRow.getByTestId('folder-context-menu')).toBeVisible()
     await expect(dirRow.getByTestId('folder-copy-path')).toBeVisible()
     await page.keyboard.press('Escape')
 
-    // Artifact viewer lands in the Viewers Place (`Viewers`) with soft provenance.
+    // Artifact viewer lands in the Viewers Place (`Viewers`) without inline source-agent provenance text.
     const viewersRow = viewersGroupRow(subtree)
     await expect(viewersRow).toContainText('Viewers')
     const artifactLeaf = subtree.locator(`[data-testid="tab-tree-leaf"]${tabIdSelector(artifactTabId)}:visible`)
     await expect(artifactLeaf).toBeVisible()
-    await expect(artifactLeaf.getByTestId('tab-tree-provenance')).toBeVisible()
+    await expect(artifactLeaf.getByTestId('tab-tree-provenance')).toHaveCount(0)
 
-    // Viewer tabs cannot be parents: UI context menu hides "New child tab…", and CLI refuses set-parent.
+    // Viewer tabs cannot be parents: UI context menu hides "New child tab…", keeps "Jump to source agent", and CLI refuses set-parent.
     await artifactLeaf.click({ button: 'right' })
     await expect(artifactLeaf.getByRole('menuitem', { name: 'Close', exact: true })).toBeVisible()
+    await expect(artifactLeaf.getByTestId('tab-menu-jump-source-agent')).toBeVisible()
     await expect(artifactLeaf.getByRole('menuitem', { name: 'New child tab…' })).toHaveCount(0)
     await page.keyboard.press('Escape')
 
@@ -236,5 +238,250 @@ test.describe('unified flat places and needs attention section', () => {
         return afterAck.tabs.some(t => t.id === bgShell.id)
       }).toBe(false)
     })
+  })
+
+  test('horizontally aligns floating row actions with each sidebar section header collapse button', async ({
+    page,
+    authenticatedWorkspace,
+    leapmuxServer,
+    modelScript,
+  }) => {
+    const { workspaceId } = authenticatedWorkspace
+    const { dataDir, workerId, hubUrl, adminToken } = leapmuxServer
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+
+    const repoDir = createGitRepo(dataDir, 'align-repo')
+    // Populate enough files so the Files tree overflows vertically and displays a scrollbar.
+    for (let i = 0; i < 30; i++)
+      mkdirSync(join(repoDir, `dir-${String(i).padStart(2, '0')}`), { recursive: true })
+
+    // Create a background workspace whose terminal exits to populate Needs attention.
+    const bgWs = await createWorkspaceViaAPI(hubUrl, adminToken, 'Align Attention WS')
+    const bgShell = await runCLI(cli, [
+      'terminal',
+      'open',
+      '--workspace',
+      bgWs,
+      '--worker',
+      workerId,
+      '--dir',
+      repoDir,
+      '--title',
+      'Finished shell',
+    ]) as { id: string }
+    await runCLI(cli, [
+      'terminal',
+      'send',
+      bgShell.id,
+      'exit',
+      '--key',
+      'enter',
+    ])
+
+    // Open a terminal in the repo so Files shows repoDir and Workspaces has checkout + leaf rows.
+    await runCLI(cli, [
+      'terminal',
+      'open',
+      '--workspace',
+      workspaceId,
+      '--worker',
+      workerId,
+      '--dir',
+      repoDir,
+      '--title',
+      'Main shell',
+    ])
+
+    // Publish an artifact so both Artifacts section and Viewers row exist.
+    await sendScriptedMarkdownTurn(page, modelScript, {
+      prompt: 'Give me a table.',
+      answer: 'Table ready\n\n```csv\nA,B\n1,2\n```',
+    })
+    const bubble = assistantBubbles(page).filter({ hasText: 'Table ready' })
+    await bubble.getByRole('button', { name: 'Turn into artifact' }).click()
+    await expect(selectedTabRow(page, 'CSV table')).toBeVisible()
+
+    // Select the repo terminal so the Files tree roots at repoDir and overflows vertically.
+    await expandWorkspaceRow(page, workspaceId)
+    const subtree = workspaceChildren(page, workspaceId)
+    const mainShellLeaf = subtree.locator('[data-testid="tab-tree-leaf"]:visible').filter({ hasText: 'Main shell' }).first()
+    await mainShellLeaf.click()
+    await expect(page.locator('[data-testid="section-header-files"] [data-testid="tree-row-name"]:visible').filter({ hasText: 'dir-29' })).toBeAttached()
+    await expect(needsAttentionRows(page).first()).toBeVisible()
+
+    async function headerChevronCenterX(sectionTestId: string): Promise<number> {
+      const summary = page.locator(`[data-testid="${sectionTestId}-summary"]:visible`).first()
+      await expect(summary).toBeVisible()
+      return summary.evaluate((el) => {
+        const rect = el.getBoundingClientRect()
+        const cs = getComputedStyle(el)
+        const after = getComputedStyle(el, '::after')
+        const paddingRight = Number.parseFloat(cs.paddingRight) || 0
+        const afterWidth = Number.parseFloat(after.width) || 0
+        return rect.right - paddingRight - afterWidth / 2
+      })
+    }
+
+    async function centerXOf(locator: ReturnType<typeof page.locator>): Promise<number> {
+      const box = await locator.boundingBox()
+      expect(box).not.toBeNull()
+      return box!.x + box!.width / 2
+    }
+
+    // 1. Workers section (Worker row actionSlot button).
+    const workersHeaderX = await headerChevronCenterX('section-header-workers')
+    const workerRow = page.locator('[data-testid="section-header-workers"] [data-testid="worker-row"]:visible').first()
+    await workerRow.hover()
+    const workerMenuBtn = workerRow.locator('[data-dropdown-trigger]').first()
+    const workerMenuX = await centerXOf(workerMenuBtn)
+    expect(Math.abs(workerMenuX - workersHeaderX), `Workers row (${workerMenuX}) vs header (${workersHeaderX})`).toBeLessThanOrEqual(1)
+
+    // 2. Needs attention section (dismiss button).
+    const attentionHeaderX = await headerChevronCenterX('section-header-needs_attention')
+    const attentionRow = needsAttentionRows(page).first()
+    await attentionRow.hover()
+    const dismissBtn = attentionRow.getByTestId('needs-attention-dismiss')
+    const dismissX = await centerXOf(dismissBtn)
+    expect(Math.abs(dismissX - attentionHeaderX), `Needs attention dismiss (${dismissX}) vs header (${attentionHeaderX})`).toBeLessThanOrEqual(1)
+
+    // 3. Workspaces section (non-scrolling): workspace row, branch row (+ and ...), viewers row, leaf close button.
+    const wsHeaderX = await headerChevronCenterX('section-header-workspaces_in_progress')
+    const wsRow = workspaceRow(page, workspaceId)
+    await wsRow.hover()
+    const wsMenuX = await centerXOf(wsRow.getByTestId('workspace-row-menu-trigger'))
+    expect(Math.abs(wsMenuX - wsHeaderX), `Workspace row (${wsMenuX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
+
+    const branchRow = subtree.locator('[data-testid="tab-tree-branch-group"]:visible').first()
+    await branchRow.hover()
+    // Branch row has both `+` and three-dot menu; the rightmost icon (three-dot menu) must align with header chevron.
+    const branchMenuX = await centerXOf(branchRow.locator('[data-dropdown-trigger]').first())
+    expect(Math.abs(branchMenuX - wsHeaderX), `Branch row (${branchMenuX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
+
+    const viewersRow = viewersGroupRow(subtree)
+    await viewersRow.hover()
+    const viewersMenuX = await centerXOf(viewersRow.getByTestId('viewers-row-menu-trigger'))
+    expect(Math.abs(viewersMenuX - wsHeaderX), `Viewers row (${viewersMenuX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
+
+    await mainShellLeaf.hover()
+    const leafCloseX = await centerXOf(mainShellLeaf.getByTestId('workspace-tab-close'))
+    expect(Math.abs(leafCloseX - wsHeaderX), `Tab leaf close (${leafCloseX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
+
+    // 4. Files section (vertically scrolling DirectoryTree): verify scrollbar is active and check alignment.
+    const filesHeaderX = await headerChevronCenterX('section-header-files')
+    const fileRow = page.locator('[data-testid="section-header-files"] [data-testid="tree-row"]:visible').first()
+    const filesOverflow = await fileRow.evaluate((el) => {
+      let cur: HTMLElement | null = el.parentElement
+      while (cur) {
+        if (cur.scrollHeight > cur.clientHeight + 1)
+          return { overflow: true, sb: cur.offsetWidth - cur.clientWidth }
+        cur = cur.parentElement
+      }
+      return { overflow: false, sb: 0 }
+    })
+    expect(filesOverflow.overflow, 'Files tree should overflow vertically').toBe(true)
+    await fileRow.hover()
+    const fileMenuX = await centerXOf(fileRow.getByTestId('tree-context-button'))
+    expect(Math.abs(fileMenuX - filesHeaderX), `Files scrolling row (${fileMenuX}, sb=${filesOverflow.sb}) vs header (${filesHeaderX})`).toBeLessThanOrEqual(1)
+
+    // 5. Artifacts section: horizontal alignment, first-line vertical alignment, and 24px (non-stretched) action height.
+    const artifactsHeaderX = await headerChevronCenterX('section-header-artifacts')
+    const artifactRow = page.locator('[data-testid="artifacts-sidebar-section"] [data-artifact-sidebar-row]:visible').first()
+    await expect(artifactRow).toBeVisible()
+    await artifactRow.hover()
+    const artifactMenuBtn = artifactRow.locator('[data-dropdown-trigger]').first()
+    const artifactMenuX = await centerXOf(artifactMenuBtn)
+    expect(Math.abs(artifactMenuX - artifactsHeaderX), `Artifacts row (${artifactMenuX}) vs header (${artifactsHeaderX})`).toBeLessThanOrEqual(1)
+
+    const artifactGeometry = await artifactRow.evaluate((row) => {
+      const btn = row.querySelector<HTMLElement>('[data-dropdown-trigger]')!
+      const tray = btn.closest('div')!
+      const firstLine = row.querySelector<HTMLElement>('button > span')!
+      const rowRect = row.getBoundingClientRect()
+      const btnRect = btn.getBoundingClientRect()
+      const trayRect = tray.getBoundingClientRect()
+      const lineRect = firstLine.getBoundingClientRect()
+      return {
+        rowHeight: rowRect.height,
+        btnHeight: btnRect.height,
+        trayHeight: trayRect.height,
+        btnCenterY: (btnRect.top + btnRect.bottom) / 2,
+        lineCenterY: (lineRect.top + lineRect.bottom) / 2,
+      }
+    })
+    expect(artifactGeometry.btnHeight, `Artifact button height (${artifactGeometry.btnHeight}) vs row (${artifactGeometry.rowHeight})`).toBeLessThanOrEqual(25)
+    expect(artifactGeometry.trayHeight, `Artifact action tray height (${artifactGeometry.trayHeight}) vs row (${artifactGeometry.rowHeight})`).toBeLessThanOrEqual(25)
+    expect(Math.abs(artifactGeometry.btnCenterY - artifactGeometry.lineCenterY), `Artifact button centerY (${artifactGeometry.btnCenterY}) vs first line centerY (${artifactGeometry.lineCenterY})`).toBeLessThanOrEqual(1)
+
+    // 6. Workspaces section WHEN SCROLLING VERTICALLY: add enough terminals to force vertical scrollbar.
+    for (let i = 0; i < 18; i++) {
+      await runCLI(cli, [
+        'terminal',
+        'open',
+        '--workspace',
+        workspaceId,
+        '--worker',
+        workerId,
+        '--dir',
+        repoDir,
+        '--title',
+        `Scroll shell ${i}`,
+      ])
+    }
+    await expect(subtree.locator('[data-testid="tab-tree-leaf"]')).toHaveCount(21)
+    const wsOverflow = await wsRow.evaluate((el) => {
+      let cur: HTMLElement | null = el.parentElement
+      while (cur) {
+        if (cur.scrollHeight > cur.clientHeight + 1)
+          return { overflow: true, sb: cur.offsetWidth - cur.clientWidth }
+        cur = cur.parentElement
+      }
+      return { overflow: false, sb: 0 }
+    })
+    expect(wsOverflow.overflow, 'Workspaces section should overflow vertically').toBe(true)
+
+    await wsRow.hover()
+    const wsMenuScrollingX = await centerXOf(wsRow.getByTestId('workspace-row-menu-trigger'))
+    expect(Math.abs(wsMenuScrollingX - wsHeaderX), `Workspace scrolling row (${wsMenuScrollingX}, sb=${wsOverflow.sb}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
+
+    await branchRow.hover()
+    const branchMenuScrollingX = await centerXOf(branchRow.locator('[data-dropdown-trigger]').first())
+    expect(Math.abs(branchMenuScrollingX - wsHeaderX), `Branch scrolling row (${branchMenuScrollingX}, sb=${wsOverflow.sb}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
+
+    await mainShellLeaf.hover()
+    const leafCloseScrollingX = await centerXOf(mainShellLeaf.getByTestId('workspace-tab-close'))
+    expect(Math.abs(leafCloseScrollingX - wsHeaderX), `Tab leaf scrolling close (${leafCloseScrollingX}, sb=${wsOverflow.sb}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
+
+    // 7. Verify classic 8px vertical scrollbar compensation on overlay-scrollbar hosts (e.g. macOS Chromium):
+    // narrowing the scrollport by 8px while publishing `--sidebar-scrollbar-width: 8px` must keep the button
+    // centered on the header chevron without overlapping the 8px scrollbar track.
+    if (wsOverflow.sb === 0) {
+      const wsScroller = page.locator('[data-testid="section-header-workspaces_in_progress"] [style*="--sidebar-scrollbar-width"]').first()
+      await expect(wsScroller).toBeAttached()
+      await wsScroller.evaluate((el) => {
+        const htmlEl = el as HTMLElement
+        htmlEl.style.paddingRight = '8px'
+        htmlEl.style.setProperty('--sidebar-scrollbar-width', '8px')
+      })
+      try {
+        await wsRow.hover()
+        const compensatedX = await centerXOf(wsRow.getByTestId('workspace-row-menu-trigger'))
+        expect(Math.abs(compensatedX - wsHeaderX), `Workspace classic-scrollbar compensated (${compensatedX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
+
+        await branchRow.hover()
+        const compensatedBranchX = await centerXOf(branchRow.locator('[data-dropdown-trigger]').first())
+        expect(Math.abs(compensatedBranchX - wsHeaderX), `Branch classic-scrollbar compensated (${compensatedBranchX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
+
+        await mainShellLeaf.hover()
+        const compensatedLeafX = await centerXOf(mainShellLeaf.getByTestId('workspace-tab-close'))
+        expect(Math.abs(compensatedLeafX - wsHeaderX), `Tab leaf classic-scrollbar compensated (${compensatedLeafX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
+      }
+      finally {
+        await wsScroller.evaluate((el) => {
+          const htmlEl = el as HTMLElement
+          htmlEl.style.paddingRight = ''
+          htmlEl.style.setProperty('--sidebar-scrollbar-width', '0px')
+        })
+      }
+    }
   })
 })

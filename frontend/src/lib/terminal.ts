@@ -15,7 +15,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
 import { TERMINAL_SCROLLBACK_LINES } from '~/generated/contracts/terminal'
 import { SETTING_TERMINAL_FONT_SIZE_DEFAULT } from '~/generated/contracts/user-settings'
-import { paletteColorToHex } from '~/styles/colorMath'
+import { mixOklab, paletteColorToHex } from '~/styles/colorMath'
 import { DEFAULT_THEME_ID, MATCH_UI, resolveThemeSelection, resolveVariant, themeById } from '~/styles/themes'
 import { scrollbarWidthPx } from '~/styles/tokens'
 import { loadBrowserPrefs } from './browserPreferences'
@@ -109,18 +109,6 @@ export interface TerminalInstance {
    * context.
    */
   webglAllowed: boolean
-  /**
-   * Whether this terminal paints NO background of its own, leaving the colour
-   * to the surface behind it. Fixed at construction, because xterm reads
-   * `allowTransparency` at `open()` and ignores a later write.
-   *
-   * Recorded on the instance rather than inferred by the caller, because
-   * `instances` in `~/components/terminal/TerminalView` is MODULE-level: every
-   * mounted view's theme effect walks every terminal in the app, so a view that
-   * knows nothing about quake panels would otherwise repaint a transparent
-   * terminal opaque on the next theme tick.
-   */
-  transparentBackground: boolean
   /**
    * Resolves after the initial font variant loads settle. The WebGL pool
    * waits for this promise. A failed variant can still use a fallback until a
@@ -270,6 +258,8 @@ type CompleteTerminalTheme = ITheme & {
   foreground: string
   cursor: string
   selectionBackground: string
+  selectionForeground: string
+  selectionInactiveBackground: string
 }
 
 const terminalThemeCache = new Map<string, CompleteTerminalTheme>()
@@ -314,14 +304,32 @@ export function terminalThemeFor(
   // Color 4, which xterm cannot read, so it fell through to a canvas probe and
   // -- wherever no 2D context is available -- `parseColor` swallowed the throw
   // and painted black on white instead of the theme, with nothing logged.
+  //
+  // Selection uses the theme's `--primary` (softened slightly on dark themes so
+  // it stays distinct from the 100% `--primary` cursor) paired with
+  // `--primary-foreground`, rather than the subtle `--accent` surface. `--accent`
+  // sits at 1.2:1-1.8:1 against dark backgrounds, which makes terminal
+  // selections hard to spot -- especially over translucent surfaces. Pairing
+  // `--primary-foreground` also keeps selected ANSI-colored text legible across
+  // every theme, and `selectionInactiveBackground` stays above the same text
+  // contrast floor because xterm applies `selectionForeground` to unfocused
+  // selections too.
+  const backgroundHex = paletteColorToHex(resolved.palette['--background']!)
+  const primaryHex = paletteColorToHex(resolved.palette['--primary']!)
   const built: CompleteTerminalTheme = {
     ...resolved.terminal,
     background: transparentBackground
       ? TRANSPARENT_TERMINAL_BACKGROUND
-      : paletteColorToHex(resolved.palette['--background']!),
+      : backgroundHex,
     foreground: paletteColorToHex(resolved.palette['--foreground']!),
-    cursor: paletteColorToHex(resolved.palette['--primary']!),
-    selectionBackground: paletteColorToHex(resolved.palette['--accent']!),
+    cursor: primaryHex,
+    selectionBackground: mode === 'dark'
+      ? mixOklab(backgroundHex, primaryHex, 88)
+      : primaryHex,
+    selectionForeground: paletteColorToHex(resolved.palette['--primary-foreground']!),
+    selectionInactiveBackground: mode === 'dark'
+      ? mixOklab(backgroundHex, primaryHex, 72)
+      : mixOklab(backgroundHex, primaryHex, 82),
   }
   terminalThemeCache.set(cacheKey, built)
   return built
@@ -469,17 +477,16 @@ const refuseLinkWithoutPrompt: UntrustedLinkConfirm = async () => {
 }
 
 export function createTerminalInstance(
-  opts?: TerminalFontOptions & { theme?: ITheme, transparentBackground?: boolean },
+  opts?: TerminalFontOptions & { theme?: ITheme },
 ): TerminalInstance {
   const prefs = loadBrowserPrefs()
-  const transparentBackground = opts?.transparentBackground ?? false
   const theme = opts?.theme ?? resolveTerminalTheme(
     getTerminalThemePreference(prefs),
     parseThemeValue(prefs.theme) ?? DEFAULT_THEME_VALUE,
     typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-color-scheme: dark)').matches,
-    transparentBackground,
+    true,
   )
   const fontFamily = opts?.fontFamily || DEFAULT_MONO_FONT_FAMILY
   const fontSize = opts?.fontSize || SETTING_TERMINAL_FONT_SIZE_DEFAULT
@@ -511,15 +518,14 @@ export function createTerminalInstance(
     fontSize,
     fontFamily,
     theme,
-    // Set HERE and never afterwards: xterm reads it at `open()` and ignores a
-    // later write, so this cannot become a live preference on an existing
-    // terminal. Only a terminal whose surface owns the background asks for it,
-    // because it carries a documented cost -- the WebGL glyph atlas gives up
-    // three optimisations and rasterizes with an alpha context.
-    //
-    // Without it the WebGL renderer paints an OPAQUE background behind every
-    // glyph, so a translucent panel reads as opaque wherever there is text.
-    allowTransparency: transparentBackground,
+    // Always enabled on every terminal: xterm reads `allowTransparency` once at
+    // `open()` and ignores later writes, and every terminal's container paints
+    // the background at the user's configured opacity (opaque-backed in a tiled
+    // pane, see-through in a floating window or the Quake panel). Enabling it
+    // uniformly also lets a terminal tab move between a tiled pane and a
+    // floating window without recreating the xterm instance or losing
+    // transparency.
+    allowTransparency: true,
     ...(opts?.cols
       ? { cols: opts.cols }
       : {}),
@@ -597,7 +603,6 @@ export function createTerminalInstance(
       return this.pendingSnapshotReplay !== undefined
     },
     webglAllowed,
-    transparentBackground,
     fontsReady,
     setConfirmLink(confirm) {
       confirmLink = confirm

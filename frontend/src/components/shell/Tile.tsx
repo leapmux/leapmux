@@ -35,6 +35,11 @@ interface TileProps {
    * undefined value the same, so nothing needs the distinction.
    */
   pop?: TilePopAction | undefined
+  /**
+   * Leave the tile content slot transparent so a translucent terminal tab in a
+   * floating window reveals the workspace behind it.
+   */
+  transparentContent?: boolean
 }
 
 // Wrap an IconButton click handler so the click doesn't bubble up to the
@@ -178,7 +183,14 @@ export const Tile: Component<TileProps> = (props) => {
           />
         </DropdownMenu>
       </Show>
-      <div class={styles.tileContent}>
+      <div
+        class={styles.tileContent}
+        classList={{ [styles.tileContentTransparent]: props.transparentContent === true }}
+        data-tile-content=""
+        data-transparent-content={props.transparentContent === true
+          ? 'true'
+          : undefined}
+      >
         {props.children}
       </div>
     </div>

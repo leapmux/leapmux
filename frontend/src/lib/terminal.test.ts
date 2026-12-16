@@ -4,7 +4,8 @@ import type { Mock } from 'vitest'
 import type { CopyTextOptions } from './clipboard'
 import type { UntrustedLinkConfirmRequest } from './untrustedLinks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { resolveVariant, themeById } from '~/styles/themes'
+import { contrast } from '~/styles/colorMath'
+import { ALL_VARIANTS, resolveVariant, themeById } from '~/styles/themes'
 import { flush } from '~/test-support/async'
 import { stubDocumentFonts } from '~/test-support/documentFonts'
 import { stubMatchMedia } from '~/test-support/matchMediaStub'
@@ -653,17 +654,10 @@ describe('a terminal whose surface owns the background', () => {
     expect(terminalThemeFor('default', 'dark', undefined, true)).toBe(terminalThemeFor('default', 'dark', undefined, true))
   })
 
-  it('reaches the built instance, so xterm allows a non-opaque background', () => {
-    const instance = createTerminalInstance({ transparentBackground: true })
-    expect(instance.transparentBackground).toBe(true)
-    expect(instance.terminal.options.allowTransparency).toBe(true)
-    instance.dispose()
-  })
-
-  it('leaves an ordinary terminal opaque, so it pays none of the cost', () => {
+  it('enables allowTransparency on every terminal instance so any terminal can render on a translucent surface', () => {
     const instance = createTerminalInstance()
-    expect(instance.transparentBackground).toBe(false)
-    expect(instance.terminal.options.allowTransparency).toBe(false)
+    expect(instance.terminal.options.allowTransparency).toBe(true)
+    expect(instance.terminal.options.theme?.background).toBe('#00000000')
     instance.dispose()
   })
 })
@@ -705,8 +699,40 @@ describe('terminalThemeFor', () => {
       'foreground',
       'cursor',
       'selectionBackground',
+      'selectionForeground',
+      'selectionInactiveBackground',
     ] as const) {
       expect(theme[slot], slot).toBeTruthy()
+    }
+  })
+
+  it('gives every theme variant a clearly pronounced, legible selection marker', () => {
+    for (const v of ALL_VARIANTS) {
+      const themeId = v.id.replace(/-(?:light|dark|latte|frappe|macchiato|mocha|dawn|moon|main|day|night)(?:-.*)?$/, '')
+      const built = terminalThemeFor(themeId, v.polarity, v.id)
+      const bgContrast = contrast(built.selectionBackground, built.background)
+      const fgContrast = contrast(built.selectionForeground, built.selectionBackground)
+      const inactiveBgContrast = contrast(built.selectionInactiveBackground, built.background)
+      const inactiveFgContrast = contrast(built.selectionForeground, built.selectionInactiveBackground)
+
+      // Dark themes previously hovered around 1.2:1-1.8:1 via `--accent`; the
+      // primary-derived selection clears 3:1 on every dark variant and keeps
+      // WCAG AA (4.5:1) text legibility on every variant of either polarity.
+      const minBgContrast = v.polarity === 'dark'
+        ? 3
+        : 2.2
+      expect(bgContrast, `${v.id}: active selection vs background (${bgContrast.toFixed(2)}:1)`)
+        .toBeGreaterThanOrEqual(minBgContrast)
+      expect(fgContrast, `${v.id}: selectionForeground on selectionBackground (${fgContrast.toFixed(2)}:1)`)
+        .toBeGreaterThanOrEqual(4.5)
+      expect(inactiveBgContrast, `${v.id}: inactive selection vs background (${inactiveBgContrast.toFixed(2)}:1)`)
+        .toBeGreaterThanOrEqual(1.8)
+      expect(inactiveFgContrast, `${v.id}: selectionForeground on selectionInactiveBackground (${inactiveFgContrast.toFixed(2)}:1)`)
+        .toBeGreaterThanOrEqual(3.5)
+      expect(
+        built.selectionInactiveBackground,
+        `${v.id}: inactive selection should differ from active`,
+      ).not.toBe(built.selectionBackground)
     }
   })
 })

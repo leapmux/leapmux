@@ -98,7 +98,7 @@ export const NeedsAttentionSection: Component<NeedsAttentionSectionProps> = (pro
                     <IconButton
                       icon={Check}
                       iconSize="sm"
-                      size="sm"
+                      size="md"
                       title="Dismiss"
                       data-testid="needs-attention-dismiss"
                       onClick={(e) => {

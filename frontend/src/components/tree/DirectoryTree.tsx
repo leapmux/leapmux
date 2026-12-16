@@ -38,6 +38,7 @@ import { cancelIdle, requestIdle } from '~/lib/idleCallback'
 import { basename, detectFlavor, isFilesystemRoot } from '~/lib/paths'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
+import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { emptyState, warningText } from '~/styles/shared.css'
 import { createDirectoryListings } from './directoryListings'
@@ -878,7 +879,11 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
       scrollRowIntoView(treeRef, selected)
     })
     observer?.observe(treeRef)
-    onCleanup(() => observer?.disconnect())
+    const disposeScrollbarWidth = observeScrollbarWidth(treeRef)
+    onCleanup(() => {
+      disposeScrollbarWidth()
+      observer?.disconnect()
+    })
   })
 
   // -------------------------------------------------------------------------
