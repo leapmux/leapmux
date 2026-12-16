@@ -1,4 +1,4 @@
-import type { CssNode, Selector } from 'css-tree'
+import type { CssNode, Rule, Selector } from 'css-tree'
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import type { AllowedDeclaration, PreviewDiagnostic, ProjectionKeyframes, ProjectionNode, ProjectionStyle } from './artifactHtmlProtocol'
 import { generate, parse as parseCSS, tokenize, tokenTypes } from 'css-tree'
@@ -7,10 +7,13 @@ import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import {
   allowProjectionAttribute,
   allowProjectionDeclaration,
+  allowProjectionImportant,
+  allowProjectionMediaQuery,
   allowProjectionSelector,
   booleanAttributes,
   HTML_PREVIEW_LIMITS,
   identityToken,
+  isKnownProjectionProperty,
   isProjectionTag,
   isSvgProjectionTag,
 } from './artifactHtmlProtocol'
@@ -24,6 +27,8 @@ export interface ParsedArtifactHtml {
   keyframes: ProjectionKeyframes[]
   scripts: ArtifactScript[]
   diagnostic?: PreviewDiagnostic
+  diagnostics: PreviewDiagnostic[]
+  omittedDiagnostics: number
 }
 
 const htmlNamespace = 'http://www.w3.org/1999/xhtml'
@@ -226,32 +231,66 @@ function allowedWrapperAttribute(tag: string, name: string, value: string) {
   return name === 'dir' && /^(?:ltr|rtl|auto)$/iu.test(value)
 }
 
+function diagnosticSnippet(raw: string, maxLen = 64): string {
+  const compact = raw.trim().replaceAll(styleSpace, ' ')
+  return compact.length > maxLen
+    ? `${compact.slice(0, maxLen - 1)}…`
+    : compact
+}
+
+function cssLine(baseLine: number, node?: CssNode): number {
+  return node?.loc
+    ? baseLine + node.loc.start.line - 1
+    : baseLine
+}
+
 export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
   const result: ParsedArtifactHtml = {
     nodes: [],
     style: [],
     keyframes: [],
     scripts: [],
+    diagnostics: [],
+    omittedDiagnostics: 0,
+  }
+  const seenDiagnostics = new Set<string>()
+  const diagnostic = (line: number | undefined, reason: string) => {
+    const trimmed = reason.slice(0, 240)
+    const key = `${line ?? ''}:${trimmed}`
+    if (seenDiagnostics.has(key))
+      return
+    seenDiagnostics.add(key)
+    const entry: PreviewDiagnostic = line === undefined
+      ? { reason: trimmed }
+      : { line, reason: trimmed }
+    result.diagnostic ??= entry
+    if (result.diagnostics.length < HTML_PREVIEW_LIMITS.maxDiagnostics)
+      result.diagnostics.push(entry)
+    else
+      result.omittedDiagnostics++
   }
   if (markup.length > MAX_ARTIFACT_MARKUP_BYTES || new TextEncoder().encode(markup).length > MAX_ARTIFACT_MARKUP_BYTES) {
-    result.diagnostic = { reason: 'HTML exceeds the preview size limit.' }
+    diagnostic(undefined, 'HTML exceeds the preview size limit.')
     return result
   }
-  const diagnostic = (line: number | undefined, reason: string) => {
-    result.diagnostic ??= line === undefined
-      ? { reason }
-      : { line, reason }
-  }
   type CssAst = ReturnType<typeof parseCSS>
-  const declarations = (css: Iterable<CssAst>, line: number): AllowedDeclaration[] => {
+  const declarations = (css: Iterable<CssAst>, baseLine: number, allowImportant: boolean, contextLabel?: string): AllowedDeclaration[] => {
     const allowed: AllowedDeclaration[] = []
     for (const entry of css) {
+      const entryLine = cssLine(baseLine, entry)
       if (allowed.length >= HTML_PREVIEW_LIMITS.declarations) {
-        diagnostic(line, 'A style rule exceeds the declaration limit.')
+        diagnostic(entryLine, contextLabel
+          ? `Style rule "${diagnosticSnippet(contextLabel, 48)}" exceeds the ${HTML_PREVIEW_LIMITS.declarations}-declaration limit.`
+          : `A style rule exceeds the ${HTML_PREVIEW_LIMITS.declarations}-declaration limit.`)
         break
       }
-      if (entry.type !== 'Declaration' || entry.important) {
-        diagnostic(line, 'A style rule contains an unsupported declaration.')
+      if (entry.type !== 'Declaration') {
+        if (entry.type === 'Rule')
+          diagnostic(entryLine, `Nested CSS rule "${diagnosticSnippet(generate(entry.prelude), 64)}" is not supported.`)
+        else if (entry.type === 'Atrule')
+          diagnostic(entryLine, `Nested CSS at-rule "@${diagnosticSnippet(entry.name, 48)}" is not supported inside a style block.`)
+        else
+          diagnostic(entryLine, `Unsupported CSS declaration "${diagnosticSnippet(generate(entry), 64)}".`)
         continue
       }
       const property = entry.property.startsWith('--')
@@ -260,18 +299,35 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
       const value = generate(entry.value)
         .trim()
         .replaceAll(/\)(?=[a-z0-9.#-])/giu, ') ')
+        .replaceAll(/%(?=[a-z#])/giu, '% ')
         .replaceAll(styleSpace, ' ')
+      const isImportant = Boolean(entry.important)
+      if (isImportant) {
+        if (!allowImportant) {
+          diagnostic(entryLine, `!important is not allowed inside @keyframes ("${diagnosticSnippet(property, 48)}: ${diagnosticSnippet(value, 48)} !important").`)
+          continue
+        }
+        if (!allowProjectionImportant(property)) {
+          diagnostic(entryLine, `!important is not supported on "${diagnosticSnippet(property, 48)}" ("${diagnosticSnippet(property, 48)}: ${diagnosticSnippet(value, 48)} !important").`)
+          continue
+        }
+      }
       if (!allowProjectionDeclaration(property, value)) {
-        diagnostic(line, `Unsupported style property or value for ${property.slice(0, 64)}.`)
+        if (!isKnownProjectionProperty(property))
+          diagnostic(entryLine, `Unsupported style property "${diagnosticSnippet(property, 64)}".`)
+        else
+          diagnostic(entryLine, `Unsupported value for "${diagnosticSnippet(property, 48)}": "${diagnosticSnippet(value, 64)}".`)
         continue
       }
-      allowed.push({ property, value })
+      allowed.push(isImportant
+        ? { property, value, important: true }
+        : { property, value })
     }
     return allowed
   }
 
   let cssTokens = 0
-  const readCss = (source: string, line: number, inline: boolean): AllowedDeclaration[] => {
+  const readCss = (source: string, baseLine: number, inline: boolean): AllowedDeclaration[] => {
     try {
       let depth = 0
       tokenize(source, (token) => {
@@ -286,74 +342,132 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
       })
       const parsed = parseCSS(source, {
         context: inline ? 'declarationList' : 'stylesheet',
+        positions: true,
       })
       if (parsed.type === 'DeclarationList')
-        return declarations(parsed.children, line)
+        return declarations(parsed.children, baseLine, true)
       if (parsed.type !== 'StyleSheet')
         return []
+      const addStyleRule = (rule: Rule, media?: string) => {
+        if (rule.prelude.type !== 'SelectorList') {
+          diagnostic(cssLine(baseLine, rule.prelude), `Unsupported CSS selector "${diagnosticSnippet(generate(rule.prelude), 64)}".`)
+          return
+        }
+        const selectors: string[] = []
+        for (const selected of rule.prelude.children) {
+          const selLine = cssLine(baseLine, selected)
+          if (selected.type !== 'Selector') {
+            diagnostic(selLine, `Unsupported CSS selector "${diagnosticSnippet(generate(selected), 64)}".`)
+            continue
+          }
+          const normalized = normalizeProjectionSelector(selected)
+          if (normalized.kind === 'drop')
+            continue
+          if (allowProjectionSelector(normalized.selector))
+            selectors.push(normalized.selector)
+          else
+            diagnostic(selLine, `Unsupported CSS selector "${diagnosticSnippet(formatCssSelector(selected), 64)}".`)
+        }
+        if (selectors.length === 0)
+          return
+        const ruleLabel = generate(rule.prelude)
+        const values = declarations(rule.block.children, baseLine, true, ruleLabel)
+        const remaining = HTML_PREVIEW_LIMITS.styleRules - result.style.length - result.keyframes.length
+        if (selectors.length > remaining)
+          diagnostic(cssLine(baseLine, rule), `The stylesheet exceeds the ${HTML_PREVIEW_LIMITS.styleRules}-rule limit.`)
+        for (const selector of selectors.slice(0, Math.max(0, remaining))) {
+          result.style.push(media === undefined
+            ? { selector, declarations: values }
+            : { selector, declarations: values, media })
+        }
+      }
       for (const rule of parsed.children) {
+        const ruleLine = cssLine(baseLine, rule)
         if (result.style.length + result.keyframes.length >= HTML_PREVIEW_LIMITS.styleRules) {
-          diagnostic(line, 'The HTML exceeds the style rule limit.')
+          diagnostic(ruleLine, `The stylesheet exceeds the ${HTML_PREVIEW_LIMITS.styleRules}-rule limit.`)
           break
         }
-        if (rule.type === 'Rule' && rule.prelude.type === 'SelectorList') {
-          const selectors = []
-          for (const selected of rule.prelude.children) {
-            if (selected.type !== 'Selector') {
-              diagnostic(line, 'A stylesheet selector is outside the preview profile.')
-              continue
-            }
-            const normalized = normalizeProjectionSelector(selected)
-            if (normalized.kind === 'drop')
-              continue
-            if (allowProjectionSelector(normalized.selector))
-              selectors.push(normalized.selector)
-            else
-              diagnostic(line, 'A stylesheet selector is outside the preview profile.')
-          }
-          if (selectors.length === 0)
+        if (rule.type === 'Rule') {
+          addStyleRule(rule)
+          continue
+        }
+        if (rule.type === 'Atrule' && rule.name.toLowerCase() === 'media' && rule.prelude && rule.block) {
+          const media = generate(rule.prelude).trim().replaceAll(styleSpace, ' ')
+          if (!allowProjectionMediaQuery(media)) {
+            diagnostic(ruleLine, `Unsupported @media query "${diagnosticSnippet(media, 64)}".`)
             continue
-          const values = declarations(rule.block.children, line)
-          for (const selector of selectors.slice(0, HTML_PREVIEW_LIMITS.styleRules - result.style.length - result.keyframes.length))
-            result.style.push({ selector, declarations: values })
+          }
+          for (const inner of rule.block.children) {
+            const innerLine = cssLine(baseLine, inner)
+            if (result.style.length + result.keyframes.length >= HTML_PREVIEW_LIMITS.styleRules) {
+              diagnostic(innerLine, `The stylesheet exceeds the ${HTML_PREVIEW_LIMITS.styleRules}-rule limit.`)
+              break
+            }
+            if (inner.type === 'Rule')
+              addStyleRule(inner, media)
+            else if (inner.type === 'Atrule')
+              diagnostic(innerLine, `Unsupported nested "@${diagnosticSnippet(inner.name, 48)}" rule inside @media.`)
+            else
+              diagnostic(innerLine, `Unsupported CSS rule inside @media ("${diagnosticSnippet(generate(inner), 64)}").`)
+          }
           continue
         }
         if (rule.type === 'Atrule' && rule.name.toLowerCase() === 'keyframes' && rule.prelude && rule.block) {
           const name = generate(rule.prelude).trim()
-          if (identityToken.test(name) && !result.keyframes.some(existing => existing.name === name) && rule.block.children.size <= 12) {
-            const steps: ProjectionKeyframes['steps'] = []
-            for (const frame of rule.block.children) {
-              if (frame.type !== 'Rule') {
-                diagnostic(line, 'Invalid keyframe rule.')
-                continue
-              }
-              const selector = generate(frame.prelude)
-              const percentage = /^(\d{1,3})%$/u.exec(selector)?.[1]
-              const percent = selector === 'from'
-                ? 0
-                : selector === 'to'
-                  ? 100
-                  : Number(percentage)
-              if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
-                diagnostic(line, 'Use one percentage for each keyframe step.')
-                continue
-              }
-              steps.push({
-                percent,
-                declarations: declarations(frame.block.children, line),
-              })
-            }
-            result.keyframes.push({ name, steps })
+          if (!identityToken.test(name)) {
+            diagnostic(ruleLine, `Unsupported @keyframes name "${diagnosticSnippet(name, 48)}".`)
             continue
           }
+          if (result.keyframes.some(existing => existing.name === name)) {
+            diagnostic(ruleLine, `Duplicate @keyframes "${diagnosticSnippet(name, 48)}".`)
+            continue
+          }
+          if (rule.block.children.size > 12) {
+            diagnostic(ruleLine, `@keyframes "${diagnosticSnippet(name, 48)}" exceeds the 12-step limit.`)
+            continue
+          }
+          const steps: ProjectionKeyframes['steps'] = []
+          for (const frame of rule.block.children) {
+            const frameLine = cssLine(baseLine, frame)
+            if (frame.type !== 'Rule') {
+              diagnostic(frameLine, `Invalid keyframe rule inside @keyframes "${diagnosticSnippet(name, 48)}".`)
+              continue
+            }
+            const selector = generate(frame.prelude)
+            const percentage = /^(\d{1,3})%$/u.exec(selector)?.[1]
+            const percent = selector === 'from'
+              ? 0
+              : selector === 'to'
+                ? 100
+                : Number(percentage)
+            if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
+              diagnostic(frameLine, `Unsupported keyframe step "${diagnosticSnippet(selector, 32)}" in @keyframes "${diagnosticSnippet(name, 48)}". Use one percentage for each step.`)
+              continue
+            }
+            steps.push({
+              percent,
+              declarations: declarations(frame.block.children, baseLine, false, `@keyframes ${name}`),
+            })
+          }
+          result.keyframes.push({ name, steps })
+          continue
         }
-        diagnostic(line, 'The stylesheet contains an unsupported rule.')
+        if (rule.type === 'Atrule')
+          diagnostic(ruleLine, `Unsupported CSS at-rule "@${diagnosticSnippet(rule.name, 48)}".`)
+        else
+          diagnostic(ruleLine, `Unsupported CSS rule "${diagnosticSnippet(generate(rule), 64)}".`)
       }
     }
     catch (error) {
-      diagnostic(line, error === treeLimit
-        ? 'The stylesheet exceeds the preview structure limit.'
-        : 'The stylesheet could not be parsed.')
+      if (error === treeLimit) {
+        diagnostic(baseLine, 'The stylesheet exceeds the preview structure limit.')
+      }
+      else {
+        const errorLine = typeof (error as { line?: unknown })?.line === 'number'
+          ? baseLine + (error as { line: number }).line - 1
+          : baseLine
+        diagnostic(errorLine, 'The stylesheet could not be parsed.')
+      }
     }
     return []
   }
@@ -416,7 +530,8 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
         ? child.value
         : '').join('')
       if (tag === 'style' && node.attrs.length === 0) {
-        readCss(contents, lineNumber, false)
+        const styleBaseLine = node.sourceCodeLocation?.startTag?.endLine ?? node.childNodes[0]?.sourceCodeLocation?.startLine ?? lineNumber
+        readCss(contents, styleBaseLine, false)
       }
       else if (tag === 'script' && node.attrs.every(attr => attr.name === 'type' && classicScriptTypes.has(attr.value.toLowerCase().trim())) && result.scripts.length < 32) {
         result.scripts.push({ line: lineNumber, source: contents })
@@ -461,8 +576,19 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
             : tag === 'a' && name === 'rel'
               ? attribute.value.trim().toLowerCase().replaceAll(styleSpace, ' ')
               : attribute.value
-      if (attribute.namespace !== undefined || !allowProjectionAttribute(tag, name, value) || (name === 'id' && ids.has(attribute.value))) {
-        diagnostic(attributeLine, `Unsupported or duplicate ${name.slice(0, 64)} attribute.`)
+      if (attribute.namespace !== undefined) {
+        diagnostic(attributeLine, `Unsupported namespaced attribute "${diagnosticSnippet(name, 64)}" on <${tag}>.`)
+        continue
+      }
+      if (name === 'id' && ids.has(attribute.value)) {
+        diagnostic(attributeLine, `Duplicate id attribute "${diagnosticSnippet(attribute.value, 64)}" on <${tag}>.`)
+        continue
+      }
+      if (!allowProjectionAttribute(tag, name, value)) {
+        const valueDetail = typeof value === 'string' && value.length > 0
+          ? ` "${diagnosticSnippet(value, 64)}"`
+          : ''
+        diagnostic(attributeLine, `Unsupported ${diagnosticSnippet(name, 64)} attribute${valueDetail} on <${tag}>.`)
         continue
       }
       if (name === 'id')
@@ -475,7 +601,7 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
   }
   const { document, diagnostic: treeDiagnostic } = parseHtmlTree(markup)
   if (treeDiagnostic)
-    result.diagnostic = treeDiagnostic
+    diagnostic(treeDiagnostic.line, treeDiagnostic.reason)
   for (const node of document.childNodes)
     visit(node, null, 0, false, false)
   return result

@@ -5,6 +5,7 @@ export const HTML_PREVIEW_LIMITS = {
   nodes: 2000,
   styleRules: 500,
   declarations: 32,
+  maxDiagnostics: 50,
   timers: 32,
   pendingJobs: 32,
   rate: 30,
@@ -129,9 +130,9 @@ export const customPropertyName = /^--[a-z][a-z0-9-]{0,47}$/u
 export const dataAttributeName = /^data-[a-z][a-z0-9-]{0,47}$/u
 const tokenList = /^[a-z_][\w-]{0,63}(?: [a-z_][\w-]{0,63}){0,24}$/iu
 const lengthValue = /^-?(?:\d{1,5}(?:\.\d{1,5})?|\.\d{1,5})(?:px|rem|em|%|deg|vh|vw|ch|fr)?$/u
-const calcLengthValue = /^calc\(-?(?:\d{1,5}(?:\.\d{1,5})?|\.\d{1,5})(?:px|rem|em|%|vh|vw|ch) [+-] -?(?:\d{1,5}(?:\.\d{1,5})?|\.\d{1,5})(?:px|rem|em|%|vh|vw|ch)\)$/u
+const mathLengthAtom = /^-?(?:\d{1,5}(?:\.\d{1,5})?|\.\d{1,5})(?:px|rem|em|%|vh|vw|ch)?$/u
 const dimensionList = /^[-\d.,\s]{1,1600}$/u
-const paint = /^(?:#[a-f\d]{3,8}|[a-z]{1,24}|rgba?\([\d.,% /]{1,64}\)|hsla?\([\d.,% /a-z]{1,64}\)|oklch\([\d.,% /]{1,64}\))$/iu
+const paint = /^(?:#[a-f\d]{3,8}|[a-z]{1,24}|rgba?\([\d.,% /]{1,64}\)|hsla?\([\d.,% /a-z]{1,64}\)|oklch\([\d.,% /]{1,64}\)|oklab\([\d.,% /]{1,64}\))$/iu
 const pathData = /^[mlhvcsqtaz0-9e+.,\s-]{1,4096}$/iu
 const transformValue = /^(?:none|(?:(?:translate|translateX|translateY|rotate|scale|scaleX|scaleY)\([-\d,. %a-z]{1,40}\) ?){1,4})$/u
 export const rasterSource = /^data:image\/(?:png|jpeg);base64,[a-z\d+/]+={0,2}$/iu
@@ -333,8 +334,8 @@ export function isControlProjectionTag(tag: AllowedTag): tag is typeof controlPr
 }
 
 export interface AttributeValue { name: string, value: string | boolean }
-export interface AllowedDeclaration { property: string, value: string }
-export interface ProjectionStyle { selector: string, declarations: AllowedDeclaration[] }
+export interface AllowedDeclaration { property: string, value: string, important?: boolean }
+export interface ProjectionStyle { selector: string, declarations: AllowedDeclaration[], media?: string }
 export interface ProjectionNode {
   id: string
   parentId: string | null
@@ -399,7 +400,7 @@ export type PreviewRequest = PreviewRequestIdentity & (
 )
 
 export type PreviewResponse = PreviewRequestIdentity & (
-  | { type: 'tree', nodes: ProjectionNode[], style: ProjectionStyle[], keyframes: ProjectionKeyframes[], scripts: boolean, diagnostic?: PreviewDiagnostic | undefined }
+  | { type: 'tree', nodes: ProjectionNode[], style: ProjectionStyle[], keyframes: ProjectionKeyframes[], scripts: boolean, diagnostics?: PreviewDiagnostic[] | undefined, omittedDiagnostics?: number | undefined }
   | { type: 'patch', ops: ProjectionPatch[] }
   | { type: 'timerScheduled', timerId: string, delayMs: number, frame: boolean }
   | { type: 'timerCancelled', timerId: string }
@@ -529,9 +530,9 @@ const simpleTagToken = /^(?:\*|[a-z][a-z0-9-]{0,31})$/iu
 // eslint-disable-next-line regexp/no-unused-capturing-group -- Capturing groups 2-4 extract the attribute value in guestPrelude via GUEST_PROTOCOL_CONFIG.attrSelRe.
 const simpleAttrSelector = /^\[([a-z][a-z0-9-]{0,47})(?:=(?:"([\w .:-]{0,64})"|'([\w .:-]{0,64})'|([\w-]{1,64})))?\]$/iu
 const SELECTOR_LIMITS = {
-  maxLength: 160,
-  maxSegments: 4,
-  maxCompoundTokens: 5,
+  maxLength: 240,
+  maxSegments: 8,
+  maxCompoundTokens: 6,
 } as const
 
 export interface GuestRegexSpec {
@@ -583,6 +584,15 @@ const allowedSimplePseudo = new Set([
   ':disabled',
   ':enabled',
   ':checked',
+  ':indeterminate',
+  ':placeholder-shown',
+  ':read-only',
+  ':read-write',
+  ':valid',
+  ':invalid',
+  ':required',
+  ':optional',
+  ':default',
   ':first-child',
   ':last-child',
   ':only-child',
@@ -590,7 +600,7 @@ const allowedSimplePseudo = new Set([
   ':first-of-type',
   ':last-of-type',
 ])
-const nthChildPseudo = /^:nth-(?:child|of-type)\((?:odd|even|\d{1,3}n(?:[+-]\d{1,3})?|\d{1,3})\)$/iu
+const nthChildPseudo = /^:nth-(?:last-)?(?:child|of-type)\((?:odd|even|-?\d{1,3}n(?:[+-]\d{1,3})?|\d{1,3})\)$/iu
 
 function isAllowedAttrSelector(token: string): boolean {
   const match = simpleAttrSelector.exec(token)
@@ -626,10 +636,17 @@ function tokenizeCompound(segment: string): string[] | undefined {
       while (end < segment.length && /[a-z-]/iu.test(segment[end]!))
         end++
       if (end < segment.length && segment[end] === '(') {
-        const close = segment.indexOf(')', end + 1)
-        if (close === -1)
+        let paren = 1
+        end++
+        while (end < segment.length && paren > 0) {
+          if (segment[end] === '(')
+            paren++
+          else if (segment[end] === ')')
+            paren--
+          end++
+        }
+        if (paren !== 0)
           return undefined
-        end = close + 1
       }
       if (end === index + 1)
         return undefined
@@ -652,7 +669,7 @@ function tokenizeCompound(segment: string): string[] | undefined {
   return tokens
 }
 
-function allowCompoundSegment(segment: string, allowPseudo: boolean): boolean {
+function allowCompoundSegment(segment: string, pseudoDepth: 0 | 1 | 2): boolean {
   const tokens = tokenizeCompound(segment)
   if (!tokens || tokens.length === 0 || tokens.length > SELECTOR_LIMITS.maxCompoundTokens)
     return false
@@ -668,16 +685,27 @@ function allowCompoundSegment(segment: string, allowPseudo: boolean): boolean {
         return false
     }
     else if (ch === ':') {
-      if (!allowPseudo)
+      if (pseudoDepth === 0)
         return false
       const lower = token.toLowerCase()
       if (allowedSimplePseudo.has(lower) || nthChildPseudo.test(lower))
         continue
-      if (lower.startsWith(':not(') && lower.endsWith(')')) {
-        const inner = token.slice(5, -1).trim()
-        if (!inner || inner.includes(' ') || !allowCompoundSegment(inner, false))
+      if (pseudoDepth < 2)
+        return false
+      let prefixLen = 0
+      if (lower.startsWith(':not('))
+        prefixLen = 5
+      else if (lower.startsWith(':is('))
+        prefixLen = 4
+      else if (lower.startsWith(':where('))
+        prefixLen = 7
+      if (prefixLen > 0 && lower.endsWith(')')) {
+        const inner = token.slice(prefixLen, -1).trim()
+        const items = splitCssArgs(inner, ',')
+        if (!items || items.length === 0 || items.length > 6)
           return false
-        continue
+        if (items.every(item => !item.includes(' ') && allowCompoundSegment(item, 1)))
+          continue
       }
       return false
     }
@@ -759,8 +787,11 @@ function validateSelector(value: string, allowPseudo: boolean): boolean {
       expectSegment = false
       continue
     }
-    if (!allowCompoundSegment(part, allowPseudo))
+    if (!allowCompoundSegment(part, allowPseudo
+      ? 2
+      : 0)) {
       return false
+    }
     segments++
     if (segments > SELECTOR_LIMITS.maxSegments)
       return false
@@ -826,12 +857,112 @@ function isCssVarRef(value: string, checkFallback: (fallback: string) => boolean
   return customPropertyName.test(name) && fallback.length > 0 && checkFallback(fallback)
 }
 
+function isMathOperand(token: string, allowVars: boolean): boolean {
+  return mathLengthAtom.test(token)
+    || (allowVars && isCssVarRef(token, fallback => mathLengthAtom.test(fallback)))
+}
+
+function tokenizeCalcExpression(expr: string): string[] | undefined {
+  const lower = expr.toLowerCase()
+  if (lower.includes('calc(') || lower.includes('min(') || lower.includes('max(') || lower.includes('clamp(') || lower.includes('url('))
+    return undefined
+  const tokens: string[] = []
+  let current = ''
+  let paren = 0
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i]!
+    if (ch === '(') {
+      paren++
+      if (paren > 1)
+        return undefined
+      current += ch
+      continue
+    }
+    if (ch === ')') {
+      paren--
+      if (paren < 0)
+        return undefined
+      current += ch
+      continue
+    }
+    if (paren === 0) {
+      if (ch === ' ') {
+        if (current) {
+          tokens.push(current)
+          current = ''
+        }
+        continue
+      }
+      if (ch === '*' || ch === '/') {
+        if (current) {
+          tokens.push(current)
+          current = ''
+        }
+        tokens.push(ch)
+        continue
+      }
+      if ((ch === '+' || ch === '-') && current === '' && expr[i - 1] === ' ' && expr[i + 1] === ' ') {
+        tokens.push(ch)
+        continue
+      }
+    }
+    current += ch
+  }
+  if (paren !== 0)
+    return undefined
+  if (current)
+    tokens.push(current)
+  return tokens
+}
+
+function isCalcExpression(expr: string, allowVars: boolean, requireOperator: boolean): boolean {
+  const tokens = tokenizeCalcExpression(expr.trim())
+  if (!tokens || tokens.length === 0 || tokens.length > 7 || tokens.length % 2 === 0)
+    return false
+  if (requireOperator && tokens.length < 3)
+    return false
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]!
+    if (i % 2 === 1) {
+      if (token !== '+' && token !== '-' && token !== '*' && token !== '/')
+        return false
+      if (token === '/' && /^[+-]?0(?:\.0+)?$/u.test(tokens[i + 1] ?? ''))
+        return false
+    }
+    else if (!isMathOperand(token, allowVars)) {
+      return false
+    }
+  }
+  return true
+}
+
+function isMathLengthValue(value: string, allowVars: boolean): boolean {
+  if (!value.endsWith(')'))
+    return false
+  const lower = value.toLowerCase()
+  if (lower.startsWith('calc('))
+    return isCalcExpression(value.slice(5, -1), allowVars, false)
+  if (lower.startsWith('min(') || lower.startsWith('max(')) {
+    const args = splitCssArgs(value.slice(4, -1), ',')
+    return args !== undefined && args.length >= 2 && args.length <= 4
+      && args.every(arg => isCalcExpression(arg, allowVars, false))
+  }
+  if (lower.startsWith('clamp(')) {
+    const args = splitCssArgs(value.slice(6, -1), ',')
+    return args !== undefined && args.length === 3
+      && args.every(arg => isCalcExpression(arg, allowVars, false))
+  }
+  return false
+}
+
 function isLiteralLength(value: string): boolean {
-  return lengthValue.test(value) || calcLengthValue.test(value)
+  return lengthValue.test(value) || isMathLengthValue(value, false)
 }
 
 function isLengthOrVar(value: string): boolean {
-  return isLiteralLength(value) || isCssVarRef(value, isLiteralLength)
+  return lengthValue.test(value)
+    || isMathLengthValue(value, true)
+    || isCssVarRef(value, isLiteralLength)
 }
 
 function isBoxValue(value: string): boolean {
@@ -844,8 +975,43 @@ function isLiteralPaint(value: string): boolean {
   return paint.test(value)
 }
 
+const colorMixSpace = /^in (?:srgb|srgb-linear|lab|oklab|lch|oklch|hsl|hwb|xyz)(?: (?:shorter|longer|increasing|decreasing) hue)?$/iu
+const colorMixPercent = /^\d{1,3}(?:\.\d{1,2})?%$/u
+
+function isColorMixValue(value: string, allowVars: boolean): boolean {
+  const lower = value.toLowerCase()
+  if (!lower.startsWith('color-mix(') || !value.endsWith(')') || lower.includes('url('))
+    return false
+  const inner = value.slice('color-mix('.length, -1)
+  if (inner.toLowerCase().includes('color-mix('))
+    return false
+  const args = splitCssArgs(inner, ',')
+  if (!args || args.length !== 3 || !colorMixSpace.test(args[0]!))
+    return false
+  const checkBasePaint = (token: string) => isLiteralPaint(token)
+    || (allowVars && isCssVarRef(token, isLiteralPaint))
+  for (let i = 1; i <= 2; i++) {
+    const tokens = splitCssArgs(args[i]!, ' ')
+    if (!tokens || tokens.length < 1 || tokens.length > 2)
+      return false
+    if (tokens.length === 1) {
+      if (!checkBasePaint(tokens[0]!))
+        return false
+    }
+    else {
+      const firstIsPct = colorMixPercent.test(tokens[0]!) && checkBasePaint(tokens[1]!)
+      const secondIsPct = checkBasePaint(tokens[0]!) && colorMixPercent.test(tokens[1]!)
+      if (!firstIsPct && !secondIsPct)
+        return false
+    }
+  }
+  return true
+}
+
 function isPaintOrVar(value: string): boolean {
-  return isLiteralPaint(value) || isCssVarRef(value, isLiteralPaint)
+  return isLiteralPaint(value)
+    || isColorMixValue(value, true)
+    || isCssVarRef(value, fallback => isLiteralPaint(fallback) || isColorMixValue(fallback, false))
 }
 
 const gradientDirections = new Set([
@@ -934,6 +1100,38 @@ function isBoxShadowValue(value: string, allowVars: boolean): boolean {
       }
     }
     return lengths >= 2 && lengths <= 4
+  })
+}
+
+function isTextShadowValue(value: string, allowVars: boolean): boolean {
+  if (value === 'none')
+    return true
+  if (allowVars && isCssVarRef(value, fallback => isTextShadowValue(fallback, false)))
+    return true
+  const shadows = splitCssArgs(value, ',')
+  if (!shadows || shadows.length === 0 || shadows.length > 3)
+    return false
+  const checkPaint = allowVars
+    ? isPaintOrVar
+    : isLiteralPaint
+  return shadows.every((shadow) => {
+    const tokens = splitCssArgs(shadow, ' ')
+    if (!tokens || tokens.length < 2 || tokens.length > 4)
+      return false
+    let lengths = 0
+    let hasColor = false
+    for (const token of tokens) {
+      if (lengthValue.test(token)) {
+        lengths++
+      }
+      else if (!hasColor && checkPaint(token)) {
+        hasColor = true
+      }
+      else {
+        return false
+      }
+    }
+    return lengths >= 2 && lengths <= 3
   })
 }
 
@@ -1032,20 +1230,34 @@ const measurementProperties: ReadonlySet<string> = new Set([
   'min-height',
   'max-height',
   'inset',
+  'inset-inline',
+  'inset-block',
+  'inset-inline-start',
+  'inset-inline-end',
+  'inset-block-start',
+  'inset-block-end',
   'left',
   'right',
   'top',
   'bottom',
   'padding',
   'padding-inline',
+  'padding-inline-start',
+  'padding-inline-end',
   'padding-block',
+  'padding-block-start',
+  'padding-block-end',
   'padding-top',
   'padding-right',
   'padding-bottom',
   'padding-left',
   'margin',
   'margin-inline',
+  'margin-inline-start',
+  'margin-inline-end',
   'margin-block',
+  'margin-block-start',
+  'margin-block-end',
   'margin-top',
   'margin-right',
   'margin-bottom',
@@ -1063,11 +1275,23 @@ const measurementProperties: ReadonlySet<string> = new Set([
   'border-right-width',
   'border-bottom-width',
   'border-left-width',
+  'border-block-width',
+  'border-inline-width',
   'border-spacing',
+  'outline-width',
   'outline-offset',
   'font-size',
   'letter-spacing',
+  'word-spacing',
   'line-height',
+  'text-indent',
+  'text-underline-offset',
+  'text-decoration-thickness',
+  'tab-size',
+  'scroll-margin',
+  'scroll-margin-top',
+  'scroll-padding',
+  'scroll-padding-top',
   'flex-basis',
 ])
 
@@ -1108,6 +1332,46 @@ const timingFunctions = [
   'ease-in-out',
 ] as const
 
+const overscrollValues = ['auto', 'contain', 'none'] as const
+const flexDirectionValues = [
+  'row',
+  'column',
+  'row-reverse',
+  'column-reverse',
+] as const
+const flexWrapValues = ['wrap', 'nowrap', 'wrap-reverse'] as const
+const alignmentSet: ReadonlySet<string> = new Set(alignmentValues)
+const alignmentWithAutoSet: ReadonlySet<string> = new Set([...alignmentValues, 'auto'])
+const flexDirectionSet: ReadonlySet<string> = new Set(flexDirectionValues)
+const flexWrapSet: ReadonlySet<string> = new Set(flexWrapValues)
+
+function isAlignmentPair(value: string, allowAuto: boolean): boolean {
+  const tokens = splitCssArgs(value, ' ')
+  if (!tokens || tokens.length < 1 || tokens.length > 2)
+    return false
+  const allowed = allowAuto
+    ? alignmentWithAutoSet
+    : alignmentSet
+  return tokens.every(token => allowed.has(token))
+}
+
+function isFlexFlowShorthand(value: string): boolean {
+  const tokens = splitCssArgs(value, ' ')
+  if (!tokens || tokens.length < 1 || tokens.length > 2)
+    return false
+  let hasDir = false
+  let hasWrap = false
+  for (const token of tokens) {
+    if (!hasDir && flexDirectionSet.has(token))
+      hasDir = true
+    else if (!hasWrap && flexWrapSet.has(token))
+      hasWrap = true
+    else
+      return false
+  }
+  return hasDir || hasWrap
+}
+
 const enumStyles: Readonly<Record<string, readonly string[]>> = {
   'display': [
     'block',
@@ -1118,12 +1382,26 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
     'grid',
     'inline-flex',
     'inline-grid',
+    'flow-root',
+    'list-item',
     'table',
     'table-row',
     'table-cell',
+    'table-header-group',
+    'table-row-group',
+    'table-footer-group',
     'contents',
   ],
   'box-sizing': ['border-box', 'content-box'],
+  'appearance': ['none', 'auto'],
+  'resize': [
+    'none',
+    'both',
+    'horizontal',
+    'vertical',
+    'inline',
+    'block',
+  ],
   'position': [
     'relative',
     'absolute',
@@ -1133,22 +1411,30 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
   'overflow': overflowValues,
   'overflow-x': overflowValues,
   'overflow-y': overflowValues,
-  'visibility': ['visible', 'hidden'],
+  'overscroll-behavior': overscrollValues,
+  'overscroll-behavior-x': overscrollValues,
+  'overscroll-behavior-y': overscrollValues,
+  'scroll-behavior': ['auto', 'smooth'],
+  'isolation': ['auto', 'isolate'],
+  'contain': [
+    'none',
+    'layout',
+    'style',
+    'paint',
+    'size',
+    'inline-size',
+    'content',
+    'strict',
+  ],
+  'visibility': ['visible', 'hidden', 'collapse'],
   'align-items': alignmentValues,
   'align-self': [...alignmentValues, 'auto'],
   'align-content': alignmentValues,
   'justify-content': alignmentValues,
   'justify-items': alignmentValues,
   'justify-self': [...alignmentValues, 'auto'],
-  'place-items': alignmentValues,
-  'place-content': alignmentValues,
-  'flex-direction': [
-    'row',
-    'column',
-    'row-reverse',
-    'column-reverse',
-  ],
-  'flex-wrap': ['wrap', 'nowrap', 'wrap-reverse'],
+  'flex-direction': flexDirectionValues,
+  'flex-wrap': flexWrapValues,
   'grid-auto-flow': [
     'row',
     'column',
@@ -1162,6 +1448,7 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
     'pre-wrap',
     'nowrap',
     'pre-line',
+    'break-spaces',
   ],
   'word-break': [
     'normal',
@@ -1170,6 +1457,14 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
     'break-word',
   ],
   'overflow-wrap': ['normal', 'break-word', 'anywhere'],
+  'hyphens': ['none', 'manual', 'auto'],
+  'text-wrap': [
+    'wrap',
+    'nowrap',
+    'balance',
+    'pretty',
+    'stable',
+  ],
   'text-overflow': ['clip', 'ellipsis'],
   'text-align': [
     'left',
@@ -1191,6 +1486,19 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
     'line-through',
     'overline',
   ],
+  'text-decoration-line': [
+    'none',
+    'underline',
+    'line-through',
+    'overline',
+  ],
+  'text-decoration-style': [
+    'solid',
+    'double',
+    'dotted',
+    'dashed',
+    'wavy',
+  ],
   'vertical-align': [
     'baseline',
     'middle',
@@ -1200,6 +1508,13 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
     'text-bottom',
   ],
   'font-style': ['normal', 'italic', 'oblique'],
+  'font-kerning': ['auto', 'normal', 'none'],
+  'text-rendering': [
+    'auto',
+    'optimizeSpeed',
+    'optimizeLegibility',
+    'geometricPrecision',
+  ],
   'font-variant-numeric': [
     'normal',
     'tabular-nums',
@@ -1228,7 +1543,13 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
   'border-right-style': borderStyleValues,
   'border-bottom-style': borderStyleValues,
   'border-left-style': borderStyleValues,
+  'border-block-style': borderStyleValues,
+  'border-inline-style': borderStyleValues,
+  'outline-style': borderStyleValues,
   'border-collapse': ['collapse', 'separate'],
+  'table-layout': ['auto', 'fixed'],
+  'caption-side': ['top', 'bottom'],
+  'empty-cells': ['show', 'hide'],
   'list-style': [
     'none',
     'disc',
@@ -1254,6 +1575,14 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
     'not-allowed',
     'help',
     'crosshair',
+    'ew-resize',
+    'ns-resize',
+    'col-resize',
+    'row-resize',
+    'zoom-in',
+    'zoom-out',
+    'wait',
+    'progress',
   ],
   'user-select': ['none', 'text', 'auto', 'all'],
   'pointer-events': ['auto', 'none'],
@@ -1267,6 +1596,7 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
   'stroke-linecap': ['butt', 'round', 'square'],
   'stroke-linejoin': ['miter', 'round', 'bevel'],
   'fill-rule': ['nonzero', 'evenodd'],
+  'vector-effect': ['none', 'non-scaling-stroke'],
   'text-anchor': ['start', 'middle', 'end'],
   'dominant-baseline': [
     'auto',
@@ -1372,15 +1702,189 @@ export function isAnimationKeyword(token: string): boolean {
     || animationDirSet.has(token)
 }
 
+export function isMotionProperty(property: string): boolean {
+  return property === 'transition'
+    || property.startsWith('transition-')
+    || property === 'animation'
+    || property.startsWith('animation-')
+}
+
+export function allowProjectionImportant(property: string): boolean {
+  return !isMotionProperty(property)
+}
+
+const mediaLength = /^(?:0|(?:\d{1,5}(?:\.\d{1,4})?|\.\d{1,4})(?:px|rem|em))$/iu
+const mediaTypeToken = /^(?:not )?(?:all|screen|print)$/iu
+const mediaEnumFeatures: Readonly<Record<string, readonly string[]>> = {
+  'orientation': ['portrait', 'landscape'],
+  'prefers-color-scheme': ['light', 'dark'],
+  'prefers-reduced-motion': ['reduce', 'no-preference'],
+  'prefers-contrast': [
+    'no-preference',
+    'more',
+    'less',
+    'custom',
+  ],
+  'hover': ['none', 'hover'],
+  'any-hover': ['none', 'hover'],
+  'pointer': ['none', 'coarse', 'fine'],
+  'any-pointer': ['none', 'coarse', 'fine'],
+}
+const mediaDimensionFeatures = new Set([
+  'width',
+  'min-width',
+  'max-width',
+  'height',
+  'min-height',
+  'max-height',
+])
+const mediaRangeSingleDim = /^(?:width|height)\s*(?:<=|>=|[<>=])\s*([^\s()<>=]+)$/iu
+const mediaRangeSingleVal = /^([^\s()<>=]+)\s*(?:<=|>=|[<>=])\s*(?:width|height)$/iu
+const mediaRangeBetween = /^([^\s()<>=]+)\s*(<=|<|>=|>)\s*(?:width|height)\s*(<=|<|>=|>)\s*([^\s()<>=]+)$/iu
+
+function isAllowedMediaFeature(raw: string): boolean {
+  if (!raw.startsWith('(') || !raw.endsWith(')'))
+    return false
+  const inner = raw.slice(1, -1).trim()
+  if (inner.length === 0 || inner.includes('(') || inner.includes(')'))
+    return false
+  const colon = inner.indexOf(':')
+  if (colon !== -1) {
+    const name = inner.slice(0, colon).trim().toLowerCase()
+    const val = inner.slice(colon + 1).trim().toLowerCase()
+    if (mediaDimensionFeatures.has(name))
+      return mediaLength.test(val)
+    return Object.hasOwn(mediaEnumFeatures, name) && mediaEnumFeatures[name]!.includes(val)
+  }
+  const between = mediaRangeBetween.exec(inner)
+  if (between) {
+    const leftOp = between[2]!
+    const rightOp = between[3]!
+    const sameDirection = (leftOp.startsWith('<') && rightOp.startsWith('<'))
+      || (leftOp.startsWith('>') && rightOp.startsWith('>'))
+    return sameDirection && mediaLength.test(between[1]!) && mediaLength.test(between[4]!)
+  }
+  const dimFirst = mediaRangeSingleDim.exec(inner)
+  if (dimFirst)
+    return mediaLength.test(dimFirst[1]!)
+  const valFirst = mediaRangeSingleVal.exec(inner)
+  if (valFirst)
+    return mediaLength.test(valFirst[1]!)
+  return false
+}
+
+export function allowProjectionMediaQuery(value: string): boolean {
+  const trimmed = value.trim()
+  if (trimmed.length === 0 || trimmed.length > 160 || trimmed.toLowerCase().includes('url('))
+    return false
+  const queries = splitCssArgs(trimmed, ',')
+  if (!queries || queries.length === 0 || queries.length > 4)
+    return false
+  return queries.every((query) => {
+    const parts = query.split(/\s+and\s+/iu).map(part => part.trim()).filter(Boolean)
+    if (parts.length === 0 || parts.length > 5)
+      return false
+    let start = 0
+    if (mediaTypeToken.test(parts[0]!)) {
+      if (parts.length === 1)
+        return true
+      start = 1
+    }
+    if (parts.length - start > 4)
+      return false
+    for (let i = start; i < parts.length; i++) {
+      if (!isAllowedMediaFeature(parts[i]!))
+        return false
+    }
+    return true
+  })
+}
+
 function allowCustomPropertyValue(value: string): boolean {
   const lower = value.toLowerCase()
   if (lower.includes('var(') || lower.includes('url('))
     return false
   return isLiteralPaint(value)
+    || isColorMixValue(value, false)
     || isLiteralLength(value)
     || isBoxShadowValue(value, false)
+    || isTextShadowValue(value, false)
     || isGradientValue(value, false)
     || isFontFamilyValue(value, false)
+}
+
+const customRuleProperties: ReadonlySet<string> = new Set([
+  'color',
+  'background-color',
+  'border-color',
+  'border-top-color',
+  'border-right-color',
+  'border-bottom-color',
+  'border-left-color',
+  'border-block-color',
+  'border-inline-color',
+  'outline-color',
+  'text-decoration-color',
+  'caret-color',
+  'column-rule-color',
+  'accent-color',
+  'fill',
+  'stroke',
+  'background',
+  'background-image',
+  'border',
+  'border-top',
+  'border-right',
+  'border-bottom',
+  'border-left',
+  'border-block',
+  'border-inline',
+  'border-block-start',
+  'border-block-end',
+  'border-inline-start',
+  'border-inline-end',
+  'outline',
+  'box-shadow',
+  'text-shadow',
+  'font-family',
+  'flex',
+  'flex-flow',
+  'place-items',
+  'place-content',
+  'place-self',
+  'aspect-ratio',
+  'z-index',
+  'order',
+  'opacity',
+  'fill-opacity',
+  'stroke-opacity',
+  'stroke-width',
+  'flex-grow',
+  'flex-shrink',
+  'stroke-dasharray',
+  'stroke-dashoffset',
+  'transform',
+  'animation',
+  'animation-name',
+  'transition',
+  'transition-property',
+  'animation-duration',
+  'transition-duration',
+  'animation-delay',
+  'transition-delay',
+  'grid-template-columns',
+  'grid-template-rows',
+  'grid-auto-columns',
+  'grid-auto-rows',
+  'grid-column',
+  'grid-row',
+])
+
+export function isKnownProjectionProperty(property: string): boolean {
+  return customPropertyName.test(property)
+    || measurementProperties.has(property)
+    || Object.hasOwn(enumStyles, property)
+    || customRuleProperties.has(property)
 }
 
 export function allowProjectionDeclaration(property: string, value: string): boolean {
@@ -1400,6 +1904,12 @@ export function allowProjectionDeclaration(property: string, value: string): boo
     case 'border-right-color':
     case 'border-bottom-color':
     case 'border-left-color':
+    case 'border-block-color':
+    case 'border-inline-color':
+    case 'outline-color':
+    case 'text-decoration-color':
+    case 'caret-color':
+    case 'column-rule-color':
     case 'accent-color':
     case 'fill':
     case 'stroke':
@@ -1413,14 +1923,29 @@ export function allowProjectionDeclaration(property: string, value: string): boo
     case 'border-right':
     case 'border-bottom':
     case 'border-left':
+    case 'border-block':
+    case 'border-inline':
+    case 'border-block-start':
+    case 'border-block-end':
+    case 'border-inline-start':
+    case 'border-inline-end':
     case 'outline':
       return isBorderShorthand(value)
     case 'box-shadow':
       return isBoxShadowValue(value, true)
+    case 'text-shadow':
+      return isTextShadowValue(value, true)
     case 'font-family':
       return isFontFamilyValue(value, true)
     case 'flex':
       return isFlexShorthand(value)
+    case 'flex-flow':
+      return isFlexFlowShorthand(value)
+    case 'place-items':
+    case 'place-content':
+      return isAlignmentPair(value, false)
+    case 'place-self':
+      return isAlignmentPair(value, true)
     case 'aspect-ratio':
       return aspectRatioValue.test(value)
     case 'z-index': {
@@ -1438,6 +1963,8 @@ export function allowProjectionDeclaration(property: string, value: string): boo
       return parsed >= -20 && parsed <= 20
     }
     case 'opacity':
+    case 'fill-opacity':
+    case 'stroke-opacity':
     case 'stroke-width':
     case 'flex-grow':
     case 'flex-shrink':
@@ -1463,6 +1990,8 @@ export function allowProjectionDeclaration(property: string, value: string): boo
       return timeValue.test(value)
     case 'grid-template-columns':
     case 'grid-template-rows':
+    case 'grid-auto-columns':
+    case 'grid-auto-rows':
       return isGridTemplateValue(value)
     case 'grid-column':
     case 'grid-row':

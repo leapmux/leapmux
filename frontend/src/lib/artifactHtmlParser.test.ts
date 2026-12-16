@@ -307,6 +307,365 @@ describe('parseArtifactHtml', () => {
 
     // Non-root unsupported selectors still emit a diagnostic.
     const invalidNonRoot = parseArtifactHtml('<style>div::before { color: red; }</style><div>Hi</div>')
-    expect(invalidNonRoot.diagnostic).toBeDefined()
+    expect(invalidNonRoot.diagnostic).toEqual({
+      line: 1,
+      reason: 'Unsupported CSS selector "div::before".',
+    })
+  })
+
+  it('allows !important on non-motion properties while rejecting it on motion properties and inside @keyframes', () => {
+    const allowed = parseArtifactHtml(`
+      <style>
+        [hidden] { display: none !important; }
+        .badge { color: var(--accent, #0f766e) !important; }
+      </style>
+      <p style="visibility: hidden !important" hidden>Hidden</p>
+    `)
+    expect(allowed.diagnostic).toBeUndefined()
+    expect(allowed.diagnostics).toEqual([])
+    expect(allowed.style).toEqual([
+      {
+        selector: '[hidden]',
+        declarations: [
+          { property: 'display', value: 'none', important: true },
+        ],
+      },
+      {
+        selector: '.badge',
+        declarations: [
+          { property: 'color', value: 'var(--accent, #0f766e)', important: true },
+        ],
+      },
+    ])
+    expect(allowed.nodes.find(node => node.tag === 'p')?.declarations).toEqual([
+      { property: 'visibility', value: 'hidden', important: true },
+    ])
+    expect(readPreviewTree({ ...allowed, scripts: false })).toBeDefined()
+
+    const blocked = parseArtifactHtml([
+      '<!doctype html>',
+      '<style>',
+      '.a { transition: opacity 200ms ease !important; }',
+      '.b { animation: pulse 1s infinite !important; }',
+      '@keyframes pulse {',
+      '  from { opacity: 0 !important; }',
+      '  to { opacity: 1; }',
+      '}',
+      '</style>',
+    ].join('\n'))
+    expect(blocked.diagnostics).toEqual([
+      { line: 3, reason: '!important is not supported on "transition" ("transition: opacity 200ms ease !important").' },
+      { line: 4, reason: '!important is not supported on "animation" ("animation: pulse 1s infinite !important").' },
+      { line: 6, reason: '!important is not allowed inside @keyframes ("opacity: 0 !important").' },
+    ])
+    expect(blocked.diagnostic).toEqual(blocked.diagnostics[0])
+
+    // Host tree validation independently rejects tampered motion/keyframe !important flags.
+    expect(readPreviewTree({
+      nodes: [],
+      style: [
+        {
+          selector: '.a',
+          declarations: [
+            { property: 'transition', value: 'opacity 200ms ease', important: true },
+          ],
+        },
+      ],
+      keyframes: [],
+      scripts: false,
+    })).toBeUndefined()
+    expect(readPreviewTree({
+      nodes: [],
+      style: [],
+      keyframes: [
+        {
+          name: 'pulse',
+          steps: [
+            {
+              percent: 0,
+              declarations: [
+                { property: 'opacity', value: '0', important: true },
+              ],
+            },
+          ],
+        },
+      ],
+      scripts: false,
+    })).toBeUndefined()
+  })
+
+  it('supports safe @media queries while preserving cascade order and rejecting unsafe media rules', () => {
+    const parsed = parseArtifactHtml(`
+      <style>
+        .grid { display: grid; grid-template-columns: repeat(3, 1fr); }
+        @media (max-width: 768px) {
+          .grid { grid-template-columns: 1fr; }
+        }
+        @media screen and (min-width: 600px) and (max-width: 1024px) {
+          body > .grid { gap: 8px; }
+        }
+        @media (600px <= width <= 1024px), (prefers-color-scheme: dark) {
+          .grid { background-color: oklab(0.3 0 0); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .grid { scroll-behavior: auto; }
+        }
+        .footer { padding-inline-start: 12px; }
+      </style>
+      <div class="grid"></div>
+    `)
+    expect(parsed.diagnostic).toBeUndefined()
+    expect(parsed.style.map(rule => ({ selector: rule.selector, media: rule.media }))).toEqual([
+      { selector: '.grid', media: undefined },
+      { selector: '.grid', media: '(max-width:768px)' },
+      { selector: ':host > div > .grid', media: 'screen and (min-width:600px) and (max-width:1024px)' },
+      { selector: '.grid', media: '(600px<=width<=1024px),(prefers-color-scheme:dark)' },
+      { selector: '.grid', media: '(prefers-reduced-motion:reduce)' },
+      { selector: '.footer', media: undefined },
+    ])
+    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+
+    const unsafeMedia = parseArtifactHtml([
+      '<style>',
+      '@media (color) { .a { color: red; } }',
+      '@media (max-width: 768px) { @media (min-width: 300px) { .a { color: blue; } } }',
+      '@media (max-width: 768px) { @import "https://evil.test/x.css"; }',
+      '@media (max-width: -10px) { .a { color: green; } }',
+      '</style>',
+    ].join('\n'))
+    expect(unsafeMedia.diagnostics).toEqual([
+      { line: 2, reason: 'Unsupported @media query "(color)".' },
+      { line: 3, reason: 'Unsupported nested "@media" rule inside @media.' },
+      { line: 4, reason: 'Unsupported nested "@import" rule inside @media.' },
+      { line: 5, reason: 'Unsupported @media query "(max-width:-10px)".' },
+    ])
+    expect(readPreviewTree({
+      nodes: [],
+      style: [
+        {
+          selector: '.a',
+          media: '(color)',
+          declarations: [
+            { property: 'color', value: 'red' },
+          ],
+        },
+      ],
+      keyframes: [],
+      scripts: false,
+    })).toBeUndefined()
+  })
+
+  it('supports relaxed safe CSS math functions, color-mix, selectors, and mockup properties while blocking unsafe forms', () => {
+    const parsed = parseArtifactHtml(`
+      <style>
+        :root {
+          --gap: 8px;
+          --fg: oklab(0.25 0.01 0.01);
+          --mixed: color-mix(in oklab, #0f766e 20%, transparent);
+          --card-w: calc(100% - 16px);
+        }
+        .a .b .c .d .e .f .g .h { color: color-mix(in oklab, var(--fg) 50%, transparent); }
+        :is(h1, h2, h3):not(:last-child) {
+          margin-block-end: calc(var(--gap) * 2);
+          font-size: clamp(1rem, 2vw + 0.5rem, 2rem);
+          text-wrap: balance;
+          text-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+        }
+        :where(button, input):not(:nth-child(2)):placeholder-shown {
+          appearance: none;
+          outline-style: solid;
+          outline-width: 2px;
+          outline-color: var(--fg);
+          width: min(100%, 480px);
+          min-height: max(24px, var(--gap));
+        }
+        textarea:read-only {
+          resize: vertical;
+          inset-inline: 0;
+          place-self: center auto;
+        }
+        .panel {
+          display: flow-root;
+          place-items: center start;
+          flex-flow: row wrap;
+          grid-auto-rows: minmax(40px, auto);
+          fill-opacity: 0.8;
+          stroke-opacity: 0.5;
+        }
+      </style>
+      <div class="panel"></div>
+    `)
+    expect(parsed.diagnostic).toBeUndefined()
+    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+
+    const rejected = [
+      '<style>.x { width: calc(10px / 0); }</style>',
+      '<style>.x { width: calc(calc(10px + 2px) + 4px); }</style>',
+      '<style>.x { width: calc(var(--a, var(--b)) + 2px); }</style>',
+      '<style>:root { --bad: calc(100% - var(--gap)); }</style>',
+      '<style>.x { color: color-mix(in srgb, color-mix(in srgb, red 50%, blue) 50%, white); }</style>',
+      '<style>.x { color: color-mix(in srgb, url(https://evil.test/x) 50%, white); }</style>',
+      '<style>.a .b .c .d .e .f .g .h .i { color: red; }</style>',
+      '<style>:is(:where(div)) { color: red; }</style>',
+    ]
+    for (const markup of rejected)
+      expect(parseArtifactHtml(markup).diagnostic, markup).toBeDefined()
+  })
+
+  it('reports exact lines, specific snippets, and capped overflow for multiple diagnostics', () => {
+    const markup = [
+      '<!doctype html>',
+      '<html>',
+      '<head>',
+      '<style>',
+      '.ok { color: #111; }',
+      '.a { backdrop-filter: blur(8px); }',
+      '.b { position: fixed; }',
+      '.c::before { color: red; }',
+      '.d { .nested { color: blue; } }',
+      '@font-face { font-family: Bad; }',
+      '</style>',
+      '</head>',
+      '<body>',
+      '<div id="dup">One</div>',
+      '<div id="dup">Two</div>',
+      '<a href="javascript:alert(1)">Link</a>',
+      '</body>',
+      '</html>',
+    ].join('\n')
+    const parsed = parseArtifactHtml(markup)
+    expect(parsed.omittedDiagnostics).toBe(0)
+    expect(parsed.diagnostics).toEqual([
+      { line: 6, reason: 'Unsupported style property "backdrop-filter".' },
+      { line: 7, reason: 'Unsupported value for "position": "fixed".' },
+      { line: 8, reason: 'Unsupported CSS selector ".c::before".' },
+      { line: 9, reason: 'Unsupported CSS declaration ".nested { color: blue; }".' },
+      { line: 10, reason: 'Unsupported CSS at-rule "@font-face".' },
+      { line: 15, reason: 'Duplicate id attribute "dup" on <div>.' },
+      { line: 16, reason: 'Unsupported href attribute "javascript:alert(1)" on <a>.' },
+    ])
+    expect(parsed.diagnostic).toEqual(parsed.diagnostics[0])
+    expect(readPreviewTree({ ...parsed, scripts: false })).toBeDefined()
+
+    const overflowLines = Array.from(
+      { length: HTML_PREVIEW_LIMITS.maxDiagnostics + 5 },
+      (_, idx) => `.r${idx} { backdrop-filter: blur(${idx}px); }`,
+    ).join('\n')
+    const overflow = parseArtifactHtml(`<style>\n${overflowLines}\n</style>`)
+    expect(overflow.diagnostics).toHaveLength(HTML_PREVIEW_LIMITS.maxDiagnostics)
+    expect(overflow.omittedDiagnostics).toBe(5)
+    expect(readPreviewTree({ ...overflow, scripts: false })).toBeDefined()
+  })
+
+  it('enforces edge-case boundaries for media queries, math/color functions, selectors, keyframes, and tree validation', () => {
+    const valid = parseArtifactHtml(`
+      <style>
+        @media not print { .a { place-self: center auto; flex-flow: wrap row; } }
+        @media (600px <= width) { .a { text-shadow: none; } }
+        @media (min-width: 0) {
+          .a {
+            width: calc(10px + 20px - 4px * 2);
+            height: calc(var(--h, 16px) / 2);
+            margin-top: calc(10px + -4px);
+            color: color-mix(in oklch longer hue, 40% #0f766e, #14b8a6);
+            text-shadow: 0 1px 2px #000, 1px 2px #111, 2px 3px 4px #222;
+          }
+        }
+        li:not(:first-child, :last-child) { color: #111; }
+      </style>
+      <ul><li>One</li></ul>
+    `)
+    expect(valid.diagnostics).toEqual([])
+    expect(readPreviewTree({ ...valid, scripts: false })).toBeDefined()
+
+    const rejected = [
+      '<style>@media (600px <= width >= 400px) { .a { color: red; } }</style>',
+      '<style>@media ((width <= 600px)) { .a { color: red; } }</style>',
+      '<style>@media (min-width: 1px), (min-width: 2px), (min-width: 3px), (min-width: 4px), (min-width: 5px) { .a { color: red; } }</style>',
+      '<style>.a { width: calc(); }</style>',
+      '<style>.a { width: calc(10px / 0.0); }</style>',
+      '<style>.a { width: calc(1px + 2px + 3px + 4px + 5px); }</style>',
+      '<style>.a { width: clamp(1px, 2px); }</style>',
+      '<style>.a { width: min(1px); }</style>',
+      '<style>.a { width: min(1px, 2px, 3px, 4px, 5px); }</style>',
+      '<style>.a { color: color-mix(in bogus, red 50%, blue); }</style>',
+      '<style>.a { color: color-mix(in srgb, red 50%); }</style>',
+      '<style>.a { text-shadow: inset 0 1px 2px #000; }</style>',
+      '<style>.a { text-shadow: 0 1px 2px 3px #000; }</style>',
+      '<style>.a { text-shadow: 0 1px #000, 0 2px #111, 0 3px #222, 0 4px #333; }</style>',
+      '<style>.a { place-items: auto; }</style>',
+      '<style>.a { flex-flow: row column; }</style>',
+      '<style>.a { flex-flow: wrap nowrap; }</style>',
+      '<style>:is() { color: red; }</style>',
+      '<style>:is(.a, .b, .c, .d, .e, .f, .g) { color: red; }</style>',
+      '<style>:not(.a .b) { color: red; }</style>',
+    ]
+    for (const markup of rejected)
+      expect(parseArtifactHtml(markup).diagnostics.length, markup).toBeGreaterThan(0)
+
+    // Multi-line <style> opening tag, inline motion !important, deduplication, and @keyframes errors.
+    const multilineAndKeyframes = parseArtifactHtml([
+      '<style',
+      '>',
+      '.dup { position: fixed; position: fixed; }',
+      '@keyframes 1bad { from { opacity: 0; } }',
+      '@keyframes spin { from { opacity: 0; } 150% { opacity: 1; } }',
+      '@keyframes spin { to { opacity: 1; } }',
+      '</style>',
+      '<p style="transition: opacity 1s !important">Hi</p>',
+    ].join('\n'))
+    expect(multilineAndKeyframes.diagnostics).toEqual([
+      { line: 3, reason: 'Unsupported value for "position": "fixed".' },
+      { line: 4, reason: 'Unsupported @keyframes name "1bad".' },
+      { line: 5, reason: 'Unsupported keyframe step "150%" in @keyframes "spin". Use one percentage for each step.' },
+      { line: 6, reason: 'Duplicate @keyframes "spin".' },
+      { line: 8, reason: '!important is not supported on "transition" ("transition: opacity 1s !important").' },
+    ])
+
+    // Host tree validator rejects malformed diagnostic arrays, orphan omitted counts, and non-boolean important flags.
+    const baseTree = {
+      nodes: [],
+      style: [],
+      keyframes: [],
+      scripts: false,
+    }
+    expect(readPreviewTree({ ...baseTree, omittedDiagnostics: 2 })).toBeUndefined()
+    expect(readPreviewTree({
+      ...baseTree,
+      diagnostics: [
+        { reason: 'x' },
+      ],
+      omittedDiagnostics: -1,
+    })).toBeUndefined()
+    expect(readPreviewTree({
+      ...baseTree,
+      diagnostics: [
+        { reason: 'x' },
+      ],
+      omittedDiagnostics: 1.5,
+    })).toBeUndefined()
+    expect(readPreviewTree({
+      ...baseTree,
+      diagnostics: Array.from({ length: HTML_PREVIEW_LIMITS.maxDiagnostics + 1 }, (_, i) => ({ reason: `e${i}` })),
+    })).toBeUndefined()
+    expect(readPreviewTree({
+      ...baseTree,
+      diagnostics: [
+        { reason: '' },
+      ],
+    })).toBeUndefined()
+    expect(readPreviewTree({
+      nodes: [],
+      style: [
+        {
+          selector: '.a',
+          declarations: [
+            { property: 'color', value: 'red', important: 'yes' },
+          ],
+        },
+      ],
+      keyframes: [],
+      scripts: false,
+    })).toBeUndefined()
   })
 })

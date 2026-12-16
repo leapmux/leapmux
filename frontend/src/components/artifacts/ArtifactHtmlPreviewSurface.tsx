@@ -1,15 +1,16 @@
 import type { HtmlPreviewAnchorHandle, HtmlPreviewProps } from './ArtifactHtmlPreview'
 import type { PreviewDiagnostic } from '~/lib/artifactHtmlProtocol'
 import type { readPreviewTree } from '~/lib/artifactHtmlValidation'
-import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
+import { isMotionProperty } from '~/lib/artifactHtmlProtocol'
 import { createArtifactHtmlWorkerClient } from '~/lib/artifactHtmlWorkerClient'
 import { escapeCssSelector, scrollElementIntoViewWithClearance } from '~/lib/linkFragments'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { FAILED_HTML_PREVIEW_ANCHOR_HANDLE, LOADING_HTML_PREVIEW_ANCHOR_HANDLE } from './ArtifactHtmlPreview'
-import { previewRegion } from './artifactHtmlPreview.css'
+import { diagnosticList, diagnosticListItem, diagnosticOverflow, diagnosticPanel, diagnosticSummary, diagnosticToggle, previewRegion } from './artifactHtmlPreview.css'
 import { mountArtifactHtmlProjection } from './artifactHtmlProjection'
 import { artifactActionOutline, artifactActionPrimary, artifactScroll, artifactStack, artifactToolbar } from './artifacts.css'
 
@@ -17,10 +18,18 @@ type Tree = NonNullable<ReturnType<typeof readPreviewTree>>
 
 let nextPreviewId = 0
 
+function formatDiagnostic(problem: PreviewDiagnostic): string {
+  return `${problem.line === undefined
+    ? ''
+    : `Line ${problem.line}: `}${problem.reason}`
+}
+
 export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
   const [mount, setMount] = createSignal<HTMLDivElement>()
   const [tree, setTree] = createSignal<Tree>()
-  const [diagnostic, setDiagnostic] = createSignal<PreviewDiagnostic>()
+  const [diagnostics, setDiagnostics] = createSignal<readonly PreviewDiagnostic[]>([])
+  const [omittedDiagnostics, setOmittedDiagnostics] = createSignal(0)
+  const [diagnosticsExpanded, setDiagnosticsExpanded] = createSignal(false)
   const [logs, setLogs] = createSignal<string[]>([])
   const [phase, setPhase] = createSignal<'initializing' | 'static' | 'starting' | 'running' | 'stopped'>('initializing')
   const [imageUnavailable, setImageUnavailable] = createSignal(false)
@@ -28,6 +37,12 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
   const localLinks = useMarkdownLocalLinks()
   const confirmLink = useUntrustedLinkConfirm()
   const identity = `artifact-preview-${++nextPreviewId}`
+  const diagnosticListId = `${identity}-diagnostics`
+  const setSingleDiagnostic = (problem: PreviewDiagnostic) => {
+    setDiagnostics([problem])
+    setOmittedDiagnostics(0)
+    setDiagnosticsExpanded(false)
+  }
   let generation = 0
   let client: ReturnType<typeof createArtifactHtmlWorkerClient> | undefined
   let projection: ReturnType<typeof mountArtifactHtmlProjection> | undefined
@@ -46,7 +61,9 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     const element = mount()
     restart()
     setTree(undefined)
-    setDiagnostic(undefined)
+    setDiagnostics([])
+    setOmittedDiagnostics(0)
+    setDiagnosticsExpanded(false)
     setLogs([])
     setImageUnavailable(false)
     setPhase('initializing')
@@ -54,7 +71,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     if (!props.visible || element === undefined)
       return
     if (bytes.length > MAX_ARTIFACT_MARKUP_BYTES) {
-      setDiagnostic({ reason: 'This document exceeds the HTML preview size limit. Open Source or download the original.' })
+      setSingleDiagnostic({ reason: 'This document exceeds the HTML preview size limit. Open Source or download the original.' })
       emitAnchorHandle(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
       return
     }
@@ -63,7 +80,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
       markup = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     }
     catch {
-      setDiagnostic({ reason: 'HTML preview requires UTF-8 text.' })
+      setSingleDiagnostic({ reason: 'HTML preview requires UTF-8 text.' })
       emitAnchorHandle(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
       return
     }
@@ -86,7 +103,9 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
       client = createArtifactHtmlWorkerClient(identity, ++generation, markup, prefersReducedMotion(), {
         onTree(value) {
           setTree(value)
-          setDiagnostic(value.diagnostic)
+          setDiagnostics(value.diagnostics ?? [])
+          setOmittedDiagnostics(value.omittedDiagnostics ?? 0)
+          setDiagnosticsExpanded(false)
           showTree(value)
           emitAnchorHandle({
             status: 'ready',
@@ -118,13 +137,13 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
             showTree(previous)
           else
             emitAnchorHandle(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
-          setDiagnostic(problem)
+          setSingleDiagnostic(problem)
           setPhase('stopped')
         },
       })
     }
     catch {
-      setDiagnostic({ reason: 'The isolated preview is unavailable on this surface.' })
+      setSingleDiagnostic({ reason: 'The isolated preview is unavailable on this surface.' })
       setPhase('stopped')
       emitAnchorHandle(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
     }
@@ -155,20 +174,19 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     projection?.syncLocalLinks(localLinks)
   })
 
+  const firstDiagnostic = () => diagnostics()[0]
+  const extraDiagnosticCount = () => Math.max(0, diagnostics().length - 1 + omittedDiagnostics())
+
   const hasMotionOrScripts = createMemo(() => {
     const document = tree()
-    const isMotion = (property: string) => property === 'transition'
-      || property.startsWith('transition-')
-      || property === 'animation'
-      || property.startsWith('animation-')
     return document !== undefined && (document.scripts || document.keyframes.length > 0
-      || document.style.some(rule => rule.declarations.some(declaration => isMotion(declaration.property)))
-      || document.nodes.some(node => node.declarations.some(declaration => isMotion(declaration.property))))
+      || document.style.some(rule => rule.declarations.some(declaration => isMotionProperty(declaration.property)))
+      || document.nodes.some(node => node.declarations.some(declaration => isMotionProperty(declaration.property))))
   })
 
   const run = () => {
     const document = tree()
-    if (phase() !== 'static' || !client || !projection || !document || diagnostic())
+    if (phase() !== 'static' || !client || !projection || !document || firstDiagnostic())
       return
     if (document.scripts) {
       setPhase('starting')
@@ -181,7 +199,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     }
   }
   const canControl = () => phase() === 'starting' || phase() === 'running' || phase() === 'stopped'
-    || (phase() === 'static' && !diagnostic() && hasMotionOrScripts())
+    || (phase() === 'static' && !firstDiagnostic() && hasMotionOrScripts())
   const actionLabel = () => {
     switch (phase()) {
       case 'starting':
@@ -219,25 +237,53 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
           <Show when={phase() === 'running'}><span role="status">Preview running.</span></Show>
         </div>
       </Show>
-      <Show when={diagnostic()}>
+      <Show when={firstDiagnostic()}>
         {problem => (
-          <div class={artifactToolbar} role="status" data-testid="artifact-html-diagnostic">
-            <span>
-              {`${problem().line === undefined
-                ? ''
-                : `Line ${problem().line}: `}${problem().reason}`}
-            </span>
-            <Show when={props.onOpenInOfflineBrowserTab}>
-              {open => (
+          <div class={diagnosticPanel} role="status" data-testid="artifact-html-diagnostic">
+            <div class={artifactToolbar}>
+              <span class={diagnosticSummary}>
+                {formatDiagnostic(problem())}
+              </span>
+              <Show when={extraDiagnosticCount() > 0}>
                 <button
                   type="button"
-                  class={artifactActionOutline}
-                  data-testid="artifact-html-open-offline-browser"
-                  onClick={() => open()()}
+                  class={diagnosticToggle}
+                  data-testid="artifact-html-diagnostic-toggle"
+                  aria-expanded={diagnosticsExpanded()}
+                  aria-controls={diagnosticListId}
+                  onClick={() => setDiagnosticsExpanded(open => !open)}
                 >
-                  Open in offline Browser tab
+                  {diagnosticsExpanded()
+                    ? `Hide ${extraDiagnosticCount()} more`
+                    : `(+${extraDiagnosticCount()} more)`}
                 </button>
-              )}
+              </Show>
+              <Show when={props.onOpenInOfflineBrowserTab}>
+                {open => (
+                  <button
+                    type="button"
+                    class={artifactActionOutline}
+                    data-testid="artifact-html-open-offline-browser"
+                    onClick={() => open()()}
+                  >
+                    Open in offline Browser tab
+                  </button>
+                )}
+              </Show>
+            </div>
+            <Show when={diagnosticsExpanded() && extraDiagnosticCount() > 0}>
+              <ul id={diagnosticListId} class={diagnosticList} data-testid="artifact-html-diagnostic-list">
+                <For each={diagnostics().slice(1)}>
+                  {item => (
+                    <li class={diagnosticListItem}>{formatDiagnostic(item)}</li>
+                  )}
+                </For>
+                <Show when={omittedDiagnostics() > 0}>
+                  <li class={diagnosticOverflow}>
+                    {`… and ${omittedDiagnostics()} more.`}
+                  </li>
+                </Show>
+              </ul>
             </Show>
           </div>
         )}

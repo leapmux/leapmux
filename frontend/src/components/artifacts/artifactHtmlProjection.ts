@@ -155,8 +155,15 @@ export function mountArtifactHtmlProjection(
     }
     return value
   }
-  const cssDeclarations = (values: readonly AllowedDeclaration[]) => values.map(rule => `${rule.property}:${cssValue(rule)}`).join(';')
-  const cssRules = tree.style.map(rule => `${rule.selector}{${cssDeclarations(rule.declarations)}}`)
+  const cssDeclarations = (values: readonly AllowedDeclaration[]) => values.map(rule => `${rule.property}:${cssValue(rule)}${rule.important
+    ? ' !important'
+    : ''}`).join(';')
+  const cssRules = tree.style.map((rule) => {
+    const block = `${rule.selector}{${cssDeclarations(rule.declarations)}}`
+    return rule.media === undefined
+      ? block
+      : `@media ${rule.media}{${block}}`
+  })
   const steps = tree.keyframes.map(rule => `@keyframes ${keyframes.get(rule.name)}{${rule.steps.map(step => `${step.percent}%{${cssDeclarations(step.declarations)}}`).join('')}}`)
   stylesheet.textContent = `${baseProjectionStyles}\n${cssRules.join('\n')}\n${steps.join('\n')}`
   motion.textContent = pausedAnimations
@@ -232,8 +239,15 @@ export function mountArtifactHtmlProjection(
     }
     if (element instanceof HTMLOptionElement && element.hasAttribute('selected'))
       element.selected = true
-    for (const declaration of item.declarations)
-      element.style.setProperty(declaration.property, cssValue(declaration))
+    for (const declaration of item.declarations) {
+      element.style.setProperty(
+        declaration.property,
+        cssValue(declaration),
+        declaration.important
+          ? 'important'
+          : '',
+      )
+    }
     parent.appendChild(element)
     nodes.set(item.id, element)
     elementIds.set(element, item.id)

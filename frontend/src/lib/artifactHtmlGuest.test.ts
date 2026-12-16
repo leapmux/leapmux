@@ -704,7 +704,14 @@ describe('createArtifactHtmlGuest', () => {
 
   it('enforces runtime-injected GUEST_PROTOCOL_CONFIG attribute allowlists and selector limits in the guest', async () => {
     const exactLengthClass = 'a'.repeat(48)
-    const exactLengthSelector = `div.${exactLengthClass} div.${exactLengthClass} div.${'b'.repeat(GUEST_PROTOCOL_CONFIG.maxSelectorLength - (4 + 48 + 5 + 48 + 5))}`
+    const exactLengthParts: string[] = []
+    let remainingLength = GUEST_PROTOCOL_CONFIG.maxSelectorLength
+    while (remainingLength > 68) {
+      exactLengthParts.push(`div.${exactLengthClass}`)
+      remainingLength -= `div.${exactLengthClass}`.length + 1
+    }
+    exactLengthParts.push(`div.${'b'.repeat(remainingLength - 4)}`)
+    const exactLengthSelector = exactLengthParts.join(' ')
     expect(exactLengthSelector.length).toBe(GUEST_PROTOCOL_CONFIG.maxSelectorLength)
     const tooLongSelector = `.${'a'.repeat(GUEST_PROTOCOL_CONFIG.maxSelectorLength)}`
     const exactSegments = Array.from({ length: GUEST_PROTOCOL_CONFIG.maxSelectorSegments }).fill('div').join(' ')
@@ -753,6 +760,39 @@ describe('createArtifactHtmlGuest', () => {
               nodeId: outId,
               text: 'true,true,true,true,rejected,rejected,rejected,rejected,rejected,rejected,rejected',
             },
+          ],
+        },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('matches max-segment descendant selectors across querySelector, matches, and closest', async () => {
+    const parsed = parseArtifactHtml(`
+      <div class="l1"><div class="l2"><div class="l3"><div class="l4"><div class="l5"><div class="l6"><div class="l7"><span id="leaf" class="l8">ok</span></div></div></div></div></div></div></div>
+      <p id="out"></p>
+      <script>
+        const deepSel = '.l1 .l2 .l3 .l4 .l5 .l6 .l7 .l8';
+        const leaf = document.querySelector(deepSel);
+        const matched = leaf ? leaf.matches(deepSel) : false;
+        const ancestor = leaf ? leaf.closest('.l1 .l2 .l3 .l4 .l5 .l6') : null;
+        document.getElementById('out').textContent = [Boolean(leaf), matched, Boolean(ancestor)].join(',');
+      </script>
+    `)
+    expect(parsed.diagnostics).toEqual([])
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      const outId = parsed.nodes.find(node => node.tag === 'p')!.id
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { nodeId: outId, text: 'true,true,true' },
           ],
         },
         { type: 'done' },

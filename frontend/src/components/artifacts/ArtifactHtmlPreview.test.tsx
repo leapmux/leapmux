@@ -7,7 +7,7 @@ import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { parseArtifactHtml } from '~/lib/artifactHtmlParser'
-import { isControlProjectionTag } from '~/lib/artifactHtmlProtocol'
+import { HTML_PREVIEW_LIMITS, isControlProjectionTag } from '~/lib/artifactHtmlProtocol'
 import { LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
 import { isTypingContext } from '~/lib/textInputBehavior'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
@@ -692,5 +692,91 @@ describe('ArtifactHtmlPreview', () => {
     await waitFor(() => expect(scope.measurable()).toBe(true))
     expect(onReady).toHaveBeenCalled()
     view.unmount()
+  })
+
+  it('projects !important non-motion declarations and @media rules into the shadow stylesheet', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const markup = `
+      <style>
+        .panel { display: flex; }
+        [hidden] { display: none !important; }
+        @media (max-width: 768px) {
+          .panel { flex-direction: column; }
+        }
+      </style>
+      <div class="panel" style="color: teal !important">Visible</div>
+    `
+    render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode(markup)} visible />)
+    await waitFor(() => expect(previewRoot().querySelector('.panel')).not.toBeNull())
+    expect(screen.queryByTestId('artifact-html-diagnostic')).toBeNull()
+    const stylesheet = previewRoot().querySelector('style')?.textContent ?? ''
+    expect(stylesheet).toContain('[hidden]{display:none !important}')
+    expect(stylesheet).toContain('@media (max-width:768px){.panel{flex-direction:column}}')
+    const panel = previewRoot().querySelector<HTMLElement>('.panel')!
+    expect(panel.style.getPropertyValue('color')).toBe('teal')
+    expect(panel.style.getPropertyPriority('color')).toBe('important')
+  })
+
+  it('shows exact line and expandable (+N more) diagnostics list when multiple issues occur', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const encoder = new TextEncoder()
+    const multiMarkup = [
+      '<!doctype html>',
+      '<style>',
+      '.a { backdrop-filter: blur(8px); }',
+      '.b { position: fixed; }',
+      '.c::before { color: red; }',
+      '</style>',
+      '<p>Preview body</p>',
+    ].join('\n')
+    const singleMarkup = '<style>.a { position: fixed; }</style><p>Single</p>'
+    const [bytes, setBytes] = createSignal(encoder.encode(multiMarkup))
+    render(() => <ArtifactHtmlPreviewSurface bytes={bytes()} visible />)
+
+    const banner = await screen.findByTestId('artifact-html-diagnostic')
+    expect(banner).toHaveTextContent('Line 3: Unsupported style property "backdrop-filter".')
+    const toggle = screen.getByTestId('artifact-html-diagnostic-toggle')
+    expect(toggle).toHaveTextContent('(+2 more)')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByTestId('artifact-html-diagnostic-list')).toBeNull()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(toggle).toHaveTextContent('Hide 2 more')
+    const list = screen.getByTestId('artifact-html-diagnostic-list')
+    expect(list).toHaveTextContent('Line 4: Unsupported value for "position": "fixed".')
+    expect(list).toHaveTextContent('Line 5: Unsupported CSS selector ".c::before".')
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByTestId('artifact-html-diagnostic-list')).toBeNull()
+
+    // Single diagnostic renders without an expand toggle.
+    setBytes(encoder.encode(singleMarkup))
+    await waitFor(() => {
+      expect(screen.getByTestId('artifact-html-diagnostic')).toHaveTextContent('Line 1: Unsupported value for "position": "fixed".')
+    })
+    expect(screen.queryByTestId('artifact-html-diagnostic-toggle')).toBeNull()
+
+    // Overflow beyond the diagnostic cap displays the total extra count and overflow footer.
+    const overflowLines = Array.from(
+      { length: HTML_PREVIEW_LIMITS.maxDiagnostics + 3 },
+      (_, idx) => `.r${idx} { backdrop-filter: blur(${idx}px); }`,
+    ).join('\n')
+    setBytes(encoder.encode(`<style>\n${overflowLines}\n</style><p>Overflow</p>`))
+    const overflowToggle = await screen.findByTestId('artifact-html-diagnostic-toggle')
+    expect(overflowToggle).toHaveTextContent(`(+${HTML_PREVIEW_LIMITS.maxDiagnostics + 2} more)`)
+    fireEvent.click(overflowToggle)
+    expect(screen.getByTestId('artifact-html-diagnostic-list')).toHaveTextContent('… and 3 more.')
+  })
+
+  it('enables Run preview when motion declarations live inside @media rules', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const markup = '<style>@media (prefers-reduced-motion: no-preference) { .box { transition: opacity 200ms ease; } }</style><div class="box">Box</div>'
+    render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode(markup)} visible />)
+    const run = await screen.findByRole('button', { name: 'Run preview' })
+    expect(previewRoot().textContent).toContain('transition: none !important')
+    fireEvent.click(run)
+    expect(previewRoot().textContent).not.toContain('transition: none !important')
   })
 })

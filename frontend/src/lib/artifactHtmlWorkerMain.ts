@@ -97,7 +97,7 @@ function servePreview(port: MessagePort, connection: PreviewRequestIdentity) {
         return
       processing = true
       try {
-        if (parsed.diagnostic)
+        if (parsed.diagnostics.length > 0)
           throw new Error('The document uses features outside the active preview profile.')
         const controls = readProjectionControlValues(message.data.controls, parsed.nodes)
         if (controls === undefined)
@@ -140,7 +140,12 @@ function servePreview(port: MessagePort, connection: PreviewRequestIdentity) {
           style: parsed.style,
           keyframes: parsed.keyframes,
           scripts: parsed.scripts.length > 0,
-          diagnostic: parsed.diagnostic,
+          ...(parsed.diagnostics.length > 0
+            ? { diagnostics: parsed.diagnostics }
+            : {}),
+          ...(parsed.omittedDiagnostics > 0
+            ? { omittedDiagnostics: parsed.omittedDiagnostics }
+            : {}),
         })
         post({ ...identity, type: 'done' })
         return

@@ -189,27 +189,41 @@ export const guestPrelude = String.raw`
     }
     return true
   }
-  function matchesParsed(node, parsed, index = parsed.length - 1) {
-    if (!node || !matchesCompound(node, parsed[index])) return false
-    if (index === 0) return true
-    const prev = parsed[index - 1]
-    if (prev === '>') return matchesParsed(nodes.get(node.parentId), parsed, index - 2)
-    if (prev === '+' || prev === '~') {
-      const siblings = elementChildren.get(node.parentId) || []
-      const pos = siblings.indexOf(node.id)
-      if (pos <= 0) return false
-      if (prev === '+') return matchesParsed(nodes.get(siblings[pos - 1]), parsed, index - 2)
-      for (let i = pos - 1; i >= 0; i--) {
-        if (matchesParsed(nodes.get(siblings[i]), parsed, index - 2)) return true
+  function matchesParsed(node, parsed, index = parsed.length - 1, memo = null) {
+    if (!node) return false
+    const key = memo ? node.id + ':' + index : null
+    if (key && memo.has(key)) return memo.get(key)
+    let matched = false
+    if (matchesCompound(node, parsed[index])) {
+      if (index === 0) {
+        matched = true
+      } else {
+        const prev = parsed[index - 1]
+        if (prev === '>') {
+          matched = matchesParsed(nodes.get(node.parentId), parsed, index - 2, memo)
+        } else if (prev === '+' || prev === '~') {
+          const siblings = elementChildren.get(node.parentId) || []
+          const pos = siblings.indexOf(node.id)
+          if (pos > 0) {
+            if (prev === '+') {
+              matched = matchesParsed(nodes.get(siblings[pos - 1]), parsed, index - 2, memo)
+            } else {
+              for (let i = pos - 1; i >= 0; i--) {
+                if (matchesParsed(nodes.get(siblings[i]), parsed, index - 2, memo)) { matched = true; break }
+              }
+            }
+          }
+        } else {
+          let parent = nodes.get(node.parentId)
+          while (parent) {
+            if (matchesParsed(parent, parsed, index - 1, memo)) { matched = true; break }
+            parent = nodes.get(parent.parentId)
+          }
+        }
       }
-      return false
     }
-    let parent = nodes.get(node.parentId)
-    while (parent) {
-      if (matchesParsed(parent, parsed, index - 1)) return true
-      parent = nodes.get(parent.parentId)
-    }
-    return false
+    if (key) memo.set(key, matched)
+    return matched
   }
   function isDescendantOf(node, ancestorId) {
     let parent = node.parentId
@@ -221,11 +235,12 @@ export const guestPrelude = String.raw`
   }
   function queryNodes(selector, scopeId, firstOnly) {
     const parsed = parseQuery(selector)
+    const memo = new Map()
     const found = []
     for (const candidate of input) {
       if (candidate.tag === '#text') continue
       if (scopeId !== null && !isDescendantOf(candidate, scopeId)) continue
-      if (matchesParsed(candidate, parsed)) {
+      if (matchesParsed(candidate, parsed, parsed.length - 1, memo)) {
         found.push(element(candidate))
         if (firstOnly || found.length >= maxQueryMatches) break
       }
@@ -309,12 +324,13 @@ export const guestPrelude = String.raw`
           else write(node, key, String(value))
         },
         removeAttribute(name) { removeAttr(node, String(name)) },
-        matches(selector) { return matchesParsed(node, parseQuery(selector)) },
+        matches(selector) { return matchesParsed(node, parseQuery(selector), undefined, new Map()) },
         closest(selector) {
           const parsed = parseQuery(selector)
+          const memo = new Map()
           let current = node
           while (current) {
-            if (matchesParsed(current, parsed)) return element(current)
+            if (matchesParsed(current, parsed, parsed.length - 1, memo)) return element(current)
             current = nodes.get(current.parentId)
           }
           return null
