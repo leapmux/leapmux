@@ -48,6 +48,8 @@ export const nextUserEventsRelayId = createPersistedSeq(KEY_USER_EVENTS_RELAY_SE
 export interface UseUserEventsOpts {
   /** Reactive accessor for the user id. Empty disables the connection. */
   userId: () => string
+  /** Optional account scope key (e.g. hub + user) for resetting rev watermarks across Hub switches. */
+  accountKey?: () => string | null
   /** Optional workspace allowlist filter; empty array subscribes to all owned workspaces. */
   allowedWorkspaceIds?: () => string[]
   /** Active-client store fed by PresenceUpdate events. */
@@ -88,6 +90,8 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
   let reconnectPending = false
   let connectionGeneration = 0
   let disposed = false
+  let lastObservedRev: bigint | null = null
+  let activeScope = ''
 
   const decodeFrame = (raw: Uint8Array): WatchUserEvent | null => {
     const framed = unframeBytes(raw)
@@ -144,26 +148,73 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
   }
 
   const readyGate = opts.ready ?? (() => true)
-  createEffect(on([opts.userId, reconnectKey, readyGate], ([userId]) => {
+  const accountScope = () => {
+    const uid = opts.userId()
+    if (!uid)
+      return ''
+    return opts.accountKey
+      ? (opts.accountKey() ?? '')
+      : uid
+  }
+  createEffect(on([
+    opts.userId,
+    accountScope,
+    reconnectKey,
+    readyGate,
+  ], ([userId, scope]) => {
     tearDown()
-    if (!userId || !readyGate())
+    if (!userId || !scope || scope !== activeScope) {
+      lastObservedRev = null
+      activeScope = userId ? scope : ''
+    }
+    if (!userId || !scope || !readyGate())
       return
     const generation = connectionGeneration
     const workspaceIds = opts.allowedWorkspaceIds?.() ?? []
     const clientId = getTabInstanceId()
 
+    const forceReconnectForStaleBootstrap = () => {
+      if (disposed || generation !== connectionGeneration || opts.userId() !== userId)
+        return
+      const closingSocket = socket
+      socket = undefined
+      if (closingSocket) {
+        try {
+          closingSocket.close()
+        }
+        catch {}
+      }
+      if (bridgeCleanup) {
+        bridgeCleanup()
+        bridgeCleanup = undefined
+      }
+      setBootstrapped(false)
+      scheduleReconnect(userId, generation)
+    }
+
     const handleFrame = (raw: Uint8Array) => {
       const evt = decodeFrame(raw)
       if (!evt)
         return
-      if (evt.event.case === 'bootstrap')
-        reconnectBackoff.reset(RECONNECT_KEY)
-      dispatchEvent(opts, evt, setBootstrapped)
+      const outcome = dispatchEvent(opts, evt, setBootstrapped, {
+        getLastObservedRev: () => lastObservedRev,
+        setLastObservedRev: (rev: bigint) => {
+          lastObservedRev = rev
+        },
+        onBootstrapAccepted: () => {
+          reconnectBackoff.reset(RECONNECT_KEY)
+        },
+      })
+      if (outcome === 'stale-bootstrap') {
+        forceReconnectForStaleBootstrap()
+      }
     }
 
     const handleClose = (code: number, reason: string) => {
       setBootstrapped(false)
       if (isFinalCloseCode(code)) {
+        lastObservedRev = null
+        activeScope = ''
         tearDown()
         opts.onFatalClose?.({ code, reason })
         return
@@ -234,6 +285,8 @@ export function useUserEvents(opts: UseUserEventsOpts): UserEventsHook {
 
   onCleanup(() => {
     disposed = true
+    lastObservedRev = null
+    activeScope = ''
     tearDown()
     reconnectBackoff.cancelAll()
   })
@@ -272,36 +325,65 @@ function safeCallListener(label: string, fn: () => void): void {
   }
 }
 
+interface DispatchRevState {
+  getLastObservedRev: () => bigint | null
+  setLastObservedRev: (rev: bigint) => void
+  onBootstrapAccepted: () => void
+}
+
 function dispatchEvent(
   opts: UseUserEventsOpts,
   evt: WatchUserEvent,
   setBootstrapped: (b: boolean) => void,
-): void {
+  revState: DispatchRevState,
+): 'ok' | 'stale-bootstrap' {
   const e = evt.event
   switch (e.case) {
-    case 'bootstrap':
+    case 'bootstrap': {
       if (!isOwnTenant(opts.userId(), e.value.userId, 'sync bootstrap'))
-        break
+        return 'ok'
+      const prevRev = revState.getLastObservedRev()
+      if (prevRev !== null && e.value.rev < prevRev) {
+        log.warn('rejecting regressive sync bootstrap rev and reconnecting', {
+          expectedAtLeast: prevRev.toString(),
+          got: e.value.rev.toString(),
+        })
+        return 'stale-bootstrap'
+      }
+      revState.setLastObservedRev(e.value.rev)
+      revState.onBootstrapAccepted()
       batch(() => {
         if (e.value.subscriberClientId)
           safeCallListener('subscriberClientId', () => opts.onSubscriberClientId?.(e.value.subscriberClientId))
         safeCallListener('bootstrap', () => opts.onSyncBootstrap?.(e.value))
         setBootstrapped(true)
       })
-      break
-    case 'delta':
+      return 'ok'
+    }
+    case 'delta': {
+      const prevRev = revState.getLastObservedRev()
+      if (prevRev !== null && e.value.rev < prevRev) {
+        log.warn('dropping regressive sync delta rev', {
+          expectedAtLeast: prevRev.toString(),
+          got: e.value.rev.toString(),
+        })
+        return 'ok'
+      }
+      revState.setLastObservedRev(e.value.rev)
       batch(() => {
         safeCallListener('delta', () => opts.onSyncDelta?.(e.value))
       })
-      break
+      return 'ok'
+    }
     case 'presence':
       opts.activeClient.update(e.value.workspaceId, e.value.activeClientId)
-      break
+      return 'ok'
     case 'accountStateChanged':
       safeCallListener('accountStateChanged', () => opts.onAccountStateChanged?.(e.value))
-      break
+      return 'ok'
     case 'layoutEvents':
       // Consumed by the Control CLI layout watch stream, not the browser shell.
-      break
+      return 'ok'
   }
+  return 'ok'
 }

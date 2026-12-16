@@ -805,4 +805,73 @@ describe('useLayoutRuntime', () => {
       dispose()
     })
   })
+
+  it('ignores regressive layout rev snapshots on applySyncDelta and applySyncBootstrap', async () => {
+    await createRoot(async (dispose) => {
+      const client = {
+        executeLayoutCommands: vi.fn(),
+      } as never
+      const [account] = createSignal<StorageAccount | null>(ACCOUNT)
+      const runtime = useLayoutRuntime({
+        storageAccount: account,
+        onAccountEnd: () => () => {},
+        getWorkspaceId: () => 'ws-1',
+        client,
+      })
+
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 5n,
+        layout: makeSnapshot({
+          rev: 5n,
+          tabs: [
+            { tabId: 'tab-v5' },
+          ],
+        }),
+      }))
+      await flushMicrotasks()
+
+      const bridge = getLayoutBridge()!
+      expect(Object.keys(bridge.confirmedState()?.tabs ?? {})).toEqual(['tab-v5'])
+
+      // A stale delta carrying rev 3 must be dropped without touching confirmedState.
+      runtime.applySyncDelta(create(UserSyncDeltaSchema, {
+        rev: 3n,
+        layout: makeSnapshot({
+          rev: 3n,
+          tabs: [
+            { tabId: 'tab-stale' },
+          ],
+        }),
+      }))
+      expect(Object.keys(bridge.confirmedState()?.tabs ?? {})).toEqual(['tab-v5'])
+
+      // A stale bootstrap carrying rev 4 must also be dropped.
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 4n,
+        layout: makeSnapshot({
+          rev: 4n,
+          tabs: [
+            { tabId: 'tab-stale-boot' },
+          ],
+        }),
+      }))
+      expect(Object.keys(bridge.confirmedState()?.tabs ?? {})).toEqual(['tab-v5'])
+
+      // A newer delta carrying rev 6 applies cleanly.
+      runtime.applySyncDelta(create(UserSyncDeltaSchema, {
+        rev: 6n,
+        layout: makeSnapshot({
+          rev: 6n,
+          tabs: [
+            { tabId: 'tab-v6' },
+          ],
+        }),
+      }))
+      expect(Object.keys(bridge.confirmedState()?.tabs ?? {})).toEqual(['tab-v6'])
+
+      dispose()
+    })
+  })
 })

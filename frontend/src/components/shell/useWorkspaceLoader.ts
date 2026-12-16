@@ -71,6 +71,8 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
   // load stamps itself and only writes back if it is still the newest.
   let workspaceSeq = 0
   let sectionSeq = 0
+  let lastWorkspacesRev: bigint | null = null
+  let lastSectionsRev: bigint | null = null
   const pendingSectionMoves: PendingSectionMove[] = []
   const pendingWorkspaceMoves: PendingWorkspaceMove[] = []
 
@@ -79,6 +81,8 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
   createComputed(() => {
     opts.userId()
     generation++
+    lastWorkspacesRev = null
+    lastSectionsRev = null
     pendingSectionMoves.length = 0
     pendingWorkspaceMoves.length = 0
     untrack(() => {
@@ -208,9 +212,14 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
       pendingWorkspaceMoves.splice(idx, 1)
   }
 
-  const applyWorkspacesDelta = (workspaces: readonly Workspace[], ackedClientSeq?: number) => {
+  const applyWorkspacesDelta = (workspaces: readonly Workspace[], ackedClientSeq?: number, rev?: bigint) => {
     if (disposed || !untrack(opts.userId))
       return
+    if (rev !== undefined) {
+      if (lastWorkspacesRev !== null && rev < lastWorkspacesRev)
+        return
+      lastWorkspacesRev = rev
+    }
     ++workspaceSeq
     prunePendingWorkspaceMoves(ackedClientSeq)
     batch(() => {
@@ -226,9 +235,15 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     items: readonly SectionItem[],
     ackedClientSeq?: number,
     workspacesAckedClientSeq?: number,
+    rev?: bigint,
   ) => {
     if (disposed || !untrack(opts.userId))
       return
+    if (rev !== undefined) {
+      if (lastSectionsRev !== null && rev < lastSectionsRev)
+        return
+      lastSectionsRev = rev
+    }
     ++sectionSeq
     latestSectionLoad = Promise.resolve()
     if (ackedClientSeq !== undefined && pendingSectionMoves.length > 0) {

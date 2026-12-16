@@ -320,6 +320,7 @@ func (h *UserEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		slog.Debug("userevents: write bootstrap failed", "user_id", user.ID, "error", writeErr)
 		return
 	}
+	conn.clampRev(bootstrapProto.GetBootstrap().GetRev())
 
 	// Seed initial workspace active-client presence immediately after bootstrap
 	// so newly connected subscribers learn current leaders without waiting for
@@ -392,10 +393,23 @@ type userEventsConn struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 
+	// lastSentRev is the highest sync revision emitted on this connection.
+	// Written synchronously on bootstrap and then exclusively by the single
+	// sync loop goroutine so emitted frames never regress rev.
+	lastSentRev uint64
+
 	writeMu    sync.Mutex
 	wg         sync.WaitGroup
 	closeHooks []func()
 	closeOnce  sync.Once
+}
+
+func (c *userEventsConn) clampRev(rev uint64) uint64 {
+	if rev < c.lastSentRev {
+		return c.lastSentRev
+	}
+	c.lastSentRev = rev
+	return rev
 }
 
 func openUserEventsConn(
@@ -601,6 +615,7 @@ func (h *UserEventsHandler) serveLightweightWebSocket(w http.ResponseWriter, r *
 					rev = dbRev
 				}
 			}
+			rev = conn.clampRev(rev)
 			m := newMarshaledUserEvent(&leapmuxv1.WatchUserEvent{
 				Event: &leapmuxv1.WatchUserEvent_Delta{
 					Delta: &leapmuxv1.UserSyncDelta{
@@ -893,8 +908,9 @@ func (h *UserEventsHandler) handleSyncNotification(
 				if err != nil {
 					return err
 				}
+				deltaRev := max(rev, note.Rev, conn.lastSentRev)
 				delta = leapmuxv1.UserSyncDelta{
-					Rev:             max(rev, note.Rev),
+					Rev:             deltaRev,
 					AckedClientSeqs: acked,
 				}
 				populated = false
@@ -927,7 +943,7 @@ func (h *UserEventsHandler) handleSyncNotification(
 						}
 						allowedWorkspaces = rows
 					}
-					layoutSnap, err := layout.BuildSnapshotWithPreloaded(ctx, tx, user.ID, rev, allowedWorkspaces)
+					layoutSnap, err := layout.BuildSnapshotWithPreloaded(ctx, tx, user.ID, deltaRev, allowedWorkspaces)
 					if err != nil {
 						return err
 					}
@@ -967,6 +983,10 @@ func (h *UserEventsHandler) handleSyncNotification(
 		}
 
 		if populated {
+			delta.Rev = conn.clampRev(delta.Rev)
+			if delta.Layout != nil && delta.Layout.Rev < delta.Rev {
+				delta.Layout.Rev = delta.Rev
+			}
 			if err := h.enqueueUserEvent(conn, user, queue, &leapmuxv1.WatchUserEvent{
 				Event: &leapmuxv1.WatchUserEvent_Delta{
 					Delta: &delta,

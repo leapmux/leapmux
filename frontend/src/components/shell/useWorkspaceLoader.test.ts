@@ -566,4 +566,52 @@ describe('useWorkspaceLoader sections lane clientSeq', () => {
       dispose()
     }
   })
+
+  it('drops regressive workspace and section delta revs while allowing equal and higher revs', async () => {
+    const { loader, workspaceStore, sectionStore, dispose } = mount()
+    try {
+      await settle()
+      loader.applyWorkspacesDelta([
+        create(WorkspaceSchema, { id: 'ws-newer', title: 'Newer' }),
+      ], 0, 5n)
+      expect(workspaceStore.state.workspaces.map(w => w.id)).toEqual(['ws-newer'])
+
+      // Regressive rev 3 must be dropped.
+      loader.applyWorkspacesDelta([
+        create(WorkspaceSchema, { id: 'ws-stale', title: 'Stale' }),
+      ], 0, 3n)
+      expect(workspaceStore.state.workspaces.map(w => w.id)).toEqual(['ws-newer'])
+
+      // Equal rev 5 and higher rev 6 apply cleanly.
+      loader.applyWorkspacesDelta([
+        create(WorkspaceSchema, { id: 'ws-v6', title: 'V6' }),
+      ], 0, 6n)
+      expect(workspaceStore.state.workspaces.map(w => w.id)).toEqual(['ws-v6'])
+
+      loader.applySectionsDelta([
+        create(SectionSchema, {
+          id: 'sec-v5',
+          name: 'Five',
+          sidebar: Sidebar.LEFT,
+          position: 'a',
+          sectionType: SectionType.WORKSPACES_CUSTOM,
+        }),
+      ], [], 0, 0, 5n)
+      expect(sectionStore.state.sections.map(s => s.id)).toEqual(['sec-v5'])
+
+      loader.applySectionsDelta([
+        create(SectionSchema, {
+          id: 'sec-stale',
+          name: 'Stale',
+          sidebar: Sidebar.LEFT,
+          position: 'a',
+          sectionType: SectionType.WORKSPACES_CUSTOM,
+        }),
+      ], [], 0, 0, 4n)
+      expect(sectionStore.state.sections.map(s => s.id)).toEqual(['sec-v5'])
+    }
+    finally {
+      dispose()
+    }
+  })
 })

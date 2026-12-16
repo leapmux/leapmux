@@ -2364,4 +2364,50 @@ describe('PreferencesContext — SyncEngine prefs lane and pushed user settings'
     expect(resetUserSetting).toHaveBeenCalledTimes(2)
     expect(ctx.get().dual.diffView.account()).toBe('unified')
   })
+
+  it('drops regressive userSettings push revs and prevents an in-flight HTTP reload from clobbering a mid-flight WS push', async () => {
+    const accountA = storageAccountFor(TEST_HUB, TEST_USER_ID)
+    let resolveReload!: (value: unknown) => void
+    listUserSettings.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveReload = resolve
+    }))
+
+    const ctx = captureContext()
+    await flushMicrotasks()
+
+    // While HTTP reload() is in flight, a WS push at rev 5 updates diff_view to split.
+    emitUserSettingsPush({
+      accountKey: accountA,
+      ackedClientSeq: 0,
+      rev: 5n,
+      values: [
+        settingValue('diff_view', '"split"', true) as never,
+      ],
+    })
+    expect(ctx.get().dual.diffView.account()).toBe('split')
+
+    // A stale regressive WS push (rev 3) must be dropped.
+    emitUserSettingsPush({
+      accountKey: accountA,
+      ackedClientSeq: 0,
+      rev: 3n,
+      values: [
+        settingValue('diff_view', '"unified"', false) as never,
+      ],
+    })
+    expect(ctx.get().dual.diffView.account()).toBe('split')
+
+    // Now the earlier HTTP reload resolves with stale values + descriptors:
+    // descriptors must still adopt, while stale HTTP values must NOT overwrite rev 5.
+    const desc = { key: 'diff_view', category: 'appearance', label: 'Diff view' }
+    resolveReload({
+      descriptors: [desc],
+      values: [
+        settingValue('diff_view', '"unified"', false),
+      ],
+    })
+    await flushMicrotasks()
+    expect(ctx.get().dual.diffView.account()).toBe('split')
+    expect(ctx.get().accountDescriptors()).toEqual([desc])
+  })
 })

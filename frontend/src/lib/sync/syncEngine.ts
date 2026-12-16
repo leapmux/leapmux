@@ -116,6 +116,7 @@ export interface FlushNowOptions {
 
 export interface ApplyAuthoritativeOptions {
   bootId?: string
+  rev?: bigint | number
 }
 
 export interface SyncEngine<S, Cmd, R = void> {
@@ -264,6 +265,7 @@ export function createSyncEngine<S, Cmd, R = void>(
   let pendingUnloadFlush = false
   let coalesceTimer: ReturnType<typeof setTimeout> | null = null
   let lastBootId: string | null = null
+  let lastAuthoritativeRev: bigint | null = null
   let epoch = 0
   let flushWaiters: FlushWaiter[] = []
 
@@ -686,8 +688,20 @@ export function createSyncEngine<S, Cmd, R = void>(
   ): void => {
     const incomingBootId = opts?.bootId
     const bootChanged = Boolean(incomingBootId && lastBootId !== null && incomingBootId !== lastBootId)
+    const incomingRev = opts?.rev !== undefined
+      ? BigInt(opts.rev)
+      : null
+    if (!bootChanged && incomingRev !== null && lastAuthoritativeRev !== null && incomingRev < lastAuthoritativeRev) {
+      return
+    }
     if (incomingBootId) {
       lastBootId = incomingBootId
+    }
+    if (bootChanged) {
+      lastAuthoritativeRev = incomingRev
+    }
+    else if (incomingRev !== null) {
+      lastAuthoritativeRev = incomingRev
     }
 
     let shouldRedrain = false
@@ -836,6 +850,7 @@ export function createSyncEngine<S, Cmd, R = void>(
     inFlight = false
     pendingUnloadFlush = false
     lastBootId = null
+    lastAuthoritativeRev = null
     clearCoalesceTimer()
 
     const resetErr = new Error('SyncEngine reset')

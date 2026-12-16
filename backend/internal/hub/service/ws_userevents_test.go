@@ -1732,3 +1732,68 @@ func TestUserEvents_SectionDefaultsBackfillRunsOutsideTransaction(t *testing.T) 
 	assert.Equal(t, "Archived", restoredArchivedName, "DomainSections delta must reconcile drifted default section labels")
 	assert.Zero(t, txSectionWrites.Load(), "DomainSections delta must reconcile default sections outside RunInTransaction")
 }
+
+func TestUserEvents_ClampsMonotonicRevAcrossOutOfOrderNotifications(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+
+	user := storetest.SeedUser(t, st, "monotonic-rev-owner")
+	ownerUID := userid.MustNew(user.ID)
+	wsSvc := service.NewWorkspaceService(st, nil)
+	_, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{Title: "Alpha"})
+	require.NoError(t, err)
+
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(st, broadcaster, service.NewLayoutAuthChecker(st))
+	t.Cleanup(engine.Close)
+
+	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read worker:read")
+	handler := service.NewUserEventsHandler(
+		st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(bearer.tv).
+		WithWorkerSnapshotter(func(_ context.Context, uid userid.UserID) ([]*leapmuxv1.Worker, error) {
+			return []*leapmuxv1.Worker{{Id: "w-mono", Online: true, RegisteredBy: uid.String()}}, nil
+		})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	fullConn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{ClientID: "tab-mono-full"})
+	boot := readWatchUserEvent(t, ctx, fullConn).GetBootstrap()
+	require.NotNil(t, boot)
+
+	lightConn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
+		Topics: []leapmuxv1.UserEventTopic{leapmuxv1.UserEventTopic_USER_EVENT_TOPIC_WORKERS},
+	})
+
+	// Publish a higher rev first, then a stale lower rev (simulating out-of-order cross-Hub pubsub).
+	broadcaster.Publish(ownerUID, syncbus.Notification{Rev: 10, Domains: syncbus.DomainLayout | syncbus.DomainWorkers})
+	highFull := readWatchUserEvent(t, ctx, fullConn).GetDelta()
+	require.NotNil(t, highFull)
+	assert.Equal(t, uint64(10), highFull.GetRev())
+	require.NotNil(t, highFull.GetLayout())
+	assert.Equal(t, uint64(10), highFull.GetLayout().GetRev())
+
+	highLight := readWatchUserEvent(t, ctx, lightConn).GetDelta()
+	require.NotNil(t, highLight)
+	assert.Equal(t, uint64(10), highLight.GetRev())
+
+	// Out-of-order lower rev on workers-only and SQL-domain notifications must never regress rev.
+	broadcaster.Publish(ownerUID, syncbus.Notification{Rev: 4, Domains: syncbus.DomainWorkers})
+	staleWorkersFull := readWatchUserEvent(t, ctx, fullConn).GetDelta()
+	require.NotNil(t, staleWorkersFull)
+	assert.Equal(t, uint64(10), staleWorkersFull.GetRev())
+
+	staleWorkersLight := readWatchUserEvent(t, ctx, lightConn).GetDelta()
+	require.NotNil(t, staleWorkersLight)
+	assert.Equal(t, uint64(10), staleWorkersLight.GetRev())
+
+	broadcaster.Publish(ownerUID, syncbus.Notification{Rev: 5, Domains: syncbus.DomainLayout})
+	staleLayoutFull := readWatchUserEvent(t, ctx, fullConn).GetDelta()
+	require.NotNil(t, staleLayoutFull)
+	assert.Equal(t, uint64(10), staleLayoutFull.GetRev())
+	require.NotNil(t, staleLayoutFull.GetLayout())
+	assert.Equal(t, uint64(10), staleLayoutFull.GetLayout().GetRev())
+}

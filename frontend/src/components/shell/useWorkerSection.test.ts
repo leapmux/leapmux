@@ -2261,5 +2261,34 @@ describe('useWorkerSection', () => {
         }
       })
     })
+
+    it('drops regressive worker delta revs while accepting equal and higher revs', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = mount(() => 'u1')
+          await flush()
+
+          s.applyWorkersDelta([
+            worker('w-new', true),
+          ], 5n)
+          expect(s.workers().map(w => w.id)).toEqual(['w-new'])
+
+          // Regressive rev 4 is dropped.
+          s.applyWorkersDelta([
+            worker('w-stale', false),
+          ], 4n)
+          expect(s.workers().map(w => w.id)).toEqual(['w-new'])
+
+          // Equal rev 5 (e.g., online/offline presence flip) is accepted.
+          s.applyWorkersDelta([
+            worker('w-new', false),
+          ], 5n)
+          expect(s.workers()[0]?.online).toBe(false)
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
   })
 })

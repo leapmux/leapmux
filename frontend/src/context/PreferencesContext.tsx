@@ -768,6 +768,8 @@ export const PreferencesProvider: ParentComponent = (props) => {
 
   const issuedWrites = createKeyedSeq()
   const acceptedWrites = createKeyedSeq()
+  let lastSettingsPushRev: bigint | null = null
+  let settingsPushEpoch = 0
   const loadSeq = createKeyedSeq()
   const lastRawValues = new Map<string, { effectiveJson: string, customized: boolean }>()
 
@@ -908,6 +910,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
 
     const issuedAt = issuedWrites.snapshot()
     const acceptedAt = acceptedWrites.snapshot()
+    const pushEpochAtStart = settingsPushEpoch
     let resp
     try {
       resp = await userClient.listUserSettings(account.expectedUserId === undefined
@@ -925,6 +928,10 @@ export const PreferencesProvider: ParentComponent = (props) => {
     batch(() => {
       setAccountLoadError(null)
       setAccountDescriptors(resp.descriptors)
+      // Do not clobber values pushed over `/ws/userevents` while this HTTP load
+      // was in flight; descriptors still adopt above because WS deltas omit them.
+      if (settingsPushEpoch !== pushEpochAtStart)
+        return
       prefsEngine.updateAuthoritative((prev) => {
         let next: Map<string, AccountSettingEntry> | undefined
         for (const value of resp.values) {
@@ -1353,6 +1360,8 @@ export const PreferencesProvider: ParentComponent = (props) => {
 
   const resetAccountSettings = () => {
     accountEpoch++
+    lastSettingsPushRev = null
+    settingsPushEpoch++
     lastRawValues.clear()
     batch(() => {
       prefsEngine.reset(new Map())
@@ -1384,6 +1393,15 @@ export const PreferencesProvider: ParentComponent = (props) => {
     const currentAccount = activeAccountKey()
     if (currentAccount === null || event.accountKey !== currentAccount)
       return
+    if (event.rev !== undefined) {
+      if (lastSettingsPushRev !== null && event.rev < lastSettingsPushRev)
+        return
+      lastSettingsPushRev = event.rev
+    }
+    settingsPushEpoch++
+    const applyOpts = event.rev !== undefined
+      ? { rev: event.rev }
+      : undefined
     let changed: SettingValue[] | undefined
     for (const value of event.values) {
       const prevRaw = lastRawValues.get(value.key)
@@ -1394,7 +1412,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
       changed.push(value)
     }
     if (!changed) {
-      prefsEngine.advanceAck(event.ackedClientSeq)
+      prefsEngine.advanceAck(event.ackedClientSeq, applyOpts)
       return
     }
     prefsEngine.updateAuthoritative((prev) => {
@@ -1407,7 +1425,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
         }
       }
       return next ?? prev
-    }, event.ackedClientSeq)
+    }, event.ackedClientSeq, applyOpts)
   }))
 
   // Seed from the account in force, and re-seed each time it moves.
