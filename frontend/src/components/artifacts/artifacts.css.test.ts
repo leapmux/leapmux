@@ -122,13 +122,14 @@ describe('artifacts.css', () => {
     expect(region).toContain(`overflowX: 'auto'`)
   })
 
-  it('bleeds Artifacts sidebar rows edge-to-edge without one-side accent borders', () => {
+  it('styles Artifacts sidebar rows as inset pills without one-side accent borders', () => {
     const list = extractStyleCallBlock(librarySource, 'sectionList')
-    expect(list).toContain(`padding: 'var(--space-1) 0'`)
+    expect(list).toContain(`padding: 'var(--space-1) var(--overlay-inset)'`)
 
     const row = extractStyleCallBlock(librarySource, 'sectionRow')
-    expect(row).not.toContain('borderRadius')
+    expect(row).toContain(`'borderRadius': 'var(--radius-pill)'`)
     expect(row).toContain(`'position': 'relative'`)
+    expect(row).not.toContain('var(--primary)')
 
     const active = extractStyleCallBlock(librarySource, 'catalogRowActive')
     expect(active).toMatch(/'?backgroundColor'?:\s*'var\(--secondary\)'/)
