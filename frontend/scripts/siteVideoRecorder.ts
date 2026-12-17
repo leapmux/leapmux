@@ -66,8 +66,10 @@ export const DEFAULT_CAPTURE_SLOWDOWN = 3
 export const DEFAULT_MAX_PENDING_FRAME_WRITES = 4
 /** Minimum effective framerate required during active DOM motion windows (catches >= 2 consecutive dropped 30 fps frames). */
 export const DEFAULT_MIN_MOTION_FPS = 12
-/** Maximum divergence between compositor metadata timestamp and wall clock before re-anchoring. */
-const MAX_COMPOSITOR_DRIFT_MS = 2000
+/** Maximum compositor-behind-arrival latency before treating metadata timestamp as non-epoch or skewed. */
+const MAX_COMPOSITOR_ENCODE_LAG_MS = 10_000
+/** Maximum compositor-ahead-of-arrival lead before treating metadata timestamp as skewed. */
+const MAX_COMPOSITOR_FUTURE_SKEW_MS = 2000
 const MIN_MOTION_WINDOW_MS = 150
 
 export interface ZoomOptions {
@@ -158,8 +160,8 @@ export interface RecorderOptions {
    */
   maxPendingWrites?: number
   /**
-   * Smoothness gate threshold in effective fps during active DOM motion windows
-   * and mid-animation bursts (default: 18; pass 0 to disable).
+   * Smoothness gate threshold in effective fps during explicit DOM motion windows
+   * (default: 12; pass 0 to disable).
    */
   minMotionFps?: number
   /** Throw `ClipSmoothnessError` from `finish()` if smoothness checks fail (default: false). */
@@ -219,34 +221,27 @@ export class ClipSmoothnessError extends Error {
   }
 }
 
-export interface CompositorClockAnchor {
-  offsetMs: number | null
-}
-
 /**
- * Convert Chromium's `Page.screencastFrame` compositor timestamp (epoch seconds)
- * into recording-relative milliseconds anchored at the first screencast frame.
- * Falls back to `arrivalMs` if metadata is absent, non-finite, or diverges from
- * wall-clock time by more than `MAX_COMPOSITOR_DRIFT_MS`.
+ * Convert Chromium's `Page.screencastFrame` compositor timestamp (Unix epoch
+ * seconds) into recording-relative milliseconds from `startEpochMs`.
+ *
+ * Anchoring directly to `startEpochMs` (the same `performance.timeOrigin +
+ * startPerfMs` origin used by pointer events) removes PNG encoding and CDP
+ * transport latency from screen frame timestamps. Falls back to `arrivalMs`
+ * when metadata is absent, non-finite, or diverges from wall-clock arrival time.
  */
 export function resolveScreencastTimestampMs(
   metadataTimestampSec: number | undefined,
   arrivalMs: number,
-  anchor: CompositorClockAnchor,
+  startEpochMs: number,
 ): number {
+  const safeArrivalMs = Math.max(0, arrivalMs)
   if (typeof metadataTimestampSec !== 'number' || !Number.isFinite(metadataTimestampSec) || metadataTimestampSec <= 0)
-    return arrivalMs
-  const compositorMs = metadataTimestampSec * 1000
-  if (anchor.offsetMs === null) {
-    anchor.offsetMs = arrivalMs - compositorMs
-    return arrivalMs
-  }
-  const candidate = compositorMs + anchor.offsetMs
-  if (Math.abs(candidate - arrivalMs) > MAX_COMPOSITOR_DRIFT_MS) {
-    anchor.offsetMs = arrivalMs - compositorMs
-    return arrivalMs
-  }
-  return Math.max(0, candidate)
+    return safeArrivalMs
+  const relativeMs = metadataTimestampSec * 1000 - startEpochMs
+  if (relativeMs > safeArrivalMs + MAX_COMPOSITOR_FUTURE_SKEW_MS || safeArrivalMs - relativeMs > MAX_COMPOSITOR_ENCODE_LAG_MS)
+    return safeArrivalMs
+  return Math.max(0, relativeMs)
 }
 
 /** Parse and clamp a capture slowdown factor from an env var or numeric option. */
@@ -651,7 +646,13 @@ export function buildZoompanExpressions(
 
 /**
  * Build an ffmpeg concat demuxer manifest mapping timestamped PNG frames onto a
- * continuous timeline of `totalMs` milliseconds.
+ * continuous timeline of `totalMs` milliseconds with zero cumulative drift.
+ *
+ * Tracks the exact cumulative duration already written (`emittedSec`) and skips
+ * superseded intermediate frames whose next frame arrives within
+ * `minFrameDurationSec`, so high-rate retimed captures (e.g. 60 Hz at 3x
+ * slowdown = 5.56 ms/frame) never stretch the screen stream behind pointer
+ * overlays or camera keyframes.
  */
 export function buildConcatManifest(
   frames: readonly CapturedFrame[],
@@ -662,15 +663,24 @@ export function buildConcatManifest(
     throw new Error('Cannot build concat manifest without captured frames')
 
   const escapePath = (filePath: string) => filePath.replace(/'/g, '\'\\\'\'')
+  const minDurationSec = Math.max(1e-6, minFrameDurationSec)
   const lines: string[] = []
+  let emittedSec = 0
   for (let i = 0; i < frames.length; i++) {
     const current = frames[i]!
-    const nextTMs = i + 1 < frames.length
-      ? frames[i + 1]!.tMs
-      : totalMs
-    const durationSec = Math.max(minFrameDurationSec, (nextTMs - current.tMs) / 1000)
+    const isFirst = i === 0
+    const isLast = i === frames.length - 1
+    const nextSec = (isLast
+      ? totalMs
+      : frames[i + 1]!.tMs) / 1000
+    const spanSec = nextSec - emittedSec
+    if (!isFirst && !isLast && spanSec < minDurationSec)
+      continue
+    const durationSec = Math.max(minDurationSec, spanSec)
+    const durationRounded = Number(durationSec.toFixed(6))
     lines.push(`file '${escapePath(current.path)}'`)
-    lines.push(`duration ${durationSec.toFixed(6)}`)
+    lines.push(`duration ${durationRounded.toFixed(6)}`)
+    emittedSec += durationRounded
   }
   // ffmpeg's concat demuxer requires a trailing file entry so the last frame's
   // duration directive takes effect. The encode command trims to exact totalMs
@@ -947,10 +957,10 @@ export class SiteVideoRecorder {
   private readonly expectedWidth: number
   private readonly expectedHeight: number
   private readonly startPerfMs: number
+  private readonly startEpochMs: number
   private readonly frames: CapturedFrame[] = []
   private readonly keyframes: CameraKeyframe[] = []
   private readonly motionWindows: MotionWindow[] = []
-  private readonly compositorAnchor: CompositorClockAnchor = { offsetMs: null }
   private waitCuts: VideoWaitCut[] = []
   private readonly initialPointer: { x: number, y: number }
   private currentCamera: CameraFrame
@@ -985,6 +995,7 @@ export class SiteVideoRecorder {
     this.expectedWidth = Math.round(options.viewport.width * options.scaleFactor)
     this.expectedHeight = Math.round(options.viewport.height * options.scaleFactor)
     this.startPerfMs = startPerfMs
+    this.startEpochMs = performance.timeOrigin + startPerfMs
     this.currentCamera = fullCameraFrame(options.viewport)
     this.keyframes.push({ tMs: 0, frame: this.currentCamera })
     this.initialPointer = options.initialPointer
@@ -1068,7 +1079,7 @@ export class SiteVideoRecorder {
         sendAck(event.sessionId)
         return
       }
-      const rawMs = resolveScreencastTimestampMs(event.metadata?.timestamp, recorder.nowMs(), recorder.compositorAnchor)
+      const rawMs = resolveScreencastTimestampMs(event.metadata?.timestamp, recorder.nowMs(), recorder.startEpochMs)
       const buf = Buffer.from(event.data, 'base64')
       // Acknowledge immediately while below the in-flight write cap so disk
       // I/O does not stall Chromium's compositor screencast pipeline.
@@ -1341,10 +1352,9 @@ export class SiteVideoRecorder {
       : []
     let pointer: PointerOverlay | undefined
     if (events.length > 0) {
-      const startedAt = performance.timeOrigin + this.startPerfMs
       const recordedEvents = events.map(event => ({
         ...event,
-        tMs: playbackTime(event.tMs - startedAt),
+        tMs: playbackTime(event.tMs - this.startEpochMs),
       }))
       const frames = samplePointerFrames(recordedEvents, totalMs, this.fps)
       pointer = writePointerOverlay(this.workDir, frames, this.scaleFactor)

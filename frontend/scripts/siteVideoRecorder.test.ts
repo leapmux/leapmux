@@ -393,6 +393,89 @@ describe('buildConcatManifest', () => {
     ].join('\n'))
   })
 
+  it('preserves exact cumulative timeline without drift across dense retimed frames', () => {
+    // 180 frames at 60Hz captured at 3x slowdown -> 5.5556ms spacing (< 1/120s minDuration),
+    // followed by a held final frame starting at t = 1500ms through totalMs = 2500ms.
+    const frames = [
+      { path: '/work/f0.png', tMs: 0 },
+      ...Array.from({ length: 180 }, (_, index) => ({
+        path: `/work/burst_${index}.png`,
+        tMs: 500 + (index * 1000) / 180,
+      })),
+      { path: '/work/settled.png', tMs: 1500 },
+    ]
+    const manifest = buildConcatManifest(frames, 2500)
+    const lines = manifest.trim().split('\n')
+    let cumulativeSec = 0
+    let settledStartSec: number | undefined
+    for (let i = 0; i < lines.length - 1; i += 2) {
+      const fileLine = lines[i]!
+      const durLine = lines[i + 1]!
+      if (fileLine.includes('settled.png'))
+        settledStartSec = cumulativeSec
+      const duration = Number.parseFloat(durLine.replace('duration ', ''))
+      expect(duration).toBeGreaterThanOrEqual(1 / 120 - 1e-6)
+      cumulativeSec += duration
+    }
+    // Cumulative duration must match totalMs (2.5s) and settled.png must land at 1.5s, not ~2.0s.
+    expect(settledStartSec).toBeCloseTo(1.5, 4)
+    expect(cumulativeSec).toBeCloseTo(2.5, 5)
+  })
+
+  it('keeps the superseding settled frame when an earlier frame lasts less than minFrameDurationSec', () => {
+    const manifest = buildConcatManifest(
+      [
+        { path: '/work/f0.png', tMs: 0 },
+        { path: '/work/transient.png', tMs: 1000 },
+        { path: '/work/ready.png', tMs: 1001 },
+        { path: '/work/end.png', tMs: 2000 },
+      ],
+      2500,
+    )
+    expect(manifest).not.toContain('transient.png')
+    expect(manifest).toContain('ready.png')
+    const durations = manifest
+      .split('\n')
+      .filter(line => line.startsWith('duration '))
+      .map(line => Number.parseFloat(line.slice('duration '.length)))
+    expect(durations.reduce((sum, d) => sum + d, 0)).toBeCloseTo(2.5, 5)
+  })
+
+  it('absorbs frame 0 minimum-duration clamping on subsequent frames without drifting', () => {
+    const manifest = buildConcatManifest(
+      [
+        { path: '/work/f0.png', tMs: 0 },
+        { path: '/work/f1.png', tMs: 2 },
+        { path: '/work/f2.png', tMs: 1000 },
+      ],
+      1500,
+    )
+    expect(manifest).toContain('f0.png')
+    expect(manifest).toContain('f1.png')
+    expect(manifest).toContain('f2.png')
+    const durations = manifest
+      .split('\n')
+      .filter(line => line.startsWith('duration '))
+      .map(line => Number.parseFloat(line.slice('duration '.length)))
+    expect(durations.reduce((sum, d) => sum + d, 0)).toBeCloseTo(1.5, 5)
+  })
+
+  it('handles a single frame and clamps non-positive minFrameDurationSec above zero', () => {
+    const manifest = buildConcatManifest(
+      [
+        { path: '/work/only.png', tMs: 0 },
+      ],
+      0,
+      0,
+    )
+    expect(manifest).toBe([
+      'file \'/work/only.png\'',
+      'duration 0.000001',
+      'file \'/work/only.png\'',
+      '',
+    ].join('\n'))
+  })
+
   it('rejects an empty frame list', () => {
     expect(() => buildConcatManifest([], 1000)).toThrow(/without captured frames/i)
   })
@@ -601,24 +684,31 @@ describe('resolveZoomWaitMs', () => {
 })
 
 describe('resolveScreencastTimestampMs', () => {
-  it('anchors compositor epoch timestamps at frame 1 and removes Node arrival jitter', () => {
-    const anchor = { offsetMs: null as number | null }
-    // First frame arrives at 100ms wall clock with compositor timestamp 1000.500s.
-    expect(resolveScreencastTimestampMs(1000.5, 100, anchor)).toBe(100)
-    // Second frame painted 33.3ms later on compositor, even if Node received it 15ms late.
-    expect(resolveScreencastTimestampMs(1000.5333, 148, anchor)).toBeCloseTo(133.3, 4)
-    // Third frame painted 66.6ms after frame 1.
-    expect(resolveScreencastTimestampMs(1000.5666, 170, anchor)).toBeCloseTo(166.6, 4)
+  it('anchors compositor epoch timestamps directly to startEpochMs without baking in PNG encode latency', () => {
+    const startEpochMs = 1_797_480_000_000
+    // Frame 1 was painted 20ms after start, but PNG encoding + CDP took 180ms (arrivalMs = 200).
+    expect(resolveScreencastTimestampMs((startEpochMs + 20) / 1000, 200, startEpochMs)).toBeCloseTo(20, 4)
+    // Frame 2 was painted 53.3ms after start, arriving at 245ms.
+    expect(resolveScreencastTimestampMs((startEpochMs + 53.3) / 1000, 245, startEpochMs)).toBeCloseTo(53.3, 4)
+    // A slightly negative compositor timestamp (painted right before startEpochMs) clamps to 0.
+    expect(resolveScreencastTimestampMs((startEpochMs - 5) / 1000, 40, startEpochMs)).toBe(0)
+    // Heavy CPU encode stall (e.g. 4s) still trusts the valid compositor timestamp.
+    expect(resolveScreencastTimestampMs((startEpochMs + 500) / 1000, 4500, startEpochMs)).toBeCloseTo(500, 4)
   })
 
-  it('falls back to arrivalMs when metadata timestamp is missing, non-finite, or jumps > 2s', () => {
-    const anchor = { offsetMs: null as number | null }
-    expect(resolveScreencastTimestampMs(undefined, 250, anchor)).toBe(250)
-    expect(resolveScreencastTimestampMs(Number.NaN, 300, anchor)).toBe(300)
-    expect(resolveScreencastTimestampMs(0, 320, anchor)).toBe(320)
-    expect(resolveScreencastTimestampMs(500, 400, anchor)).toBe(400)
-    // A 10-second clock jump re-anchors to arrivalMs instead of skewing concat durations.
-    expect(resolveScreencastTimestampMs(510, 450, anchor)).toBe(450)
+  it('falls back to arrivalMs when metadata timestamp is missing, non-finite, or diverges from wall clock', () => {
+    const startEpochMs = 1_797_480_000_000
+    expect(resolveScreencastTimestampMs(undefined, 250, startEpochMs)).toBe(250)
+    expect(resolveScreencastTimestampMs(Number.NaN, 300, startEpochMs)).toBe(300)
+    expect(resolveScreencastTimestampMs(0, 320, startEpochMs)).toBe(320)
+    // Non-epoch uptime timestamp (500s vs 1.79e9s Unix epoch) falls back to arrivalMs.
+    expect(resolveScreencastTimestampMs(500, 400, startEpochMs)).toBe(400)
+    // Compositor timestamp far behind arrival (> 10s encode lag) falls back to arrivalMs.
+    expect(resolveScreencastTimestampMs((startEpochMs + 100) / 1000, 12_000, startEpochMs)).toBe(12_000)
+    // Compositor timestamp far in the future (> 2s ahead of arrivalMs) falls back to arrivalMs.
+    expect(resolveScreencastTimestampMs((startEpochMs + 5000) / 1000, 450, startEpochMs)).toBe(450)
+    // Negative arrivalMs clamps to 0.
+    expect(resolveScreencastTimestampMs(undefined, -10, startEpochMs)).toBe(0)
   })
 })
 
