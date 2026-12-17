@@ -8,7 +8,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 
 ### Go Dependencies
 
-- [connectrpc.com/connect/v2 v2.0.2](#connectrpccomconnectv2-v202)
+- [connectrpc.com/connect/v2 v2.2.0](#connectrpccomconnectv2-v220)
 - [dario.cat/mergo v1.0.2](#dariocatmergo-v102)
 - [filippo.io/edwards25519 v1.2.0](#filippoioedwards25519-v120)
 - [github.com/altcha-org/altcha-lib-go/v2 v2.5.0](#githubcomaltcha-orgaltcha-lib-gov2-v250)
@@ -20,10 +20,10 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/cenkalti/backoff/v4 v4.3.0](#githubcomcenkaltibackoffv4-v430)
 - [github.com/cenkalti/backoff/v7 v7.0.3](#githubcomcenkaltibackoffv7-v703)
 - [github.com/cespare/xxhash/v2 v2.3.0](#githubcomcesparexxhashv2-v230)
-- [github.com/chromedp/cdproto v0.161.1](#githubcomchromedpcdproto-v01611)
+- [github.com/chromedp/cdproto v0.161.6](#githubcomchromedpcdproto-v01616)
 - [github.com/cloudflare/circl v1.6.5](#githubcomcloudflarecircl-v165)
 - [github.com/coder/quartz v0.3.1](#githubcomcoderquartz-v031)
-- [github.com/coder/websocket v1.8.15](#githubcomcoderwebsocket-v1815)
+- [github.com/coder/websocket v1.8.16](#githubcomcoderwebsocket-v1816)
 - [github.com/containerd/errdefs v1.0.0](#githubcomcontainerderrdefs-v100)
 - [github.com/containerd/errdefs/pkg v0.3.0](#githubcomcontainerderrdefspkg-v030)
 - [github.com/containerd/log v0.2.0](#githubcomcontainerdlog-v020)
@@ -81,7 +81,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/mitchellh/reflectwalk v1.0.2](#githubcommitchellhreflectwalk-v102)
 - [github.com/moby/docker-image-spec v1.3.1](#githubcommobydocker-image-spec-v131)
 - [github.com/moby/go-archive v0.3.3](#githubcommobygo-archive-v033)
-- [github.com/moby/moby/api v1.57.0](#githubcommobymobyapi-v1570)
+- [github.com/moby/moby/api v1.57.1](#githubcommobymobyapi-v1571)
 - [github.com/moby/moby/client v0.6.2](#githubcommobymobyclient-v062)
 - [github.com/moby/patternmatcher v0.6.1](#githubcommobypatternmatcher-v061)
 - [github.com/moby/sys/sequential v0.7.0](#githubcommobysyssequential-v070)
@@ -125,17 +125,17 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [go.yaml.in/yaml/v3 v3.0.6](#goyamlinyamlv3-v306)
 - [go.yaml.in/yaml/v4 v4.0.0](#goyamlinyamlv4-v400)
 - [go4.org/netipx v0.0.0-20260823151212-3075585bcbeb](#go4orgnetipx-v000-20260823151212-3075585bcbeb)
-- [golang.org/x/crypto v0.59.0](#golangorgxcrypto-v0590)
-- [golang.org/x/image v0.48.0](#golangorgximage-v0480)
-- [golang.org/x/mod v0.43.0](#golangorgxmod-v0430)
-- [golang.org/x/net v0.63.0](#golangorgxnet-v0630)
+- [golang.org/x/crypto v0.61.0](#golangorgxcrypto-v0610)
+- [golang.org/x/image v0.49.0](#golangorgximage-v0490)
+- [golang.org/x/mod v0.44.0](#golangorgxmod-v0440)
+- [golang.org/x/net v0.65.0](#golangorgxnet-v0650)
 - [golang.org/x/oauth2 v0.38.0](#golangorgxoauth2-v0380)
 - [golang.org/x/sync v0.25.0](#golangorgxsync-v0250)
 - [golang.org/x/sys v0.51.0](#golangorgxsys-v0510)
-- [golang.org/x/term v0.48.0](#golangorgxterm-v0480)
-- [golang.org/x/text v0.44.0](#golangorgxtext-v0440)
-- [golang.org/x/tools v0.53.0](#golangorgxtools-v0530)
-- [google.golang.org/grpc v1.85.0](#googlegolangorggrpc-v1850)
+- [golang.org/x/term v0.49.0](#golangorgxterm-v0490)
+- [golang.org/x/text v0.45.0](#golangorgxtext-v0450)
+- [golang.org/x/tools v0.54.0](#golangorgxtools-v0540)
+- [google.golang.org/grpc v1.85.1](#googlegolangorggrpc-v1851)
 - [google.golang.org/protobuf v1.36.12](#googlegolangorgprotobuf-v13612)
 - [modernc.org/libc v1.80.2](#moderncorglibc-v1802)
 - [modernc.org/mathutil v1.7.1](#moderncorgmathutil-v171)
@@ -745,7 +745,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 
 ## Go Dependencies
 
-### connectrpc.com/connect/v2 v2.0.2
+### connectrpc.com/connect/v2 v2.2.0
 
 ```
                                  Apache License
@@ -1246,7 +1246,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### github.com/chromedp/cdproto v0.161.1
+### github.com/chromedp/cdproto v0.161.6
 
 ```
 The MIT License (MIT)
@@ -1357,7 +1357,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### github.com/coder/websocket v1.8.15
+### github.com/coder/websocket v1.8.16
 
 ```
 Copyright (c) 2025 Coder
@@ -6538,7 +6538,7 @@ THE SOFTWARE.
    limitations under the License.
 ```
 
-### github.com/moby/moby/api v1.57.0
+### github.com/moby/moby/api v1.57.1
 
 ```
                                  Apache License
@@ -11949,7 +11949,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/crypto v0.59.0
+### golang.org/x/crypto v0.61.0
 
 ```
 Copyright 2009 The Go Authors.
@@ -11981,7 +11981,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/image v0.48.0
+### golang.org/x/image v0.49.0
 
 ```
 Copyright 2009 The Go Authors.
@@ -12013,7 +12013,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/mod v0.43.0
+### golang.org/x/mod v0.44.0
 
 ```
 Copyright 2009 The Go Authors.
@@ -12045,7 +12045,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/net v0.63.0
+### golang.org/x/net v0.65.0
 
 ```
 Copyright 2009 The Go Authors.
@@ -12173,7 +12173,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/term v0.48.0
+### golang.org/x/term v0.49.0
 
 ```
 Copyright 2009 The Go Authors.
@@ -12205,7 +12205,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/text v0.44.0
+### golang.org/x/text v0.45.0
 
 ```
 Copyright 2009 The Go Authors.
@@ -12237,7 +12237,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/tools v0.53.0
+### golang.org/x/tools v0.54.0
 
 ```
 Copyright 2009 The Go Authors.
@@ -12269,7 +12269,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### google.golang.org/grpc v1.85.0
+### google.golang.org/grpc v1.85.1
 
 ```
                                  Apache License

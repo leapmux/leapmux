@@ -3,16 +3,16 @@ module github.com/leapmux/leapmux
 go 1.27.4
 
 require (
-	connectrpc.com/connect/v2 v2.0.2
+	connectrpc.com/connect/v2 v2.2.0
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/altcha-org/altcha-lib-go/v2 v2.5.0
 	github.com/andybalholm/brotli v1.3.0
 	github.com/aymanbagabas/go-pty v0.2.3
 	github.com/cenkalti/backoff/v7 v7.0.3
-	github.com/chromedp/cdproto v0.161.1
+	github.com/chromedp/cdproto v0.161.6
 	github.com/cloudflare/circl v1.6.5
 	github.com/coder/quartz v0.3.1
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
 	github.com/descope/virtualwebauthn v1.0.5
@@ -40,7 +40,7 @@ require (
 	github.com/matoous/go-nanoid/v2 v2.1.0
 	github.com/mattn/go-isatty v0.0.24
 	github.com/microcosm-cc/bluemonday v1.0.27
-	github.com/moby/moby/api v1.57.0
+	github.com/moby/moby/api v1.57.1
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
@@ -55,17 +55,17 @@ require (
 	github.com/tklauser/go-sysconf v0.4.0
 	go.yaml.in/yaml/v4 v4.0.0
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
-	golang.org/x/crypto v0.59.0
-	golang.org/x/image v0.48.0
-	golang.org/x/mod v0.43.0
-	golang.org/x/net v0.63.0
+	golang.org/x/crypto v0.61.0
+	golang.org/x/image v0.49.0
+	golang.org/x/mod v0.44.0
+	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.51.0
-	golang.org/x/term v0.48.0
-	golang.org/x/text v0.44.0
-	golang.org/x/tools v0.53.0
-	google.golang.org/grpc v1.85.0
+	golang.org/x/term v0.49.0
+	golang.org/x/text v0.45.0
+	golang.org/x/tools v0.54.0
+	google.golang.org/grpc v1.85.1
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
 )
