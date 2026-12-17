@@ -12,7 +12,7 @@ kiloTest('disables additional directories for a history fork and enables them fo
   const source = await currentNativeAgent(native)
   expect(source.supportsFork).toBe(true)
   await tabById(page, source.id).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Fork agent…' }).click()
+  await page.getByRole('menuitem', { name: 'Fork Agent…' }).click()
   const launcher = visibleLauncher(page)
   const folders = launcher.getByRole('button', { name: 'Add folder' })
   const history = launcher.getByRole('radio', { name: 'Conversation history' })

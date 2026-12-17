@@ -680,4 +680,82 @@ describe('createSyncEngine', () => {
 
     engine.dispose()
   })
+
+  it('skips applyCommittedValue when applyAuthoritative already acked the command while in flight', async () => {
+    let resolveSend!: (outcomes: SyncDispatchOutcome<void>[]) => void
+    let sentSeq = 0
+    const appliedCmds: CounterCmd[] = []
+    const engine = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: 'init' },
+      reducer: reduceCounter,
+      applyCommittedValue: (prev, cmd) => {
+        appliedCmds.push(cmd)
+        return reduceCounter(prev, cmd)
+      },
+      send: (entries) => {
+        sentSeq = entries[0]!.clientSeq
+        return new Promise((resolve) => {
+          resolveSend = resolve
+        })
+      },
+    })
+
+    const commitP = engine.submitConfirmed({ type: 'add', delta: 5 })
+    // Authoritative push arrives before the unary HTTP response returns.
+    engine.applyAuthoritative({ value: 5, label: 'init' }, sentSeq)
+
+    resolveSend([
+      { kind: 'committed', value: undefined, ackedClientSeq: sentSeq },
+    ])
+    expect(await commitP).toEqual({ kind: 'committed', value: undefined })
+    // Must not double-apply a command already folded into authoritative state.
+    expect(appliedCmds).toEqual([])
+    expect(engine.confirmed().value).toBe(5)
+    expect(engine.speculative().value).toBe(5)
+
+    engine.dispose()
+  })
+
+  it('applies applyCommittedValue only to committed entries in a mixed committed/rejected batch', async () => {
+    const appliedCmds: CounterCmd[] = []
+    const engine = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 1, label: 'init' },
+      reducer: reduceCounter,
+      applyCommittedValue: (prev, cmd) => {
+        appliedCmds.push(cmd)
+        return reduceCounter(prev, cmd)
+      },
+      send: async entries => entries.map((entry) => {
+        if (entry.cmd.type === 'label') {
+          return {
+            kind: 'rejected' as const,
+            reason: 'invalid',
+            ackedClientSeq: entry.clientSeq,
+          }
+        }
+        return {
+          kind: 'committed' as const,
+          value: undefined,
+          ackedClientSeq: entry.clientSeq,
+        }
+      }),
+    })
+
+    engine.enqueue({ type: 'add', delta: 4 })
+    engine.enqueue({ type: 'label', label: 'rejected' })
+    engine.enqueue({ type: 'add', delta: 6 })
+    await vi.advanceTimersByTimeAsync(16)
+    await Promise.resolve()
+
+    expect(appliedCmds).toEqual([
+      { type: 'add', delta: 4 },
+      { type: 'add', delta: 6 },
+    ])
+    expect(engine.confirmed()).toEqual({ value: 11, label: 'init' })
+    expect(engine.speculative()).toEqual({ value: 11, label: 'init' })
+
+    engine.dispose()
+  })
 })

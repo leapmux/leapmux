@@ -1005,7 +1005,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                               ? <ChevronsLeftRightEllipsis size={14} class={styles.tunnelIcon} />
                               : <ArrowBigRightDash size={14} class={styles.tunnelIcon} />}
                             label={tunnelLabel(t)}
-                            menuLabel="Delete..."
+                            menuLabel="Delete…"
                             onSelect={() => deletion.open({ kind: 'one', tunnel: t })}
                           />
                           {/* A stopped row keeps its place in the list so the

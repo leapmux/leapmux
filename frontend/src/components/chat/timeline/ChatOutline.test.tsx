@@ -6,6 +6,9 @@ import { cleanup, fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, mergeProps } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LandmarkKind, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { _resetMarkdownCache } from '~/lib/renderMarkdown'
+import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
+import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { localMs } from '~/test-support/localTime'
 import { ChatOutline } from './ChatOutline'
 import { buildEpisodes } from './episodes'
@@ -838,5 +841,110 @@ describe('ChatOutline', () => {
     expect(sheetView.getByTestId('chat-outline')).toBeInTheDocument()
     setSheetOpen(false)
     expect(sheetView.queryByTestId('chat-outline')).toBeNull()
+  })
+
+  it('renders inline Markdown and multi-line Markdown tooltips on episode and entry rows', async () => {
+    vi.useFakeTimers()
+    _resetMarkdownCache()
+    try {
+      const labels = new Map<bigint, string>([
+        [30n, 'Review **PR** with `vitest`\n\nSecond **line** details\n\n- Check edge case'],
+        [35n, 'Subagent **report** for `ChatOutline`\n\n- Verified tooltip'],
+        [10n, 'Fix **single-line** `build`'],
+      ])
+      const view = renderChatOutline({
+        labelFor: seq => labels.get(seq),
+      })
+
+      const episodeLabels = view.getAllByTestId('chat-outline-episode-label')
+      expect(episodeLabels).toHaveLength(2)
+
+      // Multi-line episode row renders first-line inline Markdown and always shows a Markdown tooltip.
+      const multiEp = episodeLabels[0]!
+      expect(multiEp.textContent).toBe('Review PR with vitest')
+      expect(multiEp.querySelector('strong')?.textContent).toBe('PR')
+      expect(multiEp.querySelector('code')?.textContent).toBe('vitest')
+      stubFitting(multiEp)
+      const multiEpTooltip = hoverForTooltip(multiEp)
+      expect(multiEpTooltip).not.toBeNull()
+      await settleWorkerReplies()
+      expect(multiEpTooltip?.querySelector('strong')?.textContent).toBe('PR')
+      expect(multiEpTooltip?.querySelector('li')?.textContent).toBe('Check edge case')
+      unhoverTooltip(multiEp)
+
+      // Single-line episode row renders inline Markdown and shows its Markdown tooltip only when clipped.
+      const singleEp = episodeLabels[1]!
+      expect(singleEp.textContent).toBe('Fix single-line build')
+      expect(singleEp.querySelector('strong')?.textContent).toBe('single-line')
+      expect(singleEp.querySelector('code')?.textContent).toBe('build')
+      stubFitting(singleEp)
+      expect(hoverForTooltip(singleEp)).toBeNull()
+      unhoverTooltip(singleEp)
+
+      stubClipped(singleEp)
+      const singleEpTooltip = hoverForTooltip(singleEp)
+      expect(singleEpTooltip).not.toBeNull()
+      await settleWorkerReplies()
+      expect(singleEpTooltip?.querySelector('strong')?.textContent).toBe('single-line')
+      expect(singleEpTooltip?.querySelector('code')?.textContent).toBe('build')
+      unhoverTooltip(singleEp)
+
+      // Expand the first episode so nested entry rows (report + unresolved turn-end/error) mount.
+      fireEvent.click(view.getAllByTestId('chat-outline-episode-toggle')[0]!)
+      const entryLabels = view.getAllByTestId('chat-outline-entry-label')
+      const reportEntry = entryLabels.find(el => el.textContent === 'Subagent report for ChatOutline')
+      expect(reportEntry).toBeDefined()
+      expect(reportEntry?.querySelector('strong')?.textContent).toBe('report')
+      expect(reportEntry?.querySelector('code')?.textContent).toBe('ChatOutline')
+      stubFitting(reportEntry!)
+      const reportTooltip = hoverForTooltip(reportEntry!)
+      expect(reportTooltip).not.toBeNull()
+      await settleWorkerReplies()
+      expect(reportTooltip?.querySelector('li')?.textContent).toBe('Verified tooltip')
+      unhoverTooltip(reportEntry!)
+
+      // Unresolved entry falls back to its plain landmark label and shows a plain tooltip only when clipped.
+      const fallbackEntry = entryLabels.find(el => el.textContent === 'Turn failed')
+      expect(fallbackEntry).toBeDefined()
+      stubFitting(fallbackEntry!)
+      expect(hoverForTooltip(fallbackEntry!)).toBeNull()
+      unhoverTooltip(fallbackEntry!)
+      stubClipped(fallbackEntry!)
+      expect(hoverForTooltip(fallbackEntry!)?.textContent).toBe('Turn failed')
+      unhoverTooltip(fallbackEntry!)
+
+      // Startless episode and whitespace-only prompt label fall back to plain text tooltips only when clipped.
+      view.unmount()
+      const t0 = localMs(2026, 11, 26, 10, 0)
+      const edgeEpisodes = buildEpisodes(timelineEntries([
+        lm(5, LandmarkKind.TURN_END, t0, MessageCompletion.COMPLETE),
+        lm(10, LandmarkKind.USER_MESSAGE, t0 + 60_000),
+      ], false), false)
+      const edgeView = renderChatOutline({
+        episodes: edgeEpisodes,
+        labelFor: seq => (seq === 10n
+          ? '   \n  '
+          : '**should not render**'),
+      })
+      const edgeLabels = edgeView.getAllByTestId('chat-outline-episode-label')
+      expect(edgeLabels.map(el => el.textContent)).toEqual([
+        'Your message',
+        'Before the first prompt',
+      ])
+      for (const el of edgeLabels) {
+        expect(el.querySelector('strong')).toBeNull()
+        stubFitting(el)
+        expect(hoverForTooltip(el)).toBeNull()
+        unhoverTooltip(el)
+        stubClipped(el)
+        expect(hoverForTooltip(el)?.textContent).toBe(el.textContent)
+        unhoverTooltip(el)
+      }
+    }
+    finally {
+      cleanup()
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    }
   })
 })

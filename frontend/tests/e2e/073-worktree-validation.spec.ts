@@ -10,7 +10,7 @@ import { createGitRepo } from './helpers/worktree'
 // These cases retain the real directory picker, repository discovery, and refresh path.
 async function openBranchDialog(page: Page, token: string, repository: string) {
   await createWorkspaceAndOpenLauncherAt(page, token, repository)
-  await chooseGitMode(page, 'Switch to branch')
+  await chooseGitMode(page, 'Switch to Branch')
   const dialog = page.locator('[data-testid="tab-launcher"]:visible')
   await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
   return dialog
@@ -30,8 +30,8 @@ test.describe('repository branch discovery', () => {
     expect(initial).not.toContain('beta-branch')
 
     await setWorkingDir(page, second)
-    await expect(dialog.getByTestId('git-mode-trigger')).toContainText('Use current state')
-    await chooseGitMode(page, 'Switch to branch')
+    await expect(dialog.getByTestId('git-mode-trigger')).toContainText('Use Current State')
+    await chooseGitMode(page, 'Switch to Branch')
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
     // Each read clicks the menu trigger, which `SelectMenu` disables while it loads. A click that times out on the
     // disabled trigger throws, so the wait retries the read.

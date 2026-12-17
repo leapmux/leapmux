@@ -48,11 +48,11 @@ function renderRows(initial: TabTunnelView[], onStop = vi.fn<(tunnel: TabTunnelV
   return { onStop, setTunnels }
 }
 
-/** Choose `Stop...` in the menu of the row at `index`. */
+/** Choose `Stop…` in the menu of the row at `index`. */
 function chooseStop(index: number) {
   const row = screen.getAllByTestId('tab-tunnel-row')[index]!
   row.querySelector<HTMLElement>('button')!.click()
-  fireEvent.click(screen.getAllByText('Stop...')[index]!)
+  fireEvent.click(screen.getAllByText('Stop…')[index]!)
 }
 
 /** Confirm the open Stop dialog. A danger action takes one click to arm it. */

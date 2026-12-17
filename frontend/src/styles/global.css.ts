@@ -155,6 +155,9 @@ globalStyle('body', {
   // platform; the hook only sets it when it's actually non-zero.
   transform: 'translateY(var(--vv-shift, 0px))',
   willChange: 'transform',
+  // Restore CoreText default font smoothing on macOS (Oat's 00-base.css sets
+  // `-webkit-font-smoothing: antialiased` on body, thinning SF Pro strokes).
+  WebkitFontSmoothing: DESIGN_TOKENS.typography.fontSmoothing,
 })
 
 // Kill iOS Safari's rubber-band overscroll on the page itself.
@@ -252,6 +255,10 @@ const LIGHT_ELEVATION_VARS = {
   '--shadow-large': DESIGN_TOKENS.shadows.light.large,
   '--shadow-sheet': DESIGN_TOKENS.shadows.light.sheet,
   '--scrim': DESIGN_TOKENS.scrim.light,
+  '--overlay-surface': `color-mix(in oklab, var(--background) ${DESIGN_TOKENS.overlay.surfaceOpacityPercent.light}%, transparent)`,
+  '--overlay-border': `rgb(from var(--foreground) r g b / ${DESIGN_TOKENS.overlay.borderAlpha.light})`,
+  '--overlay-sheen': `inset 0 0.5px 0 rgb(255 255 255 / ${DESIGN_TOKENS.overlay.sheenAlpha.light})`,
+  '--overlay-shadow': 'var(--shadow-medium), var(--overlay-sheen)',
 } as const
 
 const DARK_ELEVATION_VARS = {
@@ -261,6 +268,10 @@ const DARK_ELEVATION_VARS = {
   '--shadow-large': DESIGN_TOKENS.shadows.dark.large,
   '--shadow-sheet': DESIGN_TOKENS.shadows.dark.sheet,
   '--scrim': DESIGN_TOKENS.scrim.dark,
+  '--overlay-surface': `color-mix(in oklab, var(--card) ${DESIGN_TOKENS.overlay.surfaceOpacityPercent.dark}%, transparent)`,
+  '--overlay-border': `rgb(255 255 255 / ${DESIGN_TOKENS.overlay.borderAlpha.dark})`,
+  '--overlay-sheen': `inset 0 0.5px 0 rgb(255 255 255 / ${DESIGN_TOKENS.overlay.sheenAlpha.dark})`,
+  '--overlay-shadow': 'var(--shadow-medium), var(--overlay-sheen)',
 } as const
 
 globalStyle('html', {
@@ -280,8 +291,17 @@ globalStyle('html', {
     // Shared architectural radius ladder from contracts/design-tokens.json.
     '--radius-small': DESIGN_TOKENS.radii.small,
     '--radius-medium': DESIGN_TOKENS.radii.medium,
+    '--radius-pill': DESIGN_TOKENS.radii.pill,
     '--radius-large': DESIGN_TOKENS.radii.large,
+    '--radius-overlay': DESIGN_TOKENS.radii.overlay,
     '--radius-full': DESIGN_TOKENS.radii.full,
+
+    // Compact UI chrome typography & frosted overlay tokens.
+    '--text-chrome': DESIGN_TOKENS.typography.chromeSize,
+    '--text-section-header': DESIGN_TOKENS.typography.sectionHeaderSize,
+    '--tracking-chrome': DESIGN_TOKENS.typography.tracking.chrome,
+    '--overlay-backdrop': `blur(${DESIGN_TOKENS.overlay.blurPx}px) saturate(${DESIGN_TOKENS.overlay.saturatePercent}%)`,
+    '--overlay-inset': `${DESIGN_TOKENS.overlay.insetPx}px`,
 
     // Derived OKLab hover and semantic-text formulas.
     ...DERIVED_COLOR_VARS,
@@ -565,9 +585,11 @@ globalStyle(`:is(${CODE_ELEMENTS}) :is(${CODE_ELEMENTS})`, {
   backgroundColor: 'transparent',
 })
 
-// Reduce hr margin inside dropdown menus (Oat base sets var(--space-8) = 2rem).
+// Reduce hr margin inside dropdown menus (Oat base sets var(--space-8) = 2rem)
+// and inset the divider to match the pill rows above and below it.
 globalStyle('ot-dropdown hr', {
-  margin: 'var(--space-2) 0',
+  margin: 'var(--space-1) var(--space-2)',
+  borderTopColor: 'var(--overlay-border)',
 })
 
 // Menu items are `<button role="menuitem">`, so Oat's base button rule
@@ -617,22 +639,24 @@ globalStyle('[role^="menuitem"]', {
     [oatOverride]: {
       'display': 'flex',
       'width': '100%',
-      'minHeight': '28px',
+      'minHeight': '23px',
       'justifyContent': 'start',
-      'padding': 'var(--space-1) var(--space-3)',
+      'padding': '3px 9px',
       'alignItems': 'center',
       'gap': 'var(--space-2)',
-      'fontSize': 'var(--text-7)',
+      'fontSize': 'var(--text-chrome)',
       'fontWeight': 'var(--font-normal)',
-      'lineHeight': 1.4,
+      'lineHeight': 1.25,
+      'letterSpacing': 'var(--tracking-chrome)',
       'textAlign': 'start',
       'color': 'var(--foreground)',
       'background': 'none',
       'border': 'none',
-      'borderRadius': 0,
+      'borderRadius': 'var(--radius-pill)',
       '@media': {
         '(pointer: coarse)': {
           minHeight: '36px',
+          padding: 'var(--space-2) var(--space-3)',
           fontSize: 'var(--text-6)',
         },
       },
@@ -640,22 +664,10 @@ globalStyle('[role^="menuitem"]', {
   },
 })
 
-// Restated because the reset above cancels the background Oat's own hover rule
-// would otherwise sit on top of, and this layer outranks Oat's `components`.
-//
-// `:not(:disabled, [aria-disabled="true"])` mirrors Oat's own
-// `&:hover:not(:disabled)` on buttons. Menus here really do render disabled
-// items -- BranchContextMenu's change and delete entries (the delete one is
-// named after what it destroys, so its label reads "Delete worktree…" on a
-// worktree row and "Delete branch…" on a main-repo row),
-// FileActionsMenu's download entries while busy, OpenInAppButton's Refresh
-// -- and Oat's `:disabled` rule sets only `cursor`/`opacity`, never
-// `pointer-events: none`, so without the guard hovering one paints the accent
-// that says "this will activate" on a control that will not.
-globalStyle('[role^="menuitem"]:is(:hover, :focus):not(:disabled, [aria-disabled="true"])', {
+globalStyle('[role^="menuitem"]:is(:disabled, [aria-disabled="true"])', {
   '@layer': {
     [oatOverride]: {
-      background: 'var(--muted)',
+      opacity: 0.42,
     },
   },
 })
@@ -669,10 +681,19 @@ globalStyle('[role="menuitemradio"][data-selected="true"]', {
   },
 })
 
-globalStyle('[role^="menuitem"][data-highlighted="true"]:not(:disabled, [aria-disabled="true"])', {
+// Restated because the reset above cancels the background Oat's own hover rule
+// would otherwise sit on top of, and this layer outranks Oat's `components`.
+// Placed after `[data-selected="true"]` so hovering the selected radio row
+// still shows the active accent highlight.
+//
+// `:not(:disabled, [aria-disabled="true"])` mirrors Oat's own
+// `&:hover:not(:disabled)` on buttons so hovering a disabled item does not
+// paint an activation accent.
+globalStyle('[role^="menuitem"]:is(:hover, :focus, [data-highlighted="true"]):not(:disabled, [aria-disabled="true"])', {
   '@layer': {
     [oatOverride]: {
-      background: 'var(--muted)',
+      background: 'var(--primary)',
+      color: 'var(--primary-foreground)',
     },
   },
 })
@@ -821,11 +842,39 @@ globalStyle(`${BUTTON_BASE_SELECTOR}.outline[data-variant="secondary"]`, {
 })
 
 // In-flow cards sit flat on the page with a crisp 1px border; floating
-// `<DropdownMenu as="card">` popovers keep Oat's `--shadow-medium`.
+// `<DropdownMenu as="card">` popovers and toasts wear the shared frosted
+// overlay surface.
 globalStyle('.card:not([popover])', {
   '@layer': {
     [oatOverride]: {
       boxShadow: 'none',
+    },
+  },
+})
+
+globalStyle('.card[popover]', {
+  '@layer': {
+    [oatOverride]: {
+      backgroundColor: 'var(--overlay-surface)',
+      WebkitBackdropFilter: 'var(--overlay-backdrop)',
+      backdropFilter: 'var(--overlay-backdrop)',
+      borderColor: 'var(--overlay-border)',
+      borderRadius: 'var(--radius-overlay)',
+      boxShadow: 'var(--overlay-shadow)',
+    },
+  },
+})
+
+globalStyle('.toast', {
+  '@layer': {
+    [oatOverride]: {
+      backgroundColor: 'var(--overlay-surface)',
+      WebkitBackdropFilter: 'var(--overlay-backdrop)',
+      backdropFilter: 'var(--overlay-backdrop)',
+      borderColor: 'var(--overlay-border)',
+      borderInlineStartColor: 'var(--_variant-color, var(--overlay-border))',
+      borderRadius: 'var(--radius-overlay)',
+      boxShadow: 'var(--overlay-shadow)',
     },
   },
 })

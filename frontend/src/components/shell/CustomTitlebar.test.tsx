@@ -75,15 +75,15 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
 
 vi.mock('~/components/shell/UserMenuItems', () => ({
   AppAboutMenuItem: () => (
-    <button role="menuitem" onClick={() => setShowAboutDialog(true)}>About LeapMux Desktop...</button>
+    <button role="menuitem" onClick={() => setShowAboutDialog(true)}>About LeapMux Desktop…</button>
   ),
   UserMenuItems: () => (
     <>
       <button role="menuitem">Profile...</button>
-      <button role="menuitem" onClick={() => setShowAboutDialog(true)}>About LeapMux Desktop...</button>
-      <button role="menuitem">Preferences...</button>
-      <button role="menuitem">Switch mode...</button>
-      <button role="menuitem">Log out</button>
+      <button role="menuitem" onClick={() => setShowAboutDialog(true)}>About LeapMux Desktop…</button>
+      <button role="menuitem">Preferences…</button>
+      <button role="menuitem">Switch Mode…</button>
+      <button role="menuitem">Log Out</button>
     </>
   ),
 }))
@@ -159,10 +159,10 @@ describe('CustomTitlebar hamburger menu', () => {
     const labels = getMenuItemLabels(container)
     expect(labels).toEqual([
       'Profile...',
-      'About LeapMux Desktop...',
-      'Preferences...',
-      'Switch mode...',
-      'Log out',
+      'About LeapMux Desktop…',
+      'Preferences…',
+      'Switch Mode…',
+      'Log Out',
       'Minimize',
       'Maximize',
       'Open Web Inspector',
@@ -236,7 +236,7 @@ describe('CustomTitlebar minimal variant', () => {
     const { container } = renderMinimalTitlebar()
     expect(screen.getByTestId('app-menu-trigger')).toBeInTheDocument()
     expect(getMenuItemLabels(container)).toEqual([
-      'About LeapMux Desktop...',
+      'About LeapMux Desktop…',
       'Minimize',
       'Maximize',
       'Open Web Inspector',
@@ -250,7 +250,7 @@ describe('CustomTitlebar minimal variant', () => {
     expect(text).not.toContain('Switch mode')
     expect(text).not.toContain('Preferences')
     expect(text).not.toContain('Profile')
-    expect(text).not.toContain('Log out')
+    expect(text).not.toContain('Log Out')
     expect(container.querySelector('[data-testid="open-in-app"]')).toBeNull()
     expect(container.querySelector('button[aria-label^="Toggle left sidebar"]')).toBeNull()
     expect(container.querySelector('button[aria-label^="Toggle right sidebar"]')).toBeNull()

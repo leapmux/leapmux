@@ -120,7 +120,7 @@ test.describe('unified flat places and needs attention section', () => {
     await artifactLeaf.click({ button: 'right' })
     await expect(artifactLeaf.getByRole('menuitem', { name: 'Close', exact: true })).toBeVisible()
     await expect(artifactLeaf.getByTestId('tab-menu-jump-source-agent')).toBeVisible()
-    await expect(artifactLeaf.getByRole('menuitem', { name: 'New child tab…' })).toHaveCount(0)
+    await expect(artifactLeaf.getByRole('menuitem', { name: 'New Child Tab…' })).toHaveCount(0)
     await page.keyboard.press('Escape')
 
     const parentRefusal = await runCLIText(

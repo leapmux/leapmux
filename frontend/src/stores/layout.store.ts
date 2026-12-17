@@ -277,7 +277,7 @@ export function closeAffordance(
   surface: 'button' | 'menu',
 ): { label: string, testId: string } {
   const isGrid = mode.kind === 'grid'
-  const label = isGrid ? 'Close grid' : 'Close tile'
+  const label = isGrid ? 'Close Grid' : 'Close Tile'
   const base = isGrid ? 'close-grid' : 'close-tile'
   const testId = surface === 'menu'
     ? `${base}-menu-item`

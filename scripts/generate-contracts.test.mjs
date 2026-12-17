@@ -3235,7 +3235,19 @@ describe('checkScopes / checkTheme / checkValidate', () => {
 
     const invertedRadii = structuredClone(shipped)
     invertedRadii.radii.large = '0.2rem'
-    expectContractError(() => checkDesignTokens(invertedRadii), 'design-tokens.json: radii.medium must be smaller than radii.large')
+    expectContractError(() => checkDesignTokens(invertedRadii), 'design-tokens.json: radii.pill must be smaller than radii.large')
+
+    const invertedPill = structuredClone(shipped)
+    invertedPill.radii.pill = '0.2rem'
+    expectContractError(() => checkDesignTokens(invertedPill), 'design-tokens.json: radii.medium must be smaller than radii.pill')
+
+    const invertedOverlay = structuredClone(shipped)
+    invertedOverlay.radii.overlay = '0.4rem'
+    expectContractError(() => checkDesignTokens(invertedOverlay), 'design-tokens.json: radii.large must be smaller than radii.overlay')
+
+    const invertedType = structuredClone(shipped)
+    invertedType.typography.sectionHeaderSize = '0.9rem'
+    expectContractError(() => checkDesignTokens(invertedType), 'design-tokens.json: typography.sectionHeaderSize must be smaller than typography.chromeSize')
 
     const invertedCode = structuredClone(shipped)
     invertedCode.code.cardTintPercent = 5

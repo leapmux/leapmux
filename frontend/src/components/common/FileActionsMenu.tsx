@@ -222,7 +222,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
         <Show when={!props.isDir && props.onOpenAsChild}>
           <button role="menuitem" type="button" data-testid={tid('open-as-child')} onClick={() => props.onOpenAsChild?.(props.path)}>
             <Icon icon={CornerDownRight} size="sm" />
-            Open as child…
+            Open as Child…
           </button>
         </Show>
         <Show when={props.isDir && props.onOpenTerminal}>
@@ -232,7 +232,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
             onClick={() => props.onOpenTerminal?.(props.path)}
           >
             <Icon icon={TerminalIcon} size="sm" />
-            Open a terminal tab here
+            Open a Terminal Tab Here
           </button>
         </Show>
         <button
@@ -241,7 +241,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
           onClick={() => void copyTextToClipboard(props.path)}
         >
           <Icon icon={Copy} size="sm" />
-          Copy path
+          Copy Path
         </button>
         {/*
           Hidden for a ROOT base. Every absolute path is under `/` (or `C:\`),
@@ -260,7 +260,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
             }}
           >
             <Icon icon={Copy} size="sm" />
-            Copy relative path
+            Copy Relative Path
           </button>
         </Show>
         <Show when={!props.isDir}>
@@ -285,7 +285,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
               onClick={() => actions().handleSaveAs()}
             >
               <Icon icon={Download} size="sm" />
-              Save as...
+              Save As…
             </button>
             <button
               role="menuitem"

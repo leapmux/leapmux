@@ -49,7 +49,7 @@ interface CloseTabTreeDialogProps {
 
 const choices = [
   { key: 'keep', label: 'Keep worktree' },
-  { key: 'delete', label: 'Delete worktree' },
+  { key: 'delete', label: 'Delete Worktree' },
 ] as const
 
 const forceChoices = [

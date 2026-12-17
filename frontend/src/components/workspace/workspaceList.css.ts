@@ -13,7 +13,9 @@ export const sectionHeader = style({
   'display': 'flex',
   'alignItems': 'center',
   'gap': 'var(--space-1)',
-  'padding': 'var(--space-1) var(--space-3)',
+  'marginInline': 'var(--overlay-inset)',
+  'padding': 'var(--space-1) var(--space-2)',
+  'borderRadius': 'var(--radius-pill)',
   'cursor': 'pointer',
   'userSelect': 'none',
   '@media': {
@@ -82,6 +84,7 @@ export const sectionCount = style({
 export const sectionItems = style({
   display: 'flex',
   flexDirection: 'column',
+  gap: '1px',
   width: '100%',
   minWidth: 0,
 })
@@ -110,17 +113,6 @@ export const itemActive = style({
   },
 })
 
-globalStyle(`${item}${itemActive}::after`, {
-  content: '""',
-  position: 'absolute',
-  top: 0,
-  bottom: 0,
-  right: 0,
-  width: '2px',
-  backgroundColor: 'var(--primary)',
-  pointerEvents: 'none',
-})
-
 // Wraps the workspace title, shared-badge, and diff-stats-badge together so
 // a single tooltip can cover the pair. flex: 0 1 auto keeps the wrapper
 // sized to its content (shrinking with ellipsis when the row is narrow)
@@ -143,7 +135,8 @@ export const itemLabel = style({
 export const itemTitle = style([
   clippedText,
   {
-    fontSize: 'var(--text-7)',
+    fontSize: 'var(--text-chrome)',
+    letterSpacing: 'var(--tracking-chrome)',
     fontWeight: 'var(--font-normal)',
     color: 'var(--foreground)',
   },

@@ -101,4 +101,21 @@ describe('popover viewport clamp', () => {
     expect(menuList.split(' ')).toContain(touchScrollContain)
     expect(backgroundTaskRows.split(' ')).toContain(touchScrollContain)
   })
+
+  it('orders WebkitBackdropFilter before backdropFilter so LightningCSS preserves unprefixed backdrop-filter', () => {
+    // LightningCSS deduplicates prefixed/unprefixed pairs by keeping the last
+    // property; when `WebkitBackdropFilter` follows `backdropFilter`, Chromium
+    // receives only `-webkit-backdrop-filter` and renders translucent overlays
+    // without blur.
+    const root = dirname(fileURLToPath(import.meta.url))
+    const files = [
+      join(root, 'popover.css.ts'),
+      join(root, 'global.css.ts'),
+      join(root, '..', 'components', 'common', 'SelectionQuotePopover.css.ts'),
+    ]
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8')
+      expect(source, file).not.toMatch(/backdropFilter\s*:[^;\r\n}]+\r?\n[ \t]*WebkitBackdropFilter\s*:/)
+    }
+  })
 })

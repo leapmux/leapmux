@@ -50,8 +50,8 @@ describe('GoalActionsMenu', () => {
       .toEqual([
         'Pause',
         'Resume',
-        'Replace goal…',
-        'Clear goal',
+        'Replace Goal…',
+        'Clear Goal',
       ])
   })
 
@@ -71,13 +71,13 @@ describe('GoalActionsMenu', () => {
     expect(rows).toEqual([
       'Pause',
       'Resume',
-      'Replace goal…',
+      'Replace Goal…',
       'divider',
       'Quote goal',
       'Copy goal',
       'Paste goal',
       'divider',
-      'Clear goal',
+      'Clear Goal',
     ])
   })
 

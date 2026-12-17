@@ -169,7 +169,7 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
         class={dangerMenuItem}
         onClick={() => props.actions.onDeleteBranch()}
       >
-        {`${workingTreeDeleteLabel(props.isWorktree)}...`}
+        {`${workingTreeDeleteLabel(props.isWorktree)}…`}
       </DisabledReasonMenuItem>
       <Show when={props.newTabActions}>
         {newTabActions => (

@@ -337,9 +337,10 @@ export const sectionList = style({
   flex: 1,
   minHeight: 0,
   overflowY: 'auto',
-  padding: 'var(--space-1) 0',
+  padding: 'var(--space-1) var(--overlay-inset)',
   display: 'flex',
   flexDirection: 'column',
+  gap: '1px',
 })
 
 export const sectionRow = style({
@@ -348,6 +349,7 @@ export const sectionRow = style({
   'alignItems': 'center',
   'gap': 'var(--space-1)',
   'padding': `var(--space-1) ${sidebarActionRight} var(--space-1) var(--space-2)`,
+  'borderRadius': 'var(--radius-pill)',
   'minWidth': 0,
   '@media': {
     '(hover: hover)': {
@@ -379,7 +381,8 @@ export const sectionRowMain = style([
 ])
 
 export const sectionRowTitle = style({
-  fontSize: 'var(--text-8)',
+  fontSize: 'var(--text-chrome)',
+  letterSpacing: 'var(--tracking-chrome)',
   fontWeight: 500,
   color: 'var(--foreground)',
 })

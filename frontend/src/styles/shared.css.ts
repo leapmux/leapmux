@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { declareAppLayers } from '~/styles/layers'
 import { breakpoints, composerContainer } from '~/styles/tokens'
@@ -194,7 +194,13 @@ export const statusDot = style({
 // Menu utilities
 
 export const dangerMenuItem = style({
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
+  selectors: {
+    '&:is(:hover, :focus, [data-highlighted="true"]):not(:disabled, [aria-disabled="true"])': {
+      background: 'var(--danger)',
+      color: 'var(--danger-foreground)',
+    },
+  },
 })
 
 /**
@@ -230,21 +236,20 @@ export const menuSubTriggerLabel = style([
 ])
 
 /**
- * Shared uppercase overline typography properties spread into section headers,
- * group titles, and metadata chips so tracking, weight, size, and color stay
- * uniform across the app.
+ * Shared section-header typography properties spread into sidebar pane headers,
+ * menu group headers, and panel section labels so weight, size, tracking, and
+ * color stay uniform across the app.
  */
 export const overlineProperties = {
-  fontSize: 'var(--text-8)',
+  fontSize: 'var(--text-section-header)',
   fontWeight: 'var(--font-bold)',
-  textTransform: 'uppercase',
-  letterSpacing: DESIGN_TOKENS.typography.tracking.overline,
+  letterSpacing: DESIGN_TOKENS.typography.tracking.sectionHeader,
   color: 'var(--muted-foreground)',
 } as const
 
 export const menuSectionHeader = style({
   ...overlineProperties,
-  padding: 'var(--space-1) var(--space-3)',
+  padding: '3px 9px 2px',
 })
 
 export const menuItemContent = style({
@@ -271,10 +276,26 @@ export const menuItemDetail = style({
   marginLeft: 'auto',
   flexShrink: 0,
   color: 'var(--muted-foreground)',
-  opacity: 0.75,
-  fontSize: 'var(--text-8)',
+  fontSize: 'var(--text-chrome)',
+  letterSpacing: '0.02em',
   whiteSpace: 'nowrap',
 })
+
+globalStyle(
+  `[role^="menuitem"]:is(:hover, :focus, [data-highlighted="true"]):not(:disabled, [aria-disabled="true"]) .${menuItemDetail}`,
+  {
+    color: 'var(--primary-foreground)',
+    opacity: 0.82,
+  },
+)
+
+globalStyle(
+  `.${dangerMenuItem}:is(:hover, :focus, [data-highlighted="true"]):not(:disabled, [aria-disabled="true"]) .${menuItemDetail}`,
+  {
+    color: 'var(--danger-foreground)',
+    opacity: 0.82,
+  },
+)
 
 // Layout utilities
 

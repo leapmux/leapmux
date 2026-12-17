@@ -7,7 +7,7 @@ function renderItem(reason: string | undefined, onClick = vi.fn()) {
   render(() => (
     <menu data-testid="host">
       <DisabledReasonMenuItem reason={reason} onClick={onClick} data-testid="item">
-        New agent...
+        New Agent…
       </DisabledReasonMenuItem>
     </menu>
   ))
@@ -51,7 +51,7 @@ describe('DisabledReasonMenuItem', () => {
     const { item } = renderItem('This Worker is offline. Opening a tab needs the machine the repository is on.')
 
     expect(item.hasAttribute('title')).toBe(false)
-    expect(screen.getByRole('menuitem', { name: 'New agent...', hidden: true })).toBe(item)
+    expect(screen.getByRole('menuitem', { name: 'New Agent…', hidden: true })).toBe(item)
   })
 
   // The prop compiles to a getter, so a caller may pass a value that changes.
@@ -62,7 +62,7 @@ describe('DisabledReasonMenuItem', () => {
     render(() => (
       <menu>
         <DisabledReasonMenuItem reason={reason()} onClick={onClick} data-testid="item">
-          New agent...
+          New Agent…
         </DisabledReasonMenuItem>
       </menu>
     ))
@@ -79,7 +79,7 @@ describe('DisabledReasonMenuItem', () => {
     render(() => (
       <menu>
         <DisabledReasonMenuItem reason={undefined} onClick={onClick} class="danger" data-testid="item">
-          Delete branch...
+          Delete Branch…
         </DisabledReasonMenuItem>
       </menu>
     ))

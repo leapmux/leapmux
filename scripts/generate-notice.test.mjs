@@ -641,6 +641,7 @@ describe('noticeThemeCss', () => {
     const css = noticeThemeCss(fixtureTheme, designTokens)
     expect(css).toContain(`--font-sans: ${designTokens.typography.sansStack};`)
     expect(css).toContain(`--font-mono: ${designTokens.typography.monoFallbackStack};`)
+    expect(css).toContain(`-webkit-font-smoothing: ${designTokens.typography.fontSmoothing};`)
     expect(css).toContain(`background-color: rgb(from var(--foreground) r g b / ${designTokens.code.blockTintPercent}%);`)
     expect(css).toContain('--primary: rgb(15 118 110);')
     expect(css).toContain('--primary: rgb(20 184 166);')

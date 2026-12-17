@@ -262,7 +262,7 @@ describe('ConfirmButton', () => {
       <>
         <span id="reason-1">held for review</span>
         <ConfirmButton disabled blocked={{ reason: 'held for review', reasonId: 'reason-1' }} onClick={() => {}}>
-          Delete worktree
+          Delete Worktree
         </ConfirmButton>
       </>
     ))
@@ -272,7 +272,7 @@ describe('ConfirmButton', () => {
     // be useful would replace "Delete worktree" if it went to `aria-label`,
     // which is exactly what `title` is banned for.
     expect(button).not.toHaveAttribute('aria-label')
-    expect(button).toHaveAccessibleName('Delete worktree')
+    expect(button).toHaveAccessibleName('Delete Worktree')
   })
 
   it('renders one tooltip and no second copy of the reason', () => {
@@ -285,7 +285,7 @@ describe('ConfirmButton', () => {
       <>
         <span id="reason-2">held for review</span>
         <ConfirmButton disabled blocked={{ reason: 'held for review', reasonId: 'reason-2' }} onClick={() => {}}>
-          Delete worktree
+          Delete Worktree
         </ConfirmButton>
       </>
     ))

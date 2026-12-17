@@ -338,7 +338,7 @@ test.describe('Quote and Mention', () => {
       await page.getByTestId('file-actions-trigger').click()
       const mention = page.getByTestId('file-actions-mention-button')
       await mention.hover()
-      await expect(page.getByRole('tooltip').filter({ hasText: 'Mention in chat → Matching checkout' })).toBeVisible()
+      await expect(page.getByRole('tooltip').filter({ hasText: 'Mention in Chat → Matching checkout' })).toBeVisible()
       await mention.click()
       await expect(editor).toBeFocused()
       await expect(editor.locator(':scope > p')).toHaveText('Review this file @example.ts')

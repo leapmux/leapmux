@@ -58,7 +58,9 @@ import { branchExists, commitFile, createGitRepo, createGitRepoWithRemote, creat
  * worktree dialog pass a test written for a branch.
  */
 async function confirmDelete(page: Page, kind: 'branch' | 'worktree') {
-  const label = `Delete ${kind}`
+  const label = kind === 'worktree'
+    ? 'Delete Worktree'
+    : 'Delete Branch'
   const dialog = page.getByRole('dialog', { name: label, exact: true })
   await dialog.getByRole('button', { name: label, exact: true }).click()
   await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
@@ -92,7 +94,7 @@ test.describe('Branch context menu', () => {
     await modelScript.waitForGate(gate)
     try {
       const row = branchGroupRow(workspaceChildren(page, workspaceId))
-      const item = page.getByRole('menuitem', { name: 'Create new worktree...' })
+      const item = page.getByRole('menuitem', { name: 'Create New Worktree…' })
       await row.click({ button: 'right' })
       await expect(item).toBeVisible()
       const menu = page.locator('menu:popover-open').filter({ has: item })
@@ -108,7 +110,7 @@ test.describe('Branch context menu', () => {
 
       await expect(item).toBeVisible()
       await item.click()
-      await expect(page.getByRole('dialog').getByRole('radio', { name: 'Create new worktree' })).toBeChecked()
+      await expect(page.getByRole('dialog').getByRole('radio', { name: 'Create New Worktree' })).toBeChecked()
     }
     finally {
       await modelScript.releaseGateIfHeld(gate)
@@ -351,21 +353,21 @@ test.describe('Branch context menu', () => {
     await openBranchMenu(page, branchRow)
 
     // One item per git mode, so the mode is visible before the dialog opens.
-    for (const name of ['Switch to branch...', 'Create new branch...', 'Create new worktree...'])
+    for (const name of ['Switch to Branch…', 'Create New Branch…', 'Create New Worktree…'])
       await expect(page.getByRole('menuitem', { name })).toBeVisible()
     await expect(page.getByRole('menuitem', { name: 'Change branch...' })).toHaveCount(0)
 
     // A worktree workspace, so the delete item states the worktree. The change
     // items keep their names: a worktree has a branch checked out either way.
-    await expect(page.getByRole('menuitem', { name: 'Delete worktree...' })).toBeVisible()
-    await expect(page.getByRole('menuitem', { name: 'Delete branch...' })).toHaveCount(0)
+    await expect(page.getByRole('menuitem', { name: 'Delete Worktree…' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: 'Delete Branch…' })).toHaveCount(0)
 
     // The Agents / Terminals block, listing the BRANCH worker's own shells.
     const menu = page.locator('menu[popover]:visible')
     await expect(menu.getByText('Agents', { exact: true })).toBeVisible()
     await expect(menu.getByText('Terminals', { exact: true })).toBeVisible()
-    await expect(page.getByRole('menuitem', { name: 'New agent...' })).toBeVisible()
-    await expect(page.getByRole('menuitem', { name: 'New terminal...' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: 'New Agent…' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: 'New Terminal…' })).toBeVisible()
     await expect(menu.getByRole('menuitem', { name: /\/bin\// }).first()).toBeVisible()
 
     // The Repository section, LAST -- after Terminals, so nothing that existed
@@ -373,8 +375,8 @@ test.describe('Branch context menu', () => {
     // file manager` and the `Open in ...` rows are hidden by design and the
     // two clipboard items are what a browser really shows.
     await expect(menu.getByText('Repository', { exact: true })).toBeVisible()
-    await expect(menu.getByRole('menuitem', { name: 'Copy repository path', exact: true })).toBeVisible()
-    await expect(menu.getByRole('menuitem', { name: 'Reveal in file manager', exact: true })).toHaveCount(0)
+    await expect(menu.getByRole('menuitem', { name: 'Copy Repository Path', exact: true })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'Reveal in File Manager', exact: true })).toHaveCount(0)
 
     // Terminals comes BEFORE Repository. Read off the rendered order rather
     // than asserted per item, because "one section at the end" is the whole
@@ -437,7 +439,7 @@ test.describe('Branch context menu', () => {
   test('rejects a shadowed remote selection in the picker and CLI while accepting an explicit short name', async ({ page, leapmuxServer }) => {
     const { repoDir } = createGitRepoWithRemote(leapmuxServer.dataDir, 'checkout-changed')
     git(repoDir, ['update-ref', 'refs/remotes/origin/topic', 'HEAD'])
-    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Switch to branch...')
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Switch to Branch…')
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
     await pickMenuOption(dialog, 'branch-select-menu', 'origin/topic')
     git(repoDir, ['branch', 'origin/topic'])
@@ -468,7 +470,7 @@ test.describe('Branch context menu', () => {
     git(repo, ['branch', 'origin/topic'])
     git(repo, ['update-ref', 'refs/remotes/group/origin/topic', 'HEAD'])
     git(repo, ['update-ref', 'refs/remotes/gone/topic', 'HEAD'])
-    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repo, 'Switch to branch...')
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repo, 'Switch to Branch…')
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
     const options = await menuOptionTexts(dialog, 'branch-select-menu')
     expect(options).toContain('group/origin/topic')
@@ -488,7 +490,7 @@ test.describe('Branch context menu', () => {
     commitFile(repoDir, 'later.txt', 'later', 'advance local main')
     git(repoDir, ['branch', 'origin/main'])
     git(repoDir, ['tag', 'origin/main'])
-    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Create new branch...')
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Create New Branch…')
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
     await pickMenuOption(dialog, 'branch-select-menu', 'refs/remotes/origin/main')
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toHaveText('origin/main (remote)')
@@ -507,7 +509,7 @@ test.describe('Branch context menu', () => {
     expect(local).not.toBe(remote)
     git(repoDir, ['config', 'branch.autoSetupMerge', 'true'])
 
-    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Create new branch...')
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Create New Branch…')
     const trigger = dialog.getByTestId('branch-select-menu-trigger')
     await expect(trigger).toBeEnabled()
     expect(await menuOptionTexts(dialog, 'branch-select-menu')).toEqual(['main (current)', 'origin/main'])
@@ -526,13 +528,13 @@ test.describe('Branch context menu', () => {
   test('keeps an unborn checkout in place and allows creation without a base', async ({ page, leapmuxServer }) => {
     const repoDir = createGitRepo(leapmuxServer.dataDir, 'unborn-review')
     git(repoDir, ['switch', '--orphan', 'unborn'])
-    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete branch...')
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete Branch…')
     await expect(dialog.getByText(/no local branch to delete/i)).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Delete branch' })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: 'Delete Branch' })).toBeDisabled()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     expect(git(repoDir, ['symbolic-ref', 'HEAD']).trim()).toBe('refs/heads/unborn')
 
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Create new branch...')
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Create New Branch…')
     const trigger = dialog.getByTestId('branch-select-menu-trigger')
     await expect(trigger).toBeEnabled()
     await expect(trigger).toHaveAttribute('data-value', '')
@@ -552,7 +554,7 @@ test.describe('Branch context menu', () => {
     const remote = git(repoDir, ['rev-parse', 'refs/remotes/origin/main'])
     expect(branchExists(repoDir, 'main')).toBe(false)
 
-    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Switch to branch...')
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Switch to Branch…')
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
     await pickMenuOption(dialog, 'branch-select-menu', 'origin/main')
     const apply = dialog.getByRole('button', { name: 'Apply' })
@@ -588,9 +590,9 @@ test.describe('Branch context menu', () => {
 
     const dialog = page.getByRole('dialog')
     for (const [item, mode] of [
-      ['Switch to branch...', 'Switch to branch'],
-      ['Create new branch...', 'Create new branch'],
-      ['Create new worktree...', 'Create new worktree'],
+      ['Switch to Branch…', 'Switch to Branch'],
+      ['Create New Branch…', 'Create New Branch'],
+      ['Create New Worktree…', 'Create New Worktree'],
     ] as const) {
       await clickBranchMenuItem(page, branchGroupRow(page), item)
       await expect(dialog.getByRole('heading', { name: 'Change branch' })).toBeVisible()
@@ -760,7 +762,7 @@ test.describe('Branch context menu', () => {
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
 
-    await clickBranchMenuItem(page, branchGroupRow(page), 'New agent...')
+    await clickBranchMenuItem(page, branchGroupRow(page), 'New Agent…')
 
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     await expect(dialog.locator('[data-testid="launcher-editor"] .ProseMirror')).toBeVisible()
@@ -789,9 +791,9 @@ test.describe('Branch context menu', () => {
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
 
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete worktree...')
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
 
-    await expect(page.getByRole('heading', { name: 'Delete worktree' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Delete Worktree' })).toBeVisible()
 
     // Worktree variant: dialog shows the worktree path.
     await expect(page.getByRole('dialog').getByText(/branch-delete-repo-worktrees\/delete-branch/)).toBeVisible()
@@ -802,7 +804,7 @@ test.describe('Branch context menu', () => {
 
     // The dialog closes once the Hub commits the close, and the Worker then
     // removes the checkout and its branch.
-    await expect(page.getByRole('heading', { name: 'Delete worktree' })).not.toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Delete Worktree' })).not.toBeVisible()
 
     await expect(async () => {
       expect(existsSync(worktreeDir)).toBe(false)
@@ -831,9 +833,9 @@ test.describe('Branch context menu', () => {
 
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete worktree...')
-    const dialog = page.getByRole('dialog', { name: 'Delete worktree' })
-    const deleteButton = dialog.getByRole('button', { name: 'Delete worktree' })
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
+    const dialog = page.getByRole('dialog', { name: 'Delete Worktree' })
+    const deleteButton = dialog.getByRole('button', { name: 'Delete Worktree' })
     const confirm = dialog.getByRole('button', { name: 'Confirm?' })
     // The Worker prepared its review of the commit that the checkout holds now.
     await expect(deleteButton).toBeEnabled()
@@ -853,7 +855,7 @@ test.describe('Branch context menu', () => {
     expect(await listAgentsViaAPI(hubUrl, adminToken, workerId, workspaceId)).toHaveLength(1)
     expect(existsSync(worktreeDir)).toBe(true)
     expect(branchExists(repoDir, branch)).toBe(true)
-    await expect(dialog.getByRole('heading', { name: 'Delete worktree' })).toBeVisible()
+    await expect(dialog.getByRole('heading', { name: 'Delete Worktree' })).toBeVisible()
     await expect(deleteButton).toBeEnabled()
 
     await deleteButton.click()
@@ -919,8 +921,8 @@ test.describe('Branch context menu', () => {
 
       await loginViaToken(page, adminToken)
       await openWorkspace(page, workspaceId)
-      const deleteLabel = worktree ? 'Delete worktree' : 'Delete branch'
-      await clickBranchMenuItem(page, branchGroupRow(workspaceChildren(page, workspaceId)), `${deleteLabel}...`)
+      const deleteLabel = worktree ? 'Delete Worktree' : 'Delete Branch'
+      await clickBranchMenuItem(page, branchGroupRow(workspaceChildren(page, workspaceId)), `${deleteLabel}…`)
 
       const deleteDialog = page.getByRole('dialog', { name: deleteLabel })
       const closeDialog = page.getByRole('dialog', { name: 'Close last tab' })
@@ -1007,12 +1009,12 @@ test.describe('Branch context menu', () => {
 
       const workspace = workspaceRow(page, workspaceId)
       await workspace.evaluate(el => el.setAttribute('data-observed-workspace', ''))
-      await clickBranchMenuItem(page, branchGroupRow(workspaceChildren(page, workspaceId)), 'Delete worktree...')
+      await clickBranchMenuItem(page, branchGroupRow(workspaceChildren(page, workspaceId)), 'Delete Worktree…')
 
       const modal = page.locator('dialog:modal').filter({
-        has: page.getByRole('heading', { name: 'Delete worktree' }),
+        has: page.getByRole('heading', { name: 'Delete Worktree' }),
       })
-      const deleteButton = modal.getByRole('button', { name: 'Delete worktree' })
+      const deleteButton = modal.getByRole('button', { name: 'Delete Worktree' })
       await expect(modal.getByTestId('working-tree-rows')).toBeVisible()
       await expect(page.getByTestId('boot-splash')).toHaveCount(0)
       await expect(workspace).toHaveAttribute('data-observed-workspace', '')
@@ -1081,9 +1083,9 @@ test.describe('Branch context menu', () => {
     git(repoDir, ['config', 'core.hooksPath', hookDir])
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
-    await clickBranchMenuItem(page, branchGroupRow(workspaceChildren(page, workspaceId)), 'Delete worktree...')
-    const dialog = page.getByRole('dialog', { name: 'Delete worktree' })
-    const remove = dialog.getByRole('button', { name: 'Delete worktree' })
+    await clickBranchMenuItem(page, branchGroupRow(workspaceChildren(page, workspaceId)), 'Delete Worktree…')
+    const dialog = page.getByRole('dialog', { name: 'Delete Worktree' })
+    const remove = dialog.getByRole('button', { name: 'Delete Worktree' })
     await expect(remove).toBeEnabled()
     await expect(dialog.getByText('Push targets origin/published-copy. Its tip has not been fetched.')).toBeVisible()
     await dialog.getByRole('button', { name: 'Push', exact: true }).click()
@@ -1138,8 +1140,8 @@ test.describe('Branch context menu', () => {
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
 
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete worktree...')
-    await expect(page.getByRole('heading', { name: 'Delete worktree' })).toBeVisible()
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
+    await expect(page.getByRole('heading', { name: 'Delete Worktree' })).toBeVisible()
 
     // Delete is unavailable, and git's own reason says why. Visible text, not
     // the button's tooltip alone: a greyed-out destructive option with no
@@ -1155,7 +1157,7 @@ test.describe('Branch context menu', () => {
     // here takes a `title`. It used to be located by TEXT, because a `title`
     // long enough to state a reason BECAME the accessible name and stopped
     // `{ name: 'Delete worktree' }` from matching in exactly this state.
-    await expect(page.getByRole('button', { name: 'Delete worktree' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Delete Worktree' })).toBeDisabled()
 
     // The escape hatch is offered instead, so the dialog is not a dead end.
     await expect(page.getByRole('button', { name: 'Close tabs, keep worktree' })).toBeEnabled()
@@ -1209,13 +1211,13 @@ test.describe('Branch context menu', () => {
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
 
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete worktree...')
-    await expect(page.getByRole('heading', { name: 'Delete worktree' })).toBeVisible()
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
+    await expect(page.getByRole('heading', { name: 'Delete Worktree' })).toBeVisible()
     // ConfirmButton arms on the first click and fires on the second.
     await page.getByRole('button', { name: 'Close tabs, keep worktree' }).click()
     await page.getByRole('button', { name: 'Confirm?' }).click()
 
-    await expect(page.getByRole('heading', { name: 'Delete worktree' })).not.toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Delete Worktree' })).not.toBeVisible()
 
     // The tabs go, and the worktree stays — which is the whole point of the
     // hatch. Wait until the Worker no longer lists the agents. The directory
@@ -1231,11 +1233,11 @@ test.describe('Branch context menu', () => {
     const { repoDir } = createGitRepoWithRemote(leapmuxServer.dataDir, 'delete-aliases')
     git(repoDir, ['update-ref', 'refs/remotes/upstream/main', 'HEAD'])
     const head = git(repoDir, ['rev-parse', 'HEAD'])
-    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete branch...')
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete Branch…')
     await expect(dialog.getByTestId('working-tree-rows')).toBeVisible()
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toHaveCount(0)
     await expect(dialog.getByText(/Cannot delete the only branch/)).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Delete branch' })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: 'Delete Branch' })).toBeDisabled()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expectRepoBranch(repoDir, 'main')
     expect(git(repoDir, ['rev-parse', 'HEAD'])).toBe(head)
@@ -1255,7 +1257,7 @@ test.describe('Branch context menu', () => {
             route.send(message)
         })
       })
-      const dialog = await openPrimaryBranchDialog(client, leapmuxServer, repo, 'Delete branch...')
+      const dialog = await openPrimaryBranchDialog(client, leapmuxServer, repo, 'Delete Branch…')
       await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
       await pickMenuOption(dialog, 'branch-select-menu', 'release')
       expect(routes.size).toBeGreaterThan(0)
@@ -1276,14 +1278,14 @@ test.describe('Branch context menu', () => {
   test('refuses to delete a branch that advanced after review', async ({ page, leapmuxServer }) => {
     const repoDir = createGitRepo(leapmuxServer.dataDir, 'delete-advanced')
     git(repoDir, ['branch', 'release'])
-    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete branch...')
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete Branch…')
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
     await pickMenuOption(dialog, 'branch-select-menu', 'release')
     commitFile(repoDir, 'new-work.txt', 'after review', 'advance the reviewed branch')
     const tip = git(repoDir, ['rev-parse', 'HEAD'])
     await confirmDelete(page, 'branch')
     await expect(dialog.getByText(/tip changed after review/)).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Delete branch' })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: 'Delete Branch' })).toBeDisabled()
     await expectRepoBranch(repoDir, 'main')
     expect(git(repoDir, ['rev-parse', 'refs/heads/main'])).toBe(tip)
     await dialog.getByRole('button', { name: 'Cancel' }).click()
@@ -1292,7 +1294,7 @@ test.describe('Branch context menu', () => {
   test('refreshes the sidebar after checkout succeeds but deletion fails', async ({ page, leapmuxServer }) => {
     const repoDir = createGitRepo(leapmuxServer.dataDir, 'delete-partial')
     git(repoDir, ['branch', 'release'])
-    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete branch...')
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete Branch…')
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
     await pickMenuOption(dialog, 'branch-select-menu', 'release')
     git(repoDir, [
@@ -1308,7 +1310,7 @@ test.describe('Branch context menu', () => {
     await expect(dialog.getByText(/git branch -D main/)).toBeVisible()
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeEnabled()
     await expect(dialog.getByText(/git branch -D main/)).toContainText('checkout succeeded')
-    await expect(dialog.getByRole('button', { name: 'Delete branch' })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: 'Delete Branch' })).toBeDisabled()
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeDisabled()
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toHaveAttribute('data-value', 'release')
     await expect(dialog.getByTestId('working-tree-name')).toHaveText('main')
@@ -1324,10 +1326,10 @@ test.describe('Branch context menu', () => {
     commitFile(repoDir, 'later.txt', 'later', 'advance hex branch')
     const later = git(repoDir, ['rev-parse', 'HEAD']).trim()
     git(repoDir, ['checkout', '--detach', original])
-    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete branch...')
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete Branch…')
     await expect(dialog.getByText(/HEAD is detached/)).toBeVisible()
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toHaveCount(0)
-    await expect(dialog.getByRole('button', { name: 'Delete branch' })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: 'Delete Branch' })).toBeDisabled()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     expect(git(repoDir, ['branch', '--show-current'])).toBe('')
     expect(git(repoDir, ['rev-parse', 'HEAD']).trim()).toBe(original)
@@ -1365,15 +1367,15 @@ test.describe('Branch context menu', () => {
 
     await expect(branchGroupRow(page)).toContainText('doomed-branch')
 
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete branch...')
-    await expect(page.getByRole('heading', { name: 'Delete branch' })).toBeVisible()
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Branch…')
+    await expect(page.getByRole('heading', { name: 'Delete Branch' })).toBeVisible()
 
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByText('Switch this working directory to:')).toBeVisible()
     await pickMenuOption(dialog, 'branch-select-menu', 'main')
 
     await confirmDelete(page, 'branch')
-    await expect(page.getByRole('heading', { name: 'Delete branch' })).not.toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Delete Branch' })).not.toBeVisible()
 
     // The worker did the work.
     await expectRepoBranch(repoDir, 'main')
@@ -1416,15 +1418,15 @@ test.describe('Branch context menu', () => {
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
 
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Switch to branch...')
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Switch to Branch…')
 
     await expect(page.getByRole('heading', { name: 'Change branch' })).toBeVisible()
     // Whichever item opened it, the dialog still offers all three modes: the
     // menu item preselects a radio, it does not narrow the dialog. Which radio
     // each item selects is pinned by the mode test above.
-    await expect(page.getByRole('dialog').getByRole('radio', { name: 'Switch to branch', exact: true })).toBeVisible()
-    await expect(page.getByRole('dialog').getByRole('radio', { name: 'Create new branch', exact: true })).toBeVisible()
-    await expect(page.getByRole('dialog').getByRole('radio', { name: 'Create new worktree', exact: true })).toBeVisible()
+    await expect(page.getByRole('dialog').getByRole('radio', { name: 'Switch to Branch', exact: true })).toBeVisible()
+    await expect(page.getByRole('dialog').getByRole('radio', { name: 'Create New Branch', exact: true })).toBeVisible()
+    await expect(page.getByRole('dialog').getByRole('radio', { name: 'Create New Worktree', exact: true })).toBeVisible()
 
     // Cancel closes the dialog without changes.
     await page.getByRole('button', { name: 'Cancel' }).click()

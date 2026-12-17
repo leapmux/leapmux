@@ -91,7 +91,7 @@ test.describe('sidebar section menu', () => {
     await submitNewWorkspaceDialog(page, 'Repository seed')
     await waitForWorker(page)
     await expect(page.getByTestId('tab')).toHaveCount(0)
-    await expect(page.getByTestId('git-mode-trigger')).toContainText('Use current state')
+    await expect(page.getByTestId('git-mode-trigger')).toContainText('Use Current State')
   })
 
   test('retries a definite checkout pin refusal without creating another workspace or opening a tab', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
@@ -248,10 +248,10 @@ test.describe('sidebar section menu', () => {
   test('the archived section menu opens while the section is COLLAPSED', async ({ page, authenticatedWorkspace }) => {
     await archiveAndCollapse(page, authenticatedWorkspace.workspaceId)
 
-    const popover = await openSectionMenu(page, 'workspaces_archived', 'Unarchive all')
-    await expect(popover.getByRole('menuitem', { name: 'Empty archive...', exact: true })).toBeVisible()
+    const popover = await openSectionMenu(page, 'workspaces_archived', 'Unarchive All')
+    await expect(popover.getByRole('menuitem', { name: 'Empty Archive…', exact: true })).toBeVisible()
     // No create items: a workspace created into Archived is born read-only.
-    await expect(popover.getByRole('menuitem', { name: /^New workspace\.\.\./ })).toHaveCount(0)
+    await expect(popover.getByRole('menuitem', { name: /^New Workspace…/ })).toHaveCount(0)
   })
 
   // The filter box lives in the section BODY, and this menu opens while the
@@ -281,12 +281,12 @@ test.describe('sidebar section menu', () => {
   test('Unarchive all empties the archive back into In progress', async ({ page, authenticatedWorkspace }) => {
     await archiveWorkspaceViaUI(page, authenticatedWorkspace.workspaceId)
 
-    await clickSectionMenuItem(page, 'workspaces_archived', 'Unarchive all')
+    await clickSectionMenuItem(page, 'workspaces_archived', 'Unarchive All')
 
     // The row is back, and the archive offers no bulk operations any more.
     await expect(workspaceRow(page, authenticatedWorkspace.workspaceId)).toBeVisible()
-    const reopened = await openSectionMenu(page, 'workspaces_archived', 'New section...')
-    await expect(reopened.getByRole('menuitem', { name: 'Unarchive all', exact: true })).toHaveCount(0)
+    const reopened = await openSectionMenu(page, 'workspaces_archived', 'New Section…')
+    await expect(reopened.getByRole('menuitem', { name: 'Unarchive All', exact: true })).toHaveCount(0)
   })
 
   test('Collapse all collapses the rows of THAT section', async ({ page, authenticatedWorkspace }) => {
@@ -294,14 +294,14 @@ test.describe('sidebar section menu', () => {
     // The active workspace auto-expands once it has a tab.
     await expect(workspaceItem).toHaveAttribute('data-expanded', 'true')
 
-    await clickSectionMenuItem(page, 'workspaces_in_progress', 'Collapse all')
+    await clickSectionMenuItem(page, 'workspaces_in_progress', 'Collapse All')
 
     // `workspaceRow` is `:visible`-scoped on purpose: a sidebar collapsed to
     // its rail keeps its rows mounted under `display: none`, so an unscoped
     // lookup can match a row nobody can see.
     await expect(workspaceItem).toHaveAttribute('data-expanded', 'false')
 
-    await clickSectionMenuItem(page, 'workspaces_in_progress', 'Expand all')
+    await clickSectionMenuItem(page, 'workspaces_in_progress', 'Expand All')
     await expect(workspaceItem).toHaveAttribute('data-expanded', 'true')
   })
 
@@ -324,7 +324,7 @@ test.describe('sidebar section menu', () => {
     await expandWorkspaceRow(page, second)
     await expect(first).toHaveAttribute('data-expanded', 'true')
 
-    await clickSectionMenuItem(page, 'workspaces_in_progress', 'Collapse all')
+    await clickSectionMenuItem(page, 'workspaces_in_progress', 'Collapse All')
 
     await expect(first).toHaveAttribute('data-expanded', 'false')
     await expect(other).toHaveAttribute('data-expanded', 'true')
@@ -333,7 +333,7 @@ test.describe('sidebar section menu', () => {
   test('a custom section can be created, renamed and deleted from the menu', async ({ page, authenticatedWorkspace }) => {
     await expect(workspaceRow(page, authenticatedWorkspace.workspaceId)).toBeVisible()
 
-    await clickSectionMenuItem(page, 'workspaces_in_progress', 'New section...')
+    await clickSectionMenuItem(page, 'workspaces_in_progress', 'New Section…')
 
     const dialog = page.locator('[data-testid="section-name-dialog"]')
     await expect(dialog).toBeVisible()
@@ -345,7 +345,7 @@ test.describe('sidebar section menu', () => {
     await expect(custom).toContainText('Reviews')
 
     // Rename. Only a CUSTOM section offers this -- the hub refuses a built-in.
-    await clickSectionMenuItem(page, 'workspaces_custom', 'Rename section...')
+    await clickSectionMenuItem(page, 'workspaces_custom', 'Rename Section…')
     await expect(dialog).toBeVisible()
     await dialog.getByTestId('title-input').fill('Code review')
     await dialog.getByRole('button', { name: 'Rename' }).click()
@@ -370,7 +370,7 @@ test.describe('sidebar section menu', () => {
       .toHaveCount(1)
 
     // Delete, through the confirm that states where the workspaces go.
-    await clickSectionMenuItem(page, 'workspaces_custom', 'Delete section...')
+    await clickSectionMenuItem(page, 'workspaces_custom', 'Delete Section…')
     const confirm = page.locator('dialog:visible')
     await expect(confirm).toContainText('Its workspaces move to In progress')
     await confirm.getByRole('button', { name: 'Delete' }).click()
@@ -461,7 +461,7 @@ test('retries and reveals a workspace created from a collapsed filtered section'
     await filter.fill(query)
     await custom.getByTestId('section-header-workspaces_custom-summary').click()
     await expect(custom).toHaveAttribute('data-closed', '')
-    await clickRowMenuItem(null, trigger, popover.getByRole('menuitem', { name: /^New workspace\.\.\./ }))
+    await clickRowMenuItem(null, trigger, popover.getByRole('menuitem', { name: /^New Workspace…/ }))
     await fillWorkspaceTitle(page, title)
     holdProjection = true
     const dialog = page.getByRole('dialog', { name: 'New workspace' })

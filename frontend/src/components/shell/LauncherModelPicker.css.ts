@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
 import { chipBase, clippedText } from '~/styles/shared.css'
 
 export const PROVIDER_ICON_PX = 15
@@ -116,6 +116,14 @@ export const recentProvider = style({
   whiteSpace: 'nowrap',
 })
 
+globalStyle(
+  `[role^="menuitem"]:is(:hover, :focus, [data-highlighted="true"]):not(:disabled, [aria-disabled="true"]) .${recentProvider}`,
+  {
+    color: 'var(--primary-foreground)',
+    opacity: 0.82,
+  },
+)
+
 export const recentModel = style([
   clippedText,
   {
@@ -123,6 +131,13 @@ export const recentModel = style([
     fontWeight: 'var(--font-medium)',
   },
 ])
+
+globalStyle(
+  `[role^="menuitem"]:is(:hover, :focus, [data-highlighted="true"]):not(:disabled, [aria-disabled="true"]) .${recentModel}`,
+  {
+    color: 'var(--primary-foreground)',
+  },
+)
 
 export const providerGroup = style({
   display: 'flex',
@@ -212,21 +227,22 @@ export const showMoreBtn = style({
   alignItems: 'center',
   justifyContent: 'flex-start',
   width: '100%',
-  minHeight: '28px',
-  padding: `var(--space-1) var(--space-3) var(--space-1) ${MODEL_INDENT}`,
+  minHeight: '23px',
+  padding: `3px 9px 3px ${MODEL_INDENT}`,
   border: 'none',
-  borderRadius: 0,
+  borderRadius: 'var(--radius-pill)',
   backgroundColor: 'transparent',
   color: 'var(--muted-foreground)',
   fontFamily: 'var(--font-sans)',
-  fontSize: 'var(--text-7)',
+  fontSize: 'var(--text-chrome)',
+  letterSpacing: 'var(--tracking-chrome)',
   fontWeight: 'var(--font-medium)',
   textAlign: 'left',
   cursor: 'pointer',
   selectors: {
     '&:hover': {
-      backgroundColor: 'var(--muted)',
-      color: 'var(--foreground)',
+      backgroundColor: 'var(--primary)',
+      color: 'var(--primary-foreground)',
     },
     '&:focus-visible': {
       outline: '2px solid var(--ring)',

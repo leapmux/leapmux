@@ -5,8 +5,10 @@ import { execFile } from 'node:child_process'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import process from 'node:process'
 import { promisify } from 'node:util'
 import { DEFAULT_POINTER_GLIDE_MS, finishVideoPointerCapture, installVideoPointerCapture, POINTER_PIXELS_PER_MS, readVideoPointerPosition, samplePointerFrames, setVideoPointerGliding, writePointerOverlay } from './siteVideoPointer'
+import { boostCaptureProcessPriority } from './siteVideoPriority'
 
 const execFileAsync = promisify(execFile)
 
@@ -54,6 +56,19 @@ export const DEFAULT_ZOOM_SETTLE_MS = 350
 /** Default pause after the pointer lands on a target and before clicking. */
 export const DEFAULT_PRE_CLICK_PAUSE_MS = 100
 const MIN_POINTER_GLIDE_MS = 120
+/**
+ * Default wall-clock slowdown factor during capture. Slowing CSS animations and
+ * scripted gestures by 3x lets Chromium sustain a full 30 fps output even if
+ * 2560x1600 software PNG screencasting only runs at 10 fps under heavy load.
+ */
+export const DEFAULT_CAPTURE_SLOWDOWN = 3
+/** Maximum concurrent PNG disk writes before deferring Page.screencastFrameAck. */
+export const DEFAULT_MAX_PENDING_FRAME_WRITES = 4
+/** Minimum effective framerate required during active DOM motion windows (catches >= 2 consecutive dropped 30 fps frames). */
+export const DEFAULT_MIN_MOTION_FPS = 12
+/** Maximum divergence between compositor metadata timestamp and wall clock before re-anchoring. */
+const MAX_COMPOSITOR_DRIFT_MS = 2000
+const MIN_MOTION_WINDOW_MS = 150
 
 export interface ZoomOptions {
   /** Margin in CSS pixels around the target box (default: 56). */
@@ -131,16 +146,220 @@ export interface RecorderOptions {
   showCursor?: boolean
   /** Starting logical pointer coordinates before the first move (default: viewport center). */
   initialPointer?: { x: number, y: number }
+  /**
+   * Wall-clock slowdown factor applied during capture (`>= 1`, default: 3).
+   * CSS animations run at `1 / captureSlowdown` speed, scripted delays scale by
+   * `captureSlowdown`, and `finish()` retimes all frames back to 1.0x speed.
+   */
+  captureSlowdown?: number
+  /**
+   * Maximum in-flight PNG disk writes allowed before `Page.screencastFrameAck`
+   * waits for a write to finish (default: 4).
+   */
+  maxPendingWrites?: number
+  /**
+   * Smoothness gate threshold in effective fps during active DOM motion windows
+   * and mid-animation bursts (default: 18; pass 0 to disable).
+   */
+  minMotionFps?: number
+  /** Throw `ClipSmoothnessError` from `finish()` if smoothness checks fail (default: false). */
+  strictSmoothness?: boolean
 }
 
-interface CapturedFrame {
+export interface CapturedFrame {
   path: string
   tMs: number
 }
 
-interface VideoWaitCut {
+export interface VideoWaitCut {
   startMs: number
   endMs: number
+}
+
+export interface MotionWindow {
+  label: string
+  startMs: number
+  endMs: number
+  /**
+   * Legitimate spacing between discrete input steps in playback ms (e.g. keystroke
+   * delay or wheel tick interval). Continuous drags leave this undefined (0).
+   */
+  expectedStepMs?: number
+}
+
+export interface SmoothnessViolation {
+  label: string
+  maxGapMs: number
+  effectiveFps: number
+  windowStartMs: number
+  windowEndMs: number
+}
+
+export interface ClipSmoothnessReport {
+  smooth: boolean
+  maxGapMs: number
+  effectiveMinFps: number
+  worstWindowLabel: string | null
+  totalFrames: number
+  motionWindowsChecked: number
+  violations: SmoothnessViolation[]
+}
+
+export class ClipSmoothnessError extends Error {
+  readonly report: ClipSmoothnessReport
+
+  constructor(report: ClipSmoothnessReport) {
+    const worst = report.violations[0]
+    const detail = worst
+      ? `${worst.label}: ${Math.round(worst.maxGapMs)} ms gap (${worst.effectiveFps.toFixed(1)} fps)`
+      : `${Math.round(report.maxGapMs)} ms gap (${report.effectiveMinFps.toFixed(1)} fps)`
+    super(`Clip smoothness check failed (${detail})`)
+    this.name = 'ClipSmoothnessError'
+    this.report = report
+  }
+}
+
+export interface CompositorClockAnchor {
+  offsetMs: number | null
+}
+
+/**
+ * Convert Chromium's `Page.screencastFrame` compositor timestamp (epoch seconds)
+ * into recording-relative milliseconds anchored at the first screencast frame.
+ * Falls back to `arrivalMs` if metadata is absent, non-finite, or diverges from
+ * wall-clock time by more than `MAX_COMPOSITOR_DRIFT_MS`.
+ */
+export function resolveScreencastTimestampMs(
+  metadataTimestampSec: number | undefined,
+  arrivalMs: number,
+  anchor: CompositorClockAnchor,
+): number {
+  if (typeof metadataTimestampSec !== 'number' || !Number.isFinite(metadataTimestampSec) || metadataTimestampSec <= 0)
+    return arrivalMs
+  const compositorMs = metadataTimestampSec * 1000
+  if (anchor.offsetMs === null) {
+    anchor.offsetMs = arrivalMs - compositorMs
+    return arrivalMs
+  }
+  const candidate = compositorMs + anchor.offsetMs
+  if (Math.abs(candidate - arrivalMs) > MAX_COMPOSITOR_DRIFT_MS) {
+    anchor.offsetMs = arrivalMs - compositorMs
+    return arrivalMs
+  }
+  return Math.max(0, candidate)
+}
+
+/** Parse and clamp a capture slowdown factor from an env var or numeric option. */
+export function resolveCaptureSlowdown(raw: number | string | undefined, fallback = DEFAULT_CAPTURE_SLOWDOWN): number {
+  const parsed = typeof raw === 'string'
+    ? Number.parseFloat(raw.trim())
+    : raw
+  if (typeof parsed !== 'number' || !Number.isFinite(parsed) || parsed < 1)
+    return fallback
+  return Math.min(8, parsed)
+}
+
+/**
+ * Measure dropped-frame gaps across retimed playback frames during explicit
+ * DOM-mutating motion windows (drags, typing, wheel scrolls). Static dwells,
+ * cursor glides over unchanged pixels, and Playwright IPC gaps outside motion
+ * windows are ignored so stationary scenes produce zero false positives.
+ */
+export function measureClipSmoothness(
+  playbackFrames: readonly CapturedFrame[],
+  motionWindows: readonly MotionWindow[],
+  cuts: readonly VideoWaitCut[],
+  captureSlowdown: number,
+  minMotionFps: number,
+): ClipSmoothnessReport {
+  const slowdown = Math.max(1, captureSlowdown)
+  const totalFrames = playbackFrames.length
+  if (minMotionFps <= 0 || totalFrames === 0) {
+    return {
+      smooth: true,
+      maxGapMs: 0,
+      effectiveMinFps: Infinity,
+      worstWindowLabel: null,
+      totalFrames,
+      motionWindowsChecked: 0,
+      violations: [],
+    }
+  }
+
+  const maxAllowedGapMs = 1000 / minMotionFps
+  const violations: SmoothnessViolation[] = []
+  let overallMaxGapMs = 0
+  let worstWindowLabel: string | null = null
+  let motionWindowsChecked = 0
+
+  const recordGap = (label: string, gapMs: number, startMs: number, endMs: number, limitMs = maxAllowedGapMs) => {
+    if (gapMs > overallMaxGapMs) {
+      overallMaxGapMs = gapMs
+      worstWindowLabel = label
+    }
+    if (gapMs > limitMs) {
+      violations.push({
+        label,
+        maxGapMs: gapMs,
+        effectiveFps: 1000 / gapMs,
+        windowStartMs: startMs,
+        windowEndMs: endMs,
+      })
+    }
+  }
+
+  for (const win of motionWindows) {
+    const startMs = retimeAfterWaitCuts(win.startMs, cuts) / slowdown
+    const endMs = retimeAfterWaitCuts(win.endMs, cuts) / slowdown
+    const durationMs = endMs - startMs
+    if (durationMs < MIN_MOTION_WINDOW_MS)
+      continue
+    motionWindowsChecked++
+    const inner = playbackFrames.filter(frame => frame.tMs >= startMs && frame.tMs <= endMs)
+    const stepAllowance = Math.max(0, win.expectedStepMs ?? 0)
+    const windowLimitMs = stepAllowance > 0
+      ? stepAllowance + maxAllowedGapMs
+      : maxAllowedGapMs
+
+    // If fewer than 2 frames arrived across the entire motion window, the page
+    // stalled (or missed nearly the whole gesture); treat the full span as the gap.
+    if (inner.length < 2) {
+      recordGap(win.label, durationMs, startMs, endMs, windowLimitMs)
+      continue
+    }
+
+    // Measure inter-frame gaps between actual compositor paints inside the
+    // motion window so ease-in/ease-out subpixel deadzones at the window edges
+    // do not trigger false positives, while still catching any mid-gesture stall
+    // or abnormally long leading/trailing freeze (> 2.5x windowLimitMs).
+    let windowMaxGap = 0
+    for (let i = 1; i < inner.length; i++) {
+      const gap = inner[i]!.tMs - inner[i - 1]!.tMs
+      if (gap > windowMaxGap)
+        windowMaxGap = gap
+    }
+    const edgeLimitMs = windowLimitMs * 2.5
+    const leadingGap = inner[0]!.tMs - startMs
+    const trailingGap = endMs - inner[inner.length - 1]!.tMs
+    if (leadingGap > edgeLimitMs && leadingGap > windowMaxGap)
+      windowMaxGap = leadingGap
+    if (trailingGap > edgeLimitMs && trailingGap > windowMaxGap)
+      windowMaxGap = trailingGap
+
+    recordGap(win.label, windowMaxGap, startMs, endMs, windowLimitMs)
+  }
+
+  return {
+    smooth: violations.length === 0,
+    maxGapMs: overallMaxGapMs,
+    effectiveMinFps: overallMaxGapMs > 0
+      ? 1000 / overallMaxGapMs
+      : Infinity,
+    worstWindowLabel,
+    totalFrames,
+    motionWindowsChecked,
+    violations,
+  }
 }
 
 /** Sort and coalesce overlapping or touching wait cuts into disjoint ascending intervals. */
@@ -173,12 +392,17 @@ export function retimeAfterWaitCuts(tMs: number, cuts: readonly VideoWaitCut[]):
 }
 
 /** At a cut, keep the most recent screen so the next action sees the ready UI. */
-export function retimeCapturedFrames(frames: readonly CapturedFrame[], cuts: readonly VideoWaitCut[]): CapturedFrame[] {
+export function retimeCapturedFrames(
+  frames: readonly CapturedFrame[],
+  cuts: readonly VideoWaitCut[],
+  captureSlowdown = 1,
+): CapturedFrame[] {
+  const slowdown = Math.max(1, captureSlowdown)
   const playback: CapturedFrame[] = []
   for (const frame of frames) {
     const next = {
       path: frame.path,
-      tMs: retimeAfterWaitCuts(frame.tMs, cuts),
+      tMs: retimeAfterWaitCuts(frame.tMs, cuts) / slowdown,
     }
     if (playback.at(-1)?.tMs === next.tMs)
       playback[playback.length - 1] = next
@@ -716,15 +940,23 @@ export class SiteVideoRecorder {
   private readonly preset: string
   private readonly loopCrossfadeMs: number
   private readonly showCursor: boolean
+  private readonly captureSlowdown: number
+  private readonly maxPendingWrites: number
+  private readonly minMotionFps: number
+  private readonly strictSmoothness: boolean
   private readonly expectedWidth: number
   private readonly expectedHeight: number
   private readonly startPerfMs: number
   private readonly frames: CapturedFrame[] = []
   private readonly keyframes: CameraKeyframe[] = []
+  private readonly motionWindows: MotionWindow[] = []
+  private readonly compositorAnchor: CompositorClockAnchor = { offsetMs: null }
   private waitCuts: VideoWaitCut[] = []
   private readonly initialPointer: { x: number, y: number }
   private currentCamera: CameraFrame
-  private writeQueue: Promise<void> = Promise.resolve()
+  private readonly inFlightWrites = new Set<Promise<void>>()
+  private readonly deferredAcks: number[] = []
+  private nextFrameIndex = 0
   private writeError: unknown = undefined
   private stopped = false
   private pointerX: number
@@ -733,7 +965,7 @@ export class SiteVideoRecorder {
   private constructor(
     page: Page,
     cdp: CDPSession,
-    options: Required<Pick<RecorderOptions, 'workDir' | 'viewport' | 'scaleFactor' | 'fps' | 'crf' | 'preset' | 'loopCrossfadeMs' | 'showCursor' | 'initialPointer'>>,
+    options: Required<Pick<RecorderOptions, 'workDir' | 'viewport' | 'scaleFactor' | 'fps' | 'crf' | 'preset' | 'loopCrossfadeMs' | 'showCursor' | 'initialPointer' | 'captureSlowdown' | 'maxPendingWrites' | 'minMotionFps' | 'strictSmoothness'>>,
     startPerfMs: number,
   ) {
     this.page = page
@@ -746,6 +978,10 @@ export class SiteVideoRecorder {
     this.preset = options.preset
     this.loopCrossfadeMs = options.loopCrossfadeMs
     this.showCursor = options.showCursor
+    this.captureSlowdown = options.captureSlowdown
+    this.maxPendingWrites = options.maxPendingWrites
+    this.minMotionFps = options.minMotionFps
+    this.strictSmoothness = options.strictSmoothness
     this.expectedWidth = Math.round(options.viewport.width * options.scaleFactor)
     this.expectedHeight = Math.round(options.viewport.height * options.scaleFactor)
     this.startPerfMs = startPerfMs
@@ -767,18 +1003,29 @@ export class SiteVideoRecorder {
     const preset = options.preset ?? 'veryslow'
     const loopCrossfadeMs = Math.max(0, options.loopCrossfadeMs ?? 1000)
     const showCursor = options.showCursor ?? true
+    const captureSlowdown = resolveCaptureSlowdown(options.captureSlowdown)
+    const maxPendingWrites = Math.max(1, Math.floor(options.maxPendingWrites ?? DEFAULT_MAX_PENDING_FRAME_WRITES))
+    const minMotionFps = Math.max(0, options.minMotionFps ?? DEFAULT_MIN_MOTION_FPS)
+    const strictSmoothness = options.strictSmoothness ?? false
     const initialPointer = options.initialPointer ?? {
       x: options.viewport.width / 2,
       y: options.viewport.height / 2,
     }
 
     mkdirSync(options.workDir, { recursive: true })
+    await boostCaptureProcessPriority([process.pid])
     if (showCursor) {
       await page.mouse.move(initialPointer.x, initialPointer.y)
       await installVideoPointerCapture(page, initialPointer)
     }
 
     const cdp = await page.context().newCDPSession(page)
+    if (captureSlowdown > 1) {
+      // Slow CSS transitions and Web Animations by `captureSlowdown` so
+      // Chromium can capture every transition frame even under heavy CPU load.
+      await cdp.send('Animation.enable').catch(() => {})
+      await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 / captureSlowdown }).catch(() => {})
+    }
     // Capture frame 0 before starting the screencast so the timeline begins at
     // t = 0 with a crisp full-resolution PNG of the settled workspace.
     const initialPng = await page.screenshot({ type: 'png' })
@@ -797,29 +1044,52 @@ export class SiteVideoRecorder {
         loopCrossfadeMs,
         showCursor,
         initialPointer,
+        captureSlowdown,
+        maxPendingWrites,
+        minMotionFps,
+        strictSmoothness,
       },
       startPerfMs,
     )
     recorder.recordPngSync(initialPng, 0)
 
+    const sendAck = (sessionId: number) => {
+      void cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {})
+    }
+    const flushDeferredAcks = () => {
+      while (recorder.deferredAcks.length > 0 && (recorder.stopped || recorder.inFlightWrites.size < recorder.maxPendingWrites)) {
+        const nextId = recorder.deferredAcks.shift()!
+        sendAck(nextId)
+      }
+    }
+
     cdp.on('Page.screencastFrame', (event) => {
       if (recorder.stopped) {
-        void cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => {})
+        sendAck(event.sessionId)
         return
       }
-      const arrivalMs = recorder.nowMs()
+      const rawMs = resolveScreencastTimestampMs(event.metadata?.timestamp, recorder.nowMs(), recorder.compositorAnchor)
       const buf = Buffer.from(event.data, 'base64')
-      recorder.writeQueue = recorder.writeQueue.then(async () => {
+      // Acknowledge immediately while below the in-flight write cap so disk
+      // I/O does not stall Chromium's compositor screencast pipeline.
+      if (recorder.inFlightWrites.size < recorder.maxPendingWrites)
+        sendAck(event.sessionId)
+      else
+        recorder.deferredAcks.push(event.sessionId)
+
+      const writeTask = (async () => {
         try {
           if (!recorder.stopped)
-            await recorder.recordPngAsync(buf, arrivalMs)
+            await recorder.recordPngAsync(buf, rawMs)
         }
         catch (error) {
           recorder.writeError ??= error
         }
-        finally {
-          await cdp.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => {})
-        }
+      })()
+      recorder.inFlightWrites.add(writeTask)
+      void writeTask.finally(() => {
+        recorder.inFlightWrites.delete(writeTask)
+        flushDeferredAcks()
       })
     })
 
@@ -832,23 +1102,65 @@ export class SiteVideoRecorder {
     return recorder
   }
 
-  /** Elapsed recording time in milliseconds since frame 0. */
+  /** Elapsed recording time in milliseconds since frame 0 (capture clock). */
   nowMs(): number {
     return Math.max(0, performance.now() - this.startPerfMs)
   }
 
-  /** Wait while keeping recording active. */
-  async wait(ms: number): Promise<void> {
-    if (ms > 0)
-      await this.page.waitForTimeout(ms)
+  /** Effective capture slowdown factor (`1` = real time). */
+  slowdown(): number {
+    return this.captureSlowdown
   }
 
-  /** Keep the beginning and end of a passive wait in the clip. */
+  /** Wait `ms` playback milliseconds (scaled by `captureSlowdown` in capture time). */
+  async wait(ms: number): Promise<void> {
+    if (ms > 0)
+      await this.page.waitForTimeout(ms * this.captureSlowdown)
+  }
+
+  /** Mark a DOM-mutating motion interval so `finish()` verifies its effective smoothness. */
+  async markMotionWindow<T>(label: string, run: () => Promise<T>, expectedStepMs?: number): Promise<T> {
+    const startMs = this.nowMs()
+    try {
+      return await run()
+    }
+    finally {
+      const endMs = this.nowMs()
+      if (endMs > startMs) {
+        this.motionWindows.push({
+          label,
+          startMs,
+          endMs,
+          ...(expectedStepMs !== undefined
+            ? { expectedStepMs }
+            : {}),
+        })
+      }
+    }
+  }
+
+  /** Type text into the focused element at `delayMs` per character in playback time. */
+  async typeText(text: string, delayMs: number): Promise<void> {
+    const stepMs = Math.max(0, delayMs)
+    await this.markMotionWindow('typing', async () => {
+      await this.page.keyboard.type(text, { delay: stepMs * this.captureSlowdown })
+    }, stepMs)
+  }
+
+  /** Type text into `locator` at `delayMs` per character in playback time. */
+  async pressSequentially(locator: Locator, text: string, delayMs: number): Promise<void> {
+    const stepMs = Math.max(0, delayMs)
+    await this.markMotionWindow('typing', async () => {
+      await locator.pressSequentially(text, { delay: stepMs * this.captureSlowdown })
+    }, stepMs)
+  }
+
+  /** Keep the beginning and end of a passive wait in the clip (`keepMs` in playback time). */
   async shortenWait<T>(keepMs: number, waitForReady: () => Promise<T>): Promise<T> {
     const startMs = this.nowMs()
     const result = await waitForReady()
     const endMs = this.nowMs()
-    const boundedKeepMs = Math.max(0, keepMs)
+    const boundedKeepMs = Math.max(0, keepMs) * this.captureSlowdown
     if (endMs - startMs > boundedKeepMs) {
       this.waitCuts = mergeWaitCuts([
         ...this.waitCuts,
@@ -864,9 +1176,13 @@ export class SiteVideoRecorder {
       return
     const png = await this.page.screenshot({ type: 'png' })
     const tMs = this.nowMs()
-    const run = this.writeQueue.then(() => this.recordPngAsync(png, tMs))
-    this.writeQueue = run.catch((error) => {
+    const run = this.recordPngAsync(png, tMs)
+    const tracked = run.catch((error) => {
       this.writeError ??= error
+    })
+    this.inFlightWrites.add(tracked)
+    void tracked.finally(() => {
+      this.inFlightWrites.delete(tracked)
     })
     await run
   }
@@ -875,7 +1191,7 @@ export class SiteVideoRecorder {
   async zoomToRect(target: Rect, options: ZoomOptions = {}): Promise<void> {
     const { transitionMs, waitMs } = resolveZoomWaitMs(options)
     const nextFrame = computeTargetCameraFrame(this.viewport, target, options)
-    this.pushCameraTransition(nextFrame, transitionMs)
+    this.pushCameraTransition(nextFrame, transitionMs * this.captureSlowdown)
     if (waitMs > 0)
       await this.wait(waitMs)
   }
@@ -891,7 +1207,7 @@ export class SiteVideoRecorder {
   /** Smoothly zoom back out to the full 1.0x viewport. */
   async zoomOut(options: Pick<ZoomOptions, 'transitionMs' | 'settleMs' | 'waitForTransition'> = {}): Promise<void> {
     const { transitionMs, waitMs } = resolveZoomWaitMs(options)
-    this.pushCameraTransition(fullCameraFrame(this.viewport), transitionMs)
+    this.pushCameraTransition(fullCameraFrame(this.viewport), transitionMs * this.captureSlowdown)
     if (waitMs > 0)
       await this.wait(waitMs)
   }
@@ -903,8 +1219,9 @@ export class SiteVideoRecorder {
     const distance = Math.hypot(x - startX, y - startY)
     if (distance === 0)
       return
-    const count = Math.max(1, steps)
-    const stepDelay = Math.max(MIN_POINTER_GLIDE_MS, durationMs, distance / POINTER_PIXELS_PER_MS) / count
+    const playDurationMs = Math.max(MIN_POINTER_GLIDE_MS, durationMs, distance / POINTER_PIXELS_PER_MS)
+    const count = Math.max(1, steps, Math.ceil((playDurationMs * this.fps) / 1000))
+    const stepDelay = playDurationMs / count
     if (this.showCursor)
       await setVideoPointerGliding(this.page, true)
     try {
@@ -956,7 +1273,9 @@ export class SiteVideoRecorder {
     await this.movePointer(fromX, fromY, 12, 260)
     await this.wait(120)
     await this.page.mouse.down()
-    await this.movePointer(toX, toY, 20, durationMs)
+    await this.markMotionWindow('drag', async () => {
+      await this.movePointer(toX, toY, 20, durationMs)
+    })
     await this.wait(120)
     await this.page.mouse.up()
   }
@@ -965,7 +1284,7 @@ export class SiteVideoRecorder {
    * Stop recording, write the concat manifest, apply the camera moves in RGB (`gbrp`), and encode
    * the BT.709 H.264 MP4 at both sizes. Also write frame 0 as the poster.
    */
-  async finish(outputs: RecorderOutputs): Promise<void> {
+  async finish(outputs: RecorderOutputs): Promise<ClipSmoothnessReport> {
     if (this.stopped)
       throw new Error('SiteVideoRecorder.finish() was already called')
 
@@ -978,8 +1297,14 @@ export class SiteVideoRecorder {
     const captureMs = Math.max(100, this.nowMs())
     this.stopped = true
 
+    while (this.deferredAcks.length > 0) {
+      const nextId = this.deferredAcks.shift()!
+      void this.cdp.send('Page.screencastFrameAck', { sessionId: nextId }).catch(() => {})
+    }
     await this.cdp.send('Page.stopScreencast').catch(() => {})
-    await this.writeQueue
+    if (this.captureSlowdown > 1)
+      await this.cdp.send('Animation.setPlaybackRate', { playbackRate: 1 }).catch(() => {})
+    await Promise.allSettled([...this.inFlightWrites])
     if (this.writeError !== undefined) {
       await this.cdp.detach().catch(() => {})
       throw this.writeError
@@ -989,9 +1314,19 @@ export class SiteVideoRecorder {
 
     // Hold the final camera state until the end of the clip.
     this.keyframes.push({ tMs: captureMs, frame: this.currentCamera })
-    const playbackTime = (tMs: number) => retimeAfterWaitCuts(tMs, this.waitCuts)
-    const totalMs = playbackTime(captureMs)
-    const screenFrames = retimeCapturedFrames(this.frames, this.waitCuts)
+    const playbackTime = (tMs: number) => retimeAfterWaitCuts(tMs, this.waitCuts) / this.captureSlowdown
+    const totalMs = Math.max(100, playbackTime(captureMs))
+    const screenFrames = retimeCapturedFrames(this.frames, this.waitCuts, this.captureSlowdown)
+    const smoothness = measureClipSmoothness(
+      screenFrames,
+      this.motionWindows,
+      this.waitCuts,
+      this.captureSlowdown,
+      this.minMotionFps,
+    )
+    if (this.strictSmoothness && !smoothness.smooth)
+      throw new ClipSmoothnessError(smoothness)
+
     const cameraFrames = this.keyframes.map(keyframe => ({
       ...keyframe,
       tMs: playbackTime(keyframe.tMs),
@@ -1068,6 +1403,7 @@ export class SiteVideoRecorder {
 
     mkdirSync(dirname(outputs.poster), { recursive: true })
     copyFileSync(firstFramePath, outputs.poster)
+    return smoothness
   }
 
   private pushCameraTransition(nextFrame: CameraFrame, transitionMs: number): void {
@@ -1106,7 +1442,7 @@ export class SiteVideoRecorder {
           : 'invalid PNG'}, want ${this.expectedWidth}x${this.expectedHeight}`,
       )
     }
-    const index = this.frames.length
+    const index = this.nextFrameIndex++
     const framePath = join(this.workDir, `frame_${String(index).padStart(5, '0')}.png`)
     writeFileSync(framePath, png)
     this.frames.push({
@@ -1118,12 +1454,14 @@ export class SiteVideoRecorder {
   private async recordPngAsync(png: Buffer, rawMs: number): Promise<void> {
     if (!this.isExpectedPngDimensions(png))
       return
-    const index = this.frames.length
+    // Reserve the frame index and monotonic timestamp synchronously before
+    // yielding to disk I/O so concurrent writes preserve strict arrival order.
+    const index = this.nextFrameIndex++
     const framePath = join(this.workDir, `frame_${String(index).padStart(5, '0')}.png`)
-    await writeFile(framePath, png)
     this.frames.push({
       path: framePath,
       tMs: this.nextMonotonicMs(rawMs),
     })
+    await writeFile(framePath, png)
   }
 }

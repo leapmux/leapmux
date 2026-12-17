@@ -77,7 +77,7 @@ export function workingTreeBranchRowLabel(isWorktree: boolean): string {
  * rather than a detail inside the dialog.
  */
 export function workingTreeDeleteLabel(isWorktree: boolean): string {
-  return isWorktree ? 'Delete worktree' : 'Delete branch'
+  return isWorktree ? 'Delete Worktree' : 'Delete Branch'
 }
 
 export interface WorkingTreeIconProps extends WorkingTreeKind {

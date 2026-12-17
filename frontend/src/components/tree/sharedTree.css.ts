@@ -8,7 +8,9 @@ export const node = style({
   'alignItems': 'center',
   'gap': 'var(--space-1)',
   'minWidth': 0,
+  'marginInline': 'var(--overlay-inset)',
   'padding': `2px ${sidebarActionRight} 2px var(--space-2)`,
+  'borderRadius': 'var(--radius-pill)',
   // Every row reserves the height of a row-action button, whether or not it
   // draws one. The row has no height of its own, so the tallest child sets it,
   // and a 24px kebab is taller than the 21px label line box. Without this, a
@@ -17,7 +19,8 @@ export const node = style({
   // the sidebar loses its rhythm wherever an action is conditional.
   'minHeight': `calc(${iconSize.container.md} + 4px)`,
   'cursor': 'pointer',
-  'fontSize': 'var(--text-7)',
+  'fontSize': 'var(--text-chrome)',
+  'letterSpacing': 'var(--tracking-chrome)',
   'color': 'var(--foreground)',
   'userSelect': 'none',
   'whiteSpace': 'nowrap',

@@ -72,7 +72,7 @@ test.describe('TabBar Improvements', () => {
     // Proves the whole `tabPop` chain -- TileRenderer builds it per tab from the
     // same function the tile-level affordance uses, TabBar forwards it, the menu
     // renders it. The tile is in the main window here, so it reads "Pop out".
-    await expect(menu.locator('[data-testid="tab-menu-pop"]')).toHaveText('Pop out to floating window')
+    await expect(menu.locator('[data-testid="tab-menu-pop"]')).toHaveText('Pop Out to Floating Window')
     // Tile-scoped actions stay on the tile's own surfaces, not on a tab's menu.
     await expect(menu.locator('[data-testid="split-vertical"]')).toHaveCount(0)
     await expect(menu.locator('[data-testid="make-grid-menu-item"]')).toHaveCount(0)

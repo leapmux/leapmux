@@ -148,7 +148,7 @@ describe('LastTabCloseDialog', () => {
     renderDialog(state)
     expect(screen.getByRole('checkbox', { name: 'Pin checkout in this workspace' })).not.toBeChecked()
     expect(screen.getByRole('button', { name: 'Push' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /Delete worktree/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Delete Worktree/ })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Close anyway/ })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(state.resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'cancel' })
@@ -166,7 +166,7 @@ describe('LastTabCloseDialog', () => {
     // same string reached the reader twice in two different spellings.
     expect(screen.getByText('Worktree branch')).toBeInTheDocument()
     expect(screen.getByTestId('working-tree-directory').textContent).toBe('/tmp/wt')
-    expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeInTheDocument()
   })
 
   it('names the running work when this prompt supersedes the busy one', () => {
@@ -283,7 +283,7 @@ describe('LastTabCloseDialog', () => {
       tabType: TabType.FILE,
     }))
     expect(screen.getByText('1 file will be closed.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeInTheDocument()
     // FILE closes stop no running process, so the agent/terminal verb
     // must not appear at all.
     expect(screen.queryByText(/will be stopped/)).toBeNull()
@@ -299,7 +299,7 @@ describe('LastTabCloseDialog', () => {
       tabType: TabType.BROWSER,
     }))
     expect(screen.getByText('1 browser will be closed.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeInTheDocument()
     expect(screen.queryByText(/will be stopped/)).toBeNull()
     expect(screen.queryByText(/will keep running/)).toBeNull()
   })
@@ -329,7 +329,7 @@ describe('LastTabCloseDialog', () => {
       headCommit: 'c1',
       resolve,
     }))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete worktree' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Worktree' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
     expect(resolve).toHaveBeenCalledExactlyOnceWith({
       kind: 'schedule-delete',
@@ -348,7 +348,7 @@ describe('LastTabCloseDialog', () => {
     const [state, setState] = createSignal(makeState({ ...worktree, headCommit: 'c1' }))
     render(() => <LastTabCloseDialog state={state()} onDismiss={vi.fn()} />)
     setState(makeState({ ...worktree, headCommit: 'c2' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete worktree' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Worktree' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
     expect(resolve).toHaveBeenCalledExactlyOnceWith({
       kind: 'schedule-delete',
@@ -367,7 +367,7 @@ describe('LastTabCloseDialog', () => {
       worktreePath: '/tmp/wt',
       worktreeRemovalBlockedReason: 'This worktree is locked (held for review). Unlock it with `git worktree unlock` first.',
     }))
-    const del = screen.getByRole('button', { name: 'Delete worktree' }) as HTMLButtonElement
+    const del = screen.getByRole('button', { name: 'Delete Worktree' }) as HTMLButtonElement
     expect(del.disabled).toBe(true)
     // Visible, not in the tooltip alone: a greyed-out destructive option with
     // no stated reason looks like a defect.
@@ -397,7 +397,7 @@ describe('LastTabCloseDialog', () => {
       worktreeRemovalBlockedReason: 'This worktree is locked. Unlock it with `git worktree unlock` first.',
       resolve,
     }))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete worktree' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Worktree' }))
     expect(screen.queryByRole('button', { name: 'Confirm?' })).not.toBeInTheDocument()
     expect(resolve).not.toHaveBeenCalled()
     expect(onDismiss).not.toHaveBeenCalled()
@@ -412,7 +412,7 @@ describe('LastTabCloseDialog', () => {
       worktreeRemovalBlockedReason: '',
       worktreeRemovalForceReasons: [],
     }))
-    const del = screen.getByRole('button', { name: 'Delete worktree' }) as HTMLButtonElement
+    const del = screen.getByRole('button', { name: 'Delete Worktree' }) as HTMLButtonElement
     expect(del.disabled).toBe(false)
     expect(del).not.toHaveAttribute('aria-describedby')
   })
@@ -444,7 +444,7 @@ describe('LastTabCloseDialog', () => {
     }))
     render(() => <LastTabCloseDialog state={state()} onDismiss={vi.fn()} />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete worktree' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Worktree' }))
     expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument()
 
     setState(makeState({
@@ -453,7 +453,7 @@ describe('LastTabCloseDialog', () => {
       worktreeRemovalBlockedReason: 'This worktree is locked. Unlock it with `git worktree unlock` first.',
     }))
 
-    const del = screen.getByRole('button', { name: 'Delete worktree' }) as HTMLButtonElement
+    const del = screen.getByRole('button', { name: 'Delete Worktree' }) as HTMLButtonElement
     expect(del.disabled).toBe(true)
     expect(screen.queryByRole('button', { name: 'Confirm?' })).not.toBeInTheDocument()
   })
@@ -468,7 +468,7 @@ describe('LastTabCloseDialog', () => {
       errorHint: 'could not check whether git will remove this worktree',
     }))
     expect(screen.getByText(/could not check whether git will remove this worktree/)).toBeInTheDocument()
-    expect((screen.getByRole('button', { name: 'Delete worktree' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'Delete Worktree' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('push button is "Commit and Push" when uncommitted changes exist', () => {
@@ -583,7 +583,7 @@ describe('LastTabCloseDialog', () => {
     renderDialog(state)
 
     fireEvent.click(screen.getByRole('button', { name: /^Push$/ }))
-    const removal = screen.getByRole('button', { name: 'Delete worktree' })
+    const removal = screen.getByRole('button', { name: 'Delete Worktree' })
     const close = screen.getByRole('button', { name: 'Close anyway' })
     expect(removal).toBeDisabled()
     expect(close).toBeDisabled()
@@ -757,7 +757,7 @@ describe('LastTabCloseDialog', () => {
       worktreeRemovalForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
     }))
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeDisabled()
   })
 
   it('resets the force checkbox when refreshed state replaces the dialog payload', () => {

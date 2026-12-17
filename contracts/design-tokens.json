@@ -3,17 +3,40 @@
   "radii": {
     "small": "0.125rem",
     "medium": "0.25rem",
+    "pill": "0.3125rem",
     "large": "0.5rem",
+    "overlay": "0.625rem",
     "showcase": "0.75rem",
     "full": "9999px"
   },
   "typography": {
     "sansStack": "ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
     "monoFallbackStack": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "fontSmoothing": "auto",
+    "chromeSize": "0.8125rem",
+    "sectionHeaderSize": "0.6875rem",
     "tracking": {
       "heading": "-0.015em",
-      "overline": "0.06em"
+      "chrome": "-0.006em",
+      "sectionHeader": "0em"
     }
+  },
+  "overlay": {
+    "blurPx": 24,
+    "saturatePercent": 180,
+    "surfaceOpacityPercent": {
+      "light": 84,
+      "dark": 82
+    },
+    "borderAlpha": {
+      "light": 0.12,
+      "dark": 0.15
+    },
+    "sheenAlpha": {
+      "light": 0.75,
+      "dark": 0.14
+    },
+    "insetPx": 5
   },
   "derivedColors": {
     "primaryHoverForegroundMixPercent": 15,
@@ -51,13 +74,13 @@
   "shadows": {
     "light": {
       "small": "0 1px 2px rgb(from var(--shadow-color) r g b / 0.08)",
-      "medium": "0 4px 12px -2px rgb(from var(--shadow-color) r g b / 0.10), 0 1px 3px rgb(from var(--shadow-color) r g b / 0.06)",
+      "medium": "0 10px 26px -4px rgb(from var(--shadow-color) r g b / 0.14), 0 2px 6px rgb(from var(--shadow-color) r g b / 0.08)",
       "large": "0 16px 36px -8px rgb(from var(--shadow-color) r g b / 0.16), 0 4px 10px -2px rgb(from var(--shadow-color) r g b / 0.08)",
       "sheet": "0 -6px 20px -4px rgb(from var(--shadow-color) r g b / 0.12), 0 -1px 4px rgb(from var(--shadow-color) r g b / 0.06)"
     },
     "dark": {
       "small": "0 1px 2px rgb(0 0 0 / 0.30)",
-      "medium": "0 6px 16px -2px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.30)",
+      "medium": "0 12px 30px -4px rgb(0 0 0 / 0.50), 0 2px 8px rgb(0 0 0 / 0.32)",
       "large": "0 20px 44px -8px rgb(0 0 0 / 0.60), 0 4px 12px -2px rgb(0 0 0 / 0.40)",
       "sheet": "0 -8px 24px -4px rgb(0 0 0 / 0.50), 0 -1px 4px rgb(0 0 0 / 0.30)"
     }

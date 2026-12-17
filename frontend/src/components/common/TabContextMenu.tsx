@@ -92,19 +92,19 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
           )}
         </Show>
         <Show when={props.onOpenChild}>
-          {open => <button type="button" role="menuitem" onClick={() => open()()}>New child tab…</button>}
+          {open => <button type="button" role="menuitem" onClick={() => open()()}>New Child Tab…</button>}
         </Show>
         <Show when={props.onFork}>
-          {fork => <button type="button" role="menuitem" onClick={() => fork()()}>Fork agent…</button>}
+          {fork => <button type="button" role="menuitem" onClick={() => fork()()}>Fork Agent…</button>}
         </Show>
         <Show when={props.onChooseParent}>
-          {choose => <button type="button" role="menuitem" onClick={() => choose()()}>{props.onDetach ? 'Change tab parent…' : 'Make child tab…'}</button>}
+          {choose => <button type="button" role="menuitem" onClick={() => choose()()}>{props.onDetach ? 'Change Tab Parent…' : 'Make Child Tab…'}</button>}
         </Show>
         <Show when={props.onDetach}>
-          {detach => <button type="button" role="menuitem" onClick={() => detach()()}>Move to top level</button>}
+          {detach => <button type="button" role="menuitem" onClick={() => detach()()}>Move to Top Level</button>}
         </Show>
         <Show when={props.onJumpToSourceAgent}>
-          {jump => <button type="button" role="menuitem" data-testid="tab-menu-jump-source-agent" onClick={() => jump()()}>Jump to source agent</button>}
+          {jump => <button type="button" role="menuitem" data-testid="tab-menu-jump-source-agent" onClick={() => jump()()}>Jump to Source Agent</button>}
         </Show>
 
         <Show when={props.onReopenClosedTab}>
@@ -121,7 +121,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
                 props.onReopenClosedTab!()
             }}
           >
-            <DropdownMenuItemContent label="Reopen closed tab" {...optionalProp('detail', getPrimaryShortcutHintText('app.reopenClosedTab'))} />
+            <DropdownMenuItemContent label="Reopen Closed Tab" {...optionalProp('detail', getPrimaryShortcutHintText('app.reopenClosedTab'))} />
           </button>
         </Show>
 

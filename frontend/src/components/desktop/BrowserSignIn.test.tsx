@@ -393,7 +393,7 @@ describe('BrowserSignIn', () => {
   it('routes Switch mode through requestDesktopSwitchMode instead of direct switchMode', async () => {
     renderSignIn()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Switch mode...' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch Mode…' }))
 
     await vi.waitFor(() => expect(mockRequestDesktopSwitchMode).toHaveBeenCalledOnce())
   })

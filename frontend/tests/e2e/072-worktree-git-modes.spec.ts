@@ -219,7 +219,7 @@ test.describe('Worktree Git Modes', () => {
     await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir, 'Switch Branch WS')
 
     // Wait for git options and select "Switch to branch"
-    await chooseGitMode(page, 'Switch to branch')
+    await chooseGitMode(page, 'Switch to Branch')
 
     // Branch dropdown should load with local branches
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
@@ -246,7 +246,7 @@ test.describe('Worktree Git Modes', () => {
     execFileSync('git', ['update-ref', '--stdin'], { cwd: repoDir, input: refs })
 
     await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir, 'Many Branches WS')
-    await chooseGitMode(page, 'Switch to branch')
+    await chooseGitMode(page, 'Switch to Branch')
 
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
@@ -307,7 +307,7 @@ test.describe('Worktree Git Modes', () => {
 
     await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir)
 
-    await chooseGitMode(page, 'Switch to branch')
+    await chooseGitMode(page, 'Switch to Branch')
 
     // Warning about uncommitted changes should appear
     await expect(page.getByText('uncommitted changes')).toBeVisible()
@@ -435,7 +435,7 @@ test.describe('Worktree Git Modes', () => {
     await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir, 'Use WT UI WS')
 
     // Wait for git options and select "Use existing worktree"
-    await chooseGitMode(page, 'Use existing worktree')
+    await chooseGitMode(page, 'Use Existing Worktree')
 
     // Worktree dropdown should load
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
@@ -562,7 +562,7 @@ test.describe('Worktree Git Modes', () => {
     git(repoDir, ['config', 'branch.autoSetupMerge', 'true'])
 
     await createWorkspaceAndOpenLauncherAt(page, leapmuxServer.adminToken, repoDir, 'Remote base')
-    await chooseGitMode(page, 'Create new worktree')
+    await chooseGitMode(page, 'Create New Worktree')
     const launcher = visibleLauncher(page)
     const trigger = launcher.getByTestId('branch-select-menu-trigger')
     await expect(trigger).toBeEnabled()
@@ -598,7 +598,7 @@ test.describe('Worktree Git Modes', () => {
     await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir, 'Base Branch UI WS')
 
     // Wait for git options, select "Create new worktree"
-    await chooseGitMode(page, 'Create new worktree')
+    await chooseGitMode(page, 'Create New Worktree')
 
     // Base Branch label and selector should be visible
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')

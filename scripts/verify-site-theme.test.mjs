@@ -258,7 +258,7 @@ describe('verifyDesignTokens', () => {
   const FILE = 'css/compiled/main.min.0123abcd.css'
   const validCss = () =>
     ':root{'
-    + '--lm-radius-small:.125rem;--lm-radius-medium:.25rem;--lm-radius-large:.5rem;--lm-radius-showcase:.75rem;--lm-radius-full:9999px;'
+    + '--lm-radius-small:.125rem;--lm-radius-medium:.25rem;--lm-radius-pill:.3125rem;--lm-radius-large:.5rem;--lm-radius-overlay:.625rem;--lm-radius-showcase:.75rem;--lm-radius-full:9999px;'
     + '--lm-code-wash:color-mix(in srgb,var(--lm-theme-foreground) 6%,transparent);'
     + '--lm-scrollbar-width:8px;--lm-scrollbar-inset:2px;'
     + '--lm-scrollbar:rgb(from var(--lm-theme-muted-foreground) r g b/.35);'
@@ -282,7 +282,7 @@ describe('verifyDesignTokens', () => {
       '.hx\\:before\\:content-\\[\\"\\]:before{--tw-content:"\\""}',
       '@layer base{/*!comment*/:root{',
       '  @supports (color: oklch(0 0 0)){--unused:1}',
-      '  --lm-radius-small:.125rem;--lm-radius-medium:.25rem;--lm-radius-large:.5rem;--lm-radius-showcase:.75rem;--lm-radius-full:9999px;',
+      '  --lm-radius-small:.125rem;--lm-radius-medium:.25rem;--lm-radius-pill:.3125rem;--lm-radius-large:.5rem;--lm-radius-overlay:.625rem;--lm-radius-showcase:.75rem;--lm-radius-full:9999px;',
       '  --lm-code-wash:color-mix(in srgb,var(--lm-theme-foreground) 6%,transparent);',
       '  --lm-scrollbar-width:8px;--lm-scrollbar-inset:2px;',
       '  --lm-scrollbar:rgb(from var(--lm-theme-muted-foreground) r g b/.35);',
@@ -355,7 +355,7 @@ describe('verifyDesignTokens', () => {
 
   it('splits selector lists accurately, handles @layer and top-level at-rules, merges multiple blocks without trailing semicolons, and terminates on truncated braces', () => {
     const rootWithoutRichCard = ':root{'
-      + '--lm-radius-small:.125rem;--lm-radius-medium:.25rem;--lm-radius-large:.5rem;--lm-radius-showcase:.75rem;--lm-radius-full:9999px;'
+      + '--lm-radius-small:.125rem;--lm-radius-medium:.25rem;--lm-radius-pill:.3125rem;--lm-radius-large:.5rem;--lm-radius-overlay:.625rem;--lm-radius-showcase:.75rem;--lm-radius-full:9999px;'
       + '--lm-code-wash:color-mix(in srgb,var(--lm-theme-foreground) 6%,transparent);'
       + '--lm-scrollbar-width:8px;--lm-scrollbar-inset:2px;'
       + '--lm-scrollbar:rgb(from var(--lm-theme-muted-foreground) r g b/.35);'

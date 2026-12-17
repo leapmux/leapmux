@@ -12,6 +12,7 @@ export const card = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 'var(--space-1)',
+  marginInline: 'var(--overlay-inset)',
   // No padding at the BOTTOM. What sits under the card is the separator, and
   // the separator owns the space on both sides. See GoalsAndTodos.separator.
   // Padding here would be a second contributor to one gap, which is what forced

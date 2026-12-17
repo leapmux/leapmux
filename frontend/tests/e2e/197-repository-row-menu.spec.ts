@@ -63,18 +63,18 @@ test.describe('checkout row repository menu and workspace group collapse', () =>
     await expect(workspaceChildren(page, workspaceId).locator('[data-testid="tab-tree-repo-group"]')).toHaveCount(0)
 
     // ── The kebab ───────────────────────────────────────────────────────────
-    await openBranchMenu(page, checkoutRow, 'Copy repository path')
+    await openBranchMenu(page, checkoutRow, 'Copy Repository Path')
 
     const menu = page.locator('menu[popover]:visible')
     await expect(menu.getByText('Agents', { exact: true })).toBeVisible()
     await expect(menu.getByText('Terminals', { exact: true })).toBeVisible()
     await expect(menu.getByText('Repository', { exact: true })).toBeVisible()
 
-    await expect(branchMenuItem(checkoutRow, 'Copy repository URL')).toBeVisible()
-    await expect(branchMenuItem(checkoutRow, 'Copy repository path')).toBeVisible()
+    await expect(branchMenuItem(checkoutRow, 'Copy Repository URL')).toBeVisible()
+    await expect(branchMenuItem(checkoutRow, 'Copy Repository Path')).toBeVisible()
 
     // Local-only, and no Worker is local in a browser session.
-    await expect(branchMenuItem(checkoutRow, 'Reveal in file manager')).toHaveCount(0)
+    await expect(branchMenuItem(checkoutRow, 'Reveal in File Manager')).toHaveCount(0)
     await expect(branchMenuItem(checkoutRow, 'Open in…')).toHaveCount(0)
 
     // Close it, so the right-click below opens rather than dismisses.
@@ -87,8 +87,8 @@ test.describe('checkout row repository menu and workspace group collapse', () =>
     await page.mouse.down({ button: 'right' })
     await page.mouse.up({ button: 'right' })
 
-    await expect(branchMenuItem(checkoutRow, 'Copy repository URL')).toBeVisible()
-    await expect(branchMenuItem(checkoutRow, 'Copy repository path')).toBeVisible()
+    await expect(branchMenuItem(checkoutRow, 'Copy Repository URL')).toBeVisible()
+    await expect(branchMenuItem(checkoutRow, 'Copy Repository Path')).toBeVisible()
   })
 
   test('folds every place row via Collapse all groups and then disables itself', async ({
@@ -114,14 +114,14 @@ test.describe('checkout row repository menu and workspace group collapse', () =>
     const leaves = visibleOnly(sidebarLeaves(page, workspaceId))
     await expect(leaves.first()).toBeVisible()
 
-    await clickWorkspaceMenuItem(page, workspaceId, 'Collapse all groups')
+    await clickWorkspaceMenuItem(page, workspaceId, 'Collapse All Groups')
 
     // The checkout place header stays visible while its tabs fold away.
     await expect(subtree.locator('[data-testid="tab-tree-branch-group"]:visible')).toHaveCount(1)
     await expect(leaves).toHaveCount(0)
 
-    await openWorkspaceRowMenu(page, workspaceId, 'Collapse all groups')
-    await expect(workspaceMenuItem(page, workspaceId, 'Collapse all groups')).toBeDisabled()
-    await expect(workspaceMenuItem(page, workspaceId, 'Expand all groups')).toBeEnabled()
+    await openWorkspaceRowMenu(page, workspaceId, 'Collapse All Groups')
+    await expect(workspaceMenuItem(page, workspaceId, 'Collapse All Groups')).toBeDisabled()
+    await expect(workspaceMenuItem(page, workspaceId, 'Expand All Groups')).toBeEnabled()
   })
 })

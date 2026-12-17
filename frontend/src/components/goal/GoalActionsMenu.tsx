@@ -17,7 +17,7 @@ export interface GoalActionsMenuProps {
 const ACTIONS: { action: GoalAction, label: string }[] = [
   { action: 'pause', label: 'Pause' },
   { action: 'resume', label: 'Resume' },
-  { action: 'set', label: 'Replace goal…' },
+  { action: 'set', label: 'Replace Goal…' },
 ]
 
 /**
@@ -82,7 +82,7 @@ export const GoalActionsMenu: Component<GoalActionsMenuProps> = (props) => {
         </Show>
         <Show when={clearVisible()}>
           <Show when={offered().length > 0 || objective()}><hr /></Show>
-          {actionItem('clear', 'Clear goal', dangerMenuItem)}
+          {actionItem('clear', 'Clear Goal', dangerMenuItem)}
         </Show>
       </DropdownMenu>
     </Show>

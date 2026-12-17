@@ -74,13 +74,13 @@ export const RepositoryMenuItems: Component<RepositoryMenuItemsProps> = (props) 
 
       {/* Hidden with no origin: there is no URL to copy. */}
       <Show when={props.checkout().originUrl}>
-        {url => copyItem('Copy repository URL', url)}
+        {url => copyItem('Copy Repository URL', url)}
       </Show>
 
       {/* NOT gated on locality, unlike the three below. A remote worker's
           path is exactly the thing a user wants on the clipboard -- to paste
           into an ssh session on the machine that has it. */}
-      {copyItem('Copy repository path', toplevel)}
+      {copyItem('Copy Repository Path', toplevel)}
 
       {/* These open the LOCAL file manager or the LOCAL application, so a
           remote worker's absolute path either does not exist here or --

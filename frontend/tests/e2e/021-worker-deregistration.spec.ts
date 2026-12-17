@@ -93,7 +93,7 @@ test.describe('Worker Deregistration', () => {
 
     // Open context menu for the temp worker and click Deregister
     await openWorkerContextMenu(page, workersSection, TEMP_WORKER_NAME)
-    await page.getByRole('menuitem', { name: 'Deregister...' }).click()
+    await page.getByRole('menuitem', { name: 'Deregister…' }).click()
 
     // Confirmation dialog should appear
     const dialog = page.getByTestId('worker-settings-dialog')
@@ -114,7 +114,7 @@ test.describe('Worker Deregistration', () => {
 
     // Open deregister dialog
     await openWorkerContextMenu(page, workersSection, TEMP_WORKER_NAME)
-    await page.getByRole('menuitem', { name: 'Deregister...' }).click()
+    await page.getByRole('menuitem', { name: 'Deregister…' }).click()
     await expect(page.getByTestId('worker-settings-dialog')).toBeVisible()
 
     // Cancel
@@ -130,7 +130,7 @@ test.describe('Worker Deregistration', () => {
 
     // Open deregister dialog
     await openWorkerContextMenu(page, workersSection, TEMP_WORKER_NAME)
-    await page.getByRole('menuitem', { name: 'Deregister...' }).click()
+    await page.getByRole('menuitem', { name: 'Deregister…' }).click()
     await expect(page.getByTestId('worker-settings-dialog')).toBeVisible()
 
     // Confirm deregistration

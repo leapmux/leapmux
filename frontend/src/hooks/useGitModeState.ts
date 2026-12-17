@@ -41,11 +41,11 @@ export enum GitMode {
  * surfaces already import it -- so the table costs no new import edge.
  */
 export const GIT_MODE_LABELS: Record<GitMode, string> = {
-  [GitMode.Current]: 'Use current state',
-  [GitMode.SwitchBranch]: 'Switch to branch',
-  [GitMode.CreateBranch]: 'Create new branch',
-  [GitMode.CreateWorktree]: 'Create new worktree',
-  [GitMode.UseWorktree]: 'Use existing worktree',
+  [GitMode.Current]: 'Use Current State',
+  [GitMode.SwitchBranch]: 'Switch to Branch',
+  [GitMode.CreateBranch]: 'Create New Branch',
+  [GitMode.CreateWorktree]: 'Create New Worktree',
+  [GitMode.UseWorktree]: 'Use Existing Worktree',
 }
 
 /**
@@ -144,7 +144,7 @@ export function initialIntentForMode(mode: GitMode): GitModeIntent {
  * inside that dialog does not.
  */
 export function gitModeMenuLabel(mode: GitMode): string {
-  return `${GIT_MODE_LABELS[mode]}...`
+  return `${GIT_MODE_LABELS[mode]}…`
 }
 
 /**

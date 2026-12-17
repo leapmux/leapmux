@@ -285,8 +285,7 @@ details > :not(summary):last-child {
   font-weight: 600;
   color: var(--muted-foreground);
   margin: 0 0 0.5rem;
-  text-transform: uppercase;
-  letter-spacing: ${DESIGN_TOKENS.typography.tracking.overline};
+  letter-spacing: ${DESIGN_TOKENS.typography.tracking.sectionHeader};
 }
 details {
   border: 1px solid var(--border);

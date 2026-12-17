@@ -422,7 +422,8 @@ export function createSyncEngine<S, Cmd, R = void>(
         return
       }
 
-      let returnedAcked = ackedSeqSignal()
+      const priorAcked = ackedSeqSignal()
+      let returnedAcked = priorAcked
       for (const outcome of outcomes) {
         if (typeof outcome.ackedClientSeq === 'number' && Number.isFinite(outcome.ackedClientSeq) && outcome.ackedClientSeq > returnedAcked) {
           returnedAcked = outcome.ackedClientSeq
@@ -445,7 +446,7 @@ export function createSyncEngine<S, Cmd, R = void>(
         }
 
         if (outcome.kind === 'committed') {
-          if (options.applyCommittedValue) {
+          if (options.applyCommittedValue && entry.clientSeq > priorAcked) {
             try {
               const updated = options.applyCommittedValue(nextAuthoritative, entry.cmd, outcome.value)
               if (updated !== nextAuthoritative) {

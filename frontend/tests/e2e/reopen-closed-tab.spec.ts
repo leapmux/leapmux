@@ -7,7 +7,7 @@ import { typeInTerminal, waitForTerminalReady, waitForTerminalText } from './hel
 import { agentTabs, assistantBubbles, expectAgentTabCount, openTerminalViaUI, sendMessage, terminalTabs, treeRow, userBubbles, visibleOnly, waitForActiveTabContext, waitForAgentIdle, waitForAgentStarted } from './helpers/ui'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 
-test.describe('Reopen closed tab', () => {
+test.describe('Reopen Closed Tab', () => {
   test('reopens closed File and Terminal tabs via Undo toast and right-click context menu, then disables when stack is empty', async ({ page, leapmuxServer }) => {
     const dir = createTestDirectory('reopen-closed-tab')
     writeFileSync(join(dir, 'notes.md'), '# Reopen Notes\n')

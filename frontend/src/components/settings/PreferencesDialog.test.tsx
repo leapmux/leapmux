@@ -282,8 +282,8 @@ describe('PreferencesDialog admin restriction', () => {
       values: [],
     })
     renderDialog('admin-general')
-    await waitFor(() => expect(screen.getByText('ADMINISTRATION')).toBeTruthy())
-    expect(screen.getByText('PREFERENCES')).toBeTruthy()
+    await waitFor(() => expect(screen.getByRole('separator', { name: 'Administration' })).toBeTruthy())
+    expect(screen.getByRole('separator', { name: 'Preferences' })).toBeTruthy()
     expect(screen.getByTestId('preferences-nav-admin-general')).toBeTruthy()
     expect(screen.getByTestId('preferences-nav-appearance')).toBeTruthy()
 
@@ -292,8 +292,8 @@ describe('PreferencesDialog admin restriction', () => {
     renderDialog()
     await waitFor(() => expect(screen.getByTestId('preferences-nav-appearance')).toBeTruthy())
     expect(screen.queryByTestId('preferences-nav-admin-general')).toBeNull()
-    expect(screen.queryByText('ADMINISTRATION')).toBeNull()
-    expect(screen.getByText('PREFERENCES')).toBeTruthy()
+    expect(screen.queryByRole('separator', { name: 'Administration' })).toBeNull()
+    expect(screen.getByRole('separator', { name: 'Preferences' })).toBeTruthy()
   })
 
   // An account re-read must leave an open panel exactly where it stands.
@@ -513,7 +513,7 @@ describe('PreferencesDialog admin unlock', () => {
     renderDialog()
 
     await waitFor(() => expect(screen.getByTestId('preferences-nav-unlock-admin')).toBeTruthy())
-    expect(screen.getByText('ADMINISTRATION')).toBeTruthy()
+    expect(screen.getByText('Administration')).toBeTruthy()
     expect(listSettings).not.toHaveBeenCalled()
   })
 
@@ -754,7 +754,7 @@ describe('PreferencesDialog admin unlock', () => {
 
     await waitFor(() => expect(screen.getByTestId('preferences-nav-appearance')).toBeTruthy())
     expect(screen.queryByTestId('preferences-nav-unlock-admin')).toBeNull()
-    expect(screen.queryByText('ADMINISTRATION')).toBeNull()
+    expect(screen.queryByText('Administration')).toBeNull()
     expect(listSettings).not.toHaveBeenCalled()
   })
 
@@ -1564,7 +1564,7 @@ describe('PreferencesDialog developer tools navigation', () => {
 
     setPreferencesOpen(true)
     const preferencesItem = screen.getByRole('tab', { name: 'Developer tools' })
-    const menuItem = screen.getByRole('menuitem', { name: 'Developer tools...' })
+    const menuItem = screen.getByRole('menuitem', { name: 'Developer Tools…' })
     await settle()
     expect(inspectMachines).toHaveBeenCalledOnce()
     expect(screen.queryByTestId('devtools-attention')).toBeNull()

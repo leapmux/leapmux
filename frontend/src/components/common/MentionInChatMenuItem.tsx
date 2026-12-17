@@ -7,7 +7,7 @@ import { Icon } from './Icon'
 import { selectionActionTitle } from './selectionDestination'
 import { Tooltip } from './Tooltip'
 
-const LABEL = 'Mention in chat'
+const LABEL = 'Mention in Chat'
 
 export function MentionInChatMenuItem(props: {
   text: (destination: SelectionDestination) => string

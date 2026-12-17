@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { touchScrollContain } from '~/styles/popover.css'
 import { clippedText, menuItemDetail, overlineProperties } from '~/styles/shared.css'
@@ -8,6 +8,13 @@ export const checkIcon = style({
   color: 'var(--primary)',
   flexShrink: 0,
 })
+
+globalStyle(
+  `[role^="menuitem"]:is(:hover, :focus, [data-highlighted="true"]):not(:disabled, [aria-disabled="true"]) .${checkIcon}`,
+  {
+    color: 'var(--primary-foreground)',
+  },
+)
 
 export const checkboxInput = style({
   width: '14px',
@@ -23,6 +30,14 @@ export const itemTag = style({
   color: 'var(--muted-foreground)',
   flexShrink: 0,
 })
+
+globalStyle(
+  `[role^="menuitem"]:is(:hover, :focus, [data-highlighted="true"]):not(:disabled, [aria-disabled="true"]) .${itemTag}`,
+  {
+    color: 'var(--primary-foreground)',
+    opacity: 0.82,
+  },
+)
 
 export const itemRight = style({
   display: 'inline-flex',
@@ -63,7 +78,8 @@ export const menuSearchInput = style({
   'height': '28px',
   'padding': '0 var(--space-2)',
   'margin': 0,
-  'fontSize': 'var(--text-7)',
+  'fontSize': 'var(--text-chrome)',
+  'letterSpacing': 'var(--tracking-chrome)',
   'fontFamily': 'var(--font-sans)',
   'borderRadius': 'var(--radius-medium)',
   'border': '1px solid var(--border)',
@@ -90,30 +106,32 @@ export const menuList = style([
   {
     display: 'flex',
     flexDirection: 'column',
+    gap: '1px',
     flex: '1 1 auto',
     minHeight: 0,
     overflow: 'auto',
     touchAction: 'pan-y',
-    padding: 'var(--space-1) 0',
+    padding: 'var(--overlay-inset)',
   },
 ])
 
 export const menuDivider = style({
   height: '1px',
-  backgroundColor: 'var(--border)',
-  margin: 'var(--space-1) 0',
+  backgroundColor: 'var(--overlay-border)',
+  margin: 'var(--space-1) var(--space-2)',
   flexShrink: 0,
 })
 
 export const menuEmpty = style({
   padding: 'var(--space-3)',
-  fontSize: 'var(--text-7)',
+  fontSize: 'var(--text-chrome)',
+  letterSpacing: 'var(--tracking-chrome)',
   color: 'var(--muted-foreground)',
   textAlign: 'center',
 })
 
 export const menuFooter = style({
-  borderTop: '1px solid var(--border)',
-  padding: 'var(--space-1) 0',
+  borderTop: '1px solid var(--overlay-border)',
+  padding: 'var(--overlay-inset)',
   flexShrink: 0,
 })

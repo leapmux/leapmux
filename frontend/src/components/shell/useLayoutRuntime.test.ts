@@ -805,4 +805,67 @@ describe('useLayoutRuntime', () => {
       dispose()
     })
   })
+
+  it('applies committed submitConfirmed CloseTabs to layoutState before UserSyncDelta arrives', async () => {
+    await createRoot(async (dispose) => {
+      const executeLayoutCommands = vi.fn(async (req: ExecuteLayoutCommandsRequest) => create(ExecuteLayoutCommandsResponseSchema, {
+        rev: 2n,
+        ackedClientSeq: req.commands[0]!.clientSeq,
+        results: [
+          create(LayoutCommandResultSchema, {
+            clientSeq: req.commands[0]!.clientSeq,
+            idempotencyKey: req.commands[0]!.idempotencyKey,
+            outcome: {
+              case: 'committed',
+              value: create(LayoutCommandCommittedSchema, { rev: 2n }),
+            },
+          }),
+        ],
+      }))
+      const client = { executeLayoutCommands } as never
+      const unloadClient = { executeLayoutCommands } as never
+      const [account] = createSignal<StorageAccount | null>(ACCOUNT)
+      const runtime = useLayoutRuntime({
+        storageAccount: account,
+        onAccountEnd: () => () => {},
+        getWorkspaceId: () => 'ws-1',
+        client,
+        unloadClient,
+      })
+
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 1n,
+        layout: makeSnapshot({
+          rev: 1n,
+          tabs: [
+            { tabId: 'term-1', tabType: TabType.TERMINAL, tileId: 'root-1' },
+          ],
+        }),
+      }))
+      await flushMicrotasks()
+      expect(runtime.layoutState()?.tabs['term-1']).toBeDefined()
+
+      const bridge = getLayoutBridge()!
+      const closeCmd = create(LayoutCommandSchema, {
+        kind: {
+          case: 'closeTabs',
+          value: create(CloseTabsCommandSchema, {
+            tabs: [
+              create(TabIdentSchema, { tabType: TabType.TERMINAL, tabId: 'term-1' }),
+            ],
+          }),
+        },
+      })
+      const outcome = await bridge.submitConfirmed(closeCmd)
+      expect(outcome.kind).toBe('committed')
+      // The tab must already be absent from confirmed and speculative layout
+      // state so follow-up cleanup (e.g. removing an emptied floating window)
+      // does not race against the trailing WebSocket UserSyncDelta.
+      expect(runtime.layoutState()?.tabs['term-1']).toBeUndefined()
+      expect(runtime.confirmedLayoutState()?.tabs['term-1']).toBeUndefined()
+
+      dispose()
+    })
+  })
 })

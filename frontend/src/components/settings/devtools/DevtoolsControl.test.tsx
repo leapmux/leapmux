@@ -1605,7 +1605,7 @@ describe('DevtoolsControl', () => {
     const restore = screen.getByRole('alert')
     expect(within(restore).getByText('Copy the file')).toBeInTheDocument()
     expect(within(restore).getByRole('button', { name: 'Copy backup path' })).toBeInTheDocument()
-    expect(within(restore).getByRole('button', { name: 'Copy path' })).toBeInTheDocument()
+    expect(within(restore).getByRole('button', { name: 'Copy Path' })).toBeInTheDocument()
   })
 
   it.each(['partial result', 'focus moved', 'fleet result'])('restores focus only for the initiating Fix that disappeared (%s)', async (scenario) => {

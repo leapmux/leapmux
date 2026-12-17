@@ -118,9 +118,9 @@ test('creates a workspace with no Workers and shares the pin without publishing 
         await expect(tabById(peer, agent)).toBeVisible()
         holdMembership = true
         try {
-          await clickBranchMenuItem(page, branchGroupRow(page), 'Pin checkout')
+          await clickBranchMenuItem(page, branchGroupRow(page), 'Pin Checkout')
           await expect(branchGroupRow(page).getByLabel('Pinned')).toBeVisible()
-          await clickBranchMenuItem(peer, branchGroupRow(peer), 'Pin checkout')
+          await clickBranchMenuItem(peer, branchGroupRow(peer), 'Pin Checkout')
           await expect(branchGroupRow(peer).getByLabel('Pinned')).toBeVisible()
         }
         finally {
@@ -152,7 +152,7 @@ test('creates a workspace with no Workers and shares the pin without publishing 
         try {
           await workspaceRowTitle(peer, otherId).click()
           expect(await activeWorkspaceId(peer)).toBe(otherId)
-          await clickBranchMenuItem(peer, pinnedRow, 'Inspect changes')
+          await clickBranchMenuItem(peer, pinnedRow, 'Inspect Changes')
           await expect.poll(() => activeWorkspaceId(peer)).toBe(workspaceId)
           await expect(peer.locator('[data-working-dir]').first()).toHaveAttribute('data-working-dir', repo)
           await expect(pinnedRow.getByTestId('git-diff-stats')).toHaveText('+1')
@@ -165,7 +165,7 @@ test('creates a workspace with no Workers and shares the pin without publishing 
         await page.reload()
         const unavailable = page.getByTestId('tab-tree-unavailable-pin').filter({ visible: true })
         await expect(unavailable).toHaveText([/Replaced/, /Replaced/])
-        await expect(unavailable.getByRole('button', { name: 'New tab here' })).toHaveCount(0)
+        await expect(unavailable.getByRole('button', { name: 'New Tab Here' })).toHaveCount(0)
         for (const remaining of [1, 0]) {
           const row = unavailable.first()
           await row.hover()
@@ -189,7 +189,7 @@ processTest('retains a last-known checkout while offline and resolves its new br
   const repo = createGitRepo(server.dataDir, 'offline-pin')
   const { workspaceId, agentIds } = await showWorkspaceWithAgents(page, server, 'Offline location', { workingDir: repo })
   try {
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Pin checkout')
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Pin Checkout')
     await expect(branchGroupRow(page).getByLabel('Pinned')).toBeVisible()
     await tabById(page, agentIds[0]!).getByTestId('tab-close').click()
     await expect(page.getByTestId('tab')).toHaveCount(0)
@@ -200,7 +200,7 @@ processTest('retains a last-known checkout while offline and resolves its new br
     await expect(branchGroupRow(page)).toContainText('main')
     await expect(branchGroupRow(page)).not.toContainText('Worker offline')
     await expect(page.getByTestId('tab-tree-unavailable-pin').filter({ visible: true })).toHaveCount(0)
-    await expect(branchGroupRow(page).getByRole('button', { name: 'New tab here' })).toHaveCount(0)
+    await expect(branchGroupRow(page).getByRole('button', { name: 'New Tab Here' })).toHaveCount(0)
     git(repo, ['switch', '-c', 'reconnected'])
     await restartWorker(server)
     await expect(branchGroupRow(page)).toContainText('reconnected')

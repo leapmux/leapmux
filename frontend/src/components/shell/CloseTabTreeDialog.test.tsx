@@ -168,7 +168,7 @@ describe('CloseTabTreeDialog', () => {
     const notes = (text: string) => group.getAllByText(text).filter(element => element.tagName === 'P')
     // The refused option also carries the reason as its tooltip description.
     expect(notes('Could not verify the linked checkout.')).toHaveLength(1)
-    expect(group.getByRole('radio', { name: 'Delete worktree' })).toHaveAttribute('aria-disabled', 'true')
+    expect(group.getByRole('radio', { name: 'Delete Worktree' })).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('adds the removal refusal when it differs from the verification error', () => {
@@ -225,7 +225,7 @@ describe('CloseTabTreeDialog', () => {
     expect(group.getAllByText('linked')).toHaveLength(1)
     expect(group.getAllByText('/linked')).toHaveLength(1)
     expect(group.queryByTestId('working-tree-rows')).toBeNull()
-    expect(group.getByRole('radio', { name: 'Delete worktree' })).toBeEnabled()
+    expect(group.getByRole('radio', { name: 'Delete Worktree' })).toBeEnabled()
   })
 
   it('shows an unverified regular checkout diagnostic within its review row', () => {
@@ -303,8 +303,8 @@ describe('CloseTabTreeDialog', () => {
     expect(within(dialog).getByRole('region', { name: 'Activity for Busy child' })).toBeVisible()
     expect(within(dialog).getByText('The Worker could not inspect terminal activity.')).toBeVisible()
     expect(within(dialog).getByText('Keep files')).toBeVisible()
-    fireEvent.click(within(changed()).getByRole('radio', { name: 'Delete worktree' }))
-    fireEvent.click(within(keep()).getByRole('radio', { name: 'Delete worktree' }))
+    fireEvent.click(within(changed()).getByRole('radio', { name: 'Delete Worktree' }))
+    fireEvent.click(within(keep()).getByRole('radio', { name: 'Delete Worktree' }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Push reviewed commits…' }))
     expect(within(dialog).getByText(/abcdef1234/)).toBeVisible()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Push commit' }))
@@ -322,7 +322,7 @@ describe('CloseTabTreeDialog', () => {
     reply.resolve('The remote update could not be confirmed.')
     await waitFor(() => expect(within(dialog).getByText('The remote update could not be confirmed.')).toBeVisible())
     expect(within(changed()).getByRole('radio', { name: 'Keep worktree' })).toHaveAttribute('aria-checked', 'true')
-    expect(within(keep()).getByRole('radio', { name: 'Delete worktree' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(keep()).getByRole('radio', { name: 'Delete Worktree' })).toHaveAttribute('aria-checked', 'true')
     expect(within(dialog).getByRole('button', { name: 'Close 1 tab and delete 1 worktree' })).toBeEnabled()
   })
 
@@ -403,7 +403,7 @@ describe('CloseTabTreeDialog', () => {
     expect(forceRadio).toBeEnabled()
 
     const lockedGroup = within(screen.getByRole('group', { name: 'locked' }))
-    expect(lockedGroup.getByRole('radio', { name: 'Delete worktree' })).toHaveAttribute('aria-disabled', 'true')
+    expect(lockedGroup.getByRole('radio', { name: 'Delete Worktree' })).toHaveAttribute('aria-disabled', 'true')
     const lockedAlert = lockedGroup.getByRole('alert')
     expect(lockedAlert).toHaveAttribute('data-variant', 'danger')
     expect(lockedAlert).toHaveTextContent('This worktree is locked.')

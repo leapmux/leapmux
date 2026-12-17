@@ -95,7 +95,7 @@ test.describe('Workspace Context Menu', () => {
     await expect(branchRow).toBeVisible()
     await branchRow.hover()
 
-    const plusButton = branchRow.getByRole('button', { name: 'New tab here' })
+    const plusButton = branchRow.getByRole('button', { name: 'New Tab Here' })
     const menuButton = branchRow.locator('[data-dropdown-trigger]')
     await expect(plusButton).toHaveCSS('width', '24px')
     await expect(plusButton).toHaveCSS('height', '24px')
@@ -173,19 +173,19 @@ test.describe('Workspace Context Menu', () => {
     await expect(menu.getByText('Repositories', { exact: true })).toHaveCount(0)
 
     // The start items name the repository, which is today's label unchanged.
-    await expect(menu.getByRole('menuitem', { name: /^New agent in .+\.\.\.$/ })).toBeVisible()
-    await expect(menu.getByRole('menuitem', { name: /^New terminal in .+\.\.\.$/ })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: /^New Agent in .+…$/ })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: /^New Terminal in .+…$/ })).toBeVisible()
     // ...so the no-target pair, which means "follow the current tab context",
     // must not also appear. A workspace that HAS a repository never falls back
     // to it: that would start an agent on a machine the user never picked.
-    await expect(menu.getByRole('menuitem', { name: 'New agent...', exact: true })).toHaveCount(0)
-    await expect(menu.getByRole('menuitem', { name: 'New terminal...', exact: true })).toHaveCount(0)
+    await expect(menu.getByRole('menuitem', { name: 'New Agent…', exact: true })).toHaveCount(0)
+    await expect(menu.getByRole('menuitem', { name: 'New Terminal…', exact: true })).toHaveCount(0)
 
     // The shared repository block, the same one the branch and repository rows
     // render.
     await expect(menu.getByText('Repository', { exact: true })).toBeVisible()
-    await expect(menu.getByRole('menuitem', { name: 'Copy repository path', exact: true })).toBeVisible()
-    await expect(menu.getByRole('menuitem', { name: 'Reveal in file manager', exact: true })).toHaveCount(0)
+    await expect(menu.getByRole('menuitem', { name: 'Copy Repository Path', exact: true })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'Reveal in File Manager', exact: true })).toHaveCount(0)
 
     // Everything below the repository block is untouched by the restructure.
     await expect(menu.getByRole('menuitem', { name: 'Rename', exact: true })).toBeVisible()
@@ -213,11 +213,11 @@ test.describe('Workspace Context Menu', () => {
     // which is what made this row necessary.
     await expect(workspaceRow(page, authenticatedWorkspace.workspaceId)).toBeVisible()
     await expect(workspaceRow(page, emptyId)).toBeVisible()
-    await openWorkspaceRowMenu(page, emptyId, 'New agent...')
+    await openWorkspaceRowMenu(page, emptyId, 'New Agent…')
 
     const menu = page.locator('menu[popover]:visible')
-    await expect(menu.getByRole('menuitem', { name: 'New agent...', exact: true })).toBeVisible()
-    await expect(menu.getByRole('menuitem', { name: 'New terminal...', exact: true })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'New Agent…', exact: true })).toBeVisible()
+    await expect(menu.getByRole('menuitem', { name: 'New Terminal…', exact: true })).toBeVisible()
     await expect(menu.getByText('Repository', { exact: true })).toHaveCount(0)
     await expect(menu.getByText('Repositories', { exact: true })).toHaveCount(0)
   })
@@ -347,7 +347,7 @@ test.describe('Workspace Context Menu', () => {
       // On place rows (`~`), the three-dot button hides on mobile while + stays visible in-flow.
       const placeRow = directoryGroupRow(page)
       await expect(placeRow).toBeVisible()
-      const placePlus = placeRow.getByRole('button', { name: 'New tab here' })
+      const placePlus = placeRow.getByRole('button', { name: 'New Tab Here' })
       await expect(placeRow.locator('[data-dropdown-trigger]')).toBeHidden()
       await expect(placePlus).toBeVisible()
       await expect(placePlus).toHaveCSS('width', '24px')
@@ -400,7 +400,7 @@ test.describe('Workspace Context Menu', () => {
       const activeDirRow = drawer.getByTestId(`workspace-children-${authenticatedWorkspace.workspaceId}`)
         .locator('[data-testid="tab-tree-directory-group"]:visible')
         .first()
-      const dirPlus = activeDirRow.getByRole('button', { name: 'New tab here' })
+      const dirPlus = activeDirRow.getByRole('button', { name: 'New Tab Here' })
       await expect(dirPlus).toBeInViewport()
       const dirPlusBox = await stableBox(dirPlus)
       await touchTap(page, { x: dirPlusBox.x + dirPlusBox.width / 2, y: dirPlusBox.y + dirPlusBox.height / 2 })
@@ -423,7 +423,7 @@ test.describe('Workspace Context Menu', () => {
       await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
       await expect(drawer).toBeInViewport()
       const branchRow = branchGroupRow(drawer)
-      const branchPlus = branchRow.getByRole('button', { name: 'New tab here' })
+      const branchPlus = branchRow.getByRole('button', { name: 'New Tab Here' })
       await expect(branchPlus).toBeInViewport()
       const branchPlusBox = await stableBox(branchPlus)
       await touchTap(page, { x: branchPlusBox.x + branchPlusBox.width / 2, y: branchPlusBox.y + branchPlusBox.height / 2 })
@@ -439,7 +439,7 @@ test.describe('Workspace Context Menu', () => {
       const inactiveDirRow = drawer.getByTestId(`workspace-children-${authenticatedWorkspace.workspaceId}`)
         .locator('[data-testid="tab-tree-directory-group"]:visible')
         .first()
-      const inactiveDirPlus = inactiveDirRow.getByRole('button', { name: 'New tab here' })
+      const inactiveDirPlus = inactiveDirRow.getByRole('button', { name: 'New Tab Here' })
       await expect(inactiveDirPlus).toBeInViewport()
       const inactiveDirPlusBox = await stableBox(inactiveDirPlus)
       await touchTap(page, { x: inactiveDirPlusBox.x + inactiveDirPlusBox.width / 2, y: inactiveDirPlusBox.y + inactiveDirPlusBox.height / 2 })

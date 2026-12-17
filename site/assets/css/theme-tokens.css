@@ -153,9 +153,20 @@
 {{- end }}
   --lm-radius-small: {{ $dt.radii.small }};
   --lm-radius-medium: {{ $dt.radii.medium }};
+  --lm-radius-pill: {{ $dt.radii.pill }};
   --lm-radius-large: {{ $dt.radii.large }};
+  --lm-radius-overlay: {{ $dt.radii.overlay }};
   --lm-radius-showcase: {{ $dt.radii.showcase }};
   --lm-radius-full: {{ $dt.radii.full }};
+  --lm-font-smoothing: {{ $dt.typography.fontSmoothing }};
+  --lm-text-chrome: {{ $dt.typography.chromeSize }};
+  --lm-text-section-header: {{ $dt.typography.sectionHeaderSize }};
+  --lm-tracking-chrome: {{ $dt.typography.tracking.chrome }};
+  --lm-overlay-backdrop: blur({{ $dt.overlay.blurPx }}px) saturate({{ $dt.overlay.saturatePercent }}%);
+  --lm-overlay-surface: color-mix(in oklab, var(--lm-theme-background) {{ $dt.overlay.surfaceOpacityPercent.light }}%, transparent);
+  --lm-overlay-border: rgb(from var(--lm-theme-foreground) r g b / {{ $dt.overlay.borderAlpha.light }});
+  --lm-overlay-sheen: inset 0 0.5px 0 rgb(255 255 255 / {{ $dt.overlay.sheenAlpha.light }});
+  --lm-overlay-shadow: var(--lm-shadow-medium), var(--lm-overlay-sheen);
   --lm-duration-fast: {{ $dt.motion.fastMs }}ms;
   --lm-duration-overlay: {{ $dt.motion.overlayMs }}ms;
   --lm-duration-drawer: {{ $dt.motion.drawerMs }}ms;
@@ -197,4 +208,8 @@
   --lm-shadow-medium: {{ $dt.shadows.dark.medium }};
   --lm-shadow-large: {{ $dt.shadows.dark.large }};
   --lm-scrim: {{ $dt.scrim.dark }};
+  --lm-overlay-surface: color-mix(in oklab, var(--lm-theme-card) {{ $dt.overlay.surfaceOpacityPercent.dark }}%, transparent);
+  --lm-overlay-border: rgb(255 255 255 / {{ $dt.overlay.borderAlpha.dark }});
+  --lm-overlay-sheen: inset 0 0.5px 0 rgb(255 255 255 / {{ $dt.overlay.sheenAlpha.dark }});
+  --lm-overlay-shadow: var(--lm-shadow-medium), var(--lm-overlay-sheen);
 }

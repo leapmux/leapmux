@@ -260,7 +260,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
               data-testid="worker-menu-devtools"
               onClick={() => worker().onDevtools?.()}
             >
-              Developer tools…
+              Developer Tools…
             </button>
           </>
         )}
@@ -311,7 +311,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
                 disabled={sshBlocked()}
                 onClick={() => props.sshActions?.onUpdateWorker?.(host())}
               >
-                Update &amp; restart Worker…
+                Update &amp; Restart Worker…
               </button>
             </Show>
             <Show when={isSshActive()}>
@@ -330,7 +330,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
               data-testid="worker-menu-edit-ssh"
               onClick={() => props.sshActions?.onEdit(host())}
             >
-              Edit SSH host...
+              Edit SSH Host…
             </button>
             <Show when={canManagePassword() && props.sshActions?.onForgetPassword}>
               <button
@@ -338,7 +338,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
                 data-testid="worker-menu-forget-ssh-password"
                 onClick={() => props.sshActions?.onForgetPassword?.(host())}
               >
-                Forget saved password
+                Forget Saved Password
               </button>
             </Show>
           </>
@@ -352,12 +352,12 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
             </Show>
             <Show when={worker().online}>
               <button role="menuitem" onClick={() => worker().onAddTunnel()}>
-                Add tunnel...
+                Add Tunnel…
               </button>
             </Show>
             <Show when={worker().hasTunnels}>
               <button role="menuitem" class={dangerMenuItem} onClick={() => worker().onDeleteAllTunnels()}>
-                Delete all desktop tunnels...
+                Delete All Desktop Tunnels…
               </button>
             </Show>
           </>
@@ -371,7 +371,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
               <hr />
             </Show>
             <button role="menuitem" class={dangerMenuItem} onClick={() => props.worker?.onDeregister()}>
-              Deregister...
+              Deregister…
             </button>
           </Show>
         )}
@@ -385,7 +385,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
               data-testid="worker-menu-remove-ssh"
               onClick={() => props.sshActions?.onRemove(host())}
             >
-              Remove SSH host...
+              Remove SSH Host…
             </button>
           </>
         )}

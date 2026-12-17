@@ -216,6 +216,11 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     lane: 'layout',
     initialState: null,
     reducer: applyLayoutCommand,
+    // Advance the authoritative baseline immediately on HTTP commit (for
+    // entries not yet acked by a trailing WebSocket UserSyncDelta) so
+    // submitConfirmed callers such as CloseTabs see the updated state without
+    // racing against the push stream.
+    applyCommittedValue: (prev, cmd) => applyLayoutCommand(prev, cmd),
     classifyError: classifySyncRpcError,
     enqueueUnknownRetries: 1,
     send: async (entries, sendOpts) => {

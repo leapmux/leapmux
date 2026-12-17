@@ -222,13 +222,13 @@ describe('ComposerPlusMenu structure freeze', () => {
     })
 
     await fireEvent.click(screen.getByTestId('composer-plus-trigger'))
-    expect(screen.getByRole('menuitem', { name: /Delete branch/, hidden: true })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /Delete Branch/, hidden: true })).toBeInTheDocument()
 
     setIsWorktree(true)
     await Promise.resolve()
 
-    expect(screen.getByRole('menuitem', { name: /Delete branch/, hidden: true })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: /Delete worktree/, hidden: true })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: /Delete Branch/, hidden: true })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /Delete Worktree/, hidden: true })).toBeNull()
     // The glyph is part of the same identity, so it holds still too.
     expect(screen.getByTestId('composer-plus-branch').querySelector('[data-testid="branch-icon"]'))
       .not
@@ -255,7 +255,7 @@ describe('ComposerPlusMenu structure freeze', () => {
     await fireEvent.click(screen.getByTestId('composer-plus-trigger'))
     await Promise.resolve()
 
-    expect(screen.getByRole('menuitem', { name: /Delete worktree/, hidden: true })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /Delete Worktree/, hidden: true })).toBeInTheDocument()
   })
 
   // ...and the freeze is released on close, so the next open is current.
@@ -744,7 +744,7 @@ describe('ComposerPlusMenu', () => {
     const { branchActions } = renderMenu({ branchName: 'main' })
 
     expect(screen.getByTestId('composer-plus-branch')).toHaveTextContent('main')
-    await fireEvent.click(screen.getByRole('menuitem', { name: /Switch to branch/, hidden: true }))
+    await fireEvent.click(screen.getByRole('menuitem', { name: /Switch to Branch/, hidden: true }))
     expect(branchActions.onChangeBranch).toHaveBeenCalledTimes(1)
   })
 
@@ -753,7 +753,7 @@ describe('ComposerPlusMenu', () => {
   it('carries the new-tab sections too', async () => {
     const { branchActions } = renderMenu({ branchName: 'main' })
 
-    await fireEvent.click(screen.getByRole('menuitem', { name: /New agent\.\.\./, hidden: true }))
+    await fireEvent.click(screen.getByRole('menuitem', { name: /New Agent…/, hidden: true }))
     expect(branchActions.onNewAgentAdvanced).toHaveBeenCalledTimes(1)
   })
 
@@ -824,12 +824,12 @@ describe('ComposerPlusMenu', () => {
     // lazily on hover and so is not assertable here. The contract this test
     // specifies is the items.
     for (const name of [
-      /Switch to branch/,
-      /Create new branch/,
-      /Create new worktree/,
-      /Delete branch/,
-      /New agent\.\.\./,
-      /New terminal\.\.\./,
+      /Switch to Branch/,
+      /Create New Branch/,
+      /Create New Worktree/,
+      /Delete Branch/,
+      /New Agent…/,
+      /New Terminal…/,
     ])
       expect(screen.getByRole('menuitem', { name, hidden: true })).toBeDisabled()
     expect(branchActions.onChangeBranch).not.toHaveBeenCalled()
@@ -851,8 +851,8 @@ describe('ComposerPlusMenu', () => {
 
       const trigger = screen.getByTestId('composer-plus-branch')
       expect(trigger.querySelector('[data-testid="worktree-icon"]')).not.toBeNull()
-      expect(screen.getByRole('menuitem', { name: /Delete worktree/, hidden: true })).toBeInTheDocument()
-      expect(screen.queryByRole('menuitem', { name: /Delete branch/, hidden: true })).toBeNull()
+      expect(screen.getByRole('menuitem', { name: /Delete Worktree/, hidden: true })).toBeInTheDocument()
+      expect(screen.queryByRole('menuitem', { name: /Delete Branch/, hidden: true })).toBeNull()
     })
 
     it('marks a main-repo checkout with the branch glyph', () => {
@@ -860,7 +860,7 @@ describe('ComposerPlusMenu', () => {
 
       const trigger = screen.getByTestId('composer-plus-branch')
       expect(trigger.querySelector('[data-testid="branch-icon"]')).not.toBeNull()
-      expect(screen.getByRole('menuitem', { name: /Delete branch/, hidden: true })).toBeInTheDocument()
+      expect(screen.getByRole('menuitem', { name: /Delete Branch/, hidden: true })).toBeInTheDocument()
     })
 
     it('states the kind, the directory and the diff stats on hover', () => {

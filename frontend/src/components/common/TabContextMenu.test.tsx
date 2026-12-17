@@ -62,12 +62,12 @@ describe('TabContextMenu', () => {
     render(() => (
       <TabContextMenu
         onClose={() => {}}
-        pop={{ label: 'Pop out to floating window', onClick }}
+        pop={{ label: 'Pop Out to Floating Window', onClick }}
       />
     ))
 
     const item = screen.getByTestId('tab-menu-pop')
-    expect(item).toHaveTextContent('Pop out to floating window')
+    expect(item).toHaveTextContent('Pop Out to Floating Window')
 
     fireEvent.click(item)
     expect(onClick).toHaveBeenCalledTimes(1)
@@ -143,7 +143,7 @@ describe('TabContextMenu', () => {
     setOpenCb(() => secondOpen)
     setJumpCb(() => secondJump)
 
-    fireEvent.click(screen.getByText('New child tab…'))
+    fireEvent.click(screen.getByText('New Child Tab…'))
     fireEvent.click(screen.getByTestId('tab-menu-jump-source-agent'))
 
     expect(firstOpen).not.toHaveBeenCalled()

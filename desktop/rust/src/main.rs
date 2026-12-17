@@ -2988,7 +2988,7 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let show_about = MenuItem::with_id(
         app,
         SHOW_ABOUT_MENU_ID,
-        "About LeapMux Desktop...",
+        "About LeapMux Desktop…",
         true,
         None::<&str>,
     )?;
@@ -2996,7 +2996,7 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let show_preferences = MenuItem::with_id(
         app,
         SHOW_PREFERENCES_MENU_ID,
-        "Preferences...",
+        "Preferences…",
         true,
         None::<&str>,
     )?;
@@ -3004,7 +3004,7 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let show_developer_tools = MenuItem::with_id(
         app,
         SHOW_DEVELOPER_TOOLS_MENU_ID,
-        "Developer tools…",
+        "Developer Tools…",
         true,
         None::<&str>,
     )?;

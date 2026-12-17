@@ -364,7 +364,7 @@ describe('FileActionsMenu — common items', () => {
     renderMenu({ allowMention: true, selectionCheckout: '/repo' }, resolve)
     openMenu()
 
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Mention in chat' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Mention in Chat' }))
 
     expect(resolve).toHaveBeenCalledWith({ workerId: 'w1', workingDir: '/repo/src', gitToplevel: '/repo' })
     expect(formatSourcePath).toHaveBeenCalledExactlyOnceWith('/repo/src/file.ts')

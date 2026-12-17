@@ -174,7 +174,7 @@ test('opens a one-folder worktree on the explicitly selected Worker', async ({ p
     await expect(form.getByTestId('worker-select-menu-trigger')).toContainText(workerName)
     await expectPrimaryDirectory(form, realpathSync(other.server.agentEnv.HOME!))
     await setWorkingDir(page, repo)
-    await chooseGitMode(page, 'Create new worktree')
+    await chooseGitMode(page, 'Create New Worktree')
     const branch = 'override-worktree'
     await form.getByPlaceholder('feature-branch').fill(branch)
     await form.getByTestId('launch-agent').click()
@@ -211,7 +211,7 @@ test('switching drafts clears inspection of another checkout', async ({ page, se
   await page.reload()
   await waitForWorkspaceReady(page)
   const row = branchGroupRow(page)
-  await clickBranchMenuItem(page, row, 'Pin checkout')
+  await clickBranchMenuItem(page, row, 'Pin Checkout')
   await expect(row.getByLabel('Pinned')).toBeVisible()
   await page.keyboard.press('Escape')
 
@@ -230,7 +230,7 @@ test('switching drafts clears inspection of another checkout', async ({ page, se
   await setWorkingDir(page, other)
 
   await firstDraft.and(page.locator(`[data-draft-id="${cssAttributeValue(firstId!)}"]`)).getByRole('tab').click()
-  await clickBranchMenuItem(page, row, 'Inspect changes')
+  await clickBranchMenuItem(page, row, 'Inspect Changes')
   await expect(page.locator('[data-working-dir]:visible').first()).toHaveAttribute('data-working-dir', repo)
   await secondDraft.getByRole('tab').click()
   await expect(page.locator('[data-working-dir]:visible').first()).toHaveAttribute('data-working-dir', other)

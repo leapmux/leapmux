@@ -256,12 +256,12 @@ describe('WorkerSectionContent', () => {
 
     it('shows for a worker that the list reports offline', () => {
       openMenuOf(create(WorkerSchema, { id: 'w1', autoRegistered: true, online: false }))
-      expect(screen.getByText('Deregister...')).toBeInTheDocument()
+      expect(screen.getByText('Deregister…')).toBeInTheDocument()
     })
 
     it('stays hidden for a worker that the list reports online', () => {
       openMenuOf(create(WorkerSchema, { id: 'w1', autoRegistered: true, online: true }))
-      expect(screen.queryByText('Deregister...')).not.toBeInTheDocument()
+      expect(screen.queryByText('Deregister…')).not.toBeInTheDocument()
     })
   })
 
@@ -892,7 +892,7 @@ describe('WorkerSectionContent delete confirmation', () => {
     await store.refresh(authState.scope!())
     const { container } = renderSection({ store })
     container.querySelector<HTMLElement>(`.${actionSlot} button`)!.click()
-    fireEvent.click(screen.getByText('Delete all desktop tunnels...'))
+    fireEvent.click(screen.getByText('Delete All Desktop Tunnels…'))
     const outgoingConfirm = screen.getByTestId('confirm-delete-all-tunnels')
     fireEvent.click(outgoingConfirm)
 
@@ -915,7 +915,7 @@ describe('WorkerSectionContent delete confirmation', () => {
       removeAllForWorker,
     })
     container.querySelector<HTMLElement>(`.${actionSlot} button`)!.click()
-    fireEvent.click(screen.getByText('Delete all desktop tunnels...'))
+    fireEvent.click(screen.getByText('Delete All Desktop Tunnels…'))
     const confirm = screen.getByTestId('confirm-delete-all-tunnels')
     fireEvent.click(confirm)
     fireEvent.click(confirm)
@@ -935,7 +935,7 @@ describe('WorkerSectionContent delete confirmation', () => {
       ],
     })
     container.querySelector<HTMLElement>(`.${actionSlot} button`)!.click()
-    fireEvent.click(screen.getByText('Delete all desktop tunnels...'))
+    fireEvent.click(screen.getByText('Delete All Desktop Tunnels…'))
 
     expect(screen.getByText('Delete all desktop tunnels')).toBeInTheDocument()
     expect(screen.getByText((_, element) => element?.tagName === 'P'
@@ -1205,7 +1205,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     const { menu, row, setGatewayOnline, setRefused, sshHostActions } = renderSshMenuRow(linked)
     const connect = within(menu).getByRole('menuitem', { name: 'Reconnect SSH' })
     const disconnect = within(menu).getByRole('menuitem', { name: 'Disconnect SSH' })
-    const edit = within(menu).getByRole('menuitem', { name: 'Edit SSH host...' })
+    const edit = within(menu).getByRole('menuitem', { name: 'Edit SSH Host…' })
     expect(connect).toBeEnabled()
     expect(disconnect).toBeEnabled()
 

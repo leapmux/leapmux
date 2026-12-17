@@ -174,6 +174,11 @@
   unicode-range: U+0020-007E, U+00A0-017E, U+0192, U+0E3F, U+2010-2016, U+2018-201E, U+2020-2021, U+2023-2027, U+2030-2034, U+2039-203A, U+203C-203F, U+2045-2049, U+204B, U+20A0-20B5, U+20B7-20B9;
 }
 
+/* Restore CoreText default font smoothing on macOS, matching the app. */
+body {
+  -webkit-font-smoothing: var(--lm-font-smoothing);
+}
+
 /* Hextra sets `body { background: var(--hx-color-white) }` and applies the dark
    page background via wrappers; pin the body in dark mode too so no warm-white
    shows at the page edges. */
@@ -407,14 +412,25 @@ article > main#content > div:first-child:not(.content) > div:last-child {
 }
 
 /*
-  Docs sidebar active item: sage accent fill + 2px teal start indicator.
+  Docs sidebar active item: inset pill fill (no one-side accent bar).
 */
 .hextra-sidebar-active-item,
 .dark .hextra-sidebar-active-item {
   background-color: var(--lm-theme-accent);
   color: var(--lm-theme-accent-foreground);
-  box-shadow: inset 2px 0 0 var(--lm-theme-primary);
-  border-radius: var(--lm-radius-medium);
+  box-shadow: none;
+  border-radius: var(--lm-radius-pill);
+}
+
+/* Frosted floating search results and page context menus. */
+.hextra-search-results,
+.hextra-page-context-menu [role="menu"] {
+  background-color: var(--lm-overlay-surface);
+  -webkit-backdrop-filter: var(--lm-overlay-backdrop);
+  backdrop-filter: var(--lm-overlay-backdrop);
+  border-color: var(--lm-overlay-border);
+  border-radius: var(--lm-radius-overlay);
+  box-shadow: var(--lm-overlay-shadow);
 }
 
 /*
@@ -799,9 +815,8 @@ article > main#content > div:first-child:not(.content) > div:last-child {
 */
 .lm-eyebrow {
   font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-weight: 600;
+  letter-spacing: 0em;
   color: var(--lm-theme-primary);
   margin-bottom: 0.375rem;
 }
@@ -817,10 +832,9 @@ article > main#content > div:first-child:not(.content) > div:last-child {
 /* The heading above the popular pages in the search dropdown. */
 .lm-search-popular-heading {
   padding: 0.5rem 0.75rem 0.25rem;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: var(--lm-text-section-header);
+  font-weight: 600;
+  letter-spacing: 0em;
   color: var(--lm-theme-muted-foreground);
 }
 

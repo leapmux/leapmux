@@ -40,7 +40,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
 })
 
 vi.mock('~/components/shell/UserMenuItems', () => ({
-  AppAboutMenuItem: () => <button role="menuitem">About LeapMux Desktop...</button>,
+  AppAboutMenuItem: () => <button role="menuitem">About LeapMux Desktop…</button>,
   UserMenuItems: () => <button role="menuitem">Profile...</button>,
 }))
 vi.mock('~/components/shell/UserMenuState', () => ({

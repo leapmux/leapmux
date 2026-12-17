@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
 
 const providerButtonSize = '24px'
 const providersPerRow = 10
@@ -51,6 +51,14 @@ export const shellDefault = style({
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
 })
+
+globalStyle(
+  `[role^="menuitem"]:is(:hover, :focus, [data-highlighted="true"]):not(:disabled, [aria-disabled="true"]) .${shellDefault}`,
+  {
+    color: 'var(--primary-foreground)',
+    opacity: 0.82,
+  },
+)
 
 /** The Browser item: its globe, then its label. */
 export const browserItem = style({

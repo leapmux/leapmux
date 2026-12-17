@@ -147,7 +147,7 @@ describe('WorkspaceContextMenu', () => {
     })
 
     // No repository resolved yet, so the menu shows the no-target shape.
-    expect(screen.getByTestId('workspace-new-agent').textContent).toBe('New agent...')
+    expect(screen.getByTestId('workspace-new-agent').textContent).toBe('New Agent…')
     expect(screen.queryByTestId('workspace-info-button')).not.toBeInTheDocument()
 
     openMenu()
@@ -155,7 +155,7 @@ describe('WorkspaceContextMenu', () => {
     // Now it has one, so the no-target items are gone and the repository's
     // own block replaces them.
     expect(screen.queryByTestId('workspace-new-agent')).not.toBeInTheDocument()
-    expect(itemsOf('workspace-context-menu')).toContain('Copy repository path')
+    expect(itemsOf('workspace-context-menu')).toContain('Copy Repository Path')
     expect(screen.getByTestId('workspace-info-button')).toBeInTheDocument()
   })
 
@@ -164,9 +164,9 @@ describe('WorkspaceContextMenu', () => {
     openMenu()
 
     expect(itemsOf('workspace-context-menu')).toEqual([
-      'New agent...',
-      'New terminal...',
-      'New browser...',
+      'New Agent…',
+      'New Terminal…',
+      'New Browser…',
       'Rename',
       'Move to',
       'Archive',
@@ -190,13 +190,13 @@ describe('WorkspaceContextMenu', () => {
     // The flat shape names the repository in the item, because nothing else on
     // screen does -- and that is the label this menu already carried.
     expect(itemsOf('workspace-context-menu')).toEqual([
-      'New agent in example.com/o/r...',
-      'New terminal in example.com/o/r...',
-      'New browser in example.com/o/r...',
-      'Copy repository URL',
-      'Copy repository path',
-      'Collapse all groups',
-      'Expand all groups',
+      'New Agent in example.com/o/r…',
+      'New Terminal in example.com/o/r…',
+      'New Browser in example.com/o/r…',
+      'Copy Repository URL',
+      'Copy Repository Path',
+      'Collapse All Groups',
+      'Expand All Groups',
       'Rename',
       'Move to',
       'Archive',
@@ -309,7 +309,7 @@ describe('WorkspaceContextMenu', () => {
       openMenu()
       fireEvent.click(screen.getByTestId('workspace-new-agent'))
 
-      expect(screen.getByTestId('workspace-new-agent').textContent).toBe('New agent...')
+      expect(screen.getByTestId('workspace-new-agent').textContent).toBe('New Agent…')
       expect(startActions.onNewAgentAt).toHaveBeenCalledWith({ workspaceId: 'ws-1', workerId: '', workingDir: '' })
     })
 
@@ -329,7 +329,7 @@ describe('WorkspaceContextMenu', () => {
 
       // No origin on this fixture, so the label falls back to the directory
       // name -- which is what `repoKeyAndLabel` does for a local-only clone.
-      fireEvent.click(screen.getByRole('menuitem', { name: 'New agent in leapmux...', hidden: true }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'New Agent in leapmux…', hidden: true }))
       expect(startActions.onNewAgentAt).toHaveBeenCalledWith({
         workspaceId: 'ws-1',
         workerId: 'w1',
@@ -353,9 +353,9 @@ describe('WorkspaceContextMenu', () => {
       expect(itemsOf('workspace-context-menu').toSorted())
         .toEqual([
           'Archive',
-          'Collapse all groups',
+          'Collapse All Groups',
           'Delete',
-          'Expand all groups',
+          'Expand All Groups',
           'Move to',
           'Rename',
           'alpha',
@@ -365,7 +365,7 @@ describe('WorkspaceContextMenu', () => {
       fireEvent.click(screen.getByTestId('workspace-repository-beta'))
       fireEvent.click(
         within(screen.getByTestId('workspace-repository-beta-popover'))
-          .getByRole('menuitem', { name: 'New terminal...', hidden: true }),
+          .getByRole('menuitem', { name: 'New Terminal…', hidden: true }),
       )
       expect(startActions.onNewTerminalAt).toHaveBeenCalledWith({
         workspaceId: 'ws-1',
@@ -392,11 +392,11 @@ describe('WorkspaceContextMenu', () => {
       fireEvent.click(screen.getByTestId('workspace-repository-example-com-o-a'))
 
       expect(itemsOf('workspace-repository-example-com-o-a-popover')).toEqual([
-        'New agent...',
-        'New terminal...',
-        'New browser...',
-        'Copy repository URL',
-        'Copy repository path',
+        'New Agent…',
+        'New Terminal…',
+        'New Browser…',
+        'Copy Repository URL',
+        'Copy Repository Path',
       ])
     })
 
@@ -421,13 +421,13 @@ describe('WorkspaceContextMenu', () => {
       })
       openMenu()
 
-      const newAgent = screen.getByRole('menuitem', { name: 'New agent in example.com/o/r...', hidden: true })
+      const newAgent = screen.getByRole('menuitem', { name: 'New Agent in example.com/o/r…', hidden: true })
       expect(newAgent).toBeDisabled()
       // The repository block stays usable: it copies text the browser already
       // holds, which needs no Worker at all. Read before the click below,
       // because a click on any item dismisses the whole menu.
-      expect(screen.getByRole('menuitem', { name: 'Copy repository path', hidden: true })).not.toBeDisabled()
-      expect(screen.getByRole('menuitem', { name: 'Copy repository URL', hidden: true })).not.toBeDisabled()
+      expect(screen.getByRole('menuitem', { name: 'Copy Repository Path', hidden: true })).not.toBeDisabled()
+      expect(screen.getByRole('menuitem', { name: 'Copy Repository URL', hidden: true })).not.toBeDisabled()
 
       fireEvent.click(newAgent)
       expect(startActions.onNewAgentAt).not.toHaveBeenCalled()
@@ -498,7 +498,7 @@ describe('WorkspaceContextMenu', () => {
       openMenu()
 
       const item = screen.getByTestId('workspace-new-agent') as HTMLButtonElement
-      expect(item.textContent).toBe('New agent...')
+      expect(item.textContent).toBe('New Agent…')
       expect(item).not.toBeDisabled()
       fireEvent.click(item)
       expect(startActions.onNewAgentAt).toHaveBeenCalledWith({
@@ -513,7 +513,7 @@ describe('WorkspaceContextMenu', () => {
       renderMenu({ startActions: emptyActions })
       openMenu()
       const emptyBrowser = screen.getByTestId('workspace-new-browser')
-      expect(emptyBrowser.textContent).toBe('New browser...')
+      expect(emptyBrowser.textContent).toBe('New Browser…')
       fireEvent.click(emptyBrowser)
       expect(emptyActions.onNewBrowserAt).toHaveBeenCalledWith({
         workspaceId: 'ws-1',
@@ -533,7 +533,7 @@ describe('WorkspaceContextMenu', () => {
       })
       openMenu()
       const repoBrowser = screen.getByTestId('workspace-repo-new-browser')
-      expect(repoBrowser.textContent).toBe('New browser in example.com/o/r...')
+      expect(repoBrowser.textContent).toBe('New Browser in example.com/o/r…')
       fireEvent.click(repoBrowser)
       expect(repoActions.onNewBrowserAt).toHaveBeenCalledWith({
         workspaceId: 'ws-1',
@@ -556,8 +556,8 @@ describe('WorkspaceContextMenu', () => {
       openMenu()
 
       const items = itemsOf('workspace-context-menu')
-      expect(items).not.toContain('Copy repository URL')
-      expect(items).toContain('Copy repository path')
+      expect(items).not.toContain('Copy Repository URL')
+      expect(items).toContain('Copy Repository Path')
     })
 
     // Reveal opens the LOCAL file manager, so a remote worker's absolute path
@@ -574,7 +574,7 @@ describe('WorkspaceContextMenu', () => {
         isLocalWorkerFn: () => false,
       })
       openMenu()
-      expect(itemsOf('workspace-context-menu')).not.toContain('Reveal in file manager')
+      expect(itemsOf('workspace-context-menu')).not.toContain('Reveal in File Manager')
 
       cleanup()
       renderMenu({
@@ -583,7 +583,7 @@ describe('WorkspaceContextMenu', () => {
         isLocalWorkerFn: () => true,
       })
       openMenu()
-      expect(itemsOf('workspace-context-menu')).toContain('Reveal in file manager')
+      expect(itemsOf('workspace-context-menu')).toContain('Reveal in File Manager')
     })
 
     it('copies the checkout path, not the origin URL, from Copy repository path', async () => {
@@ -596,7 +596,7 @@ describe('WorkspaceContextMenu', () => {
         isLocalWorkerFn: () => false,
       })
       openMenu()
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Copy repository path', hidden: true }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Copy Repository Path', hidden: true }))
 
       await vi.waitFor(() => expect(copyTextMock).toHaveBeenCalledWith('/home/me/leapmux'))
     })
@@ -617,11 +617,11 @@ describe('WorkspaceContextMenu', () => {
 
       // The read-only rows survive; the two that open a tab do not.
       const items = itemsOf('workspace-context-menu')
-      expect(items).toContain('Copy repository URL')
-      expect(items).toContain('Copy repository path')
-      expect(items).not.toContain('New agent...')
-      expect(items).not.toContain('New terminal...')
-      expect(items).not.toContain('New browser...')
+      expect(items).toContain('Copy Repository URL')
+      expect(items).toContain('Copy Repository Path')
+      expect(items).not.toContain('New Agent…')
+      expect(items).not.toContain('New Terminal…')
+      expect(items).not.toContain('New Browser…')
     })
   })
 

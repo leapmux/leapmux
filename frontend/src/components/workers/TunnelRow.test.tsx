@@ -18,7 +18,7 @@ function renderRow(testId?: string) {
     <TunnelRow
       icon={<span data-testid="tunnel-row-icon" />}
       label="127.0.0.1:3000 → [::1]:8080"
-      menuLabel="Stop..."
+      menuLabel="Stop…"
       onSelect={onSelect}
       {...(testId !== undefined
         ? { testId }
@@ -56,7 +56,7 @@ describe('TunnelRow', () => {
     const { onSelect, row } = renderRow()
 
     row.querySelector<HTMLElement>('button')!.click()
-    fireEvent.click(screen.getByText('Stop...'))
+    fireEvent.click(screen.getByText('Stop…'))
 
     expect(onSelect).toHaveBeenCalledOnce()
   })

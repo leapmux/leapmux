@@ -74,7 +74,7 @@ describe('open Shadow DOM selection helpers', () => {
       + '<div data-content>'
       + '<div data-line data-line-num="10"><span>const a = 1</span></div>'
       + '<div data-line data-line-num="11">\n</div>'
-      + '<div data-separator="line-info"><div data-separator-content><span>9 unmodified lines</span></div><div data-expand-button>Expand all</div></div>'
+      + '<div data-separator="line-info"><div data-separator-content><span>9 unmodified lines</span></div><div data-expand-button>Expand All</div></div>'
       + '<div data-line data-line-num="12"><span>const b = 2</span></div>'
       + '<div data-no-newline>No newline at end of file</div>'
       + '</div></code></pre>',

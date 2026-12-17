@@ -41,24 +41,25 @@ describe('SelectMenu styles', () => {
 
   it('raises the search input font size to 16px on narrow screens to prevent iOS Safari auto-zoom', () => {
     const block = extractStyleCallBlock(dropdownCssSource, 'menuSearchInput')
-    expect(block).toMatch(/['"]?fontSize['"]?:\s*'var\(--text-7\)'/)
+    expect(block).toMatch(/['"]?fontSize['"]?:\s*'var\(--text-chrome\)'/)
     expect(block).toMatch(/breakpoints\.sm\s*-\s*1/)
     expect(block).toMatch(/fontSize:\s*'16px'/)
   })
 
-  it('uses --text-7 for dropdown and select menu items, empty state, and show-more button (and --text-6 on coarse pointers)', () => {
+  it('uses --text-chrome for dropdown and select menu items, empty state, and show-more button (and --text-6 on coarse pointers)', () => {
     const emptyBlock = extractStyleCallBlock(dropdownCssSource, 'menuEmpty')
-    expect(emptyBlock).toMatch(/fontSize:\s*'var\(--text-7\)'/)
+    expect(emptyBlock).toMatch(/fontSize:\s*'var\(--text-chrome\)'/)
 
     const showMoreBlock = extractStyleCallBlock(launcherModelPickerCssSource, 'showMoreBtn')
-    expect(showMoreBlock).toMatch(/fontSize:\s*'var\(--text-7\)'/)
+    expect(showMoreBlock).toMatch(/fontSize:\s*'var\(--text-chrome\)'/)
 
     const marker = 'globalStyle(\'[role^="menuitem"]\','
     const start = globalCssSource.indexOf(marker)
     expect(start).toBeGreaterThan(-1)
     const menuItemBlock = extractBalancedBlock(globalCssSource, globalCssSource.indexOf('(', start), '(', ')')
     expect(menuItemBlock).toBeDefined()
-    expect(menuItemBlock).toMatch(/'fontSize':\s*'var\(--text-7\)'/)
+    expect(menuItemBlock).toMatch(/'fontSize':\s*'var\(--text-chrome\)'/)
+    expect(menuItemBlock).toMatch(/'borderRadius':\s*'var\(--radius-pill\)'/)
     expect(menuItemBlock).toMatch(/'\(pointer: coarse\)'[\s\S]*?fontSize:\s*'var\(--text-6\)'/)
   })
 })

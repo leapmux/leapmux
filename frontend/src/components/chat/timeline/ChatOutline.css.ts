@@ -189,14 +189,13 @@ export const episodeRow = style({
   alignItems: 'flex-start',
   gap: 'var(--space-1)',
   paddingInline: 'var(--space-1)',
-  borderRadius: 'var(--radius-medium)',
+  borderRadius: 'var(--radius-pill)',
   contentVisibility: 'auto',
   containIntrinsicSize: 'auto 44px',
 })
 
 export const episodeRowCurrent = style({
   backgroundColor: 'var(--accent)',
-  boxShadow: 'inset 2px 0 0 var(--primary)',
 })
 
 export const episodeToggle = style([
@@ -242,10 +241,11 @@ export const episodeButton = style([
     gap: '0',
     paddingBlock: 'var(--space-1)',
     paddingInline: 'var(--space-1)',
-    borderRadius: 'var(--radius-medium)',
+    borderRadius: 'var(--radius-pill)',
     color: 'var(--foreground)',
     fontFamily: 'inherit',
-    fontSize: 'var(--text-7)',
+    fontSize: 'var(--text-chrome)',
+    letterSpacing: 'var(--tracking-chrome)',
     fontWeight: 'var(--font-normal)',
     lineHeight: 'var(--leading-normal)',
     textAlign: 'left',
@@ -336,10 +336,11 @@ export const entryButton = style([
     paddingBlock: 'var(--space-1)',
     paddingInline: 'var(--space-2)',
     paddingLeft: NESTED_INDENT,
-    borderRadius: 'var(--radius-medium)',
+    borderRadius: 'var(--radius-pill)',
     color: 'var(--foreground)',
     fontFamily: 'inherit',
-    fontSize: 'var(--text-7)',
+    fontSize: 'var(--text-chrome)',
+    letterSpacing: 'var(--tracking-chrome)',
     fontWeight: 'var(--font-normal)',
     lineHeight: 'var(--leading-normal)',
     textAlign: 'left',

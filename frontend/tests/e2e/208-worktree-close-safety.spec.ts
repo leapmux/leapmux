@@ -76,7 +76,7 @@ test.describe('worktree close safety', () => {
     await clickClose(page, tabId)
     const dialog = closeDialog(page)
     await expect(dialog).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Delete worktree' })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: 'Delete Worktree' })).toBeDisabled()
     await expect(dialog.getByText('LeapMux does not track this worktree.', { exact: false })).toBeVisible()
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     expectPreserved(paths)
@@ -95,7 +95,7 @@ test.describe('worktree close safety', () => {
     await clickClose(page, agentIds[0]!)
     const dialog = closeDialog(page)
     await expect(dialog).toBeVisible()
-    await dialog.getByRole('button', { name: 'Delete worktree' }).click()
+    await dialog.getByRole('button', { name: 'Delete Worktree' }).click()
     await dialog.getByRole('button', { name: 'Confirm?' }).click()
     await waitForWorkerAgentsClosed({ leapmuxServer }, agentIds)
     await waitForPathDeleted(paths.worktree)
@@ -148,7 +148,7 @@ test.describe('worktree close safety', () => {
     await clickClose(page, agentIds[0]!)
     const dialog = closeDialog(page)
     await expect(dialog).toBeVisible()
-    await dialog.getByRole('button', { name: 'Delete worktree' }).click()
+    await dialog.getByRole('button', { name: 'Delete Worktree' }).click()
     await expect(dialog.getByRole('button', { name: 'Confirm?' })).toBeVisible()
     expectPreserved(paths)
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -158,7 +158,7 @@ test.describe('worktree close safety', () => {
     expect(inspected.shouldPrompt).toBe(true)
     expectPreserved(paths)
     await clickClose(page, agentIds[0]!)
-    await dialog.getByRole('button', { name: 'Delete worktree' }).click()
+    await dialog.getByRole('button', { name: 'Delete Worktree' }).click()
     await dialog.getByRole('button', { name: 'Confirm?' }).click()
     await waitForWorkerAgentsClosed({ leapmuxServer }, agentIds)
     await waitForPathDeleted(paths.worktree)
@@ -199,7 +199,7 @@ test.describe('worktree close safety', () => {
     const linkedRow = groups.filter({
       has: page.getByText(`pinned-main-safety-bare · ${branch}`, { exact: true }),
     })
-    await clickBranchMenuItem(page, mainRow, 'Pin checkout')
+    await clickBranchMenuItem(page, mainRow, 'Pin Checkout')
     await expect(mainRow.getByLabel('Pinned')).toBeVisible()
     await clickClose(page, mainAgentId)
     await expect(tabById(page, mainAgentId)).toHaveCount(0)
@@ -218,13 +218,13 @@ test.describe('worktree close safety', () => {
       [mainRow, repoDir, false],
       [linkedRow, worktree, true],
     ] as const) {
-      await clickBranchMenuItem(page, row, 'New tab here')
+      await clickBranchMenuItem(page, row, 'New Tab Here')
       const launcher = visibleLauncher(page)
       await expectPrimaryDirectory(launcher, path)
       await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
       if (selectFolder)
         await setWorkingDir(page, path)
-      await expect(launcher.getByTestId('git-mode-trigger')).toContainText('Use current state')
+      await expect(launcher.getByTestId('git-mode-trigger')).toContainText('Use Current State')
       await launcher.getByTestId('launch-terminal').click()
       const terminals = () => listTerminalsViaAPI(hubUrl, cookie, workerId, workspaceId)
       const tabId = await retryUntilPass(async () => {
@@ -245,11 +245,11 @@ test.describe('worktree close safety', () => {
       await retryUntilPass(async () => expect(await terminals()).toHaveLength(0))
     }
 
-    await clickBranchMenuItem(page, linkedRow, 'Delete worktree...')
-    const deleteDialog = page.getByRole('dialog', { name: 'Delete worktree' })
+    await clickBranchMenuItem(page, linkedRow, 'Delete Worktree…')
+    const deleteDialog = page.getByRole('dialog', { name: 'Delete Worktree' })
     await expect(deleteDialog.getByText('Open a tab in this checkout to push changes.')).toBeVisible()
     await expect(deleteDialog.getByRole('button', { name: 'Push', exact: true })).toHaveCount(0)
-    await deleteDialog.getByRole('button', { name: 'Delete worktree', exact: true }).click()
+    await deleteDialog.getByRole('button', { name: 'Delete Worktree', exact: true }).click()
     await deleteDialog.getByRole('button', { name: 'Confirm?' }).click()
     await waitForPathDeleted(worktree)
     await expect(linkedRow).toHaveCount(0)

@@ -61,8 +61,8 @@ export const FilesSortMenu: Component<FilesSortMenuProps> = (props) => {
         one six-option group.
       */}
       <div role="menu" aria-label="Sort files">
-        <div role="group" aria-label="Sort by">
-          <div class={menuSectionHeader} aria-hidden="true">Sort by</div>
+        <div role="group" aria-label="Sort By">
+          <div class={menuSectionHeader} aria-hidden="true">Sort By</div>
           <For each={FILE_SORT_KEYS}>
             {key => (
               <DropdownMenuCheckableItem

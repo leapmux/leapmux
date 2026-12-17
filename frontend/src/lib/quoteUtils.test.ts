@@ -278,7 +278,7 @@ describe('nodeToMarkdown', () => {
       + '<div data-content>'
       + '<div data-line>const a = 1</div>'
       + '<div data-line>\n</div>'
-      + '<div data-separator="line-info"><div data-separator-content>9 unmodified lines</div><div data-expand-button>Expand all</div></div>'
+      + '<div data-separator="line-info"><div data-separator-content>9 unmodified lines</div><div data-expand-button>Expand All</div></div>'
       + '<div data-line>const b = 2</div>'
       + '<div data-no-newline>No newline at end of file</div>'
       + '</div></code>',

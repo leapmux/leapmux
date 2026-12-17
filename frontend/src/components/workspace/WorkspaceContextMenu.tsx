@@ -183,8 +183,8 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
     // repeating it there would read as a second repository.
     const startLabel = (verb: string) =>
       (repos().length > 1
-        ? `${verb}...`
-        : `${verb} in ${repo.label}...`)
+        ? `${verb}…`
+        : `${verb} in ${repo.label}…`)
     // The test id only on the FLAT shape, which is the one repository the menu
     // renders without a submenu, so the id names exactly one item. Inside a
     // `<For>` it would be one id per repository, a selector nobody can predict;
@@ -215,9 +215,9 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
             whole menu. A route that survives here would be the one way in
             that every other surface forbids. */}
         <Show when={!props.isArchived}>
-          {startItem(startLabel('New agent'), 'workspace-repo-new-agent', a => props.startActions?.onNewAgentAt(a))}
-          {startItem(startLabel('New terminal'), 'workspace-repo-new-terminal', a => props.startActions?.onNewTerminalAt(a))}
-          {startItem(startLabel('New browser'), 'workspace-repo-new-browser', a => props.startActions?.onNewBrowserAt(a))}
+          {startItem(startLabel('New Agent'), 'workspace-repo-new-agent', a => props.startActions?.onNewAgentAt(a))}
+          {startItem(startLabel('New Terminal'), 'workspace-repo-new-terminal', a => props.startActions?.onNewTerminalAt(a))}
+          {startItem(startLabel('New Browser'), 'workspace-repo-new-browser', a => props.startActions?.onNewBrowserAt(a))}
           <hr />
         </Show>
         <RepositoryMenuItems
@@ -259,9 +259,9 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
           -- is exactly the row that most needs a way in, so the two items
           still open with no target. */}
       <Show when={repos().length === 0 && !props.isArchived}>
-        {menuItem('New agent...', () => props.startActions?.onNewAgentAt(startAtWorkspace()), 'workspace-new-agent')}
-        {menuItem('New terminal...', () => props.startActions?.onNewTerminalAt(startAtWorkspace()), 'workspace-new-terminal')}
-        {menuItem('New browser...', () => props.startActions?.onNewBrowserAt(startAtWorkspace()), 'workspace-new-browser')}
+        {menuItem('New Agent…', () => props.startActions?.onNewAgentAt(startAtWorkspace()), 'workspace-new-agent')}
+        {menuItem('New Terminal…', () => props.startActions?.onNewTerminalAt(startAtWorkspace()), 'workspace-new-terminal')}
+        {menuItem('New Browser…', () => props.startActions?.onNewBrowserAt(startAtWorkspace()), 'workspace-new-browser')}
       </Show>
 
       <RepositoryTargetMenu
@@ -282,7 +282,7 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
           disabled={allGroupsCollapsed()}
           onClick={() => setWorkspaceTreeRowsCollapsed(props.workspaceId, placeKeys(), true)}
         >
-          Collapse all groups
+          Collapse All Groups
         </button>
         <button
           type="button"
@@ -291,7 +291,7 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
           disabled={allGroupsExpanded()}
           onClick={() => setWorkspaceTreeRowsCollapsed(props.workspaceId, placeKeys(), false)}
         >
-          Expand all groups
+          Expand All Groups
         </button>
       </Show>
 

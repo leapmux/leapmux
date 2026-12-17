@@ -142,14 +142,14 @@ test.describe('Tab title in the create dialogs', () => {
       throw new Error('The source Agent has no ID.')
     const draftText = 'Keep this draft while opening a worktree'
     const draft = await openLocalDraft(page, draftText)
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Switch to branch...')
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Switch to Branch…')
     await expect(page.getByRole('heading', { name: 'Change branch' })).toBeVisible()
 
     const dialog = page.getByRole('dialog')
     // The field belongs to create-worktree only, the one mode that opens a tab.
     await expect(dialog.getByTestId('title-input')).toHaveCount(0)
 
-    await dialog.getByRole('radio', { name: 'Create new worktree', exact: true }).click()
+    await dialog.getByRole('radio', { name: 'Create New Worktree', exact: true }).click()
     const titleInput = dialog.getByTestId('title-input')
     await expect(titleInput).toHaveValue(/^Agent [A-Z][A-Za-z]+$/)
 

@@ -208,10 +208,10 @@ const LocationItems: Component<{
   return (
     <Show when={pins && !sel.archived()}>
       <Show when={props.actions}>
-        {actions => <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => actions().onNewAgentAdvanced()}>New tab here</DisabledReasonMenuItem>}
+        {actions => <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => actions().onNewAgentAdvanced()}>New Tab Here</DisabledReasonMenuItem>}
       </Show>
       <Show when={identity() && props.checkout}>
-        <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => pins?.inspectPin(sel.workspaceId(), identity()!)}>Inspect changes</DisabledReasonMenuItem>
+        <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => pins?.inspectPin(sel.workspaceId(), identity()!)}>Inspect Changes</DisabledReasonMenuItem>
       </Show>
       <Show when={needsPinRetry()}>
         <button type="button" role="menuitem" onClick={() => props.pinIds && void pins?.resolvePins(props.pinIds)}>Retry</button>
@@ -224,7 +224,7 @@ const LocationItems: Component<{
       >
         {identity()
           ? 'Unpin'
-          : props.checkout ? 'Pin checkout' : 'Pin folder'}
+          : props.checkout ? 'Pin Checkout' : 'Pin Folder'}
       </DisabledReasonMenuItem>
       <hr />
     </Show>
@@ -906,8 +906,8 @@ const PlaceRowShell: Component<{
                   icon={Plus}
                   size="md"
                   class={primaryAction}
-                  title="New tab here"
-                  aria-label="New tab here"
+                  title="New Tab Here"
+                  aria-label="New Tab Here"
                   onPointerDown={e => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation()

@@ -2229,13 +2229,13 @@ describe('createTileRenderer new-tab actions', () => {
     {
       label: 'agent menu item',
       callback: 'onNewAgentAdvanced',
-      control: 'New agent...',
+      control: 'New Agent…',
       via: 'menu-role',
     },
     {
       label: 'terminal menu item',
       callback: 'onNewTerminalAdvanced',
-      control: 'New terminal...',
+      control: 'New Terminal…',
       via: 'menu-role',
     },
     {

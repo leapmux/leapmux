@@ -278,7 +278,7 @@ describe('TerminalLaunchFields git setup', () => {
     renderDialog()
 
     fireEvent.click(await screen.findByTestId('git-mode-trigger'))
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Create new branch', hidden: true }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Create New Branch', hidden: true }))
     fireEvent.input(await screen.findByPlaceholderText('feature-branch'), {
       target: { value: 'feature-x' },
     })

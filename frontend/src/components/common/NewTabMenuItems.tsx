@@ -179,7 +179,7 @@ export const NewTabMenuItems: Component<NewTabMenuItemsProps> = (props) => {
       </Show>
       <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => props.onNewAgentAdvanced()}>
         <DropdownMenuItemContent
-          label="New agent..."
+          label="New Agent…"
           {...detailProps('app.newAgent')}
         />
       </DisabledReasonMenuItem>
@@ -187,7 +187,7 @@ export const NewTabMenuItems: Component<NewTabMenuItemsProps> = (props) => {
       <li class={menuSectionHeader}>Terminals</li>
       <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => props.onNewTerminalAdvanced()}>
         <DropdownMenuItemContent
-          label="New terminal..."
+          label="New Terminal…"
           {...detailProps('app.newTerminal')}
         />
       </DisabledReasonMenuItem>

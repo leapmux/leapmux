@@ -1065,7 +1065,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                           // path doesn't have room for a hover-grid. Power users
                           // can use the full-mode popover.
                           onMakeGridClick={() => actions().onMakeGrid(2, 2)}
-                          makeGridLabel="Make a 2×2 grid"
+                          makeGridLabel="Make a 2×2 Grid"
                         />
                       </>
                     )}

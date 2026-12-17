@@ -99,9 +99,9 @@ describe('WorkerContextMenu', () => {
     expect(items[0]).toContain('linux (amd64)')
     expect(items.slice(1)).toEqual([
       'divider',
-      'Mention in chat',
+      'Mention in Chat',
       'divider',
-      'Deregister...',
+      'Deregister…',
     ])
     screen.getByTestId('worker-mention-button').click()
     expect(insert).toHaveBeenCalledExactlyOnceWith('Worker test\\_name', 'inline')
@@ -147,9 +147,9 @@ describe('WorkerContextMenu', () => {
       item.tagName === 'HR'
         ? 'divider'
         : item.textContent?.trim())
-    const mentionIdx = items.indexOf('Mention in chat')
-    const devToolsIdx = items.indexOf('Developer tools…')
-    const tunnelIdx = items.indexOf('Add tunnel...')
+    const mentionIdx = items.indexOf('Mention in Chat')
+    const devToolsIdx = items.indexOf('Developer Tools…')
+    const tunnelIdx = items.indexOf('Add Tunnel…')
     expect(mentionIdx).toBeGreaterThan(-1)
     expect(devToolsIdx).toBe(mentionIdx + 1)
     expect(tunnelIdx).toBeGreaterThan(devToolsIdx)
@@ -167,7 +167,7 @@ describe('WorkerContextMenu', () => {
       item.tagName === 'HR'
         ? 'divider'
         : item.textContent?.trim())
-    const tunnelIdx = itemsWithoutDevTools.indexOf('Add tunnel...')
+    const tunnelIdx = itemsWithoutDevTools.indexOf('Add Tunnel…')
     expect(tunnelIdx).toBeGreaterThan(0)
     expect(itemsWithoutDevTools[tunnelIdx - 1]).toBe('divider')
 
@@ -202,7 +202,7 @@ describe('WorkerContextMenu', () => {
       item.tagName === 'HR'
         ? 'divider'
         : item.textContent?.trim())
-    const devToolsIdx = itemsNoComposer.indexOf('Developer tools…')
+    const devToolsIdx = itemsNoComposer.indexOf('Developer Tools…')
     expect(devToolsIdx).toBeGreaterThan(0)
     expect(itemsNoComposer[devToolsIdx - 1]).toBe('divider')
   })
@@ -212,7 +212,7 @@ describe('WorkerContextMenu', () => {
     vi.mocked(isTunnelAvailable).mockReturnValue(false)
 
     renderMenu()
-    expect(screen.queryByText('Add tunnel...')).not.toBeInTheDocument()
+    expect(screen.queryByText('Add Tunnel…')).not.toBeInTheDocument()
   })
 
   it('"add tunnel..." visible when tunnels are available and worker is online', async () => {
@@ -220,7 +220,7 @@ describe('WorkerContextMenu', () => {
     vi.mocked(isTunnelAvailable).mockReturnValue(true)
 
     renderMenu({ online: true })
-    expect(screen.getByText('Add tunnel...')).toBeInTheDocument()
+    expect(screen.getByText('Add Tunnel…')).toBeInTheDocument()
   })
 
   it('"add tunnel..." hidden when worker is offline while keeping delete-all for existing tunnels', async () => {
@@ -228,8 +228,8 @@ describe('WorkerContextMenu', () => {
     vi.mocked(isTunnelAvailable).mockReturnValue(true)
 
     renderMenu({ online: false, hasTunnels: true })
-    expect(screen.queryByText('Add tunnel...')).not.toBeInTheDocument()
-    expect(screen.getByText('Delete all desktop tunnels...')).toBeInTheDocument()
+    expect(screen.queryByText('Add Tunnel…')).not.toBeInTheDocument()
+    expect(screen.getByText('Delete All Desktop Tunnels…')).toBeInTheDocument()
   })
 
   it('clicking "add tunnel..." calls onAddTunnel', async () => {
@@ -237,7 +237,7 @@ describe('WorkerContextMenu', () => {
     vi.mocked(isTunnelAvailable).mockReturnValue(true)
 
     const { onAddTunnel } = renderMenu()
-    screen.getByText('Add tunnel...').click()
+    screen.getByText('Add Tunnel…').click()
     expect(onAddTunnel).toHaveBeenCalled()
   })
 
@@ -246,21 +246,21 @@ describe('WorkerContextMenu', () => {
     ['offline', false],
   ])('"deregister..." visible for a manually-registered %s worker', (_label, online) => {
     renderMenu({ autoRegistered: false, online })
-    expect(screen.getByText('Deregister...')).toBeInTheDocument()
+    expect(screen.getByText('Deregister…')).toBeInTheDocument()
   })
 
   it('"deregister..." hidden for a connected bundled worker', () => {
     // The hub refuses this request while the bundled worker is connected, so
     // the menu item would always fail.
     renderMenu({ autoRegistered: true, online: true })
-    expect(screen.queryByText('Deregister...')).not.toBeInTheDocument()
+    expect(screen.queryByText('Deregister…')).not.toBeInTheDocument()
   })
 
   it('"deregister..." visible for an offline bundled worker', () => {
     // An orphan from a lost solo state file stays offline for ever, and this
     // item is the only way that the browser can remove it.
     renderMenu({ autoRegistered: true, online: false })
-    expect(screen.getByText('Deregister...')).toBeInTheDocument()
+    expect(screen.getByText('Deregister…')).toBeInTheDocument()
   })
 
   describe('copying worker info', () => {
@@ -345,13 +345,13 @@ describe('WorkerContextMenu', () => {
       expect(screen.getByText('GPU Box')).toBeInTheDocument()
       expect(screen.queryByText('Gateway:')).not.toBeInTheDocument()
       expect(screen.getByText('Disconnect SSH')).toBeInTheDocument()
-      expect(screen.getByText('Edit SSH host...')).toBeInTheDocument()
-      expect(screen.getByText('Remove SSH host...')).toBeInTheDocument()
-      expect(screen.queryByText('Deregister...')).not.toBeInTheDocument()
+      expect(screen.getByText('Edit SSH Host…')).toBeInTheDocument()
+      expect(screen.getByText('Remove SSH Host…')).toBeInTheDocument()
+      expect(screen.queryByText('Deregister…')).not.toBeInTheDocument()
 
       screen.getByText('Disconnect SSH').click()
-      screen.getByText('Edit SSH host...').click()
-      screen.getByText('Remove SSH host...').click()
+      screen.getByText('Edit SSH Host…').click()
+      screen.getByText('Remove SSH Host…').click()
       expect(onDisconnect).toHaveBeenCalledExactlyOnceWith(entry)
       expect(onEdit).toHaveBeenCalledExactlyOnceWith(entry)
       expect(onRemove).toHaveBeenCalledExactlyOnceWith(entry)
@@ -422,8 +422,8 @@ describe('WorkerContextMenu', () => {
       screen.getByRole('button').click()
 
       expect(screen.queryByText('Disconnect SSH')).not.toBeInTheDocument()
-      expect(screen.queryByText('Remove SSH host...')).not.toBeInTheDocument()
-      screen.getByText('Deregister...').click()
+      expect(screen.queryByText('Remove SSH Host…')).not.toBeInTheDocument()
+      screen.getByText('Deregister…').click()
       expect(onDeregister).toHaveBeenCalledOnce()
     })
 
@@ -508,7 +508,7 @@ describe('WorkerContextMenu', () => {
       expect(run).not.toHaveBeenCalled()
       expect(onDisconnect).not.toHaveBeenCalled()
       expect(Boolean(screen.queryByText('Gateway offline'))).toBe(reason === 'offline')
-      expect(screen.getByText('Edit SSH host...')).toBeEnabled()
+      expect(screen.getByText('Edit SSH Host…')).toBeEnabled()
     })
 
     it('keeps management available when an open SSH menu loses the relay', () => {
@@ -555,7 +555,7 @@ describe('WorkerContextMenu', () => {
       expect(run).not.toHaveBeenCalled()
       expect(onDisconnect).not.toHaveBeenCalled()
 
-      const edit = within(menu).getByRole('menuitem', { name: 'Edit SSH host...' })
+      const edit = within(menu).getByRole('menuitem', { name: 'Edit SSH Host…' })
       expect(edit).toBeEnabled()
       edit.click()
       expect(onEdit).toHaveBeenCalledExactlyOnceWith(entry)
@@ -640,7 +640,7 @@ describe('WorkerContextMenu', () => {
         expect(screen.getByText('Sign in via SSH')).toBeInTheDocument()
         expect(screen.queryByText('Reconnect SSH')).not.toBeInTheDocument()
         const forgetBtn = screen.getByTestId('worker-menu-forget-ssh-password')
-        expect(forgetBtn).toHaveTextContent('Forget saved password')
+        expect(forgetBtn).toHaveTextContent('Forget Saved Password')
 
         screen.getByText('Sign in via SSH').click()
         forgetBtn.click()
@@ -747,7 +747,7 @@ describe('WorkerContextMenu', () => {
       ))
       screen.getByRole('button').click()
       const item = screen.getByTestId('worker-menu-devtools')
-      expect(item).toHaveTextContent('Developer tools…')
+      expect(item).toHaveTextContent('Developer Tools…')
       item.click()
       expect(onDevtools).toHaveBeenCalledOnce()
       unmount()
@@ -876,7 +876,7 @@ describe('WorkerContextMenu', () => {
         expect(screen.getByText('0.0.1-dev (fad9377) (mismatch)')).toBeInTheDocument()
 
         const updateItem = screen.getByTestId('worker-menu-update-ssh')
-        expect(updateItem).toHaveTextContent('Update & restart Worker…')
+        expect(updateItem).toHaveTextContent('Update & Restart Worker…')
         updateItem.click()
         expect(onUpdateWorker).toHaveBeenCalledExactlyOnceWith(entry)
       }

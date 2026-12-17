@@ -122,7 +122,7 @@ describe('RepositoryMenuItems', () => {
         <menu data-testid="host"><RepositoryMenuItems checkout={() => checkout} /></menu>
       </ContextSelectionComposer.Provider>
     ))
-    expect(items()).toEqual(['Mention in chat', 'Copy repository URL', 'Copy repository path'])
+    expect(items()).toEqual(['Mention in Chat', 'Copy Repository URL', 'Copy Repository Path'])
     screen.getByTestId('repository-mention-button').click()
     expect(resolve).toHaveBeenCalledWith(checkout)
     expect(insert).toHaveBeenCalledExactlyOnceWith('Repository @.', 'inline')
@@ -134,9 +134,9 @@ describe('RepositoryMenuItems', () => {
     ], 'vscode')
 
     expect(items()).toEqual([
-      'Copy repository URL',
-      'Copy repository path',
-      'Reveal in file manager',
+      'Copy Repository URL',
+      'Copy Repository Path',
+      'Reveal in File Manager',
       'Open in Visual Studio Code',
       'Open in…',
     ])
@@ -151,8 +151,8 @@ describe('RepositoryMenuItems', () => {
   it('drops Copy repository URL for a repository with no remote', async () => {
     await renderItems({ ...LOCAL, originUrl: '' })
 
-    expect(items()).not.toContain('Copy repository URL')
-    expect(items()).toContain('Copy repository path')
+    expect(items()).not.toContain('Copy Repository URL')
+    expect(items()).toContain('Copy Repository Path')
   })
 
   // Reveal and the two Open rows act on THIS machine, so a remote worker's
@@ -164,14 +164,14 @@ describe('RepositoryMenuItems', () => {
       editorApp('vscode', 'VS Code'),
     ], 'vscode')
 
-    expect(items()).toEqual(['Copy repository URL', 'Copy repository path'])
+    expect(items()).toEqual(['Copy Repository URL', 'Copy Repository Path'])
     expect(listAppsMock).not.toHaveBeenCalled()
   })
 
   it('copies the checkout path, not the origin URL', async () => {
     await renderItems(LOCAL)
 
-    const item = screen.getByRole('menuitem', { name: 'Copy repository path', hidden: true })
+    const item = screen.getByRole('menuitem', { name: 'Copy Repository Path', hidden: true })
     expect(item.querySelector('svg')).toBeInTheDocument()
     fireEvent.click(item)
     expect(copyTextMock).toHaveBeenCalledWith('/home/me/leapmux')
@@ -180,7 +180,7 @@ describe('RepositoryMenuItems', () => {
   it('copies the origin URL from its own row', async () => {
     await renderItems(LOCAL)
 
-    const item = screen.getByRole('menuitem', { name: 'Copy repository URL', hidden: true })
+    const item = screen.getByRole('menuitem', { name: 'Copy Repository URL', hidden: true })
     expect(item.querySelector('svg')).toBeInTheDocument()
     fireEvent.click(item)
     expect(copyTextMock).toHaveBeenCalledWith('https://example.com/o/r.git')
@@ -189,7 +189,7 @@ describe('RepositoryMenuItems', () => {
   it('reveals the checkout directory', async () => {
     await renderItems(LOCAL)
 
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Reveal in file manager', hidden: true }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Reveal in File Manager', hidden: true }))
     expect(revealMock).toHaveBeenCalledWith('/home/me/leapmux')
   })
 
@@ -212,9 +212,9 @@ describe('RepositoryMenuItems', () => {
     ], 'file-manager')
 
     expect(items()).toEqual([
-      'Copy repository URL',
-      'Copy repository path',
-      'Reveal in file manager',
+      'Copy Repository URL',
+      'Copy Repository Path',
+      'Reveal in File Manager',
       'Open in Finder',
       'Open in…',
     ])
@@ -237,9 +237,9 @@ describe('RepositoryMenuItems', () => {
     ])
 
     expect(items()).toEqual([
-      'Copy repository URL',
-      'Copy repository path',
-      'Reveal in file manager',
+      'Copy Repository URL',
+      'Copy Repository Path',
+      'Reveal in File Manager',
       'Open in…',
     ])
   })
@@ -248,7 +248,7 @@ describe('RepositoryMenuItems', () => {
   it('hides the Open in ... submenu when no application was detected', async () => {
     await renderItems(LOCAL)
 
-    expect(items()).toEqual(['Copy repository URL', 'Copy repository path', 'Reveal in file manager'])
+    expect(items()).toEqual(['Copy Repository URL', 'Copy Repository Path', 'Reveal in File Manager'])
   })
 
   it('launches the application picked inside the submenu, at this checkout', async () => {

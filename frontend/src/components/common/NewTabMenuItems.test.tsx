@@ -248,8 +248,8 @@ describe('NewTabMenuItems', () => {
 
   it('routes the two dialog items to their own handlers', async () => {
     const { onNewAgentAdvanced, onNewTerminalAdvanced } = renderItems()
-    await fireEvent.click(item('New agent...'))
-    await fireEvent.click(item('New terminal...'))
+    await fireEvent.click(item('New Agent…'))
+    await fireEvent.click(item('New Terminal…'))
     expect(onNewAgentAdvanced).toHaveBeenCalledTimes(1)
     expect(onNewTerminalAdvanced).toHaveBeenCalledTimes(1)
   })
@@ -260,15 +260,15 @@ describe('NewTabMenuItems', () => {
     it('adds a hint beside each dialog item when asked', () => {
       activateBindings(WORKSPACE_KEYBINDINGS, 'workspace')
       renderItems({ shortcuts: true })
-      expect(item('New agent...').textContent).toMatch(/New agent\.\.\..+/)
-      expect(item('New terminal...').textContent).toMatch(/New terminal\.\.\..+/)
+      expect(item('New Agent…').textContent).toMatch(/New Agent….+/)
+      expect(item('New Terminal…').textContent).toMatch(/New Terminal….+/)
     })
 
     it('omits them by default, even with the bindings armed', () => {
       activateBindings(WORKSPACE_KEYBINDINGS, 'workspace')
       renderItems()
-      expect(item('New agent...').textContent).toBe('New agent...')
-      expect(item('New terminal...').textContent).toBe('New terminal...')
+      expect(item('New Agent…').textContent).toBe('New Agent…')
+      expect(item('New Terminal…').textContent).toBe('New Terminal…')
     })
   })
 
@@ -280,8 +280,8 @@ describe('NewTabMenuItems', () => {
       const controls = [
         screen.getByTestId(`menu-new-agent-${AgentProvider.CLAUDE_CODE}`),
         screen.getByTestId(`menu-new-agent-${AgentProvider.CODEX}`),
-        item('New agent...'),
-        item('New terminal...'),
+        item('New Agent…'),
+        item('New Terminal…'),
         item('/bin/zsh'),
         item('/bin/bash'),
         screen.getByTestId('menu-new-browser'),
@@ -312,8 +312,8 @@ describe('NewTabMenuItems', () => {
     it('fires nothing while disabled', async () => {
       const handlers = renderItems({ disabledReason: reason })
       await fireEvent.click(screen.getByTestId(`menu-new-agent-${AgentProvider.CODEX}`))
-      await fireEvent.click(item('New agent...'))
-      await fireEvent.click(item('New terminal...'))
+      await fireEvent.click(item('New Agent…'))
+      await fireEvent.click(item('New Terminal…'))
       await fireEvent.click(item('/bin/zsh'))
       await fireEvent.click(screen.getByTestId('menu-new-browser'))
       expect(handlers.onNewAgent).not.toHaveBeenCalled()
@@ -326,7 +326,7 @@ describe('NewTabMenuItems', () => {
     it('leaves everything enabled without one', () => {
       renderItems()
       expect(screen.getByTestId(`menu-new-agent-${AgentProvider.CODEX}`)).toBeEnabled()
-      expect(item('New agent...')).toBeEnabled()
+      expect(item('New Agent…')).toBeEnabled()
       expect(item('/bin/zsh')).toBeEnabled()
     })
   })

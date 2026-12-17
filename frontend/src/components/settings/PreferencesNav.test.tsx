@@ -69,8 +69,8 @@ describe('PreferencesNav desktop', () => {
         compact={false}
       />
     ))
-    expect(screen.getByRole('separator', { name: 'Preferences' }).textContent).toBe('PREFERENCES')
-    expect(screen.getByRole('separator', { name: 'Administration' }).textContent).toBe('ADMINISTRATION')
+    expect(screen.getByRole('separator', { name: 'Preferences' }).textContent).toBe('Preferences')
+    expect(screen.getByRole('separator', { name: 'Administration' }).textContent).toBe('Administration')
   })
 
   it('omits PREFERENCES when only admin groups are visible', () => {
@@ -102,10 +102,10 @@ describe('PreferencesNav desktop', () => {
     expect(rules.length).toBe(1)
     // The rule opens the admin half, so the header it precedes is the one
     // the divider belongs to.
-    expect(rules[0]!.nextElementSibling?.textContent).toBe('ADMINISTRATION')
+    expect(rules[0]!.nextElementSibling?.textContent).toBe('Administration')
     // Nothing precedes PREFERENCES: its own padding seats it under the
     // search box.
-    expect(nav.firstElementChild?.textContent).toBe('PREFERENCES')
+    expect(nav.firstElementChild?.textContent).toBe('Preferences')
   })
 
   it('hides the rule from the accessibility tree', () => {
@@ -122,7 +122,7 @@ describe('PreferencesNav desktop', () => {
     // must be the LABELLED headers, never the decorative rule between
     // them.
     const separators = screen.getAllByRole('separator')
-    expect(separators.map(el => el.textContent)).toEqual(['PREFERENCES', 'ADMINISTRATION'])
+    expect(separators.map(el => el.textContent)).toEqual(['Preferences', 'Administration'])
   })
 
   it('draws no rule when only admin groups are visible', () => {
@@ -139,7 +139,7 @@ describe('PreferencesNav desktop', () => {
     // -- a rule above the first header would hang under the search box.
     const nav = screen.getByRole('tablist', { name: 'Preferences sections' })
     expect(nav.querySelectorAll('hr').length).toBe(0)
-    expect(nav.firstElementChild?.textContent).toBe('ADMINISTRATION')
+    expect(nav.firstElementChild?.textContent).toBe('Administration')
   })
 
   it('marks restart groups with a decorative warning', () => {
@@ -208,8 +208,8 @@ describe('PreferencesNav compact', () => {
       />
     ))
     fireEvent.click(screen.getByTestId('preferences-nav'))
-    expect(screen.getByText('PREFERENCES')).toBeTruthy()
-    expect(screen.getByText('ADMINISTRATION')).toBeTruthy()
+    expect(screen.getByText('Preferences')).toBeTruthy()
+    expect(screen.getByText('Administration')).toBeTruthy()
     const items = screen.getAllByRole('menuitemradio')
     expect(items.map(el => el.getAttribute('data-testid'))).toEqual(
       withAdmin.map(g => `preferences-nav-${g.id}`),
@@ -227,8 +227,8 @@ describe('PreferencesNav compact', () => {
       />
     ))
     fireEvent.click(screen.getByTestId('preferences-nav'))
-    expect(screen.getByText('PREFERENCES')).toBeTruthy()
-    expect(screen.queryByText('ADMINISTRATION')).toBeNull()
+    expect(screen.getByText('Preferences')).toBeTruthy()
+    expect(screen.queryByText('Administration')).toBeNull()
   })
 
   it('omits the PREFERENCES header when only admin groups are visible', () => {
@@ -242,8 +242,8 @@ describe('PreferencesNav compact', () => {
       />
     ))
     fireEvent.click(screen.getByTestId('preferences-nav'))
-    expect(screen.queryByText('PREFERENCES')).toBeNull()
-    expect(screen.getByText('ADMINISTRATION')).toBeTruthy()
+    expect(screen.queryByText('Preferences')).toBeNull()
+    expect(screen.getByText('Administration')).toBeTruthy()
   })
 
   it('marks the active section and appends the restart mark to labels', () => {

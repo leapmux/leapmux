@@ -72,11 +72,13 @@ dialog.lm-panzoom-dialog::backdrop {
   z-index: 10;
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--lm-theme-border);
-  border-radius: var(--lm-radius-small);
-  background-color: var(--lm-theme-card);
-  box-shadow: var(--lm-shadow-small);
-  opacity: 0.9;
+  border: 1px solid var(--lm-overlay-border);
+  border-radius: var(--lm-radius-pill);
+  background-color: var(--lm-overlay-surface);
+  -webkit-backdrop-filter: var(--lm-overlay-backdrop);
+  backdrop-filter: var(--lm-overlay-backdrop);
+  box-shadow: var(--lm-overlay-shadow);
+  opacity: 0.95;
   transition: opacity var(--lm-duration-fast) var(--lm-ease-fast);
 }
 

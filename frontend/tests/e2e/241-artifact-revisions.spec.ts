@@ -328,7 +328,7 @@ test('keeps the same artifact bytes through resume, tab move, and worktree delet
   await agentTabs(page).first().getByTestId('tab-close').click()
   const close = page.getByRole('dialog', { name: 'Close Last Tab' })
   await expect(close.getByTestId('working-tree-name')).toHaveText('artifact-source')
-  await close.getByRole('button', { name: 'Delete worktree' }).click()
+  await close.getByRole('button', { name: 'Delete Worktree' }).click()
   await close.getByRole('button', { name: 'Confirm?' }).click()
   await waitForPathDeleted(worktreeDir)
   await openWorkspace(page, destination)

@@ -85,7 +85,7 @@ export const row = style({
   gap: 'var(--space-2)',
   paddingBlock: 'var(--space-1)',
   paddingInline: 'var(--space-2)',
-  borderRadius: 'var(--radius-medium)',
+  borderRadius: 'var(--radius-pill)',
   color: 'var(--foreground)',
   fontWeight: 'var(--font-normal)',
   transition: 'background-color var(--transition-fast), color var(--transition-fast)',
@@ -98,7 +98,6 @@ export const rowMuted = style({
 export const rowCurrent = style({
   backgroundColor: 'var(--accent)',
   color: 'var(--accent-foreground)',
-  boxShadow: 'inset 2px 0 0 var(--primary)',
 })
 
 export const rowInteractive = style({

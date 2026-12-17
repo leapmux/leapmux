@@ -43,7 +43,7 @@ test.describe('Worktree Lifecycle', () => {
     await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir, 'Worktree Test WS')
 
     // Wait for git options to load, then select "Create new worktree"
-    await chooseGitMode(page, 'Create new worktree')
+    await chooseGitMode(page, 'Create New Worktree')
 
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     const branchInput = dialog.locator('input[type="text"][placeholder="feature-branch"]')
@@ -493,7 +493,7 @@ test.describe('Worktree Lifecycle', () => {
     // A commit lands after the dialog read HEAD, so the reviewed commit is stale.
     commitFile(worktreeDir, 'late.txt', 'late\n', 'late')
 
-    await dialog.getByRole('button', { name: 'Delete worktree' }).click()
+    await dialog.getByRole('button', { name: 'Delete Worktree' }).click()
     await dialog.getByRole('button', { name: 'Confirm?' }).click()
 
     await expect(agentTab).not.toBeVisible()
@@ -531,7 +531,7 @@ test.describe('Worktree Lifecycle', () => {
     // The toast follows the refresh, so the dialog now pins the pushed commit.
     await expectToastRecorded(page, 'Branch pushed successfully')
     await expect(dialog.getByRole('button', { name: 'Commit and Push' })).toHaveCount(0)
-    await dialog.getByRole('button', { name: 'Delete worktree' }).click()
+    await dialog.getByRole('button', { name: 'Delete Worktree' }).click()
     await dialog.getByRole('button', { name: 'Confirm?' }).click()
 
     await expect(agentTab).not.toBeVisible()
@@ -613,12 +613,12 @@ test.describe('Worktree Lifecycle', () => {
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
 
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete worktree...')
-    const dialog = page.getByRole('dialog', { name: 'Delete worktree' })
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
+    const dialog = page.getByRole('dialog', { name: 'Delete Worktree' })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByRole('checkbox')).toHaveCount(0)
 
-    const deleteBtn = dialog.getByRole('button', { name: 'Delete worktree' })
+    const deleteBtn = dialog.getByRole('button', { name: 'Delete Worktree' })
     await expect(deleteBtn).toBeEnabled()
     await deleteBtn.click()
     await dialog.getByRole('button', { name: 'Confirm?' }).click()
@@ -655,8 +655,8 @@ test.describe('Worktree Lifecycle', () => {
     await loginViaToken(page, adminToken)
     await openWorkspace(page, workspaceId)
 
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete worktree...')
-    const dialog = page.getByRole('dialog', { name: 'Delete worktree' })
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
+    const dialog = page.getByRole('dialog', { name: 'Delete Worktree' })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByText(/vendor\/lib/)).toBeVisible()
 

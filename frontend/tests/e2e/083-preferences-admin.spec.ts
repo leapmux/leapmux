@@ -8,7 +8,7 @@ test.describe('Preferences administration groups', () => {
   test('admin sees the administration groups and can change session duration', async ({ page, leapmuxServer }) => {
     const dialog = await openPreferencesAs(page, leapmuxServer.adminToken)
 
-    await expect(dialog.getByText('ADMINISTRATION')).toBeVisible()
+    await expect(dialog.getByText('Administration')).toBeVisible()
     await expect(dialog.getByTestId('preferences-nav-admin-general')).toBeVisible()
     await expect(dialog.getByTestId('preferences-nav-admin-email')).toBeVisible()
 
@@ -116,7 +116,7 @@ test.describe('Preferences administration groups', () => {
   test('non-admins do not see the administration groups', async ({ page, leapmuxServer }) => {
     const dialog = await openPreferencesAs(page, leapmuxServer.newuserToken)
 
-    await expect(dialog.getByText('ADMINISTRATION')).not.toBeVisible()
+    await expect(dialog.getByText('Administration')).not.toBeVisible()
     await expect(dialog.getByTestId('preferences-nav-admin-general')).not.toBeVisible()
     // User categories are still there.
     await expect(dialog.getByTestId('preferences-nav-appearance')).toBeVisible()

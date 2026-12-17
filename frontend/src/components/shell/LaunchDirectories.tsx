@@ -1166,7 +1166,7 @@ export const LaunchDirectories: Component<{
                         <Icon icon={Folder} size="xs" class={css.suggestionIcon} />
                         <span>{folder.path}</span>
                       </button>
-                      <button type="button" class={`outline ${css.compactActionButton}`} aria-label={`Copy path for ${folder.path}`} onClick={() => void copyTextToClipboard(folder.path)}>Copy path</button>
+                      <button type="button" class={`outline ${css.compactActionButton}`} aria-label={`Copy path for ${folder.path}`} onClick={() => void copyTextToClipboard(folder.path)}>Copy Path</button>
                     </div>
                   )}
                 </For>

@@ -30,16 +30,21 @@ export const treeContent = style({
 export const flatList = style({
   flex: 1,
   overflow: 'auto',
-  padding: 'var(--space-1) 0',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '1px',
+  padding: 'var(--space-1) var(--overlay-inset)',
 })
 
 export const flatListItem = style({
   'display': 'flex',
   'alignItems': 'center',
   'gap': 'var(--space-1)',
-  'padding': '2px var(--space-2) 2px var(--space-3)',
+  'padding': '3px var(--space-2)',
+  'borderRadius': 'var(--radius-pill)',
   'cursor': 'pointer',
-  'fontSize': 'var(--text-7)',
+  'fontSize': 'var(--text-chrome)',
+  'letterSpacing': 'var(--tracking-chrome)',
   'color': 'var(--foreground)',
   'userSelect': 'none',
   'whiteSpace': 'nowrap',

@@ -223,7 +223,7 @@ function Invoke-SetupControl($app, $name, $type, [switch]$expand) {
     switch ("$script:phase/$name") {
         'launcher/Connect' { $script:phase = 'workspace' }
         'workspace/Menu' { $script:phase = 'menu' }
-        'menu/Developer tools...' { $script:phase = 'status' }
+        'menu/Developer Tools…' { $script:phase = 'status' }
         default { throw "Unexpected action '$name' during $script:phase." }
     }
 }

@@ -180,7 +180,7 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
           onClick={() => props.onNewWorkspace({ kind: 'directory' })}
         >
           <DropdownMenuItemContent
-            label="New workspace..."
+            label="New Workspace…"
             {...(newWorkspaceHint !== undefined
               ? { detail: newWorkspaceHint }
               : {})}
@@ -191,8 +191,8 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
             repository to offer. An empty group header, or a separator over
             nothing, is a menu describing a list that is not there. */}
         <Show when={repos().length > 0}>
-          <div role="group" aria-label="New workspace in">
-            <div class={menuSectionHeader} aria-hidden="true">New workspace in</div>
+          <div role="group" aria-label="New Workspace in">
+            <div class={menuSectionHeader} aria-hidden="true">New Workspace in</div>
             <For each={repos()}>
               {repo => (
                 <button
@@ -225,7 +225,7 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
           expands first, the same rule "Reveal active workspace" follows. */}
       <DropdownMenuCheckableItem
         kind="checkbox"
-        label="Filter workspaces"
+        label="Filter Workspaces"
         checked={isSectionFilterShown(props.section.id)}
         data-testid="sidebar-filter-workspaces"
         onSelect={() => props.onToggleFilter()}
@@ -238,14 +238,14 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
           `as="div"` is also why the `role="menu"` / `role="group"` scaffolding
           below is written out by hand. */}
       <SubMenu
-        label="Sort by"
+        label="Sort By"
         as="div"
         data-testid="sidebar-sort-by"
         popoverTestId="sidebar-sort-by-popover"
       >
         <div role="menu" aria-label="Sort workspaces">
-          <div role="group" aria-label="Sort by">
-            <div class={menuSectionHeader} aria-hidden="true">Sort by</div>
+          <div role="group" aria-label="Sort By">
+            <div class={menuSectionHeader} aria-hidden="true">Sort By</div>
             <For each={WORKSPACE_SORT_KEYS}>
               {key => (
                 <DropdownMenuCheckableItem
@@ -283,40 +283,40 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
       </SubMenu>
 
       <button type="button" role="menuitem" disabled={!hasWorkspaces()} onClick={() => props.onCollapseAll()}>
-        Collapse all
+        Collapse All
       </button>
       <button type="button" role="menuitem" disabled={!hasWorkspaces()} onClick={() => props.onExpandAll()}>
-        Expand all
+        Expand All
       </button>
       <Show when={props.hasActiveWorkspace()}>
         <button type="button" role="menuitem" onClick={() => props.onRevealActiveWorkspace()}>
-          Reveal active workspace
+          Reveal Active Workspace
         </button>
       </Show>
 
-      {/* Hidden when the archive is empty: "Unarchive all" and "Empty
-          archive..." on nothing are two items that do nothing, and the second
+      {/* Hidden when the archive is empty: "Unarchive All" and "Empty
+          Archive…" on nothing are two items that do nothing, and the second
           one asks for a confirmation first. */}
       <Show when={isArchived() && props.hasArchivedWorkspaces()}>
         <hr />
         <button type="button" role="menuitem" onClick={() => props.onUnarchiveAll()}>
-          Unarchive all
+          Unarchive All
         </button>
         <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => props.onEmptyArchive()}>
-          Empty archive...
+          Empty Archive…
         </button>
       </Show>
 
       <hr />
       <button type="button" role="menuitem" data-testid="sidebar-new-section" onClick={() => props.onNewSection()}>
-        New section...
+        New Section…
       </button>
       <Show when={isCustom()}>
         <button type="button" role="menuitem" onClick={() => props.onRenameSection()}>
-          Rename section...
+          Rename Section…
         </button>
         <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => props.onDeleteSection()}>
-          Delete section...
+          Delete Section…
         </button>
       </Show>
     </DropdownMenu>

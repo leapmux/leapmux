@@ -112,7 +112,7 @@ test('keeps child completions quiet and removes only the selected worktree on ca
   await expect(debugGroup.getByRole('radio', { name: 'Keep worktree' })).toHaveAttribute('aria-checked', 'true')
   await expect(debugGroup.getByRole('radio', { name: 'Force delete' })).toBeEnabled()
   const checkout = dialog.getByRole('group', { name: 'child-branch' })
-  await checkout.getByRole('radio', { name: 'Delete worktree' }).click()
+  await checkout.getByRole('radio', { name: 'Delete Worktree' }).click()
   await expect(checkout.getByText('Deleting the worktree also deletes its branch. Commits that no other branch or remote holds are lost.')).toBeVisible()
   await dialog.getByRole('button', { name: 'Close 3 tabs and delete 1 worktree' }).click()
   await dialog.getByRole('button', { name: 'Confirm close 3 tabs and delete 1 worktree' }).click()
@@ -174,8 +174,8 @@ test('removes one selected checkout and keeps the linked checkout used by a late
   await expect(dialog.getByRole('list').getByText('README.md', { exact: true })).toHaveCount(1)
   await expect(workingRow.getByText('2 tabs use this checkout')).toBeVisible()
   await expect(linkedRow.getByText('1 tab uses this checkout')).toBeVisible()
-  await workingRow.getByRole('radio', { name: 'Delete worktree' }).click()
-  await linkedRow.getByRole('radio', { name: 'Delete worktree' }).click()
+  await workingRow.getByRole('radio', { name: 'Delete Worktree' }).click()
+  await linkedRow.getByRole('radio', { name: 'Delete Worktree' }).click()
   await dialog.getByRole('button', { name: 'Close 2 tabs and delete 2 worktrees' }).click()
 
   const releaseReceipt = deferred<void>()
@@ -275,7 +275,7 @@ test('keeps the checkout with unconfirmed File cleanup and removes an independen
     : 'Control+w')
   const dialog = page.getByRole('dialog', { name: 'Close tabs' })
   for (const name of ['proof-linked', 'proof-independent']) {
-    await dialog.getByRole('group', { name }).getByRole('radio', { name: 'Delete worktree' }).click()
+    await dialog.getByRole('group', { name }).getByRole('radio', { name: 'Delete Worktree' }).click()
   }
   await dialog.getByRole('button', { name: 'Close 2 tabs and delete 2 worktrees' }).click()
 
@@ -334,9 +334,9 @@ test('requires another worktree confirmation when a new independent tab uses the
   await loginViaToken(page, adminToken)
   await openWorkspace(page, workspaceId)
   const branch = branchGroupRow(workspaceChildren(page, workspaceId)).filter({ hasText: 'review-refresh' })
-  await clickBranchMenuItem(page, branch, 'Delete worktree...')
-  const dialog = page.getByRole('dialog', { name: 'Delete worktree' })
-  const deleteButton = dialog.getByRole('button', { name: 'Delete worktree' })
+  await clickBranchMenuItem(page, branch, 'Delete Worktree…')
+  const dialog = page.getByRole('dialog', { name: 'Delete Worktree' })
+  const deleteButton = dialog.getByRole('button', { name: 'Delete Worktree' })
   const confirm = dialog.getByRole('button', { name: 'Confirm?' })
   await expect(dialog.getByText('1 terminal will be stopped.')).toBeVisible()
   await deleteButton.click()
@@ -407,7 +407,7 @@ test('states an unverified file checkout once and closes without removing a chec
   await expect(fileRow.getByText('1 tab uses this checkout')).toBeVisible()
   // The refusal of the repository that holds the file leaves the removal
   // choice of the other checkout intact.
-  await workingRow.getByRole('radio', { name: 'Delete worktree' }).click()
+  await workingRow.getByRole('radio', { name: 'Delete Worktree' }).click()
   await expect(dialog.getByRole('button', { name: 'Close 2 tabs and delete 1 worktree' })).toBeVisible()
   await workingRow.getByRole('radio', { name: 'Keep worktree' }).click()
 

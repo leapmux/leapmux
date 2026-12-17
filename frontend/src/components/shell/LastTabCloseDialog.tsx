@@ -358,7 +358,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
           >
             {requiresForce()
               ? 'Force delete worktree'
-              : 'Delete worktree'}
+              : 'Delete Worktree'}
           </ConfirmButton>
         </Show>
         <Show

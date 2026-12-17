@@ -33,7 +33,7 @@ import { listTerminalsViaAPI } from './helpers/workerTabs'
 
 async function openDevtools(page: Page) {
   await appMenuTrigger(page).click()
-  await page.getByRole('menuitem', { name: 'Developer tools...' }).click()
+  await page.getByRole('menuitem', { name: 'Developer Tools…' }).click()
   const panel = page.getByTestId('devtools')
   await expect(panel.getByRole('table')).toHaveAttribute('aria-busy', 'false')
   return panel
@@ -211,7 +211,7 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       await expect(workerRow).toBeVisible()
       await workerRow.hover()
       await workerRow.locator('button[aria-expanded]').click()
-      await page.getByRole('menuitem', { name: 'Developer tools…' }).click()
+      await page.getByRole('menuitem', { name: 'Developer Tools…' }).click()
 
       // Preferences -> Developer tools opens with Worker 2 expanded.
       const deepPanel = page.getByTestId('devtools')

@@ -382,7 +382,7 @@ test.describe('Terminal', () => {
       .locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible')
       .first()
     await floatingMenu.click()
-    await page.getByRole('menuitem', { name: 'New terminal...' }).click()
+    await page.getByRole('menuitem', { name: 'New Terminal…' }).click()
     await expect(floatingContent).not.toHaveAttribute('data-transparent-content', 'true')
     expect((await readPixel(floatingContent))[3]).toBe(255)
   })

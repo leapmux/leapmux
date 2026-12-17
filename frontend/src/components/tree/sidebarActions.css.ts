@@ -13,6 +13,7 @@ export const sidebarActions = style({
   right: sidebarActionRight,
   display: 'flex',
   alignItems: 'center',
+  borderRadius: 'var(--radius-pill)',
   backgroundColor: 'transparent',
   pointerEvents: 'none',
 })

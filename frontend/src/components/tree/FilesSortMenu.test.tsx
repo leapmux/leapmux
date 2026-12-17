@@ -87,7 +87,7 @@ describe('FilesSortMenu', () => {
     const groups = [
       ...document.querySelectorAll('[role="group"]'),
     ]
-    expect(groups.map(g => g.getAttribute('aria-label'))).toEqual(['Sort by', 'Order'])
+    expect(groups.map(g => g.getAttribute('aria-label'))).toEqual(['Sort By', 'Order'])
     // The popover is a plain div, so the menu role has to come from inside it.
     expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('Sort files')
   })

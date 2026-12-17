@@ -1140,7 +1140,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     if (!handler)
       return undefined
     return {
-      label: inMain ? 'Pop out to floating window' : 'Pop in to main window',
+      label: inMain ? 'Pop Out to Floating Window' : 'Pop In to Main Window',
       testId: inMain ? 'pop-out-button' : 'pop-in-button',
       onClick: () => handler(tab),
     }

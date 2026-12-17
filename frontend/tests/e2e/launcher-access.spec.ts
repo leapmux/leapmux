@@ -140,7 +140,7 @@ test('creates, navigates and discards with the keyboard and leaves the original 
     const target = workspaceRow(page, created).getByTestId('workspace-title').locator('..')
     await target.press('Shift+F10')
     await workspaceRow(page, created)
-      .getByRole('menuitem', { name: 'New agent...', exact: true })
+      .getByRole('menuitem', { name: 'New Agent…', exact: true })
       .press('Enter')
     const prompt = visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')
     await expect(prompt).toBeFocused()
@@ -173,7 +173,7 @@ test('focuses Terminal configuration from both keyboard entry points and selects
 
     const label = workspaceRow(page, workspaceId).getByTestId('workspace-title').locator('..')
     await label.press('Shift+F10')
-    await page.getByRole('menuitem', { name: 'New terminal...', exact: true }).press('Enter')
+    await page.getByRole('menuitem', { name: 'New Terminal…', exact: true }).press('Enter')
     // With a default Worker home directory (or remembered directory), the
     // terminal launcher is immediately ready and focuses the initial command input.
     await expect(open).toBeEnabled()
@@ -256,7 +256,7 @@ test('corrects the File parent with the keyboard after it moves to another works
     await expandWorkspaceRow(page, workspaceId)
     const source = sidebarLeaves(page, workspaceId).filter({ visible: true }).and(page.locator(tabIdSelector(agentId)))
     await source.press('Shift+F10')
-    await source.getByRole('menuitem', { name: 'New child tab…' }).press('Enter')
+    await source.getByRole('menuitem', { name: 'New Child Tab…' }).press('Enter')
     const launcher = visibleLauncher(page)
     await expect(launcher.getByRole('radio', { name: 'Browser' })).toHaveCount(0)
     await runCLI(cli, [
@@ -490,7 +490,7 @@ test('shows a compact launcher card in cramped grid tiles and opens center-area 
   }
   else {
     await otherCrampedTile.getByTestId('collapsed-overflow-button').click()
-    await page.getByRole('menuitem', { name: 'New agent...', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'New Agent…', exact: true }).click()
   }
   await expect(overlay).toHaveAttribute('data-launcher-overlay-open', 'true')
 
@@ -568,7 +568,7 @@ test('shows Pinned and Recent inline when no folder is selected and inside the f
   // Pin the git checkout so the workspace has a Pinned folder in addition to Recent folders.
   await expandWorkspaceRow(page, workspaceId)
   const branchRow = branchGroupRow(workspaceChildren(page, workspaceId))
-  await clickBranchMenuItem(page, branchRow, 'Pin checkout')
+  await clickBranchMenuItem(page, branchRow, 'Pin Checkout')
   await expect(branchRow.getByLabel('Pinned')).toBeVisible()
 
   // Opening a new untargeted draft defaults to the Worker's home (or remembered) folder, so Pinned/Recent live inside the folder chip popover.
@@ -602,7 +602,7 @@ test('defaults untargeted launcher to Worker homeDir, remembers selected folder 
 
   // 2. Select a Git repo, choose "Create new worktree", and launch an Agent.
   await setWorkingDir(page, repoDir)
-  await chooseGitMode(page, 'Create new worktree')
+  await chooseGitMode(page, 'Create New Worktree')
   const branch = 'feat-773'
   await launcher.getByPlaceholder('feature-branch').fill(branch)
   await launcher.getByTestId('launch-agent').click()

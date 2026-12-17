@@ -121,7 +121,7 @@ export const popoverColumnClamp = style([
     maxWidth: VIEWPORT_MAX_WIDTH,
     maxHeight: VIEWPORT_MAX_HEIGHT,
     overflowY: 'auto',
-    borderRadius: 'var(--radius-large)',
+    borderRadius: 'var(--radius-overlay)',
   },
 ])
 
@@ -167,10 +167,16 @@ export const popoverMenuClamp = style([
     '@layer': {
       [oatOverride]: {
         overflow: 'auto',
-        backgroundColor: 'var(--background)',
-        border: '1px solid var(--border)',
-        boxShadow: 'var(--shadow-medium)',
-        padding: 'var(--space-1) 0',
+        backgroundColor: 'var(--overlay-surface)',
+        // `-webkit-backdrop-filter` must precede `backdrop-filter`: LightningCSS
+        // drops the unprefixed declaration when the prefixed one comes last.
+        WebkitBackdropFilter: 'var(--overlay-backdrop)',
+        backdropFilter: 'var(--overlay-backdrop)',
+        border: '1px solid var(--overlay-border)',
+        borderRadius: 'var(--radius-overlay)',
+        boxShadow: 'var(--overlay-shadow)',
+        padding: 'var(--overlay-inset)',
+        gap: '1px',
         listStyle: 'none',
       },
     },
@@ -261,9 +267,13 @@ export const floatingCardSurface = style([
   'card',
   popoverCardPadding,
   {
-    borderRadius: 'var(--radius-large)',
-    boxShadow: 'var(--shadow-medium)',
-    lineHeight: 1.4,
+    backgroundColor: 'var(--overlay-surface)',
+    WebkitBackdropFilter: 'var(--overlay-backdrop)',
+    backdropFilter: 'var(--overlay-backdrop)',
+    border: '1px solid var(--overlay-border)',
+    borderRadius: 'var(--radius-overlay)',
+    boxShadow: 'var(--overlay-shadow)',
+    lineHeight: 1.35,
   },
 ])
 

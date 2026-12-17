@@ -78,7 +78,7 @@ function ResultView(props: { result: VerifiedResult }) {
           <Alert variant="error">
             {failure.instruction}
             <Show when={failure.sourcePath}><CommandSnippet command={failure.sourcePath} copyLabel="Copy backup path" /></Show>
-            <CommandSnippet command={failure.destinationPath} copyLabel="Copy path" />
+            <CommandSnippet command={failure.destinationPath} copyLabel="Copy Path" />
           </Alert>
         )}
       </For>
@@ -95,7 +95,7 @@ function ResultView(props: { result: VerifiedResult }) {
               {change => (
                 <div class={styles.detailSection}>
                   <strong>{change.summary}</strong>
-                  <For each={change.paths}>{path => <CommandSnippet command={path} copyLabel="Copy path" />}</For>
+                  <For each={change.paths}>{path => <CommandSnippet command={path} copyLabel="Copy Path" />}</For>
                   <Show when={change.backupPath}><CommandSnippet command={change.backupPath} copyLabel="Copy backup path" /></Show>
                 </div>
               )}

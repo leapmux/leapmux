@@ -16,8 +16,8 @@ let logoutInFlight: Promise<void> | null = null
 export const AppAboutMenuItem: Component = () => (
   <button role="menuitem" onClick={() => setShowAboutDialog(true)}>
     {isDesktopApp()
-      ? 'About LeapMux Desktop...'
-      : 'About...'}
+      ? 'About LeapMux Desktop…'
+      : 'About…'}
   </button>
 )
 
@@ -64,12 +64,12 @@ export const UserMenuItems: Component = () => {
           : undefined}
         onClick={() => openPreferences('devtools')}
       >
-        Developer tools...
+        Developer Tools…
         <Show when={attention()}><DevtoolsAttentionDot /></Show>
       </button>
       <button role="menuitem" onClick={() => openPreferences()}>
         <DropdownMenuItemContent
-          label="Preferences..."
+          label="Preferences…"
           {...(preferencesHint !== undefined
             ? { detail: preferencesHint }
             : {})}
@@ -89,14 +89,14 @@ export const UserMenuItems: Component = () => {
       <Show when={!isAutoAuthenticated()}>
         <hr />
         <button role="menuitem" class={dangerMenuItem} onClick={() => handleLogout()}>
-          Log out
+          Log Out
         </button>
       </Show>
 
       <Show when={isDesktopApp()}>
         <hr />
         <button role="menuitem" onClick={handleSwitchMode}>
-          Switch mode...
+          Switch Mode…
         </button>
       </Show>
     </>

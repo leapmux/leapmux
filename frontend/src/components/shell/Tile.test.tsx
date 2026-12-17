@@ -79,7 +79,7 @@ describe('tile', () => {
     })
     const btn = screen.getByTestId('close-grid')
     expect(btn).toBeInTheDocument()
-    expect(btn.getAttribute('title') ?? btn.getAttribute('aria-label')).toBe('Close grid')
+    expect(btn.getAttribute('title') ?? btn.getAttribute('aria-label')).toBe('Close Grid')
   })
 
   it('shows split-horizontal and split-vertical buttons when canSplit is true', () => {
@@ -170,7 +170,7 @@ describe('tile', () => {
   it('renders pop-out button when the action carries the pop-out testId', () => {
     renderTile({
       pop: {
-        label: 'Pop out to floating window',
+        label: 'Pop Out to Floating Window',
         testId: 'pop-out-button',
         onClick: () => {},
       },
@@ -182,7 +182,7 @@ describe('tile', () => {
   it('renders pop-in button when the action carries the pop-in testId', () => {
     renderTile({
       pop: {
-        label: 'Pop in to main window',
+        label: 'Pop In to Main Window',
         testId: 'pop-in-button',
         onClick: () => {},
       },

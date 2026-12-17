@@ -65,6 +65,7 @@ import { BROWSER_PICK_TURN, BROWSER_TAB_TURN, browserTabRules, fleetRules, MOBIL
 import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
 import { SITE_MEDIA_RUN_DIR_ENV, superviseSiteMedia } from './siteMediaSupervisor'
 import { centerCanvasClip, clampClip, cleanupSshHostsOnGateway, clickHoveredAction, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentSshMediaFixture, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
+import { boostVideoBrowserPriority } from './siteVideoPriority'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core') as typeof import('@playwright/test')
@@ -564,8 +565,8 @@ async function captureDialogsAndMenus(
   const branchRow = wsChildren.locator('[data-testid="tab-tree-branch-group"]:visible').first()
   try {
     await clickHoveredAction(branchRow, branchRow.locator('[data-dropdown-trigger]').first())
-    await page.getByRole('menuitem', { name: 'Switch to branch...' }).first().waitFor({ state: 'visible', timeout: 10_000 })
-    await page.getByRole('menuitem', { name: 'Copy repository path', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
+    await page.getByRole('menuitem', { name: 'Switch to Branch…' }).first().waitFor({ state: 'visible', timeout: 10_000 })
+    await page.getByRole('menuitem', { name: 'Copy Repository Path', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
     await page.waitForTimeout(150)
     const branchMenu = page.locator('menu[popover]:visible').first()
     const initialBranchRow = await requireBox(branchRow, 'branch row')
@@ -625,7 +626,7 @@ async function captureDialogsAndMenus(
   // 4. Worker row context menu (left sidebar Workers section).
   const gpuRow = page.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'gpu-devbox' }).first()
   await clickHoveredAction(gpuRow, gpuRow.locator('[aria-expanded]').first())
-  await page.getByRole('menuitem', { name: 'Deregister...', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
+  await page.getByRole('menuitem', { name: 'Deregister…', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(150)
   const workerMenu = page.locator('menu[popover]:visible').first()
   const gpuRowBox = await requireBox(gpuRow, 'gpu-devbox worker row')
@@ -827,7 +828,7 @@ async function captureDialogsAndMenus(
   // Show a real pin and its actions. Release it before the deletion examples.
   const branchMenuTrigger = branchRow.locator('[data-dropdown-trigger]').first()
   await clickHoveredAction(branchRow, branchMenuTrigger)
-  await page.getByRole('menuitem', { name: 'Pin checkout', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Pin Checkout', exact: true }).click()
   await branchRow.getByLabel('Pinned').waitFor({ state: 'visible' })
   await clickHoveredAction(branchRow, branchMenuTrigger)
   const unpin = page.getByRole('menuitem', { name: 'Unpin', exact: true })
@@ -842,7 +843,7 @@ async function captureDialogsAndMenus(
 
   // 11. Change branch dialog (opened on Create new worktree from branch menu).
   await clickHoveredAction(branchRow, branchRow.locator('[data-dropdown-trigger]').first())
-  await page.getByRole('menuitem', { name: 'Create new worktree...' }).first().click()
+  await page.getByRole('menuitem', { name: 'Create New Worktree…' }).first().click()
   const changeBranchDialog = page.locator('dialog[open]').first()
   await changeBranchDialog.waitFor({ state: 'visible', timeout: 10_000 })
   await fillSuggestedTitle(changeBranchDialog, 'Agent Gabe')
@@ -856,7 +857,7 @@ async function captureDialogsAndMenus(
 
   // 11b. Delete branch/worktree dialog (opened from branch context menu).
   await clickHoveredAction(branchRow, branchRow.locator('[data-dropdown-trigger]').first())
-  await page.getByRole('menuitem', { name: /Delete (worktree|branch)\.\.\./ }).first().click()
+  await page.getByRole('menuitem', { name: /Delete (Worktree|Branch)…/ }).first().click()
   const deleteBranchDialog = page.locator('dialog[open]').first()
   await deleteBranchDialog.waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(450)
@@ -2500,6 +2501,8 @@ async function main(runDir: string): Promise<void> {
             args: ['--disable-webgl', '--disable-webgl2', '--force-device-scale-factor=2'],
           })
         : undefined
+      if (videoBrowser)
+        await boostVideoBrowserPriority(videoBrowser)
       try {
         await runStandaloneCaptures({
           plan,
@@ -2579,6 +2582,8 @@ async function main(runDir: string): Promise<void> {
           args: ['--disable-webgl', '--disable-webgl2', '--force-device-scale-factor=2'],
         })
       : undefined
+    if (videoBrowser)
+      await boostVideoBrowserPriority(videoBrowser)
     try {
       const context = await browser.newContext({
         baseURL: state.hubUrl,

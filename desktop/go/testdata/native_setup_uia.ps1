@@ -165,7 +165,7 @@ function Invoke-PackagedSkillSetup($App, [string]$SkillPath) {
         } 60
     }
     Invoke-SetupControl $App 'Menu' -Expand
-    Invoke-SetupControl $App 'Developer tools...' 'MenuItem'
+    Invoke-SetupControl $App 'Developer Tools…' 'MenuItem'
     $switch = Wait-SetupUI $App 'Coding agents switch' {
         param($root)
         $current = Find-CodingAgentsSwitch $root

@@ -8,7 +8,6 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js'
-import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -16,12 +15,13 @@ import { createSlidePanel } from '~/hooks/createSlidePanel'
 import { joinClassNames } from '~/lib/classNames'
 import { pluralize } from '~/lib/plural'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
-import { firstNonEmptyLine, formatDuration } from '../rendererUtils'
+import { ClippedMarkdownPreview } from '../ClippedMarkdownPreview'
+import { formatDuration } from '../rendererUtils'
 import * as styles from './ChatOutline.css'
 import { episodeIndexAt } from './episodes'
 import {
   EPISODE_STATE_PRESENTATION,
-  episodePromptLabel,
+  EPISODE_WITHOUT_PROMPT_LABEL,
   LANDMARK_PRESENTATION,
 } from './landmarkPresentation'
 import { formatLandmarkTime, formatNewSinceLabel, withDayHeaders } from './landmarkTime'
@@ -403,22 +403,6 @@ function ChatOutlineContent(props: ChatOutlineContentProps) {
     setQuery(event.currentTarget.value)
   }
 
-  const episodeLabelText = (episode: Episode): string =>
-    episodePromptLabel(
-      episode.start !== undefined,
-      episode.start !== undefined
-        ? props.labelFor(episode.start.seq)
-        : undefined,
-    )
-
-  const entryLabelText = (row: Extract<OutlineRow, { kind: 'entry' }>): string => {
-    const resolved = props.labelFor(row.entry.seq)
-    const line = firstNonEmptyLine(resolved)
-    if (line !== null)
-      return line
-    return LANDMARK_PRESENTATION[row.entry.role].label
-  }
-
   return (
     <>
       <Show when={props.sheet}>
@@ -548,11 +532,12 @@ function ChatOutlineContent(props: ChatOutlineContentProps) {
                       ? episodeMetaText(r.episode, props.nowMs)
                       : ''
                   })
-                  const labelText = createMemo(() => {
-                    const item = epItem()
-                    return item
-                      ? episodeLabelText(item.row.episode)
-                      : ''
+                  const hasStart = createMemo(() => epItem()?.row.episode.start !== undefined)
+                  const rawLabel = createMemo(() => {
+                    const startSeq = epItem()?.row.episode.start?.seq
+                    return startSeq !== undefined
+                      ? props.labelFor(startSeq)
+                      : undefined
                   })
                   return (
                     <>
@@ -602,9 +587,13 @@ function ChatOutlineContent(props: ChatOutlineContentProps) {
                             <span class={styles.rowIcon} style={{ color: `var(${statePres().tone})` }}>
                               <Icon icon={statePres().icon} size="xs" />
                             </span>
-                            <ClippedText
-                              text={labelText()}
+                            <ClippedMarkdownPreview
+                              text={rawLabel()}
+                              fallback={hasStart()
+                                ? LANDMARK_PRESENTATION.prompt.label
+                                : EPISODE_WITHOUT_PROMPT_LABEL}
                               class={styles.episodeLabel}
+                              testId="chat-outline-episode-label"
                             />
                           </span>
                           <Show when={meta()}>
@@ -632,11 +621,11 @@ function ChatOutlineContent(props: ChatOutlineContentProps) {
                     ? formatLandmarkTime(r.entry.atMs, props.nowMs)
                     : ''
                 })
-                const labelText = createMemo(() => {
-                  const item = enItem()
-                  return item
-                    ? entryLabelText(item.row)
-                    : ''
+                const rawLabel = createMemo(() => {
+                  const seq = enItem()?.row.entry.seq
+                  return seq !== undefined
+                    ? props.labelFor(seq)
+                    : undefined
                 })
                 return (
                   <>
@@ -661,9 +650,11 @@ function ChatOutlineContent(props: ChatOutlineContentProps) {
                         <span class={styles.rowIcon} style={{ color: `var(${pres().tone})` }}>
                           <Icon icon={pres().icon} size="xs" />
                         </span>
-                        <ClippedText
-                          text={labelText()}
+                        <ClippedMarkdownPreview
+                          text={rawLabel()}
+                          fallback={pres().label}
                           class={styles.entryLabel}
+                          testId="chat-outline-entry-label"
                         />
                         <Show when={time()}>
                           {t => <span class={styles.entryTime}>{t()}</span>}

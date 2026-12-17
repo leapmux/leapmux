@@ -42,14 +42,14 @@ export const SPLIT_ACTIONS: readonly SplitActionDef[] = [
   {
     direction: 'vertical',
     icon: Columns2,
-    label: 'Split vertically',
+    label: 'Split Vertically',
     shortcutId: 'app.splitTileVertical',
     testId: 'split-vertical',
   },
   {
     direction: 'horizontal',
     icon: Rows2,
-    label: 'Split horizontally',
+    label: 'Split Horizontally',
     shortcutId: 'app.splitTileHorizontal',
     testId: 'split-horizontal',
   },

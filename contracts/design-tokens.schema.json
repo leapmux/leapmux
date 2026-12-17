@@ -9,6 +9,7 @@
     "_readme",
     "radii",
     "typography",
+    "overlay",
     "derivedColors",
     "code",
     "scrollbar",
@@ -23,11 +24,13 @@
     "radii": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["small", "medium", "large", "showcase", "full"],
+      "required": ["small", "medium", "pill", "large", "overlay", "showcase", "full"],
       "properties": {
         "small": { "$ref": "#/$defs/cssLength" },
         "medium": { "$ref": "#/$defs/cssLength" },
+        "pill": { "$ref": "#/$defs/cssLength" },
         "large": { "$ref": "#/$defs/cssLength" },
+        "overlay": { "$ref": "#/$defs/cssLength" },
         "showcase": { "$ref": "#/$defs/cssLength" },
         "full": { "$ref": "#/$defs/cssLength" }
       }
@@ -35,19 +38,60 @@
     "typography": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["sansStack", "monoFallbackStack", "tracking"],
+      "required": ["sansStack", "monoFallbackStack", "fontSmoothing", "chromeSize", "sectionHeaderSize", "tracking"],
       "properties": {
         "sansStack": { "type": "string", "minLength": 1 },
         "monoFallbackStack": { "type": "string", "minLength": 1 },
+        "fontSmoothing": { "type": "string", "enum": ["auto", "antialiased"] },
+        "chromeSize": { "$ref": "#/$defs/cssLength" },
+        "sectionHeaderSize": { "$ref": "#/$defs/cssLength" },
         "tracking": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["heading", "overline"],
+          "required": ["heading", "chrome", "sectionHeader"],
           "properties": {
             "heading": { "type": "string", "minLength": 1 },
-            "overline": { "type": "string", "minLength": 1 }
+            "chrome": { "type": "string", "minLength": 1 },
+            "sectionHeader": { "type": "string", "minLength": 1 }
           }
         }
+      }
+    },
+    "overlay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["blurPx", "saturatePercent", "surfaceOpacityPercent", "borderAlpha", "sheenAlpha", "insetPx"],
+      "properties": {
+        "blurPx": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "saturatePercent": { "type": "integer", "minimum": 100, "maximum": 300 },
+        "surfaceOpacityPercent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["light", "dark"],
+          "properties": {
+            "light": { "$ref": "#/$defs/percentInt" },
+            "dark": { "$ref": "#/$defs/percentInt" }
+          }
+        },
+        "borderAlpha": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["light", "dark"],
+          "properties": {
+            "light": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+            "dark": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+          }
+        },
+        "sheenAlpha": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["light", "dark"],
+          "properties": {
+            "light": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+            "dark": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+          }
+        },
+        "insetPx": { "type": "integer", "minimum": 1, "maximum": 16 }
       }
     },
     "derivedColors": {

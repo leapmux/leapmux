@@ -2254,11 +2254,19 @@ function checkNoBackquotes(node, path) {
 export function checkDesignTokens(d) {
   const smallPx = parseCssLengthPx(d.radii.small, 'radii.small')
   const mediumPx = parseCssLengthPx(d.radii.medium, 'radii.medium')
+  const pillPx = parseCssLengthPx(d.radii.pill, 'radii.pill')
   const largePx = parseCssLengthPx(d.radii.large, 'radii.large')
+  const overlayPx = parseCssLengthPx(d.radii.overlay, 'radii.overlay')
   const showcasePx = parseCssLengthPx(d.radii.showcase, 'radii.showcase')
   mustBe(smallPx < mediumPx, 'design-tokens.json', 'radii.small must be smaller than radii.medium')
-  mustBe(mediumPx < largePx, 'design-tokens.json', 'radii.medium must be smaller than radii.large')
-  mustBe(largePx < showcasePx, 'design-tokens.json', 'radii.large must be smaller than radii.showcase')
+  mustBe(mediumPx < pillPx, 'design-tokens.json', 'radii.medium must be smaller than radii.pill')
+  mustBe(pillPx < largePx, 'design-tokens.json', 'radii.pill must be smaller than radii.large')
+  mustBe(largePx < overlayPx, 'design-tokens.json', 'radii.large must be smaller than radii.overlay')
+  mustBe(overlayPx < showcasePx, 'design-tokens.json', 'radii.overlay must be smaller than radii.showcase')
+
+  const chromeSizePx = parseCssLengthPx(d.typography.chromeSize, 'typography.chromeSize')
+  const sectionHeaderSizePx = parseCssLengthPx(d.typography.sectionHeaderSize, 'typography.sectionHeaderSize')
+  mustBe(sectionHeaderSizePx < chromeSizePx, 'design-tokens.json', 'typography.sectionHeaderSize must be smaller than typography.chromeSize')
 
   mustBe(d.code.blockTintPercent < d.code.cardTintPercent, 'design-tokens.json', 'code.blockTintPercent must be less than code.cardTintPercent')
   mustBe(d.code.cardTintPercent < d.code.borderTintPercent, 'design-tokens.json', 'code.cardTintPercent must be less than code.borderTintPercent')
@@ -2280,6 +2288,7 @@ export function checkDesignTokens(d) {
   for (const section of [
     'radii',
     'typography',
+    'overlay',
     'motion',
     'shadows',
     'scrim',

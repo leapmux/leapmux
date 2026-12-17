@@ -192,7 +192,7 @@ if !AXIsProcessTrusted() {
         }
         press(menu, "LeapMux Desktop menu")
         let item = awaitControl("native Developer tools menu item") {
-            find(menu, label: "Developer tools…", role: kAXMenuItemRole)
+            find(menu, label: "Developer Tools…", role: kAXMenuItemRole)
         }
         press(item, "Developer tools menu item")
     }
@@ -313,7 +313,7 @@ if !AXIsProcessTrusted() {
     }
     press(closePreferences, "Close Preferences")
     press(awaitElement("Menu", kAXButtonRole), "workspace menu")
-    press(awaitControl("Switch mode") { pressable("Switch mode...") }, "Switch mode")
+    press(awaitControl("Switch Mode") { pressable("Switch Mode…") }, "Switch Mode")
     _ = awaitElement("Distributed", kAXButtonRole, prefix: true)
     selectDeveloperToolsMenu()
     _ = awaitElement("Open a connected workspace to use developer tools")

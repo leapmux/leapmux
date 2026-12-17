@@ -63,11 +63,12 @@ export const panelColumn = style({
 export const nav = style({
   display: 'flex',
   flexDirection: 'column',
+  alignItems: 'stretch',
   gap: 'var(--space-1)',
-  // Clear space at the two ends of the list: under the search box above it,
-  // and below the last tab. `gap` cannot supply either -- it only spaces
-  // items apart from each other, never from the edges of the column.
-  padding: 'var(--space-3) 0',
+  // Clear space around the inset pill list: Oat's `[role="tablist"]` centers
+  // children horizontally by default, so stretch them to fill the rail and
+  // inset the column with `--overlay-inset`.
+  padding: 'var(--space-2) var(--overlay-inset)',
   // Fill the column's remaining height rather than ending at the last tab.
   // A list longer than the column still overflows and scrolls, because the
   // default `min-height: auto` refuses to shrink a flex item below its
@@ -93,12 +94,18 @@ export const navMenu = style({
 })
 
 export const navButton = style({
+  'display': 'flex',
+  'alignItems': 'center',
+  'justifyContent': 'flex-start',
+  'width': '100%',
   'textAlign': 'start',
-  'padding': 'var(--space-2) var(--space-3)',
+  'padding': 'var(--space-2) 9px',
   'backgroundColor': 'transparent',
   'color': 'var(--muted-foreground)',
   'border': 'none',
-  'borderRadius': 'var(--radius-medium)',
+  'borderRadius': 'var(--radius-pill)',
+  'fontSize': 'var(--text-chrome)',
+  'letterSpacing': 'var(--tracking-chrome)',
   'cursor': 'pointer',
   ':hover': {
     backgroundColor: 'var(--card)',
@@ -118,9 +125,9 @@ export const navButtonActive = style({
  * below `sm` cannot drift apart -- that menu already uses the shared style
  * for the same two headers.
  *
- * The header carries its own padding, so the leading PREFERENCES header
+ * The header carries its own padding, so the leading Preferences header
  * sits flush under the search box with no margin to reset. `navSeparator`
- * supplies the space above ADMINISTRATION.
+ * supplies the space above Administration.
  */
 export const navDivider = style([
   menuSectionHeader,
@@ -175,7 +182,9 @@ export const searchResultButton = style({
   'backgroundColor': 'transparent',
   'color': 'var(--foreground)',
   'border': 'none',
-  'borderRadius': 'var(--radius-medium)',
+  'borderRadius': 'var(--radius-pill)',
+  'fontSize': 'var(--text-chrome)',
+  'letterSpacing': 'var(--tracking-chrome)',
   'cursor': 'pointer',
   ':hover': {
     backgroundColor: 'var(--card)',

@@ -98,7 +98,7 @@ export const BrowserSignIn: Component<{
             onClick={() => void requestDesktopSwitchMode()}
           >
             <Icon icon={ArrowLeftRight} size="xs" />
-            <span>Switch mode...</span>
+            <span>Switch Mode…</span>
           </button>
         </div>
       </div>

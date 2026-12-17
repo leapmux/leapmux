@@ -294,8 +294,8 @@ function mountReviewedDialog() {
 
 /** Wait until one Delete button is idle, then arm and confirm it. */
 async function confirmDelete() {
-  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Delete worktree' })).toHaveLength(1))
-  const deleteButton = screen.getByRole('button', { name: 'Delete worktree' })
+  await waitFor(() => expect(screen.getAllByRole('button', { name: 'Delete Worktree' })).toHaveLength(1))
+  const deleteButton = screen.getByRole('button', { name: 'Delete Worktree' })
   await waitFor(() => expect(deleteButton).toBeEnabled())
   // ConfirmButton arms on the first click and fires on the second.
   fireEvent.click(deleteButton)
@@ -430,8 +430,8 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
       expectNothingDestroyed(mounted.commit, mounted.handleAgentClose)
       // The refusal replaced the dialog, and the replacement inspected the checkout again.
       expect(vi.mocked(workerGit.inspectBranchDeletion)).toHaveBeenCalledTimes(2)
-      expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeEnabled())
+      expect(screen.getByRole('dialog', { name: 'Delete Worktree' })).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeEnabled())
       // A new selection alone destroys nothing. The user confirms the refreshed review first.
       expect(selectionProofs()).toEqual([
         [
@@ -493,7 +493,7 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
       expect(vi.mocked(workerGit.inspectBranchDeletion)).toHaveBeenCalledOnce()
       // The spinner stays visible for one second after it starts, so the
       // button needs longer than the default wait to offer the retry.
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeEnabled(), { timeout: 2_000 })
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeEnabled(), { timeout: 2_000 })
       expect(selectionProofs()).toEqual([
         [
           'w-1',
@@ -525,7 +525,7 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
       expect(mockInspectTabsClose).not.toHaveBeenCalled()
       expect(selectionProofs()).toEqual([])
       expectNothingDestroyed(mounted.commit, mounted.handleAgentClose)
-      expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
+      expect(screen.getByRole('dialog', { name: 'Delete Worktree' })).toBeInTheDocument()
     }
     finally {
       mounted.unmount()

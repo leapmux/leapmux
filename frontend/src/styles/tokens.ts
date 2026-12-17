@@ -200,6 +200,6 @@ export const scrollbarThumbHover = {
 // keeps scrolling rows aligned on the same 20px center line without overlapping
 // the 8px scrollbar track.
 export const SIDEBAR_SCROLLBAR_WIDTH_VAR = '--sidebar-scrollbar-width'
-export const sidebarActionRight = `max(0px, calc(var(--space-2) - var(${SIDEBAR_SCROLLBAR_WIDTH_VAR}, 0px)))`
+export const sidebarActionRight = `max(0px, calc(var(--space-2) - var(--overlay-inset) - var(${SIDEBAR_SCROLLBAR_WIDTH_VAR}, 0px)))`
 export const sidebarHeaderChevronSizePx = iconSize.md
 export const sidebarHeaderPaddingRight = `calc(var(--space-2) + (${iconSize.container.md} - ${sidebarHeaderChevronSizePx}px) / 2)`

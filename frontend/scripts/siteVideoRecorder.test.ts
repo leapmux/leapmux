@@ -9,12 +9,17 @@ import {
   buildEncodeArgs,
   buildVideoFilterGraph,
   buildZoompanExpressions,
+  ClipSmoothnessError,
   computeTargetCameraFrame,
+  DEFAULT_CAPTURE_SLOWDOWN,
   DEFAULT_ZOOM_SETTLE_MS,
   DEFAULT_ZOOM_TRANSITION_MS,
   evaluateCameraAt,
   fullCameraFrame,
+  measureClipSmoothness,
   mergeWaitCuts,
+  resolveCaptureSlowdown,
+  resolveScreencastTimestampMs,
   resolveZoomWaitMs,
   retimeAfterWaitCuts,
   retimeCapturedFrames,
@@ -109,6 +114,7 @@ describe('SiteVideoRecorder nested shortenWait and writeQueue error isolation', 
     const recorder: SiteVideoRecorder = Object.assign(Object.create(SiteVideoRecorder.prototype), {
       nowMs: () => clock,
       waitCuts: [],
+      captureSlowdown: 1,
     })
 
     await recorder.shortenWait(400, async () => {
@@ -591,5 +597,369 @@ describe('resolveZoomWaitMs', () => {
       transitionMs: 500,
       waitMs: 0,
     })
+  })
+})
+
+describe('resolveScreencastTimestampMs', () => {
+  it('anchors compositor epoch timestamps at frame 1 and removes Node arrival jitter', () => {
+    const anchor = { offsetMs: null as number | null }
+    // First frame arrives at 100ms wall clock with compositor timestamp 1000.500s.
+    expect(resolveScreencastTimestampMs(1000.5, 100, anchor)).toBe(100)
+    // Second frame painted 33.3ms later on compositor, even if Node received it 15ms late.
+    expect(resolveScreencastTimestampMs(1000.5333, 148, anchor)).toBeCloseTo(133.3, 4)
+    // Third frame painted 66.6ms after frame 1.
+    expect(resolveScreencastTimestampMs(1000.5666, 170, anchor)).toBeCloseTo(166.6, 4)
+  })
+
+  it('falls back to arrivalMs when metadata timestamp is missing, non-finite, or jumps > 2s', () => {
+    const anchor = { offsetMs: null as number | null }
+    expect(resolveScreencastTimestampMs(undefined, 250, anchor)).toBe(250)
+    expect(resolveScreencastTimestampMs(Number.NaN, 300, anchor)).toBe(300)
+    expect(resolveScreencastTimestampMs(0, 320, anchor)).toBe(320)
+    expect(resolveScreencastTimestampMs(500, 400, anchor)).toBe(400)
+    // A 10-second clock jump re-anchors to arrivalMs instead of skewing concat durations.
+    expect(resolveScreencastTimestampMs(510, 450, anchor)).toBe(450)
+  })
+})
+
+describe('resolveCaptureSlowdown and slowdown retiming', () => {
+  it('parses valid values, clamps upper bound to 8, and falls back on invalid inputs', () => {
+    expect(resolveCaptureSlowdown(undefined)).toBe(DEFAULT_CAPTURE_SLOWDOWN)
+    expect(resolveCaptureSlowdown('')).toBe(DEFAULT_CAPTURE_SLOWDOWN)
+    expect(resolveCaptureSlowdown('0.5')).toBe(DEFAULT_CAPTURE_SLOWDOWN)
+    expect(resolveCaptureSlowdown('abc')).toBe(DEFAULT_CAPTURE_SLOWDOWN)
+    expect(resolveCaptureSlowdown('1')).toBe(1)
+    expect(resolveCaptureSlowdown('4')).toBe(4)
+    expect(resolveCaptureSlowdown(12)).toBe(8)
+  })
+
+  it('scales retimed captured frames back to 1.0x playback speed', () => {
+    const frames = [
+      { path: 'f0.png', tMs: 0 },
+      { path: 'f1.png', tMs: 300 },
+      { path: 'f2.png', tMs: 600 },
+    ]
+    expect(retimeCapturedFrames(frames, [], 3)).toEqual([
+      { path: 'f0.png', tMs: 0 },
+      { path: 'f1.png', tMs: 100 },
+      { path: 'f2.png', tMs: 200 },
+    ])
+  })
+})
+
+describe('measureClipSmoothness', () => {
+  it('passes when active drag frames stay above minMotionFps and ignores long static dwells', () => {
+    // 2 seconds of static dwell followed by a smooth 300ms drag at ~30fps (33ms spacing).
+    const frames = [
+      { path: 'f0.png', tMs: 0 },
+      { path: 'f1.png', tMs: 2000 },
+      ...Array.from({ length: 10 }, (_, i) => ({
+        path: `d${i}.png`,
+        tMs: 2033 + i * 33,
+      })),
+    ]
+    const report = measureClipSmoothness(
+      frames,
+      [
+        { label: 'drag', startMs: 6000, endMs: 6990 },
+      ],
+      [],
+      3,
+      18,
+    )
+    expect(report.smooth).toBe(true)
+    expect(report.motionWindowsChecked).toBe(1)
+    expect(report.violations).toEqual([])
+    expect(report.maxGapMs).toBeLessThanOrEqual(40)
+  })
+
+  it('fails when a continuous drag drops multiple frames', () => {
+    const frames = [
+      { path: 'f0.png', tMs: 0 },
+      { path: 'f1.png', tMs: 100 },
+      { path: 'f2.png', tMs: 240 },
+      { path: 'f3.png', tMs: 300 },
+    ]
+    const report = measureClipSmoothness(
+      frames,
+      [
+        { label: 'drag', startMs: 100, endMs: 300 },
+      ],
+      [],
+      1,
+      18,
+    )
+    expect(report.smooth).toBe(false)
+    expect(report.worstWindowLabel).toBe('drag')
+    expect(report.maxGapMs).toBe(140)
+    expect(report.violations).toHaveLength(1)
+  })
+
+  it('allows legitimate discrete step spacing (e.g. typing or wheel ticks) while still catching real stalls', () => {
+    // 95ms typing cadence: frames spaced 100ms apart pass; a 220ms stall fails.
+    const smoothTyping = [
+      { path: 't0.png', tMs: 0 },
+      { path: 't1.png', tMs: 100 },
+      { path: 't2.png', tMs: 200 },
+      { path: 't3.png', tMs: 300 },
+    ]
+    const passReport = measureClipSmoothness(
+      smoothTyping,
+      [
+        {
+          label: 'typing',
+          startMs: 0,
+          endMs: 300,
+          expectedStepMs: 95,
+        },
+      ],
+      [],
+      1,
+      18,
+    )
+    expect(passReport.smooth).toBe(true)
+
+    const stalledTyping = [
+      { path: 't0.png', tMs: 0 },
+      { path: 't1.png', tMs: 220 },
+      { path: 't2.png', tMs: 300 },
+    ]
+    const failReport = measureClipSmoothness(
+      stalledTyping,
+      [
+        {
+          label: 'typing',
+          startMs: 0,
+          endMs: 300,
+          expectedStepMs: 95,
+        },
+      ],
+      [],
+      1,
+      18,
+    )
+    expect(failReport.smooth).toBe(false)
+    expect(failReport.violations[0]?.label).toBe('typing')
+  })
+
+  it('ignores stationary pauses and IPC gaps outside explicit motion windows', () => {
+    const frames = [
+      { path: 'a0.png', tMs: 0 },
+      { path: 'a1.png', tMs: 33 },
+      { path: 'a2.png', tMs: 66 },
+      { path: 'a3.png', tMs: 176 },
+      { path: 'a4.png', tMs: 209 },
+    ]
+    const report = measureClipSmoothness(frames, [], [], 1, 12)
+    expect(report.smooth).toBe(true)
+    expect(report.violations).toEqual([])
+  })
+
+  it('tolerates smoothstep ease-in/ease-out edge deadzones while still failing on empty or mid-drag stalls', () => {
+    // First paint arrives 65ms after drag start (smoothstep subpixel deadzone), then 33ms cadence.
+    const easeInFrames = [
+      { path: 'e0.png', tMs: 80 },
+      { path: 'e1.png', tMs: 165 },
+      { path: 'e2.png', tMs: 198 },
+      { path: 'e3.png', tMs: 231 },
+      { path: 'e4.png', tMs: 264 },
+    ]
+    expect(measureClipSmoothness(easeInFrames, [
+      { label: 'drag', startMs: 100, endMs: 320 },
+    ], [], 1, 12).smooth).toBe(true)
+
+    // Zero inner frames across a 300ms drag still fails.
+    expect(measureClipSmoothness([
+      { path: 'f0.png', tMs: 0 },
+    ], [
+      { label: 'drag', startMs: 100, endMs: 400 },
+    ], [], 1, 12).smooth).toBe(false)
+
+    // Abnormally long leading freeze (> 2.5x limit) still fails even when inner frames are smooth.
+    const longLeadFreeze = [
+      { path: 'l0.png', tMs: 0 },
+      { path: 'l1.png', tMs: 360 },
+      { path: 'l2.png', tMs: 393 },
+      { path: 'l3.png', tMs: 426 },
+    ]
+    expect(measureClipSmoothness(longLeadFreeze, [
+      { label: 'drag', startMs: 100, endMs: 440 },
+    ], [], 1, 12).smooth).toBe(false)
+
+    // Motion windows shorter than 150ms are skipped, and minMotionFps <= 0 disables the gate.
+    expect(measureClipSmoothness([
+      { path: 'f0.png', tMs: 0 },
+    ], [
+      { label: 'short', startMs: 100, endMs: 220 },
+    ], [], 1, 12)).toMatchObject({
+      smooth: true,
+      motionWindowsChecked: 0,
+    })
+    expect(measureClipSmoothness([
+      { path: 'f0.png', tMs: 0 },
+    ], [
+      { label: 'drag', startMs: 100, endMs: 500 },
+    ], [], 1, 0).smooth).toBe(true)
+  })
+
+  it('scales shortenWait keepMs and typeText keystroke delay by captureSlowdown', async () => {
+    let clock = 0
+    const typed: Array<{ text: string, delay: number }> = []
+    const recorder: SiteVideoRecorder = Object.assign(Object.create(SiteVideoRecorder.prototype), {
+      nowMs: () => clock,
+      waitCuts: [],
+      motionWindows: [],
+      captureSlowdown: 3,
+      page: {
+        keyboard: {
+          type: async (text: string, opts?: { delay?: number }) => {
+            typed.push({ text, delay: opts?.delay ?? 0 })
+            clock += 600
+          },
+        },
+      },
+    })
+
+    // At 3x captureSlowdown, keepMs=200 keeps 600ms capture time (300ms each end) -> 200ms playback.
+    await recorder.shortenWait(200, async () => {
+      clock = 2000
+    })
+    const waitCuts = (recorder as unknown as { waitCuts: Array<{ startMs: number, endMs: number }> }).waitCuts
+    expect(waitCuts).toEqual([
+      { startMs: 300, endMs: 1700 },
+    ])
+    expect(retimeAfterWaitCuts(2000, waitCuts) / 3).toBe(200)
+
+    await recorder.typeText('hi', 50)
+    expect(typed).toEqual([
+      { text: 'hi', delay: 150 },
+    ])
+    const motionWindows = (recorder as unknown as { motionWindows: Array<{ label: string, startMs: number, endMs: number, expectedStepMs?: number }> }).motionWindows
+    expect(motionWindows).toEqual([
+      {
+        label: 'typing',
+        startMs: 2000,
+        endMs: 2600,
+        expectedStepMs: 50,
+      },
+    ])
+  })
+})
+
+describe('SiteVideoRecorder decoupled acks, animation slowdown, and strict smoothness gate', () => {
+  it('acks immediately below maxPendingWrites, defers above cap, sets/restores animation rate, and enforces strictSmoothness before encoding', async () => {
+    const cdpCalls: Array<{ method: string, params?: unknown }> = []
+    let frameHandler: ((event: { sessionId: number, data: string, metadata?: { timestamp?: number } }) => void) | undefined
+    const cdp = {
+      on: (event: string, handler: (payload: { sessionId: number, data: string, metadata?: { timestamp?: number } }) => void) => {
+        if (event === 'Page.screencastFrame')
+          frameHandler = handler
+      },
+      send: async (method: string, params?: unknown) => {
+        cdpCalls.push({ method, params })
+      },
+      detach: async () => {},
+    }
+    const validPng = Buffer.alloc(32)
+    validPng.writeUInt32BE(2560, 16)
+    validPng.writeUInt32BE(1600, 20)
+    const waited: number[] = []
+    const page = {
+      context: () => ({
+        newCDPSession: async () => cdp,
+      }),
+      screenshot: async () => validPng,
+      waitForTimeout: async (ms: number) => {
+        waited.push(ms)
+      },
+      mouse: {
+        move: async () => {},
+      },
+    }
+    const tmpRoot = resolve(fileURLToPath(new URL('../../.tmp', import.meta.url)))
+    mkdirSync(tmpRoot, { recursive: true })
+    const workDir = mkdtempSync(join(tmpRoot, 'recorder-smooth-'))
+    try {
+      const recorder = await SiteVideoRecorder.start(page as never, {
+        workDir,
+        viewport: VIEWPORT,
+        scaleFactor: 2,
+        showCursor: false,
+        loopCrossfadeMs: 0,
+        captureSlowdown: 3,
+        maxPendingWrites: 2,
+        minMotionFps: 18,
+        strictSmoothness: true,
+      })
+
+      expect(cdpCalls).toContainEqual({ method: 'Animation.enable', params: undefined })
+      expect(cdpCalls).toContainEqual({
+        method: 'Animation.setPlaybackRate',
+        params: { playbackRate: 1 / 3 },
+      })
+
+      await recorder.wait(100)
+      expect(waited).toEqual([300])
+
+      // Hold writes open to verify first 2 acks fire immediately and 3rd defers until a write completes.
+      const resolvers: Array<() => void> = []
+      ;(recorder as unknown as { recordPngAsync: () => Promise<void> }).recordPngAsync = () => new Promise<void>((resolve) => {
+        resolvers.push(resolve)
+      })
+      frameHandler!({
+        sessionId: 10,
+        data: validPng.toString('base64'),
+        metadata: { timestamp: 100.0 },
+      })
+      frameHandler!({
+        sessionId: 11,
+        data: validPng.toString('base64'),
+        metadata: { timestamp: 100.1 },
+      })
+      frameHandler!({
+        sessionId: 12,
+        data: validPng.toString('base64'),
+        metadata: { timestamp: 100.2 },
+      })
+
+      const ackedIds = () => cdpCalls
+        .filter(c => c.method === 'Page.screencastFrameAck')
+        .map(c => (c.params as { sessionId: number }).sessionId)
+
+      expect(ackedIds()).toEqual([10, 11])
+      resolvers[0]!()
+      await Promise.resolve()
+      await Promise.resolve()
+      // Still 2 writes in flight (at maxPendingWrites), so session 12 stays deferred.
+      expect(ackedIds()).toEqual([10, 11])
+      resolvers[1]!()
+      await Promise.resolve()
+      await Promise.resolve()
+      // Now 1 write in flight (< maxPendingWrites), so session 12 flushes.
+      expect(ackedIds()).toEqual([10, 11, 12])
+      resolvers[2]!()
+
+      // Inject a motion window with zero frames inside to trigger ClipSmoothnessError before ffmpeg runs.
+      ;(recorder as unknown as { motionWindows: Array<{ label: string, startMs: number, endMs: number }> }).motionWindows.push({
+        label: 'drag',
+        startMs: 0,
+        endMs: 1200,
+      })
+      ;(recorder as unknown as { recordPngAsync: () => Promise<void> }).recordPngAsync = async () => {}
+
+      await expect(recorder.finish({
+        largeVideo: join(workDir, 'large.mp4'),
+        smallVideo: join(workDir, 'small.mp4'),
+        poster: join(workDir, 'poster.png'),
+      })).rejects.toBeInstanceOf(ClipSmoothnessError)
+
+      expect(cdpCalls).toContainEqual({
+        method: 'Animation.setPlaybackRate',
+        params: { playbackRate: 1 },
+      })
+    }
+    finally {
+      rmSync(workDir, { recursive: true, force: true })
+    }
   })
 })

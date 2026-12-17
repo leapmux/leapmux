@@ -129,9 +129,9 @@ describe('BranchContextMenu', () => {
   // dialog opened.
   describe('the three change items', () => {
     const cases = [
-      ['Switch to branch...', GitMode.SwitchBranch],
-      ['Create new branch...', GitMode.CreateBranch],
-      ['Create new worktree...', GitMode.CreateWorktree],
+      ['Switch to Branch…', GitMode.SwitchBranch],
+      ['Create New Branch…', GitMode.CreateBranch],
+      ['Create New Worktree…', GitMode.CreateWorktree],
     ] as const
 
     for (const [label, mode] of cases) {
@@ -155,7 +155,7 @@ describe('BranchContextMenu', () => {
   it('fires onDeleteBranch when Delete branch... is clicked', async () => {
     const { actions, trigger } = renderMenu()
     await fireEvent.click(trigger)
-    await fireEvent.click(screen.getByText('Delete branch...'))
+    await fireEvent.click(screen.getByText('Delete Branch…'))
     expect(actions.onDeleteBranch).toHaveBeenCalledTimes(1)
     expect(actions.onChangeBranch).not.toHaveBeenCalled()
   })
@@ -167,8 +167,8 @@ describe('BranchContextMenu', () => {
   // that branch.
   describe('on a worktree row', () => {
     it.each([
-      { isWorktree: true, deleteKind: 'worktree', text: 'Worktree @../retry (branch retry\\_update)' },
-      { isWorktree: false, deleteKind: 'branch', text: 'Branch retry\\_update at @../retry' },
+      { isWorktree: true, deleteKind: 'Worktree', text: 'Worktree @../retry (branch retry\\_update)' },
+      { isWorktree: false, deleteKind: 'Branch', text: 'Branch retry\\_update at @../retry' },
     ])('separates Mention from creation and deletion for a $deleteKind', async ({ isWorktree, deleteKind, text }) => {
       const insert = vi.fn(() => true)
       const resolve = vi.fn(() => ({
@@ -202,23 +202,23 @@ describe('BranchContextMenu', () => {
           ? 'divider'
           : item.textContent?.trim())
       expect(items.slice(0, 7)).toEqual([
-        'Switch to branch...',
-        'Create new branch...',
-        'Create new worktree...',
+        'Switch to Branch…',
+        'Create New Branch…',
+        'Create New Worktree…',
         'divider',
-        'Mention in chat',
+        'Mention in Chat',
         'divider',
-        `Delete ${deleteKind}...`,
+        `Delete ${deleteKind}…`,
       ])
       expect(items.some(item => /^(?:Quote|Copy|Paste) (?:branch|worktree) reference$/.test(item ?? ''))).toBe(false)
       const repositoryHeading = items.indexOf('Repository')
       expect(repositoryHeading).toBeGreaterThanOrEqual(0)
       expect(items.slice(repositoryHeading, repositoryHeading + 3)).toEqual([
         'Repository',
-        'Mention in chat',
-        'Copy repository path',
+        'Mention in Chat',
+        'Copy Repository Path',
       ])
-      expect(items.filter(item => item === 'Mention in chat')).toHaveLength(2)
+      expect(items.filter(item => item === 'Mention in Chat')).toHaveLength(2)
       fireEvent.click(screen.getByTestId('branch-mention-button'))
       expect(resolve).toHaveBeenCalledWith({ workerId: 'w-1', gitToplevel: '/checkouts/retry' })
       expect(insert).toHaveBeenCalledExactlyOnceWith(text, 'inline')
@@ -232,16 +232,16 @@ describe('BranchContextMenu', () => {
       const { trigger } = renderMenu(undefined, true)
       await fireEvent.click(trigger)
 
-      expect(screen.getByText('Delete worktree...')).toBeInTheDocument()
-      expect(screen.queryByText('Delete branch...')).toBeNull()
-      expect(screen.getByText('Switch to branch...')).toBeInTheDocument()
-      expect(screen.getByText('Create new worktree...')).toBeInTheDocument()
+      expect(screen.getByText('Delete Worktree…')).toBeInTheDocument()
+      expect(screen.queryByText('Delete Branch…')).toBeNull()
+      expect(screen.getByText('Switch to Branch…')).toBeInTheDocument()
+      expect(screen.getByText('Create New Worktree…')).toBeInTheDocument()
     })
 
     it('fires onDeleteBranch from the renamed item', async () => {
       const { actions, trigger } = renderMenu(undefined, true)
       await fireEvent.click(trigger)
-      await fireEvent.click(screen.getByText('Delete worktree...'))
+      await fireEvent.click(screen.getByText('Delete Worktree…'))
 
       expect(actions.onDeleteBranch).toHaveBeenCalledTimes(1)
       expect(actions.onChangeBranch).not.toHaveBeenCalled()
@@ -252,12 +252,12 @@ describe('BranchContextMenu', () => {
       await openMenu(trigger)
 
       for (const label of [
-        'Switch to branch...',
-        'Create new branch...',
-        'Create new worktree...',
-        'Delete worktree...',
-        'New agent...',
-        'New terminal...',
+        'Switch to Branch…',
+        'Create New Branch…',
+        'Create New Worktree…',
+        'Delete Worktree…',
+        'New Agent…',
+        'New Terminal…',
       ])
         expect(menuItem(label)).toBeDisabled()
     })
@@ -294,7 +294,7 @@ describe('BranchContextMenu', () => {
 
       const header = screen.getByText('Agents')
       const rows = Array.from(header.parentElement!.children)
-      const deleteIdx = rows.findIndex(el => el.contains(menuItem('Delete branch...')))
+      const deleteIdx = rows.findIndex(el => el.contains(menuItem('Delete Branch…')))
       const headerIdx = rows.indexOf(header)
       expect(deleteIdx).toBeGreaterThanOrEqual(0)
       expect(rows.slice(deleteIdx + 1, headerIdx).map(el => el.tagName)).toEqual(['HR'])
@@ -322,8 +322,8 @@ describe('BranchContextMenu', () => {
     it('routes the two dialog items to their own actions', async () => {
       const { actions, trigger } = renderMenu()
       await openMenu(trigger)
-      await clickItem(trigger, 'New agent...')
-      await clickItem(trigger, 'New terminal...')
+      await clickItem(trigger, 'New Agent…')
+      await clickItem(trigger, 'New Terminal…')
 
       expect(actions.onNewAgentAdvanced).toHaveBeenCalledTimes(1)
       expect(actions.onNewTerminalAdvanced).toHaveBeenCalledTimes(1)
@@ -335,8 +335,8 @@ describe('BranchContextMenu', () => {
       const { trigger } = renderMenu()
       await openMenu(trigger)
 
-      const item = screen.getByText('New agent...').closest('button')
-      expect(item?.textContent).toBe('New agent...')
+      const item = screen.getByText('New Agent…').closest('button')
+      expect(item?.textContent).toBe('New Agent…')
     })
   })
 
@@ -421,12 +421,12 @@ describe('BranchContextMenu', () => {
       const { trigger } = renderMenu(reason)
       await openMenu(trigger)
       for (const label of [
-        'Switch to branch...',
-        'Create new branch...',
-        'Create new worktree...',
-        'Delete branch...',
-        'New agent...',
-        'New terminal...',
+        'Switch to Branch…',
+        'Create New Branch…',
+        'Create New Worktree…',
+        'Delete Branch…',
+        'New Agent…',
+        'New Terminal…',
         '/bin/zsh',
       ]) {
         const item = menuItem(label)
@@ -459,9 +459,9 @@ describe('BranchContextMenu', () => {
     it('fires no action while disabled', async () => {
       const { actions, trigger } = renderMenu(reason)
       await openMenu(trigger)
-      await clickItem(trigger, 'Switch to branch...')
-      await clickItem(trigger, 'Delete branch...')
-      await clickItem(trigger, 'New agent...')
+      await clickItem(trigger, 'Switch to Branch…')
+      await clickItem(trigger, 'Delete Branch…')
+      await clickItem(trigger, 'New Agent…')
       if (!screen.queryByTestId(`menu-new-agent-${AgentProvider.CODEX}`))
         await fireEvent.click(trigger)
       await fireEvent.click(screen.getByTestId(`menu-new-agent-${AgentProvider.CODEX}`))
@@ -475,12 +475,12 @@ describe('BranchContextMenu', () => {
       const { trigger } = renderMenu()
       await openMenu(trigger)
       for (const label of [
-        'Switch to branch...',
-        'Create new branch...',
-        'Create new worktree...',
-        'Delete branch...',
-        'New agent...',
-        'New terminal...',
+        'Switch to Branch…',
+        'Create New Branch…',
+        'Create New Worktree…',
+        'Delete Branch…',
+        'New Agent…',
+        'New Terminal…',
       ])
         expect(menuItem(label)).toBeEnabled()
     })
@@ -505,17 +505,17 @@ describe('BranchContextMenu', () => {
       await openMenu(screen.getByRole('button'))
 
       for (const label of [
-        'Switch to branch...',
-        'Create new branch...',
-        'Create new worktree...',
-        'Delete branch...',
+        'Switch to Branch…',
+        'Create New Branch…',
+        'Create New Worktree…',
+        'Delete Branch…',
       ])
         expect(menuItem(label)).toBeDisabled()
 
       for (const label of [
-        'New agent...',
-        'New terminal...',
-        'Copy repository path',
+        'New Agent…',
+        'New Terminal…',
+        'Copy Repository Path',
       ])
         expect(menuItem(label)).toBeEnabled()
     })
@@ -557,7 +557,7 @@ describe('BranchContextMenu', () => {
       ))
 
       await fireEvent.click(screen.getByTestId('custom-trigger'))
-      await fireEvent.click(screen.getByText('Switch to branch...'))
+      await fireEvent.click(screen.getByText('Switch to Branch…'))
       expect(actions.onChangeBranch).toHaveBeenCalledWith(GitMode.SwitchBranch)
     })
   })
@@ -618,20 +618,20 @@ describe('BranchContextMenu repository section', () => {
     const { trigger } = renderWithRepository({ disabledReason: 'Worker "mac-mini" is offline' })
     await openMenu(trigger)
 
-    expect(menuItem('New agent...')).toBeDisabled()
-    expect(menuItem('Copy repository path')).not.toBeDisabled()
-    expect(menuItem('Copy repository URL')).not.toBeDisabled()
+    expect(menuItem('New Agent…')).toBeDisabled()
+    expect(menuItem('Copy Repository Path')).not.toBeDisabled()
+    expect(menuItem('Copy Repository URL')).not.toBeDisabled()
   })
 
   it('offers the local-only rows only for a checkout on THIS machine', async () => {
     const { trigger, unmount } = renderWithRepository({ isLocal: false })
     await openMenu(trigger)
-    expect(screen.queryByText('Reveal in file manager')).not.toBeInTheDocument()
+    expect(screen.queryByText('Reveal in File Manager')).not.toBeInTheDocument()
     unmount()
 
     const local = renderWithRepository({ isLocal: true })
     await openMenu(local.trigger)
-    expect(screen.getByText('Reveal in file manager')).toBeInTheDocument()
+    expect(screen.getByText('Reveal in File Manager')).toBeInTheDocument()
   })
 
   // The two composer surfaces render this menu with a branch and a Worker but

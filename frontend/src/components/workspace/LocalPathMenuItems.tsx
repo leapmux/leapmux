@@ -27,7 +27,7 @@ export const LocalPathMenuItems: Component<LocalPathMenuItemsProps> = (props) =>
 
   return (
     <Show when={props.isLocal()}>
-      {menuItem('Reveal in file manager', () => void revealInFileManager(props.path()), props.revealTestId)}
+      {menuItem('Reveal in File Manager', () => void revealInFileManager(props.path()), props.revealTestId)}
 
       {/* Kept when the remembered application is the file manager, unlike
           the row above it: "Reveal in file manager" selects the directory

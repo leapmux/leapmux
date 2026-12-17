@@ -73,7 +73,7 @@ export const FolderContextMenu: Component<FolderContextMenuProps> = (props) => {
       {menuItem(
         <>
           <Icon icon={Copy} size="sm" />
-          Copy path
+          Copy Path
         </>,
         () => void copyTextToClipboard(props.dir),
         'folder-copy-path',

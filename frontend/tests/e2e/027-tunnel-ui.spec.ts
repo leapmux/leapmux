@@ -63,7 +63,7 @@ async function openWorkerMenu(page: Page) {
 /** Open the "Add tunnel" dialog via the worker context menu. */
 async function openAddTunnelDialog(page: Page) {
   const workersSection = await openWorkerMenu(page)
-  await page.getByRole('menuitem', { name: 'Add tunnel...' }).click()
+  await page.getByRole('menuitem', { name: 'Add Tunnel…' }).click()
   const dialog = page.getByTestId('add-tunnel-dialog')
   await expect(dialog).toBeVisible()
   return { workersSection, dialog }
@@ -89,7 +89,7 @@ test.describe('Tunnel UI', () => {
 
   test('shows the add-tunnel menu item when the tunnel API is available', async ({ page }) => {
     await openWorkerMenu(page)
-    await expect(page.getByRole('menuitem', { name: 'Add tunnel...' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: 'Add Tunnel…' })).toBeVisible()
   })
 
   test('opens the add-tunnel dialog with its fields', async ({ page }) => {
@@ -404,7 +404,7 @@ test.describe('Tab tunnel UI', () => {
 
       // 3. Stop... ends the tunnel, and the command reports why.
       await row.locator('[aria-expanded]').first().click()
-      await page.getByRole('menuitem', { name: 'Stop...' }).click()
+      await page.getByRole('menuitem', { name: 'Stop…' }).click()
       const confirm = page.getByTestId('confirm-stop-tab-tunnel')
       await expect(confirm).toHaveAccessibleName('Stop')
       await confirm.click()

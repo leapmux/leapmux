@@ -52,7 +52,7 @@ export const TabTunnelRows: Component<TabTunnelRowsProps> = (props) => {
           <TunnelRow
             icon={<Cable size={14} class={styles.tunnelIcon} />}
             label={rowLabel(tunnel)}
-            menuLabel="Stop..."
+            menuLabel="Stop…"
             onSelect={() => stop.open({ sessionId: tunnel.sessionId })}
             testId="tab-tunnel-row"
           />

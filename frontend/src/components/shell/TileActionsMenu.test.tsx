@@ -24,8 +24,8 @@ describe('TileActionsMenu', () => {
         makeGridLabel="Make grid"
       />
     ))
-    expect(screen.queryByText('Split vertically')).toBeNull()
-    expect(screen.queryByText('Split horizontally')).toBeNull()
+    expect(screen.queryByText('Split Vertically')).toBeNull()
+    expect(screen.queryByText('Split Horizontally')).toBeNull()
   })
 
   it('shows both split items when canSplit is true', () => {
@@ -36,8 +36,8 @@ describe('TileActionsMenu', () => {
         makeGridLabel="Make grid"
       />
     ))
-    expect(screen.getByText('Split vertically')).toBeInTheDocument()
-    expect(screen.getByText('Split horizontally')).toBeInTheDocument()
+    expect(screen.getByText('Split Vertically')).toBeInTheDocument()
+    expect(screen.getByText('Split Horizontally')).toBeInTheDocument()
   })
 
   it('hides make-grid when canMakeGrid is false', () => {
@@ -57,11 +57,11 @@ describe('TileActionsMenu', () => {
       <TileActionsMenu
         actions={makeActions({ canMakeGrid: true })}
         onMakeGridClick={onMakeGridClick}
-        makeGridLabel="Make a 2×2 grid"
+        makeGridLabel="Make a 2×2 Grid"
       />
     ))
     const item = screen.getByTestId('make-grid-menu-item')
-    expect(item.textContent).toContain('Make a 2×2 grid')
+    expect(item.textContent).toContain('Make a 2×2 Grid')
     fireEvent.click(item)
     expect(onMakeGridClick).toHaveBeenCalledOnce()
   })
@@ -93,7 +93,7 @@ describe('TileActionsMenu', () => {
       />
     ))
     const item = screen.getByTestId('close-tile-menu-item')
-    expect(item.textContent).toContain('Close tile')
+    expect(item.textContent).toContain('Close Tile')
     fireEvent.click(item)
     expect(onClose).toHaveBeenCalledOnce()
   })
@@ -109,7 +109,7 @@ describe('TileActionsMenu', () => {
       />
     ))
     const item = screen.getByTestId('close-grid-menu-item')
-    expect(item.textContent).toContain('Close grid')
+    expect(item.textContent).toContain('Close Grid')
   })
 
   it('renders the pop-out menu item from the action label', () => {
@@ -119,14 +119,14 @@ describe('TileActionsMenu', () => {
         onMakeGridClick={() => {}}
         makeGridLabel="Make grid"
         pop={{
-          label: 'Pop out to floating window',
+          label: 'Pop Out to Floating Window',
           testId: 'pop-out-button',
           onClick: () => {},
         }}
       />
     ))
-    expect(screen.getByText('Pop out to floating window')).toBeInTheDocument()
-    expect(screen.queryByText('Pop in to main window')).toBeNull()
+    expect(screen.getByText('Pop Out to Floating Window')).toBeInTheDocument()
+    expect(screen.queryByText('Pop In to Main Window')).toBeNull()
   })
 
   it('renders the pop-in menu item from the action label', () => {
@@ -136,14 +136,14 @@ describe('TileActionsMenu', () => {
         onMakeGridClick={() => {}}
         makeGridLabel="Make grid"
         pop={{
-          label: 'Pop in to main window',
+          label: 'Pop In to Main Window',
           testId: 'pop-in-button',
           onClick: () => {},
         }}
       />
     ))
-    expect(screen.getByText('Pop in to main window')).toBeInTheDocument()
-    expect(screen.queryByText('Pop out to floating window')).toBeNull()
+    expect(screen.getByText('Pop In to Main Window')).toBeInTheDocument()
+    expect(screen.queryByText('Pop Out to Floating Window')).toBeNull()
   })
 
   it('omits pop-out / pop-in when pop is absent', () => {
@@ -154,8 +154,8 @@ describe('TileActionsMenu', () => {
         makeGridLabel="Make grid"
       />
     ))
-    expect(screen.queryByText('Pop out to floating window')).toBeNull()
-    expect(screen.queryByText('Pop in to main window')).toBeNull()
+    expect(screen.queryByText('Pop Out to Floating Window')).toBeNull()
+    expect(screen.queryByText('Pop In to Main Window')).toBeNull()
   })
 
   it('without withIcons, split / make-grid / close items have no leading <svg> icon', () => {
@@ -170,8 +170,8 @@ describe('TileActionsMenu', () => {
         makeGridLabel="Make grid"
       />
     ))
-    const splitH = screen.getByText('Split vertically').closest('button')!
-    const splitV = screen.getByText('Split horizontally').closest('button')!
+    const splitH = screen.getByText('Split Vertically').closest('button')!
+    const splitV = screen.getByText('Split Horizontally').closest('button')!
     const grid = screen.getByTestId('make-grid-menu-item')
     const close = screen.getByTestId('close-tile-menu-item')
     for (const btn of [splitH, splitV, grid, close])
@@ -191,8 +191,8 @@ describe('TileActionsMenu', () => {
         withIcons
       />
     ))
-    const splitH = screen.getByText('Split vertically').closest('button')!
-    const splitV = screen.getByText('Split horizontally').closest('button')!
+    const splitH = screen.getByText('Split Vertically').closest('button')!
+    const splitV = screen.getByText('Split Horizontally').closest('button')!
     const grid = screen.getByTestId('make-grid-menu-item')
     const close = screen.getByTestId('close-tile-menu-item')
     for (const btn of [splitH, splitV, grid, close])

@@ -134,7 +134,7 @@ function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> =
  * half these tests. The tests that assert WHICH noun do so explicitly.
  */
 function deleteButton(): HTMLButtonElement {
-  return screen.getByRole('button', { name: /^(?:Delete (?:branch|worktree)|Deleting\.\.\.)$/ }) as HTMLButtonElement
+  return screen.getByRole('button', { name: /^(?:Delete (?:Branch|Worktree)|Deleting\.\.\.)$/ }) as HTMLButtonElement
 }
 
 async function clickDelete() {
@@ -193,8 +193,8 @@ describe('DeleteBranchDialog', () => {
       )
       renderDialog({ isWorktree: true })
 
-      await waitFor(() => expect(screen.getByRole('heading', { name: 'Delete worktree' })).toBeInTheDocument())
-      expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('heading', { name: 'Delete Worktree' })).toBeInTheDocument())
+      expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeInTheDocument()
       expect(screen.getByText('Worktree branch')).toBeInTheDocument()
       expect(screen.getByTestId('working-tree-directory').textContent)
         .toBe('/home/dev/repos/lm-worktrees/wt')
@@ -204,8 +204,8 @@ describe('DeleteBranchDialog', () => {
       vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp({ isWorktree: false }))
       renderDialog({ isWorktree: false })
 
-      await waitFor(() => expect(screen.getByRole('heading', { name: 'Delete branch' })).toBeInTheDocument())
-      expect(screen.getByRole('button', { name: 'Delete branch' })).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByRole('heading', { name: 'Delete Branch' })).toBeInTheDocument())
+      expect(screen.getByRole('button', { name: 'Delete Branch' })).toBeInTheDocument()
       expect(screen.getByText('Branch')).toBeInTheDocument()
       // The directory the dialog is locked to. A branch response carries no
       // worktree path, so `gitToplevel` is the only source for this row.
@@ -219,7 +219,7 @@ describe('DeleteBranchDialog', () => {
       vi.mocked(workerGit.inspectBranchDeletion).mockReturnValue(new Promise<InspectBranchDeletionResponse>(() => {}))
       renderDialog({ isWorktree: true })
 
-      expect(screen.getByRole('heading', { name: 'Delete worktree' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Delete Worktree' })).toBeInTheDocument()
     })
 
     // The seed is the sidebar bucket's view of the path, and the bucket keeps
@@ -230,7 +230,7 @@ describe('DeleteBranchDialog', () => {
       )
       renderDialog({ isWorktree: false })
 
-      await waitFor(() => expect(screen.getByRole('heading', { name: 'Delete worktree' })).toBeInTheDocument())
+      await waitFor(() => expect(screen.getByRole('heading', { name: 'Delete Worktree' })).toBeInTheDocument())
     })
 
     it('states what a worktree delete destroys', async () => {
@@ -320,13 +320,13 @@ describe('DeleteBranchDialog', () => {
       checkActivity: async () => ({ busyTabs: await activity.promise, errors: [] }),
     }, props => <Suspense fallback={<p>Loading the workspace</p>}>{props.children}</Suspense>)
 
-    const dialog = screen.getByRole('dialog', { name: 'Delete worktree' })
+    const dialog = screen.getByRole('dialog', { name: 'Delete Worktree' })
     expect(screen.getByText('Inspecting branch state')).toBeInTheDocument()
     inspection.resolve(makeInspectResp({ isWorktree: true, worktreePath: '/wt' }))
     await inspection.promise
     expect(screen.queryByText('Loading the workspace')).toBeNull()
     expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument()
-    expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBe(dialog)
+    expect(screen.getByRole('dialog', { name: 'Delete Worktree' })).toBe(dialog)
     expect(deleteButton()).toBeDisabled()
     expect(screen.getByRole('status')).toHaveTextContent('Checking tab activity')
 
@@ -339,7 +339,7 @@ describe('DeleteBranchDialog', () => {
     ])
     await waitFor(() => expect(deleteButton()).toBeEnabled())
     expect(screen.getByTestId('branch-delete-busy')).toHaveTextContent('Busy agent')
-    expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBe(dialog)
+    expect(screen.getByRole('dialog', { name: 'Delete Worktree' })).toBe(dialog)
     expect(screen.queryByRole('status')).toBeNull()
   })
 
@@ -466,7 +466,7 @@ describe('DeleteBranchDialog', () => {
     })
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Activity check failed')
-    expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Delete Worktree' })).toBeInTheDocument()
     expect(deleteButton()).toBeDisabled()
     expect(closeWorktreeTabsKeeping).not.toHaveBeenCalled()
   })
@@ -562,7 +562,7 @@ describe('DeleteBranchDialog', () => {
     await clickDelete()
 
     await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledOnce())
-    expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Delete Worktree' })).toBeInTheDocument()
     expect(closeWorktreeTabsKeeping).not.toHaveBeenCalled()
     expect(props.onClose).not.toHaveBeenCalled()
     expect(showInfoToast).not.toHaveBeenCalled()
@@ -579,7 +579,7 @@ describe('DeleteBranchDialog', () => {
     await clickDelete()
 
     await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledOnce())
-    expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Delete Worktree' })).toBeInTheDocument()
     expect(props.closeWorktreeTabsKeeping).not.toHaveBeenCalled()
     expect(props.onClose).not.toHaveBeenCalled()
   })
@@ -1967,7 +1967,7 @@ describe('DeleteBranchDialog', () => {
       await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
 
       expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeDisabled()
     })
 
     it('suppresses the clean summary when force reasons mark contents uninspected', async () => {

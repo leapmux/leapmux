@@ -554,14 +554,14 @@ describe('the mode label table (GIT_MODE_LABELS)', () => {
 })
 
 describe('gitModeMenuLabel', () => {
-  it('is the radio label plus the three dots a dialog-opening item carries', () => {
+  it('is the radio label plus the ellipsis a dialog-opening item carries', () => {
     for (const mode of ALL_GIT_MODES)
-      expect(gitModeMenuLabel(mode)).toBe(`${GIT_MODE_LABELS[mode]}...`)
+      expect(gitModeMenuLabel(mode)).toBe(`${GIT_MODE_LABELS[mode]}…`)
   })
 
-  it('uses ASCII dots, not an ellipsis character', () => {
-    expect(gitModeMenuLabel(GitMode.SwitchBranch).endsWith('...')).toBe(true)
-    expect(gitModeMenuLabel(GitMode.SwitchBranch)).not.toContain('\u2026')
+  it('uses a Unicode ellipsis character instead of ASCII dots', () => {
+    expect(gitModeMenuLabel(GitMode.SwitchBranch).endsWith('…')).toBe(true)
+    expect(gitModeMenuLabel(GitMode.SwitchBranch)).not.toContain('...')
   })
 })
 

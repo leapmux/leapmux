@@ -121,11 +121,11 @@ describe('WorkspaceSectionMenu', () => {
     // `Filter workspaces` is a `menuitemcheckbox` and not a `menuitem`, so it
     // is asserted separately below; this is the command order.
     expect(inProgressItems()).toEqual([
-      'New workspace...',
-      'Sort by',
-      'Collapse all',
-      'Expand all',
-      'New section...',
+      'New Workspace…',
+      'Sort By',
+      'Collapse All',
+      'Expand All',
+      'New Section…',
     ])
   })
 
@@ -169,7 +169,7 @@ describe('WorkspaceSectionMenu', () => {
 
       const popover = screen.getByTestId('sidebar-sort-by-popover')
       expect(within(popover).getAllByRole('group', { hidden: true })
-        .map(g => g.getAttribute('aria-label'))).toEqual(['Sort by', 'Order'])
+        .map(g => g.getAttribute('aria-label'))).toEqual(['Sort By', 'Order'])
       expect(screen.getByTestId('workspace-sort-key-manual')).toHaveAttribute('aria-checked', 'true')
     })
 
@@ -203,7 +203,7 @@ describe('WorkspaceSectionMenu', () => {
       hasActiveWorkspace: () => true,
     })
     openMenu()
-    expect(inProgressItems()).toContain('Reveal active workspace')
+    expect(inProgressItems()).toContain('Reveal Active Workspace')
   })
 
   it('disables Collapse all and Expand all for an empty section', () => {
@@ -217,8 +217,8 @@ describe('WorkspaceSectionMenu', () => {
     const labels = [
       ...popover.querySelectorAll('button'),
     ].map(b => `${b.textContent?.trim()}:${b.disabled}`)
-    expect(labels).toContain('Collapse all:true')
-    expect(labels).toContain('Expand all:true')
+    expect(labels).toContain('Collapse All:true')
+    expect(labels).toContain('Expand All:true')
   })
 
   describe('the repository group', () => {
@@ -232,16 +232,16 @@ describe('WorkspaceSectionMenu', () => {
         repoGitStore: store,
       })
 
-      expect(screen.queryByText('New workspace in')).not.toBeInTheDocument()
+      expect(screen.queryByText('New Workspace in')).not.toBeInTheDocument()
 
       openMenu()
-      expect(screen.getByText('New workspace in')).toBeInTheDocument()
+      expect(screen.getByText('New Workspace in')).toBeInTheDocument()
     })
 
     it('renders neither the group nor its header when there is no repository', () => {
       renderMenu()
       openMenu()
-      expect(screen.queryByText('New workspace in')).not.toBeInTheDocument()
+      expect(screen.queryByText('New Workspace in')).not.toBeInTheDocument()
     })
 
     it('limits suggestions to eight checkouts', () => {
@@ -295,7 +295,7 @@ describe('WorkspaceSectionMenu', () => {
       openMenu()
 
       expect(screen.getByRole('menuitem', { name: /leapmux/, hidden: true }).textContent)
-        .toContain('Create new worktree')
+        .toContain('Create New Worktree')
     })
 
     it('keeps the path in the label without repeating it in the suggestion', () => {
@@ -335,7 +335,7 @@ describe('WorkspaceSectionMenu', () => {
       })
       openMenu()
 
-      expect(screen.queryByText('New workspace in')).not.toBeInTheDocument()
+      expect(screen.queryByText('New Workspace in')).not.toBeInTheDocument()
     })
   })
 
@@ -353,8 +353,8 @@ describe('WorkspaceSectionMenu', () => {
       openMenu(ARCHIVED)
 
       const items = itemsOf('sidebar-section-menu-workspaces_archived-popover')
-      expect(items).not.toContain('New workspace...')
-      expect(screen.queryByText('New workspace in')).not.toBeInTheDocument()
+      expect(items).not.toContain('New Workspace…')
+      expect(screen.queryByText('New Workspace in')).not.toBeInTheDocument()
       // And the In-progress-only test id stays off it, or every Playwright
       // lookup for it fails strict mode.
       expect(screen.queryByTestId('sidebar-new-workspace')).not.toBeInTheDocument()
@@ -365,12 +365,12 @@ describe('WorkspaceSectionMenu', () => {
       openMenu(ARCHIVED)
 
       expect(itemsOf('sidebar-section-menu-workspaces_archived-popover')).toEqual([
-        'Sort by',
-        'Collapse all',
-        'Expand all',
-        'Unarchive all',
-        'Empty archive...',
-        'New section...',
+        'Sort By',
+        'Collapse All',
+        'Expand All',
+        'Unarchive All',
+        'Empty Archive…',
+        'New Section…',
       ])
     })
 
@@ -384,8 +384,8 @@ describe('WorkspaceSectionMenu', () => {
       openMenu(ARCHIVED)
 
       const items = itemsOf('sidebar-section-menu-workspaces_archived-popover')
-      expect(items).not.toContain('Unarchive all')
-      expect(items).not.toContain('Empty archive...')
+      expect(items).not.toContain('Unarchive All')
+      expect(items).not.toContain('Empty Archive…')
     })
 
     // The gate reads the UNFILTERED archive, not the rows on screen. Reading
@@ -402,8 +402,8 @@ describe('WorkspaceSectionMenu', () => {
       openMenu(ARCHIVED)
 
       const items = itemsOf('sidebar-section-menu-workspaces_archived-popover')
-      expect(items).toContain('Unarchive all')
-      expect(items).toContain('Empty archive...')
+      expect(items).toContain('Unarchive All')
+      expect(items).toContain('Empty Archive…')
     })
 
     it('offers no rename or delete of the section itself', () => {
@@ -413,8 +413,8 @@ describe('WorkspaceSectionMenu', () => {
       openMenu(ARCHIVED)
 
       const items = itemsOf('sidebar-section-menu-workspaces_archived-popover')
-      expect(items).not.toContain('Rename section...')
-      expect(items).not.toContain('Delete section...')
+      expect(items).not.toContain('Rename Section…')
+      expect(items).not.toContain('Delete Section…')
     })
   })
 
@@ -424,8 +424,8 @@ describe('WorkspaceSectionMenu', () => {
       openMenu(CUSTOM)
 
       const items = itemsOf('sidebar-section-menu-workspaces_custom-popover')
-      expect(items).toContain('Rename section...')
-      expect(items).toContain('Delete section...')
+      expect(items).toContain('Rename Section…')
+      expect(items).toContain('Delete Section…')
     })
 
     it('reports each section action', () => {
@@ -440,9 +440,9 @@ describe('WorkspaceSectionMenu', () => {
       })
       openMenu(CUSTOM)
 
-      fireEvent.click(screen.getByText('New section...'))
-      fireEvent.click(screen.getByText('Rename section...'))
-      fireEvent.click(screen.getByText('Delete section...'))
+      fireEvent.click(screen.getByText('New Section…'))
+      fireEvent.click(screen.getByText('Rename Section…'))
+      fireEvent.click(screen.getByText('Delete Section…'))
       expect(onNewSection).toHaveBeenCalledOnce()
       expect(onRenameSection).toHaveBeenCalledOnce()
       expect(onDeleteSection).toHaveBeenCalledOnce()
@@ -455,8 +455,8 @@ describe('WorkspaceSectionMenu', () => {
     renderMenu({ onCollapseAll, onExpandAll })
     openMenu()
 
-    fireEvent.click(screen.getByText('Collapse all'))
-    fireEvent.click(screen.getByText('Expand all'))
+    fireEvent.click(screen.getByText('Collapse All'))
+    fireEvent.click(screen.getByText('Expand All'))
     expect(onCollapseAll).toHaveBeenCalledOnce()
     expect(onExpandAll).toHaveBeenCalledOnce()
   })

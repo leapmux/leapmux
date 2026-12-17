@@ -106,11 +106,11 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
       )}
     >
       <Show when={userGroups().length > 0}>
-        <li class={menuSectionHeader}>PREFERENCES</li>
+        <li class={menuSectionHeader}>Preferences</li>
         {sectionItems(userGroups())}
       </Show>
       <Show when={adminGroups().length > 0 || props.onUnlockAdmin}>
-        <li class={menuSectionHeader}>ADMINISTRATION</li>
+        <li class={menuSectionHeader}>Administration</li>
         {sectionItems(adminGroups())}
         <Show when={props.onUnlockAdmin}>
           <button
@@ -119,7 +119,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
             data-testid="preferences-nav-unlock-admin"
             onClick={() => props.onUnlockAdmin?.()}
           >
-            <DropdownMenuItemContent label="Unlock administration..." />
+            <DropdownMenuItemContent label="Unlock Administration…" />
           </button>
         </Show>
       </Show>
@@ -144,7 +144,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
       <>
         <nav role="tablist" aria-label="Preferences sections" class={styles.nav} onKeyDown={onKeyDown}>
           <Show when={userGroups().length > 0}>
-            <div class={styles.navDivider} role="separator" aria-label="Preferences">PREFERENCES</div>
+            <div class={styles.navDivider} role="separator" aria-label="Preferences">Preferences</div>
           </Show>
           <For each={props.groups}>
             {(group, i) => (
@@ -159,7 +159,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
                   <Show when={userGroups().length > 0}>
                     <hr class={styles.navSeparator} aria-hidden="true" />
                   </Show>
-                  <div class={styles.navDivider} role="separator" aria-label="Administration">ADMINISTRATION</div>
+                  <div class={styles.navDivider} role="separator" aria-label="Administration">Administration</div>
                 </Show>
                 <button
                   type="button"
@@ -197,7 +197,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
             <Show when={userGroups().length > 0}>
               <hr class={styles.navSeparator} aria-hidden="true" />
             </Show>
-            <div class={styles.navDivider} role="separator" aria-label="Administration">ADMINISTRATION</div>
+            <div class={styles.navDivider} role="separator" aria-label="Administration">Administration</div>
           </Show>
           <button
             type="button"
@@ -205,7 +205,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
             data-testid="preferences-nav-unlock-admin"
             onClick={() => props.onUnlockAdmin?.()}
           >
-            Unlock administration...
+            Unlock Administration…
           </button>
         </Show>
       </>

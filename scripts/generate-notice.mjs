@@ -1195,6 +1195,7 @@ body {
   max-width: 900px;
   margin: 0 auto;
   padding: var(--space-6);
+  -webkit-font-smoothing: ${designTokens.typography.fontSmoothing};
 }
 `
 }

@@ -245,7 +245,7 @@ async function chooseSwitchToAndConfirm(branch: string) {
   await waitFor(() => expect(screen.getByText(/Switch this working directory to:/)).toBeInTheDocument())
   pickMenuValue('branch-select-menu', branch)
   // ConfirmButton arms on the first click and fires on the second.
-  fireEvent.click(screen.getByRole('button', { name: 'Delete branch' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Branch' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument())
   fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
 }
@@ -320,7 +320,7 @@ describe('AppShellDialogs branch dialogs', () => {
       ],
     })
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Delete worktree' })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Delete Worktree' })).toBeInTheDocument())
   })
 
   it('delete branch: a reopen with a different repo uses the NEW identity', async () => {
@@ -407,7 +407,7 @@ describe('AppShellDialogs branch dialogs', () => {
     })
 
     await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: 'Delete worktree' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Worktree' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
 

@@ -31,11 +31,11 @@ export const SLIDE_PANEL_EDGE_SHADOW_COLOR = 'rgb(from var(--shadow-color) r g b
 
 /**
  * Downward reach of `var(--shadow-medium)` from `contracts/design-tokens.json`:
- * light mode `0 4px 12px -2px` (14px) and dark mode `0 6px 16px -2px` (20px).
+ * light mode `0 10px 26px -4px` (32px) and dark mode `0 12px 30px -4px` (38px).
  * Used to clear the drop shadow of closed mobile sheets (`TabSheet`, `ChatOutline`)
  * completely behind their clip edge.
  */
-export const SLIDE_PANEL_MEDIUM_SHADOW_REACH_PX = 20
+export const SLIDE_PANEL_MEDIUM_SHADOW_REACH_PX = 38
 
 export type SlidePanelEdge = 'top' | 'bottom' | 'left' | 'right'
 

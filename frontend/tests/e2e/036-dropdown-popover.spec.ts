@@ -455,29 +455,35 @@ test.describe('menu item appearance', () => {
     expect(computed.color).not.toBe(primaryForeground)
   })
 
-  test('menu items still take Oat\'s hover affordance', async ({ page, authenticatedWorkspace }) => {
+  test('menu items use the inverted primary accent hover affordance', async ({ page, authenticatedWorkspace }) => {
     // The reset lives in its own cascade layer, which outranks Oat's layered
     // `:hover` rule. Restating the hover is what keeps menu items from going
-    // inert.
+    // inert, and transient menus use the inverted primary pill fill with
+    // primary-foreground text.
     await page.getByTestId('app-menu-trigger').first().click()
 
-    const item = page.getByRole('menuitem', { name: 'Preferences' })
+    const item = page.getByRole('menuitem', { name: 'Preferences…' })
     await expect(item).toBeVisible()
     await item.hover()
 
-    // Assert the accent specifically, not merely "some opaque colour". In the
-    // regressed state Oat's button rule fills every item with `var(--primary)`
-    // before the pointer arrives at all, so a `not.toBe('rgba(0, 0, 0, 0)')`
-    // check passes on exactly the breakage the sibling test exists to catch --
-    // and would equally pass on an item with no hover rule.
+    // Assert both the fill and foreground explicitly. In the regressed state
+    // Oat's button rule fills every item before hover, while the sibling test
+    // above proves resting items stay transparent with body foreground.
     //
     // Polled, not read once: Oat's button rule carries
     // `transition: background-color var(--transition-fast)`, so the fill is
     // still mid-interpolation for a frame or two after the pointer arrives and
     // a single read races it.
-    const muted = await resolvedColor(page, 'var(--muted)')
-    const backgroundColor = () => item.evaluate(el => getComputedStyle(el).backgroundColor)
-    await expect.poll(backgroundColor).toBe(muted)
+    const primary = await resolvedColor(page, 'var(--primary)')
+    const primaryForeground = await resolvedColor(page, 'var(--primary-foreground)')
+    const colors = () => item.evaluate((el) => {
+      const cs = getComputedStyle(el)
+      return { backgroundColor: cs.backgroundColor, color: cs.color }
+    })
+    await expect.poll(colors).toEqual({
+      backgroundColor: primary,
+      color: primaryForeground,
+    })
   })
 })
 

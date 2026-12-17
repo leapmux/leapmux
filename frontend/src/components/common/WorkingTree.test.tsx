@@ -67,8 +67,8 @@ describe('workingTreeBranchRowLabel', () => {
 // Title-case noun to build a label of its own.
 describe('workingTreeDeleteLabel', () => {
   it('names the delete action after what it removes', () => {
-    expect(workingTreeDeleteLabel(true)).toBe('Delete worktree')
-    expect(workingTreeDeleteLabel(false)).toBe('Delete branch')
+    expect(workingTreeDeleteLabel(true)).toBe('Delete Worktree')
+    expect(workingTreeDeleteLabel(false)).toBe('Delete Branch')
   })
 })
 

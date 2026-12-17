@@ -1395,7 +1395,7 @@ export async function openAccountSettings(page: Page) {
  */
 export async function logoutViaUI(page: Page) {
   await openAppMenu(page)
-  await page.getByText('Log out').click()
+  await page.getByText('Log Out').click()
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
 }
 
@@ -2191,7 +2191,7 @@ export async function deleteWorkspaceViaUI(page: Page, workspaceId: string): Pro
  * The old menu stays open behind the modal dialog. `openRowMenu` can see its item and skip the trigger.
  * The item then disappears as the dialog closes. Waiting for zero visible menus prevents that stale click.
  */
-export async function openBranchMenu(page: Page, row: Locator, requiredItem = 'Switch to branch...') {
+export async function openBranchMenu(page: Page, row: Locator, requiredItem = 'Switch to Branch…') {
   await openRowMenu(row, branchMenuTrigger(row), page.getByRole('menuitem', { name: requiredItem }))
 }
 
@@ -2723,11 +2723,11 @@ async function openTabLauncher(page: Page, item: string): Promise<Locator> {
 }
 
 export function openAgentLauncher(page: Page) {
-  return openTabLauncher(page, 'New agent...')
+  return openTabLauncher(page, 'New Agent…')
 }
 
 export function openTerminalLauncher(page: Page) {
-  return openTabLauncher(page, 'New terminal...')
+  return openTabLauncher(page, 'New Terminal…')
 }
 
 export async function createEmptyWorkspaceViaUI(page: Page, title = 'Launcher workspace') {

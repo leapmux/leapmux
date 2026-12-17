@@ -31,11 +31,11 @@ describe('DropdownMenu', () => {
   it('renders trailing shortcut text in menu item content', () => {
     render(() => (
       <button role="menuitem">
-        <DropdownMenuItemContent label="New agent..." detail="Ctrl+Shift+N" />
+        <DropdownMenuItemContent label="New Agent…" detail="Ctrl+Shift+N" />
       </button>
     ))
 
-    expect(screen.getByRole('menuitem', { name: /New agent\.\.\.\s*Ctrl\+Shift\+N/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /New Agent…\s*Ctrl\+Shift\+N/ })).toBeInTheDocument()
     expect(screen.getByText('Ctrl+Shift+N')).toBeInTheDocument()
   })
 

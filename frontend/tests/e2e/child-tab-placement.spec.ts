@@ -40,7 +40,7 @@ async function openFileFormFrom(page: Page, sourceId: string, path: string): Pro
   await source.evaluate(el => el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' }))
   await settleFrames(page)
   await source.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'New child tab…' }).click()
+  await page.getByRole('menuitem', { name: 'New Child Tab…' }).click()
   await dialog.getByRole('radio', { name: 'File', exact: true }).click()
   await file.getByRole('textbox', { name: 'File', exact: true }).fill(path)
   return file
@@ -220,7 +220,7 @@ test('places a child in a different repository and changes its parent without re
 
   await childRow.focus()
   await childRow.press('Shift+F10')
-  await page.getByRole('menuitem', { name: 'Move to top level' }).press('Enter')
+  await page.getByRole('menuitem', { name: 'Move to Top Level' }).press('Enter')
   await expect(childRow).not.toHaveAttribute('data-parent-tab-id', /./)
   await expect(childRow).toBeFocused()
   await runCLI(cli, ['tab', 'set-parent', childId, parentId])
@@ -269,7 +269,7 @@ test('places a child in a different repository and changes its parent without re
 
   await tabById(page, otherParent.id).click()
   await tabById(page, forkSource.id).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Fork agent…' }).click()
+  await page.getByRole('menuitem', { name: 'Fork Agent…' }).click()
   const fork = page.locator('[data-testid="tab-launcher"]:visible')
   await expect(fork.getByText(/^Fork from ·\s*Separate fork source$/)).toBeVisible()
   await fork.getByRole('radio', { name: 'Settings only' }).click()
@@ -289,7 +289,7 @@ test('places a child in a different repository and changes its parent without re
   const openFromFiles = async (filename: string, mode: string) => {
     await tabById(page, parentId).click()
     await treeRow(page, filename).click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Open as child…' }).click()
+    await page.getByRole('menuitem', { name: 'Open as Child…' }).click()
     const file = page.getByRole('dialog', { name: 'Open file', exact: true })
     await file.getByRole('radio', { name: mode }).click()
     await pickParent(page, file, 'Parent shell')

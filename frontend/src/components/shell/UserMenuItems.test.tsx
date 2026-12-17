@@ -174,7 +174,7 @@ describe('UserMenuItems', () => {
     expect(screen.getByTestId('devtools-attention')).toBeInTheDocument()
     attention.replace([], true)
     expect(screen.queryByTestId('devtools-attention')).toBeNull()
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Developer tools...' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Developer Tools…' }))
     expect(openPreferences).toHaveBeenCalledWith('devtools')
   })
 
@@ -190,22 +190,22 @@ describe('UserMenuItems', () => {
   // there would leave them no way to end it.
   it('shows Log out for a session and hides it on a credential-free connection', () => {
     render(() => <UserMenuItems />)
-    expect(screen.getByRole('menuitem', { name: 'Log out' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Log Out' })).toBeInTheDocument()
     cleanup()
 
     isAutoAuthenticated.value = true
     render(() => <UserMenuItems />)
-    expect(screen.queryByRole('menuitem', { name: 'Log out' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Log Out' })).toBeNull()
   })
 
   it('offers Switch mode only in the desktop app (return to the launcher)', async () => {
     render(() => <UserMenuItems />)
-    expect(screen.queryByRole('menuitem', { name: /Switch mode/ })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: /Switch Mode/ })).toBeNull()
     cleanup()
 
     isDesktopApp.value = true
     render(() => <UserMenuItems />)
-    const item = screen.getByRole('menuitem', { name: /Switch mode/ })
+    const item = screen.getByRole('menuitem', { name: /Switch Mode/ })
     fireEvent.click(item)
     await vi.waitFor(() => expect(switchMode).toHaveBeenCalledOnce())
   })
@@ -216,8 +216,8 @@ describe('UserMenuItems', () => {
     isAutoAuthenticated.value = true
     isDesktopApp.value = true
     render(() => <UserMenuItems />)
-    expect(screen.queryByRole('menuitem', { name: 'Log out' })).toBeNull()
-    expect(screen.getByRole('menuitem', { name: /Switch mode/ })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Log Out' })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: /Switch Mode/ })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /About LeapMux Desktop/ })).toBeInTheDocument()
   })
 
@@ -228,7 +228,7 @@ describe('UserMenuItems', () => {
     render(() => <UserMenuItems />)
 
     const childCountBefore = document.body.children.length
-    fireEvent.click(screen.getByRole('menuitem', { name: /Switch mode/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Switch Mode/ }))
     await settle()
 
     expect(beginSwitchMode).toHaveBeenCalledOnce()
@@ -245,7 +245,7 @@ describe('UserMenuItems', () => {
     switchMode.mockReturnValueOnce(pendingSwitch.promise)
     render(() => <UserMenuItems />)
 
-    fireEvent.click(screen.getByRole('menuitem', { name: /Switch mode/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Switch Mode/ }))
     await vi.waitFor(() => expect(switchMode).toHaveBeenCalledExactlyOnceWith(1))
     expect(document.querySelector('[style*="2147483647"]')).not.toBeNull()
 
@@ -261,7 +261,7 @@ describe('UserMenuItems', () => {
     prompter.mockReturnValueOnce(pendingConfirm.promise)
     render(() => <UserMenuItems />)
 
-    const item = screen.getByRole('menuitem', { name: /Switch mode/ })
+    const item = screen.getByRole('menuitem', { name: /Switch Mode/ })
     fireEvent.click(item)
     fireEvent.click(item)
     await settle()
@@ -289,7 +289,7 @@ describe('UserMenuItems', () => {
       </>
     ))
 
-    const items = screen.getAllByRole('menuitem', { name: /Switch mode/ })
+    const items = screen.getAllByRole('menuitem', { name: /Switch Mode/ })
     expect(items).toHaveLength(2)
     fireEvent.click(items[0]!)
     fireEvent.click(items[1]!)
@@ -314,7 +314,7 @@ describe('UserMenuItems', () => {
     process.on('unhandledRejection', onUnhandled)
     try {
       render(() => <UserMenuItems />)
-      fireEvent.click(screen.getByRole('menuitem', { name: /Switch mode/ }))
+      fireEvent.click(screen.getByRole('menuitem', { name: /Switch Mode/ }))
       await vi.waitFor(() => expect(switchMode).toHaveBeenCalledOnce())
       await settle()
       expect(document.querySelector('[style*="2147483647"]')).toBeNull()
@@ -332,7 +332,7 @@ describe('UserMenuItems', () => {
     const pending = deferred<boolean>()
     prompter.mockReturnValueOnce(pending.promise)
     render(() => <UserMenuItems />)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Log Out' }))
     await vi.waitFor(() => expect(prompter).toHaveBeenCalledOnce())
     authScope.current.abort()
     authScope.current = new AbortController()
@@ -346,7 +346,7 @@ describe('UserMenuItems', () => {
     const pending = deferred<'unchanged'>()
     logout.mockReturnValueOnce(pending.promise)
     render(() => <UserMenuItems />)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Log Out' }))
     await vi.waitFor(() => expect(logout).toHaveBeenCalledOnce())
     authScope.current.abort()
     authScope.current = new AbortController()
@@ -363,7 +363,7 @@ describe('UserMenuItems', () => {
     inspectLocalBusyWork.mockResolvedValueOnce(BUSY_WORK)
     prompter.mockResolvedValueOnce(false)
     render(() => <UserMenuItems />)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Log Out' }))
     await settle()
     expect(prompter).toHaveBeenCalledExactlyOnceWith('logout', BUSY_WORK)
     expect(logout).not.toHaveBeenCalled()
@@ -373,7 +373,7 @@ describe('UserMenuItems', () => {
     inspectLocalBusyWork.mockResolvedValueOnce(BUSY_WORK)
     const pendingConfirm = deferred<boolean>()
     prompter.mockReturnValueOnce(pendingConfirm.promise)
-    const logoutBtn = screen.getByRole('menuitem', { name: 'Log out' })
+    const logoutBtn = screen.getByRole('menuitem', { name: 'Log Out' })
     fireEvent.click(logoutBtn)
     fireEvent.click(logoutBtn)
     await settle()

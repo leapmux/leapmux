@@ -406,7 +406,7 @@ test.describe('desktop Solo stop confirmation', () => {
 
   test('confirms Switch mode when solo work is active before calling switch_mode', async ({ page }) => {
     await page.getByTestId('app-menu-trigger').click()
-    await page.getByRole('menuitem', { name: 'Switch mode...' }).click()
+    await page.getByRole('menuitem', { name: 'Switch Mode…' }).click()
 
     const dialog = page.getByTestId('local-stop-confirm-dialog')
     await expect(dialog).toBeVisible()
@@ -421,7 +421,7 @@ test.describe('desktop Solo stop confirmation', () => {
 
     // Repeat and two-click confirm.
     await page.getByTestId('app-menu-trigger').click()
-    await page.getByRole('menuitem', { name: 'Switch mode...' }).click()
+    await page.getByRole('menuitem', { name: 'Switch Mode…' }).click()
     await expect(dialog).toBeVisible()
 
     const confirmBtn = dialog.getByTestId('local-stop-confirm-confirm')
@@ -442,7 +442,7 @@ test.describe('desktop Solo stop confirmation', () => {
     }, EMPTY_BUSY_WORK)
 
     await page.getByTestId('app-menu-trigger').click()
-    await page.getByRole('menuitem', { name: 'Switch mode...' }).click()
+    await page.getByRole('menuitem', { name: 'Switch Mode…' }).click()
 
     await expect(page.getByTestId('local-stop-confirm-dialog')).toHaveCount(0)
     await expect.poll(async () => (await readHarnessState(page)).switchModeCalls).toBe(1)
@@ -450,7 +450,7 @@ test.describe('desktop Solo stop confirmation', () => {
 
   test('covers an already-open About dialog with inert and restores it on cancel', async ({ page }) => {
     await page.getByTestId('app-menu-trigger').click()
-    await page.getByRole('menuitem', { name: 'About LeapMux Desktop...' }).click()
+    await page.getByRole('menuitem', { name: 'About LeapMux Desktop…' }).click()
 
     const aboutDialog = page.getByRole('dialog', { name: 'About' })
     await expect(aboutDialog).toBeVisible()
@@ -474,7 +474,7 @@ test.describe('desktop Solo stop confirmation', () => {
 
   test('manages Interactive SSH authentication settings, live unlocked counts, and Lock now in Preferences Desktop', async ({ page }) => {
     await page.getByTestId('app-menu-trigger').click()
-    await page.getByRole('menuitem', { name: 'Preferences...' }).click()
+    await page.getByRole('menuitem', { name: 'Preferences…' }).click()
     await page.getByTestId('preferences-nav-desktop').click()
 
     const sshAuthRow = page.getByTestId('ssh-auth-setting')
@@ -885,7 +885,7 @@ test.describe('desktop Distributed local worker', () => {
 
     // Open Preferences -> Desktop.
     await page.getByTestId('app-menu-trigger').click()
-    await page.getByRole('menuitem', { name: 'Preferences...' }).click()
+    await page.getByRole('menuitem', { name: 'Preferences…' }).click()
     await page.getByTestId('preferences-nav-desktop').click()
 
     const settingRow = page.getByTestId('local-worker-setting')
@@ -1027,7 +1027,7 @@ test.describe('desktop Distributed local worker', () => {
 
     // 2. Logout prompts before signing out and respects Cancel.
     await page.getByTestId('app-menu-trigger').click()
-    await page.getByRole('menuitem', { name: 'Log out' }).click()
+    await page.getByRole('menuitem', { name: 'Log Out' }).click()
     await expect(confirmDialog).toBeVisible()
     await expect(confirmDialog.getByRole('heading', { name: 'Sign out' })).toBeVisible()
     await expect(confirmDialog).toContainText('Signing out stops work in 2 tabs:')
@@ -1037,7 +1037,7 @@ test.describe('desktop Distributed local worker', () => {
 
     // 3. Confirmed Logout signs out, surfaces failed reset_local_worker on /login, and retries cleanly.
     await page.getByTestId('app-menu-trigger').click()
-    await page.getByRole('menuitem', { name: 'Log out' }).click()
+    await page.getByRole('menuitem', { name: 'Log Out' }).click()
     await expect(confirmDialog).toBeVisible()
     const confirmBtn = confirmDialog.getByTestId('local-stop-confirm-confirm')
     await expect(confirmBtn).toHaveAccessibleName('Sign out anyway')

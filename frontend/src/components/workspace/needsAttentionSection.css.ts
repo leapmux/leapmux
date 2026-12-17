@@ -6,7 +6,7 @@ export const list = style({
   display: 'flex',
   flexDirection: 'column',
   gap: '1px',
-  padding: 'var(--space-1) 0',
+  padding: 'var(--space-1) var(--overlay-inset)',
 })
 
 export const row = style({
@@ -15,9 +15,9 @@ export const row = style({
   'gridTemplateColumns': 'auto minmax(0, 1fr) auto',
   'gridTemplateRows': 'auto auto',
   'columnGap': 'var(--space-2)',
-  'padding': `var(--space-1) ${sidebarActionRight} var(--space-1) var(--space-3)`,
+  'padding': `var(--space-1) ${sidebarActionRight} var(--space-1) var(--space-2)`,
   'margin': 0,
-  'borderRadius': 0,
+  'borderRadius': 'var(--radius-pill)',
   'cursor': 'pointer',
   'minWidth': 0,
   'textAlign': 'left',
@@ -67,7 +67,8 @@ export const title = style([
   {
     gridColumn: 2,
     gridRow: 1,
-    fontSize: 'var(--text-7)',
+    fontSize: 'var(--text-chrome)',
+    letterSpacing: 'var(--tracking-chrome)',
     lineHeight: 'var(--leading-normal)',
     fontWeight: 'var(--font-medium)',
   },
@@ -125,7 +126,7 @@ export const showMoreButton = style({
   'justifyContent': 'center',
   'margin': 'var(--space-1) var(--space-2) 0',
   'padding': 'var(--space-1) var(--space-2)',
-  'borderRadius': 'var(--radius-small)',
+  'borderRadius': 'var(--radius-pill)',
   'border': 'none',
   'background': 'transparent',
   'color': 'var(--muted-foreground)',

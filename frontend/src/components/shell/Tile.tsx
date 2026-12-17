@@ -132,7 +132,7 @@ export const Tile: Component<TileProps> = (props) => {
                 size="md"
                 onClick={stopAnd(() => requestOpenGridPopover(mainGridButtonRef))}
                 data-testid="make-grid"
-                title="Make grid"
+                title="Make Grid"
               />
             </Show>
             <Show when={props.actions.closeMode.kind !== 'none'}>
@@ -175,7 +175,7 @@ export const Tile: Component<TileProps> = (props) => {
             // anchors against the persistent overflow trigger.
             // eslint-disable-next-line solid/reactivity -- queueMicrotask runs the callback synchronously off the event handler; we don't depend on signal tracking inside it.
             onMakeGridClick={() => queueMicrotask(() => requestOpenGridPopover(tinyGridAnchorRef))}
-            makeGridLabel="Make a grid…"
+            makeGridLabel="Make a Grid…"
             // Omitted when the tile cannot pop: the prop takes no explicit undefined.
             {...(props.pop !== undefined
               ? { pop: props.pop }
