@@ -673,6 +673,10 @@ func (child kimiRecoveryChild) startNative(t *testing.T, rig *kimiTestRig) {
 	waitFor(t, func() bool { return run.conversationRecovery.Load() == nil }, "the child receives its initial native page")
 	rig.agent.HandleOutput(kimiConversationTestFrame(t, rig.sessionID(), child.agentID, `{"type":"turn.started","turn":`+kimiRecoveryNativeParent+`}`))
 	rig.agent.HandleOutput(kimiConversationTestFrame(t, rig.sessionID(), child.agentID, `{"type":"item.started","turn_id":"t0","item":`+kimiRecoveryNativeAnswer+`}`))
+	// The parent item can name this task before the task event above is applied,
+	// which starts a lookup on another goroutine. Finish that lookup before the
+	// caller scripts the state a later reconnect is allowed to observe.
+	waitFor(t, rig.agent.taskRecoveryWork.Idle, "the live task reference finishes its lookup")
 	awaitKimiTestOutput(t, rig.agent.sink)
 }
 
