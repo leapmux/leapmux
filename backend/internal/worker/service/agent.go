@@ -1490,12 +1490,10 @@ func (svc *Service) resolveChildRegistryRow(agentID string, sender channel.Respo
 	return row, nil
 }
 
-// replayAgentCatchUp replays one verified agent's catch-up burst to a freshly
-// (re)subscribed watcher: a CatchUpStart marker, an optional capped message replay,
-// the authoritative to-do snapshot, the status marker, pending control requests, and
-// the CatchUpComplete sentinel -- in that order. The CatchUpStart/CatchUpComplete
-// tail reads bracket the replay so a reconnecting client reaps only the
-// (latest_seq, start_tail_seq] phantom band and exempts live arrivals that raced in.
+// replayAgentCatchUp sends messages, task snapshots, session information,
+// option groups and the input queue to a new subscriber. The tail reads at
+// CatchUpStart and CatchUpComplete let the client discard missing messages
+// without removing live arrivals that raced with replay.
 func (svc *Service) replayAgentCatchUp(
 	sink *replaySink,
 	agentEntry *leapmuxv1.WatchAgentEntry,
@@ -1611,12 +1609,7 @@ func (svc *Service) replayAgentCatchUp(
 	if !live.running {
 		svc.Agents.PreloadCache(agentID, parseOptionGroups(dbAgent.OptionGroups))
 	}
-	broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{
-		AgentId: agentID,
-		Event: &leapmuxv1.AgentEvent_OptionGroupsChanged{
-			OptionGroupsChanged: svc.buildAgentOptionGroupsChanged(&dbAgent),
-		},
-	})
+	broadcastReplayAgentEvent(sink, agentID, svc.agentOptionGroupsEvent(&dbAgent, svc.optionGroupsForAgent(&dbAgent)))
 
 	if queueSnapshot, queueErr := svc.InputQueue.Snapshot(bgCtx(), agentID); queueErr != nil {
 		slog.Warn("failed to load agent input queue for replay", "agent_id", agentID, "error", queueErr)
@@ -2459,38 +2452,48 @@ func agentStartupLabel(verb string, provider leapmuxv1.AgentProvider) string {
 	return verb + " " + agentlabels.DisplayName(provider) + "…"
 }
 
-// broadcastStatusChange fans out a single AgentStatusChange to all subscribers,
-// wrapping it in the AgentEvent envelope. The lifecycle/settings broadcasters below
-// share this so the envelope construction lives in one place.
-func (svc *Service) buildAgentOptionGroupsChanged(dbAgent *db.Agent) *leapmuxv1.AgentOptionGroupsChanged {
-	out := &leapmuxv1.AgentOptionGroupsChanged{
-		OptionGroups:      svc.optionGroupsForAgent(dbAgent),
+func (svc *Service) agentOptionGroupsEvent(dbAgent *db.Agent, groups []*leapmuxv1.AvailableOptionGroup) *leapmuxv1.AgentEvent {
+	changed := &leapmuxv1.AgentOptionGroupsChanged{
+		OptionGroups:      groups,
 		PermissionPresets: svc.Agents.Registry().PermissionPresets(dbAgent.AgentProvider),
 	}
 	if dbAgent.PendingPermissionPreset.Valid {
 		preset := leapmuxv1.PermissionPresetKind(dbAgent.PendingPermissionPreset.Int64)
-		out.PendingPermissionPreset = &preset
+		changed.PendingPermissionPreset = &preset
 	}
-	return out
+	return &leapmuxv1.AgentEvent{
+		AgentId: dbAgent.ID,
+		Event:   &leapmuxv1.AgentEvent_OptionGroupsChanged{OptionGroupsChanged: changed},
+	}
 }
 
-func (svc *Service) broadcastStatusChange(agentID string, sc *leapmuxv1.AgentStatusChange) {
-	if sc != nil && sc.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED {
-		svc.Watchers.RecordAgentFact(agentID, semanticevents.AgentFactInput{
+// broadcastStatusChange records the lifecycle transition and publishes the
+// compact private state. Only ACTIVE carries a catalog for FULL watchers.
+// They may have finished replay before the manager registered the provider.
+func (svc *Service) broadcastStatusChange(dbAgent *db.Agent, sc *leapmuxv1.AgentStatusChange) {
+	if sc.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED {
+		fact := semanticevents.AgentFactInput{
 			Status: &semanticevents.AgentStatusFact{
 				Status:       sc.GetStatus(),
 				StartupError: sc.GetStartupError(),
 			},
-		})
+		}
+		if sc.GetStatus() == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
+			event := svc.agentOptionGroupsEvent(dbAgent, sc.GetOptionGroups())
+			svc.Watchers.EnqueueAgentEventAndFact(dbAgent.ID, event, fact)
+			svc.Watchers.DrainAgentEvents(dbAgent.ID)
+		} else {
+			svc.Watchers.RecordAgentFact(dbAgent.ID, fact)
+		}
 	}
-	svc.publishAgentState(bgCtx(), agentID, "", 0)
+	svc.publishAgentState(bgCtx(), dbAgent.ID, "", 0)
 }
 
 // broadcastAgentStarting fans out a STARTING AgentStatusChange to all
 // subscribers. Used by the OpenAgent startup goroutine for each phase
 // label transition and startup confirmation prompt update.
 func (svc *Service) broadcastAgentStarting(dbAgent *db.Agent, message string, gitStatus *leapmuxv1.GitRepoStatus, prompt *leapmuxv1.AgentStartupPrompt) {
-	svc.broadcastStatusChange(dbAgent.ID, buildAgentStartingStatus(dbAgent, message, gitStatus, prompt))
+	svc.broadcastStatusChange(dbAgent, buildAgentStartingStatus(dbAgent, message, gitStatus, prompt))
 }
 
 func (svc *Service) checkPromptInterruption(h *startupEntry, closedInDB, archivedInDB bool, ctx context.Context) error {
@@ -2610,7 +2613,7 @@ func (svc *Service) handleRespondAgentStartupPrompt(_ context.Context, _ channel
 // durable ERROR Needs Attention for the agent tab.
 func (svc *Service) broadcastAgentFailed(dbAgent *db.Agent, errMsg string, gitStatus *leapmuxv1.GitRepoStatus) {
 	svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, dbAgent.ID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR, nil)
-	svc.broadcastStatusChange(dbAgent.ID, buildAgentFailedStatus(dbAgent, errMsg, gitStatus))
+	svc.broadcastStatusChange(dbAgent, buildAgentFailedStatus(dbAgent, errMsg, gitStatus))
 }
 
 // broadcastAgentActive fans out an ACTIVE AgentStatusChange, unless the tab
@@ -2618,17 +2621,23 @@ func (svc *Service) broadcastAgentFailed(dbAgent *db.Agent, errMsg string, gitSt
 // the row before it got here, and a close can still land between that check
 // and this broadcast. The close then owns what the client sees next.
 func (svc *Service) broadcastAgentActive(dbAgent *db.Agent, gitStatus *leapmuxv1.GitRepoStatus) {
-	if !svc.agentMayReportActive(dbAgent.ID) {
+	// A settings edit can land between the launch and this broadcast.
+	// Use the row from the close check for the selections when available.
+	current, err := svc.readOpenAgentForLaunch(dbAgent.ID)
+	if isLaunchRowUnavailableError(err) {
 		return
 	}
-	svc.broadcastStatusChange(dbAgent.ID, svc.buildAgentActiveStatus(dbAgent, gitStatus))
+	if err == nil {
+		dbAgent = &current
+	}
+	svc.broadcastStatusChange(dbAgent, svc.buildAgentActiveStatus(dbAgent, gitStatus))
 }
 
 // broadcastAgentInactive fans out an INACTIVE AgentStatusChange. Used to
 // clear a transient STARTING spinner when an auto-start attempt fails. The
 // queue retains the failed input, so the agent remains available for retry.
 func (svc *Service) broadcastAgentInactive(dbAgent *db.Agent) {
-	svc.broadcastStatusChange(dbAgent.ID, buildAgentInactiveStatus(dbAgent, nil))
+	svc.broadcastStatusChange(dbAgent, buildAgentInactiveStatus(dbAgent, nil))
 }
 
 // runAgentPhase0 broadcasts the per-mode label and executes the git-mode
@@ -4535,12 +4544,7 @@ func (svc *Service) persistSyntheticUserMessage(agentID string, provider leapmux
 // over WatchEvents (FULL) via OptionGroupsChanged and publishes updated
 // AgentStateLevel over PrivateEvents.
 func (svc *Service) broadcastSettingsStatusChange(dbAgent db.Agent) {
-	svc.Watchers.BroadcastAgentEvent(dbAgent.ID, &leapmuxv1.AgentEvent{
-		AgentId: dbAgent.ID,
-		Event: &leapmuxv1.AgentEvent_OptionGroupsChanged{
-			OptionGroupsChanged: svc.buildAgentOptionGroupsChanged(&dbAgent),
-		},
-	})
+	svc.Watchers.BroadcastAgentEvent(dbAgent.ID, svc.agentOptionGroupsEvent(&dbAgent, svc.optionGroupsForAgent(&dbAgent)))
 	svc.publishAgentState(bgCtx(), dbAgent.ID, "", 0)
 }
 

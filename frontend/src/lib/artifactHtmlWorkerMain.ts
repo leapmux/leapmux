@@ -3,7 +3,7 @@ import type { PreviewRequest, PreviewRequestIdentity, PreviewResponse, Projectio
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { isObject } from '~/lib/jsonPick'
 import { parseArtifactHtml, toPreviewTreePayload } from './artifactHtmlParser'
-import { HTML_PREVIEW_LIMITS, isControlProjectionTag, isProjectionNodeID, matchesPreviewIdentity } from './artifactHtmlProtocol'
+import { hasBlockingDiagnostic, HTML_PREVIEW_LIMITS, isControlProjectionTag, isProjectionNodeID, matchesPreviewIdentity } from './artifactHtmlProtocol'
 
 type PreviewGuest = Awaited<ReturnType<typeof import('./artifactHtmlGuest')['createArtifactHtmlGuest']>>
 
@@ -97,7 +97,7 @@ function servePreview(port: MessagePort, connection: PreviewRequestIdentity) {
         return
       processing = true
       try {
-        if (parsed.diagnostics.length > 0)
+        if (hasBlockingDiagnostic(parsed.diagnostics))
           throw new Error('The document uses features outside the active preview profile.')
         const controls = readProjectionControlValues(message.data.controls, parsed.nodes)
         if (controls === undefined)

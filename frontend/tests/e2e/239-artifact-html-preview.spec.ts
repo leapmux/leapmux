@@ -12,6 +12,7 @@ import { ChannelMessageSchema, ChannelService, OpenChannelResponseSchema } from 
 import { HTML_PREVIEW_LIMITS } from '~/lib/artifactHtmlProtocol'
 import { unframeBytes } from '~/lib/channelFraming'
 import { procedureOf } from '~/lib/rpcProcedure'
+import { excludedCssLiterals, previewCssLiterals } from '~/test-support/artifactCssCases'
 import { test as base } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
@@ -75,7 +76,7 @@ const interactiveSource = `<!doctype html>
 </script>
 `
 
-const unsupportedSource = '<h1>Static summary</h1>\n<link rel="stylesheet" href="https://preview-test.invalid/theme.css">\n<p>Source is available.</p>\n'
+const unsupportedSource = '<h1>Static summary</h1>\n<link rel="stylesheet" href="https://preview-test.invalid/theme.css">\n<p style="backdrop-filter: blur(4px)">Source is available.</p><script>console.log(1)</script>\n'
 
 function gitPage(label: string, size: number) {
   const heading = `<h1>${label}</h1>\r\n`
@@ -251,6 +252,92 @@ const test = base.extend({
     await writeFile(join(directory, 'extra-node.html'), '<br>'.repeat(HTML_PREVIEW_LIMITS.nodes + 1))
     await use(directory)
   },
+})
+
+test('preserves the browser interpretation of supported CSS in an interactive preview', async ({ page, authenticatedWorkspace, modelScript }) => {
+  const rules = previewCssLiterals.map(([property, value], index) => `.sample-${index} { ${property}: ${value} }`).join('\n')
+  await writeFile(join(reportDirectory(authenticatedWorkspace), 'styles.html'), `
+    <style>${rules}</style>
+    <p id="state">Static styles</p>
+    <script>document.getElementById('state').textContent = 'Interactive styles'</script>`)
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the style samples.',
+    answer: 'Open the [style samples](./styles.html).',
+  })
+  await assistantBubbles(page).filter({ hasText: 'style samples' }).getByRole('button', { name: 'style samples' }).click()
+  const file = visibleOnly(page.getByTestId('file-viewer-content'))
+  const preview = file.getByRole('region', { name: 'HTML preview' })
+  await expect(preview.getByText('Static styles')).toBeVisible()
+  await expect(file.getByTestId('artifact-html-diagnostic')).toHaveCount(0)
+  const differences = await preview.evaluate((region, { supported, excluded }) => {
+    const sheet = region.shadowRoot!.querySelector('style')!.sheet!
+    const projected = new Map(Array.from(sheet.cssRules)
+      .filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule)
+      .map(rule => [rule.selectorText, rule.style.cssText]))
+    const issues: string[] = []
+    for (const [index, [property, value]] of supported.entries()) {
+      const original = document.createElement('div').style
+      original.setProperty(property, value)
+      const actual = projected.get(`.sample-${index}`)
+      if (!original.length || actual !== original.cssText)
+        issues.push(`${property} expected "${original.cssText}" and received "${actual}"`)
+    }
+    for (const [property, value] of excluded) {
+      if (!CSS.supports(property, value))
+        issues.push(`Expected valid CSS for the excluded declaration ${property}: ${value}`)
+    }
+    return issues
+  }, { supported: previewCssLiterals, excluded: excludedCssLiterals })
+  expect(differences).toEqual([])
+  await file.getByRole('button', { name: 'Run preview' }).click()
+  await expect(preview.getByText('Interactive styles')).toBeVisible()
+})
+
+test('runs a watch size toggle after dropping an unsupported presentation hint', async ({ page, authenticatedWorkspace, modelScript }) => {
+  const path = Array.from({ length: 320 }, (_, i) => `M${i % 25} ${Math.floor(i / 25)}h1v1h-1z`).join('')
+  expect(path.length).toBeGreaterThan(HTML_PREVIEW_LIMITS.stringLength)
+  await writeFile(join(reportDirectory(authenticatedWorkspace), 'watch.html'), `
+    <style>
+      body { -webkit-font-smoothing: auto }
+      .watch { font-size: 24px; width: 14em; overflow: auto; scrollbar-width: none; backdrop-filter: blur(2px) }
+      .actual .watch { font-size: 16px }
+      button { font: inherit }
+    </style>
+    <div id="gallery"><div class="watch">
+      <button id="zoom" aria-pressed="false">Toggle actual size</button>
+      <svg shape-rendering="crispEdges" viewBox="0 0 25 25"><path d="${path}"/></svg>
+    </div></div>
+    <script>
+      const gallery = document.getElementById('gallery')
+      const toggle = document.getElementById('zoom')
+      toggle.addEventListener('click', () => {
+        const actual = gallery.classList.toggle('actual')
+        toggle.setAttribute('aria-pressed', actual ? 'true' : 'false')
+      })
+    </script>`)
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the watch mockup.',
+    answer: 'Open the [watch mockup](./watch.html).',
+  })
+  await assistantBubbles(page).filter({ hasText: 'watch mockup' }).getByRole('button', { name: 'watch mockup' }).click()
+  const file = visibleOnly(page.getByTestId('file-viewer-content'))
+  const preview = file.getByRole('region', { name: 'HTML preview' })
+  const toggle = preview.getByRole('button', { name: 'Toggle actual size' })
+  await expect(file.getByTestId('artifact-html-diagnostic')).toContainText('Preview may look different.')
+  await expect(file.getByTestId('artifact-html-diagnostic-toggle')).toHaveCount(0)
+  await expect(preview.locator('.watch')).toHaveCSS('backdrop-filter', 'none')
+  await expect(preview.locator('.watch')).toHaveCSS('scrollbar-width', 'none')
+  await expect(preview.locator('path')).toHaveAttribute('d', path)
+  await expect(preview.locator('path')).toHaveCSS('shape-rendering', /^crispEdges$/iu)
+  await expect(toggle).toHaveCSS('font-size', '24px')
+  await file.getByRole('button', { name: 'Run preview' }).click()
+  await expect(file.getByText('Preview running.')).toBeVisible()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(toggle).toHaveCSS('font-size', '16px')
+  await toggle.press('Enter')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(toggle).toHaveCSS('font-size', '24px')
 })
 
 test('runs a local HTML preview only on request and retires a timer after a refused update', async ({ page, authenticatedWorkspace, modelScript }) => {

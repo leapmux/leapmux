@@ -681,10 +681,10 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [@noble/ciphers 2.5.0 (MIT)](#nobleciphers-250-mit)
 - [@noble/curves 2.5.0 (MIT)](#noblecurves-250-mit)
 - [@noble/hashes 2.5.0 (MIT)](#noblehashes-250-mit)
-- [@noble/post-quantum 0.7.1 (MIT)](#noblepost-quantum-071-mit)
+- [@noble/post-quantum 0.8.0 (MIT)](#noblepost-quantum-080-mit)
 - [@panzoom/panzoom 4.6.2 (MIT)](#panzoompanzoom-462-mit)
 - [@pierre/diffs 1.7.3 (apache-2.0)](#pierrediffs-173-apache-20)
-- [@pierre/highlights 0.6.0 (apache-2.0)](#pierrehighlights-060-apache-20)
+- [@pierre/highlights 0.7.0 (apache-2.0)](#pierrehighlights-070-apache-20)
 - [@simplewebauthn/browser 14.2.0 (MIT)](#simplewebauthnbrowser-1420-mit)
 - [@solidjs/router 1.0.3 (MIT)](#solidjsrouter-103-mit)
 - [@solidjs/start 2.2.5 (MIT)](#solidjsstart-225-mit)
@@ -96858,7 +96858,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @noble/post-quantum 0.7.1 (MIT)
+### @noble/post-quantum 0.8.0 (MIT)
 
 ```
 The MIT License (MIT)
@@ -97103,7 +97103,7 @@ CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.
 ```
 
-### @pierre/highlights 0.6.0 (apache-2.0)
+### @pierre/highlights 0.7.0 (apache-2.0)
 
 ```
                                  Apache License

@@ -157,6 +157,115 @@ func TestOpenAgent_DelayedStartupBroadcastsActive(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond, "expected ACTIVE state update after delayed startup")
 }
 
+func TestOpenAgent_ReplacesTheStartupCatalogForAnExistingWatcher(t *testing.T) {
+	t.Parallel()
+
+	svc, d, w := setupTestService(t)
+	release := make(chan struct{})
+	start := sync.OnceFunc(func() { close(release) })
+	defer func() {
+		start()
+		drainAllInFlight(svc)
+	}()
+	svc.startAgentFn = startWith(svc.Agents, func(ctx context.Context, _ agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		// Codex announces the thread and its settings before the manager
+		// registers the provider. Neither announcement can read its live catalog.
+		sink.BroadcastStatusActive("thread")
+		live := newLiveCatalogAgent("alpha", "high")
+		sink.PersistSettingsRefresh(agent.CurrentOptions(live.OptionGroups()))
+		return live, nil
+	})
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
+		WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}, w)
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+	var opened leapmuxv1.OpenAgentResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &opened))
+	require.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, opened.GetAgent().GetStatus())
+	id := opened.GetAgent().GetId()
+
+	watch := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: id, Replay: leapmuxv1.WatchReplayMode_WATCH_REPLAY_MODE_LATEST, ReplayId: 1}},
+	}, watch)
+	// Finish replay before registration so a late snapshot cannot mask a missing live event.
+	require.Eventually(t, func() bool { return countCatchUpCompletes(watch) == 1 }, inputQueueWait, time.Millisecond)
+	initial := agentOptionGroupChanges(watch, id)
+	require.Len(t, initial, 1)
+	require.NotEmpty(t, initial[0].GetOptionGroups())
+
+	start()
+	svc.AgentStartup.WaitForInFlight()
+	info := listAgentByID(t, d, id)
+	require.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, info.GetStatus())
+	require.Equal(t, "alpha", optionids.CurrentValue(info.GetOptionGroups(), agent.OptionIDModel))
+	require.Equal(t, "high", optionids.CurrentValue(info.GetOptionGroups(), agent.OptionIDEffort))
+	require.False(t, optionGroupsEqual(initial[0].GetOptionGroups(), info.GetOptionGroups()))
+	changes := agentOptionGroupChanges(watch, id)[len(initial):]
+	require.NotEmpty(t, changes)
+	last := changes[len(changes)-1]
+	assert.True(t, optionGroupsEqual(info.GetOptionGroups(), last.GetOptionGroups()),
+		"the subscribed tab must receive the same choices and selections as ListAgents")
+	assert.NotEmpty(t, last.GetPermissionPresets())
+}
+
+func TestAgentRestartPublishesTheCurrentCatalogWithoutAProviderEvent(t *testing.T) {
+	t.Parallel()
+	const id = "agent-restart"
+	for _, tc := range []struct {
+		name    string
+		restart func(*testing.T, *Service)
+	}{
+		{"cold start", func(t *testing.T, svc *Service) {
+			require.NoError(t, svc.ensureAgentRunning(id, resumeStoredSession, interactiveStart))
+		}},
+		{"recovery after a failed launch", func(t *testing.T, svc *Service) {
+			svc.persistAgentStartupError(id, "resume failed")
+			finish, err := svc.prepareClearContext(id)
+			require.NoError(t, err)
+			// A setting can change after the launch lock is released and
+			// before the queue publishes the context change.
+			require.NoError(t, svc.Queries.SetAgentOptions(t.Context(), db.SetAgentOptionsParams{
+				ID: id, Options: settingsSeed{Model: "beta", Effort: "low"}.options(),
+			}))
+			finish()
+		}},
+		{"plan execution", func(t *testing.T, svc *Service) {
+			require.NoError(t, svc.initiatePlanExecutionRestart(id, "acceptEdits"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc, d, watch := setupTestService(t)
+			defer drainAllInFlight(svc)
+			provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+			opts := resolveLaunchOptions(svc.Agents.Registry(), nil, provider, false)
+			require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+				ID: id, WorkingDir: t.TempDir(), AgentProvider: provider, Options: marshalOptions(opts.Options),
+			}))
+			registerAgentWatch(svc, watch.channelID, id, watch)
+			svc.startAgentFn = startWith(svc.Agents, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+				return newLiveCatalogAgent("alpha", "high"), nil
+			})
+
+			tc.restart(t, svc)
+
+			info := listAgentByID(t, d, id)
+			require.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, info.GetStatus())
+			changes := agentOptionGroupChanges(watch, id)
+			require.Len(t, changes, 1)
+			assert.True(t, optionGroupsEqual(info.GetOptionGroups(), changes[0].GetOptionGroups()),
+				"the only catalog the Worker sends must reflect the latest selections")
+		})
+	}
+}
+
 func TestOpenAgent_SettingsChangedDuringStartupSurviveActiveBroadcast(t *testing.T) {
 	t.Parallel()
 

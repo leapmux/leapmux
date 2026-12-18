@@ -17,8 +17,9 @@ import { assistantBubbles, sendMessage } from './ui'
  *
  * ANCHORED on purpose. The row test id is `queued-input-<id>`, and an
  * unanchored pattern also matches a longer id that merely contains the words.
+ * Exclude the nested sender and preview because both share the row prefix.
  */
-export const QUEUED_INPUT_ROW_TESTID = /^queued-input-/
+export const QUEUED_INPUT_ROW_TESTID = /^queued-input-(?!(?:sender|preview)-).+/u
 
 /** The Steer button of one queued-input row. */
 export const STEER_BUTTON_NAME = 'Steer'

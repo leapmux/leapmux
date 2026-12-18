@@ -1,4 +1,4 @@
-import type { PreviewDiagnostic, PreviewRequest, PreviewRequestIdentity, ProjectionControlValue, ProjectionEvent, ProjectionPatch, ProjectionUpdateTarget } from './artifactHtmlProtocol'
+import type { PreviewDiagnostic, PreviewRequest, PreviewRequestIdentity, ProjectionControlValue, ProjectionEvent, ProjectionPatch } from './artifactHtmlProtocol'
 import type { readPreviewTree } from './artifactHtmlValidation'
 import { HTML_PREVIEW_LIMITS, matchesPreviewIdentity, projectionUpdateTargets } from './artifactHtmlProtocol'
 import { readPreviewDiagnostic, readProjectionPatches, readPreviewTree as validateTree } from './artifactHtmlValidation'
@@ -55,7 +55,7 @@ export function createArtifactHtmlWorkerClient(
   const connection = { previewId, runGeneration, requestId: 0 }
   const queue: (RequestPayload | { type: 'prepare', controls: readonly ProjectionControlValue[] })[] = []
   const timers = new Map<string, PreviewTimer>()
-  let elements = new Map<string, ProjectionUpdateTarget>()
+  let targets = projectionUpdateTargets([])
   let stopped = false
   let connected = false
   let ready = false
@@ -233,7 +233,7 @@ export function createArtifactHtmlWorkerClient(
       }
       case 'patch': {
         const patches = current.request.type !== 'init' && !current.patches
-          ? readProjectionPatches(frame.ops, elements)
+          ? readProjectionPatches(frame.ops, targets)
           : undefined
         if (!patches)
           return invalid()
@@ -280,7 +280,7 @@ export function createArtifactHtmlWorkerClient(
         if (current.request.type === 'init') {
           if (!current.tree)
             return invalid()
-          elements = projectionUpdateTargets(current.tree.nodes)
+          targets = projectionUpdateTargets(current.tree.nodes)
           ready = true
           callbacks.onTree(current.tree)
           callbacks.onReady()
@@ -327,7 +327,7 @@ export function createArtifactHtmlWorkerClient(
       }
     },
     input(nodeId: string, event: ProjectionEvent, value?: string, checked?: boolean) {
-      if (active && elements.has(nodeId)) {
+      if (active && targets.elements.has(nodeId)) {
         enqueue({
           type: 'input',
           nodeId,

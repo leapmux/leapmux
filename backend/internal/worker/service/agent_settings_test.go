@@ -1097,55 +1097,42 @@ func TestUpdateAgentSettings_OfflineResponseIsUnresolved(t *testing.T) {
 func TestApplySettingsViaRestartBroadcastsConfirmedCatalog(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
 	svc, _, w := setupTestService(t)
 	const agentID = "agent-1"
-
-	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		ID:            agentID,
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		Options:       marshalOptions(map[string]string{agent.OptionIDModel: "opus[1m]", agent.OptionIDEffort: "high"}),
-	}))
-	sink := newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-	_, err := svc.Agents.StartAgentWith(ctx, agent.Options{
-		AgentID:       agentID,
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		WorkingDir:    t.TempDir(),
-		Options:       map[string]string{agent.OptionIDModel: "opus[1m]", agent.OptionIDEffort: "high"},
-	}, sink, claudetest.StartEcho)
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+	// The optimistic write already stored the requested model and effort.
+	// The replacement process confirms the model but lowers the effort.
+	settings := OptionMap{agent.OptionIDModel: "beta", agent.OptionIDEffort: "high"}
+	createOfflineAgent(t, svc, provider, settings)
+	row := requireAgentRow(t, svc, agentID)
+	opts := svc.baseAgentOptions(agentID, row.WorkingDir, provider)
+	sink := newTestRootOutputSink(t, svc.Output, agentID, provider)
+	_, err := svc.Agents.StartAgentWith(t.Context(), opts, sink, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+		return newLiveCatalogAgent("alpha", "high"), nil
+	})
 	require.NoError(t, err)
-	defer svc.Agents.StopAgent(agentID)
+	defer svc.Agents.StopAndWaitAgent(agentID)
 
 	restartCalls := 0
-	svc.startAgentFn = mockAgentStarter(t, svc, func(agent.Options) { restartCalls++ })
-
+	svc.startAgentFn = startWith(svc.Agents, func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (agent.Agent, error) {
+		restartCalls++
+		return newLiveCatalogAgent(opts.Model(), "low"), nil
+	})
 	registerAgentWatch(svc, w.channelID, agentID, w)
 
-	dbAgent, err := svc.Queries.GetAgentByID(ctx, agentID)
-	require.NoError(t, err)
-	settings := OptionMap{
-		agent.OptionIDModel:  "opus[1m]",
-		agent.OptionIDEffort: agent.EffortAuto,
-	}
-	settled, result := svc.applySettingsViaRestart(dbAgent, settings, settings, nil)
-	assert.Equal(t, "opus[1m]", settled[agent.OptionIDModel])
-	assert.NotNil(t, result.SurfacedOptions)
-	assert.Equal(t, 1, restartCalls, "settings restart must use the injectable starter so unit tests do not require a real agent binary")
+	settled, result := svc.applySettingsViaRestart(row, settings, settings, nil)
+	require.Equal(t, 1, restartCalls)
+	require.NotNil(t, result.SurfacedOptions)
+	require.Equal(t, "beta", settled[agent.OptionIDModel])
+	require.Equal(t, "low", settled[agent.OptionIDEffort])
 
-	var sawCatalog bool
-	for _, stream := range w.streamsSnapshot() {
-		var resp leapmuxv1.WatchEventsResponse
-		if proto.Unmarshal(stream.GetPayload(), &resp) != nil {
-			continue
-		}
-		oc := resp.GetAgentEvent().GetOptionGroupsChanged()
-		if oc != nil && len(oc.GetOptionGroups()) > 0 {
-			sawCatalog = true
-			break
-		}
-	}
-	assert.True(t, sawCatalog, "restart-applied settings must broadcast the confirmed option-group catalog")
+	// ACTIVE precedes the write of the confirmed effort. Check the last
+	// catalog so the lifecycle event alone cannot satisfy this test.
+	changes := agentOptionGroupChanges(w, agentID)
+	require.NotEmpty(t, changes)
+	last := changes[len(changes)-1].GetOptionGroups()
+	assert.Equal(t, "beta", optionids.CurrentValue(last, agent.OptionIDModel))
+	assert.Equal(t, "low", optionids.CurrentValue(last, agent.OptionIDEffort))
 }
 
 func TestApplySettingsViaRestartDrainsInputAfterTheReplacedTurn(t *testing.T) {
