@@ -1,6 +1,6 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import { expect } from '@playwright/test'
-import { MOCK_MODELS, MOCK_PROVIDER_IDS, OPENCODE_FAMILY_PLAIN_MODEL_ID } from '../helpers/mockAgentEnvironment'
+import { MOCK_MODELS, MOCK_PROVIDER_IDS, OPENCODE_PLAIN_MODEL_ID } from '../helpers/mockAgentEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseRestoredNativeOption, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
@@ -61,7 +61,7 @@ opencodeTest('hides the effort for a model without variants and restores the pre
     effortGroupId: 'effort',
     model: `${MOCK_PROVIDER_IDS.openCode}/${MOCK_MODELS.zai}`,
     chosen: 'variant:low',
-    via: OPENCODE_FAMILY_PLAIN_MODEL_ID,
+    via: OPENCODE_PLAIN_MODEL_ID,
     viaEfforts: 'hidden',
     settled: 'variant:low',
     nativeProof: (request) => {

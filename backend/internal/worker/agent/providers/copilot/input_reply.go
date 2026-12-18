@@ -337,7 +337,7 @@ func (a *Agent) bindNativeReplyControl(frame copilotReplyFrame, captures []*copi
 		return
 	}
 	slices.Sort(frame.control.InputIDs)
-	if err := a.sink.SetNativeControlInputs(frame.control); !agent.OutputRetained(err) {
+	if err := a.sink.SetNativeControlInputs(frame.control); agent.OutputFailed(err) {
 		slog.Error("Bind Copilot control to native input", "error", err)
 	}
 }
@@ -474,7 +474,7 @@ func (a *Agent) endNativeReplyCapture(capture *copilotReplyCapture, outcome leap
 		slog.Error("Persist exact Copilot reply", "error", err)
 		outcome = leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED
 	}
-	if err := a.sink.RetireNativeInputTurn(receipt, outcome); !agent.OutputRetained(err) {
+	if err := a.sink.RetireNativeInputTurn(receipt, outcome); agent.OutputFailed(err) {
 		slog.Error("Record Copilot reply outcome", "error", err)
 	}
 }

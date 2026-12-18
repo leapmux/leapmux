@@ -25,7 +25,7 @@ export interface ThinkingTurn {
 
 /**
  * Build one reasoning turn with a marker of its own.
- * The answer goes through the provider's text step, so an answer-tool provider (Dirac) keeps its answer tool.
+ * The answer goes through the provider's text step, so an answer-tool provider keeps its answer tool.
  * The prompt, the reasoning, and the answer hold the marker after different words, so one text never holds another.
  */
 export function thinkingTurn(context: NativeScenarioContext, marker: string = uniqueMarker()): ThinkingTurn {

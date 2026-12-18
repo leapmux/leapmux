@@ -1,8 +1,9 @@
+import type { AgentOpenOverrides } from '../agentSettings'
 import type { NativeMessageSnapshot } from '../helpers/nativeMessages'
 import type { ManagedNativeScenarioContext, NativeContextFixtures, NativeToolRowIdQuery } from '../helpers/nativeScenario'
 import type { ProviderAgent } from '../helpers/workspace'
 import { museItem, museParams } from '../../../src/components/chat/providers/muse/protocol'
-import { MUSE_ITEM_KIND, MUSE_STREAM_KIND } from '../../../src/generated/contracts/muse-protocol'
+import { MUSE_ITEM_KIND, MUSE_OPTION_ID, MUSE_STREAM_KIND, MUSE_WORKSPACE_TRUST } from '../../../src/generated/contracts/muse-protocol'
 import { AgentProvider, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { pickObject, pickString } from '../../../src/lib/jsonPick'
 import { nativeMessageBody, readNativeMessageSnapshot } from '../helpers/nativeMessages'
@@ -15,6 +16,15 @@ export const MUSE_AGENT: ProviderAgent = {
   provider: AgentProvider.MUSE_CODE,
   prefix: 'muse-code-e2e',
   workingDir: gitRepositoryWorkingDir,
+}
+
+/**
+ * The open overrides of a Muse agent that must start an MCP server. Muse 1.5.0 starts no MCP server in a workspace
+ * that it does not trust, not even a server of the user settings. Its startup notice reads "MCP startup withheld 1
+ * server: workspace is untrusted." The Workspace trust option trusts the workspace for this agent alone.
+ */
+export const MUSE_TRUSTED_AGENT_OVERRIDES: AgentOpenOverrides = {
+  optionValues: { [MUSE_OPTION_ID.WorkspaceTrust]: MUSE_WORKSPACE_TRUST.Agent },
 }
 
 export async function nativeContext(fixtures: NativeContextFixtures): Promise<ManagedNativeScenarioContext> {

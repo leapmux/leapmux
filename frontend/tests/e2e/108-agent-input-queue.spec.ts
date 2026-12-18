@@ -192,8 +192,7 @@ test.describe('agent input queue', () => {
 
       const second = queuedInputRow(page, 'queued second')
       await second.getByRole('button', { name: 'Move Up' }).click()
-      const previews = inputQueue(page).locator('div').filter({ hasText: /^(edited first|queued second)$/ })
-      await expect(previews.first()).toHaveText('queued second')
+      await expect(inputQueue(page).getByTestId(/^queue-preview-/)).toHaveText(['queued second', 'edited first'])
 
       // The first Delete click requests confirmation. The second click removes the input.
       // Select each row by its own test ID and wait for its removal before selecting the next row.

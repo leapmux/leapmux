@@ -60,8 +60,10 @@ function renderMenu(opts: {
   branchStats?: { added: number, deleted: number, untracked: number }
   settingsDispatcher?: boolean
   steerOnSend?: boolean
+  storedSecrets?: boolean
 } = {}) {
   const onSettingChange = vi.fn()
+  const onOpenStoredSecrets = vi.fn()
   const onToggleSteerOnSend = vi.fn()
   const onAttachFile = vi.fn()
   const onToggleEnterMode = vi.fn()
@@ -115,11 +117,15 @@ function renderMenu(opts: {
             agentInfo: () => <span data-testid="agent-info-rows" />,
           }
         : {})}
+      {...(opts.storedSecrets
+        ? { onOpenStoredSecrets }
+        : {})}
     />
   ))
   return {
     ...rendered,
     onSettingChange,
+    onOpenStoredSecrets,
     onToggleSteerOnSend,
     onAttachFile,
     onToggleEnterMode,
@@ -693,6 +699,34 @@ describe('ComposerPlusMenu', () => {
   it('omits the agent-info item when there is nothing to show', () => {
     renderMenu()
     expect(screen.queryByTestId('composer-agent-info')).toBeNull()
+  })
+
+  it('opens the stored secrets of an agent whose runtime stores them', async () => {
+    const { onOpenStoredSecrets } = renderMenu({ storedSecrets: true })
+    const item = screen.getByTestId('composer-stored-secrets')
+    expect(item).toHaveTextContent('Stored Secrets…')
+    await fireEvent.click(item)
+    expect(onOpenStoredSecrets).toHaveBeenCalledTimes(1)
+  })
+
+  it('omits the stored secrets item for an agent whose runtime stores none', () => {
+    renderMenu()
+    expect(screen.queryByTestId('composer-stored-secrets')).toBeNull()
+  })
+
+  it('fences the stored secrets item from the settings submenus, as the other session items', () => {
+    renderMenu({
+      groups: [
+        group('model', 'Model', 1, ['sonnet']),
+      ],
+      storedSecrets: true,
+    })
+    const popover = screen.getByTestId('composer-plus-popover')
+    const children = [...popover.children]
+    const item = screen.getByTestId('composer-stored-secrets')
+    const submenu = screen.getByTestId('composer-group-model')
+    const between = children.slice(children.findIndex(child => child.contains(submenu)) + 1, children.indexOf(item))
+    expect(between.some(child => child.tagName === 'HR'), 'a rule divides the settings from the session items').toBe(true)
   })
 
   it('shows the agent-info rows on the shared card surface, not a menu', () => {

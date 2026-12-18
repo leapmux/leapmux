@@ -59,16 +59,14 @@ func TestHarnessDetectionMarkersCoverSupportedHarnesses(t *testing.T) {
 		"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SSE_PORT", "CLAUDE_PLUGIN_ROOT",
 		// Codex
 		"CODEX_CI", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_TOOL_CALL_ID", "CODEX_SANDBOX",
-		// Cursor
-		"CURSOR_AGENT", "CURSOR_CONVERSATION_ID", "CURSOR_SANDBOX",
 		// GitHub Copilot CLI
 		"COPILOT_CLI_BINARY_VERSION", "COPILOT_RUN_APP", "COPILOT_AGENT_SESSION_ID",
 		// OpenCode, Kilo, MiMo Code
 		"OPENCODE", "OPENCODE_CLIENT", "OPENCODE_RUN_ID",
 		"KILO_CLIENT", "KILO_PID", "KILO_RUN_ID",
 		"MIMOCODE", "MIMOCODE_CLIENT", "MIMOCODE_PID", "MIMOCODE_RUN_ID",
-		// Goose, Pi, Oh My Pi, Reasonix
-		"GOOSE_TERMINAL", "PI_CODING_AGENT", "PI_SESSION_ID", "PI_SESSION_FILE", "REASONIX_PLUGIN_ROOT",
+		// Goose, Pi, Oh My Pi
+		"GOOSE_TERMINAL", "PI_CODING_AGENT", "PI_SESSION_ID", "PI_SESSION_FILE",
 		// ZCode, Codewhale, Kimi Code, Qwen Code
 		"ZCODE_SESSION_ID", "ZCODE_PROJECT_DIR",
 		"CODEWHALE_SANDBOX", "DEEPSEEK_SANDBOX", "CODEWHALE_SESSION_ID",
@@ -111,7 +109,7 @@ func TestProviderDetectionMarkers(t *testing.T) {
 	claude[0] = "MUTATED"
 	assert.Contains(t, ProviderDetectionMarkers(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE), "CLAUDECODE")
 
-	assert.Empty(t, ProviderDetectionMarkers(leapmuxv1.AgentProvider_AGENT_PROVIDER_FAST_AGENT))
+	assert.Empty(t, ProviderDetectionMarkers(leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN))
 	assert.Empty(t, ProviderDetectionMarkers(leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED))
 }
 

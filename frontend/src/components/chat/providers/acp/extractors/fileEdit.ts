@@ -62,11 +62,10 @@ function acpListedReplacement(filePath: string, entry: unknown): FileEditDiff | 
  * - write-style: `{ filePath/path, content }` (treated as a new-file write)
  *
  * A LIST, because one call can ask for several substitutions in one file and no
- * single pair describes them. The `edits` spelling is the one three agents in this
- * repository send -- Claude's `MultiEdit`, Reasonix's `multi_edit` and Pi's `edit` --
- * and each entry states the two sides under the same keys the root pair uses, which
+ * single pair describes them. The `edits` spelling is the one that Claude's
+ * `MultiEdit` and Pi's `edit` send, and each entry states the two sides under the same keys the root pair uses, which
  * is why `TOOL_OLD_TEXT_KEYS` and `TOOL_NEW_TEXT_KEYS` read both. The FILE stays at
- * the root in all three, so an entry never states one of its own.
+ * the root in both, so an entry never states one of its own.
  *
  * The listed substitutions come first and the root pair after them, which is the
  * order Pi normalizes its own arguments into. The write-style body answers only when

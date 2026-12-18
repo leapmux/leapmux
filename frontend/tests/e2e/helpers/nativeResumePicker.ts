@@ -17,7 +17,7 @@ import { expectNativeResumeContext, expectReopenedNativeAgent, expectResumedConv
 import { nativeAgentById, nativeModelConversationTurns, nativeTextStep } from './nativeScenario'
 import { deliberateWorkingDir } from './providerWorkingDir'
 import { retryUntilPass } from './retryUntilPass'
-import { agentTabs, loginViaToken, openWorkspace, sendMessage, waitForAgentIdle } from './ui'
+import { agentTabs, loginViaToken, openWorkspace, sendMessage, useQueuedSendByDefault, waitForAgentIdle } from './ui'
 import { closeNativeAgentAndWait } from './workerTabs'
 import { createGitRepo } from './worktree'
 
@@ -45,13 +45,6 @@ export interface ResumePickerOptions {
   readonly beforeResumedPrompt?: (context: ManagedNativeScenarioContext, reopened: AgentInfo) => void | Promise<void>
   /** Assert provider-specific facts about the request that consumed the resumed prompt. */
   readonly onResumedRequest?: (request: MockModelRequestRecord) => void | Promise<void>
-  /**
-   * Prove the original answer inside the resumed request body. Every provider that restates its history in the
-   * request holds it there, so this is the default. A provider that sends only the current prompt and keeps the
-   * conversation on its service (Cursor) passes `false`, and its context reader of conversation turns proves the
-   * context.
-   */
-  readonly resumedBodyHoldsOriginalAnswer?: boolean
 }
 
 /**
@@ -59,7 +52,7 @@ export interface ResumePickerOptions {
  *
  * The rule of a provider cannot make this layout: it makes a plain directory of the run for most providers. A provider
  * can list the sessions of the whole git repository around a directory, or of the nearest directory that it takes as
- * the project: Amp keeps the threads of the git top level of the directory. So each directory of a picker flow is the
+ * the project. So each directory of a picker flow is the
  * root of a repository of its own, and the picker of one directory lists only the sessions of that directory.
  */
 export function sessionPickerRepository(dataDir: string, prefix: string): ProviderWorkingDir {
@@ -102,6 +95,7 @@ export async function openResumeSubject(
   const keeperId = await openAgentViaAPI(server, workspaceId, keeperDir, { title: 'Keeper' })
   const subjectId = await openAgentViaAPI(server, workspaceId, subjectDir, { ...subjectOptions, title: 'Subject' })
   await loginViaToken(page, server.adminToken)
+  await useQueuedSendByDefault(page, server)
   await openWorkspace(page, workspaceId)
   await agentTabs(page).filter({ hasText: 'Subject' }).first().click()
   return {
@@ -198,8 +192,8 @@ export async function resumePickerScenario(
   // Read the record after the turn. The mock counts a step when its request arrives, and a native client
   // states more of that request later, such as the rules of a context query.
   const resumed = await modelScript.requestAt(resumedStep)
-  if (options.resumedBodyHoldsOriginalAnswer !== false)
-    expect(JSON.stringify(resumed.body)).toContain(texts.originalAnswer)
+  // Every provider restates its history in the request.
+  expect(JSON.stringify(resumed.body)).toContain(texts.originalAnswer)
   await options.onResumedRequest?.(resumed)
   expectNativeResumeContext((context.readConversationTurns ?? nativeModelConversationTurns)(resumed), texts)
   // The resumed answer comes from the same answer step as the original one, so it draws the same number of bubbles.

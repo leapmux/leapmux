@@ -250,6 +250,39 @@ describe('expectMissingSetting', () => {
       .toThrow('style ("Output Style")')
   })
 
+  describe('with a group that holds another setting under a name of the feature', () => {
+    const THINKING_LEVELS = { id: 'thought_level', label: 'Thinking' }
+    const check = () => expectMissingSetting(fakeContext(), {
+      feature: 'extended-thinking',
+      otherSettings: ['thought_level'],
+      relatedProof: async () => {},
+    })
+
+    it('accepts the group that the caller identifies', async () => {
+      const groups = [...MODEL_ONLY, THINKING_LEVELS]
+      live.catalogs = [groups, groups]
+      live.menus = [groups, groups]
+      await expect(check()).resolves.toBeUndefined()
+    })
+
+    it('still fails for another group of the feature', async () => {
+      const groups = [
+        ...MODEL_ONLY,
+        THINKING_LEVELS,
+        { id: 'switch', label: 'Extended Thinking' },
+      ]
+      live.catalogs = [groups]
+      live.menus = [groups]
+      await expect(check()).rejects.toThrow('switch ("Extended Thinking")')
+    })
+
+    it('fails when the catalog no longer holds the group', async () => {
+      live.catalogs = [MODEL_ONLY]
+      live.menus = [MODEL_ONLY]
+      await expect(check()).rejects.toThrow('the native catalog has the group thought_level')
+    })
+  })
+
   it('fails for a group that appears only after the reload', async () => {
     live.catalogs = [
       MODEL_ONLY,

@@ -45,6 +45,12 @@ describe('createMuseEnvironment', () => {
     expect(settings).not.toHaveProperty('context_compaction_hard_threshold')
   })
 
+  it('selects no permission profile, so the specs see the profile that LeapMux selects', () => {
+    createMuseEnvironment(options())
+    const settings = JSON.parse(readFileSync(join(home, '.config/muse/settings.json'), 'utf8'))
+    expect(settings).not.toHaveProperty('permissions')
+  })
+
   it('writes the effort tiers under the key that Muse reads, and a configured effort outside each default', () => {
     createMuseEnvironment({
       ...options(),

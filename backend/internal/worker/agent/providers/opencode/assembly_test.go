@@ -200,9 +200,13 @@ func TestNativeAssemblyMalformedStepCannotResolveRetry(t *testing.T) {
 
 func assemblyAgent(t *testing.T, rpc openCodeRPC) (*Agent, *agenttest.ControlSink) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
 	sink := &agenttest.ControlSink{}
-	services := agent.NewModelProgressResetSink(agent.NewProviderServices(sink))
+	return assemblyAgentWithServices(t, rpc, agent.NewModelProgressResetSink(agent.NewProviderServices(sink))), sink
+}
+
+func assemblyAgentWithServices(t *testing.T, rpc openCodeRPC, services agent.ProviderServices) *Agent {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
 	a := &Agent{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{Ctx: ctx, Cancel: cancel}), sink: services, rpc: rpc, catalog: openCodeCatalogFixture(t), runs: make(map[string]*openCodeRun), nativeCancel: cancel}
 	controls, err := newOpenCodeControls(ctx, rpc, a.requestRecovery)
 	require.NoError(t, err)
@@ -220,7 +224,7 @@ func assemblyAgent(t *testing.T, rpc openCodeRPC) (*Agent, *agenttest.ControlSin
 		defer a.dispatch.Unlock()
 		assert.NoError(t, a.finishNativeOutputs(agent.MessageCompletionInterrupted))
 	})
-	return a, sink
+	return a
 }
 func assemblyEvent(t *testing.T, kind string, data any) json.RawMessage {
 	t.Helper()
@@ -313,14 +317,16 @@ func TestNativeAssemblyRecoversMixedOutputInNativeContentOrder(t *testing.T) {
 	message := storedAssistant(t, `{"id":"msg_1","type":"assistant","content":[{"type":"reasoning","text":"think","time":{"completed":0}},{"type":"tool","id":"call_1","name":"read","state":{"status":"completed","input":{},"content":[{"type":"text","text":"file"}]}},{"type":"text","text":"answer"}],"time":{"completed":1}}`)
 	snapshot, err := readOpenCodeAssistantSnapshot(message)
 	require.NoError(t, err)
-	require.NoError(t, recoverOpenCodeAssistantOutput(message.ID, snapshot, text, tools))
+	attempt, err := readOpenCodeAttempt(snapshot, false)
+	require.NoError(t, err)
+	require.NoError(t, recoverOpenCodeAssistantOutput(message.ID, snapshot, attempt, text, tools))
 	rows := sink.Messages()
 	require.Len(t, rows, 4)
 	assert.Contains(t, string(rows[0].Content), `"kind":"reasoning"`)
 	assert.False(t, rows[1].Closing)
 	assert.True(t, rows[2].Closing)
 	assert.Contains(t, string(rows[3].Content), `"text":"answer"`)
-	require.NoError(t, recoverOpenCodeAssistantOutput(message.ID, snapshot, text, tools))
+	require.NoError(t, recoverOpenCodeAssistantOutput(message.ID, snapshot, attempt, text, tools))
 	assert.Len(t, sink.Messages(), 4)
 }
 

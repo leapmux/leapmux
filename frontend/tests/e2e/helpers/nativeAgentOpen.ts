@@ -6,7 +6,7 @@ import { expect } from '@playwright/test'
 import { currentNativeAgent, selectedAgentTabId } from './nativeScenario'
 import { newProviderWorkingDir } from './providerWorkingDir'
 import { retryUntilPass } from './retryUntilPass'
-import { agentTabs, expectAgentTabCount, openWorkspace } from './ui'
+import { agentTabs, expectAgentTabCount, openWorkspace, tabById } from './ui'
 import { openProviderAgent } from './workspace'
 
 /** How {@link openNativeAgent} opens its agent. */
@@ -49,10 +49,11 @@ export function newNativeWorkingDir(context: Pick<ManagedNativeScenarioContext, 
 }
 
 /**
- * Open a new agent of `context.provider` and show its workspace. Require the new agent's tab to be selected.
- * Return the agent ID and its working directory.
+ * Open a new agent of `context.provider`, show its workspace, and select the new agent's tab. Require that tab to be
+ * selected. Return the agent ID and its working directory.
  * A new directory follows the provider rule through {@link newNativeWorkingDir}.
  * `openProviderAgent` merges and validates option overrides before creating the directory.
+ * The page restores the tab that it selected before the reload, so a new agent beside an earlier one needs the click.
  * The next turn uses the selected tab, so an earlier agent that stays selected fails this check.
  */
 export async function openNativeAgent(
@@ -69,6 +70,7 @@ export async function openNativeAgent(
       : { workingDir: options.workingDir }),
   })
   await openWorkspace(context.page, context.workspaceId)
+  await tabById(context.page, opened.agentId).click()
   await expect.poll(() => selectedAgentTabId(context.page), { message: 'the new native agent is the selected tab' }).toBe(opened.agentId)
   return opened
 }

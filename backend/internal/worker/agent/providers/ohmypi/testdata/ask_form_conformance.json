@@ -1,0 +1,681 @@
+{
+  "_readme": "Fields and cards captured from Oh My Pi v19.6.0 parseHtmlForm, fieldQuestions, fieldContexts, cardQuestion and cardContext. Source commit f8e5b80af1229795be26731e0904864a0090f3de. The scratch probe changes only the import paths of the DOM module and of flattenLine, and makes no agent or model request. A text field states no label, because its question is what the form asks. A card with pictures shows a note in its context for each picture that the Worker cannot draw, which omp's own context leaves out.",
+  "cases": [
+    {
+      "name": "text inputs of each kind",
+      "html": "<form><p>Tell us about the project.</p><label>Project name <input name=project value=leapmux placeholder=\"A short\nname\" required minlength=2 maxlength=40></label><label>Contact <input type=email name=contact></label><label>Home page <input type=url name=homepage value=\"https://leapmux.dev\"></label><label>Replicas <input type=number name=replicas value=3 min=1 max=9></label><label>Ratio <input type=range name=ratio min=0 max=1></label><label>Token <input type=password name=token></label><input name=api_key_name></form>",
+      "fields": [
+        {
+          "name": "project",
+          "kind": "text",
+          "question": "Project name",
+          "context": "Tell us about the project.",
+          "required": true,
+          "type": "text",
+          "multiline": false,
+          "value": "leapmux",
+          "placeholder": "A short name",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        {
+          "name": "contact",
+          "kind": "text",
+          "question": "Contact",
+          "context": "",
+          "required": false,
+          "type": "email",
+          "multiline": false,
+          "value": "",
+          "placeholder": ""
+        },
+        {
+          "name": "homepage",
+          "kind": "text",
+          "question": "Home page",
+          "context": "",
+          "required": false,
+          "type": "url",
+          "multiline": false,
+          "value": "https://leapmux.dev",
+          "placeholder": ""
+        },
+        {
+          "name": "replicas",
+          "kind": "text",
+          "question": "Replicas",
+          "context": "",
+          "required": false,
+          "type": "number",
+          "multiline": false,
+          "value": "3",
+          "placeholder": "",
+          "min": 1,
+          "max": 9
+        },
+        {
+          "name": "ratio",
+          "kind": "text",
+          "question": "Ratio",
+          "context": "",
+          "required": false,
+          "type": "range",
+          "multiline": false,
+          "value": "",
+          "placeholder": "",
+          "min": 0,
+          "max": 1
+        },
+        {
+          "name": "token",
+          "kind": "text",
+          "question": "Token",
+          "context": "",
+          "required": false,
+          "type": "password",
+          "multiline": false,
+          "value": "",
+          "placeholder": ""
+        },
+        {
+          "name": "api_key_name",
+          "kind": "text",
+          "question": "api key name",
+          "context": "",
+          "required": false,
+          "type": "text",
+          "multiline": false,
+          "value": "",
+          "placeholder": ""
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "textarea keeps its text after the first line break",
+      "html": "<form><label>Notes <textarea name=notes rows=6 placeholder=\"Write here\">\nFirst line\nSecond line\n</textarea></label></form>",
+      "fields": [
+        {
+          "name": "notes",
+          "kind": "text",
+          "question": "Notes",
+          "context": "",
+          "required": false,
+          "type": "textarea",
+          "multiline": true,
+          "value": "First line\nSecond line\n",
+          "placeholder": "Write here"
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "textarea without a label takes its name",
+      "html": "<form><fieldset><legend>Release</legend><p>Describe the change</p><textarea name=change_log required></textarea></fieldset></form>",
+      "fields": [
+        {
+          "name": "change_log",
+          "kind": "text",
+          "question": "change log",
+          "context": "Release\n\nDescribe the change",
+          "required": true,
+          "type": "textarea",
+          "multiline": true,
+          "value": "",
+          "placeholder": ""
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "hidden, button and file inputs ask nothing",
+      "html": "<form><input type=hidden name=token value=abc><input type=submit value=Send><input type=file name=upload><label>Name <input name=name></label></form>",
+      "fields": [
+        {
+          "name": "name",
+          "kind": "text",
+          "question": "Name",
+          "context": "",
+          "required": false,
+          "type": "text",
+          "multiline": false,
+          "value": "",
+          "placeholder": ""
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "mixed choice and text fields",
+      "html": "<form><fieldset><legend>Region</legend><label><input type=radio name=region value=us checked>US</label><label><input type=radio name=region value=eu>EU</label></fieldset><label>Reason <input name=reason></label><label>Size<select name=size><option>Small</option><option selected>Large</option></select></label></form>",
+      "fields": [
+        {
+          "name": "region",
+          "kind": "choice",
+          "question": "Region",
+          "context": "",
+          "required": false,
+          "multi": false,
+          "select": false,
+          "other": true,
+          "options": [
+            {
+              "value": "us",
+              "label": "US",
+              "checked": true,
+              "disabled": false
+            },
+            {
+              "value": "eu",
+              "label": "EU",
+              "checked": false,
+              "disabled": false
+            }
+          ]
+        },
+        {
+          "name": "reason",
+          "kind": "text",
+          "question": "Reason",
+          "context": "",
+          "required": false,
+          "type": "text",
+          "multiline": false,
+          "value": "",
+          "placeholder": ""
+        },
+        {
+          "name": "size",
+          "kind": "choice",
+          "question": "Size",
+          "context": "",
+          "required": false,
+          "multi": false,
+          "select": true,
+          "other": false,
+          "options": [
+            {
+              "value": "Small",
+              "label": "Small",
+              "checked": false,
+              "disabled": false
+            },
+            {
+              "value": "Large",
+              "label": "Large",
+              "checked": true,
+              "disabled": false
+            }
+          ]
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "decision matrix borrows column headers",
+      "html": "<form><p>Rate each area</p><table><tr><th>Area</th><th>Low</th><th>High</th></tr><tr><td>Speed</td><td><input type=radio name=speed value=low></td><td><input type=radio name=speed value=high></td></tr><tr><td>Cost</td><td><input type=radio name=cost value=low></td><td><input type=radio name=cost value=high checked></td></tr></table></form>",
+      "fields": [
+        {
+          "name": "speed",
+          "kind": "choice",
+          "question": "Speed",
+          "context": "Rate each area",
+          "required": false,
+          "multi": false,
+          "select": false,
+          "other": true,
+          "options": [
+            {
+              "value": "low",
+              "label": "Low",
+              "checked": false,
+              "disabled": false
+            },
+            {
+              "value": "high",
+              "label": "High",
+              "checked": false,
+              "disabled": false
+            }
+          ]
+        },
+        {
+          "name": "cost",
+          "kind": "choice",
+          "question": "Cost",
+          "context": "",
+          "required": false,
+          "multi": false,
+          "select": false,
+          "other": true,
+          "options": [
+            {
+              "value": "low",
+              "label": "Low",
+              "checked": false,
+              "disabled": false
+            },
+            {
+              "value": "high",
+              "label": "High",
+              "checked": true,
+              "disabled": false
+            }
+          ]
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "decision matrix with no question before it captions nothing",
+      "html": "<form><table><thead><tr><th>Option</th><th>Pick</th></tr></thead><tr><td>Alpha</td><td><input type=checkbox name=pick value=a></td></tr><tr><td>Beta</td><td><input type=checkbox name=pick value=b></td></tr></table></form>",
+      "fields": [
+        {
+          "name": "pick",
+          "kind": "choice",
+          "question": "Pick",
+          "context": "",
+          "required": false,
+          "multi": true,
+          "select": false,
+          "other": true,
+          "options": [
+            {
+              "value": "a",
+              "label": "Alpha",
+              "checked": false,
+              "disabled": false
+            },
+            {
+              "value": "b",
+              "label": "Beta",
+              "checked": false,
+              "disabled": false
+            }
+          ]
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "row options under a question",
+      "html": "<form><p>Which plan?</p><table><tr><td>Basic</td><td><input type=radio name=plan value=basic></td></tr><tr><td>Pro</td><td><input type=radio name=plan value=pro></td></tr></table></form>",
+      "fields": [
+        {
+          "name": "plan",
+          "kind": "choice",
+          "question": "Which plan?",
+          "context": "",
+          "required": false,
+          "multi": false,
+          "select": false,
+          "other": true,
+          "options": [
+            {
+              "value": "basic",
+              "label": "Basic",
+              "checked": false,
+              "disabled": false
+            },
+            {
+              "value": "pro",
+              "label": "Pro",
+              "checked": false,
+              "disabled": false
+            }
+          ]
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "row options with their own labels",
+      "html": "<form><p>Which plan?</p><table><tr><td><label><input type=radio name=plan value=basic>Basic</label></td><td>Cheap</td></tr><tr><td><label><input type=radio name=plan value=pro>Pro</label></td><td>Fast</td></tr></table></form>",
+      "fields": [
+        {
+          "name": "plan",
+          "kind": "choice",
+          "question": "Which plan?",
+          "context": "",
+          "required": false,
+          "multi": false,
+          "select": false,
+          "other": true,
+          "options": [
+            {
+              "value": "basic",
+              "label": "Basic · Cheap",
+              "checked": false,
+              "disabled": false
+            },
+            {
+              "value": "pro",
+              "label": "Pro · Fast",
+              "checked": false,
+              "disabled": false
+            }
+          ]
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "two row option groups share rows",
+      "html": "<form><table><tr><th>Item</th><th>Keep</th><th>Archive</th></tr><tr><td>Logs</td><td><input type=radio name=keep value=logs></td><td><input type=radio name=archive value=logs></td></tr><tr><td>Builds</td><td><input type=radio name=keep value=builds></td><td><input type=radio name=archive value=builds></td></tr></table></form>",
+      "fields": [
+        {
+          "name": "keep",
+          "kind": "choice",
+          "question": "Keep",
+          "context": "",
+          "required": false,
+          "multi": false,
+          "select": false,
+          "other": true,
+          "options": [
+            {
+              "value": "logs",
+              "label": "Logs",
+              "checked": false,
+              "disabled": false
+            },
+            {
+              "value": "builds",
+              "label": "Builds",
+              "checked": false,
+              "disabled": false
+            }
+          ]
+        },
+        {
+          "name": "archive",
+          "kind": "choice",
+          "question": "Archive",
+          "context": "",
+          "required": false,
+          "multi": false,
+          "select": false,
+          "other": true,
+          "options": [
+            {
+              "value": "logs",
+              "label": "Logs",
+              "checked": false,
+              "disabled": false
+            },
+            {
+              "value": "builds",
+              "label": "Builds",
+              "checked": false,
+              "disabled": false
+            }
+          ]
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "merged cell keeps the matrix rules",
+      "html": "<form><p>Choose</p><table><tr><td rowspan=2>Group</td><td>One</td><td><input type=radio name=pick value=1></td></tr><tr><td>Two</td><td><input type=radio name=pick value=2></td></tr></table></form>",
+      "fields": [
+        {
+          "name": "pick",
+          "kind": "choice",
+          "question": "Group · One",
+          "context": "Choose\n\nTwo",
+          "required": false,
+          "multi": false,
+          "select": false,
+          "other": true,
+          "options": [
+            {
+              "value": "1",
+              "label": "1",
+              "checked": false,
+              "disabled": false
+            },
+            {
+              "value": "2",
+              "label": "2",
+              "checked": false,
+              "disabled": false
+            }
+          ]
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "text fields in a table",
+      "html": "<form><table><tr><th>Setting</th><th>Value</th></tr><tr><td>Host</td><td><input name=host value=localhost></td></tr><tr><td>Port</td><td><input type=number name=port value=8080></td></tr></table></form>",
+      "fields": [
+        {
+          "name": "host",
+          "kind": "text",
+          "question": "Value",
+          "context": "Host",
+          "required": false,
+          "type": "text",
+          "multiline": false,
+          "value": "localhost",
+          "placeholder": ""
+        },
+        {
+          "name": "port",
+          "kind": "text",
+          "question": "Value",
+          "context": "Port",
+          "required": false,
+          "type": "number",
+          "multiline": false,
+          "value": "8080",
+          "placeholder": ""
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "row without text lends the other cells",
+      "html": "<form><p>Pick a color</p><table><tr><td>Red</td><td><input type=radio name=color value=red></td></tr><tr><td>Blue</td><td><input type=radio name=color value=blue></td></tr><tr><td><input type=radio name=color value=other></td><td><input name=color_text></td></tr></table></form>",
+      "fields": [
+        {
+          "name": "color",
+          "kind": "choice",
+          "question": "Pick a color",
+          "context": "",
+          "required": false,
+          "multi": false,
+          "select": false,
+          "other": false,
+          "options": [
+            {
+              "value": "red",
+              "label": "Red",
+              "checked": false,
+              "disabled": false
+            },
+            {
+              "value": "blue",
+              "label": "Blue",
+              "checked": false,
+              "disabled": false
+            },
+            {
+              "value": "other",
+              "label": "other",
+              "checked": false,
+              "disabled": false
+            }
+          ]
+        },
+        {
+          "name": "color_text",
+          "kind": "text",
+          "question": "color text",
+          "context": "",
+          "required": false,
+          "type": "text",
+          "multiline": false,
+          "value": "",
+          "placeholder": ""
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "swipe deck of text cards",
+      "html": "<form><p>Review the releases</p><booldeck yes=\"Ship it\" no=Hold><card name=web><h3>Ship the web app?</h3><p>Tests pass.</p><ul><li>Fixes login</li><li>Faster</li></ul></card><card name=cli no=\"Not yet\"><p>Ship the CLI?</p></card><card><p>An unnamed card</p></card></booldeck><label>Comment <input name=comment></label></form>",
+      "fields": [
+        {
+          "name": "comment",
+          "kind": "text",
+          "question": "Comment",
+          "context": "Review the releases",
+          "required": false,
+          "type": "text",
+          "multiline": false,
+          "value": "",
+          "placeholder": ""
+        }
+      ],
+      "cards": [
+        {
+          "name": "web",
+          "question": "Ship the web app?",
+          "context": "Tests pass.\n\n- Fixes login\n- Faster",
+          "yes": "Ship it",
+          "no": "Hold",
+          "pictures": false
+        },
+        {
+          "name": "cli",
+          "question": "Ship the CLI?",
+          "context": "",
+          "yes": "Ship it",
+          "no": "Not yet",
+          "pictures": false
+        }
+      ]
+    },
+    {
+      "name": "card with a picture",
+      "html": "<form><booldeck><card name=logo><img src=\"data:image/png;base64,AAAA\" alt=\"New logo\"></card></booldeck></form>",
+      "fields": [],
+      "cards": [
+        {
+          "name": "logo",
+          "question": "New logo",
+          "context": "",
+          "yes": "Yes",
+          "no": "No",
+          "pictures": true
+        }
+      ]
+    },
+    {
+      "name": "card controls and nested cards",
+      "html": "<form><booldeck><card name=outer><p>Outer card</p><input name=ignored value=x><card name=inner><p>Inner card</p></card><booldeck><card name=lost><p>Lost</p></card></booldeck></card></booldeck></form>",
+      "fields": [],
+      "cards": [
+        {
+          "name": "outer",
+          "question": "Outer card",
+          "context": "",
+          "yes": "Yes",
+          "no": "No",
+          "pictures": false
+        },
+        {
+          "name": "inner",
+          "question": "Inner card",
+          "context": "",
+          "yes": "Yes",
+          "no": "No",
+          "pictures": false
+        },
+        {
+          "name": "lost",
+          "question": "Lost",
+          "context": "",
+          "yes": "Yes",
+          "no": "No",
+          "pictures": false
+        }
+      ]
+    },
+    {
+      "name": "card outside a deck is inline content",
+      "html": "<form><card name=stray><p>Stray text</p></card><label>Name <input name=name></label></form>",
+      "fields": [
+        {
+          "name": "name",
+          "kind": "text",
+          "question": "Name",
+          "context": "Stray text",
+          "required": false,
+          "type": "text",
+          "multiline": false,
+          "value": "",
+          "placeholder": ""
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "deck labels collapse whitespace and fall back",
+      "html": "<form><booldeck yes=\"  Yes \n please \" no=\" \"><card name=a><p>A?</p></card><card name=b yes=\"\"><p>B?</p></card></booldeck></form>",
+      "fields": [],
+      "cards": [
+        {
+          "name": "a",
+          "question": "A?",
+          "context": "",
+          "yes": "Yes please",
+          "no": "No",
+          "pictures": false
+        },
+        {
+          "name": "b",
+          "question": "B?",
+          "context": "",
+          "yes": "Yes please",
+          "no": "No",
+          "pictures": false
+        }
+      ]
+    },
+    {
+      "name": "label for with a control inside",
+      "html": "<form><label for=x>Outer <input id=x name=x value=1></label></form>",
+      "fields": [
+        {
+          "name": "x",
+          "kind": "text",
+          "question": "Outer",
+          "context": "",
+          "required": false,
+          "type": "text",
+          "multiline": false,
+          "value": "1",
+          "placeholder": ""
+        }
+      ],
+      "cards": []
+    },
+    {
+      "name": "fieldset inside a card is a block",
+      "html": "<form><booldeck><card name=c><fieldset><legend>Card legend</legend><p>Card body</p></fieldset></card></booldeck></form>",
+      "fields": [],
+      "cards": [
+        {
+          "name": "c",
+          "question": "Card legend",
+          "context": "Card body",
+          "yes": "Yes",
+          "no": "No",
+          "pictures": false
+        }
+      ]
+    }
+  ]
+}

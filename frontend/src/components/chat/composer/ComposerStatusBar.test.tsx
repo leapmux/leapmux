@@ -150,11 +150,11 @@ describe('ComposerStatusBar', () => {
   })
 
   it('draws the effort chip from the provider-declared effort axis', () => {
-    // Goose reports its reasoning axis under its own id, and the chip follows it.
+    // Devin reports its reasoning axis under its own id, and the chip follows it.
     renderBar(agent({
-      agentProvider: AgentProvider.GOOSE,
+      agentProvider: AgentProvider.DEVIN,
       optionGroups: [
-        group('thinking_effort', 'Thinking Effort', ['high', 'low']),
+        group('thought_level', 'Thought Level', ['high', 'low']),
       ],
     } as Partial<AgentInfo>))
 
@@ -163,7 +163,7 @@ describe('ComposerStatusBar', () => {
 
   it('draws no effort chip for a group that is not the provider\'s effort axis', () => {
     // Claude's effort axis is the well-known id, so another provider's id draws no
-    // chip, and Goose's own axis is not the well-known id.
+    // chip, and Devin's own axis is not the well-known id.
     renderBar(agent({
       agentProvider: AgentProvider.CLAUDE_CODE,
       optionGroups: [
@@ -175,25 +175,25 @@ describe('ComposerStatusBar', () => {
 
   it('sends an effort change under the provider-declared axis id', async () => {
     // The chip and the setting it sends must name one axis. A chip that drew
-    // Goose's axis and sent the well-known id would change nothing on the agent.
+    // Devin's axis and sent the well-known id would change nothing on the agent.
     const onSettingChange = vi.fn()
     renderBar(agent({
-      agentProvider: AgentProvider.GOOSE,
+      agentProvider: AgentProvider.DEVIN,
       optionGroups: [
-        group('thinking_effort', 'Thinking Effort', ['high', 'low']),
+        group('thought_level', 'Thought Level', ['high', 'low']),
       ],
     } as Partial<AgentInfo>), { onSettingChange })
 
     fireEvent.click(screen.getByTestId('composer-effort-trigger'))
     await fireEvent.click(screen.getByTestId('composer-effort-low'))
     expect(onSettingChange).toHaveBeenCalledWith({
-      sets: { thinking_effort: 'low' },
+      sets: { thought_level: 'low' },
     })
   })
 
   it('ignores a well-known effort group for a provider that declares its own axis', () => {
     renderBar(agent({
-      agentProvider: AgentProvider.GOOSE,
+      agentProvider: AgentProvider.DEVIN,
       optionGroups: [
         group('effort', 'Effort', ['high']),
       ],

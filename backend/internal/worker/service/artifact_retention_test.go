@@ -187,7 +187,7 @@ func TestArtifactRetentionSerializesActualResumeAndCollection(t *testing.T) {
 			owner := artifactTestCaller(t, svc)
 			workingDir := t.TempDir()
 			const sessionID = "session-a1"
-			provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC
+			provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD
 			seedTranscriptSource(t, svc, "agent", workingDir, sessionID, provider, false)
 			revision := observeCSV(t, svc, owner, "agent", "measurement", "Timing\n05")
 			cutoff := expireArtifactTranscript(t, svc, "agent", revision.GetRevision().GetRef().GetRevisionId())

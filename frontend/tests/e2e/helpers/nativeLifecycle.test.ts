@@ -913,30 +913,6 @@ describe('heldToolScript', () => {
 })
 
 describe('exerciseInterruptTurn', () => {
-  // Each refused call below carries `@ts-expect-error`, so the type check fails if the option type accepts it again.
-  // The run-time check stays for a caller that builds its options as a wider type.
-  it('refuses a held model turn end for an interrupted tool', async () => {
-    // The check runs before the helper touches the context.
-    const context = {} as ManagedNativeScenarioContext
-    // @ts-expect-error A tool turn holds the tool, so it takes no held model turn end.
-    await expect(exerciseInterruptTurn(context, { kind: 'tool', heldModelTurnEnd: 'after-answer' }))
-      .rejects
-      .toThrow('A held model turn end applies to an interrupted model request, not to an interrupted tool.')
-    // @ts-expect-error A tool turn holds the tool, so it takes no held model turn end.
-    await expect(exerciseInterruptTurn(context, { kind: 'tool', heldModelTurnEnd: 'while-held' }))
-      .rejects
-      .toThrow('A held model turn end applies to an interrupted model request, not to an interrupted tool.')
-  })
-
-  it.each(['before-response', 'after-first-chunk'] as const)('refuses the held model turn position %s for an interrupted tool', async (holdModelTurn) => {
-    // The check runs before the helper touches the context. Without it, the tool branch ignores the position.
-    const context = {} as ManagedNativeScenarioContext
-    // @ts-expect-error A tool turn holds the tool, so it takes no held model turn position.
-    await expect(exerciseInterruptTurn(context, { kind: 'tool', holdModelTurn }))
-      .rejects
-      .toThrow('A held model turn position applies to an interrupted model request, not to an interrupted tool.')
-  })
-
   it('refuses tool reasoning on a held model turn before it accesses the context', async () => {
     // @ts-expect-error Only the tool turn accepts completed reasoning.
     await expect(exerciseInterruptTurn({} as ManagedNativeScenarioContext, { kind: 'model', reasoning: 'The tool reasoning.' }))
@@ -1035,13 +1011,9 @@ describe('exerciseInterruptTurn', () => {
     }
   })
 
-  it('types the model options for a model turn only', () => {
+  it('accepts completed reasoning for a tool turn only', () => {
     // The type checker reads these checks. They do nothing at run time.
-    expectTypeOf<{ kind: 'model', holdModelTurn: 'after-first-chunk', heldModelTurnEnd: 'after-answer' }>().toExtend<InterruptTurnOptions>()
-    expectTypeOf<{ holdModelTurn: 'before-response' }>().toExtend<InterruptTurnOptions>()
     expectTypeOf<{ kind: 'tool', prompt: string, divider: RegExp }>().toExtend<InterruptTurnOptions>()
-    expectTypeOf<{ kind: 'tool', holdModelTurn: 'after-first-chunk' }>().not.toExtend<InterruptTurnOptions>()
-    expectTypeOf<{ kind: 'tool', heldModelTurnEnd: 'while-held' }>().not.toExtend<InterruptTurnOptions>()
     expectTypeOf<{ kind: 'tool', reasoning: string }>().toExtend<InterruptTurnOptions>()
     expectTypeOf<{ kind: 'model', reasoning: string }>().not.toExtend<InterruptTurnOptions>()
   })

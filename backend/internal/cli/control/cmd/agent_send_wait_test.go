@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -531,6 +532,78 @@ func TestAwaitReplyWakesOnTheTrackedInputsCompletion(t *testing.T) {
 	assert.Equal(t, "working", got.result.State)
 	assert.Equal(t, "completed", got.result.TurnOutcome)
 	assert.Equal(t, []string{"The submitted reply."}, got.result.Replies)
+}
+
+// The Worker publishes the end of a turn only after its settle window, so a wait that ends with
+// the turn reads the exact activity that the queue reply states.
+func TestAwaitReplyReportsTheExactActivityOfAFinishedTurn(t *testing.T) {
+	type observation struct {
+		activeTurn bool
+		activity   leapmuxv1.AgentActivityState
+	}
+	run := func(t *testing.T, clock *quartz.Mock, events chan activityEvent, reads ...observation) (chan replyWaitRun, chan struct{}) {
+		t.Helper()
+		ctx := testutil.DeadlineContext(t)
+		observed := make(chan struct{}, len(reads)+1)
+		next := 0
+		evaluator := &replyEvaluator{spec: replyWaitSpec{agentID: "agent", inputID: "input"}, reader: replyReader{
+			readQueue: func(context.Context, string) (*leapmuxv1.ListAgentInputQueueResponse, error) {
+				read := reads[min(next, len(reads)-1)]
+				next++
+				observed <- struct{}{}
+				return &leapmuxv1.ListAgentInputQueueResponse{
+					Snapshot:      &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: read.activeTurn},
+					ActivityState: read.activity,
+					InputReply: &leapmuxv1.AgentInputTurnReply{
+						AcceptedSeq: 10, Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
+					},
+				}, nil
+			},
+			readRowsAfter: func(context.Context, int64, string) ([]*leapmuxv1.AgentChatMessage, error) {
+				return []*leapmuxv1.AgentChatMessage{replyRow(11, "Done.")}, nil
+			},
+		}}
+		runs := make(chan replyWaitRun, 1)
+		go func() {
+			result, outcome, err := awaitReply(ctx, clock, events, evaluator, working)
+			runs <- replyWaitRun{result: result, outcome: outcome, err: err}
+		}()
+		return runs, observed
+	}
+	finished := func(t *testing.T, runs chan replyWaitRun, state string) {
+		t.Helper()
+		got := receive(t, testutil.DeadlineContext(t), runs)
+		require.NoError(t, got.err)
+		assert.Equal(t, replyWaitSettled, got.outcome)
+		assert.Equal(t, state, got.result.State)
+		assert.Equal(t, []string{"Done."}, got.result.Replies)
+	}
+
+	t.Run("the turn ended before the read", func(t *testing.T) {
+		runs, _ := run(t, testutil.NewQuartzMock(t), make(chan activityEvent), observation{activity: idle})
+		finished(t, runs, "idle")
+	})
+	t.Run("a background task outlives the turn", func(t *testing.T) {
+		runs, _ := run(t, testutil.NewQuartzMock(t), make(chan activityEvent), observation{activity: working})
+		finished(t, runs, "working")
+	})
+	t.Run("the turn ends after the read", func(t *testing.T) {
+		events := make(chan activityEvent)
+		runs, observed := run(t, testutil.NewQuartzMock(t), events, observation{activeTurn: true, activity: working}, observation{activity: idle})
+		receive(t, testutil.DeadlineContext(t), observed)
+		events <- activityEvent{kind: activityTurnEnd, agentID: "agent"}
+		finished(t, runs, "idle")
+	})
+	t.Run("a later turn already runs", func(t *testing.T) {
+		clock := testutil.NewQuartzMock(t)
+		trap := clock.Trap().NewTimer(replyCloseGraceTag)
+		defer trap.Close()
+		runs, _ := run(t, clock, make(chan activityEvent), observation{activeTurn: true, activity: working})
+		ctx := testutil.DeadlineContext(t)
+		trap.MustWait(ctx).MustRelease(ctx)
+		clock.Advance(replyCloseGrace).MustWait(ctx)
+		finished(t, runs, "working")
+	})
 }
 
 func TestAwaitReplyReportsTheExactPromptBeforeTheActivityChange(t *testing.T) {
@@ -1057,7 +1130,7 @@ func TestPersistentWorkerChannel_ReusesSingleChannelAndReconnectsOnDrop(t *testi
 	defer ch.Close()
 	reader := channelReplyReader(ch, id)
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	for range 3 {
 		resp, err := reader.readQueue(ctx, "")
 		require.NoError(t, err)
@@ -1066,11 +1139,7 @@ func TestPersistentWorkerChannel_ReusesSingleChannelAndReconnectsOnDrop(t *testi
 	assert.Equal(t, 1, harness.channelOpens(), "multiple queue reads must share one E2EE channel")
 
 	// Drop the relay websocket and confirm the next read reconnects once cleanly.
-	harness.mu.Lock()
-	for _, ws := range harness.relays {
-		_ = ws.CloseNow()
-	}
-	harness.mu.Unlock()
+	harness.closeChannelSockets()
 	resp, err := reader.readQueue(ctx, "")
 	require.NoError(t, err)
 	require.Len(t, resp.GetSnapshot().GetItems(), 1)
@@ -1087,18 +1156,14 @@ func TestPersistentWorkerChannel_CallOnceDoesNotRetryOnDrop(t *testing.T) {
 	ch := newPersistentWorkerChannel(client, "worker-A")
 	defer ch.Close()
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	var queueResp leapmuxv1.ListAgentInputQueueResponse
 	require.NoError(t, ch.Call(ctx, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
 		&leapmuxv1.ListAgentInputQueueRequest{AgentId: id}, &queueResp))
 	assert.Equal(t, 1, harness.channelOpens())
 
 	// Drop the relay websocket and invoke a mutating RPC via CallOnce.
-	harness.mu.Lock()
-	for _, ws := range harness.relays {
-		_ = ws.CloseNow()
-	}
-	harness.mu.Unlock()
+	harness.closeChannelSockets()
 
 	var ack leapmuxv1.EnqueueAgentInputResponse
 	err = ch.CallOnce(ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure,

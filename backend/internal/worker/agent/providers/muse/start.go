@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -52,7 +53,19 @@ func openMuseCatalog(ctx context.Context, opts agent.Options, sink agent.Provide
 		return nil, nil, err
 	}
 	resumeID := opts.Session.ResumeID()
-	if err = a.openSession(resumeID, sessionStart{model: opts.Model(), approvalMode: opts.PermissionMode()}, opts.EffectiveStartupTimeout()); err == nil {
+	catalog := a.readProfileCatalog(opts.EffectiveStartupTimeout())
+	a.stateMu.Lock()
+	a.profiles = catalog
+	mode := settledPermissionMode(opts.PermissionMode(), catalog)
+	start := a.sessionStartFor(opts.Model(), mode)
+	a.stateMu.Unlock()
+	if err = a.openSession(resumeID, start, opts.EffectiveStartupTimeout()); err == nil {
+		// A resumed session can run another profile than its mode selects. A refusal keeps
+		// the session on its own profile, which the permission mode then reports, so it
+		// fails no start.
+		if reconcileErr := a.reconcilePermissionProfile(mode, opts.EffectiveStartupTimeout()); reconcileErr != nil {
+			slog.Warn("select the Muse permission profile of the session", "error", reconcileErr)
+		}
 		err = a.refreshCatalog(opts.EffectiveStartupTimeout())
 	}
 	if err != nil {
@@ -81,5 +94,6 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	a.sink.UpdateSessionID(a.sessionID)
 	a.sink.BroadcastStatusActive(a.sessionID)
 	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
+	a.reportMCPStartupNotices(a.sessionID)
 	return a, nil
 }

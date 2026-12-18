@@ -148,7 +148,7 @@ func (a *Agent) persistDroppedCodexResponse(threadID string) {
 // interrupted, in the order given, and ends its model progress. A segment that
 // fails to persist stays in the buffer for the turn end.
 func (a *Agent) persistDroppedCodexGeneration(buffer *providerkit.GenerationBuffer, sink providerkit.GenerationServices, scopeIDs []string) {
-	if err := providerkit.PersistGenerationScopes(buffer, sink, scopeIDs, agent.MessageCompletionInterrupted, a.IsDiscardingOutput()); err != nil {
+	if err := providerkit.PersistGenerationScopes(buffer, sink, scopeIDs, agent.MessageCompletionInterrupted, a.IsDiscardingOutput()); agent.OutputFailed(err) {
 		slog.Error("persist interrupted codex generation", "agent_id", a.AgentID(), "error", err)
 	}
 }

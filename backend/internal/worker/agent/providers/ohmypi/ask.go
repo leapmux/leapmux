@@ -1,533 +1,279 @@
 package ohmypi
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
-	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
 
-// The choice-form bridge retains a native HTML ask call until its first select.
-// LeapMux asks the choice fields together, then answers the native selects and
-// custom input dialogs from the submitted values. Unexpected dialogs remain
-// available through the native dialog surface. No native answer is guessed.
-
-// askBridge is the question bridge's state. Guarded by Process.Mu.
-type askBridge struct {
-	// calls holds the `ask` calls of the current run that have not ended, in the
-	// order the assistant stated them. omp runs `ask` alone in its tool batch, so
-	// the first call that has not ended owns the next dialog.
-	calls []*askCall
-}
-
-// askCall is one `ask` call the bridge follows.
-type askCall struct {
-	toolCallID string
-	questions  []contracts.OhMyPiAskQuestion
-	// requestID is the id of the control request the bridge published, which is
-	// the id of the call's first dialog. Empty until the first dialog arrives.
-	requestID string
-	// firstDialog is the call's first dialog, which omp waits on until the reader
-	// answers the request.
-	firstDialog dialogHeader
-	// plan answers the chain. Nil until the reader answers.
-	plan *askPlan
-	// handOff marks a call whose chain left the expected shape. Every later
-	// dialog of the call is published as it is.
-	handOff bool
-}
-
-// clearLocked forgets every call. The caller holds Process.Mu.
-func (b *askBridge) clearLocked() {
-	b.calls = nil
-}
-
-// current returns the first call that has not ended, or nil.
-func (b *askBridge) current() *askCall {
-	if len(b.calls) == 0 {
-		return nil
-	}
-	return b.calls[0]
-}
-
-// remove forgets one call by its tool call id.
-func (b *askBridge) remove(toolCallID string) *askCall {
-	for i, call := range b.calls {
-		if call.toolCallID == toolCallID {
-			b.calls = slices.Delete(b.calls, i, i+1)
-			return call
-		}
-	}
-	return nil
-}
-
-// byRequest returns the call whose control request has the given id.
-func (b *askBridge) byRequest(requestID string) *askCall {
-	if requestID == "" {
-		return nil
-	}
-	for _, call := range b.calls {
-		if call.requestID == requestID {
-			return call
-		}
-	}
-	return nil
-}
-
-// rememberAskCalls keeps the `ask` calls an assistant message states.
-func (a *Agent) rememberAskCalls(content json.RawMessage) {
-	var blocks []struct {
-		Type      string          `json:"type"`
-		ID        string          `json:"id"`
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
-	}
-	if len(content) == 0 || json.Unmarshal(content, &blocks) != nil {
-		return
-	}
-	var calls []*askCall
-	for _, block := range blocks {
-		if block.Type != contentBlockToolCall || block.Name != contracts.OhMyPiToolAsk || block.ID == "" {
-			continue
-		}
-		var args contracts.OhMyPiAskArguments
-		if json.Unmarshal(block.Arguments, &args) != nil {
-			continue
-		}
-		questions, err := readAskChoiceQuestions(args.HTML)
-		if err != nil || len(questions) == 0 {
-			// Unsupported forms keep their native dialogs. A form with no named
-			// fields opens no dialogs.
-			continue
-		}
-		calls = append(calls, &askCall{toolCallID: block.ID, questions: questions})
-	}
-	if len(calls) == 0 {
-		return
-	}
-	a.Mu.Lock()
-	a.asks.calls = append(a.asks.calls, calls...)
-	a.Mu.Unlock()
-}
-
-// routeAskDialog offers one dialog to the question bridge, and reports whether the
-// bridge took it: published it as the call's request, or answered it.
-func (a *Agent) routeAskDialog(head dialogHeader) bool {
-	if head.Method != contracts.OhMyPiDialogMethodSelect && head.Method != contracts.OhMyPiDialogMethodInput {
-		return false
-	}
-	a.Mu.Lock()
-	call := a.asks.current()
-	if call == nil || call.handOff {
-		a.Mu.Unlock()
-		return false
-	}
-	if call.requestID == "" {
-		if !opensAsk(call.questions, head) {
-			// Not the first question of the call: a dialog of something else.
-			// The call stays, and its own first dialog can still arrive.
-			a.Mu.Unlock()
-			return false
-		}
-		call.requestID = head.ID
-		call.firstDialog = head
-		request := contracts.OhMyPiAskRequest{
-			Type:      contracts.OhMyPiAskTypeRequest,
-			ID:        head.ID,
-			Questions: call.questions,
-		}
-		toolCallID := call.toolCallID
-		var receipt agent.NativeInputReceipt
-		if reply := a.replyOutputLocked(); reply != nil {
-			receipt = reply.receipt
-		}
-		a.Mu.Unlock()
-		payload, err := json.Marshal(request)
-		if err != nil {
-			slog.Error("omp encode question request", "agent_id", a.AgentID(), "error", err)
-			a.handOffAsk(call)
-			return false
-		}
-		if len(payload) > contracts.MaxMessageSize {
-			a.handOffAsk(call)
-			return false
-		}
-		if err := a.sink.PublishControlRequest(agent.ControlRequest{
-			AgentSessionID: receipt.SessionID, NativeTurnID: receipt.TurnID, RequestID: head.ID, Payload: payload, SpanID: toolCallID,
-		}); err != nil {
-			slog.Error("omp publish question request", "agent_id", a.AgentID(), "request_id", head.ID, "error", err)
-			a.cancelDialog(head.ID)
-		}
-		return true
-	}
-	if call.plan == nil {
-		// A second dialog before the reader answered the first. omp waits on the
-		// first, so this belongs to something else.
-		a.Mu.Unlock()
-		return false
-	}
-	value, err := call.plan.respond(head)
-	if err != nil {
-		call.handOff = true
-		a.Mu.Unlock()
-		slog.Warn("omp question dialog has an unexpected shape; the reader answers it by hand",
-			"agent_id", a.AgentID(), "request_id", head.ID, "error", err)
-		return false
-	}
-	a.Mu.Unlock()
-	if err := a.answerDialog(head.ID, value); err != nil {
-		slog.Warn("omp answer question dialog", "agent_id", a.AgentID(), "request_id", head.ID, "error", err)
-	}
-	return true
-}
-
-// handOffAsk marks a call so that every later dialog of it is published as it is.
-func (a *Agent) handOffAsk(call *askCall) {
-	a.Mu.Lock()
-	call.handOff = true
-	call.requestID = ""
-	a.Mu.Unlock()
-}
-
-// answerAsk answers the bridge's request: it checks the reader's answers against
-// the call's questions, and answers the dialog omp waits on.
+// The question bridge of the `ask` tool.
 //
-// An answer the bridge cannot use fails here, before anything reaches omp, so the
-// request stays open for another answer.
-func (a *Agent) answerAsk(data []byte) error {
-	var answer contracts.OhMyPiAskAnswer
-	if err := json.Unmarshal(data, &answer); err != nil {
-		return fmt.Errorf("decode the question answer: %w", err)
-	}
-	a.Mu.Lock()
-	call := a.asks.byRequest(answer.ID)
-	if call != nil && call.plan != nil {
-		a.Mu.Unlock()
-		return fmt.Errorf("the question %q is already answered", answer.ID)
-	}
-	if call == nil || call.handOff {
-		// A handed-off call's first dialog is gone: the reader cancelled it, omp
-		// withdrew it, or it was never published. omp ignores an answer to it.
-		a.Mu.Unlock()
-		return fmt.Errorf("%w: the question %q is no longer open", agent.ErrControlRequestNotPending, answer.ID)
-	}
-	plan, err := newAskPlan(call.questions, answer.Answers)
-	if err != nil {
-		a.Mu.Unlock()
-		return err
-	}
-	value, err := plan.respond(call.firstDialog)
-	if err != nil {
-		a.Mu.Unlock()
-		return err
-	}
-	call.plan = plan
-	requestID := call.requestID
-	a.Mu.Unlock()
-	if err := a.answerDialog(requestID, value); err != nil {
-		a.Mu.Lock()
-		if !errors.Is(err, agent.ErrDeliveryUncertain) {
-			call.plan = nil
-		}
-		a.Mu.Unlock()
-		return fmt.Errorf("answer the question: %w", err)
-	}
-	return nil
+// omp's `ask` tool takes one HTML form. In RPC mode, omp asks the whole form in
+// one `form` dialog and reads the answer as the form's data: one entry for each
+// control name (`requestRpcFormDialog` and `parseFormDialogResponse`, omp
+// 19.6.0). The Worker publishes that dialog as omp sent it (publishDialog).
+//
+// ReadControlRequest reads a form whose named fields are all choice fields as
+// questions, and any other form as the form of an elicitation, whole
+// (ask_elicitation.go): its text fields, its choice fields, and the cards of
+// its swipe deck. AnswerControlRequest builds the form data from the reader's
+// decision. A form that the Worker cannot read as omp reads it, such as a
+// form beyond the message limit, reads as an unrecognized request. A card
+// whose picture the form cannot draw shows a note in its place instead
+// (formCards).
+
+// askForm is what an `ask` form asks: its named fields in form order, and the
+// named cards of its swipe decks.
+type askForm struct {
+	fields []askField
+	cards  []askCard
 }
 
-// cancelAsk claims a question cancellation before it reaches the native dialog.
-// A definite write failure keeps the question available for another answer.
-func (a *Agent) cancelAsk(requestID string, data []byte, stop agent.StopContext) (bool, error) {
-	a.Mu.Lock()
-	call := a.asks.byRequest(requestID)
-	if call == nil {
-		a.Mu.Unlock()
-		return false, nil
-	}
-	if call.handOff || call.plan != nil {
-		a.Mu.Unlock()
-		return true, fmt.Errorf("%w: the question %q is no longer open", agent.ErrControlRequestNotPending, requestID)
-	}
-	call.handOff = true
-	a.Mu.Unlock()
-	err := a.Process.SendRawInput(data, stop)
-	if err != nil && !errors.Is(err, agent.ErrDeliveryUncertain) {
-		a.Mu.Lock()
-		if a.asks.byRequest(requestID) == call {
-			call.handOff = false
-		}
-		a.Mu.Unlock()
-	}
-	return true, err
+// empty reports a form that asks nothing.
+func (form askForm) empty() bool {
+	return len(form.fields) == 0 && len(form.cards) == 0
 }
 
-// forgetAskDialog drops the call whose request has the given id: the reader
-// cancelled it, or omp withdrew it. A later dialog of that call, if any, is
-// published as it is.
-func (a *Agent) forgetAskDialog(requestID string) {
-	a.Mu.Lock()
-	defer a.Mu.Unlock()
-	if call := a.asks.byRequest(requestID); call != nil {
-		call.handOff = true
+// choiceQuestions returns the questions of a form whose fields are all choice
+// fields and that asks no card, and false for any other form.
+func (form askForm) choiceQuestions() ([]askQuestion, bool) {
+	if len(form.cards) > 0 {
+		return nil, false
 	}
+	questions := make([]askQuestion, 0, len(form.fields))
+	for _, field := range form.fields {
+		if field.choice == nil {
+			return nil, false
+		}
+		questions = append(questions, *field.choice)
+	}
+	return questions, true
 }
 
-// finishAsk drops a call that ended. A request the reader never answered -- omp
-// answered it on a timeout, or the call failed -- is withdrawn.
-func (a *Agent) finishAsk(toolCallID string) {
-	a.Mu.Lock()
-	call := a.asks.remove(toolCallID)
-	a.Mu.Unlock()
-	if call != nil && call.requestID != "" && call.plan == nil && !call.handOff {
-		a.sink.CancelControlRequest(call.requestID)
-	}
+// askField is one named field of a form: a choice field or a text field.
+type askField struct {
+	choice *askQuestion
+	text   *askTextField
 }
 
-// opensAsk matches the first select, including its native preselected count.
-func opensAsk(questions []contracts.OhMyPiAskQuestion, head dialogHeader) bool {
-	if len(questions) == 0 {
-		return false
+func (field askField) id() string {
+	if field.text != nil {
+		return field.text.ID
 	}
-	plan := &askPlan{questions: questions}
-	return plan.matchesSelect(0, len(questions[0].InitialSelections), head) == nil
+	return field.choice.ID
 }
 
-type askActionKind uint8
-
-const (
-	askSelectOption askActionKind = iota
-	askSelectOther
-	askInputOther
-	askSelectDone
-)
-
-type askDialogAction struct {
-	questionIndex int
-	selectedCount int
-	kind          askActionKind
-	value         string
+func (field askField) question() string {
+	if field.text != nil {
+		return field.text.Question
+	}
+	return field.choice.Question
 }
 
-// askPlan retains exact native actions compiled from one submitted answer set.
-type askPlan struct {
-	questions     []contracts.OhMyPiAskQuestion
-	actions       []askDialogAction
-	nextAction    int
-	questionIndex int
+func (field askField) setContext(context askContext) {
+	if field.text != nil {
+		field.text.Context = context
+		return
+	}
+	field.choice.Context = context
 }
 
-func askOptionValue(option contracts.OhMyPiAskOption) string {
-	if option.Value != "" {
-		return option.Value
-	}
-	return option.Label
+// askContext is the text of a form around a field or on a card, in form
+// order.
+type askContext []askContextPart
+
+// askContextPart is one block of a context in its two forms: the text that
+// omp states to a host that cannot draw the form (`blockText`, omp 19.6.0),
+// which the reader compares and trims, and the Markdown that the questions
+// and the form show (ask_markdown.go).
+type askContextPart struct {
+	text     string
+	markdown string
 }
 
-func newAskPlan(questions []contracts.OhMyPiAskQuestion, answers []contracts.OhMyPiAskQuestionAnswer) (*askPlan, error) {
-	if len(questions) == 0 {
-		return nil, fmt.Errorf("the form has no questions")
-	}
-	byID := make(map[string]contracts.OhMyPiAskQuestionAnswer, len(answers))
-	for _, answer := range answers {
-		if _, duplicate := byID[answer.ID]; duplicate {
-			return nil, fmt.Errorf("the answer states question %q twice", answer.ID)
-		}
-		byID[answer.ID] = answer
-	}
-	plan := &askPlan{questions: questions}
-	for questionIndex, question := range questions {
-		answer, exists := byID[question.ID]
-		if !exists {
-			return nil, fmt.Errorf("the answer states nothing for question %q", question.ID)
-		}
-		delete(byID, question.ID)
-		offered := make(map[string]string, len(question.Options))
-		for _, option := range question.Options {
-			value := askOptionValue(option)
-			if _, duplicate := offered[value]; duplicate {
-				return nil, fmt.Errorf("question %q repeats an option value", question.ID)
-			}
-			offered[value] = option.Label
-		}
-		desired := make(map[string]bool, len(answer.Selected))
-		for _, value := range answer.Selected {
-			if _, exists := offered[value]; !exists {
-				return nil, fmt.Errorf("question %q offers no option %q", question.ID, value)
-			}
-			if desired[value] {
-				return nil, fmt.Errorf("question %q selects option %q twice", question.ID, value)
-			}
-			desired[value] = true
-		}
-		custom := agent.TrimJavaScriptSpace(answer.Custom) != ""
-		if custom && !question.AllowCustomText {
-			return nil, fmt.Errorf("question %q accepts selected options only", question.ID)
-		}
-		if !question.Multi && len(answer.Selected) > 1 {
-			return nil, fmt.Errorf("question %q takes one option", question.ID)
-		}
-		if !custom && len(desired) == 0 && (!question.Multi || !question.AllowEmpty) {
-			return nil, fmt.Errorf("question %q has no answer", question.ID)
-		}
-		initial := make(map[string]bool, len(question.InitialSelections))
-		for _, value := range question.InitialSelections {
-			initial[value] = true
-		}
-		count := len(initial)
-		appendAction := func(kind askActionKind, value string) {
-			plan.actions = append(plan.actions, askDialogAction{questionIndex: questionIndex, selectedCount: count, kind: kind, value: value})
-		}
-		if !question.Multi {
-			if custom {
-				appendAction(askSelectOther, "")
-				appendAction(askInputOther, answer.Custom)
-			} else {
-				appendAction(askSelectOption, offered[answer.Selected[0]])
-			}
-			continue
-		}
-		// Disabled preselected options remain in the native count. Only offered
-		// choices can be toggled; the answer states the desired enabled values
-		// (AnswerControlRequest).
-		for _, option := range question.Options {
-			value := askOptionValue(option)
-			if initial[value] && !desired[value] {
-				appendAction(askSelectOption, option.Label)
-				count--
-			}
-		}
-		for _, option := range question.Options {
-			value := askOptionValue(option)
-			if !initial[value] && desired[value] {
-				appendAction(askSelectOption, option.Label)
-				count++
-			}
-		}
-		if custom {
-			appendAction(askSelectOther, "")
-			appendAction(askInputOther, answer.Custom)
-			count++
-		}
-		appendAction(askSelectDone, "")
-	}
-	if len(byID) > 0 {
-		return nil, fmt.Errorf("the answer includes a question the form did not ask")
-	}
-	return plan, nil
+// askTextPart is a part of plain text, such as a title or a note.
+func askTextPart(text string) askContextPart {
+	return askContextPart{text: text, markdown: askMarkdownText(text)}
 }
 
-func (plan *askPlan) title(questionIndex, selectedCount int) string {
-	question := plan.questions[questionIndex]
-	title := question.Question
-	if question.Multi && selectedCount > 0 {
-		title = "(" + strconv.Itoa(selectedCount) + " selected) " + title
+// markdown is the context as the Markdown that the questions and the form
+// show: its parts between blank lines.
+func (context askContext) markdown() string {
+	parts := make([]string, len(context))
+	for index, part := range context {
+		parts[index] = part.markdown
 	}
-	if question.Context != "" {
-		return question.Context + "\n\n" + title
-	}
-	return title
+	return strings.Join(parts, "\n\n")
 }
 
-func nativeAskOther(question contracts.OhMyPiAskQuestion) string {
-	value := askOtherOption
-	taken := make(map[string]bool, len(question.Options))
-	for _, option := range question.Options {
-		taken[option.Label] = true
-	}
-	for suffix := 2; taken[value]; suffix++ {
-		value = askOtherOption + " (" + strconv.Itoa(suffix) + ")"
-	}
-	return value
+// askTextField is one text field of an `ask` form: an <input> of a text
+// type, or a <textarea>. omp reads its answer as text, and as a number for a
+// `number` or a `range` input (`textValue`).
+type askTextField struct {
+	// ID is the field's control name.
+	ID       string
+	Question string
+	Context  askContext
+	// InputType is the lowercase <input type>, or "textarea".
+	InputType string
+	// Value is the text that the form fills in, and Placeholder the hint
+	// that it shows while the field is empty.
+	Value       string
+	Placeholder string
+	Required    bool
+	// Min and Max limit a number. MinLength and MaxLength limit the length of
+	// the text. Each is nil when the form states none.
+	Min, Max, MinLength, MaxLength *float64
 }
 
-var errAskShape = errors.New("the dialog does not continue the question chain")
-
-func isAskDoneLabel(value string) bool {
-	const text = "Done selecting"
-	index := strings.LastIndex(value, text)
-	if index < 0 || index > 0 && value[index-1] != ' ' {
-		return false
-	}
-	suffix := value[index+len(text):]
-	if suffix == "" {
-		return true
-	}
-	if !strings.HasPrefix(suffix, " (") || !strings.HasSuffix(suffix, ")") {
-		return false
-	}
-	digits := suffix[2 : len(suffix)-1]
-	number, err := strconv.Atoi(digits)
-	return err == nil && number >= 2 && strconv.Itoa(number) == digits
+// numeric reports a field whose answer omp reads as a number.
+func (field askTextField) numeric() bool {
+	return field.InputType == "number" || field.InputType == "range"
 }
 
-func (plan *askPlan) matchesSelect(questionIndex, selectedCount int, head dialogHeader) error {
-	if questionIndex < 0 || questionIndex >= len(plan.questions) || selectedCount < 0 || head.Method != contracts.OhMyPiDialogMethodSelect {
-		return errAskShape
-	}
-	question := plan.questions[questionIndex]
-	if head.Title != plan.title(questionIndex, selectedCount) {
-		return fmt.Errorf("%w: title %q", errAskShape, head.Title)
-	}
-	expected := len(question.Options)
-	if question.AllowCustomText {
-		expected++
-	}
-	done := question.Multi && (question.AllowEmpty || selectedCount > 0)
-	if done {
-		expected++
-	}
-	if len(head.Options) != expected {
-		return fmt.Errorf("%w: %d options", errAskShape, len(head.Options))
-	}
-	for index, option := range question.Options {
-		if head.Options[index] != option.Label {
-			return fmt.Errorf("%w: option %d", errAskShape, index)
-		}
-	}
-	if question.AllowCustomText && head.Options[len(question.Options)] != nativeAskOther(question) {
-		return fmt.Errorf("%w: no native custom choice", errAskShape)
-	}
-	if done && !isAskDoneLabel(head.Options[len(head.Options)-1]) {
-		return fmt.Errorf("%w: no native finish choice", errAskShape)
-	}
-	return nil
+// askCard is one named card of a <booldeck> swipe deck: a question that the
+// reader answers with its yes or its no label, or skips. omp reads the
+// answer as true or false, and no entry for a skip.
+type askCard struct {
+	// ID is the card's name.
+	ID       string
+	Question string
+	Context  askContext
+	Yes, No  string
+	// Pictures are the pictures that the card shows, in its order.
+	Pictures []askPicture
 }
 
-func (plan *askPlan) respond(head dialogHeader) (string, error) {
-	if plan.nextAction >= len(plan.actions) {
-		return "", fmt.Errorf("%w: every question is answered", errAskShape)
+// askQuestion is one choice field of an `ask` form: a radio group, a checkbox
+// group, a lone checkbox, or a <select>.
+type askQuestion struct {
+	// ID is the field's control name, under which omp reads the field's answer.
+	ID       string
+	Question string
+	// Context is the text of the form around the field.
+	Context askContext
+	Header  string
+	// Options holds each option that the reader can choose: the field's
+	// options without the disabled ones.
+	Options []askOption
+	// Multi states that the reader chooses any number of options: a checkbox
+	// or a multiple <select>.
+	Multi bool
+	// Required states that the field needs an answer.
+	Required bool
+	// AllowEmpty states that the field takes an answer of no option: a
+	// checkbox group that is not required.
+	AllowEmpty bool
+	// AllowCustomText states that omp offers the field's free-text "Other"
+	// answer: a radio or checkbox group of two or more options, none of whose
+	// labels starts with "Other".
+	AllowCustomText bool
+	// InitialSelections holds the Value of each option that the form checks,
+	// the disabled ones included.
+	InitialSelections []string
+	// nativeValues holds the HTML value of each option of the field by its
+	// index, the disabled options included.
+	nativeValues []string
+	// array states that omp reads the answer as an array of values: a checkbox
+	// group or a multiple <select> of two or more options (`isArrayChoice`).
+	// omp reads one string for every other field.
+	array bool
+}
+
+// askOption is one option of a question.
+type askOption struct {
+	// Value identifies the option in a decision: its index in the field.
+	Value string
+	// Label is the option's text on one line. A repeated label takes a
+	// numbered suffix, so each label of a question is unique.
+	Label string
+	// DisplayLabel, Description and Preview are the structured presentation
+	// that the option's <label> markup states: its title, the text beside the
+	// title, and the code that it quotes. An empty DisplayLabel states no
+	// title other than Label.
+	DisplayLabel string
+	Description  string
+	Preview      string
+}
+
+// offers reports whether the reader can choose the option of value.
+func (q askQuestion) offers(value string) bool {
+	return slices.ContainsFunc(q.Options, func(option askOption) bool { return option.Value == value })
+}
+
+// initialValues returns the Value of each option that the form checks and the
+// reader can choose, the first one alone when the field takes one option.
+func (q askQuestion) initialValues() []string {
+	var selected []string
+	for _, value := range q.InitialSelections {
+		if q.offers(value) && !slices.Contains(selected, value) {
+			selected = append(selected, value)
+		}
 	}
-	action := plan.actions[plan.nextAction]
-	question := plan.questions[action.questionIndex]
-	value := action.value
-	switch action.kind {
-	case askInputOther:
-		if head.Method != contracts.OhMyPiDialogMethodInput || head.Title != plan.title(action.questionIndex, 0) {
-			return "", fmt.Errorf("%w: native custom input", errAskShape)
+	if !q.Multi && len(selected) > 1 {
+		selected = selected[:1]
+	}
+	return selected
+}
+
+// askFormData builds the form data that answers a form of questions from the
+// reader's decision: one entry for each field that the reader answered.
+// QuestionDecisionOf already checked the decision against the questions that
+// ReadControlRequest stated for the same form.
+func askFormData(questions []askQuestion, decision *leapmuxv1.QuestionDecision) (map[string]any, error) {
+	data := make(map[string]any, len(questions))
+	for i, question := range questions {
+		value, present, err := question.formValue(i+1, agent.QuestionAnswerAt(decision, i))
+		if err != nil {
+			return nil, err
 		}
-	case askSelectOption, askSelectOther, askSelectDone:
-		if err := plan.matchesSelect(action.questionIndex, action.selectedCount, head); err != nil {
-			return "", err
+		if present {
+			data[question.ID] = value
 		}
-		if action.kind == askSelectOther {
-			value = nativeAskOther(question)
+	}
+	return data, nil
+}
+
+// formValue returns the form data entry of question n for one answer, and
+// false when the field takes no entry: a single choice that the reader left
+// empty. QuestionDecisionOf already holds the answer to the question's own
+// options, its count of choices, and its permission for typed text.
+//
+// omp reads an entry that no option value matches as the field's "Other" text
+// (`parseFormChoice`). Typed text that equals the value of an option would
+// select that option instead, or fail on a disabled one, so it is refused.
+func (q askQuestion) formValue(n int, answer *leapmuxv1.QuestionAnswer) (any, bool, error) {
+	values := make([]string, 0, len(answer.GetSelected())+1)
+	for _, selected := range answer.GetSelected() {
+		index, err := strconv.Atoi(selected)
+		if err != nil || index < 0 || index >= len(q.nativeValues) {
+			return nil, false, agent.InvalidControlDecision("question %d offers no option %q", n, selected)
 		}
-		if action.kind == askSelectDone {
-			value = head.Options[len(head.Options)-1]
+		// Two options can share one value, and omp reads each value once.
+		if value := q.nativeValues[index]; !slices.Contains(values, value) {
+			values = append(values, value)
 		}
+	}
+	typed := agent.TrimJavaScriptSpace(answer.GetCustomText())
+	if typed != "" && slices.Contains(q.nativeValues, typed) {
+		return nil, false, agent.InvalidControlDecision("question %d: the typed answer %q is the value of an option, so choose that option", n, typed)
+	}
+	if q.array {
+		if typed != "" {
+			values = append(values, typed)
+		}
+		return values, true, nil
+	}
+	// A single choice takes one option or the typed text, never both.
+	switch {
+	case typed != "":
+		return typed, true, nil
+	case len(values) == 0:
+		return nil, false, nil
 	default:
-		return "", fmt.Errorf("%w: unsupported question action", errAskShape)
+		return values[0], true, nil
 	}
-	plan.nextAction++
-	plan.questionIndex = len(plan.questions)
-	if plan.nextAction < len(plan.actions) {
-		plan.questionIndex = plan.actions[plan.nextAction].questionIndex
-	}
-	return value, nil
 }

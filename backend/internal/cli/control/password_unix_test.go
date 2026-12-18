@@ -48,7 +48,7 @@ func TestPromptPassword_AnInterruptRestoresTheEcho(t *testing.T) {
 	done := make(chan answer, 1)
 	readDescriptors := make(chan int, 1)
 	go func() {
-		password, err := promptPassword(ctx, "Password: ", tty, errOut, func(descriptor int) ([]byte, error) {
+		password, err := promptHidden(ctx, "Password: ", tty, errOut, passwordPromptRefusal, func(descriptor int) ([]byte, error) {
 			readDescriptors <- descriptor
 			return term.ReadPassword(descriptor)
 		})
@@ -202,4 +202,62 @@ func TestRequirePassword_UsesInjectedTerminalAndRespectsNoPromptEnv(t *testing.T
 		}
 		assert.Equal(t, "\x1b]133;P\x07Pass: \n", errOut.String())
 	})
+}
+
+func TestPromptSecret_ReadsHiddenInputFromTheTerminal(t *testing.T) {
+	cli.ClearNonInteractiveEnv(t)
+	ptmx, tty, err := pty.Open()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = tty.Close()
+		_ = ptmx.Close()
+	})
+	fd := int(tty.Fd())
+	before, err := term.GetState(fd)
+	require.NoError(t, err)
+
+	errOut := &syncBuffer{}
+	type answer struct {
+		secret string
+		err    error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		secret, readErr := PromptSecret(t.Context(), "Sudo password: ", tty, errOut)
+		done <- answer{secret, readErr}
+	}()
+	require.Eventually(t, func() bool {
+		state, stateErr := term.GetState(fd)
+		return stateErr == nil && !reflect.DeepEqual(before, state)
+	}, 30*time.Second, time.Millisecond, "the prompt never turned the echo off")
+	_, err = ptmx.Write([]byte("hunter2 \n"))
+	require.NoError(t, err)
+
+	select {
+	case a := <-done:
+		require.NoError(t, a.err)
+		assert.Equal(t, "hunter2 ", a.secret, "the secret is what the user typed")
+	case <-time.After(30 * time.Second):
+		t.Fatal("timed out waiting for PromptSecret to return")
+	}
+	assert.Equal(t, "\x1b]133;P\x07Sudo password: \n", errOut.String(), "the prompt never echoes the secret")
+}
+
+func TestPromptSecret_RefusesAProcessThatMayNotPrompt(t *testing.T) {
+	ptmx, tty, err := pty.Open()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = tty.Close()
+		_ = ptmx.Close()
+	})
+	cli.ClearNonInteractiveEnv(t)
+	t.Setenv(noPromptEnv, "1")
+	errOut := &syncBuffer{}
+	secret, err := PromptSecret(t.Context(), "Sudo password: ", tty, errOut)
+	assert.Empty(t, secret)
+	require.Error(t, err)
+	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+	assert.Contains(t, err.Error(), "a secret is typed at the prompt of a terminal")
+	assert.Contains(t, cli.FromError(err).Hints, "answer the request in the LeapMux app")
+	assert.Empty(t, errOut.String())
 }

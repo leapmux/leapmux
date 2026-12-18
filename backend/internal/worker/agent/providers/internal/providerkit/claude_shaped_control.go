@@ -7,7 +7,7 @@ import (
 // Claude-shaped control requests.
 //
 // Claude Code's stream-JSON protocol defined a control request that states a
-// tool name and the tool's input in `request`, and CodeBuddy Code and Qoder
+// tool name and the tool's input in `request`, and Qoder
 // CLI adopted it. The tool name decides what the request asks:
 //
 //   - AskUserQuestion asks the user questions.

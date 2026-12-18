@@ -1604,35 +1604,50 @@ func readDispatchGate(ctx context.Context, tx db.DBTX, agentID string, now time.
 	return gate, head, ordering, err
 }
 
-// hasActiveBackgroundWork reports whether any working (PENDING or RUNNING)
-// background task holds automatic dispatch for agentID. For a root agent, any
-// working row under owner_agent_id holds; for a child agent, only strict
+// holdingBackgroundRow is the condition of a background row that holds queued
+// input, for the table or alias row. A working (PENDING or RUNNING) row holds,
+// unless its provider reports its end only with the next user prompt: holding
+// the prompt that brings that end would hold it for good. The two placeholders
+// take bgtask.StatusPending and bgtask.StatusRunning.
+func holdingBackgroundRow(row string) string {
+	return row + ".status IN (?, ?) AND " + row + ".end_reported_only_with_next_prompt = 0"
+}
+
+// rootBackgroundWorkQuery reports whether a holding row works under a root
+// agent. Its placeholders take the root ID, then the two working statuses.
+var rootBackgroundWorkQuery = `
+	SELECT EXISTS (
+		SELECT 1 FROM agent_background_tasks
+		WHERE agent_background_tasks.owner_agent_id = ? AND ` + holdingBackgroundRow("agent_background_tasks") + `
+	)`
+
+// childBackgroundWorkQuery reports whether a holding row works among the
+// strict descendants of a child agent. Its placeholders take the child ID,
+// then the two working statuses.
+var childBackgroundWorkQuery = `
+	WITH RECURSIVE descendants(child_agent_id, status, end_reported_only_with_next_prompt) AS (
+		SELECT child_agent_id, status, end_reported_only_with_next_prompt
+		FROM agent_background_tasks
+		WHERE parent_agent_id = ?
+		UNION
+		SELECT b.child_agent_id, b.status, b.end_reported_only_with_next_prompt
+		FROM agent_background_tasks b
+		JOIN descendants d ON d.child_agent_id <> '' AND b.parent_agent_id = d.child_agent_id
+	)
+	SELECT EXISTS (SELECT 1 FROM descendants WHERE ` + holdingBackgroundRow("descendants") + `)`
+
+// hasActiveBackgroundWork reports whether a holding background row (see
+// holdingBackgroundRow) holds automatic dispatch for agentID. For a root agent,
+// any holding row under owner_agent_id holds; for a child agent, only strict
 // descendants hold so the child's own canonical activity row and unrelated root
 // or sibling rows never block it.
 func hasActiveBackgroundWork(ctx context.Context, tx db.DBTX, agentID string, isChild bool) (bool, error) {
-	var active bool
-	var err error
+	query := rootBackgroundWorkQuery
 	if isChild {
-		err = tx.QueryRowContext(ctx, `
-			WITH RECURSIVE descendants(child_agent_id, status) AS (
-				SELECT child_agent_id, status
-				FROM agent_background_tasks
-				WHERE parent_agent_id = ?
-				UNION
-				SELECT b.child_agent_id, b.status
-				FROM agent_background_tasks b
-				JOIN descendants d ON d.child_agent_id <> '' AND b.parent_agent_id = d.child_agent_id
-			)
-			SELECT EXISTS (SELECT 1 FROM descendants WHERE status IN (?, ?))`,
-			agentID, bgtask.StatusPending, bgtask.StatusRunning).Scan(&active)
-	} else {
-		err = tx.QueryRowContext(ctx, `
-			SELECT EXISTS (
-				SELECT 1 FROM agent_background_tasks
-				WHERE owner_agent_id = ? AND status IN (?, ?)
-			)`,
-			agentID, bgtask.StatusPending, bgtask.StatusRunning).Scan(&active)
+		query = childBackgroundWorkQuery
 	}
+	var active bool
+	err := tx.QueryRowContext(ctx, query, agentID, bgtask.StatusPending, bgtask.StatusRunning).Scan(&active)
 	return active, err
 }
 
@@ -3229,16 +3244,17 @@ func deleteQueuedAutoRetryPeer(ctx context.Context, tx db.DBTX, agentID, peerID 
 }
 
 // listQueuedAgentsWithActiveBackgroundWorkTx returns open agent IDs that hold
-// queued input and currently have active background work inside tx. Recover
-// calls it before beforeRecover runs so queues waiting on crashed background
-// tasks still pause as interrupted after the boot sweep marks those tasks
-// finished.
+// queued input and currently have active background work inside tx: a holding
+// row (see holdingBackgroundRow) under the root, or among the descendants of a
+// child. Recover calls it before beforeRecover runs so queues waiting on
+// crashed background tasks still pause as interrupted after the boot sweep
+// marks those tasks finished.
 func listQueuedAgentsWithActiveBackgroundWorkTx(ctx context.Context, tx db.DBTX) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `
 		WITH RECURSIVE active_ancestors(agent_id) AS (
 			SELECT parent_agent_id
 			FROM agent_background_tasks
-			WHERE status IN (?, ?) AND parent_agent_id <> ''
+			WHERE `+holdingBackgroundRow("agent_background_tasks")+` AND parent_agent_id <> ''
 			UNION
 			SELECT b.parent_agent_id
 			FROM agent_background_tasks b
@@ -3253,7 +3269,7 @@ func listQueuedAgentsWithActiveBackgroundWorkTx(ctx context.Context, tx db.DBTX)
 			AND (
 				(a.parent_agent_id IS NULL AND EXISTS (
 					SELECT 1 FROM agent_background_tasks b
-					WHERE b.owner_agent_id = a.id AND b.status IN (?, ?)
+					WHERE b.owner_agent_id = a.id AND `+holdingBackgroundRow("b")+`
 				))
 				OR (a.parent_agent_id IS NOT NULL AND a.id IN (SELECT agent_id FROM active_ancestors))
 			)

@@ -12,7 +12,7 @@ import { sendNativeAnswer } from './nativeConversation'
 import { expectNativeResumeContext, expectResumedConversation, nativeResumeTexts, readOriginalConversationRows } from './nativeResume'
 import { currentNativeAgent, nativeAgentById, nativeModelConversationTurns } from './nativeScenario'
 import { retryUntilPass } from './retryUntilPass'
-import { expectAssistantAnswer, loginViaToken, openWorkspace, reopenWorkspace, waitForAgentIdle } from './ui'
+import { expectAssistantAnswer, loginViaToken, openWorkspace, reopenWorkspace, useQueuedSendByDefault, waitForAgentIdle } from './ui'
 import { openProviderAgent, withTestWorkspace } from './workspace'
 
 /** The workspace that `withRestartWorkspace` opens, and its one provider agent. */
@@ -36,6 +36,7 @@ export async function withRestartWorkspace(
   await withTestWorkspace(server, options.prefix, async ({ workspaceId }) => {
     const { agentId } = await openProviderAgent(server, workspaceId, options.provider, options.openOptions)
     await loginViaToken(page, server.adminToken)
+    await useQueuedSendByDefault(page, server)
     await openWorkspace(page, workspaceId)
     await operation({ workspaceId, agentId })
   })

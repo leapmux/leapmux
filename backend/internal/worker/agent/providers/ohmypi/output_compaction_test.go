@@ -305,7 +305,11 @@ func TestAFrameErrorDoesNotLetAnOldReceiptCloseTheNextCompaction(t *testing.T) {
 		`{"type":"rpc_frame_error","error":"The completed compaction frame could not be sent."}`,
 		`{"type":"manual_compaction_start","mode":"handoff"}`)
 	r.emit(fmt.Sprintf(`{"type":"response","id":%q,"command":"compact","success":true,"data":{"summary":"first pass","tokensBefore":12}}`, command.ID))
-	waitFor(t, func() bool { return r.sink.NotificationCount() == 2 })
+	// The notification exists while the queue still runs its write. A frame that arrives
+	// then waits behind the write, so the end below would apply late.
+	queue := agent.OutputQueueFor(r.agent.sink)
+	require.NotNil(t, queue)
+	waitFor(t, func() bool { return r.sink.NotificationCount() == 2 && !queue.HasPending() })
 	assert.Equal(t, agent.TurnState{Active: true}, r.agent.PublishTurnActive(), "the next native pass still owns maintenance activity")
 	assert.Contains(t, string(r.sink.LastNotification().Content), "first pass", "a missing native end retains the old receipt's known outcome")
 	r.emit(`{"type":"manual_compaction_end","aborted":true,"errorMessage":"Next pass cancelled"}`)

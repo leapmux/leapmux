@@ -14,6 +14,8 @@ import { expectSteerAccepted, steerButton } from '../helpers/steer'
 import { HELD_CHILD_TASK, openHeldChildTab } from '../helpers/subagentRegistry'
 import { createToolOutputControl } from '../helpers/toolOutputControl'
 import { applyPermissionPreset, assistantBubbles, chooseSettingsOption, tabById, userBubbles, waitForAgentIdle, waitForControlBanner } from '../helpers/ui'
+import { grokChildTurn } from './childScenario'
+import { GROK_UNPROVED_STEER_REPLY } from './unprovedSteer'
 
 grokTest('delivers an exact message to the running native child and preserves its own transcript', async ({ native }, testInfo) => {
   const { page, modelScript, leapmuxServer } = native
@@ -36,7 +38,7 @@ grokTest('delivers an exact message to the running native child and preserves it
   await withCleanup(async () => {
     const child = await openHeldChildTab(native, {
       background: true,
-      childTurn: { user: HELD_CHILD_TASK },
+      childTurn: grokChildTurn(HELD_CHILD_TASK),
       heldAnswer: {
         toolCalls: [
           bashToolCall(native.provider, 'native-child-message-shell', output.command),
@@ -82,13 +84,8 @@ grokTest('delivers an exact message to the running native child and preserves it
     expect(await child.heldTurns()).toBe(1)
     await child.finish()
     await expect(child.row).toHaveAttribute('data-status', 'succeeded')
-    for (const [index, send] of sends.entries()) {
-      expect(await runCLI(cli, send.concat('--wait', '--all', '--timeout', '20s'))).toMatchObject({
-        input_id: inputIds[index],
-        turn_outcome: 'completed',
-        replies: [answer],
-      })
-    }
+    for (const [index, send] of sends.entries())
+      expect(await runCLI(cli, send.concat('--wait', '--all', '--timeout', '20s'))).toMatchObject({ input_id: inputIds[index], ...GROK_UNPROVED_STEER_REPLY })
     await testInfo.attach('grok-native-child-message', {
       body: JSON.stringify({ childId: child.childId, parentId: child.parentId, request }),
       contentType: 'application/json',
@@ -115,7 +112,7 @@ grokTest('delivers an exact message to the running native child and preserves it
   ]))
 })
 
-grokTest('waits on the running child permission for an exact steer', async ({ native }) => {
+grokTest('delivers a steer to the running child, which then waits on a permission, and leaves its reply unproved', async ({ native }) => {
   const { page, modelScript, leapmuxServer } = native
   const parent = await currentNativeAgent(native)
   await applyPermissionPreset(page, 'bypass')
@@ -149,7 +146,7 @@ grokTest('waits on the running child permission for an exact steer', async ({ na
   await withCleanup(async () => {
     const child = await openHeldChildTab(native, {
       background: true,
-      childTurn: { user: HELD_CHILD_TASK },
+      childTurn: grokChildTurn(HELD_CHILD_TASK),
       heldAnswer: {
         toolCalls: [
           bashToolCall(native.provider, 'hold-native-child-before-permission', initial.command),
@@ -187,7 +184,8 @@ grokTest('waits on the running child permission for an exact steer', async ({ na
 
     await waitForControlBanner(page)
     expect(existsSync(file)).toBe(false)
-    expect(await runCLI(cli, send.concat(wait))).toMatchObject({ input_id: inputId, state: 'waiting_for_user', replies: [] })
+    // The steer's outcome is settled as unproved, so the wait ends at once, whatever the child waits for.
+    expect(await runCLI(cli, send.concat(wait))).toMatchObject({ input_id: inputId, ...GROK_UNPROVED_STEER_REPLY })
     const { requests } = await runCLI(cli, ['agent', 'requests', child.childId]) as { requests: Array<{ id: string }> }
     expect(requests).toHaveLength(1)
     expect(await runCLI(cli, ['agent', 'requests', child.parentId])).toMatchObject({ requests: [] })
@@ -197,13 +195,11 @@ grokTest('waits on the running child permission for an exact steer', async ({ na
       child.childId,
       requests[0]!.id,
     ])
+    // The child's tab shows its reply. `finish` then selects the parent's tab.
+    await expect(assistantBubbles(page).filter({ hasText: answer })).toHaveCount(1)
     await child.finish()
     expect(readFileSync(file, 'utf8')).toBe(proof)
-    expect(await runCLI(cli, send.concat(wait))).toMatchObject({
-      input_id: inputId,
-      turn_outcome: 'completed',
-      replies: [answer],
-    })
+    expect(await runCLI(cli, send.concat(wait))).toMatchObject({ input_id: inputId, ...GROK_UNPROVED_STEER_REPLY })
   }, () => finishCleanup([
     ...(releaseChild
       ? [

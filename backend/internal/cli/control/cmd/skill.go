@@ -105,13 +105,14 @@ func newSkillCommand() *cobra.Command {
 			Mutates: true,
 			Long: `Install bundled LeapMux SKILL.md playbooks (plus companion references and
 Codex metadata) into standard coding-agent skill directories so agents (Claude
-Code, Codex, OpenCode, Gemini CLI, Antigravity, Cursor, and others) can invoke
-them directly.
+Code, Codex, OpenCode, Antigravity, Hermes, and others) can invoke them
+directly.
 
 For a user install, --target auto always includes ~/.agents/skills. It detects
 Claude's configuration directory (an absolute CLAUDE_CONFIG_DIR or ~/.claude) and installs
-under its skills subdirectory. It also detects existing Codex, Cursor, Gemini
-and Antigravity skill directories. Antigravity uses ~/.gemini/config/skills.
+under its skills subdirectory. It also detects existing Codex,
+Antigravity and Hermes skill directories. Antigravity uses ~/.gemini/config/skills.
+Hermes uses the skills subdirectory of an absolute HERMES_HOME or ~/.hermes.
 Pass --target
 ` + strings.Join(targets, "|") + ` or --scope project to target
 another location. A custom dir:<path> applies only to local installation. Pass

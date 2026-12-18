@@ -67,7 +67,7 @@ export function mcpToolCallRequest(server: string, tool: string, args: Record<st
 
 /**
  * Split the server and tool in an `mcp__server__tool` identifier.
- * This spelling is a shared Model Context Protocol convention. Claude Code and Reasonix both use it.
+ * This spelling is a shared Model Context Protocol convention. Claude Code uses it.
  * Return null when the prefix is missing or the server or tool is empty.
  * An empty part would label the row with no text, which states less than the raw identifier.
  */
@@ -78,7 +78,6 @@ export function parseMcpToolName(name: string): { server: string, tool: string }
 /**
  * Split an identifier with its specified prefix and separator.
  * The tool retains every later separator: `mcp__github__search__repos` gives the server `github` and the tool `search__repos`.
- * Reasonix calls this function directly with its capability prefix and a `/` separator.
  * Return null when the prefix or separator is missing, or when the server or tool is empty.
  */
 export function splitPrefixedPair(id: string, prefix: string, separator: string): { server: string, tool: string } | null {

@@ -6,6 +6,7 @@
   "additionalProperties": false,
   "required": [
     "_readme",
+    "options",
     "events",
     "messageTypes",
     "partTypes",
@@ -17,7 +18,9 @@
     "formFieldTypes",
     "outcomes",
     "metadataEvents",
-    "metadataMessageTypes"
+    "metadataMessageTypes",
+    "audioMimeTypes",
+    "videoMimeTypes"
   ],
   "$defs": {
     "table": {
@@ -46,6 +49,7 @@
       "type": "string",
       "minLength": 1
     },
+    "options": { "$ref": "#/$defs/table" },
     "events": {
       "$ref": "#/$defs/table"
     },
@@ -80,6 +84,12 @@
       "$ref": "#/$defs/subset"
     },
     "metadataMessageTypes": {
+      "$ref": "#/$defs/subset"
+    },
+    "audioMimeTypes": {
+      "$ref": "#/$defs/subset"
+    },
+    "videoMimeTypes": {
       "$ref": "#/$defs/subset"
     }
   }

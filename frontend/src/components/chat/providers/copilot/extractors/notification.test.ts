@@ -463,3 +463,20 @@ describe('describeCopilotNotification system notices', () => {
     }))).toBe('Background agent is idle')
   })
 })
+
+describe('a withdrawn model', () => {
+  it.each([
+    [
+      { previousModel: 'gpt-5.4', reason: 'provider_withdrawn' },
+      'gpt-5.4 is no longer available. Copilot uses its default model now.',
+    ],
+    [
+      { reason: 'provider_withdrawn' },
+      'The chosen model is no longer available. Copilot uses its default model now.',
+    ],
+  ])('states which model is gone: %j', (data, line) => {
+    const message = row(COPILOT_EVENT.SessionModelDeselected, data)
+    expect(describeCopilotNotification(message)).toBe(line)
+    expect(classifyCopilotMessage(input(message, null, AgentProvider.GITHUB_COPILOT))).toMatchObject({ kind: 'notification' })
+  })
+})

@@ -53,10 +53,11 @@ async function openWorkerMenu(page: Page) {
   const workersSection = sidebarSectionHeader(page, 'workers')
   await expandSidebarSection(workersSection)
 
-  await expect(workersSection.getByTestId('worker-name').filter({ hasText: 'Local' })).toBeVisible()
-
-  const menuButton = workersSection.locator('[aria-expanded]').first()
-  await menuButton.click()
+  const row = workersSection.getByTestId('worker-row').filter({ hasText: 'Local' })
+  await expect(row).toBeVisible()
+  // The row takes the pointer until the hover shows its menu button.
+  await row.hover()
+  await row.getByRole('button').click()
   return workersSection
 }
 
@@ -403,7 +404,8 @@ test.describe('Tab tunnel UI', () => {
       expect(await echoThroughPort(localPort, 'UI_TUNNEL')).toContain('UI_TUNNEL')
 
       // 3. Stop... ends the tunnel, and the command reports why.
-      await row.locator('[aria-expanded]').first().click()
+      await row.hover()
+      await row.getByRole('button').first().click()
       await page.getByRole('menuitem', { name: 'Stop…' }).click()
       const confirm = page.getByTestId('confirm-stop-tab-tunnel')
       await expect(confirm).toHaveAccessibleName('Stop')

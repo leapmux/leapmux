@@ -56,6 +56,7 @@ grokTest.describe('Grok Build images in tool results', () => {
     await expect(await waitForControlBanner(page)).toContainText('Trust the workspace')
     await answerControl(page, 'allow')
     await expectNoControlBanner(page)
+    // The agent reopens the session after the trust, and the reopened session loads the trusted server.
     await expect.poll(() => existsSync(server.ready)).toBe(true)
 
     const callID = 'show-grok-image'

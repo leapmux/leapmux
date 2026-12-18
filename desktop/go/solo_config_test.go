@@ -98,25 +98,3 @@ func TestRustReleaseSpawn_ClearsDevFrontendEnv(t *testing.T) {
 		"the release spawn builds its command with stdio_sidecar_command")
 	assert.Contains(t, rustFunction(t, src, "fn stdio_sidecar_command("), "command.env_remove(ENV_DEV_FRONTEND)")
 }
-
-// The sidecar starts with no argument, which is how an agent's CLI starts the
-// worker's executable as a provider helper (worker.RunAgentHelper). Both spawn
-// paths must strip an inherited LEAPMUX_AGENT_HELPER, or a desktop app that a
-// shell of an Amp agent launched would run its sidecar as that helper. Each
-// spawn builds its command in a function of its own, and each of those
-// functions removes the variable.
-func TestRustSpawns_ClearAgentHelperEnv(t *testing.T) {
-	t.Parallel()
-
-	require.Equal(t, "LEAPMUX_AGENT_HELPER", contracts.EnvAgentHelper)
-
-	src := sidecarSource(t)
-	for spawn, builder := range map[string]string{
-		"fn bootstrap_dev_sidecar(": "dev_sidecar_command(",
-		"fn spawn_stdio_sidecar(":   "stdio_sidecar_command(",
-	} {
-		assert.Contains(t, rustFunction(t, src, spawn), builder, "%s builds its command with %s", spawn, builder)
-		assert.Contains(t, rustFunction(t, src, "fn "+builder), "command.env_remove(ENV_AGENT_HELPER)",
-			"%s strips the helper variable", builder)
-	}
-}

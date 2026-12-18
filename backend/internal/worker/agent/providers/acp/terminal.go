@@ -25,7 +25,7 @@ import (
 )
 
 // This retained-output limit applies when terminal/create omits outputByteLimit.
-// It matches Reasonix's host-terminal limit of 1 mebibyte (MiB).
+// It is 1 mebibyte (MiB).
 // An explicit zero retains no output and still reports truncation when the process produces any bytes.
 const acpDefaultOutputByteLimit = 1 << 20
 

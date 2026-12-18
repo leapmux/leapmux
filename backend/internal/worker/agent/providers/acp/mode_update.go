@@ -10,7 +10,7 @@ import (
 
 // handleACPModeUpdate preserves the native record and updates the provider's mode axis.
 func (b *Base) handleACPModeUpdate(update json.RawMessage) {
-	if err := b.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: update}, agent.SpanInfo{}); err != nil {
+	if err := b.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: update}, agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Error("persist ACP mode update", "provider", b.ProviderName(), "agent_id", b.AgentID(), "error", err)
 	}
 	var mode struct {

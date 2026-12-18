@@ -245,6 +245,8 @@ func (h *OutputHandler) bgItemFromRow(ownerID string, r db.AgentBackgroundTask) 
 		CreatedAt:      r.CreatedAt.Time,
 		UpdatedAt:      r.UpdatedAt.Time,
 		EndedAt:        endedAt,
+
+		EndReportedOnlyWithNextPrompt: ptrconv.Int64ToBool(r.EndReportedOnlyWithNextPrompt),
 	}
 }
 
@@ -411,8 +413,8 @@ func (h *OutputHandler) SetShuttingDown() {
 }
 
 // broadcastBackgroundTasks fans the post-mutation snapshot out to live watchers
-// under the root owner id. The event is notification-class (Part 3d) so an
-// off-screen root tab still updates the sidebar/badge.
+// under the root owner id. The event is root state (classRootState), so it also
+// reaches a client that shows only a subagent tab of this root.
 func (h *OutputHandler) broadcastBackgroundTasks(rootAgentID string, rows []bgtask.Item) {
 	h.watcher.BroadcastAgentEvent(rootAgentID, &leapmuxv1.AgentEvent{
 		AgentId: rootAgentID,
@@ -1949,7 +1951,8 @@ func writeBackgroundTaskItemLocked(ctx context.Context, reg bgTaskView, meta *bg
 		Kind: leapmuxv1.BackgroundTaskKind(merged.Kind), Role: leapmuxv1.BackgroundTaskRole(merged.Role), ChildAgentID: merged.ChildAgentID, ParentAgentID: merged.ParentAgentID,
 		GroupKey: merged.GroupKey, GroupLabel: merged.GroupLabel, Title: merged.Title,
 		TitleIsCommand: ptrconv.BoolToInt64(merged.TitleIsCommand), Description: merged.Description,
-		Status: leapmuxv1.BackgroundTaskStatus(merged.Status), CreatedAt: sqltime.NewSQLiteTime(merged.CreatedAt),
+		Status: leapmuxv1.BackgroundTaskStatus(merged.Status), EndReportedOnlyWithNextPrompt: ptrconv.BoolToInt64(merged.EndReportedOnlyWithNextPrompt),
+		CreatedAt: sqltime.NewSQLiteTime(merged.CreatedAt),
 		UpdatedAt: sqltime.NewSQLiteTime(merged.UpdatedAt), EndedAt: endedAt,
 	})
 	if err != nil {

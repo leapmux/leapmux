@@ -51,7 +51,6 @@ export default defineConfig({
   projects: [
     {
       // Every test in this project reaches the mock model endpoint.
-      // Cursor reaches the mock through helpers/cursorSurface.ts also.
       // No specification carries @real-provider, so a separate live-model project selects no test.
       // A project that selects no test contains deadlines that no test measures.
       // A new test would receive those deadlines without verification.

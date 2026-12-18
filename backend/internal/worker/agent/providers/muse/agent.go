@@ -32,6 +32,7 @@ type Agent struct {
 	viewWork                 providerkit.CoalescingWork
 	logRecoveryWork          providerkit.CoalescingWork
 	subscriptionWork         providerkit.CoalescingWork
+	mcpStartupWork           providerkit.CoalescingWork
 	sessionID                string
 	settings                 optionmap.Map
 	effortChoice             string // The effort that someone chose, or "" when nobody chose one (settingsViewLocked). stateMu guards it.
@@ -42,6 +43,10 @@ type Agent struct {
 	uncertainInput           *museUncertainInput                 // sendMu protects the pending native command identity.
 	uncertainChildCommands   map[string]museUncertainInput       // sendMu protects child input retries.
 	uncertainChildInterrupts map[string]museUncertainInput       // A stop cannot discard an unresolved input.
+	// profiles are the built-in profiles that the host offers (museProfileCatalog), and
+	// profileID is the profile that the root session committed. stateMu guards both.
+	profiles  museProfileCatalog
+	profileID string
 }
 
 type museSteerKey struct {
@@ -106,6 +111,16 @@ type sessionState struct {
 	settledChildControls map[string]*childControlSettlement
 	contextUsage         *nativeContextUsage
 	tokenUsage           *nativeTokenUsage
+	// interruptedTurnID is the current turn after Muse admits its interrupt. Muse 1.5.0
+	// commits the text that the interrupt cuts as a completed item, and that frame equals
+	// the frame of a whole text. Only the cancelled turn end states the cut.
+	interruptedTurnID string
+	// judgeReviews holds the approvals that the model of the :auto-review profile
+	// reviews, by approval ID, until each approval resolves (judge_review.go).
+	judgeReviews map[string]*judgeReview
+	// childApprovals holds the session that owns each approval that this session raises
+	// for a child, by approval ID, until the approval resolves (approvalOwnerLocked).
+	childApprovals map[string]string
 }
 
 // acquireSessionSubscription serializes registration and cleanup for one session.
@@ -153,6 +168,9 @@ type itemState struct {
 	registry      *registryPublication
 	opened        bool
 	forceClosed   bool
+	// heldForTurnEnd marks a text item that completed after Muse admitted the interrupt
+	// of its turn. The turn end persists it with the outcome of the turn.
+	heldForTurnEnd bool
 	// retainedRevision includes writes that the shared queue owns for retry.
 	retainedRevision     int64
 	retainedWriteReceipt *agent.TranscriptWriteReceipt
@@ -463,6 +481,7 @@ func (a *Agent) Stop() {
 	a.subscriptionWork.CloseAndWait()
 	a.logRecoveryWork.CloseAndWait()
 	a.viewWork.CloseAndWait()
+	a.mcpStartupWork.CloseAndWait()
 	a.retireHost(a.ProcessExitCompletion())
 }
 func (a *Agent) Wait() error {
@@ -470,6 +489,7 @@ func (a *Agent) Wait() error {
 	a.subscriptionWork.CloseAndWait()
 	a.logRecoveryWork.CloseAndWait()
 	a.viewWork.CloseAndWait()
+	a.mcpStartupWork.CloseAndWait()
 	a.retireHost(a.ProcessExitCompletion())
 	return err
 }

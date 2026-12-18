@@ -12,6 +12,12 @@ import { chooseSettingsOption, closeComposerMenus, expectNoControlBanner, expect
 import { qoderTest } from '../qoder-fixtures'
 import { expectQoderModeChip, nativeContext } from './scenarios'
 
+/**
+ * The refusal that Qoder writes into the tool result of a write in Don't Ask mode. Qoder 1.1.111 joins the text parts
+ * of a tool result into one string for an OpenAI chat-completions provider, unless a part carries `cache_control`.
+ */
+const DONT_ASK_REFUSAL = 'the "Don\'t ask" permission mode does not prompt'
+
 qoderTest.describe('Qoder CLI settings', () => {
   qoderTest('the mode menu lists the five modes, and a switch survives a reload', async ({ authenticatedQoderWorkspace, page }) => {
     void authenticatedQoderWorkspace
@@ -83,12 +89,7 @@ qoderTest.describe('Qoder CLI settings', () => {
     await expectNoControlBanner(page)
     expect(existsSync(file)).toBe(false)
     expect(nativeToolResultContent(await modelScript.requestAt(deniedStep + 1), 'dont-ask-mode-write'))
-      .toEqual([
-        {
-          type: 'text',
-          text: expect.stringContaining('the "Don\'t ask" permission mode does not prompt'),
-        },
-      ])
+      .toEqual(expect.stringContaining(DONT_ASK_REFUSAL))
 
     await page.reload()
     await waitForSettingsHydrated(page)
@@ -108,12 +109,7 @@ qoderTest.describe('Qoder CLI settings', () => {
     await expectNoControlBanner(page)
     expect(existsSync(file)).toBe(false)
     expect(nativeToolResultContent(await modelScript.requestAt(restoredStep + 1), 'dont-ask-mode-restored'))
-      .toEqual([
-        {
-          type: 'text',
-          text: expect.stringContaining('the "Don\'t ask" permission mode does not prompt'),
-        },
-      ])
+      .toEqual(expect.stringContaining(DONT_ASK_REFUSAL))
     await denyNotice.assertStored()
 
     const defaultNotice = await chooseNativeModeWithNotice(context, {

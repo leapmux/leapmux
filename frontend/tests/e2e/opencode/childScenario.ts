@@ -19,11 +19,14 @@ export const OPENCODE_CHILD: NativeChildProfile = {
   beforeRelease: async (context, child) => { await context.modelScript.rule(openCodeChildReportRule(child.description)) },
 }
 
-/** Native child completion starts another parent turn with this exact report envelope. */
+/**
+ * Native child completion starts another parent turn with this exact report envelope. OpenCode 2.5.1 writes it in
+ * packages/core/src/session/subagent-completion.ts through the shared background-result renderer.
+ */
 export function openCodeChildReportRule(description: string): MockModelRule {
   return {
     name: `the OpenCode parent receives ${description}`,
-    when: { user: `^<subagent sessionID="[^\"]+" state="[^\"]+" description="${escapeRegExp(description)}">\\n[\\s\\S]*\\n</subagent>$` },
+    when: { user: `^<background-result kind="subagent" sessionID="[^\"]+" state="[^\"]+" description="${escapeRegExp(description)}">\\n[\\s\\S]*\\n</background-result>$` },
     respond: { text: 'The parent received the child report.' },
   }
 }

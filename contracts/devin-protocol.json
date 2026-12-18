@@ -1,0 +1,70 @@
+{
+  "_readme": "Cognition owns the Agent Client Protocol extension words of the Devin CLI: the methods and the `_meta` keys under `cognition.ai`, the stop causes, the compaction statuses, the modes, the config option ids and the tool name. The Worker dispatches on them, and the browser plugin reads the same native frames into dividers, notices and tool cards. LeapMux chose the `supplement` and `outputFilePath` words. They hold the parts of a tool result that the closing update of the call omits: the exit of a command, which an earlier update states, and the path of a saved command output, which only the session store of Devin states. The `storedResult`, `storedImage` and `terminalExit` words are Devin's own field names. The Worker copies a stored result from the session store into the shared `rawOutput` supplement. A word that only one side reads stays in the code of that side.",
+  "methods": {
+    "AgentStopped": "_cognition.ai/agent_stopped",
+    "Compaction": "_cognition.ai/compaction",
+    "ConnectionRetry": "_cognition.ai/connection_retry",
+    "AgentNotification": "_cognition.ai/agentNotification"
+  },
+  "meta": {
+    "InferenceToolName": "cognition.ai/inferenceToolName"
+  },
+  "toolNames": {
+    "RunSubagent": "run_subagent"
+  },
+  "stopCauses": {
+    "Complete": "complete",
+    "Cancelled": "cancelled"
+  },
+  "compactionStatuses": {
+    "Completed": "completed",
+    "Failed": "failed"
+  },
+  "modes": {
+    "AcceptEdits": "accept-edits",
+    "Smart": "smart",
+    "Plan": "plan",
+    "Bypass": "bypass"
+  },
+  "defaultMode": "AcceptEdits",
+  "configIds": {
+    "ThoughtLevel": "thought_level"
+  },
+  "supplement": {
+    "OutputFilePath": "outputFilePath",
+    "TerminalExit": "terminalExit"
+  },
+  "outputFilePath": {
+    "SessionID": "sessionId",
+    "ToolCallID": "toolCallId",
+    "Path": "path"
+  },
+  "storedResult": {
+    "Content": "content",
+    "Images": "images"
+  },
+  "storedImage": {
+    "Data": "base64_data",
+    "MimeType": "mime_type"
+  },
+  "terminalExit": {
+    "ExitCode": "exit_code",
+    "Signal": "signal"
+  },
+  "_unread": {
+    "modes": {
+      "Smart": {
+        "sides": [
+          "ts"
+        ],
+        "why": "the Worker states the Smart permission preset from this mode and publishes the preset with each agent, so the browser compares no mode with it"
+      },
+      "Bypass": {
+        "sides": [
+          "ts"
+        ],
+        "why": "the Worker states the Bypass permission preset from this mode and publishes the preset with each agent, so the browser compares no mode with it"
+      }
+    }
+  }
+}

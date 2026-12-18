@@ -254,13 +254,13 @@ func TestAtomicPersistMessageBranches(t *testing.T) {
 	t.Run("TranscriptScopeFor seeds live span geometry and colors while expired anchors start blank", func(t *testing.T) {
 		t.Parallel()
 		ctx := t.Context()
-		svc, rawSink, physical := newTestAgentSink(t, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE)
-		rawSink.UpdateSessionID("kimi-sess-1")
+		svc, rawSink, physical := newTestAgentSink(t, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE)
+		rawSink.UpdateSessionID("session-1")
 		liveColor := rawSink.ReserveSpanColor("live-only", "")
 		rawSink.SetSpanType("live-only", "Shell")
 		rawSink.OpenSpan("live-only", "")
 
-		anchor := agent.CaptureTranscript(rawSink, agent.MessageContent{AgentSessionID: "kimi-sess-1"}, agent.SpanInfo{})
+		anchor := agent.CaptureTranscript(rawSink, agent.MessageContent{AgentSessionID: "session-1"}, agent.SpanInfo{})
 		scope, err := rawSink.TranscriptScopeFor(anchor)
 		require.NoError(t, err)
 		assert.Equal(t, "Shell", scope.GetSpanType("live-only"))
@@ -328,7 +328,7 @@ func TestAtomicPersistMessageBranches(t *testing.T) {
 		assert.Equal(t, int64(liveColor), rows[2].SpanColor)
 
 		// An expired anchor from a superseded session must still start blank.
-		rawSink.UpdateSessionID("kimi-sess-2")
+		rawSink.UpdateSessionID("session-2")
 		rawSink.OpenSpan("sess2-live", "")
 		expiredScope, err := rawSink.TranscriptScopeFor(anchor)
 		require.NoError(t, err)

@@ -1,9 +1,8 @@
 import type { Buffer } from 'node:buffer'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
-import type { NativeInstructionFile, RunRootSentinelPolicy } from './ancestorInstructions'
 import type { DisconnectSignals } from './mockHttp'
-import type { MockModelCredential, MockModelDeliveredError, MockModelProtocol, MockModelRequestRecord, MockModelServerContext, MockModelStep } from './mockModelScript'
+import type { MockModelCredential, MockModelDeliveredError, MockModelProtocol, MockModelRequestRecord, MockModelStep } from './mockModelScript'
 import type { ModelStream } from './modelStream'
 
 /** Project one native request into the existing script matcher and request record. */
@@ -14,10 +13,8 @@ export interface ModelRequestContext {
   systemText: string
   userText: string
   scenarioID?: string
-  serverContext?: MockModelServerContext
   mockCredential?: MockModelCredential
   requestHeaders?: MockModelRequestRecord['requestHeaders']
-  nativeRequest?: MockModelRequestRecord['nativeRequest']
 }
 
 /** The script owns accounting. The native Surface decides when to deliver its selected answer. */
@@ -38,13 +35,12 @@ export type SelectedModelAnswer
       stream: (response: ServerResponse, request?: IncomingMessage) => ModelStream
       bufferGeneration: (signal: AbortSignal) => Promise<boolean>
       recordHttpResponse: (response: ServerResponse, deliveredError: () => MockModelDeliveredError | undefined) => void
-      recordServiceError: (error: NonNullable<MockModelRequestRecord['serviceResponse']>) => void
     }
 
 /** Select and record an inference without interpreting its native transport. */
 export interface MockModelScriptHost {
   hasScenario: (id: string) => boolean
-  select: (context: ModelRequestContext, capabilities?: { allowServiceToolMetadata?: boolean }) => SelectedModelAnswer
+  select: (context: ModelRequestContext) => SelectedModelAnswer
 }
 
 /**
@@ -52,9 +48,6 @@ export interface MockModelScriptHost {
  * (./ancestorInstructions.ts). The mock counts each refusal as it counts a request body that holds the sentinel, so
  * the run fails at shutdown, and the scenario of `context` records the refusal as an unexpected request.
  */
-export interface InstructionFileGuard {
-  check: (context: ModelRequestContext, files: readonly NativeInstructionFile[], policy: RunRootSentinelPolicy) => void
-}
 
 /**
  * One native service that the mock model server answers.

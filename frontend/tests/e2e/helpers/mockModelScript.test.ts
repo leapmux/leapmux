@@ -288,10 +288,6 @@ describe('selectScenarioID', () => {
     expect(selectScenarioID(protocol, everyRowsField)).toBe(expected)
   })
 
-  it('selects the ambient scenario for the AWS event stream, whose surface reads its own texts', () => {
-    expect(selectScenarioID('aws-event-stream', everyRowsField)).toBe(AMBIENT_SCENARIO_ID)
-  })
-
   it('falls back to the ambient scenario when no marker is present', () => {
     expect(selectScenarioID('openai-chat-completions', {
       messages: [
@@ -426,8 +422,8 @@ describe('selectScenarioID', () => {
 })
 
 describe('scenarioIDFromTexts', () => {
-  it('takes the newest marker of a direct Cursor prompt', () => {
-    expect(scenarioIDFromTexts([`Run.\n${SCENARIO_MARKER}cursor-direct`])).toBe('cursor-direct')
+  it('takes the marker of a direct prompt', () => {
+    expect(scenarioIDFromTexts([`Run.\n${SCENARIO_MARKER}direct-prompt`])).toBe('direct-prompt')
   })
 
   it('takes the newest marker across the user texts, and within one text', () => {
@@ -537,7 +533,6 @@ describe('systemText', () => {
     { protocol: 'openai-responses', expected: 'INSTRUCTIONS\nINPUT_SYSTEM' },
     { protocol: 'anthropic-messages', expected: 'ANTHROPIC_SYSTEM\nMESSAGES_SYSTEM' },
     { protocol: 'google-generative-language', expected: 'GOOGLE_SYSTEM' },
-    { protocol: 'aws-event-stream', expected: '' },
   ] as const)('reads only the system places of $protocol', ({ protocol, expected }) => {
     expect(systemText(protocol, everySystemPlace)).toBe(expected)
   })
@@ -630,7 +625,6 @@ describe('lastUserText', () => {
     { protocol: 'anthropic-messages', expected: 'MESSAGES_USER' },
     { protocol: 'openai-responses', expected: 'INPUT_USER' },
     { protocol: 'google-generative-language', expected: 'CONTENTS_USER' },
-    { protocol: 'aws-event-stream', expected: '' },
   ] as const)('reads only the rows field of $protocol', ({ protocol, expected }) => {
     expect(lastUserText(protocol, everyRowsField)).toBe(expected)
   })
@@ -860,41 +854,6 @@ describe('parseScenarioSpec', () => {
         ],
       })
   })
-
-  it('preserves a provider-service completion gate separately from native arguments', () => {
-    const tool = {
-      id: 'child',
-      name: 'task',
-      arguments: { prompt: 'Keep the child active.' },
-      completionGate: 'child-completion',
-    }
-    expect(parseScenarioSpec({
-      steps: [
-        {
-          toolCalls: [tool],
-        },
-      ],
-    }).steps[0]?.toolCalls).toEqual([tool])
-  })
-
-  for (const completionGate of ['', '../escape', null, 0]) {
-    it(`rejects an invalid provider-service completion gate ${JSON.stringify(completionGate)}`, () => {
-      expect(() => parseScenarioSpec({
-        steps: [
-          {
-            toolCalls: [
-              {
-                id: 'child',
-                name: 'task',
-                arguments: {},
-                completionGate,
-              },
-            ],
-          },
-        ],
-      })).toThrow(/gate/)
-    })
-  }
 
   it('refuses a tool call that states both forms or neither', () => {
     expect(() => parseScenarioSpec({
@@ -1203,42 +1162,6 @@ describe('parseScenarioSpec stream', () => {
 })
 
 describe('parseScenarioSpec gate', () => {
-  it('keeps provider-service progress outside native tool arguments', () => {
-    const tool = {
-      id: 'task-1',
-      name: 'Task',
-      arguments: { prompt: 'Read the file.' },
-      taskProgress: 'The child read the file.',
-    }
-    expect(parseScenarioSpec({
-      steps: [
-        {
-          toolCalls: [tool],
-        },
-      ],
-    }).steps[0]?.toolCalls?.[0]).toEqual(tool)
-  })
-
-  it('rejects an empty or non-text provider-service progress value', () => {
-    for (const taskProgress of ['', 0, null, {}]) {
-      expect(() => parseScenarioSpec({
-        steps: [
-          {
-            toolCalls: [
-              {
-                id: 'task-1',
-                name: 'Task',
-                arguments: {},
-                taskProgress,
-              },
-            ],
-          },
-        ],
-      }))
-        .toThrow('taskProgress must be a non-empty string')
-    }
-  })
-
   it('keeps a release gate on a scripted answer', () => {
     expect(parseScenarioSpec({
       steps: [
@@ -1810,58 +1733,6 @@ describe('native rule priority', () => {
   })
 })
 
-describe('native child execution metadata', () => {
-  it('preserves the selected native model outside the tool arguments', () => {
-    const scenario = parseScenarioSpec({
-      steps: [
-        {
-          toolCalls: [
-            {
-              id: 'native-child',
-              name: 'task',
-              arguments: { prompt: 'The actual child task.' },
-              nativeExecution: { modelId: 'default' },
-            },
-          ],
-        },
-      ],
-    })
-    expect(scenario.steps[0]?.toolCalls?.[0]).toEqual({
-      id: 'native-child',
-      name: 'task',
-      arguments: { prompt: 'The actual child task.' },
-      nativeExecution: { modelId: 'default' },
-    })
-  })
-
-  it.each([
-    null,
-    '',
-    false,
-    0,
-    [],
-    {},
-    { modelId: null },
-    { modelId: '' },
-    { modelId: 0 },
-  ].map(nativeExecution => ({ nativeExecution })))('rejects invalid native execution metadata: $nativeExecution', ({ nativeExecution }) => {
-    expect(() => parseScenarioSpec({
-      steps: [
-        {
-          toolCalls: [
-            {
-              id: 'native-child',
-              name: 'task',
-              arguments: { prompt: 'Read.' },
-              nativeExecution,
-            },
-          ],
-        },
-      ],
-    })).toThrow('nativeExecution')
-  })
-})
-
 function parsedLastMessageMatcher(value: unknown = {
   role: 'system',
   text: ['^Background task completed\\.', 'description: Current child(?:\\n|$)'],
@@ -1980,16 +1851,6 @@ describe('matchesRequest lastMessage', () => {
       },
     ])
       expect(matchesRequest(parsedLastMessageMatcher(), lastMessageRequest(body))).toBe(false)
-  })
-  it('matches no last message of the AWS event stream, which states no generic rows', () => {
-    expect(matchesRequest(parsedLastMessageMatcher({ text: 'Background' }), {
-      protocol: 'aws-event-stream',
-      body: {
-        messages: [completion],
-      },
-      systemText: '',
-      userText: '',
-    })).toBe(false)
   })
   it('uses the protocol array without falling back to stale alternate history', () => {
     expect(matchesRequest(parsedLastMessageMatcher(), lastMessageRequest({

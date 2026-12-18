@@ -29,7 +29,6 @@ for (const scenario of [
   piTest(`delivers a native Pi editor answer after reload with ${scenario.label}`, async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.setViewportSize({ width: 780, height: 1000 })
     const directory = newProviderWorkingDir(PI_AGENT, 'pi-editor-control-')
     const receipt = join(directory, 'editor-receipt.txt')
     const providerPID = join(directory, 'provider.pid')
@@ -54,6 +53,10 @@ export default function (pi) {
         ...settings,
       })
       await openWorkspace(page, authenticatedEmptyWorkspace.workspaceId)
+      // Narrow the window only after the workspace opens. When the window narrows to 780 pixels, the app collapses both
+      // sidebars into their rails and keeps that state across a reload, so the reload in `openWorkspace` would find no
+      // workspace row to click.
+      await page.setViewportSize({ width: 780, height: 1000 })
       await expectSettingsChip(page, 'Protocol test')
       const start = await modelScript.queue(
         {

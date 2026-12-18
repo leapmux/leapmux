@@ -2,7 +2,8 @@ import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import { describe, expect, it } from 'vitest'
 import { readGrokShellResult } from './shellResult'
 
-function request(content: string, callId = 'actual-grok-shell'): MockModelRequestRecord {
+/** One model request whose tool result states `text` as Grok Build 2.0 does: a JSON string literal. */
+function request(text: string, callId = 'actual-grok-shell'): MockModelRequestRecord {
   return {
     protocol: 'openai-chat-completions',
     path: '/v1/chat/completions',
@@ -18,7 +19,11 @@ function request(content: string, callId = 'actual-grok-shell'): MockModelReques
             },
           ],
         },
-        { role: 'tool', tool_call_id: callId, content },
+        {
+          role: 'tool',
+          tool_call_id: callId,
+          content: JSON.stringify(text),
+        },
       ],
     },
   }
@@ -78,7 +83,11 @@ describe('readGrokShellResult', () => {
               },
             ],
           },
-          { role: 'tool', tool_call_id: 'actual-grok-shell', content: 'ACTUAL_OUTPUT\n' },
+          {
+            role: 'tool',
+            tool_call_id: 'actual-grok-shell',
+            content: JSON.stringify('ACTUAL_OUTPUT\n'),
+          },
         ],
       },
     }

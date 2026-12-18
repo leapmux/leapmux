@@ -171,7 +171,7 @@ describe('codexAppliedFileChange', () => {
     {
       label: 'wrong provider',
       error: INVALID_METADATA,
-      fields: { agentProvider: AgentProvider.DROID },
+      fields: { agentProvider: AgentProvider.DEVIN },
     },
     {
       label: 'wrong span ID',

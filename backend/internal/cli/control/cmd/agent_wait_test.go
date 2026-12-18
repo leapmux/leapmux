@@ -651,7 +651,7 @@ func TestWorkerQueuePool_ReusesChannelReconnectsOnDropAndClosesCleanly(t *testin
 
 	pool := newWorkerQueuePool(client)
 	defer pool.close()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 
 	// Empty workerID fails locally before opening any channel.
 	_, err = pool.readQueue(ctx, "", id)
@@ -684,11 +684,7 @@ func TestWorkerQueuePool_ReusesChannelReconnectsOnDropAndClosesCleanly(t *testin
 	disp.mu.Unlock()
 
 	// Dropping the relay triggers rpc_failed and a single transparent reconnect.
-	harness.mu.Lock()
-	for _, ws := range harness.relays {
-		_ = ws.CloseNow()
-	}
-	harness.mu.Unlock()
+	harness.closeChannelSockets()
 	snap, err := pool.readQueue(ctx, "worker-A", id)
 	require.NoError(t, err)
 	require.Len(t, snap.GetItems(), 1)

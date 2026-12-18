@@ -101,6 +101,7 @@ import {
   SshSignInAction,
   UpdateSshAuthSettingsRequestSchema,
 } from '../../../src/generated/proto/leapmux/desktop/v1/frame_pb'
+import { isObject, pickObject } from '../../../src/lib/jsonPick'
 import { cleanupOnFailure, finishCleanup, finishCleanupInOrder } from './cleanup'
 import { encodeDesktopRelayRead, installDesktopBridgeMock } from './desktopProxyMock'
 import { xdgBaseDirectories } from './mockAgentEnvironment'
@@ -155,10 +156,30 @@ export function createShortWorkDir(): string {
     : '/tmp/lm-')
 }
 
-function buildDesktopSidecarBinary(workDir: string): string {
+/**
+ * Build the sidecar with the version and the commit of `workerBinary`, the binary that a remote host runs. The app
+ * shows a version mismatch, and not a connected Worker, when the two differ.
+ */
+function buildDesktopSidecarBinary(workDir: string, workerBinary: string): string {
   const outPath = join(workDir, DESKTOP_SIDECAR_NAME)
+  // An empty home and no LeapMux variables, so that the command states the binary itself and asks no instance.
+  const report: unknown = JSON.parse(execFileSync(workerBinary, ['version', '--json'], {
+    encoding: 'utf8',
+    env: { HOME: workDir, USERPROFILE: workDir },
+  }))
+  const build = isObject(report)
+    ? pickObject(pickObject(report, 'data'), 'cli')
+    : null
+  if (typeof build?.version !== 'string')
+    throw new TypeError('The test binary states no version.')
+  const versionPackage = 'github.com/leapmux/leapmux/util/version'
+  const commit = typeof build.commit === 'string'
+    ? build.commit
+    : ''
   execFileSync('go', [
     'build',
+    '-ldflags',
+    `-X ${versionPackage}.Value=${build.version} -X ${versionPackage}.CommitHash=${commit}`,
     '-o',
     outPath,
     '.',
@@ -935,7 +956,7 @@ export async function startDesktopSidecarFixture(
       ...options.ssh,
     })
 
-    const sidecarBin = buildDesktopSidecarBinary(workDir)
+    const sidecarBin = buildDesktopSidecarBinary(workDir, globalState.binaryPath)
     const rawEnv = hubSpawnEnv({
       HOME: workDir,
       // hubSpawnEnv supplies the shared suite's XDG paths. Each Solo sidecar

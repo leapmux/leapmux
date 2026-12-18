@@ -2,14 +2,19 @@ import type { Component } from 'solid-js'
 import type { DialogPrompt } from '../model/controlPrompt'
 import type { ActionsProps, ContentProps } from './types'
 import { createMemo, Show, untrack } from 'solid-js'
+import { SecretInput } from '~/components/common/SecretInput'
 import * as styles from '../ControlRequestBanner.css'
 import { formatShortWait } from '../rendererUtils'
 import { dialogDecision } from './controlDecision'
 import { ControlDecisionFooter } from './ControlDecisionFooter'
 import { invokeControlAction } from './controlResponseError'
-import { createControlChoice } from './types'
+import { createControlChoice, createControlSecret } from './types'
 
-/** The answer state key the editor and the input share, so an edit survives a remount. */
+/**
+ * The answer state key the editor and the input share, so an edit survives a remount.
+ * A secret dialog keeps its value under the same key, in the secrets of the answer
+ * state, which no storage holds.
+ */
 export const DIALOG_TEXT_CHOICE_ID = 'dialog-text'
 
 /**
@@ -44,16 +49,16 @@ export function dialogTimeoutHint(dialog: DialogPrompt): string | null {
  * One extension dialog: its heading, what it asks, and the editor an `editor`
  * variant answers with.
  *
- * The `input` variant draws its field in the ACTIONS half instead, beside the
- * buttons -- a one-line answer reads as part of the decision row, and putting it
- * here would separate the field from the button that sends it.
+ * The `input` and the `secret` variants draw their field in the ACTIONS half
+ * instead, beside the buttons -- a one-line answer reads as part of the decision
+ * row, and putting it here would separate the field from the button that sends it.
  */
 export const DialogRequestContent: Component<ContentProps & { dialog: DialogPrompt }> = (props) => {
   const text = createDialogText(props, () => props.dialog.prefill)
   return (
     <>
       <div class={styles.controlBannerTitle}>{props.dialog.title}</div>
-      <Show when={props.dialog.variant === 'confirm' && props.dialog.message}>
+      <Show when={(props.dialog.variant === 'confirm' || props.dialog.variant === 'secret') && props.dialog.message}>
         <div class={styles.bannerReason}>{props.dialog.message}</div>
       </Show>
       <Show when={props.dialog.variant === 'input' && props.dialog.placeholder}>
@@ -96,16 +101,19 @@ interface DialogButtons {
 /**
  * The decision row of one extension dialog.
  *
- * A `confirm` offers Deny and Approve. An `input` and an `editor` offer Cancel and
- * Send, and Send submits the text as it stands, the empty text included: a runtime
- * tells an empty answer apart from a cancellation. The `input` field sits in this
- * row beside the buttons; the `editor` draws in the content half
- * (`DialogRequestContent`). Both halves read the text through the SAME answer-state
- * key, so what the reader typed reaches the send.
+ * A `confirm` offers Deny and Approve. An `input`, an `editor` and a `secret` offer
+ * Cancel and Send, and Send submits the text as it stands, the empty text included:
+ * a runtime tells an empty answer apart from a cancellation. The `input` and the
+ * masked `secret` field sit in this row beside the buttons; the `editor` draws in
+ * the content half (`DialogRequestContent`). Both halves read the text through the
+ * SAME answer-state key, so what the reader typed reaches the send.
  */
 export const DialogRequestActions: Component<ActionsProps & { dialog: DialogPrompt }> = (props) => {
   const text = createDialogText(props, () => props.dialog.prefill)
-  const value = () => text.choice() ?? ''
+  const secret = createControlSecret(() => props.answerState, DIALOG_TEXT_CHOICE_ID)
+  const value = () => props.dialog.variant === 'secret'
+    ? secret.secret()
+    : text.choice() ?? ''
   const sendValue = () => props.onDecide(dialogDecision('submit', value()))
 
   const buttons = createMemo<DialogButtons>(() => props.dialog.variant === 'confirm'
@@ -137,23 +145,36 @@ export const DialogRequestActions: Component<ActionsProps & { dialog: DialogProm
         onSelect: () => buttons().positive(),
       }}
       leading={(
-        <Show when={props.dialog.variant === 'input'}>
-          <input
-            type="text"
-            aria-label={props.dialog.title}
-            placeholder={props.dialog.placeholder}
-            value={value()}
-            onInput={event => text.setChoice(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                invokeControlAction(sendValue)
-              }
-            }}
-            data-testid="dialog-input"
-            style={{ 'flex': '1 1 200px', 'min-width': '0', 'max-width': '100%' }}
-          />
-        </Show>
+        <>
+          <Show when={props.dialog.variant === 'secret'}>
+            <SecretInput
+              ariaLabel={props.dialog.title}
+              placeholder={props.dialog.placeholder}
+              value={secret.secret()}
+              onInput={secret.setSecret}
+              onEnter={() => invokeControlAction(sendValue)}
+              testId="dialog-secret"
+              style={{ 'flex': '1 1 200px', 'max-width': '100%' }}
+            />
+          </Show>
+          <Show when={props.dialog.variant === 'input'}>
+            <input
+              type="text"
+              aria-label={props.dialog.title}
+              placeholder={props.dialog.placeholder}
+              value={value()}
+              onInput={event => text.setChoice(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  invokeControlAction(sendValue)
+                }
+              }}
+              data-testid="dialog-input"
+              style={{ 'flex': '1 1 200px', 'min-width': '0', 'max-width': '100%' }}
+            />
+          </Show>
+        </>
       )}
     />
   )

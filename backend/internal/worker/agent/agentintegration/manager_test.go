@@ -1086,7 +1086,7 @@ const (
 	modelDependentProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
 	// staticCatalogProvider has a static catalog whose first model is "auto", and
 	// no model-dependent groups, so its cache is served as-is.
-	staticCatalogProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR
+	staticCatalogProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
 	// dynamicModelProvider has no static catalog: its models are discovered at
 	// runtime, as an ACP daemon reports them.
 	dynamicModelProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE

@@ -27,7 +27,7 @@ func TestPermissionPresets(t *testing.T) {
 	registry := Registry()
 	mode := func(value string) map[string]string { return map[string]string{agent.OptionIDPermissionMode: value} }
 	option := func(id, value string) map[string]string { return map[string]string{id: value} }
-	openCodeBypass := agent.PermissionPresets{agent.PermissionPresetBypass: option(contracts.OpenCodeOptionAutoApprove, "true")}
+	openCodeBypass := agent.PermissionPresets{agent.PermissionPresetBypass: option(contracts.OpenCodeNativeOptionAutoApprove, "true")}
 
 	want := map[leapmuxv1.AgentProvider]agent.PermissionPresets{
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE: {
@@ -39,44 +39,15 @@ func TestPermissionPresets(t *testing.T) {
 			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: codex.ModeApproveForMe, contracts.CodexOptionPermissionProfile: codex.ProfileWorkspace},
 			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: codex.ModeNever, contracts.CodexOptionPermissionProfile: codex.ProfileDangerFullAccess},
 		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR: {
-			agent.PermissionPresetBypass: option(contracts.CursorOptionBypassPermissions, "true"),
-		},
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT: {
 			agent.PermissionPresetSmart:  mode(contracts.CopilotPermissionModeAssisted),
 			agent.PermissionPresetBypass: mode(contracts.CopilotPermissionModeAllowAll),
 		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO:     openCodeBypass,
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE: openCodeBypass,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE: {
-			agent.PermissionPresetSmart:  mode(contracts.GooseModeSmartApprove),
-			agent.PermissionPresetBypass: mode(contracts.GooseModeAuto),
-		},
 		// Pi has no permission-mode axis, so no preset has anything to set.
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_PI: nil,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_REASONIX: {
-			agent.PermissionPresetSmart:  option(contracts.ReasonixConfigToolApproval, contracts.ReasonixApprovalAuto),
-			agent.PermissionPresetBypass: option(contracts.ReasonixConfigToolApproval, contracts.ReasonixApprovalYolo),
-		},
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE: {
 			agent.PermissionPresetBypass: mode(contracts.ZCodeModeYolo),
-		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE: {
-			agent.PermissionPresetSmart:  mode(contracts.CodewhalePostureAutoReview),
-			agent.PermissionPresetBypass: mode(contracts.CodewhalePostureFullAccess),
-		},
-		// Kimi's Yolo still asks before risky calls, and its Auto decides every
-		// request itself, so Smart selects Yolo and Bypass selects Auto.
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE: {
-			agent.PermissionPresetSmart:  mode(contracts.KimiModeYolo),
-			agent.PermissionPresetBypass: mode(contracts.KimiModeAuto),
-		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE: {
-			agent.PermissionPresetBypass: option(contracts.MiMoOptionPermissionPolicy, contracts.MiMoPermissionPolicyBypass),
-		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_QWEN_CODE: {
-			agent.PermissionPresetSmart:  mode(contracts.QwenModeAuto),
-			agent.PermissionPresetBypass: mode(contracts.QwenModeYolo),
 		},
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI: {
 			agent.PermissionPresetBypass: mode(contracts.OhMyPiApprovalModeYolo),
@@ -85,56 +56,32 @@ func TestPermissionPresets(t *testing.T) {
 			agent.PermissionPresetSmart:  option(contracts.GrokOptionApprovalMode, contracts.GrokApprovalModeAuto),
 			agent.PermissionPresetBypass: option(contracts.GrokOptionApprovalMode, contracts.GrokApprovalModeAlwaysApprove),
 		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_KIRO: {
-			agent.PermissionPresetBypass: option(contracts.KiroOptionPolicyPreset, contracts.KiroPolicyPresetAllowAll),
-		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP: {
-			agent.PermissionPresetBypass: mode(contracts.AmpPermissionModeAllowAll),
-		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE: {
-			agent.PermissionPresetBypass: mode(contracts.ClinePermissionModeAutoApprove),
-		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEBUDDY: {
-			agent.PermissionPresetSmart:  mode(contracts.CodebuddyModeAuto),
-			agent.PermissionPresetBypass: mode(contracts.CodebuddyModeBypassPermissions),
-		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_JUNIE: {
-			agent.PermissionPresetSmart:  option(contracts.JunieConfigBraveMode, contracts.JunieBraveModeAuto),
-			agent.PermissionPresetBypass: option(contracts.JunieConfigBraveMode, contracts.JunieBraveModeOn),
-		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_LETTA: {
-			agent.PermissionPresetBypass: mode(contracts.LettaModeUnrestricted),
-		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC: {
-			agent.PermissionPresetBypass: option(contracts.DiracConfigYolo, "true"),
-		},
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_QODER: {
 			agent.PermissionPresetSmart:  mode(contracts.QoderModeAuto),
 			agent.PermissionPresetBypass: mode(contracts.QoderModeBypassPermissions),
-		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_DROID: {
-			agent.PermissionPresetSmart:  mode(contracts.DroidModeAutoMedium),
-			agent.PermissionPresetBypass: mode(contracts.DroidModeAutoHigh),
-		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE: {
-			agent.PermissionPresetBypass: mode(contracts.CommandCodePermissionModeBypass),
 		},
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS: {
 			agent.PermissionPresetSmart:  option(contracts.DeepseekHarnessOptionPermissions, contracts.DeepseekHarnessPermissionPresetAuto),
 			agent.PermissionPresetBypass: option(contracts.DeepseekHarnessOptionPermissions, contracts.DeepseekHarnessPermissionPresetDangerFullAccess),
 		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI: {
-			agent.PermissionPresetBypass: mode(contracts.GeminiModeYolo),
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE: {
+			agent.PermissionPresetBypass: mode(contracts.CommandCodePermissionModeBypass),
 		},
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE: {
+			// Auto-review is LeapMux's mode for Muse's onRequest approval mode on its :auto-review profile.
+			agent.PermissionPresetSmart:  mode("autoReview"),
 			agent.PermissionPresetBypass: mode(contracts.MuseApprovalModeAllowAll),
 		},
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI: {
 			agent.PermissionPresetSmart:  mode(contracts.AntigravityModeAuto),
 			agent.PermissionPresetBypass: mode(contracts.AntigravityModeBypass),
 		},
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_FAST_AGENT: {
-			agent.PermissionPresetBypass: option(contracts.FastagentOptionBypassPermissions, "true"),
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN: {
+			agent.PermissionPresetSmart:  mode(contracts.DevinModeSmart),
+			agent.PermissionPresetBypass: mode(contracts.DevinModeBypass),
+		},
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES: {
+			agent.PermissionPresetBypass: mode(contracts.HermesPermissionModeYolo),
 		},
 	}
 

@@ -4,7 +4,7 @@ import type { TouchTap } from './browserInputEvents'
 import type { BrowserFrameDelivery, BrowserViewSize } from './browserStream'
 import type { BrowserFrame, BrowserInputEvent } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { BrowserFrameInfo } from '~/stores/browser.store'
-import { createEffect, createRenderEffect, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { BrowserMouseAction } from '~/generated/proto/leapmux/v1/browser_pb'
 import { clamp } from '~/lib/clamp'
 import { createLogger } from '~/lib/logger'
@@ -258,12 +258,12 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
 
   // A touch choice belongs to the activation that produced it, even when
   // the stream skips the inactive state between two activations.
-  createEffect(on([
-    () => props.pickerActivationId,
-    () => props.picking,
-    () => props.active,
-    () => props.inputEnabled,
-  ], () => {
+  // A new stream snapshot can report the same activation after a tap.
+  // Clear the choice only when the active picker actually changes.
+  const activePicker = createMemo(() => props.active && props.inputEnabled && props.picking
+    ? props.pickerActivationId ?? ''
+    : undefined)
+  createEffect(on(activePicker, () => {
     pickerHover = undefined
     setPickTap(undefined)
   }, { defer: true }))

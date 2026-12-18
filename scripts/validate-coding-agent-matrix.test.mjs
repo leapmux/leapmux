@@ -215,11 +215,11 @@ describe('validateCodingAgentMatrix', () => {
     it('describes native Muse child sessions in the provider note', () => {
       const { checklist } = readCodingAgentMatrix()
       const provider = checklist.providerGroups.flat().find(provider => provider.id === 'muse-code')
-      expect(provider.userNote).toContain('Muse Code 1.4.13')
+      expect(provider.userNote).toContain('Muse Code 1.5.0')
       expect(provider.userNote).toContain('its own session')
-      expect(provider.userNote).toContain('four approval modes')
+      expect(provider.userNote).toContain('Auto-review')
       expect(provider.userNote).toContain('allowAll')
-      expect(provider.userNote).toContain('no assisted preset')
+      expect(provider.userNote).toContain('Smart')
     })
 
     it('describes the shared workflow row and native Muse child session', () => {
@@ -232,24 +232,6 @@ describe('validateCodingAgentMatrix', () => {
       expect(cell.detailNote).toContain('childSessionId')
     })
 
-    it('describes the five offered CodeBuddy permission modes', () => {
-      const { checklist } = readCodingAgentMatrix()
-      const cell = checklist.cells.mode['codebuddy-code']
-      expect(cell.userNote).toContain('five')
-      expect(cell.userNote).toContain('Auto')
-      expect(cell.detailNote).toContain('auto')
-      expect(cell.userNote).toContain('does not offer Don\'t Ask')
-    })
-
-    it('distinguishes native CodeBuddy questions from editor requests', () => {
-      const { checklist } = readCodingAgentMatrix()
-      const cell = checklist.cells['editor-requests']['codebuddy-code']
-      expect(cell).toMatchObject({ support: 'agent-limit', audit: 'unsupported' })
-      expect(cell.detailNote).toContain('AskUserQuestion')
-      expect(cell.detailNote).toContain('can_use_tool')
-      expect(cell.detailNote).toContain('updatedInput')
-      expect(cell.detailNote).toContain('independent multiline editor request')
-    })
     const hiddenFeature = {
       id: 'basic-chat',
       label: 'Basic chat',
@@ -551,41 +533,17 @@ describe('validateCodingAgentMatrix', () => {
         .toContain('cell claude-code/text-attachments is agent-limit but its detail note is not longer than its user note')
     })
 
-    it.each(['opencode', 'kilo'])('records native completed compaction support for %s', (provider) => {
-      const { checklist } = readCodingAgentMatrix()
-      expect(checklist.cells['compaction-notice'][provider]).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-        spec: `frontend/tests/e2e/${provider}/compaction-notice.spec.ts`,
-      })
-    })
-
     it.each([
       [
-        'records native Agent Teams support for Cline',
-        'swarm-mode',
-        'cline',
+        'records the Auto review Smart permissions shortcut for DeepSeek Harness',
+        'smart-permissions-shortcut',
+        'deepseek-harness',
         {
           support: 'supported',
           audit: 'source-verified',
           testStatus: 'passed',
           verified: true,
-          spec: 'frontend/tests/e2e/cline/swarm-mode.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records native plan approval support for Reasonix',
-        'plan-approval-banner',
-        'reasonix',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/reasonix/plan-approval-banner.spec.ts',
+          spec: 'frontend/tests/e2e/deepseek-harness/smart-permissions-shortcut.spec.ts',
         },
         [],
       ],
@@ -603,71 +561,6 @@ describe('validateCodingAgentMatrix', () => {
         [],
       ],
       [
-        'records native Kilo Swarm support for Kilo',
-        'swarm-mode',
-        'kilo',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/kilo/swarm-mode.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records native plan usage support for Kilo',
-        'rate-limit-state',
-        'kilo',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/kilo/rate-limit-state.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records the native Smart permissions shortcut for CodeBuddy Code',
-        'smart-permissions-shortcut',
-        'codebuddy-code',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/codebuddy-code/smart-permissions-shortcut.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records the Auto review Smart permissions shortcut for DeepSeek Harness',
-        'smart-permissions-shortcut',
-        'deepseek-harness',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/deepseek-harness/smart-permissions-shortcut.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records the CodeBuddy Code MCP form refusal as an agent limit',
-        'mcp-input-request',
-        'codebuddy-code',
-        {
-          support: 'agent-limit',
-          audit: 'unsupported',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/codebuddy-code/mcp-input-request.spec.ts',
-        },
-        [],
-      ],
-      [
         'records native workflow grouping for Claude Code',
         'workflow-grouping',
         'claude-code',
@@ -681,32 +574,6 @@ describe('validateCodingAgentMatrix', () => {
         [],
       ],
       [
-        'records native workflow grouping for Qwen Code',
-        'workflow-grouping',
-        'qwen-code',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/qwen-code/workflow-grouping.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records the native output style for Qwen Code',
-        'output-style',
-        'qwen-code',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/qwen-code/output-style.spec.ts',
-        },
-        [],
-      ],
-      [
         'records the native restriction on Copilot factories and dynamic workflows',
         'workflow-grouping',
         'github-copilot',
@@ -716,32 +583,6 @@ describe('validateCodingAgentMatrix', () => {
           testStatus: 'passed',
           verified: true,
           spec: 'frontend/tests/e2e/github-copilot/workflow-grouping.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records native account usage and calendar reset dates for Kiro',
-        'rate-limit-state',
-        'kiro',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/kiro/rate-limit-state.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records native Word and Excel attachments for Kiro',
-        'other-binary-attachments',
-        'kiro',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/kiro/other-binary-attachments.spec.ts',
         },
         [],
       ],
@@ -772,97 +613,6 @@ describe('validateCodingAgentMatrix', () => {
         [],
       ],
       [
-        'records native Swarm mode for CodeBuddy Code',
-        'swarm-mode',
-        'codebuddy-code',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/codebuddy-code/swarm-mode.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records native mid-turn steering for Junie',
-        'steer-mid-turn',
-        'junie',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/junie/steer-mid-turn.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records native Operate orchestration for Codewhale',
-        'swarm-mode',
-        'codewhale',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/codewhale/swarm-mode.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records native output file paths for Fast Agent',
-        'output-file-paths',
-        'fast-agent',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/fast-agent/output-file-paths.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records native output file paths for Goose',
-        'output-file-paths',
-        'goose',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/goose/output-file-paths.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records native mid-turn steering for Goose',
-        'steer-mid-turn',
-        'goose',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/goose/steer-mid-turn.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records the headless output style refusal of Factory Droid as an agent limit',
-        'output-style',
-        'factory-droid',
-        {
-          support: 'agent-limit',
-          audit: 'unsupported',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/factory-droid/output-style.spec.ts',
-        },
-        [],
-      ],
-      [
         'records native workflow grouping for ZCode',
         'workflow-grouping',
         'zcode',
@@ -874,19 +624,6 @@ describe('validateCodingAgentMatrix', () => {
           spec: 'frontend/tests/e2e/zcode/workflow-grouping.spec.ts',
         },
         [],
-      ],
-      [
-        'records the native fast-output limitation for CodeBuddy Code',
-        'shell-tool-execution',
-        'codebuddy-code',
-        {
-          support: 'agent-limit',
-          audit: 'covered-negative',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/codebuddy-code/shell-tool-execution.spec.ts',
-        },
-        ['process exit event', 'spool', 'stdout, stderr and exit-status'],
       ],
       [
         'records hosted hook trust and the project MCP trust limitation for ZCode',
@@ -950,32 +687,6 @@ describe('validateCodingAgentMatrix', () => {
           testStatus: 'passed',
           verified: true,
           spec: 'frontend/tests/e2e/zcode/steer-mid-turn.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records plan usage support for Kimi Code',
-        'rate-limit-state',
-        'kimi-code',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/kimi-code/rate-limit-state.spec.ts',
-        },
-        [],
-      ],
-      [
-        'records hosted workspace trust support for Kimi Code',
-        'workspace-trust',
-        'kimi-code',
-        {
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: 'frontend/tests/e2e/kimi-code/workspace-trust.spec.ts',
         },
         [],
       ],
@@ -1149,48 +860,30 @@ describe('validateCodingAgentMatrix', () => {
         expect(cell.detailNote).toContain(fragment)
     })
 
-    it('records native subagent live transcript and send support for OpenCode and Kilo', () => {
+    it.each([
+      'compaction-notice',
+      'subagent-live-transcript',
+      'send-to-a-subagent',
+      'bypass-permissions-shortcut',
+      'interrupt-a-subagent',
+    ])('records native OpenCode support for %s', (feature) => {
       const { checklist } = readCodingAgentMatrix()
-      for (const feature of ['subagent-live-transcript', 'send-to-a-subagent']) {
-        for (const provider of ['opencode', 'kilo']) {
-          expect(checklist.cells[feature][provider]).toMatchObject({
-            support: 'supported',
-            audit: 'source-verified',
-            testStatus: 'passed',
-            verified: true,
-            spec: `frontend/tests/e2e/${provider}/${feature}.spec.ts`,
-          })
-        }
-      }
-    })
-
-    it('records native Bypass permissions support for OpenCode and Kilo', () => {
-      const { checklist } = readCodingAgentMatrix()
-      for (const provider of ['opencode', 'kilo']) {
-        expect(checklist.cells['bypass-permissions-shortcut'][provider]).toMatchObject({
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: `frontend/tests/e2e/${provider}/bypass-permissions-shortcut.spec.ts`,
-        })
-      }
-    })
-
-    it('records native subagent interrupt support for OpenCode and Kilo', () => {
-      const { checklist } = readCodingAgentMatrix()
-      for (const provider of ['opencode', 'kilo']) {
-        expect(checklist.cells['interrupt-a-subagent'][provider]).toMatchObject({
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: `frontend/tests/e2e/${provider}/interrupt-a-subagent.spec.ts`,
-        })
-      }
+      expect(checklist.cells[feature].opencode).toMatchObject({
+        support: 'supported',
+        audit: 'source-verified',
+        testStatus: 'passed',
+        verified: true,
+        spec: `frontend/tests/e2e/opencode/${feature}.spec.ts`,
+      })
     })
 
     it.each([
+      [
+        'deepseek-harness',
+        'agent-limit',
+        'gateway/input-invalid',
+        'unsupported',
+      ],
       [
         'claude-code',
         'agent-limit',
@@ -1204,34 +897,16 @@ describe('validateCodingAgentMatrix', () => {
         'source-verified',
       ],
       [
-        'cursor',
-        'agent-limit',
-        'audit-8D7OZV',
-        'unsupported',
-      ],
-      [
         'github-copilot',
         'agent-limit',
         'copilot-audit-1.log',
         'unsupported',
       ],
       [
-        'kilo',
-        'supported',
-        'capabilities.input.audio',
-        'source-verified',
-      ],
-      [
         'opencode',
-        'agent-limit',
-        'attachmentContent',
-        'refusal-covered',
-      ],
-      [
-        'goose',
-        'agent-limit',
-        'convert_acp_prompt_to_message',
-        'unsupported',
+        'supported',
+        'Mime.audioVideo',
+        'source-verified',
       ],
       [
         'pi',
@@ -1240,40 +915,10 @@ describe('validateCodingAgentMatrix', () => {
         'unsupported',
       ],
       [
-        'reasonix',
-        'agent-limit',
-        'promptText',
-        'unsupported',
-      ],
-      [
         'zcode',
         'agent-limit',
         'zcode-PbCD0M',
         'unsupported',
-      ],
-      [
-        'codewhale',
-        'agent-limit',
-        'magic-format',
-        'unsupported',
-      ],
-      [
-        'kimi-code',
-        'agent-limit',
-        'ReadMediaFile',
-        'unsupported',
-      ],
-      [
-        'mimo-code',
-        'supported',
-        'capabilities.input.audio',
-        'source-verified',
-      ],
-      [
-        'qwen-code',
-        'supported',
-        'run-rUPUPT',
-        'source-verified',
       ],
       [
         'oh-my-pi',
@@ -1288,82 +933,16 @@ describe('validateCodingAgentMatrix', () => {
         'unsupported',
       ],
       [
-        'kiro',
-        'agent-limit',
-        'audit-8D7OZV',
-        'unsupported',
-      ],
-      [
-        'amp',
-        'agent-limit',
-        'message.content.1',
-        'unsupported',
-      ],
-      [
-        'cline',
-        'agent-limit',
-        'Cannot read binary file into context',
-        'unsupported',
-      ],
-      [
-        'codebuddy-code',
-        'supported',
-        'file.file_data',
-        'source-verified',
-      ],
-      [
-        'junie',
-        'agent-limit',
-        'audit-8D7OZV',
-        'unsupported',
-      ],
-      [
-        'letta-code',
-        'agent-limit',
-        'letta-lR905P',
-        'unsupported',
-      ],
-      [
-        'dirac',
-        'agent-limit',
-        'audit-l1x00T',
-        'unsupported',
-      ],
-      [
         'qoder-cli',
         'agent-limit',
         'stream-aHFbCW',
         'unsupported',
       ],
       [
-        'factory-droid',
-        'agent-limit',
-        'params.files.0',
-        'unsupported',
-      ],
-      [
-        'fast-agent',
-        'supported',
-        '/model switch',
-        'source-verified',
-      ],
-      [
         'command-code',
         'agent-limit',
         '-32602',
         'unsupported',
-      ],
-      [
-        'deepseek-harness',
-        'agent-limit',
-        'gateway/input-invalid',
-        'unsupported',
-      ],
-      [
-        'gemini-cli',
-        'supported',
-        'audit-zeZZxP',
-        'source-verified',
       ],
       [
         'muse-code',
@@ -1393,7 +972,7 @@ describe('validateCodingAgentMatrix', () => {
       expect(features.features.find(feature => feature.id === 'other-binary-attachments')?.description)
         .toContain('other than an image, PDF or audio recording')
       const providerIDs = checklist.providerGroups.flat().map(provider => provider.id)
-      expect(Object.keys(checklist.cells['audio-attachments'] ?? {})).toEqual(providerIDs)
+      expect(Object.keys(checklist.cells['audio-attachments'] ?? {}).sort()).toEqual(providerIDs.sort())
       expect(features.features.filter(feature => feature.group === 'attachments').map(feature => feature.id))
         .toEqual([
           'text-attachments',
@@ -1402,6 +981,87 @@ describe('validateCodingAgentMatrix', () => {
           'audio-attachments',
           'other-binary-attachments',
         ])
+    })
+
+    it('publishes the secret request row with a passing spec and a verdict for every provider', () => {
+      const { checklist, features } = readCodingAgentMatrix()
+      expect(features.features.find(feature => feature.id === 'secret-requests')).toMatchObject({
+        label: 'Secret requests',
+        showInMatrix: true,
+        group: 'conversation',
+      })
+      const row = checklist.cells['secret-requests'] ?? {}
+      const providerIDs = checklist.providerGroups.flat().map(provider => provider.id)
+      expect(Object.keys(row).sort()).toEqual([...providerIDs].sort())
+      for (const [provider, cell] of Object.entries(row)) {
+        expect(cell).toMatchObject({
+          verified: true,
+          testStatus: 'passed',
+          spec: `frontend/tests/e2e/${provider}/secret-requests.spec.ts`,
+        })
+      }
+      const withSupport = support => providerIDs.filter(provider => row[provider]?.support === support)
+      expect(withSupport('supported').sort()).toEqual([
+        'github-copilot',
+        'hermes',
+        'oh-my-pi',
+        'opencode',
+      ])
+      expect(withSupport('leapmux-limit')).toEqual([])
+      // OpenCode asks for a secret through its experimental request_secret tool, whose env_secrets flag LeapMux turns on.
+      expect(row.opencode.detailNote).toContain('env_secrets')
+      expect(row.opencode.detailNote).toContain('PUT /api/experimental/secret')
+      // Copilot keeps the write-only mark of an MCP form field, so LeapMux masks it.
+      expect(row['github-copilot'].detailNote).toContain('writeOnly')
+    })
+
+    it.each([
+      // OpenCode 2.5.1 publishes each MCP elicitation as a native form.
+      [
+        'mcp-input-request',
+        'supported',
+        'source-verified',
+        'mcp-elicitation',
+      ],
+      // OpenCode 2.5.1 sends a video file to a Gemini model with video input, and drops any other binary file.
+      [
+        'other-binary-attachments',
+        'supported',
+        'source-verified',
+        'video/mp4',
+      ],
+      // LeapMux runs the built-in /goal command and reads the opencode.goal RPC.
+      [
+        'session-goal-set-and-clear',
+        'supported',
+        'source-verified',
+        'opencode.goal',
+      ],
+      [
+        'session-goal-pause-and-resume',
+        'supported',
+        'source-verified',
+        'opencode.goal',
+      ],
+      // LeapMux reads the windows of an OpenCode Go plan from an experimental route.
+      [
+        'rate-limit-state',
+        'supported',
+        'source-verified',
+        '/api/experimental/usage/limits',
+      ],
+    ])('records the OpenCode 2.5.1 verdict of %s', (feature, support, audit, evidence) => {
+      const { checklist } = readCodingAgentMatrix()
+      const cell = checklist.cells[feature].opencode
+      expect(cell).toMatchObject({
+        support,
+        audit,
+        verified: true,
+        testStatus: 'passed',
+        spec: `frontend/tests/e2e/opencode/${feature}.spec.ts`,
+      })
+      expect(cell.detailNote).toContain('OpenCode 2.5.1')
+      expect(cell.detailNote).toContain(evidence)
     })
 
     it('records the native Codex refusal of non-audio binary input', () => {
@@ -1420,20 +1080,6 @@ describe('validateCodingAgentMatrix', () => {
       expect(cell.userNote).not.toContain('LeapMux does not send it yet')
     })
 
-    it('records an independent native Gemini video attachment proof', () => {
-      const { checklist } = readCodingAgentMatrix()
-      const cell = checklist.cells['other-binary-attachments']['gemini-cli']
-      expect(cell).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        verified: true,
-        testStatus: 'passed',
-      })
-      expect(cell.detailNote).toContain('MP4')
-      expect(cell.detailNote).toContain('0.65.0')
-      expect(cell.userNote).toContain('video')
-    })
-
     it('records native subagent send and interrupt support for GitHub Copilot', () => {
       const { checklist } = readCodingAgentMatrix()
       for (const feature of ['send-to-a-subagent', 'interrupt-a-subagent']) {
@@ -1450,27 +1096,6 @@ describe('validateCodingAgentMatrix', () => {
     it('records the audited support totals and the native question and compaction corrections', () => {
       const { features, checklist, providerContract } = readCodingAgentMatrix()
       expect(validateCodingAgentMatrix(features, checklist, providerContract)).toEqual([])
-      expect(checklist.cells['extended-thinking'].cline).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-        spec: 'frontend/tests/e2e/cline/extended-thinking.spec.ts',
-      })
-      expect(checklist.cells['extended-thinking']['codebuddy-code']).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-        spec: 'frontend/tests/e2e/codebuddy-code/extended-thinking.spec.ts',
-      })
-      expect(checklist.cells['output-style']['codebuddy-code']).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-        spec: 'frontend/tests/e2e/codebuddy-code/output-style.spec.ts',
-      })
       // agy 1.5.5 added the /swarm skill command, so the Antigravity cell is a LeapMux limit, not an agent limit.
       expect(checklist.cells['swarm-mode']['antigravity-cli']).toMatchObject({
         support: 'leapmux-limit',
@@ -1486,21 +1111,45 @@ describe('validateCodingAgentMatrix', () => {
         verified: true,
         spec: 'frontend/tests/e2e/antigravity-cli/smart-permissions-shortcut.spec.ts',
       })
+      // Grok Build 2.0.15 gives only its model the path of a long command's full output, and it cannot clear a goal.
+      for (const feature of ['output-file-paths', 'session-goal-set-and-clear']) {
+        expect(checklist.cells[feature]['grok-build']).toMatchObject({
+          support: 'agent-limit',
+          audit: 'refusal-covered',
+          testStatus: 'passed',
+          verified: true,
+          spec: `frontend/tests/e2e/grok-build/${feature}.spec.ts`,
+        })
+      }
       const counts = { 'supported': 0, 'agent-limit': 0, 'leapmux-limit': 0 }
       for (const row of Object.values(checklist.cells)) {
         for (const cell of Object.values(row))
           counts[cell.support] += 1
       }
       // A deliberate change of a verdict changes these numbers. Update them with the checklist.
-      expect(counts).toEqual({ 'supported': 1259, 'agent-limit': 447, 'leapmux-limit': 30 })
+      expect(checklist.providerGroups.flat().map(provider => provider.id).sort()).toEqual([
+        'antigravity-cli',
+        'claude-code',
+        'codex',
+        'command-code',
+        'deepseek-harness',
+        'devin',
+        'github-copilot',
+        'grok-build',
+        'hermes',
+        'muse-code',
+        'oh-my-pi',
+        'opencode',
+        'pi',
+        'qoder-cli',
+        'zcode',
+      ])
+      expect(counts).toEqual({ 'supported': 670, 'agent-limit': 167, 'leapmux-limit': 18 })
       const supportedDirectoryProviders = [
         'antigravity-cli',
         'claude-code',
         'codex',
-        'gemini-cli',
-        'junie',
-        'qwen-code',
-        'reasonix',
+        'devin',
       ]
       for (const provider of supportedDirectoryProviders) {
         expect(checklist.cells['agent-directories'][provider]).toMatchObject({
@@ -1512,13 +1161,9 @@ describe('validateCodingAgentMatrix', () => {
         })
       }
       const leapmuxLimitDirectoryProviders = [
-        'codebuddy-code',
-        'codewhale',
         'command-code',
         'deepseek-harness',
         'github-copilot',
-        'kimi-code',
-        'mimo-code',
         'muse-code',
         'oh-my-pi',
         'opencode',
@@ -1545,13 +1190,8 @@ describe('validateCodingAgentMatrix', () => {
         'claude-code',
         'codex',
         'opencode',
-        'kilo',
         'pi',
         'oh-my-pi',
-        'kiro',
-        'junie',
-        'dirac',
-        'factory-droid',
       ]) {
         expect(checklist.cells['session-fork'][provider]).toMatchObject({
           support: 'supported',
@@ -1559,77 +1199,6 @@ describe('validateCodingAgentMatrix', () => {
           testStatus: 'passed',
           verified: true,
           spec: `frontend/tests/e2e/${provider}/session-fork.spec.ts`,
-        })
-      }
-      expect(checklist.cells['subagent-live-transcript'].goose).toMatchObject({
-        support: 'agent-limit',
-        audit: 'unsupported',
-        testStatus: 'passed',
-        verified: true,
-        spec: 'frontend/tests/e2e/goose/subagent-live-transcript.spec.ts',
-      })
-      expect(checklist.cells['interrupt-a-subagent'].codewhale).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-      })
-      expect(checklist.cells['agent-questions']['codebuddy-code']).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-        spec: 'frontend/tests/e2e/codebuddy-code/agent-questions.spec.ts',
-      })
-      expect(checklist.cells['rate-limit-state']['letta-code']).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-        spec: 'frontend/tests/e2e/letta-code/rate-limit-state.spec.ts',
-      })
-      expect(checklist.cells['reasoning-effort']['letta-code']).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-        spec: 'frontend/tests/e2e/letta-code/reasoning-effort.spec.ts',
-      })
-      expect(checklist.cells['compaction-notice'].reasonix).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-        spec: 'frontend/tests/e2e/reasonix/compaction-notice.spec.ts',
-      })
-      expect(checklist.cells['bypass-permissions-shortcut']['fast-agent']).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-        spec: 'frontend/tests/e2e/fast-agent/bypass-permissions-shortcut.spec.ts',
-      })
-      expect(checklist.cells['bypass-permissions-shortcut'].dirac).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-        spec: 'frontend/tests/e2e/dirac/bypass-permissions-shortcut.spec.ts',
-      })
-      expect(checklist.cells['fast-mode'].amp).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-        spec: 'frontend/tests/e2e/amp/fast-mode.spec.ts',
-      })
-      for (const feature of ['extended-thinking', 'fast-mode']) {
-        expect(checklist.cells[feature].cursor).toMatchObject({
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: `frontend/tests/e2e/cursor/${feature}.spec.ts`,
         })
       }
       for (const feature of [
@@ -1648,65 +1217,36 @@ describe('validateCodingAgentMatrix', () => {
           spec: `frontend/tests/e2e/oh-my-pi/${feature}.spec.ts`,
         })
       }
-      for (const feature of ['smart-permissions-shortcut', 'bypass-permissions-shortcut']) {
-        expect(checklist.cells[feature].junie).toMatchObject({
-          support: 'supported',
-          audit: 'source-verified',
-          testStatus: 'passed',
-          verified: true,
-          spec: `frontend/tests/e2e/junie/${feature}.spec.ts`,
-        })
-      }
-      for (const feature of ['session-goal-set-and-clear', 'session-goal-pause-and-resume'])
-        expect(checklist.cells[feature]['codebuddy-code']).toMatchObject({ support: 'agent-limit', audit: 'unsupported', testStatus: 'passed' })
-      expect(checklist.cells['images-in-tool-results'].cline).toMatchObject({ support: 'supported', audit: 'covered', testStatus: 'passed' })
-      for (const provider of ['qwen-code', 'grok-build', 'kiro'])
-        expect(checklist.cells['compaction-notice'][provider].support).toBe('supported')
-      expect(checklist.cells['agent-questions'].reasonix.support).toBe('supported')
-      for (const provider of ['letta-code', 'amp', 'command-code'])
-        expect(checklist.cells['code-execution'][provider].support).toBe('supported')
-      expect(checklist.cells['model-context-on-resume'].dirac.support).toBe('supported')
+      expect(checklist.cells['compaction-notice']['grok-build'].support).toBe('supported')
+      expect(checklist.cells['code-execution']['command-code'].support).toBe('supported')
       expect(checklist.cells['smart-permissions-shortcut'].codex.support).toBe('supported')
       expect(checklist.cells['extended-thinking']['claude-code']).toMatchObject({ support: 'agent-limit', audit: 'unsupported', testStatus: 'passed' })
       expect(checklist.supportStates).toEqual(SUPPORT_STATES)
     })
 
-    it('records the complete Reasonix 2.x audit and its native limits', () => {
+    it('records the complete Devin audit and its native limits', () => {
       const { checklist } = readCodingAgentMatrix()
-      const cells = Object.entries(checklist.cells).map(([feature, row]) => [feature, row.reasonix])
-      expect(cells).toHaveLength(56)
+      const cells = Object.entries(checklist.cells).map(([feature, row]) => [feature, row.devin])
+      expect(cells).toHaveLength(57)
       for (const [feature, cell] of cells) {
-        expect(cell).toMatchObject({ verified: true, testStatus: 'passed', spec: `frontend/tests/e2e/reasonix/${feature}.spec.ts` })
-        expect(cell.detailNote).toMatch(/Reasonix v2\.\d+\.\d+/i)
+        expect(cell).toMatchObject({ verified: true, testStatus: 'passed', spec: `frontend/tests/e2e/devin/${feature}.spec.ts` })
+        expect(cell.detailNote).toMatch(/Devin CLI \d+\.\d+\.\d+/)
       }
-      for (const feature of [
-        'image-attachments',
-        'pdf-attachments',
-        'other-binary-attachments',
-        'images-in-tool-results',
-        'session-goal-pause-and-resume',
-        'code-execution',
-        'output-file-paths',
-      ])
-        expect(checklist.cells[feature].reasonix).toMatchObject({ support: 'supported', audit: 'source-verified' })
-      expect(cells.filter(([, cell]) => cell.support === 'supported')).toHaveLength(42)
       expect(cells.filter(([, cell]) => cell.support === 'leapmux-limit')).toEqual([])
       expect(cells.filter(([, cell]) => cell.support === 'agent-limit').map(([feature]) => feature).sort()).toEqual([
         'audio-attachments',
-        'manual-compaction',
-        'session-fork',
-        'rate-limit-state',
-        'subagent-live-transcript',
-        'send-to-a-subagent',
-        'interrupt-a-subagent',
-        'workflow-grouping',
         'editor-requests',
-        'workspace-trust',
-        'swarm-mode',
         'extended-thinking',
-        'fast-mode',
+        'other-binary-attachments',
         'output-style',
-      ].sort())
+        'secret-requests',
+        'send-to-a-subagent',
+        'swarm-mode',
+        'workspace-trust',
+      ])
+      // Devin runs the hooks of a project without a question, and a hidden cell cannot tell a reader so.
+      const devin = checklist.providerGroups.flat().find(provider => provider.id === 'devin')
+      expect(devin?.userNote).toContain('Open only a project that you trust')
     })
   })
 
@@ -1906,6 +1446,7 @@ describe('validateCodingAgentMatrix', () => {
       ['conversation', 'thinking-in-the-transcript'],
       ['conversation', 'steer-mid-turn'],
       ['conversation', 'agent-questions'],
+      ['conversation', 'secret-requests'],
       ['context', 'context-usage'],
       ['context', 'compaction-notice'],
       ['context', 'manual-compaction'],

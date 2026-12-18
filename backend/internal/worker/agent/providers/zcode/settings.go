@@ -62,8 +62,8 @@ const ModeLabel = "Mode"
 // keeps the native mode, and any other mode replaces the native mode and turns the
 // flag off. EnterPlanMode and ExitPlanMode change the flag alone.
 //
-// LeapMux's permission-mode axis carries plan mode as its `plan` value, as Kimi Code
-// does: the plan toggle and the plan approval read one axis for every provider. So
+// LeapMux's permission-mode axis carries plan mode as its `plan` value.
+// The plan toggle and the plan approval read one axis for every provider. So
 // `plan` means "the flag is on", and every other value means "the flag is off, in
 // this native mode".
 
@@ -1521,7 +1521,7 @@ func (a *Agent) settleZCodeSettingsSnapshot(identity zcodeSettingsRequestIdentit
 	if observed {
 		runtime = &snapshot.Runtime
 	}
-	if !a.zcodeReadObservationCurrentLocked(&identity.observation, runtime) || (runtime != nil && runtime.eventSeqKnown && runtime.EventSeq < a.lastSeq) {
+	if !a.zcodeReadObservationCurrentLocked(&identity.observation, runtime) || (runtime != nil && runtime.predates(a.lastSeq)) {
 		a.Mu.Unlock()
 		return zcodeStateSnapshot{}, false, nil
 	}

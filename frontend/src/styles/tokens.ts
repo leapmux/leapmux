@@ -194,12 +194,12 @@ export const scrollbarThumbHover = {
 // (`(24px - 16px) / 2 = 4px`), locking both icons onto the same center line at
 // every root font size.
 //
-// Scrollable sidebar panes publish their live vertical scrollbar width in
-// `--sidebar-scrollbar-width` (0px when idle or on overlay scrollbars, 8px when
-// a classic styled scrollbar is visible). Subtracting it from `var(--space-2)`
-// keeps scrolling rows aligned on the same 20px center line without overlapping
-// the 8px scrollbar track.
+// The scrollbar, the row inset and the space inside the row share the
+// same 8px. A classic scrollbar can consume the entire inset as well as
+// the padding. Keep the button inside the scrollport even for wider bars.
 export const SIDEBAR_SCROLLBAR_WIDTH_VAR = '--sidebar-scrollbar-width'
-export const sidebarActionRight = `max(0px, calc(var(--space-2) - var(--overlay-inset) - var(${SIDEBAR_SCROLLBAR_WIDTH_VAR}, 0px)))`
+const sidebarRightSpace = `max(0px, calc(var(--space-2) - var(${SIDEBAR_SCROLLBAR_WIDTH_VAR}, 0px)))`
+export const sidebarRowRightInset = `min(var(--overlay-inset), ${sidebarRightSpace})`
+export const sidebarActionRight = `max(0px, calc(${sidebarRightSpace} - var(--overlay-inset)))`
 export const sidebarHeaderChevronSizePx = iconSize.md
 export const sidebarHeaderPaddingRight = `calc(var(--space-2) + (${iconSize.container.md} - ${sidebarHeaderChevronSizePx}px) / 2)`

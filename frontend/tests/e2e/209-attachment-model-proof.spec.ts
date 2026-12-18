@@ -17,9 +17,7 @@ function scriptedStatus(body: unknown, protocol: MockModelProtocol = 'openai-cha
     requests: [
       {
         protocol,
-        path: protocol === 'aws-event-stream'
-          ? '/'
-          : '/v1/chat/completions',
+        path: '/v1/chat/completions',
         stepIndex: 0,
         body,
       },
@@ -412,31 +410,6 @@ test.describe('expectNativeAttachmentProof', () => {
         ],
       })
       await expect(expectNativeAttachmentProof(probe, status, 'pdf', source, { protocol: 'openai-chat-completions' })).rejects.toThrow('has 8 bytes with SHA-256')
-    })
-  })
-
-  test('accepts full PDF bytes in Kiro native user documents', async ({ page }) => {
-    await withProbePage(page, async (probe) => {
-      const source = writeAttachmentFixture('pdf')
-      const body = {
-        conversationState: {
-          currentMessage: {
-            userInputMessage: {
-              content: 'Inspect the attached file.',
-              documents: [
-                {
-                  name: 'doc',
-                  format: 'pdf',
-                  source: {
-                    bytes: readFileSync(source).toString('base64'),
-                  },
-                },
-              ],
-            },
-          },
-        },
-      }
-      await expectNativeAttachmentProof(probe, scriptedStatus(body, 'aws-event-stream'), 'pdf', source, { protocol: 'aws-event-stream' })
     })
   })
 

@@ -169,7 +169,7 @@ func TestNativeControlAnswerRestoresTheExactJSONRPCID(t *testing.T) {
 			t.Parallel()
 			key := "jsonrpc:" + id
 			requestPayload := `{"jsonrpc":"2.0","id":` + id + `,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"call-1","title":"Run"},"options":[{"optionId":"once","kind":"allow_once"}]}}`
-			_, dispatcher, delivered := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE, key, requestPayload)
+			_, dispatcher, delivered := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN, key, requestPayload)
 			response, errs := answerControl(t, dispatcher, &leapmuxv1.AnswerControlRequest{
 				AgentId: "agent-1", RequestId: key, ClaimToken: "claim-1",
 				NativeResponse: &leapmuxv1.NativeControlAnswer{Content: agent.JSONRPCResult(key, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": "once"}})},

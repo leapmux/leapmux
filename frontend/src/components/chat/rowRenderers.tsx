@@ -1,10 +1,8 @@
 import type { JSX } from 'solid-js'
-import type { AssistantTextSegment } from './model/assistantText'
 import type { ChatRow } from './model/row'
 import type { RowRenderContext } from './renderContext'
 import type { ChatRowExtraction } from './rowExtraction'
 import CircleExclamationPoint from 'lucide-solid/icons/circle-exclamation-point'
-import { createMemo, For } from 'solid-js'
 import { ArtifactInline } from '~/components/artifacts/ArtifactInline'
 import { assertNever } from '~/lib/assertNever'
 import { completionMarker } from './assembledMessage'
@@ -20,52 +18,13 @@ import { rowDrawsResult } from './model/derivations'
 import { toolCallStatusOutcome } from './model/toolCallStatus'
 import { flattenNotificationEntries } from './notificationEntries'
 import { renderNotificationBlocks } from './notificationRenderers'
-import { overlayRenderContext, withBlockKeyScope } from './renderContext'
+import { overlayRenderContext } from './renderContext'
 import { ResultDivider } from './resultDividerRenderers'
-import { SteerNoteMarker } from './results/SteerNoteMarker'
 import { ToolMessage } from './results/ToolMessage'
 import { toolOutcomeLabel } from './results/toolOutcomeLabel'
 import { ToolStatusHeader } from './results/ToolStatusHeader'
 import { toolOutcomeNote } from './toolOutcome'
 import { MarkdownPlanLayout } from './widgets/MarkdownPlanLayout'
-
-/** Draw one assistant text that its provider split into segments. */
-function AssistantSegments(props: { segments: readonly AssistantTextSegment[], context?: RowRenderContext }) {
-  const parts = createMemo(() => {
-    let nextPart = 0
-    return props.segments.map(segment => segment.kind === 'text'
-      ? nextPart++
-      : undefined)
-  })
-  return (
-    <For each={props.segments}>
-      {(segment, index) => {
-        if (segment.kind === 'text') {
-          if (segment.text === '')
-            return undefined
-          // Keep segment 0 unprefixed so a mid-turn steer note splitting plain assistant
-          // text into segments preserves stored Mermaid/Carousel UI state for the prefix.
-          const segmentContext = createMemo(() => {
-            const idx = index()
-            return overlayRenderContext(idx === 0
-              ? props.context
-              : withBlockKeyScope(props.context, `seg:${idx}:`), {
-              artifactBlocks: props.context?.artifact !== undefined,
-              artifactPart: parts()[idx] ?? 0,
-            })
-          })
-          return (
-            <MarkdownText
-              text={segment.text}
-              context={segmentContext()}
-            />
-          )
-        }
-        return <SteerNoteMarker steerId={segment.steerId} note={segment.note} />
-      }}
-    </For>
-  )
-}
 
 /**
  * Draw one row from the shared model.
@@ -106,22 +65,12 @@ export function renderRowContent(
         />
       )
     case 'assistant-text':
-      if (row.segments !== undefined) {
-        return (
-          <AssistantSegments
-            segments={row.segments}
-            {...(context !== undefined
-              ? { context }
-              : {})}
-          />
-        )
-      }
       return (
         <MarkdownText
           text={row.text}
           {...(context !== undefined
             ? {
-                context: overlayRenderContext(context, { artifactBlocks: context.artifact !== undefined, artifactPart: 0 }),
+                context: overlayRenderContext(context, { artifactBlocks: context.artifact !== undefined }),
               }
             : {})}
         />

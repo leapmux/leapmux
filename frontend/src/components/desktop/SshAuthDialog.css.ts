@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { clippedText, controlReset } from '~/styles/shared.css'
+import { clippedText } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 export const dialog = style({
@@ -91,45 +91,6 @@ export const fieldLabel = style({
   color: 'var(--foreground)',
   wordBreak: 'break-word',
 })
-
-export const secretInputRow = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-})
-
-export const secretInput = style({
-  flex: 1,
-  minWidth: 0,
-  margin: 0,
-})
-
-export const revealButton = style([
-  controlReset,
-  {
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '2.25rem',
-    height: '2.25rem',
-    flexShrink: 0,
-    borderRadius: 'var(--radius-medium)',
-    border: '1px solid var(--border)',
-    backgroundColor: 'var(--card)',
-    color: 'var(--muted-foreground)',
-    cursor: 'pointer',
-    selectors: {
-      '&:hover:not(:disabled)': {
-        color: 'var(--foreground)',
-        borderColor: 'var(--muted-foreground)',
-      },
-      '&:disabled': {
-        opacity: 0.6,
-        cursor: 'default',
-      },
-    },
-  },
-])
 
 export const helperNote = style({
   margin: 0,

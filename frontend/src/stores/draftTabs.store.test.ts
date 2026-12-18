@@ -42,6 +42,32 @@ describe('draftTabs', () => {
     expect(drafts.selected('a')?.forms.agent.prompt).toBe('older')
   })
 
+  it('shows a remaining draft when the selected real tab was the last one of the tile', () => {
+    const drafts = createDraftTabStore()
+    const tab = {
+      id: 'x',
+      type: TabType.TERMINAL as const,
+      workspaceId: 'ws',
+      workerId: 'host',
+    }
+    const seed = { workspaceId: 'ws', tileId: 'a' }
+    const draft = drafts.openDraft(seed, [tab], 'x')
+    drafts.edit(draft.id, { prompt: 'kept' })
+    drafts.selectReal('a')
+    expect(drafts.displayedItem('a', tab, [tab])).toEqual({ kind: 'crdt', tab })
+    // The other tabs of the tile stay, and the tile has no active tab for a moment.
+    expect(drafts.displayedItem('a', undefined, [tab])).toBeUndefined()
+
+    const shown = drafts.displayedItem('a', undefined, [])
+    expect(shown?.kind === 'draft' && shown.draft.forms.agent.prompt).toBe('kept')
+  })
+
+  it('shows nothing in an empty tile whose only draft is implicit', () => {
+    const drafts = createDraftTabStore()
+    drafts.empty({ workspaceId: 'ws', tileId: 'a' })
+    expect(drafts.displayedItem('a', undefined, [])).toBeUndefined()
+  })
+
   it('opens after an early canonical publication and preserves the in-flight gap', () => {
     const drafts = createDraftTabStore()
     const [left, published, right] = ['x', 'y', 'z'].map(id => ({

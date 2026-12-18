@@ -196,11 +196,11 @@ describe('resolveControlResponseSummary', () => {
   // The label belongs to the agent's provider: two providers can spell one mode value
   // and word it apart, so a label of another provider must not name it.
   it('names the mode of a plan approval by the label that the provider\'s settings state', () => {
-    updateSettingsLabelCache(AgentProvider.DROID, [
+    updateSettingsLabelCache(AgentProvider.DEVIN, [
       create(AvailableOptionGroupSchema, {
         id: 'permissionMode',
         options: [
-          { id: 'auto-medium', name: 'Auto (Medium)' },
+          { id: 'accept-edits', name: 'Accept Edits' },
         ],
       }),
     ])
@@ -209,13 +209,13 @@ describe('resolveControlResponseSummary', () => {
       decision: create(ControlDecisionSchema, {
         kind: {
           case: 'plan',
-          value: { approve: true, permissionMode: 'auto-medium' },
+          value: { approve: true, permissionMode: 'accept-edits' },
         },
       }),
     })
-    expect(resolveControlResponseSummary(approval, AgentProvider.DROID)).toEqual({ kind: 'label', text: 'Approve (Auto (Medium))' })
-    expect(resolveControlResponseSummary(approval, AgentProvider.CLINE)).toEqual({ kind: 'label', text: 'Approve (auto-medium)' })
-    expect(resolveControlResponseSummary(approval, undefined)).toEqual({ kind: 'label', text: 'Approve (auto-medium)' })
+    expect(resolveControlResponseSummary(approval, AgentProvider.DEVIN)).toEqual({ kind: 'label', text: 'Approve (Accept Edits)' })
+    expect(resolveControlResponseSummary(approval, AgentProvider.GROK_BUILD)).toEqual({ kind: 'label', text: 'Approve (accept-edits)' })
+    expect(resolveControlResponseSummary(approval, undefined)).toEqual({ kind: 'label', text: 'Approve (accept-edits)' })
   })
 
   it('reads the words of the prompt and the decision', () => {

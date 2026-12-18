@@ -15,8 +15,9 @@ import { GROK_AGENT, nativeContext } from './scenarios'
 
 grokTest.describe('Grok Build settings, folder trust and MCP forms', () => {
   // A repository that holds its own MCP server is one Grok asks about before it
-  // loads anything from it. Trusting it loads the server, and the server's form
-  // then round-trips through Grok's own elicitation request.
+  // loads anything from it. Trusting it reopens the session, which loads the
+  // server, and the server's form then round-trips through Grok's own
+  // elicitation request.
   grokTest('trusts a repository, loads its MCP server and answers the server\'s form', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
     const repository = newProviderWorkingDir(GROK_AGENT, 'grok-trust-')
     const name = 'grok-e2e'
@@ -38,7 +39,8 @@ grokTest.describe('Grok Build settings, folder trust and MCP forms', () => {
     await answerControl(page, 'allow')
     await expectNoControlBanner(page)
     await expect(messageBubbles(page).filter({ hasText: 'Trust this workspace' }).first()).toBeVisible()
-    // Grok loads the trusted server in place; its tool exists once Grok lists it.
+    // The agent reopens the session after the trust, and the reopened session loads the trusted server; its tool
+    // exists once Grok lists it.
     await expect.poll(() => existsSync(server.ready)).toBe(true)
 
     const callId = 'grok-mcp'

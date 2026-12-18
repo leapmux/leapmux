@@ -100,11 +100,11 @@ describe('steerQueuedInput', () => {
 })
 
 describe('QUEUED_INPUT_ROW_TESTID', () => {
-  it('matches only the row when its sender and preview share the queued input prefix', () => {
+  it('matches only the row and excludes its sender and preview', () => {
     document.body.innerHTML = `
       <div data-testid="queued-input-abc123" data-input-state="1">
-        <span data-testid="queued-input-sender-abc123">Alice</span>
-        <span data-testid="queued-input-preview-abc123">Queued message</span>
+        <span data-testid="queue-sender-abc123">Alice</span>
+        <span data-testid="queue-preview-abc123">Queued message</span>
       </div>`
     const matches = Array.from(document.querySelectorAll('[data-testid]'))
       .filter(element => QUEUED_INPUT_ROW_TESTID.test(element.getAttribute('data-testid')!))
@@ -123,6 +123,7 @@ describe('QUEUED_INPUT_ROW_TESTID', () => {
 
   it('requires the dash that ends the row prefix', () => {
     expect(QUEUED_INPUT_ROW_TESTID.test('queued-input')).toBe(false)
+    expect(QUEUED_INPUT_ROW_TESTID.test('queued-input-')).toBe(false)
     expect(QUEUED_INPUT_ROW_TESTID.test('queued-inputs-abc123')).toBe(false)
   })
 })

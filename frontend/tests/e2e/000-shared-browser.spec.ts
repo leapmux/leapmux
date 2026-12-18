@@ -33,5 +33,17 @@ test.describe('shared browser lifecycle', () => {
     const response = await page.goto(`${leapmuxServer.hubUrl}/leaked-route`)
     expect(response).not.toBeNull()
     expect(await storageKeys(page)).not.toContain('leapmux:e2e:leaked')
+    await openAppAs(page, leapmuxServer.adminToken)
+  })
+})
+
+test.describe('isolated browser lifecycle', () => {
+  test.use({ hasTouch: true })
+
+  test('leaves no live shared client that can acknowledge the isolated page’s notifications', async ({ page, sharedPageState }) => {
+    const shared = await sharedPageState()
+    expect(shared.page).not.toBe(page)
+    expect(shared.page.url()).toBe('about:blank')
+    expect(shared.context.pages()).toEqual([shared.page])
   })
 })

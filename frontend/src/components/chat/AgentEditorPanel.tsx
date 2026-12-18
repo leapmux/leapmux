@@ -70,6 +70,8 @@ import {
   optionGroup,
   selectedModelContextWindow,
 } from './settingsGroups'
+import { storedSecretsActions } from './storedSecrets'
+import { StoredSecretsDialog } from './StoredSecretsDialog'
 import { TurnRetryOfferBanner } from './TurnRetryOfferBanner'
 import { useChatAttachments } from './useChatAttachments'
 import { useEditorMinHeight } from './useEditorMinHeight'
@@ -358,6 +360,15 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   // The retry confirmation belongs to the dialog below, not to the queue-edit
   // session: it holds the input the user asked to retry, and no edit is open.
   const [uncertainRetry, setUncertainRetry] = createSignal<{ agentId: string, item: QueuedAgentInput }>()
+  // The worker of the agent whose stored secrets the dialog shows, or undefined
+  // while it is shut. The Worker states the capability for a running root agent
+  // only (AgentInfo.supports_stored_secrets).
+  const [storedSecretsWorker, setStoredSecretsWorker] = createSignal<string>()
+  const openStoredSecrets = () => {
+    const agent = props.agent
+    if (agent?.supportsStoredSecrets && agent.workerId)
+      setStoredSecretsWorker(agent.workerId)
+  }
   const canOpenInputRecovery = () => !!props.inputQueue?.processRecovery && !!props.onRecoverInputProcess
   const openInputRecovery = () => {
     const recovery = props.inputQueue?.processRecovery
@@ -1156,6 +1167,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
               {...(info.showInfoTrigger()
                 ? { agentInfo: agentInfoRows }
                 : {})}
+              {...(props.agent?.supportsStoredSecrets
+                ? { onOpenStoredSecrets: openStoredSecrets }
+                : {})}
             />
           )}
           // Control requests use the full footer width.
@@ -1346,6 +1360,15 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
           >
             The provider can already have accepted this input. A retry can send it twice.
           </ConfirmDialog>
+        )}
+      </Show>
+      <Show when={storedSecretsWorker()} keyed>
+        {workerId => (
+          <StoredSecretsDialog
+            providerLabel={currentProviderLabel()}
+            actions={storedSecretsActions(workerId, props.agentId)}
+            onClose={() => setStoredSecretsWorker()}
+          />
         )}
       </Show>
     </div>

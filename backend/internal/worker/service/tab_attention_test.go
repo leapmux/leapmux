@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -417,4 +419,61 @@ func TestTabAttention_WatchWorkerPrivateEventsBootstrapsAckedRows(t *testing.T) 
 	assert.Equal(t, "agent-acked", beforeBootstrap[0].GetTab().GetTabId())
 	assert.Equal(t, uint64(1), beforeBootstrap[0].GetAttentionSeq())
 	assert.Equal(t, uint64(1), beforeBootstrap[0].GetAckSeq())
+}
+
+// A control request draws the reader to the tab that waits. The request itself ranks above every
+// attention kind while it is pending, so a later event of the tab replaces INPUT.
+func TestTabAttention_ControlRequestRecordsInput(t *testing.T) {
+	t.Parallel()
+
+	const agentID = "agent-input"
+	newSink := func(t *testing.T) (*Service, agent.ProviderServices) {
+		t.Helper()
+		svc, _, _ := setupTestService(t)
+		seedAgent(t, svc, agentID)
+		sink, err := svc.Output.NewRootSink(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+		require.NoError(t, err)
+		return svc, sink
+	}
+	snapshot := func(t *testing.T, svc *Service) *leapmuxv1.TabAttentionState {
+		t.Helper()
+		items, err := svc.SnapshotTabAttention(t.Context(), []string{agentID}, nil)
+		require.NoError(t, err)
+		if len(items) == 0 {
+			return nil
+		}
+		return items[0]
+	}
+
+	for _, nonBlocking := range []bool{false, true} {
+		t.Run(fmt.Sprintf("nonBlocking=%v", nonBlocking), func(t *testing.T) {
+			t.Parallel()
+			svc, sink := newSink(t)
+			request := agent.ControlRequest{RequestID: "question", Payload: []byte(`{"ask":1}`), NonBlocking: nonBlocking}
+			require.NoError(t, sink.PublishControlRequest(request))
+			state := snapshot(t, svc)
+			require.NotNil(t, state)
+			assert.Equal(t, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT, state.GetKind())
+			assert.Equal(t, uint64(1), state.GetAttentionSeq())
+			assert.Zero(t, state.GetAckSeq())
+
+			require.NoError(t, sink.PublishControlRequest(request))
+			assert.Equal(t, uint64(1), snapshot(t, svc).GetAttentionSeq(), "a repeat of the same request is no new event")
+
+			sink.CancelControlRequest("question")
+			assert.Equal(t, uint64(1), snapshot(t, svc).GetAttentionSeq(), "a withdrawn request is no new event")
+		})
+	}
+
+	t.Run("a later event replaces INPUT and INPUT replaces none", func(t *testing.T) {
+		t.Parallel()
+		svc, sink := newSink(t)
+		require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "first", Payload: []byte(`{"ask":1}`)}))
+		svc.RecordTabAttention(t.Context(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED, nil)
+		assert.Equal(t, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED, snapshot(t, svc).GetKind())
+		require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "second", Payload: []byte(`{"ask":2}`)}))
+		state := snapshot(t, svc)
+		assert.Equal(t, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED, state.GetKind())
+		assert.Equal(t, uint64(3), state.GetAttentionSeq(), "the second request still badges a tab that the reader viewed in between")
+	})
 }

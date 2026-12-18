@@ -1464,7 +1464,7 @@ describe('launcher lifetime', () => {
     using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(
       create(ListAvailableProvidersResponseSchema, {
         providers: [
-          { provider: AgentProvider.AMP, supportsCatalogRefresh: false },
+          { provider: AgentProvider.PI, supportsCatalogRefresh: false },
         ],
       }),
     )
@@ -1510,7 +1510,7 @@ describe('launcher lifetime', () => {
       callCount += 1
       const response = create(ListAvailableProvidersResponseSchema, {
         providers: [
-          { provider: AgentProvider.AMP, supportsCatalogRefresh: false },
+          { provider: AgentProvider.PI, supportsCatalogRefresh: false },
         ],
       })
       if (callCount === 1)
@@ -1543,7 +1543,7 @@ describe('launcher lifetime', () => {
     using listProviders = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(
       create(ListAvailableProvidersResponseSchema, {
         providers: [
-          { provider: AgentProvider.AMP, supportsCatalogRefresh: false },
+          { provider: AgentProvider.PI, supportsCatalogRefresh: false },
         ],
       }),
     )
@@ -1592,7 +1592,7 @@ describe('launcher lifetime', () => {
       callCount += 1
       const response = create(ListAvailableProvidersResponseSchema, {
         providers: [
-          { provider: AgentProvider.AMP, supportsCatalogRefresh: false },
+          { provider: AgentProvider.PI, supportsCatalogRefresh: false },
         ],
       })
       if (callCount === 1)

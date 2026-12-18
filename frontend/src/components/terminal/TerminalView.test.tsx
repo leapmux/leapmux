@@ -1969,7 +1969,7 @@ describe('TerminalView soft-keyboard focus handoff', () => {
     }
   }
 
-  it('claims a primed soft-keyboard bridge synchronously on mount without double-focusing on the next frame', () => {
+  it.each([true, false])('claims the bridge and focuses once the textarea accepts focus (ready on mount = %s)', (readyOnMount) => {
     const restorePointer = enableCoarsePointer()
     const frames = createManualFrames()
     vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
@@ -1983,6 +1983,12 @@ describe('TerminalView soft-keyboard focus handoff', () => {
     expect(hasPendingSoftKeyboardTransfer()).toBe(true)
 
     const instance = makeMockTerminalInstance()
+    const textarea = instance.terminal.textarea!
+    let ready = readyOnMount
+    vi.mocked(instance.terminal.focus).mockImplementation(() => {
+      if (ready)
+        textarea.focus()
+    })
     mockCreateTerminalInstance.mockReturnValue(instance)
     render(() => (
       <PreferencesProvider>
@@ -2006,14 +2012,16 @@ describe('TerminalView soft-keyboard focus handoff', () => {
       </PreferencesProvider>
     ))
 
-    // Focus transferred synchronously during mount, before any rAF ran.
+    // The first focus attempt must run before the gesture ends.
     expect(instance.terminal.focus).toHaveBeenCalledOnce()
     expect(hasPendingSoftKeyboardTransfer()).toBe(false)
 
-    // The deferred frame fits the terminal without focusing a second time.
+    expect(document.activeElement === textarea).toBe(readyOnMount)
+    ready = true
     frames.runFrames()
     expect(instance.fitAddon.fit).toHaveBeenCalled()
-    expect(instance.terminal.focus).toHaveBeenCalledOnce()
+    expect(textarea).toHaveFocus()
+    expect(instance.terminal.focus).toHaveBeenCalledTimes(readyOnMount ? 1 : 2)
   })
 
   it('waits until a closing modal dialog exits before claiming the soft-keyboard bridge', async () => {

@@ -2,7 +2,6 @@ package ohmypi
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -405,7 +404,6 @@ func (a *Agent) handleAgentEnd(raw []byte) {
 	toolUses := a.TurnToolUses
 	a.TurnToolUses = 0
 	root := a.rootConversationLocked()
-	a.asks.clearLocked()
 	a.Mu.Unlock()
 	// Publish the inactive state after the sink receives the turn end, so the
 	// completion sound knows the tool count. See TranscriptServices.PersistTurnEnd.
@@ -427,7 +425,7 @@ func (a *Agent) handleAgentEnd(raw []byte) {
 
 	content := agentEndContent(raw, a.currentUsageSnapshot(), providerkit.TurnDurationMillis(turn.startedAt, endedAt))
 	content.Completion = env.turnEndCompletion(turn.interruptRequested)
-	if err := a.sink.PersistTurnEnd(agent.WithToolUseCount(content, toolUses), agent.SpanInfo{}); err != nil {
+	if err := a.sink.PersistTurnEnd(agent.WithToolUseCount(content, toolUses), agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Error("omp persist agent_end", "agent_id", a.AgentID(), "error", err)
 	}
 	// omp retries a failed request itself (auto_retry_*), so LeapMux schedules no
@@ -516,7 +514,7 @@ func (a *Agent) persistCompactionEnd(c *conversation, raw []byte) {
 	a.queueCompactionStateLocked(c)
 	root := c == a.root
 	a.Mu.Unlock()
-	if _, err := c.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); err != nil {
+	if _, err := c.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); agent.OutputFailed(err) {
 		slog.Error("omp persist compaction end", "agent_id", a.AgentID(), "error", err)
 	}
 	a.flushCompactionState(c)
@@ -570,7 +568,7 @@ func (a *Agent) queueCompactionStateLocked(c *conversation) {
 // flushCompactionState runs sink callbacks without provider locks. A reentrant
 // flush leaves its effects behind the current publisher for that publisher to drain.
 func (a *Agent) flushCompactionState(c *conversation) {
-	if err := c.compactionPublications.Flush(); err != nil && !errors.Is(err, agent.ErrOutputInFlight) {
+	if err := c.compactionPublications.Flush(); agent.OutputFailed(err) {
 		slog.Warn("omp publish compaction state", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -578,7 +576,7 @@ func (a *Agent) flushCompactionState(c *conversation) {
 // flushGeneration persists the streamed text that no message_end completed.
 func (a *Agent) flushGeneration(c *conversation, completion agent.MessageCompletion) {
 	a.noteUncommittedReply(c)
-	if err := providerkit.FlushGeneration(&c.generation, c.sink, completion, a.IsDiscardingOutput()); err != nil {
+	if err := providerkit.FlushGeneration(&c.generation, c.sink, completion, a.IsDiscardingOutput()); agent.OutputFailed(err) {
 		slog.Error("omp persist partial generation", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -621,12 +619,9 @@ func (a *Agent) handleMessageEnd(c *conversation, raw []byte) {
 			providerkit.DiscardGenerationScopes(&c.generation, c.sink, c.generation.ScopeIDs())
 			return
 		}
-		if c.isRoot() {
-			a.rememberAskCalls(message.Content)
-		}
 		content.Completion = a.messageTextCompletion(c, message.StopReason, message.Content)
 		a.persistThinking(c, message.Content)
-		if err := a.persistOMPReplyText(c, content); err != nil {
+		if err := a.persistOMPReplyText(c, content); agent.OutputFailed(err) {
 			slog.Error("omp persist message_end", "agent_id", a.AgentID(), "error", err)
 		}
 		providerkit.DiscardGenerationScopes(&c.generation, c.sink, c.generation.ScopeIDs())
@@ -660,7 +655,7 @@ func (a *Agent) handleMessageEnd(c *conversation, raw []byte) {
 		if message.Display != nil && !*message.Display {
 			return
 		}
-		if err := c.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{}); err != nil {
+		if err := c.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{}); agent.OutputFailed(err) {
 			slog.Error("omp persist custom message", "agent_id", a.AgentID(), "error", err)
 		}
 	case contracts.OhMyPiRoleToolResult, contracts.OhMyPiRoleBashExecution:
@@ -705,7 +700,7 @@ func (a *Agent) messageTextCompletion(c *conversation, stopReason string, conten
 // persistRaw persists a frame this build cannot read, so the reader can still
 // inspect it.
 func (a *Agent) persistRaw(c *conversation, raw []byte) {
-	if err := c.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{}); err != nil {
+	if err := c.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Error("omp persist an unknown frame", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -730,7 +725,7 @@ func (a *Agent) persistThinking(c *conversation, content json.RawMessage) {
 		slog.Error("omp encode thinking", "agent_id", a.AgentID(), "error", err)
 		return
 	}
-	if err := c.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{}); err != nil {
+	if err := c.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Error("omp persist thinking", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -830,9 +825,10 @@ func (a *Agent) handleToolStart(c *conversation, raw []byte) {
 	if spawns {
 		a.rememberSpawns(env.ToolCallID, env.Args)
 	}
-	if err := providerkit.OpenToolSpan(c.sink, agent.MessageContent{Original: raw}, env.ToolCallID, env.ToolName, spawns); err != nil {
+	if err := providerkit.OpenToolSpan(c.sink, agent.MessageContent{Original: raw}, env.ToolCallID, env.ToolName, spawns); agent.OutputFailed(err) {
 		slog.Error("omp persist tool_execution_start", "agent_id", a.AgentID(), "error", err)
 	}
+	a.attachLateCall(env.ToolCallID)
 }
 
 // liveOutputLimit is the longest live output tail the worker broadcasts, in bytes.
@@ -971,15 +967,11 @@ func (a *Agent) handleToolEnd(c *conversation, raw []byte) {
 		SpanID:   env.ToolCallID,
 		SpanType: env.ToolName,
 		Closing:  true,
-	}); err != nil {
+	}); agent.OutputFailed(err) {
 		slog.Error("omp persist tool_execution_end", "agent_id", a.AgentID(), "error", err)
 	}
 
 	switch env.ToolName {
-	case contracts.OhMyPiToolAsk:
-		if c.isRoot() {
-			a.finishAsk(env.ToolCallID)
-		}
 	case contracts.OhMyPiToolBash:
 		if c.isRoot() && !env.IsError {
 			a.openBackgroundShell(env.ToolCallID, args, env.Result)
@@ -1046,7 +1038,7 @@ func (a *Agent) persistIncompleteTools(c *conversation, completion agent.Message
 		err = c.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
 			Original: tool.StartFrame, Supplemental: supplement, Completion: completion,
 		}, agent.SpanInfo{SpanID: id, SpanType: tool.ToolName, Closing: true})
-		if err != nil {
+		if agent.OutputFailed(err) {
 			slog.Error("omp persist incomplete tool", "agent_id", a.AgentID(), "tool_call_id", id, "error", err)
 		}
 		if !agent.OutputRetained(err) {

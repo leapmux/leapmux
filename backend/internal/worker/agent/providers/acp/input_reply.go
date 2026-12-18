@@ -188,11 +188,19 @@ func proveACPInputReply(request *acpRootPromptRequest, turn acpTurnSnapshot, res
 	return proof
 }
 
+// The standard ACP stop reasons of a prompt that the model ended itself,
+// beside contracts.ACPStopReasonEndTurn. Only the Worker interprets them.
+const (
+	StopReasonMaxTokens       = "max_tokens"
+	StopReasonMaxTurnRequests = "max_turn_requests"
+	StopReasonRefusal         = "refusal"
+)
+
 // StopReasonOutcome maps standard ACP stopReason values to their input-turn
 // outcome. Unrecognized reasons return AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED.
 func StopReasonOutcome(reason string) leapmuxv1.AgentInputTurnOutcome {
 	switch reason {
-	case contracts.ACPStopReasonEndTurn, "max_tokens", "max_turn_requests", "refusal":
+	case contracts.ACPStopReasonEndTurn, StopReasonMaxTokens, StopReasonMaxTurnRequests, StopReasonRefusal:
 		return leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED
 	case contracts.ACPStopReasonCancelled:
 		return leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_INTERRUPTED
@@ -275,7 +283,7 @@ func (b *Base) retireSharedInputs(admission *acpTranscriptAdmission, outcome lea
 }
 
 func (b *Base) retireInputReply(receipt agent.NativeInputReceipt, outcome leapmuxv1.AgentInputTurnOutcome) {
-	if err := b.sink.RetireNativeInputTurn(receipt, outcome); err != nil && !agent.OutputRetained(err) {
+	if err := b.sink.RetireNativeInputTurn(receipt, outcome); agent.OutputFailed(err) {
 		slog.Error("retire ACP input reply", "agent_id", b.AgentID(), "session_id", receipt.SessionID, "error", err)
 	}
 }

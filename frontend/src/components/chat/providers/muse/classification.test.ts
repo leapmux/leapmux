@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { classifyMessage } from '~/components/chat/messageClassifier'
 import { input } from '~/components/chat/providers/testUtils'
+import { NOTIFICATION_FIELD, NOTIFICATION_TYPE } from '~/generated/contracts/worker-vocab'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { providerRow } from '~/test-support/toolCallFixture'
 import { classifyMuseMessage } from './classification'
@@ -405,5 +407,115 @@ describe('classifyMuseMessage tool batches', () => {
       ],
     ])
       expect(classifyMuseMessage(input(batch(invalid), undefined, AgentProvider.MUSE_CODE))).toEqual({ kind: 'unknown' })
+  })
+})
+
+// The Worker states each MCP startup notice of Muse as a status or an error line. Every
+// notification that the Worker persists arrives in a notification thread, and the row
+// keeps the native text. The texts are notices of Muse Code 1.5.0.
+describe('classifyMessage MCP startup notices of Muse', () => {
+  it.each([
+    {
+      notice: { [NOTIFICATION_FIELD.Type]: NOTIFICATION_TYPE.AgentStatus, [NOTIFICATION_FIELD.Text]: 'MCP startup withheld 1 server: workspace is untrusted.' },
+      entry: { kind: 'status', text: 'MCP startup withheld 1 server: workspace is untrusted.' },
+    },
+    {
+      notice: { [NOTIFICATION_FIELD.Type]: NOTIFICATION_TYPE.AgentError, [NOTIFICATION_FIELD.Error]: 'Required MCP server `broken_required` failed during startup: initialization failed.' },
+      entry: { kind: 'text', text: 'Required MCP server `broken_required` failed during startup: initialization failed.' },
+    },
+  ])('draws the notice that the Worker writes: $entry.text', ({ notice, entry }) => {
+    expect(classifyMessage(input(undefined, {
+      old_seqs: [],
+      messages: [notice],
+    }, AgentProvider.MUSE_CODE))).toEqual({
+      kind: 'notification',
+      entries: [entry],
+    })
+  })
+})
+
+describe('classifyMuseMessage verdicts of the review model', () => {
+  const refusal = {
+    jsonrpc: '2.0',
+    method: 'approval/resolved',
+    params: {
+      approvalId: 'approval',
+      decision: 'abort',
+      itemId: 'approval',
+      policyResult: 'deny',
+      resolvedBy: 'llmJudge',
+      sessionId: 'session',
+      stageEvidence: [],
+      turnId: 'turn',
+    },
+  }
+  const marked = {
+    nativeReview: {
+      subject: { kind: 'shell', command: 'echo hi > refuse.txt && echo DONE-refuse' },
+    },
+  }
+
+  it('draws the verdict that the Worker marked as an auto-review row', () => {
+    expect(providerRow(AgentProvider.MUSE_CODE, refusal, { supplementalContent: marked })).toEqual({
+      kind: 'notification',
+      thread: {
+        entries: [
+          {
+            kind: 'auto-review',
+            reviewId: 'approval',
+            outcome: 'denied',
+            action: 'echo hi > refuse.txt && echo DONE-refuse',
+            approvable: false,
+          },
+        ],
+      },
+    })
+  })
+
+  it('draws the escalation that the Worker marked with the reason of the model', () => {
+    const escalation = {
+      jsonrpc: '2.0',
+      method: 'approval/requested',
+      params: {
+        approvalId: 'approval',
+        judgeEscalated: true,
+        reviewerReason: 'A person must decide.',
+        sessionId: 'session',
+        subject: { kind: 'shell', command: 'echo hi > escalate.txt' },
+        turnId: 'turn',
+      },
+    }
+    expect(providerRow(AgentProvider.MUSE_CODE, escalation, {
+      supplementalContent: { nativeReview: {} },
+    })).toEqual({
+      kind: 'notification',
+      thread: {
+        entries: [
+          {
+            kind: 'auto-review',
+            reviewId: 'approval',
+            outcome: 'escalated',
+            rationale: 'A person must decide.',
+            action: 'echo hi > escalate.txt',
+            approvable: false,
+          },
+        ],
+      },
+    })
+  })
+
+  it.each([
+    ['the model', 'llmJudge'],
+    ['a person', 'user'],
+  ])('keeps the settlement by %s that a notification thread holds hidden', (_label, resolvedBy) => {
+    expect(classifyMessage(input(undefined, {
+      old_seqs: [],
+      messages: [
+        {
+          ...refusal,
+          params: { ...refusal.params, resolvedBy },
+        },
+      ],
+    }, AgentProvider.MUSE_CODE))).toEqual({ kind: 'hidden' })
   })
 })

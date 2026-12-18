@@ -20,9 +20,8 @@ import (
 // (contracts/acp-protocol.json) rather than a literal spelled once in each language.
 //
 // It stays a MAP rather than a struct because it is open by design: a provider adds
-// its own key beside the shared ones -- Cursor stores an extension frame under
-// `cursorExtension`, and both Cursor and Reasonix store a native record under
-// `rawOutput` -- and a struct would drop those keys the first time a shared helper
+// its own key beside the shared ones -- a transcript source stores a native record
+// under `rawOutput` -- and a struct would drop those keys the first time a shared helper
 // re-encoded the envelope. The methods below are what keep the map from being bare.
 type ToolSupplement map[string]json.RawMessage
 

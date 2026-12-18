@@ -216,10 +216,13 @@ func (run *openCodeRun) publishInputReply(projection openCodeReplyProjection) er
 		if err != nil {
 			return err
 		}
-		if providerkit.RawPresent(snapshot.Retry) {
-			continue
+		// The ending follows the last attempt directly when no input follows it.
+		failedEndingFollows := index == len(projection.assistants)-1 && len(inputs) == 0 && isOpenCodeFailedEnding(projection.ending)
+		attempt, err := readOpenCodeAttempt(snapshot, failedEndingFollows)
+		if err != nil {
+			return err
 		}
-		textKeys, err := run.text.recoverSnapshotWithTextKeys(message.ID, snapshot)
+		textKeys, err := run.text.recoverSnapshotWithTextKeys(message.ID, snapshot, attempt)
 		if !agent.OutputRetained(err) {
 			return err
 		}
@@ -240,6 +243,12 @@ func (run *openCodeRun) publishInputReply(projection openCodeReplyProjection) er
 		run.forgetInputReply(input.InputID)
 	}
 	return nil
+}
+
+// isOpenCodeFailedEnding reports whether a stored record ends its execution
+// with a failure.
+func isOpenCodeFailedEnding(message openCodeStoredMessage) bool {
+	return message.Type == contracts.OpenCodeNativeMessageTypeIdle && providerkit.StringField(message.Raw, "outcome") == contracts.OpenCodeNativeOutcomeFailed
 }
 
 func openCodeProjectedReplyOutcome(message openCodeStoredMessage) leapmuxv1.AgentInputTurnOutcome {

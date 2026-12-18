@@ -176,7 +176,7 @@ message SshTestResult {
   string remote_hostname = 7;
   string existing_worker_version = 8;
   string existing_worker_path = 9;
-  repeated string detected_agents = 10; // e.g. ["claude", "codex", "gemini"]
+  repeated string detected_agents = 10; // e.g. ["claude", "codex", "grok"]
   int64 latency_ms = 11;
   // True when the local Desktop gateway parked the authenticated Test session
   // for one-shot adoption by Save & connect.

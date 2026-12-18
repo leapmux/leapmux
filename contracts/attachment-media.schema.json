@@ -8,6 +8,7 @@
     "_readme",
     "audioMimeTypes",
     "imageMimeTypes",
+    "videoMimeTypes",
     "documentMimeTypes",
     "kinds"
   ],
@@ -38,7 +39,6 @@
         "Webm",
         "Ogg",
         "Flac",
-        "XFlac",
         "Aac"
       ],
       "properties": {
@@ -90,10 +90,6 @@
           "type": "string",
           "pattern": "^audio/[a-z0-9.+-]+$"
         },
-        "XFlac": {
-          "type": "string",
-          "pattern": "^audio/[a-z0-9.+-]+$"
-        },
         "Aac": {
           "type": "string",
           "pattern": "^audio/[a-z0-9.+-]+$"
@@ -125,6 +121,54 @@
         "Webp": {
           "type": "string",
           "pattern": "^(image|application)/[a-z0-9.+-]+$"
+        }
+      }
+    },
+    "videoMimeTypes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Mp4",
+        "Mpeg",
+        "Quicktime",
+        "XMsvideo",
+        "XFlv",
+        "Webm",
+        "XMsWmv",
+        "ThreeGpp"
+      ],
+      "properties": {
+        "Mp4": {
+          "type": "string",
+          "pattern": "^video/[a-z0-9.+-]+$"
+        },
+        "Mpeg": {
+          "type": "string",
+          "pattern": "^video/[a-z0-9.+-]+$"
+        },
+        "Quicktime": {
+          "type": "string",
+          "pattern": "^video/[a-z0-9.+-]+$"
+        },
+        "XMsvideo": {
+          "type": "string",
+          "pattern": "^video/[a-z0-9.+-]+$"
+        },
+        "XFlv": {
+          "type": "string",
+          "pattern": "^video/[a-z0-9.+-]+$"
+        },
+        "Webm": {
+          "type": "string",
+          "pattern": "^video/[a-z0-9.+-]+$"
+        },
+        "XMsWmv": {
+          "type": "string",
+          "pattern": "^video/[a-z0-9.+-]+$"
+        },
+        "ThreeGpp": {
+          "type": "string",
+          "pattern": "^video/[a-z0-9.+-]+$"
         }
       }
     },

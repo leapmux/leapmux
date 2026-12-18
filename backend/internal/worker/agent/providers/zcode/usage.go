@@ -51,6 +51,14 @@ type zcodeRuntimeState struct {
 	EventSeq int64 `json:"eventSeq"`
 }
 
+// predates reports whether the snapshot was taken before the event at lastSeq.
+// LeapMux has dispatched every event up to lastSeq, so such a snapshot states
+// an older state than the one that the events reported, and it must not replace
+// that state. A snapshot that states no eventSeq gives no evidence of its age.
+func (runtime *zcodeRuntimeState) predates(lastSeq int64) bool {
+	return runtime.eventSeqKnown && runtime.EventSeq < lastSeq
+}
+
 func (runtime *zcodeRuntimeState) UnmarshalJSON(raw []byte) error {
 	type state zcodeRuntimeState
 	var decoded state

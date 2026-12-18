@@ -770,12 +770,34 @@ func TestNativeCopilotSettingsChangeEventsShareOneRead(t *testing.T) {
 		contracts.CopilotEventSessionModeChanged,
 		contracts.CopilotEventSessionPermissionsChanged,
 		contracts.CopilotEventSessionModelChange,
+		contracts.CopilotEventSessionModelDeselected,
 	} {
 		a.HandleOutput(nativeCopilotEvent(t, "", eventType, map[string]any{}))
 	}
 
 	assert.Equal(t, map[string]bool{copilotReadSettings: true}, a.backgroundWork.InFlight(),
-		"three change events start one read, with one more queued behind it")
+		"four change events start one read, with one more queued behind it")
+}
+
+// Copilot CLI 1.0.125 adds these events. Only the withdrawn model is news for the reader. The
+// runtime persists some of the other ones, so its `ephemeral` mark alone would not keep them out.
+func TestNativeCopilotProtocol4EventsStoreOnlyTheWithdrawnModel(t *testing.T) {
+	t.Parallel()
+	for _, eventType := range []string{
+		contracts.CopilotEventHumanResponseRecorded,
+		contracts.CopilotEventSessionJournalLink,
+		contracts.CopilotEventSessionServiceTierChanged,
+		contracts.CopilotEventMcpOauthRecoveryCompleted,
+	} {
+		a, sink := newNativeCopilotForEvents(t)
+		a.HandleOutput(nativeCopilotEvent(t, "", eventType, map[string]any{}))
+		assert.Zero(t, sink.MessageCount(), eventType)
+	}
+	a, sink := newNativeCopilotForEvents(t)
+	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventSessionModelDeselected, map[string]any{
+		"previousModel": "gpt-5.4", "reason": "provider_withdrawn",
+	}))
+	assert.Equal(t, 1, sink.MessageCount())
 }
 
 // The objective read takes the same route, and its key keeps it apart from the settings
@@ -794,24 +816,16 @@ func TestNativeCopilotObjectiveChangeEventsShareOneRead(t *testing.T) {
 	assert.Equal(t, map[string]bool{copilotReadGoal: true}, a.backgroundWork.InFlight())
 }
 
-// The runtime marks both progress frames "do not store", and they carry the only
-// text a running call reports. Dropping them unread left the row blank for the
-// whole call.
-func TestCopilotNativeEvents_ProgressFramesFeedTheRunningRow(t *testing.T) {
+// The runtime marks a progress frame "do not store", and it can carry the only text
+// that a running call reports. Dropping it unread left the row blank for the whole call.
+func TestCopilotNativeEvents_AProgressSentenceFeedsTheRunningRow(t *testing.T) {
 	t.Parallel()
 
 	a, sink := newNativeCopilotForEvents(t)
 	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventToolProgress,
 		map[string]any{"toolCallId": "call-1", "progressMessage": "Searching the index"}))
-	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventToolPartialResult,
-		map[string]any{"toolCallId": "call-1", "partialOutput": "match one\nmatch two"}))
-
-	updates := sink.ProgressUpdates()
-	// A progress MESSAGE is a whole sentence the runtime wrote, so it states no
-	// loss; a partial output is a window on more by definition.
-	assert.Contains(t, updates, agent.OutputTailProgress("call-1", "Searching the index", false))
-	assert.Contains(t, updates, agent.OutputTailProgress("call-1", "match one\nmatch two", true))
-	// Both frames are ephemeral: neither reaches the transcript.
+	// A progress message is a whole sentence the runtime wrote, so it states no loss.
+	assert.Contains(t, sink.ProgressUpdates(), agent.OutputTailProgress("call-1", "Searching the index", false))
 	assert.Equal(t, 0, sink.MessageCount())
 }
 
@@ -850,28 +864,6 @@ func TestCopilotNativeEvents_JoinsShellOutputWithoutLosingTextBeforeANewline(t *
 	assert.Len(t, sink.ProgressUpdates(), beforeStatus, "a status sentence must not replace shell output")
 	updates := sink.ProgressUpdates()
 	assert.Equal(t, agent.OutputTailProgress("call-1", "compiling main.go\nok", false), updates[len(updates)-1])
-}
-
-func TestCopilotNativeEvents_ShellChunksAndSnapshotsDoNotDuplicateOutput(t *testing.T) {
-	t.Parallel()
-	a, sink := newNativeCopilotForEvents(t)
-	a.HandleOutput(nativeCopilotToolStart(t, "", "call-1", contracts.CopilotToolBash))
-	for _, text := range []string{"h", "hel"} {
-		a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventToolPartialResult,
-			map[string]any{"toolCallId": "call-1", "partialOutput": text}))
-	}
-	updates := sink.ProgressUpdates()
-	assert.Equal(t, agent.OutputTailProgress("call-1", "hel", true), updates[len(updates)-1], "snapshots replace rather than append")
-	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventToolShellOutput,
-		map[string]any{"toolCallId": "call-1", "text": "hel", "sequence": 0}))
-	beforeSnapshot := len(sink.ProgressUpdates())
-	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventToolPartialResult,
-		map[string]any{"toolCallId": "call-1", "partialOutput": "hello"}))
-	assert.Len(t, sink.ProgressUpdates(), beforeSnapshot, "snapshots do not overwrite the shell stream")
-	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventToolShellOutput,
-		map[string]any{"toolCallId": "call-1", "text": "lo", "sequence": 1}))
-	updates = sink.ProgressUpdates()
-	assert.Equal(t, agent.OutputTailProgress("call-1", "hello", false), updates[len(updates)-1])
 }
 
 func TestCopilotNativeEvents_ShellSequencesRejectRepeatedChunksAndReportMissingOutput(t *testing.T) {
@@ -1067,15 +1059,15 @@ func TestCopilotNativeEvents_AProgressSentenceDoesNotReplaceOutput(t *testing.T)
 		map[string]any{"toolCallId": "call-1", "toolName": "bash"}))
 	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventToolProgress,
 		map[string]any{"toolCallId": "call-1", "progressMessage": "Starting the build"}))
-	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventToolPartialResult,
-		map[string]any{"toolCallId": "call-1", "partialOutput": "compiling main.go"}))
+	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventToolShellOutput,
+		map[string]any{"toolCallId": "call-1", "text": "compiling main.go", "sequence": 0}))
 	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventToolProgress,
 		map[string]any{"toolCallId": "call-1", "progressMessage": "Still building"}))
 
 	updates := sink.ProgressUpdates()
 	// The FIRST sentence shows: the call had produced nothing, so it is all there is.
 	assert.Contains(t, updates, agent.OutputTailProgress("call-1", "Starting the build", false))
-	assert.Contains(t, updates, agent.OutputTailProgress("call-1", "compiling main.go", true))
+	assert.Contains(t, updates, agent.OutputTailProgress("call-1", "compiling main.go", false))
 	assert.NotContains(t, updates, agent.OutputTailProgress("call-1", "Still building", false))
 }
 
@@ -1489,12 +1481,9 @@ func TestNativeCopilotInterruptedTurnAndIdleInterruptSuppressLateOutputAndComple
 		msgsBefore := sink.MessageCount()
 		progressBefore := len(sink.ProgressUpdates())
 
-		// Late progress, partial result, shell output, and completion must all be dropped.
+		// Late progress, shell output, and completion must all be dropped.
 		a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventToolProgress, map[string]any{
 			"toolCallId": "tool-1", "progressMessage": "late status",
-		}))
-		a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventToolPartialResult, map[string]any{
-			"toolCallId": "tool-1", "partialOutput": "late partial",
 		}))
 		a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventToolShellOutput, map[string]any{
 			"toolCallId": "tool-1", "text": "late shell\n", "sequence": 1,

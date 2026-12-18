@@ -433,7 +433,6 @@ func TestACPClearContextForgetsTheChildSessionsOfTheOutgoingSession(t *testing.T
 //   - Goose.
 //   - OpenCode.
 //   - Kilo.
-//   - Reasonix.
 //
 // session/cancel leaves that work running.
 func TestACPClearContextClosesTheOutgoingSessionWhenTheAgentAdvertisesIt(t *testing.T) {
@@ -449,6 +448,24 @@ func TestACPClearContextClosesTheOutgoingSessionWhenTheAgentAdvertisesIt(t *test
 	assert.Equal(t, []string{"session-1"}, sessionIDsOf(lines, MethodSessionClose))
 	assert.Less(t, indexOfMethod(lines, MethodSessionNew), indexOfMethod(lines, MethodSessionClose),
 		"the old session closes only once its replacement exists")
+}
+
+// Devin keeps the lock of a closed session until the close request asks for its
+// release in the request's `_meta`.
+func TestACPClearContextStatesTheProviderMetadataOfTheClose(t *testing.T) {
+	t.Parallel()
+	a, _, requests := newRetiringTestAgent(t)
+	a.SetClosesSessionsForTest(true)
+	a.hooks.CloseSessionMeta = map[string]any{"vendor/force": true}
+
+	_, err := a.ClearContext()
+	require.NoError(t, err)
+	syncTestPeer(t, a)
+
+	lines := requests()
+	closing := lines[indexOfMethod(lines, MethodSessionClose)]
+	assert.Equal(t, "session-1", closing.Params["sessionId"])
+	assert.Equal(t, map[string]any{"vendor/force": true}, closing.Params["_meta"])
 }
 
 func TestACPClearContextSendsNoCloseToAnAgentThatAdvertisesNone(t *testing.T) {
@@ -609,7 +626,7 @@ func answerlessRequest(t *testing.T, a *testAgent, id int) {
 }
 
 // A stop retires every open request by default, including a request with no cancel answer.
-// Cursor's question belongs to its turn and defines no withdrawal outcome.
+// A question can belong to its turn and define no withdrawal outcome.
 // Its card therefore retires without an answer.
 func TestACPInterruptRetiresAnAnswerlessRequestByDefault(t *testing.T) {
 	t.Parallel()
@@ -910,4 +927,40 @@ func rawLinesOf(requests []agenttest.RecordedRequest) string {
 		out += request.Raw + "\n"
 	}
 	return out
+}
+
+// The base reports the end of the agent's background work when its last open
+// row closes. The close of one row of several and a repeated close report
+// nothing. A context clear closes every row itself, so it reports nothing
+// either.
+func TestACPReportsTheEndOfBackgroundTasksAtTheLastClose(t *testing.T) {
+	t.Parallel()
+	b, _, queue := newRegistryPublicationBase(t)
+	var ended atomic.Int32
+	b.hooks.BackgroundTasksEnded = func() { ended.Add(1) }
+	observe := func(rowKey string, status bgtask.Status) {
+		t.Helper()
+		require.NoError(t, b.ApplyRegistryObservation(&SubagentObservation{
+			RegistryOnly: true, RowKey: rowKey, Kind: bgtask.KindWorkflow, Title: rowKey,
+			Status: status, CloseRow: status.IsFinished(),
+		}))
+		require.NoError(t, queue.Flush())
+	}
+
+	observe("a", bgtask.StatusRunning)
+	observe("b", bgtask.StatusRunning)
+	observe("a", bgtask.StatusSucceeded)
+	assert.Zero(t, ended.Load(), "b still runs")
+	observe("b", bgtask.StatusFailed)
+	assert.EqualValues(t, 1, ended.Load())
+	observe("b", bgtask.StatusFailed)
+	assert.EqualValues(t, 1, ended.Load(), "a repeated close ends nothing")
+
+	// retireSession closes the rows of the outgoing session this way.
+	observe("c", bgtask.StatusRunning)
+	for _, rowKey := range b.openRows.takeAll() {
+		require.NoError(t, b.main().closeRegistryRow(rowKey, bgtask.StatusStopped))
+	}
+	require.NoError(t, queue.Flush())
+	assert.EqualValues(t, 1, ended.Load(), "a context clear ends the work itself")
 }

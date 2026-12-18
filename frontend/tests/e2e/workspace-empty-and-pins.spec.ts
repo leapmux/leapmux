@@ -2,31 +2,21 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { WS_USER_EVENTS_ROUTE } from '../../src/generated/contracts/wire'
 import { test } from './fixtures'
 import { callHub, createWorkspaceViaAPI, deleteWorkspaceViaAPI, listWorkersViaAPI, listWorkspacesViaAPI, openAgentViaAPI } from './helpers/api'
 import { withExtraClients } from './helpers/multiClient'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { activeWorkspaceId, branchGroupRow, clickBranchMenuItem, expectPrimaryDirectory, fillWorkspaceTitle, loginViaToken, openAppAs, openNewWorkspaceDialog, openWorkspace, PLATFORM_MOD, tabById, visibleLauncher, waitForActiveTabContext, waitForWorkspaceReady, workspaceChildren, workspaceRowTitle } from './helpers/ui'
+import { createUserEventsHold } from './helpers/userEventsHold'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { createGitRepo, git, initGitRepo } from './helpers/worktree'
 import { ensureWorkerOnline, processTest, restartWorker, stopWorker, waitForWorkerOffline } from './process-control-fixtures'
 
 test('retries the confirmed workspace request while its first layout is delayed', async ({ page, leapmuxServer }) => {
   const { hubUrl, newuserToken: cookie } = leapmuxServer
-  let holding = false
-  const held: Array<() => void> = []
   const requests: Uint8Array[] = []
-  await page.routeWebSocket(url => url.pathname === WS_USER_EVENTS_ROUTE, (client) => {
-    const hub = client.connectToServer()
-    hub.onMessage((message) => {
-      if (holding)
-        held.push(() => client.send(message))
-      else
-        client.send(message)
-    })
-  })
+  const userEvents = await createUserEventsHold(page)
   await page.route('**/leapmux.v1.WorkspaceService/CreateWorkspace', async (route) => {
     requests.push(route.request().postDataBuffer()!)
     await route.continue()
@@ -35,7 +25,7 @@ test('retries the confirmed workspace request while its first layout is delayed'
   await openNewWorkspaceDialog(page)
   const title = `Waiting ${randomUUID()}`
   await fillWorkspaceTitle(page, title)
-  holding = true
+  userEvents.hold()
   const dialog = page.getByRole('dialog', { name: 'New workspace' })
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(dialog).toBeHidden()
@@ -56,17 +46,13 @@ test('retries the confirmed workspace request while its first layout is delayed'
     expect(requests[1]).toEqual(requests[0])
     await expect(retry).toBeEnabled()
     expect(await created()).toHaveLength(1)
-    holding = false
-    for (const deliver of held.splice(0))
-      deliver()
+    userEvents.release()
     await expect(visibleLauncher(page)).toBeVisible()
     await expect(retry).toHaveCount(0)
     await expect(page.getByTestId('tab')).toHaveCount(0)
   }
   finally {
-    holding = false
-    for (const deliver of held)
-      deliver()
+    userEvents.release()
     for (const row of await created())
       await deleteWorkspaceViaAPI(hubUrl, cookie, row.id)
   }
@@ -102,21 +88,11 @@ test('creates a workspace with no Workers and shares the pin without publishing 
       const agent = await openAgentViaAPI(server, workspaceId, repo)
       await expect(tabById(page, agent)).toBeVisible()
       await withExtraClients(browser, leapmuxServer, 1, async ([peer]) => {
-        let holdMembership = false
-        const queued: Array<() => void> = []
-        await peer.routeWebSocket(url => url.pathname === WS_USER_EVENTS_ROUTE, (client) => {
-          const hub = client.connectToServer()
-          hub.onMessage((message) => {
-            if (holdMembership)
-              queued.push(() => client.send(message))
-            else
-              client.send(message)
-          })
-        })
+        const membership = await createUserEventsHold(peer)
         await loginViaToken(peer, cookie)
         await openWorkspace(peer, workspaceId)
         await expect(tabById(peer, agent)).toBeVisible()
-        holdMembership = true
+        membership.hold()
         try {
           await clickBranchMenuItem(page, branchGroupRow(page), 'Pin Checkout')
           await expect(branchGroupRow(page).getByLabel('Pinned')).toBeVisible()
@@ -124,9 +100,7 @@ test('creates a workspace with no Workers and shares the pin without publishing 
           await expect(branchGroupRow(peer).getByLabel('Pinned')).toBeVisible()
         }
         finally {
-          holdMembership = false
-          for (const deliver of queued)
-            deliver()
+          membership.release()
         }
         const state = await callHub<{ snapshot?: { workspaces?: Array<{ workspaceId?: string, pins?: Array<{ workerId?: string }> }> } }>(
           hubUrl,

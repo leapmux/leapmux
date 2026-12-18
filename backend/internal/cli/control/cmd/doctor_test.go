@@ -825,7 +825,16 @@ func TestDoctor_OpenSSHAndConfiguredSshHosts(t *testing.T) {
 		)
 		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw})
 
-		data := runControl(t, "doctor", "--hub", h.url).Data(t)
+		// The race detector can take more than the production check's five
+		// seconds for the encrypted handshake alone. Exercise both report
+		// formats over the real channel without timing that handshake.
+		run := func(args ...string) cliOutcome {
+			t.Helper()
+			root := leapmuxRoot(newDoctorCommand(30 * time.Second))
+			attachControlPersistentFlags(root)
+			return runTree(t, root, "", append([]string{"doctor", "--hub", h.url}, args...)...)
+		}
+		data := run("--json").Data(t)
 		assert.Equal(t, true, data["healthy"])
 		opensshChk := doctorCheckByName(t, data, "openssh")
 		assert.Contains(t, []any{"ok", "info"}, opensshChk["status"])
@@ -841,7 +850,7 @@ func TestDoctor_OpenSSHAndConfiguredSshHosts(t *testing.T) {
 		assert.Equal(t, "connected", hosts[0].(map[string]any)["state"])
 		assert.Equal(t, "host key changed", hosts[1].(map[string]any)["error"])
 
-		text := runControlText(t, "doctor", "--hub", h.url)
+		text := run()
 		require.Equal(t, cli.ExitOK, text.Code, text.Stderr)
 		assert.Contains(t, text.Stdout, "SSH hosts:")
 		assert.Contains(t, text.Stdout, "GPU Box")

@@ -9,7 +9,7 @@ import { create } from '@bufbuild/protobuf'
 import { batch, createRenderEffect, createRoot, createSignal, untrack } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { CLAUDE_MODE } from '~/generated/contracts/claude-protocol'
-import { CLINE_PERMISSION_MODE } from '~/generated/contracts/cline-protocol'
+import { GROK_MODE } from '~/generated/contracts/grok-protocol'
 import { ControlPromptSchema, PermissionPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { AgentActivityState, AgentControlRequestSchema, AgentProvider, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import * as browserStorage from '~/lib/browserStorage'
@@ -229,8 +229,8 @@ describe('questions with selected answers only', () => {
   ]
 
   it('restores a selected answer without hidden custom text', async () => {
-    const request = questionRequest('cursor-restored', selectOnly, { claimToken: 'cursor-token', agentProvider: AgentProvider.CURSOR })
-    localStorageStore(`${PREFIX_CONTROL_STATE}test-agent:cursor-restored:cursor-token`, {
+    const request = questionRequest('restored', selectOnly, { claimToken: 'restored-token', agentProvider: AgentProvider.GROK_BUILD })
+    localStorageStore(`${PREFIX_CONTROL_STATE}test-agent:restored:restored-token`, {
       selections: {
         0: ['first'],
       },
@@ -243,7 +243,7 @@ describe('questions with selected answers only', () => {
       dispose,
       handling: useControlResponseHandling({
         agentId: 'test-agent',
-        agent: { agentProvider: AgentProvider.CURSOR },
+        agent: { agentProvider: AgentProvider.GROK_BUILD },
         controlRequests: [request],
         onSendMessage: vi.fn(),
       }, state, () => undefined, vi.fn()),
@@ -270,14 +270,14 @@ describe('questions with selected answers only', () => {
   })
 
   it('offers no custom editor and refuses an indirect text submission', async () => {
-    const request = questionRequest('cursor-choice', selectOnly, { agentProvider: AgentProvider.CURSOR })
+    const request = questionRequest('choice', selectOnly, { agentProvider: AgentProvider.GROK_BUILD })
     const state = createControlAnswerState()
     const respond = answerHandler()
     const { handling, dispose } = createRoot(dispose => ({
       dispose,
       handling: useControlResponseHandling({
         agentId: 'test-agent',
-        agent: { agentProvider: AgentProvider.CURSOR },
+        agent: { agentProvider: AgentProvider.GROK_BUILD },
         controlRequests: [request],
         onControlAnswer: respond,
         onSendMessage: vi.fn(),
@@ -1778,7 +1778,7 @@ describe('a request whose payload LeapMux cannot read', () => {
       dispose,
       handling: useControlResponseHandling({
         agentId: 'test-agent',
-        agent: { agentProvider: AgentProvider.GOOSE },
+        agent: { agentProvider: AgentProvider.DEVIN },
         controlRequests: [request],
         onControlAnswer,
         onSendMessage: vi.fn(),
@@ -1844,7 +1844,7 @@ describe('a request whose payload LeapMux cannot read', () => {
       dispose,
       handling: useControlResponseHandling({
         agentId: 'test-agent',
-        agent: { agentProvider: AgentProvider.GOOSE },
+        agent: { agentProvider: AgentProvider.DEVIN },
         controlRequests: [request],
         agentActivity: AgentActivityState.WAITING_FOR_USER,
         onControlAnswer: answerHandler(),
@@ -1888,7 +1888,7 @@ describe('elicitation composer submission', () => {
       dispose,
       handling: useControlResponseHandling({
         agentId: 'test-agent',
-        agent: { agentProvider: AgentProvider.GOOSE },
+        agent: { agentProvider: AgentProvider.DEVIN },
         controlRequests: [request],
         onControlAnswer: onControlResponse,
         onSendMessage: vi.fn(),
@@ -2041,8 +2041,8 @@ describe('togglePlanMode', () => {
     }
   }
 
-  const cline = (permissionMode: string): AgentView => ({
-    agentProvider: AgentProvider.CLINE,
+  const grok = (permissionMode: string): AgentView => ({
+    agentProvider: AgentProvider.GROK_BUILD,
     optionValues: { permissionMode },
   })
   const claude = (permissionMode: string): AgentView => ({
@@ -2085,12 +2085,12 @@ describe('togglePlanMode', () => {
   it('leaves plan mode for the provider default when the agent loads already in plan mode', () => {
     // A reload mounts the panel before the agent hydrates, so the first read
     // knows no provider at all.
-    const toggle = setupToggle({ agentId: 'agent-cline', agent: undefined })
+    const toggle = setupToggle({ agentId: 'agent-grok', agent: undefined })
     try {
-      toggle.setAgent(cline(CLINE_PERMISSION_MODE.Plan))
+      toggle.setAgent(grok(GROK_MODE.Plan))
       toggle.result.togglePlanMode()
       expect(toggle.onSettingChange).toHaveBeenCalledExactlyOnceWith({
-        sets: { permissionMode: CLINE_PERMISSION_MODE.Act },
+        sets: { permissionMode: GROK_MODE.Default },
       })
     }
     finally {
@@ -2107,10 +2107,10 @@ describe('togglePlanMode', () => {
       toggle.result.togglePlanMode()
       toggle.setAgent(claude(CLAUDE_MODE.Plan))
 
-      toggle.show('agent-cline', cline(CLINE_PERMISSION_MODE.Plan))
+      toggle.show('agent-grok', grok(GROK_MODE.Plan))
       toggle.result.togglePlanMode()
 
-      expect(toggle.lastRequestedMode()).toBe(CLINE_PERMISSION_MODE.Act)
+      expect(toggle.lastRequestedMode()).toBe(GROK_MODE.Default)
     }
     finally {
       toggle.dispose()
@@ -2125,7 +2125,7 @@ describe('togglePlanMode', () => {
     try {
       toggle.result.togglePlanMode()
       toggle.setAgent(claude(CLAUDE_MODE.Plan))
-      toggle.show('agent-cline', cline(CLINE_PERMISSION_MODE.AutoApprove))
+      toggle.show('agent-grok', grok(GROK_MODE.Ask))
       toggle.show('agent-claude', claude(CLAUDE_MODE.Plan))
 
       toggle.result.togglePlanMode()
@@ -2139,15 +2139,15 @@ describe('togglePlanMode', () => {
 
   it('remembers a mode the agent reached without the toggle', () => {
     const toggle = setupToggle({
-      agentId: 'agent-cline',
-      agent: cline(CLINE_PERMISSION_MODE.Act),
+      agentId: 'agent-grok',
+      agent: grok(GROK_MODE.Default),
     })
     try {
-      // The settings menu, not Shift+Tab, chose Auto-approve and then Plan.
-      toggle.setAgent(cline(CLINE_PERMISSION_MODE.AutoApprove))
-      toggle.setAgent(cline(CLINE_PERMISSION_MODE.Plan))
+      // The settings menu, not Shift+Tab, chose Ask and then Plan.
+      toggle.setAgent(grok(GROK_MODE.Ask))
+      toggle.setAgent(grok(GROK_MODE.Plan))
       toggle.result.togglePlanMode()
-      expect(toggle.lastRequestedMode()).toBe(CLINE_PERMISSION_MODE.AutoApprove)
+      expect(toggle.lastRequestedMode()).toBe(GROK_MODE.Ask)
     }
     finally {
       toggle.dispose()
@@ -2155,7 +2155,7 @@ describe('togglePlanMode', () => {
   })
 
   it('sends nothing before the provider is known', () => {
-    const toggle = setupToggle({ agentId: 'agent-cline', agent: undefined })
+    const toggle = setupToggle({ agentId: 'agent-grok', agent: undefined })
     try {
       toggle.result.togglePlanMode()
       expect(toggle.onSettingChange).not.toHaveBeenCalled()
@@ -2167,8 +2167,8 @@ describe('togglePlanMode', () => {
 
   it('sends nothing while the settings load', () => {
     const toggle = setupToggle({
-      agentId: 'agent-cline',
-      agent: cline(CLINE_PERMISSION_MODE.Plan),
+      agentId: 'agent-grok',
+      agent: grok(GROK_MODE.Plan),
       settingsLoading: true,
     })
     try {
@@ -2298,6 +2298,57 @@ describe('in-place reconciliation during submitting and peer answering', () => {
       expect(onControlAnswer).toHaveBeenCalledExactlyOnceWith(result.activeControlRequest(), { kind: 'record' })
       expect(state.responseError()).toBe('')
       expect(state.responsePending()).toBe(false)
+    }
+    finally {
+      dispose()
+    }
+  })
+})
+
+// A secret lives in the answer state alone. The persist effect stores the other
+// fields of the same answer, and never the secret.
+describe('a typed secret', () => {
+  function secretRequest(requestId: string, claimToken: string): ControlRequest {
+    return testControlRequest({
+      requestId,
+      agentId: 'test-agent',
+      claimToken,
+      prompt: {
+        kind: 'dialog',
+        dialog: { title: 'Sudo password', variant: 'secret' },
+      },
+    })
+  }
+
+  it('never reaches storage, and a request swap clears it', async () => {
+    const first = secretRequest('secret-1', 'secret-token-1')
+    const second = secretRequest('secret-2', 'secret-token-2')
+    const answerState = createControlAnswerState()
+    const [requests, setRequests] = createSignal<ControlRequest[]>([first])
+    const dispose = createRoot((disposeRoot) => {
+      useControlResponseHandling({
+        agentId: 'test-agent',
+        get controlRequests() {
+          return requests()
+        },
+        onSendMessage: vi.fn(),
+      }, answerState, () => undefined, vi.fn())
+      return disposeRoot
+    })
+    try {
+      await vi.waitFor(() => expect(answerState.ready()).toBe(true))
+      answerState.setSecrets({ 'dialog-text': 'hunter2-not-stored' })
+      answerState.setChoices({ 'dialog-other': 'kept' })
+      await flushStorageWrites()
+      const stored = await localStorageLoad<unknown>(`${PREFIX_CONTROL_STATE}test-agent:secret-1:secret-token-1`)
+      expect(stored).toMatchObject({
+        choices: { 'dialog-other': 'kept' },
+      })
+      expect(JSON.stringify(stored)).not.toContain('hunter2-not-stored')
+
+      setRequests([second])
+      await vi.waitFor(() => expect(answerState.ready()).toBe(true))
+      expect(answerState.secrets()).toEqual({})
     }
     finally {
       dispose()

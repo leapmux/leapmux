@@ -82,24 +82,17 @@ describe('createACPProvider', () => {
 })
 
 describe('registerACPProvider', () => {
-  it('rejects conflicting declarations of the mode group before registration', () => {
-    expect(() => registerACPProvider({
+  it('uses the declared permission mode when leaving a plan', () => {
+    const plugin = createACPProvider({
       attachments: attachmentCapabilities,
-      provider: AgentProvider.DEEPSEEK_HARNESS,
-      settingsConfig: { kind: 'permissionMode', defaultMode: 'default' },
-      defaultPermissionMode: 'normal',
-    })).toThrow('cannot combine settingsConfig and defaultPermissionMode')
-    expect(providerFor(AgentProvider.DEEPSEEK_HARNESS)).toBeUndefined()
-  })
-
-  // settingsConfig and defaultPermissionMode are the two ways to declare a provider's
-  // settings shape; supplying NEITHER is a registration-time misconfiguration that must
-  // fail loudly (before registerProvider) rather than register a provider with no axis.
-  it('rejects a registration with neither settingsConfig nor defaultPermissionMode', () => {
-    expect(() => registerACPProvider({
-      attachments: attachmentCapabilities,
-      provider: AgentProvider.REASONIX,
-    })).toThrow(/settingsConfig or defaultPermissionMode/)
+      defaultPermissionMode: 'accept-edits',
+      planValue: 'plan',
+    })
+    expect(plugin.configuration?.planMode).toMatchObject({
+      groupKey: 'permissionMode',
+      planValue: 'plan',
+      defaultValue: 'accept-edits',
+    })
   })
 
   // The option a provider with its own shapes passes: its own turn end. It must reach

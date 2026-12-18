@@ -49,7 +49,7 @@ function openImageResult(
  * Every provider that can put pixels in a tool result -- Claude (a `Read` on an
  * image, a `Bash` whose stdout is a data URI, its MCP bridge), Codex (MCP,
  * `dynamicToolCall`, `imageGeneration`), Pi, and the ACP agents (OpenCode,
- * Kilo, Goose) -- normalizes to `ImageResultSource` and mounts these
+ * Grok, Devin) -- normalizes to `ImageResultSource` and mounts these
  * components. Nothing here knows which provider it is serving.
  */
 

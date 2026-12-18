@@ -12,7 +12,7 @@ import { settleFrames } from './helpers/frames'
 import { openLocalDraft } from './helpers/localDraft'
 import { withExtraClients } from './helpers/multiClient'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { expandWorkspaceRow, loginViaToken, openWorkspace, sidebarLeaves, tabById, treeRow, workspaceChildren } from './helpers/ui'
+import { clickContextMenuItem, expandLauncherOptions, expandWorkspaceRow, loginViaToken, openWorkspace, sidebarLeaves, tabById, treeRow, workspaceChildren } from './helpers/ui'
 import { commitFile, createGitRepo, git, initGitRepo } from './helpers/worktree'
 
 interface ListedTab {
@@ -268,11 +268,11 @@ test('places a child in a different repository and changes its parent without re
   })
 
   await tabById(page, otherParent.id).click()
-  await tabById(page, forkSource.id).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Fork Agent…' }).click()
+  await clickContextMenuItem(tabById(page, forkSource.id), page.getByRole('menuitem', { name: 'Fork Agent…' }))
   const fork = page.locator('[data-testid="tab-launcher"]:visible')
   await expect(fork.getByText(/^Fork from ·\s*Separate fork source$/)).toBeVisible()
   await fork.getByRole('radio', { name: 'Settings only' }).click()
+  await expandLauncherOptions(fork)
   await fork.getByRole('radio', { name: 'Child tab' }).click()
   await expect(fork.getByRole('button', { name: /Parent tab, Other shell/ })).toBeVisible()
   await fork.getByTestId('launch-agent').click()
@@ -288,8 +288,7 @@ test('places a child in a different repository and changes its parent without re
 
   const openFromFiles = async (filename: string, mode: string) => {
     await tabById(page, parentId).click()
-    await treeRow(page, filename).click({ button: 'right' })
-    await page.getByRole('menuitem', { name: 'Open as Child…' }).click()
+    await clickContextMenuItem(treeRow(page, filename), page.getByRole('menuitem', { name: 'Open as Child…' }))
     const file = page.getByRole('dialog', { name: 'Open file', exact: true })
     await file.getByRole('radio', { name: mode }).click()
     await pickParent(page, file, 'Parent shell')

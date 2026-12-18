@@ -60,7 +60,7 @@ vi.mock('./helpers/processRegistry', () => ({
 vi.mock('./helpers/server', async original => ({
   ...await original<typeof import('./helpers/server')>(),
   getGlobalState: () => ({ binaryPath: 'private-leapmux', tmpDir: startup.root }),
-  mockAgentEnv: () => ({ DIRAC_DIR: '/private/native-dirac' }),
+  mockAgentEnv: () => ({ HERMES_HOME: '/private/native-hermes' }),
   findFreePort: vi.fn(async () => 12345),
   waitForServer: vi.fn(),
   waitForHubStart: vi.fn(),
@@ -88,7 +88,7 @@ beforeEach(() => {
     unref: vi.fn(),
   })
   server = {
-    agentEnv: { DIRAC_DIR: '/private/native-dirac' },
+    agentEnv: { HERMES_HOME: '/private/native-hermes' },
     hubUrl: 'http://localhost:12345',
     adminToken: 'session',
     workerId: 'worker',
@@ -302,7 +302,7 @@ describe('initial process fixture port ownership', () => {
     expect(hubDataDir).toMatch(/[/\\]hub$/)
     expect(waitForHubStart).toHaveBeenCalledWith(hubEndpointsFilePath(hubDataDir!, {}), children[0]?.proc)
     expect(use).toHaveBeenCalledWith(expect.objectContaining({
-      agentEnv: { DIRAC_DIR: '/private/native-dirac' },
+      agentEnv: { HERMES_HOME: '/private/native-hermes' },
       hubUrl: 'http://localhost:24680',
       hubPort: 24680,
       workerId: 'assigned-worker',

@@ -62,6 +62,9 @@ function wireRateLimitsToCamel(value: unknown): Record<string, RateLimitInfo> | 
     assignDefined(info, 'overageStatus', pickString(tier, RATE_LIMIT_FIELD.OverageStatus, undefined))
     assignDefined(info, 'overageResetsAt', pickNumber(tier, RATE_LIMIT_FIELD.OverageResetsAt, undefined))
     assignDefined(info, 'isUsingOverage', pickBoolean(tier, RATE_LIMIT_FIELD.IsUsingOverage, undefined))
+    assignDefined(info, 'amountUsed', pickNumber(tier, RATE_LIMIT_FIELD.AmountUsed, undefined))
+    assignDefined(info, 'amountLimit', pickNumber(tier, RATE_LIMIT_FIELD.AmountLimit, undefined))
+    assignDefined(info, 'amountCurrency', pickString(tier, RATE_LIMIT_FIELD.AmountCurrency, undefined))
     out[key] = info
   }
   return out
@@ -768,8 +771,10 @@ export function handleAgentOptionGroupsChanged(
   const hasPendingPresetChange = ev.pendingPermissionPreset !== undefined || prevMeta?.pendingPermissionPreset != null
   if (!hasOptionGroups && !hasPermissionPresets && !hasPendingPresetChange)
     return
-  if (hasOptionGroups && prev?.agentProvider !== undefined)
-    updateSettingsLabelCache(prev.agentProvider, ev.optionGroups)
+  // The event states the provider itself. After a reload it can arrive before the stream that gives
+  // the tab its provider, and no later read repeats the names that a skipped write loses.
+  if (hasOptionGroups)
+    updateSettingsLabelCache(ev.agentProvider, ev.optionGroups)
   const pendingSettings = settingsLoading.isPending(agentId)
   const settingsFields = resolveSettingsTabFields(prev, ev.optionGroups, settingsLoading.pendingAxes(agentId))
   const update: Partial<TabMetadata> = {

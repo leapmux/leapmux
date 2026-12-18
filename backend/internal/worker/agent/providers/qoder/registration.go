@@ -58,7 +58,7 @@ func qoderEffortGroup(current string) *leapmuxv1.AvailableOptionGroup {
 }
 
 // OptionThinking is the Extended Thinking axis. Its values are LeapMux's own
-// words, as Cline's axis uses them; qoderReasoningArgs maps them onto Qoder's
+// words. qoderReasoningArgs maps them onto Qoder's
 // `--thinking` and `--reasoning-effort` flags.
 const (
 	OptionThinking    = "thinking"

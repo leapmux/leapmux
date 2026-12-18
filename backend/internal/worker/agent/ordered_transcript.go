@@ -23,10 +23,36 @@ func (err *PendingOutputError) Error() string {
 }
 func (err *PendingOutputError) Unwrap() error { return err.Err }
 
+// RetainedOutputError reports err as the error of a write that a queue holds. An error
+// that already reports a held write keeps its one wrapper. A nil error reports a write
+// that another flush still runs (ErrOutputInFlight).
+func RetainedOutputError(err error) error {
+	var pending *PendingOutputError
+	if errors.As(err, &pending) {
+		return err
+	}
+	if err == nil {
+		err = ErrOutputInFlight
+	}
+	return &PendingOutputError{Err: err}
+}
+
 // OutputRetained reports whether the queue accepted this operation, including a deferred write.
 func OutputRetained(err error) bool {
 	var pending *PendingOutputError
 	return err == nil || errors.As(err, &pending)
+}
+
+// OutputFailed reports whether an output operation failed with no queue that
+// still holds its write: err is not nil, no queue retains the write
+// (OutputRetained), and no flush in progress owns it (ErrOutputInFlight). A
+// queue retries a write that it holds at a later flush. A retry that fails
+// again keeps the write too, so that flush reports the failure as a held
+// write, and the retry loop of the queue reports it once. So a caller that
+// lets a retained write go on logs its error only when OutputFailed reports
+// true.
+func OutputFailed(err error) bool {
+	return !OutputRetained(err) && !errors.Is(err, ErrOutputInFlight)
 }
 
 // outputExecution identifies the queue entry that already owns this forwarded write.
@@ -679,10 +705,7 @@ func transcriptTicketResult(ticket *OutputTicket, err error) error {
 	if ticket.Done() {
 		return nil
 	}
-	if err == nil {
-		err = ErrOutputInFlight
-	}
-	return &PendingOutputError{Err: err}
+	return RetainedOutputError(err)
 }
 
 // orderedOutputRecord associates one caller receipt with one queued operation.
@@ -759,10 +782,7 @@ func (writer orderedTranscript) persist(operation capturedOperation, source leap
 	if record.ticket.Done() {
 		return record.broadcast.Load() && record.reported.CompareAndSwap(false, true), nil
 	}
-	if err == nil {
-		err = ErrOutputInFlight
-	}
-	return false, &PendingOutputError{Err: err}
+	return false, RetainedOutputError(err)
 }
 
 func (writer orderedTranscript) PersistMessage(source leapmuxv1.MessageSource, content MessageContent, span SpanInfo) error {
@@ -847,14 +867,14 @@ func (services *orderedProviderServices) PersistLeapMuxNotification(content map[
 	if err == nil {
 		_, err = services.PersistWorkerNotification(MessageContent{Original: raw})
 	}
-	if err != nil {
+	if OutputFailed(err) {
 		slog.Error("persist ordered worker notification", "error", err)
 	}
 }
 
 func (services *orderedProviderServices) submitEffect(label string, effect func() error) {
 	err := services.transcript.submit(label, effect)
-	if err != nil && !errors.Is(err, ErrOutputInFlight) {
+	if OutputFailed(err) {
 		slog.Error("retain dependent output effect", "effect", label, "error", err)
 	}
 }
@@ -881,7 +901,7 @@ func (services *orderedProviderServices) after(label string, effect func()) {
 		}
 		return nil
 	})
-	if err != nil && !errors.Is(err, ErrOutputInFlight) {
+	if OutputFailed(err) {
 		slog.Error("retain dependent output effect", "effect", label, "error", err)
 	}
 }

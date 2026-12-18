@@ -18,8 +18,7 @@ import (
 // elsewhere, and the two loaders read it when the provider asks:
 //
 //   - Source reads the transcript row that the request came from (its
-//     source seq): Pi and Oh My Pi read a dialog's question from it, and
-//     Gemini its plan.
+//     source seq): Pi and Oh My Pi read a dialog's question from it.
 //   - SpanRequest reads the request row of one tool call: an Agent Client
 //     Protocol permission states its tool call in a compact form, and the
 //     arguments live on that call's own row.
@@ -135,7 +134,8 @@ func WithEditorPurpose(prompt *leapmuxv1.ControlPrompt) *leapmuxv1.ControlPrompt
 //     no prompt states the generic one, so a client always has a prompt to
 //     draw.
 //
-// Every prompt states its editor purpose (WithEditorPurpose).
+// Every prompt states its editor purpose (WithEditorPurpose) and the secret fields of
+// its form (withSecretFormFields).
 func ReadControlPrompt(plugin Provider, input ControlRequestInput) *leapmuxv1.ControlPrompt {
 	if unreadable, ok := UnreadableControlPrompt(input.Payload); ok {
 		return unreadable
@@ -144,7 +144,7 @@ func ReadControlPrompt(plugin Provider, input ControlRequestInput) *leapmuxv1.Co
 	if prompt.GetKind() == nil {
 		prompt = GenericPermissionPrompt()
 	}
-	return WithEditorPurpose(prompt)
+	return WithEditorPurpose(withSecretFormFields(prompt))
 }
 
 // UnreadableControlPrompt returns the prompt of a request whose payload is

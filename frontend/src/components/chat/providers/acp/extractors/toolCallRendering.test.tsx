@@ -3,9 +3,7 @@ import { render } from '@solidjs/testing-library'
 import { describe, expect, it } from 'vitest'
 import { toolRow } from '~/test-support/toolCallFixture'
 import { ToolMessage } from '../../../results/ToolMessage'
-import { cursorToolCallAdapter } from '../../cursor/extractors/toolCall'
-import { reasonixToolCallAdapter } from '../../reasonix/extractors/toolCall'
-import { acpToolCall } from './toolCall'
+import { acpRemapFacts, acpSpecFor, acpToolCall } from './toolCall'
 
 /**
  * The shared ACP build answers every kind with the request shape that kind DECLARES.
@@ -22,17 +20,17 @@ function renderCall(call: ToolCall) {
 }
 
 describe('acp shared default request', () => {
-  it('names both files of a running reasonix move_file', () => {
+  it('names both files of a running move that states a source and a destination', () => {
     const call = acpToolCall({
       sessionUpdate: 'tool_call_update',
       toolCallId: 'move-1',
       // Still RUNNING, which is the state the row spends its whole life in: the
       // shared default is what states the two files until the call completes.
       status: 'in_progress',
-      kind: 'other',
+      kind: 'move',
       title: 'move_file',
       rawInput: { source_path: 'old/name.ts', destination_path: 'new/name.ts' },
-    }, reasonixToolCallAdapter, undefined)
+    }, undefined, undefined)
 
     expect(call.kind).toBe('move')
     expect(call.kind === 'move' && call.request.changes).toEqual([
@@ -51,18 +49,18 @@ describe('acp shared default request', () => {
     expect(container.textContent).toContain('new/name.ts')
   })
 
-  it('draws a pending cursor search instead of throwing', () => {
-    const call = acpToolCall({
+  it('draws a pending search that its adapter reads as a grep instead of throwing', () => {
+    const tool = {
       sessionUpdate: 'tool_call',
       toolCallId: 'find-1',
-      // `cursorSearchKind` reads the TITLE, which states the shape before the call
-      // finishes, so the kind becomes `grep` while the wire kind is still `search`
-      // and no adapter branch repaired the request yet.
       status: 'pending',
       kind: 'search',
       title: 'grep -l "needle"',
       rawInput: { pattern: 'needle' },
-    }, cursorToolCallAdapter, undefined)
+    }
+    // The adapter reads the TITLE, which states the shape before the call finishes, so
+    // the kind becomes `grep` while the wire kind is still `search`.
+    const call = acpToolCall(tool, facts => acpSpecFor(acpRemapFacts(facts, { tool, kind: 'grep' }), 'grep'), undefined)
 
     expect(call.kind).toBe('grep')
     expect(call.kind === 'grep' && Array.isArray(call.request.paths)).toBe(true)

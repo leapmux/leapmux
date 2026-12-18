@@ -59,6 +59,21 @@ type nativeSession struct {
 	ApprovalMode    *struct {
 		Mode string `json:"mode"`
 	} `json:"approvalMode"`
+	PermissionState *nativePermissionState `json:"permissionState"`
+}
+
+// nativePermissionState is the committed permission snapshot of a session. Its profile
+// is null when launch flags override the profile.
+type nativePermissionState struct {
+	ProfileID *string `json:"profileId"`
+}
+
+// profile returns the committed profile, or "" when the state or its profile is absent.
+func (s *nativePermissionState) profile() string {
+	if s == nil || s.ProfileID == nil {
+		return ""
+	}
+	return *s.ProfileID
 }
 
 type sessionResult struct {

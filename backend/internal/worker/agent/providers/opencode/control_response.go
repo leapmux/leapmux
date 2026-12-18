@@ -70,6 +70,17 @@ func (opencodeProvider) ResolveControlResponse(ctx agent.ControlResponseContext)
 				return result
 			}
 			answer[contracts.OpenCodeNativeAnswerFieldDecision] = decision
+		} else if control.envSecret != nil {
+			secret, err := readOpenCodeBrowserEnvSecretAnswer(body, *control.envSecret)
+			if err != nil {
+				result.Refuse(err.Error())
+				return result
+			}
+			if secret == nil {
+				answer[contracts.OpenCodeNativeAnswerFieldCancel] = true
+			} else {
+				answer[openCodeEnvSecretAnswerField] = secret
+			}
 		} else {
 			formAnswer, err := readOpenCodeBrowserFormAnswer(body, control.externalFields)
 			if err != nil {
@@ -101,6 +112,9 @@ type openCodeStoredControl struct {
 	kind           string
 	allowsAlways   bool
 	externalFields []string
+	// envSecret is the request of a secret request, whose kind is
+	// openCodeEnvSecretKind (env_secret.go), or nil for any other control.
+	envSecret *openCodeEnvSecretRequest
 }
 
 func readOpenCodeStoredControl(raw json.RawMessage) (openCodeStoredControl, error) {
@@ -125,6 +139,9 @@ func readOpenCodeStoredControl(raw json.RawMessage) (openCodeStoredControl, erro
 		form, err := readOpenCodeForm(data.Form)
 		if err != nil {
 			return openCodeStoredControl{}, err
+		}
+		if request, ok := readOpenCodeEnvSecretRequest(form); ok {
+			return openCodeStoredControl{kind: openCodeEnvSecretKind, envSecret: &request}, nil
 		}
 		control := openCodeStoredControl{kind: "form"}
 		for _, field := range form.Fields {

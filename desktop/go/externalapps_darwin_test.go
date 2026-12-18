@@ -78,6 +78,34 @@ func TestDarwinVSCode_FallsBackToThePathCommand(t *testing.T) {
 	assert.Equal(t, "/Users/alice/.local/bin/code", got.describe)
 }
 
+func TestDarwinGrokBuild_OpensTheExactBundle(t *testing.T) {
+	t.Parallel()
+	p := newFakeProber()
+	p.setHome("/Users/alice")
+	p.addPath("/Users/alice/Applications/Grok Build.app")
+	p.addLookPath("grok-build", "/opt/homebrew/bin/grok-build")
+
+	spec := findDarwinSpec(t, "grok-build")
+	assert.Equal(t, "Grok Build", spec.DisplayName)
+	got := spec.detect(p)
+	require.NotNil(t, got)
+	assert.Equal(t, []string{"open", "-a", "/Users/alice/Applications/Grok Build.app", "/work/my repo"},
+		argvOf(got, "/work/my repo"))
+}
+
+func TestDarwinGrokBuild_UsesOnlyTheEditorLauncherWithoutABundle(t *testing.T) {
+	t.Parallel()
+	p := newFakeProber()
+	p.addLookPath("grok", "/usr/local/bin/grok")
+	spec := findDarwinSpec(t, "grok-build")
+	assert.Nil(t, spec.detect(p))
+
+	p.addLookPath("grok-build", "/opt/homebrew/bin/grok-build")
+	got := spec.detect(p)
+	require.NotNil(t, got)
+	assert.Equal(t, []string{"/opt/homebrew/bin/grok-build", "/work/my repo"}, argvOf(got, "/work/my repo"))
+}
+
 // A JetBrains IDE installed only through Toolbox resolves to the Toolbox
 // BUNDLE, not the Toolbox wrapper script, so the launch can raise it.
 func TestDarwinJetBrains_PrefersTheToolboxBundleOverItsScript(t *testing.T) {
@@ -129,12 +157,12 @@ func TestTryMacOSApp_PrefersSystemApplicationsOverUserCopy(t *testing.T) {
 	t.Parallel()
 	p := newFakeProber()
 	p.setHome("/Users/alice")
-	p.addPath("/Applications/Cursor.app")
-	p.addPath("/Users/alice/Applications/Cursor.app")
+	p.addPath("/Applications/Grok Build.app")
+	p.addPath("/Users/alice/Applications/Grok Build.app")
 
-	got := tryMacOSApp("Cursor")(p)
+	got := tryMacOSApp("Grok Build")(p)
 	require.NotNil(t, got)
-	assert.Equal(t, "/Applications/Cursor.app", got.describe)
+	assert.Equal(t, "/Applications/Grok Build.app", got.describe)
 }
 
 // JetBrains Toolbox installs one level below ~/Applications. Without that base
@@ -170,9 +198,9 @@ func TestTryMacOSApp_SkipsRelativeCandidateWhenHomeIsEmpty(t *testing.T) {
 	t.Parallel()
 	p := newFakeProber()
 	p.setHome("")
-	p.addPath("Applications/Cursor.app")
+	p.addPath("Applications/Grok Build.app")
 
-	assert.Nil(t, tryMacOSApp("Cursor")(p))
+	assert.Nil(t, tryMacOSApp("Grok Build")(p))
 }
 
 // Only `open -a` activates the target on macOS. The bundle's own command hands

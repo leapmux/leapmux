@@ -197,10 +197,7 @@ function dataLength(entry: Record<string, unknown>): number {
 /**
  * Read one Chart.js v4 configuration into the shared chart source.
  *
- * `spec` is the JSON the provider returned, which for Kilo is the config it already
- * normalized -- it rewrites `area` into a filled `line` before it answers. This reads
- * both spellings anyway, because the row must not depend on a normalization that one
- * provider happens to run.
+ * Read both area charts and line charts with a fill.
  *
  * Every failure answers a SOURCE carrying an `error`, never null. The row has already
  * committed to being a chart by the time this runs, and a null would send it back to

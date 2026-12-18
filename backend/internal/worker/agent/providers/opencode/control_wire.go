@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 type openCodePermission struct {
@@ -14,7 +15,10 @@ type openCodePermission struct {
 	Action    string    `json:"action"`
 	Resources *[]string `json:"resources"`
 	Save      []string  `json:"save,omitempty"`
-	Source    *struct {
+	// Metadata states `required: true` when a managed policy or a plugin
+	// requires a person to answer the request (packages/core/src/permission.ts).
+	Metadata json.RawMessage `json:"metadata,omitempty"`
+	Source   *struct {
 		Type      string `json:"type"`
 		MessageID string `json:"messageID"`
 		ID        string `json:"id"`
@@ -64,6 +68,14 @@ func readOpenCodePermission(raw json.RawMessage) (openCodePermission, error) {
 		return permission, errors.New("the OpenCode permission has an invalid tool source")
 	}
 	return permission, nil
+}
+
+// requiresPerson reports whether the permission needs the answer of a person.
+// OpenCode's own `--auto` refuses such a request instead of approving it
+// (packages/cli/src/run/noninteractive.ts).
+func (permission openCodePermission) requiresPerson() bool {
+	metadata, ok := providerkit.RawObject(permission.Metadata)
+	return ok && providerkit.RawBool(metadata["required"])
 }
 
 func readOpenCodeForm(raw json.RawMessage) (openCodeForm, error) {
@@ -125,6 +137,9 @@ type openCodeControlAnswer struct {
 	RequestID string `json:"request_id"`
 	Decision  string `json:"decision,omitempty"`
 	Message   string `json:"message,omitempty"`
+	// Secret answers a secret request (env_secret.go). The Worker stores the
+	// answer with agent.SecretPlaceholder in place of the value.
+	Secret *openCodeEnvSecretAnswer `json:"secret,omitempty"`
 }
 
 type openCodeFormAnswer struct {
@@ -139,6 +154,9 @@ func readOpenCodeControlAnswer(raw []byte, requestID, kind string) (openCodeCont
 	}
 	if requestID == "" || answer.RequestID != requestID {
 		return answer, errors.New("the OpenCode answer addresses another control request")
+	}
+	if answer.Secret != nil && kind != openCodeEnvSecretKind {
+		return answer, errors.New("only a secret request takes a secret")
 	}
 	switch kind {
 	case "permission":
@@ -173,6 +191,15 @@ func readOpenCodeControlAnswer(raw []byte, requestID, kind string) (openCodeCont
 			default:
 				return answer, errors.New("the OpenCode form answer has an invalid value type")
 			}
+		}
+	case openCodeEnvSecretKind:
+		// The Worker answers the native form itself after the store
+		// (sendEnvSecret), so the answer states the secret or the cancel only.
+		if answer.Answer != nil || answer.Decision != "" || answer.Message != "" || answer.Cancel == (answer.Secret != nil) {
+			return answer, errors.New("the OpenCode secret reply requires a secret or a cancellation")
+		}
+		if secret := answer.Secret; secret != nil && (secret.Value == "" || !isOpenCodeEnvSecretScope(secret.Scope)) {
+			return answer, errors.New("the OpenCode secret reply requires a value and a scope")
 		}
 	default:
 		return answer, errors.New("the OpenCode control request has an unknown kind")

@@ -4,6 +4,8 @@ import { calcPopoverPosition } from './popoverPosition'
 /** Create a mock DOM element with a given bounding rect (satisfies both Element and HTMLElement). */
 function mockElement(rect: Partial<DOMRect>): HTMLElement {
   return {
+    offsetWidth: rect.width ?? 0,
+    offsetHeight: rect.height ?? 0,
     getBoundingClientRect: () => ({
       top: 0,
       left: 0,
@@ -20,6 +22,19 @@ function mockElement(rect: Partial<DOMRect>): HTMLElement {
 }
 
 describe('calcPopoverPosition', () => {
+  it('keeps the whole menu clear of its anchor while the opening animation scales it', () => {
+    vi.stubGlobal('innerHeight', 600)
+    vi.stubGlobal('innerWidth', 800)
+    const trigger = mockElement({ top: 500, bottom: 520, left: 700 })
+    const popover = mockElement({ width: 194, height: 388 })
+    Object.defineProperties(popover, {
+      offsetWidth: { value: 200 },
+      offsetHeight: { value: 400 },
+    })
+
+    expect(calcPopoverPosition(trigger, popover)).toEqual({ top: 100, left: 600, flipped: true })
+  })
+
   it('positions below trigger when enough space', () => {
     vi.stubGlobal('innerHeight', 800)
     vi.stubGlobal('innerWidth', 1200)

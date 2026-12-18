@@ -469,6 +469,7 @@ func TestBroadcastAgentActiveSkipsATabThatMayNotReportActive(t *testing.T) {
 			registerAgentWatch(svc, watch.channelID, agentID, watch)
 
 			svc.broadcastAgentActive(&row, nil)
+			// An early watcher needs exactly one live catalog when startup succeeds.
 			changes := agentOptionGroupChanges(watch, agentID)
 			if tc.broadcast {
 				require.Len(t, changes, 1)
@@ -1072,6 +1073,9 @@ func createWorktreeForTest(t *testing.T, svc *Service, repoDir, branchName strin
 	gm, err := svc.executeGitMode(context.Background(), plan)
 	require.NoError(t, err)
 	require.NotNil(t, gm.Rollback.CreatedWorktree, "create-worktree must record rollback metadata")
+	// The creation schedules a background status probe of the worktree. It runs the repository's Git
+	// filters, and a test that changes the filters or the worktree must not race with it.
+	svc.GitRepos.Stop()
 	return gm
 }
 

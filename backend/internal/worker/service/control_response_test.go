@@ -723,7 +723,7 @@ func TestDeliverControlAnswer_PersistsACPPermissionSelectionRow(t *testing.T) {
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID:            "agent-1",
 		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 	}))
 	createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
 		AgentID:   "agent-1",
@@ -745,7 +745,7 @@ func TestDeliverControlAnswer_PersistsACPPermissionSelectionRow(t *testing.T) {
 		AgentID:    "agent-1",
 		Options:    map[string]string{agent.OptionIDModel: "auto"},
 		WorkingDir: t.TempDir(),
-	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE), claudetest.StartEcho)
+	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN), claudetest.StartEcho)
 	require.NoError(t, err)
 	defer svc.Agents.StopAgent("agent-1")
 
@@ -1419,26 +1419,26 @@ func TestDeliverControlAnswer_ReusedRequestIDAfterRelaunchPersists(t *testing.T)
 	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE, workerdb.StorageEnumValue(rows[1].LandmarkKind))
 }
 
-// TestDeliverControlAnswer_CursorCreatePlanPersistsOnlyStructuredRow covers the Cursor createPlan
-// path, where the provider REWRITES resolution.Content into an ACP outcome. The answer must route
+// TestDeliverControlAnswer_GrokPlanPersistsOnlyStructuredRow covers the Grok Build plan approval
+// path, where the provider REWRITES resolution.Content into its own outcome. The answer must route
 // to exactly ONE structured row (marked CONTROL_RESPONSE) whose response is the transformed outcome
 // forwarded to the agent -- never two rows.
-func TestDeliverControlAnswer_CursorCreatePlanPersistsOnlyStructuredRow(t *testing.T) {
+func TestDeliverControlAnswer_GrokPlanPersistsOnlyStructuredRow(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	svc, _, _ := setupTestService(t)
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
 	}))
 	createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
 		AgentID: "agent-1", RequestID: "jsonrpc:7",
-		Payload: []byte(`{"jsonrpc":"2.0","id":7,"method":"cursor/create_plan","params":{}}`),
+		Payload: []byte(`{"jsonrpc":"2.0","id":7,"method":"_x.ai/exit_plan_mode","params":{}}`),
 	})
 	_, err := svc.Agents.StartAgentWith(ctx, agent.Options{
 		AgentID: "agent-1", Options: map[string]string{agent.OptionIDModel: "opus"}, WorkingDir: t.TempDir(),
-	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR), claudetest.StartEcho)
+	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD), claudetest.StartEcho)
 	require.NoError(t, err)
 	defer svc.Agents.StopAgent("agent-1")
 
@@ -1454,44 +1454,39 @@ func TestDeliverControlAnswer_CursorCreatePlanPersistsOnlyStructuredRow(t *testi
 	require.Len(t, rows, 1, "exactly the structured answer row -- no double-render")
 	assert.Equal(t, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, rows[0].Source)
 	cr := decodeStructuredControlResponse(t, rows[0])
-	assert.JSONEq(t, `{"jsonrpc":"2.0","id":7,"method":"cursor/create_plan","params":{}}`, string(cr.Request))
-	// The response is the TRANSFORMED ACP outcome that was forwarded to Cursor, not the raw envelope.
+	assert.JSONEq(t, `{"jsonrpc":"2.0","id":7,"method":"_x.ai/exit_plan_mode","params":{}}`, string(cr.Request))
+	// The response is the TRANSFORMED outcome that was forwarded to Grok, not the raw envelope.
 	var outcome struct {
 		Result struct {
-			Outcome struct {
-				Outcome string `json:"outcome"`
-				Reason  string `json:"reason"`
-			} `json:"outcome"`
+			Outcome  string `json:"outcome"`
+			Feedback string `json:"feedback"`
 		} `json:"result"`
 	}
 	require.NoError(t, json.Unmarshal(cr.Response, &outcome))
-	assert.Equal(t, "rejected", outcome.Result.Outcome.Outcome)
-	assert.Equal(t, "Needs tests.", outcome.Result.Outcome.Reason)
+	assert.Equal(t, contracts.GrokPlanOutcomeCancelled, outcome.Result.Outcome)
+	assert.Equal(t, "Needs tests.", outcome.Result.Feedback)
 	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE, workerdb.StorageEnumValue(rows[0].LandmarkKind),
 		"a control-response answer draws a scroll-rail jump dot")
 }
 
-// TestDeliverControlAnswer_CursorCreatePlanApprovePersistsOnlyStructuredRow is the ALLOW sibling:
-// createPlan is PlanModeControlNone, so the Allow branch must be a NO-OP (no permission-mode
-// switch) while the answer still routes to the single structured "accepted" row.
-func TestDeliverControlAnswer_CursorCreatePlanApprovePersistsOnlyStructuredRow(t *testing.T) {
+// TestDeliverControlAnswer_GrokPlanApprovePersistsOnlyStructuredRow is the ALLOW sibling: the
+// approval leaves plan mode, and the answer still routes to the single structured "approved" row.
+func TestDeliverControlAnswer_GrokPlanApprovePersistsOnlyStructuredRow(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	svc, _, _ := setupTestService(t)
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
 	}))
 	createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
 		AgentID: "agent-1", RequestID: "jsonrpc:8",
-		Payload: []byte(`{"jsonrpc":"2.0","id":8,"method":"cursor/create_plan","params":{}}`),
+		Payload: []byte(`{"jsonrpc":"2.0","id":8,"method":"_x.ai/exit_plan_mode","params":{}}`),
 	})
-	before, err := svc.Queries.GetAgentByID(ctx, "agent-1")
-	require.NoError(t, err)
-	_, err = svc.Agents.StartAgentWith(ctx, agent.Options{
+	_, err := svc.Agents.StartAgentWith(ctx, agent.Options{
 		AgentID: "agent-1", Options: map[string]string{agent.OptionIDModel: "opus"}, WorkingDir: t.TempDir(),
-	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR), claudetest.StartEcho)
+	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD), claudetest.StartEcho)
 	require.NoError(t, err)
 	defer svc.Agents.StopAgent("agent-1")
 
@@ -1509,19 +1504,17 @@ func TestDeliverControlAnswer_CursorCreatePlanApprovePersistsOnlyStructuredRow(t
 	cr := decodeStructuredControlResponse(t, rows[0])
 	var outcome struct {
 		Result struct {
-			Outcome struct {
-				Outcome string `json:"outcome"`
-			} `json:"outcome"`
+			Outcome string `json:"outcome"`
 		} `json:"result"`
 	}
 	require.NoError(t, json.Unmarshal(cr.Response, &outcome))
-	assert.Equal(t, "accepted", outcome.Result.Outcome.Outcome)
+	assert.Equal(t, contracts.GrokPlanOutcomeApproved, outcome.Result.Outcome)
 	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE, workerdb.StorageEnumValue(rows[0].LandmarkKind))
 
-	// createPlan is PlanModeControlNone, so the Allow branch must not touch permission mode.
 	after, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 	require.NoError(t, err)
-	assert.Equal(t, before.Options, after.Options, "approving createPlan must not change agent options/permission mode")
+	opts := loadOptions(testRegistry, after.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD)
+	assert.Equal(t, contracts.GrokModeDefault, opts[agent.OptionIDPermissionMode], "the approval leaves plan mode")
 }
 
 // TestNeedsStructuredRow pins the single "does this answer get a synthetic structured row" rule.
@@ -1878,14 +1871,6 @@ func TestProcessControlAnswer(t *testing.T) {
 				name: "zcode", provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
 				toolName: contracts.ZCodeToolNameExitPlanMode, want: contracts.ZCodeModeBuild,
 			},
-			{
-				name: "mimo", provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE,
-				toolName: contracts.MiMoToolPlanExit, want: contracts.MiMoModeBuild,
-				requestID: "mimo-question:que_1",
-				payload: `{"type":"question.asked","properties":{"id":"que_1","sessionID":"ses_1",` +
-					`"questions":[{"key":"plan_exit","params":{"plan":"plan.md"}}]},` +
-					`"request":{"tool_name":"plan_exit","tool_use_id":"call-1"}}`,
-			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1962,22 +1947,6 @@ func TestDeliverControlAnswerKeepsInvalidAnswersRetryable(t *testing.T) {
 			request:   `{"type":"control_request","request_id":"req-1","id":7,"method":"interaction/requestUserInput","request":{"tool_name":"Bash","tool_use_id":"call-1"}}`,
 			invalid:   `{"response":{"request_id":"req-1","response":{"behavior":"invalid"}}}`,
 			valid:     `{"response":{"request_id":"req-1","response":{"behavior":"deny"}}}`,
-		},
-		{
-			name:      "mimo question",
-			provider:  leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE,
-			requestID: "mimo-question:que_1",
-			request:   `{"type":"question.asked","properties":{"id":"que_1","sessionID":"ses_1","questions":[{"question":"Pick","options":[{"label":"A"}]}]},"request":{"tool_name":"question","tool_use_id":"call-1"}}`,
-			invalid:   `{"response":{"request_id":"mimo-question:que_1","response":{"behavior":"allow"}}}`,
-			valid:     `{"jsonrpc":"2.0","id":"mimo-question:que_1","result":{"answers":[["A"]]}}`,
-		},
-		{
-			name:      "mimo permission",
-			provider:  leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE,
-			requestID: "mimo-permission:per_1",
-			request:   `{"type":"permission.asked","properties":{"id":"per_1","sessionID":"ses_1","permission":"bash"},"request":{"tool_name":"bash","tool_use_id":"call-1"}}`,
-			invalid:   `{"jsonrpc":"2.0","id":"mimo-permission:per_1","result":{"outcome":{"outcome":"selected","optionId":"forever"}}}`,
-			valid:     `{"jsonrpc":"2.0","id":"mimo-permission:per_1","result":{"outcome":{"outcome":"selected","optionId":"always"}}}`,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

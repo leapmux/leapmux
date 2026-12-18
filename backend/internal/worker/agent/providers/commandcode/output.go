@@ -23,14 +23,14 @@ func (a *Agent) messageContent(raw []byte) agent.MessageContent {
 
 func (a *Agent) persist(raw []byte, span agent.SpanInfo) {
 	a.flushPendingRunError()
-	if err := a.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, a.messageContent(raw), span); err != nil {
+	if err := a.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, a.messageContent(raw), span); agent.OutputFailed(err) {
 		slog.Warn("persist a Command Code message", "agent_id", a.AgentID(), "error", err)
 	}
 }
 
 func (a *Agent) persistNotification(raw []byte) {
 	a.flushPendingRunError()
-	if _, err := a.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); err != nil {
+	if _, err := a.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); agent.OutputFailed(err) {
 		slog.Error("persist a Command Code notification", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -41,7 +41,7 @@ func (a *Agent) flushPendingRunError() {
 	if record == nil {
 		return
 	}
-	if _, err := record.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT); err != nil {
+	if _, err := record.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT); agent.OutputFailed(err) {
 		slog.Error("retain the Command Code run error", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -171,7 +171,7 @@ func (a *Agent) handleEvent(raw []byte) {
 		a.Mu.Unlock()
 		a.retryResolution.Resolve(commandCodeWorkerNotifications{a: a})
 		a.flushPendingRunError()
-		if err := providerkit.OpenToolSpan(a.sink, a.messageContent(raw), event.ToolCallID, event.ToolName, false); err != nil {
+		if err := providerkit.OpenToolSpan(a.sink, a.messageContent(raw), event.ToolCallID, event.ToolName, false); agent.OutputFailed(err) {
 			slog.Warn("persist a Command Code message", "agent_id", a.AgentID(), "error", err)
 		}
 	case contracts.CommandCodeEventToolUpdate:
@@ -334,7 +334,7 @@ func (a *Agent) completeTurnWithTeardown(raw []byte, turnID, stopReason string, 
 	if stopReason == "run_error" {
 		completion = agent.MessageCompletionError
 	}
-	if err := a.persistCommandCodeGeneration(completion, false); err != nil {
+	if err := a.persistCommandCodeGeneration(completion, false); agent.OutputFailed(err) {
 		slog.Warn("retain partial Command Code output", "agent_id", a.AgentID(), "error", err)
 	}
 	closeTools := completion == agent.MessageCompletionInterrupted || teardown
@@ -364,7 +364,9 @@ func (a *Agent) completeTurnWithTeardown(raw []byte, turnID, stopReason string, 
 	content.Completion, content.Metadata = completion, metadata
 	content = agent.WithToolUseCount(content, uses)
 	if err := a.sink.PersistTurnEnd(content, agent.SpanInfo{}); err != nil {
-		slog.Warn("persist the Command Code turn end", "agent_id", a.AgentID(), "error", err)
+		if agent.OutputFailed(err) {
+			slog.Warn("persist the Command Code turn end", "agent_id", a.AgentID(), "error", err)
+		}
 		if !agent.OutputRetained(err) {
 			a.replies.MarkUnproved(turnID)
 		}

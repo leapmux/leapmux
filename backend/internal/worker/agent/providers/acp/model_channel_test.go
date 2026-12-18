@@ -271,7 +271,7 @@ func handshakeWithConfigModeOverride() *SessionResult {
 }
 
 // A provider that consumes the configOptions `mode` (ModeChannelPermissionMode --
-// Copilot/Goose/Cursor) applies the override at handshake, matching the runtime and
+// such as Goose) applies the override at handshake, matching the runtime and
 // ClearContext paths.
 func TestApplyHandshakeMode_ConfigOptionOverridesModesChannel(t *testing.T) {
 	t.Parallel()
@@ -827,7 +827,7 @@ func TestApplyOptionGroupsLocked_SkipsReservedGroupKeys(t *testing.T) {
 
 // A complete configOptions payload that no longer carries a previously-surfaced option
 // drops it. Every ACP provider sends a COMPLETE snapshot of the currently-applicable
-// options (verified across Goose/Kilo/OpenCode/Cursor/Copilot/Reasonix; none emits a
+// options (verified across Goose/Kilo/OpenCode/Copilot; none emits a
 // partial/delta), so an option absent from a non-empty payload no longer applies -- e.g.
 // OpenCode/Kilo drop effort for a model without variants, Copilot drops reasoning_effort
 // for a model without effort support. The dropped option is removed from the live state
@@ -1219,8 +1219,8 @@ func TestSecondaryChannel_DerivesFromModeChannel(t *testing.T) {
 }
 
 // TestEffectiveSetModel_FallsBackToBaseSetter verifies the model writer defaults to the
-// base setModel when no provider override is set (Cursor sets modelSetter to its
-// wire-mapping setter; every other ACP provider leaves it nil).
+// base setModel when no provider override is set (Gemini and Junie set their own
+// setter; every other ACP provider leaves it nil).
 func TestEffectiveSetModel_FallsBackToBaseSetter(t *testing.T) {
 	t.Parallel()
 

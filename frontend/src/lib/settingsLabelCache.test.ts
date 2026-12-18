@@ -6,8 +6,8 @@ import { AgentProvider, AvailableOptionGroupSchema, AvailableOptionSchema } from
 import { clearSettingsLabelCache, collectSettingsLabelDependencies, getCachedSettingsGroupLabel, getCachedSettingsLabel, isSettingsLabelReadCurrent, refreshSettingsLabelRead, settingsLabelCacheRevision, settingsLabelDependencyRevision, updateSettingsLabelCache } from './settingsLabelCache'
 
 const CLAUDE = AgentProvider.CLAUDE_CODE
-const CURSOR = AgentProvider.CURSOR
-const GOOSE = AgentProvider.GOOSE
+const GROK_BUILD = AgentProvider.GROK_BUILD
+const DEVIN = AgentProvider.DEVIN
 
 function group(id: string, label: string, options: Array<[string, string]>): AvailableOptionGroup {
   return create(AvailableOptionGroupSchema, {
@@ -137,27 +137,27 @@ describe('settingsLabelCache', () => {
   })
 
   it('scopes labels by provider so a same-id group does not collide across providers', () => {
-    // Cursor and Goose both expose a `permissionMode` group, but with different option
+    // Grok Build and Devin both expose a `permissionMode` group, but with different option
     // sets. A global (provider-blind) cache would let one overwrite the other; per-provider
     // keying keeps each agent's notification resolving against its own provider's labels.
-    updateSettingsLabelCache(CURSOR, [
+    updateSettingsLabelCache(GROK_BUILD, [
       group('permissionMode', 'Mode', [
         ['agent', 'Agent'],
         ['plan', 'Plan'],
       ]),
     ])
-    updateSettingsLabelCache(GOOSE, [
+    updateSettingsLabelCache(DEVIN, [
       group('permissionMode', 'Mode', [
         ['auto', 'Auto'],
         ['approve', 'Approve'],
       ]),
     ])
 
-    expect(getCachedSettingsLabel(CURSOR, 'permissionMode', 'agent')).toBe('Agent')
-    expect(getCachedSettingsLabel(GOOSE, 'permissionMode', 'approve')).toBe('Approve')
+    expect(getCachedSettingsLabel(GROK_BUILD, 'permissionMode', 'agent')).toBe('Agent')
+    expect(getCachedSettingsLabel(DEVIN, 'permissionMode', 'approve')).toBe('Approve')
     // Cross-provider lookups miss rather than returning the other provider's label.
-    expect(getCachedSettingsLabel(CURSOR, 'permissionMode', 'approve')).toBeUndefined()
-    expect(getCachedSettingsLabel(GOOSE, 'permissionMode', 'agent')).toBeUndefined()
+    expect(getCachedSettingsLabel(GROK_BUILD, 'permissionMode', 'approve')).toBeUndefined()
+    expect(getCachedSettingsLabel(DEVIN, 'permissionMode', 'agent')).toBeUndefined()
   })
 
   it('returns undefined for an unknown provider (notification without provider context)', () => {
@@ -186,40 +186,40 @@ describe('settingsLabelCache', () => {
   it('bounds a group\'s label map with LRU eviction, keeping recently-seen ids', () => {
     // Churn far past the per-group cap (256), seeing each id once.
     for (let i = 0; i < 600; i++) {
-      updateSettingsLabelCache(CURSOR, [
+      updateSettingsLabelCache(GROK_BUILD, [
         group('model', 'Model', [
           [`m${i}`, `Model ${i}`],
         ]),
       ])
     }
     // The oldest ids are evicted (fall back to raw value); the most-recent are retained.
-    expect(getCachedSettingsLabel(CURSOR, 'model', 'm0')).toBeUndefined()
-    expect(getCachedSettingsLabel(CURSOR, 'model', 'm599')).toBe('Model 599')
-    expect(getCachedSettingsLabel(CURSOR, 'model', 'm400')).toBe('Model 400')
+    expect(getCachedSettingsLabel(GROK_BUILD, 'model', 'm0')).toBeUndefined()
+    expect(getCachedSettingsLabel(GROK_BUILD, 'model', 'm599')).toBe('Model 599')
+    expect(getCachedSettingsLabel(GROK_BUILD, 'model', 'm400')).toBe('Model 400')
 
     // Re-seeing an old id refreshes it to most-recent, so a further (sub-cap) round of
     // churn evicts older ids before it -- m344 (now the oldest) goes, m400 survives.
-    updateSettingsLabelCache(CURSOR, [
+    updateSettingsLabelCache(GROK_BUILD, [
       group('model', 'Model', [
         ['m400', 'Model 400'],
       ]),
     ])
     for (let i = 600; i < 700; i++) {
-      updateSettingsLabelCache(CURSOR, [
+      updateSettingsLabelCache(GROK_BUILD, [
         group('model', 'Model', [
           [`m${i}`, `Model ${i}`],
         ]),
       ])
     }
-    expect(getCachedSettingsLabel(CURSOR, 'model', 'm344')).toBeUndefined()
-    expect(getCachedSettingsLabel(CURSOR, 'model', 'm400')).toBe('Model 400')
+    expect(getCachedSettingsLabel(GROK_BUILD, 'model', 'm344')).toBeUndefined()
+    expect(getCachedSettingsLabel(GROK_BUILD, 'model', 'm400')).toBe('Model 400')
   })
 
   it('bounds the GROUP-id dimension with LRU eviction (non-conforming server cycling group ids)', () => {
     // A non-conforming server cycling distinct GROUP ids must not grow the outer maps without
     // bound -- the group-id dimension is LRU-capped (64) just like the per-group option-id one.
     for (let i = 0; i < 200; i++) {
-      updateSettingsLabelCache(CURSOR, [
+      updateSettingsLabelCache(GROK_BUILD, [
         group(`g${i}`, `Group ${i}`, [
           [`opt${i}`, `Option ${i}`],
         ]),
@@ -227,10 +227,10 @@ describe('settingsLabelCache', () => {
     }
     // The oldest groups are evicted from BOTH outer maps (label and option sub-map); the most
     // recent are retained.
-    expect(getCachedSettingsGroupLabel(CURSOR, 'g0')).toBeUndefined()
-    expect(getCachedSettingsLabel(CURSOR, 'g0', 'opt0')).toBeUndefined()
-    expect(getCachedSettingsGroupLabel(CURSOR, 'g199')).toBe('Group 199')
-    expect(getCachedSettingsLabel(CURSOR, 'g199', 'opt199')).toBe('Option 199')
+    expect(getCachedSettingsGroupLabel(GROK_BUILD, 'g0')).toBeUndefined()
+    expect(getCachedSettingsLabel(GROK_BUILD, 'g0', 'opt0')).toBeUndefined()
+    expect(getCachedSettingsGroupLabel(GROK_BUILD, 'g199')).toBe('Group 199')
+    expect(getCachedSettingsLabel(GROK_BUILD, 'g199', 'opt199')).toBe('Option 199')
   })
 
   it('keeps the group-label and option-label maps in lockstep across label-only / option-only pushes', () => {
@@ -238,7 +238,7 @@ describe('settingsLabelCache', () => {
     // refresh its LRU position in BOTH outer maps -- otherwise it half-evicts (its group label
     // ages out of one map while its option labels stay in the other) under churn from other
     // groups, leaving one of its two lookups to fall back to the raw id even though it is current.
-    updateSettingsLabelCache(GOOSE, [
+    updateSettingsLabelCache(DEVIN, [
       group('pinned', 'Pinned', [
         ['a', 'A'],
       ]),
@@ -247,12 +247,12 @@ describe('settingsLabelCache', () => {
     // Churn 70 OTHER groups (> the 64 group cap) while re-touching 'pinned' each round with an
     // option-only push (EMPTY label) -- the exact divergence trigger.
     for (let i = 0; i < 70; i++) {
-      updateSettingsLabelCache(GOOSE, [
+      updateSettingsLabelCache(DEVIN, [
         group(`other${i}`, `Other ${i}`, [
           [`o${i}`, `O ${i}`],
         ]),
       ])
-      updateSettingsLabelCache(GOOSE, [
+      updateSettingsLabelCache(DEVIN, [
         {
           id: 'pinned',
           label: '',
@@ -265,8 +265,8 @@ describe('settingsLabelCache', () => {
 
     // 'pinned' was refreshed every round, so it survives in BOTH maps despite > cap churn: its
     // group label (kept by the label-or-prior refresh) AND its option label stay resolvable.
-    expect(getCachedSettingsGroupLabel(GOOSE, 'pinned')).toBe('Pinned')
-    expect(getCachedSettingsLabel(GOOSE, 'pinned', 'a')).toBe('A')
+    expect(getCachedSettingsGroupLabel(DEVIN, 'pinned')).toBe('Pinned')
+    expect(getCachedSettingsLabel(DEVIN, 'pinned', 'a')).toBe('A')
   })
 
   it('evicts a group\'s label and option sub-map together once later pushes pass the cap (no half-eviction)', () => {
@@ -274,7 +274,7 @@ describe('settingsLabelCache', () => {
     // label and option maps had different eviction populations, the old group's option sub-map
     // could evict while its label survived (a half-eviction). With one record per group, a group's
     // label and options evict -- or survive -- together.
-    updateSettingsLabelCache(GOOSE, [
+    updateSettingsLabelCache(DEVIN, [
       group('old', 'Old', [
         ['a', 'A'],
       ]),
@@ -288,22 +288,22 @@ describe('settingsLabelCache', () => {
     groups.push(group('new', 'New', [
       ['z', 'Z'],
     ]))
-    updateSettingsLabelCache(GOOSE, groups)
-    updateSettingsLabelCache(GOOSE, [
+    updateSettingsLabelCache(DEVIN, groups)
+    updateSettingsLabelCache(DEVIN, [
       group('newest', 'Newest', [
         ['n', 'N'],
       ]),
     ])
 
     // 'old' is the least recent of 66 groups, so its WHOLE entry evicts -- both lookups miss.
-    expect(getCachedSettingsGroupLabel(GOOSE, 'old')).toBeUndefined()
-    expect(getCachedSettingsLabel(GOOSE, 'old', 'a')).toBeUndefined()
+    expect(getCachedSettingsGroupLabel(DEVIN, 'old')).toBeUndefined()
+    expect(getCachedSettingsLabel(DEVIN, 'old', 'a')).toBeUndefined()
     // 'new' is among the 64 most recent groups, so its WHOLE entry survives -- both lookups resolve.
-    expect(getCachedSettingsGroupLabel(GOOSE, 'new')).toBe('New')
-    expect(getCachedSettingsLabel(GOOSE, 'new', 'z')).toBe('Z')
+    expect(getCachedSettingsGroupLabel(DEVIN, 'new')).toBe('New')
+    expect(getCachedSettingsLabel(DEVIN, 'new', 'z')).toBe('Z')
   })
 
-  // A provider can offer more options than the cap: Kilo's catalog holds about 400 models. The cap
+  // A provider can offer more options than the cap: Grok's catalog holds about 400 models. The cap
   // bounds labels that stopped appearing, so it must never evict an option of the current push.
   describe('a push larger than the cap', () => {
     function models(count: number): AvailableOptionGroup {
@@ -312,22 +312,22 @@ describe('settingsLabelCache', () => {
 
     it('keeps the label of every option that the push offers', () => {
       clearSettingsLabelCache()
-      updateSettingsLabelCache(CURSOR, [
+      updateSettingsLabelCache(GROK_BUILD, [
         models(400),
       ])
-      expect(getCachedSettingsLabel(CURSOR, 'model', 'm0')).toBe('Model 0')
-      expect(getCachedSettingsLabel(CURSOR, 'model', 'm399')).toBe('Model 399')
+      expect(getCachedSettingsLabel(GROK_BUILD, 'model', 'm0')).toBe('Model 0')
+      expect(getCachedSettingsLabel(GROK_BUILD, 'model', 'm399')).toBe('Model 399')
     })
 
     // A revision bump makes every reader of the labels compute again, so an identical push must not
     // bump it. Each agent status update pushes the whole catalog again.
     it('keeps its revision for an identical push', () => {
       clearSettingsLabelCache()
-      updateSettingsLabelCache(CURSOR, [
+      updateSettingsLabelCache(GROK_BUILD, [
         models(400),
       ])
       const revision = settingsLabelCacheRevision()
-      updateSettingsLabelCache(CURSOR, [
+      updateSettingsLabelCache(GROK_BUILD, [
         models(400),
       ])
       expect(settingsLabelCacheRevision()).toBe(revision)
@@ -338,10 +338,10 @@ describe('settingsLabelCache', () => {
       const groups = Array.from({ length: 70 }, (_, i) => group(`g${i}`, `Group ${i}`, [
         [`o${i}`, `Option ${i}`],
       ]))
-      updateSettingsLabelCache(GOOSE, groups)
-      expect(getCachedSettingsGroupLabel(GOOSE, 'g0')).toBe('Group 0')
+      updateSettingsLabelCache(DEVIN, groups)
+      expect(getCachedSettingsGroupLabel(DEVIN, 'g0')).toBe('Group 0')
       const revision = settingsLabelCacheRevision()
-      updateSettingsLabelCache(GOOSE, groups)
+      updateSettingsLabelCache(DEVIN, groups)
       expect(settingsLabelCacheRevision()).toBe(revision)
     })
   })
@@ -389,7 +389,7 @@ describe('the label catalog in a computation', () => {
         ])
       })
       expect(runs).toBe(1)
-      updateSettingsLabelCache(GOOSE, [
+      updateSettingsLabelCache(DEVIN, [
         group('permissionMode', 'Mode', [
           ['auto', 'Auto'],
         ]),

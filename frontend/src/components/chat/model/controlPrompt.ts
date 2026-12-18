@@ -106,10 +106,45 @@ export interface PlanChoice {
   effect: PlanChoiceEffect
 }
 
+/**
+ * One picture of a form field, which the form carries itself (`ELICITATION_PICTURE_TYPES`), so the image costs no
+ * network request:
+ *
+ * - A raster image, as a `data:` URL of its bytes, with its size in pixels.
+ * - An SVG document, as its markup. The form draws its figure tokens in the colours of the theme
+ *   (`../controls/svgFigureTokens`), then draws it from a `data:` URL, in a box of its own: an SVG states no size.
+ */
+export type ElicitationPicture = ElicitationRasterPicture | ElicitationVectorPicture
+
+export interface ElicitationRasterPicture {
+  kind: 'raster'
+  src: string
+  alt: string
+  width: number
+  height: number
+}
+
+export interface ElicitationVectorPicture {
+  kind: 'vector'
+  markup: string
+  alt: string
+}
+
 /** Conditions use typed earlier answers; an absent answer never matches. */
 export interface ElicitationFieldRule {
   key: string
   hidden?: boolean
+  /**
+   * The value is a secret, such as a password. The form masks it, keeps it in memory
+   * alone, and the Worker stores a placeholder in its place.
+   */
+  secret?: boolean
+  /** The text can hold line breaks, as the text of a textarea does. */
+  multiline?: boolean
+  /** The hint that the field shows while it is empty. */
+  placeholder?: string
+  /** The pictures that the field shows beside its question, so that the reader can judge them. */
+  pictures?: ElicitationPicture[]
   conditions?: {
     field: string
     comparison: 'equal' | 'not-equal'
@@ -167,8 +202,7 @@ export interface PermissionPrompt {
    * The answers the runtime offers, in the order it sent them.
    *
    * Every answer is an option. A provider whose runtime states no options offers
-   * LeapMux's own Allow and Deny (`agent.AllowDenyOptions` in Go), as Cline and
-   * CodeWhale do. Other providers word their own options from the request, as
+   * LeapMux's own Allow and Deny (`agent.AllowDenyOptions` in Go). Other providers word their own options from the request, as
    * Claude does for its session grant and Copilot does for its approval kinds, and
    * the Agent Client Protocol family sends its own. `layoutPermissionOptions` lays
    * them out.
@@ -190,7 +224,7 @@ export interface PermissionPrompt {
 export interface DialogPrompt {
   /** The dialog's own heading. */
   title: string
-  /** The sentence a confirm dialog states above its buttons. */
+  /** The sentence a confirm or a secret dialog states above its buttons. */
   message?: string
   /** The hint an input dialog shows inside its field. */
   placeholder?: string
@@ -198,9 +232,11 @@ export interface DialogPrompt {
   prefill?: string
   /**
    * Which control the reader answers with. `confirm` is two buttons, `input` is one
-   * line beside them, and `editor` is a text area above them.
+   * line beside them, and `editor` is a text area above them. `secret` is one masked
+   * line beside them: the browser keeps no copy of its value, and the Worker stores
+   * a placeholder in its place.
    */
-  variant: 'confirm' | 'input' | 'editor'
+  variant: 'confirm' | 'input' | 'editor' | 'secret'
   /**
    * How long the runtime waits before it answers for the reader, in milliseconds.
    *
@@ -236,6 +272,8 @@ export type ControlPrompt
      * replacing each other.
      */
     preservesSelectionNotes?: boolean
+    /** Text that the request states for all of its questions together, such as the instruction of the agent's tool. */
+    message?: string
   }
   | { kind: 'elicitation', elicitation: ElicitationRequest }
   | { kind: 'plan', text?: string, permissions?: readonly PlanPermission[], details?: readonly string[], choices?: readonly PlanChoice[] }

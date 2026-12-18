@@ -1,14 +1,14 @@
 import { expect } from '@playwright/test'
 import { BackgroundTaskKind, BackgroundTaskStatus } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { isObject } from '../../../src/lib/jsonPick'
-import { openNativeCatalogTurn } from '../helpers/nativeCodeExecution'
+import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { nativeMessageBody, nativeMessageSupplement, readNativeMessageSnapshot } from '../helpers/nativeMessages'
 import { expandNativeResultView } from '../helpers/nativeResultView'
 import { currentNativeAgent } from '../helpers/nativeScenario'
 import { readNativeSidebarSnapshot } from '../helpers/nativeSidebarSnapshot'
 import { runNativeToolTurn, waitForNativeToolSteps } from '../helpers/nativeToolExecution'
 import { nativeToolResult } from '../helpers/nativeToolResult'
-import { zcodeCreateWorkflowToolCall, zcodeGetWorkflowRunToolCall, zcodeWorkflowSkillToolCall } from '../helpers/providerToolCalls'
+import { zcodeCreateWorkflowToolCall, zcodeGetWorkflowRunToolCall, zcodeWaitForMcpServersToolCall, zcodeWorkflowSkillToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
 import { uniqueMarker } from '../helpers/shellArguments'
 import { backgroundTaskRows, expandBackgroundTasksSection } from '../helpers/subagentRegistry'
@@ -118,9 +118,25 @@ zcodeTest('restricts the native Node executor to browser and computer use', asyn
     leapmuxServer,
     workspaceId: authenticatedEmptyWorkspace.workspaceId,
   })
-  const request = await openNativeCatalogTurn(context, { directoryPrefix: 'native-zcode-code-limit-' })
-  const body = isObject(request.body)
-    ? request.body
+  await openNativeAgent(context, { directoryPrefix: 'native-zcode-code-limit-' })
+  // The host CLI of ZCode 4.2.0 adds `node_repl` as an MCP server, and ZCode connects its MCP servers in the
+  // background when the first turn starts. The first request of the session can lack the tools of node_repl, so the
+  // model waits for it, as ZCode tells it to. The next request of the turn lists the tools of the connected server.
+  const waitCallId = 'wait-node-repl'
+  const { resultRequest } = await runNativeToolTurn(context, {
+    toolCalls: [
+      zcodeWaitForMcpServersToolCall(waitCallId, ['node_repl']),
+    ],
+    prompt: 'Wait for the native Node executor, then reply once.',
+    answer: 'The actual native catalog turn completed.',
+    // The wait needs no approval.
+    permissions: 'none',
+  })
+  const waited = nativeToolResult(resultRequest, waitCallId)
+  expect(waited).toContain('ready: true')
+  expect(waited).toContain('Connected (their tools are now available — call them directly): node_repl')
+  const body = isObject(resultRequest.body)
+    ? resultRequest.body
     : undefined
   const tools = Array.isArray(body?.tools)
     ? body.tools.filter(isObject)

@@ -538,7 +538,7 @@ describe('extractChatRow user content', () => {
     })
 
     it('states the sender for every registered provider', () => {
-      expect(registered.length).toBeGreaterThan(20)
+      expect(registered).toHaveLength(15)
       for (const provider of registered) {
         expect(rowOf(extractChatRow(provider, withMetadata(provider), { kind: 'user_content' })), AgentProvider[provider])
           .toEqual({

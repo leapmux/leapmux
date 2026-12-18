@@ -12,7 +12,7 @@ describe('permissionOptionLabel', () => {
     expect(permissionOptionLabel(option('once', 'allow_once', 'Allow once'))).toBe('Allow once')
   })
 
-  it('falls back to a friendly label for goose, which sets each option\'s name to its kind', () => {
+  it('falls back to a friendly label when the agent sets each option\'s name to its kind', () => {
     expect(permissionOptionLabel(option('allow_once', 'allow_once'))).toBe('Allow once')
     expect(permissionOptionLabel(option('allow_always', 'allow_always'))).toBe('Allow always')
     expect(permissionOptionLabel(option('reject_once', 'reject_once'))).toBe('Reject')

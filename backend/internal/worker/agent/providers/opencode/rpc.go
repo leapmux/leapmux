@@ -54,6 +54,9 @@ type openCodeSessionInfo struct {
 		Busy    *int64 `json:"busy"`
 		Idle    *int64 `json:"idle"`
 	} `json:"time"`
+	// ProjectID is the project of the session's directory, which keeps the
+	// project secrets of OpenCode's store (env_secret_store.go).
+	ProjectID string `json:"projectID"`
 }
 
 type openCodeSessionCreate struct {
@@ -205,6 +208,19 @@ func (r openCodeRPC) prompt(ctx context.Context, id string, request openCodeProm
 	return receipt, err
 }
 
+// openCodeCommandRequest runs a command of the session, such as `/goal`, as
+// the session command route takes it.
+type openCodeCommandRequest struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+// command runs a command on the session. OpenCode answers once the command
+// took effect; a command that starts a turn does not wait for the turn.
+func (r openCodeRPC) command(ctx context.Context, id string, request openCodeCommandRequest) error {
+	return r.sessionCall(ctx, http.MethodPost, id, "/command", request, nil)
+}
+
 func (r openCodeRPC) sessionCall(ctx context.Context, method, id, suffix string, body, out any) error {
 	path, err := openCodeSessionRoute(id, suffix)
 	if err != nil {
@@ -251,11 +267,21 @@ func (r openCodeRPC) replyForm(ctx context.Context, sessionID, formID string, an
 	return r.sessionCall(ctx, http.MethodPost, sessionID, "/form/"+formID+"/reply", map[string]any{"answer": answer}, nil)
 }
 
-func (r openCodeRPC) cancelForm(ctx context.Context, sessionID, formID string) error {
+// cancelForm cancels a pending form. A reason that is not empty tells the asker
+// why the form has no answer: OpenCode passes it on, so a tool fails with it.
+func (r openCodeRPC) cancelForm(ctx context.Context, sessionID, formID, reason string) error {
 	if err := openCodeRouteID(formID); err != nil {
 		return err
 	}
-	return r.sessionCall(ctx, http.MethodDelete, sessionID, "/form/"+formID, nil, nil)
+	path, err := openCodeSessionRoute(sessionID, "/form/"+formID)
+	if err != nil {
+		return err
+	}
+	var query url.Values
+	if reason != "" {
+		query = url.Values{"message": {reason}}
+	}
+	return r.callQuery(ctx, http.MethodDelete, path, query, nil, nil)
 }
 
 // replay reads retained events after an optional exclusive sequence.

@@ -22,11 +22,13 @@ SELECT * FROM agent_background_tasks WHERE owner_agent_id = ? ORDER BY seq ASC;
 INSERT INTO agent_background_tasks (
     owner_agent_id, row_key, seq, kind, role, child_agent_id, parent_agent_id,
     group_key, group_label, title, title_is_command, description,
+    end_reported_only_with_next_prompt,
     status, revive_count, created_at, updated_at, ended_at
 )
 SELECT sqlc.arg(new_root_id), source.row_key, source.seq, source.kind, source.role,
        sqlc.arg(new_child_id), sqlc.arg(new_parent_id),
        source.group_key, source.group_label, source.title, source.title_is_command, source.description,
+       source.end_reported_only_with_next_prompt,
        CASE WHEN source.status < sqlc.arg(min_final_status)
             THEN sqlc.arg(interrupted_status) ELSE source.status END AS status,
        source.revive_count,
@@ -100,13 +102,14 @@ WHERE owner_agent_id = sqlc.arg(owner_agent_id) AND kind = sqlc.arg(kind) AND se
 INSERT INTO agent_background_tasks (
     owner_agent_id, row_key, seq, kind, role, child_agent_id, parent_agent_id,
     group_key, group_label, title, title_is_command, description,
+    end_reported_only_with_next_prompt,
     status, created_at, updated_at, ended_at
 )
 VALUES (
     sqlc.arg(owner_agent_id), sqlc.arg(row_key),
     sqlc.arg(seq), sqlc.arg(kind), sqlc.arg(role), sqlc.arg(child_agent_id), sqlc.arg(parent_agent_id),
     sqlc.arg(group_key), sqlc.arg(group_label), sqlc.arg(title), sqlc.arg(title_is_command),
-    sqlc.arg(description), sqlc.arg(status),
+    sqlc.arg(description), sqlc.arg(end_reported_only_with_next_prompt), sqlc.arg(status),
     sqlc.arg(created_at), sqlc.arg(updated_at), sqlc.arg(ended_at)
 )
 ON CONFLICT(owner_agent_id, row_key) DO UPDATE SET
@@ -119,6 +122,7 @@ ON CONFLICT(owner_agent_id, row_key) DO UPDATE SET
     title = excluded.title,
     title_is_command = excluded.title_is_command,
     description = excluded.description,
+    end_reported_only_with_next_prompt = excluded.end_reported_only_with_next_prompt,
     status = excluded.status,
     updated_at = excluded.updated_at,
     ended_at = excluded.ended_at;

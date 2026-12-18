@@ -22,7 +22,13 @@ func TestGenerationProgressProbeSequences(t *testing.T) {
 	raw, err := os.ReadFile("testdata/generation_progress.json")
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &fixture))
-	require.Len(t, fixture.Providers, 26)
+	names := make([]string, len(fixture.Providers))
+	for i, provider := range fixture.Providers {
+		names[i] = provider.Name
+	}
+	require.ElementsMatch(t, []string{
+		"claude", "codex", "opencode", "pi", "copilot", "zcode", "grok", "ohmypi", "qoder", "devin",
+	}, names)
 	for _, provider := range fixture.Providers {
 		provider := provider
 		t.Run(provider.Name, func(t *testing.T) {

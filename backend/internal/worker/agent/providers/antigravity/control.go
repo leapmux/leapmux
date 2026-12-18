@@ -413,7 +413,7 @@ func (a *Agent) finishControlPublication(control *antigravityControl, owner *age
 }
 
 func (a *Agent) flushControlPublications(queue *agent.OutputQueue) {
-	if err := queue.Flush(); err != nil && !errors.Is(err, agent.ErrOutputInFlight) {
+	if err := queue.Flush(); agent.OutputFailed(err) {
 		slog.Error("antigravity retain control publication for retry", "agent_id", a.AgentID(), "error", err)
 	}
 }

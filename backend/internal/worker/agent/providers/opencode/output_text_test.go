@@ -103,3 +103,34 @@ func TestOpenCodeRecoveredTextDistinguishesMissingAndNullErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenCodeAttemptIsRetriedUnlessItsFailedEndingFollows(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name                string
+		fields              string
+		failedEndingFollows bool
+		want                openCodeAttempt
+	}{
+		{"a completed attempt", ``, false, openCodeAttempt{completion: agent.MessageCompletionComplete}},
+		{"a pending retry", `,"error":{"type":"provider.unknown"},"retry":{"attempt":1,"at":0}`, true, openCodeAttempt{completion: agent.MessageCompletionError, failed: true, retried: true}},
+		{"a pending retry with no error", `,"retry":{"attempt":1,"at":0}`, false, openCodeAttempt{completion: agent.MessageCompletionComplete, retried: true}},
+		{"a failure that the execution goes on after", `,"error":{"type":"provider.unknown"}`, false, openCodeAttempt{completion: agent.MessageCompletionError, failed: true, retried: true}},
+		{"a failure that ends the execution", `,"error":{"type":"provider.unknown"}`, true, openCodeAttempt{completion: agent.MessageCompletionError, failed: true}},
+		{"an interruption", `,"error":{"type":"aborted","message":"Step interrupted"}`, false, openCodeAttempt{completion: agent.MessageCompletionInterrupted, failed: true}},
+		{"a null error", `,"error":null`, false, openCodeAttempt{completion: agent.MessageCompletionComplete}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			snapshot, err := readOpenCodeAssistantSnapshot(storedAssistant(t, `{"id":"msg_1","type":"assistant","content":[],"time":{"completed":1}`+test.fields+`}`))
+			require.NoError(t, err)
+			attempt, err := readOpenCodeAttempt(snapshot, test.failedEndingFollows)
+			require.NoError(t, err)
+			assert.Equal(t, test.want, attempt)
+		})
+	}
+	snapshot, err := readOpenCodeAssistantSnapshot(storedAssistant(t, `{"id":"msg_1","type":"assistant","content":[],"error":"not an object"}`))
+	require.NoError(t, err)
+	_, err = readOpenCodeAttempt(snapshot, true)
+	require.Error(t, err)
+}

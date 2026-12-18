@@ -304,6 +304,15 @@ func (o *acpTurnOutput) holdsOpenTool(toolCallID string) bool {
 	return open
 }
 
+// hasToolRequest reports whether the open tool call toolCallID has a request
+// row. A call that an update opened holds state and no request row, so the frame
+// that announces that call still opens its row.
+func (o *acpTurnOutput) hasToolRequest(toolCallID string) bool {
+	o.turnMu.Lock()
+	defer o.turnMu.Unlock()
+	return o.toolRequestContents[toolCallID] != nil
+}
+
 // hasOpenToolsLocked reports whether any tool call is currently open.
 // The caller must hold o.turnMu.
 func (o *acpTurnOutput) hasOpenToolsLocked() bool {
@@ -379,8 +388,7 @@ func toolRequestStatesInput(state *acpToolUpdateState) bool {
 // own can state late: the input of the call. The title and the kind identify
 // the call, and the frames of the call state them. The schema requires a title
 // in a tool_call (ToolCall.title). A permission request words the title for its
-// dialog, and it can state another kind: Goose 1.53 opens a write with no kind
-// and asks for it with `kind: "other"`. So a permission request never fills
+// dialog, and it can state another kind. A permission request never fills
 // the title or the kind.
 var acpLateInputKeys = []string{contracts.ACPSupplementRequestRawInput, contracts.ACPSupplementRequestLocations}
 
@@ -713,9 +721,7 @@ func (o *acpTurnOutput) toolUpdateStateLocked(toolCallID string, size int) *acpT
 // that it belongs to: a call that the prompt left open at a boundary counts for
 // the prompt, and any other call for the running turn.
 //
-// A call counts once. An agent can repeat the final update of one call: Junie
-// sends its own `failed` update for a command that a stop ended, then one more
-// for each exit report of the client terminal. The caller holds turnMu.
+// A call counts once. An agent can repeat the final update of one call. The caller holds turnMu.
 func (o *acpTurnOutput) completeToolLocked(toolCallID string) string {
 	if _, ended := o.endedTools[toolCallID]; ended {
 		return o.forgetToolLocked(toolCallID)

@@ -209,7 +209,8 @@ func museApprovalPrompt(method string, params map[string]json.RawMessage) (*leap
 	if title == "" {
 		title = providerkit.ObjectString(subject, "toolName")
 	}
-	return &leapmuxv1.PermissionPrompt{Title: title, Command: providerkit.ObjectString(subject, "command"), Options: options}, choices, true
+	// reviewerReason states why the model of the :auto-review profile escalated the approval.
+	return &leapmuxv1.PermissionPrompt{Title: title, Reason: providerkit.ObjectString(params, "reviewerReason"), Command: providerkit.ObjectString(subject, "command"), Options: options}, choices, true
 }
 
 // AnswerControlRequest builds Muse's answer as a JSON-RPC result, which

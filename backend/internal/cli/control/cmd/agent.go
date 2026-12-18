@@ -326,7 +326,13 @@ handle. A request that the agent replaces gets a new handle, so an answer
 never reaches a request that you did not read.
 
 The text form prints each request in full, with the numbers that --option
-takes. --json prints each prompt as data.`,
+takes. It shows the Markdown of a request as plain text: the message and
+the context of a question, and the message, the description and the field
+descriptions of a form. A table shows in columns, and a code block or a
+Mermaid diagram as its source between fences. --json prints each prompt as
+data. It keeps the Markdown, and message_mime_type, context_mime_type,
+description_mime_type and field_description_mime_type state
+"text/markdown" beside the Markdown that they name.`,
 			Next: []string{
 				`leapmux agent approve <agent> [request]`,
 				`leapmux agent deny <agent> [request]`,
@@ -436,8 +442,12 @@ has exactly one pending request, it answers that request automatically.
     once for each value of a list field. A field that "agent requests"
     lists with a condition takes a value only when the condition holds,
     and a field that it does not list keeps its default. --option chooses
-    an accept choice.
+    an accept choice. The command asks for each secret field at a terminal
+    prompt, and no --field takes it.
   - An input or editor dialog: --text or a text argument.
+  - A secret dialog, such as a sudo password: the command asks for the
+    secret at a terminal prompt that does not echo it. No argument takes
+    it, because a shell history and a process listing keep each argument.
 
 An agent cannot answer its own requests.`,
 			Examples: []cli.Example{
@@ -554,6 +564,7 @@ A message that another agent sent prints its sender after its source, and
 		cli.SetCommandGroup(newAgentExportCommand(), "Transcript & Inspection"),
 		cli.SetCommandGroup(newAgentRecoveriesCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(newAgentRecoverCommand(), "Prompts & Control"),
+		cli.SetCommandGroup(newAgentSecretsCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(newAgentSearchCommand(), "Transcript & Inspection"),
 		cli.SetCommandGroup(newAgentForkCommand(), "Core"),
 		cli.SetCommandGroup(newAgentRequestStatusCommand(), "Transcript & Inspection"),

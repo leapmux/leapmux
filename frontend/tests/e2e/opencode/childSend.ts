@@ -1,5 +1,4 @@
 import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
-import type { NativeChildProfile } from '../helpers/runningChildProof'
 import { expect } from '@playwright/test'
 import { withCleanup } from '../helpers/cleanup'
 import { bashToolCall, spawnSubagentToolCall } from '../helpers/providerToolCalls'
@@ -8,17 +7,7 @@ import { steerQueuedInput } from '../helpers/steer'
 import { openChildTabFromRow, requireRegistryRow } from '../helpers/subagentRegistry'
 import { applyPermissionPreset, assistantBubbles, sendMessage, userBubbles, waitForAgentIdle } from '../helpers/ui'
 
-/** What one member of the OpenCode family does with a message that reaches a running subagent. */
-export interface OpenCodeFamilyChildSend {
-  /** The matcher of the child's own turns. */
-  profile: NativeChildProfile
-  /**
-   * Whether the child reads the message only after its running turn ends, as a turn of its own.
-   * OpenCode adds the message to the running turn: the child's next request after its tool holds it.
-   * Kilo holds a prompt that arrives during a turn until that turn ends, so the child first answers its tool.
-   */
-  readsAfterTurn: boolean
-}
+import { OPENCODE_CHILD } from './childScenario'
 
 /** The words of the message that the reader sends to the child, and of the child's answer to it. */
 const STEER_MESSAGE = 'Also say CHILD_STEERED.'
@@ -29,10 +18,10 @@ const STEERED_ANSWER = 'CHILD_STEERED'
  * answer shows in the subagent's tab. The child's first request holds at a gate, so the message arrives while the child
  * runs. Bypass keeps the child's shell command from asking.
  */
-export async function exerciseOpenCodeFamilyChildSend(native: ManagedNativeScenarioContext, member: OpenCodeFamilyChildSend): Promise<void> {
+export async function exerciseOpenCodeChildSend(native: ManagedNativeScenarioContext): Promise<void> {
   const { page, modelScript } = native
   await applyPermissionPreset(page, 'bypass')
-  const gate = 'opencode-family-child-send'
+  const gate = 'opencode-child-send'
   const childTask = 'Run the child marker command, then wait for the reader.'
   const command = printfMarkerCommand('CHILD_READY_', 42)
   const steeredRule = 'the child reads the message from its tab'
@@ -40,7 +29,7 @@ export async function exerciseOpenCodeFamilyChildSend(native: ManagedNativeScena
     await modelScript.rule(
       {
         name: 'the child runs its first tool',
-        when: member.profile.childTask(childTask),
+        when: OPENCODE_CHILD.childTask(childTask),
         respond: {
           gate,
           toolCalls: [
@@ -49,19 +38,6 @@ export async function exerciseOpenCodeFamilyChildSend(native: ManagedNativeScena
         },
         once: true,
       },
-      ...(member.readsAfterTurn
-        ? [
-            {
-              name: 'the child answers its tool before it reads the message',
-              when: {
-                ...member.profile.childTask(childTask),
-                lastMessage: { role: 'tool' as const },
-              },
-              respond: { text: 'The child marker command ran.' },
-              once: true,
-            },
-          ]
-        : []),
       {
         name: steeredRule,
         when: { user: '^Also say CHILD_STEERED' },

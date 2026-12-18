@@ -66,7 +66,7 @@ func TestReadLines(t *testing.T) {
 		}
 		assert.Equal(t, []string{
 			"starting the server",
-			"mimocode server listening on http://127.0.0.1:4096",
+			"opencode server listening on http://127.0.0.1:4096",
 			"{not json either",
 		}, got)
 		assert.Equal(t, agent.MessageCompletionError, process.ProcessExitCompletion(),
@@ -84,7 +84,7 @@ func TestReadLines(t *testing.T) {
 			got = append(got, line)
 		}
 		assert.Equal(t, []string{
-			"mimocode server listening on http://127.0.0.1:4096",
+			"opencode server listening on http://127.0.0.1:4096",
 			"{not json either",
 		}, got)
 		assert.Equal(t, "starting the server", process.PreambleOutput())
@@ -132,11 +132,67 @@ func TestHelperServerLines(t *testing.T) {
 	if delimiter := os.Getenv("LEAPMUX_TEST_PREAMBLE"); delimiter != "" {
 		fmt.Println(delimiter)
 	}
-	fmt.Println("mimocode server listening on http://127.0.0.1:4096")
+	fmt.Println("opencode server listening on http://127.0.0.1:4096")
 	fmt.Println("")
 	fmt.Println("{not json either")
 	// Stdout is an unbuffered *os.File. Sync on a Windows pipe waits for
 	// the reader, which a lifecycle test can deliberately block.
+	os.Exit(0)
+}
+
+const terminalBoxEnv = "LEAPMUX_TEST_TERMINAL_BOX"
+
+// An agent can write text for a terminal into the stdout that carries its
+// protocol: Fast Agent 0.10.82 draws the box of its MCP input form there.
+// ReadOutput skips each line of that text, delivers every protocol line before
+// and after it in order, and keeps the process running.
+func TestReadOutputSkipsTerminalTextBetweenMessages(t *testing.T) {
+	t.Parallel()
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestHelperTerminalBox$")
+	procutil.DetachFromTerminal(cmd)
+	cmd.Env = append(os.Environ(), terminalBoxEnv+"=1")
+	pipes, err := SetupProcessPipes(cmd, cancel)
+	require.NoError(t, err)
+	stdout, stderr := pipes.Stdout(), pipes.Stderr()
+	process := NewProcess(agent.Options{AgentID: "terminal-box"}, ProcessLaunch{ProviderName: "probe", ShutdownGrace: 0, PreambleDelimiter: "", PreambleMetaPrefix: ""}, pipes, ctx, cancel)
+	require.NoError(t, process.StartCmd())
+	process.DrainStderr(stderr)
+	var mu sync.Mutex
+	var methods []string
+	go process.ReadOutput(bufio.NewScanner(stdout), func(*ParsedLine) bool { return false }, func(line *ParsedLine) {
+		mu.Lock()
+		defer mu.Unlock()
+		methods = append(methods, line.Method+" "+string(line.Params))
+	})
+	t.Cleanup(func() { process.Stop(); _ = process.Wait() })
+	select {
+	case <-process.ProcessDone():
+	case <-testutil.WallClockContext(t).Done():
+		t.Fatal("the reader never recorded the exit of the child")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{`session/update {"n":1}`, `session/update {"n":2}`}, methods)
+	process.Mu.Lock()
+	defer process.Mu.Unlock()
+	assert.False(t, process.framingCancelRequested, "text between messages is no framing failure")
+}
+
+// TestHelperTerminalBox prints a protocol message, the box of a terminal form,
+// and another protocol message, then exits.
+func TestHelperTerminalBox(t *testing.T) {
+	if os.Getenv(terminalBoxEnv) != "1" {
+		return
+	}
+	fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"n":1}}`)
+	fmt.Println("\x1b[?25l╭─ secret_probe ─────────────────╮")
+	fmt.Println("│ Token: ▌                       │")
+	fmt.Println("╰────────────────────────────────╯\x1b[?25h")
+	fmt.Println(`{"jsonrpc":"2.0","method":"session/update","params":{"n":2}}`)
 	os.Exit(0)
 }
 
@@ -163,7 +219,7 @@ func TestHelperServerLinesExitsBeforeStdoutIsRead(t *testing.T) {
 	require.NoError(t, err, "the child must exit while its stdout remains unread")
 	output, err := io.ReadAll(reader)
 	require.NoError(t, err)
-	assert.Equal(t, "starting the server\nmimocode server listening on http://127.0.0.1:4096\n\n{not json either\n", string(output))
+	assert.Equal(t, "starting the server\nopencode server listening on http://127.0.0.1:4096\n\n{not json either\n", string(output))
 }
 
 // Work that a provider binds to the process context -- an event stream, a

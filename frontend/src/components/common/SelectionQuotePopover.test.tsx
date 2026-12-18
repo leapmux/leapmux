@@ -148,6 +148,45 @@ describe('selection quote popover', () => {
       expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
     })
 
+    it('keeps the toolbar below a wrapped paragraph from the first frame of a triple tap', () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }))
+      onTestFinished(() => {
+        vi.unstubAllGlobals()
+      })
+      render(() => (
+        <SelectionQuotePopover destination={destination(vi.fn())}>
+          <p data-testid="selectable">{TEXT}</p>
+        </SelectionQuotePopover>
+      ))
+      const paragraph = screen.getByTestId('selectable')
+      withLayout(paragraph.firstChild as Text)
+      const x = TEXT.indexOf('brown') + 2
+      doubleTap(paragraph, x)
+      expect(window.getSelection()?.toString()).toBe('brown')
+
+      // The short second line ends to the left of the finger on the first line.
+      const lastLine = new DOMRect(0, 64, x - 4, 20)
+      Object.defineProperty(Range.prototype, 'getClientRects', {
+        configurable: true,
+        value: () => [
+          new DOMRect(0, 40, 100, 20),
+          lastLine,
+        ],
+      })
+      const frames: FrameRequestCallback[] = []
+      vi.mocked(window.requestAnimationFrame).mockImplementation(callback => frames.push(callback))
+      paragraph.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', x, y: 50 }))
+      paragraph.dispatchEvent(pointerEvent('pointerup', { pointerType: 'touch', x, y: 50 }))
+      expect(window.getSelection()?.toString()).toBe(TEXT)
+      frames.shift()!(0)
+      const toolbar = screen.getByTestId('quote-selection-popover')
+      expect(Number.parseFloat(toolbar.style.top)).toBeGreaterThan(lastLine.bottom)
+      stubRect(toolbar, { width: 118, height: 46 })
+      for (const frame of frames)
+        frame(0)
+      expect(Number.parseFloat(toolbar.style.top)).toBeGreaterThan(lastLine.bottom)
+    })
+
     it('quotes what the gesture selected', () => {
       const onInsert = vi.fn()
       render(() => (

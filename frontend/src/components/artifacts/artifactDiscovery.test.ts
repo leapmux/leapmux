@@ -4,7 +4,6 @@ import { createComputed, createRoot } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import { toolCallRow } from '~/components/chat/model/row'
-import { prepareMessage } from '~/components/chat/rowPreparation'
 import { MAX_ARTIFACT_DISCOVERY_CHUNK_BYTES } from '~/generated/contracts/artifacts'
 import { AgentChatMessageSchema, AgentProvider, AssembledMessageKind, ContentCompression, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import {
@@ -235,29 +234,16 @@ describe('createArtifactDiscovery', () => {
     }
   })
 
-  it('saves a block from a later text segment with the exact Worker proof', async () => {
+  it('saves a block from assembled text with the exact Worker proof', async () => {
     const discover = vi.spyOn(workerArtifact, 'discoverArtifacts').mockResolvedValue(create(DiscoverArtifactsResponseSchema))
     const queue = createArtifactDiscovery()
     const table = '| Task | Seconds |\n| --- | --- |\n| Test | 12 |'
     const fingerprint = Uint8Array.from({ length: 32 }, (_, index) => (index * 73 + 11) % 256)
-    const message = create(AgentChatMessageSchema, {
-      id: 'segmented',
-      source: MessageSource.AGENT,
-      agentProvider: AgentProvider.KIRO,
-      assembledKind: AssembledMessageKind.TEXT,
-      completion: MessageCompletion.COMPLETE,
-      contentCompression: ContentCompression.NONE,
-      content: new TextEncoder().encode(JSON.stringify({
-        type: 'assembled_message',
-        kind: 'text',
-        completion: 'complete',
-        text: `${table}\n[STEERING steer-c1: received]\n${table}`,
-      })),
-      artifactDiscoveryFingerprint: fingerprint,
-    })
-    const secondLocator = `md:v1:1:1:${table.length + 1}`
+    const message = storedMarkdown('assembled', table)
+    message.artifactDiscoveryFingerprint = fingerprint
+    const locator = `md:v1:0:0:${table.length}`
     try {
-      await queue.saveBlock('segmented-worker', message, secondLocator)
+      await queue.saveBlock('assembled-worker', message, locator)
       expect(discover).toHaveBeenCalledOnce()
       const input = discover.mock.calls[0]?.[1].input
       expect(input?.case).toBe('batch')
@@ -265,7 +251,7 @@ describe('createArtifactDiscovery', () => {
         throw new Error('Expected batch input')
       expect(input.value.messageSha256).toEqual(fingerprint)
       expect(input.value.blocks).toHaveLength(1)
-      expect(input.value.blocks?.[0]?.blockLocator).toBe(secondLocator)
+      expect(input.value.blocks?.[0]?.blockLocator).toBe(locator)
     }
     finally {
       queue.dispose()
@@ -354,65 +340,6 @@ describe('createArtifactDiscovery', () => {
       expect(list.mock.calls.length).toBeGreaterThan(callsBefore)
       releaseRehydrated()
       release()
-    }
-    finally {
-      queue.dispose()
-    }
-  })
-
-  it('extracts a completed chart with the committed span request when saved on demand', async () => {
-    const discover = vi.spyOn(workerArtifact, 'discoverArtifacts').mockResolvedValue(create(DiscoverArtifactsResponseSchema))
-    const queue = createArtifactDiscovery()
-    const message = (id: string, value: Record<string, unknown>) => create(AgentChatMessageSchema, {
-      id,
-      source: MessageSource.AGENT,
-      agentProvider: AgentProvider.KILO,
-      spanId: 'chart-call',
-      spanType: 'tool_call_update',
-      completion: MessageCompletion.COMPLETE,
-      contentCompression: ContentCompression.NONE,
-      content: new TextEncoder().encode(JSON.stringify(value)),
-      artifactDiscoveryFingerprint: new Uint8Array(32).fill(7),
-    })
-    const request = message('request', {
-      sessionUpdate: 'tool_call',
-      toolCallId: 'chart-call',
-      kind: 'other',
-      title: 'chart',
-      status: 'pending',
-      rawInput: { spec: '{"type":"bar"}', title: 'Sales' },
-    })
-    const result = message('result', {
-      sessionUpdate: 'tool_call_update',
-      toolCallId: 'chart-call',
-      status: 'completed',
-      content: [
-        {
-          type: 'content',
-          content: { type: 'text', text: '{"type":"bar","data":{"labels":["Q1"],"datasets":[{"label":"Sales","data":[1]}]}}' },
-        },
-      ],
-      rawOutput: {
-        metadata: { title: 'Quarterly sales' },
-      },
-    })
-    try {
-      await queue.saveBlock('span-worker', result, 'chart:v1:0', undefined, {
-        span: {
-          request: prepareMessage(request).resolved,
-          role: 'result',
-          visibleRows: { request: true },
-        },
-      })
-      const input = discover.mock.calls[0]?.[1].input
-      expect(input).toMatchObject({
-        case: 'batch',
-        value: {
-          blocks: [
-            { kind: ArtifactKind.CHART, title: 'Quarterly sales' },
-          ],
-        },
-      })
     }
     finally {
       queue.dispose()

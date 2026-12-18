@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -269,9 +270,10 @@ func AnswerElicitation(input ControlAnswerInput, metadata func(key string) (json
 
 // DialogDecisionOf returns the dialog decision of input and its prompt,
 // checked against the dialog's variant: a confirm dialog takes a confirm or a
-// refusal, an input or an editor dialog takes a submit, and every dialog
-// takes a cancel. Only a submit carries a value. A dialog of no stated
-// variant is a confirm dialog, as the browser draws it.
+// refusal, an input, an editor or a secret dialog takes a submit, and every
+// dialog takes a cancel. Only a submit carries a value, and the value of a
+// secret dialog is one line. A dialog of no stated variant is a confirm dialog,
+// as the browser draws it.
 func DialogDecisionOf(input ControlAnswerInput) (*leapmuxv1.DialogDecision, *leapmuxv1.DialogPrompt, error) {
 	decision := input.Decision.GetDialog()
 	prompt := input.Prompt.GetDialog()
@@ -286,7 +288,10 @@ func DialogDecisionOf(input ControlAnswerInput) (*leapmuxv1.DialogDecision, *lea
 		}
 	case leapmuxv1.DialogAction_DIALOG_ACTION_SUBMIT:
 		if confirm {
-			return nil, nil, InvalidControlDecision("only an input or an editor dialog takes a value")
+			return nil, nil, InvalidControlDecision("only an input, an editor or a secret dialog takes a value")
+		}
+		if prompt.GetVariant() == leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET && strings.ContainsAny(decision.GetValue(), "\r\n") {
+			return nil, nil, InvalidControlDecision("a secret is one line")
 		}
 	case leapmuxv1.DialogAction_DIALOG_ACTION_CANCEL:
 	case leapmuxv1.DialogAction_DIALOG_ACTION_UNSPECIFIED:

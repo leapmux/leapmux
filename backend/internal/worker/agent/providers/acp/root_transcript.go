@@ -330,7 +330,7 @@ func (b *Base) finishRootSnapshot(turn acpTurnSnapshot, textCompletion, toolComp
 	count := turn.completedToolUses + len(turn.incompleteTools)
 	if b.IsDiscardingOutput() {
 		if turn.textBatch.Discard() {
-			if err := agent.OutputQueueFor(b.sink).Flush(); err != nil && !errors.Is(err, agent.ErrOutputInFlight) && !agent.OutputRetained(err) {
+			if err := agent.OutputQueueFor(b.sink).Flush(); agent.OutputFailed(err) {
 				slog.Error("release discarded ACP text", "agent_id", b.AgentID(), "error", err)
 			}
 		}
@@ -481,7 +481,7 @@ func (b *Base) persistRootFailure(writer agent.TranscriptServices, err error) {
 		slog.Error("encode ACP prompt failure", "error", encodeErr)
 		return
 	}
-	if _, writeErr := writer.PersistWorkerNotification(agent.MessageContent{Original: raw}); writeErr != nil && !agent.OutputRetained(writeErr) {
+	if _, writeErr := writer.PersistWorkerNotification(agent.MessageContent{Original: raw}); agent.OutputFailed(writeErr) {
 		slog.Error("persist ACP prompt failure", "error", writeErr)
 	}
 }
@@ -649,12 +649,7 @@ func (b *Base) ownsUnsentPrompt(sessionID string, target *acpTranscriptTarget) b
 
 func (b *Base) finishUnsentPrompt(sessionID string) {
 	b.finishUnsentPromptTranscript()
-	// This request never ran. Do not ask the provider for another continuation
-	// of the same failed write. A queued native turn still keeps its ownership.
-	if b.handoffQueuedAgentTurn(sessionID) {
-		return
-	}
-	b.clearActivePromptForSession(sessionID)
+	b.endTurn(sessionID)
 }
 
 func (b *Base) finishUnsentPromptTranscript() {

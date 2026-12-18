@@ -37,6 +37,10 @@ type Source interface {
 	Locate(sessionID string) Location
 	// ReadSupplements reads data for the exact pending rows without the state mutex.
 	ReadSupplements(ctx context.Context, location Location, pending map[string]agent.MessageContent, final bool) (map[string][]byte, error)
+	// ReadsAfterClose reports that the store holds the result of a call within the time of one interim read after the row of
+	// the call. The transcript then reads at once. Otherwise the next message of the transcript starts the read, and no
+	// message follows while the model thinks.
+	ReadsAfterClose() bool
 	// InitialSupplement prepares data before the original row commits.
 	InitialSupplement(ctx context.Context, path string, original []byte, span agent.SpanInfo) ([]byte, error)
 	// CaptureSupplement freezes lookup inputs before persistence can outlive the
@@ -75,6 +79,8 @@ func (SourceDefaults) AuthorityIsCurrent(owner agent.TranscriptOwner) bool {
 }
 
 func (SourceDefaults) CanFinalizeTurn() bool { return true }
+
+func (SourceDefaults) ReadsAfterClose() bool { return false }
 
 func (SourceDefaults) InitialSupplement(context.Context, string, []byte, agent.SpanInfo) ([]byte, error) {
 	return nil, nil
@@ -144,6 +150,9 @@ type Transcript struct {
 	started bool
 	// closed prevents more interim work. A final boundary can still read native records.
 	closed bool
+	// admissions holds each boundary that the output queue admitted and has not run to
+	// its end (boundaryAdmission).
+	admissions []*boundaryAdmission
 }
 
 // pendingToolRow identifies one committed result row and its cached supplemental revision.
@@ -312,7 +321,7 @@ func (d directTranscriptSession) PersistLeapMuxNotification(content map[string]i
 	if err == nil {
 		_, err = d.transcript.persistWorkerNotification(agent.MessageContent{Original: raw})
 	}
-	if err != nil {
+	if agent.OutputFailed(err) {
 		slog.Error("persist direct tool transcript worker notification", "error", err)
 	}
 }
@@ -641,7 +650,7 @@ func (s *Transcript) runSupplementWorker() {
 		final := s.closed
 		s.mu.Unlock()
 		if final {
-			if err := s.flushObservations(); err != nil {
+			if err := s.flushObservations(); agent.OutputFailed(err) {
 				slog.Warn("Retain historical tool data after the final read failed", "provider", s.source.ProviderName(), "error", err)
 			}
 		} else {
@@ -765,7 +774,7 @@ func (s *Transcript) PersistLeapMuxNotification(content map[string]interface{}) 
 	if err == nil {
 		_, err = s.PersistWorkerNotification(agent.MessageContent{Original: raw})
 	}
-	if err != nil {
+	if agent.OutputFailed(err) {
 		slog.Error("persist tool transcript worker notification", "error", err)
 	}
 }
@@ -835,6 +844,9 @@ func (s *Transcript) persistMessage(source leapmuxv1.MessageSource, content agen
 			s.mu.Lock()
 			s.nextPendingEpoch++
 			s.pending[toolCallID] = pendingToolRow{content: content.Clone(), epoch: s.nextPendingEpoch, sourceGeneration: state.toolSourceGeneration}
+			if s.source.ReadsAfterClose() {
+				s.requestPendingSupplementLocked(state)
+			}
 			s.mu.Unlock()
 		}
 	} else {
@@ -849,7 +861,10 @@ func (s *Transcript) persistMessage(source leapmuxv1.MessageSource, content agen
 	return nil
 }
 
-func (s *Transcript) prepareBoundary() (toolBoundary, error) {
+// prepareBoundary runs the final pass of a boundary. admission gives back the rows that
+// an interim write settled after the queue admitted the boundary. It is nil for a
+// boundary that the queue admitted with no admission.
+func (s *Transcript) prepareBoundary(admission *boundaryAdmission) (toolBoundary, error) {
 	if err := s.flushObservations(); err != nil {
 		// The background supplement worker can hold an observation claim when a
 		// provider's turn ends. The claim stays with that flush -- it settles the
@@ -860,9 +875,9 @@ func (s *Transcript) prepareBoundary() (toolBoundary, error) {
 		if !errors.Is(err, errToolObservationInFlight) {
 			return toolBoundary{}, err
 		}
-		slog.Warn("Retain the in-flight tool observation at the turn boundary", "provider", s.source.ProviderName(), "error", err)
 	}
 	s.mu.Lock()
+	s.restoreSettledRowsLocked(admission)
 	s.queued = nil
 	boundary := toolBoundary{state: s.sourceState, pending: make(map[string]pendingToolRow, len(s.pending)), children: make(map[string]*Transcript, len(s.children)), retired: make([]*Transcript, 0, len(s.retired))}
 	for id, entry := range s.pending {
@@ -903,6 +918,7 @@ func (s *Transcript) completeBoundary(boundary toolBoundary, retiring bool) bool
 			delete(s.pending, id)
 		}
 	}
+	s.settleBoundaryRowsLocked(boundary)
 	children := make([]*Transcript, 0, len(boundary.children))
 	for id, child := range boundary.children {
 		if s.children[id] == child {
@@ -928,7 +944,7 @@ func (s *Transcript) completeBoundary(boundary toolBoundary, retiring bool) bool
 		if child.retirementComplete() {
 			continue
 		}
-		if err := child.FinalizePending(); err != nil && !errors.Is(err, agent.ErrOutputInFlight) {
+		if err := child.FinalizePending(); agent.OutputFailed(err) {
 			slog.Warn("Retain pending child tool enrichment", "provider", child.source.ProviderName(), "error", err)
 		}
 	}
@@ -938,11 +954,27 @@ func (s *Transcript) completeBoundary(boundary toolBoundary, retiring bool) bool
 	return true
 }
 
+// PersistTurnEnd admits the turn end to the output queue with the pending rows of its
+// turn (boundaryAdmission). A write that the queue already runs, such as a turn end of a
+// captured batch, takes no admission.
 func (s *Transcript) PersistTurnEnd(content agent.MessageContent, span agent.SpanInfo) error {
-	if agent.IsTranscriptWriteExecuting(content) && !s.acceptsExecutingWrite(content) {
-		return errTranscriptRetired
+	if agent.IsTranscriptWriteExecuting(content) {
+		if !s.acceptsExecutingWrite(content) {
+			return errTranscriptRetired
+		}
+		return s.orderedWriter.PersistTurnEnd(content, span)
 	}
-	return s.orderedWriter.PersistTurnEnd(content, span)
+	if content.WriteReceipt == nil {
+		content.WriteReceipt = agent.NewTranscriptWriteReceipt()
+	}
+	admission := s.admitTurnEnd(content.WriteReceipt)
+	err := s.orderedWriter.PersistTurnEnd(content, span)
+	// A retained turn end keeps its admission until the queue runs it. A completed one
+	// already released it, and a failed one will never run.
+	if err == nil || agent.OutputFailed(err) {
+		s.releaseBoundary(admission)
+	}
+	return err
 }
 
 func (s *Transcript) PersistTurnEndUnpublished(content agent.MessageContent, span agent.SpanInfo) error {
@@ -965,11 +997,13 @@ func (s *Transcript) persistTurnEnd(content agent.MessageContent, span agent.Spa
 		content.WriteReceipt = agent.NewTranscriptWriteReceipt()
 	}
 	content = s.CaptureMessage(content, span)
+	// A failed write keeps the admission, so the queue's retry reads the same rows.
+	admission := s.turnEndAdmission(content.WriteReceipt)
 	var boundary toolBoundary
 	current := content.Publication != nil && s.source.AuthorityIsCurrent(content.Publication.Owner()) && s.source.CanFinalizeTurn()
 	if current {
 		var err error
-		boundary, err = s.prepareBoundary()
+		boundary, err = s.prepareBoundary(admission)
 		if err != nil {
 			return err
 		}
@@ -977,6 +1011,7 @@ func (s *Transcript) persistTurnEnd(content agent.MessageContent, span agent.Spa
 	if err := s.direct.PersistTurnEnd(content, span); err != nil {
 		return err
 	}
+	defer s.releaseBoundary(admission)
 	if current && s.source.AuthorityIsCurrent(content.Publication.Owner()) && content.WriteReceipt.ClaimSourceObservation() {
 		s.completeBoundary(boundary, false)
 	}
@@ -988,11 +1023,13 @@ func (s *Transcript) persistTurnEnd(content agent.MessageContent, span agent.Spa
 func (s *Transcript) FinalizePending() error {
 	content := s.captureLifetimeMessage(agent.MessageContent{AuthorityOnly: true}, agent.SpanInfo{})
 	queue := s.queue
+	admission := s.admitBoundary()
 	queue.Append(agent.OutputWrite{Label: "finish native tool enrichment", Run: func() error {
 		if content.Publication == nil || !s.source.AuthorityIsCurrent(content.Publication.Owner()) || !s.source.CanFinalizeTurn() {
+			s.releaseBoundary(admission)
 			return nil
 		}
-		err := s.finishPending(false)
+		err := s.finishPending(false, admission)
 		if errors.Is(err, agent.ErrOutputInFlight) {
 			return nil
 		}
@@ -1001,11 +1038,14 @@ func (s *Transcript) FinalizePending() error {
 	return queue.Flush()
 }
 
-func (s *Transcript) finishPending(retiring bool) error {
-	boundary, err := s.prepareBoundary()
+// finishPending runs one boundary that the queue admitted with admission. A failed final
+// pass keeps the admission for the queue's retry.
+func (s *Transcript) finishPending(retiring bool, admission *boundaryAdmission) error {
+	boundary, err := s.prepareBoundary(admission)
 	if err != nil {
 		return err
 	}
+	defer s.releaseBoundary(admission)
 	if !s.completeBoundary(boundary, retiring) {
 		return agent.ErrOutputInFlight
 	}
@@ -1074,7 +1114,7 @@ func (s *Transcript) snapshotSupplementRequestLocked() *toolSupplementRequest {
 }
 
 func (s *Transcript) runSupplementRequest(request *toolSupplementRequest, final bool) {
-	if err := s.flushObservations(); err != nil {
+	if err := s.flushObservations(); agent.OutputFailed(err) {
 		slog.Warn("Retain the tool observations after enrichment failed", "provider", s.source.ProviderName(), "error", err)
 	}
 	s.sourceMu.Lock()
@@ -1108,7 +1148,7 @@ func (s *Transcript) runSupplementRequest(request *toolSupplementRequest, final 
 	if current {
 		s.applySupplements(records, request.pending)
 	}
-	if err := s.flushObservations(); err != nil && !errors.Is(err, errToolObservationInFlight) {
+	if err := s.flushObservations(); agent.OutputFailed(err) && !errors.Is(err, errToolObservationInFlight) {
 		slog.Warn("Retain historical tool data after the native pass", "provider", s.source.ProviderName(), "error", err)
 	}
 
@@ -1165,6 +1205,8 @@ func (s *Transcript) enrichPending(id string, expected pendingToolRow, extra []b
 	if current, exists := s.pending[id]; exists && expected.epoch != 0 && current.epoch == expected.epoch {
 		current = current.compact()
 		if remove && err == nil && written && committed && current.revision == revision && !s.hasObservationLocked(sequence) {
+			// An admitted boundary that has not run yet still owes this row its final pass.
+			s.keepSettledRowLocked(id, current)
 			delete(s.pending, id)
 		} else {
 			s.pending[id] = current
@@ -1258,7 +1300,7 @@ func (s *Transcript) flushObservation(observation *toolObservation) error {
 		if err != nil && len(extra) == 0 {
 			return err
 		}
-		if err != nil {
+		if agent.OutputFailed(err) {
 			slog.Warn("Keep available historical tool data after a partial native read", "provider", s.source.ProviderName(), "error", err)
 		}
 		observation.extra = slices.Clone(extra)
@@ -1348,7 +1390,7 @@ func (s *Transcript) applySupplements(records map[string][]byte, requested map[s
 }
 
 // EnrichToolSpan stores an observed supplement on its exact tool result row.
-// Cursor sends each extension frame once and acknowledges it even when the immediate write fails.
+// A provider can send an extension frame once only, and the immediate write can fail.
 // This transcript therefore retains the built bytes after a compare-and-swap refusal.
 // A later pass or final boundary merges those bytes over the actual stored supplement.
 //

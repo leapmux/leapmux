@@ -13,7 +13,7 @@ This document differs from `https://leapmux.dev/skills/leapmux/SKILL.md`. That s
 
 ## What LeapMux is
 
-LeapMux runs multiple coding-agent CLIs (Claude Code, Codex, OpenCode, Cursor, Gemini CLI, and more — see `https://leapmux.dev/docs/reference/supported-agents/`) alongside shell terminals. Each agent can run in its own git worktree and branch, sessions persist across restarts, and Frontend-to-Worker traffic is end-to-end encrypted.
+LeapMux runs multiple coding-agent CLIs (Claude Code, Codex, OpenCode, GitHub Copilot, Grok Build, and more — see `https://leapmux.dev/docs/reference/supported-agents/`) alongside shell terminals. Each agent can run in its own git worktree and branch, sessions persist across restarts, and Frontend-to-Worker traffic is end-to-end encrypted.
 
 LeapMux has three roles:
 

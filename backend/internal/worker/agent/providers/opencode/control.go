@@ -45,6 +45,8 @@ type openCodePendingControl struct {
 	uncertain          bool
 	attempt            uint64
 	automaticAttempted bool
+	// requiresPerson keeps Auto-approve from answering the permission.
+	requiresPerson bool
 }
 
 type openCodeControls struct {
@@ -118,12 +120,13 @@ func (r *openCodeControls) publishPermission(owner openCodeControlOwner, raw jso
 		return errors.New("the OpenCode permission belongs to another owner")
 	}
 	reg := openCodeControlRegistration{
-		owner:     owner,
-		nativeID:  permission.ID,
-		kind:      "permission",
-		toolName:  permission.Action,
-		eventType: contracts.OpenCodeNativeEventPermissionAsked,
-		data:      raw,
+		owner:          owner,
+		nativeID:       permission.ID,
+		kind:           "permission",
+		toolName:       permission.Action,
+		eventType:      contracts.OpenCodeNativeEventPermissionAsked,
+		data:           raw,
+		requiresPerson: permission.requiresPerson(),
 	}
 	if permission.Source != nil {
 		reg.sourceMessageID = permission.Source.MessageID
@@ -187,6 +190,7 @@ type openCodeControlRegistration struct {
 	sourcePartID    string
 	eventType       string
 	data            json.RawMessage
+	requiresPerson  bool
 }
 
 func (r *openCodeControls) register(reg openCodeControlRegistration) error {
@@ -241,9 +245,10 @@ func (r *openCodeControls) register(reg openCodeControlRegistration) error {
 		spanID:          spanID,
 		payload:         payload,
 		order:           r.nextOrder,
+		requiresPerson:  reg.requiresPerson,
 	}
 	r.pending[key] = record
-	automatic := r.autoApprove && reg.kind == "permission"
+	automatic := r.autoApprove && record.autoApprovable()
 	replacedPublished := replaced != nil && replaced.published
 	r.mu.Unlock()
 	if replacedPublished {
@@ -287,7 +292,7 @@ func (r *openCodeControls) publish(record *openCodePendingControl) error {
 	if reject {
 		delete(r.pending, record.requestID)
 	}
-	automatic := err == nil && current && r.autoApprove && record.kind == "permission"
+	automatic := err == nil && current && r.autoApprove && record.autoApprovable()
 	r.mu.Unlock()
 	if withdraw {
 		record.owner.sink.CancelControlRequestInstance(record.requestID, record.instanceID)
@@ -357,9 +362,15 @@ func (r *openCodeControls) setAutoApprove(enabled bool) {
 }
 func (r *openCodeControls) queueApprovals() { r.work.Run("permissions", r.approvePending) }
 
+// autoApprovable reports whether Auto-approve may answer the request: a
+// permission that no managed policy or plugin leaves to a person.
+func (record *openCodePendingControl) autoApprovable() bool {
+	return record.kind == "permission" && !record.requiresPerson
+}
+
 // autoApprovalReady requires the registry mutex.
 func (record *openCodePendingControl) autoApprovalReady() bool {
-	return record.kind == "permission" && !record.publishing && !record.answering && !record.uncertain && !record.automaticAttempted
+	return record.autoApprovable() && !record.publishing && !record.answering && !record.uncertain && !record.automaticAttempted
 }
 
 func (r *openCodeControls) approvePending() {
@@ -424,7 +435,7 @@ func (r *openCodeControls) answer(input agent.RawInput) error {
 	if err := agent.ControlInstanceRefusal(record.instanceID, input.ControlInstanceID); err != nil {
 		return err
 	}
-	answer, err := readOpenCodeControlAnswer(raw, record.requestID, record.kind)
+	answer, secret, err := record.readAnswer(raw)
 	if err != nil {
 		return err
 	}
@@ -451,6 +462,9 @@ func (r *openCodeControls) answer(input agent.RawInput) error {
 	record.answering = true
 	record.attempt++
 	r.mu.Unlock()
+	if secret != nil {
+		return r.sendEnvSecret(record, *secret)
+	}
 	return r.send(record, answer)
 }
 
@@ -543,7 +557,7 @@ func (r *openCodeControls) send(record *openCodePendingControl, answer openCodeC
 	if record.kind == "permission" {
 		err = r.rpc.replyPermission(r.ctx, record.owner.nativeSessionID, record.nativeID, answer.Decision, answer.Message)
 	} else if answer.Cancel {
-		err = r.rpc.cancelForm(r.ctx, record.owner.nativeSessionID, record.nativeID)
+		err = r.rpc.cancelForm(r.ctx, record.owner.nativeSessionID, record.nativeID, "")
 	} else {
 		values := make(map[string]any, len(answer.Answer))
 		for key, value := range answer.Answer {
@@ -551,6 +565,22 @@ func (r *openCodeControls) send(record *openCodePendingControl, answer openCodeC
 		}
 		err = r.rpc.replyForm(r.ctx, record.owner.nativeSessionID, record.nativeID, values)
 	}
+	return r.settle(record, err)
+}
+
+// settle records the outcome err of the reply to record, which the caller
+// marked as answering:
+//
+//   - A delivered reply, and a request that OpenCode already settled, remove
+//     the record and withdraw its card.
+//   - A reply that OpenCode did not confirm marks the record as uncertain, and
+//     asks for a recovery, which reads OpenCode's pending requests again.
+//   - A refused reply keeps the record, so the user can answer again. A
+//     request whose publication failed has no card to answer it, so the
+//     refusal removes its record and rejects the native request.
+//
+// It returns err, and the error of the rejection.
+func (r *openCodeControls) settle(record *openCodePendingControl, err error) error {
 	settledElsewhere := providerkit.IsHTTPStatus(err, http.StatusNotFound) || providerkit.IsHTTPStatus(err, http.StatusConflict)
 	uncertain := openCodeDeliveryUncertain(err)
 	r.mu.Lock()
@@ -581,7 +611,7 @@ func (r *openCodeControls) rejectNative(record *openCodePendingControl) error {
 	if record.kind == "permission" {
 		return r.rpc.replyPermission(r.ctx, record.owner.nativeSessionID, record.nativeID, contracts.OpenCodeNativePermissionDecisionReject, providerkit.ControlPublicationFailure)
 	}
-	return r.rpc.cancelForm(r.ctx, record.owner.nativeSessionID, record.nativeID)
+	return r.rpc.cancelForm(r.ctx, record.owner.nativeSessionID, record.nativeID, providerkit.ControlPublicationFailure)
 }
 
 func (r *openCodeControls) retire(kind, sessionID, nativeID string) {

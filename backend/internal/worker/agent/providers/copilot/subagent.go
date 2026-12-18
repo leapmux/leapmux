@@ -158,7 +158,7 @@ func (a *Agent) startNativeSubagent(raw []byte, event copilotEvent) {
 		a.children = make(map[string]*copilotNativeChild)
 	}
 	a.children[event.AgentID] = child
-	if err := owner.PersistChildPrompt(workerAgentID, input.Prompt); err != nil {
+	if err := owner.PersistChildPrompt(workerAgentID, input.Prompt); agent.OutputFailed(err) {
 		slog.Warn("Persist Copilot subagent prompt", "agent_id", a.AgentID(), "child_agent_id", workerAgentID, "error", err)
 	}
 	providerkit.LogRegistryRefusal("copilot", "upsert subagent", owner.UpsertBackgroundTask(bgtask.Upsert{
@@ -276,7 +276,7 @@ func (a *Agent) handleBackgroundTasksChanged() {
 	a.outputMu.Lock()
 	if !a.closing {
 		for _, task := range list.Tasks {
-			if task.Type != copilotTaskTypeAgent {
+			if task.Type != copilotTaskTypeAgent || task.ExecutionMode != copilotExecutionBackground {
 				continue
 			}
 			child := a.childForSpawnToolCall(task.ToolCallID)
@@ -430,6 +430,9 @@ type copilotTaskList struct {
 		Type       string `json:"type"`
 		ID         string `json:"id"`
 		ToolCallID string `json:"toolCallId"`
+		// ExecutionMode is `background`, or `sync` for a subagent whose parent waits for it. The
+		// list holds both.
+		ExecutionMode string `json:"executionMode"`
 	} `json:"tasks"`
 }
 

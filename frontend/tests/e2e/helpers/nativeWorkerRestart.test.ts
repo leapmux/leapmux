@@ -107,6 +107,7 @@ vi.mock('./chatBubbleCount', () => ({
 
 vi.mock('./ui', () => ({
   loginViaToken: async (_page: Page, token: string) => { steps.events.push(`login:${token}`) },
+  useQueuedSendByDefault: async () => { steps.events.push('queue-default') },
   openWorkspace: async (_page: Page, workspaceId: string) => { steps.events.push(`show:${workspaceId}`) },
   expectAssistantAnswer: async () => { steps.events.push('answer') },
   waitForAgentIdle: async () => { steps.events.push('idle') },
@@ -256,6 +257,7 @@ describe('withRestartWorkspace', () => {
       'workspace:Restart Test',
       'open-agent:restart-workspace',
       'login:restart-token',
+      'queue-default',
       'show:restart-workspace',
       'operation',
       'workspace-deleted',

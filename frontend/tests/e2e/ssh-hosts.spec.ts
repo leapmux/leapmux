@@ -8,7 +8,6 @@ import { fromBinary } from '@bufbuild/protobuf'
 import { test as base, expect } from '@playwright/test'
 import { TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED } from '~/generated/contracts/desktop'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
-import { deferred } from '~/test-support/async'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { SshHostService } from '../../src/generated/proto/leapmux/v1/ssh_pb'
 import { SshHostState } from '../../src/generated/proto/leapmux/v1/ssh_types_pb'
@@ -60,6 +59,7 @@ import {
   waitForAgentStarted,
   waitForWorkspaceReady,
 } from './helpers/ui'
+import { createUserEventsHold } from './helpers/userEventsHold'
 
 /**
  * Each test in this spec runs against its own in-process OpenSSH server
@@ -231,6 +231,7 @@ async function openReconnectFixture(page: Page, server: SshFixtureHandle, name: 
 test.describe('SSH hosts (UI and CLI)', () => {
   test('reconnects a live and disconnected SSH host without replacing the shell', async ({ page, server }, testInfo) => {
     const name = 'Build box with a long name on a remote network'
+    const userEvents = await createUserEventsHold(page)
     const { section, row, hostId, snapshot, initial, terminalId, force } = await openReconnectFixture(page, server, name)
     await force()
     const waitForRecovery = async (previous: bigint) => {
@@ -269,11 +270,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
     // from the list. Deliver those updates in that order.
     const worker = section.locator(`[data-worker-id="${cssAttributeValue(initial.workerId)}"]:visible`)
     const saved = section.locator(`[data-testid="ssh-host-row"][data-ssh-host-id="${cssAttributeValue(hostId)}"]:visible`)
-    const refresh = deferred<void>()
-    await page.route('**/leapmux.v1.WorkerManagementService/ListWorkers', async (route) => {
-      await refresh.promise
-      await route.continue()
-    })
+    userEvents.hold()
     try {
       await expect(worker).toHaveAttribute('data-ssh-host-id', hostId)
       const trigger = worker.locator('button[aria-expanded]')
@@ -284,7 +281,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
       await expect(worker).toBeVisible()
     }
     finally {
-      refresh.resolve()
+      userEvents.release()
     }
     await expect(worker).toHaveCount(0)
     await expect(saved.locator('button[aria-expanded]')).toBeFocused()

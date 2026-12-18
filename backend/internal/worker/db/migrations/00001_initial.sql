@@ -71,7 +71,7 @@ CREATE TABLE agents (
     -- An unset provider is 0 and fails the CHECK.
     -- CreateAgent binds the column rather than relying on the default.
     agent_provider   INTEGER NOT NULL DEFAULT 1
-        CHECK (typeof(agent_provider) = 'integer') CHECK (agent_provider BETWEEN 1 AND 31),
+        CHECK (typeof(agent_provider) = 'integer') CHECK (agent_provider BETWEEN 1 AND 15),
     -- Subagent linkage. parent_agent_id is set ONLY for virtual child agents
     -- (subagent transcripts fed by the parent provider's process; they never
     -- own a process). spawn_span_id is the tool_use span in the PARENT
@@ -103,7 +103,7 @@ CREATE TABLE agents (
     startup_error    TEXT NOT NULL DEFAULT '',
     goal_native_id   TEXT NOT NULL DEFAULT '',
     -- Session goal. Every agent CLI that has this feature (Codex, ZCode, Claude
-    -- Code, Copilot, Reasonix) allows AT MOST ONE goal per session, so the goal
+    -- Code, Copilot) allows AT MOST ONE goal per session, so the goal
     -- is 1:1 with the agent and lives here rather than in a table whose primary
     -- key would equal this one.
     --
@@ -437,7 +437,7 @@ CREATE TABLE agent_input_queue_items (
     sender_tab_id   TEXT NOT NULL DEFAULT '',
     sender_provider INTEGER
         CHECK (sender_provider IS NULL OR typeof(sender_provider) = 'integer')
-        CHECK (sender_provider BETWEEN 1 AND 31),
+        CHECK (sender_provider BETWEEN 1 AND 15),
     text            TEXT NOT NULL DEFAULT '',
     target_mode     TEXT NOT NULL DEFAULT '',
     prepare_context INTEGER NOT NULL DEFAULT 0 CHECK (prepare_context IN (0, 1)),
@@ -999,6 +999,13 @@ CREATE TABLE agent_background_tasks (
     -- title_is_command field on the BackgroundTaskItem proto.
     title_is_command INTEGER NOT NULL DEFAULT 0,
     description     TEXT NOT NULL DEFAULT '',
+    -- 1 when the provider reports no change of this row while the agent is
+    -- idle, so the end of the row arrives only with the next user prompt. A
+    -- working row with this flag does not hold queued input, because that
+    -- prompt is what brings its end. See bgtask.Item.
+    end_reported_only_with_next_prompt INTEGER NOT NULL DEFAULT 0
+        CHECK (typeof(end_reported_only_with_next_prompt) = 'integer')
+        CHECK (end_reported_only_with_next_prompt IN (0, 1)),
     -- A BackgroundTaskStatus ordinal. UNSPECIFIED (0) is outside the CHECK, so
     -- an upsert that forgot to set the status fails the write rather than
     -- storing a row no reader can classify.
@@ -1027,9 +1034,10 @@ CREATE UNIQUE INDEX idx_agent_background_tasks_canonical_child ON agent_backgrou
     WHERE child_agent_id <> '' AND role IN (2, 3);
 -- Covering indexes for active background-work queries: root lookup by owner_agent_id
 -- and recursive descendant traversal by parent_agent_id. Non-partial so queries that
--- bind proto enum ordinals as SQL parameters seek them directly.
-CREATE INDEX idx_agent_background_tasks_owner_status ON agent_background_tasks(owner_agent_id, status);
-CREATE INDEX idx_agent_background_tasks_parent_child_status ON agent_background_tasks(parent_agent_id, child_agent_id, status);
+-- bind proto enum ordinals as SQL parameters seek them directly. Each carries the
+-- end_reported_only_with_next_prompt flag, which those queries also read.
+CREATE INDEX idx_agent_background_tasks_owner_status ON agent_background_tasks(owner_agent_id, status, end_reported_only_with_next_prompt);
+CREATE INDEX idx_agent_background_tasks_parent_child_status ON agent_background_tasks(parent_agent_id, child_agent_id, status, end_reported_only_with_next_prompt);
 
 -- Every OPEN tab and the directory its git questions are answered from, as one
 -- relation.
@@ -1250,7 +1258,7 @@ CREATE UNIQUE INDEX idx_ssh_hosts_worker
 CREATE TABLE provider_option_catalogs (
     agent_provider INTEGER PRIMARY KEY NOT NULL
         CHECK (typeof(agent_provider) = 'integer')
-        CHECK (agent_provider BETWEEN 1 AND 31),
+        CHECK (agent_provider BETWEEN 1 AND 15),
     option_groups  TEXT NOT NULL DEFAULT '[]'
         CHECK (json_valid(option_groups) AND json_type(option_groups) = 'array'),
     updated_at     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -1265,7 +1273,7 @@ CREATE TABLE worker_settings (
 
 -- Cross-device Needs Attention state per agent or terminal tab.
 -- tab_type stores TabType ordinals restricted to AGENT (1) and TERMINAL (2).
--- attention_kind stores TabAttentionKind ordinals (1=ERROR, 2=EXIT, 3=COMPLETED, 4=ACTIVITY).
+-- attention_kind stores TabAttentionKind ordinals (1=ERROR, 2=EXIT, 3=COMPLETED, 4=ACTIVITY, 5=INPUT).
 -- Monotonic attention_seq increases on every unacknowledged attention event;
 -- ack_seq increases via MAX(ack_seq, MIN(through_seq, attention_seq)) when any client views or dismisses the tab.
 CREATE TABLE tab_attention (
@@ -1273,7 +1281,7 @@ CREATE TABLE tab_attention (
     tab_type       INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type IN (1, 2)),
     attention_seq  INTEGER NOT NULL DEFAULT 0 CHECK (typeof(attention_seq) = 'integer' AND attention_seq >= 0),
     ack_seq        INTEGER NOT NULL DEFAULT 0 CHECK (typeof(ack_seq) = 'integer' AND ack_seq >= 0),
-    attention_kind INTEGER CHECK (attention_kind IS NULL OR typeof(attention_kind) = 'integer') CHECK (attention_kind BETWEEN 1 AND 4),
+    attention_kind INTEGER CHECK (attention_kind IS NULL OR typeof(attention_kind) = 'integer') CHECK (attention_kind BETWEEN 1 AND 5),
     exit_code      INTEGER CHECK (exit_code IS NULL OR typeof(exit_code) = 'integer'),
     occurred_at    DATETIME,
     updated_at     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),

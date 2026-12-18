@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -206,6 +208,40 @@ func TestOpenCodeStreamPreservesDispatchFailure(t *testing.T) {
 	})
 	stream := &openCodeStream{rpc: rpc, connected: make(chan struct{}), dispatch: func(context.Context, json.RawMessage) error { return failure }}
 	assert.ErrorIs(t, stream.consume(testutil.DeadlineContext(t)), failure)
+}
+
+func TestOpenCodeStreamKeepsReadingAfterAHeldResult(t *testing.T) {
+	t.Parallel()
+	held := map[string]error{
+		"a held write":      &agent.PendingOutputError{Err: errors.New("the store is down")},
+		"a write in flight": agent.ErrOutputInFlight,
+	}
+	for name, result := range held {
+		for _, step := range []string{"dispatch", "restore"} {
+			t.Run(name+" from the "+step, func(t *testing.T) {
+				t.Parallel()
+				rpc := openCodeTestRPC(t, func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = fmt.Fprint(w, "data: {\"type\":\"server.connected\"}\n\ndata: {\"type\":\"session.first\"}\n\ndata: {\"type\":\"session.second\"}\n\n")
+				})
+				var dispatched []string
+				stream := &openCodeStream{rpc: rpc, connected: make(chan struct{}),
+					restoreSessions: func(context.Context) error { return result },
+					dispatch: func(_ context.Context, raw json.RawMessage) error {
+						dispatched = append(dispatched, string(raw))
+						if step == "dispatch" && len(dispatched) == 1 {
+							return result
+						}
+						return nil
+					}}
+				if step == "restore" {
+					// A replacement connection restores the sessions at its greeting.
+					stream.connectedOnce.Do(func() { close(stream.connected) })
+				}
+				assert.ErrorIs(t, stream.consume(testutil.DeadlineContext(t)), io.EOF, "only the end of the body ends the read")
+				assert.Equal(t, []string{`{"type":"session.first"}`, `{"type":"session.second"}`}, dispatched)
+			})
+		}
+	}
 }
 
 func TestOpenCodeStreamRequiresItsDependencies(t *testing.T) {

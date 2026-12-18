@@ -42,30 +42,19 @@ func TestApplyHooksReplacesTheSinkAndModelAndKeepsNoCopy(t *testing.T) {
 	assert.Empty(t, b.hooks.InitialModel, "the kept hooks hold no copy of the model")
 }
 
-// SteerTarget reads the four values of a steer request together, and
-// SteerRunActive answers true only for the run that still runs.
-func TestSteerTargetAndRunActive(t *testing.T) {
+func TestSteerTargetTracksThePromptSession(t *testing.T) {
 	t.Parallel()
-
-	b := &Base{steerMethod: "_vendor/session/steer", sessionID: "session-1"}
-	method, active, sessionID, runID := b.SteerTarget()
-	assert.Equal(t, "_vendor/session/steer", method)
+	b := &Base{sessionID: "session-1"}
+	active, session := b.SteerTarget()
 	assert.False(t, active)
-	assert.Equal(t, "session-1", sessionID)
-	assert.Empty(t, runID)
-	assert.False(t, b.SteerRunActive(""), "no prompt runs, so no run is active")
-
+	assert.Equal(t, "session-1", session)
 	b.promptActive = true
-	b.SetSteerRunID("run-1")
-	_, active, _, runID = b.SteerTarget()
+	active, session = b.SteerTarget()
 	assert.True(t, active)
-	assert.Equal(t, "run-1", runID)
-	assert.True(t, b.SteerRunActive("run-1"))
-	assert.False(t, b.SteerRunActive("run-2"), "a steer for a replaced run must not count as delivered")
-
-	b.promptActive = false
-	assert.False(t, b.SteerRunActive("run-1"), "a run whose prompt ended is not active")
-	assert.False(t, b.PromptActive())
+	assert.Equal(t, "session-1", session)
+	b.clearActivePrompt()
+	active, _ = b.SteerTarget()
+	assert.False(t, active)
 }
 
 // The setters record what a provider wrote to the session itself, and

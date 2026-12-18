@@ -36,10 +36,8 @@ func main() {
 	if code, handled := runConsoleHelper(os.Args[1:], os.Stdin, [2]io.Writer{os.Stdout, os.Stderr}); handled {
 		os.Exit(code)
 	}
-	// A provider's CLI can start this executable as a helper, with no argument
-	// (see worker.RunAgentHelper). The check comes before logging.Setup: the
-	// helper's stderr reaches that CLI as a message, and a log line must not.
-	if code, handled := worker.RunAgentHelper(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
+	// Dispatch askpass and environment probes before logging starts.
+	if code, handled := worker.RunAgentHelper(os.Args[1:], os.Stdout, os.Stderr); handled {
 		os.Exit(code)
 	}
 	if handled, err := servicelaunch.RunNativeHelper(os.Args[1:]); handled {

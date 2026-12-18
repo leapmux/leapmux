@@ -23,7 +23,7 @@ import type { LandingRefillPages, ViewportHistoryIntent } from '~/stores/chatTyp
 import type { ArtifactViewMode } from '~/stores/tab.types'
 
 import ArrowDown from 'lucide-solid/icons/arrow-down'
-import { createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
 import { workspaceArtifactDiscovery } from '~/components/artifacts/artifactDiscovery'
 import { resolveArtifactQuoteContext } from '~/components/artifacts/artifactQuoteContext'
 import { Icon } from '~/components/common/Icon'
@@ -654,25 +654,21 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   let scrollHook: Pick<UseChatScrollResult, 'isFollowing' | 'viewAnchor' | 'paneHidden' | 'atBottom'> | undefined
   let computeSeenSeq: (() => bigint | undefined) | undefined
 
+  // A copy of the host's callbacks. The view reports its last position while it is disposed, and a
+  // read of `props.timeline` there can run the owner of the view again inside that disposal.
+  let readPositionHost: ChatTimelineProps['readPosition'] | undefined
+  createComputed(() => {
+    readPositionHost = props.timeline?.readPosition
+  })
   const readPosition = createReadPosition({
-    get: () => {
-      const rp = props.timeline?.readPosition
-      if (!rp)
-        return Promise.reject(new Error('No timeline read position configured'))
-      return rp.get()
-    },
-    advance: (seq) => {
-      const rp = props.timeline?.readPosition
-      if (!rp)
-        return Promise.reject(new Error('No timeline read position configured'))
-      return rp.advance(seq)
-    },
+    get: () => readPositionHost?.get() ?? Promise.reject(new Error('No timeline read position configured')),
+    advance: seq => readPositionHost?.advance(seq) ?? Promise.reject(new Error('No timeline read position configured')),
     seenSeq: () => computeSeenSeq?.(),
     maxSeq: () => props.timeline?.maxSeq ?? 0n,
     enabled: () => Boolean(props.timeline?.readPosition.enabled),
     shown: () => Boolean(props.timeline?.loaded) && !(scrollHook?.paneHidden() ?? false),
     synced: () => props.timeline?.readPosition.synced,
-    now: () => (props.timeline?.readPosition.now ?? Date.now)(),
+    now: () => (readPositionHost?.now ?? Date.now)(),
   })
 
   // Minimal per-row descriptors of the rows of the loaded MESSAGES: the rows of the loaded

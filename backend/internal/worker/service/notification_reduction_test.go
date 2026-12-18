@@ -239,14 +239,13 @@ func TestNotificationReductionRejectsCorruptState(t *testing.T) {
 	assert.Equal(t, map[string]string{"model": "A"}, state.CancelledSettings)
 }
 
-func TestClineStatusNoticeSurvivesACompaction(t *testing.T) {
+func TestOpenCodeCompactionEndReplacesItsStatus(t *testing.T) {
 	t.Parallel()
-	status := json.RawMessage(`{"event":"session.notice","payload":{"message":"The context exceeded the window.","metadata":{"kind":"context_overflow_recovery","phase":"started"}}}`)
-	ended := json.RawMessage(`{"event":"session.notice","payload":{"message":"The context is compacted.","metadata":{"kind":"auto_compaction","phase":"completed"}}}`)
-	rows, _ := reduceNotificationPrefixes(t, []json.RawMessage{status, ended}, testRegistry.Plugin(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE))
-	require.Len(t, rows, 2)
-	assert.JSONEq(t, string(status), string(rows[0]))
-	assert.JSONEq(t, string(ended), string(rows[1]))
+	status := json.RawMessage(`{"type":"session.compaction.started"}`)
+	ended := json.RawMessage(`{"type":"session.compaction.ended"}`)
+	rows, _ := reduceNotificationPrefixes(t, []json.RawMessage{status, ended}, testRegistry.Plugin(leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE))
+	require.Len(t, rows, 1)
+	assert.JSONEq(t, string(ended), string(rows[0]))
 }
 
 func TestNotificationReductionFailedProviderCompactionDoesNotMarkCompleted(t *testing.T) {
@@ -259,15 +258,8 @@ func TestNotificationReductionFailedProviderCompactionDoesNotMarkCompleted(t *te
 	}{
 		{"claude failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, `{"type":"system","subtype":"status","compact_result":"failed"}`, false},
 		{"claude boundary", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, `{"type":"system","subtype":"compact_boundary"}`, true},
-		{"cline failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE, `{"event":"session.notice","payload":{"metadata":{"kind":"auto_compaction","phase":"failed"}}}`, false},
-		{"cline skipped", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE, `{"event":"session.notice","payload":{"metadata":{"kind":"auto_compaction","phase":"skipped"}}}`, false},
-		{"cline completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE, `{"event":"session.notice","payload":{"metadata":{"kind":"auto_compaction","phase":"completed"}}}`, true},
-		{"codewhale failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE, `{"event":"item.failed","payload":{"item":{"kind":"context_compaction"}}}`, false},
-		{"codewhale completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE, `{"event":"item.completed","payload":{"item":{"kind":"context_compaction"}}}`, true},
 		{"copilot failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT, `{"method":"session.event","params":{"event":{"type":"session.compaction_complete","data":{"success":false}}}}`, false},
 		{"copilot succeeded", leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT, `{"method":"session.event","params":{"event":{"type":"session.compaction_complete","data":{"success":true}}}}`, true},
-		{"kiro failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_KIRO, `{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"summarization_failed"}}}`, false},
-		{"kiro completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_KIRO, `{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"summarization_completed"}}}`, true},
 		{"grok failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD, `{"method":"_x.ai/session_notification","params":{"update":{"sessionUpdate":"auto_compact_failed"}}}`, false},
 		{"grok cancelled", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD, `{"method":"_x.ai/session_notification","params":{"update":{"sessionUpdate":"auto_compact_cancelled"}}}`, false},
 		{"grok completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD, `{"method":"_x.ai/session_notification","params":{"update":{"sessionUpdate":"auto_compact_completed"}}}`, true},
@@ -277,14 +269,14 @@ func TestNotificationReductionFailedProviderCompactionDoesNotMarkCompleted(t *te
 		{"opencode failed event", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{"type":"session.compaction.failed"}`, false},
 		{"opencode failed status", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{"type":"compaction","status":"failed"}`, false},
 		{"opencode completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{"type":"session.compaction.ended"}`, true},
+		{"deepseek failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS, `{"type":"compaction/end","data":{"error":"failed"}}`, false},
+		{"deepseek completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS, `{"type":"compaction/end","data":{}}`, true},
 		{"muse failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, `{"method":"item/completed","params":{"item":{"kind":"compaction","status":"completed","outcome":"failed"}}}`, false},
 		{"muse noop", leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, `{"method":"item/completed","params":{"item":{"kind":"compaction","status":"completed","outcome":"noop"}}}`, false},
 		{"muse compacted", leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, `{"method":"item/completed","params":{"item":{"kind":"compaction","status":"completed","outcome":"compacted"}}}`, true},
 		{"commandcode failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE, `{"type":"event","event":{"type":"compaction_outcome","outcome":"failed"}}`, false},
 		{"commandcode too-small", leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE, `{"type":"event","event":{"type":"compaction_outcome","outcome":"too-small"}}`, false},
 		{"commandcode summarized", leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE, `{"type":"event","event":{"type":"compaction_outcome","outcome":"summarized"}}`, true},
-		{"deepseek failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS, `{"type":"compaction/end","data":{"error":"failed"}}`, false},
-		{"deepseek completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS, `{"type":"compaction/end","data":{}}`, true},
 		{"pi aborted", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, `{"type":"compaction_end","aborted":true}`, false},
 		{"pi error", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, `{"type":"compaction_end","aborted":false,"errorMessage":"too small"}`, false},
 		{"pi completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, `{"type":"compaction_end","result":{"summary":"done"}}`, true},

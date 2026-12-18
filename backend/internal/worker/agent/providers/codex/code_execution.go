@@ -105,7 +105,7 @@ func (a *Agent) handleCodexRawExecution(raw, params json.RawMessage) {
 		a.replayPendingCodexChildEvents(envelope.ThreadID, route)
 		sink = route.childSink
 	}
-	if err := agent.FlushPendingOutput(sink); err != nil {
+	if err := agent.FlushPendingOutput(sink); agent.OutputFailed(err) {
 		slog.Error("retry retained Codex execution output", "agent_id", a.AgentID(), "error", err)
 	}
 	a.Mu.Lock()
@@ -767,7 +767,9 @@ func (a *Agent) persistCodexRawExecution(key codexRawExecutionKey, call *codexRa
 		{Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, Content: output, Span: closing},
 	})
 	if err != nil {
-		slog.Error("persist the Codex execution pair", "agent_id", a.AgentID(), "call_id", key.callID, "error", err)
+		if agent.OutputFailed(err) {
+			slog.Error("persist the Codex execution pair", "agent_id", a.AgentID(), "call_id", key.callID, "error", err)
+		}
 		if !agent.OutputRetained(err) {
 			return
 		}
@@ -820,7 +822,7 @@ func (a *Agent) observeCodexRawExecutionTool(event codexItemEvent) {
 func (a *Agent) finishCodexRawExecutions(threadID string, completion agent.MessageCompletion) {
 	a.finishMatchingCodexRawExecutions(completion, func(key codexRawExecutionKey) bool { return key.threadID == threadID })
 	if sink, ready := a.codexReadyThreadSink(threadID); ready {
-		if err := agent.FlushPendingOutput(sink); err != nil {
+		if err := agent.FlushPendingOutput(sink); agent.OutputFailed(err) {
 			slog.Error("retry Codex output at turn end", "error", err)
 		}
 	}

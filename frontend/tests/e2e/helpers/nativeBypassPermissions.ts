@@ -1,5 +1,5 @@
 import type { AgentInfo } from '../../../src/generated/proto/leapmux/v1/agent_pb'
-import type { ManagedNativeScenarioContext, NativeAnswerStep, NativeToolOutcome } from './nativeScenario'
+import type { ManagedNativeScenarioContext, NativeToolOutcome } from './nativeScenario'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -22,8 +22,6 @@ export interface NativeShortcutCommand {
 export interface NativeShortcutProof {
   /** Keep a fast command alive until the browser or a supplied native observer confirms its captured output. */
   outputGate?: boolean | ((output: string) => Promise<void>)
-  /** Where the native exchange carries its answer. Supply context.readToolResult when results arrive outside model requests. */
-  answerStep?: NativeAnswerStep
   /** Bring the session to the state that the shortcut must change, before the shortcut applies. */
   prepare?: () => Promise<void>
   /** Prove the native settings of the agent before each pass of the command. */
@@ -89,7 +87,6 @@ async function exercisePermissionShortcut(context: ManagedNativeScenarioContext,
             bashToolCall(context.provider, id, gate?.hold(proof.command) ?? proof.command),
           ],
           nativeTextStep(context, answer),
-          options.answerStep,
         )
         const start = await context.modelScript.queue(...steps)
         await runWithGatedOutput(gate

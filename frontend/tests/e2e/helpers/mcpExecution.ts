@@ -1,3 +1,5 @@
+import type { AgentOpenOverrides } from '../agentSettings'
+import type { McpFormInput, McpSecretForm } from './mcpFormServer'
 import type { McpProbeServer } from './mcpProbeServer'
 import type { MockModelRequestRecord } from './mockModelScript'
 import type { ManagedNativeScenarioContext, NativeScenarioContext } from './nativeScenario'
@@ -36,7 +38,7 @@ export async function invokeNativeMcpTool(context: NativeScenarioContext, call: 
   if (call.callId.trim() === '')
     throw new Error('A native MCP call needs a call ID.')
   const toolCall = mcpToolCall(context.provider, call.callId, { server: call.server, tool: call.tool, input: call.input })
-  // The caller reads the result under `call.callId`. A provider whose builder changes the ID (Droid adds `call_`) would
+  // The caller reads the result under `call.callId`. A provider whose builder changes the ID would
   // put the result under another ID, so the call refuses that provider before the turn.
   if (toolCall.id !== call.callId)
     throw new Error(`The MCP call of provider ${context.provider} has the ID ${toolCall.id}, not ${call.callId}. Read its result through the built call.`)
@@ -85,6 +87,12 @@ export interface NativeMcpFormAgentOptions {
   configurationPath: string
   /** The value of that file with `server` registered. The file holds its JSON text. */
   configuration: (server: McpProbeServer) => unknown
+  /** How the server asks for the form. The default is a request of its own. */
+  input?: McpFormInput
+  /** Ask for the secret form in place of the probe settings. */
+  secret?: McpSecretForm
+  /** The open settings of the agent over the pinned settings of the provider, such as a native trust choice. */
+  overrides?: AgentOpenOverrides
 }
 
 /** The probe form server of {@link withNativeMcpFormAgent}, and the receipt that it writes. */
@@ -99,7 +107,7 @@ export interface NativeMcpFormProbe {
  * - Write the server and its receipt into a new working directory, which follows the rule of the provider of the
  *   context (`newNativeWorkingDir`).
  * - Register the server in the native MCP configuration.
- * - Open the agent in that directory with the bypass preset.
+ * - Open the agent in that directory with `options.overrides`, then apply the bypass preset.
  *
  * The configuration returns to its exact earlier bytes after `use` ends, whether `use` passes or fails. An agent can
  * start its servers later than its open. So `use` must wait for the catalog before it calls a tool, unless the agent
@@ -112,10 +120,23 @@ export async function withNativeMcpFormAgent(
 ): Promise<void> {
   const workingDir = newNativeWorkingDir(context, options.directoryPrefix)
   const receiptLog = join(workingDir, 'native-mcp-receipt.json')
-  const server = writeMcpFormServer(workingDir, 'native-form-server.mjs', { receiptLog })
+  const server = writeMcpFormServer(workingDir, 'native-form-server.mjs', {
+    receiptLog,
+    ...(options.input
+      ? { input: options.input }
+      : {}),
+    ...(options.secret
+      ? { secret: options.secret }
+      : {}),
+  })
   const content = JSON.stringify(options.configuration(server))
   await withNativeConfigurationFile({ path: options.configurationPath, content, runDir: getGlobalState().tmpDir }, async () => {
-    await openNativeAgent(context, { workingDir })
+    await openNativeAgent(context, {
+      workingDir,
+      ...(options.overrides
+        ? { overrides: options.overrides }
+        : {}),
+    })
     await applyPermissionPreset(context.page, 'bypass')
     await use({ server, receiptLog })
   })

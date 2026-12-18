@@ -46,14 +46,6 @@ func defaultExternalAppSpecs() []ExternalAppSpec {
 			),
 		},
 		{
-			ID:          "cursor",
-			DisplayName: "Cursor",
-			detect: tryAll(
-				tryLookPath("cursor"),
-				tryPath(localAppData+`\Programs\Cursor\Cursor.exe`),
-			),
-		},
-		{
 			ID:          "windsurf",
 			DisplayName: "Windsurf",
 			detect: tryAll(

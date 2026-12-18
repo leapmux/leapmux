@@ -137,16 +137,8 @@ export function extractChatRow(
           return row({ kind: 'assistant-thinking', text: assembled.text })
         case 'assistant_plan':
           return row({ kind: 'assistant-plan', text: assembled.text })
-        case 'assistant_text': {
-          const segments = plugin?.transcript.assistantTextSegments?.(assembled.text)
-          return row({
-            kind: 'assistant-text',
-            text: assembled.text,
-            ...(segments
-              ? { segments }
-              : {}),
-          })
-        }
+        case 'assistant_text':
+          return row({ kind: 'assistant-text', text: assembled.text })
       }
     }
     // The stored completion decides the outcome word and danger colour for every turn end.

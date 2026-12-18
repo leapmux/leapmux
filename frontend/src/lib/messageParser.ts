@@ -267,7 +267,7 @@ export function normalizeContextUsage(value: unknown): ContextUsageInfo | undefi
   const contextTokens = pickCounter(value, CONTEXT_USAGE_FIELD.ContextTokens) ?? pickCounter(value, 'tokens')
   const contextWindow = pickCounter(value, CONTEXT_USAGE_FIELD.ContextWindow)
   // A percentage is a reading of its own: a provider that states no token count
-  // (Kiro) reports the fill alone, and an empty context is a real reading of zero.
+  // reports the fill alone, and an empty context is a real reading of zero.
   const usagePercent = pickNumber(value, CONTEXT_USAGE_FIELD.UsagePercent, undefined)
   const hasPercent = usagePercent !== undefined && Number.isFinite(usagePercent) && usagePercent >= 0
 

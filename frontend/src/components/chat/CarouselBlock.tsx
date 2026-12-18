@@ -739,7 +739,12 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
       props.context?.getBlockUiState?.(props.blockKey),
     ] as const,
     ([blockKey, stored], previous) => {
-      if (stored === undefined && previous?.[1] === undefined && previous?.[0] === blockKey)
+      // The creation run sets only the baseline, because `localIndex` already holds the stored slide. `defer: true` would
+      // lose that baseline: `on` gives the first change after a deferred creation no previous value, and a context change
+      // with no stored slide then looks like a request for slide 0.
+      if (previous === undefined)
+        return
+      if (stored === undefined && previous[1] === undefined && previous[0] === blockKey)
         return
       const parsed = parseStoredSlideIndex(stored)
       if (parsed === untrack(localIndex))
@@ -747,7 +752,6 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
       setLocalIndex(parsed)
       scrollSync.syncExternalIndex(parsed)
     },
-    { defer: true },
   ))
 
   const initialSlideContext = createMemo(() =>

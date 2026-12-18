@@ -60,8 +60,8 @@ describe('newProviderWorkingDir', () => {
 
   it('gives the rule of the provider the default prefix of the agent', () => {
     const rule = vi.fn((prefix: string) => unitWorkingDir(`/run/${prefix}`))
-    newProviderWorkingDir({ provider: AgentProvider.KIRO, prefix: 'kiro-e2e', workingDir: rule })
-    expect(rule).toHaveBeenCalledExactlyOnceWith('kiro-e2e-wd-')
+    newProviderWorkingDir({ provider: AgentProvider.DEVIN, prefix: 'devin-e2e', workingDir: rule })
+    expect(rule).toHaveBeenCalledExactlyOnceWith('devin-e2e-wd-')
   })
 })
 
@@ -81,8 +81,8 @@ describe('gitRepositoryWorkingDir', () => {
   })
 
   it('is the rule of a provider that reads configuration from the git repository around its directory', () => {
-    const dir = newProviderWorkingDir({ provider: AgentProvider.KIRO, prefix: 'kiro-e2e', workingDir: gitRepositoryWorkingDir })
-    expect(basename(dirname(dir))).toMatch(/^kiro-e2e-wd-/)
+    const dir = newProviderWorkingDir({ provider: AgentProvider.DEVIN, prefix: 'devin-e2e', workingDir: gitRepositoryWorkingDir })
+    expect(basename(dirname(dir))).toMatch(/^devin-e2e-wd-/)
     expect(gitTopLevel(dir)).toBe(realpathSync(dir))
   })
 })

@@ -2,16 +2,10 @@ import type { Page } from '@playwright/test'
 import type { ManagedNativeScenarioContext, NativeScenarioContext } from './nativeScenario'
 import { Code } from '@connectrpc/connect'
 import { expect } from '@playwright/test'
-import { AMP_OPTION } from '../../../src/generated/contracts/amp-protocol'
-import { CODEWHALE_OPTION } from '../../../src/generated/contracts/codewhale-protocol'
 import { CODEX_OPTION } from '../../../src/generated/contracts/codex-protocol'
 import { COPILOT_OPTION } from '../../../src/generated/contracts/copilot-protocol'
-import { DIRAC_CONFIG } from '../../../src/generated/contracts/dirac-protocol'
-import { GOOSE_CONFIG } from '../../../src/generated/contracts/goose-protocol'
+import { DEVIN_CONFIG } from '../../../src/generated/contracts/devin-protocol'
 import { GROK_OPTION } from '../../../src/generated/contracts/grok-protocol'
-import { KIRO_CONFIG } from '../../../src/generated/contracts/kiro-protocol'
-import { MIMO_OPTION } from '../../../src/generated/contracts/mimo-protocol'
-import { REASONIX_CONFIG } from '../../../src/generated/contracts/reasonix-protocol'
 import { AgentGoalAction, AgentStatus, WorkerAgentService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { getTestChannel } from './api'
 import { expandGoalsAndTodosSection, goalAction, goalsAndTodosSection, openGoalMenu } from './goalsAndTodos'
@@ -44,49 +38,37 @@ export const SETTING_GROUP_NAMES: { readonly [F in SettingFeature]: readonly str
   'reasoning-effort': [
     // The well-known ID. The default label "Effort" has the same key.
     'effort',
-    // The ACP configuration ID of Dirac, Grok Build, and Qwen Code.
-    DIRAC_CONFIG.ReasoningEffort,
-    GOOSE_CONFIG.ThinkingEffort,
-    KIRO_CONFIG.EffortLevel,
+    DEVIN_CONFIG.ThoughtLevel,
     // The effort label of Pi and Oh My Pi, whose CLIs set a thinking level.
     'Thinking Level',
   ],
   'mode': [
     // The well-known ID. Claude Code labels it "Permission Mode".
     'permissionMode',
-    // The permission label of most native providers, and the permission option ID of DeepSeek Harness.
+    // The permission label of most native providers.
     'Permissions',
-    // The ACP primary agent. Its label "Primary Agent" has the same key.
+    // The OpenCode primary agent. Its label "Primary Agent" has the same key.
     'primaryAgent',
-    // The ACP mode configuration ID, and the mode label of the ACP family, Cline, Copilot, ZCode, MiMo Code,
-    // CodeWhale, Amp, and DeepSeek Harness.
+    // The ACP mode ID and the Mode label in the native settings.
     'mode',
     CODEX_OPTION.CollaborationMode,
     // The label of the Codex collaboration mode.
     'Workflow',
     // The label of the Codex approval policy, which Codex stores as `permissionMode`.
     'Approval Policy',
-    AMP_OPTION.AgentMode,
-    CODEWHALE_OPTION.Mode,
-    // The label of the CodeWhale permission posture.
-    'Permission Posture',
     COPILOT_OPTION.SessionMode,
     // The Grok Build approval ID. Oh My Pi labels its approval mode "Approval Mode", which has the same key.
     GROK_OPTION.ApprovalMode,
     // The label of the Grok Build approval mode.
     'Approvals',
-    REASONIX_CONFIG.ToolApproval,
-    MIMO_OPTION.PermissionPolicy,
   ],
   'extended-thinking': [
     // The Claude Code ID, labeled "Extended Thinking".
     'alwaysThinkingEnabled',
     // The Claude Code label.
     'Extended Thinking',
-    // The ACP configuration ID of Kiro.
+    // Devin labels its thought level Thinking.
     'thinking',
-    // The ACP configuration ID of Dirac.
-    'thinking_budget',
     // The name that the Codex cell spec checked before.
     'thinkingEnabled',
   ],
@@ -94,15 +76,13 @@ export const SETTING_GROUP_NAMES: { readonly [F in SettingFeature]: readonly str
     // The Claude Code ID. The label "Fast Mode" of Claude Code and Codex has the same key.
     'fastMode',
     CODEX_OPTION.ServiceTier,
-    // The ACP configuration ID of Dirac.
-    'inference_speed',
+    // The ACP configuration ID of Devin. Its label "Speed" has the same key.
+    'speed',
   ],
   // The Claude Code ID. The label "Output Style" has the same key.
   'output-style': ['outputStyle'],
   'swarm-mode': [
-    // The Kimi Code ID.
     'swarmMode',
-    // The Kimi Code label.
     'Swarm',
   ],
 }
@@ -158,11 +138,16 @@ async function offeredSettingsGroups(page: Page): Promise<SettingGroupName[]> {
  * The related proof runs first, so the session is live and its catalog is complete. Then the check reads the Worker
  * catalog and the `[+]` menu, before and after a reload, and refuses each group whose ID or label is a known name of
  * the feature ({@link SETTING_GROUP_NAMES}).
+ *
+ * `otherSettings` gives the ID of each group that has a known name of the feature but holds another setting. The catalog
+ * must hold each one, so an ID that the provider no longer sends fails the check. The caller proves what the group holds.
  */
 export async function expectMissingSetting(
   context: ManagedNativeScenarioContext,
-  options: RelatedNativeProof & { feature: SettingFeature },
+  options: RelatedNativeProof & { feature: SettingFeature, otherSettings?: readonly string[] },
 ): Promise<void> {
+  const otherSettings = options.otherSettings ?? []
+  const candidates = <G extends SettingGroupName>(groups: readonly G[]) => groups.filter(group => !otherSettings.includes(group.id))
   await options.relatedProof()
   for (const reload of [false, true]) {
     const phase = reload ? 'after the reload' : 'before the reload'
@@ -172,8 +157,10 @@ export async function expectMissingSetting(
     const agent = await currentNativeAgent(context)
     expect(agent.status).toBe(AgentStatus.ACTIVE)
     expect(agent.optionGroups.length, `the native catalog has option groups ${phase}`).toBeGreaterThan(0)
-    expect(settingGroupMatches(options.feature, agent.optionGroups), `the native catalog groups of ${options.feature} ${phase}`).toEqual([])
-    expect(settingGroupMatches(options.feature, await offeredSettingsGroups(context.page)), `the settings menu groups of ${options.feature} ${phase}`).toEqual([])
+    for (const id of otherSettings)
+      expect(settingGroupMatches(options.feature, agent.optionGroups.filter(group => group.id === id)), `the native catalog has the group ${id}, which shares a name with ${options.feature}, ${phase}`).toHaveLength(1)
+    expect(settingGroupMatches(options.feature, candidates(agent.optionGroups)), `the native catalog groups of ${options.feature} ${phase}`).toEqual([])
+    expect(settingGroupMatches(options.feature, candidates(await offeredSettingsGroups(context.page))), `the settings menu groups of ${options.feature} ${phase}`).toEqual([])
   }
 }
 

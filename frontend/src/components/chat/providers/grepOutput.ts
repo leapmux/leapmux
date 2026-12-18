@@ -3,8 +3,8 @@
 //
 // `path:line:text` is the output contract of grep itself, not the vocabulary of any one
 // runtime, so the counting over it belongs to no single plugin. The EMPTY-RESULT wording
-// does belong to the runtime: Pi prints `No matches found`, Reasonix prints
-// `(no matches)`, and each of the others prints its own sentence. Every one of those
+// does belong to the runtime: Pi prints `No matches found`, and each of the others
+// prints its own sentence. Every one of those
 // stays in its own plugin, where a transcript captured from that runtime is the
 // evidence for it.
 

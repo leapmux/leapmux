@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -136,8 +135,9 @@ func TestAntigravityBootstrapFailureDoesNotSuggestClearingSavedSession(t *testin
 const launchEnvCapturePeer = "LEAPMUX_TEST_AGY_ENV_CAPTURE"
 
 type capturedLaunchEnv struct {
-	Values  map[string]string `json:"values"`
-	Present map[string]bool   `json:"present"`
+	OwnServerSecret bool
+	Values          map[string]string `json:"values"`
+	Present         map[string]bool   `json:"present"`
 }
 
 func TestAntigravityLaunchEnvPeer(t *testing.T) {
@@ -154,12 +154,13 @@ func TestAntigravityLaunchEnvPeer(t *testing.T) {
 		"CLAUDE_CODE_SESSION_ID",
 		"CLINE_SANDBOX",
 		"CLINE_DATA_DIR",
-		contracts.EnvAgentHelper,
 		"PATH",
 	}
+	secret := os.Getenv("ANTIGRAVITY_SERVER_CSRF_TOKEN")
 	record := capturedLaunchEnv{
-		Values:  make(map[string]string, len(keys)),
-		Present: make(map[string]bool, len(keys)),
+		OwnServerSecret: secret != "" && secret != "inherited" && !strings.Contains(strings.Join(os.Args, " "), secret),
+		Values:          make(map[string]string, len(keys)),
+		Present:         make(map[string]bool, len(keys)),
 	}
 	for _, key := range keys {
 		value, ok := os.LookupEnv(key)
@@ -191,12 +192,12 @@ func runAntigravityLaunchEnvCapture(t *testing.T, pathValue string, extraEnv []s
 		pathValue = pathValue + string(os.PathListSeparator) + dir
 	}
 	t.Setenv("PATH", pathValue)
+	t.Setenv("ANTIGRAVITY_SERVER_CSRF_TOKEN", "inherited")
 	t.Setenv("LEAPMUX_WORKER", "0")
 	t.Setenv("LEAPMUX_CONTROL_STALE", "stale-from-parent")
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "parent-session")
 	t.Setenv("CLINE_SANDBOX", "1")
 	t.Setenv("CLINE_DATA_DIR", "/stale/cline-sandbox")
-	t.Setenv(contracts.EnvAgentHelper, "/stale/helper")
 
 	opts := agent.Options{
 		AgentID: "antigravity-env", WorkingDir: dir, HomeDir: dir, Shell: "/bin/sh",
@@ -213,6 +214,7 @@ func runAntigravityLaunchEnvCapture(t *testing.T, pathValue string, extraEnv []s
 	require.NoError(t, err, "fake agy must run and record its environment")
 	var captured capturedLaunchEnv
 	require.NoError(t, json.Unmarshal(raw, &captured))
+	assert.True(t, captured.OwnServerSecret, "agy needs a private server token outside the command line")
 	return captured
 }
 
@@ -239,7 +241,6 @@ func TestAntigravityStartFinalizesAgentEnvironment(t *testing.T) {
 		assert.False(t, captured.Present["CLAUDE_CODE_SESSION_ID"], "inherited harness identity must be scrubbed")
 		assert.False(t, captured.Present["CLINE_SANDBOX"], "inherited sandbox marker must be scrubbed")
 		assert.False(t, captured.Present["CLINE_DATA_DIR"], "inherited sandbox data directory must be scrubbed")
-		assert.False(t, captured.Present[contracts.EnvAgentHelper], "inherited helper variable must be scrubbed")
 		pathEntries := filepath.SplitList(captured.Values["PATH"])
 		require.NotEmpty(t, pathEntries)
 		assert.Equal(t, cliDir, pathEntries[0], "the Worker's CLI directory must lead PATH")
@@ -259,7 +260,6 @@ func TestAntigravityStartFinalizesAgentEnvironment(t *testing.T) {
 		assert.False(t, captured.Present["CLAUDE_CODE_SESSION_ID"], "inherited harness identity must be scrubbed")
 		assert.False(t, captured.Present["CLINE_SANDBOX"], "inherited sandbox marker must be scrubbed")
 		assert.False(t, captured.Present["CLINE_DATA_DIR"], "inherited sandbox data directory must be scrubbed")
-		assert.False(t, captured.Present[contracts.EnvAgentHelper], "inherited helper variable must be scrubbed")
 		assert.NotContains(t, filepath.SplitList(captured.Values["PATH"]), parentCLIDir,
 			"the parent Worker's CLI directory must be removed from PATH")
 	})

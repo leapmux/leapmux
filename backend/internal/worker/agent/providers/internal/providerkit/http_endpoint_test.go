@@ -200,10 +200,10 @@ func TestHTTPEndpointBasicAuth(t *testing.T) {
 		got <- credential{user, password, ok}
 	}))
 	t.Cleanup(server.Close)
-	endpoint, err := NewHTTPEndpoint(server.URL, BasicAuth("mimocode", "p@ss"))
+	endpoint, err := NewHTTPEndpoint(server.URL, BasicAuth("example", "p@ss"))
 	require.NoError(t, err)
 	require.NoError(t, endpoint.Do(t.Context(), http.MethodGet, "/", nil, nil))
-	assert.Equal(t, credential{"mimocode", "p@ss", true}, <-got)
+	assert.Equal(t, credential{"example", "p@ss", true}, <-got)
 }
 
 func TestHTTPEndpointWithHeader(t *testing.T) {
@@ -215,7 +215,7 @@ func TestHTTPEndpointWithHeader(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 	}))
 	t.Cleanup(server.Close)
-	plain, err := NewHTTPEndpoint(server.URL, BasicAuth("mimocode", "secret"))
+	plain, err := NewHTTPEndpoint(server.URL, BasicAuth("example", "secret"))
 	require.NoError(t, err)
 	scoped := plain.WithHeader("X-Scope", "/repo")
 
@@ -225,7 +225,7 @@ func TestHTTPEndpointWithHeader(t *testing.T) {
 		assert.Equal(t, "/repo", header.Get("X-Scope"))
 		user, _, ok := (&http.Request{Header: header}).BasicAuth()
 		assert.True(t, ok)
-		assert.Equal(t, "mimocode", user)
+		assert.Equal(t, "example", user)
 	})
 
 	t.Run("the original endpoint does not change", func(t *testing.T) {

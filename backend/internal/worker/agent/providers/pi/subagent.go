@@ -202,7 +202,7 @@ func piEnsureSubagentChild(sink subagentServices, spawnSpanID, rowKey, providerC
 			return ""
 		}
 	}
-	if err := sink.PersistChildPrompt(childID, prompt); err != nil {
+	if err := sink.PersistChildPrompt(childID, prompt); agent.OutputFailed(err) {
 		slog.Warn("pi persist subagent prompt failed", "row_key", rowKey, "error", err)
 	}
 	logUpsertRefusal(sink.UpsertBackgroundTask(bgtask.Upsert{

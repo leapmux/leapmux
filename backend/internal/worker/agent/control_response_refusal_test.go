@@ -13,9 +13,9 @@ func TestControlResponseRefusalStatesTheReason(t *testing.T) {
 	var resolution ControlResponseResolution
 	assert.NoError(t, resolution.Refusal(), "a resolution that is not withheld has no refusal")
 
-	resolution.Refuse("  Factory Droid did not offer proceed_always  ")
+	resolution.Refuse("  Hermes did not offer proceed_always  ")
 	assert.True(t, resolution.Withhold)
-	assert.EqualError(t, resolution.Refusal(), "Factory Droid did not offer proceed_always")
+	assert.EqualError(t, resolution.Refusal(), "Hermes did not offer proceed_always")
 }
 
 // A provider that withholds with no reason states the generic text, and so does
@@ -51,8 +51,8 @@ func TestControlResponseRefusalIsNilOnceTheResponseIsForwarded(t *testing.T) {
 
 func TestRefusalUnofferedOptionStatesTheProviderName(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "Factory Droid did not offer proceed_always",
-		RefusalUnofferedOption(leapmuxv1.AgentProvider_AGENT_PROVIDER_DROID, "proceed_always"))
-	assert.Equal(t, "Kimi Code did not offer Revise",
-		RefusalUnofferedOption(leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE, "Revise"))
+	assert.Equal(t, "Hermes did not offer proceed_always",
+		RefusalUnofferedOption(leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES, "proceed_always"))
+	assert.Equal(t, "Devin did not offer Revise",
+		RefusalUnofferedOption(leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN, "Revise"))
 }

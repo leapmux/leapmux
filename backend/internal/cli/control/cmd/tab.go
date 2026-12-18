@@ -120,6 +120,10 @@ func tabAttentionKindReason(kind leapmuxv1.TabAttentionKind) string {
 		return "completed"
 	case leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ACTIVITY:
 		return "activity"
+	case leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT:
+		// A request that still waits is the reason "request" (tabAttentionReason). After that, nothing
+		// waits for the reader.
+		return ""
 	default:
 		return ""
 	}

@@ -3,8 +3,8 @@
  *
  * It states what LeapMux RECEIVED, never what that implies about the thing the
  * tool acted on. The read body used to say `Empty file` here, which is a claim
- * about the file rather than about the result, and Cursor's refusal to read a
- * 4.8 MB file proved the difference: its ACP `rawOutput.content` is the empty
+ * about the file rather than about the result, and an agent's refusal to read a
+ * 4.8 MB file proved the difference: its ACP `rawOutput.content` was the empty
  * string, so the row told the reader a 4.8 MB file was empty (RL-037).
  *
  * A genuinely empty file reaches this too, and the notice stays true there. One

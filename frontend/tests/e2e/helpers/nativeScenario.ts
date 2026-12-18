@@ -46,7 +46,7 @@ export interface NativeScenarioContext {
   /** Read the context size when the native provider reports a quantity other than the summed token breakdown. */
   contextUsageTokens?: (usage: MockModelUsage) => number
   /**
-   * The names of model tool calls that deliver the provider's final answer without a transcript tool row, such as Junie's `answer`.
+   * The names of model tool calls that deliver the provider's final answer without a transcript tool row.
    * A turn that holds only such a call has no tool activity.
    */
   answerToolNames?: readonly string[]
@@ -123,32 +123,12 @@ export function nativeTextStep(context: NativeScenarioContext, text: string): Mo
 }
 
 /**
- * Where a native turn states its answer after its tool calls:
- *
- * - `next-step`: in the model step after the tool calls. That step reads the results. This is the usual exchange.
- * - `same-step`: in the step that calls the tools. Use this when one response streams both tool calls and the answer.
- *   Cursor's Run exchange holds the whole turn in this way.
+ * Build the model steps of one turn that calls `toolCalls` and answers with `answer`. The answer is the step after the
+ * tool calls, which reads their results.
  */
-export type NativeAnswerStep = 'next-step' | 'same-step'
-
-/**
- * Build the model steps of one turn that calls `toolCalls` and answers with `answer`. Use the stated place of the answer.
- * An answer that holds tool calls of its own, such as an answer tool, keeps them after `toolCalls` in one step.
- */
-export function toolTurnSteps(toolCalls: readonly MockModelToolCall[], answer: MockModelStep, answerStep: NativeAnswerStep = 'next-step'): MockModelStep[] {
+export function toolTurnSteps(toolCalls: readonly MockModelToolCall[], answer: MockModelStep): MockModelStep[] {
   if (toolCalls.length === 0)
     throw new Error('A tool turn needs at least one tool call.')
-  if (answerStep === 'same-step') {
-    return [
-      {
-        ...answer,
-        toolCalls: [
-          ...toolCalls,
-          ...answer.toolCalls ?? [],
-        ],
-      },
-    ]
-  }
   return [
     {
       toolCalls: [...toolCalls],
@@ -269,7 +249,7 @@ export type NativeSessionIdentity = Pick<AgentInfo, 'id' | 'agentSessionId' | 'w
  * - The same working directory.
  *
  * An operation that reads a provider's native catalog or metadata must not start another agent or session.
- * `operation` identifies the operation in the failure, such as `The native Cline catalog read`.
+ * `operation` identifies the operation in the failure, such as `The native Copilot catalog read`.
  */
 export function expectSameNativeSession(before: NativeSessionIdentity, after: NativeSessionIdentity, operation: string): void {
   const identity = (agent: NativeSessionIdentity) => ({ id: agent.id, agentSessionId: agent.agentSessionId, workingDir: agent.workingDir })
@@ -277,16 +257,15 @@ export function expectSameNativeSession(before: NativeSessionIdentity, after: Na
 }
 
 /**
- * Read submitted or server-held native context from a recorded model request.
- * Read each string value of the body and the server-held context, in document order, one per line.
+ * Read the native context of a recorded model request: each string value of the body, in document order, one per line.
  *
  * The text keeps each string literal. JSON encoding escapes quotes and backslashes. It also escapes line breaks.
  * A literal marker with those characters cannot match encoded text. A negative check against encoded text cannot prove the model lacked that marker.
  */
 export function nativeModelContextText(
-  request: MockModelRequestRecord & { serverContext?: unknown },
+  request: MockModelRequestRecord,
 ): string {
-  return jsonStringValues([request.body, request.serverContext]).join('\n')
+  return jsonStringValues([request.body]).join('\n')
 }
 
 /** Read context through the scenario's provider reader or the generic service reader. */
@@ -385,8 +364,6 @@ export function nativeTextBlocks(value: unknown, types: ReadonlySet<unknown> = U
 
 /** Read only the last real user text. Earlier prompts and tool schemas cannot prove a selected mode. */
 export function nativeModelLastUserText(request: MockModelRequestRecord): string {
-  if (request.protocol === 'aws-event-stream')
-    throw new Error('The native service must supply its own reader for the last user message.')
   const body = request.body
   if (!isObject(body))
     throw new Error('The native user request body must be an object.')
@@ -426,8 +403,6 @@ export function nativeModelLastUserText(request: MockModelRequestRecord): string
  */
 export function nativeModelInstructionText(request: MockModelRequestRecord): string {
   const { protocol, body } = request
-  if (protocol === 'aws-event-stream')
-    throw new Error('The native service must supply its own instruction reader.')
   if (!isObject(body))
     throw new Error('The native instruction request body must be an object.')
   const parts = requestSystemFields(protocol, body).flatMap(content => nativeTextBlocks(content))
@@ -611,8 +586,6 @@ function messageConversationTurns(messages: unknown): NativeModelTurn[] {
 
 /** Read the user and assistant turns of a generic model API request. System and tool-result rows are not turns. */
 export function nativeModelConversationTurns(request: MockModelRequestRecord): NativeModelTurn[] {
-  if (request.protocol === 'aws-event-stream')
-    throw new Error('The native service must supply its own conversation turn reader.')
   if (!isObject(request.body))
     throw new Error('The native conversation request body must be an object.')
   const rows = requestRows(request.protocol, request.body)

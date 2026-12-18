@@ -502,7 +502,7 @@ func (a *Agent) retireChildInputCommands(id string, state *sessionState) {
 			continue
 		}
 		receipt := agent.NativeInputReceipt{SessionID: id, InputID: commandID}
-		if err := state.sink.RetireNativeInputTurn(receipt, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED); !agent.OutputRetained(err) {
+		if err := state.sink.RetireNativeInputTurn(receipt, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED); agent.OutputFailed(err) {
 			slog.Warn("retain the unproved Muse child input", "command", commandID, "error", err)
 		}
 	}

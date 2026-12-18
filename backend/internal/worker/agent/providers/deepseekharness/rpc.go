@@ -107,7 +107,7 @@ func (r remoteRPC) value(ctx context.Context, method string, args map[string]any
 // isNativeReadMethod identifies the read-only endpoints that this adapter uses.
 func isNativeReadMethod(method string) bool {
 	switch method {
-	case "goals/get", "session/attachment", "session/projections", "session/modelCatalog", "permissionPresets/catalog", "session/page":
+	case "goals/get", "session/attachment", "session/projections", "models/catalog", "permissionPresets/catalog", "session/page":
 		return true
 	default:
 		return false

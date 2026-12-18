@@ -6,6 +6,7 @@ import { MUSE_ITEM_KIND, MUSE_METHOD } from '~/generated/contracts/muse-protocol
 import { notificationClassifierFor } from '../../notificationClassification'
 import { museNativeParentInput } from './delivery'
 import { museNotificationEntry } from './extractors/notification'
+import { museReviewVerdictEntry } from './extractors/review'
 import { museItemLifecycle } from './extractors/toolCommon'
 import { museViewProjectionUnavailable } from './projection'
 import { museItem, museItemText } from './protocol'
@@ -56,6 +57,15 @@ export function classifyMuseMessage(input: ClassificationInput): MessageCategory
     case MUSE_ITEM_KIND.HookRun:
       return notification([payload])
     default: {
+      // Only a standalone row carries the mark of a verdict. A notification thread
+      // merges the supplements of its members, so its members draw no verdict.
+      const verdict = museReviewVerdictEntry(payload, input.supplementalContent)
+      if (verdict) {
+        return {
+          kind: 'notification',
+          entries: [verdict],
+        }
+      }
       const entries = museNotificationEntry(payload)
       return entries.length
         ? { kind: 'notification', entries }

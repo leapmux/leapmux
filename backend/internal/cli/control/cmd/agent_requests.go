@@ -65,12 +65,17 @@ type controlRequestRow struct {
 	// State is "ready" for a request that has no answer yet. Any other state
 	// is the delivery of an answer that the Worker already holds: "pending",
 	// "uncertain", "delivered", "completed" or "canceled".
-	State       string           `json:"state"`
-	Permission  *permissionView  `json:"permission,omitempty"`
-	Plan        *planView        `json:"plan,omitempty"`
-	Questions   []questionView   `json:"questions,omitempty"`
-	Elicitation *elicitationView `json:"elicitation,omitempty"`
-	Dialog      *dialogView      `json:"dialog,omitempty"`
+	State      string          `json:"state"`
+	Permission *permissionView `json:"permission,omitempty"`
+	Plan       *planView       `json:"plan,omitempty"`
+	// Message is Markdown that a question request states for all of its
+	// questions together, such as the instruction of the agent's question
+	// tool. MessageMIMEType is "text/markdown" beside a message.
+	Message         string           `json:"message,omitempty"`
+	MessageMIMEType string           `json:"message_mime_type,omitempty"`
+	Questions       []questionView   `json:"questions,omitempty"`
+	Elicitation     *elicitationView `json:"elicitation,omitempty"`
+	Dialog          *dialogView      `json:"dialog,omitempty"`
 	// Fault says why LeapMux cannot read an unreadable request: "malformed"
 	// (not JSON), "not_an_object", or "unrecognized" (a JSON object that the
 	// agent's provider does not recognize as a request).
@@ -142,10 +147,12 @@ type questionView struct {
 	N      int    `json:"n"`
 	ID     string `json:"id,omitempty"`
 	Header string `json:"header,omitempty"`
-	// Context is text that the question shows above itself.
-	Context  string               `json:"context,omitempty"`
-	Question string               `json:"question"`
-	Options  []questionOptionView `json:"options"`
+	// Context is Markdown that the question shows above itself.
+	// ContextMIMEType is "text/markdown" beside a context.
+	Context         string               `json:"context,omitempty"`
+	ContextMIMEType string               `json:"context_mime_type,omitempty"`
+	Question        string               `json:"question"`
+	Options         []questionOptionView `json:"options"`
 	// InitialSelections are the values of the options that the agent selected
 	// for the question. An empty list is an answer of no option. `agent answer`
 	// sends them for a question that its command line does not answer.
@@ -177,23 +184,30 @@ type questionOptionView struct {
 type elicitationView struct {
 	// Purpose is "form", or "permission" for a form that asks to approve a
 	// call.
-	Purpose     string `json:"purpose"`
-	Mode        string `json:"mode,omitempty"`
-	Title       string `json:"title,omitempty"`
-	Description string `json:"description,omitempty"`
-	Message     string `json:"message,omitempty"`
-	Server      string `json:"server,omitempty"`
-	URL         string `json:"url,omitempty"`
+	Purpose string `json:"purpose"`
+	Mode    string `json:"mode,omitempty"`
+	Title   string `json:"title,omitempty"`
+	// Description and Message are Markdown. DescriptionMIMEType and
+	// MessageMIMEType are "text/markdown" beside them.
+	Description         string `json:"description,omitempty"`
+	DescriptionMIMEType string `json:"description_mime_type,omitempty"`
+	Message             string `json:"message,omitempty"`
+	MessageMIMEType     string `json:"message_mime_type,omitempty"`
+	Server              string `json:"server,omitempty"`
+	URL                 string `json:"url,omitempty"`
 	// Schema is the JSON Schema of the form. `agent answer --field` fills
-	// its properties.
-	Schema         json.RawMessage `json:"schema,omitempty"`
-	Arguments      json.RawMessage `json:"arguments,omitempty"`
-	ArgumentNotice string          `json:"argument_notice,omitempty"`
+	// its properties. The description of each property is Markdown:
+	// FieldDescriptionMIMEType is "text/markdown" when a property states
+	// one.
+	Schema                   json.RawMessage `json:"schema,omitempty"`
+	FieldDescriptionMIMEType string          `json:"field_description_mime_type,omitempty"`
+	Arguments                json.RawMessage `json:"arguments,omitempty"`
+	ArgumentNotice           string          `json:"argument_notice,omitempty"`
 	// AcceptChoices are the accept answers that the server offers beside a
 	// plain accept. `agent answer --option <n>` chooses one.
 	AcceptChoices []acceptChoiceView `json:"accept_choices,omitempty"`
 	// FieldRules state the fields of the schema that the form keeps hidden,
-	// and the fields that it asks only under conditions.
+	// the fields that it asks only under conditions, and the secret fields.
 	FieldRules []fieldRuleView `json:"field_rules,omitempty"`
 }
 
@@ -205,7 +219,8 @@ type acceptChoiceView struct {
 
 // dialogView is a dialog that an extension opened through the runtime.
 type dialogView struct {
-	// Variant is "confirm", "input" or "editor".
+	// Variant is "confirm", "input", "editor" or "secret". `agent answer` asks for
+	// the value of a secret dialog at the terminal.
 	Variant     string `json:"variant"`
 	Title       string `json:"title,omitempty"`
 	Message     string `json:"message,omitempty"`
@@ -232,6 +247,10 @@ func controlRequestRowOf(agentID string, r *leapmuxv1.AgentControlRequest) contr
 	case *leapmuxv1.ControlPrompt_Plan:
 		row.Plan = planViewOf(kind.Plan)
 	case *leapmuxv1.ControlPrompt_Question:
+		row.Message = kind.Question.GetMessage()
+		if row.Message != "" {
+			row.MessageMIMEType = markdownMIMEType
+		}
 		row.Questions = questionViewsOf(kind.Question)
 	case *leapmuxv1.ControlPrompt_Elicitation:
 		row.Elicitation = elicitationViewOf(kind.Elicitation)
@@ -340,6 +359,9 @@ func questionViewsOf(p *leapmuxv1.QuestionPrompt) []questionView {
 			MinimumSelections: q.MinimumSelections,
 			MaximumSelections: q.MaximumSelections,
 		}
+		if view.Context != "" {
+			view.ContextMIMEType = markdownMIMEType
+		}
 		if initial := q.GetInitialSelections(); initial != nil {
 			values := append([]string{}, initial.GetValues()...)
 			view.InitialSelections = &values
@@ -374,6 +396,15 @@ func elicitationViewOf(e *leapmuxv1.ElicitationPrompt) *elicitationView {
 		Schema:         jsonText(e.GetSchemaJson()),
 		Arguments:      jsonText(e.GetArgumentsJson()),
 		ArgumentNotice: e.GetArgumentNotice(),
+	}
+	if view.Description != "" {
+		view.DescriptionMIMEType = markdownMIMEType
+	}
+	if view.Message != "" {
+		view.MessageMIMEType = markdownMIMEType
+	}
+	if schemaStatesFieldDescription(view.Schema) {
+		view.FieldDescriptionMIMEType = markdownMIMEType
 	}
 	for i, choice := range e.GetAcceptChoices() {
 		view.AcceptChoices = append(view.AcceptChoices, acceptChoiceView{N: i + 1, Key: choice.GetKey(), Label: choice.GetLabel()})

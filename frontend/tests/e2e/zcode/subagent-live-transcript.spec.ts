@@ -7,10 +7,10 @@ import { withCleanup } from '../helpers/cleanup'
 import { currentNativeAgent } from '../helpers/nativeScenario'
 import { editToolCall, spawnSubagentToolCall } from '../helpers/providerToolCalls'
 import { openChildTabFromRow, requireRegistryRow } from '../helpers/subagentRegistry'
-import { messageContents, openWorkspace, sendMessage, tabById, waitForAgentIdle } from '../helpers/ui'
+import { assistantBubbles, messageContents, openWorkspace, sendMessage, tabById, waitForAgentIdle } from '../helpers/ui'
 import { openProviderAgent } from '../helpers/workspace'
 import { zcodeTest } from '../zcode-fixtures'
-import { exerciseZCodeChildToolTranscript } from './childScenario'
+import { exerciseZCodeChildToolTranscript, ZCODE_CHILD_REPORT_REPLY, zcodeChildReportRule } from './childScenario'
 import { ZCODE_AGENT } from './scenarios'
 
 zcodeTest('subagent-live-transcript: routes the prompt, tools, and final report into the child tab', async ({ native }) => {
@@ -47,6 +47,8 @@ zcodeTest('shows an automatic plan-mode denial in the child transcript only', as
       when: childWhen,
       respond: { text: 'The edit was denied.', gate },
     },
+    // The child runs in the background, so its report starts another parent turn.
+    zcodeChildReportRule('denial-child'),
   )
   await modelScript.queue(
     {
@@ -68,6 +70,7 @@ zcodeTest('shows an automatic plan-mode denial in the child transcript only', as
     await expect(messageContents(page).filter({ hasText: 'Denied Edit' })).toHaveCount(1)
     await modelScript.releaseGate(gate)
     await tabById(page, agentId).click()
+    await expect(assistantBubbles(page).filter({ hasText: ZCODE_CHILD_REPORT_REPLY })).toBeVisible()
     await waitForAgentIdle(page)
     await expect(messageContents(page).filter({ hasText: 'Denied Edit' })).toHaveCount(0)
   }, async () => { await modelScript.releaseGateIfHeld(gate) })

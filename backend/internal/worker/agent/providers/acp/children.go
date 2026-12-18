@@ -18,10 +18,10 @@ import (
 // An agent can report a subagent's work through either route:
 //
 //   - The main session tags each update.
-//     Qwen Code supplies the spawning tool-call ID, and Hooks.ChildUpdateRoute identifies that tag.
+//     Hooks.ChildUpdateRoute identifies the tag.
 //   - A separate child session supplies its own updates.
 //     Grok Build streams under the child session ID, and AttachChildSession links that session to a registry row.
-//     OpenCode and Kilo stream a child session only after the client loads it (LoadChildSession).
+//     LoadChildSession loads a session before it starts streaming.
 //
 // Both routes reach a child conversation that uses the same rendering code as the main conversation.
 // A provider that reads a subagent from storage instead of the stream constructs updates and passes them through FeedChildUpdate.
@@ -52,7 +52,7 @@ type acpChildren struct {
 	// rememberChildAgent removes a row from this set when this process opens it again.
 	//
 	// Do not retain a row that the registry does not know.
-	// A provider can create it later through a path outside the base, such as Qwen Code's background-subagent store reader.
+	// A provider can create it later through a path outside the base.
 	// Retaining that earlier miss would discard the child's later transcript.
 	closed map[string]struct{}
 	// refused holds rows whose explicit child validation rejected the stored identity.
@@ -362,7 +362,7 @@ func (c *childConversation) persistAgentMessage(content json.RawMessage) {
 		c.prompted = true
 		err = c.parent.PersistChildPrompt(c.childAgentID, text)
 	}
-	if err != nil {
+	if agent.OutputFailed(err) {
 		slog.Warn("acp child message persist failed", "provider", c.b.ProviderName(), "agent_id", c.b.AgentID(), "child_agent_id", c.childAgentID, "error", err)
 	}
 }
@@ -717,7 +717,7 @@ func (b *Base) ApplySubagentObservationForSessionOffReader(sessionID string, obs
 // The current session uses the agent's own services.
 // A subagent session uses the child services linked by its registry row.
 // Return ok=false when neither transcript holds that call open.
-// A provider can report live output outside tool-call updates, as Kiro does through content chunks.
+// A provider can report live output outside tool-call updates.
 // These services route that output to the correct tool row and tab.
 func (b *Base) OpenToolSink(sessionID, toolCallID string) (agent.ProviderServices, bool) {
 	if toolCallID == "" {

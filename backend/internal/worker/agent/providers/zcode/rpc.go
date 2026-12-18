@@ -243,6 +243,8 @@ func (a *Agent) handleServerRequest(line *providerkit.ParsedLine) {
 		a.answerOfficialMcpAuthHeaders(id)
 	case MethodRequestCredentialCipher:
 		a.answerCredentialCipher(id, params)
+	case MethodReadReplyLanguage:
+		a.answerReplyLanguage(id)
 	default:
 		// LeapMux must still answer an unknown request, or the app-server's work behind
 		// it never resumes. Method-not-found is the honest answer.
@@ -259,10 +261,28 @@ func (a *Agent) handleServerRequest(line *providerkit.ParsedLine) {
 // desktop features whose state LeapMux does not own, and auto-resolution would let
 // the app-server answer an AskUserQuestion by itself -- which would silently
 // bypass the user's control request.
+//
+// The reply leaves out `agentAlwaysBackgroundEnabled` on purpose, so ZCode's own
+// default applies. In ZCode 4.2.0 that default is true: the Agent tool has no
+// `run_in_background` field, every subagent runs in the background, and its
+// report arrives in a later turn (see task_notification.go).
 type zcodeRuntimePreferences struct {
 	NativeSearchEnhancementsEnabled bool `json:"nativeSearchEnhancementsEnabled"`
 	MemoryEnabled                   bool `json:"memoryEnabled"`
 	AskUserQuestionAutoResolution   bool `json:"askUserQuestionAutoResolutionEnabled"`
+}
+
+// zcodeReplyLanguage is the reply to session/readReplyLanguage. LeapMux holds no
+// reply language, so it answers as a host without the setting does: a null
+// language, and the model follows the language of the conversation.
+type zcodeReplyLanguage struct {
+	Language *string `json:"language"`
+}
+
+func (a *Agent) answerReplyLanguage(id json.RawMessage) {
+	if err := a.sendZCodeReply(id, zcodeReplyLanguage{}); err != nil {
+		slog.Warn("zcode reply language reply failed", "agent_id", a.AgentID(), "error", err)
+	}
 }
 
 func (a *Agent) answerRuntimePreferences(id json.RawMessage) {

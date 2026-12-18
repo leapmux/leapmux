@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CONTROL_ALLOW_CHOICE_ID, createControlAnswerState, createControlChoice, createControlSwitch } from './types'
+import { CONTROL_ALLOW_CHOICE_ID, createControlAnswerState, createControlChoice, createControlSecret, createControlSwitch } from './types'
 
 describe('createControlAnswerState', () => {
   it('starts each saved field empty and marks the state ready', () => {
@@ -136,5 +136,27 @@ describe('createControlChoice', () => {
 
     expect(pill.choice()).toBe('smart')
     expect(bound.choices()).toEqual({ 'control-permissions-pill': 'smart' })
+  })
+})
+
+describe('createControlSecret', () => {
+  it('reads an unset secret as empty, and writes to the secrets alone', () => {
+    const state = createControlAnswerState({
+      choices: { other: 'kept' },
+    })
+    const secret = createControlSecret(() => state, 'dialog-text')
+    expect(secret.secret()).toBe('')
+    secret.setSecret('hunter2')
+    expect(secret.secret()).toBe('hunter2')
+    expect(state.secrets()).toEqual({ 'dialog-text': 'hunter2' })
+    expect(state.choices(), 'no durable field holds the secret').toEqual({ other: 'kept' })
+  })
+
+  // A saved seed has no secrets, so a restored answer starts with none.
+  it('starts every answer state with no secret', () => {
+    expect(createControlAnswerState({
+      choices: { a: 'b' },
+      customTexts: { 0: 'x' },
+    }).secrets()).toEqual({})
   })
 })

@@ -243,10 +243,7 @@ func (s *openCodeToolStreams) recoverPart(messageID string, raw json.RawMessage)
 		return err
 	}
 	if tool.closed {
-		if err := s.sink.OutputQueue().Flush(); err != nil {
-			return err
-		}
-		return nil
+		return s.sink.OutputQueue().Flush()
 	}
 	if tool.nameKnown && tool.name != *part.Name {
 		return errors.New("the recovered OpenCode tool name changed")
@@ -256,36 +253,41 @@ func (s *openCodeToolStreams) recoverPart(messageID string, raw json.RawMessage)
 		return nil
 	}
 	tool.input = part.State.Input
-	if err := s.open(tool, raw); err != nil {
+	// A retained opening is open, so the result can follow it.
+	var retained openCodeRetainedOutput
+	if err := retained.failure(s.open(tool, raw)); err != nil {
 		return err
 	}
 	if s.metadata != nil && len(part.State.Metadata) > 0 && string(part.State.Metadata) != "null" {
-		if err := s.metadata(tool, part.State.Metadata); err != nil {
+		if err := retained.failure(s.metadata(tool, part.State.Metadata)); err != nil {
 			return err
 		}
 	}
 	switch part.State.Status {
 	case contracts.OpenCodeNativeToolStatusRunning:
 	case contracts.OpenCodeNativeToolStatusCompleted:
-		if err := s.closeTool(tool, raw, agent.MessageCompletionComplete); err != nil {
+		if err := retained.failure(s.closeTool(tool, raw, agent.MessageCompletionComplete)); err != nil {
 			return err
 		}
 	case contracts.OpenCodeNativeToolStatusError:
-		if err := s.closeTool(tool, raw, agent.MessageCompletionError); err != nil {
+		if err := retained.failure(s.closeTool(tool, raw, agent.MessageCompletionError)); err != nil {
 			return err
 		}
 	default:
 		return fmt.Errorf("unsupported recovered OpenCode tool state %q", part.State.Status)
 	}
-	return nil
+	return retained.first
 }
 
+// finish closes every open tool in content order. It returns the first
+// retained write after it closes every tool.
 func (s *openCodeToolStreams) finish(completion agent.MessageCompletion) error {
 	ordered := make([]*openCodeToolState, 0, len(s.tools))
 	for _, tool := range s.tools {
 		ordered = append(ordered, tool)
 	}
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].order < ordered[j].order })
+	var retained openCodeRetainedOutput
 	for _, tool := range ordered {
 		if tool.closed {
 			continue
@@ -294,9 +296,13 @@ func (s *openCodeToolStreams) finish(completion agent.MessageCompletion) error {
 			s.sink.ReportProgress(agent.CompleteModelProgress(tool.spanID + ":input"))
 			continue
 		}
-		if err := s.closeTool(tool, tool.latest, completion); err != nil {
+		// A row that the output queue holds does not stop the closing of the next tool.
+		if err := retained.failure(s.closeTool(tool, tool.latest, completion)); err != nil {
 			return err
 		}
 	}
-	return s.sink.OutputQueue().Flush()
+	if err := retained.failure(s.sink.OutputQueue().Flush()); err != nil {
+		return err
+	}
+	return retained.first
 }

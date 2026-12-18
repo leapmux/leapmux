@@ -176,7 +176,8 @@ test.describe('registration dialog CLI', () => {
         output,
       })
       expect(await waitForNewOnlineWorkerViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, previous)).toBe(workerId)
-      await page.getByRole('dialog', { name: 'Register worker' }).getByRole('button', { name: 'Close', exact: true }).click()
+      // The title bar has a Close button too. It shows an icon and no text.
+      await page.getByRole('dialog', { name: 'Register worker' }).getByRole('button', { name: 'Close', exact: true }).filter({ hasText: 'Close' }).click()
       await expect(section.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'copied-command-worker' }).first()).toBeVisible()
     }, async () => {
       await finishCleanup([

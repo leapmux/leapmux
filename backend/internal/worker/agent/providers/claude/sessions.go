@@ -157,7 +157,7 @@ func claudeStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]ag
 		// transcript says whether it belongs to this working directory, and the
 		// mangling is lossy, so a cut taken here would spend the whole budget
 		// on a colliding directory's newer sessions and report that this
-		// directory has none. Copilot and Reasonix walk uncapped for the same
+		// directory has none. Copilot walks uncapped for the same
 		// reason. `storedSessionScanCap` still limits each walk.
 		found, err := sessionstore.NewestEntries(dir, 0, sessionstore.EntryItself(isClaudeTranscript))
 		if err != nil {

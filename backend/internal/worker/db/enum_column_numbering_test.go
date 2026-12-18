@@ -93,7 +93,7 @@ func integerEnumColumns() []integerEnumColumn {
 		{"ssh_hosts.binary_source", "UPDATE ssh_hosts SET binary_source = ?", "SELECT typeof(binary_source), binary_source FROM ssh_hosts", 1, 4, nil, false},
 		{"ssh_hosts.transport_mode", "UPDATE ssh_hosts SET transport_mode = ?", "SELECT typeof(transport_mode), transport_mode FROM ssh_hosts", 1, 3, nil, false},
 		{"tab_attention.tab_type", "UPDATE tab_attention SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_attention", 1, 2, []int64{1, 2}, false},
-		{"tab_attention.attention_kind", "UPDATE tab_attention SET attention_kind = ?1, attention_seq = CASE WHEN ?1 IS NULL THEN 0 ELSE 1 END, ack_seq = 0, occurred_at = CASE WHEN ?1 IS NULL THEN NULL ELSE '2026-01-01T00:00:00.000Z' END", "SELECT typeof(attention_kind), attention_kind FROM tab_attention", 1, 4, nil, true},
+		{"tab_attention.attention_kind", "UPDATE tab_attention SET attention_kind = ?1, attention_seq = CASE WHEN ?1 IS NULL THEN 0 ELSE 1 END, ack_seq = 0, occurred_at = CASE WHEN ?1 IS NULL THEN NULL ELSE '2026-01-01T00:00:00.000Z' END", "SELECT typeof(attention_kind), attention_kind FROM tab_attention", 1, 5, nil, true},
 	}
 }
 
@@ -450,8 +450,8 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 		},
 		{
 			column:       "agent_input_queue_items.sender_provider",
-			check:        "CHECK (sender_provider BETWEEN 1 AND 31)",
-			lastAccepted: int32(leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI),
+			check:        "CHECK (sender_provider BETWEEN 1 AND 15)",
+			lastAccepted: int32(leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AgentProvider_name),
 		},
 		{
@@ -560,8 +560,8 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			// answer report the provider of their agent. The sender_provider
 			// entry above is the one copy, of the agent that sent a message.
 			column:       "agents.agent_provider",
-			check:        "CHECK (agent_provider BETWEEN 1 AND 31)",
-			lastAccepted: int32(leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI),
+			check:        "CHECK (agent_provider BETWEEN 1 AND 15)",
+			lastAccepted: int32(leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AgentProvider_name),
 		},
 		{
@@ -592,8 +592,8 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 		},
 		{
 			column:       "tab_attention.attention_kind",
-			check:        "CHECK (attention_kind BETWEEN 1 AND 4)",
-			lastAccepted: int32(leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ACTIVITY),
+			check:        "CHECK (attention_kind BETWEEN 1 AND 5)",
+			lastAccepted: int32(leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TabAttentionKind_name),
 		},
 	} {
@@ -656,7 +656,7 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 func TestAgentProviderOrdinalsAreContiguous(t *testing.T) {
 	t.Parallel()
 
-	for ordinal := int32(1); ordinal <= int32(leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI); ordinal++ {
+	for ordinal := int32(1); ordinal <= int32(leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS); ordinal++ {
 		_, declared := leapmuxv1.AgentProvider_name[ordinal]
 		assert.Truef(t, declared,
 			"AgentProvider %d is a hole; the agents.agent_provider CHECK states a plain range, so either close it by renumbering or narrow it", ordinal)
@@ -807,7 +807,7 @@ func TestAgentProviderColumnRefusesUnspecified(t *testing.T) {
 	// One past the last declared provider. The CHECK states a plain range now,
 	// so its ceiling is the only thing standing between an unset enum and a row
 	// nobody can read back.
-	beyondLast := leapmuxv1.AgentProvider(int32(leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI) + 1)
+	beyondLast := leapmuxv1.AgentProvider(int32(leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS) + 1)
 	assert.ErrorContains(t, createAgent("beyond-last-ordinal", beyondLast),
 		"CHECK constraint failed", "an ordinal past the last declared provider is refused")
 }

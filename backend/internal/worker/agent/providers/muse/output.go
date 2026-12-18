@@ -118,8 +118,12 @@ func (a *Agent) applySessionOutput(line *providerkit.ParsedLine, state *sessionS
 		a.handleDelta(line.Params, state)
 	case contracts.MuseMethodApprovalRequested, contracts.MuseMethodApprovalUpdated, contracts.MuseMethodUserInputRequested:
 		a.publishControl(line)
-	case contracts.MuseMethodApprovalResolved, contracts.MuseMethodUserInputSettled:
-		a.settleControl(line, state)
+	case contracts.MuseMethodApprovalResolved:
+		a.resolveApproval(line, state)
+	case contracts.MuseMethodUserInputSettled:
+		a.settleControl(line, identity.SessionID, state)
+	case methodApprovalReviewing:
+		a.beginJudgeReview(line, state)
 	default:
 		a.handleEvent(line, state)
 	}
@@ -187,7 +191,7 @@ func (a *Agent) handleItem(raw, params []byte, state *sessionState) {
 		// Invalid child metadata cannot replace canonical ownership. A finished
 		// native frame still belongs in its original transcript.
 		if item.Item.Status != contracts.MuseItemStatusInProgress {
-			if persistErr := state.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, museItemMessageContent(slices.Clone(raw), item), agent.SpanInfo{}); persistErr != nil {
+			if persistErr := state.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, museItemMessageContent(slices.Clone(raw), item), agent.SpanInfo{}); agent.OutputFailed(persistErr) {
 				slog.Warn("persist the invalid Muse workflow frame", "error", persistErr)
 			}
 		}
@@ -288,7 +292,7 @@ func (a *Agent) handleItem(raw, params []byte, state *sessionState) {
 				providerkit.EndCompaction(state.sink)
 			}
 			_, err := state.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, museItemMessageContent(slices.Clone(raw), item))
-			if err != nil {
+			if agent.OutputFailed(err) {
 				slog.Warn("persist Muse compaction", "error", err)
 			}
 			if agent.OutputRetained(err) {
@@ -305,7 +309,7 @@ func (a *Agent) handleItem(raw, params []byte, state *sessionState) {
 				a.PublishTurnActive()
 			}
 		}
-	} else if finished && !museSilentItem(item.Item) {
+	} else if finished && !museSilentItem(item.Item) && !a.holdCutText(state, existing) {
 		a.persistItem(state, existing, false, false)
 	}
 	if item.Item.Kind == contracts.MuseItemKindAgentMessage || item.Item.Kind == contracts.MuseItemKindReasoning {
@@ -335,7 +339,7 @@ func (a *Agent) handleItem(raw, params []byte, state *sessionState) {
 }
 
 func retainMuseSteerResolution(sink agent.ProviderServices, report agent.SteerResolution) {
-	if err := agent.RetainSteerResolution(sink, report); !agent.OutputRetained(err) {
+	if err := agent.RetainSteerResolution(sink, report); agent.OutputFailed(err) {
 		slog.Warn("retain the Muse steer outcome", "input_id", report.InputID, "error", err)
 	}
 }
@@ -388,7 +392,9 @@ func (a *Agent) persistItem(state *sessionState, item *itemState, opening, closi
 	content := museItemMessageContent(raw, params)
 	content.WriteReceipt = agent.NewTranscriptWriteReceipt()
 	if err := state.sink.PersistMessage(source, content, span); err != nil {
-		slog.Warn("persist a Muse item", "item", params.Item.ID, "error", err)
+		if agent.OutputFailed(err) {
+			slog.Warn("persist a Muse item", "item", params.Item.ID, "error", err)
+		}
 		if !agent.OutputRetained(err) {
 			return false
 		}
@@ -404,6 +410,23 @@ func (a *Agent) persistItem(state *sessionState, item *itemState, opening, closi
 		}
 	}
 	a.stateMu.Unlock()
+	return true
+}
+
+// holdCutText keeps a text item that completes after Muse admitted the interrupt of its turn,
+// and reports whether it does. The turn end persists the item with the outcome of the turn
+// (captureFinalization). A whole text that Muse commits only after the admission also waits.
+// When the turn then ends cancelled, its row carries the interruption marker.
+func (a *Agent) holdCutText(state *sessionState, item *itemState) bool {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	native := item.params.Item
+	if native.Kind != contracts.MuseItemKindAgentMessage && native.Kind != contracts.MuseItemKindReasoning ||
+		native.Status != contracts.MuseItemStatusCompleted || native.TurnID == nil ||
+		state.interruptedTurnID == "" || state.interruptedTurnID != *native.TurnID || state.turnID != *native.TurnID {
+		return false
+	}
+	item.heldForTurnEnd = true
 	return true
 }
 

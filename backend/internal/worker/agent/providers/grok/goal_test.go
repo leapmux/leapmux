@@ -11,7 +11,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit/providerkittest"
 )
 
 // advertiseCommands delivers the command set of the test session, as Grok
@@ -36,7 +35,8 @@ func TestGrokOffersGoalsOnlyWithTheGoalCommand(t *testing.T) {
 
 	advertiseCommands(t, a, "compact", "goal")
 
-	assert.Equal(t, []agent.GoalAction{agent.GoalActionSet, agent.GoalActionClear, agent.GoalActionPause, agent.GoalActionResume}, a.SupportedGoalActions())
+	assert.Equal(t, []agent.GoalAction{agent.GoalActionSet, agent.GoalActionPause, agent.GoalActionResume}, a.SupportedGoalActions(),
+		"Grok has no way to clear a goal")
 	assert.Equal(t, 1, sink.GoalCapabilityPublishes(), "the browser learns that the control exists")
 }
 
@@ -70,7 +70,6 @@ func TestGrokGoalActionsSendTheGoalCommand(t *testing.T) {
 		want      string
 	}{
 		{action: agent.GoalActionSet, objective: "Ship the\nrelease", want: "/goal Ship the release"},
-		{action: agent.GoalActionClear, want: "/goal clear"},
 		{action: agent.GoalActionPause, want: "/goal pause"},
 		{action: agent.GoalActionResume, want: "/goal resume"},
 	} {
@@ -79,8 +78,21 @@ func TestGrokGoalActionsSendTheGoalCommand(t *testing.T) {
 		assert.Empty(t, outcome.QueuedInput)
 	}
 	syncPeer(t, a)
-	assert.Equal(t, []string{"/goal Ship the release", "/goal clear", "/goal pause", "/goal resume"}, promptTexts(t, requests()))
+	assert.Equal(t, []string{"/goal Ship the release", "/goal pause", "/goal resume"}, promptTexts(t, requests()))
 	assert.False(t, a.PromptActive(), "a goal command takes no prompt slot of the base")
+}
+
+// Grok answers `/goal clear` that clearing a goal is not supported, so a
+// clear is refused before it reaches Grok.
+func TestGrokGoalClearIsUnsupported(t *testing.T) {
+	t.Parallel()
+	a, _, requests := newGrokAgent(t, agent.Options{}, nil)
+	advertiseCommands(t, a, "goal")
+
+	_, err := a.PerformGoalAction(agent.GoalActionClear, "")
+	assert.ErrorIs(t, err, agent.ErrGoalControlUnsupported)
+	syncPeer(t, a)
+	assert.Empty(t, requestsFor(requests(), "session/prompt"))
 }
 
 // Grok answers a command it refuses with a JSON-RPC error. The transcript
@@ -95,11 +107,11 @@ func TestGrokGoalCommandRefusalReachesTheTranscript(t *testing.T) {
 	})
 	advertiseCommands(t, a, "goal")
 
-	_, err := a.PerformGoalAction(agent.GoalActionClear, "")
+	_, err := a.PerformGoalAction(agent.GoalActionPause, "")
 	require.NoError(t, err, "the refusal arrives after the command left")
 	testutil.RequireEventually(t, func() bool { return len(agenttest.AgentErrorTexts(sink.Notifications())) > 0 })
 
-	assert.Equal(t, []string{`/goal clear failed: json-rpc error -32603: Internal error: {"message":"session is closing"}`}, agenttest.AgentErrorTexts(sink.Notifications()))
+	assert.Equal(t, []string{`/goal pause failed: json-rpc error -32603: Internal error: {"message":"session is closing"}`}, agenttest.AgentErrorTexts(sink.Notifications()))
 }
 
 // A command that the agent cannot write fails at once and reaches the caller.
@@ -134,15 +146,15 @@ func TestGrokGoalRefusesAnObjectiveThatGrokReadsAsACommand(t *testing.T) {
 	a, _, requests := newGrokAgent(t, agent.Options{}, nil)
 	advertiseCommands(t, a, "goal")
 
-	providerkittest.AssertRefusesAnObjectiveThatClears(t, grokGoalRoute)
-	for _, objective := range []string{"status", "STATUS", "pause", "resume", "ship it --budget 5000", "ship it  --budget\t5000"} {
+	for _, objective := range []string{"status", "STATUS", "clear", " CLEAR ", "pause", "resume"} {
 		_, err := a.PerformGoalAction(agent.GoalActionSet, objective)
 		assert.ErrorIs(t, err, agent.ErrGoalObjectiveIsCommand, objective)
 	}
 	syncPeer(t, a)
 	assert.Empty(t, requestsFor(requests(), "session/prompt"), "a refused objective sends nothing")
-	// A budget flag that is not the trailing pair stays part of the objective.
-	objectives := []string{"document --budget handling", "set --budget 50 then more", "--budget 5000", "cap --budget x5"}
+	// A command word that only starts the objective is a real objective, and
+	// Grok's goal skill reads no budget flag, so the model gets the whole text.
+	objectives := []string{"clear the queue", "ship it --budget 5000", "document --budget handling"}
 	var want []string
 	for _, objective := range objectives {
 		_, err := a.PerformGoalAction(agent.GoalActionSet, objective)
@@ -244,7 +256,7 @@ func TestGrokSeedsItsCommandsFromTheInitializeResponse(t *testing.T) {
 	a.seedAvailableCommands(json.RawMessage(`{"protocolVersion":1,"_meta":{"availableCommands":[{"name":"compact"},{"name":"goal"}]}}`))
 
 	assert.True(t, a.HasAvailableCommand("goal"))
-	assert.Len(t, a.SupportedGoalActions(), 4)
+	assert.Len(t, a.SupportedGoalActions(), 3)
 	assert.Equal(t, 1, sink.GoalCapabilityPublishes())
 
 	for _, response := range []string{`{}`, `{"_meta":{}}`, `{"_meta":{"availableCommands":"goal"}}`, `not json`} {
@@ -304,12 +316,12 @@ func TestGrokGoalSetRefusesABlankObjective(t *testing.T) {
 	}
 }
 
-// Grok runs the whole goal loop inside one turn: the planner, each implementer
-// round and each evaluation. A command that waits in the worker's queue for an
-// idle agent reaches Grok only after the goal stopped by itself, and Grok then
-// answers "Goal is already paused." Grok queues a prompt that arrives during a
-// turn and runs it before the next round of the goal, so the command goes to
-// Grok's own queue at once, also while a turn runs.
+// Grok runs each goal round as a turn of its own and starts the next round as
+// soon as one ends, so the agent is never idle while the goal runs. A command
+// that waits in the worker's queue for an idle agent never reaches the goal.
+// Grok queues a prompt that arrives during a turn and runs it before the next
+// round of the goal, so the command goes to Grok's own queue at once, also
+// while a turn runs.
 func TestGrokGoalCommandReachesGrokWhileATurnRuns(t *testing.T) {
 	t.Parallel()
 	a, _, requests := newGrokAgent(t, agent.Options{}, nil)
@@ -348,4 +360,122 @@ func TestGrokGoalCommandThatEndsBeforeTheGoalPromptResponseEndsBothTurns(t *test
 	assert.False(t, a.PromptActive(), "the response of the goal prompt ends both turns")
 	assert.False(t, a.AgentTurnActive())
 	assert.Len(t, turnEnds(sink.Messages()), 2, "each turn keeps its own end row")
+}
+
+// agentHostGoal encodes the goal notice that Grok Build 2.0 sends its own TUI
+// beside each goal_updated. A nil ended states no end of a goal run.
+func agentHostGoal(t *testing.T, sessionID string, ended map[string]any) []byte {
+	t.Helper()
+	var endedValue any
+	if ended != nil {
+		endedValue = ended
+	}
+	return frame(t, map[string]any{"method": "_x.ai/agent_host/goal", "params": map[string]any{
+		"sessionId": sessionID,
+		"goal":      map[string]any{"objective": "Ship", "status": "paused", "continuations": 3},
+		"ended":     endedValue,
+	}})
+}
+
+// grokPausedGoal is the goal_updated that Grok Build 2.0 sends for every
+// pause, its own or the reader's.
+func grokPausedGoal() map[string]any {
+	return map[string]any{"sessionUpdate": "goal_updated", "goal_id": "g-1", "objective": "Ship", "status": "user_paused", "total_worker_rounds": 0}
+}
+
+// Grok Build 2.0 pauses a goal by itself after three rounds in a row that call
+// no tool. goal_updated reports that pause as `user_paused`, and only the
+// ended run of `_x.ai/agent_host/goal` states `autoPausedAfter`.
+func TestGrokGoalAutoPauseStatesItsReason(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+	a.HandleOutput(notification(t, grokTestSession, map[string]any{"sessionUpdate": "goal_updated", "goal_id": "g-1", "objective": "Ship", "status": "active"}))
+	a.HandleOutput(notification(t, grokTestSession, grokPausedGoal()))
+	goal, ok := sink.LastGoal()
+	require.True(t, ok)
+	require.Empty(t, goal.StatusDetail, "goal_updated alone cannot tell the two pauses apart")
+
+	a.HandleOutput(agentHostGoal(t, grokTestSession, map[string]any{"objective": "Ship", "end": "paused", "continuations": 3, "autoPausedAfter": 3}))
+
+	goal, ok = sink.LastGoal()
+	require.True(t, ok)
+	assert.Equal(t, agent.GoalStatusPaused, goal.Status)
+	assert.Equal(t, "g-1", goal.NativeID)
+	assert.Equal(t, "Ship", goal.Objective)
+	assert.Equal(t, "auto-paused after 3 rounds in a row without a tool call", goal.StatusDetail)
+
+	a.HandleOutput(notification(t, grokTestSession, map[string]any{"sessionUpdate": "goal_updated", "goal_id": "g-1", "objective": "Ship", "status": "active"}))
+	goal, ok = sink.LastGoal()
+	require.True(t, ok)
+	assert.Empty(t, goal.StatusDetail, "the resumed goal states no reason of the earlier pause")
+}
+
+// The reader's own pause ends the run with no `autoPausedAfter`, so the card
+// states no reason, as for any `user_paused`.
+func TestGrokGoalPauseByTheReaderStatesNoReason(t *testing.T) {
+	t.Parallel()
+	for name, ended := range map[string]map[string]any{
+		"the reader's pause": {"objective": "Ship", "end": "paused", "continuations": 3},
+		"a zero count":       {"objective": "Ship", "end": "paused", "autoPausedAfter": 0},
+		"another end":        {"objective": "Ship", "end": "completed", "autoPausedAfter": 3},
+		"no ended run":       nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+			a.HandleOutput(notification(t, grokTestSession, grokPausedGoal()))
+			before := len(sink.Goals())
+			a.HandleOutput(agentHostGoal(t, grokTestSession, ended))
+			goal, ok := sink.LastGoal()
+			require.True(t, ok)
+			assert.Empty(t, goal.StatusDetail)
+			assert.Len(t, sink.Goals(), before, "the notice changes nothing")
+		})
+	}
+}
+
+// An auto-pause notice needs a paused goal that goal_updated reported for the
+// main session. A child session's notice, a notice before any goal, and a
+// notice for a goal that runs change nothing.
+func TestGrokGoalAutoPauseNeedsThePausedGoalOfTheMainSession(t *testing.T) {
+	t.Parallel()
+	autoPause := map[string]any{"objective": "Ship", "end": "paused", "autoPausedAfter": 3}
+
+	t.Run("no goal", func(t *testing.T) {
+		t.Parallel()
+		a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+		a.HandleOutput(agentHostGoal(t, grokTestSession, autoPause))
+		_, ok := sink.LastGoal()
+		assert.False(t, ok)
+	})
+	t.Run("a running goal", func(t *testing.T) {
+		t.Parallel()
+		a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+		a.HandleOutput(notification(t, grokTestSession, map[string]any{"sessionUpdate": "goal_updated", "goal_id": "g-1", "objective": "Ship", "status": "active"}))
+		a.HandleOutput(agentHostGoal(t, grokTestSession, autoPause))
+		goal, ok := sink.LastGoal()
+		require.True(t, ok)
+		assert.Equal(t, agent.GoalStatusActive, goal.Status)
+		assert.Empty(t, goal.StatusDetail)
+	})
+	t.Run("a child session", func(t *testing.T) {
+		t.Parallel()
+		a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+		a.AttachChildSession(acp.ChildSessionTarget{RootSessionID: a.CurrentSessionID(), SessionID: "child-session", RowKey: "call_spawn"})
+		a.HandleOutput(notification(t, grokTestSession, grokPausedGoal()))
+		a.HandleOutput(agentHostGoal(t, "child-session", autoPause))
+		goal, ok := sink.LastGoal()
+		require.True(t, ok)
+		assert.Empty(t, goal.StatusDetail)
+	})
+	t.Run("a cleared goal", func(t *testing.T) {
+		t.Parallel()
+		a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+		a.HandleOutput(notification(t, grokTestSession, grokPausedGoal()))
+		a.HandleOutput(notification(t, grokTestSession, map[string]any{"sessionUpdate": "goal_updated", "goal_id": "", "status": "cleared"}))
+		require.Equal(t, 1, sink.GoalClears())
+		before := len(sink.Goals())
+		a.HandleOutput(agentHostGoal(t, grokTestSession, autoPause))
+		assert.Len(t, sink.Goals(), before, "the notice does not bring back a cleared goal")
+	})
 }

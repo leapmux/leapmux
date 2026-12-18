@@ -299,7 +299,7 @@ func (a *Agent) piMessageEndContent(raw []byte) agent.MessageContent {
 
 // persistPiAgentEnd writes the final native divider after the session settles.
 func (a *Agent) persistPiAgentEnd(content agent.MessageContent) {
-	if err := a.orderedSink().PersistTurnEnd(content, agent.SpanInfo{}); err != nil {
+	if err := a.orderedSink().PersistTurnEnd(content, agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Error("pi failed to persist agent_end", "agent_id", a.AgentID(), "error", err)
 	}
 }

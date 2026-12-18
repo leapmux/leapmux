@@ -1,9 +1,9 @@
 import type { Buffer } from 'node:buffer'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import type { DisconnectSignals } from './mockHttp'
-import type { InstructionFileGuard, MockModelScriptHost, MockSurface, ModelRequestContext } from './mockModelRequest'
+import type { MockModelScriptHost, MockSurface, ModelRequestContext } from './mockModelRequest'
 import type {
   MockModelDeliveredError,
   MockModelError,
@@ -17,28 +17,17 @@ import type {
   MockModelUnexpectedRequest,
 } from './mockModelScript'
 import type { ModelStream } from './modelStream'
-import { statSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { createServer as createHttp2Server } from 'node:http2'
 import { connect as connectTcp } from 'node:net'
-import { isAbsolute } from 'node:path'
 import { isObject } from '../../../src/lib/jsonPick'
 import { LOOPBACK_HOSTNAMES } from './agentEnvironmentInputs'
-import { ampScriptOptions, createAmpSurface } from './ampSurface'
-import { ANCESTOR_INSTRUCTION_SENTINEL, holdsAncestorInstructions, refusedInstructionFiles } from './ancestorInstructions'
+import { ANCESTOR_INSTRUCTION_SENTINEL, holdsAncestorInstructions } from './ancestorInstructions'
 import { claudeSafeguardResults } from './claudeSafeguards'
 import { claudeLifecycleAnswer, prepareClaudeMessageStep } from './claudeSurface'
-import { withoutCodebuddyClassifierSentinelMemory } from './codebuddySurface'
 import { copilotCatalogMetadata, copilotReasoningFields, handleCopilotHttp } from './copilotSurface'
-import { createCursorSurface } from './cursorSurface'
-import { handleDroidHttp } from './droidSurface'
-import { createDualVersionListener } from './dualVersionListener'
+import { createDevinSurface } from './devinSurface'
 import { handleGoogleModelHttp } from './googleModelApi'
-import { createKiloCloudSurface } from './kiloCloudSurface'
-import { createKimiCodeSurface } from './kimiCodeSurface'
-import { createKiroSurface, kiroRequestMetadata } from './kiroSurface'
-import { createLettaSurface } from './lettaSurface'
-import { MOCK_IDENTITY_TOKEN, MOCK_MODELS, MOCK_SESSION_TOKEN, MODEL_KEY } from './mockAgentEnvironment'
+import { MOCK_IDENTITY_TOKEN, MOCK_MODELS, MOCK_SESSION_TOKEN } from './mockAgentEnvironment'
 import { mockCredentialReceipt } from './mockCredentials'
 import { readJSONBody, waitUnlessDisconnected, writeMockJSON, writeResponseHeaders } from './mockHttp'
 import {
@@ -57,6 +46,7 @@ import {
 } from './mockModelScript'
 import { rateLimitHeaders } from './mockRateLimitHeaders'
 import { bufferModelOutput, createBufferedModelStream, createModelStream } from './modelStream'
+import { createOpenCodeConsoleSurface } from './openCodeConsoleSurface'
 import { createQoderSurface, QODER_BOOTSTRAP_HOSTS } from './qoderSurface'
 
 const MAX_HTTP_REQUEST_RECORDS = 10_000
@@ -78,12 +68,6 @@ const MAX_FALLBACK_ANSWERS = 200
 export interface MockModelHTTPRequestRecord {
   method: string
   path: string
-  /**
-   * The operation of a Kiro service request.
-   * Kiro's model calls supply the operation in a header.
-   * Kiro's remote catalog calls supply the operation in the service path.
-   */
-  operation?: string
   status: number
 }
 
@@ -104,14 +88,6 @@ export interface MockModelRequestLog {
 export interface MockModelServerOptions {
   /** The model identifiers the catalog routes advertise. */
   models: readonly string[]
-  /**
-   * The run root that this server serves (./runRoot.ts).
-   * Cursor and Amp send instruction files to their own services.
-   * The check in ./ancestorInstructions.ts refuses each file outside the run root.
-   * A server without a run, such as a unit-test server, omits this value.
-   * That server refuses only files that contain the sentinel.
-   */
-  runRoot?: string
 }
 
 export interface MockModelServer {
@@ -129,7 +105,6 @@ export interface MockModelServer {
   /**
    * The number of requests that ./ancestorInstructions.ts refused.
    * Count each model request that contains sentinel instruction text.
-   * Count each refused instruction-file set that Cursor or Amp sends to its service also.
    * Any refusal fails the suite at shutdown. A request without a scenario marker otherwise fails no individual test.
    */
   ancestorInstructionRequests: () => number
@@ -213,9 +188,6 @@ type ScenarioAnswer
 export async function createMockModelServer(options: MockModelServerOptions): Promise<MockModelServer> {
   if (options.models.length === 0)
     throw new Error('The mock model server needs at least one model identifier.')
-  const { runRoot } = options
-  if (runRoot !== undefined && (!isAbsolute(runRoot) || statSync(runRoot, { throwIfNoEntry: false })?.isDirectory() !== true))
-    throw new Error(`The run root of the mock model server must be an absolute path to a directory: ${runRoot}`)
   const models = [...options.models]
   const scenarios = new Map<string, ScenarioState>()
   const http: MockModelHTTPRequestRecord[] = []
@@ -255,20 +227,9 @@ export async function createMockModelServer(options: MockModelServerOptions): Pr
     }
   }
 
-  const instructionFiles: InstructionFileGuard = {
-    check: (context, files, policy) => {
-      const refused = refusedInstructionFiles(files, runRoot, policy)
-      if (refused.length > 0)
-        refuseAncestorInstructions(context, `The agent sent instruction files that its test does not control to its own service: ${refused.map(file => file.path).join(', ')}. Each one lies outside the run root, or holds ${ANCESTOR_INSTRUCTION_SENTINEL}: the agent read an instruction file above its working directory (./ancestorInstructions.ts).`)
-    },
-  }
-
   // Record unregistered scenario requests consistently across all supported model routes.
-  const answerFor = (context: ModelRequestContext, capabilities?: { allowServiceToolMetadata?: boolean }): ScenarioAnswer => {
-    // An agent that read an instruction file above its working directory sent that text to the model. The test does
-    // not control that text, so the request fails its scenario rather than reach a scripted answer. The one known
-    // escape is the memory message of CodeBuddy's Auto-mode classifier (./codebuddySurface.ts).
-    if (holdsAncestorInstructions(withoutCodebuddyClassifierSentinelMemory(context.protocol, context.body))) {
+  const answerFor = (context: ModelRequestContext): ScenarioAnswer => {
+    if (holdsAncestorInstructions(context.body)) {
       const reason = `The request holds ${ANCESTOR_INSTRUCTION_SENTINEL}: the agent read an instruction file above its working directory. Give the provider a working directory that is the root of a git repository of its own, or exclude the files above it (./ancestorInstructions.ts).`
       refuseAncestorInstructions(context, reason)
       return { kind: 'missing', message: reason }
@@ -285,23 +246,13 @@ export async function createMockModelServer(options: MockModelServerOptions): Pr
     const record = scenario.requests.at(-1)
     if (!record)
       throw new Error('A selected model step has no native request record.')
-    if (!capabilities?.allowServiceToolMetadata && step.toolCalls?.some(tool => tool.completionGate !== undefined || tool.taskProgress !== undefined || tool.nativeExecution !== undefined)) {
-      const reason = 'This native route does not support metadata for provider service tools.'
-      scenario.unexpectedRequests.push({
-        protocol: context.protocol,
-        path: context.path,
-        body: context.body,
-        reason,
-      })
-      throw new Error(reason)
-    }
     return { kind: 'step', step, scenario, record }
   }
 
   const scriptHost: MockModelScriptHost = {
     hasScenario: id => scenarios.has(id),
-    select: (context, capabilities) => {
-      const answer = answerFor(context, capabilities)
+    select: (context) => {
+      const answer = answerFor(context)
       if (answer.kind === 'missing')
         return answer
       const { scenario, record, step } = answer
@@ -317,15 +268,15 @@ export async function createMockModelServer(options: MockModelServerOptions): Pr
           return bufferModelOutput(stream, step)
         },
         recordHttpResponse: (response, readError) => recordModelResponse(response, record, readError, step.toolCalls),
-        recordServiceError: error => (record.serviceResponse = error),
       }
     },
   }
   const copilotOptions = {
     sessionToken: MOCK_SESSION_TOKEN,
     defaultModelId: MOCK_MODELS.openai,
-    reasoningModelId: MOCK_MODELS.gooseReasoning,
+    reasoningModelId: MOCK_MODELS.copilotReasoning,
     messagesModelId: MOCK_MODELS.anthropic,
+    catalog: () => modelCatalog(models),
   }
   const qoderOptions = {
     origin: () => `http://127.0.0.1:${ownPort}`,
@@ -334,20 +285,12 @@ export async function createMockModelServer(options: MockModelServerOptions): Pr
   // The native services, in the order that the server offers them a request. A request
   // that no surface claims reaches the model routes below.
   const surfaces: readonly MockSurface[] = [
-    createLettaSurface(scriptHost),
-    {
-      handleHttp: (request, response, url) => handleDroidHttp(request, response, url, { modelKey: MODEL_KEY }),
-    },
     {
       handleHttp: (request, response, url) => handleCopilotHttp(request, response, url, copilotOptions),
     },
     createQoderSurface(scriptHost, qoderOptions),
-    // Before Amp, which claims every `/api/` path: the Kilo cloud procedures sit under `/api/trpc/`.
-    createKiloCloudSurface(scriptHost, { identityToken: MOCK_IDENTITY_TOKEN }),
-    createKimiCodeSurface(scriptHost, { accessToken: MOCK_IDENTITY_TOKEN }),
-    createAmpSurface(ampScriptOptions(scriptHost, instructionFiles)),
-    createCursorSurface(scriptHost, instructionFiles),
-    createKiroSurface(scriptHost),
+    createOpenCodeConsoleSurface(scriptHost, { key: MOCK_IDENTITY_TOKEN }),
+    createDevinSurface(scriptHost),
     {
       handleHttp: (request, response, url) => handleGoogleModelHttp(request, response, url, scriptHost),
     },
@@ -468,16 +411,18 @@ export async function createMockModelServer(options: MockModelServerOptions): Pr
     }
   }
 
-  // Separate HTTP/1.1 and HTTP/2 servers share one listening port.
-  // Cursor uses HTTP/2 for Run and HTTP/1.1 for startup calls.
-  // The listener selects a server from the socket preface.
-  // See ./dualVersionListener for the Node protocol limitation.
-  const http1 = createServer(handle)
+  const server = createServer(handle)
+  // An upgraded or tunnelled socket leaves the HTTP server, which then no longer closes it.
+  const sockets = new Set<Socket>()
+  server.on('connection', (socket) => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+  })
   // The suite configures this server as the HTTPS proxy for leapmux dev and its child processes.
   // Qoder can request its account profile and model catalog before endpoint election finishes.
   // Route those authorities to the mock TLS listener. Refuse all other tunnels.
   // Proxy-aware telemetry and update clients then fail without contacting their upstream hosts.
-  http1.on('connect', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+  server.on('connect', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     const host = request.url ?? ''
     if (QODER_BOOTSTRAP_AUTHORITIES.has(host) && qoderBootstrapPort !== undefined) {
       const peer = connectTcp(qoderBootstrapPort, '127.0.0.1')
@@ -501,10 +446,7 @@ export async function createMockModelServer(options: MockModelServerOptions): Pr
     socket.on('error', () => socket.destroy())
     socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
   })
-  const http2 = createHttp2Server(handle as never)
-  const listener = createDualVersionListener(http1, http2)
-  const { server } = listener
-  http1.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+  server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1')
     if (!surfaces.some(surface => surface.handleUpgrade?.(request, socket, head, url)))
       socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
@@ -519,6 +461,7 @@ export async function createMockModelServer(options: MockModelServerOptions): Pr
   })
   const { port } = server.address() as AddressInfo
   ownPort = port
+  let closing: Promise<void> | undefined
   return {
     url: `http://127.0.0.1:${port}`,
     setQoderBootstrapPort: (port) => {
@@ -533,7 +476,14 @@ export async function createMockModelServer(options: MockModelServerOptions): Pr
         cancelGates(scenario)
       for (const surface of surfaces)
         surface.close?.()
-      return listener.close()
+      closing ??= new Promise<void>((resolve, reject) => {
+        server.close(error => error
+          ? reject(error)
+          : resolve())
+        for (const socket of sockets)
+          socket.destroy()
+      })
+      return closing
     },
   }
 }
@@ -646,22 +596,16 @@ function chooseStep(scenario: ScenarioState, context: ModelRequestContext): Mock
 }
 
 /** Record a selected model request. Remove the oldest records above the request limit. */
-function recordScenarioRequest(scenario: ScenarioState, record: MockModelRequestRecord, context: Pick<ModelRequestContext, 'serverContext' | 'mockCredential' | 'requestHeaders' | 'nativeRequest'>): void {
+function recordScenarioRequest(scenario: ScenarioState, record: MockModelRequestRecord, context: Pick<ModelRequestContext, 'mockCredential' | 'requestHeaders'>): void {
   scenario.requests.push({
     ...record,
     scriptedToolCalls: scenario.requests.flatMap(prior => prior.response?.toolCalls ?? []),
-    ...(context.serverContext
-      ? { serverContext: context.serverContext }
-      : {}),
     ...(context.mockCredential
       ? { mockCredential: context.mockCredential }
       : {}),
     ...(context.requestHeaders
       ? { requestHeaders: context.requestHeaders }
       : {}),
-    ...(context.nativeRequest === undefined
-      ? {}
-      : { nativeRequest: context.nativeRequest }),
   })
   if (scenario.requests.length > MAX_SCENARIO_REQUEST_RECORDS)
     scenario.requests.splice(0, scenario.requests.length - MAX_SCENARIO_REQUEST_RECORDS)
@@ -780,7 +724,6 @@ function recordHTTPRequest(
   const record: MockModelHTTPRequestRecord = {
     method: request.method ?? 'UNKNOWN',
     path: url.pathname,
-    ...kiroRequestMetadata(request),
     status: 0,
   }
   http.push(record)
@@ -965,7 +908,7 @@ function modelCatalog(models: string[]): Record<string, unknown> {
       object: 'model',
       created: 1,
       owned_by: 'leapmux-e2e',
-      ...copilotCatalogMetadata(id, { defaultModelId: MOCK_MODELS.openai, reasoningModelId: MOCK_MODELS.gooseReasoning, messagesModelId: MOCK_MODELS.anthropic }),
+      ...copilotCatalogMetadata(id, { defaultModelId: MOCK_MODELS.openai, reasoningModelId: MOCK_MODELS.copilotReasoning, messagesModelId: MOCK_MODELS.anthropic }),
     })),
   }
 }
@@ -1001,10 +944,6 @@ async function writeModelResponse(response: ServerResponse, protocol: MockModelP
       return
     case 'google-generative-language':
       throw new Error('The Google model API handler owns this response.')
-    case 'aws-event-stream':
-      // The Kiro service route handles AWS event streams before protocol selection.
-      // protocolFor returns only model API protocols.
-      throw new Error('This model route cannot send the Kiro AWS event stream.')
   }
 }
 
@@ -1634,8 +1573,6 @@ function modelFrom(body: unknown): string {
  *
  * A client that omits stream expects one complete JSON document.
  * An event stream cannot replace that document.
- * MiMo Code uses this path for structured goal verdicts through the AI SDK.
- * Codewhale uses it for child requests.
  * A parse failure makes the child retry until its runtime stops.
  */
 function streamRequested(body: unknown): boolean {

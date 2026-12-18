@@ -11,7 +11,8 @@ import (
 // grokStaticOptionGroups holds Grok's static session-mode group and the
 // approval-mode group. The registration and the start both read this one
 // value, so the static fallback and a running agent's fallback modes cannot
-// drift. The session reports no mode list, so this list is also the live one.
+// drift. Grok Build 2.0 reports the same modes under the same names when a
+// session opens, and that list then replaces this one.
 var grokStaticOptionGroups = append(
 	acp.StaticSecondaryGroup(acp.ModeChannelPermissionMode, grokSessionModes()),
 	approvalModeGroup(""),

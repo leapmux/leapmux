@@ -184,6 +184,7 @@ describe('handleAgentOptionGroupsChanged', () => {
       handleAgentOptionGroupsChanged(
         'a1',
         create(AgentOptionGroupsChangedSchema, {
+          agentProvider: AgentProvider.CLAUDE_CODE,
           optionGroups: groups,
           permissionPresets: presets,
           pendingPermissionPreset: PermissionPresetKind.BYPASS,
@@ -217,6 +218,43 @@ describe('handleAgentOptionGroupsChanged', () => {
       expect(tabs.metadata.get('a1')?.pendingPermissionPreset).toBeNull()
       expect(stopSpy).toHaveBeenCalledOnce()
 
+      dispose()
+    })
+  })
+
+  // After a reload, this event can arrive before the private stream gives the tab its provider.
+  it('keeps the display names when the provider of the tab is not known yet', () => {
+    clearSettingsLabelCache()
+    createRoot((dispose) => {
+      const harness = installTestLayoutBridge({ workspaceId: 'og-early' })
+      const tabs = createTestTabStores('og-early')
+      addTestTab({
+        type: TabType.AGENT,
+        id: 'a1',
+        tileId: harness.rootTileId,
+        position: '1',
+        workerId: 'w1',
+      })
+      expect(tabs.view.getAgentTab('a1')?.agentProvider).toBeUndefined()
+
+      handleAgentOptionGroupsChanged(
+        'a1',
+        create(AgentOptionGroupsChangedSchema, {
+          agentProvider: AgentProvider.GITHUB_COPILOT,
+          optionGroups: [
+            create(AvailableOptionGroupSchema, {
+              id: 'permissionMode',
+              options: [
+                { id: 'assisted', name: 'Assisted' },
+              ],
+            }),
+          ],
+        }),
+        { view: tabs.view, metadata: tabs.metadata },
+        createLoadingSignal(),
+      )
+
+      expect(getCachedSettingsLabel(AgentProvider.GITHUB_COPILOT, 'permissionMode', 'assisted')).toBe('Assisted')
       dispose()
     })
   })

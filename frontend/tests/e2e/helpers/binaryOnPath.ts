@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
  * because a later match is not the file that the worker starts.
  *
  * `pathExt` is the Windows list of executable extensions (`PATHEXT`). Windows finds
- * `mimo.cmd` for `mimo`, so each extension is tried there beside the bare name.
+ * `codex.cmd` for `codex`, so each extension is tried there beside the bare name.
  */
 export function findBinaryOnPath(binary: string, searchPath: string | undefined, pathExt?: string): string | null {
   const extensions = [
@@ -40,8 +40,8 @@ export function findBinaryOnPath(binary: string, searchPath: string | undefined,
 /**
  * The spelling of the .exe extension as PATHEXT states it, or '.exe' when PATHEXT
  * holds none. Windows resolves a bare name through PATHEXT, and the lookup reports
- * the spelling it probed with, so a controlled `letta.exe` on the path is found as
- * the `letta.EXE` that a UPPERCASE PATHEXT names.
+ * the spelling it probed with, so a controlled `claude.exe` on the path is found as
+ * the `claude.EXE` that a UPPERCASE PATHEXT names.
  */
 export function exeExtensionOnPath(pathExt: string | undefined = process.env.PATHEXT): string {
   return pathExt?.split(';').find(extension => extension.toLowerCase() === '.exe') ?? '.exe'

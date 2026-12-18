@@ -77,11 +77,11 @@ function hasGroup(agent: AgentInfo | undefined, id: string): boolean {
  */
 export function ComposerStatusBar(props: ComposerStatusBarProps): JSX.Element {
   // The provider-declared mode axis (permissionMode for Claude, collaboration_mode
-  // for Codex, primaryAgent for OpenCode/Kilo, …). Reused verbatim from the old
+  // for Codex, primaryAgent for OpenCode, …). Reused verbatim from the old
   // fused trigger label so the chip shows the same "mode" the panel does.
   const modeGroupKey = () => pluginFor(props.agent?.agentProvider)?.configuration?.triggerModeGroupKey
   // The provider's reasoning-effort axis. An Agent Client Protocol agent reports it
-  // under an id of its own (Goose `thinking_effort`), so the plugin states the id,
+  // under an id of its own (Devin's thought_level), so the plugin states the id,
   // and every other provider uses the well-known one.
   const effortGroupKey = () => pluginFor(props.agent?.agentProvider)?.configuration?.effortGroupKey ?? OPTION_ID_EFFORT
 

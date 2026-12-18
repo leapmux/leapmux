@@ -13,7 +13,7 @@ import (
 // once when ControlCLIVar is set, and omits it when ControlCLIVar is empty.
 func TestWrapRunsTheControlCLIStepBeforeTheLaunchInEveryDialect(t *testing.T) {
 	const cliVar = "LEAPMUX_TEST_CONTROL_CLI"
-	posix := func(shell string) string { return posixReprependControlCLI(posixBuiltinPrefix(shell), cliVar) }
+	posix := func(shell string) string { return posixReprependControlCLI(shell, cliVar) }
 	const program, absent = "leapmux-test-program", "leapmux-test-absent"
 	for _, tc := range []struct {
 		shell string

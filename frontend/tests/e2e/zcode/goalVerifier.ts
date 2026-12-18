@@ -27,15 +27,22 @@ export const PASSED_VERDICT = JSON.stringify({ passed: true, reason: 'All tests 
  *
  * A prose reply is not a verdict. ZCode reads "The completion verifier did not return valid JSON." as passed and
  * completes the goal. Every scenario that keeps a goal active therefore scripts a JSON verdict.
+ *
+ * `gate` holds the verdict until the test releases it, so the goal stays active while the test checks it.
  */
-export function zcodeVerifierRule(name: string, verdict: string, options: { once?: boolean } = {}): MockModelRule {
+export function zcodeVerifierRule(name: string, verdict: string, options: { once?: boolean, gate?: string } = {}): MockModelRule {
   return {
     name,
     priority: 'high',
     when: {
       body: escapeRegExp(ZCODE_VERIFIER_PROMPT),
     },
-    respond: { text: verdict },
+    respond: {
+      text: verdict,
+      ...(options.gate === undefined
+        ? {}
+        : { gate: options.gate }),
+    },
     ...(options.once === true
       ? { once: true }
       : {}),

@@ -106,11 +106,8 @@ const (
 	// unseen is appended.
 	//
 	// It is what a provider produces when one message states the rows
-	// that changed rather than the whole list. Cursor's
-	// `cursor/update_todos` is that provider: it sends the full list
-	// once with `merge:false`, and every later frame carries the
-	// changed subset with `merge:true`. Reading such a subset as a
-	// KindSnapshot would delete every row the frame stayed silent about.
+	// that changed rather than the whole list. Reading such a subset as a
+	// KindSnapshot would delete every row the message stayed silent about.
 	KindMerge
 )
 
@@ -215,7 +212,7 @@ func StatusFromProviderWord(word string) Status {
 	case "deleted", "cancelled", "canceled":
 		// A provider that CANCELS a task reports the same end state that
 		// StatusDeleted tombstones: the row stays visible and stops being work.
-		// Cursor and OpenCode both spell it `cancelled`, so it is shared rather than
+		// Several providers spell it `cancelled`, so it is shared rather than
 		// one provider's word; the American spelling is here because the word travels
 		// as prose and no protocol fixes it.
 		return StatusDeleted

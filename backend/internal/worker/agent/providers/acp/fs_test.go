@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,48 @@ func TestACPFSWireReadWritePreservesExactContentAndIDs(t *testing.T) {
 			})
 		}
 	}
+}
+
+// An agent reads a part of a file by its first line, counted from 1, and by a number of lines.
+func TestACPFSReadReturnsTheRequestedLines(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "lines.txt")
+	require.NoError(t, os.WriteFile(path, []byte("one\ntwo\r\nthree\nfour"), 0o600))
+	empty := filepath.Join(t.TempDir(), "empty.txt")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+
+	for _, tc := range []struct {
+		name, path, params, content string
+	}{
+		{name: "the whole file", path: path, params: ``, content: "one\ntwo\r\nthree\nfour"},
+		{name: "from a line", path: path, params: `,"line":3`, content: "three\nfour"},
+		{name: "a range", path: path, params: `,"line":2,"limit":2`, content: "two\r\nthree\n"},
+		{name: "the first lines", path: path, params: `,"limit":1`, content: "one\n"},
+		{name: "a limit past the end", path: path, params: `,"line":4,"limit":100`, content: "four"},
+		{name: "no line", path: path, params: `,"line":2,"limit":0`, content: ""},
+		{name: "line zero", path: path, params: `,"line":0,"limit":1`, content: "one\n"},
+		{name: "null arguments", path: path, params: `,"line":null,"limit":null`, content: "one\ntwo\r\nthree\nfour"},
+		{name: "the first line of an empty file", path: empty, params: `,"line":1,"limit":5`, content: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := requestACPFSWireResponse(t, acpMethodFSReadTextFile, `1`, json.RawMessage(
+				`{"sessionId":"session-1","path":`+strconv.Quote(tc.path)+tc.params+`}`))
+			require.Nil(t, response.Error)
+			var result struct {
+				Content string `json:"content"`
+			}
+			require.NoError(t, json.Unmarshal(response.Result, &result))
+			assert.Equal(t, tc.content, result.Content)
+		})
+	}
+
+	t.Run("a line past the end", func(t *testing.T) {
+		response := requestACPFSWireResponse(t, acpMethodFSReadTextFile, `1`, json.RawMessage(
+			`{"sessionId":"session-1","path":`+strconv.Quote(path)+`,"line":5}`))
+		require.NotNil(t, response.Error)
+		assert.Equal(t, -32602, response.Error.Code)
+		assert.Equal(t, "Invalid params: line 5 is past the end of the file, which has 4 lines", response.Error.Message)
+	})
 }
 
 func TestACPFSWireRejectsInvalidParameters(t *testing.T) {

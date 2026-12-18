@@ -14,11 +14,20 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-// sessionStart holds the model and the approval mode that a new session starts on. A resumed
-// session keeps its own, so a resume ignores it.
+// sessionStart holds the model, the approval mode, and the permission profile that a new
+// session starts on. A resumed session keeps its own, so a resume ignores it. An empty
+// profile selects none, and Muse then starts the profile of its settings.
 type sessionStart struct {
 	model        string
 	approvalMode string
+	profile      string
+}
+
+// sessionStartFor returns the start of a session on the LeapMux permission mode mode.
+// The caller holds stateMu, which guards the catalog.
+func (a *Agent) sessionStartFor(model, mode string) sessionStart {
+	approval, _ := musePermissionWire(mode)
+	return sessionStart{model: model, approvalMode: approval, profile: offeredProfile(mode, a.profiles)}
 }
 
 // openSession starts a new session on start, or resumes the stored session resume.
@@ -41,6 +50,9 @@ func (a *Agent) openSession(resume string, start sessionStart, timeout time.Dura
 		}
 		if start.approvalMode != "" {
 			params["approvalMode"] = start.approvalMode
+		}
+		if start.profile != "" {
+			params["permissionProfile"] = start.profile
 		}
 	}
 	payload, _, err := commandParams(params)
@@ -97,6 +109,7 @@ func (a *Agent) openSession(resume string, start sessionStart, timeout time.Dura
 		if response.Session.ApprovalMode != nil {
 			a.settings[agent.OptionIDPermissionMode] = response.Session.ApprovalMode.Mode
 		}
+		a.profileID = response.Session.PermissionState.profile()
 		if a.sessions[a.sessionID] == nil {
 			a.sessions[a.sessionID] = &sessionState{sink: a.sink, items: make(map[string]*itemState), completed: make(map[string]turnCompletionState), log: newNativeLog(a.sessionID)}
 		}
@@ -159,9 +172,9 @@ func (a *Agent) ClearContext() (string, error) {
 	old := a.sessionID
 	state := a.sessions[old]
 	busy := state != nil && state.turnID != ""
-	// The replacement starts on the model and the approval mode that the agent runs, not on the
-	// launch values, and on the effort that someone chose.
-	start := sessionStart{model: a.settings[agent.OptionIDModel], approvalMode: a.settings[agent.OptionIDPermissionMode]}
+	// The replacement starts on the model and the permission mode that the agent runs, not on
+	// the launch values, and on the effort that someone chose.
+	start := a.sessionStartFor(a.settings[agent.OptionIDModel], a.settingsViewLocked()[agent.OptionIDPermissionMode])
 	effort := a.effortChoice
 	a.stateMu.Unlock()
 	if busy {

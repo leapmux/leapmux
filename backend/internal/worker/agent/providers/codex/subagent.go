@@ -239,7 +239,7 @@ func (a *Agent) upsertCodexChildRegistryRow(
 		childAgentID = route.agentID
 		parentAgentID = route.parentAgentID
 		if prompt := a.takeCollabChildPrompt(threadID); prompt != "" {
-			if err := route.parentSink.PersistChildPrompt(childAgentID, prompt); err != nil {
+			if err := route.parentSink.PersistChildPrompt(childAgentID, prompt); agent.OutputFailed(err) {
 				slog.Warn("codex collab persist prompt failed", "thread", threadID, "error", err)
 			}
 		}
@@ -432,7 +432,7 @@ func (a *Agent) rememberCodexSpawnPrompt(callID, prompt string) {
 		return
 	}
 	if route, ok := a.lookupCodexChildRoute(threadID); ok {
-		if err := route.parentSink.PersistChildPrompt(route.agentID, prompt); err != nil {
+		if err := route.parentSink.PersistChildPrompt(route.agentID, prompt); agent.OutputFailed(err) {
 			slog.Warn("codex persist late V2 prompt failed", "thread", threadID, "error", err)
 		}
 	}

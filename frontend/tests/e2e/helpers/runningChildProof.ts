@@ -47,7 +47,7 @@ export interface RunningChildOptions {
   gate: string
   /**
    * The model turns of the child. Leave it out only when `rules` answer each turn of the child and hold its final
-   * answer at `gate`, as the Cursor child does with a gated stream.
+   * answer at `gate`.
    */
   child?: NativeChildScript
   /**

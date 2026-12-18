@@ -125,7 +125,14 @@ for (const multiSelect of [false, true]) {
         },
       })
       expect(request.mockCredential?.accepted).toBe(true)
-      expect(JSON.parse(result)).toEqual({ status: 'cancelled', answers: [], reason: 'User stopped' })
+      // Muse 1.5.0 adds an instruction for the model. It opens with the header of each question that stays
+      // unanswered. Its guidance after the header is native prose, so the check stops at the header.
+      expect(JSON.parse(result)).toEqual({
+        status: 'cancelled',
+        answers: [],
+        reason: 'User stopped',
+        instruction: expect.stringMatching(/^Still unanswered: Answer\. \S/),
+      })
     })
   }
 }

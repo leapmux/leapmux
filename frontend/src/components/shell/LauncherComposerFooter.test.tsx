@@ -13,7 +13,7 @@ import {
 import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { LauncherComposerFooter, resolveFooterOverflowTier } from './LauncherComposerFooter'
 import '~/components/chat/providers/claude/plugin'
-import '~/components/chat/providers/goose/plugin'
+import '~/components/chat/providers/hermes/plugin'
 
 function claudeOptionGroups() {
   return [
@@ -188,42 +188,42 @@ describe('LauncherComposerFooter', () => {
       create(AvailableOptionGroupSchema, {
         id: 'model',
         label: 'Model',
-        defaultValue: 'goose-default',
-        currentValue: 'goose-default',
+        defaultValue: 'hermes-default',
+        currentValue: 'hermes-default',
         mutable: true,
         order: 1,
         options: [
-          create(AvailableOptionSchema, { id: 'goose-default', name: 'Goose Default' }),
+          create(AvailableOptionSchema, { id: 'hermes-default', name: 'Hermes Default' }),
         ],
       }),
       create(AvailableOptionGroupSchema, {
         id: 'permissionMode',
         label: 'Permission Mode',
-        defaultValue: 'approve',
-        currentValue: 'approve',
+        defaultValue: 'ask',
+        currentValue: 'ask',
         mutable: true,
         order: 2,
         options: [
-          create(AvailableOptionSchema, { id: 'approve', name: 'Approve' }),
-          create(AvailableOptionSchema, { id: 'auto', name: 'Auto' }),
+          create(AvailableOptionSchema, { id: 'ask', name: 'Ask' }),
+          create(AvailableOptionSchema, { id: 'yolo', name: 'YOLO' }),
         ],
       }),
     ]
     const catalog = create(AvailableAgentProviderSchema, {
-      provider: AgentProvider.GOOSE,
+      provider: AgentProvider.HERMES,
       optionGroups: groups,
     })
     const [values, setValues] = createSignal<Record<string, string>>({
-      model: 'goose-default',
-      permissionMode: 'approve',
+      model: 'hermes-default',
+      permissionMode: 'ask',
     })
 
     render(() => (
       <LauncherComposerFooter
-        provider={() => AgentProvider.GOOSE}
+        provider={() => AgentProvider.HERMES}
         modelPicker={{
           catalogs: () => [catalog],
-          availableProviders: () => [AgentProvider.GOOSE],
+          availableProviders: () => [AgentProvider.HERMES],
           onSelect: vi.fn(),
         }}
         optionGroups={() => groups}
@@ -241,11 +241,11 @@ describe('LauncherComposerFooter', () => {
     const footer = screen.getByTestId('launcher-composer-footer')
     await setWidth(footer, 700)
     const moreMenu = screen.getByTestId('launcher-more-options-menu')
-    // At defaultValue ('approve'), permissionMode stays inside [...] rather than inline.
+    // At defaultValue ('ask'), permissionMode stays inside [...] rather than inline.
     expect(moreMenu.querySelector('[data-testid="launcher-mode-trigger"]')).not.toBeNull()
 
     // Overriding away from defaultValue surfaces the mode chip inline outside [...].
-    setValues({ model: 'goose-default', permissionMode: 'auto' })
+    setValues({ model: 'hermes-default', permissionMode: 'yolo' })
     expect(screen.queryByTestId('launcher-more-options-menu')).toBeNull()
     expect(screen.getByTestId('launcher-mode-trigger')).toBeInTheDocument()
   })

@@ -27,7 +27,7 @@ export function nativeLaunch(context: ManagedNativeScenarioContext): NativeStart
 
 /**
  * The line by which OpenCode states the path of an instruction file that it loaded in the instructions of a
- * request. Kilo, which builds on OpenCode, writes the same line.
+ * request.
  */
 export function opencodeInstructionSource(path: string): string {
   return `Instructions from: ${path}`

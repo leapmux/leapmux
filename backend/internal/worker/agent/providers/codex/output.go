@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -533,7 +534,7 @@ func (a *Agent) handleCodexItemStartedForSink(
 	case contracts.CodexItemTypeCollabAgentToolCall:
 		collab := parseCollabToolCall(event.item)
 		spawns := collab != nil && collab.Tool == codexCollabToolSpawnAgent
-		if err := providerkit.OpenToolSpan(sink, agent.MessageContent{Original: event.params}, event.itemID, event.itemType, spawns); err != nil {
+		if err := providerkit.OpenToolSpan(sink, agent.MessageContent{Original: event.params}, event.itemID, event.itemType, spawns); agent.OutputFailed(err) {
 			slog.Error("codex persist collabAgentToolCall/started", "agent_id", agentID, "error", err)
 		}
 		a.registerCollabReceivers(collab, event.itemID, event.threadID, false)
@@ -646,7 +647,7 @@ func (a *Agent) handleCodexItemCompletedForSink(
 		}
 		if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: event.params}, agent.SpanInfo{
 			SpanID: event.itemID, SpanType: event.itemType,
-		}); err != nil {
+		}); agent.OutputFailed(err) {
 			slog.Error("codex persist plan", "agent_id", agentID, "error", err)
 		}
 	case contracts.CodexItemTypeCommandExecution, contracts.CodexItemTypeFileChange, contracts.CodexItemTypeMcpToolCall, contracts.CodexItemTypeDynamicToolCall, contracts.CodexItemTypeImageGeneration, contracts.CodexItemTypeImageView:
@@ -662,7 +663,7 @@ func (a *Agent) handleCodexItemCompletedForSink(
 		collab := parseCollabToolCall(event.item)
 		if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: event.params}, agent.SpanInfo{
 			SpanID: event.itemID, SpanType: event.itemType, Closing: true,
-		}); err != nil {
+		}); agent.OutputFailed(err) {
 			slog.Error("codex persist collabAgentToolCall/completed", "agent_id", agentID, "error", err)
 		}
 		if collab != nil {
@@ -686,13 +687,13 @@ func (a *Agent) handleCodexItemCompletedForSink(
 		if matches {
 			providerkit.EndCompaction(sink)
 		}
-		if _, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: event.raw}); err != nil {
+		if _, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: event.raw}); agent.OutputFailed(err) {
 			slog.Error("codex persist contextCompaction/completed", "agent_id", agentID, "error", err)
 		}
 	default:
 		if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: event.params}, agent.SpanInfo{
 			SpanID: event.itemID, SpanType: event.itemType,
-		}); err != nil {
+		}); agent.OutputFailed(err) {
 			slog.Error("codex persist unknown item", "agent_id", agentID, "type", event.itemType, "error", err)
 		}
 	}
@@ -813,7 +814,7 @@ func (a *Agent) handleTurnCompleted(params json.RawMessage) {
 		}
 	}
 	persistErr := a.sink.PersistTurnEnd(agent.WithToolUseCount(content, numToolUses), agent.SpanInfo{})
-	if persistErr != nil {
+	if agent.OutputFailed(persistErr) {
 		slog.Error("codex persist turn/completed", "agent_id", a.AgentID(), "error", persistErr)
 	}
 	a.recordCodexReplyEnd(notif.ThreadID, turnID, content.InputTurnOutcome != leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED && agent.OutputRetained(persistErr))
@@ -886,7 +887,7 @@ func (a *Agent) handleChildTurnCompleted(threadID string, params json.RawMessage
 			Report:   agent.SubagentReport{Label: label, Text: report},
 		})
 	}
-	if err := route.childSink.PersistTurnEnd(agent.MessageContent{Original: params, Completion: completion}, agent.SpanInfo{}); err != nil {
+	if err := route.childSink.PersistTurnEnd(agent.MessageContent{Original: params, Completion: completion}, agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Warn("codex persist child turn/completed", "agent_id", a.AgentID(), "thread", threadID, "error", err)
 	}
 	if completion == agent.MessageCompletionInterrupted {
@@ -962,7 +963,7 @@ func (a *Agent) flushAllCodexGeneration(completion agent.MessageCompletion) {
 }
 
 func (a *Agent) persistCodexGeneration(buffer *providerkit.GenerationBuffer, sink providerkit.GenerationServices, completion agent.MessageCompletion) {
-	if err := providerkit.FlushGeneration(buffer, sink, completion, a.IsDiscardingOutput()); err != nil {
+	if err := providerkit.FlushGeneration(buffer, sink, completion, a.IsDiscardingOutput()); agent.OutputFailed(err) {
 		slog.Error("persist codex generation", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -1182,7 +1183,9 @@ func (a *Agent) persistCodexNotificationForSink(sink agent.ProviderServices, age
 		_, err = sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: event.raw})
 	}
 	if err != nil {
-		slog.Error("Cannot persist the Codex thread event", "agent_id", agentID, "kind", event.kind, "error", err)
+		if agent.OutputFailed(err) {
+			slog.Error("Cannot persist the Codex thread event", "agent_id", agentID, "kind", event.kind, "error", err)
+		}
 		if !agent.OutputRetained(err) {
 			return
 		}
@@ -1383,7 +1386,7 @@ func (a *Agent) handleCodexDedupedNotice(line *providerkit.ParsedLine, key strin
 	if _, stored := a.acceptedNoticeKeys[key]; stored {
 		a.Mu.Unlock()
 		if sink, ready := a.codexReadyThreadSink(providerkit.StringField(line.Params, "threadId")); ready {
-			if err := agent.FlushPendingOutput(sink); err != nil {
+			if err := agent.FlushPendingOutput(sink); agent.OutputFailed(err) {
 				slog.Error("retry retained Codex notice", "error", err)
 			}
 		}
@@ -1470,14 +1473,47 @@ func (a *Agent) handleThreadStatusChanged(params json.RawMessage) {
 			status:     bgtask.StatusFailed,
 			completion: agent.MessageCompletionError,
 		})
-	case "notLoaded", "idle":
-		if a.codexChildRunningForStatus(notif.ThreadID, notif.Status.Type == "idle") {
-			a.completeCodexChildRun(notif.ThreadID, codexChildTransition{
-				status:     bgtask.StatusEndedWithUnknownOutcome,
-				completion: agent.MessageCompletionComplete,
-			})
+	case "notLoaded":
+		if a.codexChildRunningForStatus(notif.ThreadID, false) {
+			a.completeCodexChildRun(notif.ThreadID, codexChildEndedWithoutOutcome)
 		}
+	case "idle":
+		if !a.codexChildRunningForStatus(notif.ThreadID, true) {
+			return
+		}
+		if turnID := a.childTurnID(notif.ThreadID); turnID != "" {
+			a.awaitCodexChildTurnEnd(notif.ThreadID, turnID)
+			return
+		}
+		a.completeCodexChildRun(notif.ThreadID, codexChildEndedWithoutOutcome)
 	}
+}
+
+// codexChildEndedWithoutOutcome ends a child whose turn/completed never came.
+var codexChildEndedWithoutOutcome = codexChildTransition{
+	status:     bgtask.StatusEndedWithUnknownOutcome,
+	completion: agent.MessageCompletionComplete,
+}
+
+// codexChildTurnEndGrace is how long an idle child with an open turn waits for turn/completed.
+const codexChildTurnEndGrace = 2 * time.Second
+
+// codexChildTurnEndTimerTag identifies that wait to a test clock.
+const codexChildTurnEndTimerTag = "codex-child-turn-end"
+
+// awaitCodexChildTurnEnd ends a child whose thread went idle, unless turn/completed ends its turn
+// first. Codex 0.177 sends the idle status right before turn/completed, which alone states whether
+// the turn completed or was interrupted. An interrupted child stays resumable, so an early end
+// would be wrong.
+func (a *Agent) awaitCodexChildTurnEnd(threadID, turnID string) {
+	a.Clock().AfterFunc(codexChildTurnEndGrace, func() {
+		a.outputMu.Lock()
+		defer a.outputMu.Unlock()
+		if a.IsStopped() || a.childTurnID(threadID) != turnID {
+			return
+		}
+		a.completeCodexChildRun(threadID, codexChildEndedWithoutOutcome)
+	}, codexChildTurnEndTimerTag)
 }
 
 // codexChildRunningForStatus reports whether threadID is currently running in
@@ -1620,7 +1656,7 @@ func discardCompletedCodexGeneration(buffer *providerkit.GenerationBuffer, itemT
 func persistSharedItemStarted(sink providerkit.ToolSpanServices, event codexItemEvent, agentID string) {
 	switch event.itemType {
 	case contracts.CodexItemTypeCommandExecution, contracts.CodexItemTypeFileChange, contracts.CodexItemTypeMcpToolCall, contracts.CodexItemTypeDynamicToolCall, contracts.CodexItemTypeImageGeneration, contracts.CodexItemTypeImageView:
-		if err := providerkit.OpenToolSpan(sink, agent.MessageContent{Original: event.params}, event.itemID, event.itemType, false); err != nil {
+		if err := providerkit.OpenToolSpan(sink, agent.MessageContent{Original: event.params}, event.itemID, event.itemType, false); agent.OutputFailed(err) {
 			slog.Error("codex persist item/started", "agent_id", agentID, "type", event.itemType, "error", err)
 		}
 	case contracts.CodexItemTypeReasoning:
@@ -1629,7 +1665,7 @@ func persistSharedItemStarted(sink providerkit.ToolSpanServices, event codexItem
 		}
 		if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: event.params}, agent.SpanInfo{
 			SpanID: event.itemID, SpanType: event.itemType,
-		}); err != nil {
+		}); agent.OutputFailed(err) {
 			slog.Error("codex persist reasoning/started", "agent_id", agentID, "error", err)
 		}
 	}
@@ -1678,9 +1714,8 @@ func (a *Agent) persistCompletedReasoningItem(sink providerkit.GenerationService
 		}
 	}
 	a.Mu.Unlock()
-	if persistErr != nil {
+	if agent.OutputFailed(persistErr) {
 		slog.Error("codex persist reasoning/completed", "agent_id", agentID, "error", persistErr)
-		return
 	}
 }
 

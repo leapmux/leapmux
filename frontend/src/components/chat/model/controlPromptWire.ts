@@ -1,4 +1,4 @@
-import type { ControlPayloadFault, ControlPrompt, DialogPrompt, ElicitationFieldRule, ElicitationRequest, PermissionOption, PermissionPrompt, PermissionScope, PlanChoice, PlanPermission } from './controlPrompt'
+import type { ControlPayloadFault, ControlPrompt, DialogPrompt, ElicitationFieldRule, ElicitationPicture, ElicitationRequest, PermissionOption, PermissionPrompt, PermissionScope, PlanChoice, PlanPermission } from './controlPrompt'
 import type { ControlQuestion, QuestionOption } from './question'
 import type {
   ControlPrompt as WireControlPrompt,
@@ -6,6 +6,7 @@ import type {
   DialogPrompt as WireDialogPrompt,
   ElicitationFieldCondition as WireElicitationFieldCondition,
   ElicitationFieldRule as WireElicitationFieldRule,
+  ElicitationPicture as WireElicitationPicture,
   ElicitationPrompt as WireElicitationPrompt,
   PermissionOption as WirePermissionOption,
   PermissionPrompt as WirePermissionPrompt,
@@ -22,6 +23,7 @@ import {
   PlanChoiceEffect,
   PermissionScope as WirePermissionScope,
 } from '~/generated/proto/leapmux/v1/agent_control_pb'
+import { uint8ArrayToBase64 } from '~/lib/base64'
 
 /**
  * What the composer's editor does while one request waits: its text explains a
@@ -57,6 +59,9 @@ export function controlPromptFromWire(prompt: WireControlPrompt | undefined): Co
         questions: kind.value.questions.map(questionFromWire),
         ...(kind.value.preservesSelectionNotes
           ? { preservesSelectionNotes: true }
+          : {}),
+        ...(kind.value.message
+          ? { message: kind.value.message }
           : {}),
       }
     case 'elicitation':
@@ -259,10 +264,76 @@ function fieldRuleFromWire(wire: WireElicitationFieldRule): ElicitationFieldRule
   const rule: ElicitationFieldRule = { key: wire.key }
   if (wire.hidden)
     rule.hidden = true
+  if (wire.secret)
+    rule.secret = true
+  if (wire.multiline)
+    rule.multiline = true
+  if (wire.placeholder)
+    rule.placeholder = wire.placeholder
+  const pictures = wire.pictures.flatMap(pictureFromWire)
+  if (pictures.length > 0)
+    rule.pictures = pictures
   const conditions = wire.conditions.flatMap(fieldConditionFromWire)
   if (conditions.length > 0)
     rule.conditions = conditions
   return rule
+}
+
+/** The SVG type of a picture, which a form draws in a box of its own. */
+export const ELICITATION_SVG_TYPE = 'image/svg+xml'
+
+/** The types of a picture that a form draws: the raster types and SVG. The Worker sends no other. */
+export const ELICITATION_PICTURE_TYPES: ReadonlySet<string> = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  ELICITATION_SVG_TYPE,
+])
+
+/** The most bytes of one picture that a form draws, as the Worker caps it. */
+export const ELICITATION_PICTURE_MAX_BYTES = 2 * 1024 * 1024
+
+/**
+ * One picture of a field, or none: a raster image as a `data:` URL of its bytes, and an SVG as its markup. A picture
+ * of another type, of no bytes, of more bytes than the cap, a raster picture of no size, or an SVG that is no UTF-8
+ * text states nothing, so the form never draws it. An SVG states no size: the form draws it in a box of its own.
+ */
+function pictureFromWire(wire: WireElicitationPicture): ElicitationPicture[] {
+  if (!ELICITATION_PICTURE_TYPES.has(wire.mimeType) || wire.data.length === 0 || wire.data.length > ELICITATION_PICTURE_MAX_BYTES)
+    return []
+  if (wire.mimeType === ELICITATION_SVG_TYPE) {
+    const markup = utf8Text(wire.data)
+    return markup === undefined
+      ? []
+      : [
+          { kind: 'vector', markup, alt: wire.alt },
+        ]
+  }
+  if (wire.width === 0 || wire.height === 0)
+    return []
+  return [
+    {
+      kind: 'raster',
+      src: `data:${wire.mimeType};base64,${uint8ArrayToBase64(wire.data)}`,
+      alt: wire.alt,
+      width: wire.width,
+      height: wire.height,
+    },
+  ]
+}
+
+const UTF8 = new TextDecoder('utf-8', { fatal: true })
+
+/** The UTF-8 text of `bytes`, or undefined for bytes that are no UTF-8 text. */
+function utf8Text(bytes: Uint8Array): string | undefined {
+  try {
+    return UTF8.decode(bytes)
+  }
+  catch {
+    // A fatal decoder throws only on bytes that are no UTF-8, which state no picture.
+    return undefined
+  }
 }
 
 type FieldCondition = NonNullable<ElicitationFieldRule['conditions']>[number]
@@ -297,6 +368,7 @@ const DIALOG_VARIANTS: Partial<Record<DialogVariant, DialogPrompt['variant']>> =
   [DialogVariant.CONFIRM]: 'confirm',
   [DialogVariant.INPUT]: 'input',
   [DialogVariant.EDITOR]: 'editor',
+  [DialogVariant.SECRET]: 'secret',
 }
 
 function dialogFromWire(wire: WireDialogPrompt): DialogPrompt {

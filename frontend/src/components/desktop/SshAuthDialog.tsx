@@ -1,8 +1,6 @@
 import type { Component } from 'solid-js'
 import type { SshAuthPromptEvent, SshCredentialPersistence } from '~/api/platformBridge'
 import type { PillOptions } from '~/components/common/pillOptions'
-import Eye from 'lucide-solid/icons/eye'
-import EyeOff from 'lucide-solid/icons/eye-off'
 import KeyRound from 'lucide-solid/icons/key-round'
 import Lock from 'lucide-solid/icons/lock'
 import ShieldCheck from 'lucide-solid/icons/shield-check'
@@ -14,8 +12,8 @@ import { Icon } from '~/components/common/Icon'
 import { KeyMaterialValue } from '~/components/common/KeyMaterial'
 import { PillGroup } from '~/components/common/PillGroup'
 import { isPillOptions } from '~/components/common/pillOptions'
+import { SecretInput } from '~/components/common/SecretInput'
 import { Spinner } from '~/components/common/Spinner'
-import { Tooltip } from '~/components/common/Tooltip'
 import {
   SSH_AUTH_PROMPT_KIND_HARDWARE_PIN,
   SSH_AUTH_PROMPT_KIND_KEY_PASSPHRASE,
@@ -230,48 +228,17 @@ export const SshAuthDialog: Component<SshAuthDialogProps> = (props) => {
             <label for={inputId} class={styles.fieldLabel}>
               {inputLabel()}
             </label>
-            <div class={styles.secretInputRow}>
-              <input
-                id={inputId}
-                ref={secretInputRef}
-                class={styles.secretInput}
-                type={revealed()
-                  ? 'text'
-                  : 'password'}
-                autocomplete="off"
-                spellcheck={false}
-                autocapitalize="off"
-                autocorrect="off"
-                value={secret()}
-                disabled={Boolean(props.busy)}
-                data-testid="ssh-auth-secret-input"
-                onInput={e => setSecret(e.currentTarget.value)}
-              />
-              <Tooltip
-                text={revealed()
-                  ? 'Hide value'
-                  : 'Show value'}
-                ariaLabel={revealed()
-                  ? 'Hide value'
-                  : 'Show value'}
-              >
-                <button
-                  type="button"
-                  class={styles.revealButton}
-                  disabled={Boolean(props.busy)}
-                  aria-pressed={revealed()}
-                  data-testid="ssh-auth-toggle-visibility"
-                  onClick={() => setRevealed(prev => !prev)}
-                >
-                  <Icon
-                    icon={revealed()
-                      ? EyeOff
-                      : Eye}
-                    size="sm"
-                  />
-                </button>
-              </Tooltip>
-            </div>
+            <SecretInput
+              id={inputId}
+              ref={(input) => { secretInputRef = input }}
+              ariaLabel={inputLabel()}
+              value={secret()}
+              onInput={setSecret}
+              disabled={Boolean(props.busy)}
+              revealed={revealed()}
+              onRevealedChange={setRevealed}
+              testId="ssh-auth-secret-input"
+            />
           </div>
         </Show>
 

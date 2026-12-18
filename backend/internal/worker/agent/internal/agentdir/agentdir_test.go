@@ -209,7 +209,7 @@ func TestStartRefusesSpecsThatTheLayoutCannotHold(t *testing.T) {
 		want  string
 	}{
 		{"an empty prefix", []Spec{{}}, "prefix"},
-		{"a capital letter", []Spec{{Prefix: "Cline"}}, "prefix"},
+		{"a capital letter", []Spec{{Prefix: "Hermes"}}, "prefix"},
 		{"a dash, which the name uses to part its fields", []Spec{{Prefix: "a-b"}}, "prefix"},
 		{"a long prefix", []Spec{{Prefix: strings.Repeat("a", 17)}}, "prefix"},
 		{"a socket in a subdirectory", []Spec{{Prefix: "a", SocketName: "x/y.sock"}}, "socket"},
@@ -229,7 +229,7 @@ func TestStartRefusesSpecsThatTheLayoutCannotHold(t *testing.T) {
 		})
 	}
 	require.NoError(t, ValidateSpecs([]Spec{
-		{Prefix: "cline"}, {Prefix: "amp", SocketName: "bridge.sock"}, {Prefix: "a1"},
+		{Prefix: "hermes"}, {Prefix: "rpc", SocketName: "bridge.sock"}, {Prefix: "a1"},
 		{Prefix: strings.Repeat("a", 16)},
 	}), "a prefix of 16 characters is the longest that the layout holds")
 	require.NoError(t, ValidateSpecs(nil), "a worker with no provider that keeps a directory states no spec")
@@ -619,21 +619,21 @@ func TestStillAtComparesTheOpenFileWithThePath(t *testing.T) {
 
 func TestSpecOfParsesTheNameOfADirectory(t *testing.T) {
 	t.Parallel()
-	d := &Dirs{specs: map[string]Spec{"cline": {Prefix: "cline"}}}
+	d := &Dirs{specs: map[string]Spec{"hermes": {Prefix: "hermes"}}}
 	root := t.TempDir()
 	for _, tc := range []struct {
 		name string
 		want bool
 	}{
-		{"cline-123-456", true},
-		{"cline-1-0", true},
-		{"cline-123", false},
-		{"cline--456", false},
-		{"cline-12a-456", false},
-		{"cline-123-45x", false},
-		{"amp-123-456", false},
-		{"cline", false},
-		{"clinex-1-2", false},
+		{"hermes-123-456", true},
+		{"hermes-1-0", true},
+		{"hermes-123", false},
+		{"hermes--456", false},
+		{"hermes-12a-456", false},
+		{"hermes-123-45x", false},
+		{"rpc-123-456", false},
+		{"hermes", false},
+		{"hermesx-1-2", false},
 	} {
 		require.NoError(t, os.Mkdir(filepath.Join(root, tc.name), 0o700))
 		entries, err := os.ReadDir(root)

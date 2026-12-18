@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { createTestDirectory } from './helpers/runDirectory'
-import { expectDecodedImageInBubble, expectMcpToolImage, expectToolRowImage, expectToolRowWithoutImage, imageInBubble, imagesForToolCall, isNamedToolResultFinished, mcpResultImage, toolResultImageForName, writeToolImage } from './helpers/toolImages'
+import { expectMcpToolImage, expectToolRowImage, expectToolRowWithoutImage, imagesForToolCall, isNamedToolResultFinished, mcpResultImage, toolResultImageForName, writeToolImage } from './helpers/toolImages'
 import { toolRows } from './helpers/ui'
 
 type ToolLayout = 'mcp' | 'merged' | 'split'
@@ -372,49 +372,23 @@ test.describe('tool image result locators', () => {
     }
   })
 
-  test('does not accept another picture for a Goose result that names the file', async ({ page }) => {
-    const directory = createTestDirectory('goose-image-scope-')
-    const name = writeToolImage(directory, 'goose-scope')
-    const image = readFileSync(join(directory, name)).toString('base64')
-    await setToolImageContent(page, `
-      <div data-testid="chat-container"><main data-chat-scroll-container="true">
-        <div data-testid="message-bubble" data-tool-call-id="other-call" data-tool-row-role="result" data-message-seq="1"><button aria-label="Open image"><img alt="Other picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
-        <div data-testid="message-bubble" data-tool-call-id="goose-call" data-tool-row-role="result" data-message-seq="2"><span>Loaded image from ${name}</span></div>
-      </main></div>
-    `)
-    const namedResult = page.locator('[data-testid="message-bubble"]:visible')
-      .filter({ hasText: 'Loaded image from' })
-      .filter({ hasText: name })
-    await expect(namedResult.first()).toBeVisible()
-    expect(await imageInBubble(namedResult.first()).count()).toBe(0)
-    await page.evaluate((data) => {
-      const result = document.querySelector('[data-tool-call-id="goose-call"]')
-      if (!result)
-        throw new Error('the synthetic Goose result is absent')
-      result.insertAdjacentHTML('beforeend', `<button aria-label="Open image"><img alt="Goose result picture" width="10" height="10" src="data:image/png;base64,${data}"></button>`)
-    }, image)
-
-    expect(await imageInBubble(namedResult.first()).count()).toBe(1)
-    await expectDecodedImageInBubble(namedResult.first())
-  })
-
-  test('does not accept another picture for a Cursor GenerateImage result', async ({ page }) => {
-    const directory = createTestDirectory('cursor-image-scope-')
-    const name = writeToolImage(directory, 'cursor-scope')
+  test('does not accept another picture for an image request that draws no file name', async ({ page }) => {
+    const directory = createTestDirectory('generated-image-scope-')
+    const name = writeToolImage(directory, 'generated-scope')
     const image = readFileSync(join(directory, name)).toString('base64')
     await setToolImageContent(page, `
       <div data-testid="chat-container"><main data-chat-scroll-container="true">
         <div data-testid="message-bubble" data-tool-call-id="other-call" data-tool-row-role="result" data-message-seq="1"><button aria-label="Open image"><img alt="A teal square" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
-        <div data-testid="message-bubble" data-tool-call-id="cursor-call" data-tool-row-role="request" data-message-seq="2"><div data-tool-message>A teal square</div></div>
-        <div data-testid="message-bubble" data-tool-call-id="cursor-call" data-tool-row-role="result" data-message-seq="3"><span>Image request finished without a picture: ${name}</span></div>
+        <div data-testid="message-bubble" data-tool-call-id="generated-call" data-tool-row-role="request" data-message-seq="2"><div data-tool-message>A teal square</div></div>
+        <div data-testid="message-bubble" data-tool-call-id="generated-call" data-tool-row-role="result" data-message-seq="3"><span>Image request finished without a picture: ${name}</span></div>
       </main></div>
     `)
     await expect(toolRows(page).filter({ hasText: 'A teal square' }).first()).toBeVisible()
     expect(await (await toolResultImageForName(page, 'A teal square')).count()).toBe(0)
     await page.evaluate((data) => {
-      const result = document.querySelector('[data-tool-call-id="cursor-call"][data-tool-row-role="result"]')
+      const result = document.querySelector('[data-tool-call-id="generated-call"][data-tool-row-role="result"]')
       if (!result)
-        throw new Error('the synthetic Cursor result is absent')
+        throw new Error('the synthetic image result is absent')
       result.insertAdjacentHTML('beforeend', `<button aria-label="Open image"><img alt="A teal square" width="10" height="10" src="data:image/png;base64,${data}"></button>`)
     }, image)
 

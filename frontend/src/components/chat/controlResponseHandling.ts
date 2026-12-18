@@ -138,11 +138,11 @@ export function useControlResponseHandling(
   //
   // Keyed, because the panel serves one agent after another (`agentId` moves on
   // a tab switch), and one agent's mode is not a value of another provider's
-  // axis: Claude's `acceptEdits` is not a Cline mode. An agent with no entry --
+  // axis: Claude's `acceptEdits` is not a Grok mode. An agent with no entry --
   // one that loaded already in plan mode -- returns to its OWN provider's
   // default, read when the toggle runs. A default read when the panel mounted
   // was the literal 'default': a reload mounts the panel before the agent
-  // hydrates, so no provider was known yet, and Cline then received a mode that
+  // hydrates, so no provider was known yet, and Grok then received a mode that
   // it does not have.
   const previousNonPlanModes = new Map<string, string>()
   createEffect(() => {
@@ -360,6 +360,7 @@ export function useControlResponseHandling(
         answerState.setCurrentPage(0)
         answerState.setSwitches({})
         answerState.setChoices({})
+        answerState.setSecrets({})
       }
       if (!request || !props.agentId) {
         restoringFor = null

@@ -1,5 +1,5 @@
 {
-  "_readme": "Muse Code owns the Muse Session Protocol (MSP) vocabulary below. The Worker and browser read these shared native values. Commands and item kinds that only Go uses stay in the Muse package. Tool names that only the browser uses stay in the Muse plugin. LeapMux marks native view frames that it retains as diagnostic evidence after projection fails. That marker keeps the native bytes available without rendering an unproved conversation row. The parentInput table supplies native causal vocabulary shared by the worker proof and browser extraction of a delivered parent instruction.",
+  "_readme": "Muse Code owns the Muse Session Protocol (MSP) vocabulary below. The Worker and browser read these shared native values. Commands and item kinds that only Go uses stay in the Muse package. Tool names that only the browser uses stay in the Muse plugin. LeapMux marks native view frames that it retains as diagnostic evidence after projection fails. That marker keeps the native bytes available without rendering an unproved conversation row. LeapMux also marks each verdict of the review model of the :auto-review profile that it writes as a transcript row, with the subject of the review that the verdict frame omits. The parentInput table supplies native causal vocabulary shared by the worker proof and browser extraction of a delivered parent instruction.",
   "methods": {
     "ItemStarted": "item/started",
     "ItemUpdated": "item/updated",
@@ -96,7 +96,8 @@
   "supplementFields": {
     "NativeRecords": "nativeRecords",
     "Unavailable": "nativeResultUnavailable",
-    "ViewProjectionUnavailable": "nativeViewProjectionUnavailable"
+    "ViewProjectionUnavailable": "nativeViewProjectionUnavailable",
+    "Review": "nativeReview"
   },
   "streamKinds": {
     "Session": "session"
@@ -124,7 +125,7 @@
         {
           "value": "Agent",
           "label": "Trust for this agent",
-          "description": "Load this workspace's project configuration for this agent"
+          "description": "Load this workspace's project configuration and start MCP servers for this agent"
         }
       ]
     }

@@ -1,6 +1,7 @@
 import type { ArtifactRevisionCandidate } from './artifactDiscovery'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import {
@@ -51,6 +52,50 @@ function makeSummary(opts: {
 }
 
 describe('ArtifactRevisionPicker', () => {
+  it('keeps the menu open when a transcript update republishes the same candidate', async () => {
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+      artifacts: [
+        makeSummary({
+          artifactId: 'original',
+          revisionId: 'v1',
+          title: 'Report',
+          kind: ArtifactKind.MARKDOWN,
+          messageId: 'message',
+        }),
+      ],
+    }))
+    const [promotion, publish] = createSignal({
+      workerId: 'worker',
+      candidate: {
+        kind: ArtifactKind.MARKDOWN,
+        messageId: 'candidate',
+        title: 'Report',
+        seq: 2n,
+        resolve: async () => undefined,
+      },
+    })
+    render(() => (
+      <ArtifactRevisionPicker
+        target={{ kind: 'pending', candidate: promotion().candidate }}
+        workerId={promotion().workerId}
+        workspaceId="workspace"
+        close={vi.fn()}
+        saved={vi.fn()}
+      />
+    ))
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
+    const option = await screen.findByRole('menuitemradio', { name: /Report v1/ })
+    publish(current => ({
+      ...current,
+      candidate: { ...current.candidate },
+    }))
+    expect(option).toBeVisible()
+    expect(list).toHaveBeenCalledOnce()
+    publish(current => ({ ...current, workerId: 'another-worker' }))
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(option).not.toBeInTheDocument()
+  })
+
   it('loads bases from ListArtifacts with pagination, filtering, and library addressing', async () => {
     const listSpy = vi.spyOn(workerArtifact, 'listArtifacts')
       .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {

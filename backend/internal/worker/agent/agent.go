@@ -423,7 +423,7 @@ type SpanServices interface {
 	// CloseSpan frees a span's column. The recorded span type SURVIVES it (only
 	// ResetSpans clears types), because a provider's closing message reads that
 	// type back through GetSpanType. A provider that states a spawn only AFTER
-	// its tool call started (Kilo's first in-progress tool_call_update, Claude's
+	// its tool call started (Claude's
 	// task_started for a Workflow run) calls this to give back the span it
 	// already opened, while the call itself keeps running.
 	CloseSpan(spanID string)
@@ -1375,7 +1375,7 @@ var (
 	ErrContextClearUnsupported = errors.New("agent provider does not support native context clearing")
 	ErrContextClearCancelled   = errors.New("the agent provider cancelled context clearing")
 	ErrCompactionUnsupported   = errors.New("agent provider does not support native context compaction")
-	ErrSteeringUnsupported     = errors.New("agent provider does not support steering")
+	ErrSteeringUnsupported     = errors.New("the agent cannot take this steer")
 	ErrNoActiveTurn            = errors.New("agent has no active turn to steer")
 	ErrDeliveryUncertain       = errors.New("agent input delivery is uncertain")
 

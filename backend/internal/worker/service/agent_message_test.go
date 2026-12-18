@@ -133,12 +133,12 @@ func TestEnqueueAgentInputStampsTheSenderThatASiblingWorkerRelayed(t *testing.T)
 	svc, d := setupInputQueueRPCService(t)
 	pauseQueue(t, svc)
 
-	item := enqueuedItem(t, enqueueAs(t, d, relayedCaller("agent-on-A", leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI),
+	item := enqueuedItem(t, enqueueAs(t, d, relayedCaller("agent-on-A", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD),
 		"relayed", leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "Look at the fix-auth branch"))
 	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE, item.GetKind())
 	assert.Equal(t, "agent-on-A", item.GetSender().GetTabId())
-	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI, item.GetSender().GetProvider())
-	assert.Equal(t, &inputqueue.AgentSender{TabID: "agent-on-A", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI},
+	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD, item.GetSender().GetProvider())
+	assert.Equal(t, &inputqueue.AgentSender{TabID: "agent-on-A", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD},
 		storedSender(t, svc, "relayed"))
 }
 

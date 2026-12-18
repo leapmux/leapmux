@@ -12,7 +12,7 @@ Fixes for coding-agent providers, mid-session restarts, terminal shells, and run
 ### Agent provider missing from picker
 
 **Symptom**
-The **Agent Provider** selector shows **"No agents available"**, or an installed CLI (such as Claude Code, Codex, or Cursor) is missing.
+The **Agent Provider** selector shows **"No agents available"**, or an installed CLI (such as Claude Code, Codex, or OpenCode) is missing.
 
 **Cause**
 The selected Worker's shell must find the provider executable on `PATH` or through a profile alias or function. Discovery runs from a neutral directory so results apply across the whole Worker; relative `PATH` entries work only inside one checkout.
@@ -65,24 +65,13 @@ The agent subprocess could not launch, failed authentication, used an invalid wo
   - Standalone Worker: set `agent_startup_timeout: 10m` in `worker.yaml` and run `leapmux daemon worker restart`, or run `leapmux daemon worker restart --agent-startup-timeout 10m`.
   - Embedded Worker (`solo` / `dev`): run `leapmux admin settings set timeouts '{"agent_startup_seconds":600}'`. See [Configuration Reference](/docs/admin/configuration-reference/).
 
-### Cline agent fails to start
-
-**Symptom**
-A Cline agent fails to start and reports that Cline's `providers.json` does not match Cline's expected format.
-
-**Cause**
-Cline silently ignores a malformed `providers.json` and falls back to a built-in provider endpoint you did not choose, so LeapMux refuses to launch it.
-
-**Fix**
-Run `cline auth` on the Worker host to regenerate `providers.json`, then reopen the agent.
-
 ### Setting change restarts the agent
 
 **Symptom**
 Changing model, effort, or permission mode from a composer chip or the **[+]** menu restarts the agent subprocess.
 
 **Cause**
-Most settings apply **live**, while settings that map to process launch flags require restarting the provider subprocess. Which settings require a restart depends on the provider — for example, Claude Code restarts to switch to the account's default model, and providers such as Reasonix fix their model or mode at launch. A switch to a model that does not offer the current effort clears the effort without a restart, and the provider's configuration then decides the level.
+Most settings apply **live**, while settings that map to process launch flags require restarting the provider subprocess. Which settings require a restart depends on the provider — for example, Claude Code restarts to switch to the account's default model. A switch to a model that does not offer the current effort clears the effort without a restart, and the provider's configuration then decides the level.
 
 **Fix**
 Wait for the agent to finish restarting and reattaching to its session. If the restart fails, follow [Agent fails to start](#agent-fails-to-start).

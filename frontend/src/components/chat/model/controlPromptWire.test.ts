@@ -13,7 +13,7 @@ import {
   PermissionScope,
   PlanChoiceEffect,
 } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { controlEditorRoleFromWire, controlPayloadFaultFromWire, controlPromptFromWire } from './controlPromptWire'
+import { controlEditorRoleFromWire, controlPayloadFaultFromWire, controlPromptFromWire, ELICITATION_PICTURE_MAX_BYTES } from './controlPromptWire'
 
 /** The kind of a prompt, as `create` takes it. */
 type PromptKind = NonNullable<Exclude<MessageInitShape<typeof ControlPromptSchema>, WireControlPrompt>['kind']>
@@ -174,6 +174,7 @@ describe('controlPromptFromWire', () => {
       case: 'question',
       value: {
         preservesSelectionNotes: true,
+        message: 'Set up the service.',
         questions: [
           {
             id: 'q1',
@@ -196,6 +197,7 @@ describe('controlPromptFromWire', () => {
     expect(read).toEqual({
       kind: 'question',
       preservesSelectionNotes: true,
+      message: 'Set up the service.',
       questions: [
         {
           id: 'q1',
@@ -245,6 +247,102 @@ describe('controlPromptFromWire', () => {
     })[0]?.initialSelections).toEqual(['A'])
   })
 
+  // A raster picture reaches the form as a data URL of its bytes, and an SVG as its markup, which the form colours
+  // in the theme. A picture of another type, of no bytes, of more bytes than the cap, a raster picture of no size, or
+  // an SVG that is no UTF-8 text states nothing. An SVG states no size: the form draws it in a box.
+  it('reads the pictures of a field: raster data URLs and SVG markup alone', () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4E, 0x47])
+    const read = controlPromptFromWire(prompt({
+      case: 'elicitation',
+      value: {
+        mode: 'form',
+        message: '',
+        schemaJson: '{"type":"object","properties":{"card1":{"type":"boolean"}}}',
+        fieldRules: [
+          {
+            key: 'card1',
+            pictures: [
+              {
+                mimeType: 'image/png',
+                data: png,
+                alt: 'Logo',
+                width: 3,
+                height: 2,
+              },
+              {
+                mimeType: 'image/svg+xml',
+                data: new TextEncoder().encode('<svg>Café</svg>'),
+                alt: 'Vector',
+                width: 0,
+                height: 0,
+              },
+              {
+                mimeType: 'image/svg+xml',
+                data: new Uint8Array([0x3C, 0xFF]),
+                alt: 'No text',
+                width: 0,
+                height: 0,
+              },
+              {
+                mimeType: 'image/png',
+                data: new Uint8Array(),
+                alt: 'Empty',
+                width: 1,
+                height: 1,
+              },
+              {
+                mimeType: 'image/gif',
+                data: new Uint8Array(ELICITATION_PICTURE_MAX_BYTES + 1),
+                alt: 'Huge',
+                width: 1,
+                height: 1,
+              },
+              {
+                mimeType: 'image/webp',
+                data: new Uint8Array([0x52]),
+                alt: 'No size',
+                width: 0,
+                height: 1,
+              },
+            ],
+          },
+          {
+            key: 'card2',
+            pictures: [
+              {
+                mimeType: 'text/html',
+                data: new Uint8Array([0x3C]),
+                alt: 'Page',
+                width: 1,
+                height: 1,
+              },
+            ],
+          },
+        ],
+      },
+    }))
+    expect(read.kind === 'elicitation' && read.elicitation.fieldRules).toEqual([
+      {
+        key: 'card1',
+        pictures: [
+          {
+            kind: 'raster',
+            src: 'data:image/png;base64,iVBORw==',
+            alt: 'Logo',
+            width: 3,
+            height: 2,
+          },
+          {
+            kind: 'vector',
+            markup: '<svg>Café</svg>',
+            alt: 'Vector',
+          },
+        ],
+      },
+      { key: 'card2' },
+    ])
+  })
+
   it('reads the field rules of a form, and drops a condition that states nothing', () => {
     const read = controlPromptFromWire(prompt({
       case: 'elicitation',
@@ -254,6 +352,8 @@ describe('controlPromptFromWire', () => {
         schemaJson: '{"type":"object","properties":{"env":{"type":"string"}}}',
         fieldRules: [
           { key: 'token', hidden: true },
+          { key: 'password', secret: true },
+          { key: 'notes', multiline: true, placeholder: 'Write here' },
           {
             key: 'region',
             conditions: [
@@ -283,6 +383,8 @@ describe('controlPromptFromWire', () => {
         },
         fieldRules: [
           { key: 'token', hidden: true },
+          { key: 'password', secret: true },
+          { key: 'notes', multiline: true, placeholder: 'Write here' },
           {
             key: 'region',
             conditions: [
@@ -340,6 +442,14 @@ describe('controlPromptFromWire', () => {
       .toEqual({
         kind: 'dialog',
         dialog: { title: 'Name', variant: 'input', placeholder: 'main' },
+      })
+    expect(controlPromptFromWire(prompt({
+      case: 'dialog',
+      value: { title: 'Sudo password', variant: DialogVariant.SECRET, message: 'Hermes runs a command with sudo.' },
+    })))
+      .toEqual({
+        kind: 'dialog',
+        dialog: { title: 'Sudo password', variant: 'secret', message: 'Hermes runs a command with sudo.' },
       })
   })
 })

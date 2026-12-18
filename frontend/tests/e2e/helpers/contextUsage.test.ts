@@ -172,7 +172,7 @@ describe('usageMarkers', () => {
 
 describe('parseContextRow', () => {
   it('reads the counts that formatTokenCount wrote for the total and the window', () => {
-    expect(parseContextRow('AgentCodewhaleSession IDthr_63b7d4cbContext12.2k / 1.0M (1%)')).toEqual({ tokens: 12_200, window: 1_000_000 })
+    expect(parseContextRow('AgentOpenCodeSession IDthr_63b7d4cbContext12.2k / 1.0M (1%)')).toEqual({ tokens: 12_200, window: 1_000_000 })
   })
 
   it('reads a count below one thousand without a unit', () => {
@@ -211,7 +211,7 @@ describe('parseContextRow', () => {
 
   it('returns undefined for a card with no Context row', () => {
     expect(parseContextRow('')).toBeUndefined()
-    expect(parseContextRow('AgentCodewhaleSession IDthr_63b7d4cb')).toBeUndefined()
+    expect(parseContextRow('AgentOpenCodeSession IDthr_63b7d4cb')).toBeUndefined()
   })
 
   it('returns undefined for the percentage-only form of the row', () => {

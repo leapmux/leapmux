@@ -109,7 +109,12 @@ func (e openCodeEvent) decodeData(out any) error {
 	return nil
 }
 
+// observe applies one text event, and flushes the ended text at each content
+// boundary. A held flush does not stop the event: it reports the held write
+// with its result, and an event that it does not take goes on to the next
+// observer.
 func (s *openCodeTextStreams) observe(event openCodeEvent) (bool, error) {
+	var retained openCodeRetainedOutput
 	switch event.Type {
 	case contracts.OpenCodeNativeEventStepEnded, "session.retry.scheduled":
 		var data struct {
@@ -123,11 +128,11 @@ func (s *openCodeTextStreams) observe(event openCodeEvent) (bool, error) {
 		}
 		if event.Type == "session.retry.scheduled" {
 			s.discardMessage(data.MessageID)
-		} else if err := s.flushEnded(data.MessageID); err != nil {
+		} else if err := retained.failure(s.flushEnded(data.MessageID)); err != nil {
 			return true, err
 		}
 		// Usage and retry notifications still pass through the session dispatcher.
-		return false, nil
+		return false, retained.first
 	case "session.inbox.delivered":
 		var data struct {
 			ID string `json:"inboxID"`
@@ -138,10 +143,10 @@ func (s *openCodeTextStreams) observe(event openCodeEvent) (bool, error) {
 		if data.ID == "" || event.sessionID != s.sessionID {
 			return true, errors.New("the OpenCode input delivery has no matching input owner")
 		}
-		if err := s.flushEnded(""); err != nil {
+		if err := retained.failure(s.flushEnded("")); err != nil {
 			return true, err
 		}
-		return false, nil
+		return false, retained.first
 	case contracts.OpenCodeNativeEventToolInputStarted:
 		if event.sessionID != s.sessionID {
 			return true, errors.New("the OpenCode content boundary belongs to another session")
@@ -157,7 +162,7 @@ func (s *openCodeTextStreams) observe(event openCodeEvent) (bool, error) {
 		if data.MessageID == "" || data.ID == "" || data.Name == "" {
 			return true, errors.New("the OpenCode tool boundary has no message, call ID, or name")
 		}
-		if err := s.flushEnded(""); err != nil {
+		if err := retained.failure(s.flushEnded("")); err != nil {
 			return true, err
 		}
 	}
@@ -168,7 +173,7 @@ func (s *openCodeTextStreams) observe(event openCodeEvent) (bool, error) {
 		prefix = "session.reasoning."
 	}
 	if !strings.HasPrefix(event.Type, prefix) {
-		return false, nil
+		return false, retained.first
 	}
 	if event.sessionID != s.sessionID {
 		return true, errors.New("OpenCode text belongs to another session")
@@ -193,7 +198,7 @@ func (s *openCodeTextStreams) observe(event openCodeEvent) (bool, error) {
 		return true, errors.New("OpenCode text event has no text value")
 	}
 	if operation == "started" && data.MessageID != "" && *data.Ordinal >= 0 {
-		if err := s.flushEnded(""); err != nil {
+		if err := retained.failure(s.flushEnded("")); err != nil {
 			return true, err
 		}
 	}
@@ -202,7 +207,10 @@ func (s *openCodeTextStreams) observe(event openCodeEvent) (bool, error) {
 		return true, err
 	}
 	if segment.finished {
-		return true, segment.buffer.OutputQueue().Flush()
+		if err := retained.failure(segment.buffer.OutputQueue().Flush()); err != nil {
+			return true, err
+		}
+		return true, retained.first
 	}
 	switch operation {
 	case "delta":
@@ -212,7 +220,7 @@ func (s *openCodeTextStreams) observe(event openCodeEvent) (bool, error) {
 		// Cancellation and failed attempts flush native fragments before their step settles.
 		segment.ended = true
 	}
-	return true, nil
+	return true, retained.first
 }
 
 // observeInbox resolves only IDs this runtime submitted. A delivered steer is
@@ -294,6 +302,9 @@ func (s *openCodeSessionRuntime) resolveSteer(inputID string, outcome agent.Stee
 	return true, nil
 }
 
+// observe applies one tool event. A held write does not stop the event: the
+// metadata and the result of the tool still follow it, and the result reports
+// the first held write.
 func (s *openCodeToolStreams) observe(event openCodeEvent) (bool, error) {
 	if !strings.HasPrefix(event.Type, "session.tool.") {
 		return false, nil
@@ -369,6 +380,7 @@ func (s *openCodeToolStreams) observe(event openCodeEvent) (bool, error) {
 		return true, errors.New("OpenCode changed the name of an existing tool call")
 	}
 	tool.latest = event.Raw
+	var retained openCodeRetainedOutput
 	switch event.Type {
 	case contracts.OpenCodeNativeEventToolInputStarted:
 		tool.name, tool.nameKnown, tool.start = *data.Name, true, event.Raw
@@ -377,12 +389,12 @@ func (s *openCodeToolStreams) observe(event openCodeEvent) (bool, error) {
 	case "session.tool.input.ended":
 	case contracts.OpenCodeNativeEventToolCalled:
 		tool.input, tool.called = data.Input, event.Raw
-		if err := s.open(tool, event.Raw); err != nil {
+		if err := retained.failure(s.open(tool, event.Raw)); err != nil {
 			return true, err
 		}
 	case contracts.OpenCodeNativeEventToolProgress:
 		tool.progress = event.Raw
-		if err := s.enrichOpening(tool); err != nil {
+		if err := retained.failure(s.enrichOpening(tool)); err != nil {
 			return true, err
 		}
 	case contracts.OpenCodeNativeEventToolSuccess, contracts.OpenCodeNativeEventToolFailed:
@@ -391,18 +403,23 @@ func (s *openCodeToolStreams) observe(event openCodeEvent) (bool, error) {
 			completion = agent.MessageCompletionError
 		}
 		if s.metadata != nil && len(data.Metadata) > 0 && string(data.Metadata) != "null" {
-			if err := s.metadata(tool, data.Metadata); err != nil {
+			if err := retained.failure(s.metadata(tool, data.Metadata)); err != nil {
 				return true, err
 			}
 		}
-		return true, s.closeTool(tool, event.Raw, completion)
+		if err := retained.failure(s.closeTool(tool, event.Raw, completion)); err != nil {
+			return true, err
+		}
+		return true, retained.first
 	default:
 		return true, fmt.Errorf("unsupported OpenCode tool event %q", event.Type)
 	}
 	if s.metadata != nil && len(data.Metadata) > 0 && string(data.Metadata) != "null" {
-		return true, s.metadata(tool, data.Metadata)
+		if err := retained.failure(s.metadata(tool, data.Metadata)); err != nil {
+			return true, err
+		}
 	}
-	return true, nil
+	return true, retained.first
 }
 
 func validateOpenCodeToolObject(raw json.RawMessage, field string) error {

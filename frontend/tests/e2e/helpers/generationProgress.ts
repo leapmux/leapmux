@@ -266,7 +266,9 @@ export async function exerciseTokenProgress(context: ManagedNativeScenarioContex
         await context.modelScript.releaseGateIfHeld(gate)
     })
     const marker = `NATIVEPROGRESSTEXT${suffix}`
-    const text = `${marker} records the actual streamed answer. `.repeat(8)
+    // Each sentence differs from the others. Grok Build 2.0 checks every answer for a loop, and it asks the model
+    // again, outside the script, for a line that repeats one span three times or more.
+    const text = Array.from({ length: 8 }, (_, index) => `${marker} records part ${index + 1} of the actual streamed answer.`).join(' ')
     const step = options.step ?? nativeTextStep(context, text)
     const start = await context.modelScript.queue({
       ...step,

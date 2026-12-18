@@ -337,20 +337,9 @@ export function fileEditDiffFromOldNew(path: string, oldStr: string, newStr: str
 /**
  * Build a diff from a UNIFIED PATCH, or null when the text does not parse as one.
  *
- * Three call sites parse a patch here and then build the same source from its hunks:
- *
- *   - {@link fileEditDiffsFromChanges} below, for the `patch` of ONE file entry. Codex's
- *     `fileChange` items and the OpenCode family's `metadata.files` both arrive there.
- *   - OpenCode's `patch` ARGUMENT, which states the change the call asked for. Kilo
- *     registers the same extractor, so its tools reach this too.
- *   - OpenCode's `metadata.diff`, which states the change that landed.
- *
  * Returning null lets each of them fall back to its own plain-text branch.
  *
- * Two readers of a patch do NOT come here. Reasonix's `delete_range` and
- * `delete_symbol` answer a unified diff and call `parseUnifiedDiffCached` and
- * {@link fileEditDiffFromHunks} themselves; its edit RECEIPTS are another format, which
- * `reasonixEditReceipt` reads into two sides. And the `*** Begin Patch` envelope is not
+ * One reader of a patch does NOT come here. The `*** Begin Patch` envelope is not
  * a unified diff at all: `model/applyPatch.ts` reads it, for Copilot and ZCode both.
  */
 export function fileEditDiffFromUnifiedPatch(path: string, patch: string): FileEditDiff | null {
@@ -388,8 +377,8 @@ export function fileEditDiffFromWholeFile(path: string, content: string, operati
 /**
  * One file inside a multi-file change, in the shape every provider normalizes to.
  *
- * Codex sends `changes[]`, OpenCode and Kilo send `metadata.files[]`, and Copilot
- * sends structured `actions[]`. The three carry the same facts under three sets of
+ * Codex sends `changes[]`, OpenCode sends `metadata.files[]`, and Copilot
+ * sends structured `actions[]`. These formats carry the same facts under three sets of
  * field names, so each provider renames its own fields into this and the walk below
  * is shared.
  */

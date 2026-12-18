@@ -1,5 +1,5 @@
 {
-  "_readme": "Attachment kinds and media types shared by browser and worker. The generated kind is the classification vocabulary in both languages. audioMimeTypes is a MIME vocabulary, not a provider allowlist. Provider policies select their own formats. Providers with a finite shared allowlist store that membership in their protocol contract. Image and document tables identify formats that both classifiers support. Filename inference and provider policies import these values directly.",
+  "_readme": "Attachment kinds and media types shared by browser and worker. The generated kind is the classification vocabulary in both languages. audioMimeTypes is a MIME vocabulary, not a provider allowlist. Provider policies select their own formats. Providers with a finite shared allowlist store that membership in their protocol contract. Image and document tables identify formats that both classifiers support. videoMimeTypes is a MIME vocabulary of video files, which both classifiers read as binary files; a provider policy selects the formats that its model input carries. Filename inference and provider policies import these values directly.",
   "kinds": {
     "Text": "text",
     "Image": "image",
@@ -20,7 +20,6 @@
     "Webm": "audio/webm",
     "Ogg": "audio/ogg",
     "Flac": "audio/flac",
-    "XFlac": "audio/x-flac",
     "Aac": "audio/aac"
   },
   "imageMimeTypes": {
@@ -28,6 +27,16 @@
     "Jpeg": "image/jpeg",
     "Gif": "image/gif",
     "Webp": "image/webp"
+  },
+  "videoMimeTypes": {
+    "Mp4": "video/mp4",
+    "Mpeg": "video/mpeg",
+    "Quicktime": "video/quicktime",
+    "XMsvideo": "video/x-msvideo",
+    "XFlv": "video/x-flv",
+    "Webm": "video/webm",
+    "XMsWmv": "video/x-ms-wmv",
+    "ThreeGpp": "video/3gpp"
   },
   "documentMimeTypes": {
     "Pdf": "application/pdf",

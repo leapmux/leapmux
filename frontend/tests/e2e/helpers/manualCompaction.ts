@@ -70,6 +70,11 @@ export interface NativeCompactionOptions extends NativeCompactionHold {
    * history size with the summary needs this, because the mock reports one token by default.
    */
   reportedInputTokens?: number
+  /**
+   * Text that the answer of the last seed turn adds. A client that keeps a tail of the conversation beside its summary
+   * needs this: the text fills the tail, so the old context stays outside it.
+   */
+  lastAnswerFiller?: string
 }
 
 function validateCompactionHold(options: NativeCompactionHold): void {
@@ -105,9 +110,16 @@ export interface NativeCompactionResult {
 }
 
 /** Seed the three conversation turns before the native compaction request. Each turn counts from its own queue index. */
-export async function seedManualCompactionConversation(context: NativeScenarioContext, reportedInputTokens?: number): Promise<void> {
+export async function seedManualCompactionConversation(
+  context: NativeScenarioContext,
+  { reportedInputTokens, lastAnswerFiller }: Pick<NativeCompactionOptions, 'reportedInputTokens' | 'lastAnswerFiller'> = {},
+): Promise<void> {
   const { page, modelScript } = context
-  for (const [index, { prompt, answer }] of COMPACTION_SEED_TURNS.entries()) {
+  for (const [index, turn] of COMPACTION_SEED_TURNS.entries()) {
+    const { prompt } = turn
+    const answer = lastAnswerFiller !== undefined && index === COMPACTION_SEED_TURNS.length - 1
+      ? `${turn.answer}\n\n${lastAnswerFiller}`
+      : turn.answer
     const stepIndex = await modelScript.queue({
       ...nativeTextStep(context, answer),
       ...(reportedInputTokens !== undefined
@@ -182,7 +194,7 @@ export async function exerciseNativeCompaction(context: NativeScenarioContext, o
       : {}),
     ...hold,
   }
-  await seedManualCompactionConversation(context, options.reportedInputTokens)
+  await seedManualCompactionConversation(context, options)
   const route = options.summary
   const ruleName = `native-compaction-summary-${randomUUID()}`
   let summaryStep: number | undefined

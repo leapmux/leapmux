@@ -132,9 +132,15 @@ test.describe('tap to select text (phone)', () => {
 
   test('a triple tap widens the selection to the whole paragraph', async ({ page }) => {
     const row = messageRow(page)
+    const clicks = await recordClicks(page)
     await touchTap(page, await aimAt(page, row, 'brown'), { taps: 3 })
 
-    await expect.poll(() => selectedText(page)).toBe(MESSAGE)
+    // The click after the third tap must leave the paragraph selected even
+    // when the toolbar appears between the touch release and the click.
+    await expect.poll(() => clicks.selections()).toContain(MESSAGE)
+    await settleFrames(page)
+    expect(await selectedText(page)).toBe(MESSAGE)
+    await expect(page.getByTestId('quote-selection-popover')).toBeVisible()
   })
 
   test('a single tap selects nothing', async ({ page }) => {

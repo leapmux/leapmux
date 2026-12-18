@@ -116,6 +116,11 @@ export interface ComposerPlusMenuProps {
    * the user selected in it — on every status push.
    */
   agentInfo?: () => JSX.Element
+  /**
+   * Opens the secrets that the agent's runtime stores for its shell commands.
+   * Omit to hide the item, as for an agent whose runtime stores none.
+   */
+  onOpenStoredSecrets?: () => void
 }
 
 /** Groups sorted by backend order, dropping empty groups. */
@@ -154,11 +159,12 @@ interface MenuStructure {
    */
   branchActions?: BranchMenuActions
   agentInfo?: () => JSX.Element
+  openStoredSecrets?: () => void
 }
 
 /** Whether `s` draws anything BETWEEN the attach item and the view toggles. */
 function hasMenuRows(s: MenuStructure): boolean {
-  return s.groupIds.length > 0 || !!s.branchName || !!s.agentInfo || s.permissionActions.length > 0
+  return s.groupIds.length > 0 || !!s.branchName || !!s.agentInfo || !!s.openStoredSecrets || s.permissionActions.length > 0
 }
 
 interface PermissionAction {
@@ -218,8 +224,8 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
   /**
    * Hold the row structure while the menu is open.
    *
-   * A status update can add groups, branch details, agent info, or permission
-   * actions above the two toggles. New rows can move the target under a pointer.
+   * A status update can add groups, branch details, agent info, the stored
+   * secrets, or permission actions above the two toggles. New rows can move the target under a pointer.
    * A user could then select a different action.
    *
    * Read `open()` first. When the open menu has rows, return `prev` before
@@ -259,6 +265,8 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
     }
     if (props.agentInfo !== undefined)
       next.agentInfo = props.agentInfo
+    if (props.onOpenStoredSecrets !== undefined)
+      next.openStoredSecrets = props.onOpenStoredSecrets
     return next
   })
 
@@ -266,6 +274,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
   const permissionActions = () => structure().permissionActions
   const branchName = () => structure().branchName
   const agentInfo = () => structure().agentInfo
+  const openStoredSecrets = () => structure().openStoredSecrets
   /** The held facts of the branch submenu, or undefined when it draws none. */
   const heldBranch = () => {
     const { branchName: name, branchActions, isWorktree } = structure()
@@ -276,8 +285,9 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
 
   // Whether anything renders BETWEEN the attach item and the view toggles. Both
   // rules that fence that region are drawn only when it is non-empty: a fresh
-  // tab before its first status push has no groups, no branch, no agent info and
-  // no permission actions, and two unconditional rules then landed side by side.
+  // tab before its first status push has no groups, no branch, no agent info, no
+  // stored secrets and no permission actions, and two unconditional rules then
+  // landed side by side.
   //
   // Derived from the HELD snapshot through the same predicate the freeze reads,
   // so the rules, the rows they fence, and the decision to hold them still
@@ -358,7 +368,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
           its usage. Guarded on BOTH sides, so an agent that reports no option
           groups, or none of the session items, cannot leave this rule stranded
           against the one above or below it. */}
-      <Show when={groupIds().length > 0 && (branchName() || agentInfo())}>
+      <Show when={groupIds().length > 0 && (branchName() || agentInfo() || openStoredSecrets())}>
         <hr />
       </Show>
 
@@ -437,6 +447,18 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
           >
             {rows()()}
           </DropdownMenu>
+        )}
+      </Show>
+
+      <Show when={openStoredSecrets()}>
+        {open => (
+          <button
+            role="menuitem"
+            data-testid="composer-stored-secrets"
+            onClick={() => open()()}
+          >
+            Stored Secrets…
+          </button>
         )}
       </Show>
 

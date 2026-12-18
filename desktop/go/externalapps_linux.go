@@ -45,11 +45,6 @@ func defaultExternalAppSpecs() []ExternalAppSpec {
 			),
 		},
 		{
-			ID:          "cursor",
-			DisplayName: "Cursor",
-			detect:      tryLookPath("cursor"),
-		},
-		{
 			ID:          "windsurf",
 			DisplayName: "Windsurf",
 			detect:      tryLookPath("windsurf"),

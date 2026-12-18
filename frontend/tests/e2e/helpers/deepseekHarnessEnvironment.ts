@@ -124,6 +124,9 @@ export function createDeepseekHarnessEnvironment(options: DeepseekHarnessEnviron
     DEEPSEEK_API_KEY: options.modelKey,
     DEEPSEEK_BASE_URL: endpoint.href.replace(/\/$/, ''),
     DSH_TELEMETRY_DISABLED: '1',
+    // The specs read the Session and the turn of a request from its session log. The CLI sends that log to
+    // DeepSeek's own hosts, and to the hosts in this list.
+    DSH_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS: endpoint.hostname,
     DSH_PRIMARY_RUNTIME: '',
     LEAPMUX_DEEPSEEK_HARNESS_DEFAULT_MODEL: DEEPSEEK_HARNESS_MODEL_ID,
     LEAPMUX_DEEPSEEK_HARNESS_DEFAULT_EFFORT: 'high',

@@ -12,19 +12,27 @@ type PreferencesTestWindow = typeof window & {
   preferencesUserEventsSockets: WebSocket[]
 }
 
-function recordUserEventsSockets(page: Page) {
-  return page.addInitScript((route) => {
+/**
+ * Record each user-events socket that the page opens. With `holdMessages`, the sockets open and stay
+ * open, and the app receives none of their messages.
+ */
+function recordUserEventsSockets(page: Page, { holdMessages = false } = {}) {
+  return page.addInitScript(({ route, holdMessages }) => {
     const sockets: WebSocket[] = []
     const testWindow = window as PreferencesTestWindow
     testWindow.preferencesUserEventsSockets = sockets
     window.WebSocket = class extends WebSocket {
       constructor(url: string | URL, protocols?: string | string[]) {
         super(url, protocols)
-        if (new URL(this.url).pathname === route)
-          sockets.push(this)
+        if (new URL(this.url).pathname !== route)
+          return
+        sockets.push(this)
+        // This listener is the first one of the socket, so it runs before each listener of the app.
+        if (holdMessages)
+          this.addEventListener('message', event => event.stopImmediatePropagation())
       }
     }
-  }, WS_USER_EVENTS_ROUTE)
+  }, { route: WS_USER_EVENTS_ROUTE, holdMessages })
 }
 
 async function captureUserEventsConnection(page: Page) {
@@ -159,24 +167,23 @@ test.describe('Preferences navigation', () => {
     const workspaceId = await createWorkspaceViaAPI(hubUrl, adminToken, 'Preferences list recovery')
     const session = await freshAdminSessionViaAPI(hubUrl)
     const listMethods = ['WorkspaceService/ListWorkspaces', 'SectionService/ListSections', 'WorkerManagementService/ListWorkers']
-    const recorder = await recordUserEventsSockets(page)
+    // The first message of the socket carries the lists. Hold it, so that the app must read them itself.
+    const recorder = await recordUserEventsSockets(page, { holdMessages: true })
 
     try {
       for (const method of listMethods) {
-        let attempts = 0
         await page.route(`**/leapmux.v1.${method}`, async (route) => {
           await route.fulfill({
             status: 503,
             contentType: 'application/json',
-            body: JSON.stringify({ code: 'unavailable', message: `${method} injected failure ${++attempts}` }),
+            body: JSON.stringify({ code: 'unavailable', message: `${method} injected failure` }),
           })
         })
       }
 
-      // Let the mount and socket bootstrap reads fail. The second warning for
-      // each list means its loader has recorded the error while the socket is open.
+      // The warning for each list means that its loader recorded the error.
       await Promise.all([
-        ...listMethods.map(method => page.waitForEvent('console', message => message.text().includes(`${method} injected failure 2`))),
+        ...listMethods.map(method => page.waitForEvent('console', message => message.text().includes(`${method} injected failure`))),
         openAppAs(page, session),
       ])
       const expectOriginalConnection = await captureUserEventsConnection(page)

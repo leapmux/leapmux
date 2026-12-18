@@ -221,9 +221,41 @@ type workerAnswer struct {
 	observedRequest *controlResponseRequestMetadata
 	// nativeContent retains the submitted bytes for the record. Delivery uses content.
 	nativeContent []byte
+	// redactedContent is content without the secrets of the user, or nil for an
+	// answer that holds none. The Worker stores it in place of content, and decision
+	// and followUp hold no secret either. See redactWorkerAnswer.
+	redactedContent []byte
 	// originClientID identifies the submitting client for active-in-RAM PENDING tracking.
 	originClientID string
 }
+
+// redactWorkerAnswer prepares chosen for a prompt that asks for a secret. The
+// provider builds its answer a second time, from the decision with a placeholder for
+// each secret (agent.RedactControlDecision), and the Worker stores that answer. So no
+// service code needs to know where a provider puts a secret.
+//
+// Every failure refuses the answer, because the Worker must not store the secret.
+func redactWorkerAnswer(plugin agent.Provider, meta controlResponseRequestMetadata, input agent.ControlAnswerInput, answer agent.ControlAnswer, chosen *workerAnswer) error {
+	decision, err := agent.RedactControlDecision(input.Prompt, input.Decision)
+	if err != nil {
+		return err
+	}
+	input.Decision = decision
+	redacted, err := plugin.AnswerControlRequest(input)
+	if err != nil {
+		return fmt.Errorf("build the answer without its secret: %w", err)
+	}
+	if redacted.FollowUp != answer.FollowUp || !proto.Equal(redacted.PlanApproval, answer.PlanApproval) {
+		return errSecretOutsideTheAnswer
+	}
+	chosen.redactedContent = redacted.Content
+	chosen.decision = deliveredControlDecision(plugin, meta, input, redacted)
+	return nil
+}
+
+// errSecretOutsideTheAnswer refuses an answer whose secret would travel in a message
+// to the agent. The input queue stores each message.
+var errSecretOutsideTheAnswer = errors.New("LeapMux cannot send this secret, because the agent takes it only as a message, which LeapMux stores")
 
 // encodeControlDecision is the form in which the answer row stores decision:
 // the protobuf binary form, or nil for no decision, which the row stores as
@@ -309,6 +341,16 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		}
 		submitted = chosen.nativeContent
 	}
+	resolved := plan.resolution.Content
+	if chosen.redactedContent != nil {
+		// Only delivery reads plan.resolution.Content from here on. The row below and
+		// everything that later reads it hold the redacted answer.
+		record := resolveControlResponsePlan(plugin, meta, chosen.redactedContent, chosen.planApproval).resolution
+		if record.FollowUp != plan.resolution.FollowUp {
+			return errSecretOutsideTheAnswer
+		}
+		submitted, resolved = chosen.redactedContent, record.Content
+	}
 	if followUp != (agent.ControlFollowUp{}) {
 		if plan.resolution.FollowUp != (agent.ControlFollowUp{}) {
 			return errors.New("the answer and its resolution both state a follow-up")
@@ -357,7 +399,7 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		DeliveryID: candidateDeliveryID,
 		AgentID:    agentID, RequestID: requestID, ClaimToken: claimToken,
 		RequestPayload: plan.requestMeta.Payload, ResponseContent: submitted,
-		ResolvedContent: plan.resolution.Content, FollowUp: plan.resolution.FollowUp.Text,
+		ResolvedContent: resolved, FollowUp: plan.resolution.FollowUp.Text,
 		FollowUpKind: plan.resolution.FollowUp.Kind, NonBlocking: plan.requestMeta.NonBlocking,
 		PlanApprovalSettings: plan.settingsJSON,
 		SourceSeq:            plan.requestMeta.SourceSeq,

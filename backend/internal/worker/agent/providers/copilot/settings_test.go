@@ -164,7 +164,7 @@ func TestNativeCopilotStartupReportsAStoredLevel(t *testing.T) {
 			assert.Empty(t, observedEffort(a))
 			created := copilotRequestsNamed(t, requests, "session.create")
 			require.Len(t, created, 1)
-			assert.Equal(t, "low", created[0]["reasoningEffort"])
+			assert.Equal(t, map[string]any{"reasoningEffort": "low", "reasoningSummary": "detailed"}, created[0]["inference"])
 		})
 	}
 }

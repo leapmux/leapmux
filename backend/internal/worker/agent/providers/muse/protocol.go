@@ -59,6 +59,9 @@ const (
 	methodChildFollowup       = "subagent/followupTask"
 	methodChildInterrupt      = "subagent/interrupt"
 	methodChildReadResult     = "subagent/readResult"
+	methodMCPStartupNotices   = "mcpServer/readStartupNotices"
+	methodProfileList         = "permissionProfile/list"
+	methodSetProfile          = "session/setPermissionProfile"
 )
 
 const (
@@ -85,4 +88,18 @@ const (
 	methodAccountLoginCompleted           = "account/loginCompleted"
 	methodMcpOAuthLoginCompleted          = "mcpServer/oauthLoginCompleted"
 	methodSessionListChanged              = "session/listChanged"
+	// methodApprovalReviewing starts the review of an approval by the model of the
+	// :auto-review profile. A person sees the approval only after the model escalates it.
+	methodApprovalReviewing = "approval/reviewing"
+)
+
+// The words of an approval that the model of the :auto-review profile reviews.
+const (
+	// approvalResolvedByJudge is the resolvedBy of an approval/resolved frame whose
+	// decision that model made.
+	approvalResolvedByJudge = "llmJudge"
+	// approvalChangeReviewStarted and approvalChangeReviewCompleted are the change.kind
+	// of an approval/updated frame that reports the progress of that model.
+	approvalChangeReviewStarted   = "reviewStarted"
+	approvalChangeReviewCompleted = "reviewCompleted"
 )

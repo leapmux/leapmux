@@ -8,7 +8,7 @@ import type { CommandResult } from '../commandResult'
  * spelled the same four words, and a fifth language added to one of them left the
  * other two narrow.
  */
-export type CommandLanguage = 'bash' | 'powershell' | 'javascript' | 'sql'
+export type CommandLanguage = 'bash' | 'powershell' | 'javascript' | 'python' | 'sql'
 
 /** One operation that an execute request performs. */
 export type CommandAction

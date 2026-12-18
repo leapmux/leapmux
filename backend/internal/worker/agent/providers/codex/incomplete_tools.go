@@ -170,7 +170,7 @@ func (a *Agent) persistMatchingCodexTools(match func(itemID string, tool *codexI
 		}, agent.SpanInfo{
 			SpanID: itemID, SpanType: tool.itemType, Closing: true,
 		})
-		if err != nil {
+		if agent.OutputFailed(err) {
 			slog.Error("persist incomplete codex tool", "agent_id", a.AgentID(), "item_id", itemID, "error", err)
 		}
 		if !agent.OutputRetained(err) {

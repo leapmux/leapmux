@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +67,44 @@ func TestAntigravityFrameDecoding(t *testing.T) {
 	assert.True(t, delivered)
 	assert.ErrorIs(t, err, io.EOF)
 	assert.Equal(t, [][]byte{first, second}, frames)
+}
+
+// A resumed conversation can carry its full generator history in the first
+// frame even when the requested page contains no steps.
+func TestAntigravityLargeInitialStateAndNextUpdate(t *testing.T) {
+	t.Parallel()
+	const prefix = `{"update":{"mainTrajectoryUpdate":{"generatorMetadata":[{"payload":"`
+	const suffix = `"}],"stepsUpdate":{"totalLength":513}}}}`
+	const length = 56 << 20
+	var header [5]byte
+	binary.BigEndian.PutUint32(header[1:], length)
+	stream := io.MultiReader(
+		bytes.NewReader(header[:]),
+		strings.NewReader(prefix),
+		strings.NewReader(strings.Repeat("x", length-len(prefix)-len(suffix))),
+		strings.NewReader(suffix),
+		bytes.NewReader(encodeSingleFrame([]byte(`{"update":{"mainTrajectoryUpdate":{"stepsUpdate":{"totalLength":514}}}}`))),
+	)
+	var counts []int
+	delivered, err := consumeStateStream(stream, func(update agentStateUpdate) error {
+		counts = append(counts, update.MainTrajectory.StepsUpdate.TotalLength)
+		return nil
+	})
+	require.ErrorIs(t, err, io.EOF)
+	assert.True(t, delivered)
+	assert.Equal(t, []int{513, 514}, counts)
+}
+
+func TestAntigravityStateRequiresAnUpdateObject(t *testing.T) {
+	t.Parallel()
+	for _, frame := range []string{`"bad"`, `{}`, `{"update":null}`, `{"update":1}`} {
+		delivered, err := consumeStateStream(bytes.NewReader(encodeSingleFrame([]byte(frame))), func(agentStateUpdate) error {
+			t.Errorf("delivered invalid frame %s", frame)
+			return nil
+		})
+		assert.False(t, delivered)
+		assert.True(t, isUndecodableFrame(err), "frame %s", frame)
+	}
 }
 
 func TestAntigravityFrameRejectsTruncationAndOversize(t *testing.T) {

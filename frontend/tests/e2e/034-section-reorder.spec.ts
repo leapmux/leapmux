@@ -1,5 +1,7 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
+import { callHub } from './helpers/api'
+import { withCleanup } from './helpers/cleanup'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { boxOf } from './helpers/ui'
 
@@ -31,10 +33,8 @@ async function getSectionOrder(page: import('@playwright/test').Page, side: 'lef
 }
 
 test.describe('Section Reorder & Move', () => {
-  test('cross-sidebar drag persists across reload', async ({ page, authenticatedWorkspace }) => {
-    // Default state: Left=[In Progress, Archived], Right=[Files]. Drag the
-    // last left-side section into the right sidebar and confirm it survives
-    // a page reload (backend save round-trips correctly).
+  test('cross-sidebar drag persists across reload', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    // Drag the last section on the left to the right and verify the saved position after reload.
     const leftBefore = await getSectionOrder(page, 'left')
     expect(leftBefore.length).toBeGreaterThanOrEqual(1)
     const source = leftBefore.at(-1)!
@@ -50,20 +50,41 @@ test.describe('Section Reorder & Move', () => {
 
     const targetBox = await boxOf(targetSummary)
 
-    const saved = waitForMoveSection(page)
-    // Onto the top edge of the target section's summary row, so the section
-    // lands before it.
-    await mouseDragOnto(page, {
-      from: await boxCenter(sourceHandle),
-      to: { x: targetBox.x + targetBox.width / 2, y: targetBox.y + 5 },
-      steps: 15,
-    })
-    // The hub answered MoveSection, so the reload below reads the stored order.
-    await saved
+    const { hubUrl, adminToken: cookie } = leapmuxServer
+    const sections = async () => (await callHub<{ sections: Array<{ id: string, sidebar: string, position: string }> }>(
+      hubUrl,
+      'SectionService/ListSections',
+      {},
+      { cookie, operation: 'read sidebar positions' },
+    )).sections
+    const original = await sections()
+    await withCleanup(async () => {
+      const saved = waitForMoveSection(page)
+      // Onto the top edge of the target section's summary row, so the section
+      // lands before it.
+      await mouseDragOnto(page, {
+        from: await boxCenter(sourceHandle),
+        to: { x: targetBox.x + targetBox.width / 2, y: targetBox.y + 5 },
+        steps: 15,
+      })
+      // The hub answered MoveSection, so the reload below reads the stored order.
+      await saved
 
-    await page.reload()
-    await expect(page.locator(`[data-testid="${source}"]`)).toBeVisible()
-    const rightAfter = await getSectionOrder(page, 'right')
-    expect(rightAfter).toContain(source)
+      await page.reload()
+      await expect(page.locator(`[data-testid="${source}"]`)).toBeVisible()
+      const rightAfter = await getSectionOrder(page, 'right')
+      expect(rightAfter).toContain(source)
+    }, async () => {
+      // The Hub shares section placement across workspaces and tests.
+      const current = new Map((await sections()).map(section => [section.id, section.sidebar]))
+      for (const { id, sidebar, position } of original) {
+        if (current.get(id) !== sidebar) {
+          await callHub(hubUrl, 'SectionService/MoveSection', { sectionId: id, sidebar, position }, {
+            cookie,
+            operation: 'restore the section to its original sidebar',
+          })
+        }
+      }
+    })
   })
 })

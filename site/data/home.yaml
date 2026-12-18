@@ -260,8 +260,8 @@ run_modes:
 prompt:
   title: "Or let your coding agent set it up"
   body: >-
-    Paste this prompt into Claude Code, Codex, Cursor, or another coding agent. The agent
-    reads the guide, picks a setup for your machine, installs LeapMux, and starts your
+    Paste this prompt into Claude Code, Codex, or another coding agent. The agent reads
+    the guide, picks a setup for your machine, installs LeapMux, and starts your
     first parallel session.
   label: "Ask your coding agent to set up LeapMux"
   text: >-

@@ -804,6 +804,24 @@ describe('copilot rich content', () => {
     expect(raw?.type === 'unknown' && String(raw.raw)).toContain('9007199254740993')
   })
 
+  it.each([
+    {
+      structuredContent: { shellId: '0' },
+      drawn: 0,
+    },
+    {
+      structuredContent: { shellId: '0', note: 'kept' },
+      drawn: 1,
+    },
+    { structuredContent: undefined, drawn: 0 },
+  ])('draws no shell ID under the output of a command: $structuredContent', ({ structuredContent, drawn }) => {
+    const call = copilotToolCall(resultRow(COPILOT_TOOL.Bash, { command: 'echo ok' }, {
+      success: true,
+      result: { content: 'ok\n<shellId: 0 completed with exit code 0>', structuredContent },
+    }))
+    expect(call.extraContent?.filter(item => item.type === 'unknown') ?? []).toHaveLength(drawn)
+  })
+
   // `GenericToolBody` draws both fields with no guard, so the same words in each drew
   // the failure twice under one card.
   it('states a failed generic call once', () => {

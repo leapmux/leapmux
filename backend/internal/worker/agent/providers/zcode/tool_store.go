@@ -63,8 +63,8 @@ type zcodeToolStore struct {
 	// file identifies the open database by INODE, not by name. ZCode's database
 	// path never changes within one agent, so a path comparison alone could never
 	// notice a store the runtime deleted and recreated at that same path -- and the
-	// handle would then answer every later read from the unlinked file. Cursor and
-	// Reasonix already compared this way; see sessionstore.Moved.
+	// handle would then answer every later read from the unlinked file. See
+	// sessionstore.Moved.
 	file os.FileInfo
 	db   *sql.DB
 }
@@ -82,8 +82,8 @@ type zcodeToolStore struct {
 // decoded data URI as large as LiveMaxMessageSize (16 MiB), and only a pass of the
 // SAME turn can read one, because the turn end clears the pending set a later pass
 // would ask about. Held for the life of the agent instead, a session of computer-use
-// screenshots retained every screenshot it ever took, which is the growth Reasonix's
-// own event graph refuses for the same reason.
+// screenshots retained every screenshot it ever took, which is unbounded
+// growth.
 //
 // Sharing ONE cache across the parent and its children was the same mistake in the
 // other direction: a subagent reaches its turn end the instant its Agent result lands,
@@ -128,8 +128,7 @@ func (s *zcodeToolStore) handle(ctx context.Context, path string) (*sql.DB, erro
 		// nothing about the handle already open. Closing on it would discard a working
 		// handle for a rename window or an EIO, and sessionstore.OpenDB below would then
 		// fail too and report sessionstore.ErrAbsent for a store that is present. Keep
-		// the handle and let the next pass ask again; Cursor and Reasonix keep theirs
-		// for the same reason.
+		// the handle and let the next pass ask again.
 		if s.db != nil && s.path == path {
 			return s.db, nil
 		}

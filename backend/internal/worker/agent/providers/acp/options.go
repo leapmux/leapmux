@@ -26,9 +26,7 @@ import (
 // applySessionRefresh relies on (it pairs an option change with the model/secondary under one
 // Base.Mu critical section), so the type deliberately has none.
 type optionState struct {
-	// groups holds the surfaced config-option selectors -- a thought_level axis (OpenCode/Kilo
-	// "effort", Goose "thinking_effort"), a permissions axis (Reasonix "tool_approval"), or any
-	// other select or boolean widget. They are surfaced as MUTABLE groups: displayed via OptionGroups(),
+	// groups holds the surfaced config-option selectors for selects and boolean widgets. They are surfaced as MUTABLE groups: displayed via OptionGroups(),
 	// kept in sync at handshake / runtime / ClearContext, and written back via
 	// session/set_config_option (applyOptionUpdates). nil when the provider emits none. Each group
 	// carries the value that the server reports as its current value; optionGroupsLocked reports
@@ -541,10 +539,7 @@ func leadWithAutomaticEffort(opts []*leapmuxv1.AvailableOption, autoValue string
 // double-rendered as a option group.
 //
 // Complete-snapshot semantics: every configOptions payload is the COMPLETE set of the
-// options that currently apply -- verified across all eight ACP providers (Goose, Kilo,
-// OpenCode, Cursor, Reasonix, Qwen Code, Grok Build, Kiro). None emits a partial or
-// delta payload, and an option is omitted ONLY when it no longer applies (e.g.
-// OpenCode and Kilo drop effort for a model with no variants).
+// options that currently apply.
 // So an option absent from a NON-EMPTY payload no longer applies and is dropped --
 // optionState.mergeOptionValues then deletes its stale persisted value via its `surfaced` set.
 // The only preserve case is an EMPTY payload (len(options) == 0): no configOptions were

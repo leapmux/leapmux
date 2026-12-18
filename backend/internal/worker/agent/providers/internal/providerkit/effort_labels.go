@@ -35,9 +35,8 @@ type effortRung []effortLevel
 // Which ids a provider offers IS provider-specific, and so are the
 // DESCRIPTIONS: Claude's mirror the CLI's own /effort copy, Codex's come from
 // the live model/list response, and each `auto` sentinel identifies its own
-// agent. The LABEL is not. Before this ladder, the Claude, Codex and Pi
-// providers each spelled it out and the Cursor provider special-cased it to
-// "XHigh", so the four could disagree and did.
+// agent. The LABEL is not. Before this ladder, each provider
+// spelled it out, so the labels could disagree and did.
 //
 // `EffortAuto` is deliberately absent. It is not a strength -- it means "run the
 // model's own default effort", which each provider states in its native way -- so it

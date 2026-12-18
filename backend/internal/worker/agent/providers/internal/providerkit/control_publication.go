@@ -310,7 +310,7 @@ func (b *JSONRPCProcess) answerWithdrawnControl(requestID string, record *outsta
 //
 // SendRawInput writes such a response anyway, so a reader answer that arrives after a
 // withdrawal or a standing approval reached the provider as a second answer to a closed
-// request. A provider that publishes through a registry of its own (CodeWhale, Copilot,
+// request. A provider that publishes through a registry of its own (Copilot,
 // ZCode, Pi) cannot use this method, because its open requests are not in this registry.
 func (b *JSONRPCProcess) SendRawInputToOutstandingRequest(input agent.RawInput) error {
 	// A request, a notification, and a frame that is not JSON at all go to

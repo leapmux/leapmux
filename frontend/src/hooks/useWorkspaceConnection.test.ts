@@ -1819,6 +1819,34 @@ describe('wireSessionInfoToUpdates', () => {
     })
   })
 
+  it('translates the amounts of a spend window and drops an amount of another type', () => {
+    expect(wireRateLimitUpdateFromSessionInfo({
+      rate_limits: {
+        mode: 'replace',
+        values: {
+          budget: {
+            label: 'Monthly Budget',
+            amount_used: 12.4,
+            amount_limit: 50,
+            amount_currency: 'USD',
+          },
+          malformed: { amount_used: '12.4', amount_limit: 50, amount_currency: 7 },
+        },
+      },
+    })).toEqual({
+      mode: 'replace',
+      values: {
+        budget: {
+          label: 'Monthly Budget',
+          amountUsed: 12.4,
+          amountLimit: 50,
+          amountCurrency: 'USD',
+        },
+        malformed: { amountLimit: 50 },
+      },
+    })
+  })
+
   it('rejects a rate-limit update without a valid operation and values map', () => {
     expect(wireRateLimitUpdateFromSessionInfo(undefined)).toBeUndefined()
     expect(wireRateLimitUpdateFromSessionInfo({ rate_limits: [] })).toBeUndefined()
@@ -3217,6 +3245,20 @@ describe('useWorkspaceConnection replay ownership', () => {
     }, 'child-1')
     state.handles[0]!.emit(projection)
     expect(state.chatStore.backgroundTasks.get('root-1').map(task => task.rowKey)).toEqual(['replayed-root-task'])
+    state.handles[0]!.emit(receivedEvent({
+      agentId: 'root-1',
+      replay: true,
+      replayId: childEntry.replayId,
+      event: {
+        case: 'todosChanged',
+        value: {
+          todos: [
+            create(TodoItemSchema, { id: 'root-todo', content: 'Root todo', status: TodoStatus.IN_PROGRESS }),
+          ],
+        },
+      },
+    }, 'child-1'))
+    expect(state.chatStore.todos.get('root-1').map(todo => todo.id)).toEqual(['root-todo'])
   })
 
   function requestedEntry(state: ReturnType<typeof mountReplay>, origin = state.agentId, workerId = 'w1') {
@@ -3736,7 +3778,6 @@ describe('useWorkspaceConnection replay ownership', () => {
   it.each([
     'catchUpStart',
     'catchUpComplete',
-    'todosChanged',
     'inputQueueChanged',
   ] as const)('refuses a projected %s event', async (kind) => {
     const state = mountReplay({
@@ -3762,16 +3803,6 @@ describe('useWorkspaceConnection replay ownership', () => {
           value: { latestSeq: 99n },
         },
       }).event,
-      todosChanged: create(AgentEventSchema, {
-        event: {
-          case: 'todosChanged',
-          value: {
-            todos: [
-              create(TodoItemSchema, { id: 'foreign-todo', content: 'Foreign todo', status: TodoStatus.IN_PROGRESS }),
-            ],
-          },
-        },
-      }).event,
       inputQueueChanged: create(AgentEventSchema, {
         event: {
           case: 'inputQueueChanged',
@@ -3789,7 +3820,6 @@ describe('useWorkspaceConnection replay ownership', () => {
       event: events[kind],
     }, 'child-1'))
     expect(reconcile).not.toHaveBeenCalled()
-    expect(state.chatStore.todos.get('root-1')).toEqual([])
     expect(state.agentInputQueueStore.get('root-1')).toBeUndefined()
     expect(state.agentSessionStore.acceptsReplay('child-1', entry.replayId)).toBe(true)
   })

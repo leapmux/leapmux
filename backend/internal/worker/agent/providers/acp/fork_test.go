@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -422,4 +423,99 @@ func TestStartACPHandshake_RejectsInvalidSessionInit(t *testing.T) {
 	require.Nil(t, session)
 	require.Error(t, err)
 	require.Len(t, peer.recorded(), 1)
+}
+
+// An agent without session/fork can fork by a route of its own. The base then
+// opens the fork as the stored session that it is, with the directories that a
+// session/fork could not take.
+func TestStartACPHandshake_ForkSessionHookOpensTheForkWithTheResumeMethod(t *testing.T) {
+	t.Parallel()
+
+	peer := &handshakePeer{
+		linesBefore: map[string][]string{
+			MethodSessionLoad: {string(acptest.Chunk("forked-5", contracts.ACPUpdateAgentMessageChunk, "REPLAYED_HISTORY"))},
+		},
+	}
+	var forked []agent.Options
+	hooks := Hooks{ForkSession: func(opts agent.Options) (string, error) {
+		forked = append(forked, opts)
+		return "forked-5", nil
+	}}
+	b, sink, session := runHandshakeForTest(
+		t, peer, hooks,
+		agent.Options{WorkingDir: "/work/tree", AdditionalDirs: []string{"/work/more"}, Session: agent.ForkSession("source-1", "/work/source")},
+		acpDefaultSessionConfig,
+		func(method string) json.RawMessage {
+			if method == MethodInitialize {
+				return json.RawMessage(`{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"additionalDirectories":{}}}}`)
+			}
+			return json.RawMessage(`{"modes":{"currentModeId":"auto"}}`)
+		},
+	)
+	b.finishSessionUpdates()
+
+	require.Len(t, forked, 1)
+	assert.Equal(t, "source-1", forked[0].Session.ForkID())
+	assert.Equal(t, "/work/source", forked[0].Session.ForkSourceWorkingDir())
+	assert.Equal(t, "forked-5", session.SessionID)
+	assert.Equal(t, "forked-5", b.CurrentSessionID())
+	assert.Equal(t, "forked-5", sink.LastSessionID())
+	assert.Empty(t, sink.Messages(), "the Worker already copied the transcript, so the replay of the fork draws nothing")
+
+	requests := peer.recorded()
+	require.Len(t, requests, 2)
+	assert.Equal(t, MethodSessionLoad, requests[1].Method)
+	assert.Equal(t, "forked-5", requests[1].Params["sessionId"])
+	assert.Equal(t, "/work/tree", requests[1].Params["cwd"])
+	assert.Equal(t, []any{"/work/more"}, requests[1].Params["additionalDirectories"])
+}
+
+// A source with no conversation gives nothing to fork, so the fork is a new session.
+func TestStartACPHandshake_ForkSessionHookWithNoConversationOpensANewSession(t *testing.T) {
+	t.Parallel()
+
+	peer := &handshakePeer{}
+	b, _, session := runHandshakeForTest(
+		t, peer, Hooks{ForkSession: func(agent.Options) (string, error) { return "", nil }},
+		agent.Options{WorkingDir: "/work/tree", Session: agent.ForkSession("source-1", "")},
+		acpDefaultSessionConfig,
+		func(method string) json.RawMessage {
+			if method == MethodInitialize {
+				return json.RawMessage(`{"protocolVersion":1}`)
+			}
+			return json.RawMessage(`{"sessionId":"new-1"}`)
+		},
+	)
+	b.finishSessionUpdates()
+
+	assert.Equal(t, "new-1", session.SessionID)
+	requests := peer.recorded()
+	require.Len(t, requests, 2)
+	assert.Equal(t, MethodSessionNew, requests[1].Method)
+}
+
+func TestStartACPHandshake_ForkSessionHookFailureStopsTheStart(t *testing.T) {
+	t.Parallel()
+
+	for name, testCase := range map[string]struct {
+		forkedID string
+		err      error
+		want     string
+	}{
+		"the provider cannot fork":              {err: errors.New("the source session is locked"), want: "the source session is locked"},
+		"the provider returns the source again": {forkedID: "source-1", want: `the fork has the id of its source session "source-1"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			peer := &handshakePeer{}
+			rig := newHandshakeRig(t, peer, Hooks{ForkSession: func(agent.Options) (string, error) { return testCase.forkedID, testCase.err }}, nil, func(string) json.RawMessage {
+				return json.RawMessage(`{"protocolVersion":1}`)
+			})
+
+			session, err := rig.handshake(agent.Options{WorkingDir: "/work/tree", Session: agent.ForkSession("source-1", "")}, acpDefaultSessionConfig)
+			require.Nil(t, session)
+			require.ErrorContains(t, err, testCase.want)
+			assert.Len(t, peer.recorded(), 1, "no session request follows a failed fork")
+		})
+	}
 }

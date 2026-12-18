@@ -462,12 +462,12 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
             truncate
             fallback="(attachments only)"
             class={styles.preview}
-            testId={`queued-input-preview-${item().id}`}
+            testId={`queue-preview-${item().id}`}
           />
           <div class={styles.metadata}>
             <Show when={item().sender} keyed fallback={operationLabel(item().kind)}>
               {sender => (
-                <span class={styles.sender} data-testid={`queued-input-sender-${item().id}`}>
+                <span class={styles.sender} data-testid={`queue-sender-${item().id}`}>
                   <AgentProviderIcon provider={sender.provider} size={12} />
                   {agentMessageSenderLabel(sender, props.tabTitle)}
                 </span>

@@ -219,7 +219,10 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
     const surface = expandDialog.locator('[data-panzoom-surface]')
     await expect(surface.locator('[data-mermaid-block] svg')).toBeVisible()
 
-    const transformBeforeTextDrag = await surface.evaluate(el => (el as HTMLElement).style.transform)
+    const transform = () => surface.evaluate(el => (el as HTMLElement).style.transform)
+    // The viewer fits the diagram one frame after the SVG appears, and the fit moves each label.
+    await expect.poll(transform).toMatch(/^scale\(/)
+    const transformBeforeTextDrag = await transform()
     const labelBox = await surface.locator('[data-mermaid-block] svg text').filter({ hasText: 'Open Docs' }).first().boundingBox()
     expect(labelBox).not.toBeNull()
     await page.mouse.move(labelBox!.x + 2, labelBox!.y + labelBox!.height / 2)
@@ -227,7 +230,7 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
     await page.mouse.move(labelBox!.x + labelBox!.width - 2, labelBox!.y + labelBox!.height / 2, { steps: 6 })
     await page.mouse.up()
 
-    const transformAfterTextDrag = await surface.evaluate(el => (el as HTMLElement).style.transform)
+    const transformAfterTextDrag = await transform()
     const selectedText = await page.evaluate(() => window.getSelection()?.toString() ?? '')
     expect(transformAfterTextDrag).toBe(transformBeforeTextDrag)
     expect(selectedText.length).toBeGreaterThan(0)

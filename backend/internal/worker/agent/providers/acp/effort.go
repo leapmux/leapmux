@@ -120,16 +120,16 @@ func observedEffortGroup(group *leapmuxv1.AvailableOptionGroup) *leapmuxv1.Avail
 
 // isEffortConfigOption reports whether option is a reasoning-effort axis -- by its ACP
 // `category` ("thought_level"), or, for a provider that omits category, by its id: the
-// well-known "effort" (OpenCode, Kilo) or the provider-convention id the running provider
-// declares as effortConfigID (Goose "thinking_effort"; "" when it declares none). Mirrors
+// well-known "effort" or the provider-convention id the running provider
+// declares as effortConfigID (empty when it declares none). Mirrors
 // acpConfigOptionByCategory's category-then-id matching so the strongest-first sort
 // (buildOptionGroup) and the effort selection never depend on the daemon supplying category
 // when its id already identifies the axis.
 // A true/false-only selector is a boolean switch, not an effort axis.
 //
 // The convention id is the provider's own, so ACP code names none of them. An uncategorized
-// option under another provider's convention id is therefore not an effort axis here: Cursor
-// or Reasonix would not sort a `thinking_effort` option as an effort, and no daemon sends one.
+// option under another provider's convention id is therefore not an effort axis here: a
+// provider that declares no effort id does not sort a `thinking_effort` option as an effort.
 func isEffortConfigOption(option ConfigOption, effortConfigID string) bool {
 	if isBooleanConfigOption(option) {
 		return false

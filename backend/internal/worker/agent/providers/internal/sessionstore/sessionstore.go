@@ -142,8 +142,8 @@ func EntryItself(keep func(os.DirEntry) bool) EntrySelector {
 // A directory's modification time tracks file creation and removal, not session activity.
 // A read-only SQLite open can create the -shm sidecar and change the directory time.
 // TestOpenReadOnly_CreatesShmButLeavesTheDatabaseFile verifies this behavior.
-// A Cursor scan that used the directory time would report when LeapMux inspected it, not when
-// Cursor wrote it.
+// A scan that used the directory time would report when LeapMux inspected the store, not when
+// the agent wrote it.
 // A store migration can change all directory times also. Four directories in one real Copilot store
 // have one migration timestamp, although their sessions span eight days.
 //
@@ -402,7 +402,6 @@ func HomeDirFromEnv(q agent.StoredSessionQuery, envVar, name string) string {
 
 // OverridePath resolves a store-file environment variable. An absolute path takes precedence. A
 // relative filename resolves under dir.
-// OPENCODE_DB and KILO_DB share this rule with their CLIs.
 //
 // The second result distinguishes a set override from an absent override.
 // A relative override with no resolvable directory returns an empty path. The caller must not then
@@ -557,7 +556,7 @@ func ContentBlockText(content json.RawMessage) string {
 }
 
 // Query runs a SQL-backed session listing query.
-// Codex and Goose use it. The OpenCode store readers use it also.
+// Codex, OpenCode and ZCode use it.
 // The shared procedure performs these steps:
 // - Reject an empty working directory.
 // - Open the store read-only.

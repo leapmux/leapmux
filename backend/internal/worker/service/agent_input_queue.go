@@ -419,8 +419,11 @@ func classifyQueueSteerError(err error) error {
 		return nil
 	case errors.Is(err, agent.ErrNoActiveTurn):
 		return inputqueue.ErrTurnEnded
-	case errors.Is(err, agent.ErrSteeringUnsupported), errors.Is(err, agent.ErrChildOperationUnsupported):
-		return inputqueue.ErrSteeringUnsupported
+	case errors.Is(err, agent.ErrSteeringUnsupported):
+		// The provider's refusal states its reason, and the reader reads it.
+		return err
+	case errors.Is(err, agent.ErrChildOperationUnsupported):
+		return fmt.Errorf("%w: %w", inputqueue.ErrSteeringUnsupported, err)
 	default:
 		return classifyQueueDeliveryError(err)
 	}
@@ -580,7 +583,7 @@ func (svc *Service) agentSupportsSteering(dbAgent *db.Agent) bool {
 // agentSupportsPreemption answers preemption's capability from a row the
 // caller already holds: a running ROOT provider that cannot steer. Steering
 // keeps its own control for the providers that have it; preemption is what
-// the rest (Cursor, Kilo) get. Children are excluded until a provider pairing
+// the rest get. Children are excluded until a provider pairing
 // is verified against the child-interrupt route. The HasAgent term keeps a
 // not-running provider from answering true through the negated steering
 // capability alone.
@@ -739,7 +742,10 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 			if sendQueueError(sender, err) {
 				return
 			}
-			response := &leapmuxv1.ListAgentInputQueueResponse{Snapshot: svc.queueSnapshotProto(snapshot)}
+			response := &leapmuxv1.ListAgentInputQueueResponse{
+				Snapshot:      svc.queueSnapshotProto(snapshot),
+				ActivityState: svc.Output.AgentActivitySnapshot(r.GetAgentId(), "").State,
+			}
 			if inputID := r.GetReplyInputId(); inputID != "" {
 				state, err := svc.Queries.GetInputReplyState(ctx, db.GetInputReplyStateParams{
 					AgentID: r.GetAgentId(), InputID: inputID, UserSource: leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,

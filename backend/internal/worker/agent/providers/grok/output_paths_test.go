@@ -18,7 +18,7 @@ func TestGrokNativeOutputPathPreservesPreviewWithoutSavedText(t *testing.T) {
 	home := t.TempDir()
 	workingDir := t.TempDir()
 	callID := "native-full-output"
-	path := filepath.Join(home, ".grok", "sessions", grokEncodeCwd(workingDir), grokTestSession, "terminal", callID+".log")
+	path := filepath.Join(home, ".grok", "agent-host", "projects", "repo", "agent-tools", callID+".txt")
 	complete := "native first42\n" + strings.Repeat("native middle77\n", 1000) + "native tail42"
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte(complete), 0o600))

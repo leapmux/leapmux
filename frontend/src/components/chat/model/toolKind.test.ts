@@ -6,7 +6,7 @@ describe('toolKind', () => {
     expect(toolKind('move')).toBe('move')
   })
 
-  // Cursor sends this one, and it is the only Agent Client Protocol kind the
+  // An agent can send this one, and it is the only Agent Client Protocol kind the
   // shared table used to miss. The token spells the WIRE word, so the narrowing
   // keeps it rather than dropping the row into the uncategorized bucket.
   it('keeps the protocol mode switch under its own kind', () => {

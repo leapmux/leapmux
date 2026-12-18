@@ -9,8 +9,8 @@ import { getOrCreate } from '~/lib/getOrCreate'
  * (e.g. older messages). Model and effort are ordinary groups here.
  *
  * Keyed by PROVIDER, not globally: the same group id carries different option sets
- * across providers (e.g. `permissionMode` is Cursor's Agent/Plan/Ask vs Goose's
- * Auto/Approve/Smart Approve/Chat), so a single global map let one provider's labels
+ * across providers (e.g. `permissionMode` is Grok Build's Default/Plan/Ask vs Devin's
+ * Accept Edits and Plan), so a single global map let one provider's labels
  * collide with another's last-writer-wins. Two agents of the SAME provider share an
  * identical label space, so per-provider keying is both correct and minimal.
  *
@@ -132,7 +132,7 @@ export function refreshSettingsLabelRead<T>(cached: SettingsLabelRead<T> | undef
 
 // Upper bound on retained option labels per (provider, group) BEYOND the options of the current
 // push. The per-group option-id -> name map can grow over a very long session with heavy churn
-// (e.g. many distinct Cursor model variants, repeated effort switches), accumulating every id ever
+// (e.g. many distinct model variants, repeated effort switches), accumulating every id ever
 // seen. 256 is generous enough that historical settings_changed rows in a normal session keep their
 // labels. The cap of one push is never below the size of that push (see `pushCap`).
 const MAX_LABELS_PER_GROUP = 256
@@ -146,7 +146,7 @@ const MAX_GROUPS_PER_PROVIDER = 64
 /**
  * The cap of one dimension for one push: `max`, or the number of entries that the push offers when
  * that is larger. The cap bounds entries that STOPPED appearing. A provider can offer more than
- * `max` at once (Kilo's model catalog holds about 400 models), and a cap below the push would evict
+ * `max` at once, and a cap below the push would evict
  * entries of the current catalog inside the push itself: their labels could never resolve, and each
  * identical push would count as a change and bump the revision that every reader computes from.
  */

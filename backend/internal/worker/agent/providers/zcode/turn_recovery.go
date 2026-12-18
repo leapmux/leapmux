@@ -1168,7 +1168,7 @@ func (a *Agent) persistZCodeRecoveryError(owner *zcodeTurnState, message string)
 	if err == nil {
 		_, err = a.zcodeProgressSinkForTurn(owner).PersistWorkerNotification(agent.MessageContent{Original: encoded})
 	}
-	if err != nil {
+	if agent.OutputFailed(err) {
 		slog.Error("zcode persist output restoration failure", "agent_id", a.AgentID(), "error", err)
 	}
 }

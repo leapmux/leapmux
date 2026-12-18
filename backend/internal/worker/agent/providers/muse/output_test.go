@@ -29,6 +29,14 @@ func testAgent(t *testing.T) (*Agent, *agenttest.Sink) {
 
 func testAgentWithClock(t *testing.T, clock quartz.Clock) (*Agent, *agenttest.Sink) {
 	t.Helper()
+	a, sink, _ := testAgentWithCancel(t, clock)
+	return a, sink
+}
+
+// testAgentWithCancel also returns the cancel of the agent context, which ends the
+// background work of the agent as a stopped host does.
+func testAgentWithCancel(t *testing.T, clock quartz.Clock) (*Agent, *agenttest.Sink, context.CancelFunc) {
+	t.Helper()
 	sink := &agenttest.Sink{}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -36,7 +44,7 @@ func testAgentWithClock(t *testing.T, clock quartz.Clock) (*Agent, *agenttest.Si
 	a := &Agent{dispatcher: &outputDispatcher{}, connection: &connection{JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "muse-test", ProviderName: "Muse Code", Ctx: ctx, Cancel: cancel, Stdin: &agenttest.Stdin{}, ProcessDone: done, Clock: clock})}}, sink: agent.NewProviderServices(sink), sessionID: "session", settings: optionmap.Map{agent.OptionIDModel: "native"}, sessions: make(map[string]*sessionState)}
 	t.Cleanup(func() { close(done); a.Process.Stop() })
 	a.sessions["session"] = &sessionState{sink: a.sink, items: make(map[string]*itemState), completed: make(map[string]turnCompletionState), log: newNativeLog("session")}
-	return a, sink
+	return a, sink, cancel
 }
 func feed(t *testing.T, a *Agent, method string, params any) []byte {
 	t.Helper()

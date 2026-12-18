@@ -9,10 +9,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/optionids"
+	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -72,6 +77,62 @@ func TestMuseProcessCloseRetainsPartialOutput(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []string{"native partial"}, partials)
+}
+
+// An untrusted startup settles before session/start replies, so its notice is in the
+// transcript before Start returns, ahead of the first prompt.
+func TestMuseStartStatesTheWithheldMCPServersBeforeItReturns(t *testing.T) {
+	installMuseTestHost(t)
+	t.Setenv("LEAPMUX_MUSE_NATIVE_HOST", "mcp-withheld")
+	sink := &agenttest.Sink{}
+	started, err := Start(testutil.WallClockContext(t), agent.Options{AgentID: "native-mcp-notice", WorkingDir: t.TempDir(), Shell: "/bin/sh"}, agent.NewProviderServices(sink))
+	require.NoError(t, err)
+	assert.Equal(t, []map[string]any{statusNotice("MCP startup withheld 2 servers: workspace is untrusted.")}, sink.LeapMuxNotifications())
+	started.Stop()
+	require.NoError(t, started.Wait())
+	assert.Len(t, sink.LeapMuxNotifications(), 1, "the stop writes no second notice")
+}
+
+// A managed policy that withholds :auto-review breaks no start: a stored Auto-review starts
+// on the default mode, on :ask-me, and the permission group offers no Auto-review.
+func TestMuseStartFallsBackFromAWithheldAutoReview(t *testing.T) {
+	for _, tc := range []struct {
+		mode string
+		want string
+	}{
+		{mode: "profiles-offered", want: museModeAutoReview},
+		{mode: "auto-review-withheld", want: contracts.MuseApprovalModeOnRequest},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			installMuseTestHost(t)
+			t.Setenv("LEAPMUX_MUSE_NATIVE_HOST", tc.mode)
+			sink := &agenttest.Sink{}
+			opts := agent.Options{AgentID: "native-profile", WorkingDir: t.TempDir(), Shell: "/bin/sh", Options: optionmap.Map{agent.OptionIDPermissionMode: museModeAutoReview}}
+			started, err := Start(testutil.WallClockContext(t), opts, agent.NewProviderServices(sink))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, started.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode])
+			group := optionids.GroupByID(started.OptionGroups(), agent.OptionIDPermissionMode)
+			require.NotNil(t, group)
+			offered := slices.ContainsFunc(group.GetOptions(), func(option *leapmuxv1.AvailableOption) bool { return option.GetId() == museModeAutoReview })
+			assert.Equal(t, tc.want == museModeAutoReview, offered)
+			started.Stop()
+			require.NoError(t, started.Wait())
+		})
+	}
+}
+
+// A refused selection of the profile of the mode fails no start. The session keeps its own
+// profile, which the permission mode then reports.
+func TestMuseStartKeepsASessionWhoseProfileSelectionFails(t *testing.T) {
+	installMuseTestHost(t)
+	t.Setenv("LEAPMUX_MUSE_NATIVE_HOST", "refuse-profile")
+	sink := &agenttest.Sink{}
+	opts := agent.Options{AgentID: "native-profile-refusal", WorkingDir: t.TempDir(), Shell: "/bin/sh", Options: optionmap.Map{agent.OptionIDPermissionMode: contracts.MuseApprovalModeOnRequest}}
+	started, err := Start(testutil.WallClockContext(t), opts, agent.NewProviderServices(sink))
+	require.NoError(t, err)
+	assert.Equal(t, museModeAutoReview, started.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode], "the mode reports the profile that runs")
+	started.Stop()
+	require.NoError(t, started.Wait())
 }
 
 func TestStoredSessionPickerRejectsInvalidRequiredDates(t *testing.T) {
@@ -170,7 +231,37 @@ func TestMuseNativeHostHelper(t *testing.T) {
 				write(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32000, "message": "The native session cannot open"}})
 				continue
 			}
-			reply(request.ID, map[string]any{"session": map[string]any{"sessionId": "native-session", "activeTurnId": nil, "modelId": nil}, "viewCursor": "zero"})
+			profile, _ := request.Params["permissionProfile"].(string)
+			if profile == "" {
+				profile = museProfileAskMe
+			}
+			if mode == "refuse-profile" {
+				// The session runs the profile that the Muse settings chose, as a resumed session can.
+				profile = museProfileAutoReview
+			}
+			session := map[string]any{"sessionId": "native-session", "activeTurnId": nil, "modelId": nil, "permissionState": map[string]any{"profileId": profile}}
+			if approval, _ := request.Params["approvalMode"].(string); approval != "" {
+				session["approvalMode"] = map[string]any{"mode": approval}
+			}
+			reply(request.ID, map[string]any{"session": session, "viewCursor": "zero"})
+		case methodProfileList:
+			profiles := museProfileListReply
+			if mode == "auto-review-withheld" {
+				profiles = strings.Replace(profiles, `{"available": true, "description": "Same access as Ask me`, `{"available": false, "unavailableReasons": ["managedExcluded"], "description": "Same access as Ask me`, 1)
+			}
+			reply(request.ID, json.RawMessage(profiles))
+		case methodSetProfile:
+			if mode == "refuse-profile" {
+				write(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32030, "message": "command rejected: the profile is unavailable"}})
+				continue
+			}
+			reply(request.ID, map[string]any{"commandId": request.Params["commandId"], "status": "accepted", "applyOutcome": "completed", "permissionState": map[string]any{"profileId": request.Params["profileId"]}})
+		case methodMCPStartupNotices:
+			result := json.RawMessage(museMCPQuietReply)
+			if mode == "mcp-withheld" {
+				result = json.RawMessage(museMCPWithheldReply)
+			}
+			reply(request.ID, result)
 		case methodModelList:
 			if mode == "refuse-model-catalog" {
 				write(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32000, "message": "The native model catalog is unavailable"}})

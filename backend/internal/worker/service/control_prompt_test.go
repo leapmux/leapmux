@@ -178,7 +178,7 @@ func TestAnswerControl_AnswersARetiredInstanceWithItsState(t *testing.T) {
 func TestAnswerControl_StoresTheFollowUpOfARefusal(t *testing.T) {
 	t.Parallel()
 	payload := `{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"call-1","title":"Run"},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}`
-	svc, d, delivered := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE, "jsonrpc:7", payload)
+	svc, d, delivered := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN, "jsonrpc:7", payload)
 
 	response, errs := answerControl(t, d, &leapmuxv1.AnswerControlRequest{
 		AgentId: "agent-1", RequestId: "jsonrpc:7", ClaimToken: "claim-1", Decision: permissionDecisionOf("no", "Use the other file."),
@@ -388,7 +388,7 @@ func TestAnswerControl_RefusesARequestThatLeapMuxCannotRead(t *testing.T) {
 // methods that it reads, so its generic answer would reach no runtime.
 func TestAnswerControl_RefusesARequestThatItsProviderDoesNotRecognize(t *testing.T) {
 	t.Parallel()
-	svc, d, delivered := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI, "jsonrpc:7",
+	svc, d, delivered := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD, "jsonrpc:7",
 		`{"jsonrpc":"2.0","id":7,"method":"session/unknown_request","params":{"sessionId":"s1"}}`)
 
 	w := newTestWriter()

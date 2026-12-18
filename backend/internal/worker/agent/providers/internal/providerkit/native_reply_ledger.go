@@ -285,7 +285,7 @@ func (l *NativeReplyLedger) RetireInput(sink NativeReplyServices, receipt agent.
 	if sink == nil {
 		return
 	}
-	if err := sink.RetireNativeInputTurn(receipt, outcome); !agent.OutputRetained(err) {
+	if err := sink.RetireNativeInputTurn(receipt, outcome); agent.OutputFailed(err) {
 		slog.Error("record the native reply outcome", "provider", l.Provider, "agent_id", l.AgentID, "error", err)
 	}
 }

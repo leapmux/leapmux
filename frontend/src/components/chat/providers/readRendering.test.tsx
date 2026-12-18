@@ -35,9 +35,9 @@ function makeReadResult(toolUseResult: Record<string, unknown> | undefined, cont
   }
 }
 
-function renderKiloUpdate(toolUse: Record<string, unknown>, context?: MessageContentRenderContext) {
+function renderGrokUpdate(toolUse: Record<string, unknown>, context?: MessageContentRenderContext) {
   const category: MessageCategory = { kind: 'tool_use' }
-  const result = renderMessageContent(toolUse, context, category, AgentProvider.KILO)
+  const result = renderMessageContent(toolUse, context, category, AgentProvider.GROK_BUILD)
   return render(() => result)
 }
 
@@ -217,9 +217,9 @@ describe('pi Read tool_result rendering', () => {
   })
 })
 
-describe('kilo Read tool_call_update rendering', () => {
+describe('grok Read tool_call_update rendering', () => {
   it('renders cat-n output via the shared syntax-highlighted body', async () => {
-    const { container } = renderKiloUpdate({
+    const { container } = renderGrokUpdate({
       sessionUpdate: 'tool_call_update',
       kind: 'read',
       status: 'completed',
@@ -240,7 +240,7 @@ describe('kilo Read tool_call_update rendering', () => {
   })
 
   it('falls back to plain text when output is not cat-n', () => {
-    const { container } = renderKiloUpdate({
+    const { container } = renderGrokUpdate({
       sessionUpdate: 'tool_call_update',
       kind: 'read',
       status: 'completed',

@@ -304,3 +304,140 @@ func TestMuseRawInputApprovalDecideValidatesRequirementID(t *testing.T) {
 		})
 	}
 }
+
+// interruptAdmittingPeer acknowledges each turn/interrupt the way Muse 1.5.0 does: the reply
+// names the interrupted turn.
+func interruptAdmittingPeer(t *testing.T, a *Agent, turn string) *museTestPeer {
+	t.Helper()
+	return &museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
+		require.Equal(t, methodTurnInterrupt, method)
+		var params struct {
+			CommandID string `json:"commandId"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &params))
+		result, err := json.Marshal(map[string]any{"commandId": params.CommandID, "status": "accepted", "turnId": turn})
+		require.NoError(t, err)
+		return agenttest.RPCReply{Result: result}
+	}}
+}
+
+// streamMuseText starts a text item of turn and streams text into it.
+func streamMuseText(t *testing.T, a *Agent, turn, id, text string) itemParams {
+	t.Helper()
+	item := itemParams{SessionID: "session", Item: nativeItem{ID: id, Kind: contracts.MuseItemKindAgentMessage, TurnID: &turn, Revision: 1, Status: contracts.MuseItemStatusInProgress}}
+	feed(t, a, contracts.MuseMethodItemStarted, item)
+	feed(t, a, contracts.MuseMethodItemDelta, map[string]any{"sessionId": "session", "itemId": id, "viewCursor": id + "-1", "delta": text})
+	item.Item.Revision = 2
+	item.Item.Status = contracts.MuseItemStatusCompleted
+	item.Item.Text = text
+	return item
+}
+
+// textRows returns the persisted rows of the native text item id.
+func textRows(t *testing.T, sink *finalizationSink, id string) []agenttest.Message {
+	t.Helper()
+	var rows []agenttest.Message
+	for _, message := range sink.successful {
+		var frame struct {
+			Params itemParams `json:"params"`
+		}
+		if json.Unmarshal(message.Content, &frame) == nil && frame.Params.Item.ID == id {
+			rows = append(rows, message)
+		}
+	}
+	return rows
+}
+
+// Muse 1.5.0 commits the text that an interrupt cuts as a completed item before the turn ends
+// cancelled. Only the turn end states the cut, so the row takes the outcome of the turn.
+func TestMuseInterruptMarksTheTextThatMuseCommitsAsCompleted(t *testing.T) {
+	t.Parallel()
+	a, sink := testFinalizationAgent(t)
+	a.startTurn("session", "turn")
+	cut := streamMuseText(t, a, "turn", "text", "PARTIAL")
+	a.SetStdinForTest(interruptAdmittingPeer(t, a, "turn"))
+	require.NoError(t, a.Interrupt(agent.NewStopContext(nil)))
+	feed(t, a, contracts.MuseMethodItemCompleted, cut)
+	assert.Empty(t, textRows(t, sink, "text"), "the text waits for the turn end, which states the cut")
+	feed(t, a, contracts.MuseMethodTurnCompleted, map[string]any{"sessionId": "session", "turnId": "turn", "terminal": contracts.MuseTurnOutcomeCancelled, "reason": "cancelled during model step"})
+	rows := textRows(t, sink, "text")
+	require.Len(t, rows, 1, "the native item is the only row of the cut text")
+	assert.Equal(t, agent.MessageCompletionInterrupted, rows[0].Completion)
+	var frame struct {
+		Params itemParams `json:"params"`
+	}
+	require.NoError(t, json.Unmarshal(rows[0].Content, &frame))
+	assert.Equal(t, "PARTIAL", frame.Params.Item.Text)
+	for _, message := range sink.successful {
+		_, _, _, assembled := agenttest.DecodeAssembledMessage(message.Content)
+		assert.False(t, assembled, "the streamed deltas add no second copy of the text")
+	}
+	require.NotEmpty(t, sink.successful)
+	assert.True(t, sink.successful[len(sink.successful)-1].TurnEnd)
+}
+
+// An interrupt that Muse admits after the model already finished leaves a turn that completes.
+// The text then keeps the native completion.
+func TestMuseAdmittedInterruptKeepsTheTextOfATurnThatCompletes(t *testing.T) {
+	t.Parallel()
+	a, sink := testFinalizationAgent(t)
+	a.startTurn("session", "turn")
+	text := streamMuseText(t, a, "turn", "text", "WHOLE")
+	a.SetStdinForTest(interruptAdmittingPeer(t, a, "turn"))
+	require.NoError(t, a.Interrupt(agent.NewStopContext(nil)))
+	feed(t, a, contracts.MuseMethodItemCompleted, text)
+	feed(t, a, contracts.MuseMethodTurnCompleted, map[string]any{"sessionId": "session", "turnId": "turn", "terminal": contracts.MuseTurnOutcomeCompleted})
+	rows := textRows(t, sink, "text")
+	require.Len(t, rows, 1)
+	assert.Empty(t, rows[0].Completion)
+}
+
+// A text that completes before the interrupt stays whole: the interrupt cuts a later step.
+func TestMuseInterruptKeepsATextThatCompletedBeforeIt(t *testing.T) {
+	t.Parallel()
+	a, sink := testFinalizationAgent(t)
+	a.startTurn("session", "turn")
+	feed(t, a, contracts.MuseMethodItemCompleted, streamMuseText(t, a, "turn", "text", "BEFORE"))
+	require.Len(t, textRows(t, sink, "text"), 1, "a text that completes before any interrupt appears at once")
+	a.SetStdinForTest(interruptAdmittingPeer(t, a, "turn"))
+	require.NoError(t, a.Interrupt(agent.NewStopContext(nil)))
+	feed(t, a, contracts.MuseMethodTurnCompleted, map[string]any{"sessionId": "session", "turnId": "turn", "terminal": contracts.MuseTurnOutcomeCancelled})
+	rows := textRows(t, sink, "text")
+	require.Len(t, rows, 1)
+	assert.Empty(t, rows[0].Completion)
+}
+
+// Only the admission of the interrupt of the current turn holds its text. A refused interrupt,
+// and an acknowledgement for another turn, change nothing.
+func TestMuseUnadmittedInterruptHoldsNoText(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		refuse bool
+		turnID string
+	}{
+		{name: "a refusal", refuse: true},
+		{name: "another turn", turnID: "other-turn"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, sink := testFinalizationAgent(t)
+			a.startTurn("session", "turn")
+			text := streamMuseText(t, a, "turn", "text", "TEXT")
+			if tc.refuse {
+				a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, _ json.RawMessage) agenttest.RPCReply {
+					require.Equal(t, methodTurnInterrupt, method)
+					return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32000,"message":"native interruption refused"}`)}
+				}})
+				require.ErrorContains(t, a.Interrupt(agent.NewStopContext(nil)), "native interruption refused")
+			} else {
+				a.SetStdinForTest(interruptAdmittingPeer(t, a, tc.turnID))
+				require.NoError(t, a.Interrupt(agent.NewStopContext(nil)))
+			}
+			feed(t, a, contracts.MuseMethodItemCompleted, text)
+			rows := textRows(t, sink, "text")
+			require.Len(t, rows, 1, "the text appears at once")
+			assert.Empty(t, rows[0].Completion)
+		})
+	}
+}

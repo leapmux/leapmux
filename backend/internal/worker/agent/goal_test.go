@@ -113,7 +113,6 @@ func TestGoalUpdateClean_RefusesAnObjectiveWithNoStatus(t *testing.T) {
 // A status without a readable objective must not show live controls for an unreadable goal.
 // These inputs can produce the empty objective:
 //   - A ZCode report with only its status present.
-//   - A Reasonix report while its state machine starts.
 //   - StripUnreadable removes every objective byte.
 func TestGoalUpdateClean_RefusesAStatusWithNoObjective(t *testing.T) {
 	t.Parallel()

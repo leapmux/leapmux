@@ -2,7 +2,6 @@ package tooltranscript
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -21,7 +20,9 @@ type toolRetirement struct {
 	children     map[*Transcript]struct{}
 	sessionID    string
 	publication  agent.TranscriptPublication
-	done         chan struct{}
+	// admission holds the rows that the final pass of the retirement owes.
+	admission *boundaryAdmission
+	done      chan struct{}
 }
 
 // enqueueRetirement publishes readiness after every dependency is installed.
@@ -36,6 +37,7 @@ func (s *Transcript) enqueueRetirement() *toolRetirement {
 	retirement := &toolRetirement{transcript: s, queue: s.queue, done: make(chan struct{})}
 	retirement.children = make(map[*Transcript]struct{})
 	s.retirement = retirement
+	retirement.admission = s.admitBoundaryLocked(nil)
 	ticket := retirement.queue.Append(agent.OutputWrite{Label: "finish child transcript", Run: retirement.run})[0]
 	retirement.ticket.Store(ticket)
 	s.mu.Unlock()
@@ -63,7 +65,7 @@ func (retirement *toolRetirement) wake() {
 	if !retirement.ready.Load() || retirement.transcript.retirementComplete() {
 		return
 	}
-	if err := retirement.queue.FlushAfterReady(retirement.ticket.Load()); err != nil && !errors.Is(err, agent.ErrOutputInFlight) {
+	if err := retirement.queue.FlushAfterReady(retirement.ticket.Load()); agent.OutputFailed(err) {
 		slog.Warn("Retain the child transcript until final enrichment succeeds", "provider", retirement.transcript.source.ProviderName(), "error", err)
 	}
 }
@@ -107,9 +109,11 @@ func (retirement *toolRetirement) run() error {
 		return agent.ErrOutputInFlight
 	}
 	if retirement.publication != nil && retirement.publication.Owner().IsSessionCurrent() {
-		if err := s.finishPending(true); err != nil {
+		if err := s.finishPending(true, retirement.admission); err != nil {
 			return err
 		}
+	} else {
+		s.releaseBoundary(retirement.admission)
 	}
 	s.mu.Lock()
 	s.retainHistoricalPendingLocked()

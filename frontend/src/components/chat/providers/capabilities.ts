@@ -20,7 +20,6 @@
 // (`AgentInfo.permissionPresets`).
 
 import type { MessageCategory } from '../messageClassifier'
-import type { AssistantTextSegment } from '../model/assistantText'
 import type { CompactionDetails, NotificationEntry } from '../model/notification'
 import type { ChatRow } from '../model/row'
 import type { ToolCall } from '../model/toolCall'
@@ -119,15 +118,6 @@ export interface ProviderTranscriptCapability {
   /** Identify a stored native compaction start for the history filter only. */
   compactionStart?: (message: Record<string, unknown>) => boolean
 
-  /**
-   * Split one assembled assistant text into segments this provider marks
-   * itself. A provider whose model echoes an inline note about a steer the
-   * reader sent supplies it; the note leaves the model's prose, and the
-   * renderer draws it as a chip. Returns undefined for a text with no such
-   * mark, and the row then renders its plain text.
-   */
-  assistantTextSegments?: (text: string) => AssistantTextSegment[] | undefined
-
   /** Classify a parsed message into a rendering category. */
   classify: (input: ClassificationInput, context?: ClassificationContext) => MessageCategory
 
@@ -178,15 +168,6 @@ export interface ProviderTranscriptCapability {
    * Return an empty array for a frame the provider recognizes and deliberately
    * suppresses. A frame it cannot read at all also yields nothing visible, which is
    * the safe answer for a notification: the row already reached the transcript.
-   *
-   * Every plugin that registers DIRECTLY supplies it, Amp excepted. The plugins of the
-   * Agent Client Protocol family need none. Those daemons send JSON-RPC alone. A frame
-   * that the worker persists verbatim is a session update or a request envelope, and
-   * neither one is a notification. Every notification in those transcripts is LeapMux's
-   * own envelope, which `leapmuxNotificationEntry` answers first, so this hook would
-   * never run. `classifyACPMessage` accepts a `system` frame, and no daemon of this
-   * family sends one. Amp needs none either: its stream carries no notification of its
-   * own, so every notification in its transcripts is LeapMux's.
    */
   notificationEntry?: (msg: Record<string, unknown>) => NotificationEntry[]
 
@@ -223,21 +204,6 @@ export interface ProviderSessionCapability {
    * shape. The shared `extractContextUsage` wrapper owns the provider-neutral guards (subagent
    * skip, cost, backend-normalized `context_usage` preference) and only falls through to this hook
    * when no normalized usage is present, so the guards never live in a provider.
-   *
-   * Claude, Codex, Pi, Copilot, ZCode and Oh My Pi supply it. The other providers need
-   * none, because the worker broadcasts the normalized `context_usage` for them, so the
-   * wrapper answers before it reaches a plugin and this hook would never run:
-   *
-   *   - The Agent Client Protocol family: the worker reads the `usage_update` frame
-   *     (`handleUsageUpdate` in `providers/acp/base.go`).
-   *   - MiMo Code: the worker reads the token counts of each assistant message
-   *     (`recordMessageUsage` in `providers/mimo/output.go`).
-   *   - Kimi Code and Codewhale: the worker reads the context readout that the runtime
-   *     reports, and states it on the turn.
-   *   - Amp: the worker reads the usage of each assistant message
-   *     (`recordUsage` in `providers/amp/output.go`).
-   *   - Cline: the worker reads the usage that the hub reports for each model call
-   *     (`handleUsageUpdated` in `providers/cline/output.go`).
    */
   contextUsageFromMessage?: (parsed: ParsedMessageContent) => ContextUsageInfo | null
 
@@ -245,22 +211,6 @@ export interface ProviderSessionCapability {
    * Read a native compaction boundary, or null for another frame.
    * This runs with contextUsageFromMessage before row extraction and rendering.
    * The same provider parser supplies the notification and context meter.
-   *
-   * These providers supply the reader:
-   * - Claude Code
-   * - Codex
-   * - Pi
-   * - GitHub Copilot
-   * - Kimi Code
-   * - Oh My Pi
-   * - Cline
-   * - Qoder
-   * - ZCode
-   * - Muse
-   * - Command Code
-   * - Droid
-   * - DeepSeek Harness
-   * - Letta
    *
    * A native boundary can lack token counts. It still marks the end of compaction.
    * Without a valid post-compaction count, the context meter retains its last usage until a later usage report updates it.
@@ -346,18 +296,15 @@ export interface ProviderConfigurationCapability {
    * mode-like axis, so the trigger renders ONE group's value rather than fusing
    * several:
    *
-   *   - `permissionMode` -- Claude, ZCode, MiMo Code, Kimi Code, Oh My Pi, Cline, and each
-   *     plugin of the Agent Client Protocol family but OpenCode and Kilo.
-   *   - `session_mode` -- Copilot.
+   *   - permissionMode for most providers.
+   *   - session_mode for Copilot.
    *   - `collaboration_mode` -- Codex.
-   *   - `codewhale_mode` -- Codewhale.
-   *   - `primaryAgent` -- OpenCode, Kilo.
-   *   - `agent_mode` -- Amp, whose mode chooses the model and the effort.
+   *   - `primaryAgent` -- OpenCode.
    *
    * Pi alone omits it, and renders no third segment.
    *
    * Distinct from `planMode` (the plan toggle): a provider can have a mode axis
-   * without a plan toggle (Goose), so the trigger must not derive its segment from
+   * without a plan toggle (Hermes), so the trigger must not derive its segment from
    * planMode -- that coupling hid OpenCode's primary-agent segment whenever it
    * wasn't at the plan value.
    */
@@ -366,15 +313,13 @@ export interface ProviderConfigurationCapability {
   /**
    * The option-group id of the provider's reasoning-effort axis, which the status
    * bar draws as its effort chip. Omit it for the well-known `effort` id, which
-   * every provider whose effort LeapMux manages uses, and which OpenCode and Kilo
-   * report under that id.
+   * the Worker uses for the providers whose effort LeapMux manages.
    *
    * An Agent Client Protocol agent reports its effort axis under an id of its own,
    * and LeapMux keeps that id, because the agent takes a change under it:
    *
-   *   - `thinking_effort` -- Goose.
-   *   - `reasoning_effort` -- Grok Build, Qwen Code.
-   *   - `effortLevel` -- Kiro.
+   *   - `reasoning_effort` -- Grok Build.
+   *   - thought_level for Devin.
    *
    * The plugin reads the id from its protocol contract, the same constant the
    * worker drives the axis through.

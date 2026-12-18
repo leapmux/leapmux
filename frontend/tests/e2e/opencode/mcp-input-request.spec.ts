@@ -1,5 +1,5 @@
 import { opencodeTest } from '../opencode-fixtures'
-import { exerciseOpenCodeMcpInput } from './mcpLimit'
+import { exerciseOpenCodeMcpInput } from './mcpScenario'
 import { nativeContext } from './scenarios'
 
 opencodeTest('answers a native MCP form and restores its draft after reload', async ({ authenticatedEmptyWorkspace, page, modelScript, leapmuxServer }) => {

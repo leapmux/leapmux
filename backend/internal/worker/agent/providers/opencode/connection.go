@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/quartz"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -175,7 +176,7 @@ func (s *openCodeStream) consume(ctx context.Context) error {
 			first := false
 			s.connectedOnce.Do(func() { first = true; close(s.connected) })
 			if !first && s.restoreSessions != nil {
-				return s.restoreSessions(ctx)
+				return openCodeStreamFailure(s.restoreSessions(ctx))
 			}
 			return nil
 		}
@@ -185,10 +186,21 @@ func (s *openCodeStream) consume(ctx context.Context) error {
 		if header.Type == "" {
 			return errors.New("the OpenCode event has no type")
 		}
-		return s.dispatch(ctx, append(json.RawMessage(nil), event.Data...))
+		return openCodeStreamFailure(s.dispatch(ctx, append(json.RawMessage(nil), event.Data...)))
 	})
 	if err != nil {
 		return err
 	}
 	return io.EOF
+}
+
+// openCodeStreamFailure returns err when it is a real failure. The output
+// queue finishes a held write later, so a held result keeps the read going.
+// Otherwise the stream reconnects and reads the whole history again on each
+// retry of the store.
+func openCodeStreamFailure(err error) error {
+	if agent.OutputFailed(err) {
+		return err
+	}
+	return nil
 }

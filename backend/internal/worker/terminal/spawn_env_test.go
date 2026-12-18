@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
@@ -155,17 +154,4 @@ func TestSpawnEnv_GivesNoPathEntryWithoutRemoteControl(t *testing.T) {
 
 	assert.Equal(t, []string{"/usr/bin"}, envutil.ValuesFor(env, "PATH"))
 	assert.Empty(t, envutil.ValuesFor(env, controlenv.CLIVariable))
-}
-
-// The provider-helper variable points at one agent's helper spec. A terminal
-// that inherits it would run a plain `leapmux` as that agent's helper, so the
-// spawn strips it, whatever else it inherits.
-func TestSpawnEnv_StripsTheAgentHelperVariable(t *testing.T) {
-	t.Parallel()
-
-	for _, extra := range [][]string{nil, {"LEAPMUX_CONTROL_SOCKET=/fresh/sock"}} {
-		env := spawnEnv([]string{"PATH=/usr/bin", contracts.EnvAgentHelper + "=/tmp/agent/helper.json"}, "", extra)
-		assert.Empty(t, envutil.ValuesFor(env, contracts.EnvAgentHelper))
-		assert.Contains(t, env, "PATH=/usr/bin")
-	}
 }

@@ -10,7 +10,7 @@ import { captureClipboardText } from './helpers/clipboardCapture'
 import { withExtraClients } from './helpers/multiClient'
 import { nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
-import { agentTabs, assistantBubbles, loginViaToken, openWorkspace, readAttached, selectedTabRow, tabById, tiles, visibleOnly, waitForAgentStarted } from './helpers/ui'
+import { agentTabs, assistantBubbles, csvBaseRevisionOption, loginViaToken, openWorkspace, readAttached, selectedTabRow, tabById, tiles, visibleOnly, waitForAgentStarted } from './helpers/ui'
 import { waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { createGitRepo, createWorkspaceWithWorktreeViaAPI, waitForPathDeleted } from './helpers/worktree'
 
@@ -144,9 +144,7 @@ test('filters library choices in Add as version… after turning a table into an
   const picker = page.getByRole('dialog', { name: 'Save as revision' })
   await picker.getByRole('button', { name: 'Choose a base revision' }).click()
   await picker.getByRole('combobox', { name: 'Filter artifact revisions' }).fill('CSV table v1')
-  await picker.getByRole('menuitemradio', {
-    name: new RegExp(`^CSV table v1 · message \\d+(?: · revision ${firstRevisionId})?$`, 'u'),
-  }).first().click()
+  await csvBaseRevisionOption(picker, firstRevisionId).click()
   await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
   await last.getByRole('button', { name: 'Open saved revision 2' }).click()
   await expect(artifactViewer(page, 'CSV table').getByRole('cell', {
@@ -206,9 +204,7 @@ test('refreshes revision history after a second browser reconnects without chang
     await candidate.getByRole('button', { name: 'Add as version…' }).click()
     const picker = page.getByRole('dialog', { name: 'Save as revision' })
     await picker.getByRole('button', { name: 'Choose a base revision' }).click()
-    await picker.getByRole('menuitemradio', {
-      name: new RegExp(`^CSV table v1 · message \\d+(?: · revision ${oldRevisionId})?$`, 'u'),
-    }).first().click()
+    await csvBaseRevisionOption(picker, oldRevisionId).click()
     await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
     await expect(candidate.getByRole('button', { name: 'Open saved revision 2' })).toBeVisible()
 

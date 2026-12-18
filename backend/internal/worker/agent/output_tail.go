@@ -9,8 +9,7 @@ import (
 //
 // The last bytes are what a reader watches: a build prints its progress at the end.
 // Cutting mid-rune would send a replacement character to the browser, so the cut
-// advances to the next boundary. Shared, because the worker service and the Goose
-// agent each spelled this loop and the next copy would have to get it right again.
+// advances to the next boundary.
 //
 // A limit of zero or less keeps nothing, and still reports the loss when the input
 // holds bytes. Without that guard a negative limit computes a cut past the end of

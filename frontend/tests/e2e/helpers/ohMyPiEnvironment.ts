@@ -251,15 +251,11 @@ function ohMyPiConfig(options: OhMyPiEnvironmentOptions): Record<string, unknown
     magicKeywords: { enabled: false },
     todo: { reminders: false },
     retry: { enabled: false },
-    // A subagent that runs in the foreground finishes inside its `task` call, so its
-    // parent asks for one more turn in a fixed order. A background subagent would
-    // wake the parent with a turn of omp's own.
-    async: { enabled: false },
     // The child scenarios use batch calls and finish through the native yield tool.
+    // omp 19.4.10 removed the `async.enabled` setting, so a child of the bundled task
+    // agent always runs as a background job: its `task` call returns at once, and the
+    // child's completion wakes the parent with a turn of omp's own.
     task: { batch: true, structured: true },
-    bash: {
-      autoBackground: { enabled: false },
-    },
     // The `replace` edit takes the text before and after. The default `hashline`
     // edit addresses lines by a hash of the file that only omp itself can compute,
     // which a scripted turn cannot know.

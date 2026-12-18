@@ -97,10 +97,7 @@ func (initial *InitialUserMessage) Persist(writer TranscriptServices, content Me
 	if write.ticket.Done() {
 		return nil
 	}
-	if err == nil {
-		err = ErrOutputInFlight
-	}
-	return &PendingOutputError{Err: err}
+	return RetainedOutputError(err)
 }
 
 func (initial *InitialUserMessage) release(write *initialUserMessageWrite) {

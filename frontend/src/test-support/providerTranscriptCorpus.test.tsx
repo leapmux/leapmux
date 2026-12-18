@@ -3,16 +3,13 @@ import type { TranscriptFrame } from '~/test-support/messageFactory'
 import { fireEvent, waitFor } from '@solidjs/testing-library'
 import { describe, expect, it } from 'vitest'
 import { commandCodeNativeFuzzyEditRequest, commandCodeNativeFuzzyEditResult } from '~/components/chat/providers/commandcode/toolResults.fixtures'
-import { geminiNativeCommittedEdit } from '~/components/chat/providers/gemini/toolResults.fixtures'
 import { openCodeToolPart } from '~/components/chat/providers/opencode/toolResults.fixtures'
-import { MIMO_TASK_ACTION, MIMO_TASK_STATUS, MIMO_TOOL, MIMO_TOOL_STATUS } from '~/generated/contracts/mimo-protocol'
+import { DEVIN_META } from '~/generated/contracts/devin-protocol'
 import { ALL_PROVIDERS } from '~/generated/contracts/providers'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { copilotToolStart } from '~/test-support/copilotFixtures'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
-import { kimiConversationToolRecord } from '~/test-support/kimiFixtures'
 import { makeTranscriptMessage } from '~/test-support/messageFactory'
-import { openingFrame, toolFrame } from '~/test-support/mimoFixtures'
 import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { providerRow } from '~/test-support/toolCallFixture'
 import { createTranscriptScenario } from '~/test-support/transcriptScenario'
@@ -95,10 +92,7 @@ const RETAINED_COMPLETION_PROVIDERS = [
   AgentProvider.OPENCODE,
   AgentProvider.PI,
   AgentProvider.ZCODE,
-  AgentProvider.KIMI_CODE,
   AgentProvider.OH_MY_PI,
-  AgentProvider.MIMO_CODE,
-  AgentProvider.CLINE,
 ] as const
 
 function retainedCompletionFrames(provider: AgentProvider): TranscriptFrame[] {
@@ -175,83 +169,28 @@ function retainedCompletionFrames(provider: AgentProvider): TranscriptFrame[] {
               },
             },
           ]
-        : provider === AgentProvider.KIMI_CODE
-          // The Worker retains the running item with a result role when the turn ends.
-          ? [
-              kimiConversationToolRecord('request', {
-                item_id: id,
-                name: 'Bash',
-                input: { command },
-              }),
-              kimiConversationToolRecord('result', {
-                item_id: id,
-                name: 'Bash',
-                input: { command },
-                output,
-              }),
-            ]
-          : provider === AgentProvider.MIMO_CODE
-            // The worker ends a cut call with its last running update, which states the
-            // output so far.
-            ? [
-                openingFrame(MIMO_TOOL.Bash, { command }, id),
-                toolFrame(MIMO_TOOL.Bash, {
-                  status: MIMO_TOOL_STATUS.Running,
-                  input: { command },
-                  metadata: { output },
-                }, id),
-              ]
-            : provider === AgentProvider.CLINE
-              // The turn ended while the call ran, so the worker closed the call with a
-              // result that states the output it printed before it stopped.
-              ? [
-                  {
-                    version: 'v1',
-                    event: 'tool.started',
-                    sessionId: 's1',
-                    payload: {
-                      toolCallId: id,
-                      toolName: 'run_commands',
-                      input: {
-                        commands: [command],
-                      },
-                    },
-                  },
-                  {
-                    version: 'v1',
-                    event: 'tool.finished',
-                    sessionId: 's1',
-                    payload: {
-                      toolCallId: id,
-                      toolName: 'run_commands',
-                      output: [
-                        { query: command, result: output, success: true },
-                      ],
-                    },
-                  },
-                ]
-              : [
-                  {
-                    sessionUpdate: 'tool_call',
-                    toolCallId: id,
-                    kind: 'execute',
-                    title: 'Run command',
-                    status: 'pending',
-                    rawInput: { command },
-                  },
-                  {
-                    sessionUpdate: 'tool_call_update',
-                    toolCallId: id,
-                    status: 'in_progress',
-                    kind: 'execute',
-                    content: [
-                      {
-                        type: 'content',
-                        content: { type: 'text', text: output },
-                      },
-                    ],
-                  },
-                ]
+        : [
+            {
+              sessionUpdate: 'tool_call',
+              toolCallId: id,
+              kind: 'execute',
+              title: 'Run command',
+              status: 'pending',
+              rawInput: { command },
+            },
+            {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: id,
+              status: 'in_progress',
+              kind: 'execute',
+              content: [
+                {
+                  type: 'content',
+                  content: { type: 'text', text: output },
+                },
+              ],
+            },
+          ]
   return [
     frame(`${id}-request`, provider, id, undefined, pair[0]),
     frame(`${id}-result`, provider, id, undefined, {
@@ -280,35 +219,8 @@ describe('retained tool completion renders from the separate message field', () 
       },
     ],
     [
-      AgentProvider.CODEBUDDY,
-      {
-        type: 'assistant',
-        message: {
-          content: [
-            {
-              type: 'tool_use',
-              id: 'finished-call',
-              name: 'Bash',
-              input: { command: 'printf native' },
-            },
-          ],
-        },
-      },
-    ],
-    [
       AgentProvider.GITHUB_COPILOT,
       copilotToolStart('finished-call', 'bash', { command: 'printf native' }),
-    ],
-    [
-      AgentProvider.DROID,
-      {
-        type: 'tool_call',
-        toolUse: {
-          id: 'finished-call',
-          name: 'Execute',
-          input: { command: 'printf native' },
-        },
-      },
     ],
   ] as const)('renders finality without an invented outcome or result for provider %s', async (provider, native) => {
     const completion = MessageCompletion.FINISHED
@@ -349,15 +261,8 @@ const TODO_PROVIDERS = [
   AgentProvider.CLAUDE_CODE,
   AgentProvider.ZCODE,
   AgentProvider.OPENCODE,
-  AgentProvider.KILO,
-  AgentProvider.REASONIX,
-  AgentProvider.CODEWHALE,
-  AgentProvider.KIMI_CODE,
   AgentProvider.GROK_BUILD,
-  AgentProvider.QWEN_CODE,
   AgentProvider.OH_MY_PI,
-  AgentProvider.MIMO_CODE,
-  AgentProvider.KIRO,
 ] as const
 
 function todoFrames(provider: AgentProvider): TranscriptFrame[] {
@@ -423,65 +328,6 @@ function todoFrames(provider: AgentProvider): TranscriptFrame[] {
       },
     }
   }
-  else if (provider === AgentProvider.CODEWHALE) {
-    // The runtime numbers the kept checklist and states it in the result's metadata.
-    spanType = 'todo_write'
-    const identity = {
-      tool_use_id: spanId,
-      tool_name: 'todo_write',
-      tool_input: JSON.stringify({ todos }),
-    }
-    request = {
-      event: 'item.started',
-      payload: {
-        item: { kind: 'file_change', metadata: identity },
-        tool: {
-          id: spanId,
-          name: 'todo_write',
-          input: { todos },
-        },
-      },
-    }
-    result = {
-      event: 'item.completed',
-      payload: {
-        item: {
-          kind: 'file_change',
-          detail: 'Todos updated',
-          metadata: {
-            ...identity,
-            task_updates: {
-              checklist: {
-                items: [
-                  { id: 1, ...todos[0] },
-                ],
-              },
-            },
-          },
-        },
-      },
-    }
-  }
-  else if (provider === AgentProvider.KIMI_CODE) {
-    spanType = 'TodoList'
-    request = kimiConversationToolRecord('request', {
-      item_id: spanId,
-      name: 'TodoList',
-      input: {
-        todos: todos.map(todo => ({ title: todo.content, status: todo.status })),
-      },
-    })
-    result = kimiConversationToolRecord('result', {
-      item_id: spanId,
-      name: 'TodoList',
-      input: {
-        todos: todos.map(todo => ({ title: todo.content, status: todo.status })),
-      },
-      status: 'ended',
-      outcome: 'completed',
-      output: 'Todos updated',
-    })
-  }
   else if (provider === AgentProvider.GROK_BUILD) {
     // Grok states the tool in `_meta["x.ai/tool"]`, and the finished call states
     // the whole list it now holds.
@@ -504,30 +350,6 @@ function todoFrames(provider: AgentProvider): TranscriptFrame[] {
         type: 'Todo',
         TodosUpdated: { todos },
       },
-    }
-  }
-  else if (provider === AgentProvider.QWEN_CODE) {
-    spanType = 'think'
-    request = {
-      sessionUpdate: 'tool_call',
-      toolCallId: spanId,
-      title: 'TodoWrite',
-      kind: 'think',
-      status: 'in_progress',
-      rawInput: { todos },
-      _meta: { toolName: 'todo_write' },
-    }
-    result = {
-      sessionUpdate: 'tool_call_update',
-      toolCallId: spanId,
-      status: 'completed',
-      content: [
-        {
-          type: 'content',
-          content: { type: 'text', text: 'Todos updated' },
-        },
-      ],
-      _meta: { toolName: 'todo_write' },
     }
   }
   else if (provider === AgentProvider.OH_MY_PI) {
@@ -565,62 +387,12 @@ function todoFrames(provider: AgentProvider): TranscriptFrame[] {
       },
     }
   }
-  else if (provider === AgentProvider.KIRO) {
-    // Kiro identifies its to-do tool by the title alone, and the finished call
-    // states the whole list it now holds.
-    spanType = 'other'
-    request = {
-      sessionUpdate: 'tool_call',
-      toolCallId: spanId,
-      title: 'Task List',
-      kind: 'other',
-      status: 'in_progress',
-      rawInput: {
-        command: 'create',
-        tasks: {
-          0: { task_description: 'Inspect the shared checklist' },
-        },
-      },
-    }
-    result = {
-      sessionUpdate: 'tool_call_update',
-      toolCallId: spanId,
-      status: 'completed',
-      title: 'Task List',
-      rawOutput: {
-        tasks: [
-          { id: '1', task_description: 'Inspect the shared checklist', completed: false },
-        ],
-      },
-      content: [
-        {
-          type: 'content',
-          content: { type: 'text', text: '{"tasks":[]}' },
-        },
-      ],
-    }
-  }
-  else if (provider === AgentProvider.MIMO_CODE) {
-    // MiMo's to-do tool is `task`, and one call creates one work item.
-    spanType = MIMO_TOOL.Task
-    const operation = {
-      operation: { action: MIMO_TASK_ACTION.Create, summary: 'Inspect the shared checklist' },
-    }
-    request = openingFrame(MIMO_TOOL.Task, operation, spanId)
-    result = toolFrame(MIMO_TOOL.Task, {
-      input: operation,
-      output: 'Created T1 (open): Inspect the shared checklist',
-      metadata: { id: 'T1', status: MIMO_TASK_STATUS.Open },
-    }, spanId)
-  }
   else {
     spanType = 'other'
     request = {
       sessionUpdate: 'tool_call',
       toolCallId: spanId,
-      title: provider === AgentProvider.REASONIX
-        ? 'todo_write'
-        : 'todowrite',
+      title: 'todowrite',
       kind: 'other',
       status: 'pending',
       rawInput: { todos },
@@ -854,95 +626,6 @@ describe('ZCode read errors and fetched Markdown', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Shared task lists and fetched Markdown through the Goose and Reasonix
-// plugins.
-// ---------------------------------------------------------------------------
-
-describe('shared task lists and fetched Markdown', () => {
-  it('renders a Goose to-do list as a checklist', async () => {
-    const scenario = createTranscriptScenario({
-      archive: messages(
-        frame('goose-todo', AgentProvider.GOOSE, 'goose-todo', 'edit', {
-          sessionUpdate: 'tool_call_update',
-          toolCallId: 'goose-todo',
-          status: 'completed',
-          kind: 'edit',
-          rawInput: { content: '- [x] Inspect sources\n- [ ] Verify display' },
-          _meta: {
-            goose: {
-              toolCall: { toolName: 'todo__todo_write', extensionName: 'todo' },
-            },
-          },
-        }),
-      ),
-    })
-    const dom = await bubbleDom(scenario, 'goose-todo', container => ({
-      text: container.textContent ?? '',
-      checked: [
-        ...container.querySelectorAll('[data-task-checkbox]'),
-      ].map(box => box.getAttribute('data-task-checkbox')),
-    }))
-    expect(dom.text).toContain('Inspect sources')
-    expect(dom.text).toContain('Verify display')
-    expect([...dom.checked].sort()).toEqual(['completed', 'pending'])
-  })
-
-  it('renders a Reasonix fetch as Markdown body', async () => {
-    const scenario = createTranscriptScenario({
-      archive: messages(
-        frame('reasonix-fetch', AgentProvider.REASONIX, 'reasonix-fetch', 'fetch', {
-          sessionUpdate: 'tool_call_update',
-          toolCallId: 'reasonix-fetch',
-          status: 'completed',
-          title: 'web_fetch',
-          rawInput: { url: 'https://example.com' },
-          content: [
-            {
-              type: 'content',
-              content: { type: 'text', text: '## Recovered page title\n\n**Formatted page body**' },
-            },
-          ],
-        }),
-      ),
-    })
-    const text = await bubbleText(scenario, 'reasonix-fetch')
-    expect(text).toContain('Recovered page title')
-    expect(text).toContain('Formatted page body')
-  })
-
-  it('keeps a Reasonix receipt edit beside its reported output', async () => {
-    const scenario = createTranscriptScenario({
-      archive: messages(
-        frame('reasonix-receipt', AgentProvider.REASONIX, 'reasonix-receipt', 'edit', {
-          sessionUpdate: 'tool_call_update',
-          toolCallId: 'reasonix-receipt',
-          status: 'completed',
-          title: 'edit_file',
-          rawInput: { path: '/project/receipt.ts', old_string: 'requested', new_string: 'actualAfter' },
-          content: [
-            {
-              type: 'content',
-              content: { type: 'text', text: 'edited /project/receipt.ts (fuzzy match)\nActual replacement receipt after write:\n@@ replacement 1 of 1 (1 occurrence(s), fuzzy match) @@\n-actualBefore\n+actualAfter\n' },
-            },
-          ],
-        }),
-      ),
-    })
-    const dom = await bubbleDom(scenario, 'reasonix-receipt', (container) => {
-      const diffEl = container.querySelector('[data-file-diff]')
-      return {
-        diff: diffEl === null
-          ? ''
-          : composedTextContent(diffEl),
-        text: composedTextContent(container),
-      }
-    })
-    expect(dom.diff).toContain('actualAfter')
-    expect(dom.text).toContain('Fuzzy match')
-  })
-})
-
-// ---------------------------------------------------------------------------
 // The applied file-edit matrix, one case for each provider that edits files.
 // ---------------------------------------------------------------------------
 
@@ -1028,11 +711,6 @@ function editFrames(provider: AgentProvider): TranscriptFrame[] {
       }),
     ]
   }
-  if (provider === AgentProvider.GEMINI_CLI) {
-    return [
-      frame('result', provider, geminiNativeCommittedEdit.id, 'replace', geminiNativeCommittedEdit),
-    ]
-  }
   if (provider === AgentProvider.DEEPSEEK_HARNESS) {
     return [
       frame('request', provider, 'parity-edit', 'edit', {
@@ -1063,6 +741,30 @@ function editFrames(provider: AgentProvider): TranscriptFrame[] {
               { path, oldText: before, newText: after },
             ],
           },
+        },
+      }),
+    ]
+  }
+  if (provider === AgentProvider.HERMES) {
+    const call = {
+      tool_id: 'parity-edit',
+      name: 'patch',
+      args: { path, old_string: before, new_string: after },
+    }
+    return [
+      frame('request', provider, 'parity-edit', 'patch', { type: 'tool.start', session_id: 'local-1', payload: call }),
+      frame('result', provider, 'parity-edit', 'patch', {
+        type: 'tool.complete',
+        session_id: 'local-1',
+        payload: {
+          ...call,
+          result: JSON.stringify({
+            success: true,
+            diff: `--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-${before}\n+${after}\n`,
+            files_modified: [path],
+            resolved_path: path,
+          }),
+          is_error: false,
         },
       }),
     ]
@@ -1213,125 +915,7 @@ function editFrames(provider: AgentProvider): TranscriptFrame[] {
       }),
     ]
   }
-  if (provider === AgentProvider.CODEWHALE) {
-    // The runtime states the landed change as a unified diff in the result's metadata.
-    const identity = {
-      tool_use_id: 'parity-edit',
-      tool_name: 'edit',
-      tool_input: JSON.stringify({
-        path,
-        edits: [
-          { oldText: before, newText: after },
-        ],
-      }),
-    }
-    const diff = `--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-${before}\n+${after}\n`
-    return [
-      frame('request', provider, 'parity-edit', 'edit', {
-        event: 'item.started',
-        payload: {
-          item: { kind: 'file_change', metadata: identity },
-          tool: {
-            id: 'parity-edit',
-            name: 'edit',
-            input: {
-              path,
-              edits: [
-                { oldText: before, newText: after },
-              ],
-            },
-          },
-        },
-      }),
-      frame('result', provider, 'parity-edit', 'edit', {
-        event: 'item.completed',
-        payload: {
-          item: {
-            kind: 'file_change',
-            detail: 'Saved',
-            metadata: {
-              ...identity,
-              mutation: {
-                diff,
-                files: [
-                  { path, outcome: 'updated' },
-                ],
-                renames: [],
-              },
-            },
-          },
-        },
-      }),
-    ]
-  }
-  if (provider === AgentProvider.KIMI_CODE) {
-    return [
-      frame('request', provider, 'parity-edit', 'Edit', kimiConversationToolRecord('request', {
-        item_id: 'parity-edit',
-        name: 'Edit',
-        input: { path, old_string: before, new_string: after },
-        display: { kind: 'diff', path },
-      })),
-      frame('result', provider, 'parity-edit', 'Edit', kimiConversationToolRecord('result', {
-        item_id: 'parity-edit',
-        name: 'Edit',
-        input: { path, old_string: before, new_string: after },
-        display: { kind: 'diff', path },
-        status: 'ended',
-        outcome: 'completed',
-        output: 'Saved',
-      })),
-    ]
-  }
-  if (provider === AgentProvider.AMP) {
-    // Amp's `apply_patch` states the patch it asked for, and its result states the
-    // unified diff of each file that landed.
-    const patchText = `*** Begin Patch\n*** Update File: ${path}\n@@\n-${before}\n+${after}\n*** End Patch`
-    const diff = `Index: ${path}\n===================================================================\n--- ${path}\n+++ ${path}\n@@ -1,1 +1,1 @@\n-${before}\n+${after}\n`
-    const landed = JSON.stringify({
-      summary: `update: ${path} (+1/-1)`,
-      files: [
-        {
-          uri: `file://${path}`,
-          type: 'update',
-          additions: 1,
-          deletions: 1,
-          diff,
-        },
-      ],
-    })
-    return [
-      frame('request', provider, 'parity-edit', 'apply_patch', {
-        type: 'assistant',
-        message: {
-          role: 'assistant',
-          content: [
-            {
-              type: 'tool_use',
-              id: 'parity-edit',
-              name: 'apply_patch',
-              input: { patchText },
-            },
-          ],
-        },
-      }),
-      frame('result', provider, 'parity-edit', 'apply_patch', {
-        type: 'user',
-        message: {
-          role: 'user',
-          content: [
-            {
-              type: 'tool_result',
-              tool_use_id: 'parity-edit',
-              content: landed,
-              is_error: false,
-            },
-          ],
-        },
-      }),
-    ]
-  }
-  if (provider === AgentProvider.CODEBUDDY || provider === AgentProvider.QODER) {
+  if (provider === AgentProvider.QODER) {
     // Both speak Anthropic-shaped content blocks: an assistant `tool_use` and a
     // user `tool_result` carrying the structured change.
     return [
@@ -1357,52 +941,6 @@ function editFrames(provider: AgentProvider): TranscriptFrame[] {
         },
         tool_use_result: { filePath: path, oldString: before, newString: after },
       }),
-    ]
-  }
-  if (provider === AgentProvider.CLINE) {
-    // Cline's `editor` states the change it asked for, and its result confirms it.
-    return [
-      frame('request', provider, 'parity-edit', 'editor', {
-        version: 'v1',
-        event: 'tool.started',
-        sessionId: 's1',
-        payload: {
-          toolCallId: 'parity-edit',
-          toolName: 'editor',
-          input: { path, old_text: before, new_text: after },
-        },
-      }),
-      frame('result', provider, 'parity-edit', 'editor', {
-        version: 'v1',
-        event: 'tool.finished',
-        sessionId: 's1',
-        payload: {
-          toolCallId: 'parity-edit',
-          toolName: 'editor',
-          output: { query: `edit:${path}`, result: `Edited ${path}`, success: true },
-        },
-      }),
-    ]
-  }
-  if (provider === AgentProvider.MIMO_CODE) {
-    // MiMo states the landed change as a unified diff in the final frame's metadata.
-    const input = { file_path: path, old_string: before, new_string: after }
-    const diff = `Index: ${path}\n===================================================================\n--- ${path}\n+++ ${path}\n@@ -1,1 +1,1 @@\n-${before}\n+${after}\n`
-    return [
-      frame('request', provider, 'parity-edit', MIMO_TOOL.Edit, openingFrame(MIMO_TOOL.Edit, input, 'parity-edit')),
-      frame('result', provider, 'parity-edit', MIMO_TOOL.Edit, toolFrame(MIMO_TOOL.Edit, {
-        input,
-        output: 'Edit applied successfully.',
-        metadata: {
-          diff,
-          filediff: {
-            file: path,
-            patch: diff,
-            additions: 1,
-            deletions: 1,
-          },
-        },
-      }, 'parity-edit')),
     ]
   }
   if (provider === AgentProvider.MUSE_CODE) {
@@ -1495,126 +1033,20 @@ function editFrames(provider: AgentProvider): TranscriptFrame[] {
       }),
     ]
   }
-  if (provider === AgentProvider.KIRO) {
-    // Kiro states its own argument keys, and the finished frame carries the diff.
-    return [
-      frame('request', provider, 'parity-edit', 'edit', {
-        sessionUpdate: 'tool_call',
-        toolCallId: 'parity-edit',
-        title: 'Replace in File',
-        kind: 'edit',
-        status: 'in_progress',
-        rawInput: { path, oldStr: before, newStr: after },
-        locations: [
-          { path },
-        ],
-      }),
-      frame('result', provider, 'parity-edit', 'edit', {
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'parity-edit',
-        status: 'completed',
-        title: 'Replace in File',
-        rawInput: { path, oldStr: before, newStr: after },
-        content: [
-          {
-            type: 'diff',
-            path,
-            oldText: before,
-            newText: after,
-          },
-        ],
-      }),
-    ]
-  }
-  if (provider === AgentProvider.QWEN_CODE) {
-    return [
-      frame('request', provider, 'parity-edit', 'edit', {
-        sessionUpdate: 'tool_call',
-        toolCallId: 'parity-edit',
-        title: 'Edit: parity.ts',
-        kind: 'edit',
-        status: 'in_progress',
-        rawInput: { file_path: path, old_string: before, new_string: after },
-        _meta: { toolName: 'edit' },
-      }),
-      frame('result', provider, 'parity-edit', 'edit', {
-        sessionUpdate: 'tool_call_update',
-        toolCallId: 'parity-edit',
-        status: 'completed',
-        content: [
-          {
-            type: 'diff',
-            path,
-            oldText: before,
-            newText: after,
-          },
-        ],
-        _meta: { toolName: 'edit' },
-      }),
-    ]
-  }
-  if (provider === AgentProvider.LETTA) {
-    // The worker stores each native delta flat, with its message_type at the
-    // top level; a wrapped stream_delta envelope is the wire, not a row.
-    return [
-      frame('request', provider, 'parity-edit', 'Edit', {
-        message_type: 'client_tool_start',
-        tool_call_id: 'parity-edit',
-        tool_name: 'Edit',
-        tool_input: { path, old_string: before, new_string: after },
-      }),
-      frame('result', provider, 'parity-edit', 'Edit', {
-        message_type: 'tool_return_message',
-        tool_call_id: 'parity-edit',
-        tool_name: 'Edit',
-        tool_return: 'Saved',
-      }),
-    ]
-  }
-  if (provider === AgentProvider.DROID) {
-    return [
-      frame('request', provider, 'parity-edit', 'Edit', {
-        type: 'tool_call',
-        toolUse: {
-          type: 'tool_use',
-          id: 'parity-edit',
-          name: 'Edit',
-          input: { file_path: path, old_string: before, new_string: after },
-        },
-      }),
-      frame('result', provider, 'parity-edit', 'Edit', {
-        type: 'tool_result',
-        toolUseId: 'parity-edit',
-        toolName: 'Edit',
-        content: 'Saved',
-        isError: false,
-      }),
-    ]
-  }
-  const input = provider === AgentProvider.GOOSE
-    ? { path, before, after }
-    : provider === AgentProvider.REASONIX || provider === AgentProvider.DIRAC || provider === AgentProvider.FAST_AGENT
-      ? { path, old_string: before, new_string: after }
-      : provider === AgentProvider.JUNIE
-        ? { file_path: path, old_string: before, new_string: after }
-        : { filePath: path, oldString: before, newString: after }
+  const input = provider === AgentProvider.DEVIN
+    ? { file_path: path, old_string: before, new_string: after }
+    : { filePath: path, oldString: before, newString: after }
   return [
     frame('request', provider, 'parity-edit', 'edit', {
       sessionUpdate: 'tool_call',
       toolCallId: 'parity-edit',
       kind: 'edit',
       status: 'pending',
-      title: provider === AgentProvider.REASONIX || provider === AgentProvider.DIRAC || provider === AgentProvider.FAST_AGENT
-        ? 'edit_file'
-        : 'edit',
+      title: 'edit',
       rawInput: input,
-      ...(provider === AgentProvider.GOOSE
+      ...(provider === AgentProvider.DEVIN
         ? {
-            _meta: {
-              goose: {
-                toolCall: { toolName: 'edit', extensionName: 'developer' },
-              },
-            },
+            _meta: { [DEVIN_META.InferenceToolName]: 'edit' },
           }
         : {}),
     }),
@@ -1638,34 +1070,18 @@ const EDIT_PROVIDERS = [
   ['Claude Code', AgentProvider.CLAUDE_CODE],
   ['Codex', AgentProvider.CODEX],
   ['OpenCode', AgentProvider.OPENCODE],
-  ['Kilo', AgentProvider.KILO],
-  ['Cursor', AgentProvider.CURSOR],
   ['Copilot', AgentProvider.GITHUB_COPILOT],
-  ['Goose', AgentProvider.GOOSE],
-  ['Reasonix', AgentProvider.REASONIX],
   ['Pi', AgentProvider.PI],
   ['ZCode', AgentProvider.ZCODE],
-  ['Codewhale', AgentProvider.CODEWHALE],
-  ['Kimi Code', AgentProvider.KIMI_CODE],
   ['Grok Build', AgentProvider.GROK_BUILD],
-  ['Kiro', AgentProvider.KIRO],
-  ['Qwen Code', AgentProvider.QWEN_CODE],
   ['Oh My Pi', AgentProvider.OH_MY_PI],
-  ['MiMo Code', AgentProvider.MIMO_CODE],
-  ['Amp', AgentProvider.AMP],
-  ['Cline', AgentProvider.CLINE],
-  ['CodeBuddy Code', AgentProvider.CODEBUDDY],
   ['Qoder CLI', AgentProvider.QODER],
-  ['Letta Code', AgentProvider.LETTA],
-  ['Factory Droid', AgentProvider.DROID],
-  ['Junie', AgentProvider.JUNIE],
-  ['Dirac', AgentProvider.DIRAC],
-  ['Fast Agent', AgentProvider.FAST_AGENT],
   ['Command Code', AgentProvider.COMMAND_CODE],
-  ['Deepseek Harness', AgentProvider.DEEPSEEK_HARNESS],
-  ['Gemini CLI', AgentProvider.GEMINI_CLI],
   ['Muse Code', AgentProvider.MUSE_CODE],
   ['Antigravity CLI', AgentProvider.ANTIGRAVITY_CLI],
+  ['Devin', AgentProvider.DEVIN],
+  ['Deepseek Harness', AgentProvider.DEEPSEEK_HARNESS],
+  ['Hermes', AgentProvider.HERMES],
 ] as const
 
 describe('native file edits render their committed results', () => {
@@ -1694,28 +1110,6 @@ describe('native file edits render their committed results', () => {
         finally {
           rendered.unmount()
         }
-        return
-      }
-      if (provider === AgentProvider.GEMINI_CLI) {
-        const result = await bubbleDom(scenario, 'result', (container) => {
-          const diffEl = container.querySelector('[data-file-diff]')
-          return diffEl === null
-            ? ''
-            : composedTextContent(diffEl)
-        })
-        expect(result).toContain('return 41;')
-        expect(result).toContain('return 42;')
-        expect(scenario.toolRow('result').call).toMatchObject({
-          kind: 'edit',
-          result: {
-            changes: [
-              {
-                oldStr: 'function value() {\n\treturn 41;\n}\n',
-                newStr: 'function value() {\n\treturn 42;\n\n}\n',
-              },
-            ],
-          },
-        })
         return
       }
       // The diff draws on the row that holds the applied change -- the result

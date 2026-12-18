@@ -35,10 +35,21 @@ const (
 // can resolve a working directory into its own key. See completeNativeControlAnswer.
 const copilotLocationKeyField = "locationKey"
 
+// The kinds of a promptRequest that LeapMux tells apart.
+const (
+	copilotPromptKindPath     = "path"
+	copilotPromptKindCommands = "commands"
+)
+
 // copilotPermissionRequest is the part of a permission request that decides which
 // session-wide approval rule an "allow for this session" answer may carry.
 type copilotPermissionRequest struct {
-	Kind                    string
+	Kind string
+	// Paths are the paths of a path question, and nil for any other request. Copilot asks it
+	// before the question about the operation itself, when the operation reaches a path that the
+	// session may not access yet. Both questions carry the same permissionRequest, and only the
+	// promptRequest beside it tells them apart.
+	Paths                   []string
 	CanOfferSessionApproval bool
 	ServerName              string
 	ToolName                string
@@ -46,10 +57,11 @@ type copilotPermissionRequest struct {
 	HasInvalidCommand       bool
 }
 
-// readCopilotPermissionRequest extracts the approval-rule fields from a
-// permissionRequest object tolerantly so prompt option availability and
+// readCopilotPermissionRequest extracts the approval-rule fields from the data of
+// a permission.requested event tolerantly so prompt option availability and
 // response resolution agree even when sibling fields are mistyped.
-func readCopilotPermissionRequest(fields map[string]json.RawMessage) copilotPermissionRequest {
+func readCopilotPermissionRequest(data map[string]json.RawMessage) copilotPermissionRequest {
+	fields, _ := providerkit.RawObject(data["permissionRequest"])
 	if fields == nil {
 		return copilotPermissionRequest{}
 	}
@@ -71,6 +83,17 @@ func readCopilotPermissionRequest(fields map[string]json.RawMessage) copilotPerm
 			req.CommandIdentifiers = append(req.CommandIdentifiers, identifier)
 		}
 	}
+	prompt, _ := providerkit.RawObject(data["promptRequest"])
+	switch providerkit.ObjectString(prompt, "kind") {
+	case copilotPromptKindPath:
+		req.Paths = append([]string{}, providerkit.RawStrings(prompt["paths"])...)
+	case copilotPromptKindCommands:
+		// The permissionRequest can offer a session rule that the runtime refuses for this
+		// command, as it does for a command that it identifies by an absolute path.
+		if offered := providerkit.RawOptionalBool(prompt["canOfferSessionApproval"]); offered != nil {
+			req.CanOfferSessionApproval = *offered
+		}
+	}
 	return req
 }
 
@@ -80,7 +103,12 @@ func readCopilotPermissionRequest(fields map[string]json.RawMessage) copilotPerm
 // rule is required rather than optional. A request whose rule this build cannot
 // construct answers nil, and the caller then sends a single approval instead of
 // claiming a scope the runtime would not apply.
+//
+// A path question takes no rule: see copilotNativeAnswer.
 func copilotSessionApproval(request copilotPermissionRequest) map[string]any {
+	if request.Paths != nil {
+		return nil
+	}
 	switch request.Kind {
 	case "read":
 		return map[string]any{"kind": "read"}
@@ -160,8 +188,12 @@ func copilotNativeAnswer(eventType string, data json.RawMessage, decision copilo
 		if !ok {
 			return nil, agent.RefusalUnreadableRequest
 		}
-		reqFields, _ := providerkit.RawObject(dataFields["permissionRequest"])
-		approval := copilotSessionApproval(readCopilotPermissionRequest(reqFields))
+		request := readCopilotPermissionRequest(dataFields)
+		if request.Paths != nil && decision.scope == contracts.CopilotApprovalScopeSession {
+			// The runtime remembers the paths of its own question, and it takes no rule for them.
+			return map[string]any{"kind": copilotDecisionApproveForSession}, ""
+		}
+		approval := copilotSessionApproval(request)
 		if approval == nil {
 			return nil, agent.RefusalUnofferedOption(leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT, decision.scope+" scope")
 		}

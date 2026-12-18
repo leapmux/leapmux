@@ -37,7 +37,7 @@ import { collectFiles, frontendRoot, posixRelative } from '~/test-support/source
 //   - A `ReadonlyMap` with `.get(key) ?? fallback` (claude, pi and zcode's tool kinds).
 //     No object literal, so this guard never sees it.
 //   - `as const satisfies Record<string, T>` plus a type predicate
-//     (`isGooseDeveloperTool`, `isReasonixTool`). The `as const` keeps the key set
+//     (`isGooseDeveloperTool`). The `as const` keeps the key set
 //     closed, so `tsc` itself refuses an unguarded `string` index and the predicate is
 //     the only way in.
 //
@@ -81,14 +81,12 @@ const CHAT_DIR = join(frontendRoot, 'src/components/chat')
  */
 const KNOWN_STRING_KEYED_TABLES = [
   'AGENT_STATES',
-  'AGENT_TYPES',
   'CLAUDE_CONTENT_CLASSIFIERS',
   'CLAUDE_NOTIFICATION_CLASSIFIERS',
   'CODEX_ITEM_CLASSIFIERS',
   'CODEX_STATUS_ITEM_TITLES',
   'COPILOT_TOOL_KINDS',
   'GOAL_TRANSITION_VERBS',
-  'KILO_TOOL_KINDS',
   'KIND_FALLBACK_LABELS',
   'STATUS_NOTES',
   'TOOL_LABELS',

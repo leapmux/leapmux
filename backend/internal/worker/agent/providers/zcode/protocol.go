@@ -81,6 +81,10 @@ const (
 	// entries to the host so the app-server never opens the OS credential store
 	// directly.
 	MethodRequestCredentialCipher = "interaction/requestCredentialCipher"
+	// MethodReadReplyLanguage asks for the language that the user set for the
+	// agent's replies. ZCode 4.2.0 sends it each time it collects the input of a
+	// main turn, and it waits up to 2 seconds for the answer.
+	MethodReadReplyLanguage = "session/readReplyLanguage"
 )
 
 // ZCode server->client notifications (no id).

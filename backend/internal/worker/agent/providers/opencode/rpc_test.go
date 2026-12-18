@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -145,6 +146,8 @@ func TestOpenCodeRPCRejectsForeignReceipts(t *testing.T) {
 func TestOpenCodeRPCControlsPreserveZeroAndFalse(t *testing.T) {
 	t.Parallel()
 	var requests atomic.Int64
+	var cancelsMu sync.Mutex
+	var cancels []url.Values
 	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		switch r.Method + " " + r.URL.Path {
@@ -157,6 +160,9 @@ func TestOpenCodeRPCControlsPreserveZeroAndFalse(t *testing.T) {
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			assert.Equal(t, map[string]any{"answer": map[string]any{"count": float64(0), "enabled": false, "text": ""}}, body)
 		case "DELETE /api/session/ses_owner/form/form_1":
+			cancelsMu.Lock()
+			cancels = append(cancels, r.URL.Query())
+			cancelsMu.Unlock()
 		default:
 			t.Errorf("unexpected control request: %s %s", r.Method, r.URL)
 		}
@@ -164,11 +170,18 @@ func TestOpenCodeRPCControlsPreserveZeroAndFalse(t *testing.T) {
 	})
 	require.NoError(t, rpc.replyPermission(context.Background(), "ses_owner", "per_1", "reject", "declined"))
 	require.NoError(t, rpc.replyForm(context.Background(), "ses_owner", "form_1", map[string]any{"count": 0, "enabled": false, "text": ""}))
-	require.NoError(t, rpc.cancelForm(context.Background(), "ses_owner", "form_1"))
+	require.NoError(t, rpc.cancelForm(context.Background(), "ses_owner", "form_1", ""))
+	require.NoError(t, rpc.cancelForm(context.Background(), "ses_owner", "form_1", "OpenCode refused to store KEY & more"))
 	require.Error(t, rpc.replyPermission(context.Background(), "ses_owner", "per_1", "allow", ""))
 	require.Error(t, rpc.replyForm(context.Background(), "ses_owner", "../form_1", nil))
-	require.Error(t, rpc.cancelForm(context.Background(), "../ses_owner", "form_1"))
-	assert.EqualValues(t, 3, requests.Load())
+	require.Error(t, rpc.cancelForm(context.Background(), "../ses_owner", "form_1", ""))
+	require.Error(t, rpc.cancelForm(context.Background(), "ses_owner", "../form_1", "a reason"))
+	assert.EqualValues(t, 4, requests.Load())
+	// A cancel without a reason states no query. A reason reaches OpenCode whole,
+	// as the message that OpenCode passes on to the asker.
+	cancelsMu.Lock()
+	defer cancelsMu.Unlock()
+	assert.Equal(t, []url.Values{{}, {"message": {"OpenCode refused to store KEY & more"}}}, cancels)
 }
 
 func TestOpenCodeRPCReplayRequiresACompleteOwnedLog(t *testing.T) {

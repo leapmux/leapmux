@@ -1,17 +1,11 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { isObject } from '../../../src/lib/jsonPick'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
-import { withNativeConfigurationFile } from '../helpers/nativeConfigurationFile'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { readNativeInputQueue } from '../helpers/nativeInputQueueIdle'
-import { ohMyPiAgentDirectory } from '../helpers/ohMyPiEnvironment'
 import { createOutputGate } from '../helpers/outputGate'
-import { backgroundBashToolCall, bashToolCall, ohMyPiYieldToolCall } from '../helpers/providerToolCalls'
+import { bashToolCall, ohMyPiYieldToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
-import { getGlobalState } from '../helpers/server'
 import { expectSteerAccepted, queuedInputRow, steerButton, steerQueuedInput } from '../helpers/steer'
 import { openHeldChildTab } from '../helpers/subagentRegistry'
 import { applyPermissionPreset, assistantBubbles, messageContents, tabById, userBubbles } from '../helpers/ui'
@@ -19,110 +13,104 @@ import { OH_MY_PI_YOLO, ohMyPiTest } from '../ohmypi-fixtures'
 import { ohMyPiChildTurn, ohMyPiHeldChild } from './childScenario'
 import { nativeContext } from './scenarios'
 
+/**
+ * A child that waits on its own background job is idle, so a direct send starts a new turn of that child.
+ *
+ * omp 19.4.10 removed the `async` flag of bash, so no argument starts a command in the background. omp moves a running
+ * command to the background when a message for the agent arrives (`bash.ts`, reason "incoming message"). A steer that
+ * reaches the child before its held command runs therefore moves the command to the background at once. The child
+ * answers the steer, and its run pauses until the job ends.
+ */
 ohMyPiTest('sends directly to a child waiting on a background job', async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
-  const { HOME: home, OMP_PROFILE: profile } = leapmuxServer.agentEnv
-  if (!home || !profile)
-    throw new Error('The idle-child scenario needs a private Oh My Pi profile.')
-  const path = join(ohMyPiAgentDirectory(home, profile), 'config.yml')
-  const config: unknown = JSON.parse(readFileSync(path, 'utf8'))
-  if (!isObject(config))
-    throw new Error('The idle-child scenario needs its native configuration.')
-  await withNativeConfigurationFile({
-    path,
-    content: JSON.stringify({
-      ...config,
-      async: { enabled: true },
-    }),
-    runDir: getGlobalState().tmpDir,
-  }, async () => {
-    const native = await nativeContext({
-      page,
-      modelScript,
-      leapmuxServer,
-      workspaceId: authenticatedEmptyWorkspace.workspaceId,
-    })
-    const { workingDir } = await openNativeAgent(native, { overrides: OH_MY_PI_YOLO })
-    const gate = createOutputGate(workingDir)
-    const waiting = 'The child is waiting for its background job.'
-    const prompt = 'Report the result of the idle check.'
-    const reply = 'The idle check reached the child.'
-    const jobOutput = 'OMP_IDLE_CHILD_JOB_OUTPUT'
-    await modelScript.rule({
-      name: 'the child waits for its open background job',
-      when: {
-        body: '"name":"yield"',
-        lastMessage: { role: 'tool', text: 'backgrounded as leapmux-hold' },
-      },
-      respond: { text: waiting },
-      once: true,
-    }, {
-      name: 'the child answers its new direct input',
-      when: ohMyPiChildTurn(prompt),
-      respond: { text: reply },
-      once: true,
-    }, {
-      name: 'the child finishes after its background job is released',
-      when: {
-        body: '"name":"yield"',
-        lastMessage: { text: jobOutput },
-      },
-      respond: {
-        toolCalls: [
-          ohMyPiYieldToolCall('idle-child-yield', 'Background job completed'),
-        ],
-      },
-      once: true,
-    })
-    const cli = await mintCLITokenForAdmin(leapmuxServer)
-    const held = ohMyPiHeldChild()
-    const child = await openHeldChildTab(native, {
-      ...held,
-      childTurn: {
-        ...held.childTurn,
-        lastMessage: { role: 'user' },
-      },
-      heldAnswer: {
-        toolCalls: [
-          backgroundBashToolCall(native.provider, 'idle-child-job', gate.hold(`printf %s ${jobOutput}`)),
-        ],
-      },
-      rootTurnsAfterSpawn: [
-        { text: 'The parent is waiting for the child.' },
-        { text: 'The child completed the background job.' },
-      ],
-    })
-    try {
-      const expectChildTurn = (active: boolean) => retryUntilPass(async () => {
-        expect((await readNativeInputQueue(leapmuxServer, child.childId)).activeTurn).toBe(active)
-      })
-      await expectChildTurn(true)
-      await child.release()
-      await expect(assistantBubbles(page).filter({ hasText: waiting })).toBeVisible()
-      await expectChildTurn(false)
-      const send = [
-        'agent',
-        'send',
-        child.childId,
-        modelScript.prompt(prompt),
-        '--request-id',
-        'omp-idle-child-direct',
-        '--wait',
-        '--all',
-        '--timeout',
-        '15s',
-      ]
-      expect(await runCLI(cli, send)).toMatchObject({
-        id: child.childId,
-        turn_outcome: 'completed',
-        replies: [reply],
-      })
-      await expect(userBubbles(page).filter({ hasText: prompt })).toHaveCount(1)
-    }
-    finally {
-      gate.release()
-    }
-    await child.finish()
+  const native = await nativeContext({
+    page,
+    modelScript,
+    leapmuxServer,
+    workspaceId: authenticatedEmptyWorkspace.workspaceId,
   })
+  const { workingDir } = await openNativeAgent(native, { overrides: OH_MY_PI_YOLO })
+  const gate = createOutputGate(workingDir)
+  const steer = 'Keep the idle check job running in the background.'
+  const waiting = 'The child is waiting for its background job.'
+  const prompt = 'Report the result of the idle check.'
+  const reply = 'The idle check reached the child.'
+  const jobOutput = 'OMP_IDLE_CHILD_JOB_OUTPUT'
+  await modelScript.rule({
+    name: 'the child waits for its open background job',
+    when: {
+      user: steer,
+      body: ['"name":"yield"', 'backgrounded as leapmux-hold'],
+    },
+    respond: { text: waiting },
+    once: true,
+  }, {
+    name: 'the child answers its new direct input',
+    when: ohMyPiChildTurn(prompt),
+    respond: { text: reply },
+    once: true,
+  }, {
+    name: 'the child finishes after its background job is released',
+    when: {
+      body: '"name":"yield"',
+      lastMessage: { text: jobOutput },
+    },
+    respond: {
+      toolCalls: [
+        ohMyPiYieldToolCall('idle-child-yield', 'Background job completed'),
+      ],
+    },
+    once: true,
+  })
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const held = ohMyPiHeldChild()
+  const child = await openHeldChildTab(native, {
+    ...held,
+    childTurn: {
+      ...held.childTurn,
+      lastMessage: { role: 'user' },
+    },
+    heldAnswer: {
+      toolCalls: [
+        bashToolCall(native.provider, 'idle-child-job', gate.hold(`printf %s ${jobOutput}`)),
+      ],
+    },
+    rootTurnsAfterSpawn: [
+      { text: 'The parent is waiting for the child.' },
+      { text: 'The child completed the background job.' },
+    ],
+  })
+  try {
+    const expectChildTurn = (active: boolean) => retryUntilPass(async () => {
+      expect((await readNativeInputQueue(leapmuxServer, child.childId)).activeTurn).toBe(active)
+    })
+    await expectChildTurn(true)
+    await steerQueuedInput(page, { message: steer, match: steer })
+    await child.release()
+    await expect(assistantBubbles(page).filter({ hasText: waiting })).toBeVisible()
+    await expectChildTurn(false)
+    const send = [
+      'agent',
+      'send',
+      child.childId,
+      modelScript.prompt(prompt),
+      '--request-id',
+      'omp-idle-child-direct',
+      '--wait',
+      '--all',
+      '--timeout',
+      '15s',
+    ]
+    expect(await runCLI(cli, send)).toMatchObject({
+      id: child.childId,
+      turn_outcome: 'completed',
+      replies: [reply],
+    })
+    await expect(userBubbles(page).filter({ hasText: prompt })).toHaveCount(1)
+  }
+  finally {
+    gate.release()
+  }
+  await child.finish()
 })
 
 ohMyPiTest('returns the exact keyed reply after the steered child closes', async ({ native }) => {

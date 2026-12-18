@@ -24,15 +24,15 @@ afterEach(() => {
 })
 
 describe('prepareFastModeOhMyPi', () => {
-  it('writes native OpenAI-family models in the isolated profile and retains the mock environment', async () => {
+  it('writes native OpenAI-family models in the isolated profile and retains the mock environment', () => {
     const homeDir = join(directory, 'home')
-    vi.mocked(createMockAgentEnvironment).mockResolvedValue({
+    vi.mocked(createMockAgentEnvironment).mockReturnValue({
       homeDir,
       piAgentDir: join(homeDir, 'pi'),
       ohMyPiAgentDir: ohMyPiAgentDirectory(homeDir, OH_MY_PI_PROFILE),
       env: { HOME: homeDir, LEAPMUX_E2E_MODEL_API_KEY: 'unit-key', PATH: 'private-tools' },
     })
-    const result = await prepareFastModeOhMyPi(directory, 'http://127.0.0.1:4567')
+    const result = prepareFastModeOhMyPi(directory, 'http://127.0.0.1:4567')
     const agentDir = ohMyPiAgentDirectory(homeDir, OH_MY_PI_PROFILE)
     const models = JSON.parse(readFileSync(join(agentDir, 'models.yml'), 'utf8'))
     expect(models.providers[MOCK_PROVIDER_IDS.ohMyPi]).toMatchObject({
@@ -54,8 +54,10 @@ describe('prepareFastModeOhMyPi', () => {
     })
   })
 
-  it('propagates a failure to prepare the isolated environment', async () => {
-    vi.mocked(createMockAgentEnvironment).mockRejectedValue(new Error('private environment failed'))
-    await expect(prepareFastModeOhMyPi(directory, 'http://127.0.0.1:4567')).rejects.toThrow('private environment failed')
+  it('propagates a failure to prepare the isolated environment', () => {
+    vi.mocked(createMockAgentEnvironment).mockImplementation(() => {
+      throw new Error('private environment failed')
+    })
+    expect(() => prepareFastModeOhMyPi(directory, 'http://127.0.0.1:4567')).toThrow('private environment failed')
   })
 })

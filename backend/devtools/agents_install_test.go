@@ -732,8 +732,9 @@ func TestAgentsPhysicalCopies(t *testing.T) {
 	olderLeaf := filepath.Join(agents, "leapmux")
 	olderContent := "# Older LeapMux skill\n"
 	writeOutdatedSkillFixture(t, olderLeaf, "leapmux", map[string]string{"SKILL.md": olderContent})
-	cursor := filepath.Join(a.Home, ".cursor", "skills")
-	require.NoError(t, os.MkdirAll(cursor, 0o700))
+	// The Antigravity directory appears after the user enables skills.
+	antigravity := filepath.Join(a.Home, ".gemini", "config", "skills")
+	require.NoError(t, os.MkdirAll(antigravity, 0o700))
 	get, err := h.Get(t.Context(), nil)
 	require.NoError(t, err)
 	status := get.Status.Agents
@@ -766,7 +767,7 @@ func TestAgentsPhysicalCopies(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, bundled.Content(), string(actual))
 	assert.Zero(t, updated.Status.Agents.SkillHealth.Outdated)
-	assert.NoDirExists(t, filepath.Join(cursor, "leapmux"))
+	assert.NoDirExists(t, filepath.Join(antigravity, "leapmux"))
 
 	enroll := notes[pb.SetupNoteKind_SETUP_NOTE_KIND_SKILL_TARGET_UNCONFIGURED]
 	require.NotNil(t, enroll)
@@ -774,7 +775,7 @@ func TestAgentsPhysicalCopies(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, res.ApplyError)
 	assert.Equal(t, uint32(1), res.Status.Agents.SkillHealth.Missing)
-	assert.FileExists(t, filepath.Join(cursor, "leapmux", "SKILL.md"))
+	assert.FileExists(t, filepath.Join(antigravity, "leapmux", "SKILL.md"))
 }
 
 func writeOutdatedSkillFixture(t *testing.T, leaf, name string, files map[string]string) {

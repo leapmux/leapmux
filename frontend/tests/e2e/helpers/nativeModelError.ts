@@ -24,12 +24,6 @@ interface NativeModelErrorOptions {
    * because an unscripted request receives a refusal that the client retries again.
    */
   attempts?: number
-  /**
-   * Answer the question that the native client asks after its last failed attempt.
-   * The failed turn stays open until the reader answers: Dirac asks whether to
-   * retry the request. It receives the scripted error that each attempt got.
-   */
-  answerFailure?: (error: MockModelError) => Promise<void>
 }
 
 /**
@@ -94,7 +88,6 @@ export async function exerciseModelError(
   const status = await context.modelScript.waitForSteps(stepIndex + attempts)
   const failed = failedTurnRequests(status.requests, stepIndex, attempts)
   expect(failed.map(request => request.stepIndex)).toEqual(Array.from({ length: attempts }, (_, offset) => stepIndex + offset))
-  await options.answerFailure?.(error)
   // The idle wait requires the visible thinking indicator to clear, so no second indicator check follows.
   await waitForAgentIdle(context.page)
   const errorContents = options.errorContents ?? messageContents(context.page)

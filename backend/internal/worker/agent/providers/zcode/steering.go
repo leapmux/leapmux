@@ -223,7 +223,7 @@ func (a *Agent) reportZCodeSteer(steer *zcodeSteer, outcome agent.SteerOutcome, 
 	err := agent.RetainSteerResolution(a.sink, agent.SteerResolution{
 		InputID: steer.queueInputID, AttemptID: steer.attemptID, Outcome: outcome, Receipt: receipt,
 	})
-	if !agent.OutputRetained(err) {
+	if agent.OutputFailed(err) {
 		slog.Error("zcode record steer resolution", "agent_id", a.AgentID(), "input_id", steer.queueInputID, "error", err)
 	}
 }

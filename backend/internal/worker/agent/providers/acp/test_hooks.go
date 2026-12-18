@@ -167,24 +167,9 @@ func (b *Base) SetSinkForTest(sink agent.ProviderServices) {
 	b.sink = sink
 }
 
-// SetSteerMethodForTest sets the steer method that the handshake advertised.
-func (b *Base) SetSteerMethodForTest(v string) {
-	b.steerMethod = v
-}
-
 // SetClosesSessionsForTest sets whether the handshake advertised session/close.
 func (b *Base) SetClosesSessionsForTest(v bool) {
 	b.closesSessions = v
-}
-
-// SteerRunIDForTest returns the run id of the running prompt.
-func (b *Base) SteerRunIDForTest() string {
-	return b.steerRunID
-}
-
-// SetSteerRunIDForTest sets the run id of the running prompt.
-func (b *Base) SetSteerRunIDForTest(v string) {
-	b.steerRunID = v
 }
 
 // TurnAssistantTextForTest returns the assistant text that the running turn

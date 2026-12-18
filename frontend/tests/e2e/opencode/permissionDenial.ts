@@ -45,7 +45,7 @@ export function openCodeToolEnding(snapshot: NativeMessageSnapshot, callId: stri
  * Deny one native permission and prove the native refusal.
  * The runtime interrupts the execution after this refusal without stopping its server.
  */
-export async function exerciseOpenCodeFamilyDenial(context: ManagedNativeScenarioContext, options: {
+export async function exerciseOpenCodeDenial(context: ManagedNativeScenarioContext, options: {
   toolCall: MockModelToolCall
   prompt: string
   /** Text that identifies the operation in the native permission banner. */

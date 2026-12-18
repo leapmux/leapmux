@@ -547,9 +547,9 @@ func TestAgentErrorNotificationRowIsALandmark(t *testing.T) {
 func TestProviderClassifiedAgentErrorNotificationIsALandmark(t *testing.T) {
 	t.Parallel()
 	svc, _, w := setupTestService(t)
-	sink := setupAgentWithWatcher(t, svc, w, "notif-provider-error", leapmuxv1.AgentProvider_AGENT_PROVIDER_DROID)
+	sink := setupAgentWithWatcher(t, svc, w, "notif-provider-error", leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE)
 	_, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
-		Original: []byte(`{"type":"error","message":"boom"}`),
+		Original: []byte(`{"method":"protocol_error","message":"boom"}`),
 	})
 	require.NoError(t, err)
 	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-provider-error"})
@@ -657,11 +657,11 @@ func TestCompactionBoundaryMakesTheThreadRowALandmark(t *testing.T) {
 		svc, _, _ := setupTestService(t)
 		require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
 			ID: "notif-plugin-compaction", WorkingDir: t.TempDir(),
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE,
 		}))
-		sink := newTestRootOutputSink(t, svc.Output, "notif-plugin-compaction", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE)
+		sink := newTestRootOutputSink(t, svc.Output, "notif-plugin-compaction", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE)
 		_, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
-			Original: []byte(`{"event":"session.notice","payload":{"message":"The context is compacted.","metadata":{"kind":"auto_compaction","phase":"completed"}}}`),
+			Original: []byte(`{"type":"session.compaction.ended"}`),
 		})
 		require.NoError(t, err)
 		rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-plugin-compaction"})

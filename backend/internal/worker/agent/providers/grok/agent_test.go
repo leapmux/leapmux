@@ -195,9 +195,9 @@ func TestGrokSteerInputWithOnlyATextAttachmentNeedsNoBlocks(t *testing.T) {
 }
 
 // The agent refuses an attachment that Grok's interjection cannot read in
-// either form, with a message that says so, and the steer sends nothing. The
-// reader then sends the file as a message of its own, which a prompt carries
-// as a resource that Grok reads.
+// either form as an unsupported steer, and the steer sends nothing. The queue
+// then sends the input as the next turn, whose prompt carries the file as a
+// resource that Grok reads.
 func TestGrokSteerInputRefusesAnAttachmentThatTheInterjectionCannotCarry(t *testing.T) {
 	t.Parallel()
 	for name, attachment := range map[string]*leapmuxv1.Attachment{
@@ -211,9 +211,8 @@ func TestGrokSteerInputRefusesAnAttachmentThatTheInterjectionCannotCarry(t *test
 
 			err := agenttest.SteerInput(a, agent.SteerRequest{Content: "read this", Attachments: []*leapmuxv1.Attachment{pngAttachment(), attachment}})
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, agent.ErrSteeringUnsupported, "the queue keeps the input and sends it as the next turn")
 			assert.Contains(t, err.Error(), attachment.Filename)
-			assert.Contains(t, err.Error(), "send it as a new message")
 			assert.False(t, errors.Is(err, agent.ErrNoActiveTurn), "the turn still runs")
 			syncPeer(t, a)
 			assert.Empty(t, requestsFor(requests(), grokInterjectMethod), "a steer that loses a file is not sent")
@@ -280,23 +279,21 @@ func TestGrokSteersEveryTurn(t *testing.T) {
 	assert.True(t, a.SupportsSteering(), "Grok steers through its own interjection, which no handshake advertises")
 }
 
-// A steer with an image and no text states an empty text and the image block
-// alone: a text block would give Grok an empty first text to read.
-func TestGrokSteerInputWithOnlyAnImageSendsNoTextBlock(t *testing.T) {
+// Grok Build 2.0 refuses an interjection without text ("empty interjection").
+// A steer of an image alone is refused as unsupported, and the steer sends
+// nothing. The queue keeps the input and sends it as the next turn.
+func TestGrokSteerInputRefusesAnImageWithoutText(t *testing.T) {
 	t.Parallel()
 	a, _, requests := newGrokAgent(t, agent.Options{}, nil)
 	a.SetPromptActiveForTest(true)
 
-	require.NoError(t, agenttest.SteerInput(a, agent.SteerRequest{Content: "", Attachments: []*leapmuxv1.Attachment{pngAttachment()}}))
-	syncPeer(t, a)
+	err := agenttest.SteerInput(a, agent.SteerRequest{Content: " \n", Attachments: []*leapmuxv1.Attachment{pngAttachment()}})
 
-	sent := requestsFor(requests(), grokInterjectMethod)
-	require.Len(t, sent, 1)
-	assert.Equal(t, "", sent[0].Params["text"])
-	blocks, ok := sent[0].Params["content"].([]any)
-	require.True(t, ok)
-	require.Len(t, blocks, 1)
-	assert.Equal(t, "image", blocks[0].(map[string]any)["type"])
+	require.ErrorIs(t, err, agent.ErrSteeringUnsupported, "the queue keeps the input and sends it as the next turn")
+	assert.Contains(t, err.Error(), "needs text")
+	assert.False(t, errors.Is(err, agent.ErrNoActiveTurn), "the turn still runs")
+	syncPeer(t, a)
+	assert.Empty(t, requestsFor(requests(), grokInterjectMethod))
 }
 
 // Each steer states an id of its own, so Grok can tell two steers with the
@@ -335,4 +332,51 @@ func TestGrokFailedPromptStatesTheNativeCause(t *testing.T) {
 	texts := agenttest.AgentErrorTexts(sink.Notifications())
 	require.Len(t, texts, 1)
 	assert.Contains(t, texts[0], "invalid_request_error: NATIVEERRORprobe123")
+}
+
+// Grok Build 2.0 states no point at which the model reads an interjection, so
+// LeapMux cannot prove which reply answers a steer. Each steer that Grok
+// queued is unproved at once, and a steer that Grok refused is not.
+func TestGrokSteerIsUnprovedOnceGrokQueuesIt(t *testing.T) {
+	t.Parallel()
+	a, sink, requests := newGrokAgent(t, agent.Options{}, nil)
+	a.SetPromptActiveForTest(true)
+
+	receipt, err := a.SteerInput(agent.SteerRequest{Content: "also mention bananas", InputID: "queued-input"})
+	require.NoError(t, err)
+	syncPeer(t, a)
+
+	sent := requestsFor(requests(), grokInterjectMethod)
+	require.Len(t, sent, 1)
+	assert.Equal(t, agent.NativeInputReceipt{SessionID: grokTestSession, InputID: sent[0].Params["interjectionId"].(string)}, receipt)
+	assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
+		receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+	}, sink.NativeReplyRetirements())
+}
+
+func TestGrokSteerThatGrokRefusesIsNotRetired(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, func(req agenttest.RecordedRequest) agenttest.RPCReply {
+		if req.Method == grokInterjectMethod {
+			return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32603,"message":"native refusal"}`)}
+		}
+		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+	})
+	a.SetPromptActiveForTest(true)
+
+	_, err := a.SteerInput(agent.SteerRequest{Content: "also mention bananas", InputID: "queued-input"})
+	require.Error(t, err)
+	assert.Empty(t, sink.NativeReplyRetirements())
+}
+
+// A steer without a queue input has no receipt, so nothing retires it.
+func TestGrokSteerWithoutAQueueInputHasNoReceipt(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+	a.SetPromptActiveForTest(true)
+
+	receipt, err := a.SteerInput(agent.SteerRequest{Content: "also mention bananas"})
+	require.NoError(t, err)
+	assert.Equal(t, agent.NativeInputReceipt{}, receipt)
+	assert.Empty(t, sink.NativeReplyRetirements())
 }

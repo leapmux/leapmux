@@ -218,6 +218,11 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 	chosen.content = answer.Content
 	chosen.planApproval = answer.PlanApproval
 	chosen.decision = deliveredControlDecision(plugin, meta, input, answer)
+	if agent.ControlPromptAsksSecret(prompt) {
+		if err := redactWorkerAnswer(plugin, meta, input, answer, &chosen); err != nil {
+			return nil, err
+		}
+	}
 	state, errText, err := svc.deliverControlAnswer(dbAgent, row.RequestID, chosen)
 	if err != nil {
 		return nil, err

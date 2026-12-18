@@ -5,7 +5,6 @@ import { copilotToolComplete, copilotToolStart } from '~/test-support/copilotFix
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { renderMessageContent } from '~/test-support/messageContentRenderer'
 import { testMessageSources } from '~/test-support/messageRenderSources'
-import { openingFrame, toolFrame } from '~/test-support/mimoFixtures'
 import { toolOutcomeLabel } from '../results/toolOutcomeLabel'
 import { toolUseHeader } from '../toolStyles.css'
 import { openCodeToolPart } from './opencode/toolResults.fixtures'
@@ -124,15 +123,6 @@ function mcpMessages(provider: AgentProvider) {
       },
     }
   }
-  if (provider === AgentProvider.MIMO_CODE) {
-    // MiMo gives a Model Context Protocol tool the name `<server>_<tool>` and states nothing
-    // else about it, so the generic card draws the call.
-    return {
-      spanType: 'Docs_lookup',
-      request: openingFrame('Docs_lookup', args, 'call'),
-      result: toolFrame('Docs_lookup', { input: args, output: firstText }, 'call'),
-    }
-  }
   if (provider === AgentProvider.GITHUB_COPILOT) {
     return {
       spanType: 'Docs__lookup',
@@ -149,21 +139,9 @@ function mcpMessages(provider: AgentProvider) {
       toolCallId: 'call',
       kind: 'other',
       status: 'pending',
-      title: provider === AgentProvider.REASONIX
-        ? 'mcp__Docs__lookup'
-        : provider === AgentProvider.KIRO
-          ? '@Docs/lookup'
-          : 'lookup',
+      title: 'lookup',
       rawInput: args,
-      ...(provider === AgentProvider.GOOSE
-        ? {
-            _meta: {
-              goose: {
-                toolCall: { toolName: 'Docs__lookup', extensionName: 'Docs' },
-              },
-            },
-          }
-        : {}),
+      ...({}),
       // Grok states an MCP tool as `server__tool` in its identity, and Qwen as
       // `mcp__server__tool` in its own `_meta`.
       ...(provider === AgentProvider.GROK_BUILD
@@ -173,11 +151,7 @@ function mcpMessages(provider: AgentProvider) {
             },
           }
         : {}),
-      ...(provider === AgentProvider.QWEN_CODE
-        ? {
-            _meta: { toolName: 'mcp__Docs__lookup' },
-          }
-        : {}),
+      ...({}),
     },
     result: {
       sessionUpdate: 'tool_call_update',
@@ -192,17 +166,10 @@ describe.each([
   AgentProvider.CLAUDE_CODE,
   AgentProvider.CODEX,
   AgentProvider.OPENCODE,
-  AgentProvider.KILO,
-  AgentProvider.GOOSE,
-  AgentProvider.REASONIX,
-  AgentProvider.CURSOR,
   AgentProvider.GITHUB_COPILOT,
   AgentProvider.PI,
   AgentProvider.ZCODE,
-  AgentProvider.MIMO_CODE,
-  AgentProvider.QWEN_CODE,
   AgentProvider.GROK_BUILD,
-  AgentProvider.KIRO,
 ])('paired MCP requests and results (%s)', (provider) => {
   it('renders one header and one argument section for the pair', async () => {
     const { request, result, spanType } = mcpMessages(provider)
@@ -352,17 +319,10 @@ describe('retained MCP completion', () => {
   it.each([
     AgentProvider.CODEX,
     AgentProvider.OPENCODE,
-    AgentProvider.KILO,
-    AgentProvider.GOOSE,
-    AgentProvider.REASONIX,
-    AgentProvider.CURSOR,
     AgentProvider.GITHUB_COPILOT,
     AgentProvider.PI,
     AgentProvider.ZCODE,
     AgentProvider.GROK_BUILD,
-    AgentProvider.KIRO,
-    AgentProvider.QWEN_CODE,
-    AgentProvider.MIMO_CODE,
   ])('renders one interruption header for provider %s', async (provider) => {
     const { request, result, spanType } = mcpMessages(provider)
     const original = JSON.stringify(result)

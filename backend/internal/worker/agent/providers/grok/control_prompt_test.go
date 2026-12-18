@@ -53,6 +53,33 @@ func grokResultOf(t *testing.T, content []byte, requestID string) string {
 	return string(reply.Result)
 }
 
+// Grok Build 2.0 sends the plan file that `CreatePlan` saved: a YAML front
+// matter of plan metadata, then the plan. The reader reviews the plan.
+func TestReadControlRequest_GrokPlanApprovalLeavesOutThePlanFileFrontMatter(t *testing.T) {
+	for name, tc := range map[string]struct {
+		content string
+		want    string
+	}{
+		"front matter": {
+			content: "---\nname: Probe plan\noverview: One step.\ntodos:\n  - id: t1\n    content: Do the thing\n    status: pending\nisProject: false\n---\n\n# Probe plan\n\n- Do the thing.\n",
+			want:    "# Probe plan\n\n- Do the thing.\n",
+		},
+		"front matter with CRLF": {
+			content: "---\r\nname: \"\"\r\n---\r\n\r\n# Plan\r\n",
+			want:    "# Plan\r\n",
+		},
+		"no front matter":                   {content: "# Plan\n\n---\n\nMore.", want: "# Plan\n\n---\n\nMore."},
+		"an unclosed front matter is kept":  {content: "---\nname: x\n# Plan", want: "---\nname: x\n# Plan"},
+		"a rule that is not the first line": {content: "\n---\nname: x\n---\nBody", want: "\n---\nname: x\n---\nBody"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			payload, err := json.Marshal(map[string]any{"method": "_x.ai/exit_plan_mode", "params": map[string]any{"toolCallId": "c", "planContent": tc.content}})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, agenttest.ControlPromptOf(grokProvider{}, payload).GetPlan().GetText())
+		})
+	}
+}
+
 func TestReadControlRequest_GrokPlanApprovalCarriesThePlanThatGrokSent(t *testing.T) {
 	plan := agenttest.ControlPromptOf(grokProvider{}, []byte(`{"method":"_x.ai/exit_plan_mode","params":{"toolCallId":"c","planContent":"# Plan\n\n1. Do X"}}`)).GetPlan()
 	require.NotNil(t, plan)

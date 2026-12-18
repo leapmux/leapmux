@@ -20,6 +20,7 @@ describe('createClaudeEnvironment', () => {
       ANTHROPIC_API_KEY: 'unit-key',
       ANTHROPIC_BASE_URL: 'http://127.0.0.1:4567',
       CLAUDE_CONFIG_DIR: join(homeDir, '.claude'),
+      DISABLE_AUTOUPDATER: '1',
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
       DISABLE_TELEMETRY: '1',
     })

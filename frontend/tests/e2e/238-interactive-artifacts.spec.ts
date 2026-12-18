@@ -5,7 +5,7 @@ import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLIText } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
-import { agentTabs, assistantBubbles, composerEditor, PLATFORM_MOD, readAttached, selectedTabRow, tabById, userBubbles, visibleOnly, waitForEditorDraft } from './helpers/ui'
+import { agentTabs, assistantBubbles, composerEditor, csvBaseRevisionOption, PLATFORM_MOD, readAttached, selectedTabRow, tabById, userBubbles, visibleOnly, waitForEditorDraft } from './helpers/ui'
 
 const sample = [
   'Saved build diagrams and data',
@@ -185,6 +185,14 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   await expect(sent.locator('blockquote')).toHaveText([inlineExcerpt, 'Package | 0042'])
   await expect(sent).toContainText('Compare the whole row.')
   const updatedReply = assistantBubbles(page).filter({ hasText: 'Saved updated data.' })
+  // The library can hold another version 1 with the same title.
+  // Save a second table so a title-only selection cannot pass by chance.
+  const other = updatedReply.locator('[data-artifact-title="CSV table"]').filter({
+    has: page.getByRole('cell', { name: '0043' }),
+  })
+  await other.getByRole('button', { name: 'Turn into artifact' }).click()
+  await expect(viewer.getByRole('cell', { name: '0043' })).toBeVisible()
+  await agentTabs(page).first().click()
   const replacement = updatedReply.locator('[data-artifact-title="CSV table"]').filter({
     has: page.getByRole('cell', { name: '0044' }),
   })
@@ -192,7 +200,7 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   await replacement.getByRole('button', { name: 'Add as version…' }).click()
   const dialog = page.getByRole('dialog', { name: 'Save as revision' })
   await dialog.getByRole('button', { name: 'Choose a base revision' }).click()
-  await dialog.getByRole('menuitemradio', { name: /CSV table v1 · message \d+/u }).click()
+  await csvBaseRevisionOption(dialog, originalRevisionId).click()
   await dialog.getByRole('button', { name: 'Save revision', exact: true }).click()
   await replacement.getByRole('button', { name: 'Open saved revision 2' }).click()
   await expect(viewer.getByRole('cell', { name: '0044' })).toBeVisible()

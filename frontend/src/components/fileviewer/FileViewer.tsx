@@ -1171,7 +1171,7 @@ export const FileViewer: Component<{
       if (key !== previousKey || !visible)
         shownScrollKey = undefined
     },
-    { defer: true },
+    // Not deferred: a deferred `on` gives the FIRST change no previous value, so the first switch would save nothing.
   ))
 
   let savedScrollFrame: number | undefined

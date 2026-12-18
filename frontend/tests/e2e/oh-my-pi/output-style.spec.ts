@@ -3,11 +3,12 @@ import { isObject } from '../../../src/lib/jsonPick'
 import { exerciseNativeOptionSequence } from '../helpers/nativeSettings'
 import { ohMyPiTest } from '../ohmypi-fixtures'
 
+/** The first words of each native personality block (`prompts/system/personalities/*.md`, omp 19.6.0). */
 const PERSONALITY_MARKERS: Record<string, string> = {
   auto: 'Evidence-first terse engineer',
   default: 'Evidence-first terse engineer',
   friendly: 'Warm, supportive collaborator',
-  pragmatic: 'Pragmatic, effective senior engineer',
+  pragmatic: 'Pragmatic, direct senior engineer',
 }
 
 ohMyPiTest('applies native personality instructions and restores the selected output style', async ({ native }) => {

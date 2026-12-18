@@ -47,8 +47,8 @@ func TestResultImagesUseTheExactNativeSessionAndContentDigest(t *testing.T) {
 					Payload struct {
 						Args struct {
 							Request struct {
-								SessionID    string `json:"sessionId"`
-								AttachmentID string `json:"attachmentId"`
+								SessionID  string               `json:"sessionId"`
+								Attachment nativeImageReference `json:"attachment"`
 							} `json:"request"`
 						} `json:"args"`
 					} `json:"payload"`
@@ -60,7 +60,7 @@ func TestResultImagesUseTheExactNativeSessionAndContentDigest(t *testing.T) {
 				}
 				assert.Equal(t, "/api/session/attachment", r.URL.Path)
 				assert.Equal(t, "native-root", request.Payload.Args.Request.SessionID)
-				assert.Equal(t, id, request.Payload.Args.Request.AttachmentID)
+				assert.Equal(t, ref, request.Payload.Args.Request.Attachment)
 				if err := json.NewEncoder(w).Encode(map[string]any{"type": "server-response", "rpcId": request.ID, "result": map[string]any{"ok": true, "value": map[string]any{"attachment": testCase.reference, "data": testCase.data}}}); err != nil {
 					t.Error(err)
 				}

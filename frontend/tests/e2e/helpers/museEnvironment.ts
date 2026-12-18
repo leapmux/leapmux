@@ -55,9 +55,9 @@ function museSettings(options: MuseEnvironmentOptions): Record<string, unknown> 
   // The config model catalog states the routes a local endpoint serves, with the
   // context limit each compaction threshold resolves against: without a resolved
   // window the host answers session/compact with compaction_unavailable, and its
-  // model/list serves the pinned model alone. Ordinary turns stay below the
-  // thresholds. Compaction specs report provider usage above the soft threshold
-  // and below the hard threshold to exercise an explicit native summary.
+  // model/list serves the pinned model alone. Every turn, compaction specs
+  // included, stays below the thresholds: Muse 1.5.0 compacts on its own before
+  // the next turn when the last reported usage passes the soft threshold.
   // Muse reads the tiers of a row from `reasoning_effort_variants`. It ignores a
   // `variants` key, and then offers its own tiers.
   const catalogRow = (model_id: string, is_default: boolean, tiers: readonly string[]) => ({

@@ -53,22 +53,28 @@ export function calcPopoverPosition(
   const triggerRect = 'getBoundingClientRect' in anchor
     ? anchor.getBoundingClientRect()
     : anchor
-  const popoverRect = popover.getBoundingClientRect()
+  // Oat scales an opening dropdown from 97%. Its visual rectangle can
+  // still be smaller than its layout when the last resize callback runs.
+  // Use the layout size so the menu clears its anchor after the animation.
+  // Keep fractional pixels when the layout dimensions round down.
+  const rect = popover.getBoundingClientRect()
+  const width = Math.max(rect.width, popover.offsetWidth)
+  const height = Math.max(rect.height, popover.offsetHeight)
   const viewport = readViewportRect()
 
   let top: number
   let flipped = false
 
   if (placement === 'above') {
-    top = triggerRect.top - popoverRect.height - offset
+    top = triggerRect.top - height - offset
     flipped = true
   }
   else {
     const belowTop = triggerRect.bottom + offset
-    const belowBottom = belowTop + popoverRect.height
+    const belowBottom = belowTop + height
 
     if (belowBottom > viewport.bottom) {
-      const aboveTop = triggerRect.top - popoverRect.height - offset
+      const aboveTop = triggerRect.top - height - offset
       if (aboveTop >= viewport.top) {
         top = aboveTop
         flipped = true
@@ -78,7 +84,7 @@ export function calcPopoverPosition(
         const spaceBelow = viewport.bottom - triggerRect.bottom
         const spaceAbove = triggerRect.top - viewport.top
         if (spaceAbove > spaceBelow) {
-          top = triggerRect.top - popoverRect.height - offset
+          top = triggerRect.top - height - offset
           flipped = true
         }
         else {
@@ -93,10 +99,10 @@ export function calcPopoverPosition(
 
   // --- Horizontal positioning ---
   // Start aligned with trigger's left edge, then clamp to the visible viewport.
-  let left = clampToSpan(triggerRect.left, popoverRect.width, viewport.left, viewport.right)
+  let left = clampToSpan(triggerRect.left, width, viewport.left, viewport.right)
 
-  top = clampToSpan(top + yOffset, popoverRect.height, viewport.top, viewport.bottom)
-  left = clampToSpan(left + xOffset, popoverRect.width, viewport.left, viewport.right)
+  top = clampToSpan(top + yOffset, height, viewport.top, viewport.bottom)
+  left = clampToSpan(left + xOffset, width, viewport.left, viewport.right)
 
   return { top, left, flipped }
 }

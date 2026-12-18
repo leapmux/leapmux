@@ -80,10 +80,12 @@ ohMyPiTest('keeps the chosen effort after a model switch and a reload', async ({
   })
 })
 
-// The alternate model lacks Max. omp keeps Max as its configured level: it runs the alternate model at Xhigh, the
-// highest level that model offers, and it runs the default model at Max again when the model returns. LeapMux shows
-// the level that omp reports (`ohmypi/settings.go`, `handleThinkingLevelChanged`), and the next request carries Max.
-ohMyPiTest('keeps the configured level over a round trip through a model without it', async ({ native }) => {
+// The alternate model lacks Max. omp 19.6.0 keeps no configured level apart from the level that it runs: a model switch
+// applies the current level to the new model (`ModelControls.#reapplyThinkingLevel`), so the alternate model clamps Max
+// to a level that it offers, and the default model keeps that level when it returns. The trip settles at High. LeapMux
+// shows the level that omp reports (`ohmypi/settings.go`, `handleThinkingLevelChanged`), and the next request carries
+// that level.
+ohMyPiTest('keeps the level that omp settles over a round trip through a model without it', async ({ native }) => {
   await exerciseEffortModelRoundTrip(native, {
     effortGroupId: 'effort',
     model: `${MOCK_PROVIDER_IDS.ohMyPi}/${MOCK_MODELS.ohMyPi}`,
@@ -98,8 +100,8 @@ ohMyPiTest('keeps the configured level over a round trip through a model without
       'minimal',
       'off',
     ],
-    settled: 'max',
-    nativeProof: request => expect(request.body).toMatchObject({ model: MOCK_MODELS.ohMyPi, reasoning_effort: 'max' }),
+    settled: 'high',
+    nativeProof: request => expect(request.body).toMatchObject({ model: MOCK_MODELS.ohMyPi, reasoning_effort: 'high' }),
   })
 })
 

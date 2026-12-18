@@ -316,7 +316,11 @@ func (a *Agent) handlePreparedUserInputRequest(id, params, original json.RawMess
 		template := record.captured.FrozenContent().Clone()
 		template.Original = original
 		captured := agent.CaptureTranscript(a.sink, template, agent.SpanInfo{SpanID: planSpanID, SpanType: zcodeControlPlanApproval, NoSpan: true})
-		if err := captured.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT); err != nil {
+		// A source row that waits in the output queue behind another write
+		// lands in order, so the plan approval goes on. A row that the queue
+		// retains after its store refused it is a failure that the queue only
+		// retries.
+		if err := captured.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT); err != nil && !errors.Is(err, agent.ErrOutputInFlight) {
 			slog.Error("persist plan control source", "agent_id", a.AgentID(), "request_id", req.RequestID, "error", err)
 			a.replyZCodeControlFailure(id, "LeapMux could not store the plan.")
 			return

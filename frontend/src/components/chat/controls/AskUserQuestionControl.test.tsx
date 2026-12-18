@@ -2,11 +2,12 @@ import type { Mock } from 'vitest'
 import type { ControlQuestion } from '../model/question'
 import type { ControlAnswerState, ControlDecisionSender } from './types'
 import type { ControlRequest } from '~/stores/control.store'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ControlRequestActions } from '~/test-support/controlRequestBanner'
 import { testControlRequest } from '~/test-support/controlRequests'
+import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { AskUserQuestionActions, AskUserQuestionContent, submitBlockedReason, trySubmitAskUserQuestion } from './AskUserQuestionControl'
 import { createControlAnswerState } from './types'
 
@@ -21,11 +22,10 @@ function questionRequest(requestId: string, questions: ControlQuestion[], fields
 }
 
 describe('AskUserQuestionContent', () => {
-  it('shows form context separately from the question label', () => {
-    const context = 'Policy  applies  everywhere\nKeep values.'
+  it('shows form context separately from the question label', async () => {
     const questions = [
       {
-        context,
+        context: 'Policy applies everywhere.',
         question: 'Choose target',
         options: [
           { label: 'Alpha' },
@@ -40,8 +40,130 @@ describe('AskUserQuestionContent', () => {
         preservesSelectionNotes={false}
       />
     ))
-    expect(screen.getByTestId('control-question-context').textContent).toBe(context)
+    await waitFor(() => expect(screen.getByTestId('control-question-context')).toHaveTextContent('Policy applies everywhere.'))
     expect(screen.getByText('Choose target')).toHaveTextContent('Choose target')
+    expect(screen.queryByTestId('control-question-message')).toBeNull()
+  })
+
+  // The context of a question is Markdown, as the Worker writes the context of an Oh My Pi form: escaped text with
+  // hard line breaks, a code block, a list, a table, and a Mermaid diagram, which the chat's own renderer draws.
+  it('shows the context of a question as Markdown', async () => {
+    const context = 'Sessions \\*live\\* in memory \\& are lost.\\\n\\- not a list'
+      + '\n\n```\nraw\n  code\n```'
+      + '\n\n- One\n- Two\\_b'
+      + '\n\n| Store | Cost |\n| --- | --- |\n| SQLite | 0 \\| free |'
+      + '\n\n```mermaid\nflowchart LR\n  Gateway --> Billing\n```'
+    const questions = [
+      {
+        context,
+        question: 'Choose the store',
+        options: [
+          { label: 'SQLite' },
+        ],
+      },
+    ]
+    render(() => (
+      <AskUserQuestionContent
+        request={questionRequest('markdown-context', questions)}
+        answerState={createControlAnswerState()}
+        questions={questions}
+        preservesSelectionNotes={false}
+      />
+    ))
+    await settleWorkerReplies()
+    const shown = screen.getByTestId('control-question-context')
+    await waitFor(() => expect(shown.querySelector('[data-mermaid-card]')).not.toBeNull())
+    const paragraph = shown.querySelector('p')!
+    expect(paragraph.textContent).toBe('Sessions *live* in memory & are lost.\n- not a list')
+    expect(paragraph.querySelector('br')).not.toBeNull()
+    expect(paragraph.querySelector('em')).toBeNull()
+    expect(shown.querySelector('pre')).toHaveTextContent('raw code')
+    expect(shown.querySelector('pre')!.textContent).toContain('raw\n  code')
+    expect([
+      ...shown.querySelectorAll('li'),
+    ].map(item => item.textContent)).toEqual(['One', 'Two_b'])
+    expect([
+      ...shown.querySelectorAll('th'),
+    ].map(cell => cell.textContent)).toEqual(['Store', 'Cost'])
+    expect([
+      ...shown.querySelectorAll('td'),
+    ].map(cell => cell.textContent)).toEqual(['SQLite', '0 | free'])
+  })
+
+  // The Worker writes the styles of an Oh My Pi form as Markdown: bold, italic and code spans, nested, with white space
+  // outside the markers, a longer fence around a backtick, and escaped text inside a style. The renderer reads each.
+  it('shows the styles that the Worker writes in a context', async () => {
+    const context = [
+      'Use **bold**, *italic* and `code`. A **spaced** word.',
+      '*a**b***',
+      '***x**y*',
+      'Run ``a`b`` and `` `x` ``',
+      '**a\\_b \\*c\\***',
+      '| A |\n| --- |\n| `a\\|b` *c* |',
+    ].join('\n\n')
+    const questions = [
+      {
+        context,
+        question: 'Choose',
+        options: [
+          { label: 'A' },
+        ],
+      },
+    ]
+    render(() => (
+      <AskUserQuestionContent
+        request={questionRequest('styled-context', questions)}
+        answerState={createControlAnswerState()}
+        questions={questions}
+        preservesSelectionNotes={false}
+      />
+    ))
+    const shown = screen.getByTestId('control-question-context')
+    await waitFor(() => expect(shown.querySelector('table')).not.toBeNull())
+    const paragraphs = [
+      ...shown.querySelectorAll('p'),
+    ]
+    expect(paragraphs.map(paragraph => paragraph.innerHTML)).toEqual([
+      'Use <strong>bold</strong>, <em>italic</em> and <code>code</code>. A <strong>spaced</strong> word.',
+      '<em>a<strong>b</strong></em>',
+      '<em><strong>x</strong>y</em>',
+      'Run <code>a`b</code> and <code>`x`</code>',
+      '<strong>a_b *c*</strong>',
+    ])
+    expect(shown.querySelector('td')!.innerHTML).toBe('<code>a|b</code> <em>c</em>')
+    expect(shown.textContent).not.toContain('\\')
+  })
+
+  // The message that the request states for all of its questions shows above every page of them.
+  it('shows the message of the request above its questions', async () => {
+    const questions = [
+      {
+        question: 'Choose target',
+        options: [
+          { label: 'Alpha' },
+        ],
+      },
+      {
+        question: 'Choose size',
+        options: [
+          { label: 'Small' },
+        ],
+      },
+    ]
+    const state = createControlAnswerState()
+    render(() => (
+      <AskUserQuestionContent
+        request={questionRequest('message-question', questions)}
+        answerState={state}
+        questions={questions}
+        preservesSelectionNotes={false}
+        message="Set up the **service**."
+      />
+    ))
+    await waitFor(() => expect(screen.getByTestId('control-question-message')).toHaveTextContent('Set up the service.'))
+    state.setCurrentPage(1)
+    await waitFor(() => expect(screen.getByText('Choose size')).toBeInTheDocument())
+    expect(screen.getByTestId('control-question-message')).toHaveTextContent('Set up the service.')
   })
 })
 

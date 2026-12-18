@@ -29,7 +29,7 @@ export async function exerciseDeepseekHarnessCompaction(context: ManagedNativeSc
   await waitForAgentIdle(context.page)
   const request = await context.modelScript.requestAt(start)
   expect(request.protocol).toBe('anthropic-messages')
-  expect(deepseekHarnessModelContextText(request)).toContain('You are now acting as a compaction engine')
+  expect(deepseekHarnessModelContextText(request)).toContain('You are performing a CONTEXT CHECKPOINT COMPACTION.')
   expect(deepseekHarnessModelContextText(request)).toContain(old)
   await expectCompactionNotice(context.page)
   const next = await sendNativeAnswer(context, 'Continue after the native context checkpoint.', 'The native compacted context continued.')

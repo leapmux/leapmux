@@ -13,10 +13,11 @@ import { applyPermissionPreset, chooseSettingsOption, expectNoControlBanner, exp
 grokTest.describe('Grok Build settings, folder trust and MCP forms', () => {
   // Grok reports its session mode and never its approval mode, so the approval
   // presets land on LeapMux's own approval option, and both survive a reload.
+  // Grok Build 2.0 names its `default` mode "Agent".
   grokTest('sends the effort and session mode into native turns, and keeps the presets after reload', async ({ authenticatedGrokWorkspace, page, modelScript, native }) => {
     const { workingDir } = authenticatedGrokWorkspace
     await waitForSettingsHydrated(page)
-    await expectSettingsChip(page, 'Default')
+    await expectSettingsChip(page, 'Agent')
     await expectSettingsOptionsOffered(page, 'permissionMode', Object.values(GROK_MODE))
 
     // The effort axis is Grok's own `reasoning_effort`, which the plugin declares
@@ -38,7 +39,7 @@ grokTest.describe('Grok Build settings, folder trust and MCP forms', () => {
       groupId: 'permissionMode',
       value: 'plan',
       label: 'Plan',
-      previousLabel: 'Default',
+      previousLabel: 'Agent',
       noticeLabel: 'Mode',
     })
 
@@ -77,7 +78,7 @@ grokTest.describe('Grok Build settings, folder trust and MCP forms', () => {
     const defaultNotice = await chooseNativeModeWithNotice(native, {
       groupId: 'permissionMode',
       value: 'default',
-      label: 'Default',
+      label: 'Agent',
       previousLabel: 'Plan',
       noticeLabel: 'Mode',
     })
@@ -147,7 +148,7 @@ grokTest.describe('Grok Build settings, folder trust and MCP forms', () => {
 
     await page.reload()
     await waitForSettingsHydrated(page)
-    await expectSettingsChip(page, 'Default')
+    await expectSettingsChip(page, 'Agent')
     await expectSettingsOptionChosen(page, 'reasoning_effort-high')
     await expectSettingsOptionChosen(page, 'approvalMode-always-approve')
 
@@ -170,7 +171,7 @@ grokTest.describe('Grok Build settings, folder trust and MCP forms', () => {
 
     await chooseSettingsOption(page, 'approvalMode-ask')
     await waitForSettingsIdle(page)
-    await expectSettingsChip(page, 'Default')
+    await expectSettingsChip(page, 'Agent')
     await expectSettingsOptionChosen(page, 'approvalMode-ask')
     await planNotice.assertStored()
     await defaultNotice.assertStored()

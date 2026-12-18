@@ -445,9 +445,9 @@ func TestRequeueDroppedInputReportsARefusalAndStatesNothing(t *testing.T) {
 		svc, _, provider := newDropFixture(t)
 		request := steerDropped(t, svc, provider, dropOrders[0], typed)
 		require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
-			ID: "agent-2", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE,
+			ID: "agent-2", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
 		}))
-		other := newTestRootOutputSink(t, svc.Output, "agent-2", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE)
+		other := newTestRootOutputSink(t, svc.Output, "agent-2", leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE)
 		require.ErrorIs(t, other.RequeueDroppedInput(request), inputqueue.ErrNotFound,
 			"an agent reads only its own inputs")
 		assert.Empty(t, queuedItems(t, svc))

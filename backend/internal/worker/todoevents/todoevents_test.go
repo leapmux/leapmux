@@ -132,7 +132,7 @@ func TestStatusIsFinished(t *testing.T) {
 }
 
 // A provider that CANCELS a task reports the end state StatusDeleted tombstones.
-// Cursor spells it `cancelled`; the American spelling is here because the word
+// OpenCode spells it `cancelled`; the American spelling is here because the word
 // travels as prose and no protocol fixes it.
 func TestStatusFromProviderWordReadsACancelledTaskAsDeleted(t *testing.T) {
 	assert.Equal(t, StatusDeleted, StatusFromProviderWord("cancelled"))

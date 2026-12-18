@@ -18,7 +18,7 @@ for (const decision of ['allow', 'deny'] as const) {
     })
     const { receiptLog, serverName } = await openGrokMcpWorkspace(context, decision)
     const request = await sendNativeAnswer(context, 'Reply once with the current native project configuration.', 'The native project configuration choice reached this turn.')
-    // Grok reaches every MCP server through its two generic tools, `search_tool` and `use_tool`.
+    // Grok reaches every MCP server through its generic tools, such as `GetMcpTools` and `CallMcpTool`.
     // Its tool catalog therefore holds the dispatcher under both decisions and never names a server tool.
     const dispatcher = mcpToolCall(AgentProvider.GROK_BUILD, 'catalog-only-echo', {
       server: serverName,
@@ -26,12 +26,12 @@ for (const decision of ['allow', 'deny'] as const) {
       input: { value: 'unused' },
     }).name
     expect(nativeModelToolNames(request)).toContain(dispatcher)
-    // A server that loaded is announced to the model, in a system reminder of the prompt that follows its connection.
+    // The agent reopens the session after the trust. Grok Build 2.0.15 lists each server that the reopened session
+    // loaded, with its tools, in the `<mcp_server_catalog>` of the next user message.
     const announcements = nativeModelInstructionText(request)
     if (decision === 'allow') {
       expect(existsSync(receiptLog)).toBe(true)
-      expect(announcements).toContain('MCP server connected')
-      expect(announcements).toContain(serverName)
+      expect(announcements).toContain(`<mcp_meta_tool_server name="${serverName}" tools="echo" />`)
     }
     else {
       expect(existsSync(receiptLog)).toBe(false)

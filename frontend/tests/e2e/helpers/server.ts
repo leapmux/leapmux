@@ -85,7 +85,7 @@ export function hubSpawnEnv(
     LEAPMUX_HUB_BROWSER_WINDOW: 'off',
     LEAPMUX_WORKER_BROWSER_WINDOW: 'off',
     ...extra,
-    // Cursor sends the loopback mock's HTTP/2 calls through HTTP_PROXY even when
+    // An agent can send its loopback calls through HTTP_PROXY even when
     // NO_PROXY lists loopback. Remove inherited and caller-supplied proxies.
     HTTP_PROXY: undefined,
     http_proxy: undefined,

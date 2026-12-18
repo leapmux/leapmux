@@ -1,0 +1,52 @@
+package cmd
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+// The context of an Oh My Pi question, as the Worker writes it, reads as
+// plain text: no escapes, its line breaks, a list as a list, a table as
+// aligned columns, and a code block and a Mermaid diagram as fenced source.
+func TestMarkdownPlainText_TheContextOfAForm(t *testing.T) {
+	t.Parallel()
+	context := "Sessions \\*live\\* in memory \\& are **kept** in ``a`b`` files.\\\n\\- not a list" +
+		"\n\n```\nraw\n  code\n```" +
+		"\n\n- One\n- Two\\_b" +
+		"\n\n| Store | Cost |\n| --- | --- |\n| SQLite | 0 \\| free |\n| `Redis` | *more* |" +
+		"\n\n```mermaid\nflowchart LR\n  Gateway --> Billing\n```"
+	assert.Equal(t, "Sessions *live* in memory & are kept in a`b files.\n- not a list"+
+		"\n\n```\nraw\n  code\n```"+
+		"\n\n- One\n- Two_b"+
+		"\n\nStore   Cost\n------  --------\nSQLite  0 | free\nRedis   more"+
+		"\n\n```mermaid\nflowchart LR\n  Gateway --> Billing\n```",
+		markdownPlainText(context))
+}
+
+func TestMarkdownPlainText(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ markdown, want string }{
+		"empty":                         {"", ""},
+		"styles":                        {"Use **bold**, *italic*, ~~gone~~ and `code`.", "Use bold, italic, gone and code."},
+		"escapes and entities":          {`a &amp; b \&amp; c &#x41; \\ \*`, `a & b &amp; c A \ *`},
+		"soft and hard line breaks":     {"one\ntwo\\\nthree  \nfour", "one\ntwo\nthree\nfour"},
+		"a heading and a rule":          {"# Title\n\nText\n\n---\n\nMore", "Title\n\nText\n\n----\n\nMore"},
+		"links":                         {"[docs](https://example.com/docs), <https://example.com> and [https://x.y](https://x.y)", "docs (https://example.com/docs), https://example.com and https://x.y"},
+		"an image":                      {"![a chart](chart.png)", "a chart (chart.png)"},
+		"an ordered list":               {"3. One\\\n   two\n4. Three", "3. One\n   two\n4. Three"},
+		"a nested list":                 {"- a\n  - b\n  - c\n- d", "- a\n  - b\n  - c\n- d"},
+		"a loose list":                  {"- a\n\n  more\n\n- b", "- a\n\n  more\n\n- b"},
+		"a quote":                       {"> quoted\n> text", "> quoted\n> text"},
+		"a fence of backticks":          {"````\n```\nx\n````", "````\n```\nx\n````"},
+		"an indented code block":        {"Text\n\n    indented\n    code", "Text\n\n```\nindented\ncode\n```"},
+		"a table of no header":          {"|  |  |\n| --- | --- |\n| A | B |", "A  B"},
+		"a table cell of raw HTML":      {"| A |\n| --- |\n| one<br>two |", "A\n----------\none<br>two"},
+		"raw HTML":                      {"<div>\nblock\n</div>\n\ntext <b>bold</b>", "<div>\nblock\n</div>\n\ntext <b>bold</b>"},
+		"a code span of a line break":   {"`a\nb`", "a b"},
+		"text that only looks escaped":  {"C:\\path\\to", "C:\\path\\to"},
+		"a paragraph after a list item": {"1. one\n\ntext", "1. one\n\ntext"},
+	} {
+		assert.Equal(t, tc.want, markdownPlainText(tc.markdown), name)
+	}
+}

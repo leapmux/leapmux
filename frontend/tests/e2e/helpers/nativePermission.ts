@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import type { MockModelRequestRecord, MockModelStep, MockModelToolCall } from './mockModelScript'
 import type { NativeMessageSnapshot } from './nativeMessages'
-import type { ManagedNativeScenarioContext, NativeAnswerStep, NativeScenarioContext } from './nativeScenario'
+import type { ManagedNativeScenarioContext, NativeScenarioContext } from './nativeScenario'
 import type { GatedOutput } from './outputGate'
 import { Buffer } from 'node:buffer'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -9,6 +9,7 @@ import { isAbsolute, join } from 'node:path'
 import process from 'node:process'
 import { expect } from '@playwright/test'
 import { CONTROL_RESPONSE_FEEDBACK_LEAD } from '../../../src/components/chat/persistedControlResponse'
+import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { withCleanup } from './cleanup'
 import { expectTurnEndedAfter } from './modelScriptFixture'
 import { assertPrivateNativeAncestor } from './nativeConfigurationFile'
@@ -143,7 +144,7 @@ export function allowNativeOperation(
  * Allow one shell command that writes a file, then refuse the next one with a typed reason that the same turn reads.
  * The runtime puts the reason into its native refusal, hands it to the model inside the same turn, and the model
  * answers. The refused command never runs, and the saved answer shows the reason, not the words of an option.
- * Grok Build and Kiro carry a reason this way.
+ * Grok Build carries a reason this way.
  */
 export async function exerciseAllowThenFeedbackRejection(context: NativeScenarioContext, options: { workingDir: string }): Promise<void> {
   // The commands hold the paths unquoted, as the model writes them, so a path must not need shell quoting.
@@ -246,7 +247,7 @@ async function soleRowCallId(rows: Locator, what: string): Promise<string> {
 
 /**
  * Read the call ID of the one visible tool result row that holds `text`.
- * A provider that gives a call an ID of its own, such as Amp or Fast Agent, cannot find its row by the scripted ID, so
+ * A provider that gives a call an ID of its own, cannot find its row by the scripted ID, so
  * the caller finds it by text that only that row holds, such as the refusal of the call.
  */
 export async function toolResultCallId(page: Page, text: string): Promise<string> {
@@ -376,11 +377,6 @@ export interface RememberedAllow {
   firstCall: MockModelToolCall
   /** The later call that the kept rule covers. It runs in a turn of its own, and that turn raises no request. */
   secondCall: MockModelToolCall
-  /**
-   * Where each turn states its answer. The default is `next-step`. Cursor states it in the step that calls the tool,
-   * because one Run exchange holds the whole turn.
-   */
-  answerStep?: NativeAnswerStep
   /** Check the banner of the first call, and the target before the decision. */
   beforeDecision?: (banner: Locator) => void | Promise<void>
   /**
@@ -415,7 +411,7 @@ export async function exerciseRememberedAllow(context: ManagedNativeScenarioCont
   })
   await withCleanup(async () => {
     const firstAnswer = `The first call ran. ${uniqueMarker('FIRST')}`
-    const firstSteps = toolTurnSteps([options.firstCall], nativeTextStep(context, firstAnswer), options.answerStep)
+    const firstSteps = toolTurnSteps([options.firstCall], nativeTextStep(context, firstAnswer))
     const first = await context.modelScript.queue(...firstSteps)
     await sendMessage(context.page, context.modelScript.prompt('Run the scripted call once.'))
     await context.modelScript.waitForSteps(first + 1)
@@ -437,7 +433,7 @@ export async function exerciseRememberedAllow(context: ManagedNativeScenarioCont
       testId: 'control-banner',
       relatedProof: async () => {
         const secondAnswer = `The covered call ran. ${uniqueMarker('SECOND')}`
-        const secondSteps = toolTurnSteps([options.secondCall], nativeTextStep(context, secondAnswer), options.answerStep)
+        const secondSteps = toolTurnSteps([options.secondCall], nativeTextStep(context, secondAnswer))
         const second = await context.modelScript.queue(...secondSteps)
         await sendMessage(context.page, context.modelScript.prompt('Run the scripted call again.'))
         await context.modelScript.waitForSteps(second + secondSteps.length)
@@ -579,7 +575,12 @@ async function nativeWriteScenario(context: ManagedNativeScenarioContext, option
     expect(existsSync(file)).toBe(false)
   const source = `require('node:fs').writeFileSync(${JSON.stringify(file)},${JSON.stringify(afterPrefix)}+(40+2)+${JSON.stringify(ending)});process.stdout.write(${JSON.stringify(outputPrefix)}+(40+2)+${JSON.stringify(ending)})`
   const code = `eval(Buffer.from(${JSON.stringify(Buffer.from(source).toString('base64'))},'base64').toString())`
-  const command = `${quotePosixShellArgument(process.execPath)} -e ${quotePosixShellArgument(code)}`
+  // Copilot asks about each path outside the workspace before it asks about the command. Its command therefore finds
+  // Node.js through PATH, so that the write raises one request, as it does for every other provider.
+  const node = context.provider === AgentProvider.GITHUB_COPILOT
+    ? 'node'
+    : process.execPath
+  const command = `${quotePosixShellArgument(node)} -e ${quotePosixShellArgument(code)}`
   const callId = options?.callId ?? `native-permission-${marker}`
   return {
     toolCall: bashToolCall(context.provider, callId, command),

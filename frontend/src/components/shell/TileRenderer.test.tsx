@@ -437,7 +437,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         getAgentTab: (id: string) => s.view.getAgentTab(id),
         tasksForRoot: () => [],
       }),
-      clientId: () => 'test-client',
+      queueClientId: () => 'test-client',
       ...(options.onOpenArtifact
         ? { onOpenArtifact: options.onOpenArtifact }
         : {}),

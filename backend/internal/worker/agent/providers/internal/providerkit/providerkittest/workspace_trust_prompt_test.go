@@ -41,9 +41,9 @@ func TestReadWorkspaceTrustPrompt_JoinsTheConfigurationWords(t *testing.T) {
 		{"MCP servers", "the configuration"},
 		{nil, "the configuration"},
 	} {
-		got, ok := providerkit.ReadWorkspaceTrustPrompt(WorkspaceTrustQuestionPayload(t, "/work/project", tc.configuration), leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE)
+		got, ok := providerkit.ReadWorkspaceTrustPrompt(WorkspaceTrustQuestionPayload(t, "/work/project", tc.configuration), leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE)
 		require.True(t, ok)
-		assert.Equal(t, "Kimi Code loads "+tc.phrase+" of a project only from a folder that you trust, and it keeps your answer for the folder.",
+		assert.Equal(t, "ZCode loads "+tc.phrase+" of a project only from a folder that you trust, and it keeps your answer for the folder.",
 			got.GetPermission().GetReason(), "%v", tc.configuration)
 	}
 }

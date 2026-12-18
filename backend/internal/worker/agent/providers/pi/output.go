@@ -256,7 +256,7 @@ func handlePiOutputObserved(a *Agent, line *providerkit.ParsedLine, observedAt t
 		slog.Warn("pi orphan response line", "agent_id", a.AgentID(), "len", len(line.Raw))
 	default:
 		if _, notification := piNotificationEvents[line.Type]; notification {
-			if _, err := a.orderedSink().PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: line.Raw}); err != nil {
+			if _, err := a.orderedSink().PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: line.Raw}); agent.OutputFailed(err) {
 				slog.Error("pi persist notification", "agent_id", a.AgentID(), "type", line.Type, "error", err)
 			}
 			if line.Type == contracts.PiEventCompactionEnd {
@@ -265,7 +265,7 @@ func handlePiOutputObserved(a *Agent, line *providerkit.ParsedLine, observedAt t
 			return
 		}
 		// Persist unknown event types so the user can still see them.
-		if err := a.orderedSink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: line.Raw}, agent.SpanInfo{}); err != nil {
+		if err := a.orderedSink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: line.Raw}, agent.SpanInfo{}); agent.OutputFailed(err) {
 			slog.Error("pi persist unknown event", "agent_id", a.AgentID(), "type", line.Type, "error", err)
 		}
 	}
@@ -442,7 +442,9 @@ func (a *Agent) handlePiMessageEnd(raw []byte) {
 	piApplySubagentNotificationTracked(a.sink, raw, a.trackOpenBgTask, a.untrackOpenBgTask)
 	a.persistPiThinking(raw)
 	if err := a.persistPiReplyRow(content, agent.SpanInfo{}); err != nil {
-		slog.Error("pi persist message_end", "agent_id", a.AgentID(), "error", err)
+		if agent.OutputFailed(err) {
+			slog.Error("pi persist message_end", "agent_id", a.AgentID(), "error", err)
+		}
 		if !agent.OutputRetained(err) {
 			return
 		}
@@ -538,7 +540,7 @@ func (a *Agent) persistPiThinking(raw []byte) {
 		slog.Error("pi encode thinking", "agent_id", a.AgentID(), "error", err)
 		return
 	}
-	if err := a.orderedSink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: row}, agent.SpanInfo{}); err != nil {
+	if err := a.orderedSink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: row}, agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Error("pi persist thinking", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -609,7 +611,7 @@ func (a *Agent) flushPiGeneration(completion agent.MessageCompletion) {
 			break
 		}
 	}
-	if err := providerkit.FlushGeneration(&a.generationBuffer, a.sink, completion, a.IsDiscardingOutput()); err != nil {
+	if err := providerkit.FlushGeneration(&a.generationBuffer, a.sink, completion, a.IsDiscardingOutput()); agent.OutputFailed(err) {
 		slog.Error("pi failed to persist partial generation", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -677,7 +679,7 @@ func (a *Agent) handlePiToolExecutionStart(raw []byte) {
 	}
 	err := providerkit.OpenToolSpanWithParent(a.orderedSink(), content, env.ToolCallID, env.ToolName, parentSpanID, spawns)
 	a.recordPiReplyRow(reply, item, err)
-	if err != nil {
+	if agent.OutputFailed(err) {
 		slog.Error("pi persist tool_execution_start", "agent_id", a.AgentID(), "error", err)
 	}
 	if env.ToolName == contracts.PiToolAgent {
@@ -690,7 +692,7 @@ func (a *Agent) handlePiToolExecutionStart(raw []byte) {
 					providerkit.LogRegistryRefusal("pi", "revive", a.sink.ReviveBackgroundTask(resumeID))
 				}
 				if childID != "" && prompt != "" {
-					if err := a.sink.PersistChildUserMessage(childID, prompt); err != nil {
+					if err := a.sink.PersistChildUserMessage(childID, prompt); agent.OutputFailed(err) {
 						slog.Warn("pi persist resumed subagent prompt failed", "agent_id", a.AgentID(), "row_key", resumeID, "error", err)
 					}
 				}
@@ -714,8 +716,7 @@ func (a *Agent) handlePiToolExecutionStart(raw []byte) {
 //
 // Only the last bytes of a running tool reach a reader, and the service caps the
 // broadcast again at a lower figure. This cap is what keeps the JOIN off the
-// accumulated output, which Pi re-sends whole on every update. Goose caps its own
-// live tail the same way.
+// accumulated output, which Pi re-sends whole on every update.
 const piLiveOutputLimit = 8192
 
 // The longest TRUNCATED snapshot Pi's byte counter compares, in bytes.
@@ -930,7 +931,7 @@ func (a *Agent) handlePiToolExecutionEnd(raw []byte) {
 	} else {
 		endErr = a.orderedSink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, span)
 	}
-	if endErr != nil {
+	if agent.OutputFailed(endErr) {
 		slog.Error("pi persist tool_execution_end", "agent_id", a.AgentID(), "error", endErr)
 	}
 	a.reportPiGoalResult(env.ToolName, env.Result)
@@ -1089,7 +1090,7 @@ func (a *Agent) persistIncompletePiTools(completion agent.MessageCompletion) {
 		}, agent.SpanInfo{
 			SpanID: toolCallID, SpanType: tool.ToolName, Closing: true,
 		})
-		if err != nil {
+		if agent.OutputFailed(err) {
 			slog.Error("persist incomplete pi tool", "agent_id", a.AgentID(), "tool_call_id", toolCallID, "error", err)
 		}
 		if !agent.OutputRetained(err) {
@@ -1215,7 +1216,7 @@ func (a *Agent) handlePiEntryAppended(raw []byte) {
 		// Returning without a row hid every entry and left only a worker log.
 		// The reader cannot see that log but can inspect the raw frame's card.
 		slog.Warn("pi entry_appended unmarshal failed", "agent_id", a.AgentID(), "error", err)
-		if err := a.orderedSink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{}); err != nil {
+		if err := a.orderedSink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{}); agent.OutputFailed(err) {
 			slog.Error("persist an unreadable Pi session entry", "agent_id", a.AgentID(), "error", err)
 		}
 		return
@@ -1232,7 +1233,7 @@ func (a *Agent) handlePiEntryAppended(raw []byte) {
 		if json.Unmarshal(event.Entry.Display, &display) != nil || !display {
 			return
 		}
-		if err := a.persistPiReplyRow(agent.MessageContent{Original: raw}, agent.SpanInfo{}); err != nil {
+		if err := a.persistPiReplyRow(agent.MessageContent{Original: raw}, agent.SpanInfo{}); agent.OutputFailed(err) {
 			slog.Error("persist Pi session entry", "agent_id", a.AgentID(), "error", err)
 		}
 	case contracts.PiEntryTypeCompaction:
@@ -1242,7 +1243,7 @@ func (a *Agent) handlePiEntryAppended(raw []byte) {
 		if live {
 			return
 		}
-		if _, err := a.orderedSink().PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); err != nil {
+		if _, err := a.orderedSink().PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); agent.OutputFailed(err) {
 			slog.Error("pi failed to persist a compaction entry", "agent_id", a.AgentID(), "error", err)
 		}
 	case piEntryModelChange:
@@ -1256,7 +1257,7 @@ func (a *Agent) handlePiEntryAppended(raw []byte) {
 		// reader never sees. The raw frame at least draws as an inspectable card,
 		// and the outer event switch answers an unknown EVENT the same way.
 		slog.Debug("pi session entry of an unknown type", "agent_id", a.AgentID(), "type", event.Entry.Type)
-		if err := a.orderedSink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{}); err != nil {
+		if err := a.orderedSink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{}); agent.OutputFailed(err) {
 			slog.Error("persist an unknown Pi session entry", "agent_id", a.AgentID(), "type", event.Entry.Type, "error", err)
 		}
 	}
@@ -1367,7 +1368,7 @@ func (a *Agent) handlePiExtensionUIRequest(raw []byte) {
 	case contracts.PiExtensionMethodNotify:
 		// Store the native envelope with the AGENT source.
 		// The Pi plugin reads the level and message from notifyType and message.
-		if _, err := a.orderedSink().PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); err != nil {
+		if _, err := a.orderedSink().PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); agent.OutputFailed(err) {
 			slog.Error("pi persist notify", "agent_id", a.AgentID(), "error", err)
 		}
 	case piExtensionMethodSetStatus:
@@ -1388,7 +1389,7 @@ func (a *Agent) handlePiExtensionUIRequest(raw []byte) {
 	default:
 		// Store an unknown extension method so the user can inspect it.
 		// Pi sent the frame, so its source is AGENT.
-		if _, err := a.orderedSink().PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); err != nil {
+		if _, err := a.orderedSink().PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); agent.OutputFailed(err) {
 			slog.Error("pi persist unknown extension_ui_request",
 				"agent_id", a.AgentID(), "method", head.Method, "error", err)
 		}

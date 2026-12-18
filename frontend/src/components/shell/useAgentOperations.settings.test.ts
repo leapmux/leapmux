@@ -612,8 +612,8 @@ describe('useAgentOperations settings reconciliation', () => {
   })
 
   it('keeps a concrete (live-applied) model switch when the catalog has not caught up', async () => {
-    // A Cursor-shaped catalog: a model group with concrete (bracketed) options and NO
-    // effort axis. Cursor applies a model switch LIVE -- no relaunch -- so the settled
+    // A catalog with no effort: a model group with concrete (bracketed) options and NO
+    // effort axis. Such a provider applies a model switch LIVE -- no relaunch -- so the settled
     // catalog may still hold the pre-switch model when this RPC resolves.
     const cursorModel = (currentValue: string) => create(AvailableOptionGroupSchema, {
       id: 'model',
@@ -635,7 +635,7 @@ describe('useAgentOperations settings reconciliation', () => {
       ],
     })
 
-    // Cursor applies the switch LIVE and the reply confirms the same concrete model.
+    // The provider applies the switch LIVE and the reply confirms the same concrete model.
     // The reconcile only snaps the account-default sentinel, so a concrete switch keeps
     // its optimistic value untouched regardless of what the reply echoes.
     updateAgentSettings.mockResolvedValue(confirmedResponse({ model: 'claude-fable-5[effort=high]', permissionMode: 'agent' }))

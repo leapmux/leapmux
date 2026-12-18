@@ -5,7 +5,6 @@ export const questionGroup = style({
 })
 
 export const questionContext = style({
-  whiteSpace: 'pre-wrap',
   overflowWrap: 'anywhere',
 })
 
@@ -257,4 +256,26 @@ export const controlActionStatus = style({
   color: 'var(--muted-foreground)',
   whiteSpace: 'nowrap',
   flexShrink: 0,
+})
+
+/**
+ * An SVG picture of a form field. The box is fixed, so the size that the SVG states cannot take over the layout, and
+ * the SVG scales to fit inside it.
+ */
+export const elicitationVectorPicture = style({
+  display: 'block',
+  width: '100%',
+  maxWidth: '480px',
+  height: '240px',
+  objectFit: 'contain',
+})
+
+/** A picture of a form field, scaled down to fit the banner and never up. */
+export const elicitationPicture = style({
+  display: 'block',
+  maxWidth: '100%',
+  maxHeight: '320px',
+  width: 'auto',
+  height: 'auto',
+  objectFit: 'contain',
 })

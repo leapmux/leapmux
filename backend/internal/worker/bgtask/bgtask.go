@@ -93,8 +93,8 @@ const LabelByteLimit = 512
 //     of an invalid one fails the WHOLE registry broadcast, not this row alone.
 //
 // A control character, a C1 byte, a bidirectional override and an embedded
-// newline are NOT refused. At least one provider (Cursor) ships toolCallIds
-// with an embedded newline, so refusing them would drop that provider's rows
+// newline are NOT refused. A provider can ship toolCallIds with an
+// embedded newline, so refusing them would drop that provider's rows
 // altogether. They are a READABILITY problem, and they are answered where the
 // key is READ: the row key is the last fallback of a registry row's label, and
 // `rowTitle` in frontend/src/components/backgroundtasks/BackgroundTaskList.tsx
@@ -356,10 +356,17 @@ type Item struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	EndedAt        time.Time // zero == active
+
+	// EndReportedOnlyWithNextPrompt marks a row whose provider reports no
+	// change of it while the agent is idle: the end of the row arrives only
+	// with the next user prompt. The input queue does not hold queued input
+	// behind such a working row, because that input is what brings its end.
+	EndReportedOnlyWithNextPrompt bool
 }
 
 // PreservingBlanksFrom returns a copy of i with each descriptive field that the
-// caller left blank (empty string, KindUnspecified, or RoleUnspecified) filled from existing.
+// caller left blank (empty string, unset EndReportedOnlyWithNextPrompt, KindUnspecified, or
+// RoleUnspecified) filled from existing.
 // A new unlinked row defaults to TaskOutcome. Introducing a child link requires
 // an explicit role; metadata for an already linked row preserves its role.
 // GroupKey and GroupLabel are preserved together as a pair: a blank incoming
@@ -414,6 +421,11 @@ func (i Item) PreservingBlanksFrom(existing Item) Item {
 	if i.Description == "" {
 		i.Description = existing.Description
 	}
+	// The flag states how the provider reports this row, which no later
+	// update of the same row changes. An update that leaves it unset keeps it.
+	if !i.EndReportedOnlyWithNextPrompt {
+		i.EndReportedOnlyWithNextPrompt = existing.EndReportedOnlyWithNextPrompt
+	}
 	if i.ActiveForm == "" {
 		i.ActiveForm = existing.ActiveForm
 	}
@@ -443,6 +455,9 @@ type Upsert struct {
 	Description    string
 	ActiveForm     string
 	Status         Status
+
+	// See Item.EndReportedOnlyWithNextPrompt.
+	EndReportedOnlyWithNextPrompt bool
 }
 
 // CleanTitle returns a copy of u whose Title meets the rule that every title
@@ -540,6 +555,8 @@ func (u Upsert) ToItem() Item {
 		Description:    u.Description,
 		ActiveForm:     u.ActiveForm,
 		Status:         u.Status,
+
+		EndReportedOnlyWithNextPrompt: u.EndReportedOnlyWithNextPrompt,
 	}
 }
 

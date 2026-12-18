@@ -60,13 +60,6 @@ var providerEnvMarkers = map[leapmuxv1.AgentProvider]ProviderEnv{
 			"CODEX_ROLLOUT_TRACE_ROOT",
 		},
 	},
-	// Cursor: agent harness marker plus conversation/request/sandbox/trace ids.
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR: {
-		PrimaryDetectionMarkers: []string{"CURSOR_AGENT"},
-		SessionMarkers: []string{
-			"CURSOR_CONVERSATION_ID", "CURSOR_REQUEST_ID", "CURSOR_SANDBOX", "CURSOR_TRACE_ID",
-		},
-	},
 	// GitHub Copilot CLI: SEA/app launch markers and session/detached-session ids.
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT: {
 		SessionMarkers: []string{
@@ -75,57 +68,20 @@ var providerEnvMarkers = map[leapmuxv1.AgentProvider]ProviderEnv{
 			"COPILOT_DETACHED_SESSION", "COPILOT_DETACHED_PARENT_SESSION_ID",
 		},
 	},
-	// Kilo (OpenCode fork): rc-detection marker, PID, and run/role identity.
-	// Kilo also sets OPENCODE=1 and AGENT=1 on itself at startup.
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO: {
-		PrimaryDetectionMarkers: []string{"KILO_CLIENT"},
-		SessionMarkers:          []string{"KILO_PID", "KILO_RUN_ID", "KILO_PROCESS_ROLE"},
-	},
 	// OpenCode: harness and rc-detection markers plus run/role/port identity.
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE: {
 		PrimaryDetectionMarkers: []string{"OPENCODE", "OPENCODE_CLIENT"},
 		SessionMarkers:          []string{"OPENCODE_RUN_ID", "OPENCODE_PROCESS_ROLE", "_EXTENSION_OPENCODE_PORT"},
-	},
-	// Goose (ACP): developer shell tool injects GOOSE_TERMINAL=1 (and AGENT=goose).
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE: {
-		SessionMarkers: []string{"GOOSE_TERMINAL"},
 	},
 	// Pi: cli/setup and rpc-entry set PI_CODING_AGENT=true; bash tool injects
 	// PI_SESSION_ID and PI_SESSION_FILE on every command.
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_PI: {
 		SessionMarkers: []string{"PI_CODING_AGENT", "PI_SESSION_ID", "PI_SESSION_FILE"},
 	},
-	// Reasonix (ACP): persistent bash injects only generic non-interactive vars
-	// (TERM=dumb, NO_COLOR=1, PAGER=cat, GIT_PAGER=cat); plugins receive
-	// REASONIX_PLUGIN_ROOT. Inside LeapMux, LEAPMUX_CONTROL_NO_PROMPT=1 covers it.
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_REASONIX: {
-		SessionMarkers: []string{"REASONIX_PLUGIN_ROOT"},
-	},
 	// ZCode: bash handler injects ZCODE_SESSION_ID and ZCODE_PROJECT_DIR (along
 	// with CLAUDE_CODE_SESSION_ID, CLAUDE_SESSION_ID, and CLAUDE_PROJECT_DIR).
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE: {
 		SessionMarkers: []string{"ZCODE_SESSION_ID", "ZCODE_PROJECT_DIR"},
-	},
-	// Codewhale: sandbox markers (current and legacy DeepSeek spelling) and
-	// session id.
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE: {
-		SessionMarkers: []string{"CODEWHALE_SANDBOX", "DEEPSEEK_SANDBOX", "CODEWHALE_SESSION_ID"},
-	},
-	// Kimi Code: bash tool injects KIMI_CODE_SESSION_ID and KIMI_CODE_WORKSPACE_ID.
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE: {
-		SessionMarkers: []string{"KIMI_CODE_SESSION_ID", "KIMI_CODE_WORKSPACE_ID"},
-	},
-	// MiMo Code: sets MIMOCODE=1, MIMOCODE_PID, run id, and process role at start.
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE: {
-		PrimaryDetectionMarkers: []string{"MIMOCODE_CLIENT"},
-		SessionMarkers:          []string{"MIMOCODE", "MIMOCODE_PID", "MIMOCODE_RUN_ID", "MIMOCODE_PROCESS_ROLE"},
-	},
-	// Qwen Code (ACP): shell context vars injected by getShellContextEnvVars.
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_QWEN_CODE: {
-		SessionMarkers: []string{
-			"QWEN_CODE", "QWEN_CODE_SESSION_ID", "QWEN_CODE_PROJECT_DIR", "QWEN_CODE_CLI",
-			"QWEN_CODE_MODEL", "QWEN_CODE_MODEL_IDENTITY", "QWEN_CODE_AGENT_ID", "QWEN_CODE_PROMPT_ID",
-		},
 	},
 	// Oh My Pi: bash-executor injects PI_SESSION_ID and PI_SESSION_FILE (plus
 	// CI=true and AGENT=1 via NON_INTERACTIVE_ENV).
@@ -136,53 +92,6 @@ var providerEnvMarkers = map[leapmuxv1.AgentProvider]ProviderEnv{
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD: {
 		SessionMarkers: []string{"GROK_SESSION_ID"},
 	},
-	// Kiro (ACP): root session id and chat shell markers (current and Amazon Q
-	// legacy spelling).
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_KIRO: {
-		SessionMarkers: []string{"KIRO_SESSION_ID", "KIRO_CHAT_SHELL", "AMAZON_Q_CHAT_SHELL"},
-	},
-	// Amp: thread markers injected into tool commands (also sets AGENT=amp,
-	// AI_AGENT=amp, and AGENT_THREAD_ID).
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP: {
-		SessionMarkers: []string{"AMP_THREAD_ID", "AMP_CURRENT_THREAD_ID"},
-	},
-	// Cline: terminal active marker, daemon/connector/hook/sandbox markers.
-	// User config directories (CLINE_DIR, CLINE_DATA_DIR, etc.) stay unless a
-	// sandbox marker turns on conditional scrubbing in providerkit.
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE: {
-		SessionMarkers: []string{
-			"CLINE_ACTIVE",
-			"CLINE_RUN_AS_HUB_DAEMON", "CLINE_NO_INTERACTIVE", "CLINE_WRAPPER_PATH",
-			"CLINE_CONNECTOR_CLI_LAUNCH", "CLINE_CONNECTOR_STARTING_INSTANCE", "CLINE_CONNECTOR_SUPERVISED",
-			"CLINE_HOOK_AGENT_RESUME", "CLINE_SANDBOX", "CLINE_SANDBOX_DATA_DIR",
-		},
-	},
-	// CodeBuddy Code: harness marker, session/request/tool-call ids, and daemon
-	// session kind.
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEBUDDY: {
-		SessionMarkers: []string{
-			"CODEBUDDY", "CODEBUDDY_SESSION_ID", "CODEBUDDY_SESSION_KIND",
-			"CODEBUDDY_CONVERSATION_REQUEST_ID", "CODEBUDDY_TOOL_CALL_ID",
-		},
-	},
-	// Junie (ACP): session id markers (current Junie and legacy Matterhorn
-	// spelling).
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_JUNIE: {
-		SessionMarkers: []string{"JUNIE_SESSION_ID", "MATTERHORN_SESSION_ID"},
-	},
-	// Letta Code: prefixed agent, conversation, subagent, and memory markers.
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_LETTA: {
-		SessionMarkers: []string{
-			"LETTA_AGENT_ID", "LETTA_CONVERSATION_ID",
-			"LETTA_PARENT_AGENT_ID", "LETTA_PARENT_CONVERSATION_ID", "LETTA_SUBAGENT_NAME",
-			"LETTA_CODE_AGENT_ROLE", "LETTA_CODE_AGENT_TYPE", "LETTA_CODE_SUBAGENT_TAG",
-			"LETTA_MEMORY_DIR",
-		},
-	},
-	// Dirac (ACP): terminal active marker injected into managed terminals.
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC: {
-		SessionMarkers: []string{"DIRAC_ACTIVE"},
-	},
 	// Qoder CLI: session, CLI, workspace, hook, and external command markers.
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_QODER: {
 		SessionMarkers: []string{
@@ -190,35 +99,16 @@ var providerEnvMarkers = map[leapmuxv1.AgentProvider]ProviderEnv{
 			"QODER_WORKSPACE", "QODER_HOOK_SOURCE", "QODER_EXTERNAL_COMMAND_NAME",
 		},
 	},
-	// Factory Droid: session/project/plugin/sandbox markers (both FACTORY_ and
-	// DROID_ spellings).
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_DROID: {
-		SessionMarkers: []string{
-			"FACTORY_SESSION_PARENT_ID", "DROID_PARENT_SESSION_ID",
-			"FACTORY_PROJECT_DIR", "DROID_PROJECT_DIR",
-			"DROID_PLUGIN_ROOT", "DROID_SANDBOXED",
-		},
-	},
-	// Fast Agent (ACP): shell runtime injects no provider-specific variable;
-	// inside LeapMux, LEAPMUX_CONTROL_NO_PROMPT=1 and LEAPMUX_CONTROL_TAB_TYPE=agent
-	// cover it.
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_FAST_AGENT: {},
-	// Command Code: scratchpad and worktree session markers.
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE: {
-		SessionMarkers: []string{
-			"COMMANDCODE_SCRATCHPAD", "COMMAND_CODE_WORKTREE_NAME", "COMMAND_CODE_WORKTREE_PATH",
-		},
-	},
 	// DeepSeek Harness: shell-env registry injects DSH_SHELL=1 and
 	// DSH_SESSION_ID on every model shell call.
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS: {
 		SessionMarkers: []string{"DSH_SHELL", "DSH_SESSION_ID"},
 	},
-	// Gemini CLI (ACP): shellExecutionService injects GEMINI_CLI=1 and
-	// GEMINI_CLI_IN_SHELL=1 (plus GEMINI_CLI_NESTED_SESSION).
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI: {
-		PrimaryDetectionMarkers: []string{"GEMINI_CLI"},
-		SessionMarkers:          []string{"GEMINI_CLI_IN_SHELL", "GEMINI_CLI_NESTED_SESSION"},
+	// Command Code: scratchpad and worktree session markers.
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE: {
+		SessionMarkers: []string{
+			"COMMANDCODE_SCRATCHPAD", "COMMAND_CODE_WORKTREE_NAME", "COMMAND_CODE_WORKTREE_PATH",
+		},
 	},
 	// Muse Code: session, thread, tool-use, parent-session, log, and plugin markers.
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE: {
@@ -233,8 +123,21 @@ var providerEnvMarkers = map[leapmuxv1.AgentProvider]ProviderEnv{
 		PrimaryDetectionMarkers: []string{"ANTIGRAVITY_AGENT"},
 		SessionMarkers: []string{
 			"ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_TRAJECTORY_ID",
-			"ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN",
+			"ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_SERVER_CSRF_TOKEN",
 			"ANTIGRAVITY_SOURCE_METADATA", "ANTIGRAVITY_AGENTAPI_EXE",
+		},
+	},
+	// Devin (ACP): a command gets only the shared AI_AGENT (devin_<version>_agent)
+	// and GIT_TERMINAL_PROMPT=0. Neither one identifies Devin or a session.
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN: {},
+	// Hermes: the terminal tool sets HERMES_AGENT=true and the ids of the session
+	// and its platform, and the gateway marks every process that it starts.
+	// HERMES_HOME is the user's own setting, so it stays.
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES: {
+		PrimaryDetectionMarkers: []string{"HERMES_AGENT"},
+		SessionMarkers: []string{
+			"HERMES_SESSION_ID", "HERMES_SESSION_KEY", "HERMES_SESSION_PLATFORM", "HERMES_SESSION_CHAT_ID",
+			"HERMES_TURN_LINEAGE", "HERMES_GATEWAY_DETACHED", "_HERMES_GATEWAY",
 		},
 	},
 }
@@ -242,7 +145,75 @@ var providerEnvMarkers = map[leapmuxv1.AgentProvider]ProviderEnv{
 // externalHarnessDetectionMarkers lists unambiguous markers for coding-agent
 // harnesses that LeapMux does not register as a Worker provider.
 var externalHarnessDetectionMarkers = []string{
-	"AIDER",
+	"AIDER", "CURSOR_AGENT",
+	"KILO_CLIENT",
+	"MIMOCODE_CLIENT",
+	"GEMINI_CLI",
+}
+
+// External session markers must not reach a new agent.
+var externalSessionMarkers = []string{
+	"KILO_PID",
+	"KILO_RUN_ID",
+	"KILO_PROCESS_ROLE",
+	"GOOSE_TERMINAL",
+	"CODEWHALE_SANDBOX",
+	"DEEPSEEK_SANDBOX",
+	"CODEWHALE_SESSION_ID",
+	"KIMI_CODE_SESSION_ID",
+	"KIMI_CODE_WORKSPACE_ID",
+	"MIMOCODE",
+	"MIMOCODE_PID",
+	"MIMOCODE_RUN_ID",
+	"MIMOCODE_PROCESS_ROLE",
+	"QWEN_CODE",
+	"QWEN_CODE_SESSION_ID",
+	"QWEN_CODE_PROJECT_DIR",
+	"QWEN_CODE_CLI",
+	"QWEN_CODE_MODEL",
+	"QWEN_CODE_MODEL_IDENTITY",
+	"QWEN_CODE_AGENT_ID",
+	"QWEN_CODE_PROMPT_ID",
+	"KIRO_SESSION_ID",
+	"KIRO_CHAT_SHELL",
+	"AMAZON_Q_CHAT_SHELL",
+	"AMP_THREAD_ID",
+	"AMP_CURRENT_THREAD_ID",
+	"CLINE_ACTIVE",
+	"CLINE_RUN_AS_HUB_DAEMON",
+	"CLINE_NO_INTERACTIVE",
+	"CLINE_WRAPPER_PATH",
+	"CLINE_CONNECTOR_CLI_LAUNCH",
+	"CLINE_CONNECTOR_STARTING_INSTANCE",
+	"CLINE_CONNECTOR_SUPERVISED",
+	"CLINE_HOOK_AGENT_RESUME",
+	"CLINE_SANDBOX",
+	"CLINE_SANDBOX_DATA_DIR",
+	"CODEBUDDY",
+	"CODEBUDDY_SESSION_ID",
+	"CODEBUDDY_SESSION_KIND",
+	"CODEBUDDY_CONVERSATION_REQUEST_ID",
+	"CODEBUDDY_TOOL_CALL_ID",
+	"JUNIE_SESSION_ID",
+	"MATTERHORN_SESSION_ID",
+	"LETTA_AGENT_ID",
+	"LETTA_CONVERSATION_ID",
+	"LETTA_PARENT_AGENT_ID",
+	"LETTA_PARENT_CONVERSATION_ID",
+	"LETTA_SUBAGENT_NAME",
+	"LETTA_CODE_AGENT_ROLE",
+	"LETTA_CODE_AGENT_TYPE",
+	"LETTA_CODE_SUBAGENT_TAG",
+	"LETTA_MEMORY_DIR",
+	"DIRAC_ACTIVE",
+	"FACTORY_SESSION_PARENT_ID",
+	"DROID_PARENT_SESSION_ID",
+	"FACTORY_PROJECT_DIR",
+	"DROID_PROJECT_DIR",
+	"DROID_PLUGIN_ROOT",
+	"DROID_SANDBOXED",
+	"GEMINI_CLI_IN_SHELL",
+	"GEMINI_CLI_NESTED_SESSION",
 }
 
 // scrubOnlyKeys lists generic trace, ambient, subagent, and effort-override
@@ -252,6 +223,7 @@ var scrubOnlyKeys = []string{
 	// Cross-harness W3C distributed-trace context and generic agent markers.
 	// Oh My Pi sets AGENT=1 on bash commands; Amp sets AGENT=amp and AI_AGENT=amp;
 	// Goose injects AGENT_SESSION_ID; Amp injects AGENT_THREAD_ID.
+	// Devin sets AI_AGENT=devin_<version>_agent.
 	"TRACEPARENT", "TRACESTATE", "AI_AGENT", "AGENT", "AGENT_SESSION_ID", "AGENT_THREAD_ID",
 	// Claude Code effort overrides (a user can also export these in a shell
 	// profile, so they do not prove the shell runs inside Claude Code).
@@ -289,6 +261,7 @@ func buildHarnessDetectionMarkers() []string {
 		out = appendUnique(out, seen, env.PrimaryDetectionMarkers)
 	}
 	out = appendUnique(out, seen, externalHarnessDetectionMarkers)
+	out = appendUnique(out, seen, externalSessionMarkers)
 	for _, p := range orderedProviders() {
 		env := providerEnvMarkers[p]
 		out = appendUnique(out, seen, env.SessionMarkers)
@@ -300,6 +273,7 @@ func buildIdentityScrubKeys() []string {
 	var out []string
 	seen := make(map[string]struct{})
 	out = appendUnique(out, seen, scrubOnlyKeys)
+	out = appendUnique(out, seen, externalSessionMarkers)
 	for _, p := range orderedProviders() {
 		env := providerEnvMarkers[p]
 		out = appendUnique(out, seen, env.SessionMarkers)

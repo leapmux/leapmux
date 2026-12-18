@@ -19,11 +19,18 @@ import { fakeLocator } from '~/test-support/fakeLocator'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { frontendRoot, posixRelative } from '~/test-support/sourceTree'
 import { TEST_USER_ID } from '~/test-support/testAccount'
-import { exerciseMcpProbeFormRoundTrip, mcpProbeFormDraftSaved } from './mcpProbeForm'
+import { exerciseMcpProbeFormRoundTrip, exerciseMcpSecretFormRoundTrip, mcpProbeFormDraftSaved } from './mcpProbeForm'
 import { nativeToolResult } from './nativeToolResult'
 
 /** The browser and model steps of a round trip, in order. */
-const trip = vi.hoisted(() => ({ events: [] as string[], body: 'FORM_ROUND_TRIP_OK', resultCallId: 'probe-call' }))
+const trip = vi.hoisted(() => ({
+  events: [] as string[],
+  body: 'FORM_ROUND_TRIP_OK',
+  resultCallId: 'probe-call',
+  queuedToolCalls: [] as string[],
+  /** The answers that the receipt of the secret form records. */
+  secretReplies: [] as unknown[],
+}))
 
 // The hub the fake context reports, and the storage account the app composes
 // for the test user on it: the hub origin and the user id, not the bare id.
@@ -38,6 +45,16 @@ vi.mock('./ui', async importOriginal => ({
       first: () => assertingLocator('result bubble'),
     }),
   }),
+}))
+vi.mock('./mcpServerReceipt', async importOriginal => ({
+  ...await importOriginal<typeof import('./mcpServerReceipt')>(),
+  readMcpServerReceipt: (path: string) => {
+    trip.events.push(`receipt ${path}`)
+    return { elicitationReplies: trip.secretReplies }
+  },
+}))
+vi.mock('./secretRequest', () => ({
+  expectSecretSentAndRedacted: async (_context: unknown, secret: string) => { trip.events.push(`secret proof ${secret}`) },
 }))
 vi.mock('./providerToolCalls', () => ({
   mcpToolCall: (_provider: unknown, id: string, request: { server: string, tool: string }) => ({ id, name: `${request.server}.${request.tool}`, arguments: {} }),
@@ -219,11 +236,11 @@ describe('the saved answers of the probe form', () => {
     },
   }
   const message = 'Choose the probe settings.'
-  // Goose's elicitation, with the prompt that the Worker reads from it.
+  // An ACP elicitation, with the prompt that the Worker reads from it.
   const request: ControlRequest = testControlRequest({
     requestId: 'probe-form',
     agentId: 'agent-1',
-    agentProvider: AgentProvider.GOOSE,
+    agentProvider: AgentProvider.DEVIN,
     prompt: {
       kind: 'elicitation',
       elicitation: { mode: 'form', message, schema },
@@ -300,7 +317,7 @@ describe('the saved answers of the probe form', () => {
   // write queue on `pagehide`, which narrows the window but cannot close it: the
   // flush awaits the database connection before it opens a transaction. A click
   // that an unload follows within one IndexedDB round trip loses its answer,
-  // and each earlier answer survives. That is the failure of the Goose form
+  // and each earlier answer survives. That is the failure of the ACP form
   // specs: the count and the switch restored, and the color did not.
   // The test simulates the unload with `resetBrowserStorageForTests`, which
   // settles every pending write as failed. It does not run the `pagehide`
@@ -334,6 +351,7 @@ function assertingLocator(name: string, children: Record<string, Locator> = {}):
   }, {
     getByLabel: (label: string) => children[label] ?? assertingLocator(`${name} > ${label}`),
     getByRole: (_role: string, options: { name: string }) => children[options.name] ?? assertingLocator(`${name} > ${options.name}`),
+    getByTestId: (testId: string) => children[testId] ?? assertingLocator(`${name} > ${testId}`),
     filter: () => assertingLocator(name, children),
     fill: async (value: string) => { trip.events.push(`${name} fill ${value}`) },
     click: async () => { trip.events.push(`${name} click`) },
@@ -348,6 +366,17 @@ describe('exerciseMcpProbeFormRoundTrip', () => {
     trip.events = []
     trip.body = 'FORM_ROUND_TRIP_OK'
     trip.resultCallId = 'probe-call'
+    trip.queuedToolCalls = []
+    trip.secretReplies = [
+      {
+        id: 'probe-form',
+        kind: 'result',
+        result: {
+          action: 'accept',
+          content: { key: 'sk-e2e-unit' },
+        },
+      },
+    ]
   })
 
   function roundTripContext(adminUserId: string | undefined = TEST_USER_ID): ManagedNativeScenarioContext {
@@ -370,8 +399,9 @@ describe('exerciseMcpProbeFormRoundTrip', () => {
     })
     const modelScript = {
       prompt: (text: string) => text,
-      queue: async () => {
+      queue: async (...steps: { toolCalls?: { name: string }[] }[]) => {
         trip.events.push('queue')
+        trip.queuedToolCalls = steps.flatMap(step => step.toolCalls ?? []).map(call => call.name)
         return 3
       },
       waitForSteps: async (count: number) => { trip.events.push(`steps ${count}`) },
@@ -389,8 +419,8 @@ describe('exerciseMcpProbeFormRoundTrip', () => {
     return {
       page,
       modelScript,
-      provider: AgentProvider.GOOSE,
-      providerAgent: { provider: AgentProvider.GOOSE, prefix: 'native-e2e' },
+      provider: AgentProvider.DEVIN,
+      providerAgent: { provider: AgentProvider.DEVIN, prefix: 'native-e2e' },
       workspaceId: 'workspace',
       leapmuxServer: {
         hubUrl: HUB_URL,
@@ -424,6 +454,18 @@ describe('exerciseMcpProbeFormRoundTrip', () => {
       'result bubble to.be.visible',
       'form to.have.count',
     ])
+  })
+
+  it('calls the ask tool of the form_probe server by default', async () => {
+    await exerciseMcpProbeFormRoundTrip(roundTripContext(), { callId: 'probe-call', reloadBeforeSubmit: false })
+    expect(trip.queuedToolCalls).toEqual(['form_probe.ask'])
+  })
+
+  it('calls the ask tool of the server that the option specifies', async () => {
+    await exerciseMcpProbeFormRoundTrip(roundTripContext(), { callId: 'probe-call', server: 'input_probe', reloadBeforeSubmit: false })
+    expect(trip.queuedToolCalls).toEqual(['input_probe.ask'])
+    expect(trip.events).toContain('send Call the input_probe ask tool exactly once.')
+    expect(trip.events).not.toContain('send Call the form_probe ask tool exactly once.')
   })
 
   it('reloads after the answers land, and requires the restored answers before the submit', async () => {
@@ -463,5 +505,120 @@ describe('exerciseMcpProbeFormRoundTrip', () => {
     }
     const request = await exerciseMcpProbeFormRoundTrip(context, { callId: 'probe-call', reloadBeforeSubmit: false })
     expect(request.stepIndex).toBe(4)
+  })
+
+  it('refuses a reload before the submit of a form that restores no answers, before it queues a step', async () => {
+    const form = {
+      fill: async () => assertingLocator('secret form'),
+    }
+    await expect(exerciseMcpProbeFormRoundTrip(roundTripContext(), { callId: 'probe-call', reloadBeforeSubmit: true, form })).rejects.toThrow('restores no answers')
+    expect(trip.events).toEqual([])
+  })
+
+  it('fills the masked secret field, approves the form, and proves the redaction after the call', async () => {
+    const approveTool = async () => {
+      trip.events.push('approve tool')
+    }
+    const request = await exerciseMcpSecretFormRoundTrip(roundTripContext(), {
+      callId: 'probe-call',
+      secret: 'sk-e2e-unit',
+      receiptLog: '/run/receipt.json',
+      approveTool,
+    })
+    expect(request.stepIndex).toBe(4)
+    expect(trip.events).toEqual([
+      'queue',
+      'send Call the form_probe ask tool exactly once.',
+      'steps 4',
+      'approve tool',
+      'form to.be.visible',
+      'form > elicitation-secret-key to.have.attribute.value',
+      'form > elicitation-secret-key to.have.accessible.name',
+      'form > elicitation-secret-key fill sk-e2e-unit',
+      'control-actions > Approve click',
+      'steps 5',
+      'idle',
+      'result bubble to.be.visible',
+      'form to.have.count',
+      'receipt /run/receipt.json',
+      'secret proof sk-e2e-unit',
+    ])
+  })
+
+  it.each([
+    {
+      label: 'another value',
+      replies: [
+        {
+          id: 'probe-form',
+          kind: 'result',
+          result: {
+            action: 'accept',
+            content: { key: 'sk-e2e-other' },
+          },
+        },
+      ],
+    },
+    {
+      label: 'the placeholder of the secret',
+      replies: [
+        {
+          id: 'probe-form',
+          kind: 'result',
+          result: {
+            action: 'accept',
+            content: { key: '[secret not stored]' },
+          },
+        },
+      ],
+    },
+    {
+      label: 'two answers',
+      replies: [
+        {
+          id: 'probe-form',
+          kind: 'result',
+          result: {
+            action: 'accept',
+            content: { key: 'sk-e2e-unit' },
+          },
+        },
+        {
+          id: 'probe-form-2',
+          kind: 'result',
+          result: {
+            action: 'accept',
+            content: { key: 'sk-e2e-unit' },
+          },
+        },
+      ],
+    },
+    { label: 'no answer', replies: [] },
+  ])('fails when the server receives $label', async ({ replies }) => {
+    trip.secretReplies = replies
+    await expect(exerciseMcpSecretFormRoundTrip(roundTripContext(), { callId: 'probe-call', secret: 'sk-e2e-unit', receiptLog: '/run/receipt.json' })).rejects.toThrow('receives the secret once')
+    expect(trip.events).not.toContain('secret proof sk-e2e-unit')
+  })
+
+  it('fails when the model reads the secret', async () => {
+    trip.body = 'FORM_ROUND_TRIP_OK sk-e2e-unit'
+    await expect(exerciseMcpSecretFormRoundTrip(roundTripContext(), { callId: 'probe-call', secret: 'sk-e2e-unit', receiptLog: '/run/receipt.json' })).rejects.toThrow('never reads the secret')
+    expect(trip.events).not.toContain('secret proof sk-e2e-unit')
+  })
+
+  it('fails when the secret field is not masked', async () => {
+    const form = assertingLocator('form', {
+      'elicitation-secret-key': fakeLocator(check => check.expression !== 'to.have.attribute.value', {
+        fill: async () => { trip.events.push('plain field fill') },
+      }),
+    })
+    const context = roundTripContext()
+    const page = Object.assign(context.page, {
+      getByTestId: (testId: string) => testId === 'elicitation-form'
+        ? form
+        : assertingLocator(testId),
+    })
+    await expect(exerciseMcpSecretFormRoundTrip({ ...context, page }, { callId: 'probe-call', secret: 'sk-e2e-unit', receiptLog: '/run/receipt.json' })).rejects.toThrow('masks the secret field')
+    expect(trip.events).not.toContain('plain field fill')
   })
 })

@@ -31,6 +31,8 @@ vi.mock('~/lib/systemInfo', async () => {
 })
 
 class FakeAltchaWidget extends HTMLElement {
+  workers = 10
+  getConfiguration = () => ({ workers: this.workers })
   configure = vi.fn((_config: unknown) => Promise.resolve())
   reset = vi.fn()
 }
@@ -87,6 +89,35 @@ describe('AltchaField', () => {
     expect(typeof arg?.challenge).toBe('object')
     expect(arg?.challenge?.parameters?.algorithm).toBe('PBKDF2/SHA-256')
     expect(arg?.auto).toBe('off')
+  })
+
+  it.each(['ARGON2ID', 'SCRYPT'])('limits concurrent %s solvers and restores the widget default for a new algorithm', async (algorithm) => {
+    const memoryHard = {
+      parameters: { ...challenge.parameters, algorithm, memoryCost: 8192 },
+    }
+    mockFetchAltchaChallenge.mockResolvedValueOnce(memoryHard)
+    let handle: CaptchaFieldHandle | undefined
+    const { container } = renderField({
+      ref: value => (handle = value),
+    })
+    const widget = firstWidget(container)
+    await vi.waitFor(() => expect(widget.configure).toHaveBeenCalledOnce())
+    expect(widget.configure).toHaveBeenCalledWith({ challenge: memoryHard, auto: 'off', workers: 2 })
+    widget.workers = 2
+    handle!.reset()
+    await vi.waitFor(() => expect(widget.configure).toHaveBeenCalledTimes(2))
+    expect(widget.configure).toHaveBeenLastCalledWith({ challenge, auto: 'off', workers: 10 })
+  })
+
+  it('keeps a single worker when the widget already uses one', async () => {
+    mockFetchAltchaChallenge.mockResolvedValueOnce({
+      parameters: { ...challenge.parameters, algorithm: 'ARGON2ID' },
+    })
+    const { container } = renderField()
+    const widget = firstWidget(container)
+    widget.workers = 1
+    await vi.waitFor(() => expect(widget.configure).toHaveBeenCalledOnce())
+    expect(widget.configure).toHaveBeenCalledWith(expect.objectContaining({ workers: 1 }))
   })
 
   it('stands down (no configure, no error) when the hub reports no challenge', async () => {

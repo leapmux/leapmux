@@ -175,9 +175,8 @@ func TestControlRegistryKeepsACardTheReaderAnsweredDuringThePublish(t *testing.T
 }
 
 // The registry writes the cancel answer that each request carries, whatever its
-// kind. Each provider pins its own answer end to end:
-// TestACPInterruptAnswersEveryOpenControlRequestByKind and
-// TestCursorPlanRequestCarriesARejectedCancelAnswer.
+// kind. Each provider pins its own answer end to end, as
+// TestACPInterruptAnswersEveryOpenControlRequestByKind does.
 func TestControlRegistryAnswersEachKindWithItsOwnCancelAnswer(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

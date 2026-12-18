@@ -9,6 +9,7 @@ import Clock from 'lucide-solid/icons/clock'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import Shield from 'lucide-solid/icons/shield'
 import ShieldCheck from 'lucide-solid/icons/shield-check'
+import ShieldQuestionMark from 'lucide-solid/icons/shield-question-mark'
 import ShieldX from 'lucide-solid/icons/shield-x'
 import Terminal from 'lucide-solid/icons/terminal'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
@@ -59,6 +60,7 @@ const AUTO_REVIEW_ICONS: Record<AutoReviewOutcome, typeof Shield> = {
   'denied': ShieldX,
   'timed-out': Clock,
   'aborted': Ban,
+  'escalated': ShieldQuestionMark,
   'unknown': Shield,
 }
 

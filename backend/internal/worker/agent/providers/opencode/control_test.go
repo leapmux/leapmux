@@ -185,6 +185,81 @@ func TestOpenCodeControlsDisablingAutoApprovalPublishesTheUnclaimedPermission(t 
 	assert.Equal(t, openCodeControlKey("permission", "ses_1", "per_second"), published[0].RequestID)
 }
 
+// testRequiredPermission is a permission that a managed policy or a plugin marks as needing a person.
+func testRequiredPermission(id string) json.RawMessage {
+	return json.RawMessage(fmt.Sprintf(`{"id":%q,"sessionID":"ses_1","action":"shell","resources":["rm -rf build"],"metadata":{"command":"rm -rf build","required":true}}`, id))
+}
+
+// Auto-approve answers a normal permission once, and leaves a required one for a person, as OpenCode's --auto does.
+func TestOpenCodeControlsAutoApprovalLeavesARequiredPermissionForAPerson(t *testing.T) {
+	t.Parallel()
+	for _, enableFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("enabled before the request=%t", enableFirst), func(t *testing.T) {
+			t.Parallel()
+			calls := make(chan string, 4)
+			rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				calls <- r.URL.Path + " " + fmt.Sprint(body["decision"])
+				w.WriteHeader(http.StatusNoContent)
+			})
+			controls, err := newOpenCodeControls(t.Context(), rpc, func() {})
+			require.NoError(t, err)
+			t.Cleanup(controls.close)
+			sink := &agenttest.ControlSink{}
+			owner := testControlOwner(sink)
+			if enableFirst {
+				controls.setAutoApprove(true)
+			}
+			require.NoError(t, controls.publishPermission(owner, testRequiredPermission("per_required")))
+			require.NoError(t, controls.publishPermission(owner, testPermission("per_normal")))
+			if !enableFirst {
+				controls.setAutoApprove(true)
+			}
+			assert.Equal(t, "/api/session/ses_1/permission/per_normal/reply once", receiveOpenCodeControlTest(t, calls))
+			controls.work.CloseAndWait()
+			assert.Empty(t, calls, "Auto-approve must not answer the required permission")
+			published := sink.PublishedControls()
+			var requestIDs []string
+			for _, request := range published {
+				requestIDs = append(requestIDs, request.RequestID)
+			}
+			required := openCodeControlKey("permission", "ses_1", "per_required")
+			assert.Contains(t, requestIDs, required, "the required permission reaches the person")
+			controls.mu.Lock()
+			record := controls.pending[required]
+			controls.mu.Unlock()
+			require.NotNil(t, record, "the required permission stays pending for its answer")
+			assert.True(t, record.published)
+			assert.False(t, record.automaticAttempted)
+		})
+	}
+}
+
+// A person answers the required permission through the published prompt while Auto-approve stays on.
+func TestOpenCodeControlsAPersonAnswersARequiredPermissionUnderAutoApproval(t *testing.T) {
+	t.Parallel()
+	calls := make(chan map[string]any, 1)
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/api/session/ses_1/permission/per_required/reply", r.URL.Path)
+		var body map[string]any
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		calls <- body
+		w.WriteHeader(http.StatusNoContent)
+	})
+	controls, err := newOpenCodeControls(t.Context(), rpc, func() {})
+	require.NoError(t, err)
+	t.Cleanup(controls.close)
+	sink := &agenttest.ControlSink{}
+	owner := testControlOwner(sink)
+	controls.setAutoApprove(true)
+	require.NoError(t, controls.publishPermission(owner, testRequiredPermission("per_required")))
+	require.NotEmpty(t, sink.PublishedControls(), "the required permission reaches the person")
+	published := sink.LastPublishedControl()
+	require.NoError(t, controls.answer(sink.Answer(published.RequestID, []byte(fmt.Sprintf(`{"request_id":%q,"decision":"reject"}`, published.RequestID)))))
+	assert.Equal(t, "reject", receiveOpenCodeControlTest(t, calls)["decision"])
+}
+
 type blockedControlPublication struct {
 	*agenttest.ControlSink
 	entered chan struct{}

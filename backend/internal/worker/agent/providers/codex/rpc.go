@@ -307,7 +307,7 @@ func (a *Agent) handleCodexTurnStartResult(pending *codexPendingTurnStart, raw j
 	a.Mu.Unlock()
 
 	err := a.sink.BindNativeInputTurn(reply.receipt, turnID)
-	if !agent.OutputRetained(err) {
+	if agent.OutputFailed(err) {
 		slog.Warn("retain the Codex native input binding", "error", err)
 	}
 	if !agent.OutputRetained(err) || ended && !retained {

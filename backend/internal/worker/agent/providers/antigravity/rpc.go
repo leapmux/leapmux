@@ -16,8 +16,10 @@ import (
 )
 
 const (
-	languageServerService    = "/exa.language_server_pb.LanguageServerService/"
-	antigravityMaxFrameBytes = 32 << 20
+	languageServerService = "/exa.language_server_pb.LanguageServerService/"
+	// The first update includes conversation-wide metadata even when the
+	// requested page omits all steps. Long sessions can exceed 56 MiB.
+	antigravityMaxFrameBytes = 256 << 20
 	connectReadBufferBytes   = 64 * 1024
 	connectJSONContentType   = "application/connect+json"
 )
@@ -340,17 +342,13 @@ func (r antigravityRPC) consumeStream(ctx context.Context, conversationID string
 func consumeStateStream(reader io.Reader, handler func(agentStateUpdate) error) (bool, error) {
 	return decodeStreamFrames(reader, func(raw json.RawMessage) error {
 		var envelope agentStateEnvelope
-		if err := json.Unmarshal(raw, &envelope); err != nil || len(envelope.Update) == 0 {
+		if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Update == nil {
 			if err == nil {
 				err = fmt.Errorf("frame has no update")
 			}
 			return &undecodableFrameError{err: err}
 		}
-		var update agentStateUpdate
-		if err := json.Unmarshal(envelope.Update, &update); err != nil {
-			return &undecodableFrameError{err: err}
-		}
-		return handler(update)
+		return handler(*envelope.Update)
 	})
 }
 

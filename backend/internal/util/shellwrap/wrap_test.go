@@ -665,7 +665,7 @@ func TestBuildShellWrappedCommand_EveryDialectSetsTheSetEnvEntries(t *testing.T)
 		t.Run(c.shell, func(t *testing.T) {
 			cmd, _, _ := wrapTestCommand(t, context.Background(), WrapSpec{
 				Shell:        c.shell,
-				Launch:       Spec{Program: "cline"},
+				Launch:       Spec{Program: "claude"},
 				StripEnvKeys: []string{"LEAPMUX_TEST_STRIP"},
 				SetEnv:       []string{"LEAPMUX_TEST_PORT=4321", "LEAPMUX_TEST_PATH=/tmp/a b"},
 				BaseArgs:     []string{"--port", "4321"},
@@ -686,7 +686,7 @@ func TestBuildShellWrappedCommand_EveryDialectSetsTheSetEnvEntries(t *testing.T)
 			assert.ElementsMatch(t, []string{"4321", "/tmp/a b"}, values)
 			strip := strings.Index(inner, "LEAPMUX_TEST_STRIP")
 			set := strings.Index(inner, "LEAPMUX_TEST_PORT")
-			program := strings.Index(inner, "cline")
+			program := strings.Index(inner, "claude")
 			require.NotEqual(t, -1, strip)
 			assert.Less(t, strip, set, "the strip runs before the set, so a key in both keeps the set value")
 			assert.Less(t, set, program, "the set runs before the program starts")
@@ -719,7 +719,7 @@ func TestBuildShellWrappedCommand_SetEnvRejectsUnsafeEntries(t *testing.T) {
 			assert.Panics(t, func() {
 				wrapTestCommand(t, context.Background(), WrapSpec{
 					Shell:  "/bin/bash",
-					Launch: Spec{Program: "cline"},
+					Launch: Spec{Program: "claude"},
 					SetEnv: []string{entry},
 				})
 			})

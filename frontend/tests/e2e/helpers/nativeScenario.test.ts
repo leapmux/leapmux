@@ -51,27 +51,27 @@ describe('managedNativeContext', () => {
     leapmuxServer: { hubUrl: 'http://hub', adminToken: 'token', workerId: 'worker' },
     workspaceId: 'workspace',
   }
-  const kiro: ProviderAgent = {
-    provider: AgentProvider.KIRO,
-    prefix: 'kiro-e2e',
+  const devin: ProviderAgent = {
+    provider: AgentProvider.DEVIN,
+    prefix: 'devin-e2e',
     workingDir: prefix => unitWorkingDir(`/run/${prefix}repo`),
   }
 
   it('takes the provider from the agent of the provider, and keeps that agent and every fixture', () => {
-    expect(managedNativeContext(fixtures, kiro)).toEqual({ ...fixtures, provider: AgentProvider.KIRO, providerAgent: kiro })
-    expect(managedNativeContext(fixtures, kiro).providerAgent).toBe(kiro)
+    expect(managedNativeContext(fixtures, devin)).toEqual({ ...fixtures, provider: AgentProvider.DEVIN, providerAgent: devin })
+    expect(managedNativeContext(fixtures, devin).providerAgent).toBe(devin)
   })
 
   it('adds the fields of the native protocol, and keeps a falsy value that the protocol states', () => {
     const readModelContext = () => ''
-    const context = managedNativeContext(fixtures, kiro, { readModelContext, answerToolNames: [] })
+    const context = managedNativeContext(fixtures, devin, { readModelContext, answerToolNames: [] })
     expect(context.readModelContext).toBe(readModelContext)
     expect(context.answerToolNames).toEqual([])
-    expect(context.provider).toBe(AgentProvider.KIRO)
+    expect(context.provider).toBe(AgentProvider.DEVIN)
   })
 
   it('adds no protocol field that the provider does not state', () => {
-    expect(Object.keys(managedNativeContext(fixtures, kiro)).sort()).toEqual([
+    expect(Object.keys(managedNativeContext(fixtures, devin)).sort()).toEqual([
       'leapmuxServer',
       'modelScript',
       'page',
@@ -83,7 +83,7 @@ describe('managedNativeContext', () => {
 
   it('keeps the provider row resolver without invoking it during context construction', () => {
     const resolveToolRowId = vi.fn(async () => 'native-part')
-    const context = managedNativeContext(fixtures, kiro, { resolveToolRowId })
+    const context = managedNativeContext(fixtures, devin, { resolveToolRowId })
     expect(context.resolveToolRowId).toBe(resolveToolRowId)
     expect(resolveToolRowId).not.toHaveBeenCalled()
   })
@@ -126,7 +126,7 @@ describe('toolTurnSteps', () => {
   }
   const list = { id: 'list-1', name: 'list', arguments: {} }
 
-  it('answers in the step after the tool calls by default', () => {
+  it('answers in the step after the tool calls', () => {
     expect(toolTurnSteps([read, list], { text: 'Done.' })).toEqual([
       {
         toolCalls: [read, list],
@@ -135,28 +135,12 @@ describe('toolTurnSteps', () => {
     ])
   })
 
-  it('answers in the step of the tool calls for a provider that states its answer there', () => {
-    expect(toolTurnSteps([read], { text: 'Done.' }, 'same-step')).toEqual([
-      {
-        text: 'Done.',
-        toolCalls: [read],
-      },
-    ])
-  })
-
-  it('keeps the tool calls of an answer tool after the turn\'s own tool calls in one step', () => {
+  it('keeps the tool call of an answer tool in the answer step', () => {
     const answerTool = {
       id: 'answer-1',
       name: 'answer',
       arguments: { text: 'Done.' },
     }
-    expect(toolTurnSteps([read], {
-      toolCalls: [answerTool],
-    }, 'same-step')).toEqual([
-      {
-        toolCalls: [read, answerTool],
-      },
-    ])
     expect(toolTurnSteps([read], {
       toolCalls: [answerTool],
     })).toEqual([
@@ -209,23 +193,6 @@ describe('nativeScenarioModelContextText', () => {
         throw failure
       },
     }, request)).toThrow(failure)
-  })
-
-  it('keeps generic server-held context when the scenario supplies no reader', () => {
-    const request: MockModelRequestRecord = {
-      protocol: 'openai-responses',
-      path: '/responses',
-      body: { prompt: 'CURRENT_PROMPT' },
-      serverContext: {
-        conversationId: 'native-service',
-        messages: [
-          { role: 'user', content: 'PRIOR_PROMPT' },
-          { role: 'assistant', content: 'PRIOR_ANSWER' },
-        ],
-      },
-    }
-    expect(nativeScenarioModelContextText({}, request)).toBe(nativeModelContextText(request))
-    expect(nativeScenarioModelContextText({}, request)).toContain('PRIOR_ANSWER')
   })
 })
 
@@ -350,25 +317,25 @@ describe('nativeLastStepBody', () => {
   it('selects the last queued request and ignores later rule and fallback requests', () => {
     const requests: MockModelRequestRecord[] = [
       {
-        protocol: 'aws-event-stream',
+        protocol: 'openai-responses',
         path: '/',
         stepIndex: 0,
         body: { selected: 'first' },
       },
       {
-        protocol: 'aws-event-stream',
+        protocol: 'openai-responses',
         path: '/',
         stepIndex: 1,
         body: { selected: 'last queued' },
       },
       {
-        protocol: 'aws-event-stream',
+        protocol: 'openai-responses',
         path: '/',
         rule: 'independent native rule',
         body: { selected: 'rule' },
       },
       {
-        protocol: 'aws-event-stream',
+        protocol: 'openai-responses',
         path: '/',
         fallback: true,
         body: { selected: 'fallback' },
@@ -425,36 +392,6 @@ describe('nativeLastStepBody', () => {
 })
 
 describe('nativeModelContextText', () => {
-  it('keeps the current prompt when server history is empty', () => {
-    const request: MockModelRequestRecord = {
-      protocol: 'openai-responses',
-      path: '/responses',
-      body: { prompt: 'CURRENT_PROMPT_MARKER' },
-      serverContext: { conversationId: 'conversation-1', messages: [] },
-    }
-    expect(nativeModelContextText(request)).toContain('CURRENT_PROMPT_MARKER')
-  })
-
-  it('keeps the current prompt and the prior completed exchange', () => {
-    const request: MockModelRequestRecord = {
-      protocol: 'openai-responses',
-      path: '/responses',
-      body: { prompt: 'NEXT_PROMPT_MARKER' },
-      serverContext: {
-        conversationId: 'conversation-1',
-        messages: [
-          { role: 'user', content: 'PRIOR_PROMPT_MARKER' },
-          { role: 'assistant', content: 'PRIOR_ANSWER_MARKER' },
-        ],
-      },
-    }
-    const text = nativeModelContextText(request)
-    expect(text).toContain('NEXT_PROMPT_MARKER')
-    expect(text).toContain('PRIOR_PROMPT_MARKER')
-    expect(text).toContain('PRIOR_ANSWER_MARKER')
-    expect(request.body).toEqual({ prompt: 'NEXT_PROMPT_MARKER' })
-  })
-
   it('keeps native body strings when there is no server history', () => {
     const body = {
       prompt: 'NATIVE_BODY_MARKER',
@@ -492,21 +429,6 @@ describe('nativeModelContextText', () => {
       body: { KEY_ONLY: 'value' },
     }
     expect(nativeModelContextText(request)).not.toContain('KEY_ONLY')
-  })
-
-  it('reads the server-held context after the body', () => {
-    const request: MockModelRequestRecord = {
-      protocol: 'openai-responses',
-      path: '/responses',
-      body: { prompt: 'BODY' },
-      serverContext: {
-        conversationId: 'ID',
-        messages: [
-          { role: 'user', content: 'HELD' },
-        ],
-      },
-    }
-    expect(nativeModelContextText(request)).toBe('BODY\nID\nuser\nHELD')
   })
 })
 
@@ -564,14 +486,6 @@ describe('nativeModelToolDescriptors', () => {
       body: {
         tools: [
           { functionDeclarations: [] },
-        ],
-      },
-    },
-    {
-      protocol: 'aws-event-stream',
-      body: {
-        tools: [
-          { name: 'service_tool' },
         ],
       },
     },
@@ -964,14 +878,6 @@ describe('nativeModelInstructionText', () => {
   ])('rejects absent native instruction text: %j', (body) => {
     expect(() => nativeModelInstructionText({ protocol: 'openai-chat-completions', path: '/chat/completions', body })).toThrow(/must be an object|no instruction/)
   })
-
-  it('requires a provider-owned service instruction reader', () => {
-    expect(() => nativeModelInstructionText({
-      protocol: 'aws-event-stream',
-      path: '/',
-      body: { conversationState: {} },
-    })).toThrow('own instruction reader')
-  })
 })
 
 describe('nativeModelLastUserText', () => {
@@ -1104,10 +1010,6 @@ describe('nativeModelLastUserText', () => {
     },
   ])('rejects absent current user text: %j', (body) => {
     expect(() => nativeModelLastUserText({ protocol: 'openai-chat-completions', path: '/chat/completions', body })).toThrow(/must be an object|no user|no last user/)
-  })
-
-  it('requires a provider-owned native service reader', () => {
-    expect(() => nativeModelLastUserText({ protocol: 'aws-event-stream', path: '/', body: {} })).toThrow('own reader for the last user message')
   })
 })
 
@@ -1604,13 +1506,5 @@ describe('nativeModelConversationTurns', () => {
     { protocol: 'openai-chat-completions', body: [], message: 'must be an object' },
   ] as const)('rejects a $protocol body without turns: $body', ({ protocol, body, message }) => {
     expect(() => nativeModelConversationTurns({ protocol, path: '/model', body })).toThrow(message)
-  })
-
-  it('requires a provider-owned service turn reader', () => {
-    expect(() => nativeModelConversationTurns({
-      protocol: 'aws-event-stream',
-      path: '/',
-      body: { conversationState: {} },
-    })).toThrow('own conversation turn reader')
   })
 })

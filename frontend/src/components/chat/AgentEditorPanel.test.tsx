@@ -1284,25 +1284,13 @@ describe('agent editor panel pending questions', () => {
         requestId: 'native-languages',
         claimToken: 'native-languages-token',
         payload: {
-          type: 'leapmux_ask',
+          type: 'extension_ui_request',
           id: 'native-languages',
-          questions: [
-            {
-              id: 'langs',
-              question: 'Languages',
-              multi: true,
-              allowEmpty: true,
-              allowCustomText: true,
-              initialSelections: ['0', '2'],
-              options: [
-                { value: '0', label: 'Go' },
-                { value: '1', label: 'Rust' },
-              ],
-            },
-          ],
+          method: 'form',
+          html: '<form><fieldset><legend>Languages</legend><label><input type=checkbox name=langs value=go checked>Go</label><label><input type=checkbox name=langs value=rust>Rust</label><label><input type=checkbox name=langs value=old checked disabled>Old</label></fieldset></form>',
         },
         // The prompt that the Worker reads from the native form. It drops the
-        // default '2', which no option offers.
+        // disabled default, which the reader cannot choose.
         prompt: {
           kind: 'question',
           questions: [
@@ -2995,7 +2983,7 @@ describe('agent editor panel queue commands', () => {
         : undefined),
     })
 
-    expect(screen.getByTestId('queued-input-sender-from-agent')).toHaveTextContent('Message from Fix flaky spec (Claude Code)')
+    expect(screen.getByTestId('queue-sender-from-agent')).toHaveTextContent('Message from Fix flaky spec (Claude Code)')
   })
 
   // An agent that states no dispatch reads as NONE, so neither action shows

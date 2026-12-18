@@ -240,14 +240,11 @@ function acpFileChangeParts(kind: 'edit' | 'write', facts: ACPToolFacts): { requ
  *
  * 1. The arguments' own substitutions or body.
  * 2. The call's CONTENT diffs that draw. A call may state its change that way rather
- *    than in input fields: Junie's `search_replace` reports `{type:'diff', path,
- *    oldText, newText}` and a `locations` path, with no rawInput at all.
+ *    than in input fields.
  * 3. The FILE alone, which the shared declared request keeps as a change with empty
  *    sides. The arguments of a failed or refused call often state the path and
  *    nothing to write, and {@link argsWithRecoveredPath} puts a path that only the
- *    frame's `locations` list states into the arguments. Gemini CLI's refused
- *    `write_file` is that case: the failed update replaces the proposed diff with the
- *    refusal, and the file then stays only in `locations`.
+ *    frame's `locations` list states into the arguments.
  *
  * Each step exists because the row composes its header from the REQUEST at every
  * state of the call. An empty list breaks the file-change invariant, `createToolCall`
@@ -274,7 +271,7 @@ function acpRequestedFileChanges(kind: 'edit' | 'write', facts: ACPToolFacts, ch
  * `K`'s payload at the return -- and a case that answered the WRONG kind compiled.
  * `acpSpecFor(facts, 'mcp')` did exactly that: no case list held `mcp`, so it fell
  * to the generic case and answered `kind: 'unspecified'` from behind a declared
- * `ToolCallSpec<'mcp'>`. Cursor's MCP branch tested `shared.kind === 'mcp'`,
+ * `ToolCallSpec<'mcp'>`. A provider's MCP branch tested `shared.kind === 'mcp'`,
  * never matched, and drew the card with no body at all.
  *
  * A mapped table cannot state that lie: each entry's value type mentions its own `P`,

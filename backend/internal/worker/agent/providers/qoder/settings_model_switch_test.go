@@ -88,7 +88,7 @@ func TestQoderModelSwitchStatesTheEffort(t *testing.T) {
 		name     string
 		effort   string
 		thinking string
-		stated   any // The reasoningEffort of the set_model request; absent when nil and !present.
+		stated   any // The reasoning_effort of the set_model request; absent when nil and !present.
 		present  bool
 	}{
 		{name: "a level", effort: contracts.QoderEffortLevelLow, stated: contracts.QoderEffortLevelLow, present: true},
@@ -115,10 +115,10 @@ func TestQoderModelSwitchStatesTheEffort(t *testing.T) {
 			setModel := stdin.logged(contracts.QoderControlRequestSubtypeSetModel)
 			require.Len(t, setModel, 1, "the model choice reaches the control channel once")
 			assert.Equal(t, "model-b", setModel[0]["model"])
-			stated, present := setModel[0]["reasoningEffort"]
+			stated, present := setModel[0]["reasoning_effort"]
 			assert.Equal(t, tc.present, present)
 			assert.Equal(t, tc.stated, stated)
-			assert.NotContains(t, setModel[0], "reasoning_effort")
+			assert.NotContains(t, setModel[0], "reasoningEffort", "Qoder 1.1.111 reads a null camelCase effort as an absent one")
 			require.True(t, result.AppliedLive, "a model switch needs no restart")
 			assert.Equal(t, "model-b", result.SurfacedOptions[agent.OptionIDModel])
 			if tc.effort != "" {

@@ -47,9 +47,9 @@ describe('real-agent end-to-end settings', () => {
   })
 
   it('states no effort option for a provider whose pinned model has no effort', () => {
-    expect(agentOpenOptions(AgentProvider.GOOSE)).toEqual({
-      agentProvider: AgentProvider.GOOSE,
-      model: AGENT_E2E_SETTINGS[AgentProvider.GOOSE].model,
+    expect(agentOpenOptions(AgentProvider.QODER)).toEqual({
+      agentProvider: AgentProvider.QODER,
+      model: AGENT_E2E_SETTINGS[AgentProvider.QODER].model,
       optionValues: {},
     })
   })
@@ -65,28 +65,28 @@ describe('real-agent end-to-end settings', () => {
   })
 
   it('lets an option value of the test replace the pinned value of the same ID', () => {
-    expect(agentOpenOptions(AgentProvider.DROID, {
+    expect(agentOpenOptions(AgentProvider.CODEX, {
       optionValues: { effort: 'high' },
     }).optionValues).toEqual({ effort: 'high' })
   })
 
   it('takes the model of the test and keeps the pinned effort', () => {
-    expect(agentOpenOptions(AgentProvider.QWEN_CODE, { model: 'another-model' })).toEqual({
-      agentProvider: AgentProvider.QWEN_CODE,
+    expect(agentOpenOptions(AgentProvider.PI, { model: 'another-model' })).toEqual({
+      agentProvider: AgentProvider.PI,
       model: 'another-model',
-      optionValues: { effort: AGENT_E2E_SETTINGS[AgentProvider.QWEN_CODE].effort },
+      optionValues: { effort: AGENT_E2E_SETTINGS[AgentProvider.PI].effort },
     })
   })
 
   // The open request writes the model last, so a model given as an option value lost to the pinned model with no message.
   it('refuses a model given as an option value', () => {
-    expect(() => agentOpenOptions(AgentProvider.FAST_AGENT, {
+    expect(() => agentOpenOptions(AgentProvider.HERMES, {
       optionValues: { model: 'another-model' },
     })).toThrow('give the model as `model`')
   })
 
   it.each(['', ' '])('refuses an empty model override: %j', (model) => {
-    expect(() => agentOpenOptions(AgentProvider.FAST_AGENT, { model })).toThrow('needs a model ID')
+    expect(() => agentOpenOptions(AgentProvider.HERMES, { model })).toThrow('needs a model ID')
   })
 
   it('does not change the option values that the test passes', () => {

@@ -3,6 +3,7 @@ package zcode
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -184,7 +185,7 @@ func (a *Agent) persistUnknownZCodeEvent(event zcodeEventEnvelope) {
 	if raw == nil {
 		return
 	}
-	if err := a.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{}); err != nil {
+	if err := a.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Error("zcode failed to persist an unknown event", "agent_id", a.AgentID(), "type", event.Type, "error", err)
 	}
 }
@@ -224,6 +225,8 @@ func (e zcodeEventEnvelope) withPayload(payload json.RawMessage) zcodeEventEnvel
 }
 
 // persistZCodeNotification records a lifecycle event and reports whether persistence succeeded.
+// A notice that waits in the output queue behind another write lands in order, so it counts as
+// persisted. A notice that the queue retains after its store refused it does not.
 func (a *Agent) persistZCodeNotification(event zcodeEventEnvelope) bool {
 	return a.persistZCodeNotificationTo(a.sink, event)
 }
@@ -233,11 +236,11 @@ func (a *Agent) persistZCodeNotificationTo(sink agent.ProviderServices, event zc
 	if content == nil {
 		return false
 	}
-	if _, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: content}); err != nil {
+	_, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: content})
+	if agent.OutputFailed(err) {
 		slog.Error("zcode persist notification", "agent_id", a.AgentID(), "type", event.Type, "error", err)
-		return false
 	}
-	return true
+	return err == nil || errors.Is(err, agent.ErrOutputInFlight)
 }
 
 // persistZCodeBackgroundTurnEnd keeps each outcome inside its notification entry.
@@ -256,7 +259,7 @@ func (a *Agent) persistZCodeBackgroundTurnEnd(owner *zcodeTurnState, original []
 		slog.Error("zcode encode background turn end", "agent_id", a.AgentID(), "error", err)
 		return
 	}
-	if _, err := a.zcodeProgressSinkForTurn(owner).PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: record}); err != nil {
+	if _, err := a.zcodeProgressSinkForTurn(owner).PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: record}); agent.OutputFailed(err) {
 		slog.Error("zcode persist background turn end", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -646,6 +649,11 @@ func (a *Agent) handleZCodeTurnStarted(event zcodeEventEnvelope) {
 
 	if !background {
 		a.resetZCodeTurnProgress(turn)
+	}
+	// A background-result turn delivers the reports of the subagents that ended.
+	// See task_notification.go.
+	if payload.InputSource == InputSourceBackgroundTask {
+		a.persistZCodeNotifiedSubagentReports(payload.Input)
 	}
 	slog.Debug("zcode turn started", "agent_id", a.AgentID(), "turn", payload.TurnNumber, "input_source", payload.InputSource)
 }
@@ -1322,7 +1330,7 @@ func (a *Agent) persistIncompleteZCodeToolsFor(owner *zcodeTurnState, completion
 		spanID := close.invocation.spanID
 		sink := a.zcodeSinkForToolCall(spanID)
 		err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: close.frame, Metadata: close.metadata, Completion: completion}, agent.SpanInfo{SpanID: spanID, SpanType: close.payload.ToolName, Closing: true})
-		if err != nil {
+		if agent.OutputFailed(err) {
 			slog.Error("persist incomplete zcode tool", "agent_id", a.AgentID(), "tool_call_id", close.payload.ToolCallID, "error", err)
 		}
 		if !agent.OutputRetained(err) {
@@ -2414,7 +2422,7 @@ func parseZCodeModeSource(raw json.RawMessage) string {
 }
 
 func (a *Agent) flushZCodeGeneration(completion agent.MessageCompletion) {
-	if err := providerkit.PersistGenerationScopes(&a.generationBuffer, a.sink, nil, completion, a.IsDiscardingOutput()); err != nil {
+	if err := providerkit.PersistGenerationScopes(&a.generationBuffer, a.sink, nil, completion, a.IsDiscardingOutput()); agent.OutputFailed(err) {
 		slog.Error("zcode retry retained generation", "agent_id", a.AgentID(), "error", err)
 	}
 	a.Mu.Lock()
@@ -2520,7 +2528,7 @@ func (a *Agent) persistZCodeBufferedScopes(owner *zcodeTurnState, scopes []strin
 		}
 		a.Mu.Unlock()
 	}
-	if err != nil {
+	if agent.OutputFailed(err) {
 		slog.Error("zcode failed to persist generation", "agent_id", a.AgentID(), "error", err)
 	}
 	return agent.OutputRetained(err)

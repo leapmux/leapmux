@@ -135,12 +135,18 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 				err = a.restoreRunLocked(ctx, run)
 			}
 		}
+		if err == nil {
+			// The read runs under the dispatch lock, so no changed event of the
+			// goal plugin can land between the read and its publication.
+			a.restoreGoalOrLog(ctx)
+		}
 	}
 	a.dispatch.Unlock()
 	if err != nil {
 		return nil, a.FormatStartupError("session restore", err)
 	}
-	a.sink.ClearGoal(true)
+	a.startUsageRefresh()
+	a.requestUsageRefresh()
 	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
 	a.sink.BroadcastStatusActive(info.ID)
 	return a, nil
@@ -171,7 +177,7 @@ func launchOpenCodeServer(ctx context.Context, opts agent.Options, sink agent.Pr
 		return nil, nil, err
 	}
 	cmd := prepared.Cmd
-	cmd.Env = envutil.PinEnv(providerkit.FinalizeAgentEnv(cmd.Environ(), opts), pins...)
+	cmd.Env = withOpenCodeEnvSecrets(envutil.PinEnv(providerkit.FinalizeAgentEnv(cmd.Environ(), opts), pins...))
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
 		cancel()
@@ -180,7 +186,7 @@ func launchOpenCodeServer(ctx context.Context, opts agent.Options, sink agent.Pr
 	stdout, stderr := pipes.Stdout(), pipes.Stderr()
 	a := &Agent{
 		sink: agent.NewModelProgressResetSink(sink), rpc: openCodeRPC{timeout: opts.EffectiveAPITimeout()},
-		runs: make(map[string]*openCodeRun), nativeCancel: cancel,
+		runs: make(map[string]*openCodeRun), nativeCancel: cancel, usageRefresh: make(chan struct{}, 1),
 	}
 	a.Process = providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "opencode", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)
 	if err := a.StartCmd(); err != nil {

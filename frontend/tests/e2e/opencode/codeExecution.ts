@@ -7,7 +7,7 @@ import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { exerciseNativeCodeExecution, nativeCodeExecutionSchema } from '../helpers/nativeCodeExecution'
 import { withNativeWorker } from '../helpers/nativeWorker'
 import { createTestDirectory } from '../helpers/runDirectory'
-import { opencodeMcpServerConfiguration } from './mcpLimit'
+import { opencodeMcpServerConfiguration } from './mcpScenario'
 import { nativeContext } from './scenarios'
 
 /**

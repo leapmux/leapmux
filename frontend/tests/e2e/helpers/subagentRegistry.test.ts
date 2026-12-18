@@ -119,12 +119,6 @@ describe('HELD_CHILD_NAME', () => {
     })
   })
 
-  it('is the session name of the Codewhale agent start call, whose arguments hold no description', () => {
-    const args = spawnSubagentToolCall(AgentProvider.CODEWHALE, 'spawn-held-child', request).arguments
-    expect(args).toMatchObject({ action: 'start', name: HELD_CHILD_NAME })
-    expect(JSON.stringify(args)).not.toContain(HELD_CHILD_TITLE)
-  })
-
   it('keeps the name, the description, and the task distinct, so a row title assertion identifies the field that the row shows', () => {
     expect(HELD_CHILD_TITLE).not.toContain(HELD_CHILD_NAME)
     expect(HELD_CHILD_TASK).not.toContain(HELD_CHILD_NAME)
@@ -508,7 +502,7 @@ function context(): HeldChildContext {
   return {
     page,
     modelScript,
-    provider: AgentProvider.KIRO,
+    provider: AgentProvider.DEVIN,
     leapmuxServer: { hubUrl: 'http://unused.invalid', adminToken: 'unused', workerId: 'unused' },
   }
 }
@@ -558,6 +552,18 @@ describe('exerciseHeldChildRow', () => {
       }),
     ])
     expect(registry.steps.slice(1)).toEqual([
+      { text: 'The actual native child completed.' },
+    ])
+  })
+
+  it('answers the root turns before the finish, then the root turn after it', async () => {
+    await expect(exerciseHeldChildRow(context(), {
+      rootTurnsBeforeFinish: [
+        { text: 'The parent waits for the background child.' },
+      ],
+    })).rejects.toThrow('stops after the queue')
+    expect(registry.steps.slice(1)).toEqual([
+      { text: 'The parent waits for the background child.' },
       { text: 'The actual native child completed.' },
     ])
   })

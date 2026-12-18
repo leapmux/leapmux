@@ -21,7 +21,7 @@ interface Reply {
 }
 
 /** Run the server over stdio with `messages`, and return its replies and whether it wrote its ready file. */
-function run(messages: unknown[], options = { serverName: 'probe', expectedName: 'kiro-e2e' }) {
+function run(messages: unknown[], options = { serverName: 'probe', expectedName: 'devin-e2e' }) {
   const server = writeMcpNameFormServer(directory, options)
   const output = execFileSync(server.command, [...server.args], { input: `${messages.map(message => JSON.stringify(message)).join('\n')}\n`, encoding: 'utf8', timeout: 30000 })
   return {
@@ -74,7 +74,7 @@ describe('writeMcpNameFormServer', () => {
         id: 'probe-form',
         result: {
           action: 'accept',
-          content: { name: 'kiro-e2e' },
+          content: { name: 'devin-e2e' },
         },
       },
     ])

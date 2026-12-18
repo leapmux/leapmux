@@ -22,7 +22,7 @@ export type ReturnPointDecision
 export interface ReadPositionDeps {
   /** Read the stored position. Rejects when the Worker is unavailable. */
   get: () => Promise<StoredReadPosition>
-  /** Report a position. Rejects when the Worker refuses or is unavailable. */
+  /** Report a position. Rejects when the Worker refuses or is unavailable. It must read no reactive value (see `now`). */
   advance: (seq: bigint) => Promise<void>
   /** The highest sequence that the reader has seen in this view. Absent with no loaded row. */
   seenSeq: () => bigint | undefined
@@ -34,6 +34,7 @@ export interface ReadPositionDeps {
   shown: Accessor<boolean>
   /** Optional reactive synced read position pushed by Worker AgentStateLevel. */
   synced?: Accessor<StoredReadPosition | undefined>
+  /** The clock. The cleanup of the view calls `now` and `advance`, so neither one can read a prop or a memo. */
   now?: () => number
 }
 
@@ -190,6 +191,12 @@ export function createReadPosition(deps: ReadPositionDeps): ReadPosition {
     pump()
   }
 
+  /**
+   * Send the pending position now. It runs on `pagehide` and in the cleanup, so it reads no accessor
+   * of `deps`: a read of a stale one during a disposal runs the owner of this view again, inside the
+   * disposal of that same owner. It needs no check of `enabled` either, because the effect below drops
+   * the pending position when `enabled` turns false.
+   */
   function flushImmediately(): void {
     clearTrailingTimer()
     const seq = trailingSeq !== undefined
@@ -197,7 +204,7 @@ export function createReadPosition(deps: ReadPositionDeps): ReadPosition {
       : pendingAdvanceSeq
     trailingSeq = undefined
     pendingAdvanceSeq = undefined
-    if (seq === undefined || !untrack(deps.enabled))
+    if (seq === undefined)
       return
     if (seq > highestSyncedSeq)
       highestSyncedSeq = seq

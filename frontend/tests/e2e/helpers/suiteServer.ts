@@ -96,8 +96,7 @@ export function refusedHostsReport(refused: ReadonlyMap<string, number>): string
 
 /**
  * The failure that states how many requests held an instruction file above the working directory of an agent, or ''
- * when none did: a model request that held the text of a sentinel file, or the instruction files that Cursor or Amp
- * sent to its own service. See ./ancestorInstructions.ts.
+ * when none did. See ./ancestorInstructions.ts.
  */
 export function ancestorInstructionsReport(count: number): string {
   if (count === 0)
@@ -109,7 +108,7 @@ export function ancestorInstructionsReport(count: number): string {
 
 /** Start the LeapMux process and the model server that one test run shares. */
 export async function startSuiteServer(options: SuiteServerOptions): Promise<StartedSuiteServer> {
-  const mockModel = await createMockModelServer({ models: MOCK_MODEL_IDS, runRoot: options.runRoot })
+  const mockModel = await createMockModelServer({ models: MOCK_MODEL_IDS })
   // A provider names its own session at a moment no test controls. The ambient
   // scenario answers that housekeeping turn and nothing else, so a content turn
   // that no test scripted fails with its request recorded.
@@ -148,12 +147,7 @@ export async function startSuiteServer(options: SuiteServerOptions): Promise<Sta
     modelTLS = await startTlsProxy(`${mockModel.url}/healthz`, options.tmpDir, QODER_BOOTSTRAP_HOSTS)
     mockModel.setQoderBootstrapPort(Number(new URL(modelTLS.url).port))
     await bootstrapFirstAdmin(options.binaryPath, hubDataDir(dataDir))
-    // Awaiting matters: the function runs each provider's CLI setup (Letta's
-    // `backend local` / `connect`, which discover the mock's model catalog). A
-    // caller that left it unawaited started the worker against an agent
-    // environment whose setup was still in flight, and Letta's catalog was
-    // empty.
-    const mockAgent = await createMockAgentEnvironment(
+    const mockAgent = createMockAgentEnvironment(
       options.tmpDir,
       mockModel.url,
       {

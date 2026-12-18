@@ -38,8 +38,7 @@ type qoderBgTask struct {
 }
 
 type qoderTaskPatch struct {
-	Status         string `json:"status"`
-	IsBackgrounded *bool  `json:"is_backgrounded"`
+	Status string `json:"status"`
 }
 
 type qoderBackgroundTaskEntry struct {
@@ -58,32 +57,6 @@ type qoderWorkflowKey struct {
 
 func compareQoderWorkflowKey(a, b qoderWorkflowKey) int {
 	return cmp.Or(cmp.Compare(a.sessionID, b.sessionID), cmp.Compare(a.toolUseID, b.toolUseID))
-}
-
-func qoderToolInputRunsInBackground(raw json.RawMessage) bool {
-	if len(raw) == 0 {
-		return false
-	}
-	var input struct {
-		RunInBackground bool `json:"run_in_background"`
-	}
-	return json.Unmarshal(raw, &input) == nil && input.RunInBackground
-}
-
-func (a *Agent) markChildTaskBackground(rowKey string, background bool) {
-	if rowKey == "" {
-		return
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if !background {
-		delete(a.backgroundChildTaskIDs, rowKey)
-		return
-	}
-	if a.backgroundChildTaskIDs == nil {
-		a.backgroundChildTaskIDs = make(map[string]bool)
-	}
-	a.backgroundChildTaskIDs[rowKey] = true
 }
 
 type qoderWorkflowRun struct {
@@ -105,27 +78,20 @@ type qoderWorkflowChild struct {
 // Qoder reports one task on the root stream before it forwards child frames.
 // Its tool-use ID also appears on each child as parent_tool_use_id.
 type qoderTaskEvent struct {
-	SessionID       string          `json:"session_id"`
-	Subtype         string          `json:"subtype"`
-	TaskID          string          `json:"task_id"`
-	ToolUseID       string          `json:"tool_use_id"`
-	TaskType        string          `json:"task_type"`
-	SubagentType    string          `json:"subagent_type"`
-	Description     string          `json:"description"`
-	Command         string          `json:"command"`
-	Prompt          string          `json:"prompt"`
-	Status          string          `json:"status"`
-	Patch           *qoderTaskPatch `json:"patch"`
-	OutputFile      string          `json:"output_file"`
-	IsBackground    bool            `json:"is_background"`
-	IsBackgrounded  bool            `json:"is_backgrounded"`
-	RunInBackground bool            `json:"run_in_background"`
+	SessionID    string          `json:"session_id"`
+	Subtype      string          `json:"subtype"`
+	TaskID       string          `json:"task_id"`
+	ToolUseID    string          `json:"tool_use_id"`
+	TaskType     string          `json:"task_type"`
+	SubagentType string          `json:"subagent_type"`
+	Description  string          `json:"description"`
+	Command      string          `json:"command"`
+	Prompt       string          `json:"prompt"`
+	Status       string          `json:"status"`
+	Patch        *qoderTaskPatch `json:"patch"`
+	OutputFile   string          `json:"output_file"`
 	// Replay text requires the canonical archive to prove its final status.
 	requireFinalStatus bool
-}
-
-func (e *qoderTaskEvent) isBackground() bool {
-	return e.IsBackground || e.IsBackgrounded || e.RunInBackground
 }
 
 // handleWorkflowReplayCompletion reads the native queued notification when no system event accompanies it.
@@ -394,20 +360,6 @@ func (a *Agent) handleTaskEvent(raw []byte) bool {
 		}
 		return a.settleTaskEvent(&event, false)
 	case qoderSubtypeTaskUpdated:
-		if event.Patch != nil && event.Patch.IsBackgrounded != nil {
-			rowKey := event.ToolUseID
-			if rowKey == "" && event.TaskID != "" {
-				a.mu.Lock()
-				for _, key := range slices.Sorted(maps.Keys(a.childTaskIDs)) {
-					if a.childTaskIDs[key] == event.TaskID {
-						rowKey = key
-						break
-					}
-				}
-				a.mu.Unlock()
-			}
-			a.markChildTaskBackground(rowKey, *event.Patch.IsBackgrounded)
-		}
 		if event.Status == "" && event.Patch != nil {
 			event.Status = event.Patch.Status
 		}
@@ -458,6 +410,9 @@ func (a *Agent) startBackgroundShellTask(event *qoderTaskEvent) bool {
 }
 
 func (a *Agent) settleTaskEvent(event *qoderTaskEvent, fromUpdate bool) bool {
+	if a.settleDroppedShell(event) {
+		return true
+	}
 	if closed, handled := a.closeTrackedBgTask(event); handled {
 		return closed
 	}
@@ -478,6 +433,40 @@ func (a *Agent) settleTaskEvent(event *qoderTaskEvent, fromUpdate bool) bool {
 		return true
 	}
 	return a.finishChildTask(event)
+}
+
+// recordDroppedShellLocked keeps the row key of a background shell that background_tasks_changed dropped, so that
+// the final status that Qoder reports later can still state its outcome. The caller holds mu.
+func (a *Agent) recordDroppedShellLocked(taskID, rowKey string) {
+	if taskID == "" || rowKey == "" {
+		return
+	}
+	if a.droppedShells == nil {
+		a.droppedShells = make(map[string]string)
+	}
+	a.droppedShells[taskID] = rowKey
+}
+
+// settleDroppedShell states the outcome of a background shell that background_tasks_changed dropped before Qoder
+// reported its final status. The drop closed the row with an unknown outcome, and the registry lets a final status
+// replace that outcome. A task_updated or task_notification of a shell carries its task ID.
+//
+// It returns false for a task that no drop closed, and for a status that is not final.
+func (a *Agent) settleDroppedShell(event *qoderTaskEvent) bool {
+	status, final := qoderFinalChildStatus(event.Status)
+	if !final {
+		return false
+	}
+	a.mu.Lock()
+	rowKey, dropped := a.droppedShells[event.TaskID]
+	if !dropped {
+		a.mu.Unlock()
+		return false
+	}
+	delete(a.droppedShells, event.TaskID)
+	a.mu.Unlock()
+	providerkit.LogRegistryRefusal("qoder", "state the outcome of a dropped shell", a.sink.CloseBackgroundTask(rowKey, status))
+	return true
 }
 
 func (a *Agent) closeTrackedBgTask(event *qoderTaskEvent) (bool, bool) {
@@ -639,11 +628,11 @@ func (a *Agent) handleBackgroundTasksChanged(raw []byte) {
 	isActive := func(id1, id2 string) bool {
 		return (id1 != "" && reportedActive[id1]) || (id2 != "" && reportedActive[id2])
 	}
-	resolveStatus := func(id1, id2 string, reconcileMissing bool) (bgtask.Status, bool) {
+	resolveStatus := func(id1, id2 string) (bgtask.Status, bool) {
 		if outcome, final := resolveFinal(id1, id2); final {
 			return outcome.status, true
 		}
-		if isActive(id1, id2) || !reconcileMissing {
+		if isActive(id1, id2) {
 			return bgtask.StatusUnspecified, false
 		}
 		return bgtask.StatusEndedWithUnknownOutcome, true
@@ -654,40 +643,30 @@ func (a *Agent) handleBackgroundTasksChanged(raw []byte) {
 		status bgtask.Status
 	}
 	var bgCloses []pendingClose
-	var childCloses []pendingClose
+	// A background shell that the list drops closes with an unknown outcome. recordDroppedShellLocked keeps it, and
+	// settleDroppedShell replaces the unknown outcome with a final status that follows the drop.
+	//
+	// The list changes no row of a task child, a local_agent or an in_process_teammate that an Agent call starts.
+	// Its task_updated and task_notification close it. Qoder 1.1.111 sends the list without an ended background
+	// child before its final status, so a close at the drop would show the child as ended with an unknown outcome.
+	// The child needs no guard for a lost final status: every way that a child ends in 1.1.111 (completion,
+	// failure, stop_task, and shutdown) sends a task_updated with its final status. If a later Qoder loses one, the
+	// row stays running until the process exits, and the exit closes it.
 	a.mu.Lock()
 	for _, taskID := range slices.Sorted(maps.Keys(a.bgTasks)) {
 		bg := a.bgTasks[taskID]
-		if status, shouldClose := resolveStatus(taskID, bg.toolUseID, true); shouldClose {
+		if status, shouldClose := resolveStatus(taskID, bg.toolUseID); shouldClose {
 			bgCloses = append(bgCloses, pendingClose{rowKey: bg.rowKey, status: status})
 			delete(a.bgTasks, taskID)
-		}
-	}
-	for _, rowKey := range slices.Sorted(maps.Keys(a.childTaskIDs)) {
-		taskID := a.childTaskIDs[rowKey]
-		if isActive(taskID, rowKey) {
-			if a.backgroundChildTaskIDs == nil {
-				a.backgroundChildTaskIDs = make(map[string]bool)
+			if status == bgtask.StatusEndedWithUnknownOutcome {
+				a.recordDroppedShellLocked(taskID, bg.rowKey)
 			}
-			a.backgroundChildTaskIDs[rowKey] = true
-			continue
-		}
-		// Only reconcile omitted child tasks that are known background tasks;
-		// foreground local_agent and in_process_teammate children do not appear
-		// in background_tasks_changed while they run.
-		if status, shouldClose := resolveStatus(taskID, rowKey, a.backgroundChildTaskIDs[rowKey]); shouldClose {
-			childCloses = append(childCloses, pendingClose{rowKey: rowKey, status: status})
-			delete(a.childTaskIDs, rowKey)
-			delete(a.backgroundChildTaskIDs, rowKey)
 		}
 	}
 	a.mu.Unlock()
 
 	for _, item := range bgCloses {
 		providerkit.LogRegistryRefusal("qoder", "close background task", a.sink.CloseBackgroundTask(item.rowKey, item.status))
-	}
-	for _, item := range childCloses {
-		a.closeChildTaskRow(item.rowKey, item.status)
 	}
 	type workflowClose struct {
 		run    *qoderWorkflowRun
@@ -734,7 +713,7 @@ func (a *Agent) startWorkflowChild(event *qoderTaskEvent) bool {
 		providerkit.LogRegistryRefusal("qoder", "open workflow child", err)
 	} else {
 		child.childID = childID
-		if err := a.sink.PersistChildPrompt(childID, event.Prompt); err != nil {
+		if err := a.sink.PersistChildPrompt(childID, event.Prompt); agent.OutputFailed(err) {
 			slog.Error("qoder persist workflow child prompt", "agent_id", a.AgentID(), "error", err)
 		}
 	}
@@ -886,15 +865,9 @@ func (a *Agent) startChildTask(event *qoderTaskEvent, rowKey, fallbackTitle stri
 			a.childTaskIDs = make(map[string]string)
 		}
 		a.childTaskIDs[rowKey] = event.TaskID
-		if event.isBackground() {
-			if a.backgroundChildTaskIDs == nil {
-				a.backgroundChildTaskIDs = make(map[string]bool)
-			}
-			a.backgroundChildTaskIDs[rowKey] = true
-		}
 		a.mu.Unlock()
 	}
-	if err := a.sink.PersistChildPrompt(childID, event.Prompt); err != nil {
+	if err := a.sink.PersistChildPrompt(childID, event.Prompt); agent.OutputFailed(err) {
 		slog.Error("qoder persist child prompt", "agent_id", a.AgentID(), "error", err)
 	}
 	providerkit.LogRegistryRefusal("qoder", "start child", a.sink.UpsertBackgroundTask(bgtask.Upsert{
@@ -974,7 +947,6 @@ func (a *Agent) closeChildTaskRow(rowKey string, status bgtask.Status) bool {
 func (a *Agent) finishResolvedChild(rowKey, childID string, existingStatus, status bgtask.Status) {
 	a.mu.Lock()
 	delete(a.childTaskIDs, rowKey)
-	delete(a.backgroundChildTaskIDs, rowKey)
 	a.mu.Unlock()
 	if existingStatus.IsFinished() {
 		return
@@ -1048,7 +1020,7 @@ func (a *Agent) routeChildFrame(raw []byte) bool {
 	if sessionID == "" {
 		sessionID = a.nativeSessionID()
 	}
-	if err := childSink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, qoderMessageContent(raw, sessionID), agent.SpanInfo{}); err != nil {
+	if err := childSink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, qoderMessageContent(raw, sessionID), agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Error("qoder persist child frame", "agent_id", a.AgentID(), "error", err)
 	}
 	return true

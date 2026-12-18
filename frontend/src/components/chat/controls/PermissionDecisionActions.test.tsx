@@ -94,10 +94,10 @@ describe('PermissionDecisionActions', () => {
     expect(apply).not.toHaveBeenCalled()
   })
 
-  /** Goose's wire shape: four kind-named options, emitted allow-first. */
-  function renderGooseActions() {
+  /** Devin's wire shape: four kind-named options, emitted allow-first. */
+  function renderDevinActions() {
     const apply = vi.fn()
-    const { onDecide } = renderDecisions(AgentProvider.GOOSE, '7', [
+    const { onDecide } = renderDecisions(AgentProvider.DEVIN, '7', [
       { optionId: 'allow_always', kind: 'allow_always', name: 'allow_always' },
       { optionId: 'allow_once', kind: 'allow_once', name: 'allow_once' },
       { optionId: 'reject_once', kind: 'reject_once', name: 'reject_once' },
@@ -114,9 +114,9 @@ describe('PermissionDecisionActions', () => {
     return { onDecide, apply }
   }
 
-  /** Kilo's wire shape: an allow_always with no reject_always. */
-  function renderKiloShapeActions() {
-    return renderDecisions(AgentProvider.KILO, '8', [
+  /** Grok's wire shape: an allow_always with no reject_always. */
+  function renderGrokShapeActions() {
+    return renderDecisions(AgentProvider.GROK_BUILD, '8', [
       { optionId: 'once', kind: 'allow_once', name: 'Allow once' },
       { optionId: 'always', kind: 'allow_always', name: 'Always allow' },
       { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
@@ -124,7 +124,7 @@ describe('PermissionDecisionActions', () => {
   }
 
   it('renders Deny before Allow with Once / Always scope pills and the permission pills, never the raw always buttons', () => {
-    renderGooseActions()
+    renderDevinActions()
 
     // Negative before positive; the polarity labels are ours, and the duration
     // lives in the scope pills rather than the button text.
@@ -151,7 +151,7 @@ describe('PermissionDecisionActions', () => {
     // This row builds its own decisions rather than going through
     // `ControlDecisionFooter`, so it carries the class on its own. The footer
     // slot states no size, so each action uses the shared compact style.
-    renderGooseActions()
+    renderDevinActions()
 
     expect(screen.getByTestId('control-deny-btn')).toHaveClass('outline', compactControl)
     expect(screen.getByTestId('control-allow-btn')).toHaveClass(compactControl)
@@ -159,7 +159,7 @@ describe('PermissionDecisionActions', () => {
   })
 
   it('sends the once options while Once is selected', async () => {
-    const { onDecide } = renderGooseActions()
+    const { onDecide } = renderDevinActions()
 
     await fireEvent.click(screen.getByTestId('control-allow-btn'))
     expect(decidedOptionId(onDecide, 0)).toBe('allow_once')
@@ -169,7 +169,7 @@ describe('PermissionDecisionActions', () => {
   })
 
   it('sends the always options once a scope beyond Once is selected', async () => {
-    const { onDecide } = renderGooseActions()
+    const { onDecide } = renderDevinActions()
 
     fireEvent.click(allowChoicePillGroup().getByRole('radio', { name: 'Always' }))
     await fireEvent.click(screen.getByTestId('control-allow-btn'))
@@ -181,7 +181,7 @@ describe('PermissionDecisionActions', () => {
   })
 
   it('keeps the reject-once option under a remembering scope when the agent offers no reject_always', async () => {
-    const { onDecide } = renderKiloShapeActions()
+    const { onDecide } = renderGrokShapeActions()
 
     fireEvent.click(allowChoicePillGroup().getByRole('radio', { name: 'Always' }))
     await fireEvent.click(screen.getByTestId('control-deny-btn'))
@@ -192,7 +192,7 @@ describe('PermissionDecisionActions', () => {
   })
 
   it('draws no scope group when the agent offers no always option', () => {
-    renderDecisions(AgentProvider.GOOSE, '9', [
+    renderDecisions(AgentProvider.DEVIN, '9', [
       { optionId: 'once', kind: 'allow_once', name: 'Allow' },
       { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
     ])
@@ -205,7 +205,7 @@ describe('PermissionDecisionActions', () => {
     // offers could ever act; drawing it would be a control that silently does
     // nothing.
     renderDecisions(
-      AgentProvider.GOOSE,
+      AgentProvider.DEVIN,
       '10',
       [
         { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
@@ -227,7 +227,7 @@ describe('PermissionDecisionActions', () => {
   })
 
   it('states the duration on the Allow button when the agent offers no once option', async () => {
-    const { onDecide } = renderDecisions(AgentProvider.GOOSE, '11', [
+    const { onDecide } = renderDecisions(AgentProvider.DEVIN, '11', [
       { optionId: 'always', kind: 'allow_always', name: 'Always allow' },
       { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
     ])
@@ -240,7 +240,7 @@ describe('PermissionDecisionActions', () => {
   })
 
   it('applies the chosen permission preset after an allow and never after a reject', async () => {
-    const { onDecide, apply } = renderGooseActions()
+    const { onDecide, apply } = renderDevinActions()
 
     fireEvent.click(permissionPillGroup().getByRole('radio', { name: 'Bypass' }))
     await fireEvent.click(screen.getByTestId('control-allow-btn'))
@@ -260,7 +260,7 @@ describe('PermissionDecisionActions', () => {
     // taken": an extra button carrying an invented kind (a future agent's
     // answer variant) is not that action, so it must not switch the mode.
     const apply = vi.fn()
-    const { onDecide } = renderDecisions(AgentProvider.GOOSE, '15', [
+    const { onDecide } = renderDecisions(AgentProvider.DEVIN, '15', [
       { optionId: 'once', kind: 'allow_once', name: 'Allow' },
       { optionId: 'reject', kind: 'reject_once', name: 'Reject' },
       { optionId: 'ask', kind: 'ask_user', name: 'Ask the user' },
@@ -353,12 +353,12 @@ describe('PermissionDecisionActions', () => {
     expect(decidedOptionId(onDecide, 1)).toBe('applyNetworkPolicyAmendment:2')
   })
 
-  it('draws a Once / Session / Project pill group for Reasonix\'s two always scopes', async () => {
-    const { onDecide } = renderDecisions(AgentProvider.REASONIX, '13', [
-      { optionId: 'reasonix_write_once', kind: 'allow_once', name: 'Allow once' },
-      { optionId: 'reasonix_write_session', kind: 'allow_always', name: 'Allow these directories for this session' },
-      { optionId: 'reasonix_write_project', kind: 'allow_always', name: 'Add to project allow_write' },
-      { optionId: 'reasonix_write_deny', kind: 'reject_once', name: 'Reject' },
+  it('draws a Once / Session / Project pill group for two always scopes', async () => {
+    const { onDecide } = renderDecisions(AgentProvider.GROK_BUILD, '13', [
+      { optionId: 'write_once', kind: 'allow_once', name: 'Allow once' },
+      { optionId: 'write_session', kind: 'allow_always', name: 'Allow these directories for this session' },
+      { optionId: 'write_project', kind: 'allow_always', name: 'Add to project allow_write' },
+      { optionId: 'write_deny', kind: 'reject_once', name: 'Reject' },
     ])
 
     // The scope group replaces the extra button the project option used to be.
@@ -366,18 +366,18 @@ describe('PermissionDecisionActions', () => {
     expect(scope.getByRole('radio', { name: 'Once' })).toBeChecked()
     expect(scope.getByRole('radio', { name: 'Session' })).toBeInTheDocument()
     expect(scope.getByRole('radio', { name: 'Project' })).toBeInTheDocument()
-    expect(screen.queryByTestId('control-decision-reasonix_write_project')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('control-decision-write_project')).not.toBeInTheDocument()
     expect(screen.getByTestId('control-allow-btn').textContent).toBe('Allow')
 
     // Allow sends the selected scope's option, Once first, Project after a pick.
     await fireEvent.click(screen.getByTestId('control-allow-btn'))
-    expect(decidedOptionId(onDecide, 0)).toBe('reasonix_write_once')
+    expect(decidedOptionId(onDecide, 0)).toBe('write_once')
 
     fireEvent.click(scope.getByRole('radio', { name: 'Project' }))
     await fireEvent.click(screen.getByTestId('control-allow-btn'))
-    expect(decidedOptionId(onDecide, 1)).toBe('reasonix_write_project')
+    expect(decidedOptionId(onDecide, 1)).toBe('write_project')
 
     await fireEvent.click(screen.getByTestId('control-deny-btn'))
-    expect(decidedOptionId(onDecide, 2)).toBe('reasonix_write_deny')
+    expect(decidedOptionId(onDecide, 2)).toBe('write_deny')
   })
 })

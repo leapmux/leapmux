@@ -266,11 +266,10 @@ type Provider interface {
 	// A provider decision because every CLI keeps its history in a different
 	// place and a different shape:
 	//
-	//   - A SQLite index: Codex, OpenCode, Kilo, MiMo Code, Goose, ZCode.
-	//   - One SQLite file per session: Cursor.
+	//   - A SQLite index: Codex, OpenCode, ZCode, Devin.
 	//   - A directory named after a mangled copy of the working directory:
-	//     Claude, Pi, Kimi Code, Qwen Code, Grok Build, Oh My Pi.
-	//   - A sidecar beside each transcript: Reasonix, Copilot.
+	//     Claude, Pi and Oh My Pi.
+	//   - A sidecar beside each transcript: Copilot.
 	//
 	// Which of those to read, and where the title and the last-activity time
 	// sit inside it, is exactly the knowledge that must not leak into shared
@@ -389,6 +388,17 @@ type ForkCapable interface {
 	// SupportsNativeFork reports whether this running agent currently supports
 	// native conversation-history forking.
 	SupportsNativeFork() bool
+}
+
+// SessionForker is an optional interface for a RUNNING agent whose native store
+// gives a session to one process at a time. The process of a new tab cannot open
+// such a session to fork it, so the process that holds the session makes the fork.
+// Devin is the one provider that needs it.
+type SessionForker interface {
+	// ForkHeldSession forks sessionID and returns the id of the fork, or "" for a
+	// session that holds no conversation. held is false when this process does not
+	// hold the session, and the other results then state nothing.
+	ForkHeldSession(ctx context.Context, sessionID string) (forkedID string, held bool, err error)
 }
 
 type ProviderDefaults struct{}

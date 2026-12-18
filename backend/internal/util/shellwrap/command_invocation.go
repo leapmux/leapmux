@@ -151,7 +151,7 @@ fi
 `)
 	}
 	if !msys {
-		script.WriteString(posixReprependControlCLI(prefix, cliVar))
+		script.WriteString(posixReprependControlCLI(shell, cliVar))
 	}
 	if len(strip) != 0 {
 		fmt.Fprintf(&script, "%sunset %s || %sexit $?\n", prefix, strings.Join(strip, " "), prefix)

@@ -94,9 +94,15 @@ type copilotPendingControl struct {
 // subscription. The runtime answers a question and a plan decision through its own
 // callbacks otherwise, and those callbacks omit the native request ID and the
 // tool-call ID that the event carries. See CP-004.
+//
+// Copilot CLI 1.0.125 asks the last two questions only of a client that subscribed to them. Without
+// the subscription, a turn that hits a model rate limit ends with the error alone, and an MCP server
+// that asks for a sampling reads that the user cancelled it.
 var copilotEventInterests = []string{
 	contracts.CopilotEventUserInputRequested,
 	contracts.CopilotEventExitPlanModeRequested,
+	contracts.CopilotEventAutoModeSwitchRequested,
+	contracts.CopilotEventSamplingRequested,
 }
 
 // registerNativeControlEvents subscribes the current session to the control events.

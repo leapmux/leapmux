@@ -360,7 +360,7 @@ func TestGoal_ClearWithNoGoalAnnouncesNothing(t *testing.T) {
 }
 
 // A status detail can change after every turn while the goal remains the same.
-// Claude Code reports its evaluator's reason, and Reasonix reports lastReason.
+// Claude Code reports its evaluator's reason.
 // Those details update the card without a repeated transcript announcement.
 func TestGoal_StatusDetailChangeStoresButNeverAnnounces(t *testing.T) {
 	t.Parallel()
@@ -683,7 +683,7 @@ func TestGoal_AReportThatEmptiesTheObjectiveClearsTheGoal(t *testing.T) {
 	sink.UpsertGoal(activeGoal("Ship it", 10, created))
 	require.Equal(t, 1, goalNotificationCount(t, svc, agentID))
 
-	// Reasonix sends an absent objective as "" while its state machine starts.
+	// A provider can send an absent objective as "" beside a status.
 	sink.UpsertGoal(agent.GoalUpdate{Objective: "", Status: agent.GoalStatusActive, CreatedAt: created})
 
 	row := readRow()
@@ -811,7 +811,7 @@ func TestGoal_AnAgentWithNoGoalNeverProjectsDormant(t *testing.T) {
 }
 
 // A same-goal report after restart must not announce a new goal.
-// Codex can mark the report as a snapshot. Claude Code and Reasonix need the stored-row comparison instead.
+// Codex can mark the report as a snapshot. Claude Code needs the stored-row comparison instead.
 // Derived dormancy leaves the stored status unchanged, so an ordinary restatement still matches it.
 func TestGoal_TheFirstReportAfterARestartAnnouncesNothing(t *testing.T) {
 	t.Parallel()
@@ -821,7 +821,7 @@ func TestGoal_TheFirstReportAfterARestartAnnouncesNothing(t *testing.T) {
 	sink.UpsertGoal(activeGoal("Survived a restart", 10, created))
 	require.Equal(t, 1, goalNotificationCount(t, svc, agentID))
 
-	// Reasonix restates its goal without a snapshot flag.
+	// Claude Code restates its goal without a snapshot flag.
 	restatement := activeGoal("Survived a restart", 20, created)
 	restatement.Snapshot = false
 	sink.UpsertGoal(restatement)

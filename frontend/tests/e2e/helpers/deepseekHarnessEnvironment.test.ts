@@ -32,6 +32,7 @@ describe('createDeepseekHarnessEnvironment', () => {
     expect(environment.DSH_HOME).toBe(join(runDirectory, 'deepseek-harness-home'))
     expect(environment.DEEPSEEK_BASE_URL).toBe('http://127.0.0.1:4567')
     expect(environment.DEEPSEEK_API_KEY).toBe('isolated-key')
+    expect(environment.DSH_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS).toBe('127.0.0.1')
     expect(environment.LEAPMUX_DEEPSEEK_HARNESS_DEFAULT_MODEL).toBe(DEEPSEEK_HARNESS_MODEL_ID)
     const profile: unknown = JSON.parse(readFileSync(join(environment.DSH_HOME!, 'cordis.patch.yml'), 'utf8'))
     expect(profile).toEqual(expect.arrayContaining([

@@ -26,7 +26,6 @@ export type MessageCategory
     | { kind: 'assistant_text' }
     | { kind: 'assistant_thinking' }
     | { kind: 'assistant_plan' }
-    | { kind: 'user_text' }
     | { kind: 'user_content' }
     | { kind: 'plan_execution' }
     | { kind: 'result_divider', withoutFrame?: true }

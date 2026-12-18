@@ -49,6 +49,29 @@ func (r openCodeRPC) visitMessages(ctx context.Context, sessionID string, visit 
 	})
 }
 
+// visitMessagesWithNext visits each message together with the message after
+// it, so it holds one message across a page boundary. The last message has
+// no next message.
+func (r openCodeRPC) visitMessagesWithNext(ctx context.Context, sessionID string, visit func(message openCodeStoredMessage, next *openCodeStoredMessage) error) error {
+	if visit == nil {
+		return errors.New("OpenCode message recovery requires a visitor")
+	}
+	var held *openCodeStoredMessage
+	err := r.visitMessages(ctx, sessionID, func(message openCodeStoredMessage) error {
+		if held != nil {
+			if err := visit(*held, &message); err != nil {
+				return err
+			}
+		}
+		held = &message
+		return nil
+	})
+	if err != nil || held == nil {
+		return err
+	}
+	return visit(*held, nil)
+}
+
 // scanMessages validates each page before visiting it. A true result stops the scan.
 func (r openCodeRPC) scanMessages(ctx context.Context, sessionID string, selector url.Values, limit int, visit func(openCodeStoredMessage) (bool, error)) error {
 	path, err := openCodeSessionRoute(sessionID, "/message")

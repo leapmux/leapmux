@@ -19,7 +19,7 @@ type PremeasureCategory = Exclude<MessageCategory, { kind: 'notification' | 'con
 
 function entryWithSpanLines(
   lineCount: number,
-  kind: PremeasureCategory['kind'] = 'user_text',
+  kind: PremeasureCategory['kind'] = 'user_content',
   source: MessageSource = MessageSource.AGENT,
 ): ClassifiedEntry {
   const parsedSpanLines = Array.from({ length: lineCount }, (_, i) => ({
@@ -410,7 +410,7 @@ describe('chat hidden premeasure rendering', () => {
   // load-bearing and neither is visible from inside a row, so nothing else fails
   // if one is dropped: the copy simply starts passing for the real thing.
   it('marks its root as a hidden copy, reachable from any bubble inside it', () => {
-    const { row } = renderPremeasureRow('user_text', MessageSource.USER)
+    const { row } = renderPremeasureRow('user_content', MessageSource.USER)
     const root = row.parentElement!
     expect(root.getAttribute('aria-hidden')).toBe('true')
     expect(root.getAttribute('data-chat-premeasure-root')).toBe('true')
@@ -428,7 +428,7 @@ describe('chat hidden premeasure rendering', () => {
   })
 
   it('reserves span-line width without mounting SpanLines columns', () => {
-    const { column } = renderPremeasureRow('user_text', MessageSource.AGENT, 3)
+    const { column } = renderPremeasureRow('user_content', MessageSource.AGENT, 3)
     expect(column.style.marginLeft).toBe(`${spanLinesReservedWidth(3)}px`)
     expect(column.previousElementSibling).toBeNull()
   })
@@ -461,7 +461,7 @@ describe('chat hidden premeasure rendering', () => {
     // The widening is decided by kind AND source here, exactly as in the live row.
     // A premeasure row that missed it would clip the bubble's bleed and measure a
     // different wrap than the list shows.
-    const { row } = renderPremeasureRow('user_text', MessageSource.USER)
+    const { row } = renderPremeasureRow('user_content', MessageSource.USER)
     expect(row.classList.contains(bleedRow)).toBe(true)
     expect(row.classList.contains(bandRow)).toBe(false)
   })

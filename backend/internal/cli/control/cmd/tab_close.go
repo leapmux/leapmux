@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/quartz"
@@ -911,13 +912,14 @@ func dispatchWorkerClose(ctx context.Context, call workerCaller, watch closeOutc
 	defer cancel()
 	closeID := uuid.NewString()
 	outcomes := make(chan *leapmuxv1.TabCloseOutcome, 1)
-	type session struct{ delivered bool }
-	ended := make(chan session, 1)
+	ended := make(chan bool, 1)
 	subscribe := func() {
 		go func() {
-			delivered := false
+			// Stream teardown can return while the channel dispatcher is still
+			// delivering an event. The backoff needs only a snapshot at teardown.
+			var delivered atomic.Bool
 			_ = watch.source(ctx, func(evt *leapmuxv1.WorkerPrivateEvent) {
-				delivered = true
+				delivered.Store(true)
 				if finished := evt.GetStateUpdate().GetTabCloseFinished(); finished.GetCloseId() == closeID && finished.GetOutcome() != nil {
 					select {
 					case outcomes <- finished.GetOutcome():
@@ -926,7 +928,7 @@ func dispatchWorkerClose(ctx context.Context, call workerCaller, watch closeOutc
 				}
 			})
 			select {
-			case ended <- session{delivered: delivered}:
+			case ended <- delivered.Load():
 			case <-ctx.Done():
 			}
 		}()
@@ -966,8 +968,8 @@ func dispatchWorkerClose(ctx context.Context, call workerCaller, watch closeOutc
 			return nil, ctx.Err()
 		case <-wait.C:
 			return nil, errCloseOutcomeMissing
-		case previous := <-ended:
-			resubscribe = watch.clock.NewTimer(backoff.afterSession(previous.delivered), closeOutcomeResubscribeTimerTag)
+		case delivered := <-ended:
+			resubscribe = watch.clock.NewTimer(backoff.afterSession(delivered), closeOutcomeResubscribeTimerTag)
 			resubscribed = resubscribe.C
 		case <-resubscribed:
 			resubscribed = nil

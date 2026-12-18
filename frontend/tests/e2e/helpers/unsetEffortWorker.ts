@@ -15,8 +15,8 @@ export type PrivateWorkerNativeContext = Omit<ManagedNativeScenarioContext, 'lea
  *
  * The suite Workers of some providers set the operator default effort (`envKey`):
  * - Claude Code, Codex and Copilot, through `agentDefaultsEnv` (`../agentSettings.ts`).
- * - Command Code, through `createCommandCodeEnvironment` (`./commandCodeEnvironment.ts`).
  * - DeepSeek Harness, through `createDeepseekHarnessEnvironment` (`./deepseekHarnessEnvironment.ts`).
+ * - Command Code, through `createCommandCodeEnvironment` (`./commandCodeEnvironment.ts`).
  *
  * That default gives every new agent of the provider a pinned effort, and the Worker fills a cleared effort from it
  * again. The private Worker inherits the agent environment of `native`, and an empty `envKey` reads as unset. So an

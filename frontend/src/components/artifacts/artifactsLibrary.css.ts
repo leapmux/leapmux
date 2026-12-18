@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { controlReset } from '~/styles/shared.css'
-import { sidebarActionRight } from '~/styles/tokens'
+import { sidebarActionRight, sidebarRowRightInset } from '~/styles/tokens'
 
 export const libraryRoot = style({
   display: 'flex',
@@ -337,7 +337,7 @@ export const sectionList = style({
   flex: 1,
   minHeight: 0,
   overflowY: 'auto',
-  padding: 'var(--space-1) var(--overlay-inset)',
+  padding: `var(--space-1) ${sidebarRowRightInset} var(--space-1) var(--overlay-inset)`,
   display: 'flex',
   flexDirection: 'column',
   gap: '1px',

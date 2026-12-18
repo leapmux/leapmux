@@ -278,7 +278,7 @@ func (a *Agent) retireOMPReplyInputsOn(sink agent.ProviderServices, reply *ompRe
 }
 
 func (a *Agent) retireOMPReply(sink agent.ProviderServices, receipt agent.NativeInputReceipt, outcome leapmuxv1.AgentInputTurnOutcome) {
-	if err := sink.RetireNativeInputTurn(receipt, outcome); !agent.OutputRetained(err) {
+	if err := sink.RetireNativeInputTurn(receipt, outcome); agent.OutputFailed(err) {
 		slog.Warn("Store the Oh My Pi reply outcome", "agent_id", a.AgentID(), "error", err)
 	}
 }

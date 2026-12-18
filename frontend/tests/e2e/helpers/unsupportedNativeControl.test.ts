@@ -101,8 +101,8 @@ function context(): ManagedNativeScenarioContext {
       locator: () => ({ fake: 'editor' }),
     } as unknown as Page,
     modelScript: {} as ModelScript,
-    provider: AgentProvider.KIMI_CODE,
-    providerAgent: { provider: AgentProvider.KIMI_CODE, prefix: 'native-e2e' },
+    provider: AgentProvider.PI,
+    providerAgent: { provider: AgentProvider.PI, prefix: 'native-e2e' },
     workspaceId: 'unsupported-control-workspace',
     leapmuxServer: { hubUrl: 'http://unused.invalid', adminToken: 'unused-token', workerId: 'unused-worker' },
   }

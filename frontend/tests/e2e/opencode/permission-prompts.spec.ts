@@ -7,7 +7,7 @@ import { bashToolCall } from '../helpers/providerToolCalls'
 import { savedControlAnswer } from '../helpers/ui'
 import { opencodeTest } from '../opencode-fixtures'
 import { outsideRemovalCommand, projectBesideProbe, withOutsideProjectAgent } from './outsideProject'
-import { exerciseOpenCodeFamilyDenial } from './permissionDenial'
+import { exerciseOpenCodeDenial } from './permissionDenial'
 
 opencodeTest('asks before a shell command touches a file outside the working directory', async ({ authenticatedEmptyWorkspace, leapmuxServer, page, modelScript }) => {
   const { workingDir, file } = projectBesideProbe('opencode-permission-', 'remove this test file')
@@ -46,7 +46,7 @@ opencodeTest('keeps exact outside-directory bytes after a native Deny decision',
   }, workingDir, async (context) => {
   // The private profile requires approval for the outside directory before the removal.
     const command = outsideRemovalCommand(file, 'OPENCODE_PERMISSION_')
-    await exerciseOpenCodeFamilyDenial(context, {
+    await exerciseOpenCodeDenial(context, {
       toolCall: bashToolCall(context.provider, 'opencode-denied-removal', command),
       prompt: 'Run the exact shell command in the scripted tool call.',
       bannerText: dirname(file),

@@ -7,8 +7,30 @@ import './plugin'
 describe('openCodePlugin', () => {
   const plugin = providerFor(AgentProvider.OPENCODE)
 
-  it('refuses audio that the native session converter discards', () => {
-    expect(plugin?.configuration?.attachments?.audio).toBe(false)
+  // OpenCode reads WebM as video and M4A as audio or video by its brand, so neither is offered as audio.
+  it('offers the audio formats that the native session sends as audio', () => {
+    expect(plugin?.configuration?.attachments?.audio).toEqual([
+      'audio/wav',
+      'audio/mpeg',
+      'audio/mp3',
+      'audio/aac',
+      'audio/ogg',
+      'audio/flac',
+    ])
+  })
+
+  // OpenCode leaves any other binary file out of the model request.
+  it('offers the video formats that the native session sends as video as its only binary files', () => {
+    expect(plugin?.configuration?.attachments?.binary).toEqual([
+      'video/mp4',
+      'video/mpeg',
+      'video/quicktime',
+      'video/x-msvideo',
+      'video/x-flv',
+      'video/webm',
+      'video/x-ms-wmv',
+      'video/3gpp',
+    ])
   })
 
   it('registers native transcript and control capabilities', () => {

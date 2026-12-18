@@ -21,6 +21,9 @@ export function ohMyPiChildTurn(user: MockModelPattern = OMP_ASSIGNMENT_OPENING)
  * Oh My Pi ends a child run through its `yield` tool, so the held answer is a `yield` call, and the registry row shows
  * the name of the child. The child turn goes through {@link ohMyPiChildTurn}, so a parent turn that quotes the task
  * does not match.
+ *
+ * omp 19.6.0 runs each child of the bundled task agent as a background job: the `task` call returns at once, so the
+ * parent answers while the child is held, and the child's completion notice runs the parent's last turn.
  */
 export function ohMyPiHeldChild(): HeldChildCase {
   return {
@@ -32,6 +35,7 @@ export function ohMyPiHeldChild(): HeldChildCase {
     },
     childTurn: ohMyPiChildTurn(HELD_CHILD_TASK),
     rootTurnsAfterSpawn: [
+      { text: 'The parent waits for the background child.' },
       { text: 'The actual native child completed.' },
     ],
   }

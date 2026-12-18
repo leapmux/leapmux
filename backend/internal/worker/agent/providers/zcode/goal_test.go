@@ -339,6 +339,78 @@ func TestZCodeGoalActionTheEventAnnouncesAndTheReplyRestates(t *testing.T) {
 	assert.Equal(t, goals[0].Objective, goals[1].Objective)
 }
 
+// ZCode 4.2.0 writes the session/goal reply after the goal turns that the action
+// started, and the snapshot in the reply is still the state at the moment of the
+// action. In the observed run, the reply came after the events up to seq 37, and
+// its snapshot stated `eventSeq: 4` and an active goal, while event 37 had
+// already reported the goal complete. A snapshot older than the events that
+// LeapMux has dispatched must not restate the goal: the live events report every
+// later state.
+func TestZCodeGoalActionIgnoresTheGoalOfAStaleReply(t *testing.T) {
+	t.Parallel()
+
+	stdin := &zcodeRecordedStdin{}
+	sink := &agenttest.Sink{}
+	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(sink), stdin)
+
+	go func() {
+		req := waitZCodeRequest(t, stdin, zcodeMethodSessionGoal)
+		a.HandleOutput(zcodeGoalSetLine(t, 1))
+		a.HandleOutput(zcodeEventLine(t, 2, contracts.ZCodeEventSessionUpdated,
+			`{"action":"status_updated","source":"runtime","target":{"targetID":"g1","sessionID":"sess-1",`+
+				`"objective":"Ship the parity matrix","status":"complete","tokensUsed":4,"timeUsedSeconds":1}}`))
+		a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, req), json.RawMessage(`{
+			"response": "Goal active",
+			"startedTurn": true,
+			"snapshot": {
+				"runtime": {"eventSeq": 1, "stateRevision": 2},
+				"session": {"sessionId": "sess-1", "target": {"targetId": "g1", "objective": "Ship the parity matrix", "status": "active"}}
+			}
+		}`)))
+	}()
+	_, err := a.PerformGoalAction(agent.GoalActionSet, "Ship the parity matrix")
+	require.NoError(t, err)
+
+	goals := sink.Goals()
+	require.Len(t, goals, 2, "the two events report the goal, and the stale reply restates nothing")
+	assert.Equal(t, agent.GoalStatusActive, goals[0].Status)
+	assert.Equal(t, agent.GoalStatusDone, goals[1].Status)
+	assert.False(t, goals[1].Snapshot, "the last report is the live completion, not the stale reply")
+	a.Mu.Lock()
+	revision := a.stateRevision
+	a.Mu.Unlock()
+	assert.Equal(t, int64(2), revision, "a stale reply still states the revision for the next action")
+}
+
+// A reply whose snapshot is as new as the dispatched events restates the goal.
+// The stale-reply rule must not drop it.
+func TestZCodeGoalActionAppliesAReplyAsNewAsTheEvents(t *testing.T) {
+	t.Parallel()
+
+	stdin := &zcodeRecordedStdin{}
+	sink := &agenttest.Sink{}
+	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(sink), stdin)
+
+	go func() {
+		req := waitZCodeRequest(t, stdin, zcodeMethodSessionGoal)
+		a.HandleOutput(zcodeGoalSetLine(t, 1))
+		a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, req), json.RawMessage(`{
+			"response": "Goal paused",
+			"snapshot": {
+				"runtime": {"eventSeq": 1, "stateRevision": 3},
+				"session": {"sessionId": "sess-1", "target": {"targetId": "g1", "objective": "Ship the parity matrix", "status": "paused"}}
+			}
+		}`)))
+	}()
+	_, err := a.PerformGoalAction(agent.GoalActionPause, "")
+	require.NoError(t, err)
+
+	goals := sink.Goals()
+	require.Len(t, goals, 2)
+	assert.True(t, goals[1].Snapshot, "a reply as new as the events restates the goal")
+	assert.Equal(t, agent.GoalStatusPaused, goals[1].Status)
+}
+
 // A reply that carries no goal key must write nothing. The revision still lands,
 // because skipping it breaks the next action in a row.
 func TestZCodeGoalActionWithoutAGoalInTheReply(t *testing.T) {

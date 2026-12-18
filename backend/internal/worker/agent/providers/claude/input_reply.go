@@ -134,7 +134,7 @@ func (steer *claudePendingSteer) unconfirmedResolution() agent.SteerResolution {
 }
 
 func (a *Agent) reportUnconfirmedClaudeSteer(steer *claudePendingSteer) {
-	if err := agent.RetainSteerResolution(a.sink, steer.unconfirmedResolution()); !agent.OutputRetained(err) {
+	if err := agent.RetainSteerResolution(a.sink, steer.unconfirmedResolution()); agent.OutputFailed(err) {
 		slog.Warn("retain the unconfirmed Claude steer", "error", err)
 	}
 }
@@ -225,11 +225,11 @@ func (a *Agent) retireUnprovedClaudeReply(reply *claudeInputReply) {
 	if reply == nil {
 		return
 	}
-	if err := a.sink.RetireNativeInputTurn(reply.receipt, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED); !agent.OutputRetained(err) {
+	if err := a.sink.RetireNativeInputTurn(reply.receipt, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED); agent.OutputFailed(err) {
 		slog.Warn("retain the unproved Claude reply", "error", err)
 	}
 	for _, receipt := range reply.steers {
-		if err := a.sink.RetireNativeInputTurn(receipt, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED); !agent.OutputRetained(err) {
+		if err := a.sink.RetireNativeInputTurn(receipt, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED); agent.OutputFailed(err) {
 			slog.Warn("retain the unproved Claude steer reply", "error", err)
 		}
 	}

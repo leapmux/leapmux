@@ -16,23 +16,8 @@ const POLL_SECONDS = '0.05'
 const HOLD_FUNCTION = 'leapmux_hold_output'
 
 /**
- * A single-use hold on the shells of shell commands.
- *
- * A native shell tool can lose the output of a command that exits right after it
- * writes. MiMo Code 0.1.15 does so (`BashTool.run`):
- * - Its bash tool reads the output in a fiber.
- * - The scope that runs the command also owns the fiber.
- * - The scope ends when the command exits.
- * - The end interrupts the fiber before it reads the last bytes.
- * - The tool then answers "(no output)".
- *
- * A command that stays alive after it wrote cannot lose its output, because the
- * fiber reads the bytes while the command still runs.
- *
- * A held command stays alive until `release`. A spec calls `release` only after
- * the browser shows the output of the running command. The output reaches the
- * browser from the same fiber, after the fiber kept the bytes. So the release
- * comes after the tool has the output, and the tool cannot lose it.
+ * Keep a command alive while the test checks its live output.
+ * The test releases the command after the browser shows that output.
  */
 export interface OutputGate {
   /** The file whose existence releases every command that this gate holds. */

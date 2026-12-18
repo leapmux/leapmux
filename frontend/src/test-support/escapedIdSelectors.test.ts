@@ -7,7 +7,7 @@ import { frontendRoot, posixRelative } from '~/test-support/sourceTree'
 // E2E guard: a value interpolated into the selector of an ID attribute goes through `cssAttributeValue`.
 //
 // An ID attribute (`data-tab-id`, `data-task-id`, `data-child-agent-id`, `data-tool-call-id`, and the rest) holds an ID
-// that the Worker, the Hub, or a script chose. Such an ID can hold any character, and a Cursor call ID holds a line
+// that the Worker, the Hub, or a script chose. Such an ID can hold any character, and a call ID of an agent can hold a line
 // break. An unescaped quote ends the quoted CSS value early, and an unescaped backslash escapes the character after it,
 // so the selector matches another element or no element. A line break makes the selector invalid. Then the test fails
 // at a locator with a message about a missing element, or it passes on the wrong element.

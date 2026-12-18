@@ -383,8 +383,8 @@ func TestZCodeReleaseToolStoreAtTestEndClosesTheHandle(t *testing.T) {
 }
 
 // TestZCodeTestsCloseTheToolStoreHandleTheyOpen runs agenttest.RequireToolStoreHandlesClosed
-// over this package. Three Cursor tests once left a store handle open, and only
-// Windows failed for it.
+// over this package. Three provider tests once left a store handle open, and
+// only Windows failed for it.
 func TestZCodeTestsCloseTheToolStoreHandleTheyOpen(t *testing.T) {
 	t.Parallel()
 	agenttest.RequireToolStoreHandlesClosed(t, ".", agenttest.ToolStoreRule{

@@ -2,15 +2,18 @@
  * The native Muse compaction summarizer: the host asks the model to compact
  * through a `generate_summary` tool call, and the summary's fields replace the
  * older context in the next model turn.
+ *
+ * A manual compaction scenario keeps the reported usage below the soft threshold
+ * of the private settings. Muse 1.5.0 compacts on its own before the next turn
+ * when the last reported usage passes that threshold. That automatic summary
+ * would take the queued answer of the next seed turn. A manual /compact
+ * summarizes the older context at any usage.
  */
 import type { MockModelMatcher, MockModelStep } from '../helpers/mockModelScript'
 import { MANUAL_COMPACTION_SUMMARY } from '../helpers/manualCompaction'
 
 /** The system text that identifies every summarizer request. */
 export const MUSE_SUMMARIZER_SYSTEM = 'Compact context for a coding agent'
-
-/** Native-probed provider usage between the private model's soft and hard thresholds. */
-export const MUSE_COMPACTION_REPORTED_INPUT_TOKENS = 70000
 
 /**
  * The matcher that recognizes a native Muse summarizer request: its instruction

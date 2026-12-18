@@ -8,6 +8,12 @@ const options = {
   defaultModelId: 'model-default',
   reasoningModelId: 'model-reasoning',
   messagesModelId: 'model-messages',
+  catalog: () => ({
+    object: 'list',
+    data: [
+      { id: 'model-default' },
+    ],
+  }),
 }
 
 function exchange(method: string, pathname: string, host?: string) {
@@ -53,6 +59,20 @@ describe('handleCopilotHttp', () => {
     })
   })
 
+  it('wraps the model list in the catalog route', () => {
+    const result = exchange('GET', '/meta')
+    expect(result.owned).toBe(true)
+    expect(result.response.statusCode).toBe(200)
+    expect(JSON.parse(String(result.end.mock.calls[0]?.[0]))).toEqual({
+      models: {
+        object: 'list',
+        data: [
+          { id: 'model-default' },
+        ],
+      },
+    })
+  })
+
   it('answers automatic selection with the configured model and session token', () => {
     const result = exchange('POST', '/auto')
     expect(result.owned).toBe(true)
@@ -84,6 +104,8 @@ describe('handleCopilotHttp', () => {
     { method: 'POST', path: '/copilot_internal/user' },
     { method: 'POST', path: '/user' },
     { method: 'GET', path: '/auto' },
+    { method: 'POST', path: '/meta' },
+    { method: 'GET', path: '/models' },
     { method: 'POST', path: '/auto/' },
     { method: 'GET', path: '/api/v1/userinfo' },
   ])('does not claim $method $path', ({ method, path }) => {

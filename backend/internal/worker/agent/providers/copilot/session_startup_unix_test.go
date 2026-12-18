@@ -63,7 +63,7 @@ func TestCopilotSessionFailurePeer(t *testing.T) {
 	require.NoError(t, os.Stdin.Close())
 	peer, err := net.Dial("tcp4", address)
 	require.NoError(t, err)
-	reply := fmt.Sprintf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":3}}", request.ID)
+	reply := fmt.Sprintf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":4}}", request.ID)
 	_, err = os.Stdout.Write(frameCopilotJSON([]byte(reply)))
 	require.NoError(t, err)
 

@@ -1,6 +1,7 @@
 package ohmypi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,9 +18,8 @@ import (
 )
 
 // ControlRequestKey reads the key that the agent publishes a request under:
-// the `id` that omp's dialog states (publishRegisteredDialog), which the
-// bridge's question request repeats (routeAskDialog), exactly as omp states
-// it. It is no JSON-RPC id, so it takes no canonical form.
+// the `id` that omp's dialog states (publishRegisteredDialog), exactly as omp
+// states it. It is no JSON-RPC id, so it takes no canonical form.
 func (ompProvider) ControlRequestKey(payload []byte, _ string) (string, bool) {
 	id := providerkit.StringField(payload, "id")
 	return id, id != ""
@@ -39,18 +39,32 @@ type dialogHeader struct {
 	// Timeout is the wait in milliseconds after which omp answers the dialog
 	// itself, with its default. Zero states no limit.
 	Timeout float64 `json:"timeout"`
+	// HTML is the form that a `form` dialog asks.
+	HTML string `json:"html"`
 }
 
 type pendingDialog struct {
-	header          dialogHeader
-	raw             []byte
-	replyReceipt    agent.NativeInputReceipt
+	header dialogHeader
+	raw    []byte
+	// payload is what the control request publishes: omp's frame, with the
+	// pictures that the Worker loaded for the cards of a form
+	// (ask_picture_load.go). A.Mu guards it.
+	payload      []byte
+	replyReceipt agent.NativeInputReceipt
+	// callID is the tool call that the published request states, or "" while
+	// it states none (attachLateCall).
+	callID          string
 	ready           bool
 	published       bool
 	answering       bool
 	automaticFailed bool
 	publicationDone chan struct{}
 	publicationOnce sync.Once
+	// attachMu orders the publications of the dialog (publishRegisteredDialog,
+	// attachDialogToCall) with each other and with the reader's answer
+	// (SendRawInput): a late call never misses a publication in progress, and a
+	// publication never announces a request that the reader already answered.
+	attachMu sync.Mutex
 }
 
 func (h dialogHeader) approvalTool() string {
@@ -74,11 +88,10 @@ func (h dialogHeader) deadline() time.Duration {
 
 // handleExtensionUIRequest routes one extension_ui_request frame.
 //
-// The four dialog methods block omp until the host answers. A dialog of the `ask`
-// tool goes to the question bridge (ask.go), and every other dialog -- a tool
-// approval, or a dialog an extension raised -- is published as it is. `cancel`
-// withdraws a dialog omp no longer waits for. The fire-and-forget methods drive
-// omp's own terminal display.
+// The dialog methods block omp until the host answers. Every dialog -- the form
+// of the `ask` tool (ask.go), a tool approval, or a dialog an extension raised
+// -- is published as it is. `cancel` withdraws a dialog omp no longer waits
+// for. The fire-and-forget methods drive omp's own terminal display.
 func (a *Agent) handleExtensionUIRequest(raw []byte) {
 	var head dialogHeader
 	if err := json.Unmarshal(raw, &head); err != nil {
@@ -87,12 +100,10 @@ func (a *Agent) handleExtensionUIRequest(raw []byte) {
 	}
 	switch head.Method {
 	case contracts.OhMyPiDialogMethodSelect, contracts.OhMyPiDialogMethodConfirm,
-		contracts.OhMyPiDialogMethodInput, contracts.OhMyPiDialogMethodEditor:
+		contracts.OhMyPiDialogMethodInput, contracts.OhMyPiDialogMethodEditor,
+		contracts.OhMyPiDialogMethodForm:
 		if head.ID == "" {
 			slog.Warn("omp dialog without an id", "agent_id", a.AgentID(), "method", head.Method)
-			return
-		}
-		if a.routeAskDialog(head) {
 			return
 		}
 		a.publishDialog(head, raw)
@@ -102,7 +113,7 @@ func (a *Agent) handleExtensionUIRequest(raw []byte) {
 		// A notice the reader must see, and a URL the reader must open. omp sends
 		// the second only for a `login` command, which LeapMux never sends, so it
 		// persists rather than disappearing if a later build sends it for more.
-		if _, err := a.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); err != nil {
+		if _, err := a.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); agent.OutputFailed(err) {
 			slog.Error("omp persist extension notification", "agent_id", a.AgentID(), "method", head.Method, "error", err)
 		}
 	case contracts.OhMyPiExtensionMethodSetStatus, contracts.OhMyPiExtensionMethodSetWidget,
@@ -113,7 +124,7 @@ func (a *Agent) handleExtensionUIRequest(raw []byte) {
 	default:
 		// A method this build does not know. It reaches the transcript as an
 		// inspectable card rather than disappearing.
-		if _, err := a.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); err != nil {
+		if _, err := a.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); agent.OutputFailed(err) {
 			slog.Error("omp persist unknown extension request", "agent_id", a.AgentID(), "method", head.Method, "error", err)
 		}
 	}
@@ -126,9 +137,13 @@ func (a *Agent) handleExtensionUIRequest(raw []byte) {
 //
 // omp answers a dialog whose deadline passes itself, with its default, and sends
 // no `cancel` for it (`requestRpcDialog`), so the worker withdraws the card when
-// that deadline passes. The deadline is armed, and the dialog recorded as open,
-// BEFORE the publish, so an answer that the reader sends at once finds both to
-// clear.
+// that deadline passes. The deadline is armed when the dialog arrives, as
+// omp's own deadline starts, and the dialog recorded as open, BEFORE the
+// publish, so an answer that the reader sends at once finds both to clear.
+//
+// A form whose cards show pictures at an address is published once the Worker
+// loaded them (loadFormPictures). Its deadline or omp's withdrawal during the
+// load leaves it unpublished.
 func (a *Agent) publishDialog(head dialogHeader, raw []byte) {
 	a.Mu.Lock()
 	if a.openDialogs[head.ID] != nil || a.StoppedLocked() {
@@ -139,21 +154,51 @@ func (a *Agent) publishDialog(head dialogHeader, raw []byte) {
 		a.openDialogs = make(map[string]*pendingDialog)
 	}
 	bypass := a.approvalMode == contracts.OhMyPiApprovalModeYolo && head.isToolApproval()
-	pending := &pendingDialog{header: head, raw: append([]byte(nil), raw...), ready: bypass, publicationDone: make(chan struct{})}
+	frame := append([]byte(nil), raw...)
+	pending := &pendingDialog{header: head, raw: frame, payload: frame, ready: bypass, publicationDone: make(chan struct{})}
 	if reply := a.replyOutputLocked(); reply != nil {
 		pending.replyReceipt = reply.receipt
 	}
 	a.openDialogs[head.ID] = pending
 	a.Mu.Unlock()
+	a.dialogDeadlines.Arm(a.Clock(), head.ID, head.deadline(), func() { a.withdrawDialog(head.ID) })
 	if bypass {
 		a.approvalWork.Run("permissions", a.approvePendingDialogs)
 		return
+	}
+	if head.Method == contracts.OhMyPiDialogMethodForm {
+		if sources := askCardPictureSources(head.HTML); len(sources) > 0 {
+			go a.loadFormPictures(pending, sources)
+			return
+		}
+	}
+	a.publishRegisteredDialog(pending)
+}
+
+// loadFormPictures loads the pictures at an address on the cards of a form,
+// then publishes the form with them (ask_picture_load.go). A picture that does
+// not load states why in the payload, and its card shows a note in its place.
+func (a *Agent) loadFormPictures(pending *pendingDialog, sources []string) {
+	ctx, cancel := context.WithTimeout(a.Context(), askPictureLoadTimeout)
+	loaded := newAskPictureLoader(a.workingDir).load(ctx, sources)
+	cancel()
+	if len(loaded) > 0 {
+		payload, err := askPayloadWithPictures(pending.raw, loaded)
+		if err != nil {
+			slog.Warn("omp add the loaded pictures to a form", "agent_id", a.AgentID(), "request_id", pending.header.ID, "error", err)
+		} else {
+			a.Mu.Lock()
+			pending.payload = payload
+			a.Mu.Unlock()
+		}
 	}
 	a.publishRegisteredDialog(pending)
 }
 
 func (a *Agent) publishRegisteredDialog(pending *pendingDialog) {
 	head := pending.header
+	pending.attachMu.Lock()
+	defer pending.attachMu.Unlock()
 	a.Mu.Lock()
 	if a.openDialogs[head.ID] != pending || a.StoppedLocked() {
 		if a.openDialogs[head.ID] == pending {
@@ -163,12 +208,12 @@ func (a *Agent) publishRegisteredDialog(pending *pendingDialog) {
 		a.Mu.Unlock()
 		return
 	}
+	payload := pending.payload
 	a.Mu.Unlock()
-	a.dialogDeadlines.Arm(a.Clock(), head.ID, head.deadline(), func() { a.withdrawDialog(head.ID) })
-	sourceSeq, spanID := a.approvalSource(head)
+	sourceSeq, spanID := a.dialogSource(head)
 	err := a.sink.PublishControlRequest(agent.ControlRequest{
 		RequestID:      head.ID,
-		Payload:        pending.raw,
+		Payload:        payload,
 		SourceSeq:      sourceSeq,
 		SpanID:         spanID,
 		AgentSessionID: pending.replyReceipt.SessionID,
@@ -177,6 +222,9 @@ func (a *Agent) publishRegisteredDialog(pending *pendingDialog) {
 	a.Mu.Lock()
 	pending.ready = true
 	pending.published = err == nil
+	if err == nil {
+		pending.callID = spanID
+	}
 	current := a.openDialogs[head.ID] == pending && !a.StoppedLocked()
 	if (err != nil || !current) && a.openDialogs[head.ID] == pending {
 		delete(a.openDialogs, head.ID)
@@ -269,7 +317,6 @@ func (a *Agent) finishDialogAnswer(pending *pendingDialog, err error, automatic 
 	}
 	if retire {
 		a.dialogDeadlines.Disarm(id)
-		a.forgetAskDialog(id)
 		if automatic && published {
 			a.sink.CancelControlRequest(id)
 		}
@@ -325,8 +372,8 @@ func (a *Agent) cancelDialog(id string) {
 	}
 }
 
-// answerDialog answers one dialog with a value, as the question bridge does for
-// each dialog after the first.
+// answerDialog answers one dialog with a value, as the yolo mode does for a
+// tool approval.
 func (a *Agent) answerDialog(id, value string) error {
 	answer, err := valueResponse(id, value)
 	if err != nil {
@@ -344,77 +391,221 @@ func (a *Agent) withdrawDialog(targetID string) {
 		return
 	}
 	a.dialogDeadlines.Disarm(targetID)
-	a.forgetAskDialog(targetID)
 	a.forgetOpenDialog(targetID)
 	a.sink.CancelControlRequest(targetID)
 }
 
-// approvalSource returns the transcript row sequence and span ID of the tool
-// call a tool approval dialog asks about. It returns (0, callID) when the call
-// matches uniquely but ReadToolRequest fails or returns nil, and (0, "") when
-// absent or ambiguous.
+// dialogSource returns the transcript row sequence and span ID of the tool call
+// that a dialog belongs to (dialogCall). The control request carries the
+// call's row so that the prompt can read the call's arguments: an approval
+// shows them (approvalArgs), and a form shows the call's instruction
+// (askInstruction).
 //
-// omp's approval dialog states the tool NAME in its title ("Allow tool: bash") and
-// no call id. omp sends it after the call's tool_execution_start, so the call is
-// one of the calls in progress: when exactly one call of that name runs, it is the
-// one, and the control request carries its row so the prompt can show the call's
-// arguments (approvalArgs). With two or more, no row is stated rather than a wrong one.
-func (a *Agent) approvalSource(head dialogHeader) (int64, string) {
-	name := head.approvalTool()
-	if name == "" {
-		return 0, ""
-	}
-	a.Mu.Lock()
-	root := a.rootConversationLocked()
-	callID := ""
-	for id, tool := range root.tools {
-		if tool == nil || tool.ToolName != name {
-			continue
-		}
-		if callID != "" {
-			a.Mu.Unlock()
-			return 0, ""
-		}
-		callID = id
-	}
-	a.Mu.Unlock()
+// It returns (0, "") for any other dialog, and for a call that it cannot tell
+// apart from another. It returns (0, callID) when the call's row cannot be
+// read (callRow).
+func (a *Agent) dialogSource(head dialogHeader) (int64, string) {
+	callID := a.dialogCall(head)
 	if callID == "" {
 		return 0, ""
 	}
+	return a.callRow(callID), callID
+}
+
+// dialogCall returns the id of the tool call that a dialog belongs to: the
+// `ask` call that a form asks for (formCall), or the call that a tool approval
+// asks about (approvalCall). It returns "" for any other dialog, and for a
+// call that it cannot tell apart from another.
+func (a *Agent) dialogCall(head dialogHeader) string {
+	if head.Method == contracts.OhMyPiDialogMethodForm {
+		return a.formCall(head.HTML)
+	}
+	return a.approvalCall(head)
+}
+
+// callRow returns the transcript row sequence of a call's start frame. It
+// returns 0 when the row cannot be read, as for a start that the output queue
+// still holds, so a request states no row rather than a wrong one.
+func (a *Agent) callRow(callID string) int64 {
 	stored, err := a.sink.ReadToolRequest(callID)
 	if err != nil {
-		slog.Warn("omp read the approval's tool call", "agent_id", a.AgentID(), "tool_call_id", callID, "error", err)
-		return 0, callID
+		slog.Warn("omp read the tool call of a dialog", "agent_id", a.AgentID(), "tool_call_id", callID, "error", err)
+		return 0
 	}
 	if stored == nil {
-		return 0, callID
+		return 0
 	}
-	return stored.Seq, callID
+	return stored.Seq
+}
+
+// attachLateCall states a call on the dialog that it belongs to, when the
+// dialog arrived before the call started. omp 19.6.0 sends the form of an
+// `ask` call before the call's tool_execution_start, and an approval can also
+// arrive first, so publishRegisteredDialog finds no call and publishes the
+// dialog with none. When the call starts, the dialog is published again with
+// the call and its row, which the prompt reads (askInstruction,
+// approvalArgs). A repeated announcement of the same request keeps its claim
+// (agent.ControlServices).
+//
+// The call goes only to a dialog that it certainly belongs to:
+//
+//   - A form: exactly one call in progress asks its markup (formCall), and
+//     exactly one open form that states no call shows the markup.
+//   - An approval states only the name of its tool, so exactly one call of
+//     that tool runs (approvalCall), and exactly one open approval of that
+//     tool states no call.
+//
+// Any other dialog keeps no call: a call that starts later can belong to
+// another dialog.
+func (a *Agent) attachLateCall(callID string) {
+	for _, dialog := range a.lateCallDialogs(callID) {
+		a.attachDialogToCall(dialog, callID)
+	}
+}
+
+// lateCallKey is the group of dialogs that one late call can belong to: the
+// forms of one markup, or the approvals of one tool. It reports false for any
+// other dialog.
+func lateCallKey(head dialogHeader) (string, bool) {
+	if head.Method == contracts.OhMyPiDialogMethodForm {
+		return "form\x00" + head.HTML, true
+	}
+	if tool := head.approvalTool(); tool != "" {
+		return "approval\x00" + tool, true
+	}
+	return "", false
+}
+
+// lateCallDialogs returns each open dialog that states no call and that
+// callID belongs to: the one dialog of its group (lateCallKey), whose one
+// call in progress (dialogCall) is callID. A group of two or more dialogs
+// gets no call.
+func (a *Agent) lateCallDialogs(callID string) []*pendingDialog {
+	a.Mu.Lock()
+	groups := make(map[string][]*pendingDialog)
+	for _, pending := range a.openDialogs {
+		// A dialog whose publication has not run yet counts too: the
+		// publication, which attachMu orders after this one, finds the call.
+		if pending.callID != "" {
+			continue
+		}
+		if key, ok := lateCallKey(pending.header); ok {
+			groups[key] = append(groups[key], pending)
+		}
+	}
+	a.Mu.Unlock()
+	var dialogs []*pendingDialog
+	for _, group := range groups {
+		if len(group) == 1 && a.dialogCall(group[0].header) == callID {
+			dialogs = append(dialogs, group[0])
+		}
+	}
+	return dialogs
+}
+
+// attachDialogToCall publishes a dialog again with the call that it belongs
+// to (attachLateCall). attachMu orders the publication with the reader's
+// answer, so an answered dialog is never announced again, and omp's
+// withdrawal during the publication cancels the new announcement.
+func (a *Agent) attachDialogToCall(dialog *pendingDialog, callID string) {
+	dialog.attachMu.Lock()
+	defer dialog.attachMu.Unlock()
+	id := dialog.header.ID
+	a.Mu.Lock()
+	waiting := a.openDialogs[id] == dialog && dialog.published && !dialog.answering && dialog.callID == "" && !a.StoppedLocked()
+	payload := dialog.payload
+	a.Mu.Unlock()
+	if !waiting {
+		return
+	}
+	err := a.sink.PublishControlRequest(agent.ControlRequest{
+		RequestID:      id,
+		Payload:        payload,
+		SourceSeq:      a.callRow(callID),
+		SpanID:         callID,
+		AgentSessionID: dialog.replyReceipt.SessionID,
+		NativeTurnID:   dialog.replyReceipt.TurnID,
+	})
+	if err != nil {
+		// The service keeps the first announcement when a publication fails,
+		// so the reader can still answer the dialog, which states no call.
+		slog.Warn("omp state the call of a dialog", "agent_id", a.AgentID(), "request_id", id, "tool_call_id", callID, "error", err)
+		return
+	}
+	a.Mu.Lock()
+	current := a.openDialogs[id] == dialog && !a.StoppedLocked()
+	if current {
+		dialog.callID = callID
+	}
+	a.Mu.Unlock()
+	if !current {
+		// omp withdrew the dialog, or an automatic answer settled it, during
+		// the publication, after it cancelled the first announcement.
+		a.sink.CancelControlRequest(id)
+	}
+}
+
+// formCall returns the id of the `ask` call that asks a form: the one call of
+// the root conversation in progress whose `html` argument is the form. omp
+// passes that argument to the form dialog unchanged (`AskTool.execute`). It
+// returns "" when no call or more than one call asks the form, as for a form
+// that an extension raised.
+func (a *Agent) formCall(markup string) string {
+	return a.uniqueRootCall(func(tool *toolState) bool {
+		if tool.ToolName != contracts.OhMyPiToolAsk {
+			return false
+		}
+		var args contracts.OhMyPiAskArguments
+		return json.Unmarshal(tool.Args, &args) == nil && args.HTML == markup
+	})
+}
+
+// approvalCall returns the id of the tool call that a tool approval dialog
+// asks about, or "" for a dialog that is no approval.
+//
+// omp's approval dialog states the tool NAME in its title ("Allow tool: bash")
+// and no call id. omp sends it after the call's tool_execution_start, so the
+// call is one of the calls in progress: when exactly one call of that name
+// runs, it is the one. With two or more, it returns "".
+func (a *Agent) approvalCall(head dialogHeader) string {
+	name := head.approvalTool()
+	if name == "" {
+		return ""
+	}
+	return a.uniqueRootCall(func(tool *toolState) bool { return tool.ToolName == name })
+}
+
+// uniqueRootCall returns the id of the one call in progress of the root
+// conversation that matches, or "" when no call or more than one call matches.
+func (a *Agent) uniqueRootCall(matches func(*toolState) bool) string {
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	callID := ""
+	for id, tool := range a.rootConversationLocked().tools {
+		if tool == nil || !matches(tool) {
+			continue
+		}
+		if callID != "" {
+			return ""
+		}
+		callID = id
+	}
+	return callID
 }
 
 // SendRawInput writes one answer to omp.
 //
-// An answer to the question bridge's request is not omp's own frame: the bridge
-// turns it into the dialog chain omp waits on (see answerAsk). Every other frame
-// reaches omp unchanged, and a cancellation of the bridge's request also ends the
-// bridge's state for that call.
+// An answer to a dialog reaches omp only while omp still waits on that dialog.
+// Every other frame reaches omp unchanged.
 func (a *Agent) SendRawInput(input agent.RawInput) error {
 	data, stop := input.Data, input.Stop
 	var head struct {
-		Type      string `json:"type"`
-		ID        string `json:"id"`
-		Cancelled bool   `json:"cancelled"`
+		Type string `json:"type"`
+		ID   string `json:"id"`
 	}
 	if json.Unmarshal(data, &head) == nil {
 		switch head.Type {
-		case contracts.OhMyPiAskTypeAnswer:
-			return a.answerAsk(data)
 		case contracts.OhMyPiEventExtensionUIResponse:
-			if head.Cancelled {
-				if handled, err := a.cancelAsk(head.ID, data, stop); handled {
-					return err
-				}
-			}
 			a.Mu.Lock()
 			pending := a.openDialogs[head.ID]
 			unpublished := pending != nil && pending.ready && !pending.published
@@ -427,13 +618,16 @@ func (a *Agent) SendRawInput(input agent.RawInput) error {
 			case <-a.Context().Done():
 				return a.Context().Err()
 			}
+			pending.attachMu.Lock()
 			a.Mu.Lock()
 			if a.openDialogs[head.ID] != pending || pending.answering || !pending.published {
 				a.Mu.Unlock()
+				pending.attachMu.Unlock()
 				return fmt.Errorf("%w: the omp dialog no longer waits for a manual answer", agent.ErrControlRequestNotPending)
 			}
 			pending.answering = true
 			a.Mu.Unlock()
+			pending.attachMu.Unlock()
 			err := a.Process.SendRawInput(data, stop)
 			a.finishDialogAnswer(pending, err, false)
 			return err

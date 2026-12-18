@@ -349,9 +349,21 @@ func (a *Agent) sendZCodeGoal(action, objective string) error {
 	// finds the same goal and writes nothing. If the reply arrived first, the
 	// restatement would bring the card up to date with no row, and the live
 	// report after it would find no transition to write.
+	//
+	// The reply can also arrive after the goal turns that the action started.
+	// ZCode 4.2.0 writes it when those turns end, but its snapshot is still the
+	// state at the moment of the action: a goal that the check completed came
+	// back as active. Such a snapshot predates the events that LeapMux already
+	// dispatched, and those events report every later state, so the reply
+	// restates no goal then.
 	if snap, ok := a.parseStateSnapshot(raw); ok {
 		a.noteZCodeStateRevision(snap.Runtime.StateRevision)
-		a.reportZCodeGoal(snap.Session.Target, true)
+		a.Mu.Lock()
+		stale := snap.Runtime.predates(a.lastSeq)
+		a.Mu.Unlock()
+		if !stale {
+			a.reportZCodeGoal(snap.Session.Target, true)
+		}
 	}
 	return nil
 }

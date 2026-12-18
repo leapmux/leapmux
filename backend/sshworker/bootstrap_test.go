@@ -550,7 +550,8 @@ func TestBootstrapWaterfall(t *testing.T) {
 
 		agentsList := probeAgentExecutablesList()
 		assert.Contains(t, agentsList, "claude")
-		assert.Contains(t, agentsList, "kiro-cli-chat")
+		assert.Contains(t, agentsList, "devin")
+		assert.Contains(t, agentsList, "hermes")
 		assert.Contains(t, agentsList, "agy")
 		assert.NotContains(t, agentsList, "aider")
 

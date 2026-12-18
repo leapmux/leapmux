@@ -55,6 +55,9 @@ func (a *Agent) captureFinalization(state *sessionState, id, turnID string, raw 
 		state.completed = make(map[string]turnCompletionState)
 	}
 	state.completed[turnID] = turnCompletionCaptured
+	if state.interruptedTurnID == turnID {
+		state.interruptedTurnID = ""
+	}
 	var items []*itemState
 	for _, item := range state.items {
 		if len(item.raw) == 0 {
@@ -109,7 +112,7 @@ func (a *Agent) captureFinalization(state *sessionState, id, turnID string, raw 
 						content: agent.MessageContent{Original: content, AgentSessionID: id, NativeTurnID: turnID, Completion: ended, IdempotencyKey: "muse:partial:" + turnID + ":" + scope}})
 					return nil
 				})
-				if err != nil {
+				if agent.OutputFailed(err) {
 					slog.Error("capture Muse partial text", "error", err)
 				}
 			}
@@ -127,11 +130,14 @@ func (a *Agent) captureFinalization(state *sessionState, id, turnID string, raw 
 		if !finished {
 			message.content.Completion = ended
 			message.content.IdempotencyKey = "muse:retained:" + turnID + ":" + params.Item.ID
+		} else if item.heldForTurnEnd && ended != agent.MessageCompletionComplete {
+			// The native status of a held text states no cut (holdCutText). The turn end does.
+			message.content.Completion = ended
 		}
 		pending.messages = append(pending.messages, message)
 	}
 	partials, err := state.generation.FinishAll(ended)
-	if err != nil {
+	if agent.OutputFailed(err) {
 		slog.Error("capture Muse partial text", "error", err)
 	}
 	for index, content := range partials {
@@ -180,7 +186,9 @@ func (a *Agent) retryFinalizations(state *sessionState) {
 			message := turn.messages[0]
 			err := state.sink.PersistMessage(message.source, message.content, message.span)
 			if err != nil {
-				slog.Warn("persist captured Muse output", "turn", turn.turnID, "error", err)
+				if agent.OutputFailed(err) {
+					slog.Warn("persist captured Muse output", "turn", turn.turnID, "error", err)
+				}
 				if !agent.OutputRetained(err) {
 					return
 				}
@@ -213,7 +221,9 @@ func (a *Agent) retryFinalizations(state *sessionState) {
 		}
 		for len(turn.retries) > 0 {
 			if _, err := turn.retries[0].PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT); err != nil {
-				slog.Error("persist a captured Muse retry notice", "error", err)
+				if agent.OutputFailed(err) {
+					slog.Error("persist a captured Muse retry notice", "error", err)
+				}
 				if !agent.OutputRetained(err) {
 					return
 				}
@@ -221,7 +231,9 @@ func (a *Agent) retryFinalizations(state *sessionState) {
 			turn.retries = turn.retries[1:]
 		}
 		if err := state.sink.PersistTurnEnd(turn.end, agent.SpanInfo{}); err != nil {
-			slog.Warn("persist the captured Muse turn end", "turn", turn.turnID, "error", err)
+			if agent.OutputFailed(err) {
+				slog.Warn("persist the captured Muse turn end", "turn", turn.turnID, "error", err)
+			}
 			if !agent.OutputRetained(err) {
 				return
 			}
@@ -283,7 +295,7 @@ func (a *Agent) closeIdleOpenTools(state *sessionState, completion agent.Message
 			err := state.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{
 				SpanID: entry.params.Item.ID, SpanType: entry.params.Item.Tool, Closing: true,
 			})
-			if err != nil {
+			if agent.OutputFailed(err) {
 				slog.Warn("persist Muse idle interrupted tool", "item", entry.params.Item.ID, "error", err)
 			}
 			retained = agent.OutputRetained(err)

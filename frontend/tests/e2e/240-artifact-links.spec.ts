@@ -10,7 +10,7 @@ import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
 import { withExtraClients } from './helpers/multiClient'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
-import { agentTabs, archiveWorkspaceViaUI, assistantBubbles, loginViaToken, openWorkspace, selectedTabRow, submitLoginForm, tabById, visibleOnly } from './helpers/ui'
+import { agentTabs, archiveWorkspaceViaUI, assistantBubbles, csvBaseRevisionOption, loginViaToken, openWorkspace, selectedTabRow, submitLoginForm, tabById, visibleOnly, workspaceRow } from './helpers/ui'
 
 for (const temporarilyUnavailable of [false, true]) {
   test(temporarilyUnavailable
@@ -57,7 +57,7 @@ for (const temporarilyUnavailable of [false, true]) {
     await replacement.getByRole('button', { name: 'Add as version…' }).click()
     const picker = page.getByRole('dialog', { name: 'Save as revision' })
     await picker.getByRole('button', { name: 'Choose a base revision' }).click()
-    await picker.getByRole('menuitemradio', { name: /CSV table v1 · message \d+/u }).first().click()
+    await csvBaseRevisionOption(picker, revisionId).click()
     await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
     await replacement.getByRole('button', { name: 'Open saved revision 2' }).click()
     await expect(viewer.getByRole('cell', { name: '0199' })).toBeVisible()
@@ -167,25 +167,22 @@ test('waits for refreshed workspace authority before opening a link queued durin
     let initial: WebSocketRoute | undefined
     const reconnectStarted = deferred<void>()
     const allowReconnect = deferred<void>()
-    const refreshedListRequested = deferred<void>()
+    const refreshReceived = deferred<void>()
     const allowRefresh = deferred<void>()
-    let holdRefresh = false
     await second.routeWebSocket(url => url.pathname === WS_USER_EVENTS_ROUTE, async (route) => {
       if (initial === undefined) {
         initial = route
+        route.connectToServer()
+        return
       }
-      else {
-        reconnectStarted.resolve()
-        await allowReconnect.promise
-      }
-      route.connectToServer()
-    })
-    await second.route('**/leapmux.v1.WorkspaceService/ListWorkspaces', async (route) => {
-      if (holdRefresh) {
-        refreshedListRequested.resolve()
+      reconnectStarted.resolve()
+      await allowReconnect.promise
+      // The first message of the new connection states the current workspaces, tabs and layout.
+      route.connectToServer().onMessage(async (message) => {
+        refreshReceived.resolve()
         await allowRefresh.promise
-      }
-      await route.continue()
+        route.send(message)
+      })
     })
     await loginViaToken(second, leapmuxServer.adminToken)
     await openWorkspace(second, workspaceId)
@@ -194,7 +191,6 @@ test('waits for refreshed workspace authority before opening a link queued durin
       throw new Error('The browser never connected to the Hub.')
     await initial.close({ code: 1012, reason: 'Pause the workspace event stream' })
     await reconnectStarted.promise
-    holdRefresh = true
     try {
       const destination = await createWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, 'Created while disconnected')
       await runCLI(cli, [
@@ -211,10 +207,11 @@ test('waits for refreshed workspace authority before opening a link queued durin
         window.location.hash = hash
       }, link.hash)
       allowReconnect.resolve()
-      await refreshedListRequested.promise
-      await expect(tabById(second, viewerId)).toHaveCount(0)
+      await refreshReceived.promise
       await expect(second.getByRole('dialog', { name: 'Cannot open the artifact link' })).toBeHidden()
+      await expect(workspaceRow(second, destination)).toHaveCount(0)
       allowRefresh.resolve()
+      await expect(workspaceRow(second, destination)).toHaveAttribute('data-active', 'true')
       const reopened = visibleOnly(second.getByRole('region', { name: 'CSV table' }))
       await expect(reopened.getByRole('cell', { name: '0110' })).toBeVisible()
       await expect(second).toHaveURL(`${link.origin}/`)

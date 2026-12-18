@@ -13,10 +13,10 @@ function thin(type = 2, little = true): Uint8Array {
 }
 
 function fixture(files: Record<string, Uint8Array> = {
-  '/native/amp': thin(),
+  '/native/pi': thin(),
 }) {
-  const command = vi.fn<ProcessExecutableIO['command']>().mockResolvedValue(JSON.stringify({ pid: 42, path: '/native/amp' }))
-  const readLink = vi.fn<ProcessExecutableIO['readLink']>().mockResolvedValue('/native/amp')
+  const command = vi.fn<ProcessExecutableIO['command']>().mockResolvedValue(JSON.stringify({ pid: 42, path: '/native/pi' }))
+  const readLink = vi.fn<ProcessExecutableIO['readLink']>().mockResolvedValue('/native/pi')
   const realPath = vi.fn<ProcessExecutableIO['realPath']>().mockImplementation(async path => path)
   const read = vi.fn<ProcessExecutableIO['read']>().mockImplementation(async (path, offset, length) => {
     const file = files[path]
@@ -35,18 +35,18 @@ function fixture(files: Record<string, Uint8Array> = {
 
 describe('parseKernelProcessPath', () => {
   it('reads only the exact kernel PID and preserves paths with spaces', () => {
-    expect(parseKernelProcessPath(JSON.stringify({ pid: 42, path: '/private/native amp' }), 42)).toBe('/private/native amp')
+    expect(parseKernelProcessPath(JSON.stringify({ pid: 42, path: '/private/native pi' }), 42)).toBe('/private/native pi')
   })
 
   it.each([
     '',
     'null',
     '[]',
-    '{"pid":43,"path":"/native/amp"}',
+    '{"pid":43,"path":"/native/pi"}',
     '{"pid":42,"path":"relative"}',
     '{"pid":42}',
     '{"pid":42,"path":4}',
-    '[{"pid":42,"path":"/native/amp"},{"pid":42,"path":"/native/other"}]',
+    '[{"pid":42,"path":"/native/pi"},{"pid":42,"path":"/native/other"}]',
   ])('refuses incomplete, foreign, or ambiguous kernel identity: %s', (text) => {
     expect(() => parseKernelProcessPath(text, 42)).toThrow('kernel process identity')
   })
@@ -105,10 +105,10 @@ describe('withProcessBinaryReader', () => {
 describe('isMachExecutable', () => {
   it.each([true, false])('reads a thin executable header with little endian %s', async (little) => {
     const { read } = fixture({
-      '/native/amp': thin(2, little),
+      '/native/pi': thin(2, little),
     })
-    expect(await isMachExecutable('/native/amp', read)).toBe(true)
-    expect(read).toHaveBeenCalledExactlyOnceWith('/native/amp', 0, 32)
+    expect(await isMachExecutable('/native/pi', read)).toBe(true)
+    expect(read).toHaveBeenCalledExactlyOnceWith('/native/pi', 0, 32)
   })
 
   it('ignores a valid library mapping and rejects a truncated header', async () => {
@@ -128,16 +128,16 @@ describe('isMachExecutable', () => {
     view.setUint32(16, 64)
     view.setUint32(20, 32)
     data.set(thin(), 64)
-    const { read } = fixture({ '/native/amp': data })
-    expect(await isMachExecutable('/native/amp', read)).toBe(true)
+    const { read } = fixture({ '/native/pi': data })
+    expect(await isMachExecutable('/native/pi', read)).toBe(true)
     expect(read.mock.calls).toEqual([
-      ['/native/amp', 0, 32],
-      ['/native/amp', 8, 20],
-      ['/native/amp', 95, 1],
-      ['/native/amp', 64, 16],
+      ['/native/pi', 0, 32],
+      ['/native/pi', 8, 20],
+      ['/native/pi', 95, 1],
+      ['/native/pi', 64, 16],
     ])
     view.setUint32(16, 2)
-    await expect(isMachExecutable('/native/amp', read)).rejects.toThrow('range')
+    await expect(isMachExecutable('/native/pi', read)).rejects.toThrow('range')
   })
 
   it.each([true, false])('reads a fat64 executable with little endian %s', async (little) => {
@@ -148,10 +148,10 @@ describe('isMachExecutable', () => {
     view.setBigUint64(16, 64n, little)
     view.setBigUint64(24, 32n, little)
     data.set(thin(2, little), 64)
-    const { read } = fixture({ '/native/amp': data })
-    expect(await isMachExecutable('/native/amp', read)).toBe(true)
+    const { read } = fixture({ '/native/pi': data })
+    expect(await isMachExecutable('/native/pi', read)).toBe(true)
     view.setBigUint64(16, BigInt(Number.MAX_SAFE_INTEGER) + 1n, little)
-    await expect(isMachExecutable('/native/amp', read)).rejects.toThrow('range')
+    await expect(isMachExecutable('/native/pi', read)).rejects.toThrow('range')
   })
 
   it('refuses an incomplete fat table and an absent architecture header', async () => {
@@ -159,12 +159,12 @@ describe('isMachExecutable', () => {
     const view = new DataView(data.buffer)
     view.setUint32(0, 0xCAFEBABE)
     view.setUint32(4, 2)
-    const { read } = fixture({ '/native/amp': data })
-    await expect(isMachExecutable('/native/amp', read)).rejects.toThrow('table is incomplete')
+    const { read } = fixture({ '/native/pi': data })
+    await expect(isMachExecutable('/native/pi', read)).rejects.toThrow('table is incomplete')
     view.setUint32(4, 1)
     view.setUint32(16, 64)
     view.setUint32(20, 32)
-    await expect(isMachExecutable('/native/amp', read)).rejects.toThrow('extent')
+    await expect(isMachExecutable('/native/pi', read)).rejects.toThrow('extent')
   })
 
   it('refuses a declared architecture extent beyond the actual file', async () => {
@@ -175,8 +175,8 @@ describe('isMachExecutable', () => {
     view.setUint32(16, 64)
     view.setUint32(20, 100)
     data.set(thin(), 64)
-    const { read } = fixture({ '/native/amp': data })
-    await expect(isMachExecutable('/native/amp', read)).rejects.toThrow('extent')
+    const { read } = fixture({ '/native/pi': data })
+    await expect(isMachExecutable('/native/pi', read)).rejects.toThrow('extent')
   })
 
   it('refuses overlapping fat architecture ranges', async () => {
@@ -190,8 +190,8 @@ describe('isMachExecutable', () => {
     view.setUint32(40, 32)
     data.set(thin(), 64)
     data.set(thin(), 96)
-    const { read } = fixture({ '/native/amp': data })
-    await expect(isMachExecutable('/native/amp', read)).rejects.toThrow('overlap')
+    const { read } = fixture({ '/native/pi': data })
+    await expect(isMachExecutable('/native/pi', read)).rejects.toThrow('overlap')
   })
 
   it('refuses an unsafe sum of individually safe fat offsets and sizes', async () => {
@@ -204,26 +204,26 @@ describe('isMachExecutable', () => {
     const read = vi.fn<ProcessExecutableIO['read']>().mockImplementation(async (_path, offset, length) => offset < 64
       ? data.subarray(offset, offset + length)
       : thin().subarray(0, length))
-    await expect(isMachExecutable('/native/amp', read)).rejects.toThrow('range')
+    await expect(isMachExecutable('/native/pi', read)).rejects.toThrow('range')
   })
 })
 
 describe('processExecutable', () => {
   it('uses the exact Darwin kernel path without reading deleted unrelated mappings', async () => {
     const { io, command, read } = fixture({
-      '/native/amp': thin(),
+      '/native/pi': thin(),
     })
-    command.mockResolvedValue(JSON.stringify({ pid: 42, path: '/native/amp' }))
-    expect(await processExecutable(42, 'darwin', io)).toBe('/native/amp')
+    command.mockResolvedValue(JSON.stringify({ pid: 42, path: '/native/pi' }))
+    expect(await processExecutable(42, 'darwin', io)).toBe('/native/pi')
     expect(command).toHaveBeenCalledExactlyOnceWith('/usr/bin/python3', expect.arrayContaining(['-c', '42']))
-    expect(read.mock.calls.every(([path]) => path === '/native/amp')).toBe(true)
+    expect(read.mock.calls.every(([path]) => path === '/native/pi')).toBe(true)
   })
 
   it.each([
-    { pid: 43, path: '/native/amp' },
+    { pid: 43, path: '/native/pi' },
     { pid: 42, path: '' },
     { pid: 42, path: 'relative' },
-    { path: '/native/amp' },
+    { path: '/native/pi' },
   ])('refuses invalid Darwin kernel process identity: %j', async (record) => {
     const { io, command } = fixture()
     command.mockResolvedValue(JSON.stringify(record))
@@ -243,21 +243,21 @@ describe('processExecutable', () => {
 
   it('queries only one native Darwin PID and reads only its kernel executable', async () => {
     const { io, command } = fixture({
-      '/native/amp': thin(),
+      '/native/pi': thin(),
       '/native/library': thin(6),
     })
-    command.mockResolvedValue(JSON.stringify({ pid: 42, path: '/native/amp' }))
-    expect(await processExecutable(42, 'darwin', io)).toBe('/native/amp')
+    command.mockResolvedValue(JSON.stringify({ pid: 42, path: '/native/pi' }))
+    expect(await processExecutable(42, 'darwin', io)).toBe('/native/pi')
     expect(command).toHaveBeenCalledExactlyOnceWith('/usr/bin/python3', expect.arrayContaining(['-c', '42']))
   })
 
   it('refuses ambiguous kernel records and preserves actual file-read errors', async () => {
     const { io, command } = fixture({
-      '/native/amp': thin(),
+      '/native/pi': thin(),
       '/native/other': thin(),
     })
     command.mockResolvedValue(JSON.stringify([
-      { pid: 42, path: '/native/amp' },
+      { pid: 42, path: '/native/pi' },
       { pid: 42, path: '/native/other' },
     ]))
     await expect(processExecutable(42, 'darwin', io)).rejects.toThrow('kernel process identity')
@@ -267,7 +267,7 @@ describe('processExecutable', () => {
 
   it('reads the exact Linux executable link', async () => {
     const { io, readLink } = fixture()
-    expect(await processExecutable(42, 'linux', io)).toBe('/native/amp')
+    expect(await processExecutable(42, 'linux', io)).toBe('/native/pi')
     expect(readLink).toHaveBeenCalledExactlyOnceWith('/proc/42/exe')
     readLink.mockResolvedValue('relative')
     await expect(processExecutable(42, 'linux', io)).rejects.toThrow('relative path')
@@ -275,14 +275,14 @@ describe('processExecutable', () => {
 
   it('reads one exact Windows native executable record', async () => {
     const { io, command } = fixture()
-    command.mockResolvedValue(JSON.stringify({ ProcessId: 42, ExecutablePath: 'C:\\native\\amp.exe' }))
-    expect(await processExecutable(42, 'win32', io)).toBe('C:\\native\\amp.exe')
+    command.mockResolvedValue(JSON.stringify({ ProcessId: 42, ExecutablePath: 'C:\\native\\pi.exe' }))
+    expect(await processExecutable(42, 'win32', io)).toBe('C:\\native\\pi.exe')
     command.mockResolvedValue(JSON.stringify([
-      { ProcessId: 42, ExecutablePath: 'C:\\native\\amp.exe' },
+      { ProcessId: 42, ExecutablePath: 'C:\\native\\pi.exe' },
       { ProcessId: 42, ExecutablePath: 'C:\\native\\other.exe' },
     ]))
     await expect(processExecutable(42, 'win32', io)).rejects.toThrow('unique exact Windows')
-    command.mockResolvedValue(JSON.stringify({ ProcessId: 43, ExecutablePath: 'C:\\native\\amp.exe' }))
+    command.mockResolvedValue(JSON.stringify({ ProcessId: 43, ExecutablePath: 'C:\\native\\pi.exe' }))
     await expect(processExecutable(42, 'win32', io)).rejects.toThrow('unique exact Windows')
   })
 

@@ -32,8 +32,8 @@ func TestModeListChangeRepublishesGoalCapabilities(t *testing.T) {
 	assert.Equal(t, 1, sink.GoalCapabilityPublishes())
 	b.HandleConfigOptionUpdateForTest(update("normal", "plan"))
 	assert.Equal(t, 1, sink.GoalCapabilityPublishes(), "an unchanged list republishes nothing")
-	// A provider can derive its goal actions from this list (Reasonix sets a
-	// goal through its `goal` mode), so a new list republishes them.
+	// A provider can derive its goal actions from this list (it can set a
+	// goal through a `goal` mode), so a new list republishes them.
 	b.HandleConfigOptionUpdateForTest(update("normal", "plan", "goal"))
 	assert.Equal(t, 2, sink.GoalCapabilityPublishes())
 }

@@ -19,8 +19,10 @@ const (
 	grokSessionUpdateMethod = "_x.ai/session/update"
 	// grokQueueChangedMethod reports the prompt queue of one session, and the
 	// prompt that runs now. It is the only signal that a turn started.
-	grokQueueChangedMethod       = "_x.ai/queue/changed"
-	grokInterjectionNotification = "_x.ai/session/interjection"
+	grokQueueChangedMethod = "_x.ai/queue/changed"
+	// grokAgentHostGoalMethod reports the goal to Grok's own TUI, and states
+	// why a goal run ended (handleAgentHostGoal).
+	grokAgentHostGoalMethod = "_x.ai/agent_host/goal"
 	// grokTaskBackgroundedMethod and grokTaskCompletedMethod report a shell
 	// command that runs in the background.
 	grokTaskBackgroundedMethod = "_x.ai/task_backgrounded"
@@ -33,7 +35,6 @@ const (
 // The `sessionUpdate` words of a session notification that LeapMux reads.
 // turn_completed is in the contract, because the browser reads it too.
 const (
-	grokUpdateResponseCompleted   = "response_completed"
 	grokUpdateSubagentSpawned     = "subagent_spawned"
 	grokUpdateSubagentFinished    = "subagent_finished"
 	grokUpdateWorkflowUpdated     = "workflow_updated"
@@ -48,23 +49,27 @@ const (
 // grokKnownTwinNotifications identifies Grok's catalog, MCP and session store
 // notifications. They carry no conversation. Unknown methods still reach the transcript.
 var grokKnownTwinNotifications = map[string]bool{
-	"_x.ai/models/update":           true,
-	"_x.ai/mcp/auth_trigger":        true,
-	"_x.ai/mcp/bearer":              true,
-	"_x.ai/mcp/delete":              true,
-	"_x.ai/mcp/init_progress":       true,
-	"_x.ai/mcp/list":                true,
-	"_x.ai/mcp/mcp_initialized":     true,
-	"_x.ai/mcp/sdk_call":            true,
-	"_x.ai/mcp/server_status":       true,
-	"_x.ai/mcp/servers":             true,
-	"_x.ai/mcp/servers_updated":     true,
-	"_x.ai/mcp/setup":               true,
-	"_x.ai/mcp/toggle_tool":         true,
-	"_x.ai/mcp/tools_changed":       true,
-	"_x.ai/mcp/upsert":              true,
-	"_x.ai/mcp_initialized":         true,
-	"_x.ai/session/close":           true,
+	"_x.ai/agent_host/session_ended": true,
+	"_x.ai/models/update":            true,
+	"_x.ai/mcp/auth_trigger":         true,
+	"_x.ai/mcp/bearer":               true,
+	"_x.ai/mcp/delete":               true,
+	"_x.ai/mcp/init_progress":        true,
+	"_x.ai/mcp/list":                 true,
+	"_x.ai/mcp/mcp_initialized":      true,
+	"_x.ai/mcp/sdk_call":             true,
+	"_x.ai/mcp/server_status":        true,
+	"_x.ai/mcp/servers":              true,
+	"_x.ai/mcp/servers_updated":      true,
+	"_x.ai/mcp/setup":                true,
+	"_x.ai/mcp/toggle_tool":          true,
+	"_x.ai/mcp/tools_changed":        true,
+	"_x.ai/mcp/upsert":               true,
+	"_x.ai/mcp_initialized":          true,
+	"_x.ai/session/close":            true,
+	// Grok echoes each interjection when it queues it. The steer reply is
+	// unproved by then (retireUnprovedGrokSteer), so the echo adds nothing.
+	"_x.ai/session/interjection":    true,
 	"_x.ai/session/load":            true,
 	"_x.ai/session/prompt_complete": true,
 	"_x.ai/session/setup":           true,
@@ -90,7 +95,7 @@ func (a *Agent) handleExtraMethod(line *providerkit.ParsedLine) bool {
 		contracts.GrokMethodFolderTrust:
 		return a.publishGrokControlRequest(line)
 	case contracts.GrokMethodSessionNotification, grokSessionUpdateMethod,
-		grokTaskBackgroundedMethod, grokTaskCompletedMethod, grokQueueChangedMethod, grokInterjectionNotification:
+		grokTaskBackgroundedMethod, grokTaskCompletedMethod, grokQueueChangedMethod, grokAgentHostGoalMethod:
 		if line.HasID() {
 			return false
 		}
@@ -136,8 +141,8 @@ func (a *Agent) dispatchSessionNotification(sessionID string, raw json.RawMessag
 	switch line.Method {
 	case grokQueueChangedMethod:
 		a.handleQueueChanged(line.Params)
-	case grokInterjectionNotification:
-		a.observeGrokInterjection(sessionID, line.Params)
+	case grokAgentHostGoalMethod:
+		a.handleAgentHostGoal(sessionID, line.Params)
 	default:
 		a.handleSessionNotification(sessionID, line)
 	}
@@ -207,17 +212,16 @@ func (a *Agent) handleSessionNotification(sessionID string, line *providerkit.Pa
 	case grokUpdateTaskCompleted:
 		a.handleTaskCompleted(notification.Update)
 	}
-	// The rest of the handlers describe the main session: its goal, its usage
-	// and its compaction. A child session reports the same updates about
-	// ITSELF, which the reader of the parent must not see as its own.
+	// The rest of the handlers describe the main session: its goal, its
+	// compaction and its model retries. A child session reports the same
+	// updates about ITSELF, which the reader of the parent must not see as its
+	// own.
 	if !main {
 		return
 	}
 	switch header.SessionUpdate {
 	case grokUpdateGoalUpdated:
 		a.handleGoalUpdated(notification.Update)
-	case grokUpdateResponseCompleted:
-		a.handleResponseCompleted(notification.Update)
 	case grokUpdateAutoCompactStarted, contracts.GrokNotificationAutoCompactCompleted,
 		contracts.GrokNotificationAutoCompactFailed, contracts.GrokNotificationAutoCompactCancelled:
 		a.reportCompaction(header.SessionUpdate, notification.Update, line.Raw)

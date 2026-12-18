@@ -136,7 +136,6 @@ var copilotDroppedEvents = map[string]struct{}{
 	contracts.CopilotEventAssistantToolCallDelta:                 {},
 	contracts.CopilotEventAssistantReasoningDelta:                {},
 	contracts.CopilotEventToolProgress:                           {},
-	contracts.CopilotEventToolPartialResult:                      {},
 	contracts.CopilotEventToolShellOutput:                        {},
 	contracts.CopilotEventSubagentStarted:                        {},
 	contracts.CopilotEventSubagentConfigured:                     {},
@@ -200,6 +199,10 @@ var copilotDroppedEvents = map[string]struct{}{
 	contracts.CopilotEventSessionPermissionRecovery:              {},
 	contracts.CopilotEventSkillContextDelivered:                  {},
 	contracts.CopilotEventSkillContextDeliveredRef:               {},
+	contracts.CopilotEventHumanResponseRecorded:                  {},
+	contracts.CopilotEventSessionJournalLink:                     {},
+	contracts.CopilotEventSessionServiceTierChanged:              {},
+	contracts.CopilotEventMcpOauthRecoveryCompleted:              {},
 }
 
 // copilotStoredEphemeralEvents contains notices that the browser can display.
@@ -276,10 +279,7 @@ type copilotOpenTool struct {
 	spawns     bool
 	startFrame []byte
 	order      uint64
-	// sawOutput records that this call already produced real output, so a later
-	// progress SENTENCE does not replace it. See reportNativeToolOutput.
-	sawOutput bool
-	// shellOutput owns append-only chunks separately from replacement snapshots.
+	// shellOutput holds the live output of the call. It is nil until the first chunk.
 	shellOutput *copilotShellOutput
 }
 
@@ -409,7 +409,7 @@ func (a *Agent) handleNativeEvent(raw []byte, event copilotEvent) {
 		a.persistEmbeddedReasoning(sink, event)
 		a.reportNativeTextProgress(sink, event)
 	case contracts.CopilotEventSessionModeChanged, contracts.CopilotEventSessionPermissionsChanged,
-		contracts.CopilotEventSessionModelChange:
+		contracts.CopilotEventSessionModelChange, contracts.CopilotEventSessionModelDeselected:
 		// No request here can remove the tools of a mode that ended. Copilot CLI 1.0.103
 		// and later keep the tool list and the system message of a model request
 		// append-only. A switch to Plan adds `exit_plan_mode` and `task_complete`, and a
@@ -425,15 +425,13 @@ func (a *Agent) handleNativeEvent(raw []byte, event copilotEvent) {
 	case contracts.CopilotEventToolShellOutput:
 		a.reportNativeShellOutput(sink, event.Data)
 		return
-	case contracts.CopilotEventToolProgress, contracts.CopilotEventToolPartialResult:
-		// Snapshots and progress sentences also feed the running row.
+	case contracts.CopilotEventToolProgress:
+		// A progress sentence also feeds the running row.
 		//
 		// The drop is LeapMux's own decision rather than the runtime's `ephemeral`
-		// mark: the frame carries a window on output the finished row states in
-		// full, so a transcript row for one would repeat the result in pieces. The
-		// mark is set today, and a build that stopped setting it would otherwise
-		// write a row per progress tick.
-		a.reportNativeToolOutput(sink, event.Data)
+		// mark: the mark is set today, and a build that stopped setting it would
+		// otherwise write a row per progress tick.
+		a.reportNativeToolProgress(sink, event.Data)
 		return
 	}
 	if _, dropped := copilotDroppedEvents[event.Type]; dropped || copilotEventIsRuntimeTrace(event.Type) {
@@ -448,43 +446,24 @@ func (a *Agent) handleNativeEvent(raw []byte, event copilotEvent) {
 	a.persistNativeFrameTo(sink, raw, agent.SpanInfo{})
 }
 
-// reportNativeToolOutput carries the live text of a running call to its own row.
-//
-// partialOutput replaces the previous snapshot of the running shell's output.
-// progressMessage contains a runtime status sentence.
-// The runtime can interleave both fields. Once output arrives, it takes priority over status sentences.
-// Before any output arrives, the row shows the status sentence.
+// reportNativeToolProgress shows a status sentence of a running call on its row. Once the call
+// printed output, the output stays and a later sentence does not replace it.
 //
 // The caller holds outputMu, which guards openTools.
-func (a *Agent) reportNativeToolOutput(sink agent.ProviderServices, data json.RawMessage) {
+func (a *Agent) reportNativeToolProgress(sink agent.ProviderServices, data json.RawMessage) {
 	var frame struct {
 		ToolCallID      string `json:"toolCallId"`
 		ProgressMessage string `json:"progressMessage"`
-		PartialOutput   string `json:"partialOutput"`
 	}
-	if err := json.Unmarshal(data, &frame); err != nil || frame.ToolCallID == "" {
+	if err := json.Unmarshal(data, &frame); err != nil || frame.ToolCallID == "" || frame.ProgressMessage == "" {
 		return
 	}
 	if a.closedSpans.WasClosed(frame.ToolCallID) {
 		return
 	}
-	tool := a.openTools[frame.ToolCallID]
-	if frame.PartialOutput != "" {
-		if tool != nil {
-			// The shell stream and the snapshot can describe the same bytes.
-			// Once streaming starts, its sequence owns the live output.
-			if tool.shellOutput != nil {
-				return
-			}
-			tool.sawOutput = true
-		}
-		// A partial output is a WINDOW on more by definition.
-		sink.ReportProgress(agent.OutputTailProgress(frame.ToolCallID, frame.PartialOutput, true))
-		return
-	}
 	// A call whose start this process never saw has no record to read, so its
 	// sentence still shows: it is the only thing there is.
-	if frame.ProgressMessage == "" || (tool != nil && tool.sawOutput) {
+	if tool := a.openTools[frame.ToolCallID]; tool != nil && tool.shellOutput != nil && tool.shellOutput.tail != "" {
 		return
 	}
 	// A whole sentence the runtime wrote, so it states no loss.
@@ -531,7 +510,6 @@ func (a *Agent) reportNativeShellOutput(sink agent.ProviderServices, data json.R
 	var clipped bool
 	output.tail, clipped = agent.ClipTailBytes(output.tail+frame.Text, copilotLiveOutputLimit)
 	output.truncated = output.truncated || clipped
-	tool.sawOutput = true
 	a.sinkFor(tool.child).ReportProgress(agent.OutputTailProgress(frame.ToolCallID, output.tail, output.truncated))
 }
 
@@ -569,7 +547,7 @@ func (a *Agent) endNativeTurn(raw []byte, aborted bool) {
 	content := agent.MessageContent{Original: raw, AgentSessionID: a.currentNativeSessionID(), Completion: completion}
 	uses := a.turnToolUses
 	a.turnToolUses = 0
-	if err := a.sink.PersistTurnEnd(agent.WithToolUseCount(content, uses), agent.SpanInfo{}); err != nil {
+	if err := a.sink.PersistTurnEnd(agent.WithToolUseCount(content, uses), agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Error("Persist Copilot turn end", "agent_id", a.AgentID(), "error", err)
 	}
 	if aborted {
@@ -619,7 +597,7 @@ func (a *Agent) closeOpenNativeTools(target *copilotNativeChild, completion agen
 				AgentSessionID: a.currentNativeSessionID(),
 				Completion:     completion,
 			}, agent.SpanInfo{SpanID: id, SpanType: tool.name, Closing: true, NoSpan: tool.spawns})
-			if err != nil {
+			if agent.OutputFailed(err) {
 				slog.Error("Persist Copilot incomplete tool", "agent_id", a.AgentID(), "tool_call_id", id, "error", err)
 			}
 			retained = agent.OutputRetained(err)
@@ -659,7 +637,7 @@ func (a *Agent) startNativeTool(raw []byte, event copilotEvent) {
 		a.turnToolUses++
 	}
 	content := agent.MessageContent{Original: raw, AgentSessionID: a.currentNativeSessionID()}
-	if err := providerkit.OpenToolSpan(a.sinkFor(child), content, start.ToolCallID, start.ToolName, tool.spawns); err != nil {
+	if err := providerkit.OpenToolSpan(a.sinkFor(child), content, start.ToolCallID, start.ToolName, tool.spawns); agent.OutputFailed(err) {
 		slog.Error("Persist Copilot tool call", "agent_id", a.AgentID(), "tool_call_id", start.ToolCallID, "error", err)
 	}
 }
@@ -691,7 +669,7 @@ func (a *Agent) completeNativeTool(raw []byte, event copilotEvent) {
 	content := agent.MessageContent{Original: raw, AgentSessionID: a.currentNativeSessionID(), Completion: complete.completion()}
 	if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{
 		SpanID: complete.ToolCallID, SpanType: spanType, Closing: true, NoSpan: spawns,
-	}); err != nil {
+	}); agent.OutputFailed(err) {
 		slog.Error("Persist Copilot tool result", "agent_id", a.AgentID(), "tool_call_id", complete.ToolCallID, "error", err)
 	}
 }
@@ -1010,7 +988,7 @@ func (a *Agent) closeStreamedNativeText(target *copilotNativeChild, completion a
 			Original:       raw,
 			AgentSessionID: a.currentNativeSessionID(),
 			Completion:     completion,
-		}, agent.SpanInfo{}); err != nil {
+		}, agent.SpanInfo{}); agent.OutputFailed(err) {
 			slog.Error("Persist Copilot streamed text", "agent_id", a.AgentID(), "error", err)
 		}
 	}
@@ -1066,7 +1044,7 @@ func (a *Agent) persistNativeFrameTo(sink agent.ProviderServices, raw []byte, sp
 			content.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR
 		}
 	}
-	if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span); err != nil {
+	if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span); agent.OutputFailed(err) {
 		slog.Error("Persist Copilot event", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -1196,7 +1174,9 @@ func (a *Agent) refreshSqlTodos() {
 		Original: content, AgentSessionID: a.currentNativeSessionID(),
 	}, agent.SpanInfo{})
 	if err != nil {
-		slog.Error("persist the SQL to-do snapshot for Copilot", "agent_id", a.AgentID(), "error", err)
+		if agent.OutputFailed(err) {
+			slog.Error("persist the SQL to-do snapshot for Copilot", "agent_id", a.AgentID(), "error", err)
+		}
 		if !agent.OutputRetained(err) {
 			return
 		}

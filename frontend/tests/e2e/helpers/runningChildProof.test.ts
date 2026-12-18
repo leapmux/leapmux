@@ -134,7 +134,7 @@ describe('runningNativeChildRules', () => {
   it('matches the final child reply against the actual tool result', () => {
     const child: NativeChildScript = {
       matcher: { user: 'The actual child task.' },
-      tool: readToolCall(AgentProvider.DEEPSEEK_HARNESS, 'native-read', '/project/native.txt'),
+      tool: readToolCall(AgentProvider.ZCODE, 'native-read', '/project/native.txt'),
       finalMatcher: { user: 'NATIVE_CHILD_FILE77' },
     }
     const childRules = runningNativeChildRules({ gate: 'after-native-read', child })
@@ -342,7 +342,7 @@ describe('heldChildFinalRequest', () => {
 
 /** A script context that marks each prompt, as a model script does. */
 const SCRIPT: NativeChildScriptContext = {
-  provider: AgentProvider.LETTA,
+  provider: AgentProvider.QODER,
   prompt: text => `${text}\nSCENARIO_MARK`,
   textStep: text => ({ text: `answer: ${text}` }),
 }
@@ -350,7 +350,7 @@ const SCRIPT: NativeChildScriptContext = {
 describe('nativeChildScriptContext', () => {
   function context(textStep?: NativeScenarioContext['textStep']): NativeScenarioContext {
     return {
-      provider: AgentProvider.DIRAC,
+      provider: AgentProvider.ZCODE,
       // The script context reads only `prompt`. Any other model access fails the test.
       modelScript: Object.assign({} as ModelScript, {
         prompt: (text: string) => `${text}\nMARKED`,
@@ -366,7 +366,7 @@ describe('nativeChildScriptContext', () => {
 
   it('marks a prompt through the model script and keeps the provider', () => {
     const script = nativeChildScriptContext(context())
-    expect(script.provider).toBe(AgentProvider.DIRAC)
+    expect(script.provider).toBe(AgentProvider.ZCODE)
     expect(script.prompt('The task.')).toBe('The task.\nMARKED')
   })
 
@@ -413,17 +413,17 @@ describe('heldChildIdentity', () => {
   it('builds the spawn call of the provider with the marked prompt and a valid gate', () => {
     const child = heldChildIdentity(SCRIPT)
     expect(child.prompt).toBe(`${child.task}\nSCENARIO_MARK`)
-    expect(child.spawn).toEqual(spawnSubagentToolCall(AgentProvider.LETTA, child.spawn.id, { description: child.description, prompt: child.prompt }))
+    expect(child.spawn).toEqual(spawnSubagentToolCall(AgentProvider.QODER, child.spawn.id, { description: child.description, prompt: child.prompt }))
     expect(() => nativeChildRuleId(child.gate, 'a rule')).not.toThrow()
   })
 
   it('uses the task and the spawn fields that the provider supplies', () => {
-    const child = heldChildIdentity({ ...SCRIPT, provider: AgentProvider.DROID }, {
+    const child = heldChildIdentity({ ...SCRIPT, provider: AgentProvider.CLAUDE_CODE }, {
       task: 'The provider task.',
       spawn: { background: true },
     })
     expect(child.task).toBe('The provider task.')
-    expect(child.spawn).toEqual(spawnSubagentToolCall(AgentProvider.DROID, child.spawn.id, { description: child.description, prompt: child.prompt, background: true }))
+    expect(child.spawn).toEqual(spawnSubagentToolCall(AgentProvider.CLAUDE_CODE, child.spawn.id, { description: child.description, prompt: child.prompt, background: true }))
   })
 
   it.each(['', '   '])('refuses an empty task: %j', (task) => {
@@ -516,8 +516,8 @@ describe('profiledChildOptions', () => {
   /** A scenario context that the option builder may read only for the provider, the prompt, and the text step. */
   function context(): ManagedNativeScenarioContext {
     return {
-      provider: AgentProvider.KILO,
-      providerAgent: { provider: AgentProvider.KILO, prefix: 'native-e2e' },
+      provider: AgentProvider.OPENCODE,
+      providerAgent: { provider: AgentProvider.OPENCODE, prefix: 'native-e2e' },
       workspaceId: 'profiled-child',
       modelScript: Object.assign({} as ModelScript, {
         prompt: (text: string) => `${text}\nMARKED`,
@@ -566,7 +566,7 @@ describe('profiledChildOptions', () => {
   })
 
   it('adds the tool turn, the earlier rows, and the row title when the caller and the profile state them', () => {
-    const tool = readToolCall(AgentProvider.KILO, 'native-child-read', '/project/native.txt')
+    const tool = readToolCall(AgentProvider.OPENCODE, 'native-child-read', '/project/native.txt')
     const held = child()
     const options = profiledChildOptions(context(), { childTask: childTaskAtStart, rowTitleHoldsDescription: true }, held, { childTool: tool, allowExistingRows: true })
     expect(options.child).toEqual({

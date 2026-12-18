@@ -77,7 +77,7 @@ func TestProbeProviderOptionCatalog_UsesCustomProbeCatalog(t *testing.T) {
 
 func TestProbeProviderOptionCatalog_StaticCatalogProbeSkipsStart(t *testing.T) {
 	t.Parallel()
-	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_PI
 	startCalled := false
 	reg := agent.Registration{
 		Provider: provider,
@@ -292,9 +292,9 @@ func TestNewRegistry_RejectsStaticCatalogOnlyWithProbeCatalog(t *testing.T) {
 	t.Parallel()
 
 	_, err := agent.NewRegistry(agent.Registration{
-		Provider:          leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP,
+		Provider:          leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
 		Plugin:            agent.ProviderDefaults{},
-		Locator:           agenttest.RetryableLocator("amp", func(context.Context) bool { return true }),
+		Locator:           agenttest.RetryableLocator("pi", func(context.Context) bool { return true }),
 		Start:             func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return nil, nil },
 		StaticCatalogOnly: true,
 		ProbeCatalog: func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {

@@ -16,28 +16,30 @@ func SubagentReportContentID(namespace, key, text string) string {
 	return fmt.Sprintf("%s:%s:%x", namespace, key, sum)
 }
 
-// PersistSubagentReport applies the shared validation and logs a failed durable write.
+// PersistSubagentReport applies the shared validation and logs a failed durable write. It
+// reports whether the report is stored, which a report that the output queue still holds is not
+// yet.
 func PersistSubagentReport(sink agent.SessionServices, write agent.SubagentReportWrite) bool {
 	if sink == nil {
 		return false
 	}
 	stored, err := sink.PersistSubagentReport(write)
-	if err != nil {
+	if agent.OutputFailed(err) {
 		slog.Warn("persist subagent report", "report_id", write.ReportID, "error", err)
-		return false
 	}
-	return stored
+	return err == nil && stored
 }
 
-// PersistChildSubagentReport validates a child route and logs a failed durable write.
+// PersistChildSubagentReport validates a child route and logs a failed durable write. It
+// reports whether the report is stored, which a report that the output queue still holds is not
+// yet.
 func PersistChildSubagentReport(sink agent.SessionServices, write agent.ChildSubagentReportWrite) bool {
 	if sink == nil {
 		return false
 	}
 	stored, err := sink.PersistChildSubagentReport(write)
-	if err != nil {
+	if agent.OutputFailed(err) {
 		slog.Warn("persist child subagent report", "report_id", write.Write.ReportID, "row_key", write.RowKey, "error", err)
-		return false
 	}
-	return stored
+	return err == nil && stored
 }

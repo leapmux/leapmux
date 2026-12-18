@@ -6,9 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deferred } from '~/test-support/async'
 import { fakeLocator, fakeLocatorTree, recordingLocator } from '~/test-support/fakeLocator'
 import { permissionPresetAvailable, permissionPresetsFromProto } from '../../../src/components/chat/providerSettings'
-import { AMP_PERMISSION_MODE } from '../../../src/generated/contracts/amp-protocol'
+import { CLAUDE_MODE } from '../../../src/generated/contracts/claude-protocol'
 import { SESSION_COOKIE_NAME } from '../../../src/generated/contracts/headers'
-import { MIMO_OPTION, MIMO_PERMISSION_POLICY } from '../../../src/generated/contracts/mimo-protocol'
 import { AgentInfoSchema, AgentProvider, AgentStatus, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { solveCaptchaViaUI } from './captcha'
 import { cssAttributeValue } from './cssAttribute'
@@ -283,17 +282,17 @@ function settingsAgent(): AgentInfo {
   return create(AgentInfoSchema, {
     id: 'selected-native-agent',
     workerId: 'resolved-native-worker',
-    agentProvider: AgentProvider.MIMO_CODE,
+    agentProvider: AgentProvider.CLAUDE_CODE,
     status: AgentStatus.ACTIVE,
     optionGroups: [
       {
-        id: MIMO_OPTION.PermissionPolicy,
+        id: 'permissionMode',
         label: 'Permissions',
         mutable: true,
-        currentValue: MIMO_PERMISSION_POLICY.Ask,
+        currentValue: CLAUDE_MODE.Default,
         options: [
-          { id: MIMO_PERMISSION_POLICY.Ask, name: 'Ask' },
-          { id: MIMO_PERMISSION_POLICY.Bypass, name: 'Bypass' },
+          { id: CLAUDE_MODE.Default, name: 'Ask' },
+          { id: CLAUDE_MODE.BypassPermissions, name: 'Bypass' },
         ],
       },
     ],
@@ -503,7 +502,7 @@ describe('chooseSettingsOption', () => {
 
   it('rejects an absent native option before opening a settings menu', async () => {
     const page = pageWithNativeCatalog()
-    await expect(chooseSettingsOption(page, `${MIMO_OPTION.PermissionPolicy}-not-a-native-value`)).rejects.toThrow('The native catalog has no value not-a-native-value for option group permission_policy.')
+    await expect(chooseSettingsOption(page, 'permissionMode-not-a-native-value')).rejects.toThrow('The native catalog has no value not-a-native-value for option group permissionMode.')
   })
 
   it('waits for native startup before validating the actual option catalog', async () => {
@@ -533,25 +532,25 @@ describe('chooseSettingsOption', () => {
 })
 
 describe('applyPermissionPreset', () => {
-  /** An Amp agent in Allow All mode, with the presets that the Worker publishes. */
-  function ampAgent(permissionPresets = [
+  /** A Claude agent in Bypass mode, with the presets that the Worker publishes. */
+  function claudeAgent(permissionPresets = [
     create(PermissionPresetSchema, {
       kind: PermissionPresetKind.BYPASS,
-      options: { permissionMode: AMP_PERMISSION_MODE.AllowAll },
+      options: { permissionMode: CLAUDE_MODE.BypassPermissions },
     }),
   ]): AgentInfo {
     return create(AgentInfoSchema, {
       ...settingsAgent(),
-      agentProvider: AgentProvider.AMP,
+      agentProvider: AgentProvider.CLAUDE_CODE,
       optionGroups: [
         create(AvailableOptionGroupSchema, {
           id: 'permissionMode',
           label: 'Permissions',
           mutable: true,
-          currentValue: AMP_PERMISSION_MODE.AllowAll,
+          currentValue: CLAUDE_MODE.BypassPermissions,
           options: [
-            { id: AMP_PERMISSION_MODE.Ask, name: 'Ask' },
-            { id: AMP_PERMISSION_MODE.AllowAll, name: 'Allow All' },
+            { id: CLAUDE_MODE.Default, name: 'Ask' },
+            { id: CLAUDE_MODE.BypassPermissions, name: 'Allow All' },
           ],
         }),
       ],
@@ -560,7 +559,7 @@ describe('applyPermissionPreset', () => {
   }
 
   it('uses the preset that the Worker publishes for a mutable native Worker catalog', async () => {
-    const agent = ampAgent()
+    const agent = claudeAgent()
     expect(permissionPresetAvailable(permissionPresetsFromProto(agent.permissionPresets).bypass, agent.optionGroups)).toBe(true)
     const page = pageWithNativeCatalog({ agent, presetMenuWitness: true })
     await expect(applyPermissionPreset(page, 'bypass')).rejects.toThrow('The preset menu witness reached the validated native option.')
@@ -568,7 +567,7 @@ describe('applyPermissionPreset', () => {
 
   it('refuses a preset that the Worker does not publish for the agent', async () => {
     const page = pageWithNativeCatalog({
-      agent: ampAgent([]),
+      agent: claudeAgent([]),
       presetMenuWitness: true,
     })
     await expect(applyPermissionPreset(page, 'bypass')).rejects.toThrow('The actual native catalog offers no mutable bypass permission preset.')
@@ -627,10 +626,10 @@ describe('enterMessageText', () => {
 })
 
 describe('waitForNativeSettingsHydrated', () => {
-  function fastAgentCatalog(groups: Parameters<typeof create<typeof AvailableOptionGroupSchema>>[1][]): AgentInfo {
+  function qoderCatalog(groups: Parameters<typeof create<typeof AvailableOptionGroupSchema>>[1][]): AgentInfo {
     return create(AgentInfoSchema, {
       ...settingsAgent(),
-      agentProvider: AgentProvider.FAST_AGENT,
+      agentProvider: AgentProvider.QODER,
       optionGroups: groups.map(group => create(AvailableOptionGroupSchema, group)),
     })
   }
@@ -710,7 +709,7 @@ describe('waitForNativeSettingsHydrated', () => {
 
   it('waits for the live groups of an agent that has no model group', async () => {
     const { page, read } = pageWithSettingsMenu(['permissionMode'])
-    native.agent.mockReset().mockResolvedValue(fastAgentCatalog([agentMode]))
+    native.agent.mockReset().mockResolvedValue(qoderCatalog([agentMode]))
     await expect(waitForNativeSettingsHydrated(page)).resolves.toBeUndefined()
     expect(read).toEqual(['permissionMode'])
     expect(native.agent).toHaveBeenCalledWith({
@@ -720,7 +719,7 @@ describe('waitForNativeSettingsHydrated', () => {
 
   it('requires every live group that the menu can draw, and skips a group with no option', async () => {
     const { page, read } = pageWithSettingsMenu(['model', 'permissionMode'])
-    native.agent.mockReset().mockResolvedValue(fastAgentCatalog([
+    native.agent.mockReset().mockResolvedValue(qoderCatalog([
       {
         id: 'model',
         label: 'Model',
@@ -746,14 +745,14 @@ describe('waitForNativeSettingsHydrated', () => {
   it('fails while the menu still lacks a group of the live catalog', async () => {
     // The read-only model group of a starting agent is not the live catalog of a running one.
     const { page } = pageWithSettingsMenu(['model'])
-    native.agent.mockReset().mockResolvedValue(fastAgentCatalog([agentMode]))
+    native.agent.mockReset().mockResolvedValue(qoderCatalog([agentMode]))
     await expect(waitForNativeSettingsHydrated(page)).rejects.toThrow('the menu offers the permissionMode group')
   })
 
   it('reads the live catalog again in the attempt instead of the first snapshot', async () => {
     const { page, read } = pageWithSettingsMenu(['permissionMode'])
     native.agent.mockReset()
-      .mockResolvedValueOnce(fastAgentCatalog([
+      .mockResolvedValueOnce(qoderCatalog([
         {
           id: 'model',
           label: 'Model',
@@ -764,7 +763,7 @@ describe('waitForNativeSettingsHydrated', () => {
           ],
         },
       ]))
-      .mockResolvedValue(fastAgentCatalog([agentMode]))
+      .mockResolvedValue(qoderCatalog([agentMode]))
     await expect(waitForNativeSettingsHydrated(page)).resolves.toBeUndefined()
     expect(read).toEqual(['permissionMode'])
     expect(native.agent).toHaveBeenCalledTimes(2)
@@ -786,7 +785,7 @@ describe('waitForNativeSettingsHydrated', () => {
     },
   ])('fails for a live catalog with $label, which the menu cannot show', async ({ groups }) => {
     const { page, read } = pageWithSettingsMenu(['model'])
-    native.agent.mockReset().mockResolvedValue(fastAgentCatalog(groups))
+    native.agent.mockReset().mockResolvedValue(qoderCatalog(groups))
     await expect(waitForNativeSettingsHydrated(page)).rejects.toThrow('The live native catalog has no group with an option')
     expect(read).toEqual([])
   })
@@ -794,9 +793,9 @@ describe('waitForNativeSettingsHydrated', () => {
   it('fails when the agent leaves the active state before the menu shows its catalog', async () => {
     const { page, read } = pageWithSettingsMenu(['permissionMode'])
     native.agent.mockReset()
-      .mockResolvedValueOnce(fastAgentCatalog([agentMode]))
+      .mockResolvedValueOnce(qoderCatalog([agentMode]))
       .mockResolvedValue(create(AgentInfoSchema, {
-        ...fastAgentCatalog([agentMode]),
+        ...qoderCatalog([agentMode]),
         status: AgentStatus.INACTIVE,
       }))
     await expect(waitForNativeSettingsHydrated(page)).rejects.toThrow('The native settings agent is not active on its owning Worker (INACTIVE).')
@@ -839,16 +838,6 @@ describe('waitForAgentIdle', () => {
     await waitForAgentIdle(page)
     expect(selectors).toEqual(['[data-testid="thinking-indicator"]:visible'])
     expect(timeouts).toEqual([120_000 - 10_000 - WAIT_REPORT_MARGIN_MS])
-  })
-
-  it('follows a timeout that the test raised, as the Kilo goal specs do', async () => {
-    let timeout = 120_000
-    ends.push(startTestDeadline(1_000_000, () => timeout))
-    timeout = 240_000
-    vi.spyOn(Date, 'now').mockReturnValue(1_010_000)
-    const { page, timeouts } = idlePage()
-    await waitForAgentIdle(page)
-    expect(timeouts).toEqual([240_000 - 10_000 - WAIT_REPORT_MARGIN_MS])
   })
 
   it('waits without a limit when the test has no timeout', async () => {
@@ -1398,10 +1387,13 @@ function plusMenuPage(options: { popover: PlaywrightLocator, groupPopover?: Play
 }
 
 describe('offeredSettingsOptions', () => {
-  function menuWith(testIds: string[]) {
+  function menuWith(testIds: string[], hiddenNotes: Record<string, string> = {}) {
     const log: string[] = []
     const rowSelectors: string[] = []
     const groupPopover = opaqueHandle<PlaywrightLocator>({
+      getByTestId: testId => opaqueHandle<PlaywrightLocator>({
+        allTextContents: async () => Object.entries(hiddenNotes).filter(([id]) => id === testId).map(([, text]) => text),
+      }),
       locator: (selector: string) => {
         rowSelectors.push(selector)
         return opaqueHandle<PlaywrightLocator>({
@@ -1427,6 +1419,12 @@ describe('offeredSettingsOptions', () => {
 
   it('returns an empty list for a menu without an option row', async () => {
     expect(await offeredSettingsOptions(menuWith([]).page, 'effort')).toEqual([])
+  })
+
+  it('fails for a menu that hides a part of its options, after it closes the menus', async () => {
+    const { page, log } = menuWith(['model-first'], { 'model-more': '2 more options are not shown. Type to filter the list.' })
+    await expect(offeredSettingsOptions(page, 'model')).rejects.toThrow('The model settings menu does not draw every option: 2 more options are not shown.')
+    expect(log.at(-2)).toBe('close-menus')
   })
 
   it.each(['effort-high', 'permissionMode-', ''])('fails for an option row whose test ID is not "<groupId>-<value>": %j', async (testId) => {
@@ -1897,7 +1895,7 @@ describe('workspace row menu', () => {
     ])
   })
 
-  it('archives through the menu item and the dialog button, and waits for the archived section', async () => {
+  it('archives through the menu item and the dialog button, and waits for the workspace in the archived section', async () => {
     const { root, log } = fakeTree((expression, path) => expression !== 'isVisible' || !path.includes('role=menuitem'))
     await archiveWorkspaceViaUI(root, 'ws-1')
     expect(log.filter(entry => !entry.startsWith('hover'))).toEqual([
@@ -1906,7 +1904,7 @@ describe('workspace row menu', () => {
       `click ${row} >> role=menuitem[name=Archive exact]`,
       'click page >> role=dialog[name=Archive workspace] >> role=button[name=Archive exact]',
       'to.be.hidden page >> role=dialog[name=Archive workspace]',
-      'to.be.visible page >> [data-testid="section-header-workspaces_archived"]:visible.first',
+      'to.be.visible page >> [data-testid="section-header-workspaces_archived"]:visible.first >> testid=workspace-item-ws-1',
     ])
   })
 

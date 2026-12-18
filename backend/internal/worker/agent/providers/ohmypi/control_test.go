@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -151,6 +153,65 @@ func TestAnApprovalDoesNotPointAtASubagentsCall(t *testing.T) {
 	controls := r.sink.PublishedControls()
 	require.Len(t, controls, 1)
 	assert.Zero(t, controls[0].SourceSeq)
+}
+
+// noticeSink is a sink whose store answers each notice with err.
+type noticeSink struct {
+	*agenttest.ControlSink
+	err error
+}
+
+func (s noticeSink) PersistNotification(leapmuxv1.MessageSource, agent.MessageContent) (bool, error) {
+	return false, s.err
+}
+
+// errorMessages collects the message of each ERROR record that slog writes.
+type errorMessages struct {
+	mu       sync.Mutex
+	messages []string
+}
+
+func (h *errorMessages) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *errorMessages) Handle(_ context.Context, record slog.Record) error {
+	if record.Level >= slog.LevelError {
+		h.mu.Lock()
+		h.messages = append(h.messages, record.Message)
+		h.mu.Unlock()
+	}
+	return nil
+}
+
+func (h *errorMessages) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *errorMessages) WithGroup(string) slog.Handler      { return h }
+
+func (h *errorMessages) contains(message string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Contains(h.messages, message)
+}
+
+// A notice that the output queue retains is stored later, so it logs no
+// ERROR. A notice that the store refuses logs one. The test replaces the
+// default logger, so it does not run in parallel.
+func TestARetainedNoticeLogsNoError(t *testing.T) {
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	for name, tc := range map[string]struct {
+		err    error
+		logged bool
+	}{
+		"a notice that the queue retains": {&agent.PendingOutputError{Err: agent.ErrOutputInFlight}, false},
+		"a notice that a flush owns":      {agent.ErrOutputInFlight, false},
+		"a notice that the store refuses": {errors.New("the store is gone"), true},
+	} {
+		handler := &errorMessages{}
+		slog.SetDefault(slog.New(handler))
+		r := newRig(t)
+		r.agent.sink = agent.NewProviderServices(noticeSink{ControlSink: r.sink, err: tc.err})
+		r.emit(`{"type":"extension_ui_request","id":"n1","method":"notify","message":"Saved."}`)
+		assert.Equal(t, tc.logged, handler.contains("omp persist extension notification"), name)
+	}
 }
 
 func TestAnExtensionDialogIsPublishedAsItIs(t *testing.T) {

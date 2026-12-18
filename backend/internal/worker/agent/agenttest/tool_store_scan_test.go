@@ -28,35 +28,35 @@ func parseGuardFixture(t *testing.T, src string) *ast.File {
 // rule carries its own finder rather than reuse that one.
 //
 // The package-level answer matters for the opposite reason: a
-// `var store = cursorToolStore{}` holds its handle for the whole test binary, and no
+// `var store = sampleToolStore{}` holds its handle for the whole test binary, and no
 // cleanup in any test can reach it.
 func TestEnclosingFuncNameSpansTheSignatureAndReportsThePackageLevel(t *testing.T) {
 	t.Parallel()
 
 	file := parseGuardFixture(t, `package p
 
-var packageStore = cursorToolStore{}
+var packageStore = sampleToolStore{}
 
-func newCursorToolStoreForTest(t *testing.T) *cursorToolStore {
-	return &cursorToolStore{}
+func newSampleToolStoreForTest(t *testing.T) *sampleToolStore {
+	return &sampleToolStore{}
 }
 `)
 	var owners []string
 	ast.Inspect(file, func(node ast.Node) bool {
-		if ident, isIdent := node.(*ast.Ident); isIdent && ident.Name == "cursorToolStore" {
+		if ident, isIdent := node.(*ast.Ident); isIdent && ident.Name == "sampleToolStore" {
 			owners = append(owners, enclosingFuncName(file, ident.Pos()))
 		}
 		return true
 	})
 
-	assert.Equal(t, []string{"", "newCursorToolStoreForTest", "newCursorToolStoreForTest"}, owners,
+	assert.Equal(t, []string{"", "newSampleToolStoreForTest", "newSampleToolStoreForTest"}, owners,
 		"the package-level mention belongs to no function, and the return type and the body both belong to the helper")
 }
 
 // callsAny must see a call inside a nested closure, and must pass over a call through
 // a selector.
 //
-// Both shapes are at the real call sites. Cursor's transcript tests build a transcript
+// Both shapes are at the real call sites. A provider's transcript tests can build a transcript
 // inside a t.Run closure, so a scan that read the top level of a body alone would pass
 // over every one of them and report green. A selector cannot reach an unexported
 // package function at all, so counting one would bless a test that calls something

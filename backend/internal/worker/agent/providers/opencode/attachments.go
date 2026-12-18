@@ -1,8 +1,6 @@
 package opencode
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,101 +12,37 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-// prepareAudioPrompt checks the model of the explicit target session against
-// the same daemon's catalog. Google preserves embedded audio bytes; other
-// native adapters can refuse the file or replace it with a text placeholder.
-func (b *FamilyBase) prepareAudioPrompt(sessionID string, attachments []agent.ClassifiedAttachment, _ []map[string]any) error {
-	hasAudio, err := providerkit.ValidateAudioAttachments(attachments, (FamilyProvider{}).ValidateAttachment)
-	if err != nil {
-		return err
-	}
-	if !hasAudio {
-		return nil
-	}
-	modelID := ""
-	if b.IsCurrentSession(sessionID) {
-		modelID = b.CurrentModel()
-	} else {
-		b.childSessionsMu.Lock()
-		for _, child := range b.childSessions {
-			if child.id == sessionID && child.loaded {
-				modelID = child.settings.ModelID
-				break
-			}
-		}
-		b.childSessionsMu.Unlock()
-	}
-	if modelID == "" {
-		return fmt.Errorf("cannot verify audio input because the target session has no confirmed model")
-	}
-	ctx, cancel := context.WithTimeout(b.Context(), b.APITimeout())
-	defer cancel()
-	raw, err := b.Daemon().Get(ctx, "/provider")
-	if err != nil {
-		return fmt.Errorf("check %s audio model: %w", b.ProviderName(), err)
-	}
-	return validateFamilyAudioModel(raw, modelID)
-}
-
-func validateFamilyAudioModel(raw []byte, selectedModel string) error {
-	providerID, modelID, qualified := strings.Cut(selectedModel, "/")
-	if !qualified || providerID == "" || modelID == "" {
-		return fmt.Errorf("cannot verify audio input for model %q", selectedModel)
-	}
-	var catalog struct {
-		All []struct {
-			ID     string `json:"id"`
-			Models map[string]struct {
-				ID         string `json:"id"`
-				ProviderID string `json:"providerID"`
-				API        struct {
-					NPM string `json:"npm"`
-				} `json:"api"`
-				Capabilities struct {
-					Input struct {
-						Audio bool `json:"audio"`
-					} `json:"input"`
-				} `json:"capabilities"`
-			} `json:"models"`
-		} `json:"all"`
-	}
-	if err := json.Unmarshal(raw, &catalog); err != nil {
-		return fmt.Errorf("read the native audio model catalog: %w", err)
-	}
-	providers, models := 0, 0
-	audio, google := false, false
-	for _, provider := range catalog.All {
-		if provider.ID != providerID {
-			continue
-		}
-		providers++
-		model, ok := provider.Models[modelID]
-		if !ok || model.ID != modelID || model.ProviderID != providerID {
-			continue
-		}
-		models++
-		audio = model.Capabilities.Input.Audio
-		google = model.API.NPM == "@ai-sdk/google"
-	}
-	if providers != 1 || models != 1 {
-		return fmt.Errorf("cannot verify audio input for model %q from the native catalog", selectedModel)
-	}
-	if !audio || !google {
-		return fmt.Errorf("the selected model %q does not accept audio attachments through this agent; choose a Google model with audio input", selectedModel)
-	}
-	return nil
-}
-
 func validateOpenCodeAttachment(attachment agent.ClassifiedAttachment) error {
 	if attachment.Kind == contracts.AttachmentMediaKindAudio {
-		// OpenCode's attachmentContent discards audio before model input, including for models that advertise audio.
-		// See packages/core/src/session/runner/to-llm-message.ts in the native source.
-		return fmt.Errorf("OpenCode does not support audio attachments: %q", attachment.Filename)
+		// OpenCode 2.5.1 reads the media type of a file from its bytes (packages/core/src/session/prompt.ts), and its
+		// session converter sends only the types of Mime.audioVideo to a model as media
+		// (packages/core/src/session/runner/to-llm-message.ts). The subset leaves out the formats that OpenCode can
+		// read as video. buildOpenCodePrompt also requires the selected model to list audio input.
+		return providerkit.ValidateAudioAttachment(attachment, "the OpenCode audio attachment", contracts.OpenCodeNativeAudioMIMEMembers)
 	}
-	if attachment.Kind == contracts.AttachmentMediaKindBinary {
+	if attachment.Kind == contracts.AttachmentMediaKindBinary && !isOpenCodeVideo(attachment) {
+		// The session converter leaves any other binary file out of the model request.
 		return fmt.Errorf("OpenCode does not support this binary attachment: %s", attachment.Filename)
 	}
 	return (agent.ProviderDefaults{}).ValidateAttachment(attachment)
+}
+
+// isOpenCodeVideo reports whether a binary attachment is a video that OpenCode
+// 2.5.1 sends to a model as video: a type of Mime.audioVideo
+// (packages/core/src/mime.ts). Its model must list video input.
+func isOpenCodeVideo(attachment agent.ClassifiedAttachment) bool {
+	return attachment.Kind == contracts.AttachmentMediaKindBinary &&
+		slices.Contains(contracts.OpenCodeNativeVideoMIMEMembers, attachment.MIMEType)
+}
+
+// openCodeInputModality is the catalog input that a model must list to take
+// the attachment. LeapMux reads a video as a binary file, and the catalog
+// calls its input video.
+func openCodeInputModality(attachment agent.ClassifiedAttachment) string {
+	if isOpenCodeVideo(attachment) {
+		return "video"
+	}
+	return string(attachment.Kind)
 }
 
 // buildOpenCodePrompt validates the complete input before it encodes media.
@@ -136,8 +70,10 @@ func buildOpenCodePrompt(content string, attachments []*leapmuxv1.Attachment, mo
 		if model == nil {
 			return openCodePrompt{}, fmt.Errorf("cannot verify attachment %q because the selected OpenCode model is unknown", attachment.Filename)
 		}
-		if !slices.Contains(model.Capabilities.Input, string(attachment.Kind)) {
-			return openCodePrompt{}, fmt.Errorf("OpenCode model %q does not accept %s attachments", model.Name, attachment.Kind)
+		modality := openCodeInputModality(attachment)
+		if !slices.Contains(model.Capabilities.Input, modality) {
+			return openCodePrompt{}, fmt.Errorf("OpenCode model %q does not accept %s attachments; choose a model that accepts %s input",
+				model.Name, modality, modality)
 		}
 	}
 	var blocks []string

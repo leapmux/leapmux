@@ -44,9 +44,6 @@ const (
 	streamingBehaviorFollowUp = "followUp"
 )
 
-// askOtherOption opens an input dialog for a radio or checkbox group's custom answer.
-const askOtherOption = "Other (type your own)"
-
 // omp's subagent lifecycle statuses, from the `status` field of a
 // subagent_lifecycle frame.
 const (
@@ -84,7 +81,3 @@ const contentBlockImage = "image"
 // contentBlockThinking is the `type` of a thinking content block in an assistant
 // message. Its text is in the block's `thinking` field.
 const contentBlockThinking = "thinking"
-
-// contentBlockToolCall is the `type` of a tool-call content block in an assistant
-// message.
-const contentBlockToolCall = "toolCall"

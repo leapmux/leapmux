@@ -127,7 +127,7 @@ func (b *GenerationBuffer) prepareAndFlush(pending []*generationPreparation, pre
 	}
 	if err != nil {
 		// Snapshot creation succeeded, so the queue owns the writes despite this storage failure.
-		return &agent.PendingOutputError{Err: err}
+		return agent.RetainedOutputError(err)
 	}
 	return nil
 }

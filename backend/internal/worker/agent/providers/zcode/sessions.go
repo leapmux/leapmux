@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/opencode/opencodestore"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
 )
 
 // The native preparation command resolves the app-server's shared database.
@@ -137,5 +137,22 @@ func zcodeStoredSessions(ctx context.Context, q agent.StoredSessionQuery, query 
 	if err != nil {
 		return nil, err
 	}
-	return opencodestore.ListSessions(ctx, path, q)
+	return queryZCodeSessions(ctx, path, q)
 }
+
+func queryZCodeSessions(ctx context.Context, path string, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
+	return sessionstore.Query(ctx, path, zcodeSessionsQuery, q, sessionstore.ScanEpochMillisSession)
+}
+
+// Exclude subagents and archived sessions. ZCode uses both NULL and zero
+// for an absent update time, so both fall back to the creation time.
+const zcodeSessionsQuery = `
+SELECT id,
+       COALESCE(title, ''),
+       COALESCE(NULLIF(time_updated, 0), NULLIF(time_created, 0), 0)
+FROM session
+WHERE directory = ?
+  AND parent_id IS NULL
+  AND time_archived IS NULL
+ORDER BY 3 DESC
+LIMIT ?`

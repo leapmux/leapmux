@@ -338,6 +338,25 @@ func (m *Manager) StartAgentWith(ctx context.Context, opts Options, sink Provide
 	return m.startAgentWith(ctx, opts, sink, start, false)
 }
 
+// forkHeldSession asks each running agent that can fork a session of its own
+// whether it holds sessionID, and returns the answer of the one that does.
+func (m *Manager) forkHeldSession(ctx context.Context, sessionID string) (forkedID string, held bool, err error) {
+	m.mu.RLock()
+	forkers := make([]SessionForker, 0, len(m.agents))
+	for _, registration := range m.agents {
+		if forker, ok := registration.provider.(SessionForker); ok {
+			forkers = append(forkers, forker)
+		}
+	}
+	m.mu.RUnlock()
+	for _, forker := range forkers {
+		if forkedID, held, err = forker.ForkHeldSession(ctx, sessionID); held {
+			return forkedID, true, err
+		}
+	}
+	return "", false, nil
+}
+
 // retainFailedStartBackgroundTasks ends only output accepted by an invoked failed attempt.
 // It does not run registered-process cleanup or enter lifecycle APIs from publication.
 func retainFailedStartBackgroundTasks(agentID string, output OutputEffectServices) {
@@ -354,7 +373,7 @@ func retainFailedStartBackgroundTasks(agentID string, output OutputEffectService
 		return
 	}
 	queue.Append(OutputWrite{Label: "finalize the failed startup registry", Run: operation})
-	if err := queue.Flush(); err != nil && !errors.Is(err, ErrOutputInFlight) {
+	if err := queue.Flush(); OutputFailed(err) {
 		slog.Warn("retain background tasks after startup failure", "agent_id", agentID, "error", err)
 	}
 }
@@ -386,6 +405,9 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		opts.AgentDirs = m.agentDirs
 	}
 	m.mu.Unlock()
+	if opts.ForkHeldSession == nil {
+		opts.ForkHeldSession = m.forkHeldSession
+	}
 
 	// Every agent start passes here, so this is where the LeapMux directory
 	// of the working directory leaves `git status` (FinalizeAgentEnv gives
@@ -650,8 +672,7 @@ func (m *Manager) InputProcessRecoveryState(agentID string) (required bool, inst
 // Every route that reaches a provider process calls this, because the provider
 // alone knows which channel its command parser reads. A route that skipped it
 // would leave the CLI holding a goal the card never shows, for the life of the
-// session. Kilo needs no observer: it reports its goal through its daemon's
-// native session metadata, so the card follows that report instead.
+// session.
 func observeGoalCommand(p Agent, delivery GoalCommandDelivery, content string) {
 	if commander, ok := p.(GoalTextCommander); ok {
 		commander.ObserveGoalCommand(delivery, content)
@@ -676,9 +697,8 @@ func (m *Manager) CompactContext(agentID string) error {
 // SteerInput interrupts the active turn with more text.
 //
 // A queued goal command is an ordinary user message, so the user can steer it.
-// The provider decides whether its steer channel reaches its command parser --
-// Claude Code steers by writing the same user message, and Goose steers through
-// a separate ACP method that LeapMux did not verify.
+// The provider decides whether its steer channel reaches its command parser.
+// Claude Code steers by writing the same user message.
 //
 // It refuses a request that states no queue item before any provider reads it.
 func (m *Manager) SteerInput(agentID string, request SteerRequest) (NativeInputReceipt, error) {

@@ -240,7 +240,7 @@ func TestTerminalOutput_PrivateEventsReceivesBellWithoutWatchEvents(t *testing.T
 
 	require.True(t, svc.Terminals.AppendOutput(terminalID, []byte("hello\x07")))
 
-	assert.False(t, svc.Watchers.terminals.hasWatcher(terminalID),
+	assert.False(t, svc.Watchers.terminals.hasEntity(terminalID),
 		"background signal subscribers do not attach a WatchEvents content watcher")
 	assert.Equal(t, 1, countTerminalBells(t, svc, rec, terminalID),
 		"PrivateEvents subscribers must still receive TerminalBell without WatchEvents")

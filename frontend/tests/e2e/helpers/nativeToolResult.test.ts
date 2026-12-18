@@ -363,103 +363,23 @@ describe('nativeToolResult', () => {
       ],
     }), 'color')).toThrow('has no content')
   })
-
-  // Kiro's service carries the results of a turn in the context of its current user input.
-  const kiroRequest = (toolResults: unknown, history: unknown[] = []) => request('aws-event-stream', {
-    conversationState: {
-      history,
-      currentMessage: {
-        userInputMessage: {
-          content: 'REQUEST_ONLY',
-          userInputMessageContext: { toolResults },
-        },
-      },
-    },
-  })
-
-  it('reads only the current Kiro service result', () => {
-    const content = [
-      { text: 'ACTUAL_RESULT' },
-    ]
-    const record = kiroRequest([
-      {
-        toolUseId: 'other',
-        content: [
-          { text: 'OTHER_RESULT' },
-        ],
-      },
-      { toolUseId: 'color', content, status: 'success' },
-    ], [
-      {
-        userInputMessage: {
-          content: '',
-          userInputMessageContext: {
-            toolResults: [
-              {
-                toolUseId: 'color',
-                content: [
-                  { text: 'HISTORY_RESULT' },
-                ],
-              },
-            ],
-          },
-        },
-      },
-    ])
-    expect(nativeToolResultContent(record, 'color')).toBe(content)
-    expect(nativeToolResult(record, 'color')).toBe(JSON.stringify(content))
-  })
-
-  it.each([
-    {
-      label: 'no current input',
-      record: request('aws-event-stream', {}),
-      count: 0,
-    },
-    {
-      label: 'no result list',
-      record: kiroRequest(undefined),
-      count: 0,
-    },
-    {
-      label: 'another call',
-      record: kiroRequest([
-        { toolUseId: 'other', content: [] },
-      ]),
-      count: 0,
-    },
-    {
-      label: 'a duplicate call',
-      record: kiroRequest([
-        { toolUseId: 'color', content: [] },
-        { toolUseId: 'color', content: [] },
-      ]),
-      count: 2,
-    },
-  ])('rejects a Kiro service request with $label', ({ record, count }) => {
-    expect(() => nativeToolResult(record, 'color')).toThrow(`contains ${count} results for color`)
-  })
 })
 
 describe('nativeToolResultEntry', () => {
   it('returns the whole entry, so a reader can read a field beside the content', () => {
     const entry = {
-      toolUseId: 'color',
-      content: [
-        { text: 'Red' },
-      ],
-      status: 'error',
+      type: 'tool_result',
+      tool_use_id: 'color',
+      content: 'Red',
+      is_error: true,
     }
-    const record = request('aws-event-stream', {
-      conversationState: {
-        currentMessage: {
-          userInputMessage: {
-            userInputMessageContext: {
-              toolResults: [entry],
-            },
-          },
+    const record = request('anthropic-messages', {
+      messages: [
+        {
+          role: 'user',
+          content: [entry],
         },
-      },
+      ],
     })
     expect(nativeToolResultEntry(record, 'color')).toBe(entry)
   })
@@ -571,27 +491,6 @@ describe('nativeToolCallArguments', () => {
             ],
           },
         ],
-      },
-    },
-    {
-      protocol: 'aws-event-stream' as const,
-      body: {
-        conversationState: {
-          history: [
-            {
-              assistantResponseMessage: {
-                content: '',
-                toolUses: [
-                  {
-                    toolUseId: 'call-1',
-                    name: 'Agent',
-                    input: { prompt: 'Go.', count: 0 },
-                  },
-                ],
-              },
-            },
-          ],
-        },
       },
     },
   ])('reads the call, its name, and its decoded arguments for $protocol', ({ protocol, body }) => {

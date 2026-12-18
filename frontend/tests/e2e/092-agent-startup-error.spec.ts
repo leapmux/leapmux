@@ -11,7 +11,7 @@ import { withTestWorkspace } from './helpers/workspace'
 const startupErrorTest = test.extend<{ failingWorker: TimingWorker }>({
   failingWorker: async ({ leapmuxServer }, use) => withTimingWorker(leapmuxServer, {
     dataDirPrefix: 'leapmux-startup-err',
-    env: { SHELL: '/usr/bin/false', LEAPMUX_WORKER_AGENT_STARTUP_TIMEOUT_SECONDS: '5' },
+    env: { LEAPMUX_DEFAULT_SHELL: '/usr/bin/false', LEAPMUX_WORKER_AGENT_STARTUP_TIMEOUT_SECONDS: '5' },
   }, use),
 })
 

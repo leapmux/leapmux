@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
@@ -196,11 +195,10 @@ func TestRunCLIStripsTheStripEnvKeys(t *testing.T) {
 // the environment after that scrub. t.Setenv keeps the test serial.
 func TestRunCLIRunsWithTheScrubbedEnvironment(t *testing.T) {
 	t.Setenv("GROK_SESSION_ID", "the-parent-session")
-	t.Setenv(contracts.EnvAgentHelper, "/elsewhere/helper.json")
 	t.Setenv(repopaths.DirVariable, "/parent/.leapmux")
 	var hookSaw []string
 	output, err := RunCLI(context.Background(), CLIRun{
-		Locator: fakeProgram(t, `printf '%s|%s|%s|%s\n' "${GROK_SESSION_ID-unset}" "${`+contracts.EnvAgentHelper+`-unset}" "${`+repopaths.DirVariable+`-unset}" "$LEAPMUX_WORKER"`),
+		Locator: fakeProgram(t, `printf '%s|%s|%s\n' "${GROK_SESSION_ID-unset}" "${`+repopaths.DirVariable+`-unset}" "$LEAPMUX_WORKER"`),
 		Label:   "Tool",
 		Shell:   "/bin/sh",
 		Env: func(env []string) []string {
@@ -211,9 +209,8 @@ func TestRunCLIRunsWithTheScrubbedEnvironment(t *testing.T) {
 		MaxOutput: 1 << 10,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "unset|unset|unset|1\n", string(output))
+	assert.Equal(t, "unset|unset|1\n", string(output))
 	assert.False(t, envutil.HasKey(hookSaw, "GROK_SESSION_ID"), "the hook sees the scrubbed environment")
-	assert.False(t, envutil.HasKey(hookSaw, contracts.EnvAgentHelper))
 	assert.False(t, envutil.HasKey(hookSaw, repopaths.DirVariable))
 }
 

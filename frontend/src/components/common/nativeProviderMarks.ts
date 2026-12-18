@@ -3,7 +3,8 @@ import { sniffImageDimensionsFromBase64 } from '~/lib/imageDimensions'
 import antigravityCli from '../../../../icons/agents/antigravity-cli.svg?raw'
 import commandCode from '../../../../icons/agents/command-code.svg?raw'
 import deepseekHarness from '../../../../icons/agents/deepseek-harness.svg?raw'
-import geminiCli from '../../../../icons/agents/gemini-cli.svg?raw'
+import devin from '../../../../icons/agents/devin.svg?raw'
+import hermes from '../../../../icons/agents/hermes.svg?raw'
 import museCode from '../../../../icons/agents/muse-code.svg?raw'
 
 export interface NativeProviderMark {
@@ -267,7 +268,12 @@ export function readNativeProviderMark(source: string): NativeProviderMark {
 export const NATIVE_PROVIDER_MARKS = {
   antigravityCli: readNativeProviderMark(antigravityCli),
   commandCode: readNativeProviderMark(commandCode),
+  devin: readNativeProviderMark(devin),
+  // The file states one dark fill for the README. In the app the mark follows the theme.
   deepseekHarness: readNativeProviderMark(deepseekHarness),
-  geminiCli: readNativeProviderMark(geminiCli),
+  hermes: {
+    ...readNativeProviderMark(hermes),
+    fill: 'currentColor',
+  },
   museCode: readNativeProviderMark(museCode),
 } satisfies Record<string, NativeProviderMark>

@@ -105,9 +105,7 @@ function renderButtonNoDir() {
 /**
  * Every application row's label, in render order.
  *
- * Reads the label SPAN that `DropdownMenuCheckableItem` marks with its own
- * `-label` test id, not the row's text: a brand mark carries a `<title>`, so
- * the row's textContent reads "CursorCursor".
+ * Read the label alone because an SVG title can repeat the application name.
  */
 function appLabels(container: HTMLElement): string[] {
   return Array.from(
@@ -263,19 +261,17 @@ describe('open in app button', () => {
     expect(openInExternalAppMock).not.toHaveBeenCalled()
   })
 
-  // The file manager is a different kind of target from an editor, so it keeps
-  // its own group ahead of them rather than sorting in among them by name --
-  // "Finder" would otherwise file between "Cursor" and "Visual Studio Code".
+  // Alphabetical order alone would put Finder between CLion and Grok Build.
   it('lists the file manager first, ahead of the editors', async () => {
     listAppsMock.mockResolvedValue([
-      editorApp('vscode', 'Visual Studio Code'),
+      editorApp('grok-build', 'Grok Build'),
       fileManagerApp('Finder'),
-      editorApp('cursor', 'Cursor'),
+      editorApp('clion', 'CLion'),
     ])
     const { container } = renderButton()
     await screen.findByTestId('open-in-app-item-file-manager')
     const labels = appLabels(container)
-    expect(labels).toEqual(['Finder', 'Cursor', 'Visual Studio Code'])
+    expect(labels).toEqual(['Finder', 'CLion', 'Grok Build'])
   })
 
   it('can remember the file manager, and names it on the face', async () => {

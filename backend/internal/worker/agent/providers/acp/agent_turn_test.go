@@ -1,13 +1,10 @@
 package acp
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -103,33 +100,6 @@ func TestAgentTurn_DoesNotInheritOutputBufferedBeforeItStarted(t *testing.T) {
 	}
 }
 
-// A follow-up prompt keeps the turn state active, but the turn before it
-// drained its output at its end. A chunk that arrives after that drain and
-// before the follow-up prompt belongs to neither turn, so it is a segment of
-// its own.
-func TestAgentTurn_AFollowUpPromptDoesNotInheritOutputAfterTheDrain(t *testing.T) {
-	t.Parallel()
-	out := &agenttest.Stdin{}
-	b, sink := newACPTurnBase(t, out)
-	require.NoError(t, agenttest.SendInput(b, "first", nil))
-	b.HandleOutput(acptest.Chunk("session-1", "agent_message_chunk", "FIRST"))
-	b.HandleJSONRPCResponseForTest(promptResponse(1))
-	testutil.RequireEventually(t, func() bool { return !b.PromptActive() })
-	// endTurn keeps the turn state active when it sends a follow-up prompt.
-	b.Mu.Lock()
-	b.promptActive = true
-	b.Mu.Unlock()
-
-	b.HandleOutput(acptest.Chunk("session-1", "agent_message_chunk", "TRAIL"))
-	require.NoError(t, b.continueWithPrompt("session-1", "also check the tests", nil))
-	b.HandleOutput(acptest.Chunk("session-1", "agent_message_chunk", "NEXT"))
-	b.HandleJSONRPCResponseForTest(promptResponse(2))
-	testutil.RequireEventually(t, func() bool { return !b.PromptActive() })
-
-	assert.Equal(t, []string{"text:FIRST", "text:TRAIL", "text:NEXT"}, assembledTexts(t, sink.Messages()))
-	assert.Len(t, turnEndContents(sink), 2, "each prompt writes its divider")
-}
-
 // turnEndContents returns the content of each turn-end row, in order.
 func turnEndContents(sink *agenttest.Sink) []string {
 	var ends []string
@@ -193,27 +163,6 @@ func TestAgentTurn_AQueuedTurnThatEndsFirstEndsAfterThePrompt(t *testing.T) {
 	assert.JSONEq(t, `{"stopReason":"end_turn"}`, ends[0])
 	assert.JSONEq(t, agentTurnEndFrame, ends[1])
 	assert.Equal(t, []bool{true, false}, sink.TurnActives())
-}
-
-func TestAgentTurn_AQueuedTurnDefersTheFollowUpPrompt(t *testing.T) {
-	t.Parallel()
-	out := &agenttest.Stdin{}
-	b, sink := newACPTurnBase(t, out)
-	follow := &followUpBase{pending: []string{"also check the tests"}}
-	b.hooks.FollowUpPrompt = follow.take
-	require.NoError(t, agenttest.SendInput(b, "hi", nil))
-	require.True(t, b.BeginAgentTurn())
-
-	b.HandleJSONRPCResponseForTest(promptResponse(1))
-	testutil.RequireEventually(t, func() bool { return b.AgentTurnActive() })
-	// A prompt now would cut the agent's own turn short, so the input waits.
-	assert.Equal(t, 1, strings.Count(out.String(), `"method":"session/prompt"`))
-
-	b.EndAgentTurn(json.RawMessage(agentTurnEndFrame))
-	testutil.RequireEventually(t, func() bool { return strings.Count(out.String(), `"method":"session/prompt"`) == 2 })
-	assert.Contains(t, out.String(), "also check the tests")
-	assert.True(t, b.PromptActive())
-	assert.Equal(t, []bool{true}, sink.TurnActives(), "the turns follow one another with no idle state")
 }
 
 func TestAgentTurn_AFailedPromptHandsOverToTheQueuedTurn(t *testing.T) {
@@ -402,122 +351,6 @@ func TestAgentTurn_StopEndsTheAgentTurn(t *testing.T) {
 	assert.True(t, b.BeginAgentTurn(), "a later agent turn can begin")
 }
 
-// followUpBase is a turn base whose provider holds input for the next prompt.
-type followUpBase struct {
-	mu          sync.Mutex
-	pending     []string
-	attachments []*leapmuxv1.Attachment
-	stoppedAt   []bool
-}
-
-func (f *followUpBase) take(_ string, stopped bool) (string, []*leapmuxv1.Attachment, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.stoppedAt = append(f.stoppedAt, stopped)
-	if len(f.pending) == 0 || stopped {
-		return "", nil, false
-	}
-	content := strings.Join(f.pending, "\n")
-	attachments := f.attachments
-	f.pending, f.attachments = nil, nil
-	return content, attachments, true
-}
-
-func TestFollowUpPrompt_LeftoverInputStartsTheNextPromptWithoutAnIdleGap(t *testing.T) {
-	t.Parallel()
-	out := &agenttest.Stdin{}
-	b, sink := newACPTurnBase(t, out)
-	follow := &followUpBase{
-		pending:     []string{"also check the tests"},
-		attachments: []*leapmuxv1.Attachment{{Filename: "notes.txt", MimeType: "text/plain", Data: []byte("see line 4")}},
-	}
-	b.hooks.FollowUpPrompt = follow.take
-
-	require.NoError(t, agenttest.SendInput(b, "hi", nil))
-	b.HandleJSONRPCResponseForTest(providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"end_turn"}}`)))
-
-	testutil.RequireEventually(t, func() bool { return strings.Count(out.String(), `"method":"session/prompt"`) == 2 })
-	assert.Contains(t, out.String(), `also check the tests`)
-	assert.Contains(t, out.String(), `see line 4`, "the attachment of the leftover input reaches the next prompt")
-	assert.True(t, b.PromptActive())
-	assert.Equal(t, []bool{true}, sink.TurnActives(), "no idle state is published between the two prompts")
-
-	b.HandleJSONRPCResponseForTest(providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}`)))
-	testutil.RequireEventually(t, func() bool { return len(sink.TurnActives()) == 2 })
-	assert.Equal(t, []bool{true, false}, sink.TurnActives())
-	follow.mu.Lock()
-	defer follow.mu.Unlock()
-	assert.Equal(t, []bool{false, false}, follow.stoppedAt)
-}
-
-func TestFollowUpPrompt_AStoppedTurnStartsNoPrompt(t *testing.T) {
-	t.Parallel()
-	out := &agenttest.Stdin{}
-	b, sink := newACPTurnBase(t, out)
-	follow := &followUpBase{pending: []string{"kept"}}
-	b.hooks.FollowUpPrompt = follow.take
-
-	require.NoError(t, agenttest.SendInput(b, "hi", nil))
-	b.noteACPInterruptRequested()
-	b.HandleJSONRPCResponseForTest(providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","id":1,"result":{"stopReason":"cancelled"}}`)))
-
-	testutil.RequireEventually(t, func() bool { return len(sink.TurnActives()) == 2 })
-	assert.Equal(t, 1, strings.Count(out.String(), `"method":"session/prompt"`))
-	follow.mu.Lock()
-	defer follow.mu.Unlock()
-	assert.Equal(t, []bool{true}, follow.stoppedAt, "the provider learns the turn was stopped, and decides what becomes of its input")
-	assert.Equal(t, []string{"kept"}, follow.pending, "the base took nothing from a stopped turn")
-}
-
-func TestFollowUpPrompt_AStoppedAgentStartsAndReportsNothing(t *testing.T) {
-	t.Parallel()
-	out := &agenttest.Stdin{}
-	b, sink := newACPTurnBase(t, out)
-	b.hooks.FollowUpPrompt = func(string, bool) (string, []*leapmuxv1.Attachment, bool) { return "lost", nil, true }
-	require.True(t, b.BeginAgentTurn())
-	b.SetStoppedForTest(true)
-
-	b.EndAgentTurn(json.RawMessage(agentTurnEndFrame))
-
-	assert.False(t, b.PromptActive())
-	last, _ := sink.LastTurnActive()
-	assert.False(t, last)
-	assert.NotContains(t, out.String(), `"method":"session/prompt"`)
-	assert.Empty(t, sink.LeapMuxNotifications(), "a stopped agent starts nothing and reports nothing")
-}
-
-// brokenStdin refuses every write, as the stdin of a process that exited does.
-type brokenStdin struct{}
-
-func (brokenStdin) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
-func (brokenStdin) Close() error              { return nil }
-
-func TestFollowUpPrompt_AFailedSendEndsTheTurnAndStatesTheFailure(t *testing.T) {
-	t.Parallel()
-	b, sink := newACPTurnBase(t, brokenStdin{})
-	t.Cleanup(b.rootCallbacks.wait)
-	gate := newACPLifecycleGate(t)
-	b.sink = &followUpFailureGateSink{ProviderServices: agent.NewProviderServices(sink), gate: gate}
-	b.hooks.FollowUpPrompt = func(string, bool) (string, []*leapmuxv1.Attachment, bool) { return "lost", nil, true }
-	require.True(t, b.BeginAgentTurn())
-
-	b.EndAgentTurn(json.RawMessage(agentTurnEndFrame))
-
-	waitACPLifecycleSignal(t, gate.entered, "the failed follow-up did not reach notification publication")
-	assert.True(t, b.PromptActive(), "the failed follow-up owns the turn until it reports the failure")
-	assert.Equal(t, []bool{true}, sink.TurnActives(), "idle must not reach the input queue before the notice")
-	assert.Empty(t, sink.LeapMuxNotifications(), "the sink still holds the notice")
-
-	gate.open()
-	b.rootCallbacks.wait()
-	assert.False(t, b.PromptActive(), "a follow-up that never started leaves the agent idle")
-	assert.Equal(t, []bool{true, false}, sink.TurnActives())
-	notifications := sink.LeapMuxNotifications()
-	require.Len(t, notifications, 1, "the reader learns that the message never reached the agent")
-	assert.Equal(t, contracts.NotificationTypeAgentError, notifications[0][contracts.NotificationFieldType])
-	assert.Contains(t, notifications[0][contracts.NotificationFieldError], io.ErrClosedPipe.Error())
-}
-
 func TestSteersByOwnRoute_TheTurnIsSteerable(t *testing.T) {
 	t.Parallel()
 	out := &agenttest.Stdin{}
@@ -558,47 +391,6 @@ func TestAgentTurn_EndDoesNotWaitForTheSessionLock(t *testing.T) {
 	}
 	assert.False(t, b.PromptActive())
 	assert.Len(t, turnEndContents(sink), 1)
-}
-
-// A provider ends its own turn on the reader goroutine, and only that goroutine
-// drains the agent's stdout. The follow-up prompt waits for its stdin write, and
-// an agent that is blocked on its own stdout reads no stdin. So the end of the
-// turn must not wait for that write: both sides would wait for each other.
-func TestAgentTurn_EndDoesNotWaitForTheFollowUpWrite(t *testing.T) {
-	t.Parallel()
-	pipeReader, pipeWriter := io.Pipe() // An agent that reads no stdin now.
-	t.Cleanup(func() { _ = pipeReader.Close() })
-	b, _ := newACPTurnBase(t, pipeWriter)
-	b.hooks.FollowUpPrompt = func(string, bool) (string, []*leapmuxv1.Attachment, bool) {
-		return "typed during the turn", nil, true
-	}
-	require.True(t, b.BeginAgentTurn())
-
-	ended := make(chan struct{})
-	go func() {
-		defer close(ended)
-		b.EndAgentTurn(json.RawMessage(agentTurnEndFrame))
-	}()
-	select {
-	case <-ended:
-	case <-testutil.DeadlineContext(t).Done():
-		t.Fatal("the end of an agent turn waited for the stdin write of the follow-up prompt")
-	}
-	assert.True(t, b.PromptActive(), "the follow-up prompt holds the busy state while its write waits")
-
-	// The agent reads again, and the follow-up prompt arrives.
-	line := make(chan string, 1)
-	go func() {
-		text, _ := bufio.NewReader(pipeReader).ReadString('\n')
-		line <- text
-	}()
-	select {
-	case text := <-line:
-		assert.Contains(t, text, `"method":"session/prompt"`)
-		assert.Contains(t, text, "typed during the turn")
-	case <-testutil.DeadlineContext(t).Done():
-		t.Fatal("the follow-up prompt never reached the agent")
-	}
 }
 
 // toolCallFrame is a session/update that opens or updates one tool call of
@@ -891,96 +683,6 @@ func TestAgentTurn_ASessionSwapDropsAQueuedTurn(t *testing.T) {
 	assert.True(t, a.AgentTurnActive(), "the next agent turn runs at once, with no prompt ahead of it")
 }
 
-// A prompt that fails ends like any other: the input that the provider accepted
-// for it and never read becomes the next prompt, after the failure note.
-func TestFollowUpPrompt_AFailedPromptStillSendsTheInputThatItNeverRead(t *testing.T) {
-	t.Parallel()
-	out := &agenttest.Stdin{}
-	b, sink := newACPTurnBase(t, out)
-	follow := &followUpBase{pending: []string{"also check the tests"}}
-	b.hooks.FollowUpPrompt = follow.take
-	require.NoError(t, agenttest.SendInput(b, "hi", nil))
-
-	b.HandleJSONRPCResponseForTest(providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"Internal error"}}`)))
-
-	testutil.RequireEventually(t, func() bool { return strings.Count(out.String(), `"method":"session/prompt"`) == 2 })
-	assert.Contains(t, out.String(), "also check the tests")
-	require.Len(t, sink.LeapMuxNotifications(), 1, "the failure is still reported")
-	assert.True(t, b.PromptActive())
-	assert.Equal(t, []bool{true}, sink.TurnActives(), "no idle state is published between the two prompts")
-	follow.mu.Lock()
-	defer follow.mu.Unlock()
-	assert.Equal(t, []bool{false}, follow.stoppedAt)
-}
-
-// Hooks.PromptParams adjusts each session/prompt, the follow-up prompt that the
-// base starts by itself included.
-func TestPromptParams_TheHookAdjustsTheFollowUpPrompt(t *testing.T) {
-	t.Parallel()
-	out := &agenttest.Stdin{}
-	b, _ := newACPTurnBase(t, out)
-	b.hooks.PromptParams = func(params map[string]any) {
-		params["_meta"] = map[string]any{"promptId": "follow-up"}
-	}
-	b.hooks.FollowUpPrompt = (&followUpBase{pending: []string{"typed during the turn"}}).take
-	require.True(t, b.BeginAgentTurn())
-
-	b.EndAgentTurn(json.RawMessage(agentTurnEndFrame))
-
-	testutil.RequireEventually(t, func() bool { return strings.Contains(out.String(), `"method":"session/prompt"`) })
-	var frame struct {
-		Params struct {
-			Prompt []struct {
-				Text string `json:"text"`
-			} `json:"prompt"`
-			Meta map[string]any `json:"_meta"`
-		} `json:"params"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(out.String())), &frame))
-	require.Len(t, frame.Params.Prompt, 1)
-	assert.Equal(t, "typed during the turn", frame.Params.Prompt[0].Text)
-	assert.Equal(t, map[string]any{"promptId": "follow-up"}, frame.Params.Meta)
-}
-
-// A follow-up prompt belongs to the session whose turn ended, and to a running
-// agent. When a context clear replaced that session first, or the agent
-// stopped, the prompt starts nowhere. A replaced session keeps its own turn;
-// a stopped current session ends the turn and reports the unsent message.
-func TestFollowUpPrompt_AStaleTargetStartsNoPrompt(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		sessionID string
-		stopped   bool
-	}{
-		"a session that a clear replaced": {sessionID: "previous-session"},
-		"an agent that stopped":           {sessionID: "session-1", stopped: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			out := &agenttest.Stdin{}
-			b, sink := newACPTurnBase(t, out)
-			b.Mu.Lock()
-			b.promptActive = true
-			b.Mu.Unlock()
-			b.SetStoppedForTest(tc.stopped)
-
-			b.sendFollowUpPrompt(tc.sessionID, "lost", nil)
-
-			assert.Empty(t, out.String(), "no prompt reaches the agent")
-			if !tc.stopped {
-				assert.True(t, b.PromptActive())
-				assert.Empty(t, sink.LeapMuxNotifications())
-				return
-			}
-			assert.False(t, b.PromptActive())
-			notifications := sink.LeapMuxNotifications()
-			require.Len(t, notifications, 1)
-			assert.Equal(t, contracts.NotificationTypeAgentError, notifications[0][contracts.NotificationFieldType])
-			assert.Contains(t, notifications[0][contracts.NotificationFieldError], "no longer active")
-		})
-	}
-}
-
 // One agent turn at most waits behind a prompt, so a second boundary before
 // the prompt's end changes nothing: the agent turn keeps its text, and the
 // prompt keeps the tools of the first boundary.
@@ -1039,15 +741,6 @@ func TestAgentTurn_AFailedPromptOfADiscardingAgentWritesNoRow(t *testing.T) {
 	testutil.RequireEventually(t, func() bool { return b.AgentTurnActive() })
 
 	assert.Empty(t, closingRows(sink, "prompt-tool"))
-}
-
-func TestStaleContinuationFailurePreservesTheReplacementPrompt(t *testing.T) {
-	t.Parallel()
-	b, sink := newACPTurnBase(t, &agenttest.Stdin{})
-	b.promptActive = true
-	b.sendFollowUpPrompt("retired-session", "old input", nil)
-	assert.True(t, b.PromptActive(), "the replacement prompt must remain active")
-	assert.Zero(t, sink.NotificationCount(), "a retired turn must not report an error in the replacement session")
 }
 
 func TestACPEndAgentTurnPreservesOpenToolsOnNormalAndClosesOnInterrupted(t *testing.T) {

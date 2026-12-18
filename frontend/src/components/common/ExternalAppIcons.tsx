@@ -4,7 +4,7 @@
 // Sources & licenses (also recorded in NOTICE.md):
 // - VS Code, VS Code Insiders, VSCodium: Wikimedia Commons (project marks,
 //   used as nominative trademarks to identify the editor).
-// - Cursor, Windsurf: @lobehub/lobe-icons (MIT) — same source already
+// - Grok Build, Windsurf: @lobehub/lobe-icons (MIT) — same source already
 //   attributed by `AgentProviderIcon.tsx`.
 // - Sublime Text, Zed, Xcode, Notepad++: monochrome glyphs from simple-icons
 //   (CC0, public domain), painted in each brand's canonical hex listed in
@@ -25,6 +25,7 @@ import type { Component, JSX } from 'solid-js'
 import type { ExternalAppId } from '~/generated/contracts/external-apps'
 import { createUniqueId, For } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
+import { GrokBuildIcon } from './GrokBuildIcon'
 import { iconStyle } from './iconStyle'
 import { SvgIconFrame } from './SvgIconFrame'
 
@@ -105,26 +106,6 @@ function VSCodiumIcon(props: { size: number, class?: string }): JSX.Element {
       <path
         fill={`url(#${grad})`}
         d="M48.26 2.274c-2.854 1.831-3.677 5.624-1.838 8.468 10.109 15.655 12.495 27.463 11.46 37.811-4.184 19.816-13.279 23.836-21.227 23.836-7.76 0-5.682-12.771.151-16.509 3.482-2.174 7.942-3.587 11.365-3.587 3.392 0 6.142-2.741 6.142-6.123 0-3.383-2.75-6.124-6.142-6.124-3.998 0-7.92.84-11.581 2.27.748-3.529 1.024-7.343.057-11.397-1.468-6.156-5.694-12.036-13.032-17.736-1.285-1-2.915-1.449-4.532-1.249-1.617.2-3.088 1.032-4.089 2.314-2.082 2.67-1.6 6.518 1.078 8.595 5.978 4.643 7.952 8.08 8.627 10.909.675 2.829.132 5.864-1.224 10.034-1.733 5.62-3.745 10.637-4.627 15.448-.434 2.368-.471 4.945-.583 7.004-4.305-4.196-5.99-9.736-5.99-17.831 0-3.382-2.75-6.124-6.141-6.123-3.389.003-6.135 2.743-6.136 6.123 0 11.056 3.233 21.576 11.898 28.594 7.844 7.473 27.791 4.711 27.791 16.708 0 3.386 4.956 5.034 8.347 5.034 3.478 0 7.855-2.325 7.855-5.034 0-13.612 14.345-21.885 37.96-21.849 3.392.005 6.144-2.734 6.149-6.116a6.124 6.124 0 0 0-6.13-6.136c-1.615-.002-3.189.053-4.741.145 2.64-6.209 3.811-13.045 3.569-20.429-.112-3.381-2.95-6.031-6.339-5.921-3.393.11-6.051 2.943-5.94 6.326.32 9.668-.042 18.301-7.245 22.852-2.048 1.293-4.429 2.415-6.687 2.415 1.753-4.768 3.077-9.801 3.619-15.226.346-3.462.383-7.575-.012-10.77-.613-4.95-1.353-10.564.526-14.793 1.688-3.642 5.47-5.167 11.023-5.167 3.389-.003 6.135-2.744 6.136-6.123.002-3.383-2.745-6.127-6.136-6.13-8.252 0-14.507 4.343-18.053 9.59-1.854-3.96-4.112-8.041-6.84-12.265-.881-1.365-2.269-2.324-3.86-2.669-.788-.171-1.602-.186-2.396-.044-.794.143-1.552.44-2.231.875Z"
-      />
-    </svg>
-  )
-}
-
-function CursorIcon(props: { size: number, class?: string }): JSX.Element {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width={props.size}
-      height={props.size}
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      class={props.class}
-      style={iconStyle(props.size)}
-    >
-      <title>Cursor</title>
-      <path
-        fill-rule="evenodd"
-        d="M22.106 5.68 12.5.135a.998.998 0 0 0-.998 0L1.893 5.68a.84.84 0 0 0-.419.726v11.186c0 .3.16.577.42.727l9.607 5.547a.999.999 0 0 0 .998 0l9.608-5.547a.84.84 0 0 0 .42-.727V6.407a.84.84 0 0 0-.42-.726Zm-.603 1.176L12.228 22.92c-.063.108-.228.064-.228-.061V12.34a.59.59 0 0 0-.295-.51l-9.11-5.26c-.107-.062-.063-.228.062-.228h18.55c.264 0 .428.286.296.514Z"
       />
     </svg>
   )
@@ -814,7 +795,7 @@ const EXTERNAL_APP_ICONS = {
   'vscode': VSCodeIcon,
   'vscode-insiders': VSCodeInsidersIcon,
   'vscodium': VSCodiumIcon,
-  'cursor': CursorIcon,
+  'grok-build': GrokBuildIcon,
   'windsurf': WindsurfIcon,
   'sublime-text': SublimeTextIcon,
   'zed': ZedIcon,

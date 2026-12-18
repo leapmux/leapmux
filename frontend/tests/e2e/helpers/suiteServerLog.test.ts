@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { markSuiteServerLog, readSuiteServerLog } from './suiteServerLog'
+import { markSuiteServerLog, readSuiteServerLog, suiteServerLogRecords } from './suiteServerLog'
 
 let directory: string
 let path: string
@@ -37,5 +37,24 @@ describe('suite server log', () => {
   it('rejects an invalid mark', () => {
     expect(() => readSuiteServerLog(path, -1)).toThrow(RangeError)
     expect(() => readSuiteServerLog(path, 0.5)).toThrow(RangeError)
+  })
+})
+
+describe('suiteServerLogRecords', () => {
+  it('parses each JSON object line and skips every other line', () => {
+    expect(suiteServerLogRecords([
+      '{"level":"WARN","msg":"first","agent_id":"a1"}',
+      'plain text',
+      '{"msg":"cut',
+      '{"msg":"second"}',
+      '',
+    ].join('\n'))).toEqual([
+      { level: 'WARN', msg: 'first', agent_id: 'a1' },
+      { msg: 'second' },
+    ])
+  })
+
+  it('reads an empty segment as no record', () => {
+    expect(suiteServerLogRecords('')).toEqual([])
   })
 })

@@ -572,6 +572,16 @@ func (result *gitModeResult) bindCreatedWorktreeStartup(startup worktreeRollback
 // call rollbackGitMode. Honors ctx cancellation between shell-outs so
 // CloseTab can abort an in-progress phase 0.
 func (svc *Service) executeGitMode(ctx context.Context, plan gitModePlan) (gitModeResult, error) {
+	result, err := svc.applyGitMode(ctx, plan)
+	if err == nil && plan.Mode != gitModeUseCurrent {
+		// The tab states its directory before this mutation runs, so a probe can already have
+		// cached the state from before it, such as "not a repository" for a new worktree.
+		svc.GitRepos.TriggerRefresh(result.WorkingDir)
+	}
+	return result, err
+}
+
+func (svc *Service) applyGitMode(ctx context.Context, plan gitModePlan) (gitModeResult, error) {
 	if err := ctx.Err(); err != nil {
 		return gitModeResult{}, err
 	}

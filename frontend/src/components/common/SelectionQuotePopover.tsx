@@ -202,10 +202,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
 
   const computeClampedPosition = (
     lastRect: Pick<DOMRect, 'top' | 'bottom' | 'right'>,
-    popover: HTMLDivElement,
+    popover?: HTMLDivElement,
   ): { top: number, left: number } => {
     const viewport = readViewportRect()
-    const rect = popover.getBoundingClientRect()
+    // Use the same placement before measurement. A touch can synthesize a
+    // click on the toolbar between the selection and the next frame.
+    const rect = popover?.getBoundingClientRect() ?? { width: 0, height: 30 }
     const left = clamp(lastRect.right, viewport.left, Math.max(viewport.left, viewport.right - rect.width))
     let top = lastRect.top - rect.height - 4
     if (window.matchMedia?.('(pointer: coarse)').matches || top < viewport.top)
@@ -218,7 +220,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     selectionRevision++
     previousFocus = undefined
     toolbarSelection = null
-    setPosition({ top: rect.top - 34, left: rect.right })
+    setPosition(computeClampedPosition(rect))
     setVisible(true)
     clampFrame = requestAnimationFrame(() => {
       clampFrame = undefined

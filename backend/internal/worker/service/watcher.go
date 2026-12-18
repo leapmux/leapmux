@@ -18,10 +18,12 @@ import (
 // registration is one channel's live FULL subscription to one entity.
 // The manager stores registrations by value. Each entity keeps its own generation even when several entities share a sender.
 type registration struct {
+	entityID         string
 	channelID        string
 	sender           channel.ResponseWriter
 	geometry         bool
 	includeReplyText bool
+	rootID           string
 	replay           agentReplayTuple
 
 	// gen identifies this registration. Each registration receives a new generation, including registrations for a previously removed channel.
@@ -45,7 +47,11 @@ type watchEntry struct {
 	id               string
 	geometry         bool
 	includeReplyText bool
-	replay           agentReplayTuple
+	// rootID is the root agent of a subagent, and empty for any other entity. The sidebar of a
+	// subagent tab shows the background tasks and the to-dos of that root, so the watch carries
+	// their changes (classRootState).
+	rootID string
+	replay agentReplayTuple
 }
 
 // watcherRegistry stores entity ID -> channel ID -> registration for one entity kind.
@@ -93,10 +99,12 @@ func (r *watcherRegistry) replaceWatchesLocked(channelID string, entries []watch
 		}
 		r.nextGen++
 		byChannel[channelID] = registration{
+			entityID:         entityID,
 			channelID:        channelID,
 			sender:           sender,
 			geometry:         entry.geometry,
 			includeReplyText: entry.includeReplyText,
+			rootID:           entry.rootID,
 			replay:           entry.replay,
 			gen:              r.nextGen,
 		}
@@ -112,6 +120,7 @@ func (r *watcherRegistry) entriesForChannelLocked(channelID string) map[string]w
 				replay:           reg.replay,
 				geometry:         reg.geometry,
 				includeReplyText: reg.includeReplyText,
+				rootID:           reg.rootID,
 			}
 		}
 	}
@@ -149,13 +158,6 @@ func (r *watcherRegistry) unwatchAll(channelID string) {
 	}
 }
 
-// hasWatcher reports whether at least one FULL subscription exists for entityID.
-func (r *watcherRegistry) hasWatcher(entityID string) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return len(r.byEntity[entityID]) > 0
-}
-
 // snapshot copies out entityID's registrations under the read lock.
 func (r *watcherRegistry) snapshot(entityID string) []registration {
 	r.mu.RLock()
@@ -171,23 +173,44 @@ func (r *watcherRegistry) snapshot(entityID string) []registration {
 	return out
 }
 
-// retire drops the registrations whose sends failed.
-func (r *watcherRegistry) retire(entityID string, failed []registration) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	byChannel := r.byEntity[entityID]
-	if byChannel == nil {
-		return
+// recipients copies out the registrations that one event of entityID reaches. State of a root
+// agent also reaches each channel that watches only subagents of it, once per channel.
+func (r *watcherRegistry) recipients(entityID string, class eventClass) []registration {
+	watchers := r.snapshot(entityID)
+	if class != classRootState {
+		return watchers
 	}
-	dropped := 0
-	for _, f := range failed {
-		if cur, ok := byChannel[f.channelID]; ok && cur.gen == f.gen {
-			delete(byChannel, f.channelID)
-			dropped++
+	reached := make(map[string]struct{}, len(watchers))
+	for _, reg := range watchers {
+		reached[reg.channelID] = struct{}{}
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, byChannel := range r.byEntity {
+		for channelID, reg := range byChannel {
+			if _, done := reached[channelID]; done || reg.rootID != entityID {
+				continue
+			}
+			reached[channelID] = struct{}{}
+			watchers = append(watchers, reg)
 		}
 	}
-	if dropped > 0 && len(byChannel) == 0 {
-		delete(r.byEntity, entityID)
+	return watchers
+}
+
+// retire drops the registrations whose sends failed.
+func (r *watcherRegistry) retire(failed []registration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, f := range failed {
+		byChannel := r.byEntity[f.entityID]
+		if cur, ok := byChannel[f.channelID]; !ok || cur.gen != f.gen {
+			continue
+		}
+		delete(byChannel, f.channelID)
+		if len(byChannel) == 0 {
+			delete(r.byEntity, f.entityID)
+		}
 	}
 }
 
@@ -222,13 +245,26 @@ func transportDead(err error) bool {
 	}
 }
 
-// eventClass separates regular FULL content events from opt-in PTY geometry events.
+// eventClass selects the watchers of one entity event.
 type eventClass uint8
 
 const (
+	// classContent reaches every FULL watcher of the entity.
 	classContent eventClass = iota
+	// classGeometry reaches only the watchers that asked for PTY geometry events.
 	classGeometry
+	// classRootState reaches the watchers of an agent and those of its subagents.
+	classRootState
 )
+
+func agentEventClass(e *leapmuxv1.AgentEvent) eventClass {
+	switch e.GetEvent().(type) {
+	case *leapmuxv1.AgentEvent_BackgroundTasksChanged, *leapmuxv1.AgentEvent_TodosChanged:
+		return classRootState
+	default:
+		return classContent
+	}
+}
 
 func terminalEventClass(e *leapmuxv1.TerminalEvent) eventClass {
 	if _, ok := e.GetEvent().(*leapmuxv1.TerminalEvent_ScreenGeometry); ok {
@@ -308,10 +344,7 @@ func (r *watcherRegistry) broadcast(
 	class eventClass,
 	resolveReplyText func(*leapmuxv1.AgentChatMessage) *string,
 ) {
-	if !r.hasWatcher(entityID) {
-		return
-	}
-	watchers := r.snapshot(entityID)
+	watchers := r.recipients(entityID, class)
 	if len(watchers) == 0 {
 		return
 	}
@@ -370,7 +403,7 @@ func (r *watcherRegistry) broadcast(
 	}
 
 	if len(dead) > 0 {
-		r.retire(entityID, dead)
+		r.retire(dead)
 	}
 }
 
@@ -566,7 +599,7 @@ func (m *WatcherManager) DrainAgentEvents(agentID string) {
 	m.agentEvents.drain(agentID, func(event *leapmuxv1.AgentEvent) {
 		m.agents.broadcast(agentID, &leapmuxv1.WatchEventsResponse{
 			Event: &leapmuxv1.WatchEventsResponse_AgentEvent{AgentEvent: event},
-		}, classContent, m.resolveReplyText)
+		}, agentEventClass(event), m.resolveReplyText)
 	})
 }
 

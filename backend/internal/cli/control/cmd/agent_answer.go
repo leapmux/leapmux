@@ -2,11 +2,13 @@ package cmd
 
 import (
 	"io"
+	"slices"
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 )
 
@@ -121,27 +123,34 @@ func runControlAnswer(inv *cli.Invocation, req controlAnswerRequest) (any, error
 	if err := maybePreflightWorker(s.ctx, s.c, got.WorkerID); err != nil {
 		return nil, err
 	}
-	if preMatchedRequest != nil {
-		if err := requireAnswerable(got.ID, preMatchedRequest); err != nil {
-			return nil, err
-		}
+	// answerAlone answers request through a call of its own.
+	answerAlone := func(request *leapmuxv1.AgentControlRequest) (any, error) {
 		resolvedTexts, err := readAnswerTexts(texts, req.stdin)
 		if err != nil {
 			return nil, err
 		}
-		decision, err := req.decide(preMatchedRequest.GetPrompt(), resolvedTexts)
+		decision, err := req.decide(request.GetPrompt(), resolvedTexts)
 		if err != nil {
 			return nil, err
 		}
 		var answered leapmuxv1.AnswerControlResponse
 		if err := callInnerRPC(s.ctx, s.c, got.WorkerID, leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure, &leapmuxv1.AnswerControlRequest{
-			AgentId: got.ID, RequestId: preMatchedRequest.GetRequestId(), ClaimToken: preMatchedRequest.GetClaimToken(), Decision: decision,
+			AgentId: got.ID, RequestId: request.GetRequestId(), ClaimToken: request.GetClaimToken(), Decision: decision,
 		}, &answered); err != nil {
 			return nil, err
 		}
-		return controlAnswerResultOf(got.ID, preMatchedRequest.GetClaimToken(), &answered)
+		return controlAnswerResultOf(got.ID, request.GetClaimToken(), &answered)
+	}
+	if preMatchedRequest != nil {
+		if err := requireAnswerable(got.ID, preMatchedRequest); err != nil {
+			return nil, err
+		}
+		return answerAlone(preMatchedRequest)
 	}
 	var result controlAnswerResult
+	// secretRequest is a request whose answer the user types at a prompt. The
+	// channel closes before the prompt, because the user can take minutes to type.
+	var secretRequest *leapmuxv1.AgentControlRequest
 	err = withWorkerChannel(s.ctx, s.c, got.WorkerID, func(w workerCall) error {
 		var listed leapmuxv1.ListControlRequestsResponse
 		if err := w.Call(s.ctx, leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure, &leapmuxv1.ListControlRequestsRequest{AgentId: got.ID}, &listed); err != nil {
@@ -168,6 +177,10 @@ func runControlAnswer(inv *cli.Invocation, req controlAnswerRequest) (any, error
 		if err := requireAnswerable(got.ID, request); err != nil {
 			return err
 		}
+		if promptAsksSecret(request.GetPrompt()) {
+			secretRequest = request
+			return nil
+		}
 		resolvedTexts, err := readAnswerTexts(texts, req.stdin)
 		if err != nil {
 			return err
@@ -189,7 +202,19 @@ func runControlAnswer(inv *cli.Invocation, req controlAnswerRequest) (any, error
 	if err != nil {
 		return nil, err
 	}
+	if secretRequest != nil {
+		return answerAlone(secretRequest)
+	}
 	return result, nil
+}
+
+// promptAsksSecret reports whether an answer to prompt can hold a secret: a secret
+// dialog, or a form with a secret field.
+func promptAsksSecret(prompt *leapmuxv1.ControlPrompt) bool {
+	if prompt.GetDialog().GetVariant() == leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET {
+		return true
+	}
+	return slices.ContainsFunc(prompt.GetElicitation().GetFieldRules(), (*leapmuxv1.ElicitationFieldRule).GetSecret)
 }
 
 func resolveAnswerText(raw string, stdin *lazyStdin) (string, error) {
@@ -497,7 +522,12 @@ func runAgentAnswer(inv *cli.Invocation) (any, error) {
 	allowQuestionTextShift := len(options) == 0 && len(fields) == 0 && len(flagTexts) == 0
 	// answerDecision refuses a command line that gives no answer, except for
 	// questions that allow an empty one, which only the prompt can tell.
-	base := answerSpec{options: options, fields: fields, message: stringFlag(inv, "message"), settings: planSettingsOf(inv)}
+	base := answerSpec{
+		options: options, fields: fields, message: stringFlag(inv, "message"), settings: planSettingsOf(inv),
+		askSecret: func(label string) (string, error) {
+			return control.PromptSecret(inv.Context, label+": ", inv.Stdin, errOutOf(inv))
+		},
+	}
 	return runControlAnswer(inv, controlAnswerRequest{
 		extraTexts:             rawTexts,
 		allowQuestionTextShift: allowQuestionTextShift,

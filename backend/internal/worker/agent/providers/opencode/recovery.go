@@ -49,6 +49,8 @@ func (a *Agent) restoreStream(ctx context.Context) error {
 			return err
 		}
 	}
+	// The stream could miss a changed event of the goal plugin while it was down.
+	a.restoreGoalOrLog(ctx)
 	return a.restoreGlobalFormsLocked(ctx)
 }
 
@@ -66,6 +68,9 @@ func (a *Agent) restoreRunLocked(ctx context.Context, run *openCodeRun) error {
 	return a.restoreRunWithModeLocked(ctx, run, false)
 }
 
+// restoreRunWithModeLocked restores a run from its native history. A write
+// that the output queue retains counts as done, because the queue retries it
+// at a later flush. Only a real failure stops the restore.
 func (a *Agent) restoreRunWithModeLocked(ctx context.Context, run *openCodeRun, seedBaseline bool) error {
 	if run.restoring {
 		return nil
@@ -121,6 +126,7 @@ func (a *Agent) restoreRunWithModeLocked(ctx context.Context, run *openCodeRun, 
 	}
 	var pending *openCodeStoredMessage
 	var replyProjection openCodeReplyProjection
+	var retained openCodeRetainedOutput
 	pendingCount := 0
 	persistHistorical := func(message openCodeStoredMessage, count int) error {
 		if run.ended[message.ID] {
@@ -128,14 +134,14 @@ func (a *Agent) restoreRunWithModeLocked(ctx context.Context, run *openCodeRun, 
 		}
 		completion := storedOpenCodeCompletion(message.Raw)
 		content := agent.WithToolUseCount(agent.MessageContent{Original: message.Raw, AgentSessionID: run.id, IdempotencyKey: "completion:" + message.ID, Completion: completion}, count-run.lastToolCount)
-		if err := run.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{}); err != nil {
+		if err := retained.failure(run.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{})); err != nil {
 			return err
 		}
 		run.ended[message.ID] = true
 		run.lastToolCount = count
 		return nil
 	}
-	err = a.rpc.visitMessages(ctx, run.id, func(message openCodeStoredMessage) error {
+	err = a.rpc.visitMessagesWithNext(ctx, run.id, func(message openCodeStoredMessage, next *openCodeStoredMessage) error {
 		if seedBaseline {
 			if run.parentID == "" {
 				if len(baselineKeys) == 0 {
@@ -175,7 +181,11 @@ func (a *Agent) restoreRunWithModeLocked(ctx context.Context, run *openCodeRun, 
 			if err != nil {
 				return err
 			}
-			if err := recoverOpenCodeAssistantOutput(message.ID, snapshot, run.text, run.tools); err != nil {
+			attempt, err := readOpenCodeAttempt(snapshot, next != nil && isOpenCodeFailedEnding(*next))
+			if err != nil {
+				return err
+			}
+			if err := retained.failure(recoverOpenCodeAssistantOutput(message.ID, snapshot, attempt, run.text, run.tools)); err != nil {
 				return err
 			}
 			run.publishNativeUsage(snapshot.Tokens, snapshot.Model)
@@ -199,16 +209,16 @@ func (a *Agent) restoreRunWithModeLocked(ctx context.Context, run *openCodeRun, 
 			if strings.HasPrefix(message.ID, openCodeInputIDPrefix) {
 				return nil
 			}
-			return run.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, agent.MessageContent{Original: message.Raw, AgentSessionID: run.id, IdempotencyKey: "opencode-user:" + message.ID}, agent.SpanInfo{})
+			return retained.failure(run.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, agent.MessageContent{Original: message.Raw, AgentSessionID: run.id, IdempotencyKey: "opencode-user:" + message.ID}, agent.SpanInfo{}))
 		default:
-			return run.persistNativeRecord(agent.MessageContent{Original: message.Raw, AgentSessionID: run.id, IdempotencyKey: "record:" + message.ID})
+			return retained.failure(run.persistNativeRecord(agent.MessageContent{Original: message.Raw, AgentSessionID: run.id, IdempotencyKey: "record:" + message.ID}))
 		}
 	})
 	if err != nil {
 		return err
 	}
 	if seedBaseline && len(baselineKeys) > 0 {
-		if err := run.sink.RetractMessagesByIdempotencyKey(captured, baselineKeys); err != nil {
+		if err := retained.failure(run.sink.RetractMessagesByIdempotencyKey(captured, baselineKeys)); err != nil {
 			return err
 		}
 	}
@@ -218,7 +228,7 @@ func (a *Agent) restoreRunWithModeLocked(ctx context.Context, run *openCodeRun, 
 	}
 	if pending != nil {
 		if !active[run.id] && (wasActive || run.childAgentID != "") {
-			if err := a.finishRunExecutionLocked(run, pending.ID, pending.Raw, storedOpenCodeCompletion(pending.Raw)); err != nil {
+			if err := retained.failure(a.finishRunExecutionLocked(run, pending.ID, pending.Raw, storedOpenCodeCompletion(pending.Raw))); err != nil {
 				return err
 			}
 		} else if err := persistHistorical(*pending, pendingCount); err != nil {
@@ -226,10 +236,10 @@ func (a *Agent) restoreRunWithModeLocked(ctx context.Context, run *openCodeRun, 
 		}
 	}
 	if !active[run.id] {
-		if err := run.text.finish(agent.MessageCompletionInterrupted); err != nil {
+		if err := retained.failure(run.text.finish(agent.MessageCompletionInterrupted)); err != nil {
 			return err
 		}
-		if err := run.tools.finish(agent.MessageCompletionInterrupted); err != nil {
+		if err := retained.failure(run.tools.finish(agent.MessageCompletionInterrupted)); err != nil {
 			return err
 		}
 		if err := run.retireSettledPendingInputReplies(); err != nil {

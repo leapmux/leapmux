@@ -34,7 +34,6 @@ function occurrenceLabel(candidate?: MarkdownArtifactCandidate): string | undefi
 export function ArtifactOccurrence(props: {
   context?: ArtifactInlineContext | undefined
   candidate?: MarkdownArtifactCandidate | undefined
-  part?: number | undefined
   locator?: string | undefined
   measure?: boolean | undefined
   displayHeld?: boolean | undefined
@@ -46,7 +45,7 @@ export function ArtifactOccurrence(props: {
     const candidate = props.candidate
     return props.locator ?? (candidate === undefined
       ? undefined
-      : markdownArtifactLocator(props.part ?? 0, candidate))
+      : markdownArtifactLocator(candidate))
   }
   const result = () => {
     const key = locator()

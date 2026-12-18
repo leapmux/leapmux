@@ -652,8 +652,13 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       // A modal creation dialog makes elements outside it inert while open.
       if (ref?.closest('dialog[open]') === null && document.querySelector('dialog[open]') !== null)
         return false
-      handedOff = claimSoftKeyboardTransfer(() => instance.terminal.focus())
-      return handedOff
+      // A claim consumes the bridge even if the browser cannot focus the
+      // textarea while its tile becomes visible. Keep the normal frame
+      // focus in that case.
+      return claimSoftKeyboardTransfer(() => {
+        instance.terminal.focus()
+        handedOff = ref?.ownerDocument.activeElement === instance.terminal.textarea
+      })
     }
 
     // When a coarse-pointer tap primed the soft keyboard for this terminal,

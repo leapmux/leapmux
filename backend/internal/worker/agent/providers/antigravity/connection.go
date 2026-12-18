@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"regexp"
 	"strconv"
@@ -67,14 +68,17 @@ func (a *Agent) authenticateSession(ctx context.Context, method string) error {
 	return err
 }
 
-func (a *Agent) discoverLSPort(ctx context.Context, timeout time.Duration) error {
+func (a *Agent) discoverLSPort(ctx context.Context, timeout time.Duration, secret string) error {
 	timer := a.clock.NewTimer(timeout, antigravityStreamConnectTimerTag)
 	defer timer.Stop(antigravityStreamConnectTimerTag)
 	for {
-		endpoint, err := a.liveLSEndpoint(ctx)
+		endpoint, err := a.liveLSEndpoint(ctx, secret)
 		if err == nil {
 			a.rpc.endpoint = endpoint
 			return nil
+		}
+		if providerkit.IsHTTPStatus(err, http.StatusUnauthorized) || providerkit.IsHTTPStatus(err, http.StatusForbidden) {
+			return fmt.Errorf("the Antigravity language server rejected authentication: %w", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -88,7 +92,7 @@ func (a *Agent) discoverLSPort(ctx context.Context, timeout time.Duration) error
 	}
 }
 
-func (a *Agent) liveLSEndpoint(ctx context.Context) (*providerkit.HTTPEndpoint, error) {
+func (a *Agent) liveLSEndpoint(ctx context.Context, secret string) (*providerkit.HTTPEndpoint, error) {
 	content, err := os.ReadFile(a.logPath)
 	if err != nil {
 		return nil, err
@@ -103,15 +107,20 @@ func (a *Agent) liveLSEndpoint(ctx context.Context) (*providerkit.HTTPEndpoint, 
 		if err != nil || port < 1 || port > 65535 {
 			continue
 		}
-		endpoint, err := providerkit.NewHTTPEndpoint("http://127.0.0.1:"+strconv.Itoa(port), nil)
+		// Authentication can restart the server. An earlier listener may
+		// already belong to another process, so only try the newest port.
+		endpoint, err := providerkit.NewHTTPEndpoint("http://127.0.0.1:"+strconv.Itoa(port), func(r *http.Request) {
+			r.Header.Set("X-Antigravity-Csrf-Token", secret)
+		})
 		if err != nil {
-			continue
+			return nil, err
 		}
 		rpc := antigravityRPC{endpoint: endpoint, timeout: a.rpc.timeout}
-		if rpc.status(ctx) == nil {
-			return endpoint, nil
+		if err := rpc.status(ctx); err != nil {
+			endpoint.Close()
+			return nil, err
 		}
-		endpoint.Close()
+		return endpoint, nil
 	}
 	return nil, fmt.Errorf("no live Antigravity language-server port appears in the log")
 }

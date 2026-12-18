@@ -98,18 +98,6 @@ describe('deepseekHarnessModelContextText', () => {
     expect(record).toEqual(before)
   })
 
-  it('excludes unrelated server-held context while preserving the generic reader', () => {
-    const record = request()
-    record.serverContext = {
-      conversationId: 'another-provider-session',
-      messages: [
-        { role: 'assistant', content: 'UNRELATED_SERVER_CONTEXT' },
-      ],
-    }
-    expect(nativeModelContextText(record)).toContain('UNRELATED_SERVER_CONTEXT')
-    expect(deepseekHarnessModelContextText(record)).not.toContain('UNRELATED_SERVER_CONTEXT')
-  })
-
   it.each([
     { text: 'Objective: "clear"' },
     { text: 'The first line.\nThe second line.' },

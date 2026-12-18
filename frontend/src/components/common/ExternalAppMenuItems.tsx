@@ -32,11 +32,8 @@ export interface ExternalAppMenuItemsProps {
  * menu's `Open in ...` submenu, so a user learns the list once and knows it
  * everywhere.
  *
- * The file manager leads and keeps its own group. It is a different kind of
- * target from an editor, and sorting it in among them by name would file
- * "Finder" between "Cursor" and "Visual Studio Code" for no reason a reader
- * could see. The grouping asks the KIND the sidecar sent -- never an id -- so
- * a platform whose file manager is called something else still groups right.
+ * Group the file manager by its kind in the application contract. Sorting
+ * all rows together would put Finder between CLion and Grok Build.
  *
  * The rows are `DropdownMenuCheckableItem`s rather than hand-rolled buttons,
  * which is what carries the remembered application to a screen reader. A

@@ -8,6 +8,7 @@ import { exerciseNativeCodeExecution, nativeJavaScriptTextCases } from '../helpe
 import { expectNoUnrenderedRow, sendNativeAnswer } from '../helpers/nativeConversation'
 import { waitForNativeInputQueueIdle } from '../helpers/nativeInputQueueIdle'
 import { currentNativeAgent } from '../helpers/nativeScenario'
+import { steerQueuedInput } from '../helpers/steer'
 import { assistantBubbles, messageContents, sendMessage, visibleOnly, waitForAgentIdle } from '../helpers/ui'
 
 /** The gate that holds the buffered request until this test releases it. */
@@ -128,7 +129,14 @@ codexTest.describe('offers a faster retry while a request buffers', () => {
       },
       childTask: 'Finish the existing child after the parent retries.',
       parentTask: 'Start a child before the parent retries.',
-      beforeRelease: async () => { await retryBufferedTurn(native) },
+      beforeRelease: async () => {
+        const parent = await currentNativeAgent(native)
+        await waitForNativeInputQueueIdle(native.leapmuxServer, parent.id, native.modelScript.testDeadline)
+        await retryBufferedTurn(native, {
+          // The queue holds an ordinary message while the child runs. A steer sends it at once, as its own turn.
+          send: message => steerQueuedInput(native.page, { message, match: PROMPT }),
+        })
+      },
     })
     await expect(child.row).toHaveAttribute('data-status', 'succeeded')
   })
@@ -136,6 +144,8 @@ codexTest.describe('offers a faster retry while a request buffers', () => {
 
 /** Retry one held native turn and verify the input that Codex receives after revert. */
 async function retryBufferedTurn(native: ManagedNativeScenarioContext, hooks: {
+  /** Send the prompt that buffers. The default is an ordinary message. */
+  send?: (message: string) => Promise<void>
   beforeRetry?: () => Promise<void>
   afterRetryStarts?: () => Promise<void>
 } = {}) {
@@ -155,8 +165,9 @@ async function retryBufferedTurn(native: ManagedNativeScenarioContext, hooks: {
     { responseMetadata: BUFFERED_METADATA, gate: BUFFERED_GATE, text: 'The slow answer.' },
     { gate: fastGate, text: 'The fast answer.' },
   )
+  const send = hooks.send ?? (message => sendMessage(page, message))
   try {
-    await sendMessage(page, modelScript.prompt(PROMPT))
+    await send(modelScript.prompt(PROMPT))
     await modelScript.waitForGate(BUFFERED_GATE)
     await hooks.beforeRetry?.()
     await expect(visibleOnly(page.getByTestId('turn-retry-offer-banner'))).toHaveCount(1)

@@ -84,7 +84,7 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 		newWindowCommand(),
 		newLayoutCommand(),
 		newWhoamiCommand(),
-		newDoctorCommand(),
+		newDoctorCommand(doctorCheckTimeout),
 		newAuthCommand(),
 		newContextCommand(),
 		newSettingsCommand(),

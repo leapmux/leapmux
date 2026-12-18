@@ -256,8 +256,7 @@ func TestStartACPHandshake_AResumeCarriesTheSessionParams(t *testing.T) {
 }
 
 // WorkingDir is empty until the handshake opens the session, and then it is
-// the working directory that the agent started with. A steer of Kiro or Dirac
-// writes its images under it, so a handshake that fails leaves it empty.
+// the working directory that the agent started with. A failed handshake leaves it empty.
 func TestStartACPHandshake_SetsTheWorkingDirOnlyWithTheSession(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -328,7 +327,6 @@ func TestACPStopClosesAdmissionAndRunsPrepareStopOnce(t *testing.T) {
 				}
 				<-release
 			},
-			AdvertisedSteerMethod: func([]byte) string { return "session/steer" },
 		}, nil, func(method string) json.RawMessage {
 			if method == MethodSessionNew {
 				return json.RawMessage(`{"sessionId":"session"}`)
@@ -349,8 +347,6 @@ func TestACPStopClosesAdmissionAndRunsPrepareStopOnce(t *testing.T) {
 		stops.Go(rig.base.Stop)
 		synctest.Wait()
 		assert.Equal(t, int32(1), hooks.Load())
-		_, err = rig.base.SteerAdvertisedResult("late steer", nil)
-		assert.Error(t, err)
 		_, err = rig.base.ClearContext()
 		assert.Error(t, err)
 		assert.Error(t, agenttest.SendInput(rig.base, "late root prompt", nil))

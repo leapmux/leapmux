@@ -206,7 +206,6 @@ func (a *Agent) ClearContext() (string, error) {
 	a.Mu.Lock()
 	a.turn.clear()
 	root.closedSpans.Reset()
-	a.asks.clearLocked()
 	a.usage.reset()
 	sessionID, sessionFile := a.sessionIdentityLocked(), a.sessionFile
 	a.Mu.Unlock()

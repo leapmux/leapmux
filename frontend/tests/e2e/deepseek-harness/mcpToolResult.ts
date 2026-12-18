@@ -28,7 +28,8 @@ export function deepseekHarnessCanonicalMcpProjection(frame: unknown, callId: st
     : undefined
   if (!callId || message?.toolCallId !== callId || message.isError !== false || !isObject(block) || block.type !== 'text' || typeof block.text !== 'string')
     throw new Error('The native MCP projection requires an exact successful code result.')
-  const [line, ...notices] = block.text.split('\n')
+  // The tool ends each inspected value with a line break.
+  const [line, ...notices] = block.text.trimEnd().split('\n')
   if (!line || notices.some(notice => notice !== 'File sandbox enforcement is partial on this host.'))
     throw new Error('The native MCP projection contains an unknown code output notice.')
   const value: unknown = JSON.parse(line)

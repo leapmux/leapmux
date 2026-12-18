@@ -155,6 +155,10 @@ type Options struct {
 	// Session specifies whether this launch starts fresh, resumes an existing
 	// native session, or forks conversation history from one.
 	Session SessionInit
+	// ForkHeldSession asks the running agents of this Worker to fork a session that
+	// one of them holds (see SessionForker). held is false when none of them holds
+	// it. The Manager supplies it, and it is nil for a start without a Manager.
+	ForkHeldSession func(ctx context.Context, sessionID string) (forkedID string, held bool, err error)
 	// Options is the COMPLETE resolved option set keyed by option-group id
 	// (model, effort, permissionMode, primaryAgent, and every provider option).
 	// It is the single source of truth -- there are no shadow scalar fields. Read

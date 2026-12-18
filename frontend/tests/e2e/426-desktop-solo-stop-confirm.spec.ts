@@ -743,6 +743,7 @@ async function addDistributedDesktopMockInitScript(
         case 'list_external_apps':
           return Promise.resolve([
             { id: 'vscode', displayName: 'VS Code' },
+            { id: 'grok-build', displayName: 'Grok Build' },
           ])
         case 'open_in_external_app':
           harness.openExternalAppCalls.push({ appId: args.appId, path: args.path })
@@ -975,10 +976,16 @@ test.describe('desktop Distributed local worker', () => {
     const openInApp = page.getByTestId('open-in-app')
     await expect(openInApp).toBeVisible()
     await openInApp.getByTestId('open-in-app-main').click()
-    await page.getByTestId('open-in-app-item-vscode').click()
-    await expect.poll(async () => (await readDistributedHarnessState(page)).openExternalAppCalls).toEqual([
-      { appId: 'vscode', path: workspace.workingDir ?? leapmuxServer.agentEnv.HOME },
-    ])
+    const grok = page.getByTestId('open-in-app-item-grok-build')
+    await expect(grok).toHaveAccessibleName('Grok Build')
+    await expect(grok.locator('svg')).toBeVisible()
+    await grok.click()
+    const request = { appId: 'grok-build', path: workspace.workingDir ?? leapmuxServer.agentEnv.HOME }
+    await expect.poll(async () => (await readDistributedHarnessState(page)).openExternalAppCalls).toEqual([request])
+
+    // The main button reuses the editor chosen in the menu.
+    await openInApp.getByTestId('open-in-app-main').click()
+    await expect.poll(async () => (await readDistributedHarnessState(page)).openExternalAppCalls).toEqual([request, request])
 
     // Stopping the local Worker hides open-in-app again.
     await emitDistributedLocalWorkerStatus(page, {

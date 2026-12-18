@@ -6,27 +6,18 @@ import { retryUntilPass } from '../helpers/retryUntilPass'
 import { chooseSettingsOption, expectSettingsChip, waitForSettingsIdle } from '../helpers/ui'
 import { expectNoPlanReview } from '../helpers/unsupportedPlanMode'
 
-/** How one OpenCode-family provider runs its plan agent. */
-export interface OpenCodeFamilyPlan {
-  /** The primary agent that a new session selects, to which the scenario returns at its end. */
-  defaultPrimaryAgent: string
-  /**
-   * The reminder that the provider adds to the model context of its plan agent: `OPENCODE_PLAN_REMINDER` of
-   * `./settingsScenario.ts`, or `KILO_PLAN_REMINDER` of `../kilo/scenarios.ts`.
-   */
-  planReminder: string
-}
+import { OPENCODE_PLAN_REMINDER } from './settingsScenario'
 
 /**
- * Prove that the plan agent of an OpenCode-family provider completes a native read-only plan with no plan review.
+ * Prove that OpenCode's plan agent completes a native read-only plan with no plan review.
  * The plan request holds the plan reminder of the provider and offers no plan-mode tool. The plan agent survives a
  * reload, and the session then returns to its default primary agent.
  */
-export async function exerciseOpenCodeFamilyReadOnlyPlan(context: ManagedNativeScenarioContext, plan: OpenCodeFamilyPlan): Promise<void> {
+export async function exerciseOpenCodeReadOnlyPlan(context: ManagedNativeScenarioContext): Promise<void> {
   const { page } = context
   const primaryAgent = async () => nativeOptionValue(await currentNativeAgent(context), 'primaryAgent')
   await retryUntilPass(async () => {
-    expect(await primaryAgent(), 'the session starts on its default primary agent').toBe(plan.defaultPrimaryAgent)
+    expect(await primaryAgent(), 'the session starts on its default primary agent').toBe('build')
   })
   await expectNoPlanReview(context, {
     relatedProof: () => exerciseNativeReadOnlyPlan(context, {
@@ -35,7 +26,7 @@ export async function exerciseOpenCodeFamilyReadOnlyPlan(context: ManagedNativeS
         await waitForSettingsIdle(page)
       },
       nativeProof: (request) => {
-        expect(nativeModelContextText(request)).toContain(plan.planReminder)
+        expect(nativeModelContextText(request)).toContain(OPENCODE_PLAN_REMINDER)
         const tools = nativeModelToolNames(request)
         expect(tools.length).toBeGreaterThan(0)
         expect(tools.some(tool => /(?:enter|exit)[_-]?plan/i.test(tool))).toBe(false)
@@ -44,7 +35,7 @@ export async function exerciseOpenCodeFamilyReadOnlyPlan(context: ManagedNativeS
     afterReload: () => expectSettingsChip(page, 'Plan'),
   })
   expect(await primaryAgent()).toBe('plan')
-  await chooseSettingsOption(page, `primaryAgent-${plan.defaultPrimaryAgent}`)
+  await chooseSettingsOption(page, 'primaryAgent-build')
   await waitForSettingsIdle(page)
-  expect(await primaryAgent()).toBe(plan.defaultPrimaryAgent)
+  expect(await primaryAgent()).toBe('build')
 }

@@ -122,26 +122,24 @@ describe('saved answer rows', () => {
     const decision = create(ControlDecisionSchema, {
       kind: {
         case: 'plan',
-        value: { approve: true, permissionMode: 'act' },
+        value: { approve: true, permissionMode: 'ask' },
       },
     })
-    const answer = { approvalId: 'approval_1', approved: true, permissionMode: 'act' }
+    const answer = { approvalId: 'approval_1', approved: true, permissionMode: 'ask' }
 
-    // Cline's approval of a plan switches to Act or to Auto-approve, and the row names
-    // the mode in Cline's own words, as the agent's settings state them.
     it('reads the mode in the words of the agent\'s settings', () => {
-      updateSettingsLabelCache(AgentProvider.CLINE, [
+      updateSettingsLabelCache(AgentProvider.GROK_BUILD, [
         create(AvailableOptionGroupSchema, {
           id: 'permissionMode',
           options: [
             { id: 'plan', name: 'Plan' },
-            { id: 'act', name: 'Act' },
+            { id: 'ask', name: 'Ask' },
           ],
         }),
       ])
-      expect(savedAnswerRow(AgentProvider.CLINE, answer, prompt, decision)).toEqual({
+      expect(savedAnswerRow(AgentProvider.GROK_BUILD, answer, prompt, decision)).toEqual({
         kind: 'control-response',
-        display: { kind: 'label', text: 'Approve (Act)' },
+        display: { kind: 'label', text: 'Approve (Ask)' },
       })
     })
 
@@ -180,18 +178,18 @@ describe('saved answer rows', () => {
     })
 
     it('reads the mode by its value while the browser holds no settings of the agent', () => {
-      expect(savedAnswerRow(AgentProvider.CLINE, answer, prompt, decision)).toEqual({
+      expect(savedAnswerRow(AgentProvider.GROK_BUILD, answer, prompt, decision)).toEqual({
         kind: 'control-response',
-        display: { kind: 'label', text: 'Approve (act)' },
+        display: { kind: 'label', text: 'Approve (ask)' },
       })
     })
 
     // The transcript caches a row until a label that it read changes, so the row must
     // read the label through the cache that records what it read.
     it('records the label group that it read, so the row redraws when the labels arrive', () => {
-      const read = collectSettingsLabelDependencies(() => savedAnswerRow(AgentProvider.CLINE, answer, prompt, decision))
+      const read = collectSettingsLabelDependencies(() => savedAnswerRow(AgentProvider.GROK_BUILD, answer, prompt, decision))
       expect(read.dependencies).toEqual([
-        { provider: AgentProvider.CLINE, groupId: 'permissionMode' },
+        { provider: AgentProvider.GROK_BUILD, groupId: 'permissionMode' },
       ])
     })
   })

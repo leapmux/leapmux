@@ -22,6 +22,9 @@ type openCodeTextSegment struct {
 	order    int
 	ended    bool
 	finished bool
+	// stored says that the transcript holds the row of a finished segment,
+	// written or queued. A discarded or empty segment has no row.
+	stored bool
 }
 
 // openCodeTextStreams belongs to one session and runs on its ordered event dispatcher.
@@ -71,23 +74,30 @@ func (s *openCodeTextStreams) persist(segment *openCodeTextSegment, completion a
 	if segment.finished {
 		return segment.buffer.OutputQueue().Flush()
 	}
-	_, err := segment.buffer.PersistScopeTo(segment.scopeID, completion, s.sink, agent.MessageContent{
+	written, err := segment.buffer.PersistScopeTo(segment.scopeID, completion, s.sink, agent.MessageContent{
 		AgentSessionID: s.sessionID, IdempotencyKey: segment.scopeID,
 	}, agent.SpanInfo{})
 	var pending *agent.PendingOutputError
 	if err == nil || errors.As(err, &pending) {
 		segment.finished = true
+		segment.stored = written
 		s.sink.ReportProgress(agent.CompleteModelProgress(segment.scopeID))
 	}
 	return err
 }
 
+// recover settles one stored assistant as the final attempt of its execution.
 func (s *openCodeTextStreams) recover(message openCodeStoredMessage) error {
 	snapshot, err := readOpenCodeAssistantSnapshot(message)
 	if err != nil || snapshot == nil {
 		return err
 	}
-	return s.recoverSnapshot(message.ID, snapshot)
+	attempt, err := readOpenCodeAttempt(snapshot, true)
+	if err != nil {
+		return err
+	}
+	_, err = s.recoverSnapshotWithTextKeys(message.ID, snapshot, attempt)
+	return err
 }
 
 type openCodeRecoveredPart struct {
@@ -98,37 +108,50 @@ type openCodeRecoveredPart struct {
 	} `json:"time"`
 }
 
-func (s *openCodeTextStreams) recoverSnapshot(messageID string, snapshot *openCodeAssistantSnapshot) error {
-	_, err := s.recoverSnapshotWithTextKeys(messageID, snapshot)
-	return err
+// openCodeAttempt is how one stored assistant attempt ended.
+type openCodeAttempt struct {
+	completion agent.MessageCompletion
+	// failed says that the attempt has an error. An interruption is one too.
+	failed bool
+	// retried says that OpenCode replaced the attempt with a new one, so the
+	// text of the attempt belongs to no reply.
+	retried bool
 }
 
-func openCodeSnapshotCompletion(snapshot *openCodeAssistantSnapshot) (agent.MessageCompletion, bool, error) {
-	completion := agent.MessageCompletionComplete
-	failed := providerkit.RawPresent(snapshot.Error)
-	if failed {
-		completion = agent.MessageCompletionError
+// readOpenCodeAttempt reads how a stored attempt ended. failedEndingFollows
+// says that the failed ending of the execution is the next stored record.
+//
+// OpenCode 2.5.1 sets `retry` on a failed attempt only while the retry waits.
+// The next attempt, a shutdown, or the end of the execution clears it. A
+// failure that OpenCode does not retry ends the execution at once, so only
+// the failed ending directly after the attempt proves that the failure is
+// final. OpenCode never retries an interrupted attempt.
+func readOpenCodeAttempt(snapshot *openCodeAssistantSnapshot, failedEndingFollows bool) (openCodeAttempt, error) {
+	attempt := openCodeAttempt{completion: agent.MessageCompletionComplete, failed: providerkit.RawPresent(snapshot.Error)}
+	if attempt.failed {
 		var nativeError struct {
 			Type string `json:"type"`
 		}
 		if err := json.Unmarshal(snapshot.Error, &nativeError); err != nil {
-			return "", false, err
+			return openCodeAttempt{}, err
 		}
+		attempt.completion = agent.MessageCompletionError
 		if nativeError.Type == "aborted" {
-			completion = agent.MessageCompletionInterrupted
+			attempt.completion = agent.MessageCompletionInterrupted
 		}
 	}
-	return completion, failed, nil
+	attempt.retried = providerkit.RawPresent(snapshot.Retry) || attempt.completion == agent.MessageCompletionError && !failedEndingFollows
+	return attempt, nil
 }
 
-func (s *openCodeTextStreams) recoverSnapshotWithTextKeys(messageID string, snapshot *openCodeAssistantSnapshot) ([]string, error) {
-	completion, failed, err := openCodeSnapshotCompletion(snapshot)
-	if err != nil {
-		return nil, err
-	}
-	retried := providerkit.RawPresent(snapshot.Retry)
+// recoverSnapshotWithTextKeys settles the text of a stored attempt. It
+// returns the keys of the text rows that the transcript holds, because a
+// reply item must name a stored row. A write that the queue retains still
+// holds a row, so the keys come with the first retained error.
+func (s *openCodeTextStreams) recoverSnapshotWithTextKeys(messageID string, snapshot *openCodeAssistantSnapshot, attempt openCodeAttempt) ([]string, error) {
 	ordinals := make(map[string]int)
 	var textKeys []string
+	var retained openCodeRetainedOutput
 	for _, raw := range *snapshot.Content {
 		var part openCodeRecoveredPart
 		if err := json.Unmarshal(raw, &part); err != nil {
@@ -136,55 +159,54 @@ func (s *openCodeTextStreams) recoverSnapshotWithTextKeys(messageID string, snap
 		}
 		ordinal := ordinals[part.Type]
 		ordinals[part.Type]++
-		if err := s.recoverPart(messageID, ordinal, part, snapshot, completion, failed, retried); err != nil {
+		segment, err := s.recoverPart(messageID, ordinal, part, snapshot, attempt)
+		if err := retained.failure(err); err != nil {
 			return nil, err
 		}
-		if part.Type == "text" && part.Text != nil && *part.Text != "" && !retried {
-			textKeys = append(textKeys, openCodeTextScopeID(messageID, agent.AssembledMessageKindText, ordinal))
+		if segment != nil && segment.kind == agent.AssembledMessageKindText && segment.stored {
+			textKeys = append(textKeys, segment.scopeID)
 		}
 	}
-	return textKeys, nil
+	return textKeys, retained.first
 }
 
-func (s *openCodeTextStreams) recoverPart(messageID string, ordinal int, part openCodeRecoveredPart, snapshot *openCodeAssistantSnapshot, completion agent.MessageCompletion, failed, retried bool) error {
+// recoverPart settles one text or reasoning part. It returns the segment of
+// the part, or nil for another kind of part. It also returns the segment
+// with an error, because the queue can retain the write that failed.
+func (s *openCodeTextStreams) recoverPart(messageID string, ordinal int, part openCodeRecoveredPart, snapshot *openCodeAssistantSnapshot, attempt openCodeAttempt) (*openCodeTextSegment, error) {
 	kind := agent.AssembledMessageKindText
 	switch part.Type {
 	case "text":
 	case "reasoning":
 		kind = agent.AssembledMessageKindReasoning
 	default:
-		return nil
+		return nil, nil
 	}
 	if part.Text == nil {
-		return errors.New("the OpenCode text part has no text value")
+		return nil, errors.New("the OpenCode text part has no text value")
 	}
 	segment, err := s.segment(messageID, ordinal, kind)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if retried {
+	if attempt.retried {
 		s.discardMessage(messageID)
-		return nil
+		return segment, nil
 	}
 	if segment.finished {
-		if err := segment.buffer.OutputQueue().Flush(); err != nil {
-			return err
-		}
-		return nil
+		return segment, segment.buffer.OutputQueue().Flush()
 	}
 	// Native text becomes nonempty only at text.ended. Reasoning also
 	// records its completion time. An empty unfinished projection cannot
 	// replace live deltas, and an unrelated later part cannot end this one.
-	completed := snapshot.Time.Completed != nil || failed || part.Time.Completed != nil || part.Type == "text" && *part.Text != ""
+	completed := snapshot.Time.Completed != nil || attempt.failed || part.Time.Completed != nil || part.Type == "text" && *part.Text != ""
 	if completed || *part.Text != "" {
 		s.replace(segment, *part.Text)
 	}
 	if completed {
-		if err := s.persist(segment, completion); err != nil {
-			return err
-		}
+		return segment, s.persist(segment, attempt.completion)
 	}
-	return nil
+	return segment, nil
 }
 
 func (s *openCodeTextStreams) discardMessage(messageID string) {
@@ -207,6 +229,8 @@ func (s *openCodeTextStreams) finish(completion agent.MessageCompletion) error {
 	return s.persistMatching(completion, func(openCodeTextIdentity, *openCodeTextSegment) bool { return true })
 }
 
+// persistMatching persists each matching segment in content order. It returns
+// the first retained write after it persists every segment.
 func (s *openCodeTextStreams) persistMatching(completion agent.MessageCompletion, matches func(openCodeTextIdentity, *openCodeTextSegment) bool) error {
 	segments := make([]*openCodeTextSegment, 0, len(s.segments))
 	for key, segment := range s.segments {
@@ -215,10 +239,13 @@ func (s *openCodeTextStreams) persistMatching(completion agent.MessageCompletion
 		}
 	}
 	slices.SortFunc(segments, func(left, right *openCodeTextSegment) int { return left.order - right.order })
+	// A row that the output queue holds does not stop the rows after it: the queue
+	// writes each of them in order. The result reports the first held row.
+	var retained openCodeRetainedOutput
 	for _, segment := range segments {
-		if err := s.persist(segment, completion); err != nil {
+		if err := retained.failure(s.persist(segment, completion)); err != nil {
 			return err
 		}
 	}
-	return nil
+	return retained.first
 }

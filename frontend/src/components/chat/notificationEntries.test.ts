@@ -444,6 +444,7 @@ describe('autoReviewTitle', () => {
     ['timed-out', 'Auto-review timed out: make clean'],
     ['aborted', 'Auto-review stopped: make clean'],
     ['unknown', 'Auto-review finished: make clean'],
+    ['escalated', 'Auto-review asked for your approval: make clean'],
   ] as const)('states the %s outcome and the action', (outcome, title) => {
     expect(autoReviewTitle(entry({ outcome }))).toBe(title)
   })

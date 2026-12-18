@@ -1,4 +1,4 @@
-import type { MockModelRequestRecord } from './mockModelScript'
+import type { MockModelRequestRecord, MockModelStep } from './mockModelScript'
 import type { ManagedNativeScenarioContext, NativeScenarioContext } from './nativeScenario'
 import { Code } from '@connectrpc/connect'
 import { expect } from '@playwright/test'
@@ -32,8 +32,7 @@ export interface SteerDuringTextOptions {
    */
   splitAnswer?: boolean
   /**
-   * The provider's own tool cards echo the reply text (Dirac's respond tool
-   * call and result both state it), so the reply may appear in more than one
+   * The provider's own tool cards echo the reply text, so the reply may appear in more than one
    * row. The default requires exactly one row.
    */
   toolEchoesReply?: boolean
@@ -204,7 +203,7 @@ export const NATIVE_TOOL_STEERING_TEXT = 'Also append the word steered to your f
  * steering message. The end of the second output is its padding (see
  * `secondLiveTail`), not its marker: a provider can keep only the start and the
  * end of a large output and drop its middle, where the second marker sits.
- * Cline does this. The model receives only the script path, so the padding
+ * The model receives only the script path, so the padding
  * in the request can come only from the output.
  */
 export async function exerciseSteerAfterTool(context: ManagedNativeScenarioContext, options: { expectDisplayedOutput?: boolean, prepare?: () => Promise<void> } = {}): Promise<void> {
@@ -263,6 +262,11 @@ export interface SteerBeforeToolOptions {
    * the steering message as a new turn draws two.
    */
   resultDividers?: number
+  /**
+   * The model turns that the provider runs after the steered answer, in order. A provider that moves the running
+   * command to the background when the steer arrives runs one more turn for the command's result.
+   */
+  turnsAfterSteer?: MockModelStep[]
 }
 
 /** The ordered answer to the model request that receives queued steering. */
@@ -286,6 +290,7 @@ export async function exerciseSteerBeforeTool(context: NativeScenarioContext, op
       ],
     },
     nativeTextStep(context, STEER_BEFORE_TOOL_ANSWER),
+    ...options.turnsAfterSteer ?? [],
   )
   await withCleanup(async () => {
     await sendMessage(context.page, context.modelScript.prompt('Run the scripted shell command, then reply.'))
@@ -301,7 +306,7 @@ export async function exerciseSteerBeforeTool(context: NativeScenarioContext, op
     await expect(banner).toContainText(command)
     await answerControl(context.page, 'allow')
   }
-  await context.modelScript.waitForSteps(start + 2)
+  await context.modelScript.waitForSteps(start + 2 + (options.turnsAfterSteer?.length ?? 0))
   await waitForAgentIdle(context.page)
   // The request after the tool step carries the steering message that the user inserted.
   const next = await context.modelScript.requestAt(start + 1)
@@ -354,7 +359,7 @@ export async function exerciseQueuedTurnWithoutSteering(context: ManagedNativeSc
     await expect(row.getByRole('button', { name: 'Preempt', exact: true })).toHaveCount(1)
     await expect(channel.callWorker(server.workerId, WorkerAgentInputService.method.steerQueuedAgentInput, { agentId: agent.id, inputId: item.id }))
       .rejects
-      .toMatchObject({ source: 'rpc', code: Code.FailedPrecondition, message: 'agent provider does not support steering' })
+      .toMatchObject({ source: 'rpc', code: Code.FailedPrecondition, message: 'the agent cannot take this steer' })
     expect((await readQueue()).items.find(candidate => candidate.id === item.id)?.state).toBe(AgentInputState.QUEUED)
     expect((await context.modelScript.status()).nextStep, 'the queued prompt waits for the held turn').toBeLessThanOrEqual(start + 1)
     await context.modelScript.releaseGate(gate)

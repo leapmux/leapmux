@@ -970,10 +970,15 @@ func New(cfg Config) *Service {
 			case leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_PROCESS_EXIT:
 				svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, nil)
 			case leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_UNSPECIFIED,
+				// The control request itself records the attention (SetControlRequestedFunc), because a
+				// second request or a non-blocking question settles nothing.
 				leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_INPUT_REQUIRED:
 			}
 		}
 		svc.publishAgentState(bgCtx(), agentID, "", 0)
+	})
+	svc.Output.SetControlRequestedFunc(func(agentID string) {
+		svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT, nil)
 	})
 	svc.Output.SetPrivateEventCallbacks(
 		func(agentID string) { svc.publishAgentState(bgCtx(), agentID, "", 0) },
@@ -1601,7 +1606,7 @@ func (svc *Service) shutdown() {
 	svc.shutdownNotifiedTerminals.Store(&notified)
 
 	// agentStopTimeout limits StopAll's wait for every agent's exit handler.
-	// One provider's Stop can take 2s of capture, 6s of grace (Kiro) and 30s
+	// One provider's Stop can take 2s of capture, 6s of grace and 30s
 	// of DefaultWriteTimeout with a stalled writer, and they run
 	// concurrently, so the budget covers the worst single agent plus a
 	// margin rather than their sum.

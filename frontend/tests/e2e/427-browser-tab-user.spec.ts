@@ -63,9 +63,10 @@ test.describe('a Browser tab that the user drives', () => {
     const tile = page.locator(`[data-testid="tile"][data-tile-id="${cssAttributeValue(tileId)}"]`)
     // Only the focused tile shows its actions, so focus the new tile first.
     await tile.click()
-    await tile.getByRole('radio', { name: 'Browser' }).click()
+    // A tile of this size shows the compact launcher. Its Browser button opens the form in the full view.
+    await tile.getByTestId('launcher-quick-browser').click()
     await expect(browserTabs(page)).toHaveCount(1)
-    await tile.getByRole('button', { name: 'Open', exact: true }).click()
+    await page.getByTestId('launcher-full-view').getByRole('button', { name: 'Open', exact: true }).click()
     await expect(browserTabs(page)).toHaveCount(2)
     const second = tile.getByTestId('browser-pane')
     await expect(second, 'the empty tile shows the new Browser tab').toBeVisible()

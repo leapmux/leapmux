@@ -82,7 +82,7 @@ type ToolStoreRule struct {
 // RequireToolStoreHandlesClosed fails when a test in dir opens a provider
 // database handle that nothing closes before the test ends.
 //
-// Three Cursor tests did this. Each built a store with `var store cursorToolStore`,
+// Three provider tests did this. Each built a store with a `var store` declaration,
 // read a fixture database out of t.TempDir, and left the handle open. Unix unlinks an
 // open file without complaint, so the suite was green on macOS and Linux for as long
 // as those tests existed. Windows refuses to remove a file that any handle holds open

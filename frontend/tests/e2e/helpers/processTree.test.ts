@@ -38,8 +38,8 @@ afterEach(async () => {
 
 describe('parseProcessRow', () => {
   it('reads the id, the parent and the command line', () => {
-    expect(parseProcessRow('  4242     1 /usr/bin/kiro-cli-chat acp --agent-engine v3'))
-      .toEqual({ pid: 4242, ppid: 1, command: '/usr/bin/kiro-cli-chat acp --agent-engine v3' })
+    expect(parseProcessRow('  4242     1 /usr/bin/devin acp --setting value'))
+      .toEqual({ pid: 4242, ppid: 1, command: '/usr/bin/devin acp --setting value' })
   })
 
   it('joins the words of the command with one space', () => {
@@ -95,11 +95,11 @@ describe('withDescendants', () => {
 describe('newProcessesMatching', () => {
   it('finds a process that started after the snapshot and that another parent took', () => {
     const rows = [
-      { pid: 10, ppid: 1, command: '/home/e2e/kiro-cli/node kas/acp-server.js' },
+      { pid: 10, ppid: 1, command: '/home/e2e/devin/node acp-server.js' },
       { pid: 11, ppid: 1, command: 'git status' },
-      { pid: 5, ppid: 1, command: '/usr/bin/kiro-cli-chat acp' },
+      { pid: 5, ppid: 1, command: '/usr/bin/devin acp' },
     ]
-    expect(newProcessesMatching(rows, new Set([5]), 'kiro-cli').map(row => row.pid)).toEqual([10])
+    expect(newProcessesMatching(rows, new Set([5]), 'devin').map(row => row.pid)).toEqual([10])
   })
 })
 

@@ -31,15 +31,6 @@ export function isJsonRpcResponseObject(parent: Record<string, unknown>): boolea
 export interface ACPClassifyConfig {
   nativeNotifications?: ACPNativeNotifications
   /**
-   * Provider-specific classification of a `session/update` whose
-   * `sessionUpdate` is `tool_call_update`. Returns a `tool_use` category when
-   * the provider recognizes its own wire shape in the update (e.g. Goose's
-   * subagent tool-request _meta), or `undefined` to let the shared classifier
-   * handle it. Kept provider-neutral here; each provider supplies its own from
-   * its plugin registration.
-   */
-  classifyToolCallUpdate?: (parent: Record<string, unknown>) => MessageCategory | undefined
-  /**
    * The stop reason that a provider's own frame states for the end of a turn that
    * the agent started by itself, or undefined for any other frame. The worker stores
    * that frame as the turn-end row, as it stores a prompt response.
@@ -67,7 +58,7 @@ export function classifyACPMessage(config: ACPClassifyConfig = {}): (input: Clas
 
     // (The synthetic {isSynthetic, controlResponse} row -> control_response is classified upstream in
     // classifyMessage, before any plugin?.transcript.classify runs, since it is a LeapMux-neutral shape covering
-    // every ACP-based provider -- OpenCode/Kilo/Goose/Reasonix/Cursor -- at one site.)
+    // every ACP-based provider at one site.)
 
     // Two reads of one field, and the second is not redundant. `sessionUpdate` is the
     // TOKEN every branch below compares against, so a non-string value is no token at
@@ -89,14 +80,6 @@ export function classifyACPMessage(config: ACPClassifyConfig = {}): (input: Clas
       return { kind: 'tool_use' }
 
     if (sessionUpdate === ACP_SESSION_UPDATE.TOOL_CALL_UPDATE) {
-      // A provider may recognize its own tool_call_update wire shape (Goose's
-      // subagent tool-request _meta) before the shared status-based path runs.
-      // The provider-specific shape lives in the provider plugin, not here.
-      if (config.classifyToolCallUpdate) {
-        const providerCategory = config.classifyToolCallUpdate(parent)
-        if (providerCategory)
-          return providerCategory
-      }
       if (isFinishedToolCallStatus(toolCallStatus(pickString(parent, 'status'))) || messageCompletionFromProto(input.completion))
         return { kind: 'tool_use' }
       return { kind: 'hidden' }
@@ -107,7 +90,7 @@ export function classifyACPMessage(config: ACPClassifyConfig = {}): (input: Clas
 
     // The provider's own end of a turn that the agent started by itself comes BEFORE
     // the hidden updates. A provider can state that end on an update that the family
-    // hides otherwise -- Kiro states it on a `session_info_update` -- and the worker
+    // hides otherwise and the worker
     // stores exactly that update as the turn-end row.
     if (config.agentTurnEnd?.(parent) !== undefined)
       return { kind: 'result_divider' }

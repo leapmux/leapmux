@@ -9,6 +9,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -25,6 +26,10 @@ import (
 // builds Grok's own reply.
 type grokProvider struct {
 	acp.Provider
+	// locator overrides the launch locator of the process that lists the
+	// stored sessions. Nil on the registration instance; a test states a
+	// controlled peer here.
+	locator *launch.Locator
 }
 
 // Classify identifies a native retrying frame as the API-retry notification.
@@ -57,9 +62,10 @@ func (grokProvider) Classify(content json.RawMessage) agent.NotificationClassifi
 	return agent.NotificationClassification{}
 }
 
-// ListStoredSessions reads Grok's own session store; see sessions.go.
-func (grokProvider) ListStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
-	return grokStoredSessions(ctx, q)
+// ListStoredSessions lists Grok's own sessions through its session/list; see
+// sessions.go.
+func (p grokProvider) ListStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
+	return grokStoredSessions(ctx, q, p.locator)
 }
 
 // PlanModePermissionMode gives Grok's own two modes. An approved plan leaves

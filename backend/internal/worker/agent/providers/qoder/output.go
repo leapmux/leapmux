@@ -417,7 +417,7 @@ func (a *Agent) persistUnknownFrame(raw []byte) {
 }
 
 func (a *Agent) persistNotificationTo(target agent.ProviderServices, raw []byte) {
-	if _, err := target.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, qoderMessageContent(raw, a.nativeSessionID())); err != nil {
+	if _, err := target.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, qoderMessageContent(raw, a.nativeSessionID())); agent.OutputFailed(err) {
 		slog.Error("qoder could not persist a notification", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -563,7 +563,7 @@ func (a *Agent) persistTurnEndResult(result inputResult, receipt agent.NativeInp
 		Completion: qoderResultCompletion(result),
 	}, toolUses)
 	err := a.sink.PersistTurnEnd(content, agent.SpanInfo{})
-	if err != nil {
+	if agent.OutputFailed(err) {
 		slog.Error("Persist Qoder turn end", "agent_id", a.AgentID(), "error", err)
 	}
 	if result.interrupted {
@@ -610,7 +610,7 @@ func (a *Agent) persistRawTo(target agent.ProviderServices, raw []byte) {
 
 func (a *Agent) persistMessageTo(target agent.ProviderServices, content agent.MessageContent) bool {
 	err := target.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{})
-	if err != nil {
+	if agent.OutputFailed(err) {
 		slog.Error("qoder: persist message", "agent_id", a.AgentID(), "error", err)
 	}
 	return agent.OutputRetained(err)
@@ -678,9 +678,6 @@ func (a *Agent) persistParsedNativeToolFrame(target agent.ProviderServices, chil
 		if frameType == contracts.QoderFrameKindAssistant && block.Type == "tool_use" && block.ID != "" && block.Name != "" {
 			stored = true
 			opened++
-			if target == a.sink && block.Name == "Agent" && qoderToolInputRunsInBackground(block.Input) {
-				a.markChildTaskBackground(block.ID, true)
-			}
 			spawns := block.Name == "Agent" || block.Name == "Workflow"
 			if clonedRaw == nil {
 				clonedRaw = bytes.Clone(raw)
@@ -689,7 +686,7 @@ func (a *Agent) persistParsedNativeToolFrame(target agent.ProviderServices, chil
 				raw:       clonedRaw,
 				sessionID: sessionID,
 			})
-			if err := providerkit.OpenToolSpan(target, content, block.ID, block.Name, spawns); err != nil {
+			if err := providerkit.OpenToolSpan(target, content, block.ID, block.Name, spawns); agent.OutputFailed(err) {
 				slog.Error("Persist Qoder tool request", "agent_id", a.AgentID(), "tool_call_id", block.ID, "error", err)
 			}
 		} else if frameType == contracts.QoderFrameKindUser && block.Type == "tool_result" && block.CallID != "" {
@@ -708,7 +705,7 @@ func (a *Agent) persistParsedNativeToolFrame(target agent.ProviderServices, chil
 			}
 			if err := target.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{
 				SpanID: block.CallID, SpanType: name, Closing: true, NoSpan: spawns,
-			}); err != nil {
+			}); agent.OutputFailed(err) {
 				slog.Error("Persist Qoder tool result", "agent_id", a.AgentID(), "tool_call_id", block.CallID, "error", err)
 			}
 		}
@@ -828,6 +825,8 @@ func (a *Agent) finishStream() {
 			taskKeys = append(taskKeys, key)
 		}
 		clear(a.childTaskIDs)
+		// A drop already closed each of these shell rows, and no status can follow after the exit.
+		clear(a.droppedShells)
 		workflows := make([]*qoderWorkflowRun, 0, len(a.workflows))
 		for _, run := range a.workflows {
 			workflows = append(workflows, run)

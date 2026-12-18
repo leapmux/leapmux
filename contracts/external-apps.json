@@ -10,7 +10,7 @@
     "vscode": { "kind": "EXTERNAL_APP_KIND_EDITOR", "oses": ["darwin", "linux", "windows"] },
     "vscode-insiders": { "kind": "EXTERNAL_APP_KIND_EDITOR", "oses": ["darwin", "linux", "windows"] },
     "vscodium": { "kind": "EXTERNAL_APP_KIND_EDITOR", "oses": ["darwin", "linux", "windows"] },
-    "cursor": { "kind": "EXTERNAL_APP_KIND_EDITOR", "oses": ["darwin", "linux", "windows"] },
+    "grok-build": { "kind": "EXTERNAL_APP_KIND_EDITOR", "oses": ["darwin"] },
     "windsurf": { "kind": "EXTERNAL_APP_KIND_EDITOR", "oses": ["darwin", "linux", "windows"] },
 
     "sublime-text": { "kind": "EXTERNAL_APP_KIND_EDITOR", "oses": ["darwin", "linux", "windows"] },

@@ -64,7 +64,13 @@ async function badgePresentation(badge: Locator) {
     const title = element.parentElement
     const previous = element.previousElementSibling
     const box = element.getBoundingClientRect()
-    const previousBox = previous?.getBoundingClientRect()
+    // Measure the content. The element itself can be a `display: contents` wrapper, which has no box.
+    const content = document.createRange()
+    if (previous)
+      content.selectNodeContents(previous)
+    const previousBox = previous
+      ? content.getBoundingClientRect()
+      : undefined
     return {
       fontFamily: style.fontFamily,
       fontSize: style.fontSize,
@@ -116,6 +122,7 @@ codexTest('file-change statistics keep one presentation for one file and multipl
   expect(single).toEqual(multiple)
   expect(single.titleGap).not.toBe('normal')
   expect(single.gap).toBeGreaterThan(0)
+  expect(single.gap, 'the statistics follow the file name directly').toBeLessThan(20)
 })
 
 codexTest('reads edits and creates private files with native result and reload proof', async ({ native }) => {

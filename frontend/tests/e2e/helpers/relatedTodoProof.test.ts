@@ -4,7 +4,7 @@ import { piTodoToolCall, updateTodosToolCall } from './providerToolCalls'
 import { RELATED_TODO_CALL_ID, RELATED_TODO_ITEM, relatedTodoTurn } from './relatedTodoProof'
 
 describe('relatedTodoTurn', () => {
-  it.each([AgentProvider.OPENCODE, AgentProvider.GOOSE, AgentProvider.ZCODE])('builds the update-todos call of provider %s for the default item', (provider) => {
+  it.each([AgentProvider.OPENCODE, AgentProvider.ZCODE])('builds the update-todos call of provider %s for the default item', (provider) => {
     const turn = relatedTodoTurn(provider)
     expect(turn.item).toBe(RELATED_TODO_ITEM)
     expect(turn.steps).toEqual([
@@ -19,26 +19,12 @@ describe('relatedTodoTurn', () => {
     ])
   })
 
-  it('answers in the step of the tool call for a provider that runs the tool in one exchange', () => {
-    const turn = relatedTodoTurn(AgentProvider.CURSOR, { answerStep: 'same-step' })
-    expect(turn.steps).toEqual([
-      {
-        toolCalls: [
-          updateTodosToolCall(AgentProvider.CURSOR, RELATED_TODO_CALL_ID, [
-            { step: RELATED_TODO_ITEM, status: 'pending' },
-          ]),
-        ],
-        text: 'The native sidebar capability proof ended.',
-      },
-    ])
-  })
-
   it('creates the item that the sidebar check requires when the caller gives another item', () => {
-    const turn = relatedTodoTurn(AgentProvider.KILO, { item: 'Another native item' })
+    const turn = relatedTodoTurn(AgentProvider.OPENCODE, { item: 'Another native item' })
     expect(turn.item).toBe('Another native item')
     expect(turn.steps[0]).toEqual({
       toolCalls: [
-        updateTodosToolCall(AgentProvider.KILO, RELATED_TODO_CALL_ID, [
+        updateTodosToolCall(AgentProvider.OPENCODE, RELATED_TODO_CALL_ID, [
           { step: 'Another native item', status: 'pending' },
         ]),
       ],
@@ -60,6 +46,6 @@ describe('relatedTodoTurn', () => {
   })
 
   it.each(['', ' '])('refuses an item with no text: %j', (item) => {
-    expect(() => relatedTodoTurn(AgentProvider.KILO, { item })).toThrow('needs text')
+    expect(() => relatedTodoTurn(AgentProvider.OPENCODE, { item })).toThrow('needs text')
   })
 })

@@ -14,14 +14,16 @@ describe('OPENCODE_CHILD', () => {
 })
 
 describe('openCodeChildReportRule', () => {
-  it('handles only the native completion report of its own description', () => {
+  it('handles only the native subagent report of its own description', () => {
     const rule = openCodeChildReportRule('Read [sample]')
     if (typeof rule.when.user !== 'string')
       throw new TypeError('The native report rule requires its user pattern.')
     const matches = new RegExp(rule.when.user)
-    expect(matches.test('<subagent sessionID="ses_child" state="completed" description="Read [sample]">\nPONG\n</subagent>')).toBe(true)
-    expect(matches.test('<subagent sessionID="ses_child" state="cancelled" description="Read [sample]">\nSubagent cancelled\n</subagent>')).toBe(true)
-    expect(matches.test('<subagent sessionID="ses_child" state="completed" description="Other child">\nPONG\n</subagent>')).toBe(false)
+    expect(matches.test('<background-result kind="subagent" sessionID="ses_child" state="completed" description="Read [sample]">\nPONG\n</background-result>')).toBe(true)
+    expect(matches.test('<background-result kind="subagent" sessionID="ses_child" state="cancelled" description="Read [sample]">\nSubagent cancelled\n</background-result>')).toBe(true)
+    expect(matches.test('<background-result kind="subagent" sessionID="ses_child" state="running" description="Read [sample]">\nPONG\n\nBackground work still running:\n- shell (sh_1): sleep 5\n</background-result>')).toBe(true)
+    expect(matches.test('<background-result kind="subagent" sessionID="ses_child" state="completed" description="Other child">\nPONG\n</background-result>')).toBe(false)
+    expect(matches.test('<background-result kind="shell" id="sh_1" state="completed" command="Read [sample]">\ndone\n</background-result>')).toBe(false)
     expect(matches.test('Ask a child to Read [sample]')).toBe(false)
   })
 })

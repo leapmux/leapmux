@@ -48,8 +48,7 @@ export async function waitForNativeOptionApplied(context: Pick<ManagedNativeScen
 
 /**
  * Wait for the Worker to report an effort that nobody chose on its active agent, then return that agent.
- * `groupId` is the effort group of the provider: `effort`, unless an ACP server gives its own, such as Kiro's
- * `effortLevel`.
+ * `groupId` is the effort group of the provider: `effort`, unless an ACP server gives its own, such as Devin's thought_level.
  * - The group holds no current value. The catalog overlays the stored options on the live groups, so an empty current
  *   value also proves that the Worker stores no level of the group.
  * - Its observed value, the level that the agent runs, matches `observed`: a string exactly, and a RegExp by a match.

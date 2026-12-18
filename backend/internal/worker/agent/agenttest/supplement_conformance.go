@@ -60,8 +60,8 @@ func RunSupplementConformance(t *testing.T, name string, resolve func(agent.Mess
 
 // StoredSupplementCase is one row of a WRITER corpus.
 //
-// The ZCode and Cursor supplements are never resolved back into the frame: the worker
-// writes them and the browser plugin reads them, so there is no shared resolve to
+// The ZCode supplement is never resolved back into the frame: the worker
+// writes it and the browser plugin reads it, so there is no shared resolve to
 // replay. The STORED BYTES are the contract instead. This half asserts the worker
 // writes exactly those bytes; the plugin's own suite asserts it reads the expected
 // fields out of the same file.

@@ -79,7 +79,6 @@ const ALL_MESSAGE_KINDS = Object.keys({
   unknown: true,
   unsupported_provider: true,
   user_content: true,
-  user_text: true,
 } satisfies Record<MessageCategory['kind'], true>) as MessageCategory['kind'][]
 
 /** Every source a persisted row can carry. */
@@ -360,7 +359,7 @@ describe('classifyMessage', () => {
       expect(withoutPlugin.kind).toBe(withPlugin.kind)
     })
 
-    it('keeps a CodeBuddy attachment row visible after provider hydration', () => {
+    it('keeps a Qoder attachment row visible after provider hydration', () => {
       const result = classifyMessage(input(
         {
           content: 'Inspect this file.',
@@ -369,15 +368,15 @@ describe('classifyMessage', () => {
           ],
         },
         null,
-        AgentProvider.CODEBUDDY,
+        AgentProvider.QODER,
         MessageSource.USER,
       ))
       expect(result.kind).toBe('user_content')
     })
 
     it('classifies a stored envelope with a hidden flag as user content', () => {
-      const hidden = classifyMessage(input({ content: 'hidden', hidden: true }, null, AgentProvider.CODEBUDDY, MessageSource.USER))
-      const plan = classifyMessage(input({ content: 'run plan', planExecution: true }, null, AgentProvider.CODEBUDDY, MessageSource.USER))
+      const hidden = classifyMessage(input({ content: 'hidden', hidden: true }, null, AgentProvider.QODER, MessageSource.USER))
+      const plan = classifyMessage(input({ content: 'run plan', planExecution: true }, null, AgentProvider.QODER, MessageSource.USER))
       expect(hidden.kind).toBe('user_content')
       expect(plan.kind).toBe('plan_execution')
     })
@@ -726,7 +725,7 @@ describe('classifyMessage', () => {
     // `wrapper` and the carve-out above -- which runs only for an unwrapped row --
     // never sees one. The wrapper test each plugin applies is therefore the only
     // thing that can recognize it, and it used to hold four provider-neutral types
-    // and none of the worker's own: a Goose or Reasonix `agent_status` matched
+    // and none of the worker's own: an ACP `agent_status` matched
     // nothing, fell through every branch to `unknown`, and drew the raw-frame card
     // instead of its own row.
     it.each(ALL_PROVIDERS)('classifies a wrapped worker notification for provider %s', (provider) => {
@@ -767,7 +766,6 @@ describe('messageRowClass', () => {
   })
 
   it('returns messageRowEnd for non-meta user messages', () => {
-    expect(messageRowClass('user_text', MessageSource.USER)).toBe(chatStyles.messageRowEnd)
     expect(messageRowClass('user_content', MessageSource.USER)).toBe(chatStyles.messageRowEnd)
   })
 
@@ -796,9 +794,8 @@ describe('isMirroredMessageRow', () => {
     // too; a disagreement would reverse the buttons on a row that is not
     // mirrored, which is how the agent rows' new order once leaked into user rows.
     const cases: Array<[Parameters<typeof messageRowClass>[0], MessageSource]> = [
-      ['user_text', MessageSource.USER],
       ['user_content', MessageSource.USER],
-      ['user_text', MessageSource.AGENT],
+      ['user_content', MessageSource.AGENT],
       ['assistant_text', MessageSource.AGENT],
       ['assistant_thinking', MessageSource.AGENT],
       ['tool_use', MessageSource.USER],
@@ -814,7 +811,7 @@ describe('isMirroredMessageRow', () => {
   })
 
   it('mirrors a user message and never an agent one', () => {
-    expect(isMirroredMessageRow('user_text', MessageSource.USER)).toBe(true)
+    expect(isMirroredMessageRow('user_content', MessageSource.USER)).toBe(true)
     expect(isMirroredMessageRow('assistant_text', MessageSource.AGENT)).toBe(false)
     expect(isMirroredMessageRow('tool_use', MessageSource.USER)).toBe(false)
     expect(isMirroredMessageRow('notification', MessageSource.USER)).toBe(false)
@@ -868,10 +865,6 @@ describe('messageBubbleClass', () => {
     expect(messageBubbleClass('plan_execution', MessageSource.AGENT)).toBe(chatStyles.planExecutionMessage)
   })
 
-  it('returns userMessage for user_text with USER source', () => {
-    expect(messageBubbleClass('user_text', MessageSource.USER)).toBe(chatStyles.userMessage)
-  })
-
   it('returns userMessage for user_content with USER source', () => {
     expect(messageBubbleClass('user_content', MessageSource.USER)).toBe(chatStyles.userMessage)
   })
@@ -901,7 +894,6 @@ describe('messageRowChromeClass', () => {
   })
 
   it('widens a user message row so its bubble can reach the right edge', () => {
-    expect(messageRowChromeClass('user_text', MessageSource.USER)).toBe(chatStyles.bleedRow)
     expect(messageRowChromeClass('user_content', MessageSource.USER)).toBe(chatStyles.bleedRow)
   })
 
@@ -923,7 +915,7 @@ describe('messageRowChromeClass', () => {
   it('gives a widened row NO band chrome -- it paints no strip of its own', () => {
     for (const [kind, source] of [
       ['result_divider', MessageSource.AGENT],
-      ['user_text', MessageSource.USER],
+      ['user_content', MessageSource.USER],
     ] as const) {
       const classes = messageRowChromeClass(kind, source).split(' ')
       expect(classes).not.toContain(chatStyles.bandRow)
@@ -935,7 +927,6 @@ describe('messageRowChromeClass', () => {
     for (const kind of [
       'tool_use',
       'tool_result',
-      'user_text',
       'user_content',
       'plan_execution',
       'notification',
@@ -958,7 +949,7 @@ describe('messageRowChromeClass', () => {
       'assistant_thinking',
       'result_divider',
       'tool_use',
-      'user_text',
+      'user_content',
       'plan_execution',
       'notification',
       'unknown',
@@ -1036,7 +1027,6 @@ describe('rowIsWidened', () => {
   // cannot silently flip the marker for every row.
   it('agrees with the class the row actually carries', () => {
     const cases: Array<[MessageCategory['kind'], MessageSource]> = [
-      ['user_text', MessageSource.USER],
       ['user_content', MessageSource.USER],
       ['plan_execution', MessageSource.AGENT],
       ['result_divider', MessageSource.AGENT],
@@ -1069,7 +1059,6 @@ describe('bubbleRunsToRightEdge', () => {
    * card too.
    */
   const FLUSH_RIGHT_CELLS: ReadonlyArray<[MessageCategory['kind'], MessageSource]> = [
-    ['user_text', MessageSource.USER],
     ['user_content', MessageSource.USER],
     ['plan_execution', MessageSource.USER],
     ['unknown', MessageSource.USER],
@@ -1089,7 +1078,7 @@ describe('bubbleRunsToRightEdge', () => {
     // renders its own accent card, so it kept a whole gutter of space inside a row
     // that messageRowChromeClass had already widened for it.
     expect(bubbleRunsToRightEdge('plan_execution', MessageSource.USER))
-      .toBe(bubbleRunsToRightEdge('user_text', MessageSource.USER))
+      .toBe(bubbleRunsToRightEdge('user_content', MessageSource.USER))
     expect(bubbleRunsToRightEdge('plan_execution', MessageSource.USER)).toBe(true)
   })
 

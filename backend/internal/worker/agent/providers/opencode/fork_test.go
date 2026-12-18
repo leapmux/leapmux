@@ -335,6 +335,9 @@ func TestOpenCodeForkSSEReconnectDoesNotDuplicatePreforkHistory(t *testing.T) {
 			_, _ = w.Write([]byte(`{"data":{}}`))
 		case "/api/session/ses_1/permission", "/api/session/ses_1/form", "/api/session/global/form":
 			_, _ = w.Write([]byte(`{"data":[]}`))
+		case openCodeGoalReadRoute:
+			// A fork starts without the goal of its source.
+			_, _ = w.Write([]byte(`{"output":null}`))
 		default:
 			t.Errorf("unexpected request: %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

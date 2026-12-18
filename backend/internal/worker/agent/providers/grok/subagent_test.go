@@ -263,6 +263,31 @@ func TestGrokChildMessageUsesItsOpaqueOwnedAddress(t *testing.T) {
 	assert.ErrorIs(t, agenttest.SteerChildInput(steerer, "spawn-1", "late", nil), agent.ErrChildRouteNotReady)
 }
 
+// The child reads a message with the result of its running command, and
+// Grok Build 2.0 states no point at which it does, so the message's reply is
+// unproved in the child's transcript once Grok accepts it.
+func TestGrokChildMessageIsUnprovedOnceGrokAcceptsIt(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, func(req agenttest.RecordedRequest) agenttest.RPCReply {
+		return agenttest.RPCReply{Result: json.RawMessage(`{"result":{"kind":"accepted","messageId":"message-1"}}`)}
+	})
+	steerer, ok := any(a).(agent.ChildSteerer)
+	require.True(t, ok)
+	a.HandleOutput(spawnCall(t, "spawn-1", "Owned child", "Run the task", true))
+	task, ok := sink.BackgroundTask("spawn-1")
+	require.True(t, ok)
+	a.HandleOutput(spawned(t, "native-child", "Owned child", map[string]any{"agentAddress": "aa1.owned"}))
+
+	receipt, err := steerer.SteerChildInput("spawn-1", agent.SteerRequest{Content: "Exact user text"})
+	require.NoError(t, err)
+
+	assert.Equal(t, agent.NativeInputReceipt{SessionID: "native-child", InputID: "message-1"}, receipt)
+	assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
+		receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+	}, sink.Child(task.ChildAgentID).NativeReplyRetirements())
+	assert.Empty(t, sink.NativeReplyRetirements(), "the parent's transcript holds no reply of the child")
+}
+
 func TestGrokChildMessageRejectsMissingRoutesAndInvalidContent(t *testing.T) {
 	t.Parallel()
 	a, _, requests := newGrokAgent(t, agent.Options{}, nil)

@@ -1131,11 +1131,11 @@ func TestACPTerminal_BaseEnvPinsWorkerMarker(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b, rec := newTerminalTestBase(t, sink)
 	t.Setenv("LEAPMUX_WORKER", "0")
-	t.Setenv("GOOSE_TERMINAL", "1")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "1")
 
 	dispatchTerminal(b, acpMethodTerminalCreate, 1, map[string]interface{}{
 		"sessionId": "sess-1",
-		"command":   `printf '%s|%s' "$LEAPMUX_WORKER" "${GOOSE_TERMINAL-}"`,
+		"command":   `printf '%s|%s' "$LEAPMUX_WORKER" "${CLAUDE_CODE_SESSION_ID-}"`,
 		"cwd":       b.workingDir,
 	})
 	resps := rec.wait(t, 1)
@@ -1153,7 +1153,7 @@ func TestACPTerminal_BaseEnvPinsWorkerMarker(t *testing.T) {
 	})
 	resps = rec.wait(t, 3)
 	out := resps[2]["result"].(map[string]interface{})["output"].(string)
-	assert.Equal(t, "1|", out, "FinalizeAgentEnv must pin LEAPMUX_WORKER and scrub GOOSE_TERMINAL")
+	assert.Equal(t, "1|", out, "FinalizeAgentEnv must pin LEAPMUX_WORKER and scrub CLAUDE_CODE_SESSION_ID")
 
 	dispatchTerminal(b, acpMethodTerminalRelease, 4, map[string]interface{}{
 		"sessionId":  "sess-1",

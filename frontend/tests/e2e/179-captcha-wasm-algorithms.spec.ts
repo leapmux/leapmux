@@ -1,3 +1,4 @@
+import type { AltchaWidgetElement } from 'altcha'
 import type { DevServerHandle } from './helpers/devServer'
 import { expect } from '@playwright/test'
 import { devServerTest } from './dev-server-fixtures'
@@ -98,7 +99,9 @@ for (const { algorithm, args } of cases) {
         algorithm => (window as { $altcha?: { algorithms?: Map<string, unknown> } }).$altcha?.algorithms?.has(algorithm) === true,
         algorithm,
       )
-      await expect(page.locator('altcha-widget')).toBeVisible()
+      const widget = page.locator('altcha-widget')
+      await expect(widget).toBeVisible()
+      await expect.poll(() => widget.evaluate(el => (el as AltchaWidgetElement).getConfiguration().workers)).toBeLessThanOrEqual(2)
     })
   })
 }

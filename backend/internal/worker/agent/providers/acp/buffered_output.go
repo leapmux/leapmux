@@ -1,7 +1,6 @@
 package acp
 
 import (
-	"errors"
 	"log/slog"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -35,7 +34,7 @@ func (b *Base) queueOutputCallback(label, errorLog string, run func() error) {
 		return
 	}
 	queue.Append(agent.OutputWrite{Label: label, Run: run})
-	if err := queue.Flush(); err != nil && !errors.Is(err, agent.ErrOutputInFlight) && !agent.OutputRetained(err) {
+	if err := queue.Flush(); agent.OutputFailed(err) {
 		slog.Error(errorLog, "agent_id", b.AgentID(), "error", err)
 	}
 }
@@ -172,7 +171,7 @@ func (c *conversation) persistBufferedText(turn acpTurnSnapshot, completion agen
 		appendText(agent.AssembledMessageKindText, turn.assistantMessageID, turn.assistantTextKey, turn.assistantTextKeyResolved, turn.assistantText, turn.assistantAdmission)
 		return operations
 	})
-	if err != nil && !agent.OutputRetained(err) {
+	if agent.OutputFailed(err) {
 		slog.Error("persist buffered ACP text", "agent_id", c.b.AgentID(), "error", err)
 	}
 }

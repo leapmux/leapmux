@@ -185,7 +185,7 @@ func QuestionAnswer(custom string, selected ...string) *leapmuxv1.QuestionAnswer
 }
 
 // CanUseToolPayload builds a stored Claude-shaped can_use_tool control_request
-// payload as published by providers such as CodeBuddy and Qoder.
+// payload as published by Qoder.
 func CanUseToolPayload(t *testing.T, requestID, toolName string, input any) []byte {
 	t.Helper()
 	return MustJSON(t, map[string]any{

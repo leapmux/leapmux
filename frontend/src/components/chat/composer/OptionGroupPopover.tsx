@@ -180,7 +180,7 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
   }
 
   // A memo, not a thunk: each option row reads it to mark itself selected, and a resolution scans the whole option
-  // list. As a thunk, one status push of a catalog of about 400 models (Kilo) cost one scan for each read of each row,
+  // list. As a thunk, one status push of a catalog of about 400 models cost one scan for each read of each row,
   // which blocked the page for seconds. The memo resolves once per change, and its `===` keeps a push that leaves the
   // value alone from touching any row.
   const current = createMemo(() => resolvedCurrent(props.optionGroups, props.optionValues, props.groupId))
@@ -189,7 +189,7 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
   // decides its level, so the trigger states that level, or that the configuration
   // decides, instead of falling back to the group name. A group that reports an observed
   // value is such an effort whatever its id: an ACP provider's effort axis can use its own
-  // id, such as Goose's thinking_effort.
+  // id, such as Devin's thought_level.
   const currentLabel = () => {
     const selected = items().find(i => i.value === current())
     if (selected)
@@ -211,9 +211,7 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
     const shown = group()
     if (shown?.mutable)
       return undefined
-    // The provider's own words, when it states why the group cannot change: Amp
-    // fixes the mode when a thread gets its first message, and the reader can act
-    // on that reason where the generic one says nothing.
+    // Prefer the reason the provider gave for making the setting read-only.
     return shown?.readOnlyReason || 'This setting is controlled by the agent'
   })
   const triggerView: OptionGroupTriggerView = {

@@ -856,6 +856,36 @@ func TestManagerSteerRequeuesWhenCapabilityDisappears(t *testing.T) {
 	assert.False(t, snapshot.Paused)
 }
 
+// A provider that refuses one steer states why, and the refusal of the queue
+// keeps that reason for the reader. The input waits for the next turn.
+func TestManagerSteerKeepsTheReasonOfTheProvidersRefusal(t *testing.T) {
+	t.Parallel()
+
+	_, store := newStoreFixture(t)
+	refusal := fmt.Errorf("%w: a steer to the probe needs text, so this input goes in the next turn", ErrSteeringUnsupported)
+	dispatcher := &recordingDispatcher{steering: true, steerFail: refusal}
+	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
+	ctx := context.Background()
+	_, err := manager.Enqueue(ctx, NewItem{
+		ID: "active", AgentID: "agent-1", Text: "active",
+		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+	})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(dispatcher.dispatches()) == 1 }, eventuallyWait, 10*time.Millisecond)
+	_, err = manager.Enqueue(ctx, NewItem{
+		ID: "steer", AgentID: "agent-1", Text: "guide",
+		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+	})
+	require.NoError(t, err)
+
+	snapshot, err := manager.Steer(ctx, "agent-1", "steer")
+	require.ErrorIs(t, err, ErrSteeringUnsupported)
+	assert.EqualError(t, err, refusal.Error())
+	require.Len(t, snapshot.Items, 1)
+	assert.Equal(t, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, snapshot.Items[0].State)
+}
+
 func TestManagerSteerMarksUncertainDelivery(t *testing.T) {
 	t.Parallel()
 

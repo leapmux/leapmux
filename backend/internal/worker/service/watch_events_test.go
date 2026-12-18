@@ -1148,6 +1148,89 @@ func TestReplayIncludesBackgroundTasksSnapshot(t *testing.T) {
 	assert.Equal(t, "beta", keys["task-b"].GetTitle())
 }
 
+// The sidebar of a subagent tab shows the tasks and the to-dos of its root. The watch of the
+// subagent therefore replays both, and it carries each later change of the root.
+func TestWatchOfASubagentFollowsTheStateOfItsRoot(t *testing.T) {
+	t.Parallel()
+
+	svc, d, childID, rootID := setupChildAgentTest(t)
+	writer := &testResponseWriter{channelID: "child-root-state"}
+	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: childID, ReplayId: 1}},
+	}, writer)
+	require.Eventually(t, func() bool { return countCatchUpCompletes(writer) == 1 }, time.Second, 10*time.Millisecond)
+
+	// rootState reports which state of the root arrived, and the last status of the subagent's row.
+	rootState := func() (todos int, status leapmuxv1.BackgroundTaskStatus) {
+		for _, event := range decodeAgentEvents(writer) {
+			if event.GetAgentId() != rootID {
+				continue
+			}
+			if event.GetTodosChanged() != nil {
+				todos++
+			}
+			for _, task := range event.GetBackgroundTasksChanged().GetTasks() {
+				if task.GetChildAgentId() == childID {
+					status = task.GetStatus()
+				}
+			}
+		}
+		return todos, status
+	}
+	todos, status := rootState()
+	assert.Equal(t, 1, todos, "the replay carries the to-dos of the root")
+	require.NotEqual(t, leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_STOPPED, status)
+
+	sink := newTestRootOutputSink(t, svc.Output, rootID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
+	require.NoError(t, sink.CloseBackgroundTask("row-key-1", bgtask.StatusStopped))
+	require.Eventually(t, func() bool {
+		_, status := rootState()
+		return status == leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_STOPPED
+	}, time.Second, 10*time.Millisecond, "the watch must carry the end of the subagent's row")
+}
+
+// A live event can overtake a replayed snapshot between its read and its send. The replay then sends
+// the newer state after it.
+func TestReplayCurrentEndsWithTheStateThatFollowsItsLastSend(t *testing.T) {
+	t.Parallel()
+
+	snapshot := func(title string) *leapmuxv1.AgentTodoSnapshot {
+		return &leapmuxv1.AgentTodoSnapshot{Todos: []*leapmuxv1.TodoItem{{Id: "todo", Content: title}}}
+	}
+	for _, test := range []struct {
+		name  string
+		reads []string
+		want  []string
+	}{
+		{"unchanged state", []string{"a", "a"}, []string{"a"}},
+		{"one change during the send", []string{"a", "b", "b"}, []string{"a", "b"}},
+		{"a change during each send", []string{"a", "b", "a", "a"}, []string{"a", "b", "a"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			sink := newReplaySink(&testResponseWriter{channelID: "replay-current"}, 0, nil, nil)
+			var sent []string
+			reads := test.reads
+			require.NoError(t, replayCurrent(sink, func() (*leapmuxv1.AgentTodoSnapshot, error) {
+				next := snapshot(reads[0])
+				reads = reads[1:]
+				return next, nil
+			}, func(value *leapmuxv1.AgentTodoSnapshot) { sent = append(sent, value.GetTodos()[0].GetContent()) }))
+			assert.Equal(t, test.want, sent)
+			assert.Empty(t, reads)
+		})
+	}
+
+	t.Run("a failed read", func(t *testing.T) {
+		t.Parallel()
+		refused := errors.New("refused")
+		sink := newReplaySink(&testResponseWriter{channelID: "replay-refused"}, 0, nil, nil)
+		err := replayCurrent(sink, func() (*leapmuxv1.AgentTodoSnapshot, error) { return nil, refused },
+			func(*leapmuxv1.AgentTodoSnapshot) { t.Error("a failed read has no snapshot to send") })
+		assert.ErrorIs(t, err, refused)
+	})
+}
+
 // replayAgentCatchUp reads the background tasks of a child tab from the child's
 // root, and that read is optional, like the to-do snapshot beside it. A failed
 // read skips the background-tasks event, and the replay continues: option

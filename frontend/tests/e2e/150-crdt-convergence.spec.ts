@@ -301,10 +301,15 @@ test.describe('layout convergence', () => {
         gotoWorkspace(pageB, adminToken, wsId),
       ])
 
+      // The layout can show three generic Terminal tabs before the Worker sends
+      // the titles. Shorter titles move the drag targets under the pointer.
       for (const page of [pageA, pageB]) {
-        await expect(tabById(page, alpha.id)).toBeVisible()
-        await expect(tabById(page, beta.id)).toBeVisible()
-        await expect(tabById(page, gamma.id)).toBeVisible()
+        for (const [tab, title] of [
+          [alpha, 'T1'],
+          [beta, 'T2'],
+          [gamma, 'T3'],
+        ] as const)
+          await expect(tabById(page, tab.id).getByRole('tab', { name: title, exact: true })).toBeVisible()
       }
 
       // Client A splits vertically so tabs can move between two main tiles.

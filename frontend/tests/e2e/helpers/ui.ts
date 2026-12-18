@@ -1878,12 +1878,17 @@ const SETTINGS_OPTION_ROWS = '[role="menuitemradio"]'
 /**
  * Return the values that the settings menu offers for one option group, in menu order.
  * The function reads the rows of {@link SETTINGS_OPTION_ROWS}. It closes the menus before it returns.
+ * A long menu draws only its first options (`MAX_DRAWN_OPTIONS` in `SelectMenu.tsx`) and notes how many it hides. The
+ * function fails for such a menu, because its rows are not the whole offer.
  */
 export async function offeredSettingsOptions(page: Page, groupId: string): Promise<string[]> {
   const menu = await openSettingsMenu(page, groupId)
   const testIds = await menu.locator(SETTINGS_OPTION_ROWS)
     .evaluateAll(rows => rows.map(row => row.getAttribute('data-testid') ?? ''))
+  const hidden = await menu.getByTestId(`${groupId}-more`).allTextContents()
   await closeComposerMenus(page)
+  if (hidden.length > 0)
+    throw new Error(`The ${groupId} settings menu does not draw every option: ${hidden.join(' ')}`)
   const prefix = `${groupId}-`
   return testIds.map((testId) => {
     if (!testId.startsWith(prefix) || testId.length === prefix.length)
@@ -2047,6 +2052,18 @@ export async function clickRowMenuItem(row: Locator | null, trigger: Locator, it
   }).toPass()
 }
 
+/**
+ * Open the context menu of `target` with a right-click and click an item, as one attempt.
+ * The menu stays at the point of the press, so it closes when the container of `target` scrolls. A tab strip scrolls
+ * to its new active tab after a click, and a file tree scrolls to the active file.
+ */
+export async function clickContextMenuItem(target: Locator, item: Locator) {
+  await expect(async () => {
+    await target.click({ button: 'right' })
+    await item.click({ timeout: 2_000 })
+  }).toPass()
+}
+
 /** The three-dot trigger inside a file-tree row. */
 function treeMenuTrigger(row: Locator): Locator {
   return row.locator('[data-testid="tree-context-button"]')
@@ -2163,7 +2180,7 @@ export async function clickWorkspaceMenuItem(page: Page, workspaceId: string, na
 }
 
 /**
- * Archive a workspace through its row menu and the confirmation dialog, and wait for the Archived section.
+ * Archive a workspace through its row menu and the confirmation dialog, and wait for the workspace to appear in Archived.
  * For a test that archives as a precondition. A test of the dialog itself drives each step and reads the dialog text.
  */
 export async function archiveWorkspaceViaUI(page: Page, workspaceId: string): Promise<void> {
@@ -2171,7 +2188,10 @@ export async function archiveWorkspaceViaUI(page: Page, workspaceId: string): Pr
   const dialog = page.getByRole('dialog', { name: 'Archive workspace' })
   await dialog.getByRole('button', { name: 'Archive', exact: true }).click()
   await expect(dialog).toBeHidden()
-  await expect(sidebarSectionHeader(page, 'workspaces_archived')).toBeVisible()
+  // Archive expands this section after the move completes. The header can
+  // appear earlier, while a second click would still reverse that expansion.
+  const archived = sidebarSectionHeader(page, 'workspaces_archived')
+  await expect(archived.getByTestId(`workspace-item-${workspaceId}`)).toBeVisible()
 }
 
 /**
@@ -2222,9 +2242,7 @@ export async function waitForSettingsHydrated(page: Page, groupId = 'model') {
 
 /**
  * Wait until the plus menu offers each option group of the live Worker catalog of the active agent.
- * A fixed group ID is not correct for every provider:
- * - A running Fast Agent or Amp agent has no model group, so the default wait of `waitForSettingsHydrated` never ends.
- * - The Worker adds a read-only model group to the catalog of an agent that does not run.
+ * The Worker adds a read-only model group to the catalog of an agent that does not run.
  *   A wait for the model group can thus end before the live catalog arrives.
  * Each attempt reads the catalog again, because a provider can change its groups after its start.
  */
@@ -2532,6 +2550,12 @@ export async function boxOf(locator: Locator): Promise<{ x: number, y: number, w
   })
 }
 
+/** Select the exact base when several tables share a title, version and message number. */
+export function csvBaseRevisionOption(picker: Locator, revisionId: string): Locator {
+  const name = new RegExp(`^CSV table v1 · message \\d+(?: · revision ${escapeRegExp(revisionId)})?$`, 'u')
+  return picker.getByRole('menuitemradio', { name }).and(picker.getByTestId(`loading-menu-option-${revisionId}`))
+}
+
 /**
  * Pick an option from a `DropdownMenu`.
  *
@@ -2706,6 +2730,12 @@ async function openTabLauncher(page: Page, item: string): Promise<Locator> {
   await page.getByRole('menuitem', { name: item }).click()
   const launcher = visibleLauncher(page)
   await expect(launcher).toBeVisible()
+  await expandLauncherOptions(launcher)
+  return launcher
+}
+
+/** Show the options of a launcher, such as the parent tab, the title, and the session to resume. */
+export async function expandLauncherOptions(launcher: Locator): Promise<void> {
   const options = launcher.getByTestId('launcher-options')
   await expect(options).toBeAttached()
   const isExpanded = await options.evaluate(el =>
@@ -2720,7 +2750,6 @@ async function openTabLauncher(page: Page, item: string): Promise<Locator> {
     else
       await options.click()
   }
-  return launcher
 }
 
 export function openAgentLauncher(page: Page) {
@@ -2829,24 +2858,30 @@ export async function waitForWorker(page: Page) {
  * Playwright's fill() sets el.value directly but may not trigger a bubbling InputEvent
  * that SolidJS's delegation picks up. We dispatch a real InputEvent manually to ensure
  * the SolidJS signal updates before pressing Enter.
+ *
+ * All the steps are one attempt. The launcher resets its folder, and closes the folder picker, when the details of a
+ * Worker arrive, such as the home directory of an SSH host that has just connected.
  */
 export async function setWorkingDir(page: Page, dirPath: string) {
   const dialog = visibleLauncher(page)
   const pathInput = dialog.getByPlaceholder('Enter path...')
-  if (!await pathInput.isVisible()) {
-    const choosePrimary = dialog.getByTestId('choose-primary')
-    if (!await choosePrimary.isVisible())
-      await dialog.getByTestId('primary-directory').click()
-    await choosePrimary.click()
-  }
-  await pathInput.click()
-  await pathInput.evaluate((el: HTMLInputElement, value: string) => {
-    el.value = value
-    el.dispatchEvent(new InputEvent('input', { bubbles: true }))
-  }, dirPath)
-  await pathInput.press('Enter')
-  await dialog.getByRole('button', { name: 'Use folder', exact: true }).click()
-  await expectPrimaryDirectory(dialog, dirPath)
+  const step = { timeout: 3_000 }
+  await expect(async () => {
+    if (!await pathInput.isVisible()) {
+      const choosePrimary = dialog.getByTestId('choose-primary')
+      if (!await choosePrimary.isVisible())
+        await dialog.getByTestId('primary-directory').click(step)
+      await choosePrimary.click(step)
+    }
+    await pathInput.click(step)
+    await pathInput.evaluate((el: HTMLInputElement, value: string) => {
+      el.value = value
+      el.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    }, dirPath, step)
+    await pathInput.press('Enter', step)
+    await dialog.getByRole('button', { name: 'Use folder', exact: true }).click(step)
+    await expect.poll(() => primaryDirectoryPath(dialog), step).toBe(dirPath)
+  }).toPass()
 }
 
 /** Read the full path from `primary-directory` (chip `data-full-path` or card text). */

@@ -478,25 +478,24 @@ Each backend provider lives in its own Go package under `backend/internal/worker
 
 **Protocol families:**
 
-- **Native protocols (20):** `claude`, `codex`, `copilot`, `pi`, `zcode`, `codewhale`, `kimi`, `mimo`, `ohmypi`, `amp`, `cline`, `codebuddy`, `commandcode`, `deepseekharness`, `droid`, `letta`, `qoder`, `muse`, `antigravity`, `opencode`.
-- **ACP on shared `providers/acp` (`acp.Start`) (11):** `cursor`, `kilo`, `goose`, `reasonix`, `qwen`, `grok`, `kiro`, `dirac`, `fastagent`, `gemini`, `junie`.
+- **Native protocols (13):** `claude`, `codex`, `copilot`, `pi`, `zcode`, `ohmypi`, `commandcode`, `deepseekharness`, `qoder`, `muse`, `antigravity`, `opencode`, `hermes`.
+- **ACP on shared `providers/acp` (`acp.Start`) (2):** `grok`, `devin`.
 
 Protocol decisions to preserve:
 
-- `opencode` drives OpenCode v2's native HTTP server and reads SSE; `kilo` stays on ACP plus the shared OpenCode v1 family base.
+- `opencode` drives OpenCode v2's native HTTP server and reads SSE.
 - `copilot` is **not** ACP (`providers/copilot/connection_test.go` and `session_lifecycle_test.go` assert no `--acp` argument).
-- `mimo` drives MiMo's native HTTP server instead of ACP because MiMo's ACP adapter mixes subagent output into parent streams and hides errors.
 - `ohmypi` shares no code with `pi` (divergent RPC events, commands, and session files).
-- `amp` shares no code with `claude` (similar JSON look, separate protocol).
-- `cline` drives Cline's hub WebSocket protocol instead of ACP because only the hub supports questions, plan approval, steering, session listing, images, and reasoning effort.
 - `muse` speaks native Muse Session Protocol (MSP) via `muse serve` for controls absent from Muse's ACP adapter.
 - `antigravity` hosts its language server via `agy acp` and speaks the LS protocol because ACP emits nothing between prompts and `agy --hub` ignores approval config.
+- `devin` runs `devin acp` and also reads Devin's session database, read-only, because ACP omits the pictures of tool results, the text of most tool results, and the path of a long output.
+- `hermes` speaks `hermes-gateway-v1`, the WebSocket protocol of the user's own Hermes gateway, instead of `hermes acp`, which drops the subagent events, the goals, the compaction status, the rate limits, and the questions. One gateway serves every Hermes client of the user, so the provider finds or starts it through `hermes gateway attach --start`, and it never stops, restarts, or reconfigures it.
 
 **Strict provider boundary:** Anything that depends on one provider's wire format or message shapes **must** live in that provider's package — never in package `agent`, `providers/internal/providerkit`, a shared `default*` helper, or a `switch` on provider.
 
 - **Backend:** Add a method to `Provider` in `backend/internal/worker/agent/provider.go` (for example, `IsSelfDisplayingControlTool`), implement it in each provider package, and dispatch through `Manager.Registry().Plugin(provider)`. `providers.Registrations()` lists every provider explicitly; `bootstrap` builds the single `Registry` from it.
-- **Compiler & test enforcement:** Providers import `agent` (so `agent` cannot import providers), and only `providers/**` can import `providers/internal/*`. `providers/imports_test.go` allows only three inter-provider edges: ACP providers importing `acp`, `kilo` building on `opencode`, and `opencode`/`kilo`/`zcode`/`mimo` reading `opencode/opencodestore`. `TestShippedBinaryLinksNoTestSupport` (`cmd/leapmux`) ensures test-support packages (`agenttest`, `acptest`, `claudetest`, …) never link into the shipped binary.
-- **Conformance testing:** Test each provider in its own package using shared suites from `agent/agenttest`, `acp/acptest`, and `opencode/opencodetest`. `providers/conformance_coverage_test.go` declares the required suites per provider.
+- **Compiler & test enforcement:** Providers import `agent` (so `agent` cannot import providers), and only `providers/**` can import `providers/internal/*`. `providers/imports_test.go` allows Grok, Devin and OpenCode to import the shared ACP package. OpenCode uses its static option groups. OpenCode and ZCode share a test fixture for session queries. `TestShippedBinaryLinksNoTestSupport` (`cmd/leapmux`) ensures test-support packages (`agenttest`, `acptest`, `claudetest`, …) never link into the shipped binary.
+- **Conformance testing:** Test each provider in its own package using shared suites from `agent/agenttest` and `acp/acptest`. `providers/conformance_coverage_test.go` declares the required suites per provider.
 - **Frontend:** Add provider capabilities to `ProviderPlugin` (`frontend/src/components/chat/providers/capabilities.ts`: `transcript`, `session`, or `configuration`) and implement them per plugin. Permission presets live in Go's `Registration` (`PermissionPresets`) and arrive via `AgentInfo.permission_presets`. `registry.ts` only registers and looks up plugins. Neutral shapes (`{content}`, `{controlResponse}`) may share a `default*` helper; provider-specific parsing stays in its plugin.
 
 ### Backend Provider Package Roles

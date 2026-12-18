@@ -66,26 +66,7 @@ describe('renderExtractedRow', () => {
     expect(text).not.toContain(ERROR_MARKER)
   })
 
-  // The note of a steer the model echoed draws as an inline chip beside the text
-  // it interrupted, not as part of the text itself.
-  it('draws each steer note of a segmented text as its own chip', async () => {
-    const text = await drawnText({
-      kind: 'assistant-text',
-      text: 'Done. probe handled',
-      segments: [
-        { kind: 'text', text: 'Done. ' },
-        { kind: 'steer-note', steerId: 'steer-09dc', note: 'probe handled' },
-      ],
-    }, 'complete')
-    expect(text).toContain('Done.')
-    expect(text).toContain('probe handled')
-    expect(text).toContain('»')
-    // The steer id lives in the chip's tooltip, not in the drawn text.
-    expect(text).not.toContain('steer-09dc')
-    expect(text).not.toContain(INTERRUPTION_MARKER)
-  })
-
-  it('preserves segment 0 rich-block UI state when a steer note splits assistant text into segments', async () => {
+  it('preserves the first diagram view when a second diagram arrives', async () => {
     const diagram = '```mermaid\nflowchart LR\n  A --> B\n```'
     const [row, setRow] = createSignal<ChatRow>({
       kind: 'assistant-text',
@@ -118,16 +99,9 @@ describe('renderExtractedRow', () => {
     fireEvent.click(sourceRadio)
     expect(container.querySelectorAll('[data-mermaid-block] svg')).toHaveLength(0)
 
-    // A mid-turn steer note splits the assistant text into segments; segment 0 must keep its
-    // Source view state while segment 2 stays independent on Diagram.
     setRow({
       kind: 'assistant-text',
       text: `${diagram}\nsteered\n${diagram}`,
-      segments: [
-        { kind: 'text', text: diagram },
-        { kind: 'steer-note', steerId: 'steer-1', note: 'steered' },
-        { kind: 'text', text: diagram },
-      ],
     })
     await settleWorkerReplies()
 

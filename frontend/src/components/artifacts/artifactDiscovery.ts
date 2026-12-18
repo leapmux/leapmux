@@ -50,8 +50,8 @@ export const markdownArtifactKinds: Readonly<Record<MarkdownArtifactCandidate['k
   tsv: { kind: ArtifactKind.TSV, title: 'TSV table' },
 }
 
-export function markdownArtifactLocator(part: number, candidate: MarkdownArtifactCandidate): string {
-  return `md:v1:${part}:${candidate.startByte}:${candidate.endByte}`
+export function markdownArtifactLocator(candidate: MarkdownArtifactCandidate): string {
+  return `md:v1:0:${candidate.startByte}:${candidate.endByte}`
 }
 
 export function artifactKindForLocator(locator: string | undefined, candidate?: MarkdownArtifactCandidate): ArtifactKind | undefined {
@@ -74,7 +74,7 @@ export function artifactTitleForLocator(locator: string | undefined, candidate?:
   return 'Artifact'
 }
 
-function collectMarkdownBlocks(out: Block[], document: RenderedMarkdown, part: number): void {
+function collectMarkdownBlocks(out: Block[], document: RenderedMarkdown): void {
   if (document.kind !== 'rich')
     return
   const append = (segment: MarkdownSegment): void => {
@@ -87,7 +87,7 @@ function collectMarkdownBlocks(out: Block[], document: RenderedMarkdown, part: n
     if (candidate !== undefined) {
       out.push({
         ...markdownArtifactKinds[candidate.kind],
-        blockLocator: markdownArtifactLocator(part, candidate),
+        blockLocator: markdownArtifactLocator(candidate),
         source: encoder.encode(candidate.source),
         markdownPreview: candidate.markdownPreview ?? '',
       })
@@ -129,15 +129,8 @@ async function buildDiscoveryBatch(prepared: PreparedMessage, signal: AbortSigna
   if (row === undefined)
     return undefined
   const blocks: Block[] = []
-  if (row.kind === 'assistant-text') {
-    const parts = row.segments === undefined
-      ? [row.text]
-      : row.segments.filter(segment => segment.kind === 'text').map(segment => segment.text)
-    for (const [index, text] of parts.entries()) {
-      if (text !== '')
-        collectMarkdownBlocks(blocks, await waitForArtifactMarkdown(text, signal), index)
-    }
-  }
+  if (row.kind === 'assistant-text' && row.text !== '')
+    collectMarkdownBlocks(blocks, await waitForArtifactMarkdown(row.text, signal))
   if (row.kind === 'tool' && row.call.status === 'completed') {
     const call = row.call
     if (call.kind === 'chart' && !('unparsed' in call.result)) {

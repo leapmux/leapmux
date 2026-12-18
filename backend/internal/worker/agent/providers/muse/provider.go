@@ -18,8 +18,7 @@ import (
 type museProvider struct {
 	agent.ProviderDefaults
 	// locator overrides the launch locator for the stored-session host. Nil on
-	// the registration instance; a test states a controlled peer here, the way
-	// Amp's tests state a controlled CLI.
+	// the registration instance; a test states a controlled peer here.
 	locator *launch.Locator
 }
 

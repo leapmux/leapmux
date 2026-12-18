@@ -180,7 +180,7 @@ export function expectIgnoresForgedSupplement(contract: NativeOutputReaderContra
 
 /**
  * Run the six contract cases of one output path reader.
- * Call it inside the provider's own `describe` for the reader, as `describe('readKiroNativeOutput', ...)`.
+ * Call it inside the provider's own `describe` for the reader, as `describe('readDevinNativeOutput', ...)`.
  */
 export function runNativeOutputReaderCases(contract: NativeOutputReaderContract): void {
   it('reads the exact native path and preserves the original packet bytes', () => {

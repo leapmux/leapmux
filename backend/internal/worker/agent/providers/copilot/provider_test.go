@@ -168,14 +168,13 @@ func TestCopilotSessionConfigRequestsTheEventsLeapMuxReads(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &fields))
 	// The subagent stream is what replaces the CLI's own session-store files, and the
 	// permission and elicitation requests are what reach the browser as controls.
-	for _, field := range []string{"includeSubAgentStreamingEvents", "requestPermission", "requestElicitation", "streaming"} {
-		assert.Equal(t, true, fields[field], field)
-	}
+	assert.Equal(t, map[string]any{"streaming": true, "includeSubAgentStreamingEvents": true}, fields["events"])
+	assert.Equal(t, map[string]any{"request": true}, fields["permissions"])
 	// The question and the plan decision arrive as EVENTS instead, because the
 	// runtime's own callbacks omit the native request ID. See CP-004.
-	for _, field := range []string{"requestUserInput", "requestExitPlanMode"} {
-		assert.Equal(t, false, fields[field], field)
-	}
+	assert.Equal(t, map[string]any{
+		"requestElicitation": true, "requestUserInput": false, "requestExitPlanMode": false,
+	}, fields["interaction"])
 }
 
 func TestCopilotControlIDSeparatesKindsAndSessions(t *testing.T) {
