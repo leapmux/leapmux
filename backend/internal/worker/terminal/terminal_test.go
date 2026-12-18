@@ -1536,9 +1536,12 @@ func TestUpdateTitle(t *testing.T) {
 func TestStartTerminal_InstallsATitleUpdatedBeforeTheShellExists(t *testing.T) {
 	t.Parallel()
 
+	// TempDir's cleanup is registered first, so HangUpAll runs before the
+	// directory is removed. The other order fails on Windows: cmd.exe still
+	// has the directory open when RemoveAll runs.
+	dir := t.TempDir()
 	m := NewManager()
 	t.Cleanup(func() { m.HangUpAll(0) })
-	dir := t.TempDir()
 
 	const renamed = "tm-renamed-before-install"
 	require.False(t, m.UpdateTitle(renamed, "First"))
