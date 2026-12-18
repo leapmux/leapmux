@@ -15,12 +15,24 @@ interface DeferredRender {
   settleCancelled: () => void
 }
 
+interface MockPdfLoadingTask {
+  destroyed: boolean
+  destroy: ReturnType<typeof vi.fn>
+  promise: Promise<MockPdfDocument>
+}
+
+interface MockPdfDocument {
+  numPages: number
+  loadingTask: MockPdfLoadingTask
+  getPage: ReturnType<typeof vi.fn>
+}
+
 const pdfMockState = vi.hoisted(() => ({
   getDocumentCalls: [] as Record<string, unknown>[],
   workersCreated: [] as { terminate: ReturnType<typeof vi.fn> }[],
   pdfWorkersCreated: [] as { destroy: ReturnType<typeof vi.fn>, port: unknown }[],
-  docsCreated: [] as { destroy: ReturnType<typeof vi.fn>, getPage: ReturnType<typeof vi.fn>, numPages: number }[],
-  loadingTasksCreated: [] as { destroy: ReturnType<typeof vi.fn> }[],
+  docsCreated: [] as MockPdfDocument[],
+  loadingTasksCreated: [] as MockPdfLoadingTask[],
   inFlightOnCanvas: new WeakMap<HTMLCanvasElement, number>(),
   overlapDetected: false,
   deferredRenders: [] as DeferredRender[],
@@ -65,14 +77,19 @@ vi.mock('pdfjs-dist', () => {
       })
     }
 
-    const loadingTask = {
-      destroy: vi.fn().mockResolvedValue(undefined),
+    const loadingTask: MockPdfLoadingTask = {
+      destroyed: false,
+      destroy: vi.fn((): Promise<void> => {
+        // pdfjs-dist sets this synchronously, before destroy() awaits teardown.
+        loadingTask.destroyed = true
+        return Promise.resolve()
+      }),
       promise: pdfMockState.failWith
         ? Promise.reject(pdfMockState.failWith)
-        : Promise.resolve().then(() => {
-            const doc = {
+        : Promise.resolve().then((): MockPdfDocument => {
+            const doc: MockPdfDocument = {
               numPages: pdfMockState.numPages,
-              destroy: vi.fn().mockResolvedValue(undefined),
+              loadingTask,
               getPage: vi.fn(async (pageNum: number) => ({
                 getViewport: ({ scale }: { scale: number }) => ({
                   width: pdfMockState.pageWidth * scale,
@@ -223,11 +240,26 @@ describe('ArtifactPdf', () => {
 
     expect(pdfMockState.overlapDetected).toBe(false)
 
-    // Cleanup destroys document, loadingTask, PDFWorker, and terminates raw Worker.
+    // pdfjs-dist 6 tears a document down through its loading task. That task is
+    // destroyed once, then the PDFWorker and the raw Worker.
+    expect(pdfMockState.docsCreated[0]?.loadingTask).toBe(pdfMockState.loadingTasksCreated[0])
     view.unmount()
     await waitFor(() => {
       expect(pdfMockState.loadingTasksCreated[0]?.destroy).toHaveBeenCalledOnce()
-      expect(pdfMockState.docsCreated[0]?.destroy).toHaveBeenCalledOnce()
+      expect(pdfMockState.pdfWorkersCreated[0]?.destroy).toHaveBeenCalledOnce()
+      expect(pdfMockState.workersCreated[0]?.terminate).toHaveBeenCalledOnce()
+    })
+  })
+
+  it('destroys the loading task, PDF worker, and raw worker once when unmounted before the document resolves', async () => {
+    const view = render(() => (
+      <ArtifactPdf bytes={new TextEncoder().encode('%PDF-1.7\nearly\n%%EOF\n')} title="Early" visible />
+    ))
+    view.unmount()
+
+    await waitFor(() => {
+      expect(pdfMockState.loadingTasksCreated).toHaveLength(1)
+      expect(pdfMockState.loadingTasksCreated[0]?.destroy).toHaveBeenCalledOnce()
       expect(pdfMockState.pdfWorkersCreated[0]?.destroy).toHaveBeenCalledOnce()
       expect(pdfMockState.workersCreated[0]?.terminate).toHaveBeenCalledOnce()
     })
