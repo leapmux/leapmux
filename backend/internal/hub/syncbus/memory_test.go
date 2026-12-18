@@ -144,6 +144,7 @@ func TestMemoryBroadcasterConcurrentRaceAndContextCancel(t *testing.T) {
 
 	u := userid.MustNew("race-user")
 	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	ch, _ := b.Subscribe(ctx, u, true)
 
 	var wg sync.WaitGroup
@@ -165,17 +166,37 @@ func TestMemoryBroadcasterConcurrentRaceAndContextCancel(t *testing.T) {
 		}()
 	}
 
-	// Drain a few notifications while publishers run, then cancel ctx.
-	for range 3 {
-		if _, ok := <-ch; !ok {
-			break
+	// Coalescing keeps at most one pending signal, so a fixed receive count
+	// deadlocks once publishers finish with fewer deliveries than that count.
+	// Cancel is what closes the channel. Stop on the earlier of three live
+	// signals (cancel still races in-flight publishes) or publisher completion,
+	// then drain until that cancellation is observed.
+	publishersDone := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(publishersDone)
+	}()
+
+	const wantLiveSignals = 3
+	observed := 0
+	publishersFinished := false
+	for observed < wantLiveSignals && !publishersFinished {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				t.Fatal("subscriber channel closed before cancel")
+			}
+			observed++
+		case <-publishersDone:
+			publishersFinished = true
 		}
 	}
 	cancel()
-	// Channel must eventually close on context cancel without deadlock.
 	for range ch {
+		observed++
 	}
 	wg.Wait()
+	require.Positive(t, observed)
 
 	b.mu.RLock()
 	assert.Empty(t, b.users)
