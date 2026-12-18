@@ -49,6 +49,16 @@ function isCancelledError(err: unknown): boolean {
     && (err as { name?: unknown }).name === 'RenderingCancelledException'
 }
 
+// pdfjs-dist 6 removed PDFDocumentProxy.destroy(). It was an alias of
+// PDFDocumentLoadingTask.destroy(), which aborts an in-flight load and tears
+// the document down. destroy() sets `destroyed` synchronously, so a document
+// that resolves after disposal and effect cleanup can both call this safely.
+async function destroyPdfLoadingTask(task: ReturnType<typeof getDocument> | undefined): Promise<void> {
+  if (task === undefined || task.destroyed)
+    return
+  await task.destroy().catch(() => {})
+}
+
 export interface ArtifactPdfSurfaceProps {
   bytes: Uint8Array
   title: string
@@ -193,7 +203,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
 
     void loadingTask.promise.then((doc) => {
       if (disposed) {
-        void doc.destroy().catch(() => {})
+        void destroyPdfLoadingTask(doc.loadingTask)
         return
       }
       loadedDoc = doc
@@ -228,8 +238,8 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
       void (async () => {
         if (pendingRender !== null)
           await pendingRender.promise.catch(() => {})
-        await taskToDestroy?.destroy().catch(() => {})
-        await docToDestroy?.destroy().catch(() => {})
+        await destroyPdfLoadingTask(taskToDestroy)
+        await destroyPdfLoadingTask(docToDestroy?.loadingTask)
         workerToDestroy?.destroy()
         rawWorker?.terminate()
       })()

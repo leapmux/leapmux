@@ -708,7 +708,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [lightningcss 1.33.0 (MPL-2.0)](#lightningcss-1330-mpl-20)
 - [lucide-solid 1.89.0 (ISC)](#lucide-solid-1890-isc)
 - [parse5 8.1.1 (MIT)](#parse5-811-mit)
-- [pdfjs-dist 5.7.284 (Apache-2.0)](#pdfjs-dist-57284-apache-20)
+- [pdfjs-dist 6.2.108 (Apache-2.0)](#pdfjs-dist-62108-apache-20)
 - [pele 1.13.0 (MIT)](#pele-1130-mit)
 - [quickjs-emscripten 0.32.0 (MIT)](#quickjs-emscripten-0320-mit)
 - [rehype-stringify 10.0.1 (MIT)](#rehype-stringify-1001-mit)
@@ -98789,7 +98789,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### pdfjs-dist 5.7.284 (Apache-2.0)
+### pdfjs-dist 6.2.108 (Apache-2.0)
 
 ```
                                  Apache License
