@@ -5,7 +5,7 @@ import { batch, createEffect, createMemo, createSignal, For, onCleanup, Show, un
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
-import { isMotionProperty } from '~/lib/artifactHtmlProtocol'
+import { hasBlockingDiagnostic, isMotionProperty } from '~/lib/artifactHtmlProtocol'
 import { createArtifactHtmlWorkerClient } from '~/lib/artifactHtmlWorkerClient'
 import { escapeCssSelector, scrollElementIntoViewWithClearance } from '~/lib/linkFragments'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
@@ -47,7 +47,11 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
   const resetDiagnostics = (items: readonly PreviewDiagnostic[] = [], omitted = 0) => {
     setDiagnosticState(items.length === 0
       ? emptyDiagnosticState
-      : { items, omitted, expanded: false })
+      : {
+          items: items.toSorted((a, b) => Number(!!a.warning) - Number(!!b.warning)),
+          omitted,
+          expanded: false,
+        })
   }
   let generation = 0
   let client: ReturnType<typeof createArtifactHtmlWorkerClient> | undefined
@@ -209,22 +213,23 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
       || document.nodes.some(node => node.declarations.some(declaration => isMotionProperty(declaration.property))))
   })
 
+  const canRun = () => phase() === 'static' && hasMotionOrScripts() && !hasBlockingDiagnostic(diagnosticState().items)
   const run = () => {
     const document = tree()
-    if (phase() !== 'static' || !client || !projection || !document || firstDiagnostic())
+    if (!canRun() || !client || !projection || !document)
       return
     if (document.scripts) {
       setPhase('starting')
       projection.setPreparing(true)
       client.start(projection.controlValues())
     }
-    else if (hasMotionOrScripts()) {
+    else {
       setPhase('running')
       projection?.setMotion(true, prefersReducedMotion())
     }
   }
   const canControl = () => phase() === 'starting' || phase() === 'running' || phase() === 'stopped'
-    || (phase() === 'static' && !firstDiagnostic() && hasMotionOrScripts())
+    || canRun()
   const actionLabel = () => {
     switch (phase()) {
       case 'starting':
@@ -267,6 +272,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
           <div class={diagnosticPanel} data-testid="artifact-html-diagnostic">
             <div class={artifactToolbar}>
               <span class={diagnosticText} role="status">
+                {problem().warning && 'Preview may look different. '}
                 {formatDiagnostic(problem())}
               </span>
               <Show when={extraDiagnosticCount() > 0}>
@@ -302,7 +308,10 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
               <ul id={diagnosticListId} class={diagnosticList} data-testid="artifact-html-diagnostic-list">
                 <For each={diagnosticState().items.slice(1)}>
                   {item => (
-                    <li class={diagnosticText}>{formatDiagnostic(item)}</li>
+                    <li class={diagnosticText}>
+                      {item.warning && 'Warning. '}
+                      {formatDiagnostic(item)}
+                    </li>
                   )}
                 </For>
                 <Show when={diagnosticState().omitted > 0}>

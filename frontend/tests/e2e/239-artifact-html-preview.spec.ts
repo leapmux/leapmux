@@ -75,7 +75,7 @@ const interactiveSource = `<!doctype html>
 </script>
 `
 
-const unsupportedSource = '<h1>Static summary</h1>\n<link rel="stylesheet" href="https://preview-test.invalid/theme.css">\n<p>Source is available.</p>\n'
+const unsupportedSource = '<h1>Static summary</h1>\n<link rel="stylesheet" href="https://preview-test.invalid/theme.css">\n<p style="backdrop-filter: blur(4px)">Source is available.</p><script>console.log(1)</script>\n'
 
 function gitPage(label: string, size: number) {
   const heading = `<h1>${label}</h1>\r\n`
@@ -251,6 +251,53 @@ const test = base.extend({
     await writeFile(join(directory, 'extra-node.html'), '<br>'.repeat(HTML_PREVIEW_LIMITS.nodes + 1))
     await use(directory)
   },
+})
+
+test('runs a watch size toggle after dropping an unsupported presentation hint', async ({ page, authenticatedWorkspace, modelScript }) => {
+  const path = Array.from({ length: 320 }, (_, i) => `M${i % 25} ${Math.floor(i / 25)}h1v1h-1z`).join('')
+  expect(path.length).toBeGreaterThan(HTML_PREVIEW_LIMITS.stringLength)
+  await writeFile(join(reportDirectory(authenticatedWorkspace), 'watch.html'), `
+    <style>
+      body { -webkit-font-smoothing: auto }
+      .watch { font-size: 24px; width: 14em; overflow: auto; scrollbar-width: none; backdrop-filter: blur(2px) }
+      .actual .watch { font-size: 16px }
+      button { font: inherit }
+    </style>
+    <div id="gallery"><div class="watch">
+      <button id="zoom" aria-pressed="false">Toggle actual size</button>
+      <svg shape-rendering="crispEdges" viewBox="0 0 25 25"><path d="${path}"/></svg>
+    </div></div>
+    <script>
+      const gallery = document.getElementById('gallery')
+      const toggle = document.getElementById('zoom')
+      toggle.addEventListener('click', () => {
+        const actual = gallery.classList.toggle('actual')
+        toggle.setAttribute('aria-pressed', actual ? 'true' : 'false')
+      })
+    </script>`)
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the watch mockup.',
+    answer: 'Open the [watch mockup](./watch.html).',
+  })
+  await assistantBubbles(page).filter({ hasText: 'watch mockup' }).getByRole('button', { name: 'watch mockup' }).click()
+  const file = visibleOnly(page.getByTestId('file-viewer-content'))
+  const preview = file.getByRole('region', { name: 'HTML preview' })
+  const toggle = preview.getByRole('button', { name: 'Toggle actual size' })
+  await expect(file.getByTestId('artifact-html-diagnostic')).toContainText('Preview may look different.')
+  await expect(file.getByTestId('artifact-html-diagnostic-toggle')).toHaveCount(0)
+  await expect(preview.locator('.watch')).toHaveCSS('backdrop-filter', 'none')
+  await expect(preview.locator('.watch')).toHaveCSS('scrollbar-width', 'none')
+  await expect(preview.locator('path')).toHaveAttribute('d', path)
+  await expect(preview.locator('path')).toHaveCSS('shape-rendering', /^crispEdges$/iu)
+  await expect(toggle).toHaveCSS('font-size', '24px')
+  await file.getByRole('button', { name: 'Run preview' }).click()
+  await expect(file.getByText('Preview running.')).toBeVisible()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(toggle).toHaveCSS('font-size', '16px')
+  await toggle.press('Enter')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect(toggle).toHaveCSS('font-size', '24px')
 })
 
 test('runs a local HTML preview only on request and retires a timer after a refused update', async ({ page, authenticatedWorkspace, modelScript }) => {

@@ -7,6 +7,7 @@ export const HTML_PREVIEW_LIMITS = {
   declarations: 32,
   maxDiagnostics: 50,
   maxDiagnosticLength: 240,
+  maxStyleValueLength: 240,
   timers: 32,
   pendingJobs: 32,
   rate: 30,
@@ -16,6 +17,8 @@ export const HTML_PREVIEW_LIMITS = {
   heapBytes: 16 * 1024 * 1024,
   stackBytes: 256 * 1024,
   stringLength: 4096,
+  svgGeometryLength: 64 * 1024,
+  totalSvgGeometryLength: 512 * 1024,
   nodeDepth: 48,
   maxPatches: 256,
   maxQueryMatches: 256,
@@ -134,7 +137,8 @@ const lengthValue = /^-?(?:\d{1,5}(?:\.\d{1,5})?|\.\d{1,5})(?:px|rem|em|%|deg|vh
 const mathLengthAtom = /^-?(?:\d{1,5}(?:\.\d{1,5})?|\.\d{1,5})(?:px|rem|em|%|vh|vw|ch)?$/u
 const dimensionList = /^[-\d.,\s]{1,1600}$/u
 const paint = /^(?:#[a-f\d]{3,8}|[a-z]{1,24}|rgba?\([\d.,% /]{1,64}\)|hsla?\([\d.,% /a-z]{1,64}\)|oklch\([-\d.,+% /a-z]{1,64}\)|oklab\([-\d.,+% /]{1,64}\))$/iu
-const pathData = /^[mlhvcsqtaz0-9e+.,\s-]{1,4096}$/iu
+const pathData = /^[mlhvcsqtaz0-9e+.,\s-]+$/iu
+const pointData = /^[-\d.,\s]+$/u
 const transformValue = /^(?:none|(?:(?:translate|translateX|translateY|rotate|scale|scaleX|scaleY)\([-\d,. %a-z]{1,40}\) ?){1,4})$/u
 export const rasterSource = /^data:image\/(?:png|jpeg);base64,[a-z\d+/]+={0,2}$/iu
 const projectionNodeId = /^n\d{1,4}$/u
@@ -181,6 +185,16 @@ const dimensionAttributes = new Set([
   'font-size',
   'letter-spacing',
   'stroke-dashoffset',
+])
+const svgStyleAttributes = new Set([
+  'shape-rendering',
+  'vector-effect',
+  'fill-opacity',
+  'stroke-opacity',
+  'font-family',
+  'font-style',
+  'text-rendering',
+  'clip-rule',
 ])
 const enumAttributes: Readonly<Record<string, readonly string[]>> = {
   'type': [
@@ -350,20 +364,55 @@ export interface ProjectionControlValue {
   value: string
   checked: boolean
 }
-export interface ProjectionUpdateTarget {
+
+/** Count both live geometry and all writes in one operation, including repeated replacements. */
+export class SvgGeometryBudget {
+  private readonly lengths = new Map<string, number>()
+  private total = 0
+  private written = 0
+
+  beginBatch() {
+    this.written = 0
+  }
+
+  tryApply(nodeId: string, name: string, value: AttributeValue['value'] | number | null): boolean {
+    if (!isGeometryAttribute(name))
+      return true
+    // A path has only d. A polygon or polyline has only points.
+    const length = value === null
+      ? 0
+      : String(value).length
+    const next = this.total - (this.lengths.get(nodeId) ?? 0) + length
+    if (next > HTML_PREVIEW_LIMITS.totalSvgGeometryLength || this.written + length > HTML_PREVIEW_LIMITS.totalSvgGeometryLength)
+      return false
+    this.written += length
+    this.total = next
+    this.lengths.set(nodeId, length)
+    return true
+  }
+}
+
+export function isGeometryAttribute(name: string | undefined): boolean {
+  return name === 'd' || name === 'points'
+}
+
+interface ProjectionUpdateTarget {
   tag: Exclude<AllowedTag, '#text'>
   acceptsText: boolean
 }
 
 /** Text updates may change text inside an element but must preserve its element descendants. */
-export function projectionUpdateTargets(nodes: readonly ProjectionNode[]): Map<string, ProjectionUpdateTarget> {
+export function projectionUpdateTargets(nodes: readonly ProjectionNode[]) {
+  const geometry = new SvgGeometryBudget()
   const containers = new Set(nodes.flatMap(node => node.tag === '#text' || node.parentId === null
     ? []
     : [node.parentId]))
-  const targets = new Map<string, ProjectionUpdateTarget>()
-  for (const { id, tag } of nodes) {
+  const elements = new Map<string, ProjectionUpdateTarget>()
+  for (const { id, tag, attributes } of nodes) {
+    for (const { name, value } of attributes)
+      geometry.tryApply(id, name, value)
     if (tag !== '#text') {
-      targets.set(id, {
+      elements.set(id, {
         tag,
         acceptsText: !containers.has(id)
           && tag !== 'input'
@@ -377,7 +426,7 @@ export function projectionUpdateTargets(nodes: readonly ProjectionNode[]): Map<s
       })
     }
   }
-  return targets
+  return { elements, geometry }
 }
 
 export type ProjectionPatch
@@ -411,9 +460,13 @@ export type PreviewResponse = PreviewRequestIdentity & (
 )
 
 export interface ProjectionKeyframes { name: string, steps: { percent: number, declarations: AllowedDeclaration[] }[] }
-export interface PreviewDiagnostic { line?: number | undefined, reason: string }
+export interface PreviewDiagnostic { line?: number | undefined, reason: string, warning?: true }
 export interface PreviewDiagnosticsSummary { items: PreviewDiagnostic[], omitted: number }
 export type PreviewTreePayload = Pick<Extract<PreviewResponse, { type: 'tree' }>, 'nodes' | 'style' | 'keyframes' | 'scripts' | 'diagnostics'>
+
+export function hasBlockingDiagnostic(items: readonly PreviewDiagnostic[]): boolean {
+  return items.some(item => item.warning !== true)
+}
 
 function allowNumericAriaValue(name: string, value: string): boolean {
   return (name === 'aria-valuenow' || name === 'aria-valuemin' || name === 'aria-valuemax')
@@ -447,6 +500,10 @@ export function allowProjectionAttribute(tag: AllowedTag, name: string, value: s
     return false
   if (name === 'src')
     return tag === 'img' && value.length <= HTML_PREVIEW_LIMITS.maxImageCharacters && rasterSource.test(value)
+  if (name === 'd')
+    return tag === 'path' && value.length <= HTML_PREVIEW_LIMITS.svgGeometryLength && pathData.test(value)
+  if (name === 'points')
+    return (tag === 'polyline' || tag === 'polygon') && value.length <= HTML_PREVIEW_LIMITS.svgGeometryLength && pointData.test(value)
   if (value.length > HTML_PREVIEW_LIMITS.stringLength)
     return false
   if (name === 'href')
@@ -483,12 +540,10 @@ export function allowProjectionAttribute(tag: AllowedTag, name: string, value: s
     return tag === 'svg' && dimensionList.test(value)
   if (name === 'preserveAspectRatio')
     return tag === 'svg' && /^(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max)(?: (?:meet|slice))?)$/u.test(value)
-  if (name === 'd')
-    return tag === 'path' && pathData.test(value)
-  if (name === 'points')
-    return (tag === 'polyline' || tag === 'polygon') && dimensionList.test(value)
   if (name === 'fill' || name === 'stroke')
     return isSvgProjectionTag(tag) && paint.test(value)
+  if (svgStyleAttributes.has(name))
+    return isSvgProjectionTag(tag) && allowProjectionDeclaration(name, value)
   if (name === 'transform')
     return isSvgProjectionTag(tag) && transformValue.test(value)
   if (name === 'stroke-dasharray')
@@ -515,8 +570,8 @@ export function allowProjectionPatch(tag: AllowedTag, name: string, value: strin
     || dataAttributeName.test(name)
     || (isSvgProjectionTag(tag) && (
       dimensionAttributes.has(name)
-      || name === 'd'
-      || name === 'points'
+      || (name === 'd' && tag === 'path')
+      || (name === 'points' && (tag === 'polyline' || tag === 'polygon'))
       || name === 'fill'
       || name === 'stroke'
       || name === 'transform'
@@ -1403,6 +1458,23 @@ const enumStyles: Readonly<Record<string, readonly string[]>> = {
   'overscroll-behavior-x': overscrollValues,
   'overscroll-behavior-y': overscrollValues,
   'scroll-behavior': ['auto', 'smooth'],
+  'scrollbar-width': ['auto', 'thin', 'none'],
+  'scrollbar-gutter': ['auto', 'stable', 'stable both-edges'],
+  '-webkit-font-smoothing': [
+    'auto',
+    'none',
+    'antialiased',
+    'subpixel-antialiased',
+  ],
+  '-moz-osx-font-smoothing': ['auto', 'grayscale'],
+  'font-optical-sizing': ['auto', 'none'],
+  'shape-rendering': [
+    'auto',
+    'optimizespeed',
+    'crispedges',
+    'geometricprecision',
+  ],
+  'clip-rule': ['nonzero', 'evenodd'],
   'isolation': ['auto', 'isolate'],
   'contain': [
     'none',
@@ -1823,6 +1895,39 @@ const isTransformDecl = (value: string) => transformValue.test(value)
 const isAnimationNameDecl = (value: string) => identityToken.test(value)
 const isTransitionPropertyDecl = (value: string) => value.split(/, */u).every(part => dynamicStyles.has(part))
 
+function isFontLength(value: string): boolean {
+  return !value.startsWith('-') && !/(?:fr|deg)$/u.test(value) && isLengthOrVar(value)
+}
+
+function isFontShorthand(value: string): boolean {
+  if (/^(?:inherit|initial|unset|revert|revert-layer)$/iu.test(value))
+    return true
+  // The parser spaces the slash between font-size and line-height.
+  const tokens = splitCssArgs(value, ' ')
+  if (!tokens)
+    return false
+  // A leading "normal" can specify either weight or style.
+  const styles = enumStyles['font-style']!
+  const weights = enumStyles['font-weight']!
+  const first = tokens[0]?.toLowerCase() ?? ''
+  const second = tokens[1]?.toLowerCase() ?? ''
+  let i = 0
+  if ((styles.includes(first) && weights.includes(second)) || (weights.includes(first) && styles.includes(second)))
+    i = 2
+  else if (styles.includes(first) || weights.includes(first))
+    i = 1
+  const size = tokens[i++]
+  if (!size || !isFontLength(size) || (size !== '0' && /^[\d.]+$/u.test(size)))
+    return false
+  if (tokens[i] === '/') {
+    i++
+    const height = tokens[i++]
+    if (!height || (height !== 'normal' && !isFontLength(height)))
+      return false
+  }
+  return isFontFamilyDecl(tokens.slice(i).join(' '))
+}
+
 const customPropertyValidators: Readonly<Record<string, (value: string) => boolean>> = {
   'color': isPaintOrVar,
   'background-color': isPaintOrVar,
@@ -1857,6 +1962,7 @@ const customPropertyValidators: Readonly<Record<string, (value: string) => boole
   'box-shadow': isBoxShadowDecl,
   'text-shadow': isTextShadowDecl,
   'font-family': isFontFamilyDecl,
+  'font': isFontShorthand,
   'flex': isFlexShorthand,
   'flex-flow': isFlexFlowShorthand,
   'place-items': isPlacePair,
@@ -1898,7 +2004,7 @@ export function isKnownProjectionProperty(property: string): boolean {
 }
 
 export function allowProjectionDeclaration(property: string, value: string): boolean {
-  if (value === '' || value.length > 240)
+  if (value === '' || value.length > HTML_PREVIEW_LIMITS.maxStyleValueLength)
     return false
   if (customPropertyName.test(property))
     return allowCustomPropertyValue(value)

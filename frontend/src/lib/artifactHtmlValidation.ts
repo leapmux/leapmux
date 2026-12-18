@@ -1,4 +1,4 @@
-import type { AllowedDeclaration, PreviewDiagnostic, PreviewDiagnosticsSummary, PreviewTreePayload, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle, ProjectionUpdateTarget } from './artifactHtmlProtocol'
+import type { AllowedDeclaration, PreviewDiagnostic, PreviewDiagnosticsSummary, PreviewTreePayload, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle, projectionUpdateTargets } from './artifactHtmlProtocol'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { isObject } from '~/lib/jsonPick'
 import {
@@ -13,6 +13,7 @@ import {
   isProjectionNodeID,
   isProjectionTag,
   isSvgProjectionTag,
+  SvgGeometryBudget,
 } from './artifactHtmlProtocol'
 
 function readDeclarations(value: unknown, allowImportant = true): value is AllowedDeclaration[] {
@@ -40,6 +41,7 @@ function readKeyframes(value: unknown): value is ProjectionKeyframes[] {
 function readNodes(value: unknown): value is ProjectionNode[] {
   if (!Array.isArray(value) || value.length > HTML_PREVIEW_LIMITS.nodes)
     return false
+  const geometry = new SvgGeometryBudget()
   const tags = new Map<string, ProjectionNode['tag']>()
   const depths = new Map<string, number>()
   let length = 0
@@ -73,7 +75,8 @@ function readNodes(value: unknown): value is ProjectionNode[] {
     for (const attribute of node.attributes) {
       if (!isObject(attribute) || typeof attribute.name !== 'string' || names.has(attribute.name)
         || (typeof attribute.value !== 'string' && typeof attribute.value !== 'boolean')
-        || !allowProjectionAttribute(node.tag, attribute.name, attribute.value)) {
+        || !allowProjectionAttribute(node.tag, attribute.name, attribute.value)
+        || !geometry.tryApply(node.id, attribute.name, attribute.value)) {
         return false
       }
       names.add(attribute.name)
@@ -129,12 +132,18 @@ export function readPreviewDiagnostic(value: unknown): PreviewDiagnostic | undef
     || (value.line !== undefined && (typeof value.line !== 'number' || !Number.isSafeInteger(value.line) || value.line < 1 || value.line > MAX_ARTIFACT_MARKUP_BYTES))) {
     return undefined
   }
-  return { line: value.line, reason: value.reason }
+  if (value.warning !== undefined && value.warning !== true)
+    return undefined
+  const result: PreviewDiagnostic = { line: value.line, reason: value.reason }
+  if (value.warning)
+    result.warning = true
+  return result
 }
 
-export function readProjectionPatches(value: unknown, elements: ReadonlyMap<string, ProjectionUpdateTarget>): ProjectionPatch[] | undefined {
+export function readProjectionPatches(value: unknown, { elements, geometry }: ReturnType<typeof projectionUpdateTargets>): ProjectionPatch[] | undefined {
   if (!Array.isArray(value) || value.length > HTML_PREVIEW_LIMITS.maxPatches)
     return undefined
+  geometry.beginBatch()
   const patches: ProjectionPatch[] = []
   for (const patch of value) {
     if (!isObject(patch) || !isProjectionNodeID(patch.nodeId))
@@ -151,7 +160,8 @@ export function readProjectionPatches(value: unknown, elements: ReadonlyMap<stri
     const attribute = patch.attribute
     const attributeValue = patch.value
     if (typeof attribute !== 'string' || (attributeValue !== null && typeof attributeValue !== 'string' && typeof attributeValue !== 'boolean' && typeof attributeValue !== 'number')
-      || (typeof attributeValue === 'number' && !Number.isFinite(attributeValue)) || !allowProjectionPatch(target.tag, attribute, attributeValue)) {
+      || (typeof attributeValue === 'number' && !Number.isFinite(attributeValue)) || !allowProjectionPatch(target.tag, attribute, attributeValue)
+      || !geometry.tryApply(patch.nodeId, attribute, attributeValue)) {
       return undefined
     }
     patches.push({ nodeId: patch.nodeId, attribute, value: attributeValue })

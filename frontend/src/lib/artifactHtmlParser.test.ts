@@ -63,17 +63,17 @@ describe('parseArtifactHtml', () => {
 
   it('rejects resource and style mutations in the host patch reader', () => {
     const tree = parseArtifactHtml('<img><svg><circle></circle></svg>')
-    const elements = projectionUpdateTargets(tree.nodes)
+    const targets = projectionUpdateTargets(tree.nodes)
     const circleId = tree.nodes.find(node => node.tag === 'circle')!.id
     expect(readProjectionPatches([
       { nodeId: 'n0', attribute: 'src', value: 'https://example.test/example.png' },
-    ], elements)).toBeUndefined()
+    ], targets)).toBeUndefined()
     expect(readProjectionPatches([
       { nodeId: circleId, attribute: 'style', value: 'opacity: 1' },
-    ], elements)).toBeUndefined()
+    ], targets)).toBeUndefined()
     expect(readProjectionPatches([
       { nodeId: circleId, attribute: 'r', value: 8 },
-    ], elements)).toEqual([
+    ], targets)).toEqual([
       { nodeId: circleId, attribute: 'r', value: 8 },
     ])
   })
@@ -142,7 +142,7 @@ describe('parseArtifactHtml', () => {
 
   it('allows safe state and SVG patches while still blocking protected attributes', () => {
     const tree = parseArtifactHtml('<button id="tab" aria-pressed="false" data-open="false">Tab</button><svg><path id="line" d="M 0 0 L 10 10"></path></svg>')
-    const elements = projectionUpdateTargets(tree.nodes)
+    const targets = projectionUpdateTargets(tree.nodes)
     const buttonId = tree.nodes.find(node => node.tag === 'button')!.id
     const pathId = tree.nodes.find(node => node.tag === 'path')!.id
 
@@ -153,14 +153,14 @@ describe('parseArtifactHtml', () => {
       { nodeId: buttonId, attribute: 'hidden', value: null },
       { nodeId: pathId, attribute: 'd', value: 'M 0 0 L 20 5' },
       { nodeId: pathId, attribute: 'stroke', value: '#146b62' },
-    ], elements)).toHaveLength(6)
+    ], targets)).toHaveLength(6)
 
     expect(readProjectionPatches([
       { nodeId: buttonId, attribute: 'onclick', value: 'alert(1)' },
-    ], elements)).toBeUndefined()
+    ], targets)).toBeUndefined()
     expect(readProjectionPatches([
       { nodeId: buttonId, attribute: 'id', value: 'hijacked' },
-    ], elements)).toBeUndefined()
+    ], targets)).toBeUndefined()
   })
 
   it('allows safe external, local file, and fragment anchors while rejecting unsafe hrefs and form tags', () => {
@@ -183,10 +183,10 @@ describe('parseArtifactHtml', () => {
     expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeDefined()
 
     const anchorId = parsed.nodes.find(node => node.tag === 'a')!.id
-    const elements = projectionUpdateTargets(parsed.nodes)
+    const targets = projectionUpdateTargets(parsed.nodes)
     expect(readProjectionPatches([
       { nodeId: anchorId, attribute: 'href', value: 'https://evil.test' },
-    ], elements)).toBeUndefined()
+    ], targets)).toBeUndefined()
 
     const rejected = [
       '<a href="javascript:alert(1)">bad</a>',
@@ -228,23 +228,23 @@ describe('parseArtifactHtml', () => {
     expect(parsed.diagnostics).toEqual([])
     expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeDefined()
 
-    const elements = projectionUpdateTargets(parsed.nodes)
+    const targets = projectionUpdateTargets(parsed.nodes)
     const selectId = parsed.nodes.find(node => node.tag === 'select')!.id
     const optionId = parsed.nodes.find(node => node.tag === 'option')!.id
     const textareaId = parsed.nodes.find(node => node.tag === 'textarea')!.id
-    expect(elements.get(selectId)?.acceptsText).toBe(false)
-    expect(elements.get(textareaId)?.acceptsText).toBe(false)
+    expect(targets.elements.get(selectId)?.acceptsText).toBe(false)
+    expect(targets.elements.get(textareaId)?.acceptsText).toBe(false)
 
     expect(readProjectionPatches([
       { nodeId: optionId, attribute: 'selected', value: true },
       { nodeId: textareaId, attribute: 'readonly', value: true },
-    ], elements)).toHaveLength(2)
+    ], targets)).toHaveLength(2)
     expect(readProjectionPatches([
       { nodeId: selectId, attribute: 'readonly', value: true },
-    ], elements)).toBeUndefined()
+    ], targets)).toBeUndefined()
     expect(readProjectionPatches([
       { nodeId: textareaId, attribute: 'selected', value: true },
-    ], elements)).toBeUndefined()
+    ], targets)).toBeUndefined()
 
     const rejectedControls = [
       '<textarea rows="0"></textarea>',
@@ -538,7 +538,7 @@ describe('parseArtifactHtml', () => {
     const parsed = parseArtifactHtml(markup)
     expect(parsed.omittedDiagnostics).toBe(0)
     expect(parsed.diagnostics).toEqual([
-      { line: 6, reason: 'Unsupported style property "backdrop-filter".' },
+      { line: 6, warning: true, reason: 'Unsupported style property "backdrop-filter".' },
       { line: 7, reason: 'Unsupported value for "position": "fixed".' },
       { line: 8, reason: 'Unsupported CSS selector ".c::before".' },
       { line: 9, reason: 'Unsupported CSS declaration ".nested { color: blue; }".' },
@@ -790,5 +790,227 @@ describe('parseArtifactHtml', () => {
         omitted: 5,
       },
     })).toBeUndefined()
+  })
+
+  it('preserves watch typography, scrolling and detailed SVG shapes in the host tree', () => {
+    const path = 'M0 0h1v1h-1z'.repeat(400)
+    const parsed = parseArtifactHtml(`
+      <style>
+        body { -webkit-font-smoothing: auto; -moz-osx-font-smoothing: grayscale }
+        button { font: inherit; scrollbar-width: none; scrollbar-gutter: stable }
+        .title { font: italic 600 14px/1.5 "Segoe UI", sans-serif }
+        .label { font: 1rem var(--sans); shape-rendering: geometricPrecision }
+        .caption { font: normal italic 12px serif; font-optical-sizing: auto }
+      </style>
+      <svg shape-rendering="crispEdges"><path d="${path}" fill-opacity=".5" stroke-opacity="1" vector-effect="non-scaling-stroke"/></svg>
+    `)
+    expect(parsed.diagnostics).toEqual([])
+    const tree = readPreviewTree(toPreviewTreePayload(parsed))!
+    expect(tree.nodes.find(n => n.tag === 'path')?.attributes).toContainEqual({ name: 'd', value: path })
+    expect(tree.style[1]?.declarations).toContainEqual({ property: 'font', value: 'inherit' })
+    expect(tree.style[2]?.declarations[0]?.value).toBe('italic 600 14px / 1.5 "Segoe UI", sans-serif')
+  })
+
+  it('preserves SVG rendering hints as attributes and styles without allowing script writes', () => {
+    for (const hint of [
+      'auto',
+      'optimizeSpeed',
+      'crispEdges',
+      'geometricPrecision',
+    ]) {
+      const parsed = parseArtifactHtml(`<svg shape-rendering="${hint}">
+        <path style="shape-rendering: ${hint}" clip-rule="evenodd"/>
+        <text font-family="system-ui" font-style="italic" text-rendering="optimizeLegibility">Label</text>
+      </svg>`)
+      expect(parsed.diagnostics).toEqual([])
+      const tree = readPreviewTree(toPreviewTreePayload(parsed))!
+      const svg = tree.nodes[0]!
+      const path = tree.nodes.find(node => node.tag === 'path')!
+      expect(svg.attributes).toContainEqual({ name: 'shape-rendering', value: hint })
+      expect(path.declarations).toContainEqual({ property: 'shape-rendering', value: hint })
+      expect(path.attributes).toContainEqual({ name: 'clip-rule', value: 'evenodd' })
+      const targets = projectionUpdateTargets(tree.nodes)
+      expect(readProjectionPatches([
+        { nodeId: svg.id, attribute: 'shape-rendering', value: hint },
+      ], targets)).toBeUndefined()
+    }
+  })
+
+  it('accepts a weight before style, zero font size and a normal line height', () => {
+    const parsed = parseArtifactHtml('<button style="font: 600 italic 0/normal var(--sans, system-ui); scrollbar-gutter: stable both-edges; scrollbar-width: thin">Label</button>')
+    expect(parsed.diagnostics).toEqual([])
+    const tree = readPreviewTree(toPreviewTreePayload(parsed))!
+    expect(tree.nodes[0]?.declarations).toEqual([
+      { property: 'font', value: '600 italic 0 / normal var(--sans, system-ui)' },
+      { property: 'scrollbar-gutter', value: 'stable both-edges' },
+      { property: 'scrollbar-width', value: 'thin' },
+    ])
+  })
+
+  it('rejects malformed font components and untrusted presentation values in worker output', () => {
+    const tree = toPreviewTreePayload(parseArtifactHtml('<svg><text>Label</text></svg>'))
+    for (const value of [
+      'italic italic 12px serif',
+      '700 600 12px serif',
+      '12px',
+      '-1em serif',
+      '16px / -1 serif',
+      '16px / 2deg serif',
+      '14px var(--fonts, url(example))',
+      '14px serif; position: fixed',
+    ]) {
+      expect(readPreviewTree({
+        ...tree,
+        style: [
+          {
+            selector: 'text',
+            declarations: [
+              { property: 'font', value },
+            ],
+          },
+        ],
+      }), value).toBeUndefined()
+    }
+    const svg = tree.nodes[0]!
+    svg.attributes.push({ name: 'shape-rendering', value: 'url(example)' })
+    expect(readPreviewTree(tree)).toBeUndefined()
+  })
+
+  it('omits cosmetic declarations and attributes while keeping resource and structure failures blocking', () => {
+    const parsed = parseArtifactHtml('<p style="color: teal; backdrop-filter: blur(2px); font-weight: 475">Hi</p><svg paint-order="stroke"/>')
+    expect(parsed.diagnostics).toHaveLength(3)
+    const tree = readPreviewTree(toPreviewTreePayload(parsed))!
+    expect(tree.diagnostics?.items.every(item => item.warning)).toBe(true)
+    expect(tree.nodes[0]?.declarations).toEqual([
+      { property: 'color', value: 'teal' },
+    ])
+    expect(tree.nodes.at(-1)?.attributes).toEqual([])
+    expect(readPreviewTree({
+      ...tree,
+      diagnostics: {
+        items: [
+          { reason: 'blocked', warning: 'yes' },
+        ],
+        omitted: 0,
+      },
+    })).toBeUndefined()
+    for (const markup of [
+      '<div style="position: fixed"></div>',
+      '<div style="font: 16px url(bad)"></div>',
+      '<div style="backdrop-filter: url(bad)"></div>',
+      '<div style="unknown-property: inherit"></div>',
+      '<svg shape-rendering="url(bad)"/>',
+      '<svg onload="alert(1)"/>',
+      '<svg><path d="bad!"/></svg>',
+      '<script src="remote.js"></script>',
+      '<style>@import "remote.css";</style>',
+    ]) {
+      expect(parseArtifactHtml(markup).diagnostics.some(item => !item.warning), markup).toBe(true)
+    }
+  })
+
+  it('keeps a blocked resource distinct from a matching warning on the same line', () => {
+    for (const values of [
+      ['blur(2px)', 'url(remote)'],
+      ['url(remote)', 'blur(2px)'],
+    ]) {
+      const declarations = values.map(value => `backdrop-filter: ${value};`).join(' ')
+      const parsed = parseArtifactHtml(`<button style="${declarations} color: teal">Toggle</button>`)
+      const tree = readPreviewTree(toPreviewTreePayload(parsed))!
+      const message = { line: 1, reason: 'Unsupported style property "backdrop-filter".' }
+      expect(tree.diagnostics?.items).toHaveLength(2)
+      expect(tree.diagnostics?.items).toContainEqual(message)
+      expect(tree.diagnostics?.items).toContainEqual({ ...message, warning: true })
+      expect(tree.nodes[0]?.declarations).toEqual([
+        { property: 'color', value: 'teal' },
+      ])
+    }
+  })
+
+  it('retains the first blocking error after the warning list fills', () => {
+    const warnings = '<p style="backdrop-filter: blur(4px)">Text</p>\n'.repeat(HTML_PREVIEW_LIMITS.maxDiagnostics + 1)
+    const parsed = parseArtifactHtml(`${warnings}<script src="remote.js"></script>`)
+    expect(parsed.omittedDiagnostics).toBe(2)
+    expect(parsed.diagnostics).toHaveLength(HTML_PREVIEW_LIMITS.maxDiagnostics)
+    expect(parsed.diagnostics.find(item => !item.warning)?.reason).toContain('Only inline')
+  })
+
+  it('checks individual geometry limits independently of the document total in worker responses', () => {
+    const tree = toPreviewTreePayload(parseArtifactHtml('<svg><path/><polyline/></svg>'))
+    const path = tree.nodes[1]!
+    const line = tree.nodes[2]!
+    const targets = projectionUpdateTargets(tree.nodes)
+    const { svgGeometryLength, stringLength } = HTML_PREVIEW_LIMITS
+    for (const [node, attribute, value] of [
+      [
+        path,
+        'd',
+        'M'.padEnd(svgGeometryLength + 1, '0'),
+      ],
+      [
+        line,
+        'points',
+        '1'.repeat(svgGeometryLength + 1),
+      ],
+      [
+        line,
+        'title',
+        'a'.repeat(stringLength + 1),
+      ],
+    ] as const) {
+      node.attributes = [
+        { name: attribute, value },
+      ]
+      expect(readPreviewTree(tree), attribute).toBeUndefined()
+      node.attributes = []
+      expect(readProjectionPatches([
+        { nodeId: node.id, attribute, value },
+      ], targets), attribute).toBeUndefined()
+    }
+    for (const [node, attribute] of [
+      [path, 'points'],
+      [line, 'd'],
+    ] as const) {
+      expect(readProjectionPatches([
+        { nodeId: node.id, attribute, value: null },
+      ], targets), attribute).toBeUndefined()
+    }
+  })
+
+  it('limits individual and combined SVG geometry in static trees and live updates', () => {
+    const path = 'M0 0'.repeat(16384)
+    const points = '0,0 '.repeat(16384)
+    const shape = `<path d="${path}"/>`
+    const parsed = parseArtifactHtml(`<svg>${shape.repeat(7)}<polygon points="${points}"/><path/></svg>`)
+    expect(parsed.diagnostics).toEqual([])
+    expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeDefined()
+    const last = parsed.nodes.at(-1)!
+    const targets = projectionUpdateTargets(parsed.nodes)
+    const change = { nodeId: last.id, attribute: 'd', value: 'M1 1' }
+    expect(readProjectionPatches([change], targets)).toBeUndefined()
+    expect(readProjectionPatches([
+      { nodeId: parsed.nodes[1]!.id, attribute: 'd', value: null },
+      change,
+    ], targets)).toHaveLength(2)
+    expect(readProjectionPatches([
+      { ...change, value: path },
+    ], targets)).toHaveLength(1)
+    expect(readProjectionPatches([
+      { ...change, value: `${path}0` },
+    ], targets)).toBeUndefined()
+    const fresh = projectionUpdateTargets(parsed.nodes)
+    expect(readProjectionPatches(Array.from({ length: 9 }, () => ({ ...change, nodeId: parsed.nodes[1]!.id, value: path })), fresh)).toBeUndefined()
+    last.attributes.push({ name: 'd', value: 'M1 1' })
+    expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeUndefined()
+    for (const markup of [
+      `${shape.repeat(8)}<path d="M1 1"/>`,
+      `<path d="${path}0"/>`,
+      `<polyline points="${points}0"/>`,
+      '<path d=""/>',
+      '<path d="0,0!"/>',
+      `<path title="${path}"/>`,
+    ]) {
+      expect(parseArtifactHtml(`<svg>${markup}</svg>`).diagnostics.some(item => !item.warning)).toBe(true)
+    }
   })
 })

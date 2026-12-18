@@ -12,11 +12,14 @@ import {
   allowProjectionMediaQuery,
   allowProjectionSelector,
   booleanAttributes,
+  hasBlockingDiagnostic,
   HTML_PREVIEW_LIMITS,
   identityToken,
+  isGeometryAttribute,
   isKnownProjectionProperty,
   isProjectionTag,
   isSvgProjectionTag,
+  SvgGeometryBudget,
 } from './artifactHtmlProtocol'
 
 type ParseNode = DefaultTreeAdapterTypes.ChildNode
@@ -323,6 +326,63 @@ function cssLine(baseLine: number, node?: CssNode): number {
     : baseLine
 }
 
+// Only explicitly recognized presentation hints can be skipped without blocking scripts.
+// Keep functions that can load resources, escapes and unclassified syntax blocking.
+const cosmeticStyles = new Set([
+  'backdrop-filter',
+  '-webkit-backdrop-filter',
+  'filter',
+  'mix-blend-mode',
+  'font',
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'font-stretch',
+  'font-variant',
+  'font-variant-numeric',
+  'font-feature-settings',
+  'font-variation-settings',
+  'font-optical-sizing',
+  '-webkit-font-smoothing',
+  '-moz-osx-font-smoothing',
+  'scrollbar-width',
+  'scrollbar-gutter',
+  'scrollbar-color',
+  'text-decoration',
+  'text-underline-offset',
+  'text-shadow',
+  'box-shadow',
+  'text-wrap',
+  'color',
+  'background-color',
+  'border-color',
+  'letter-spacing',
+  'line-height',
+])
+const svgPresentation = new Set([
+  'shape-rendering',
+  'text-rendering',
+  'paint-order',
+  'vector-effect',
+  'clip-rule',
+  'fill-rule',
+  'fill-opacity',
+  'stroke-opacity',
+  'stroke-linecap',
+  'stroke-linejoin',
+  'stroke-miterlimit',
+  'dominant-baseline',
+  'text-anchor',
+])
+const cosmeticLiteral = /^[a-z0-9 #.,%+'"-]+$/iu
+const cosmeticFilter = /^(?:blur|contrast|brightness|saturate|grayscale)\([\d.]+(?:px|em|rem|%)?\)$/iu
+
+function isCosmeticOmission(property: string, value: string, svgAttribute = false): boolean {
+  return value.length <= HTML_PREVIEW_LIMITS.maxStyleValueLength && (svgPresentation.has(property) || (!svgAttribute && cosmeticStyles.has(property)))
+    && (cosmeticLiteral.test(value) || (!svgAttribute && cosmeticFilter.test(value)))
+}
+
 const maxSeenDiagnostics = HTML_PREVIEW_LIMITS.maxDiagnostics * 8
 const cssNewline = /[\n\r\f]/u
 
@@ -336,26 +396,31 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
     omittedDiagnostics: 0,
   }
   const seenDiagnostics = new Set<string>()
-  const diagnostic = (line: number | undefined, reason: string) => {
+  const diagnostic = (line: number | undefined, reason: string, warning = false) => {
     const safeLine = line !== undefined && Number.isSafeInteger(line) && line >= 1 && line <= MAX_ARTIFACT_MARKUP_BYTES
       ? line
       : undefined
     const trimmed = reason.length > HTML_PREVIEW_LIMITS.maxDiagnosticLength
       ? reason.slice(0, snapUtf16CutBackward(reason, HTML_PREVIEW_LIMITS.maxDiagnosticLength))
       : reason
-    const key = `${safeLine ?? ''}:${trimmed}`
+    const key = `${warning}:${safeLine ?? ''}:${trimmed}`
     if (seenDiagnostics.has(key))
       return
     if (seenDiagnostics.size < maxSeenDiagnostics)
       seenDiagnostics.add(key)
-    if (result.diagnostics.length < HTML_PREVIEW_LIMITS.maxDiagnostics) {
-      result.diagnostics.push(safeLine === undefined
-        ? { reason: trimmed }
-        : { line: safeLine, reason: trimmed })
-    }
-    else {
+    const item: PreviewDiagnostic = { reason: trimmed }
+    if (safeLine !== undefined)
+      item.line = safeLine
+    if (warning)
+      item.warning = true
+    if (result.diagnostics.length === HTML_PREVIEW_LIMITS.maxDiagnostics) {
       result.omittedDiagnostics++
+      // The UI and the Worker must see a blocker even when earlier warnings filled the list.
+      if (warning || hasBlockingDiagnostic(result.diagnostics))
+        return
+      result.diagnostics.pop()
     }
+    result.diagnostics.push(item)
   }
   if (markup.length > MAX_ARTIFACT_MARKUP_BYTES || new TextEncoder().encode(markup).length > MAX_ARTIFACT_MARKUP_BYTES) {
     diagnostic(undefined, 'HTML exceeds the preview size limit.')
@@ -406,10 +471,10 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
         }
       }
       if (!allowProjectionDeclaration(property, value)) {
-        if (!isKnownProjectionProperty(property))
-          diagnostic(entryLine, `Unsupported style property "${diagnosticSnippet(property)}".`)
-        else
-          diagnostic(entryLine, `Unsupported value for "${diagnosticSnippet(property, 48)}": "${diagnosticSnippet(value)}".`)
+        const reason = isKnownProjectionProperty(property)
+          ? `Unsupported value for "${diagnosticSnippet(property, 48)}": "${diagnosticSnippet(value)}".`
+          : `Unsupported style property "${diagnosticSnippet(property)}".`
+        diagnostic(entryLine, reason, isCosmeticOmission(property, value))
         continue
       }
       allowed.push(isImportant
@@ -585,6 +650,7 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
     return []
   }
 
+  const geometry = new SvgGeometryBudget()
   const ids = new Set<string>()
   let limitReported = false
   function canProject(line: number | undefined, depth: number) {
@@ -697,11 +763,20 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
         diagnostic(attributeLine, `Duplicate id attribute "${diagnosticSnippet(attribute.value)}" on <${tag}>.`)
         continue
       }
+      if (isGeometryAttribute(name) && typeof value === 'string' && value.length > HTML_PREVIEW_LIMITS.svgGeometryLength) {
+        diagnostic(attributeLine, `The SVG ${name} attribute exceeds the ${HTML_PREVIEW_LIMITS.svgGeometryLength}-character limit.`)
+        continue
+      }
       if (!allowProjectionAttribute(tag, name, value)) {
         const valueDetail = typeof value === 'string' && value.length > 0
           ? ` "${diagnosticSnippet(value)}"`
           : ''
-        diagnostic(attributeLine, `Unsupported ${diagnosticSnippet(name)} attribute${valueDetail} on <${tag}>.`)
+        const warning = isSvgProjectionTag(tag) && typeof value === 'string' && isCosmeticOmission(name, value, true)
+        diagnostic(attributeLine, `Unsupported ${diagnosticSnippet(name)} attribute${valueDetail} on <${tag}>.`, warning)
+        continue
+      }
+      if (!geometry.tryApply(projected.id, name, value)) {
+        diagnostic(attributeLine, `SVG geometry exceeds the ${HTML_PREVIEW_LIMITS.totalSvgGeometryLength}-character document limit.`)
         continue
       }
       if (name === 'id')

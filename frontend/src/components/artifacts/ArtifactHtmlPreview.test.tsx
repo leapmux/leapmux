@@ -470,9 +470,14 @@ describe('ArtifactHtmlPreview', () => {
 
     // Honest link whose visible text matches the URL does not prompt.
     const honest = previewRoot().querySelector<HTMLAnchorElement>('#honest')!
-    const honestEvent = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
-    honest.dispatchEvent(honestEvent)
-    expect(honestEvent.defaultPrevented).toBe(false)
+    // Observe the result after the preview handles the click, then stop happy-dom from fetching the test URL.
+    let preventedByPreview: boolean | undefined
+    previewRoot().addEventListener('click', (event) => {
+      preventedByPreview = event.defaultPrevented
+      event.preventDefault()
+    }, { once: true })
+    honest.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+    expect(preventedByPreview).toBe(false)
     expect(confirmLink).not.toHaveBeenCalled()
 
     // Middle-click (auxclick button 1) on a deceptive link prompts; right-click (button 2) does not.
@@ -750,7 +755,7 @@ describe('ArtifactHtmlPreview', () => {
     render(() => <ArtifactHtmlPreviewSurface bytes={bytes()} visible />)
 
     const banner = await screen.findByTestId('artifact-html-diagnostic')
-    expect(banner).toHaveTextContent('Line 3: Unsupported style property "backdrop-filter".')
+    expect(banner).toHaveTextContent('Line 4: Unsupported value for "position": "fixed".')
     const toggle = screen.getByTestId('artifact-html-diagnostic-toggle')
     expect(toggle).toHaveTextContent('(+2 more)')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -763,7 +768,7 @@ describe('ArtifactHtmlPreview', () => {
     expect(toggle).toHaveTextContent('Hide 2 more')
     const list = screen.getByTestId('artifact-html-diagnostic-list')
     expect(list.closest('[role="status"]')).toBeNull()
-    expect(list).toHaveTextContent('Line 4: Unsupported value for "position": "fixed".')
+    expect(list).toHaveTextContent('Line 3: Unsupported style property "backdrop-filter".')
     expect(list).toHaveTextContent('Line 5: Unsupported CSS selector ".c::before".')
 
     fireEvent.click(toggle)
@@ -822,5 +827,19 @@ describe('ArtifactHtmlPreview', () => {
     await screen.findByTestId('artifact-html-diagnostic')
     expect(previewRoot().childNodes).toHaveLength(0)
     view.unmount()
+  })
+
+  it('allows motion with a style warning and blocks it when the same document requests a resource', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const encoder = new TextEncoder()
+    const markup = '<p style="transition: opacity 1s; backdrop-filter: blur(4px)">Hi</p>'
+    const [bytes, setBytes] = createSignal(encoder.encode(markup))
+    render(() => <ArtifactHtmlPreviewSurface bytes={bytes()} visible />)
+    expect(await screen.findByTestId('artifact-html-diagnostic')).toHaveTextContent('Preview may look different')
+    fireEvent.click(screen.getByRole('button', { name: 'Run preview' }))
+    expect(previewRoot().textContent).not.toContain('transition: none !important')
+    setBytes(encoder.encode(`${markup}<script src="remote.js"></script>`))
+    await waitFor(() => expect(screen.getByTestId('artifact-html-diagnostic')).toHaveTextContent('Only inline'))
+    expect(screen.queryByRole('button', { name: 'Run preview' })).toBeNull()
   })
 })

@@ -3,7 +3,7 @@ import type { ParsedArtifactHtml } from './artifactHtmlParser'
 import type { PreviewDiagnostic, PreviewRequest, PreviewRequestIdentity, PreviewResponse, ProjectionControlValue, ProjectionNode, ProjectionPatch } from './artifactHtmlProtocol'
 import { getQuickJS } from 'quickjs-emscripten'
 import { guestPrelude } from './artifactHtmlGuestPrelude'
-import { allowProjectionPatch, GUEST_PROTOCOL_CONFIG, HTML_PREVIEW_LIMITS, isControlProjectionTag, projectionUpdateTargets } from './artifactHtmlProtocol'
+import { allowProjectionPatch, GUEST_PROTOCOL_CONFIG, HTML_PREVIEW_LIMITS, isControlProjectionTag, isGeometryAttribute, projectionUpdateTargets } from './artifactHtmlProtocol'
 
 const timerIdPattern = /^[1-9]\d{0,9}$/u
 const cleanDiagnostic = (value: string) => value.replaceAll(/[\r\n]+/gu, ' ').slice(0, HTML_PREVIEW_LIMITS.maxDiagnosticLength)
@@ -138,7 +138,7 @@ export async function createArtifactHtmlGuest(
   let deadline = Infinity
   runtime.setInterruptHandler(() => now() > deadline)
   const vm = runtime.newContext()
-  const targets = projectionUpdateTargets(parsed.nodes)
+  const { elements, geometry } = projectionUpdateTargets(parsed.nodes)
   const controlNodes = new Map(parsed.nodes.filter(node => isControlProjectionTag(node.tag)).map(node => [node.id, node]))
   const selectOptionValues = new Map(
     parsed.nodes
@@ -195,7 +195,7 @@ export async function createArtifactHtmlGuest(
     const nodeId = readGuestString(id, 8)
     const target = nodeId === undefined
       ? undefined
-      : targets.get(nodeId)
+      : elements.get(nodeId)
     if (nodeId === undefined || target === undefined || patches.length >= HTML_PREVIEW_LIMITS.maxPatches) {
       diagnostic('The script exceeded the update limit or tried to update an unknown element.')
       return vm.false
@@ -218,20 +218,22 @@ export async function createArtifactHtmlGuest(
         }
       }
     }
-    if (kind === 'attribute') {
+    if (kind === 'attribute' || kind === 'remove-attribute') {
       const attribute = readGuestString(attr, 56)
-      const finalValue = vm.typeof(value) === 'boolean'
-        ? vm.eq(value, vm.true)
-        : readGuestString(value, HTML_PREVIEW_LIMITS.stringLength)
+      const maxLength = isGeometryAttribute(attribute)
+        ? HTML_PREVIEW_LIMITS.svgGeometryLength
+        : HTML_PREVIEW_LIMITS.stringLength
+      const finalValue = kind === 'remove-attribute'
+        ? null
+        : vm.typeof(value) === 'boolean'
+          ? vm.eq(value, vm.true)
+          : readGuestString(value, maxLength)
       if (attribute !== undefined && finalValue !== undefined && allowProjectionPatch(target.tag, attribute, finalValue)) {
+        if (!geometry.tryApply(nodeId, attribute, finalValue)) {
+          diagnostic('The script exceeded the SVG geometry limit.')
+          return vm.false
+        }
         patches.push({ nodeId, attribute, value: finalValue })
-        return vm.true
-      }
-    }
-    if (kind === 'remove-attribute') {
-      const attribute = readGuestString(attr, 56)
-      if (attribute !== undefined && allowProjectionPatch(target.tag, attribute, null)) {
-        patches.push({ nodeId, attribute, value: null })
         return vm.true
       }
     }
@@ -379,6 +381,7 @@ export async function createArtifactHtmlGuest(
 
   function run(request: GuestRequest): PreviewResponse[] {
     operation = { previewId: request.previewId, runGeneration: request.runGeneration, requestId: request.requestId }
+    geometry.beginBatch()
     patches = []
     events = []
     failure = undefined

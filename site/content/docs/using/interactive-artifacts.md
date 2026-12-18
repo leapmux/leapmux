@@ -112,6 +112,8 @@ Published HTML opens in an artifact tab. Repository `.html` and `.htm` files als
 
 Use **Open interactive preview** on an HTML artifact card to see the static document. Use **Run preview** to run the artifact's scripts and **Stop preview** to return to the static view. The preview isolates scripts from the browser and operating system.
 
+**Preview may look different** means LeapMux skipped a styling hint. You can still run supported scripts and animations. If the document also contains an error that prevents execution, the preview shows that error first. For example, an external stylesheet prevents execution even if the preview also skipped a blur effect.
+
 The isolated HTML preview supports:
 
 - **Static markup:** Embedded raster images, inline SVG shapes, UI controls (`<button>`, `<input>`, `<textarea>`, `<select>`/`<option>`/`<optgroup>`), and `<a href="...">` links (external `http(s)://` URLs with confirmation, local workspace file links, and in-document `#id` anchors).

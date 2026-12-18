@@ -835,4 +835,93 @@ describe('createArtifactHtmlGuest', () => {
       guest.dispose()
     }
   })
+
+  it('accepts detailed SVG updates and enforces the live geometry limit across clicks', async () => {
+    const path = 'M0 0'.repeat(16384)
+    const shape = `<path d="${path}"/>`
+    const parsed = parseArtifactHtml(`<svg><path id="p"/>${shape.repeat(7)}<path id="q"/></svg>
+      <button>Update</button><script>
+        document.getElementById('p').setAttribute('d', 'M0 0'.repeat(16384))
+        document.querySelector('button').addEventListener('click', () => document.getElementById('q').setAttribute('d', 'M1 1'))
+      </script>`)
+    expect(parsed.diagnostics).toEqual([])
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })[0]).toMatchObject({
+        type: 'patch',
+        ops: [
+          { attribute: 'd', value: path },
+        ],
+      })
+      const nodeId = parsed.nodes.find(node => node.tag === 'button')!.id
+      expect(guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'input',
+        nodeId,
+        event: 'click',
+      })[0]).toMatchObject({ type: 'failure', reason: 'The script exceeded the SVG geometry limit.' })
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('resets the SVG write limit per operation and releases removed geometry', async () => {
+    const { svgGeometryLength, totalSvgGeometryLength } = HTML_PREVIEW_LIMITS
+    const points = '0,0 '.repeat(svgGeometryLength / 4)
+    const writes = totalSvgGeometryLength / svgGeometryLength
+    const polygon = `<polygon points="${points}"/>`
+    const parsed = parseArtifactHtml(`<svg>${polygon.repeat(writes - 1)}<polyline/><path/></svg>
+      <button>Switch shape</button>
+      <script>
+        const line = document.querySelector('polyline')
+        const points = document.querySelector('polygon').getAttribute('points')
+        for (let i = 0; i < ${writes}; i++)
+          line.setAttribute('points', points)
+        document.querySelector('button').addEventListener('click', () => {
+          line.removeAttribute('points')
+          document.querySelector('path').setAttribute('d', 'M0 0'.repeat(${svgGeometryLength / 4}))
+        })
+      </script>`)
+    expect(parsed.diagnostics).toEqual([])
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      const lineId = parsed.nodes.find(node => node.tag === 'polyline')!.id
+      const pathId = parsed.nodes.find(node => node.tag === 'path')!.id
+      const start = guest.run({ ...identity, type: 'start' })
+      expect(start[0]).toMatchObject({
+        type: 'patch',
+        ops: Array.from({ length: writes }, () => ({ nodeId: lineId, attribute: 'points', value: points })),
+      })
+      const nodeId = parsed.nodes.find(node => node.tag === 'button')!.id
+      expect(guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'input',
+        nodeId,
+        event: 'click',
+      })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { nodeId: lineId, attribute: 'points', value: null },
+            {
+              nodeId: pathId,
+              attribute: 'd',
+              value: 'M0 0'.repeat(svgGeometryLength / 4),
+            },
+          ],
+        },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
 })
