@@ -308,16 +308,39 @@ func (e *element) scrollIntoView(ctx context.Context) error {
 	if e.sessionID != e.p.sessionID {
 		// Scrolling an out-of-process iframe updates parent layout asynchronously
 		// and Viz routes pointer input using the last committed HitTestRegionList.
-		// Sync both the OOPIF and top-level page before reading coordinates or
-		// dispatching pointer events.
+		// DOM.getNodeForLocation reads the layout tree, so it can already name the
+		// element while the pointer event still hits the pre-scroll region. Two
+		// animation frames ask the renderers to flush, and that wait gives up
+		// after 250ms when no frame was painted. A screenshot asks the browser
+		// process for a composite and returns only after the list is the one the
+		// next pointer event uses.
 		if err := e.p.syncFrameCompositor(ctx, e.sessionID); err != nil {
 			return err
 		}
 		if err := e.p.syncFrameCompositor(ctx, e.p.sessionID); err != nil {
 			return err
 		}
+		if err := e.p.commitPointerHitRegions(ctx); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// commitPointerHitRegions waits until the browser process has activated a
+// compositor frame, which publishes the OOPIF hit-test regions Viz uses for
+// Input.dispatchMouseEvent.
+func (p *Page) commitPointerHitRegions(ctx context.Context) error {
+	resume, err := p.pauseScreencastForCrop(ctx)
+	if err != nil {
+		return err
+	}
+	defer resume()
+	return p.call(ctx, cdppage.CommandCaptureScreenshot, &cdppage.CaptureScreenshotParams{
+		Format:  cdppage.CaptureScreenshotFormatJpeg,
+		Quality: ptrconv.Ptr(int64(1)),
+		Clip:    &cdppage.Viewport{X: 0, Y: 0, Width: 1, Height: 1, Scale: 1},
+	}, new(cdppage.CaptureScreenshotResult))
 }
 
 func (p *Page) syncFrameCompositor(ctx context.Context, sessionID string) error {

@@ -61,7 +61,7 @@ This guide covers building, developing, testing, and maintaining LeapMux from so
 
 Install the following toolchains before building from source:
 
-- **Go** 1.27.4 or later
+- **Go** 1.27.5 or later
 - **Node.js** 26 or later
 - **Bun** 1.4.5 or later - JavaScript runtime and package manager
 - **Task** — Task runner (`Taskfile.yaml`, replaces Make)
