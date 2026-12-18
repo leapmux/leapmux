@@ -395,6 +395,20 @@ func TestSinkStatusOfAClosingAgentOffersNoQueuedInputDispatch(t *testing.T) {
 	finish()
 }
 
+// waitForAgentPrivateSync publishes a command and waits until the private-event
+// subscriber has delivered it. State recorded before the command is in the
+// recorder by the time this returns: the subscriber sends queued state before
+// queued commands.
+func waitForAgentPrivateSync(t *testing.T, svc *Service, rec *privateEventRecorder, marker string) {
+	t.Helper()
+	svc.PrivateEvents.PublishAgentInputReplyChanged(svc.RegisteredBy(), marker)
+	for evt := range rec.ch {
+		if evt.GetCommand().GetAgentInputReplyChanged().GetAgentId() == marker {
+			return
+		}
+	}
+}
+
 // TestBroadcastAgentActiveSkipsATabThatMayNotReportActive pins the guard on the
 // service's own ACTIVE broadcast. Its callers validate the row first, and a
 // close or an archive can land between that check and the broadcast.
@@ -445,6 +459,11 @@ func TestBroadcastAgentActiveSkipsATabThatMayNotReportActive(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { svc.Agents.StopAndWaitAgent(agentID) })
 			tc.end(t, svc, agentID)
+			// Starting the process publishes goal capabilities, and that record
+			// says ACTIVE while the tab is still open. The subscriber delivers
+			// it on its own goroutine. Wait for that delivery before opening
+			// the window, so a late record is not attributed to the broadcast.
+			waitForAgentPrivateSync(t, svc, rec, "startup-settled")
 			before := len(rec.snapshot())
 			watch := newTestWriter()
 			registerAgentWatch(svc, watch.channelID, agentID, watch)
@@ -460,12 +479,7 @@ func TestBroadcastAgentActiveSkipsATabThatMayNotReportActive(t *testing.T) {
 				return
 			}
 			assert.Empty(t, changes, "an unavailable tab must not receive an active catalog")
-			svc.PrivateEvents.PublishAgentInputReplyChanged(svc.RegisteredBy(), "sync-sentinel")
-			for evt := range rec.ch {
-				if evt.GetCommand().GetAgentInputReplyChanged().GetAgentId() == "sync-sentinel" {
-					break
-				}
-			}
+			waitForAgentPrivateSync(t, svc, rec, "broadcast-settled")
 			assert.Zero(t, activeCount(rec.snapshot()[before:], agentID), "the tab may not report ACTIVE, and the broadcast reported it")
 		})
 	}
