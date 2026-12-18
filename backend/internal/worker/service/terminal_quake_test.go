@@ -1125,10 +1125,21 @@ func TestQuakeTerminal_ZeroSQLiteRowsAndCleanRestart(t *testing.T) {
 	releaseSpawn := make(chan struct{})
 	releaseOnce := sync.OnceFunc(func() { close(releaseSpawn) })
 	defer releaseOnce()
+	// Sample the manager title at the moment StartTerminal returns, which is
+	// still before runTerminalStartup copies the saved title. Registration
+	// publishes the shell before that return, so this is the title ListTerminals
+	// can already observe.
+	installedTitle := make(chan string, 1)
 	svc.startTerminalFn = func(startCtx context.Context, opts terminal.Options, onOutput terminal.OutputHandler, onExit terminal.ExitHandler) error {
 		close(spawnStarted)
 		<-releaseSpawn
-		return svc.Terminals.StartTerminal(startCtx, opts, onOutput, onExit)
+		err := svc.Terminals.StartTerminal(startCtx, opts, onOutput, onExit)
+		title := ""
+		if meta, ok := svc.Terminals.GetMeta(opts.ID); ok {
+			title = meta.Title
+		}
+		installedTitle <- title
+		return err
 	}
 
 	terminalID, _ := openQuakeTerminal(t, svc, d, dir)
@@ -1158,6 +1169,12 @@ func TestQuakeTerminal_ZeroSQLiteRowsAndCleanRestart(t *testing.T) {
 
 	releaseOnce()
 	waitForTerminalSpawn(t, svc, terminalID, "spawn")
+	select {
+	case title := <-installedTitle:
+		assert.Equal(t, "Quake Renamed", title, "the rename from STARTING must be the title installed with the shell")
+	case <-ctx.Done():
+		t.Fatal("startup did not report the title installed with the shell")
+	}
 
 	// WatchEvents attaches cleanly to the in-memory quake terminal.
 	wWatch := newTestWriter()

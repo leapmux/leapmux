@@ -1505,7 +1505,8 @@ func TestUpdateTitle(t *testing.T) {
 	require.Len(t, entries, 1)
 	assert.Equal(t, "my terminal", entries[0].Meta.Title)
 
-	// Unknown terminal returns false.
+	// Unknown terminal returns false: nothing holds the title yet. The value is
+	// kept and applied if that id is installed later.
 	assert.False(t, m.UpdateTitle("nonexistent", "nope"))
 
 	// THE CLEAN LIVES HERE, so no writer can put a control character or a
@@ -1525,6 +1526,60 @@ func TestUpdateTitle(t *testing.T) {
 	assert.Equal(t, "safereversed", entries[0].Meta.Title, "an empty clean must not blank the tab")
 
 	m.HangUpAll(0)
+}
+
+// A rename that lands before the shell is registered has to be the title the
+// shell is installed with. StartTerminal publishes that title as soon as it
+// registers the shell, which is before it returns, and ListTerminals reads it
+// from that moment. Installing opts.Title instead puts the launch name back
+// for the whole window until the caller copies the saved title.
+func TestStartTerminal_InstallsATitleUpdatedBeforeTheShellExists(t *testing.T) {
+	t.Parallel()
+
+	// TempDir's cleanup is registered first, so HangUpAll runs before the
+	// directory is removed. The other order fails on Windows: cmd.exe still
+	// has the directory open when RemoveAll runs.
+	dir := t.TempDir()
+	m := NewManager()
+	t.Cleanup(func() { m.HangUpAll(0) })
+
+	const renamed = "tm-renamed-before-install"
+	require.False(t, m.UpdateTitle(renamed, "First"))
+	require.False(t, m.UpdateTitle(renamed, "Quake Renamed"))
+	require.False(t, m.UpdateTitle(renamed, " \u200b\ufeff "), "an empty clean must not forget the remembered title")
+	require.NoError(t, m.StartTerminal(context.Background(), Options{
+		ID: renamed, Shell: testutil.TestShell(), WorkingDir: dir,
+		Title: "Terminal Knox", Cols: 80, Rows: 24,
+	}, func(Output) {}, nil))
+	meta, ok := m.GetMeta(renamed)
+	require.True(t, ok)
+	assert.Equal(t, "Quake Renamed", meta.Title)
+	require.True(t, m.UpdateTitle(renamed, "After install"))
+	meta, ok = m.GetMeta(renamed)
+	require.True(t, ok)
+	assert.Equal(t, "After install", meta.Title)
+
+	const fresh = "tm-launch-title"
+	require.NoError(t, m.StartTerminal(context.Background(), Options{
+		ID: fresh, Shell: testutil.TestShell(), WorkingDir: dir,
+		Title: "Terminal Knox", Cols: 80, Rows: 24,
+	}, func(Output) {}, nil))
+	meta, ok = m.GetMeta(fresh)
+	require.True(t, ok)
+	assert.Equal(t, "Terminal Knox", meta.Title, "a shell nobody renamed keeps the launch title")
+}
+
+func TestRemoveTerminal_DropsATitleRememberedBeforeInstall(t *testing.T) {
+	t.Parallel()
+
+	m := NewManager()
+	require.False(t, m.UpdateTitle("gone", "Quake Renamed"))
+	m.RemoveTerminal("gone")
+
+	m.mu.Lock()
+	_, ok := m.pendingTitles["gone"]
+	m.mu.Unlock()
+	assert.False(t, ok, "removing a shell that was never installed must forget its remembered title")
 }
 
 func TestUpsertTerminalTitle(t *testing.T) {

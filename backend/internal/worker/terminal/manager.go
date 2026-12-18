@@ -192,6 +192,12 @@ type Manager struct {
 	// a test drives the give-up path on this clock and spends no real time.
 	// NewManager installs the real clock; WithClock replaces it.
 	clock quartz.Clock
+
+	// pendingTitles holds a rename UpdateTitle accepted before the shell was
+	// registered. The shell becomes listable at registration, before
+	// StartTerminal returns, so that rename has to be the title installed
+	// with the shell. RemoveTerminal drops an entry whose shell is gone.
+	pendingTitles map[string]string
 }
 
 // ManagerOption changes one NewManager setting.
@@ -239,6 +245,10 @@ type ExitHandler func(terminalID string, exitCode int)
 // Cancelling ctx mid-spawn aborts the PTY fork (returning ctx.Err())
 // so a CloseTab that lands during the sync-path phase of
 // runTerminalStartup tears the nascent child down instead of leaking it.
+//
+// The shell is listable as soon as it is registered, which is before this
+// method returns. A title UpdateTitle accepted during the spawn is that
+// live title. opts.Title is only the fallback for a shell nobody renamed.
 func (m *Manager) StartTerminal(ctx context.Context, opts Options, outputFn OutputHandler, exitFn ExitHandler) error {
 	m.mu.Lock()
 	if _, exists := m.current[opts.ID]; exists {
@@ -267,11 +277,18 @@ func (m *Manager) StartTerminal(ctx context.Context, opts Options, outputFn Outp
 		launch.abort()
 		return fmt.Errorf("terminal already exists: %s", opts.ID)
 	}
-	registration := m.addRegistrationLocked(opts.ID, launch.terminal, func(TerminalMeta) TerminalMeta {
+	registration := m.addRegistrationLocked(opts.ID, launch.terminal, func(prev TerminalMeta) TerminalMeta {
+		// prev.Title is a rename that landed before the shell existed.
+		// Publishing opts.Title here would undo it for every ListTerminals
+		// that runs before the caller copies the saved title back.
+		title := prev.Title
+		if title == "" {
+			title = validate.CleanName(opts.Title)
+		}
 		return TerminalMeta{
 			WorkingDir:    opts.WorkingDir,
 			ShellStartDir: opts.ShellStartDir,
-			Title:         validate.CleanName(opts.Title),
+			Title:         title,
 			Cols:          uint32(opts.Cols),
 			Rows:          uint32(opts.Rows),
 		}
@@ -306,6 +323,11 @@ func (m *Manager) rollbackLaunch(terminalID string, registration, restoreReg *te
 			m.current[terminalID] = restoreReg
 		} else {
 			delete(m.current, terminalID)
+			// The install consumed a pre-start rename. Put it back so a retry
+			// does not publish the launch title in its place.
+			if title := registration.meta.Title; title != "" {
+				m.setPendingTitleLocked(terminalID, title)
+			}
 		}
 	}
 	m.mu.Unlock()
@@ -318,10 +340,16 @@ func (m *Manager) rollbackLaunch(terminalID string, registration, restoreReg *te
 
 // addRegistrationLocked reads the old metadata under the install lock so a
 // concurrent title update can only happen before or after the replacement.
+// A title that arrived before any registration is previous.Title, so the
+// install applies it under this lock instead of publishing the launch title.
 func (m *Manager) addRegistrationLocked(terminalID string, t *Terminal, composeMeta func(TerminalMeta) TerminalMeta) *terminalRegistration {
 	var previous TerminalMeta
 	if current := m.current[terminalID]; current != nil {
 		previous = current.meta
+		// The live metadata is the title a concurrent rename already updated.
+		delete(m.pendingTitles, terminalID)
+	} else if title, ok := m.takePendingTitleLocked(terminalID); ok {
+		previous.Title = title
 	}
 	registration := &terminalRegistration{id: terminalID, shellID: id.Generate(), terminal: t, meta: composeMeta(previous), done: make(chan struct{})}
 	m.current[terminalID] = registration
@@ -567,6 +595,7 @@ func (m *Manager) RemoveTerminal(terminalID string) {
 	m.mu.Lock()
 	registration, ok := m.current[terminalID]
 	delete(m.current, terminalID)
+	delete(m.pendingTitles, terminalID)
 	m.mu.Unlock()
 	if ok {
 		registration.terminal.Stop()
@@ -743,6 +772,14 @@ func (m *Manager) WaitForReadDrained(terminalID string) bool {
 // A title that cleans to nothing LEAVES THE STORED ONE ALONE, the same answer
 // the rename RPC gives: writing "" would leave the tab with no name at all.
 // Reports whether the metadata now holds the cleaned title.
+//
+// A title for a shell that is not registered yet is remembered and becomes
+// the installed title. The report stays false until that install: no live
+// metadata holds it yet. Remembering it is what keeps a rename that lands
+// while the PTY is still spawning — ListTerminals reads the manager title
+// as soon as the shell is registered, and the launch title must not replace
+// the rename in that window. A title that cleans to nothing does not forget
+// one already remembered.
 func (m *Manager) UpdateTitle(terminalID, title string) bool {
 	clean := validate.CleanName(title)
 	if clean == "" {
@@ -750,12 +787,31 @@ func (m *Manager) UpdateTitle(terminalID, title string) bool {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	registration, ok := m.current[terminalID]
-	if !ok {
-		return false
+	if registration, ok := m.current[terminalID]; ok {
+		registration.meta.Title = clean
+		return true
 	}
-	registration.meta.Title = clean
-	return true
+	m.setPendingTitleLocked(terminalID, clean)
+	return false
+}
+
+// setPendingTitleLocked stores a title that arrived before registration.
+// The caller holds m.mu.
+func (m *Manager) setPendingTitleLocked(terminalID, title string) {
+	if m.pendingTitles == nil {
+		m.pendingTitles = make(map[string]string)
+	}
+	m.pendingTitles[terminalID] = title
+}
+
+// takePendingTitleLocked removes and returns a title stored before registration.
+// The caller holds m.mu.
+func (m *Manager) takePendingTitleLocked(terminalID string) (string, bool) {
+	title, ok := m.pendingTitles[terminalID]
+	if ok {
+		delete(m.pendingTitles, terminalID)
+	}
+	return title, ok
 }
 
 // ScreenSnapshotSince returns the bytes a subscriber needs to advance
