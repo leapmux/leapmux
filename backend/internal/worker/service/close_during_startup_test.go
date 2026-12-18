@@ -437,18 +437,29 @@ func TestBroadcastAgentActiveSkipsATabThatMayNotReportActive(t *testing.T) {
 			rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 			// The row as a caller read it before the close or the archive.
 			row := requireAgentRow(t, svc, agentID)
-			svc.Agents.PutAgentForTest(agentID, agenttest.NewRunningAgent(agentID))
+			opts := svc.baseAgentOptions(agentID, row.WorkingDir, row.AgentProvider)
+			_, err := svc.Agents.StartAgentWith(t.Context(), opts, newTestRootOutputSink(t, svc.Output, agentID, row.AgentProvider),
+				func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+					return agenttest.NewRunningAgent(agentID), nil
+				})
+			require.NoError(t, err)
 			t.Cleanup(func() { svc.Agents.StopAndWaitAgent(agentID) })
 			tc.end(t, svc, agentID)
 			before := len(rec.snapshot())
+			watch := newTestWriter()
+			registerAgentWatch(svc, watch.channelID, agentID, watch)
 
 			svc.broadcastAgentActive(&row, nil)
+			changes := agentOptionGroupChanges(watch, agentID)
 			if tc.broadcast {
+				require.Len(t, changes, 1)
+				assert.NotEmpty(t, changes[0].GetOptionGroups())
 				require.Eventually(t, func() bool {
 					return activeCount(rec.snapshot()[before:], agentID) == 1
 				}, inputQueueWait, 10*time.Millisecond)
 				return
 			}
+			assert.Empty(t, changes, "an unavailable tab must not receive an active catalog")
 			svc.PrivateEvents.PublishAgentInputReplyChanged(svc.RegisteredBy(), "sync-sentinel")
 			for evt := range rec.ch {
 				if evt.GetCommand().GetAgentInputReplyChanged().GetAgentId() == "sync-sentinel" {

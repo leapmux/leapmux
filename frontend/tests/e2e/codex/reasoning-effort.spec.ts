@@ -1,18 +1,20 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { CODEX_OPTION } from '../../../src/generated/contracts/codex-protocol'
 import { codexProcessTest, codexTest } from '../codex-fixtures'
 import { MOCK_MODELS } from '../helpers/mockAgentEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { withNativeConfigurationFile } from '../helpers/nativeConfigurationFile'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
+import { nativeOptionGroup } from '../helpers/nativeScenario'
+import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, expectSettingsOptionsOffered, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
+import { withNativeStartupWorker } from '../helpers/nativeStartupWorker'
 import { waitForWorkerConnection } from '../helpers/nativeWorkerRestart'
 import { getGlobalState } from '../helpers/server'
-import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
-import { withUnsetEffortWorker } from '../helpers/unsetEffortWorker'
+import { chooseSettingsOption, expectNoSettingsChip, expectSettingsChip, expectSettingsOptionChosen, visibleOnly, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { restartWorker, stopWorker } from '../process-control-fixtures'
-import { nativeContext } from './scenarios'
+import { nativeContext, nativeLaunch } from './scenarios'
 
 /** A Codex model whose ladder lacks Max, which the default model offers. */
 const CODEX_MODEL_WITHOUT_MAX = 'gpt-5.5'
@@ -127,14 +129,32 @@ codexTest('a new agent runs the effort level from the Codex config', async ({ au
     leapmuxServer,
     workspaceId: authenticatedEmptyWorkspace.workspaceId,
   })
-  await withUnsetEffortWorker(native, 'LEAPMUX_CODEX_DEFAULT_EFFORT', async (context) => {
+  await withNativeStartupWorker(native, nativeLaunch(native), {
+    workerEnvironment: () => ({ LEAPMUX_CODEX_DEFAULT_EFFORT: '' }),
+  }, async (_workerId, wrapper, { server }) => {
+    const context = { ...native, leapmuxServer: server }
     await withConfiguredEffort(context.leapmuxServer.agentEnv.CODEX_HOME, async () => {
       await openNativeAgent(context, {
         directoryPrefix: 'codex-effort-config-',
         overrides: UNSET_EFFORT,
       })
-      await waitForUnsetEffort(context, CONFIGURED_EFFORT)
+      // Let the tab render its fallback options before Codex reads the configuration.
+      await wrapper.entry
+      await expect(visibleOnly(page.getByTestId('agent-startup-overlay'))).toBeVisible()
+      await expect(page.getByTestId('composer-model-trigger')).toBeVisible()
+      await expectNoSettingsChip(page, 'Low (configured)')
+      await wrapper.release()
+
+      const active = await waitForUnsetEffort(context, CONFIGURED_EFFORT)
       await expectSettingsChip(context.page, 'Low (configured)')
+      for (const id of ['model', 'effort', CODEX_OPTION.CollaborationMode]) {
+        const group = nativeOptionGroup(active, id)
+        if (!group)
+          throw new Error(`The active Codex agent has no ${id} group.`)
+        await expectSettingsOptionsOffered(page, id, group.options.map(option => option.id))
+        if (group.currentValue)
+          await expectSettingsOptionChosen(page, `${id}-${group.currentValue}`)
+      }
 
       const request = await sendNativeAnswer(context, 'Reply once at the level of the config file.', 'Codex answered at the configured level.')
       expect(request.body).toMatchObject({
