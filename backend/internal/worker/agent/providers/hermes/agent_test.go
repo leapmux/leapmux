@@ -159,6 +159,23 @@ func TestSteerInputReachesTheRunningTurn(t *testing.T) {
 	assert.True(t, r.agent.SteerSurvivesTurnEnd())
 }
 
+func TestSteerCompletesBeforeAcknowledgement(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	id := r.prompt("Work.")
+	r.gateway.handle(methodSessionSteer, func(object) any {
+		r.finish(id, "completed", object{"text": "Done."})
+		return object{"status": "queued"}
+	})
+	receipt, err := r.agent.SteerInput(agent.SteerRequest{InputID: "s", Content: "Check."})
+	require.NoError(t, err)
+	turns := r.sink.NativeReplyTurns()
+	require.Len(t, turns, 1)
+	require.Len(t, turns[0].Inputs, 2)
+	assert.Equal(t, receipt.InputID, turns[0].Inputs[1].InputID)
+	assert.Len(t, turns[0].Items, 1)
+}
+
 func TestASteerCarriesTextFilesAndImages(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -258,6 +275,41 @@ func TestAStoppedTurnHandsBackTheMessagesThatTheModelDidNotRead(t *testing.T) {
 	requeued := r.sink.RequeuedInputs()
 	require.Len(t, requeued, 1)
 	assert.Equal(t, "dropped", requeued[0].Request.InputID)
+}
+
+func TestSteerDeliveryNeedsCompleteEvidence(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		reply     any
+		second    string
+		uncertain bool
+	}{
+		"failed":    {fakeRefusal{"busy"}, "Again.", true},
+		"truncated": {object{"rows": []any{}}, "Again.", true},
+		"duplicate": {object{"rows": []any{object{"row_id": 12, "text": "Check logs.", "display_kind": "steer"}}}, "Check logs.", false},
+		"substring": {object{"rows": []any{object{"row_id": 12, "text": "Check logs.", "display_kind": "steer"}}}, "logs.", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			id := r.prompt("Work.")
+			r.gateway.reply(methodSessionSteer, object{"status": "queued"})
+			for _, req := range []agent.SteerRequest{{InputID: "first", Content: "Check logs."}, {InputID: "second", Content: tc.second}} {
+				_, err := r.agent.SteerInput(req)
+				require.NoError(t, err)
+			}
+			r.gateway.reply(methodTranscript, tc.reply)
+			r.finish(id, "cancelled", object{"persisted_turn": object{"user_row_ids": []int{10, 12}}})
+			if tc.uncertain {
+				assert.Empty(t, r.sink.RequeuedInputs())
+				require.Len(t, r.errorTexts(), 1)
+				assert.Contains(t, r.errorTexts()[0], "could not confirm")
+				return
+			}
+			require.Len(t, r.sink.RequeuedInputs(), 1)
+			assert.Equal(t, "second", r.sink.RequeuedInputs()[0].Request.InputID)
+		})
+	}
 }
 
 func TestAStoppedTurnReportsAMessageThatCannotBeQueuedAgain(t *testing.T) {

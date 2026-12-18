@@ -579,6 +579,15 @@ func TestAwaitReplyReportsTheExactActivityOfAFinishedTurn(t *testing.T) {
 		assert.Equal(t, []string{"Done."}, got.result.Replies)
 	}
 
+	for name, event := range map[string]activityEvent{"closed": {kind: activityClosed}, "failed": {kind: activityFailed, err: assert.AnError}} {
+		t.Run(name+" after completion", func(t *testing.T) {
+			events := make(chan activityEvent)
+			runs, observed := run(t, testutil.NewQuartzMock(t), events, observation{activeTurn: true, activity: working})
+			receive(t, testutil.DeadlineContext(t), observed)
+			events <- event
+			finished(t, runs, "working")
+		})
+	}
 	t.Run("the turn ended before the read", func(t *testing.T) {
 		runs, _ := run(t, testutil.NewQuartzMock(t), make(chan activityEvent), observation{activity: idle})
 		finished(t, runs, "idle")

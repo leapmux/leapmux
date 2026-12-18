@@ -14,7 +14,9 @@ const log = createLogger('browserTabIdentity')
 // of the sync lanes. It must never be stored.
 //
 // The ID lives in sessionStorage, and a browser COPIES sessionStorage into a duplicated tab. Two
-// live tabs would then own the same lock. The handshake below prevents that:
+// live tabs would then own the same lock. Use the Web Locks API to establish
+// ownership before queue editing can read the ID. In browsers without Web
+// Locks, the BroadcastChannel handshake detects duplicates asynchronously:
 //
 //   - Every page announces a `claim` for its ID, with an instance token that it makes in memory.
 //     The copy of sessionStorage therefore cannot carry the token.
@@ -54,6 +56,43 @@ function makeTabId(): string {
 
 /** Read or make the ID of this browser tab, and defend it against a duplicated tab. */
 export function createBrowserTabIdentity(): BrowserTabIdentity {
+  if (navigator.locks)
+    return lockTabIdentity(navigator.locks)
+  return claimTabIdentity()
+}
+
+function lockTabIdentity(locks: LockManager): BrowserTabIdentity {
+  const [tabId, setTabId] = createSignal('')
+  let disposed = false
+  let release: (() => void) | undefined
+  const claim = async (id: string): Promise<void> => {
+    await locks.request(`leapmux:browser-tab-id:${id}`, { ifAvailable: true }, async (lock) => {
+      if (disposed)
+        return
+      if (!lock)
+        return claim(makeTabId())
+      await new Promise<void>((resolve) => {
+        release = resolve
+        setTabId(id)
+      })
+    })
+  }
+  void claim(sessionStorageGet<string>(KEY_BROWSER_TAB_ID) || makeTabId()).catch((error) => {
+    if (!disposed) {
+      log.warn('Could not claim the stored browser tab ID', error)
+      setTabId(makeTabId())
+    }
+  })
+  return {
+    tabId,
+    dispose: () => {
+      disposed = true
+      release?.()
+    },
+  }
+}
+
+function claimTabIdentity(): BrowserTabIdentity {
   const [tabId, setTabId] = createSignal(sessionStorageGet<string>(KEY_BROWSER_TAB_ID) || makeTabId())
   const instance = randomUUID()
   let channel = tryCreateBroadcastChannel(CHANNEL_NAME)

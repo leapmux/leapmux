@@ -89,7 +89,7 @@ function computeSvgFigureColors(variant: ThemeVariant): SvgFigureColors {
  */
 const VAR_REFERENCE = /var\(\s*--([\w-]+)\s*(?:,([^)]*))?\)/g
 /** The first svg tag, which is the root of the picture. */
-const ROOT_TAG = /<svg\b[^>]*>/i
+const ROOT_TAG = /<((?:[^\s<>/:]+:)?svg)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/i
 const COLOR_ATTRIBUTE = /\scolor\s*=/
 const FONT_FAMILY_ATTRIBUTE = /\sfont-family\s*=/
 
@@ -109,14 +109,14 @@ export function prepareSvgPicture(markup: string, colors: SvgFigureColors): stri
     isSvgFigureToken(name)
       ? colors[name]
       : fallback?.trim() || colors.fg)
-  return resolved.replace(ROOT_TAG, (tag) => {
+  return resolved.replace(ROOT_TAG, (tag, name: string) => {
     let added = ''
     if (!COLOR_ATTRIBUTE.test(tag))
       added += ` color="${colors.fg}"`
     if (!FONT_FAMILY_ATTRIBUTE.test(tag))
       added += ' font-family="sans-serif"'
-    // The tag starts with the four characters `<svg`, and the defaults go right after them, as omp puts them.
-    return `${tag.slice(0, 4)}${added}${tag.slice(4)}`
+    const offset = name.length + 1
+    return `${tag.slice(0, offset)}${added}${tag.slice(offset)}`
   })
 }
 

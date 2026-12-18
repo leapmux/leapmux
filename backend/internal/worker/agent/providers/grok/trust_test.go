@@ -225,7 +225,7 @@ func TestGrokContextClearDropsAWaitingReopen(t *testing.T) {
 	require.Eventually(t, func() bool {
 		a.stateMu.Lock()
 		defer a.stateMu.Unlock()
-		return a.trust.reopen && !a.trust.reopening
+		return a.trust.reopen != "" && !a.trust.reopening
 	}, 10*time.Second, 10*time.Millisecond)
 
 	a.clearProviderState()
@@ -236,6 +236,17 @@ func TestGrokContextClearDropsAWaitingReopen(t *testing.T) {
 
 // A trust that arrives while work runs waits for that work, and the reader
 // learns when the configuration loads.
+func TestTrustCannotReopenAReplacementSession(t *testing.T) {
+	t.Parallel()
+	a, sink, requests := newTrustingGrokAgent(t, nil)
+	require.True(t, a.observeTrustAnswer(trustAnswer(t, sink, contracts.GrokTrustOutcomeTrust).Data))
+	a.SetSessionIDForTest("replacement")
+	a.reopenTrustedSession()
+	settleTrustReopen(t, a)
+	syncPeer(t, a)
+	assert.Empty(t, reopenRequests(requests()))
+}
+
 func TestGrokTrustDuringWorkStatesWhenTheConfigurationLoads(t *testing.T) {
 	t.Parallel()
 	a, sink, requests := newTrustingGrokAgent(t, nil)
@@ -293,7 +304,7 @@ func TestGrokTrustStatesAReopenThatFails(t *testing.T) {
 		},
 		"a refused resume": {
 			refused: acp.MethodSessionResume,
-			note:    "error: Grok Build could not load the configuration of the trusted workspace: resume the closed session: json-rpc error -32603: refused. The session is closed, so the next message fails.",
+			note:    "error: Grok Build could not load the configuration of the trusted workspace: resume the closed session: json-rpc error -32603: refused. Restart the agent before sending another message.",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

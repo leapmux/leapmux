@@ -78,6 +78,7 @@ func TestAnswerControl_RefusesASecretOfTwoLines(t *testing.T) {
 type secretFollowUpProvider struct {
 	agent.ProviderDefaults
 	inResolution bool
+	omitRedacted bool
 }
 
 func (secretFollowUpProvider) ReadControlRequest(agent.ControlRequestInput) *leapmuxv1.ControlPrompt {
@@ -88,8 +89,11 @@ func (secretFollowUpProvider) ReadControlRequest(agent.ControlRequestInput) *lea
 
 func (p secretFollowUpProvider) AnswerControlRequest(input agent.ControlAnswerInput) (agent.ControlAnswer, error) {
 	value := input.Decision.GetDialog().GetValue()
+	if p.omitRedacted && value == agent.SecretPlaceholder {
+		return agent.ControlAnswer{}, nil
+	}
 	answer := agent.ControlAnswer{Content: agent.ControlResponseEnvelope(input.RequestID, map[string]string{"value": value})}
-	if !p.inResolution {
+	if !p.inResolution && !p.omitRedacted {
 		answer.FollowUp = value
 	}
 	return answer, nil
@@ -121,7 +125,17 @@ func TestRedactWorkerAnswer_RefusesASecretInAFollowUp(t *testing.T) {
 
 func TestAnswerControl_RefusesASecretThatTheResolutionQueues(t *testing.T) {
 	t.Parallel()
-	registry := registryWithPlugin(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES, secretFollowUpProvider{inResolution: true})
+	checkRefusedSecret(t, secretFollowUpProvider{inResolution: true})
+}
+
+func TestAnswerControl_RefusesAnEmptyRedactedAnswer(t *testing.T) {
+	t.Parallel()
+	checkRefusedSecret(t, secretFollowUpProvider{omitRedacted: true})
+}
+
+func checkRefusedSecret(t *testing.T, plugin secretFollowUpProvider) {
+	t.Helper()
+	registry := registryWithPlugin(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES, plugin)
 	svc, d, _ := setupTestService(t, withRegistry(registry))
 	require.NoError(t, svc.Queries.CreateAgent(context.Background(), db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES,

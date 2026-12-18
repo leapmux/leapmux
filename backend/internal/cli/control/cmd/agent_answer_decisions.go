@@ -252,11 +252,11 @@ func answerDecision(prompt *leapmuxv1.ControlPrompt, spec answerSpec) (*leapmuxv
 		if err := refuseTexts(spec, kind); err != nil {
 			return nil, err
 		}
-		if len(spec.fields) == 0 && len(spec.options) == 0 {
-			// An accept with the defaults alone is what `agent approve` sends, so
-			// an empty `agent answer` never accepts a form by accident.
-			return nil, cli.Usagef("fill the form with --field, or choose an accept choice with --option").
-				WithHint(`accept the defaults with "leapmux agent approve <agent> <request>"`)
+		empty := len(spec.fields) == 0 && len(spec.options) == 0
+		var prompted bool
+		if empty && spec.askSecret != nil {
+			ask := spec.askSecret
+			spec.askSecret = func(label string) (string, error) { prompted = true; return ask(label) }
 		}
 		key := ""
 		if len(spec.options) > 0 {
@@ -266,7 +266,12 @@ func answerDecision(prompt *leapmuxv1.ControlPrompt, spec answerSpec) (*leapmuxv
 			}
 			key = p.Elicitation.GetAcceptChoices()[n-1].GetKey()
 		}
-		return elicitationAccept(p.Elicitation, spec.fields, key, spec.askSecret)
+		decision, err := elicitationAccept(p.Elicitation, spec.fields, key, spec.askSecret)
+		if empty && !prompted {
+			return nil, cli.Usagef("fill the form with --field, or choose an accept choice with --option").
+				WithHint(`accept the defaults with "leapmux agent approve <agent> <request>"`)
+		}
+		return decision, err
 	case *leapmuxv1.ControlPrompt_Dialog:
 		if variant := p.Dialog.GetVariant(); variant == leapmuxv1.DialogVariant_DIALOG_VARIANT_CONFIRM || variant == leapmuxv1.DialogVariant_DIALOG_VARIANT_UNSPECIFIED {
 			return nil, cli.Usagef("a confirm dialog takes no text").

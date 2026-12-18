@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -180,7 +182,7 @@ func (a *Agent) publishDialog(head dialogHeader, raw []byte) {
 // not load states why in the payload, and its card shows a note in its place.
 func (a *Agent) loadFormPictures(pending *pendingDialog, sources []string) {
 	ctx, cancel := context.WithTimeout(a.Context(), askPictureLoadTimeout)
-	loaded := newAskPictureLoader(a.workingDir).load(ctx, sources)
+	loaded := newAskPictureLoader(a.workingDir).load(ctx, sources, (contracts.MaxMessageSize-len(pending.raw))/2)
 	cancel()
 	if len(loaded) > 0 {
 		payload, err := askPayloadWithPictures(pending.raw, loaded)
@@ -211,14 +213,23 @@ func (a *Agent) publishRegisteredDialog(pending *pendingDialog) {
 	payload := pending.payload
 	a.Mu.Unlock()
 	sourceSeq, spanID := a.dialogSource(head)
-	err := a.sink.PublishControlRequest(agent.ControlRequest{
-		RequestID:      head.ID,
-		Payload:        payload,
-		SourceSeq:      sourceSeq,
-		SpanID:         spanID,
-		AgentSessionID: pending.replyReceipt.SessionID,
-		NativeTurnID:   pending.replyReceipt.TurnID,
-	})
+	var err error
+	if head.Method == contracts.OhMyPiDialogMethodForm {
+		prompt := (ompProvider{}).ReadControlRequest(agent.NewControlRequestInput(payload))
+		if prompt.GetUnreadable() != leapmuxv1.ControlPayloadFault_CONTROL_PAYLOAD_FAULT_UNSPECIFIED || len(payload)+proto.Size(prompt) > contracts.MaxMessageSize {
+			err = errors.New("the Worker cannot display this form")
+		}
+	}
+	if err == nil {
+		err = a.sink.PublishControlRequest(agent.ControlRequest{
+			RequestID:      head.ID,
+			Payload:        payload,
+			SourceSeq:      sourceSeq,
+			SpanID:         spanID,
+			AgentSessionID: pending.replyReceipt.SessionID,
+			NativeTurnID:   pending.replyReceipt.TurnID,
+		})
+	}
 	a.Mu.Lock()
 	pending.ready = true
 	pending.published = err == nil

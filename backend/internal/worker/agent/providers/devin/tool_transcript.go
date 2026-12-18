@@ -28,7 +28,8 @@ func (*devinToolSource) ProviderName() string { return "Devin" }
 // session of the main agent.
 func (s *devinToolSource) Locate(string) tooltranscript.Location {
 	sessionID := s.store.sessionID()
-	return tooltranscript.Location{SessionKey: sessionID, Path: s.store.path, Ready: sessionID != "" && s.store.path != ""}
+	path := s.store.path()
+	return tooltranscript.Location{SessionKey: sessionID, Path: path, Ready: sessionID != "" && path != ""}
 }
 
 // NewChild reads the results of a subagent.
@@ -80,14 +81,14 @@ func (*devinToolSource) ReadsAfterClose() bool { return true }
 // interim pass reads the store again until it holds each result or the time of the pass ends. At a final pass, the store
 // holds every result that it will hold.
 func (s *devinToolSource) ReadSupplements(ctx context.Context, location tooltranscript.Location, pending map[string]agent.MessageContent, final bool) (map[string][]byte, error) {
-	supplements, complete, err := readDevinSupplements(ctx, s.store, location.SessionKey, pending)
+	supplements, complete, err := readDevinSupplements(ctx, s.store, location.SessionKey, pending, final)
 	for err == nil && !complete && !final {
 		select {
 		case <-ctx.Done():
 			return supplements, nil
 		case <-time.After(devinStorePollInterval):
 		}
-		newer, newerComplete, newerErr := readDevinSupplements(ctx, s.store, location.SessionKey, pending)
+		newer, newerComplete, newerErr := readDevinSupplements(ctx, s.store, location.SessionKey, pending, false)
 		if ctx.Err() != nil {
 			return supplements, nil
 		}
@@ -105,13 +106,13 @@ func (s *devinToolSource) CaptureSupplement(location tooltranscript.Location, co
 	store, sessionID := s.store, location.SessionKey
 	pending := map[string]agent.MessageContent{toolCallID: content.Clone()}
 	return func(ctx context.Context, _ bool) ([]byte, error) {
-		supplements, _, err := readDevinSupplements(ctx, store, sessionID, pending)
+		supplements, _, err := readDevinSupplements(ctx, store, sessionID, pending, true)
 		return supplements[toolCallID], err
 	}
 }
 
 // readDevinSupplements reads the store once. complete reports that it holds the result of each call that needs one.
-func readDevinSupplements(ctx context.Context, store storeReader, sessionID string, pending map[string]agent.MessageContent) (supplements map[string][]byte, complete bool, err error) {
+func readDevinSupplements(ctx context.Context, store storeReader, sessionID string, pending map[string]agent.MessageContent, finalRead bool) (supplements map[string][]byte, complete bool, err error) {
 	calls := make(map[string]devinClosingCall, len(pending))
 	wanted := make(map[string]bool, len(pending))
 	for toolCallID, content := range pending {
@@ -125,7 +126,7 @@ func readDevinSupplements(ctx context.Context, store storeReader, sessionID stri
 		}
 		calls[toolCallID], wanted[toolCallID] = call, true
 	}
-	results, err := store.readResults(ctx, sessionID, wanted)
+	results, err := store.readResults(ctx, sessionID, wanted, finalRead)
 	supplements = make(map[string][]byte, len(results))
 	for toolCallID, result := range results {
 		encoded, encodeErr := encodeResult(calls[toolCallID], pending[toolCallID].Original, sessionID, result)

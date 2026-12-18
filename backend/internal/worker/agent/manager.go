@@ -338,23 +338,15 @@ func (m *Manager) StartAgentWith(ctx context.Context, opts Options, sink Provide
 	return m.startAgentWith(ctx, opts, sink, start, false)
 }
 
-// forkHeldSession asks each running agent that can fork a session of its own
-// whether it holds sessionID, and returns the answer of the one that does.
-func (m *Manager) forkHeldSession(ctx context.Context, sessionID string) (forkedID string, held bool, err error) {
-	m.mu.RLock()
-	forkers := make([]SessionForker, 0, len(m.agents))
-	for _, registration := range m.agents {
-		if forker, ok := registration.provider.(SessionForker); ok {
-			forkers = append(forkers, forker)
-		}
+// Keep the source alive from the session check through the last native fork request.
+func (m *Manager) forkHeldSession(ctx context.Context, sourceID, sessionID string) (string, bool, error) {
+	source, release := m.LockProvider(sourceID)
+	defer release()
+	forker, ok := source.(SessionForker)
+	if !ok {
+		return "", false, nil
 	}
-	m.mu.RUnlock()
-	for _, forker := range forkers {
-		if forkedID, held, err = forker.ForkHeldSession(ctx, sessionID); held {
-			return forkedID, true, err
-		}
-	}
-	return "", false, nil
+	return forker.ForkHeldSession(ctx, sessionID)
 }
 
 // retainFailedStartBackgroundTasks ends only output accepted by an invoked failed attempt.
@@ -405,8 +397,10 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		opts.AgentDirs = m.agentDirs
 	}
 	m.mu.Unlock()
-	if opts.ForkHeldSession == nil {
-		opts.ForkHeldSession = m.forkHeldSession
+	if source := opts.ForkSourceAgentID; opts.ForkHeldSession == nil && source != "" && source != opts.AgentID {
+		opts.ForkHeldSession = func(ctx context.Context, sessionID string) (string, bool, error) {
+			return m.forkHeldSession(ctx, source, sessionID)
+		}
 	}
 
 	// Every agent start passes here, so this is where the LeapMux directory

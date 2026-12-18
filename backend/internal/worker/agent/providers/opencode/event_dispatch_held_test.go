@@ -167,6 +167,25 @@ func (turn *openCodeLiveTurn) state(t *testing.T) string {
 	return state
 }
 
+func TestOpenCodeToolStartDuringAnotherFlush(t *testing.T) {
+	t.Parallel()
+	turn := newOpenCodeLiveTurn(t, false)
+	events := turn.events()
+	for _, event := range events[:5] {
+		require.NoError(t, turn.agent.acceptNativeEvent(t.Context(), []byte(event)))
+	}
+	run := turn.agent.root
+	require.NoError(t, run.text.flushEnded(""))
+	var err error
+	run.sink.OutputQueue().RunOrAppendDeferred(agent.NewOutputOwner(), "another flush", func() {
+		err = turn.agent.acceptNativeEvent(t.Context(), []byte(events[5]))
+	})
+	assert.NoError(t, err)
+	assert.EqualValues(t, 6, run.lastSeq)
+	require.Contains(t, run.tools.tools, openCodeToolIdentity{messageID: "msg_a", callID: "call_1"})
+	require.NoError(t, turn.agent.acceptNativeEvent(t.Context(), []byte(events[6])))
+}
+
 func TestOpenCodeLiveEventsFinishTheirWorkBehindAHeldWrite(t *testing.T) {
 	t.Parallel()
 	plain := newOpenCodeLiveTurn(t, false)

@@ -41,9 +41,8 @@ type trustState struct {
 	// requests maps the wire id of each folder trust request that waits for
 	// its answer to the session that asked.
 	requests map[string]string
-	// reopen states that the reader trusted the repository, and the session
-	// has not reopened since.
-	reopen bool
+	// reopen identifies the trusted session until its configuration loads.
+	reopen string
 	// reopening states that a reopen runs now.
 	reopening bool
 	// again states that work ended while a reopen ran. A reopen that found the
@@ -108,7 +107,7 @@ func (a *Agent) observeTrustAnswer(frame []byte) bool {
 		return false
 	}
 	a.stateMu.Lock()
-	a.trust.reopen = true
+	a.trust.reopen = sessionID
 	a.stateMu.Unlock()
 	return true
 }
@@ -122,14 +121,14 @@ func (a *Agent) reopenTrustedSession() {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	switch {
-	case !a.trust.reopen:
+	case a.trust.reopen == "":
 	case a.trust.reopening:
 		// The work that just ended can be the work that the running reopen
 		// found.
 		a.trust.again = true
 	default:
 		a.trust.reopening = true
-		go a.runTrustedReopen()
+		go a.runTrustedReopen(a.trust.reopen)
 	}
 }
 
@@ -137,21 +136,29 @@ func (a *Agent) reopenTrustedSession() {
 // work that arrived while a reopen found the session busy. Each try tells the
 // reader its outcome before it ends, so an end of work that arrives meanwhile
 // still tries again.
-func (a *Agent) runTrustedReopen() {
+func (a *Agent) runTrustedReopen(sessionID string) {
 	for {
-		err := a.ReopenSession()
+		err := a.ReopenSession(sessionID)
 		busy := errors.Is(err, acp.ErrSessionBusy)
 		a.stateMu.Lock()
+		if a.trust.reopen != sessionID {
+			a.stateMu.Unlock()
+			return
+		}
 		line := a.trustReopenLineLocked(err)
 		a.stateMu.Unlock()
 		a.reportTrustedReopen(err, line)
 		a.stateMu.Lock()
-		retry := busy && a.trust.again && a.trust.reopen
+		if a.trust.reopen != sessionID {
+			a.stateMu.Unlock()
+			return
+		}
+		retry := busy && a.trust.again
 		a.trust.again = false
 		if !retry {
 			a.trust.reopening = false
 			if !busy {
-				a.trust.reopen = false
+				a.trust.reopen = ""
 				a.trust.waitNoted = false
 			}
 		}
@@ -176,7 +183,7 @@ func (a *Agent) runTrustedReopen() {
 // session reads the trusted configuration as it opens, so a reopen that the
 // session no longer wants needs no line either. The caller holds stateMu.
 func (a *Agent) trustReopenLineLocked(err error) map[string]any {
-	if !a.trust.reopen {
+	if a.trust.reopen == "" {
 		return nil
 	}
 	switch {
@@ -230,7 +237,7 @@ func (a *Agent) reportTrustedReopen(err error, line map[string]any) {
 func grokTrustReopenFailure(err error) string {
 	state := "The session continues with its earlier configuration."
 	if errors.Is(err, acp.ErrSessionNotResumed) {
-		state = "The session is closed, so the next message fails."
+		state = "Restart the agent before sending another message."
 	}
 	return fmt.Sprintf("Grok Build could not load the configuration of the trusted workspace: %v. %s", err, state)
 }

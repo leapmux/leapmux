@@ -3,6 +3,7 @@ package grok
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -56,28 +57,30 @@ func grokStoredSessions(ctx context.Context, q agent.StoredSessionQuery, locator
 	if q.EnvEntries != nil {
 		env = q.Environ()
 	}
-	listed, err := acp.ListSessions(ctx, opts, grokStartSpec(registration, listConfigure), env, q.EffectiveLimit())
-	if err != nil {
-		if errors.Is(err, shellwrap.ErrNoCandidate) || errors.Is(err, launch.ErrProviderMissing) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	sessions := make([]agent.StoredSession, 0, len(listed))
-	for _, session := range listed {
+	collector := agent.NewStoredSessionCollector(q.EffectiveLimit())
+	err := acp.ListSessions(ctx, opts, grokStartSpec(registration, listConfigure), env, func(session acp.ListedSession) {
 		id := strings.TrimSpace(session.SessionID)
 		title := strings.TrimSpace(session.Title)
 		// Grok resumes a session only under the cwd string that it stored.
 		if id == "" || title == "" || !sessionstore.SameDir(grokTrimCwd(session.Cwd), workingDir) {
-			continue
+			return
 		}
-		sessions = append(sessions, agent.StoredSession{
+		collector.Add(agent.StoredSession{
 			Handle:    id,
 			Title:     sessionstore.TrimTitle(title),
 			UpdatedAt: sessionstore.ParseRFC3339(session.UpdatedAt),
 		})
+	})
+	if err != nil {
+		if errors.Is(err, shellwrap.ErrNoCandidate) || errors.Is(err, launch.ErrProviderMissing) {
+			return nil, nil
+		}
+		if collector.Len() == 0 || ctx.Err() != nil {
+			return nil, err
+		}
+		slog.Warn("Grok Build returned an incomplete session list", "error", err)
 	}
-	return agent.SortAndCapSessions(sessions, q.EffectiveLimit()), nil
+	return collector.Sessions(), nil
 }
 
 // listConfigure states the hooks of the process that lists the sessions: the

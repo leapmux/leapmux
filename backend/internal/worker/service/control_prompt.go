@@ -215,13 +215,14 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 	if answer.FollowUp != "" {
 		chosen.followUp = agent.FeedbackFollowUp(answer.FollowUp)
 	}
-	chosen.content = answer.Content
 	chosen.planApproval = answer.PlanApproval
-	chosen.decision = deliveredControlDecision(plugin, meta, input, answer)
 	if agent.ControlPromptAsksSecret(prompt) {
 		if err := redactWorkerAnswer(plugin, meta, input, answer, &chosen); err != nil {
 			return nil, err
 		}
+	} else {
+		chosen.content = answer.Content
+		chosen.decision = deliveredControlDecision(plugin, meta, input, answer)
 	}
 	state, errText, err := svc.deliverControlAnswer(dbAgent, row.RequestID, chosen)
 	if err != nil {

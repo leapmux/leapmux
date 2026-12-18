@@ -1596,8 +1596,8 @@ func (a *Agent) persistZCodeSubagentReport(payload zcodeToolUpdated) {
 }
 
 // zcodeSubagentReport is one report of a subagent run. Each path that writes a
-// report goes through it: the final lifecycle event, the result of a foreground
-// Agent call, and the task notification of a background run. So every report
+// report from a lifecycle event or a foreground Agent result uses the row's
+// revival count. Background notifications identify their own turns. Each report
 // follows one rule for its label:
 //
 //   - The copy in the subagent's own tab carries no label. The tab is that

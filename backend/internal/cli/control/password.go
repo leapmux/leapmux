@@ -10,6 +10,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/util/procutil"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // isInteractive reports whether a person drives this process, by testing
@@ -61,7 +62,7 @@ func PromptSecret(ctx context.Context, prompt string, in io.Reader, errOut io.Wr
 		}
 		return "", secretPromptRefusal()
 	}
-	return promptHidden(ctx, prompt, file, errOut, secretPromptRefusal, term.ReadPassword)
+	return promptHidden(ctx, termsanitize.SingleLine(prompt), file, errOut, secretPromptRefusal, term.ReadPassword)
 }
 
 func secretPromptRefusal() error {

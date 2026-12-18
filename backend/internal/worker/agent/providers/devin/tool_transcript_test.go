@@ -34,7 +34,9 @@ func newDevinStoreFixture(t *testing.T) *devinStoreFixture {
 	home := t.TempDir()
 	f := &devinStoreFixture{t: t, db: newDevinStore(t, home), exits: &terminalExits{}, sink: &agenttest.Sink{}}
 	store := storeReader{
-		path:      devinStorePath(agent.StoredSessionQuery{HomeDir: home, Getenv: agenttest.FixtureEnv(nil)}),
+		path: func() string {
+			return devinStorePath(agent.StoredSessionQuery{HomeDir: home, Getenv: agenttest.FixtureEnv(nil)})
+		},
 		sessionID: func() string { return devinTestSession }, exits: f.exits,
 	}
 	f.transcript = newDevinToolTranscript(t.Context(), agent.NewProviderServices(f.sink), store)
@@ -215,11 +217,11 @@ func TestDevinToolTranscriptLeavesOtherRowsAlone(t *testing.T) {
 
 func TestDevinToolTranscriptReadsTheSessionOfTheMainAgentForASubagent(t *testing.T) {
 	t.Parallel()
-	source := &devinToolSource{store: storeReader{path: "/store/sessions.db", sessionID: func() string { return devinTestSession }, exits: &terminalExits{}}}
+	source := &devinToolSource{store: storeReader{path: func() string { return "/store/sessions.db" }, sessionID: func() string { return devinTestSession }, exits: &terminalExits{}}}
 	want := tooltranscript.Location{SessionKey: devinTestSession, Path: "/store/sessions.db", Ready: true}
 	assert.Equal(t, want, source.Locate("11"))
 	assert.Equal(t, want, source.NewChild("11", nil).Locate("11"))
-	source.store.path = ""
+	source.store.path = func() string { return "" }
 	assert.False(t, source.Locate("11").Ready)
 }
 
@@ -235,14 +237,14 @@ func TestStoreReaderSelectsTheNewestResultOfEachCall(t *testing.T) {
 	f.storeMessage("session-other", storedTool("call_3", "foreign"))
 	f.storeMessage(devinTestSession, map[string]any{"role": "tool", "tool_call_id": "call_4", "images": "broken"})
 
-	results, err := source.store.readResults(context.Background(), devinTestSession, map[string]bool{"call_1": true, "call_2": true, "call_3": true, "call_4": true})
+	results, err := source.store.readResults(context.Background(), devinTestSession, map[string]bool{"call_1": true, "call_2": true, "call_3": true, "call_4": true}, false)
 
 	require.NoError(t, err)
 	require.Len(t, results, 2, "the session holds no result of the other two calls")
 	assert.Equal(t, "newer", results["call_1"].Content)
 	assert.Empty(t, results["call_4"].Images, "unreadable images leave the text")
 	for _, none := range []map[string]bool{nil, {}} {
-		results, err = source.store.readResults(context.Background(), devinTestSession, none)
+		results, err = source.store.readResults(context.Background(), devinTestSession, none, false)
 		require.NoError(t, err)
 		assert.Empty(t, results)
 	}
@@ -257,19 +259,31 @@ func TestStoreReaderLimitsTheMessagesOfOneRead(t *testing.T) {
 	for range devinStoreRecentMessages - 1 {
 		f.storeMessage(devinTestSession, map[string]any{"role": "assistant", "content": "x"})
 	}
-	results, err := source.store.readResults(context.Background(), devinTestSession, map[string]bool{"call_1": true})
+	results, err := source.store.readResults(context.Background(), devinTestSession, map[string]bool{"call_1": true}, false)
 	require.NoError(t, err)
 	assert.Len(t, results, 1)
 	f.storeMessage(devinTestSession, map[string]any{"role": "assistant", "content": "x"})
-	results, err = source.store.readResults(context.Background(), devinTestSession, map[string]bool{"call_1": true})
+	results, err = source.store.readResults(context.Background(), devinTestSession, map[string]bool{"call_1": true}, false)
 	require.NoError(t, err)
 	assert.Empty(t, results)
+}
+
+func TestFinalDevinReadFindsAResultOutsideThePollingWindow(t *testing.T) {
+	t.Parallel()
+	f := newDevinStoreFixture(t)
+	f.storeMessage(devinTestSession, storedTool("old", "the missing lines"))
+	for range devinStoreRecentMessages {
+		f.storeMessage(devinTestSession, storedTool("unrelated", "another answer"))
+	}
+	f.persist("old", closingUpdate(t, "old", "read", "completed", "1 line"))
+	fields := f.endTurn()
+	assert.JSONEq(t, `{"content":"the missing lines"}`, string(fields["rawOutput"]))
 }
 
 func TestStoreReaderWithoutAStoreFindsNothing(t *testing.T) {
 	t.Parallel()
 	for _, path := range []string{"", filepath.Join(t.TempDir(), "sessions.db")} {
-		results, err := storeReader{path: path}.readResults(context.Background(), devinTestSession, map[string]bool{"call_1": true})
+		results, err := storeReader{path: func() string { return path }}.readResults(context.Background(), devinTestSession, map[string]bool{"call_1": true}, false)
 		require.NoError(t, err)
 		assert.Empty(t, results)
 	}
@@ -279,7 +293,7 @@ func TestStoreReaderReportsAnotherSchema(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	agenttest.NewFixtureDB(t, path, `CREATE TABLE other (id TEXT)`)
-	_, err := storeReader{path: path}.readResults(context.Background(), devinTestSession, map[string]bool{"call_1": true})
+	_, err := storeReader{path: func() string { return path }}.readResults(context.Background(), devinTestSession, map[string]bool{"call_1": true}, false)
 	assert.ErrorContains(t, err, "query the stored results of Devin")
 }
 

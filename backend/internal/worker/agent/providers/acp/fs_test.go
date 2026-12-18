@@ -3,11 +3,13 @@ package acp
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -101,6 +103,15 @@ func TestACPFSWireReadWritePreservesExactContentAndIDs(t *testing.T) {
 }
 
 // An agent reads a part of a file by its first line, counted from 1, and by a number of lines.
+func TestACPFSReadStopsAtTheLastRequestedLine(t *testing.T) {
+	t.Parallel()
+	source := io.MultiReader(strings.NewReader(strings.Repeat("x", 100000)+"\none\r\n"), iotest.ErrReader(assert.AnError))
+	first, limit := uint32(2), uint32(1)
+	text, err := selectLines(source, &first, &limit)
+	require.NoError(t, err)
+	assert.Equal(t, "one\r\n", text)
+}
+
 func TestACPFSReadReturnsTheRequestedLines(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "lines.txt")
@@ -191,7 +202,7 @@ func TestACPFSWirePreservesUnrelatedFilesystemErrors(t *testing.T) {
 			path := t.TempDir()
 			var operationErr error
 			if method == acpMethodFSReadTextFile {
-				_, operationErr = fsReadTextFile(path)
+				_, operationErr = fsReadTextFile(path, nil, nil)
 			} else {
 				operationErr = fsWriteTextFile(path, "not written")
 			}
@@ -292,19 +303,19 @@ func TestFSReadWriteTextFile(t *testing.T) {
 	path := filepath.Join(dir, "note.txt")
 	require.NoError(t, os.WriteFile(path, []byte("before\n"), 0o644))
 
-	content, err := fsReadTextFile(path)
+	content, err := fsReadTextFile(path, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "before\n", content)
 
 	require.NoError(t, fsWriteTextFile(path, "after\n"))
-	written, err := fsReadTextFile(path)
+	written, err := fsReadTextFile(path, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "after\n", written)
 
-	_, err = fsReadTextFile(filepath.Join(dir, "missing.txt"))
+	_, err = fsReadTextFile(filepath.Join(dir, "missing.txt"), nil, nil)
 	assert.Error(t, err)
 	assert.Error(t, fsWriteTextFile("", "x"))
-	_, err = fsReadTextFile("")
+	_, err = fsReadTextFile("", nil, nil)
 	assert.Error(t, err)
 }
 

@@ -72,6 +72,13 @@ describe('prepareSvgPicture', () => {
 
   // Only the colours and the font of the root change: an attribute, a text or a custom property that is no var()
   // reference stays as it is, and the root gains no namespace.
+  it('preserves the complete qualified root name and quoted attributes', () => {
+    expect(prepareSvgPicture('<svg:svg xmlns:svg="http://www.w3.org/2000/svg"><svg:text>A</svg:text></svg:svg>', COLORS))
+      .toBe('<svg:svg color="#111111" font-family="sans-serif" xmlns:svg="http://www.w3.org/2000/svg"><svg:text>A</svg:text></svg:svg>')
+    expect(prepareSvgPicture('<s:svg title="a > b" color="blue"/>', COLORS))
+      .toBe('<s:svg font-family="sans-serif" title="a > b" color="blue"/>')
+  })
+
   it('changes nothing else', () => {
     const markup = '<svg color="#000" font-family="serif" xmlns="http://www.w3.org/2000/svg"><style>:root{--fg:red}</style><text>var(fg) --fg</text></svg>'
     expect(prepareSvgPicture(markup, COLORS)).toBe(markup)

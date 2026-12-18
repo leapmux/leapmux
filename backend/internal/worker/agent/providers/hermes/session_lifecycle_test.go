@@ -198,12 +198,49 @@ func TestAReconnectReadsTheMissedEvents(t *testing.T) {
 	assert.False(t, r.agent.PublishTurnActive().Active)
 }
 
-func TestAReconnectWithoutAnEventsCursorOnlyAttaches(t *testing.T) {
+func TestReconnectRejectsInvalidSnapshots(t *testing.T) {
+	t.Parallel()
+	for name, snapshot := range map[string]any{"malformed": []any{}, "empty": object{}, "mismatched": snapshotWith(object{"session_id": "other"})} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			r.gateway.reply(methodSessionResume, snapshot)
+			r.agent.gateway.mu.Lock()
+			conn := r.agent.gateway.conn
+			r.agent.gateway.mu.Unlock()
+			require.Error(t, r.agent.resumeConnection(t.Context(), conn))
+			assert.Equal(t, testSession, r.agent.session())
+		})
+	}
+}
+
+func TestReconnectReplaysFromSequenceZero(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
+	receipt, err := r.submit("Work.")
+	require.NoError(t, err)
+	start := r.gateway.next("message.start", receipt.TurnID, object{"turn_id": "turn-1"})
+	end := r.gateway.next("message.complete", receipt.TurnID, object{"outcome": "completed", "text": "Done."})
+	r.gateway.reply(methodSessionEvents, object{"events": []any{start, end}})
+	r.gateway.reply(methodSessionResume, snapshotWith(object{"last_sequence": end["seq"]}))
 	r.reconnect()
-	assert.Empty(t, r.gateway.called(methodSessionEvents))
-	assert.Len(t, r.gateway.called(methodSessionResume), 1)
+	assert.Equal(t, []string{"Done."}, texts(r.sink.Messages()))
+	assert.False(t, r.agent.PublishTurnActive().Active)
+}
+
+func TestReconnectRestoresOnlyNewHistoryAndRefreshesGoal(t *testing.T) {
+	t.Parallel()
+	g := newFakeGateway(t)
+	old := object{"row_id": 1, "role": "assistant", "content": "Old."}
+	g.reply(methodSessionResume, snapshotWith(object{"last_sequence": 1, "messages": []any{old}}))
+	g.reply(methodControlRead, object{"control": object{"goal": object{"title": "Run", "status": "active"}}})
+	r := newRigWith(t, g, agent.Options{Session: agent.ResumeSession(testSession)})
+	g.reply(methodSessionEvents, object{"snapshot_required": true})
+	g.reply(methodControlRead, object{"control": object{"goal": nil}})
+	g.reply(methodSessionResume, snapshotWith(object{"last_sequence": 4, "messages": []any{old, object{"row_id": 2, "role": "assistant", "content": "New."}}}))
+	r.reconnect()
+	assert.Equal(t, []string{"New."}, texts(r.sink.Messages()))
+	assert.Equal(t, []bool{true}, r.sink.GoalClearSnapshots())
 }
 
 // The gateway lost its replay buffer, so the stored messages fill the gap.

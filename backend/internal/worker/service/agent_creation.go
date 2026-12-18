@@ -578,6 +578,9 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 	roots.WorkingDir = runtime.Startup.Plan.PlannedWorkingDir
 	opts := svc.launchOptionsForAgent(row, roots)
 	opts.Session = runtime.Session
+	if opts.Session.IsFork() {
+		opts.ForkSourceAgentID = row.ForkedFromAgentID
+	}
 	opts.Options = runtime.Options
 	request := op.request.(*leapmuxv1.OpenAgentRequest)
 	opts.RequiredPermissionPreset = svc.Agents.Registry().PermissionPreset(row.AgentProvider, request.GetPermissionPreset())

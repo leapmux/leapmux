@@ -12,13 +12,11 @@ export interface ElicitationField {
   key: string
   label: string
   description: string
-  type: 'text' | 'number' | 'select' | 'multiple' | 'json'
+  type: 'text' | 'secret' | 'number' | 'select' | 'multiple' | 'json'
   options: ElicitationOption[]
   initial: string
   hasDefault: boolean
   required: boolean
-  /** The value is a secret: the form masks a text, and keeps it in memory alone. */
-  secret: boolean
   /** The text can hold line breaks, so the form shows a text area. */
   multiline: boolean
   /** The hint that the field shows while it is empty, or ''. */
@@ -72,14 +70,16 @@ function fieldFor(key: string, schema: unknown, required: boolean, rule: Elicita
       { value: 'false', label: 'No' },
     ]
   }
-  const type = options.length > 0
-    ? multiple ? 'multiple' : 'select'
-    : definition.type === 'string'
-      ? 'text'
-      : definition.type === 'number' || definition.type === 'integer'
-        ? 'number'
-        : 'json'
-  const initial = definition.default === undefined
+  const type = rule?.secret
+    ? 'secret'
+    : options.length > 0
+      ? multiple ? 'multiple' : 'select'
+      : definition.type === 'string'
+        ? 'text'
+        : definition.type === 'number' || definition.type === 'integer'
+          ? 'number'
+          : 'json'
+  const initial = type === 'secret' || definition.default === undefined
     ? ''
     : type === 'text'
       ? String(definition.default)
@@ -93,7 +93,6 @@ function fieldFor(key: string, schema: unknown, required: boolean, rule: Elicita
     initial,
     hasDefault: Object.hasOwn(definition, 'default'),
     required,
-    secret: rule?.secret === true,
     multiline: rule?.multiline === true,
     placeholder: rule?.placeholder ?? '',
     pictures: rule?.pictures ?? [],
@@ -214,7 +213,7 @@ function readFields(fields: readonly ElicitationField[], rules: ReadonlyMap<stri
     if (value === '' && (field.type !== 'text' || (!Object.hasOwn(values, key) && !field.hasDefault)))
       continue
     try {
-      const parsed: unknown = field.type === 'text'
+      const parsed: unknown = field.type === 'text' || field.type === 'secret'
         ? value
         : JSON.parse(value, (_key, value: unknown) => {
             if (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))))

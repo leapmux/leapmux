@@ -72,7 +72,13 @@ func (s *openCodeTextStreams) replace(segment *openCodeTextSegment, text string)
 
 func (s *openCodeTextStreams) persist(segment *openCodeTextSegment, completion agent.MessageCompletion) error {
 	if segment.finished {
-		return segment.buffer.OutputQueue().Flush()
+		// This segment already owns its queued write. A concurrent drainer
+		// leaves no work for this observer and must not stop the next one.
+		err := segment.buffer.OutputQueue().Flush()
+		if err == agent.ErrOutputInFlight {
+			return nil
+		}
+		return err
 	}
 	written, err := segment.buffer.PersistScopeTo(segment.scopeID, completion, s.sink, agent.MessageContent{
 		AgentSessionID: s.sessionID, IdempotencyKey: segment.scopeID,
@@ -163,7 +169,7 @@ func (s *openCodeTextStreams) recoverSnapshotWithTextKeys(messageID string, snap
 		if err := retained.failure(err); err != nil {
 			return nil, err
 		}
-		if segment != nil && segment.kind == agent.AssembledMessageKindText && segment.stored {
+		if !attempt.retried && segment != nil && segment.kind == agent.AssembledMessageKindText && segment.stored {
 			textKeys = append(textKeys, segment.scopeID)
 		}
 	}

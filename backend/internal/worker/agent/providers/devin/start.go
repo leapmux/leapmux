@@ -2,9 +2,12 @@ package devin
 
 import (
 	"context"
+	"sync"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/envprobe"
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 )
@@ -39,17 +42,20 @@ func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.Availab
 	}, contracts.DevinDefaultMode)
 }
 
+var devinObservation = envprobe.Request{Variables: []string{"XDG_CACHE_HOME", "XDG_DATA_HOME", "APPDATA"}}
+
 // Start starts one Devin process and opens its session.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
 	scriptedTools := scriptedToolsRequested(opts.Options)
 	return acp.Start(ctx, opts, sink, acp.StartSpec[Agent]{
-		Registration:  Registration(),
-		ProviderName:  "devin",
-		BaseArgs:      devinBaseArgs,
-		PinnedEnv:     devinPinnedEnv(scriptedTools),
-		SessionConfig: acp.SessionConfig{NewMethod: acp.MethodSessionNew, ResumeMethod: acp.MethodSessionLoad},
-		NewAgent:      func() *Agent { return &Agent{} },
-		Base:          func(a *Agent) *acp.Base { return &a.Base },
+		Registration:       Registration(),
+		ProviderName:       "devin",
+		BaseArgs:           devinBaseArgs,
+		PinnedEnv:          devinPinnedEnv(scriptedTools),
+		ObserveEnvironment: &shellwrap.ObservationRequest{Variables: devinObservation.Variables},
+		SessionConfig:      acp.SessionConfig{NewMethod: acp.MethodSessionNew, ResumeMethod: acp.MethodSessionLoad},
+		NewAgent:           func() *Agent { return &Agent{} },
+		Base:               func(a *Agent) *acp.Base { return &a.Base },
 		Configure: func(a *Agent, sink agent.ProviderServices) acp.Hooks {
 			a.homeDir = opts.HomeDir
 			a.scriptedTools = scriptedTools
@@ -61,7 +67,18 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 // configure returns the hooks of one agent.
 func (a *Agent) configure(ctx context.Context, sink agent.ProviderServices) acp.Hooks {
-	transcript := newDevinToolTranscript(ctx, sink, a.storeReader())
+	// The wrapper observes these directories after the login profile runs.
+	// Read the observation lazily because Configure precedes process startup.
+	a.storeQuery = sync.OnceValue(func() agent.StoredSessionQuery {
+		q := agent.StoredSessionQuery{HomeDir: a.homeDir}
+		if env, ok := devinObservation.DecodeObservation(a.PreambleMetaValue(envprobe.ObservationKey)); ok {
+			q.Getenv = func(key string) string { return env.Values[key] }
+		}
+		return q
+	})
+	transcript := newDevinToolTranscript(ctx, sink, storeReader{
+		path: func() string { return devinStorePath(a.storeQuery()) }, sessionID: a.CurrentSessionID, exits: &a.exits,
+	})
 	return acp.Hooks{
 		Sink: transcript,
 		// A cancel ends each open request itself. An answer that arrives before the cancel would let the model

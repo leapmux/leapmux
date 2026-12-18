@@ -34,7 +34,7 @@ var (
 // through session/resume. A failed session/close leaves the session open as it
 // was. A failed session/resume returns ErrSessionNotResumed. A stop of the
 // agent returns ErrAgentStopped, also when it ends a request of the reopen.
-func (b *Base) ReopenSession() error {
+func (b *Base) ReopenSession(expected string) error {
 	if b.inputAdmissionClosed() {
 		return ErrAgentStopped
 	}
@@ -44,8 +44,16 @@ func (b *Base) ReopenSession() error {
 	if !closes {
 		return errors.New("the agent did not advertise session/close")
 	}
+	// ClearContext releases sessionMu before refreshing the catalog. Share
+	// its dispatch pause until both the response and the updates are applied.
+	resume := b.childDispatch.pause()
+	defer func() { resume(); b.FlushRegistryObservations() }()
 	b.sessionMu.Lock()
 	sessionID := b.CurrentSessionID()
+	if sessionID != expected || b.inputAdmissionClosed() {
+		b.sessionMu.Unlock()
+		return ErrAgentStopped
+	}
 	if sessionID == "" {
 		b.sessionMu.Unlock()
 		return errors.New("the agent has no session to reopen")
@@ -76,6 +84,9 @@ func (b *Base) ReopenSession() error {
 		return fmt.Errorf("close the session: %w", err)
 	}
 	resp, err := b.SendRequest(MethodSessionResume, b.ResumeSessionParams(sessionID), b.APITimeout())
+	b.Mu.Lock()
+	b.sessionClosed = err != nil
+	b.Mu.Unlock()
 	b.sessionMu.Unlock()
 	if err != nil {
 		b.finishSessionUpdates()

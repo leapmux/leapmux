@@ -43,11 +43,16 @@ func (a *Agent) SupportsNativeFork() bool {
 // ForkHeldSession forks the session that this process holds, for the process of another
 // tab (agent.SessionForker).
 func (a *Agent) ForkHeldSession(_ context.Context, sessionID string) (forkedID string, held bool, err error) {
-	if sessionID == "" || !a.IsCurrentSession(sessionID) || a.IsStopped() {
-		return "", false, nil
-	}
-	forkedID, err = a.forkOpenSession(sessionID, a.APITimeout())
-	return forkedID, true, err
+	err = a.WithSessionID(func(current string) error {
+		if sessionID == "" || sessionID != current || a.IsStopped() {
+			return nil
+		}
+		held = true
+		var forkErr error
+		forkedID, forkErr = a.forkOpenSession(sessionID, a.APITimeout())
+		return forkErr
+	})
+	return forkedID, held, err
 }
 
 // forkSession makes the fork that a new tab starts from (Hooks.ForkSession).

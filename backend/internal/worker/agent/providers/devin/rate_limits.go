@@ -202,7 +202,7 @@ func (quota devinQuota) values() map[string]any {
 
 // reportQuota publishes the quota that the CLI stored when this process started.
 func (a *Agent) reportQuota() {
-	quota, found := readDevinQuota(devinCacheDir(agent.StoredSessionQuery{HomeDir: a.homeDir}))
+	quota, found := readDevinQuota(devinCacheDir(a.storeQuery()))
 	if !found {
 		return
 	}

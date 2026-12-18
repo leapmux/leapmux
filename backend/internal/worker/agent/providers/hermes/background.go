@@ -3,6 +3,7 @@ package hermes
 import (
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"time"
 
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -56,7 +57,10 @@ func (a *Agent) trackTerminal(args, result json.RawMessage) {
 		Command string `json:"command"`
 	}
 	_ = json.Unmarshal(args, &call)
-	a.applyProcesses([]nativeProcess{{ID: started.ID, Command: call.Command, Status: "running"}}, false)
+	a.mu.Lock()
+	a.ownedProcesses[processKeyPrefix+started.ID] = a.turn != nil && !a.turn.foreign
+	a.mu.Unlock()
+	a.applyProcesses([]nativeProcess{{ID: started.ID, Command: call.Command, Status: "running"}}, nil)
 	a.readProcesses()
 }
 
@@ -72,6 +76,7 @@ func (a *Agent) readProcesses() { a.work.Run(processWork, a.refreshProcesses) }
 func (a *Agent) refreshProcesses() {
 	a.mu.Lock()
 	stopped, sessionID := a.stopped, a.sessionID
+	before := maps.Clone(a.processes)
 	a.mu.Unlock()
 	if stopped || a.discard.Load() {
 		return
@@ -82,7 +87,9 @@ func (a *Agent) refreshProcesses() {
 	if err := a.gateway.call(a.ctx, methodProcessList, map[string]any{"session_id": sessionID}, &list); err != nil {
 		slog.Debug("hermes could not list the background commands", "agent_id", a.agentID, "error", err)
 	} else {
-		a.applyProcesses(list.Processes, true)
+		a.dispatchMu.Lock()
+		a.applyProcesses(list.Processes, before)
+		a.dispatchMu.Unlock()
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -98,9 +105,9 @@ func (a *Agent) refreshProcesses() {
 	}, "hermes", "process-poll")
 }
 
-// applyProcesses writes the registry rows. complete states that the list holds
-// every process of the session, so a tracked process that it omits is gone.
-func (a *Agent) applyProcesses(processes []nativeProcess, complete bool) {
+// A list can close only rows that existed before the request. A live
+// command that started during the read belongs to the next poll.
+func (a *Agent) applyProcesses(processes []nativeProcess, before map[string]struct{}) {
 	snapshots := make([]providerkit.BackgroundProcessSnapshot, 0, len(processes))
 	for _, process := range processes {
 		if process.ID == "" {
@@ -111,26 +118,29 @@ func (a *Agent) applyProcesses(processes []nativeProcess, complete bool) {
 			RowKey: processKeyPrefix + process.ID, Title: title, TitleIsCommand: isCommand, Status: process.status(),
 		})
 	}
+	listed := make(map[string]bool, len(snapshots))
+	for _, snapshot := range snapshots {
+		listed[snapshot.RowKey] = true
+	}
 	a.mu.Lock()
-	if !complete {
-		listed := make(map[string]bool, len(snapshots))
-		for _, snapshot := range snapshots {
-			listed[snapshot.RowKey] = true
-		}
-		for key := range a.processes {
-			if !listed[key] {
-				snapshots = append(snapshots, providerkit.BackgroundProcessSnapshot{RowKey: key, Status: bgtask.StatusRunning})
-			}
+	for key := range a.processes {
+		if _, known := before[key]; !known && !listed[key] {
+			snapshots = append(snapshots, providerkit.BackgroundProcessSnapshot{RowKey: key, Status: bgtask.StatusRunning})
 		}
 	}
 	tracked := a.processes
 	ops := providerkit.ReconcileBackgroundProcesses(&tracked, a.agentID, snapshots)
 	a.processes = tracked
+	for key := range a.ownedProcesses {
+		if _, ok := tracked[key]; !ok {
+			delete(a.ownedProcesses, key)
+		}
+	}
 	a.mu.Unlock()
 	for _, op := range ops {
 		if op.Upsert == nil {
 			providerkit.LogRegistryRefusal("hermes", "close a background command", a.sink.CloseBackgroundTask(op.RowKey, op.CloseStatus))
-		} else if complete || op.Upsert.TitleIsCommand {
+		} else if before != nil || op.Upsert.TitleIsCommand {
 			providerkit.LogRegistryRefusal("hermes", "open a background command", a.sink.UpsertBackgroundTask(*op.Upsert))
 		}
 	}

@@ -175,6 +175,7 @@ type Base struct {
 	reapplySettings       func()                // called by ClearContext after session/new to re-apply model, mode, etc.
 	refreshFromSession    func(json.RawMessage) // called by ClearContext after reapplySettings to sync state from the session response
 	sessionID             string
+	sessionClosed         bool
 	// seenSessionIDs includes observed conversation IDs after their routes
 	// retire. Mu protects it. Hash keys retain no large native ID strings.
 	seenSessionIDs      map[[sha256.Size]byte]struct{}
@@ -629,6 +630,7 @@ func (b *Base) newSessionLocked() (sessionID string, resp json.RawMessage, outgo
 			b.Mu.Lock()
 			b.recordSessionIDLocked(session.SessionID)
 			b.sessionID = session.SessionID
+			b.sessionClosed = false
 			// The swap ends the preceding session's turn and clears every field owned by that turn.
 			// The interrupt note is one such field.
 			// Keeping it would mark every completed tool row in the next turn as Interrupted.

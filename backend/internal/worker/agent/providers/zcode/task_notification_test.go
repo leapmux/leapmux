@@ -106,13 +106,32 @@ func TestZCodeTaskNotification_PersistsTheReportOfABackgroundSubagent(t *testing
 	}
 }
 
+func TestZCodeDelayedReportsAcrossRevival(t *testing.T) {
+	t.Parallel()
+	a, sink, _, _ := newZCodeLifecycleChild(t)
+	a.HandleOutput(zcodeEventLine(t, 5, contracts.ZCodeEventSessionUpdated, zcodeBackgroundSubagentTask("completed")))
+	a.HandleOutput(zcodeEventLine(t, 6, contracts.ZCodeEventSessionUpdated, zcodeReportFreeLifecycleEnd))
+	a.HandleOutput(zcodeEventLine(t, 7, contracts.ZCodeEventToolUpdated, `{"kind":"scheduled","toolCallId":"sm-1","toolName":"SendMessage","input":{"to":"agent_1","message":"Next"}}`))
+	a.HandleOutput(zcodeEventLine(t, 8, contracts.ZCodeEventToolUpdated, `{"kind":"result","toolCallId":"sm-1","result":{"success":true,"content":"Message delivered."}}`))
+	require.Len(t, sink.RevivedTasks(), 1)
+	for i, text := range []string{"First.", "Second."} {
+		input := zcodeSubagentNotification("agent_1", "spawn-1", "completed", text)
+		line := zcodeTurnEventLine(t, 9+int64(i), fmt.Sprintf("notice-%d", i), contracts.ZCodeEventTurnStarted, zcodeNotificationTurnStart(t, input))
+		a.HandleOutput(line)
+		a.HandleOutput(line)
+	}
+	assert.Equal(t, [][2]string{{"file census", "First."}, {"file census", "Second."}}, zcodeSubagentReports(&sink.Sink))
+	assert.Equal(t, [][2]string{{"", "First."}, {"", "Second."}}, zcodeSubagentReports(sink.Child(sink.ChildAgentIDs()[0])))
+}
+
 // A replay of the notification turn writes the report once.
 func TestZCodeTaskNotification_AReplayedNotificationKeepsOneReport(t *testing.T) {
 	t.Parallel()
 	a, sink, _, _ := newZCodeLifecycleChild(t)
 	input := zcodeSubagentNotification("agent_1", "spawn-1", "completed", "There are 42 files.")
 	a.HandleOutput(zcodeTurnEventLine(t, 5, "notify", contracts.ZCodeEventTurnStarted, zcodeNotificationTurnStart(t, input)))
-	a.persistZCodeNotifiedSubagentReports(input)
+	require.NoError(t, sink.ReviveBackgroundTask("sess_subagent_agent_1"))
+	a.persistZCodeNotifiedSubagentReports("sess-1", "notify", input)
 
 	childIDs := sink.ChildAgentIDs()
 	require.Len(t, childIDs, 1)

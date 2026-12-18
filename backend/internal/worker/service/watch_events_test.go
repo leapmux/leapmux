@@ -1148,6 +1148,29 @@ func TestReplayIncludesBackgroundTasksSnapshot(t *testing.T) {
 	assert.Equal(t, "beta", keys["task-b"].GetTitle())
 }
 
+func TestDelayedBackgroundPublicationPreservesNewerRows(t *testing.T) {
+	t.Parallel()
+	svc, d, childID, rootID := setupChildAgentTest(t)
+	older, err := svc.Output.LoadBackgroundTasks(t.Context(), rootID)
+	require.NoError(t, err)
+	sink := newTestRootOutputSink(t, svc.Output, rootID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
+	require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{RowKey: "new-task", Kind: bgtask.KindShell, Status: bgtask.StatusRunning, Title: "New"}))
+	writer := &testResponseWriter{channelID: "delayed"}
+	dispatch(d, leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, &leapmuxv1.WatchEventsRequest{
+		Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: childID, ReplayId: 1}},
+	}, writer)
+	require.Eventually(t, func() bool { return countCatchUpCompletes(writer) == 1 }, time.Second, 10*time.Millisecond)
+	svc.Output.broadcastBackgroundTasks(rootID, older)
+	var last *leapmuxv1.AgentBackgroundTaskSnapshot
+	for _, e := range decodeAgentEvents(writer) {
+		if s := e.GetBackgroundTasksChanged(); s != nil {
+			last = s
+		}
+	}
+	require.NotNil(t, last)
+	assert.Len(t, last.GetTasks(), len(older)+1)
+}
+
 // The sidebar of a subagent tab shows the tasks and the to-dos of its root. The watch of the
 // subagent therefore replays both, and it carries each later change of the root.
 func TestWatchOfASubagentFollowsTheStateOfItsRoot(t *testing.T) {

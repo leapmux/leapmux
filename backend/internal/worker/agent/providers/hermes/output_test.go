@@ -65,6 +65,10 @@ func TestTheTextOfASegment(t *testing.T) {
 		end  object
 		want []string
 	}{
+		"split blank lines": {feed: func(r *rig, id string) {
+			r.emit("message.delta", id, delta(0, 0, "\n"))
+			r.emit("message.delta", id, delta(0, 1, "\nDone."))
+		}, end: object{"text": "Done."}, want: []string{"Done."}},
 		"nothing streamed": {end: object{"text": "Whole answer."}, want: []string{"Whole answer."}},
 		"no text at all":   {end: object{"text": " \n"}, want: nil},
 		"the stream lost its start": {

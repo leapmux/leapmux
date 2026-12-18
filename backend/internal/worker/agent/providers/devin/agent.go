@@ -39,7 +39,8 @@ type Agent struct {
 	// exits holds what the store source reads beside the base lock.
 	exits terminalExits
 	// homeDir is the home that the store paths fall back to.
-	homeDir string
+	homeDir    string
+	storeQuery func() agent.StoredSessionQuery
 }
 
 // These assertions make a missing method a compile error. The Manager reads each

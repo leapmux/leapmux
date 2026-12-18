@@ -59,6 +59,33 @@ describe('createBrowserTabIdentity', () => {
     vi.unstubAllGlobals()
   })
 
+  it('withholds a copied owner ID until the browser grants exclusive ownership', async () => {
+    const held = new Set<string>()
+    vi.stubGlobal('navigator', {
+      locks: {
+        async request(key: string, options: LockOptions, use: (lock: object | null) => Promise<void>) {
+          expect(options.ifAvailable).toBe(true)
+          await Promise.resolve()
+          if (held.has(key))
+            return use(null)
+          held.add(key)
+          await use({})
+          held.delete(key)
+        },
+      },
+    })
+    const source = load('shared')
+    await vi.waitFor(() => expect(source.tabId()).toBe('shared'))
+    const duplicate = load('shared')
+    expect(duplicate.tabId()).toBe('')
+    await vi.waitFor(() => expect(duplicate.tabId()).not.toBe(''))
+    expect(duplicate.tabId()).not.toBe(source.tabId())
+    expect(sessionStorageGet(KEY_BROWSER_TAB_ID)).toBe(duplicate.tabId())
+    source.dispose()
+    duplicate.dispose()
+    await vi.waitFor(() => expect(held.size).toBe(0))
+  })
+
   it('makes an ID for a new tab and keeps it across a reload', () => {
     const first = load()
     const tabId = first.tabId()

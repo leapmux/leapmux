@@ -84,7 +84,10 @@ func (a *Agent) begin(ctx context.Context, opts agent.Options, env map[string]st
 		return err
 	}
 	if !fresh {
-		a.out.lastRowID, a.out.compaction.row = -1, -1
+		a.out.compaction.row = -1
+		for _, message := range snapshot.Messages {
+			a.out.lastRowID = max(a.out.lastRowID, message.RowID)
+		}
 	}
 	if a.adoptSnapshot(snapshot) {
 		store := a.readSwitches(ctx)

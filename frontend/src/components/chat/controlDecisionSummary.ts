@@ -290,7 +290,7 @@ function elicitationSummary(request: ElicitationRequest, decision: ElicitationDe
       const listed = Array.isArray(value) && field && field.options.length > 0 && value.every(item => labelOf(item) !== undefined)
         ? value.map(item => labelOf(item)).join(', ')
         : undefined
-      const text = field?.secret && value !== ''
+      const text = field?.type === 'secret' && value !== ''
         ? CONTROL_ANSWER_WORDS.secretSent
         : option ?? listed ?? (typeof value === 'string'
           ? value

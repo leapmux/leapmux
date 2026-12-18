@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +15,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/leapmux/leapmux/generated/contracts"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -62,7 +66,7 @@ func TestAskPictureLoaderLoadsAPictureAsOmpDoes(t *testing.T) {
 	for source := range sources {
 		list = append(list, source)
 	}
-	loaded := loader.load(t.Context(), list)
+	loaded := loader.load(t.Context(), list, contracts.MaxMessageSize)
 	assert.Equal(t, sources, loaded)
 }
 
@@ -95,7 +99,7 @@ func TestAskPictureLoaderStatesWhyAPictureDoesNotLoad(t *testing.T) {
 	for source := range reasons {
 		sources = append(sources, source)
 	}
-	loaded := loader.load(t.Context(), sources)
+	loaded := loader.load(t.Context(), sources, contracts.MaxMessageSize)
 	require.Len(t, loaded, len(reasons))
 	for source, reason := range reasons {
 		picture := loaded[source]
@@ -135,7 +139,7 @@ func TestAskPictureLoaderLimitsRedirectsAndTime(t *testing.T) {
 	t.Cleanup(tls.Close)
 	loader := newAskPictureLoader(t.TempDir())
 	loader.client.Transport = tls.Client().Transport
-	loaded := loader.load(t.Context(), []string{redirect.URL + "/to-picture", redirect.URL + "/to-file", redirect.URL + "/loop", tls.URL + "/downgrade"})
+	loaded := loader.load(t.Context(), []string{redirect.URL + "/to-picture", redirect.URL + "/to-file", redirect.URL + "/loop", tls.URL + "/downgrade"}, contracts.MaxMessageSize)
 	assert.Equal(t, askLoadedPicture{URL: dataURL("image/png", png)}, loaded[redirect.URL+"/to-picture"])
 	for source, reason := range map[string]string{
 		redirect.URL + "/to-file": "the picture redirects from http to file",
@@ -149,7 +153,7 @@ func TestAskPictureLoaderLimitsRedirectsAndTime(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
 	started := time.Now()
-	slowPicture := loader.load(ctx, []string{slow.URL + "/logo.png"})[slow.URL+"/logo.png"]
+	slowPicture := loader.load(ctx, []string{slow.URL + "/logo.png"}, contracts.MaxMessageSize)[slow.URL+"/logo.png"]
 	assert.Empty(t, slowPicture.URL)
 	assert.Contains(t, slowPicture.Error, context.DeadlineExceeded.Error())
 	assert.Less(t, time.Since(started), askPictureLoadTimeout, "the deadline of the form stops the load")
@@ -170,7 +174,7 @@ func TestAskCardPictureSources(t *testing.T) {
 	assert.Empty(t, askCardPictureSources(strings.Repeat("<div>", maxAskFormDepth+1)), "a form that the reader cannot walk loads nothing")
 }
 
-// awaitRequest waits for the next request to a gated server.
+// awaitRequest waits for the test server to report its next request.
 func awaitRequest(t *testing.T, requested <-chan struct{}) {
 	t.Helper()
 	select {
@@ -180,9 +184,9 @@ func awaitRequest(t *testing.T, requested <-chan struct{}) {
 	}
 }
 
-// gatedPictureServer serves one picture once release closes, and reports each
+// pausedPictureServer serves one picture once release closes, and reports each
 // request on requested.
-func gatedPictureServer(t *testing.T, data []byte) (server *httptest.Server, requested <-chan struct{}, release chan<- struct{}) {
+func pausedPictureServer(t *testing.T, data []byte) (server *httptest.Server, requested <-chan struct{}, release chan<- struct{}) {
 	t.Helper()
 	asked := make(chan struct{}, 8)
 	open := make(chan struct{})
@@ -212,7 +216,7 @@ func gatedPictureServer(t *testing.T, data []byte) (server *httptest.Server, req
 func TestAFormIsPublishedWithTheCardPicturesThatTheWorkerLoads(t *testing.T) {
 	t.Parallel()
 	png := testPNG(t, 2, 1)
-	server, requested, release := gatedPictureServer(t, png)
+	server, requested, release := pausedPictureServer(t, png)
 	r := newRig(t)
 	r.agent.workingDir = t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(r.agent.workingDir, "cli.png"), png, 0o600))
@@ -253,9 +257,42 @@ func TestAFormIsPublishedWithTheCardPicturesThatTheWorkerLoads(t *testing.T) {
 	assert.Equal(t, map[string]any{"web": true}, answers[0]["data"])
 }
 
-// A picture that does not load reaches the form as the reason, and the form
-// shows its card with a note in its place that states the reason, as omp's
-// own form does.
+func TestFormPicturesShareTheWireBudget(t *testing.T) {
+	t.Parallel()
+	body := []byte(strings.Replace(testSVG, "</svg>", "<!--"+strings.Repeat("x", askPictureMaxBytes-256)+"--></svg>", 1))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
+	t.Cleanup(server.Close)
+	var cards strings.Builder
+	for i := range 7 {
+		fmt.Fprintf(&cards, `<card name="c%d"><p>Card %d?</p><img src="%s/%d.svg"></card>`, i, i, server.URL, i)
+	}
+	r := newRig(t)
+	r.emit(formDialog(t, "large", "<form><booldeck>"+cards.String()+"</booldeck></form>"))
+	waitFor(t, func() bool { return r.sink.PublishedControlCount() == 1 })
+	raw := r.sink.LastPublishedControl().Payload
+	require.Less(t, len(raw), contracts.MaxMessageSize)
+	prompt := agenttest.ControlPromptOf(ompProvider{}, raw)
+	require.Less(t, len(raw)+proto.Size(prompt), contracts.MaxMessageSize)
+	rules := prompt.GetElicitation().GetFieldRules()
+	require.NotEmpty(t, rules)
+	require.Less(t, len(rules), 7)
+	assert.Equal(t, "card1", rules[0].GetKey())
+	assert.NotEmpty(t, rules[0].GetPictures())
+	assert.Contains(t, prompt.GetElicitation().GetSchemaJson(), "cannot show")
+}
+
+func TestUnreadableFormCancelsWithoutPublication(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	markup := "<form><label>" + strings.Repeat("x", contracts.MaxMessageSize/64) + strings.Repeat(`<input type=checkbox name=target value=x>`, 64) + "</label></form>"
+	r.emit(formDialog(t, "large", markup))
+	require.Zero(t, r.sink.PublishedControlCount())
+	answers := r.waitForDialogAnswers(1)
+	assert.Equal(t, true, answers[0]["cancelled"])
+	assert.Equal(t, "large", answers[0]["id"])
+}
+
+// A card shows why its picture did not load.
 func TestAFormShowsACardWhosePictureDoesNotLoad(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -286,7 +323,7 @@ func TestAFormShowsACardWhosePictureDoesNotLoad(t *testing.T) {
 // omp withdraws a form while its pictures load: the form is never published.
 func TestAFormWithdrawnWhileItsPicturesLoadIsNeverPublished(t *testing.T) {
 	t.Parallel()
-	server, requested, release := gatedPictureServer(t, testPNG(t, 1, 1))
+	server, requested, release := pausedPictureServer(t, testPNG(t, 1, 1))
 	r := newRig(t)
 	r.emit(formDialog(t, "form-1", `<form><booldeck><card name=web><p>Ship it?</p><img src="`+server.URL+`/web.png"></card></booldeck></form>`))
 	awaitRequest(t, requested)

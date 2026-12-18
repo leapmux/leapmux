@@ -745,6 +745,9 @@ wait:
 			if spec.onActivity != nil {
 				spec.onActivity(ev)
 			}
+			if finished && (ev.kind == activityFailed || ev.kind == activityClosed) {
+				return result(verdict), outcome, nil
+			}
 			switch ev.kind {
 			case activityFailed:
 				return agentReplyResult{}, 0, ev.err
@@ -954,6 +957,7 @@ func (e *heldBackInputError) CLIHints() []string {
 // replyWaitSession shares one activity feed and one persistent worker channel
 // across one or more send-and-wait rounds (including --output-schema retries).
 type replyWaitSession struct {
+	feedErr  error
 	agentID  string
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -999,6 +1003,9 @@ func (ws *replyWaitSession) Close() {
 // drainEvents consumes any buffered activity events before starting a new turn,
 // keeping ws.state current and surfacing feed closure or failure early.
 func (ws *replyWaitSession) drainEvents() error {
+	if ws.feedErr != nil {
+		return ws.feedErr
+	}
 	for {
 		select {
 		case ev := <-ws.events:
@@ -1070,6 +1077,12 @@ func (ws *replyWaitSession) sendAndWaitOne(
 			agentID: t.ID, inputID: inputID, baseline: baseline, all: all, timeout: timeout,
 			acceptedSeq: ack.GetAcceptedSeq(),
 			onActivity: func(ev activityEvent) {
+				if ev.kind == activityFailed {
+					ws.feedErr = ev.err
+				}
+				if ev.kind == activityClosed {
+					ws.feedErr = cli.Newf(cli.CodeNotFound, "agent %s is closed", ws.agentID)
+				}
 				if ev.kind == activityLevel || ev.kind == activityChange {
 					ws.state = ev.state
 					spin.Update(fmt.Sprintf("waiting for agent %s (%s)", cli.ShortID(t.ID), agentStateToken(ev.state)))

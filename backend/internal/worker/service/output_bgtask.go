@@ -416,10 +416,21 @@ func (h *OutputHandler) SetShuttingDown() {
 // under the root owner id. The event is root state (classRootState), so it also
 // reaches a client that shows only a subagent tab of this root.
 func (h *OutputHandler) broadcastBackgroundTasks(rootAgentID string, rows []bgtask.Item) {
-	h.watcher.BroadcastAgentEvent(rootAgentID, &leapmuxv1.AgentEvent{
+	// Commit and publication can run on different goroutines. Reject a
+	// superseded snapshot and enqueue under the registry lock so a newer
+	// commit cannot publish ahead of this one. Drain outside the lock.
+	cache := h.bgTaskCache(rootAgentID)
+	cache.Mu.Lock()
+	if !slices.Equal(cache.Rows, rows) {
+		cache.Mu.Unlock()
+		return
+	}
+	h.watcher.EnqueueAgentEvent(rootAgentID, &leapmuxv1.AgentEvent{
 		AgentId: rootAgentID,
 		Event:   &leapmuxv1.AgentEvent_BackgroundTasksChanged{BackgroundTasksChanged: bgtask.SnapshotToProto(rows)},
 	})
+	cache.Mu.Unlock()
+	h.watcher.DrainAgentEvents(rootAgentID)
 	if h.onAgentStateChanged != nil {
 		h.onAgentStateChanged(rootAgentID)
 	}

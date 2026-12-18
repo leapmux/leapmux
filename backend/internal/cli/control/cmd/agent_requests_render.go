@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rivo/uniseg"
+
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
@@ -341,7 +343,7 @@ func formatRows(indent string, rows [][]string) []string {
 			if i >= len(widths) {
 				widths = append(widths, 0)
 			}
-			widths[i] = max(widths[i], len([]rune(oneLine(cell))))
+			widths[i] = max(widths[i], uniseg.StringWidth(oneLine(cell)))
 		}
 	}
 	lines := make([]string, 0, len(rows))
@@ -361,7 +363,7 @@ func formatRows(indent string, rows [][]string) []string {
 			cell = oneLine(cell)
 			line.WriteString(strings.Repeat(" ", padding))
 			line.WriteString(cell)
-			padding = widths[i] - len([]rune(cell)) + 2
+			padding = widths[i] - uniseg.StringWidth(cell) + 2
 		}
 		lines = append(lines, line.String())
 	}

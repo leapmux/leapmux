@@ -118,6 +118,9 @@ func (b *Base) claimPromptLocked(expected *string) (string, error) {
 	if err := providerkit.CheckInputSession(expected, b.sessionID); err != nil {
 		return "", err
 	}
+	if b.sessionClosed {
+		return "", fmt.Errorf("restart the agent to %w", ErrSessionNotResumed)
+	}
 	if b.sessionID == "" {
 		return "", fmt.Errorf("agent has no active session")
 	}

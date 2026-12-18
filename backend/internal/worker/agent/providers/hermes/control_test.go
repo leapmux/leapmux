@@ -161,11 +161,40 @@ func TestAnsweringARequestForAValue(t *testing.T) {
 	assert.Empty(t, r.errorTexts())
 }
 
+func TestApprovalRequiresConfirmedYolo(t *testing.T) {
+	t.Parallel()
+	for name, value := range map[string]any{"unavailable": fakeRefusal{"busy"}, "disabled": "0"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newFakeGateway(t)
+			g.replySwitches(value, serviceTierNormal)
+			g.reply(methodSessionResume, snapshotWith(object{"info": object{"yolo": true}}))
+			r := newRigWith(t, g, agent.Options{Session: agent.ResumeSession(testSession)})
+			r.emit("approval.request", "a1", approval("p1"))
+			r.settle()
+			assert.Empty(t, g.called(methodApprovalRespond))
+			assert.Equal(t, 1, r.sink.PublishedControlCount())
+		})
+	}
+}
+
+func TestAutoApprovalRechecksTheCurrentMode(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.agent.UpdateSettings(optionmap.Map{agent.OptionIDPermissionMode: "yolo"})
+	r.gateway.replySwitches("0", serviceTierNormal)
+	r.emit("approval.request", "a1", approval("p1"))
+	r.settle()
+	assert.Empty(t, r.gateway.called(methodApprovalRespond))
+	assert.Equal(t, 1, r.sink.PublishedControlCount())
+}
+
 func TestYoloApprovesWhatWaits(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.emit("approval.request", "a1", approval("p1"))
 	r.clarify("srq-1", questions("srq-1", "q1"))
+	r.gateway.replySwitches("1", serviceTierNormal)
 	r.agent.UpdateSettings(optionmap.Map{agent.OptionIDPermissionMode: "yolo"})
 	r.settle()
 	assert.Equal(t, "once", r.gateway.called(methodApprovalRespond)[0]["choice"])

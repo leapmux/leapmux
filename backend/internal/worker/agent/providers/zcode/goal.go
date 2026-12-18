@@ -300,7 +300,8 @@ func (a *Agent) PerformGoalAction(action agent.GoalAction, objective string) (ag
 // is reported.
 func (a *Agent) sendZCodeGoal(action, objective string) error {
 	a.Mu.Lock()
-	sessionID := a.sessionID
+	identity := a.captureZCodeObservationIdentityLocked()
+	sessionID := identity.sessionID
 	revision := a.stateRevision
 	a.Mu.Unlock()
 	if sessionID == "" {
@@ -327,7 +328,13 @@ func (a *Agent) sendZCodeGoal(action, objective string) error {
 		if !ok {
 			return err
 		}
-		a.noteZCodeStateRevision(actual)
+		a.Mu.Lock()
+		if !a.zcodeSessionLifetimeCurrentLocked(identity) {
+			a.Mu.Unlock()
+			return err
+		}
+		a.noteZCodeStateRevisionLocked(actual)
+		a.Mu.Unlock()
 		if raw, err = send(actual); err != nil {
 			return err
 		}
@@ -357,8 +364,14 @@ func (a *Agent) sendZCodeGoal(action, objective string) error {
 	// dispatched, and those events report every later state, so the reply
 	// restates no goal then.
 	if snap, ok := a.parseStateSnapshot(raw); ok {
-		a.noteZCodeStateRevision(snap.Runtime.StateRevision)
+		a.dispatchMu.Lock()
+		defer a.dispatchMu.Unlock()
 		a.Mu.Lock()
+		if !a.zcodeSessionLifetimeCurrentLocked(identity) || snap.Session.SessionID != "" && snap.Session.SessionID != identity.sessionID {
+			a.Mu.Unlock()
+			return nil
+		}
+		a.noteZCodeStateRevisionLocked(snap.Runtime.StateRevision)
 		stale := snap.Runtime.predates(a.lastSeq)
 		a.Mu.Unlock()
 		if !stale {

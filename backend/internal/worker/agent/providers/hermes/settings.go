@@ -24,12 +24,15 @@ type sessionSettings struct {
 	// Hermes reports.
 	effort   string
 	observed string
-	yolo     bool
-	fast     bool
+	// An unconfirmed switch must never authorize automatic approval.
+	yolo        bool
+	yoloUnknown bool
+	fast        bool
 	// modelDeferred and effortDeferred mark a change that LeapMux made during a
 	// turn. Hermes applies it before the next prompt, and every session.info until
 	// then states the old value.
 	modelDeferred  bool
+	confirmation   *modelConfirmation
 	effortDeferred bool
 	// revision and generation are the counters of the session. Every change of the
 	// session states both, and Hermes refuses a change that states old ones.
@@ -77,10 +80,13 @@ func (s *sessionSettings) noteInfo(info sessionInfo) (switchesDiffer bool) {
 			s.effort = ""
 		}
 	}
-	return info.Yolo != nil && *info.Yolo != s.yolo || info.ServiceTier != nil && (*info.ServiceTier != "") != s.fast
+	return info.Yolo != nil && (s.yoloUnknown || *info.Yolo != s.yolo) || info.ServiceTier != nil && (*info.ServiceTier != "") != s.fast
 }
 
 func (s sessionSettings) permissionMode() string {
+	if s.yoloUnknown {
+		return ""
+	}
 	if s.yolo {
 		return contracts.HermesPermissionModeYolo
 	}
@@ -192,6 +198,7 @@ func (a *Agent) applyModel(ctx context.Context, value string) error {
 	}
 	a.mu.Lock()
 	a.settings.model, a.settings.modelDeferred = next, answer.Status == mutationDeferred
+	a.settings.confirmation = nil
 	a.settings.fast = a.settings.fast && a.catalog.fast[next.id()]
 	effort := a.settings.effort
 	lost := effort != "" && !a.catalog.offersEffort(next, effort)
@@ -231,7 +238,12 @@ func (a *Agent) settleDeferredModel(change sessionChange) {
 	switch {
 	case change.Confirm != "":
 		a.announceWarning(change.ConfirmMessage)
-		a.work.Run("model", a.confirmDeferredModel(change.Confirm))
+		a.mu.Lock()
+		if a.settings.modelDeferred {
+			a.settings.confirmation = &modelConfirmation{model: a.settings.model, token: change.Confirm}
+		}
+		a.mu.Unlock()
+		a.work.Run("model", a.confirmDeferredModel)
 	case change.Status == mutationRefused:
 		a.changeSettings(func(settings *sessionSettings) {
 			settings.modelDeferred = false
@@ -247,29 +259,39 @@ func (a *Agent) settleDeferredModel(change sessionChange) {
 	}
 }
 
-// confirmDeferredModel confirms the model that the user chose during a turn.
-func (a *Agent) confirmDeferredModel(token string) func() {
-	return func() {
-		a.opMu.Lock()
-		defer a.opMu.Unlock()
-		a.mu.Lock()
-		model, waits := a.settings.model, a.settings.modelDeferred
-		a.mu.Unlock()
-		if !waits {
-			return
+type modelConfirmation struct {
+	model modelRef
+	token string
+}
+
+// The work queue can combine several requests. Read the latest selection
+// under opMu so the token always confirms the model that requested it.
+func (a *Agent) confirmDeferredModel() {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	a.mu.Lock()
+	pending := a.settings.confirmation
+	waits := pending != nil && a.settings.modelDeferred && a.settings.model == pending.model
+	a.mu.Unlock()
+	if !waits {
+		return
+	}
+	var answer modelChange
+	err := a.mutate(a.ctx, operationModel, map[string]any{"model": pending.model.model, "provider": pending.model.provider, "confirm": pending.token}, &answer)
+	if err == nil && answer.Confirm != "" {
+		err = errUnconfirmedModel
+	}
+	a.mu.Lock()
+	current := a.settings.confirmation == pending && a.settings.modelDeferred && a.settings.model == pending.model
+	if current {
+		a.settings.confirmation = nil
+		if err == nil {
+			a.settings.modelDeferred = answer.Status == mutationDeferred
 		}
-		var answer modelChange
-		err := a.mutate(a.ctx, operationModel, map[string]any{"model": model.model, "provider": model.provider, "confirm": token}, &answer)
-		if err == nil && answer.Confirm != "" {
-			err = errUnconfirmedModel
-		}
-		if err != nil {
-			a.reportError("Hermes did not change the model: " + err.Error())
-			return
-		}
-		a.mu.Lock()
-		a.settings.modelDeferred = answer.Status == mutationDeferred
-		a.mu.Unlock()
+	}
+	a.mu.Unlock()
+	if current && err != nil {
+		a.reportError("Hermes did not change the model: " + err.Error())
 	}
 }
 
@@ -323,7 +345,7 @@ func (a *Agent) applyPermissionMode(ctx context.Context, mode string) error {
 	}
 	yolo := value == "1"
 	a.mu.Lock()
-	unchanged, sessionID := a.settings.yolo == yolo, a.sessionID
+	unchanged, sessionID := !a.settings.yoloUnknown && a.settings.yolo == yolo, a.sessionID
 	a.mu.Unlock()
 	if unchanged {
 		return nil
@@ -332,7 +354,7 @@ func (a *Agent) applyPermissionMode(ctx context.Context, mode string) error {
 		return err
 	}
 	a.mu.Lock()
-	a.settings.yolo = yolo
+	a.settings.yolo, a.settings.yoloUnknown = yolo, false
 	a.mu.Unlock()
 	if yolo {
 		a.approveWaitingCommands()
@@ -465,8 +487,7 @@ func (a *Agent) confirmSwitches() {
 }
 
 // readSwitches asks Hermes for the YOLO and the fast mode of the session, and
-// returns the change that stores them. Without an answer LeapMux shows YOLO,
-// because it must never hide that a session asks for nothing.
+// returns the change that stores them. An unavailable switch has no confirmed value.
 func (a *Agent) readSwitches(ctx context.Context) func(*sessionSettings) {
 	yolo, yoloErr := a.readConfig(ctx, configKeyYolo)
 	tier, tierErr := a.readConfig(ctx, configKeyFast)
@@ -474,7 +495,8 @@ func (a *Agent) readSwitches(ctx context.Context) func(*sessionSettings) {
 		slog.Warn("hermes did not state the settings of its session", "agent_id", a.agentID, "error", err)
 	}
 	return func(settings *sessionSettings) {
-		settings.yolo = yoloErr != nil || yolo == "1"
+		settings.yolo = yoloErr == nil && yolo == "1"
+		settings.yoloUnknown = yoloErr != nil || yolo != "0" && yolo != "1"
 		if tierErr == nil {
 			settings.fast = tier != serviceTierNormal
 		}
@@ -497,10 +519,12 @@ func (a *Agent) changeSettings(change func(*sessionSettings)) {
 	change(&a.settings)
 	after, mode := optionGroups(a.settings, a.catalog), a.settings.permissionMode()
 	a.mu.Unlock()
-	if maps.Equal(agent.CurrentOptions(before), agent.CurrentOptions(after)) {
+	if agent.OptionGroupSetEqualExact(before, after) {
 		return
 	}
-	a.sink.PersistSettingsRefresh(agent.CurrentOptions(after))
+	if selected := agent.CurrentOptions(after); !maps.Equal(agent.CurrentOptions(before), selected) {
+		a.sink.PersistSettingsRefresh(selected)
+	}
 	if mode != modeBefore {
 		a.sink.UpdatePermissionMode(mode)
 	}

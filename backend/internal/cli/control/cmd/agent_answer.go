@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"google.golang.org/protobuf/proto"
+
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -123,23 +125,27 @@ func runControlAnswer(inv *cli.Invocation, req controlAnswerRequest) (any, error
 	if err := maybePreflightWorker(s.ctx, s.c, got.WorkerID); err != nil {
 		return nil, err
 	}
-	// answerAlone answers request through a call of its own.
-	answerAlone := func(request *leapmuxv1.AgentControlRequest) (any, error) {
+	answer := func(request *leapmuxv1.AgentControlRequest, call workerCaller) (controlAnswerResult, error) {
 		resolvedTexts, err := readAnswerTexts(texts, req.stdin)
 		if err != nil {
-			return nil, err
+			return controlAnswerResult{}, err
 		}
 		decision, err := req.decide(request.GetPrompt(), resolvedTexts)
 		if err != nil {
-			return nil, err
+			return controlAnswerResult{}, err
 		}
 		var answered leapmuxv1.AnswerControlResponse
-		if err := callInnerRPC(s.ctx, s.c, got.WorkerID, leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure, &leapmuxv1.AnswerControlRequest{
+		if err := call(leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure, &leapmuxv1.AnswerControlRequest{
 			AgentId: got.ID, RequestId: request.GetRequestId(), ClaimToken: request.GetClaimToken(), Decision: decision,
 		}, &answered); err != nil {
-			return nil, err
+			return controlAnswerResult{}, err
 		}
 		return controlAnswerResultOf(got.ID, request.GetClaimToken(), &answered)
+	}
+	answerAlone := func(request *leapmuxv1.AgentControlRequest) (controlAnswerResult, error) {
+		return answer(request, func(method string, in, out proto.Message) error {
+			return callInnerRPC(s.ctx, s.c, got.WorkerID, method, in, out)
+		})
 	}
 	if preMatchedRequest != nil {
 		if err := requireAnswerable(got.ID, preMatchedRequest); err != nil {
@@ -151,9 +157,9 @@ func runControlAnswer(inv *cli.Invocation, req controlAnswerRequest) (any, error
 	// secretRequest is a request whose answer the user types at a prompt. The
 	// channel closes before the prompt, because the user can take minutes to type.
 	var secretRequest *leapmuxv1.AgentControlRequest
-	err = withWorkerChannel(s.ctx, s.c, got.WorkerID, func(w workerCall) error {
+	err = s.workerChannelOpener()(got.WorkerID, func(call workerCaller) error {
 		var listed leapmuxv1.ListControlRequestsResponse
-		if err := w.Call(s.ctx, leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure, &leapmuxv1.ListControlRequestsRequest{AgentId: got.ID}, &listed); err != nil {
+		if err := call(leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure, &leapmuxv1.ListControlRequestsRequest{AgentId: got.ID}, &listed); err != nil {
 			return err
 		}
 		var request *leapmuxv1.AgentControlRequest
@@ -181,22 +187,7 @@ func runControlAnswer(inv *cli.Invocation, req controlAnswerRequest) (any, error
 			secretRequest = request
 			return nil
 		}
-		resolvedTexts, err := readAnswerTexts(texts, req.stdin)
-		if err != nil {
-			return err
-		}
-		decision, err := req.decide(request.GetPrompt(), resolvedTexts)
-		if err != nil {
-			return err
-		}
-		var answered leapmuxv1.AnswerControlResponse
-		if err := w.Call(s.ctx, leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure, &leapmuxv1.AnswerControlRequest{
-			AgentId: got.ID, RequestId: request.GetRequestId(), ClaimToken: request.GetClaimToken(), Decision: decision,
-		}, &answered); err != nil {
-			return err
-		}
-		res, err := controlAnswerResultOf(got.ID, request.GetClaimToken(), &answered)
-		result = res
+		result, err = answer(request, call)
 		return err
 	})
 	if err != nil {

@@ -1,7 +1,12 @@
 package zcode
 
 import (
+	"fmt"
+	"log/slog"
 	"strings"
+
+	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // ZCode's task notifications.
@@ -111,14 +116,14 @@ func zcodeTaskNotificationElement(body, name string) (string, bool) {
 // The notification can arrive on either side of the subagent's final lifecycle
 // event: an idle parent starts the notification turn first, and a busy parent
 // starts it after the subagent ended. The task ID resolves an active spawn and
-// an ended one alike. The report uses the identity of the final report, so a
-// replayed notification writes it once.
+// an ended one alike. A later run can already own the row, so
+// use the native notification turn and block for both copies. The row
+// determines the destination only.
 //
 // The parent reads the notification in a turn of its own, so the report goes to
-// the subagent's tab and to the parent transcript. zcodeSubagentReport states
-// the label of each copy.
-func (a *Agent) persistZCodeNotifiedSubagentReports(input string) {
-	for _, notice := range parseZCodeTaskNotifications(input) {
+// the subagent's tab and to the parent transcript. Only the parent shows the title.
+func (a *Agent) persistZCodeNotifiedSubagentReports(sessionID, turnID, input string) {
+	for index, notice := range parseZCodeTaskNotifications(input) {
 		if notice.status != zcodeTaskNotificationCompleted || strings.TrimSpace(notice.result) == "" {
 			continue
 		}
@@ -130,12 +135,17 @@ func (a *Agent) persistZCodeNotifiedSubagentReports(input string) {
 		if registryKey == "" {
 			registryKey = spanID
 		}
-		report := zcodeSubagentReport{
-			registryKey: registryKey,
-			reportID:    zcodeFinalReportID(spanID),
-			text:        notice.result,
+		write := agent.SubagentReportWrite{
+			ReportID: fmt.Sprintf("zcode-notice:%q:%q:%d", sessionID, turnID, index),
+			Report:   agent.SubagentReport{Text: notice.result},
 		}
-		report.persistInChild(a.sink)
-		report.persistInParent(a.sink, identity.title)
+		childID, _, found, err := a.sink.LookupBackgroundTask(registryKey)
+		if err != nil {
+			slog.Warn("zcode could not find the child for a report", "row_key", registryKey, "error", err)
+		} else if found && childID != "" {
+			providerkit.PersistSubagentReport(a.sink.ChildSink(childID), write)
+		}
+		write.Report.Label = identity.title
+		providerkit.PersistSubagentReport(a.sink, write)
 	}
 }

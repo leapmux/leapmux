@@ -320,26 +320,35 @@ func (a *Agent) approveWaitingCommands() {
 
 func (a *Agent) approveInBackground(key string) {
 	a.work.Run("approve:"+key, func() {
+		// Serialize with local mode changes. Another client can also disable YOLO.
+		a.opMu.Lock()
+		mode, readErr := a.readConfig(a.ctx, configKeyYolo)
 		a.mu.Lock()
 		control := a.controls[key]
-		if control == nil || control.answering {
+		if control == nil || !control.approval || control.answering || a.stopped {
 			a.mu.Unlock()
+			a.opMu.Unlock()
 			return
 		}
-		control.answering = true
+		approve := a.settings.yolo && readErr == nil && mode == "1"
+		control.answering = approve
 		a.mu.Unlock()
-		once := contracts.HermesApprovalChoiceOnce
-		if err := a.deliverAnswer(control, controlAnswer{Choice: &once}); err != nil {
+		if approve {
+			once := contracts.HermesApprovalChoiceOnce
+			err := a.deliverAnswer(control, controlAnswer{Choice: &once})
+			if err == nil {
+				a.opMu.Unlock()
+				a.withdrawControl(key)
+				return
+			}
 			slog.Warn("hermes did not take an automatic approval", "agent_id", a.agentID, "error", err)
 			a.mu.Lock()
 			control.answering = false
 			a.mu.Unlock()
-			// Hermes can still wait, so the user must see the request.
-			a.dispatchMu.Lock()
-			a.showControl(key, control)
-			a.dispatchMu.Unlock()
-			return
 		}
-		a.withdrawControl(key)
+		a.opMu.Unlock()
+		a.dispatchMu.Lock()
+		a.showControl(key, control)
+		a.dispatchMu.Unlock()
 	})
 }

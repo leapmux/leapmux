@@ -36,6 +36,44 @@ func (r *rig) childSink(key string) *agenttest.Sink {
 	return r.sink.Child(row.ChildAgentID)
 }
 
+func TestChildReportSurvivesFinalReadFailure(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.childMessages()
+	r.emit("subagent.start", "a1", child("child-1", "Look.", nil))
+	r.settle()
+	r.gateway.refuse(methodSessionResume, "busy")
+	r.emit("subagent.complete", "a1", child("child-1", "Look.", object{"status": "completed"}))
+	r.settle()
+	sink := r.childSink("child-1")
+	assert.Empty(t, turnEnds(sink.Messages()))
+	r.childMessages(object{"row_id": 2, "role": "assistant", "content": "Final."})
+	r.advance(childPollInterval)
+	r.settle()
+	assert.Equal(t, []string{"Final."}, texts(sink.Messages()))
+	assert.Len(t, turnEnds(sink.Messages()), 1)
+}
+
+func TestMissingChildAfterSnapshotRecovery(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.childMessages()
+	r.emit("subagent.start", "a1", child("child-1", "Look.", nil))
+	r.settle()
+	r.gateway.reply(methodSessionEvents, object{"snapshot_required": true})
+	r.gateway.handle(methodSessionResume, func(params object) any {
+		if params["session_id"] == "child-1" {
+			return snapshotWith(object{"session_id": "child-1", "messages": []any{object{"row_id": 2, "role": "assistant", "content": "Final."}}})
+		}
+		return testSnapshot()
+	})
+	r.reconnect()
+	sink := r.childSink("child-1")
+	assert.Equal(t, []string{"Final."}, texts(sink.Messages()))
+	assert.Len(t, turnEnds(sink.Messages()), 1)
+	assert.False(t, r.agent.ActiveChildTurnState("child-1").Active)
+}
+
 func TestADelegatedChild(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -190,6 +228,16 @@ func TestAMessageToAChild(t *testing.T) {
 	assert.Equal(t, agent.SteerResolution{InputID: "i2", AttemptID: "t2", Outcome: agent.SteerOutcomeDropped}, sink.SteerResolutions()[1])
 	require.ErrorIs(t, agenttest.SteerChildRequest(r.agent, "child-1", agent.SteerRequest{InputID: "i3", Content: "Late."}), errChildEnded)
 	require.ErrorIs(t, agenttest.SendChildInput(r.agent, "child-1", agent.ChildInput{Content: "Late."}), errChildEnded)
+}
+
+func TestChildSteerMatchesWholeMessagesOnce(t *testing.T) {
+	t.Parallel()
+	a := &Agent{}
+	child := &childRun{steers: []sentSteer{{text: "Go."}, {text: "Go."}, {text: "Next."}}}
+	assert.Empty(t, a.takeChildSteers(child, "Do not say Go."))
+	assert.Len(t, a.takeChildSteers(child, "Go."), 1)
+	assert.Len(t, a.takeChildSteers(child, "Go.\n\nNext."), 2)
+	assert.Empty(t, child.steers)
 }
 
 func TestAMessageThatAChildDoesNotTake(t *testing.T) {

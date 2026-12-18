@@ -43,6 +43,7 @@ type childRun struct {
 	spawnID    string
 	groupKey   string
 	groupLabel string
+	owned      bool
 	running    bool
 	turnActive bool
 	steers     []sentSteer
@@ -82,6 +83,11 @@ func (a *Agent) applySubagent(event gatewayEvent) {
 	child := a.ensureChild(report)
 	if child == nil {
 		return
+	}
+	if event.Type == eventSubagentStart {
+		a.mu.Lock()
+		child.owned = a.turn != nil && !a.turn.foreign && event.AdmissionID == a.turn.admissionID
+		a.mu.Unlock()
 	}
 	if event.Type == contracts.HermesEventSubagentComplete {
 		end := &childEnd{event: event, status: childStatus(report.Status)}
@@ -189,21 +195,23 @@ func (a *Agent) bindSpawn(callID string, result json.RawMessage) {
 	if decodeResult(result, &answer) != nil {
 		return
 	}
-	for _, subagentID := range answer.SubagentIDs {
-		a.mu.Lock()
-		var child *childRun
-		for _, candidate := range a.children {
-			if candidate.subagentID == subagentID && candidate.spawnID == "" {
-				child = candidate
-			}
+	a.mu.Lock()
+	byID := make(map[string]*childRun, len(a.children))
+	for _, child := range a.children {
+		if child.spawnID == "" && child.subagentID != "" {
+			byID[child.subagentID] = child
 		}
-		if child != nil {
+	}
+	var linked []*childRun
+	for _, id := range answer.SubagentIDs {
+		if child := byID[id]; child != nil {
 			child.spawnID = callID
+			linked = append(linked, child)
+			delete(byID, id)
 		}
-		a.mu.Unlock()
-		if child == nil {
-			continue
-		}
+	}
+	a.mu.Unlock()
+	for _, child := range linked {
 		if _, err := a.sink.EnsureChildAgent(agent.ChildAgentSpec{
 			RegistryRole: bgtask.RoleChildTask, SpawnSpanID: callID, ProviderChildKey: child.sessionID, Title: child.goal,
 		}); err != nil {
@@ -274,7 +282,7 @@ func (a *Agent) refreshChild(child *childRun) {
 	if err != nil {
 		slog.Warn("hermes could not read the messages of a subagent", "agent_id", a.agentID, "child", child.sessionID, "error", err)
 	}
-	if end != nil {
+	if end != nil && err == nil {
 		a.finishChild(child, *end)
 		return
 	}
@@ -302,7 +310,11 @@ func (a *Agent) finishChild(child *childRun, end childEnd) {
 	completion := providerkit.ChildCompletion(end.status)
 	child.transcript.closeTools(child, completion)
 	metadata, err := json.Marshal(map[string]int64{contracts.MessageMetadataFieldDurationMs: end.duration.Milliseconds()})
-	content := agent.MessageContent{Original: end.event.Raw, AgentSessionID: child.sessionID, Completion: completion, IdempotencyKey: "end"}
+	content := agent.TurnEndWithoutFrame(completion)
+	if len(end.event.Raw) > 0 {
+		content = agent.MessageContent{Original: end.event.Raw, Completion: completion}
+	}
+	content.AgentSessionID, content.IdempotencyKey = child.sessionID, "end"
 	if err == nil {
 		content.Metadata = metadata
 	}
@@ -347,6 +359,14 @@ func (a *Agent) endChildren(status bgtask.Status) {
 
 // recoverChildren finds the children that run while the agent attaches.
 func (a *Agent) recoverChildren() {
+	a.mu.Lock()
+	tracked := make(map[string]*childRun)
+	for id, child := range a.children {
+		if child.running && child.end == nil {
+			tracked[id] = child
+		}
+	}
+	a.mu.Unlock()
 	var list struct {
 		Subagents []struct {
 			SubagentID     string `json:"subagent_id"`
@@ -362,6 +382,7 @@ func (a *Agent) recoverChildren() {
 	batch := map[string]int{}
 	for _, entry := range list.Subagents {
 		batch[entry.DelegationID]++
+		delete(tracked, entry.ChildSessionID)
 	}
 	for _, entry := range list.Subagents {
 		if entry.ChildSessionID == "" {
@@ -374,6 +395,18 @@ func (a *Agent) recoverChildren() {
 		})
 		a.dispatchMu.Unlock()
 		if child != nil {
+			a.readChild(child)
+		}
+	}
+	// Only a complete list can establish that a previously running child
+	// disappeared during the gap. Its outcome still needs a native event.
+	if list.Subagents != nil {
+		for _, child := range tracked {
+			a.mu.Lock()
+			if child.running && child.end == nil {
+				child.end = &childEnd{status: bgtask.StatusEndedWithUnknownOutcome}
+			}
+			a.mu.Unlock()
 			a.readChild(child)
 		}
 	}
@@ -457,16 +490,39 @@ func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (ag
 func (a *Agent) takeChildSteers(child *childRun, text string) []sentSteer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	var taken, kept []sentSteer
-	for _, steer := range child.steers {
-		if strings.Contains(text, strings.TrimSpace(steer.text)) {
-			taken = append(taken, steer)
-		} else {
-			kept = append(kept, steer)
-		}
-	}
+	taken, kept := matchSteers(child.steers, text)
 	child.steers = kept
 	return taken
+}
+
+// matchSteers consumes each instruction at most once. Hermes can combine
+// consecutive instructions into one row. A partial match can also be text
+// from another client, so require the whole row to match.
+func matchSteers(pending []sentSteer, text string) (taken, kept []sentSteer) {
+	text = strings.TrimSpace(text)
+	for i, first := range pending {
+		if strings.TrimSpace(first.text) == text && text != "" {
+			return pending[i : i+1], slices.Delete(slices.Clone(pending), i, i+1)
+		}
+	}
+	for i := range pending {
+		rest := text
+		for j := i; j < len(pending); j++ {
+			candidate := strings.TrimSpace(pending[j].text)
+			if candidate == "" {
+				break
+			}
+			if rest == candidate {
+				return pending[i : j+1], slices.Delete(slices.Clone(pending), i, j+1)
+			}
+			suffix, ok := strings.CutPrefix(rest, candidate+"\n")
+			if !ok {
+				break
+			}
+			rest = strings.TrimSpace(suffix)
+		}
+	}
+	return nil, pending
 }
 
 func (a *Agent) resolveChildSteer(child *childRun, steer sentSteer, outcome agent.SteerOutcome) {

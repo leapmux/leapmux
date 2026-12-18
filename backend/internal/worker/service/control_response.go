@@ -221,10 +221,9 @@ type workerAnswer struct {
 	observedRequest *controlResponseRequestMetadata
 	// nativeContent retains the submitted bytes for the record. Delivery uses content.
 	nativeContent []byte
-	// redactedContent is content without the secrets of the user, or nil for an
-	// answer that holds none. The Worker stores it in place of content, and decision
-	// and followUp hold no secret either. See redactWorkerAnswer.
-	redactedContent []byte
+	// Only delivery uses the live answer to a secret prompt. The record always
+	// uses content, which redactWorkerAnswer builds from the redacted decision.
+	secretDelivery []byte
 	// originClientID identifies the submitting client for active-in-RAM PENDING tracking.
 	originClientID string
 }
@@ -245,17 +244,17 @@ func redactWorkerAnswer(plugin agent.Provider, meta controlResponseRequestMetada
 	if err != nil {
 		return fmt.Errorf("build the answer without its secret: %w", err)
 	}
-	if redacted.FollowUp != answer.FollowUp || !proto.Equal(redacted.PlanApproval, answer.PlanApproval) {
+	if len(redacted.Content) == 0 || redacted.FollowUp != answer.FollowUp || !proto.Equal(redacted.PlanApproval, answer.PlanApproval) {
 		return errSecretOutsideTheAnswer
 	}
-	chosen.redactedContent = redacted.Content
+	chosen.secretDelivery = answer.Content
+	chosen.content = redacted.Content
 	chosen.decision = deliveredControlDecision(plugin, meta, input, redacted)
 	return nil
 }
 
-// errSecretOutsideTheAnswer refuses an answer whose secret would travel in a message
-// to the agent. The input queue stores each message.
-var errSecretOutsideTheAnswer = errors.New("LeapMux cannot send this secret, because the agent takes it only as a message, which LeapMux stores")
+// errSecretOutsideTheAnswer refuses an answer that cannot be stored safely.
+var errSecretOutsideTheAnswer = errors.New("LeapMux cannot send this secret without storing it")
 
 // encodeControlDecision is the form in which the answer row stores decision:
 // the protobuf binary form, or nil for no decision, which the row stores as
@@ -342,14 +341,15 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		submitted = chosen.nativeContent
 	}
 	resolved := plan.resolution.Content
-	if chosen.redactedContent != nil {
-		// Only delivery reads plan.resolution.Content from here on. The row below and
-		// everything that later reads it hold the redacted answer.
-		record := resolveControlResponsePlan(plugin, meta, chosen.redactedContent, chosen.planApproval).resolution
-		if record.FollowUp != plan.resolution.FollowUp {
+	if chosen.secretDelivery != nil {
+		live := resolveControlResponsePlan(plugin, meta, chosen.secretDelivery, chosen.planApproval).resolution
+		if live.FollowUp != plan.resolution.FollowUp || chosen.nativeContent != nil {
 			return errSecretOutsideTheAnswer
 		}
-		submitted, resolved = chosen.redactedContent, record.Content
+		if live.Withhold {
+			return live.Refusal()
+		}
+		plan.resolution.Content = live.Content
 	}
 	if followUp != (agent.ControlFollowUp{}) {
 		if plan.resolution.FollowUp != (agent.ControlFollowUp{}) {

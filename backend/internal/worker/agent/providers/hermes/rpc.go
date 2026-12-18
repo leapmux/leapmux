@@ -112,8 +112,9 @@ const (
 	// gatewayWriteTimeout limits one frame that the Worker writes. An attached
 	// file travels in one frame.
 	gatewayWriteTimeout = 30 * time.Second
-	// gatewayQueueDepth caps the frames that wait for the handler.
-	gatewayQueueDepth = 4096
+	// Leave room for control replies when the handler is waiting on a request.
+	// Exceeding this budget disconnects the stream so replay can catch up.
+	gatewayQueueBytes = gatewayReadLimit
 	// gatewayPingInterval is the time between two keep-alive requests.
 	gatewayPingInterval = 30 * time.Second
 	// The wait before a reconnect starts at gatewayFirstBackoff, doubles after each
@@ -124,14 +125,14 @@ const (
 	gatewayReconnectLimit = 3 * time.Minute
 )
 
-// gatewayHooks is what the agent does with a connection. Each hook but failed
-// runs on the handler goroutine, in the order of the frames.
+// The handler dispatches events and requests in frame order. The reader
+// and reconnect goroutine report connection state separately.
 type gatewayHooks struct {
 	event   func(gatewayEvent)
 	request func(gatewayRequest)
 	// resumed runs after a reconnect, before the agent's own requests continue. It
-	// uses callNow. See gatewayClient.resume for its error.
-	resumed func(ctx context.Context) error
+	// uses the socket that completed the handshake.
+	resumed func(ctx context.Context, conn *websocket.Conn) error
 	// failed reports that the client gave up.
 	failed func(error)
 }
@@ -145,8 +146,10 @@ type gatewayClient struct {
 	agentID string
 	timeout time.Duration
 
-	queue   chan func()
-	workers sync.WaitGroup
+	wake        chan struct{}
+	queue       []gatewayWork
+	queuedBytes int
+	workers     sync.WaitGroup
 
 	mu     sync.Mutex
 	ctx    context.Context
@@ -174,7 +177,7 @@ type pendingCall struct {
 func newGatewayClient(agentID string, dial func(context.Context) (*websocket.Conn, attachment, error), hooks gatewayHooks, clock quartz.Clock, timeout time.Duration) *gatewayClient {
 	return &gatewayClient{
 		dial: dial, hooks: hooks, clock: clock, agentID: agentID, timeout: timeout,
-		queue: make(chan func(), gatewayQueueDepth), ready: make(chan struct{}), pending: map[int64]*pendingCall{},
+		wake: make(chan struct{}, 1), ready: make(chan struct{}), pending: map[int64]*pendingCall{},
 	}
 }
 
@@ -227,7 +230,7 @@ func (c *gatewayClient) start(parent, startup context.Context) error {
 	c.workers.Add(2)
 	go func() { defer c.workers.Done(); c.runHandler(ctx) }()
 	go func() { defer c.workers.Done(); c.runReader(ctx, conn) }()
-	if err := c.handshake(startup); err != nil {
+	if err := c.handshake(startup, conn); err != nil {
 		c.close()
 		return err
 	}
@@ -270,8 +273,8 @@ func isClosed(ch <-chan struct{}) bool {
 // handshake declares what the Worker can answer, and checks that the gateway
 // accepts the session source. Without the declaration the gateway fails a sudo
 // password, a secret and a batch of questions at once.
-func (c *gatewayClient) handshake(ctx context.Context) error {
-	if err := c.callNow(ctx, methodCapabilities, map[string]any{"server_requests": true}, nil); err != nil {
+func (c *gatewayClient) handshake(ctx context.Context, conn *websocket.Conn) error {
+	if err := c.callNowObserved(ctx, conn, methodCapabilities, map[string]any{"server_requests": true}, nil, nil); err != nil {
 		return err
 	}
 	var described struct {
@@ -279,7 +282,7 @@ func (c *gatewayClient) handshake(ctx context.Context) error {
 			Sources []string `json:"sources"`
 		} `json:"session_create"`
 	}
-	if err := c.callNow(ctx, methodDescribe, map[string]any{}, &described); err != nil {
+	if err := c.callNowObserved(ctx, conn, methodDescribe, map[string]any{}, &described, nil); err != nil {
 		return err
 	}
 	for _, source := range described.SessionCreate.Sources {
@@ -342,7 +345,7 @@ func (c *gatewayClient) callObserved(ctx context.Context, method string, params,
 	defer cancel()
 	for {
 		c.mu.Lock()
-		ready, closed, failure := c.ready, c.closed, c.failure
+		ready, closed, failure, conn := c.ready, c.closed, c.failure, c.conn
 		c.mu.Unlock()
 		if failure != nil {
 			return failure
@@ -351,7 +354,7 @@ func (c *gatewayClient) callObserved(ctx context.Context, method string, params,
 			return errGatewayClosed
 		}
 		if isClosed(ready) {
-			return c.exchange(ctx, method, params, out, observe)
+			return c.exchange(ctx, conn, method, params, out, observe)
 		}
 		select {
 		case <-ready:
@@ -363,15 +366,11 @@ func (c *gatewayClient) callObserved(ctx context.Context, method string, params,
 	}
 }
 
-// callNow is call for the requests that make a new connection ready.
-func (c *gatewayClient) callNow(ctx context.Context, method string, params, out any) error {
-	return c.callNowObserved(ctx, method, params, out, nil)
-}
-
-func (c *gatewayClient) callNowObserved(ctx context.Context, method string, params, out any, observe func(json.RawMessage)) error {
+// callNowObserved sends a request on the connection being initialized.
+func (c *gatewayClient) callNowObserved(ctx context.Context, conn *websocket.Conn, method string, params, out any, observe func(json.RawMessage)) error {
 	ctx, cancel := c.withTimeout(ctx)
 	defer cancel()
-	return c.exchange(ctx, method, params, out, observe)
+	return c.exchange(ctx, conn, method, params, out, observe)
 }
 
 func (c *gatewayClient) done() <-chan struct{} {
@@ -391,7 +390,7 @@ func (c *gatewayClient) withTimeout(ctx context.Context) (context.Context, conte
 	return context.WithTimeout(ctx, c.timeout)
 }
 
-func (c *gatewayClient) exchange(ctx context.Context, method string, params, out any, observe func(json.RawMessage)) error {
+func (c *gatewayClient) exchange(ctx context.Context, conn *websocket.Conn, method string, params, out any, observe func(json.RawMessage)) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("%s: %w", method, err)
 	}
@@ -400,12 +399,16 @@ func (c *gatewayClient) exchange(ctx context.Context, method string, params, out
 		c.mu.Unlock()
 		return errGatewayClosed
 	}
+	if conn == nil || c.conn != conn {
+		c.mu.Unlock()
+		return errGatewayLost
+	}
 	c.nextID++
 	id := c.nextID
 	call := &pendingCall{done: make(chan gatewayFrame, 1), observe: observe}
 	c.pending[id] = call
 	c.mu.Unlock()
-	if err := c.write(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
+	if err := c.writeTo(conn, map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
 		c.forget(id)
 		return fmt.Errorf("%s: %w", method, err)
 	}
@@ -453,12 +456,19 @@ func (c *gatewayClient) refuse(id json.RawMessage) error {
 // from the caller's: coder/websocket closes the whole connection when the
 // context of a write ends, and the connection carries the agent's session.
 func (c *gatewayClient) write(frame any) error {
+	c.mu.Lock()
+	conn := c.conn
+	c.mu.Unlock()
+	return c.writeTo(conn, frame)
+}
+
+func (c *gatewayClient) writeTo(conn *websocket.Conn, frame any) error {
 	data, err := json.Marshal(frame)
 	if err != nil {
 		return fmt.Errorf("encode a Hermes gateway frame: %w", err)
 	}
 	c.mu.Lock()
-	conn, closed, clientCtx := c.conn, c.closed, c.ctx
+	closed, clientCtx := c.closed, c.ctx
 	c.mu.Unlock()
 	if closed {
 		return errGatewayClosed
@@ -474,15 +484,28 @@ func (c *gatewayClient) write(frame any) error {
 	return nil
 }
 
-// enqueue hands work to the handler goroutine, behind every frame that arrived
-// before it. It reports false when the client closed.
-func (c *gatewayClient) enqueue(work func()) bool {
-	select {
-	case c.queue <- work:
-		return true
-	case <-c.done():
+type gatewayWork struct {
+	run   func()
+	bytes int
+}
+
+// enqueue never waits for the handler. The handler can be waiting for an
+// RPC response that only the reader can deliver.
+func (c *gatewayClient) enqueue(work func()) bool { return c.queueFrame(0, work) }
+
+func (c *gatewayClient) queueFrame(size int, work func()) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.queuedBytes+size > gatewayQueueBytes {
 		return false
 	}
+	c.queue = append(c.queue, gatewayWork{work, size})
+	c.queuedBytes += size
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+	return true
 }
 
 func (c *gatewayClient) runHandler(ctx context.Context) {
@@ -490,13 +513,20 @@ func (c *gatewayClient) runHandler(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case work := <-c.queue:
-			// A select picks at random among the ready cases. A closed client
-			// handles nothing.
-			if ctx.Err() != nil {
-				return
+		case <-c.wake:
+		}
+		for ctx.Err() == nil {
+			c.mu.Lock()
+			if len(c.queue) == 0 {
+				c.mu.Unlock()
+				break
 			}
-			work()
+			work := c.queue[0]
+			c.queue[0] = gatewayWork{}
+			c.queue = c.queue[1:]
+			c.queuedBytes -= work.bytes
+			c.mu.Unlock()
+			work.run()
 		}
 	}
 }
@@ -511,7 +541,16 @@ func (c *gatewayClient) runKeepAlive(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := c.call(ctx, methodPing, map[string]any{}, nil); err != nil && ctx.Err() == nil {
+			c.mu.Lock()
+			conn, ready := c.conn, isClosed(c.ready)
+			c.mu.Unlock()
+			if conn == nil || !ready {
+				continue
+			}
+			if err := c.callNowObserved(ctx, conn, methodPing, map[string]any{}, nil, nil); err != nil && ctx.Err() == nil {
+				if errors.Is(err, context.DeadlineExceeded) {
+					_ = conn.CloseNow()
+				}
 				slog.Debug("hermes gateway keep-alive failed", "agent_id", c.agentID, "error", err)
 			}
 		}
@@ -631,9 +670,9 @@ func (c *gatewayClient) resume(ctx context.Context, conn *websocket.Conn) {
 	c.workers.Add(1)
 	go func() {
 		defer c.workers.Done()
-		err := c.handshake(ctx)
+		err := c.handshake(ctx, conn)
 		if err == nil && c.hooks.resumed != nil {
-			err = c.hooks.resumed(ctx)
+			err = c.hooks.resumed(ctx, conn)
 		}
 		if err == nil {
 			c.markReady(conn)
@@ -670,13 +709,13 @@ func (c *gatewayClient) readFrames(ctx context.Context, conn *websocket.Conn) er
 				slog.Warn("hermes gateway sent an event that cannot be read", "agent_id", c.agentID)
 				continue
 			}
-			if !c.enqueue(func() { c.hooks.event(event) }) {
-				return ctx.Err()
+			if !c.queueFrame(len(data), func() { c.hooks.event(event) }) {
+				return errors.New("the Hermes event queue is full or closed")
 			}
 		case len(frame.ID) > 0:
 			request := gatewayRequest{ID: frame.ID, Method: frame.Method, Params: frame.Params}
-			if !c.enqueue(func() { c.hooks.request(request) }) {
-				return ctx.Err()
+			if !c.queueFrame(len(data), func() { c.hooks.request(request) }) {
+				return errors.New("the Hermes request queue is full or closed")
 			}
 		default:
 			slog.Debug("hermes gateway sent an unknown notification", "agent_id", c.agentID, "method", frame.Method)

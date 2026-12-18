@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -115,34 +117,32 @@ var devinOutputFilePattern = regexp.MustCompile(`^Output from command in shell [
 // session hold megabytes, and a read of all of them for each call would delay the row.
 const devinStoreRecentMessages = 256
 
-// devinStoredResultsSQL selects the results among the newest messages of one session, the newest result first.
+// Interim polls examine recent messages. The final pass uses LIMIT -1
+// because a delayed tool result may have left that window.
 const devinStoredResultsSQL = `
 SELECT json_extract(chat_message, '$.tool_call_id'),
        COALESCE(json_extract(chat_message, '$.content'), ''),
        COALESCE(json_extract(chat_message, '$.images'), '[]')
 FROM (SELECT row_id, chat_message FROM message_nodes WHERE session_id = ? ORDER BY row_id DESC LIMIT ?)
 WHERE json_valid(chat_message) AND json_extract(chat_message, '$.role') = 'tool'
+  AND json_extract(chat_message, '$.tool_call_id') IN (SELECT value FROM json_each(?))
 ORDER BY row_id DESC`
 
 // storeReader reads the session store for one agent.
 type storeReader struct {
 	// path is the path of the database, or "" when it is unknown.
-	path string
+	path func() string
 	// sessionID returns the session of the main agent. The store keeps the messages of a subagent in that session.
 	sessionID func() string
 	exits     *terminalExits
 }
 
-func (a *Agent) storeReader() storeReader {
-	return storeReader{path: devinStorePath(agent.StoredSessionQuery{HomeDir: a.homeDir}), sessionID: a.CurrentSessionID, exits: &a.exits}
-}
-
 // readResults returns the stored result of each wanted call. A call whose result is not stored yet is absent.
-func (r storeReader) readResults(ctx context.Context, sessionID string, wanted map[string]bool) (results map[string]devinStoredResult, err error) {
+func (r storeReader) readResults(ctx context.Context, sessionID string, wanted map[string]bool, final bool) (results map[string]devinStoredResult, err error) {
 	if len(wanted) == 0 || sessionID == "" {
 		return nil, nil
 	}
-	db, err := sessionstore.OpenDB(ctx, r.path)
+	db, err := sessionstore.OpenDB(ctx, r.path())
 	if errors.Is(err, sessionstore.ErrAbsent) {
 		return nil, nil
 	}
@@ -150,7 +150,15 @@ func (r storeReader) readResults(ctx context.Context, sessionID string, wanted m
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	rows, err := db.QueryContext(ctx, devinStoredResultsSQL, sessionID, devinStoreRecentMessages)
+	ids, err := json.Marshal(slices.Collect(maps.Keys(wanted)))
+	if err != nil {
+		return nil, err
+	}
+	limit := devinStoreRecentMessages
+	if final {
+		limit = -1
+	}
+	rows, err := db.QueryContext(ctx, devinStoredResultsSQL, sessionID, limit, string(ids))
 	if err != nil {
 		return nil, fmt.Errorf("query the stored results of Devin: %w", err)
 	}

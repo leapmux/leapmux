@@ -43,7 +43,7 @@ func TestACPReopenSessionClosesAndResumesTheSameSession(t *testing.T) {
 	a.permissionMode = "agent"
 	a.refreshFromSession = a.applySessionRefresh
 
-	require.NoError(t, a.ReopenSession())
+	require.NoError(t, a.ReopenSession("session-1"))
 	syncTestPeer(t, a)
 
 	lines := requests()
@@ -71,7 +71,7 @@ func TestACPReopenSessionRefusesASessionThatWorks(t *testing.T) {
 			a, _, requests := newReopeningTestAgent(t, nil)
 			busy(a)
 
-			require.ErrorIs(t, a.ReopenSession(), ErrSessionBusy)
+			require.ErrorIs(t, a.ReopenSession("session-1"), ErrSessionBusy)
 			syncTestPeer(t, a)
 			assert.Empty(t, sessionIDsOf(requests(), MethodSessionClose))
 		})
@@ -83,7 +83,7 @@ func TestACPReopenSessionNeedsTheCloseOfTheAgent(t *testing.T) {
 	a, _, requests := newReopeningTestAgent(t, nil)
 	a.SetClosesSessionsForTest(false)
 
-	require.Error(t, a.ReopenSession())
+	require.Error(t, a.ReopenSession("session-1"))
 	syncTestPeer(t, a)
 	assert.Empty(t, sessionIDsOf(requests(), MethodSessionClose))
 }
@@ -98,7 +98,7 @@ func TestACPReopenSessionStopsAtAFailedClose(t *testing.T) {
 		return agenttest.RPCReply{}
 	})
 
-	err := a.ReopenSession()
+	err := a.ReopenSession("session-1")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "close the session")
 	assert.NotErrorIs(t, err, ErrSessionNotResumed, "the session stays open")
@@ -119,9 +119,23 @@ func TestACPReopenSessionReportsAResumeThatLeftTheSessionClosed(t *testing.T) {
 		return agenttest.RPCReply{}
 	})
 
-	err := a.ReopenSession()
+	err := a.ReopenSession("session-1")
 	require.ErrorIs(t, err, ErrSessionNotResumed)
 	assert.Contains(t, err.Error(), "refused")
+	receipt, err := a.SendInput("Do not lose this.", nil)
+	assert.ErrorIs(t, err, ErrSessionNotResumed)
+	assert.Empty(t, receipt)
+}
+
+func TestACPReopenOwnsSessionUpdatesDuringRefresh(t *testing.T) {
+	t.Parallel()
+	a, _, _ := newReopeningTestAgent(t, nil)
+	a.refreshFromSession = func(json.RawMessage) {
+		a.childDispatch.mu.Lock()
+		defer a.childDispatch.mu.Unlock()
+		assert.NotNil(t, a.childDispatch.paused, "a concurrent clear must wait until refresh and replay finish")
+	}
+	require.NoError(t, a.ReopenSession("session-1"))
 }
 
 // A stopping agent reopens nothing. A request that fails because the agent
@@ -134,7 +148,7 @@ func TestACPReopenSessionReportsAStop(t *testing.T) {
 		a, _, requests := newReopeningTestAgent(t, nil)
 		a.SetStoppedForTest(true)
 
-		require.ErrorIs(t, a.ReopenSession(), ErrAgentStopped)
+		require.ErrorIs(t, a.ReopenSession("session-1"), ErrAgentStopped)
 		syncTestPeer(t, a)
 		assert.Empty(t, sessionIDsOf(requests(), MethodSessionClose))
 	})
@@ -150,7 +164,7 @@ func TestACPReopenSessionReportsAStop(t *testing.T) {
 				return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32603,"message":"the process exits"}`)}
 			})
 
-			err := a.ReopenSession()
+			err := a.ReopenSession("session-1")
 			require.ErrorIs(t, err, ErrAgentStopped)
 			assert.NotErrorIs(t, err, ErrSessionNotResumed)
 			assert.Contains(t, err.Error(), "the process exits")

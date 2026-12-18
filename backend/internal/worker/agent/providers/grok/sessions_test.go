@@ -101,6 +101,8 @@ func TestGrokCapsTheSessionList(t *testing.T) {
 	}, 2)
 
 	require.Len(t, got, 2)
+	assert.Equal(t, "c", got[0].Handle)
+	assert.Equal(t, "b", got[1].Handle)
 }
 
 // A Grok that is not installed lists nothing, as an absent store does.

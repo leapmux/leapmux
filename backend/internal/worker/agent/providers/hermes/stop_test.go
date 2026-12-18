@@ -53,8 +53,10 @@ func TestInterruptDuringASubmission(t *testing.T) {
 	<-started
 	require.NoError(t, r.agent.Interrupt(agent.StopContext{}))
 	assert.Empty(t, r.gateway.called(methodPromptCancel), "the prompt has no admission yet")
+	r.emit("message.start", "late", object{"turn_id": "turn-1"})
 	close(finish)
 	require.NoError(t, testutil.Receive(t, done, "the result of the submission"))
+	require.Len(t, r.gateway.called(methodPromptCancel), 1)
 	assert.Equal(t, "late", r.gateway.called(methodPromptCancel)[0]["admission_id"])
 	r.finish("late", "cancelled", nil)
 	assert.False(t, r.agent.PublishTurnActive().Active)
@@ -112,6 +114,42 @@ func TestStopLeavesTheTurnOfAnotherClientAlone(t *testing.T) {
 	assert.Equal(t, []string{methodSessionDetach}, r.gateway.order(methodSessionInterrupt, methodSubagentStop, methodProcessStop, methodSessionDetach))
 }
 
+func TestStopPreservesForeignBackgroundWorkAfterTurn(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.childMessages()
+	r.gateway.reply(methodProcessList, object{"processes": []any{process("proc-1", "running", nil)}})
+	r.emit("session.info", "", object{"pending": []any{object{"admission_id": "foreign", "input_id": "elsewhere", "text": "Theirs."}}})
+	r.emit("message.start", "foreign", object{"turn_id": "other"})
+	r.startProcess("foreign")
+	r.emit("subagent.start", "foreign", child("child-1", "Inspect.", nil))
+	r.settle()
+	r.finish("foreign", "completed", nil)
+	r.agent.Stop()
+	assert.Equal(t, []string{methodSessionDetach}, r.gateway.order(methodSubagentStop, methodProcessStop, methodSessionDetach))
+}
+
+func TestStopCancelsQueuedPromptAndRefusesNewWork(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	receipt, err := r.submit("Queued.")
+	require.NoError(t, err)
+	entered, release := make(chan struct{}), make(chan struct{})
+	r.gateway.handle(methodSessionDetach, func(object) any {
+		close(entered)
+		<-release
+		return object{}
+	})
+	done := make(chan struct{})
+	go func() { r.agent.Stop(); close(done) }()
+	<-entered
+	assert.True(t, r.agent.IsStopped())
+	close(release)
+	<-done
+	require.Len(t, r.gateway.called(methodPromptCancel), 1)
+	assert.Equal(t, receipt.TurnID, r.gateway.called(methodPromptCancel)[0]["admission_id"])
+}
+
 func TestStopGoesOnWhenTheGatewayRefuses(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -127,7 +165,7 @@ func TestStopGoesOnWhenTheGatewayRefuses(t *testing.T) {
 func TestStopDoesNotWaitForAGatewayThatDoesNotAnswer(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	r.gateway.reply(methodProcessStop, noReply{})
+	r.gateway.reply(methodSessionDetach, noReply{})
 	started := time.Now()
 	r.agent.Stop()
 	assert.Less(t, time.Since(started), 3*stopTimeout)

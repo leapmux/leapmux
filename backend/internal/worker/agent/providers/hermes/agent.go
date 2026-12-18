@@ -75,6 +75,7 @@ type Agent struct {
 	// processes holds the registry keys of the background commands that run.
 	// processPolling is true while processPoll waits for the next read.
 	processes      map[string]struct{}
+	ownedProcesses map[string]bool
 	processPoll    *quartz.Timer
 	processPolling bool
 	goal           nativeGoal
@@ -114,6 +115,7 @@ type runningTurn struct {
 
 // submission is one prompt that this agent sent.
 type submission struct {
+	settled     chan struct{}
 	id          string
 	admissionID string
 	// started states that Hermes began the turn. The turn then holds the input
@@ -136,12 +138,13 @@ func newAgent(opts agent.Options, sink agent.ProviderServices, cli hermesCLI, cl
 	a := &Agent{
 		agentID: opts.AgentID, workingDir: opts.WorkingDir, clock: clock, cli: cli,
 		ctx: ctx, cancel: cancel, done: make(chan struct{}),
-		submissions: map[string]*submission{},
-		prompts:     providerkit.NewCappedMap[string, pendingAdmission](maxKnownPrompts),
-		finished:    providerkit.NewCappedMap[string, struct{}](maxFinishedAdmissions),
-		controls:    map[string]*pendingControl{},
-		children:    map[string]*childRun{},
-		processes:   map[string]struct{}{},
+		submissions:    map[string]*submission{},
+		prompts:        providerkit.NewCappedMap[string, pendingAdmission](maxKnownPrompts),
+		finished:       providerkit.NewCappedMap[string, struct{}](maxFinishedAdmissions),
+		controls:       map[string]*pendingControl{},
+		children:       map[string]*childRun{},
+		processes:      map[string]struct{}{},
+		ownedProcesses: map[string]bool{},
 	}
 	a.sink = agent.NewModelProgressResetSink(sink)
 	a.out.replies.Provider, a.out.replies.AgentID = "hermes", opts.AgentID
@@ -307,8 +310,13 @@ type promptInput struct {
 // Either one can arrive first. So the agent registers the submission
 // before the request leaves, and the gateway's list of prompts links the two.
 func (a *Agent) submitPrompt(sessionID string, prompt promptInput) (agent.NativeInputReceipt, error) {
-	sent := &submission{id: id.Generate()}
+	sent := &submission{id: id.Generate(), settled: make(chan struct{})}
+	defer close(sent.settled)
 	a.mu.Lock()
+	if a.stopped {
+		a.mu.Unlock()
+		return agent.NativeInputReceipt{}, errAgentStopped
+	}
 	a.submissions[sent.id] = sent
 	a.mu.Unlock()
 	a.dispatchMu.Lock()
@@ -337,10 +345,10 @@ func (a *Agent) submitPrompt(sessionID string, prompt promptInput) (agent.Native
 	a.dispatchMu.Unlock()
 	a.mu.Lock()
 	a.admitLocked(sent, admitted.AdmissionID)
-	cancelNow := sent.cancel && !sent.started
+	cancelNow := sent.cancel && !a.finished.Has(admitted.AdmissionID) && !a.stopped
 	a.mu.Unlock()
 	if cancelNow {
-		a.cancelSubmission(sessionID, sent)
+		a.cancelSubmission(a.ctx, sessionID, admitted.AdmissionID)
 	}
 	return receipt, nil
 }
@@ -401,20 +409,26 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	}
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	a.dispatchMu.Lock()
 	a.mu.Lock()
 	if a.stopped {
 		a.mu.Unlock()
+		a.dispatchMu.Unlock()
 		return agent.NativeInputReceipt{}, errAgentStopped
 	}
 	turn, sessionID := a.turn, a.sessionID
 	if turn == nil || !a.turnStateLocked().Steerable {
 		a.mu.Unlock()
+		a.dispatchMu.Unlock()
 		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
 	}
 	generation, admissionID := turn.generation, turn.admissionID
 	// Register the steer before it leaves: the turn can end before the response.
 	turn.steers = append(turn.steers, steer)
 	a.mu.Unlock()
+	receipt := agent.NativeInputReceipt{SessionID: sessionID, InputID: id.Generate(), TurnID: admissionID}
+	resolve := a.out.replies.ReserveSteerBoundary(admissionID, receipt, a.sink)
+	a.dispatchMu.Unlock()
 
 	var answer struct {
 		Status string `json:"status"`
@@ -422,11 +436,11 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	err = a.gateway.call(a.ctx, methodSessionSteer, map[string]any{
 		"session_id": sessionID, "execution_generation": generation, "text": steer.text,
 	}, &answer)
-	if err == nil && answer.Status == steerStatusQueued {
-		receipt := agent.NativeInputReceipt{SessionID: sessionID, InputID: id.Generate(), TurnID: admissionID}
-		a.dispatchMu.Lock()
-		a.out.replies.RecordSteerBoundary(admissionID, receipt)
-		a.dispatchMu.Unlock()
+	accepted := err == nil && answer.Status == steerStatusQueued
+	a.dispatchMu.Lock()
+	resolve(accepted)
+	a.dispatchMu.Unlock()
+	if accepted {
 		return receipt, nil
 	}
 	a.mu.Lock()

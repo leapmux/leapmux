@@ -653,7 +653,7 @@ func (a *Agent) handleZCodeTurnStarted(event zcodeEventEnvelope) {
 	// A background-result turn delivers the reports of the subagents that ended.
 	// See task_notification.go.
 	if payload.InputSource == InputSourceBackgroundTask {
-		a.persistZCodeNotifiedSubagentReports(payload.Input)
+		a.persistZCodeNotifiedSubagentReports(event.SessionID, event.TurnID, payload.Input)
 	}
 	slog.Debug("zcode turn started", "agent_id", a.AgentID(), "turn", payload.TurnNumber, "input_source", payload.InputSource)
 }

@@ -57,10 +57,11 @@ done
 
 // listFakeSessions lists the sessions of a fresh working directory, which it
 // also returns.
-func listFakeSessions(t *testing.T, binDir string, limit int) (string, []ListedSession, error) {
+func listFakeSessions(t *testing.T, binDir string) (string, []ListedSession, error) {
 	t.Helper()
 	dir := t.TempDir()
-	sessions, err := ListSessions(t.Context(), agentapi.Options{
+	var sessions []ListedSession
+	err := ListSessions(t.Context(), agentapi.Options{
 		AgentID:        "acp-list-test",
 		WorkingDir:     dir,
 		Shell:          "/bin/sh",
@@ -72,7 +73,7 @@ func listFakeSessions(t *testing.T, binDir string, limit int) (string, []ListedS
 		ProviderName: "fake-acp",
 		NewAgent:     func() *Base { return &Base{} },
 		Base:         func(b *Base) *Base { return b },
-	}, nil, limit)
+	}, nil, func(session ListedSession) { sessions = append(sessions, session) })
 	return dir, sessions, err
 }
 
@@ -86,7 +87,7 @@ func TestACPListSessionsReadsEveryPage(t *testing.T) {
 		`{"sessions":[{"sessionId":"s-2","cwd":"/work/repo"}],"nextCursor":null}`,
 	)
 
-	dir, sessions, err := listFakeSessions(t, binDir, 10)
+	dir, sessions, err := listFakeSessions(t, binDir)
 	require.NoError(t, err)
 	assert.Equal(t, []ListedSession{
 		{SessionID: "s-1", Cwd: "/work/repo", Title: "First", UpdatedAt: "2026-12-17T08:06:05.682+00:00"},
@@ -101,25 +102,11 @@ func TestACPListSessionsReadsEveryPage(t *testing.T) {
 	assert.NotContains(t, string(requests), "session/new", "a listing opens no session")
 }
 
-func TestACPListSessionsStopsAtTheLimit(t *testing.T) {
-	t.Parallel()
-	binDir, log := fakeSessionListAgent(t, listCapabilities,
-		`{"sessions":[{"sessionId":"s-1"},{"sessionId":"s-2"}],"nextCursor":"c-1"}`,
-	)
-
-	_, sessions, err := listFakeSessions(t, binDir, 1)
-	require.NoError(t, err)
-	assert.Equal(t, []ListedSession{{SessionID: "s-1"}}, sessions)
-	requests, err := os.ReadFile(log)
-	require.NoError(t, err)
-	assert.NotContains(t, string(requests), "c-1", "a full listing reads no further page")
-}
-
 func TestACPListSessionsRefusesAnAgentWithoutTheList(t *testing.T) {
 	t.Parallel()
 	binDir, _ := fakeSessionListAgent(t, `{"sessionCapabilities":{"close":{}}}`)
 
-	_, _, err := listFakeSessions(t, binDir, 10)
+	_, _, err := listFakeSessions(t, binDir)
 	require.ErrorIs(t, err, ErrSessionListUnsupported)
 }
 
@@ -130,16 +117,25 @@ func TestACPListSessionsRefusesARepeatedCursor(t *testing.T) {
 		`{"sessions":[{"sessionId":"s-2"}],"nextCursor":"c-1"}`,
 	)
 
-	_, _, err := listFakeSessions(t, binDir, 10)
+	_, sessions, err := listFakeSessions(t, binDir)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "repeated a cursor")
+	assert.Equal(t, []ListedSession{{SessionID: "s-1"}, {SessionID: "s-2"}}, sessions)
+}
+
+func TestACPListSessionsKeepsReadablePages(t *testing.T) {
+	t.Parallel()
+	binDir, _ := fakeSessionListAgent(t, listCapabilities, `{"sessions":[{"sessionId":"s-1"}],"nextCursor":"c-1"}`)
+	_, sessions, err := listFakeSessions(t, binDir)
+	require.ErrorContains(t, err, "no page")
+	assert.Equal(t, []ListedSession{{SessionID: "s-1"}}, sessions)
 }
 
 func TestACPListSessionsReportsARefusedList(t *testing.T) {
 	t.Parallel()
 	binDir, _ := fakeSessionListAgent(t, listCapabilities)
 
-	_, _, err := listFakeSessions(t, binDir, 10)
+	_, _, err := listFakeSessions(t, binDir)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "list the sessions")
 }

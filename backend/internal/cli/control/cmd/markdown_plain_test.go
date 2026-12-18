@@ -24,6 +24,12 @@ func TestMarkdownPlainText_TheContextOfAForm(t *testing.T) {
 		markdownPlainText(context))
 }
 
+func TestRequestTablesUseDisplayColumns(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"A     B", "中文  C", "e\u0301     D"}, formatRows("", [][]string{{"A", "B"}, {"中文", "C"}, {"e\u0301", "D"}}))
+	assert.Equal(t, "A     B\n----  -\n中文  C\ne\u0301     D", markdownPlainText("| A | B |\n| --- | --- |\n| 中文 | C |\n| e\u0301 | D |"))
+}
+
 func TestMarkdownPlainText(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct{ markdown, want string }{

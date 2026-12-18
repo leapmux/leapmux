@@ -107,6 +107,18 @@ func TestApproveDecision_AFormWithARequiredSecretNeedsTheAnswerCommand(t *testin
 	assert.Contains(t, cli.FromError(err).Hints, `type each secret at the prompt of "leapmux agent answer <agent> <request>"`)
 }
 
+func TestAnswerDecision_PromptsForASecretOnlyForm(t *testing.T) {
+	p := loginPrompt()
+	form := p.GetElicitation()
+	form.SchemaJson = `{"type":"object","properties":{"password":{"type":"string","format":"password"}},"required":["password"]}`
+	form.FieldRules = form.FieldRules[:1]
+	asker := &secretAsker{answers: []string{"typed"}}
+	got, err := answerDecision(p, answerSpec{askSecret: asker.ask})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"password"}, asker.labels)
+	assert.JSONEq(t, `{"password":"typed"}`, got.GetElicitation().GetContentJson())
+}
+
 func TestPromptAsksSecret(t *testing.T) {
 	assert.True(t, promptAsksSecret(secretDialogPrompt()))
 	assert.True(t, promptAsksSecret(loginPrompt()))

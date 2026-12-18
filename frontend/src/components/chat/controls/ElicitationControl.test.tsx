@@ -411,6 +411,39 @@ describe('a form with a secret field', () => {
     ],
   }
 
+  it('masks enumerated secrets and ignores saved choices for those fields', async () => {
+    const { onDecide, answerState } = renderBanner(elicitationRequest('secret-enum', {
+      ...login,
+      schema: {
+        type: 'object',
+        required: ['password'],
+        properties: {
+          password: {
+            type: 'string',
+            writeOnly: true,
+            enum: ['first', 'second'],
+          },
+        },
+      },
+    }))
+    answerState.setChoices({ 'elicitation:"password"': '"first"' })
+    const input = screen.getByTestId('elicitation-secret-password')
+    expect(input).toHaveAttribute('type', 'password')
+    expect(input).toHaveValue('')
+    const approve = screen.getByRole('button', { name: 'Approve' })
+    expect(approve).toBeDisabled()
+    fireEvent.input(input, {
+      target: { value: 'invalid' },
+    })
+    expect(approve).toBeDisabled()
+    fireEvent.input(input, {
+      target: { value: 'second' },
+    })
+    fireEvent.click(approve)
+    await waitFor(() => expect(onDecide).toHaveBeenCalledOnce())
+    expect(decided(onDecide).content).toEqual({ password: 'second' })
+  })
+
   it('masks the secret, keeps it out of the durable choices, and sends it', async () => {
     const { onDecide, answerState } = renderBanner(elicitationRequest('login', login))
     const password = screen.getByTestId('elicitation-secret-password') as HTMLInputElement

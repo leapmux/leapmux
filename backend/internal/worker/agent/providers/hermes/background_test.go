@@ -27,6 +27,32 @@ func (r *rig) startProcess(admission string) {
 	r.settle()
 }
 
+func TestStaleProcessListPreservesANewerStart(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	id := r.prompt("Run.")
+	r.sink.OnCloseBackgroundTask = func(key string, _ bgtask.Status) {
+		assert.NotEqual(t, "hermes-process:proc-1", key, "a stale list must not close the new row")
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	r.gateway.handle(methodProcessList, func(object) any {
+		close(started)
+		<-release
+		return object{"processes": []any{}}
+	})
+	r.agent.readProcesses()
+	<-started
+	r.gateway.reply(methodProcessList, object{"processes": []any{process("proc-1", "running", nil)}})
+	r.emit("tool.start", id, object{"tool_id": "c1", "name": "terminal", "args": object{"command": "run", "background": true}})
+	r.emit("tool.complete", id, object{"tool_id": "c1", "name": "terminal", "result": `{"session_id":"proc-1"}`})
+	close(release)
+	r.settle()
+	row, ok := r.sink.BackgroundTask("hermes-process:proc-1")
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusRunning, row.Status)
+	r.sink.OnCloseBackgroundTask = nil
+}
+
 func TestABackgroundCommandStaysInTheRegistryUntilItEnds(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)

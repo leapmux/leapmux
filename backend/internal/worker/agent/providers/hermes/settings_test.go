@@ -22,6 +22,16 @@ func group(groups []*leapmuxv1.AvailableOptionGroup, id string) *leapmuxv1.Avail
 	return nil
 }
 
+func TestObservedEffortRefreshesOnlyTheCatalog(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	before, stored := r.sink.StatusActiveCount(), r.sink.SettingsRefreshCount()
+	r.emit("session.info", "", object{"reasoning_effort": "high"})
+	assert.Equal(t, "high", group(r.agent.OptionGroups(), agent.OptionIDEffort).GetObservedValue())
+	assert.Equal(t, before+1, r.sink.StatusActiveCount())
+	assert.Equal(t, stored, r.sink.SettingsRefreshCount())
+}
+
 func TestOptionGroupsFollowTheModel(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -248,7 +258,7 @@ func TestASessionThatWasCreatedWithYolo(t *testing.T) {
 	}{
 		"that a client turned off": {yolo: "0", tier: "normal", mode: "ask", fast: "off"},
 		"that is still on":         {yolo: "1", tier: "fast", mode: "yolo", fast: "on"},
-		"without an answer":        {yolo: fakeRefusal{"busy"}, tier: fakeRefusal{"busy"}, mode: "yolo", fast: "off"},
+		"without an answer":        {yolo: fakeRefusal{"busy"}, tier: fakeRefusal{"busy"}, mode: "", fast: "off"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -320,6 +330,22 @@ func TestASettingThatChangesDuringATurn(t *testing.T) {
 		assert.Equal(t, "acme/fast-1", modelOf(r))
 		require.Len(t, r.errorTexts(), 1)
 		assert.Contains(t, r.errorTexts()[0], "plain-1: no_credential")
+	})
+	t.Run("a later confirmation replaces the first", func(t *testing.T) {
+		t.Parallel()
+		r := start(t)
+		r.agent.opMu.Lock()
+		r.emit("session.updated", "", object{"operation": "model", "confirm": "old"})
+		r.gateway.reply(methodSessionMutate, object{"status": "deferred", "revision": 5})
+		err := r.agent.applyModel(t.Context(), "acme/fast-1")
+		r.emit("session.updated", "", object{"operation": "model", "confirm": "current"})
+		r.gateway.reply(methodSessionMutate, object{"revision": 6})
+		r.agent.opMu.Unlock()
+		require.NoError(t, err)
+		r.settle()
+		calls := r.gateway.called(methodSessionMutate)
+		require.Len(t, calls, 3)
+		assert.Equal(t, object{"model": "fast-1", "provider": "acme", "confirm": "current"}, calls[2]["payload"])
 	})
 	t.Run("needs a confirmation", func(t *testing.T) {
 		t.Parallel()

@@ -7,6 +7,7 @@ import (
 	stdhtml "html"
 	"strings"
 
+	"github.com/rivo/uniseg"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -140,7 +141,7 @@ func (r markdownPlainRenderer) table(table *extensionast.Table) string {
 			if column >= len(widths) {
 				widths = append(widths, 0)
 			}
-			widths[column] = max(widths[column], len([]rune(cell)))
+			widths[column] = max(widths[column], uniseg.StringWidth(cell))
 		}
 	}
 	line := func(cells []string) string {
@@ -150,7 +151,7 @@ func (r markdownPlainRenderer) table(table *extensionast.Table) string {
 				written.WriteString("  ")
 			}
 			written.WriteString(cell)
-			written.WriteString(strings.Repeat(" ", widths[column]-len([]rune(cell))))
+			written.WriteString(strings.Repeat(" ", widths[column]-uniseg.StringWidth(cell)))
 		}
 		return strings.TrimRight(written.String(), " ")
 	}

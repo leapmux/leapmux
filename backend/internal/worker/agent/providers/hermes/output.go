@@ -36,9 +36,7 @@ type outputState struct {
 	compaction      compactionTrace
 	// compacting states that a compaction inside the turn did not end.
 	compacting bool
-	// lastRowID is the last stored message of Hermes that the transcript covers. It
-	// is negative while the agent does not know it: a resumed session holds messages
-	// that this tab can lack.
+	// lastRowID excludes history from before this tab attached.
 	lastRowID int64
 	// coveredUntil is the end of the last turn that the transcript covers. A
 	// compaction stores a copy of each recent message under a new row, and only the
@@ -55,10 +53,11 @@ type outputState struct {
 // openScope is one growing text or reasoning. Runes counts the characters of a
 // text that arrived, and gap states that some did not arrive.
 type openScope struct {
-	id    string
-	text  bool
-	runes int64
-	gap   bool
+	id      string
+	text    bool
+	runes   int64
+	emitted bool
+	gap     bool
 }
 
 // openTool is one tool call without a result.
@@ -172,9 +171,10 @@ func (a *Agent) appendText(payload json.RawMessage) {
 		scope.gap = true
 	}
 	text := *delta.Text
-	if scope.runes == 0 {
+	if !scope.emitted {
 		// Hermes separates a later segment from the one before it with blank lines.
 		text = strings.TrimLeft(text, "\n")
+		scope.emitted = text != ""
 	}
 	scope.runes += int64(utf8.RuneCountInString(*delta.Text))
 	a.grow(scope.id, agent.AssembledMessageKindText, text)
@@ -587,27 +587,28 @@ func (a *Agent) handBackDroppedSteers(end turnCompletion, completion agent.Messa
 	if len(steers) == 0 || completion == agent.MessageCompletionComplete || a.discard.Load() {
 		return
 	}
-	delivered := a.deliveredSteerText(end)
+	rows, complete := a.deliveredSteers(end)
+	if !complete {
+		a.reportError("LeapMux could not confirm which messages Hermes read. Check the conversation before sending them again.")
+		return
+	}
+	for _, row := range rows {
+		_, steers = matchSteers(steers, row)
+	}
 	for _, steer := range steers {
-		if strings.Contains(delivered, strings.TrimSpace(steer.text)) {
-			continue
-		}
 		if err := a.sink.RequeueDroppedInput(steer.SteerRequest); err != nil {
 			a.reportError("Hermes stopped before it read your message, and LeapMux could not queue it again: " + steer.Content)
 		}
 	}
 }
 
-// deliveredSteerText returns the text of every steer that the turn stored.
-func (a *Agent) deliveredSteerText(end turnCompletion) string {
-	// The first stored user message is the prompt itself.
+// deliveredSteers requires evidence for every user row after the initial prompt.
+// Missing history cannot prove that Hermes dropped an instruction.
+func (a *Agent) deliveredSteers(end turnCompletion) ([]string, bool) {
 	if end.PersistedTurn == nil || len(end.PersistedTurn.UserRowIDs) < 2 {
-		return ""
+		return nil, true
 	}
-	rows := make(map[int64]bool, len(end.PersistedTurn.UserRowIDs))
-	for _, id := range end.PersistedTurn.UserRowIDs {
-		rows[id] = true
-	}
+	ids := end.PersistedTurn.UserRowIDs[1:]
 	var page struct {
 		Rows []struct {
 			RowID       int64  `json:"row_id"`
@@ -619,16 +620,23 @@ func (a *Agent) deliveredSteerText(end turnCompletion) string {
 		"session_id": a.session(), "order": "latest", "limit": 100,
 	}, &page); err != nil {
 		slog.Warn("hermes could not read whether a message reached the model", "agent_id", a.agentID, "error", err)
-		return ""
+		return nil, false
 	}
-	var delivered strings.Builder
+	byID := make(map[int64]string, len(page.Rows))
 	for _, row := range page.Rows {
-		if rows[row.RowID] && row.DisplayKind == displayKindSteer {
-			delivered.WriteString(row.Text)
-			delivered.WriteByte('\n')
+		if row.DisplayKind == displayKindSteer {
+			byID[row.RowID] = steerText(row.Text)
 		}
 	}
-	return delivered.String()
+	delivered := make([]string, 0, len(ids))
+	for _, id := range ids {
+		text, found := byID[id]
+		if !found {
+			return nil, false
+		}
+		delivered = append(delivered, text)
+	}
+	return delivered, true
 }
 
 // scheduleRetry asks the input queue to send the prompt again after a failure

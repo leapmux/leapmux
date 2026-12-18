@@ -1,9 +1,11 @@
 package acp
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -53,10 +55,7 @@ func (b *Base) handleFSMethod(line *providerkit.ParsedLine) {
 			b.SendErrorResponseDetached(line.ID, -32602, "invalid fs/read_text_file params: "+err.Error(), "fs error")
 			return
 		}
-		content, err := fsReadTextFile(p.Path)
-		if err == nil {
-			content, err = selectLines(content, p.Line, p.Limit)
-		}
+		content, err := fsReadTextFile(p.Path, p.Line, p.Limit)
 		if err != nil {
 			b.sendFSError(line, p.Path, err)
 			return
@@ -107,54 +106,70 @@ func (b *Base) noteFSRequestInput(args map[string]any) {
 var errFSPathRequired = errors.New("a path is required")
 
 // fsReadTextFile returns the file's text.
-func fsReadTextFile(path string) (string, error) {
+func fsReadTextFile(path string, line, limit *uint32) (string, error) {
 	if path == "" {
 		return "", errFSPathRequired
 	}
-	content, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
-	return string(content), nil
+	defer func() { _ = file.Close() }()
+	return selectLines(file, line, limit)
 }
 
 // linePastEndError reports a read that starts behind the last line of a file.
-type linePastEndError struct{ line, count int }
+type linePastEndError struct{ line, count uint32 }
 
 func (e *linePastEndError) Error() string {
 	return fmt.Sprintf("line %d is past the end of the file, which has %d lines", e.line, e.count)
 }
 
-// selectLines returns limit lines of content from line on, with their line ends. A nil line reads from the start, and a
-// nil limit reads to the end. A read behind the last line fails, because an empty answer would look like an empty file.
-func selectLines(content string, line, limit *uint32) (string, error) {
-	if line == nil && limit == nil {
-		return content, nil
+// selectLines preserves line endings. Discard skipped lines in chunks, so
+// even one very long line before the requested range needs no extra storage.
+func selectLines(source io.Reader, line, limit *uint32) (string, error) {
+	reader := bufio.NewReader(source)
+	first := uint32(1)
+	if line != nil {
+		first = max(first, *line)
 	}
-	first := 1
-	if line != nil && *line > 0 {
-		first = int(*line)
-	}
-	rest := content
-	for skipped := 1; skipped < first; skipped++ {
-		_, after, found := strings.Cut(rest, "\n")
-		if !found || after == "" {
-			return "", &linePastEndError{line: first, count: skipped}
+	for n := uint32(1); n < first; n++ {
+		for {
+			_, err := reader.ReadSlice('\n')
+			if errors.Is(err, bufio.ErrBufferFull) {
+				continue
+			}
+			if err == nil {
+				_, err = reader.Peek(1)
+			}
+			if errors.Is(err, io.EOF) {
+				return "", &linePastEndError{line: first, count: n}
+			}
+			if err != nil {
+				return "", err
+			}
+			break
 		}
-		rest = after
 	}
+	var content strings.Builder
 	if limit == nil {
-		return rest, nil
-	}
-	end := 0
-	for range *limit {
-		next := strings.IndexByte(rest[end:], '\n')
-		if next < 0 {
-			return rest, nil
+		_, err := reader.WriteTo(&content)
+		if err != nil {
+			return "", err
 		}
-		end += next + 1
+		return content.String(), nil
 	}
-	return rest[:end], nil
+	for range *limit {
+		text, err := reader.ReadString('\n')
+		content.WriteString(text)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return content.String(), nil
 }
 
 // fsWriteTextFile replaces the file's text.

@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -93,27 +93,41 @@ func askPictureRedirect(request *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// load loads the picture at each source within ctx, at once, and returns
-// what each source gave under the source: a data URL of the picture, or the
-// reason that it did not load. It logs each picture that does not load.
-func (loader askPictureLoader) load(ctx context.Context, sources []string) map[string]askLoadedPicture {
-	var mu sync.Mutex
-	var group sync.WaitGroup
-	loaded := make(map[string]askLoadedPicture, len(sources))
-	for _, source := range sources {
-		group.Go(func() {
-			encoded, err := loader.loadOne(ctx, source)
-			picture := askLoadedPicture{URL: encoded}
-			if err != nil {
-				slog.Warn("omp load the picture of a form", "source", source, "error", err)
-				picture = askLoadedPicture{Error: err.Error()}
+// Load small batches so the number of sources cannot multiply the memory
+// needed for one download. Admit results in card order, regardless of latency.
+// The control message carries both the encoded data and the decoded prompt.
+func (loader askPictureLoader) load(ctx context.Context, sources []string, budget int) map[string]askLoadedPicture {
+	loaded := make(map[string]askLoadedPicture)
+	for batch := range slices.Chunk(sources, 4) {
+		if ctx.Err() != nil || budget <= 0 {
+			break
+		}
+		pictures := make([]askLoadedPicture, len(batch))
+		var group sync.WaitGroup
+		for i, source := range batch {
+			group.Go(func() {
+				encoded, err := loader.loadOne(ctx, source)
+				if err != nil {
+					pictures[i].Error = err.Error()
+					return
+				}
+				pictures[i].URL = encoded
+			})
+		}
+		group.Wait()
+		for i, picture := range pictures {
+			// Count the JSON key, quotes and delimiters. The base64 bytes
+			// need no escaping. Reserve the same space for the prompt.
+			key, _ := json.Marshal(batch[i])
+			meta, _ := json.Marshal(askLoadedPicture{Error: picture.Error})
+			size := len(key) + len(meta) + len(picture.URL) + 10
+			if size > budget {
+				continue
 			}
-			mu.Lock()
-			loaded[source] = picture
-			mu.Unlock()
-		})
+			loaded[batch[i]] = picture
+			budget -= size
+		}
 	}
-	group.Wait()
 	return loaded
 }
 
@@ -172,7 +186,7 @@ func (loader askPictureLoader) read(source string) ([]byte, error) {
 	} else if !filepath.IsAbs(path) {
 		path = filepath.Join(loader.workingDir, path)
 	}
-	file, err := os.Open(path)
+	file, err := os.OpenFile(path, askPictureReadFlags, 0)
 	if err != nil {
 		return nil, err
 	}

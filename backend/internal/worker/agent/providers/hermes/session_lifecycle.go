@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/coder/websocket"
+
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -62,11 +64,14 @@ func (a *Agent) createSession(ctx context.Context, opts agent.Options, env map[s
 // client has open stays open there.
 func (a *Agent) resumeSession(ctx context.Context, sessionID string) (sessionSnapshot, error) {
 	var snapshot sessionSnapshot
-	if err := a.readSnapshot(ctx, sessionID, &snapshot); err != nil {
+	if err := a.gateway.call(ctx, methodSessionResume, map[string]any{"session_id": sessionID}, &snapshot); err != nil {
 		return sessionSnapshot{}, fmt.Errorf("resume the Hermes session: %w", err)
 	}
 	if snapshot.SessionID == "" {
 		return sessionSnapshot{}, errors.New("the resumed Hermes session has no identity")
+	}
+	if snapshot.SessionID != sessionID {
+		return sessionSnapshot{}, errors.New("the Hermes gateway resumed a different session")
 	}
 	return snapshot, nil
 }
@@ -212,16 +217,16 @@ type replayResult struct {
 // resumeConnection restores the session on a new connection: first the events
 // that the old one missed, and then the subscription. The gateway sends the
 // events between the two by itself. Each step enters the event handler in order.
-func (a *Agent) resumeConnection(ctx context.Context) error {
+func (a *Agent) resumeConnection(ctx context.Context, conn *websocket.Conn) error {
 	a.mu.Lock()
 	sessionID, cursor := a.sessionID, a.cursor
 	a.mu.Unlock()
 	if sessionID == "" {
 		return nil
 	}
-	missed := false
-	if cursor.sequence > 0 {
-		err := a.gateway.callNowObserved(ctx, methodSessionEvents, map[string]any{
+	missed := cursor.epoch == "" && cursor.sequence == 0
+	if !missed {
+		err := a.gateway.callNowObserved(ctx, conn, methodSessionEvents, map[string]any{
 			"session_id": sessionID, "last_sequence": cursor.sequence, "replay_epoch": cursor.epoch,
 		}, nil, func(raw json.RawMessage) { missed = a.queueReplay(raw) })
 		if err != nil {
@@ -232,14 +237,21 @@ func (a *Agent) resumeConnection(ctx context.Context) error {
 			missed = true
 		}
 	}
-	return a.gateway.callNowObserved(ctx, methodSessionResume, map[string]any{"session_id": sessionID, "omit_messages": !missed}, nil, func(raw json.RawMessage) {
+	var invalid error
+	err := a.gateway.callNowObserved(ctx, conn, methodSessionResume, map[string]any{"session_id": sessionID, "omit_messages": !missed}, nil, func(raw json.RawMessage) {
 		var snapshot sessionSnapshot
 		if err := json.Unmarshal(raw, &snapshot); err != nil {
-			slog.Warn("hermes sent a session that cannot be read", "agent_id", a.agentID, "error", err)
-			return
+			invalid = fmt.Errorf("decode the resumed Hermes session: %w", err)
+		} else if snapshot.SessionID != sessionID {
+			invalid = errors.New("the Hermes gateway did not restore the requested session")
+		} else if !a.gateway.enqueue(func() { a.applyResumedSnapshot(snapshot, missed) }) {
+			invalid = errGatewayClosed
 		}
-		a.gateway.enqueue(func() { a.applyResumedSnapshot(snapshot, missed) })
 	})
+	if err != nil {
+		return err
+	}
+	return invalid
 }
 
 // queueReplay hands the missed events to the event handler, and reports whether
@@ -263,6 +275,7 @@ func (a *Agent) applyResumedSnapshot(snapshot sessionSnapshot, missed bool) {
 	defer a.dispatchMu.Unlock()
 	if missed {
 		a.importMissedHistory(snapshot)
+		a.work.Run("goal", a.readGoal)
 		// The result of a deferred change can be among the events that are gone.
 		a.mu.Lock()
 		a.settings.modelDeferred, a.settings.effortDeferred = false, false
@@ -289,7 +302,7 @@ func (a *Agent) importMissedHistory(snapshot sessionSnapshot) {
 		}
 	}
 	for _, message := range snapshot.Messages {
-		if a.out.lastRowID < 0 || message.RowID <= a.out.lastRowID || message.storedBy(a.out.coveredUntil) || message.compactionHandoff() {
+		if message.RowID <= a.out.lastRowID || message.storedBy(a.out.coveredUntil) || message.compactionHandoff() {
 			continue
 		}
 		switch message.Role {
@@ -363,19 +376,33 @@ func (a *Agent) resyncAfterGap() {
 	if a.IsStopped() {
 		return
 	}
-	if err := a.resumeConnection(a.ctx); err != nil {
+	a.gateway.mu.Lock()
+	conn := a.gateway.conn
+	a.gateway.mu.Unlock()
+	if err := a.resumeConnection(a.ctx, conn); err != nil {
 		slog.Warn("hermes could not attach to the session again", "agent_id", a.agentID, "error", err)
 	}
 }
 
 // readGoal reads the goal when the agent attaches. A later change is an event.
 func (a *Agent) readGoal() {
-	var raw json.RawMessage
-	if err := a.gateway.call(a.ctx, methodControlRead, map[string]any{"session_id": a.session()}, &raw); err != nil {
+	applied := make(chan struct{})
+	err := a.gateway.callObserved(a.ctx, methodControlRead, map[string]any{"session_id": a.session()}, nil, func(raw json.RawMessage) {
+		if !a.gateway.enqueue(func() {
+			defer close(applied)
+			a.dispatchMu.Lock()
+			defer a.dispatchMu.Unlock()
+			a.applyControlSnapshot(raw, true)
+		}) {
+			close(applied)
+		}
+	})
+	if err != nil {
 		slog.Debug("hermes could not read the goal", "agent_id", a.agentID, "error", err)
 		return
 	}
-	a.dispatchMu.Lock()
-	defer a.dispatchMu.Unlock()
-	a.applyControlSnapshot(raw, true)
+	select {
+	case <-applied:
+	case <-a.ctx.Done():
+	}
 }

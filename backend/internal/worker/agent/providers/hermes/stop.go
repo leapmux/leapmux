@@ -25,18 +25,18 @@ func (a *Agent) Interrupt(agent.StopContext) error {
 		return errAgentStopped
 	}
 	turn, sessionID := a.turn, a.sessionID
-	var waiting []*submission
+	var waiting []string
 	for _, sent := range a.submissions {
 		if !sent.started {
 			sent.cancel = true
 			if sent.admissionID != "" {
-				waiting = append(waiting, sent)
+				waiting = append(waiting, sent.admissionID)
 			}
 		}
 	}
 	a.mu.Unlock()
-	for _, sent := range waiting {
-		a.cancelSubmission(sessionID, sent)
+	for _, id := range waiting {
+		a.cancelSubmission(a.ctx, sessionID, id)
 	}
 	if turn != nil {
 		err := a.gateway.call(a.ctx, methodSessionInterrupt, map[string]any{
@@ -64,9 +64,9 @@ func (a *Agent) Interrupt(agent.StopContext) error {
 // cancelSubmission withdraws a prompt that Hermes did not start. Hermes then
 // sends the same end event as for a turn. A prompt that began at the same moment
 // is interrupted by the same request.
-func (a *Agent) cancelSubmission(sessionID string, sent *submission) {
-	if err := a.gateway.call(a.ctx, methodPromptCancel, map[string]any{
-		"session_id": sessionID, "admission_id": sent.admissionID,
+func (a *Agent) cancelSubmission(ctx context.Context, sessionID, admissionID string) {
+	if err := a.gateway.call(ctx, methodPromptCancel, map[string]any{
+		"session_id": sessionID, "admission_id": admissionID,
 	}, nil); err != nil {
 		slog.Warn("hermes could not cancel a prompt", "agent_id", a.agentID, "error", err)
 	}
@@ -93,14 +93,26 @@ func (a *Agent) failConnection(cause error) {
 func (a *Agent) stop(completion agent.MessageCompletion, cause error) {
 	defer close(a.done)
 	a.mu.Lock()
-	turn, sessionID, subscriptionID := a.turn, a.sessionID, a.subscriptionID
+	a.stopped, a.failure = true, cause
+	sessionID, subscriptionID := a.sessionID, a.subscriptionID
+	var submitting []<-chan struct{}
+	for _, sent := range a.submissions {
+		if sent.settled != nil {
+			submitting = append(submitting, sent.settled)
+		}
+	}
 	a.mu.Unlock()
 	if cause == nil && sessionID != "" {
-		a.leaveSession(turn, sessionID, subscriptionID)
+		ctx, cancel := context.WithTimeout(a.ctx, stopTimeout)
+		for _, settled := range submitting {
+			select {
+			case <-settled:
+			case <-ctx.Done():
+			}
+		}
+		a.leaveSession(ctx, sessionID, subscriptionID)
+		cancel()
 	}
-	a.mu.Lock()
-	a.stopped, a.failure = true, cause
-	a.mu.Unlock()
 	a.cancel()
 	a.gateway.close()
 	a.gateway.wait()
@@ -110,35 +122,51 @@ func (a *Agent) stop(completion agent.MessageCompletion, cause error) {
 }
 
 // leaveSession ends what the agent started, and detaches from the session.
-func (a *Agent) leaveSession(turn *runningTurn, sessionID, subscriptionID string) {
-	ctx, cancel := context.WithTimeout(a.ctx, stopTimeout)
-	defer cancel()
-	if turn != nil && turn.foreign {
-		a.detachSession(ctx, sessionID, subscriptionID)
-		return
-	}
-	if turn != nil {
-		if err := a.gateway.call(ctx, methodSessionInterrupt, map[string]any{
-			"session_id": sessionID, "execution_generation": turn.generation,
-		}, nil); err != nil {
-			slog.Debug("hermes could not interrupt the turn before it left the session", "agent_id", a.agentID, "error", err)
+func (a *Agent) leaveSession(ctx context.Context, sessionID, subscriptionID string) {
+	a.mu.Lock()
+	var waiting, children []string
+	for _, sent := range a.submissions {
+		if !sent.started && sent.admissionID != "" {
+			waiting = append(waiting, sent.admissionID)
 		}
 	}
-	a.mu.Lock()
-	var children []*childRun
+	interrupt := a.turn != nil && !a.turn.foreign
+	var generation int64
+	if interrupt {
+		generation = a.turn.generation
+	}
 	for _, child := range a.children {
-		if child.running {
-			children = append(children, child)
+		if child.running && child.owned {
+			children = append(children, child.subagentID)
+		}
+	}
+	// process.stop affects the entire session. Never send it for an
+	// empty list or a list containing another client's command.
+	stopProcesses := len(a.processes) > 0
+	for key := range a.processes {
+		if !a.ownedProcesses[key] {
+			stopProcesses = false
+			break
 		}
 	}
 	a.mu.Unlock()
-	for _, child := range children {
-		if err := a.gateway.call(ctx, methodSubagentStop, map[string]any{"session_id": sessionID, "subagent_id": child.subagentID}, nil); err != nil {
+	for _, id := range waiting {
+		a.cancelSubmission(ctx, sessionID, id)
+	}
+	if interrupt {
+		if err := a.gateway.call(ctx, methodSessionInterrupt, map[string]any{"session_id": sessionID, "execution_generation": generation}, nil); err != nil {
+			slog.Debug("hermes could not interrupt the turn before it left the session", "agent_id", a.agentID, "error", err)
+		}
+	}
+	for _, id := range children {
+		if err := a.gateway.call(ctx, methodSubagentStop, map[string]any{"session_id": sessionID, "subagent_id": id}, nil); err != nil {
 			slog.Debug("hermes could not stop a subagent", "agent_id", a.agentID, "error", err)
 		}
 	}
-	if err := a.gateway.call(ctx, methodProcessStop, map[string]any{"session_id": sessionID}, nil); err != nil {
-		slog.Debug("hermes could not stop the background commands", "agent_id", a.agentID, "error", err)
+	if stopProcesses {
+		if err := a.gateway.call(ctx, methodProcessStop, map[string]any{"session_id": sessionID}, nil); err != nil {
+			slog.Debug("hermes could not stop the background commands", "agent_id", a.agentID, "error", err)
+		}
 	}
 	a.detachSession(ctx, sessionID, subscriptionID)
 }

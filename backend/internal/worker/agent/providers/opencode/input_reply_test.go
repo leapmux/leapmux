@@ -551,7 +551,11 @@ func TestOpenCodeInputReplyOmitsTheTextOfARetriedAttempt(t *testing.T) {
 				assert.Equal(t, "desc", query.Get("order"))
 				return fmt.Sprintf(`{"data":[%s,{"id":%q,"type":"user"}],"cursor":{}}`, test.stored, inputID)
 			})
-			for _, event := range append(slices.Clone(failedAttempt), test.events...) {
+			events := slices.Clone(failedAttempt)
+			if test.outcome == leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED {
+				events = slices.Insert(events, 1, `{"id":"boundary","created":2,"type":"session.tool.input.started","data":{"sessionID":"ses_1","assistantMessageID":"msg_failed","id":"call","name":"read"}}`)
+			}
+			for _, event := range append(events, test.events...) {
 				require.NoError(t, a.acceptNativeEvent(t.Context(), []byte(event)))
 			}
 			turns := sink.NativeReplyTurns()
@@ -560,7 +564,11 @@ func TestOpenCodeInputReplyOmitsTheTextOfARetriedAttempt(t *testing.T) {
 			assert.Equal(t, []agent.NativeReplyBoundary{{InputID: receipt.InputID, AfterOrdinal: 1}}, turns[0].Inputs)
 			assert.Equal(t, test.items, turns[0].Items)
 			assertOpenCodeReplyItemsStored(t, sink, turns[0])
-			assert.NotContains(t, openCodeRowTexts(sink), "partial failed attempt")
+			if test.outcome == leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED {
+				assert.Contains(t, openCodeRowTexts(sink), "partial failed attempt", "the tool boundary persisted the partial text")
+			} else {
+				assert.NotContains(t, openCodeRowTexts(sink), "partial failed attempt")
+			}
 			assert.False(t, a.root.hasPendingInputReplies())
 		})
 	}

@@ -21,21 +21,25 @@ import { PermissionRequestContent } from './PermissionRequestContent'
 import { prepareSvgPicture, svgDataUrl, svgFigureColors } from './svgFigureTokens'
 import { createControlChoice } from './types'
 
-/**
- * The values of the form's fields: the durable choices, with the secrets over them.
- * Only {@link setFieldValue} writes a secret, and it writes no secret to the choices.
- */
-function formValues(state: ControlAnswerState): Record<string, string> {
-  return {
-    ...state.choices(),
-    ...state.secrets(),
+/** Read each field from its own store. A saved choice must never supply a secret. */
+function formValues(state: ControlAnswerState, fields: ElicitationField[]): Record<string, string> {
+  const values: Record<string, string> = {}
+  for (const field of fields) {
+    const key = elicitationFieldKey(field.key)
+    const source = field.type === 'secret'
+      ? state.secrets()
+      : state.choices()
+    const value = source[key]
+    if (value !== undefined)
+      values[key] = value
   }
+  return values
 }
 
 /** Writes the value of one field: a secret to the secrets, which no storage holds. */
 function setFieldValue(state: ControlAnswerState, field: ElicitationField, value: string) {
   const update = (previous: Record<string, string>) => ({ ...previous, [elicitationFieldKey(field.key)]: value })
-  if (field.secret)
+  if (field.type === 'secret')
     state.setSecrets(update)
   else
     state.setChoices(update)
@@ -43,7 +47,7 @@ function setFieldValue(state: ControlAnswerState, field: ElicitationField, value
 
 export const ElicitationContent: Component<ContentProps & { elicitation: ElicitationRequest }> = (props) => {
   const form = createMemo(() => createElicitationForm(props.elicitation.schema, props.elicitation.fieldRules))
-  const values = () => formValues(props.answerState)
+  const values = createMemo(() => formValues(props.answerState, form().fields))
   const validation = createMemo(() => form().read(values()))
   const setValue = (field: ElicitationField, value: string) => setFieldValue(props.answerState, field, value)
   const description = () => (
@@ -175,7 +179,7 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
                             </For>
                           </div>
                         </Match>
-                        <Match when={field.type === 'text' && field.secret}>
+                        <Match when={field.type === 'secret'}>
                           <SecretInput
                             id={id}
                             ariaLabel={label}
@@ -230,7 +234,7 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
 
 export const ElicitationActions: Component<ActionsProps & { elicitation: ElicitationRequest }> = (props) => {
   const form = createMemo(() => createElicitationForm(props.elicitation.schema, props.elicitation.fieldRules))
-  const answer = createMemo(() => form().read(formValues(props.answerState)))
+  const answer = createMemo(() => form().read(formValues(props.answerState, form().fields)))
   const canAccept = () => props.elicitation.mode === MCP_ELICITATION_MODE.Form
     ? !!answer().content
     : props.elicitation.mode === MCP_ELICITATION_MODE.URL && !!elicitationURL(props.elicitation.url)

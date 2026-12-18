@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,6 +38,63 @@ func newTestClient(t *testing.T, gateway *fakeGateway, hooks gatewayHooks, timeo
 	client := newGatewayClient("agent-1", gateway.dial, hooks, testutil.NewQuartzMock(t), timeout)
 	t.Cleanup(func() { client.close(); client.wait() })
 	return client
+}
+
+type pausedJSON struct{ started, release chan struct{} }
+
+func (p pausedJSON) MarshalJSON() ([]byte, error) {
+	close(p.started)
+	<-p.release
+	return []byte("{}"), nil
+}
+
+func TestMutationStaysOnItsOriginalConnection(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	p := pausedJSON{make(chan struct{}), make(chan struct{})}
+	done := make(chan error, 1)
+	go func() { done <- r.agent.gateway.call(t.Context(), methodConfigSet, p, nil) }()
+	<-p.started
+	r.reconnect()
+	close(p.release)
+	require.ErrorIs(t, testutil.Receive(t, done, "mutation"), errGatewayLost)
+	require.NoError(t, r.agent.gateway.call(t.Context(), methodPing, nil, nil))
+	assert.Empty(t, r.gateway.called(methodConfigSet))
+}
+
+func TestUnansweredPingDropsOnlyItsConnection(t *testing.T) {
+	t.Parallel()
+	g := newFakeGateway(t)
+	g.reply(methodPing, noReply{})
+	client := newTestClient(t, g, gatewayHooks{}, 100*time.Millisecond)
+	clock := client.clock.(*quartz.Mock)
+	created := clock.Trap().NewTicker("hermes", "keep-alive")
+	defer created.Close()
+	require.NoError(t, client.start(t.Context(), testutil.WallClockContext(t)))
+	created.MustWait(t.Context()).MustRelease(t.Context())
+	clock.Advance(gatewayPingInterval).MustWait(t.Context())
+	testutil.RequireEventually(t, func() bool { return len(g.called(methodPing)) == 1 })
+	testutil.RequireEventually(t, func() bool { client.mu.Lock(); defer client.mu.Unlock(); return client.conn == nil })
+}
+
+func TestBusyHandlerDoesNotStopRPCResponses(t *testing.T) {
+	t.Parallel()
+	g := newFakeGateway(t)
+	block := make(chan struct{})
+	client := newTestClient(t, g, gatewayHooks{event: func(event gatewayEvent) {
+		if event.Type == "busy" {
+			<-block
+		}
+	}}, 3*time.Second)
+	defer close(block)
+	require.NoError(t, client.start(t.Context(), t.Context()))
+	g.handle(methodModelOptions, func(object) any {
+		for range 4098 {
+			g.send(object{"type": "busy"})
+		}
+		return testModels()
+	})
+	require.NoError(t, client.call(t.Context(), methodModelOptions, nil, nil))
 }
 
 func TestAClientThatCannotStart(t *testing.T) {

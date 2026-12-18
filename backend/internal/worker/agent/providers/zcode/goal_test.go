@@ -382,6 +382,26 @@ func TestZCodeGoalActionIgnoresTheGoalOfAStaleReply(t *testing.T) {
 	assert.Equal(t, int64(2), revision, "a stale reply still states the revision for the next action")
 }
 
+func TestZCodeGoalReplyCannotCrossASessionChange(t *testing.T) {
+	t.Parallel()
+	stdin := &zcodeRecordedStdin{}
+	sink := &agenttest.Sink{}
+	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(sink), stdin)
+	go func() {
+		req := waitZCodeRequest(t, stdin, zcodeMethodSessionGoal)
+		a.Mu.Lock()
+		a.sessionEpoch++
+		a.stateRevision = 1
+		a.Mu.Unlock()
+		a.HandleOutput(zcodeReplyLine(t, zcodeSentRequestID(t, req), json.RawMessage(`{"snapshot":{"runtime":{"eventSeq":2,"stateRevision":8},"session":{"sessionId":"sess-1","target":{"objective":"Old","status":"active"}}}}`)))
+	}()
+	_, _ = a.PerformGoalAction(agent.GoalActionSet, "Old")
+	assert.Empty(t, sink.Goals())
+	a.Mu.Lock()
+	assert.EqualValues(t, 1, a.stateRevision)
+	a.Mu.Unlock()
+}
+
 // A reply whose snapshot is as new as the dispatched events restates the goal.
 // The stale-reply rule must not drop it.
 func TestZCodeGoalActionAppliesAReplyAsNewAsTheEvents(t *testing.T) {

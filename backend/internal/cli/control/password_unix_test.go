@@ -223,7 +223,7 @@ func TestPromptSecret_ReadsHiddenInputFromTheTerminal(t *testing.T) {
 	}
 	done := make(chan answer, 1)
 	go func() {
-		secret, readErr := PromptSecret(t.Context(), "Sudo password: ", tty, errOut)
+		secret, readErr := PromptSecret(t.Context(), "\x1b[2KSudo\npassword: ", tty, errOut)
 		done <- answer{secret, readErr}
 	}()
 	require.Eventually(t, func() bool {
