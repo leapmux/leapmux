@@ -216,19 +216,27 @@ func TestTerminalReplayStatusReachesTheWireBeforeARestartThatFollowsIt(t *testin
 // The variant: the replay derives STARTING (which WatchEvents suppresses under
 // Option 1b), and the startup then fails. Only STARTUP_FAILED reaches WatchEvents,
 // and PrivateEvents converges on STARTUP_FAILED.
+//
+// replayTerminalCatchUp runs on this goroutine. ReplayTerminalStatus derives
+// under the queue lock and returns once that sample is queued, so the sample
+// is STARTING and the failure below is a later entry. The watch ack is sent
+// before that replay, so waiting for the ack leaves a window where the failure
+// lands first and the replay samples STARTUP_FAILED too.
 func TestTerminalReplayStatusSendsNoStaleStartingAfterAFailedStartup(t *testing.T) {
 	t.Parallel()
 
 	const id = "term-failed"
-	svc, d, _ := setupTestService(t)
+	svc, _, _ := setupTestService(t)
 	seedTerminal(t, svc, id)
 	handle := beginForTest(t, &svc.TerminalStartup.startupCore, id)
 	require.NotNil(t, handle)
 	svc.TerminalStartup.setMessage(id, "Starting sh…")
 	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS)
 	w := newTestWriter()
-	openTerminalWatch(t, d, id, w, w)
-	waitWatchUpdateAck(t, w)
+	watchTerminal(svc, id, w)
+	row, err := svc.terminalCatalog().get(context.Background(), id)
+	require.NoError(t, err)
+	svc.replayTerminalCatchUp(newReplaySink(w, 0, nil, nil), &leapmuxv1.WatchTerminalEntry{TerminalId: id}, row)
 
 	svc.TerminalStartup.fail(handle, "spawn failed")
 	svc.broadcastTerminalFailed(id, "spawn failed")
@@ -746,17 +754,20 @@ func TestBroadcastTerminalStatusAfterStartupStatesExitedForAnUnknownTerminal(t *
 	assert.Zero(t, terminalStatusQueues(svc), "a delivered status must leave no queue")
 }
 
-// A shell exits within milliseconds of its spawn. The watch session registers
+// A shell exits within milliseconds of its spawn. The watcher registers
 // after the exit handler published closed, so closed never reaches it, and its
 // replay reads a registry that still says STARTING. The status that the success
 // queues is then the only one that can correct this session, or its tab shows
 // the spinner until a reload.
+//
+// The replay runs on this goroutine before succeedTerminalStartup, so it
+// samples STARTING. succeed then clears the registry and queues EXITED.
 func TestTerminalReplayedStartingEndsInExitedWhenTheShellExitedFirst(t *testing.T) {
 	t.Parallel()
 
 	const id = "term-short-lived"
 	ctx := testutil.WallClockContext(t)
-	svc, d, _ := setupTestService(t)
+	svc, _, _ := setupTestService(t)
 	seedTerminal(t, svc, id)
 	handle := beginForTest(t, &svc.TerminalStartup.startupCore, id)
 	require.NotNil(t, handle)
@@ -769,8 +780,10 @@ func TestTerminalReplayedStartingEndsInExitedWhenTheShellExitedFirst(t *testing.
 	waitPrivateTerminalStatus(t, rec, id, leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING)
 
 	w := newTestWriter()
-	openTerminalWatch(t, d, id, w, w)
-	waitWatchUpdateAck(t, w)
+	watchTerminal(svc, id, w)
+	row, err := svc.terminalCatalog().get(context.Background(), id)
+	require.NoError(t, err)
+	svc.replayTerminalCatchUp(newReplaySink(w, 0, nil, nil), &leapmuxv1.WatchTerminalEntry{TerminalId: id}, row)
 
 	svc.succeedTerminalStartup(id, handle)
 
