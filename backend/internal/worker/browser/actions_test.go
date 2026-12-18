@@ -544,6 +544,26 @@ func TestActClickWaitsUntilTheElementHoldsStill(t *testing.T) {
 	}, actionMouseEvents(t, f.server, 0))
 }
 
+// Scrolling an out-of-process iframe commits a compositor frame before the
+// caller reads a box or dispatches a pointer event. A frame of the main
+// document does not: its hit testing and its layout are one renderer.
+func TestScrollIntoViewOfAnOOPIFCommitsThePointerHitRegions(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-oopif-scroll", "")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	f.server.hook("Page.captureScreenshot", func(json.RawMessage) (any, error) {
+		return map[string]any{"data": ""}, nil
+	})
+
+	require.NoError(t, (&element{p: p, sessionID: "frame-child", objectID: "btn"}).scrollIntoView(t.Context()))
+	assert.Equal(t, 1, f.server.called("Page.captureScreenshot"), "the browser process must activate a frame before the pointer event")
+
+	require.NoError(t, (&element{p: p, sessionID: p.sessionID, objectID: "btn"}).scrollIntoView(t.Context()))
+	assert.Equal(t, 1, f.server.called("Page.captureScreenshot"), "the main frame's layout and hit testing are one renderer")
+}
+
 // A pointer action retries its checks every 100 ms for 5 s, then fails with
 // the reason of the last check, and presses nothing.
 func TestActClickGivesUpWhenTheElementStaysUnactionable(t *testing.T) {
