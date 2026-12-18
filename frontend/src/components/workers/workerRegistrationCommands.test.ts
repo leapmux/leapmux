@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { describe, expect, it } from 'vitest'
@@ -63,7 +63,19 @@ describe('workerRegistrationCommands', () => {
           const binary = join(directory, process.platform === 'win32'
             ? 'leapmux.exe'
             : 'leapmux')
-          copyFileSync(process.execPath, binary)
+          // copyFileSync opens the destination for writing. This file runs on
+          // Vitest's threads pool, so a fork in another worker can inherit
+          // that descriptor. Linux then refuses to execute the new file with
+          // ETXTBSY ("Text file busy") until the child reaches exec, even
+          // after the copy has closed its own descriptor. A symlink never
+          // opens the Node binary for writing, still resolves through PATH
+          // and ProcessStartInfo, and rmSync removes the link for the
+          // missing-binary check. Windows has no ETXTBSY and can refuse an
+          // unprivileged symlink, so it keeps a real copy.
+          if (process.platform === 'win32')
+            copyFileSync(process.execPath, binary)
+          else
+            symlinkSync(process.execPath, binary)
           writeFileSync(join(directory, 'package.json'), '{"type":"commonjs"}')
           writeFileSync(join(directory, 'daemon'), `const fs = require('node:fs'); const path = require('node:path'); fs.appendFileSync(process.env.LEAPMUX_ARGV_OUTPUT, JSON.stringify([path.basename(process.argv[1]), ...process.argv.slice(2)]) + '\\n'); process.stderr.write('external receiver diagnostic\\n'); process.exitCode = Number(process.env.LEAPMUX_ARGV_EXIT || 0);`)
           const output = join(directory, 'arguments.txt')
