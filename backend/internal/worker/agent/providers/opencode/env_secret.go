@@ -104,6 +104,8 @@ type openCodeEnvSecretRequest struct {
 	reason string
 	// suggestedScope is the scope that the model suggests.
 	suggestedScope string
+	// savedScope is present only on an acknowledgement after a successful store.
+	savedScope string
 	// projectID is the project of the session, or "" for none.
 	projectID string
 }
@@ -189,6 +191,14 @@ func (request openCodeEnvSecretRequest) defaultScope() string {
 //
 // The message states the model's reason, and what OpenCode does with the value.
 func openCodeEnvSecretPrompt(request openCodeEnvSecretRequest) *leapmuxv1.ControlPrompt {
+	if request.savedScope != "" {
+		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Elicitation{Elicitation: &leapmuxv1.ElicitationPrompt{
+			Mode:       contracts.MCPElicitationModeForm,
+			Title:      "Confirm saved secret",
+			Message:    fmt.Sprintf("OpenCode saved %s in the %s scope. Approve to retry only the acknowledgement. Rejecting or cancelling leaves the secret stored.", request.name, request.savedScope),
+			SchemaJson: `{"type":"object","properties":{},"additionalProperties":false}`,
+		}}}
+	}
 	value := &providerkit.OrderedObject{}
 	value.Set("type", providerkit.JSONText("string"))
 	value.Set("title", providerkit.JSONText(request.name))
@@ -273,6 +283,12 @@ func answerOpenCodeEnvSecret(input agent.ControlAnswerInput, request openCodeEnv
 	if err != nil {
 		return agent.ControlAnswer{}, err
 	}
+	if request.savedScope != "" {
+		if raw := decision.GetContentJson(); raw != "" && !agent.JSONCanonicalEqual([]byte(raw), []byte("{}")) {
+			return agent.ControlAnswer{}, agent.InvalidControlDecision("the saved secret needs only confirmation")
+		}
+		return agent.AnswerElicitation(input, nil)
+	}
 	if decision.GetAction() != leapmuxv1.ElicitationAction_ELICITATION_ACTION_ACCEPT {
 		return agent.AnswerElicitation(input, nil)
 	}
@@ -342,15 +358,18 @@ func (request openCodeEnvSecretRequest) setInput(answer openCodeEnvSecretAnswer)
 // readAnswer reads the answer to record (readOpenCodeControlAnswer). The answer
 // to a secret request is of the kind openCodeEnvSecretKind. For a secret, it
 // also returns the store that sends the secret to OpenCode.
-func (record *openCodePendingControl) readAnswer(raw []byte) (openCodeControlAnswer, *openCodeEnvSecretSet, error) {
+func (record *openCodePendingControl) readAnswer(raw []byte, savedScope string) (openCodeControlAnswer, *openCodeEnvSecretSet, error) {
 	request, secretRequest := openCodeEnvSecretRequest{}, false
 	kind := record.kind
-	if kind == "form" {
+	if kind == "form" && savedScope == "" {
 		if request, secretRequest = readOpenCodeEnvSecretPayload(record.payload); secretRequest {
 			kind = openCodeEnvSecretKind
 		}
 	}
 	answer, err := readOpenCodeControlAnswer(raw, record.requestID, kind)
+	if savedScope != "" && len(answer.Answer) > 0 {
+		return answer, nil, errors.New("the saved secret needs only confirmation")
+	}
 	if err != nil || answer.Secret == nil {
 		return answer, nil, err
 	}
@@ -381,10 +400,28 @@ func (r *openCodeControls) sendEnvSecret(record *openCodePendingControl, set ope
 		failure := openCodeEnvSecretFailure(set.Name, err)
 		return errors.Join(failure, r.settle(record, r.rpc.cancelForm(r.ctx, record.owner.nativeSessionID, record.nativeID, failure.Error())))
 	}
-	return r.settle(record, r.rpc.replyForm(r.ctx, record.owner.nativeSessionID, record.nativeID, map[string]any{
+	r.mu.Lock()
+	record.savedScope = set.Scope
+	r.mu.Unlock()
+	return r.acknowledgeEnvSecret(record, set.Scope)
+}
+
+// The reply contains only the scope confirmed by the store. Never copy a
+// server error body into a prompt or an error about a secret.
+func (r *openCodeControls) acknowledgeEnvSecret(record *openCodePendingControl, scope string) error {
+	err := r.settle(record, r.rpc.replyForm(r.ctx, record.owner.nativeSessionID, record.nativeID, map[string]any{
 		openCodeEnvSecretStatusField: openCodeEnvSecretSaved,
-		openCodeEnvSecretScopeField:  set.Scope,
+		openCodeEnvSecretScopeField:  scope,
 	}))
+	if err == nil {
+		return nil
+	}
+	request, _ := readOpenCodeEnvSecretPayload(record.payload)
+	failure := fmt.Errorf("OpenCode saved %s in the %s scope but did not confirm the form reply", request.name, scope)
+	if errors.Is(err, agent.ErrDeliveryUncertain) {
+		return fmt.Errorf("%w: %w", agent.ErrDeliveryUncertain, failure)
+	}
+	return failure
 }
 
 // openCodeEnvSecretFailure is the reason that a store of the secret name failed:

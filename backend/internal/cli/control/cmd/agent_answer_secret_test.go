@@ -107,6 +107,15 @@ func TestApproveDecision_AFormWithARequiredSecretNeedsTheAnswerCommand(t *testin
 	assert.Contains(t, cli.FromError(err).Hints, `type each secret at the prompt of "leapmux agent answer <agent> <request>"`)
 }
 
+func TestApproveDecision_ConfirmsASavedSecretWithoutPrompting(t *testing.T) {
+	t.Parallel()
+	prompt := elicitationPrompt(`{"type":"object","properties":{},"additionalProperties":false}`)
+	got, err := approveDecision(prompt, planSettings{})
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.ElicitationAction_ELICITATION_ACTION_ACCEPT, got.GetElicitation().GetAction())
+	assert.JSONEq(t, "{}", got.GetElicitation().GetContentJson())
+}
+
 func TestAnswerDecision_PromptsForASecretOnlyForm(t *testing.T) {
 	p := loginPrompt()
 	form := p.GetElicitation()

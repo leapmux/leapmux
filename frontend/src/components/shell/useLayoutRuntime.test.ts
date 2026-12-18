@@ -3,7 +3,7 @@ import type {
   ExecuteLayoutCommandsResponse,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
-import { create } from '@bufbuild/protobuf'
+import { create, toBinary, toJsonString } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,17 +12,20 @@ import {
   AddCheckoutPinCommandSchema,
   CheckoutPinRecordSchema,
   CloseTabsCommandSchema,
+  ExecuteLayoutCommandsRequestSchema,
   ExecuteLayoutCommandsResponseSchema,
   LayoutCommandCommittedSchema,
   LayoutCommandRejectedSchema,
   LayoutCommandRejectionReason,
   LayoutCommandResultSchema,
   LayoutCommandSchema,
+  LayoutFloatingWindowRecordSchema,
   LayoutNodeRecordSchema,
   LayoutStateSnapshotSchema,
   LayoutTabRecordSchema,
   NodeKind,
   SplitTileCommandSchema,
+  UpdateFloatingWindowCommandSchema,
   UpdateSplitRatiosCommandSchema,
   WorkspaceLayoutSummarySchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
@@ -31,15 +34,20 @@ import {
   UserSyncDeltaSchema,
 } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import {
+  KEY_LAYOUT_RELOAD,
   KEY_PENDING_PIN_COMMANDS,
   localStorageGet,
   localStorageSet,
   resetBrowserStorageForTests,
+  sessionStorageClearForTests,
+  sessionStorageGet,
+  sessionStorageSet,
   setStorageAccountForTests,
   storageAccountFor,
   TEST_HUB,
 } from '~/lib/browserStorage'
 import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
+import { resetTabInstanceIdForTest } from '~/lib/sync/clientId'
 import { rejectionLabel, useLayoutRuntime } from './useLayoutRuntime'
 
 const warnToastSpy = vi.fn()
@@ -803,6 +811,204 @@ describe('useLayoutRuntime', () => {
       expect(unloadCalls.length).toBeGreaterThanOrEqual(1)
 
       dispose()
+    })
+  })
+
+  describe('oversized layout changes on reload', () => {
+    beforeEach(() => {
+      sessionStorageClearForTests()
+      vi.spyOn(performance, 'getEntriesByType').mockReturnValue([
+        { type: 'reload' } as PerformanceNavigationTiming,
+      ])
+    })
+    afterEach(() => {
+      sessionStorageClearForTests()
+      vi.restoreAllMocks()
+    })
+
+    function mount(userId: string, outcome: 'hold' | 'committed' | 'rejected' | 'unknown') {
+      setStorageAccountForTests(userId)
+      const sent: ExecuteLayoutCommandsRequest[] = []
+      const keepalive = vi.fn()
+      return createRoot((dispose) => {
+        const runtime = useLayoutRuntime({
+          storageAccount: () => storageAccountFor(TEST_HUB, userId),
+          onAccountEnd: () => () => {},
+          getWorkspaceId: () => 'ws-1',
+          client: {
+            async executeLayoutCommands(req: ExecuteLayoutCommandsRequest) {
+              sent.push(req)
+              if (outcome === 'hold')
+                return new Promise<ExecuteLayoutCommandsResponse>(() => {})
+              if (outcome === 'unknown')
+                throw new ConnectError('disconnected', Code.Unavailable)
+              return create(ExecuteLayoutCommandsResponseSchema, {
+                results: req.commands.map(env => create(LayoutCommandResultSchema, {
+                  clientSeq: env.clientSeq,
+                  idempotencyKey: env.idempotencyKey,
+                  outcome: outcome === 'committed'
+                    ? {
+                        case: 'committed',
+                        value: create(LayoutCommandCommittedSchema, { rev: 5n }),
+                      }
+                    : {
+                        case: 'rejected',
+                        value: create(LayoutCommandRejectedSchema, { reason: LayoutCommandRejectionReason.NOT_FOUND }),
+                      },
+                })),
+              })
+            },
+          } as never,
+          unloadClient: { executeLayoutCommands: keepalive } as never,
+        })
+        const bootstrap = (user = userId, rev = 1n) => {
+          const layout = makeSnapshot({ userId: user, rev })
+          layout.floatingWindows.push(create(LayoutFloatingWindowRecordSchema, {
+            windowId: 'pane',
+            workspaceId: 'ws-1',
+            rootNodeId: 'pane-root',
+            width: 640,
+            height: 480,
+            opacity: 0.8,
+          }))
+          runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+            userId: user,
+            layout,
+            ackedClientSeqs: { layout: 100n },
+          }))
+        }
+        return {
+          dispose,
+          sent,
+          keepalive,
+          bootstrap,
+          runtime,
+        }
+      })
+    }
+
+    function interruptBatch(count: number) {
+      const first = mount(USER_ID, 'hold')
+      first.bootstrap()
+      const bridge = getLayoutBridge()!
+      const tabs = Array.from({ length: count }, (_, index) => create(TabIdentSchema, {
+        tabType: TabType.TERMINAL,
+        tabId: String(index).padStart(48, 'a'),
+      }))
+      void bridge.submitConfirmed(create(LayoutCommandSchema, {
+        kind: {
+          case: 'closeTabs',
+          value: create(CloseTabsCommandSchema, { tabs }),
+        },
+      }), { idempotencyKey: 'close-original' })
+      bridge.enqueue(create(LayoutCommandSchema, {
+        kind: {
+          case: 'updateFloatingWindow',
+          value: create(UpdateFloatingWindowCommandSchema, { windowId: 'pane', opacity: 0.65 }),
+        },
+      }), { idempotencyKey: 'opacity-original' })
+      window.dispatchEvent(new Event('pagehide'))
+      first.dispose()
+      return first
+    }
+
+    it.each(['committed', 'rejected'] as const)('replays the batch in order and retires %s edits', async (outcome) => {
+      const first = interruptBatch(1400)
+      expect(first.keepalive).not.toHaveBeenCalled()
+      const peer = mount('another-account', 'committed')
+      peer.bootstrap()
+      expect(peer.sent).toHaveLength(0)
+      peer.dispose()
+
+      resetTabInstanceIdForTest()
+      const next = mount(USER_ID, outcome)
+      next.bootstrap('different-user')
+      expect(next.sent).toHaveLength(0)
+      next.bootstrap()
+      next.bootstrap()
+      await flushMicrotasks()
+      expect(next.sent).toHaveLength(1)
+      const replay = next.sent[0]!.commands
+      expect(replay.map(entry => entry.command?.kind.case)).toEqual(['closeTabs', 'updateFloatingWindow'])
+      expect(replay.map(entry => entry.idempotencyKey)).toEqual(['close-original', 'opacity-original'])
+      expect(next.sent[0]!.clientId).not.toBe(first.sent[0]!.clientId)
+      expect(replay[0]!.clientSeq).toBeGreaterThan(100n)
+      expect(replay[1]!.clientSeq).toBeGreaterThan(replay[0]!.clientSeq)
+      expect(replay[0]!.command).toEqual(first.sent[0]!.commands[0]!.command)
+      next.dispose()
+      const last = mount(USER_ID, 'committed')
+      last.bootstrap()
+      expect(last.sent).toHaveLength(0)
+      last.dispose()
+    })
+
+    it('preserves newer layout state when the Hub already committed the lost request', async () => {
+      interruptBatch(1400)
+      const next = mount(USER_ID, 'committed')
+      next.bootstrap(USER_ID, 6n)
+      expect(next.sent).toHaveLength(1)
+      expect(next.runtime.layoutState()?.floatingWindows.pane?.opacity).toBe(0.8)
+      await flushMicrotasks()
+      expect(next.runtime.confirmedLayoutState()?.floatingWindows.pane?.opacity).toBe(0.8)
+      next.dispose()
+    })
+
+    it('measures the transmitted JSON and keeps unconfirmed edits through another reload', async () => {
+      const first = interruptBatch(800)
+      const original = first.sent[0]!
+      expect(toBinary(ExecuteLayoutCommandsRequestSchema, original).byteLength).toBeLessThan(60 * 1024)
+      expect(new TextEncoder().encode(toJsonString(ExecuteLayoutCommandsRequestSchema, original)).length).toBeGreaterThan(60 * 1024)
+      expect(first.keepalive).not.toHaveBeenCalled()
+      const lost = mount(USER_ID, 'unknown')
+      lost.bootstrap()
+      await flushMicrotasks()
+      expect(lost.sent.length).toBeGreaterThan(0)
+      lost.dispose()
+      const next = mount(USER_ID, 'committed')
+      next.bootstrap()
+      expect(next.sent[0]?.commands.map(item => item.idempotencyKey)).toEqual(['close-original', 'opacity-original'])
+      next.dispose()
+    })
+
+    it('discards an unreadable batch without applying any part of it', () => {
+      sessionStorageSet(KEY_LAYOUT_RELOAD, '{"commands":[{"idempotencyKey":"missing-command"}]}')
+      const next = mount(USER_ID, 'committed')
+      next.bootstrap()
+      expect(next.sent).toHaveLength(0)
+      expect(sessionStorageGet(KEY_LAYOUT_RELOAD)).toBeUndefined()
+      next.dispose()
+    })
+
+    it('expires a batch ten minutes after saving even if it was read in the meantime', () => {
+      const now = Date.now()
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+      interruptBatch(1400)
+      clock.mockReturnValue(now + 9 * 60_000)
+      expect(sessionStorageGet(KEY_LAYOUT_RELOAD)).toBeDefined()
+      clock.mockReturnValue(now + 10 * 60_000)
+      const next = mount(USER_ID, 'committed')
+      next.bootstrap()
+      expect(next.sent).toHaveLength(0)
+      expect(sessionStorageGet(KEY_LAYOUT_RELOAD)).toBeUndefined()
+      next.dispose()
+    })
+
+    it('discards a copied batch when opening a new page instead of reloading', () => {
+      interruptBatch(1400)
+      vi.mocked(performance.getEntriesByType).mockReturnValue([
+        { type: 'navigate' } as PerformanceNavigationTiming,
+      ])
+      const duplicate = mount(USER_ID, 'committed')
+      duplicate.bootstrap()
+      expect(duplicate.sent).toHaveLength(0)
+      duplicate.dispose()
+      vi.mocked(performance.getEntriesByType).mockReturnValue([
+        { type: 'reload' } as PerformanceNavigationTiming,
+      ])
+      const next = mount(USER_ID, 'committed')
+      next.bootstrap()
+      expect(next.sent).toHaveLength(0)
+      next.dispose()
     })
   })
 

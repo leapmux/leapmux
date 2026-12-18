@@ -98,6 +98,8 @@ export interface SyncEngineOptions<S, Cmd, R = void> {
 }
 
 export interface EnqueueOptions {
+  /** Set to false when the command may already be in the authoritative snapshot. */
+  optimistic?: boolean
   coalesceKey?: string
   idempotencyKey?: string
   requeueOnBootChange?: boolean
@@ -606,6 +608,7 @@ export function createSyncEngine<S, Cmd, R = void>(
               minClientSeq: Math.min(existing.minClientSeq, seq),
               idempotencyKey,
               cmd: mergedCmd,
+              optimistic: opts?.optimistic ?? true,
               requeueOnBootChange,
             })
             return withoutExisting
@@ -620,7 +623,7 @@ export function createSyncEngine<S, Cmd, R = void>(
           idempotencyKey,
           cmd,
           coalesceKey,
-          optimistic: true,
+          optimistic: opts?.optimistic ?? true,
           requeueOnBootChange,
           status: 'queued',
         },

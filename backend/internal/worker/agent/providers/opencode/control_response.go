@@ -70,7 +70,7 @@ func (opencodeProvider) ResolveControlResponse(ctx agent.ControlResponseContext)
 				return result
 			}
 			answer[contracts.OpenCodeNativeAnswerFieldDecision] = decision
-		} else if control.envSecret != nil {
+		} else if control.envSecret != nil && control.envSecret.savedScope == "" {
 			secret, err := readOpenCodeBrowserEnvSecretAnswer(body, *control.envSecret)
 			if err != nil {
 				result.Refuse(err.Error())
@@ -140,8 +140,15 @@ func readOpenCodeStoredControl(raw json.RawMessage) (openCodeStoredControl, erro
 		if err != nil {
 			return openCodeStoredControl{}, err
 		}
-		if request, ok := readOpenCodeEnvSecretRequest(form); ok {
-			return openCodeStoredControl{kind: openCodeEnvSecretKind, envSecret: &request}, nil
+		if secret, ok := readOpenCodeEnvSecretRequest(form); ok {
+			if request.SavedScope != "" {
+				if !secret.offers(request.SavedScope) {
+					return openCodeStoredControl{}, errors.New("invalid saved secret scope")
+				}
+				secret.savedScope = request.SavedScope
+				return openCodeStoredControl{kind: "form", envSecret: &secret}, nil
+			}
+			return openCodeStoredControl{kind: openCodeEnvSecretKind, envSecret: &secret}, nil
 		}
 		control := openCodeStoredControl{kind: "form"}
 		for _, field := range form.Fields {

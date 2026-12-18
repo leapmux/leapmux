@@ -335,6 +335,106 @@ func TestOpenCodeControlsStoreTheSecretThenAnswerTheFormSaved(t *testing.T) {
 	}
 }
 
+func TestOpenCodeAcknowledgesAnAlreadySavedSecret(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, scope                  string
+		status                       int
+		withdrawn, cancel, failAgain bool
+	}{
+		{name: "global instead of the project default", scope: "global", status: 503},
+		{name: "refused reply", scope: "project", status: 400},
+		{name: "another unconfirmed reply", scope: "project", status: 503, failAgain: true},
+		{name: "form gone", scope: "global", status: 503, withdrawn: true},
+		{name: "user cancels acknowledgement", scope: "global", status: 503, cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var posts atomic.Int32
+			controls, sink, server, recoveries := newEnvSecretControls(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method {
+				case http.MethodGet:
+					if tc.withdrawn {
+						_, _ = fmt.Fprint(w, `{"data":[]}`)
+					} else {
+						_, _ = fmt.Fprintf(w, `{"data":[%s]}`, envSecretForm("prj_1"))
+					}
+					return
+				case http.MethodPost:
+					if n := posts.Add(1); n == 1 || tc.failAgain && n == 2 {
+						w.WriteHeader(tc.status)
+						_, _ = io.WriteString(w, envSecretValue)
+						return
+					}
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+			first := sink.LastPublishedControl()
+			input := fmt.Sprintf(`{"value":%q,"scope":%q}`, envSecretValue, tc.scope)
+			err := answerEnvSecret(t, controls, sink, input)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "saved PROBE_API_KEY")
+			assert.Contains(t, err.Error(), tc.scope)
+			assert.NotContains(t, err.Error(), envSecretValue)
+			require.EqualValues(t, 1, recoveries.Load())
+			for n := 1; ; n++ {
+				require.NoError(t, controls.reconcilePending("form", "ses_1"))
+				assert.EqualValues(t, n, posts.Load(), "a snapshot must not acknowledge the form automatically")
+				if tc.withdrawn {
+					assert.Len(t, sink.PublishedControls(), 1)
+					assert.Equal(t, []string{first.RequestID}, sink.CanceledControls())
+					return
+				}
+				req := sink.LastPublishedControl()
+				require.NotEqual(t, first.InstanceID, req.InstanceID)
+				assert.NotContains(t, string(req.Payload), envSecretValue)
+				prompt := agenttest.ControlPromptOf(opencodeProvider{}, req.Payload)
+				require.False(t, controlprompt.AsksSecret(prompt))
+				form := prompt.GetElicitation()
+				require.NotNil(t, form)
+				assert.Contains(t, form.Message, "PROBE_API_KEY")
+				assert.Contains(t, form.Message, tc.scope)
+				assert.JSONEq(t, `{"type":"object","properties":{},"additionalProperties":false}`, form.SchemaJson)
+				_, err = agenttest.AnswerControl(opencodeProvider{}, req.Payload, req.RequestID, secretFormDecision(input))
+				require.Error(t, err, "a confirmation cannot supply another secret")
+				old := agent.RawInput{ControlInstanceID: first.InstanceID, Data: []byte(fmt.Sprintf(`{"request_id":%q,"cancel":true}`, req.RequestID))}
+				require.ErrorIs(t, controls.answer(old), agent.ErrControlInstanceReplaced)
+				if tc.cancel {
+					require.NoError(t, controls.answer(sink.Answer(req.RequestID, old.Data)))
+					break
+				}
+				err = answerEnvSecret(t, controls, sink, "{}")
+				if tc.failAgain && n == 1 {
+					require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
+					assert.NotContains(t, err.Error(), envSecretValue)
+					continue
+				}
+				require.NoError(t, err)
+				break
+			}
+			var puts int
+			for _, call := range server.recorded() {
+				switch call.method {
+				case http.MethodPut:
+					puts++
+				case http.MethodPost:
+					assert.Equal(t, map[string]any{"answer": map[string]any{"status": "saved", "scope": tc.scope}}, call.body)
+				case http.MethodDelete:
+					assert.True(t, tc.cancel)
+				}
+			}
+			assert.Equal(t, 1, puts)
+			want := int32(2)
+			if tc.cancel {
+				want = 1
+			} else if tc.failAgain {
+				want = 3
+			}
+			assert.Equal(t, want, posts.Load())
+		})
+	}
+}
+
 func TestOpenCodeControlsCancelTheSecretRequestWithoutAStore(t *testing.T) {
 	t.Parallel()
 	controls, sink, server, _ := newEnvSecretControls(t, noContent)

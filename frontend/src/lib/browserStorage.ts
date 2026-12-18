@@ -181,6 +181,8 @@ export const PREFIX_DIRECTORY_TREE = 'directoryTree:'
 /** Singleton sessionStorage keys (exact-match in the key registry). */
 /** The identity of one browser tab that survives a reload. See browserTabIdentity. */
 export const KEY_BROWSER_TAB_ID = 'browser-tab-id'
+/** Layout edits that exceed the keepalive budget when the page unloads. */
+export const KEY_LAYOUT_RELOAD = 'layout-reload'
 /** A private revision link waiting for the current browser tab to sign in. */
 export const KEY_ARTIFACT_CONTINUATION = 'artifact-continuation'
 
@@ -635,7 +637,7 @@ interface SessionKeySpec extends KeySpec {
  * set without depending on tab-close cleanup.
  *
  * Only per-tab state lives here: the browser tab identity, transient auth drafts,
- * per-tab file scroll positions, and the in-session directory listing cache.
+ * pending layout edits, file scroll positions, and the directory listing cache.
  * Durable UI state (sidebar layout, workspace/worker/directory tree expansion,
  * tab selection and focus) lives in `LOCAL_KEY_SPECS` (IndexedDB). Without
  * registration the on-load sweep wipes unregistered session keys.
@@ -648,6 +650,12 @@ interface SessionKeySpec extends KeySpec {
 export const SESSION_KEY_SPECS = {
   // `device`: it identifies the browser tab itself, whichever account signs in there.
   [KEY_BROWSER_TAB_ID]: { match: 'exact', scope: 'device', ttlMs: 30 * DAY_MS },
+  [KEY_LAYOUT_RELOAD]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 10 * MINUTE_MS,
+    fixedExpiration: true,
+  },
   [KEY_ARTIFACT_CONTINUATION]: {
     match: 'exact',
     scope: 'device',

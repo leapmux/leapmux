@@ -118,8 +118,11 @@ func isValidOpenCodeFormFieldType(fieldType string) bool {
 }
 
 type openCodeControlEnvelope struct {
-	Type string          `json:"type"`
-	Data json.RawMessage `json:"data"`
+	// Only the Worker sets this field, after OpenCode stored the secret.
+	SavedScope string          `json:"savedScope,omitempty"`
+	Request    json.RawMessage `json:"request,omitempty"`
+	Type       string          `json:"type"`
+	Data       json.RawMessage `json:"data"`
 }
 
 func decodeOpenCodeControlEnvelope(raw []byte) (openCodeControlEnvelope, error) {

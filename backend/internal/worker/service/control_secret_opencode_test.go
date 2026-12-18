@@ -33,6 +33,25 @@ func openCodeSecretAnswer(content string) *leapmuxv1.AnswerControlRequest {
 	}
 }
 
+func TestAnswerControl_ConfirmsAnOpenCodeSaveWithoutAnotherSecret(t *testing.T) {
+	t.Parallel()
+	payload := `{"savedScope":"global",` + openCodeSecretRequest[1:]
+	svc, d, delivered := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, openCodeSecretRequestID, payload)
+
+	_, errs := answerControl(t, d, openCodeSecretAnswer(`{"value":"`+testSecret+`","scope":"project"}`))
+	require.NotEmpty(t, errs)
+	assert.Empty(t, *delivered)
+	requireNoTextInWorkerDatabase(t, svc, testSecret)
+
+	response, errs := answerControl(t, d, openCodeSecretAnswer("{}"))
+	require.Empty(t, errs)
+	require.Empty(t, response.GetError())
+	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, response.GetState())
+	require.Len(t, *delivered, 1)
+	assert.JSONEq(t, `{"request_id":"`+openCodeSecretRequestID+`","answer":{}}`, string((*delivered)[0]))
+	requireNoControlRequest(t, context.Background(), svc.Output, "agent-1", openCodeSecretRequestID)
+}
+
 func TestAnswerControl_SendsAnOpenCodeSecretAndStoresOnlyItsPlaceholder(t *testing.T) {
 	t.Parallel()
 	svc, d, delivered := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, openCodeSecretRequestID, openCodeSecretRequest)

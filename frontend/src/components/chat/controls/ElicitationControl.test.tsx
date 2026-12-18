@@ -411,6 +411,23 @@ describe('a form with a secret field', () => {
     ],
   }
 
+  it('confirms an already saved secret without sending fields or restoring the old value', async () => {
+    const { answerState, onDecide } = renderBanner(elicitationRequest('saved', {
+      mode: 'form',
+      title: 'Confirm saved secret',
+      message: 'OpenCode saved PROBE_API_KEY in the global scope.',
+      schema: { type: 'object', properties: {}, additionalProperties: false },
+    }), AgentProvider.OPENCODE)
+    answerState.setSecrets({ 'elicitation:"value"': 'previous' })
+    await settleWorkerReplies()
+    await waitFor(() => expect(screen.getByTestId('control-banner')).toHaveTextContent('saved PROBE_API_KEY in the global scope'))
+    expect(screen.queryByTestId('elicitation-form')).toBeNull()
+    expect(screen.queryByTestId('elicitation-secret-value')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(onDecide).toHaveBeenCalledOnce())
+    expect(decided(onDecide)).toMatchObject({ action: ElicitationAction.ACCEPT, content: {} })
+  })
+
   it('masks enumerated secrets and ignores saved choices for those fields', async () => {
     const { onDecide, answerState } = renderBanner(elicitationRequest('secret-enum', {
       ...login,

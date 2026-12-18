@@ -7,7 +7,7 @@ import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { LayoutBridge, LayoutCommandOutcome, LayoutCommitOptions, LayoutState, Projection } from '~/lib/layout'
 import type { EnqueueOptions, FlushNowOptions, SyncDispatchOutcome } from '~/lib/sync/syncEngine'
-import { create, toBinary } from '@bufbuild/protobuf'
+import { create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import { batch, createComputed, createSignal, onCleanup, untrack } from 'solid-js'
 import { layoutClient, layoutUnloadClient } from '~/api/clients'
 import { MAX_KEEPALIVE_BODY_BYTES } from '~/api/transport'
@@ -23,10 +23,16 @@ import {
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import {
   hasStorageAccount,
+  KEY_LAYOUT_RELOAD,
   KEY_PENDING_PIN_COMMANDS,
   localStorageGet,
   localStorageRemove,
   localStorageSet,
+  onStorageAccountChange,
+  sessionStorageGet,
+  sessionStorageRemove,
+  sessionStorageSet,
+  storageAccountId,
   storageAccountUserId,
 } from '~/lib/browserStorage'
 import {
@@ -94,16 +100,42 @@ const SILENT_NOT_FOUND_GESTURES = new Set<LayoutCommand['kind']['case']>([
   'setTabPresentation',
 ])
 
-const SMALL_UNLOAD_COMMANDS = new Set<LayoutCommand['kind']['case']>([
-  'updateSplitRatios',
-  'updateGridRatios',
-  'updateFloatingWindow',
-  'reorderTabs',
-  'setTabPresentation',
-])
+// Keep the original commands and deduplication keys together. Page identity
+// and lane sequence numbers belong to the previous document and must expire.
+function saveReloadCommands(commands: ReadonlyMap<string, LayoutCommand>): void {
+  if (!commands.size) {
+    sessionStorageRemove(KEY_LAYOUT_RELOAD)
+    return
+  }
+  const batch = create(ExecuteLayoutCommandsRequestSchema, {
+    commands: Array.from(commands, ([idempotencyKey, command]) => ({ idempotencyKey, command })),
+  })
+  sessionStorageSet(KEY_LAYOUT_RELOAD, toJsonString(ExecuteLayoutCommandsRequestSchema, batch))
+}
 
-function fitsKeepaliveWithoutFullMeasure(commands: readonly LayoutCommand[]): boolean {
-  return commands.length <= 4 && commands.every(cmd => SMALL_UNLOAD_COMMANDS.has(cmd.kind.case))
+function readReloadCommands(): Map<string, LayoutCommand> {
+  const stored = sessionStorageGet<unknown>(KEY_LAYOUT_RELOAD)
+  if (stored === undefined)
+    return new Map()
+  // A new page can inherit a copy of the opener's session storage.
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+  if (navigation?.type === 'reload' && typeof stored === 'string') {
+    try {
+      const batch = fromJsonString(ExecuteLayoutCommandsRequestSchema, stored)
+      const commands = new Map<string, LayoutCommand>()
+      for (const { idempotencyKey, command } of batch.commands) {
+        if (!command?.kind.case || !idempotencyKey || commands.has(idempotencyKey))
+          throw new Error('Invalid layout command in reload data')
+        commands.set(idempotencyKey, command)
+      }
+      return commands
+    }
+    catch {
+      log.warn('Could not read the layout edits saved before reload')
+    }
+  }
+  sessionStorageRemove(KEY_LAYOUT_RELOAD)
+  return new Map()
 }
 
 export const rejectionLabel = layoutRejectionLabel
@@ -211,6 +243,14 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   const inFlightPinRetries = new Map<string, Promise<LayoutCommandOutcome>>()
   let currentAccount: StorageAccount | null = null
   let disposed = false
+  let reloadCommands = new Map<string, LayoutCommand>()
+  let restored = false
+
+  function resetRecovery() {
+    reloadCommands = new Map()
+    restored = false
+  }
+  onCleanup(onStorageAccountChange(resetRecovery))
 
   const engine = createSyncEngine<LayoutState | null, LayoutCommand, LayoutCommandCommitted>({
     lane: 'layout',
@@ -220,7 +260,11 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     // entries not yet acked by a trailing WebSocket UserSyncDelta) so
     // submitConfirmed callers such as CloseTabs see the updated state without
     // racing against the push stream.
-    applyCommittedValue: (prev, cmd) => applyLayoutCommand(prev, cmd),
+    // A deduplicated receipt can predate the bootstrap. Applying it to a
+    // newer snapshot would undo the edits that followed the original call.
+    applyCommittedValue: (prev, cmd, value) => prev && value.rev > 0n && value.rev <= prev.rev
+      ? prev
+      : applyLayoutCommand(prev, cmd),
     classifyError: classifySyncRpcError,
     enqueueUnknownRetries: 1,
     send: async (entries, sendOpts) => {
@@ -232,15 +276,27 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
           command: e.cmd,
         })),
       })
-      const canUseKeepalive = sendOpts.unload && (
-        fitsKeepaliveWithoutFullMeasure(entries.map(e => e.cmd))
-        || toBinary(ExecuteLayoutCommandsRequestSchema, req).byteLength <= MAX_KEEPALIVE_BODY_BYTES
-      )
-      const activeClient = canUseKeepalive
-        ? unloadClient
-        : client
+      const account = currentAccount
+      const saved = reloadCommands
+      const canPersist = () => !disposed && account !== null && account === storageAccountId() && saved === reloadCommands
+      // Connect sends JSON. Even a single command can hold a long list of tabs.
+      const canUseKeepalive = sendOpts.unload
+        && new TextEncoder().encode(toJsonString(ExecuteLayoutCommandsRequestSchema, req)).byteLength <= MAX_KEEPALIVE_BODY_BYTES
+      if (sendOpts.unload && !canUseKeepalive && canPersist()) {
+        for (const entry of entries)
+          saved.set(entry.idempotencyKey, entry.cmd)
+        saveReloadCommands(saved)
+      }
 
-      const resp = await activeClient.executeLayoutCommands(req)
+      const activeClient = canUseKeepalive ? unloadClient : client
+      const resp = await activeClient.executeLayoutCommands(req).catch((error: unknown) => {
+        if (canPersist() && saved.size && classifySyncRpcError(error) === 'rejected') {
+          for (const entry of entries)
+            saved.delete(entry.idempotencyKey)
+          saveReloadCommands(saved)
+        }
+        throw error
+      })
       const responseAckedSeq = Number(resp.ackedClientSeq ?? 0n)
       const bySeq = new Map(resp.results.map(r => [
         Number(r.clientSeq),
@@ -275,6 +331,15 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
             : {}),
         }
       })
+      if (canPersist() && saved.size) {
+        let changed = false
+        for (const [index, entry] of entries.entries()) {
+          if (outcomes[index]?.kind !== 'unknown' && saved.delete(entry.idempotencyKey))
+            changed = true
+        }
+        if (changed)
+          saveReloadCommands(saved)
+      }
       if (anyCommitted && typeof window !== 'undefined')
         window.dispatchEvent(new CustomEvent('leapmux:layout-saved'))
       return outcomes
@@ -445,11 +510,24 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     batch(() => {
       engine.applyAuthoritative(nextConfirmed, ackedClientSeq)
       pruneCreatedTiles(nextConfirmed, ackedClientSeq)
+      // Only the first matching bootstrap can restore a batch. Allocate
+      // fresh sequences after applying the Hub watermark and before new work.
+      if (autoRetryPins && !restored && currentAccount && currentAccount === storageAccountId()) {
+        restored = true
+        reloadCommands = readReloadCommands()
+        for (const [idempotencyKey, command] of reloadCommands) {
+          const seq = engine.enqueue(command, { idempotencyKey, optimistic: false })
+          recordCreatedTiles(command, seq)
+        }
+        if (reloadCommands.size)
+          engine.flushNow()
+      }
       reconcilePendingPins(nextConfirmed, { autoRetry: autoRetryPins })
     })
   }
 
   function resetAccountState(): void {
+    resetRecovery()
     tileCreationSeqs.clear()
     inFlightPinRetries.clear()
     setPendingPins([])
@@ -500,7 +578,9 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     })
   })
 
-  onCleanup(opts.onAccountEnd(() => {
+  onCleanup(opts.onAccountEnd((account) => {
+    if (account === storageAccountId())
+      sessionStorageRemove(KEY_LAYOUT_RELOAD)
     currentAccount = null
     resetAccountState()
   }))
@@ -516,7 +596,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     if (!msg.layout)
       return
     const expectedUid = hubUserId()
-    if (!expectedUid || (msg.layout.userId && msg.layout.userId !== expectedUid)) {
+    if (!expectedUid || (msg.userId && msg.userId !== expectedUid) || (msg.layout.userId && msg.layout.userId !== expectedUid)) {
       log.warn('refusing layout bootstrap for another tenant', { expected: expectedUid, got: msg.layout.userId })
       return
     }
