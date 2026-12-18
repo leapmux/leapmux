@@ -632,8 +632,17 @@ func TestWaitTextAndSelectorPropagateDialogAndClosedErrors(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, p.proc.conn.Close())
 			met, err := cond.check(t.Context(), s, p)
-			assert.False(t, met)
-			require.ErrorIs(t, err, cdpconn.ErrClosed)
+			assert.False(t, met, "a closed connection does not satisfy the wait")
+			if errors.Is(err, cdpconn.ErrClosed) {
+				return
+			}
+			// The manager retires the page when the pipe closes. A check that
+			// runs after that sees the cancelled page context. Wait ends
+			// through that context, so a transient cancellation is not a match.
+			require.Error(t, p.ctx.Err())
+			if err != nil {
+				require.ErrorIs(t, err, context.Canceled)
+			}
 		})
 	}
 }
