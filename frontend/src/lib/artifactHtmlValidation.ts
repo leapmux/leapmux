@@ -1,20 +1,18 @@
 import type { AllowedDeclaration, PreviewDiagnostic, PreviewDiagnosticsSummary, PreviewTreePayload, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle, projectionUpdateTargets } from './artifactHtmlProtocol'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { isObject } from '~/lib/jsonPick'
+import { allowProjectionDeclaration, allowProjectionImportant, allowProjectionMediaQuery } from './artifactHtmlCss'
 import {
   allowProjectionAttribute,
-  allowProjectionDeclaration,
-  allowProjectionImportant,
-  allowProjectionMediaQuery,
   allowProjectionPatch,
-  allowProjectionSelector,
   HTML_PREVIEW_LIMITS,
-  identityToken,
   isProjectionNodeID,
   isProjectionTag,
   isSvgProjectionTag,
   SvgGeometryBudget,
 } from './artifactHtmlProtocol'
+import { allowProjectionSelector } from './artifactHtmlSelectors'
+import { identityToken } from './artifactHtmlSyntax'
 
 function readDeclarations(value: unknown, allowImportant = true): value is AllowedDeclaration[] {
   return Array.isArray(value) && value.length <= HTML_PREVIEW_LIMITS.declarations

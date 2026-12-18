@@ -877,7 +877,7 @@ describe('parseArtifactHtml', () => {
   })
 
   it('omits cosmetic declarations and attributes while keeping resource and structure failures blocking', () => {
-    const parsed = parseArtifactHtml('<p style="color: teal; backdrop-filter: blur(2px); font-weight: 475">Hi</p><svg paint-order="stroke"/>')
+    const parsed = parseArtifactHtml('<p style="color: teal; backdrop-filter: blur(2px); font-weight: 1001">Hi</p><svg paint-order="stroke"/>')
     expect(parsed.diagnostics).toHaveLength(3)
     const tree = readPreviewTree(toPreviewTreePayload(parsed))!
     expect(tree.diagnostics?.items.every(item => item.warning)).toBe(true)

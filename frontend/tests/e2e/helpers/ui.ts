@@ -2417,7 +2417,8 @@ export async function sidebarLeafIds(page: Page, workspaceId: string): Promise<s
  */
 export async function useQueuedSendByDefault(page: Page, server: { hubUrl: string, adminToken: string }): Promise<void> {
   const userId = await getUserId(server.hubUrl, server.adminToken)
-  await page.goto('/manifest.webmanifest')
+  // Firefox downloads the web manifest instead of opening a document on the Hub origin.
+  await page.goto('/icons/leapmux-icon-16.png')
   await setInitialBrowserPref(page, userId, 'steerOnSend', false)
 }
 

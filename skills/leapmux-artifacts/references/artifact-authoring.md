@@ -66,6 +66,8 @@ Publish a self-contained UTF-8 HTML file (up to **10 MiB**) with `leapmux artifa
 
 Use `font: inherit` on buttons to match nearby text. A font shorthand can also specify style, weight, size, optional line height, and a font stack, as in `font: italic 600 14px/1.5 system-ui, sans-serif`. The preview supports `-webkit-font-smoothing`, `-moz-osx-font-smoothing`, `scrollbar-width`, and `scrollbar-gutter`. Use `shape-rendering="crispEdges"` on SVGs such as QR codes, or set `shape-rendering` in CSS.
 
+For responsive layouts, use grid tracks such as `minmax(0, 1fr) 12rem` or a flex basis such as `flex: 1 1 min-content`. The preview accepts font weights from 1 through 1000, `small-caps` in the font shorthand, and unquoted family names such as `Open Sans`. Quote multiword families in custom properties. A gradient can include a position, size and repeat mode, as in `background: linear-gradient(to right, transparent, #fff) center / cover no-repeat`. Omit background attachment keywords such as `fixed`.
+
 **Preview may look different** means the preview skipped a recognized styling hint, such as `backdrop-filter: blur(4px)`. The reader can still run supported scripts and animations. Unrecognized properties, external resources, and limit violations prevent execution.
 
 ### Not supported in preview

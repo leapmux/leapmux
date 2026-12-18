@@ -1,26 +1,25 @@
 import type { CssNode, Rule, Selector } from 'css-tree'
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import type { AllowedDeclaration, PreviewDiagnostic, PreviewTreePayload, ProjectionKeyframes, ProjectionNode, ProjectionStyle } from './artifactHtmlProtocol'
-import { generate, parse as parseCSS, tokenize, tokenTypes } from 'css-tree'
+import generate from 'css-tree/generator'
+import parseCSS from 'css-tree/parser'
+import { tokenize, tokenTypes } from 'css-tree/tokenizer'
 import { defaultTreeAdapter, parse } from 'parse5'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { snapUtf16CutBackward } from '~/lib/utf16Cut'
+import { allowProjectionDeclaration, allowProjectionImportant, allowProjectionMediaQuery, isKnownProjectionProperty, maxStyleValueLength } from './artifactHtmlCss'
 import {
   allowProjectionAttribute,
-  allowProjectionDeclaration,
-  allowProjectionImportant,
-  allowProjectionMediaQuery,
-  allowProjectionSelector,
   booleanAttributes,
   hasBlockingDiagnostic,
   HTML_PREVIEW_LIMITS,
-  identityToken,
   isGeometryAttribute,
-  isKnownProjectionProperty,
   isProjectionTag,
   isSvgProjectionTag,
   SvgGeometryBudget,
 } from './artifactHtmlProtocol'
+import { allowProjectionSelector } from './artifactHtmlSelectors'
+import { identityToken } from './artifactHtmlSyntax'
 
 type ParseNode = DefaultTreeAdapterTypes.ChildNode
 
@@ -379,7 +378,7 @@ const cosmeticLiteral = /^[a-z0-9 #.,%+'"-]+$/iu
 const cosmeticFilter = /^(?:blur|contrast|brightness|saturate|grayscale)\([\d.]+(?:px|em|rem|%)?\)$/iu
 
 function isCosmeticOmission(property: string, value: string, svgAttribute = false): boolean {
-  return value.length <= HTML_PREVIEW_LIMITS.maxStyleValueLength && (svgPresentation.has(property) || (!svgAttribute && cosmeticStyles.has(property)))
+  return value.length <= maxStyleValueLength && (svgPresentation.has(property) || (!svgAttribute && cosmeticStyles.has(property)))
     && (cosmeticLiteral.test(value) || (!svgAttribute && cosmeticFilter.test(value)))
 }
 

@@ -12,6 +12,7 @@ import { ChannelMessageSchema, ChannelService, OpenChannelResponseSchema } from 
 import { HTML_PREVIEW_LIMITS } from '~/lib/artifactHtmlProtocol'
 import { unframeBytes } from '~/lib/channelFraming'
 import { procedureOf } from '~/lib/rpcProcedure'
+import { excludedCssLiterals, previewCssLiterals } from '~/test-support/artifactCssCases'
 import { test as base } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
@@ -251,6 +252,45 @@ const test = base.extend({
     await writeFile(join(directory, 'extra-node.html'), '<br>'.repeat(HTML_PREVIEW_LIMITS.nodes + 1))
     await use(directory)
   },
+})
+
+test('preserves the browser interpretation of supported CSS in an interactive preview', async ({ page, authenticatedWorkspace, modelScript }) => {
+  const rules = previewCssLiterals.map(([property, value], index) => `.sample-${index} { ${property}: ${value} }`).join('\n')
+  await writeFile(join(reportDirectory(authenticatedWorkspace), 'styles.html'), `
+    <style>${rules}</style>
+    <p id="state">Static styles</p>
+    <script>document.getElementById('state').textContent = 'Interactive styles'</script>`)
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the style samples.',
+    answer: 'Open the [style samples](./styles.html).',
+  })
+  await assistantBubbles(page).filter({ hasText: 'style samples' }).getByRole('button', { name: 'style samples' }).click()
+  const file = visibleOnly(page.getByTestId('file-viewer-content'))
+  const preview = file.getByRole('region', { name: 'HTML preview' })
+  await expect(preview.getByText('Static styles')).toBeVisible()
+  await expect(file.getByTestId('artifact-html-diagnostic')).toHaveCount(0)
+  const differences = await preview.evaluate((region, { supported, excluded }) => {
+    const sheet = region.shadowRoot!.querySelector('style')!.sheet!
+    const projected = new Map(Array.from(sheet.cssRules)
+      .filter((rule): rule is CSSStyleRule => rule instanceof CSSStyleRule)
+      .map(rule => [rule.selectorText, rule.style.cssText]))
+    const issues: string[] = []
+    for (const [index, [property, value]] of supported.entries()) {
+      const original = document.createElement('div').style
+      original.setProperty(property, value)
+      const actual = projected.get(`.sample-${index}`)
+      if (!original.length || actual !== original.cssText)
+        issues.push(`${property} expected "${original.cssText}" and received "${actual}"`)
+    }
+    for (const [property, value] of excluded) {
+      if (!CSS.supports(property, value))
+        issues.push(`Expected valid CSS for the excluded declaration ${property}: ${value}`)
+    }
+    return issues
+  }, { supported: previewCssLiterals, excluded: excludedCssLiterals })
+  expect(differences).toEqual([])
+  await file.getByRole('button', { name: 'Run preview' }).click()
+  await expect(preview.getByText('Interactive styles')).toBeVisible()
 })
 
 test('runs a watch size toggle after dropping an unsupported presentation hint', async ({ page, authenticatedWorkspace, modelScript }) => {

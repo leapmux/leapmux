@@ -400,6 +400,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/hooks/watchPlan.test.ts',
   'src/lib/ansiControls.test.ts',
   'src/lib/applyTerminalData.test.ts',
+  'src/lib/artifactHtmlCss.test.ts',
   'src/lib/binarySearch.test.ts',
   'src/lib/buildComparison.test.ts',
   'src/lib/bundledLanguage.test.ts',

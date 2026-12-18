@@ -100,6 +100,17 @@ describe('steerQueuedInput', () => {
 })
 
 describe('QUEUED_INPUT_ROW_TESTID', () => {
+  it('matches only the row when its sender and preview share the queued input prefix', () => {
+    document.body.innerHTML = `
+      <div data-testid="queued-input-abc123" data-input-state="1">
+        <span data-testid="queued-input-sender-abc123">Alice</span>
+        <span data-testid="queued-input-preview-abc123">Queued message</span>
+      </div>`
+    const matches = Array.from(document.querySelectorAll('[data-testid]'))
+      .filter(element => QUEUED_INPUT_ROW_TESTID.test(element.getAttribute('data-testid')!))
+    expect(matches).toEqual([document.body.firstElementChild])
+  })
+
   it('matches a queued-input row test id', () => {
     expect(QUEUED_INPUT_ROW_TESTID.test('queued-input-abc123')).toBe(true)
   })
