@@ -11,7 +11,7 @@ import Download from 'lucide-solid/icons/download'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import Eye from 'lucide-solid/icons/eye'
 import EyeOff from 'lucide-solid/icons/eye-off'
-import Link2 from 'lucide-solid/icons/link-2'
+import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import { createMemo, createSelector, createSignal, For, Show } from 'solid-js'
 import { RelativeTime } from '~/components/chat/RelativeTime'
 import { ClippedText } from '~/components/common/ClippedText'
@@ -342,7 +342,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         </Show>
         <Show when={linkOrigin()}>
           <IconButton
-            icon={Link2}
+            icon={LinkHorizontal}
             size="sm"
             title="Copy revision link"
             onClick={() => void copyCatalogEntryLink(entry, props.workspaceId, linkOrigin())}

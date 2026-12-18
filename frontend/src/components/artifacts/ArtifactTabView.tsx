@@ -12,7 +12,7 @@ import Download from 'lucide-solid/icons/download'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import FileCode from 'lucide-solid/icons/file-code'
 import Globe from 'lucide-solid/icons/globe'
-import Link2 from 'lucide-solid/icons/link-2'
+import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import { createComputed, createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
@@ -626,7 +626,7 @@ export function ArtifactTabView(props: {
     {
       key: 'copy-link',
       label: () => 'Copy revision link',
-      icon: Link2,
+      icon: LinkHorizontal,
       visible: () => Boolean(linkOrigin()),
       onClick: () => void copyLink().catch(() => setNotice('Could not copy the revision link.')),
     },
