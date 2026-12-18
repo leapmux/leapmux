@@ -156,9 +156,9 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [async-executor 1.14.1 (Apache-2.0 OR MIT)](#async-executor-1141-apache-20-or-mit)
 - [async-io 2.6.0 (Apache-2.0 OR MIT)](#async-io-260-apache-20-or-mit)
 - [async-lock 3.5.0 (Apache-2.0 OR MIT)](#async-lock-350-apache-20-or-mit)
-- [async-process 2.5.0 (Apache-2.0 OR MIT)](#async-process-250-apache-20-or-mit)
+- [async-process 2.6.0 (Apache-2.0 OR MIT)](#async-process-260-apache-20-or-mit)
 - [async-recursion 1.2.0 (MIT OR Apache-2.0)](#async-recursion-120-mit-or-apache-20)
-- [async-signal 0.2.14 (Apache-2.0 OR MIT)](#async-signal-0214-apache-20-or-mit)
+- [async-signal 0.2.15 (Apache-2.0 OR MIT)](#async-signal-0215-apache-20-or-mit)
 - [async-task 4.8.0 (Apache-2.0 OR MIT)](#async-task-480-apache-20-or-mit)
 - [async-trait 0.1.92 (MIT OR Apache-2.0)](#async-trait-0192-mit-or-apache-20)
 - [atk 0.19.0 (MIT)](#atk-0190-mit)
@@ -171,7 +171,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [bit-set 0.11.1 (Apache-2.0 OR MIT)](#bit-set-0111-apache-20-or-mit)
 - [bit-vec 0.10.2 (Apache-2.0 OR MIT)](#bit-vec-0102-apache-20-or-mit)
 - [bitflags 2.13.2 (MIT OR Apache-2.0)](#bitflags-2132-mit-or-apache-20)
-- [block-buffer 0.12.1 (MIT OR Apache-2.0)](#block-buffer-0121-mit-or-apache-20)
+- [block-buffer 0.12.2 (MIT OR Apache-2.0)](#block-buffer-0122-mit-or-apache-20)
 - [block2 0.6.2 (MIT)](#block2-062-mit)
 - [blocking 1.7.0 (Apache-2.0 OR MIT)](#blocking-170-apache-20-or-mit)
 - [brotli 9.1.5 (BSD-3-Clause AND MIT)](#brotli-915-bsd-3-clause-and-mit)
@@ -195,9 +195,9 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [cfg-expr 0.20.11 (MIT OR Apache-2.0)](#cfg-expr-02011-mit-or-apache-20)
 - [cfg-if 1.0.5 (MIT OR Apache-2.0)](#cfg-if-105-mit-or-apache-20)
 - [chacha20 0.10.2 (MIT OR Apache-2.0)](#chacha20-0102-mit-or-apache-20)
-- [chrono 0.4.45 (MIT OR Apache-2.0)](#chrono-0445-mit-or-apache-20)
-- [clipboard-win 5.4.3 (BSL-1.0)](#clipboard-win-543-bsl-10)
-- [combine 4.6.9 (MIT)](#combine-469-mit)
+- [chrono 0.4.46 (MIT OR Apache-2.0)](#chrono-0446-mit-or-apache-20)
+- [clipboard-win 5.5.0 (BSL-1.0)](#clipboard-win-550-bsl-10)
+- [combine 4.6.10 (MIT)](#combine-4610-mit)
 - [concurrent-queue 2.5.0 (Apache-2.0 OR MIT)](#concurrent-queue-250-apache-20-or-mit)
 - [const-oid 0.10.3 (Apache-2.0 OR MIT)](#const-oid-0103-apache-20-or-mit)
 - [cookie 0.18.3 (MIT OR Apache-2.0)](#cookie-0183-mit-or-apache-20)
@@ -205,7 +205,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [core-foundation-sys 0.8.7 (MIT OR Apache-2.0)](#core-foundation-sys-087-mit-or-apache-20)
 - [core-graphics 0.25.0 (MIT OR Apache-2.0)](#core-graphics-0250-mit-or-apache-20)
 - [core-graphics-types 0.2.0 (MIT OR Apache-2.0)](#core-graphics-types-020-mit-or-apache-20)
-- [cpufeatures 0.3.1 (MIT OR Apache-2.0)](#cpufeatures-031-mit-or-apache-20)
+- [cpufeatures 0.3.2 (MIT OR Apache-2.0)](#cpufeatures-032-mit-or-apache-20)
 - [crc32fast 1.5.6 (MIT OR Apache-2.0)](#crc32fast-156-mit-or-apache-20)
 - [crossbeam-channel 0.5.17 (MIT OR Apache-2.0)](#crossbeam-channel-0517-mit-or-apache-20)
 - [crossbeam-utils 0.8.23 (MIT OR Apache-2.0)](#crossbeam-utils-0823-mit-or-apache-20)
@@ -280,7 +280,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [gdkx11-sys 0.19.0 (MIT)](#gdkx11-sys-0190-mit)
 - [gethostname 1.1.0 (Apache-2.0)](#gethostname-110-apache-20)
 - [getrandom 0.3.4 (MIT OR Apache-2.0)](#getrandom-034-mit-or-apache-20)
-- [getrandom 0.4.3 (MIT OR Apache-2.0)](#getrandom-043-mit-or-apache-20)
+- [getrandom 0.4.4 (MIT OR Apache-2.0)](#getrandom-044-mit-or-apache-20)
 - [gio 0.22.11 (MIT)](#gio-02211-mit)
 - [gio-sys 0.22.11 (MIT)](#gio-sys-02211-mit)
 - [glib 0.22.11 (MIT)](#glib-02211-mit)
@@ -303,9 +303,9 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [http-body 1.1.0 (MIT)](#http-body-110-mit)
 - [http-body-util 0.1.5 (MIT)](#http-body-util-015-mit)
 - [httparse 1.10.1 (MIT OR Apache-2.0)](#httparse-1101-mit-or-apache-20)
-- [hybrid-array 0.4.15 (MIT OR Apache-2.0)](#hybrid-array-0415-mit-or-apache-20)
-- [hyper 1.13.0 (MIT)](#hyper-1130-mit)
-- [hyper-util 0.1.21 (MIT)](#hyper-util-0121-mit)
+- [hybrid-array 0.4.16 (MIT OR Apache-2.0)](#hybrid-array-0416-mit-or-apache-20)
+- [hyper 1.13.1 (MIT)](#hyper-1131-mit)
+- [hyper-util 0.1.22 (MIT)](#hyper-util-0122-mit)
 - [iana-time-zone 0.1.65 (MIT OR Apache-2.0)](#iana-time-zone-0165-mit-or-apache-20)
 - [iana-time-zone-haiku 0.1.2 (MIT OR Apache-2.0)](#iana-time-zone-haiku-012-mit-or-apache-20)
 - [ico 0.6.0 (MIT)](#ico-060-mit)
@@ -331,10 +331,15 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [javascriptcore-rs 2.1.0 (MIT)](#javascriptcore-rs-210-mit)
 - [javascriptcore-rs-sys 2.1.0 (MIT)](#javascriptcore-rs-sys-210-mit)
 - [jiff 0.2.46 (Unlicense OR MIT)](#jiff-0246-unlicense-or-mit)
+- [jiff 1.1.1 (Unlicense OR MIT)](#jiff-111-unlicense-or-mit)
 - [jiff-core 0.1.8 (Unlicense OR MIT)](#jiff-core-018-unlicense-or-mit)
+- [jiff-core 1.1.1 (Unlicense OR MIT)](#jiff-core-111-unlicense-or-mit)
 - [jiff-static 0.2.46 (Unlicense OR MIT)](#jiff-static-0246-unlicense-or-mit)
+- [jiff-static 1.1.1 (Unlicense OR MIT)](#jiff-static-111-unlicense-or-mit)
 - [jiff-tzdb 0.1.10 (Unlicense OR MIT)](#jiff-tzdb-0110-unlicense-or-mit)
+- [jiff-tzdb 1.0.0 (Unlicense OR MIT)](#jiff-tzdb-100-unlicense-or-mit)
 - [jiff-tzdb-platform 0.1.3 (Unlicense OR MIT)](#jiff-tzdb-platform-013-unlicense-or-mit)
+- [jiff-tzdb-platform 1.0.0 (Unlicense OR MIT)](#jiff-tzdb-platform-100-unlicense-or-mit)
 - [jni 0.21.1 (MIT/Apache-2.0)](#jni-0211-mitapache-20)
 - [jni-sys 0.3.1 (MIT OR Apache-2.0)](#jni-sys-031-mit-or-apache-20)
 - [jni-sys 0.4.1 (MIT OR Apache-2.0)](#jni-sys-041-mit-or-apache-20)
@@ -354,9 +359,9 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [litemap 0.8.3 (Unicode-3.0)](#litemap-083-unicode-30)
 - [lock_api 0.4.14 (MIT OR Apache-2.0)](#lock_api-0414-mit-or-apache-20)
 - [log 0.4.35 (MIT OR Apache-2.0)](#log-0435-mit-or-apache-20)
-- [mac-notification-sys 0.6.15 (MIT/Apache-2.0)](#mac-notification-sys-0615-mitapache-20)
+- [mac-notification-sys 0.6.16 (MIT/Apache-2.0)](#mac-notification-sys-0616-mitapache-20)
 - [markup5ever 0.40.0 (MIT OR Apache-2.0)](#markup5ever-0400-mit-or-apache-20)
-- [memchr 2.8.3 (Unlicense OR MIT)](#memchr-283-unlicense-or-mit)
+- [memchr 2.8.4 (Unlicense OR MIT)](#memchr-284-unlicense-or-mit)
 - [memoffset 0.9.1 (MIT)](#memoffset-091-mit)
 - [mime 0.3.18 (MIT OR Apache-2.0)](#mime-0318-mit-or-apache-20)
 - [miniz_oxide 0.8.9 (MIT OR Zlib OR Apache-2.0)](#miniz_oxide-089-mit-or-zlib-or-apache-20)
@@ -438,8 +443,8 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [quick-xml 0.42.0 (MIT)](#quick-xml-0420-mit)
 - [quote 1.0.47 (MIT OR Apache-2.0)](#quote-1047-mit-or-apache-20)
 - [r-efi 5.3.0 (MIT OR Apache-2.0 OR LGPL-2.1-or-later)](#r-efi-530-mit-or-apache-20-or-lgpl-21-or-later)
-- [r-efi 6.0.0 (MIT OR Apache-2.0 OR LGPL-2.1-or-later)](#r-efi-600-mit-or-apache-20-or-lgpl-21-or-later)
-- [rand 0.10.4 (MIT OR Apache-2.0)](#rand-0104-mit-or-apache-20)
+- [r-efi 7.2.0 (MIT OR Apache-2.0 OR LGPL-2.1-or-later)](#r-efi-720-mit-or-apache-20-or-lgpl-21-or-later)
+- [rand 0.10.5 (MIT OR Apache-2.0)](#rand-0105-mit-or-apache-20)
 - [rand_core 0.10.1 (MIT OR Apache-2.0)](#rand_core-0101-mit-or-apache-20)
 - [raw-window-handle 0.6.2 (MIT OR Apache-2.0 OR Zlib)](#raw-window-handle-062-mit-or-apache-20-or-zlib)
 - [redox_syscall 0.5.18 (MIT)](#redox_syscall-0518-mit)
@@ -470,17 +475,17 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [serde_json 1.0.157 (MIT OR Apache-2.0)](#serde_json-10157-mit-or-apache-20)
 - [serde_repr 0.1.21 (MIT OR Apache-2.0)](#serde_repr-0121-mit-or-apache-20)
 - [serde_spanned 1.1.3 (MIT OR Apache-2.0)](#serde_spanned-113-mit-or-apache-20)
-- [serde_with 3.24.0 (MIT OR Apache-2.0)](#serde_with-3240-mit-or-apache-20)
-- [serde_with_macros 3.24.0 (MIT OR Apache-2.0)](#serde_with_macros-3240-mit-or-apache-20)
+- [serde_with 3.25.0 (MIT OR Apache-2.0)](#serde_with-3250-mit-or-apache-20)
+- [serde_with_macros 3.25.0 (MIT OR Apache-2.0)](#serde_with_macros-3250-mit-or-apache-20)
 - [serde-untagged 0.1.9 (MIT OR Apache-2.0)](#serde-untagged-019-mit-or-apache-20)
 - [serialize-to-javascript 0.1.2 (MIT OR Apache-2.0)](#serialize-to-javascript-012-mit-or-apache-20)
 - [serialize-to-javascript-impl 0.1.2 (MIT OR Apache-2.0)](#serialize-to-javascript-impl-012-mit-or-apache-20)
 - [servo_arc 0.5.0 (MIT OR Apache-2.0)](#servo_arc-050-mit-or-apache-20)
 - [sha2 0.11.3 (MIT OR Apache-2.0)](#sha2-0113-mit-or-apache-20)
 - [shlex 2.0.1 (MIT OR Apache-2.0)](#shlex-201-mit-or-apache-20)
-- [signal-hook-registry 1.4.8 (MIT OR Apache-2.0)](#signal-hook-registry-148-mit-or-apache-20)
+- [signal-hook-registry 1.4.9 (MIT OR Apache-2.0)](#signal-hook-registry-149-mit-or-apache-20)
 - [simd-adler32 0.3.10 (MIT)](#simd-adler32-0310-mit)
-- [siphasher 1.0.4 (MIT OR Apache-2.0)](#siphasher-104-mit-or-apache-20)
+- [siphasher 1.0.5 (MIT OR Apache-2.0)](#siphasher-105-mit-or-apache-20)
 - [slab 0.4.12 (MIT)](#slab-0412-mit)
 - [smallvec 1.16.6 (MIT OR Apache-2.0)](#smallvec-1166-mit-or-apache-20)
 - [smappservice-rs 0.1.3 (MIT)](#smappservice-rs-013-mit)
@@ -496,7 +501,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [swift-rs 1.0.9 (MIT OR Apache-2.0)](#swift-rs-109-mit-or-apache-20)
 - [syn 2.0.119 (MIT OR Apache-2.0)](#syn-20119-mit-or-apache-20)
 - [syn 3.0.10 (MIT OR Apache-2.0)](#syn-3010-mit-or-apache-20)
-- [sync_wrapper 1.0.2 (Apache-2.0)](#sync_wrapper-102-apache-20)
+- [sync_wrapper 1.0.3 (Apache-2.0)](#sync_wrapper-103-apache-20)
 - [synstructure 0.14.0 (MIT)](#synstructure-0140-mit)
 - [system-deps 7.0.8 (MIT OR Apache-2.0)](#system-deps-708-mit-or-apache-20)
 - [system-deps 9.0.1 (MIT OR Apache-2.0)](#system-deps-901-mit-or-apache-20)
@@ -554,7 +559,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [typenum 1.20.1 (MIT OR Apache-2.0)](#typenum-1201-mit-or-apache-20)
 - [uds_windows 1.2.1 (MIT)](#uds_windows-121-mit)
 - [unicode-ident 1.0.27 ((MIT OR Apache-2.0) AND Unicode-3.0)](#unicode-ident-1027-mit-or-apache-20-and-unicode-30)
-- [unicode-segmentation 1.13.3 (MIT OR Apache-2.0)](#unicode-segmentation-1133-mit-or-apache-20)
+- [unicode-segmentation 1.14.0 (MIT OR Apache-2.0)](#unicode-segmentation-1140-mit-or-apache-20)
 - [url 2.5.9 (MIT OR Apache-2.0)](#url-259-mit-or-apache-20)
 - [urlpattern 0.6.0 (MIT)](#urlpattern-060-mit)
 - [utf_types 1.0.0 (Apache-2.0 OR MIT)](#utf_types-100-apache-20-or-mit)
@@ -665,24 +670,24 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [@jitl/quickjs-wasmfile-release-asyncify 0.32.0 (MIT)](#jitlquickjs-wasmfile-release-asyncify-0320-mit)
 - [@jitl/quickjs-wasmfile-release-sync 0.32.0 (MIT)](#jitlquickjs-wasmfile-release-sync-0320-mit)
 - [@knadh/oat 1.1.0 (MIT)](#knadhoat-110-mit)
-- [@milkdown/core 7.23.1 (MIT)](#milkdowncore-7231-mit)
-- [@milkdown/ctx 7.23.1 (MIT)](#milkdownctx-7231-mit)
-- [@milkdown/plugin-clipboard 7.23.1 (MIT)](#milkdownplugin-clipboard-7231-mit)
-- [@milkdown/plugin-history 7.23.1 (MIT)](#milkdownplugin-history-7231-mit)
-- [@milkdown/plugin-listener 7.23.1 (MIT)](#milkdownplugin-listener-7231-mit)
-- [@milkdown/preset-gfm 7.23.1 (MIT)](#milkdownpreset-gfm-7231-mit)
-- [@milkdown/prose 7.23.1 (MIT)](#milkdownprose-7231-mit)
-- [@milkdown/utils 7.23.1 (MIT)](#milkdownutils-7231-mit)
-- [@noble/ciphers 2.4.0 (MIT)](#nobleciphers-240-mit)
-- [@noble/curves 2.4.0 (MIT)](#noblecurves-240-mit)
-- [@noble/hashes 2.4.0 (MIT)](#noblehashes-240-mit)
+- [@milkdown/core 7.25.0 (MIT)](#milkdowncore-7250-mit)
+- [@milkdown/ctx 7.25.0 (MIT)](#milkdownctx-7250-mit)
+- [@milkdown/plugin-clipboard 7.25.0 (MIT)](#milkdownplugin-clipboard-7250-mit)
+- [@milkdown/plugin-history 7.25.0 (MIT)](#milkdownplugin-history-7250-mit)
+- [@milkdown/plugin-listener 7.25.0 (MIT)](#milkdownplugin-listener-7250-mit)
+- [@milkdown/preset-gfm 7.25.0 (MIT)](#milkdownpreset-gfm-7250-mit)
+- [@milkdown/prose 7.25.0 (MIT)](#milkdownprose-7250-mit)
+- [@milkdown/utils 7.25.0 (MIT)](#milkdownutils-7250-mit)
+- [@noble/ciphers 2.5.0 (MIT)](#nobleciphers-250-mit)
+- [@noble/curves 2.5.0 (MIT)](#noblecurves-250-mit)
+- [@noble/hashes 2.5.0 (MIT)](#noblehashes-250-mit)
 - [@noble/post-quantum 0.8.0 (MIT)](#noblepost-quantum-080-mit)
 - [@panzoom/panzoom 4.6.2 (MIT)](#panzoompanzoom-462-mit)
-- [@pierre/diffs 1.7.2 (apache-2.0)](#pierrediffs-172-apache-20)
+- [@pierre/diffs 1.7.3 (apache-2.0)](#pierrediffs-173-apache-20)
 - [@pierre/highlights 0.7.0 (apache-2.0)](#pierrehighlights-070-apache-20)
-- [@simplewebauthn/browser 14.0.0 (MIT)](#simplewebauthnbrowser-1400-mit)
+- [@simplewebauthn/browser 14.2.0 (MIT)](#simplewebauthnbrowser-1420-mit)
 - [@solidjs/router 1.0.3 (MIT)](#solidjsrouter-103-mit)
-- [@solidjs/start 2.2.4 (MIT)](#solidjsstart-224-mit)
+- [@solidjs/start 2.2.5 (MIT)](#solidjsstart-225-mit)
 - [@tauri-apps/api 2.13.0 (Apache-2.0 OR MIT)](#tauri-appsapi-2130-apache-20-or-mit)
 - [@tauri-apps/plugin-clipboard-manager 2.5.0 (MIT OR Apache-2.0)](#tauri-appsplugin-clipboard-manager-250-mit-or-apache-20)
 - [@tauri-apps/plugin-notification 2.8.1 (MIT OR Apache-2.0)](#tauri-appsplugin-notification-281-mit-or-apache-20)
@@ -701,7 +706,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [fracturedjsonjs 5.1.0 (MIT)](#fracturedjsonjs-510-mit)
 - [fzstd 0.1.1 (MIT)](#fzstd-011-mit)
 - [lightningcss 1.33.0 (MPL-2.0)](#lightningcss-1330-mpl-20)
-- [lucide-solid 1.82.0 (ISC)](#lucide-solid-1820-isc)
+- [lucide-solid 1.89.0 (ISC)](#lucide-solid-1890-isc)
 - [parse5 8.1.1 (MIT)](#parse5-811-mit)
 - [pdfjs-dist 5.7.284 (Apache-2.0)](#pdfjs-dist-57284-apache-20)
 - [pele 1.13.0 (MIT)](#pele-1130-mit)
@@ -711,7 +716,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [remark-parse 11.0.0 (MIT)](#remark-parse-1100-mit)
 - [remark-rehype 11.1.2 (MIT)](#remark-rehype-1112-mit)
 - [remark-stringify 11.0.0 (MIT)](#remark-stringify-1100-mit)
-- [seroval 1.8.2 (MIT)](#seroval-182-mit)
+- [seroval 1.9.1 (MIT)](#seroval-191-mit)
 - [solid-js 1.9.20 (MIT)](#solid-js-1920-mit)
 - [source-map-js 1.3.0 (BSD-3-Clause)](#source-map-js-130-bsd-3-clause)
 - [tinykeys 4.0.1 (MIT)](#tinykeys-401-mit)
@@ -14578,7 +14583,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### async-process 2.5.0 (Apache-2.0 OR MIT)
+### async-process 2.6.0 (Apache-2.0 OR MIT)
 
 ```
                               Apache License
@@ -15042,7 +15047,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### async-signal 0.2.14 (Apache-2.0 OR MIT)
+### async-signal 0.2.15 (Apache-2.0 OR MIT)
 
 ```
                               Apache License
@@ -17459,7 +17464,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### block-buffer 0.12.1 (MIT OR Apache-2.0)
+### block-buffer 0.12.2 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -20632,7 +20637,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### chrono 0.4.45 (MIT OR Apache-2.0)
+### chrono 0.4.46 (MIT OR Apache-2.0)
 
 ```
 Rust-chrono is dual-licensed under The MIT License [1] and
@@ -20876,7 +20881,7 @@ limitations under the License.
 ~~~~
 ```
 
-### clipboard-win 5.4.3 (BSL-1.0)
+### clipboard-win 5.5.0 (BSL-1.0)
 
 ```
 Boost Software License - Version 1.0 - August 17th, 2003
@@ -20904,7 +20909,7 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### combine 4.6.9 (MIT)
+### combine 4.6.10 (MIT)
 
 ```
 The MIT License (MIT)
@@ -22568,7 +22573,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### cpufeatures 0.3.1 (MIT OR Apache-2.0)
+### cpufeatures 0.3.2 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -35919,7 +35924,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### getrandom 0.4.3 (MIT OR Apache-2.0)
+### getrandom 0.4.4 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -38942,7 +38947,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### hybrid-array 0.4.15 (MIT OR Apache-2.0)
+### hybrid-array 0.4.16 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -39176,7 +39181,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### hyper 1.13.0 (MIT)
+### hyper 1.13.1 (MIT)
 
 ```
 Copyright (c) 2014-2026 Sean McArthur
@@ -39200,7 +39205,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### hyper-util 0.1.21 (MIT)
+### hyper-util 0.1.22 (MIT)
 
 ```
 Copyright (c) 2023-2025 Sean McArthur
@@ -42091,7 +42096,125 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
+### jiff 1.1.1 (Unlicense OR MIT)
+
+```
+This project is dual-licensed under the Unlicense and MIT licenses.
+
+You may use this code under the terms of either license.
+
+-----
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+-----
+
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org/>
+```
+
 ### jiff-core 0.1.8 (Unlicense OR MIT)
+
+```
+This project is dual-licensed under the Unlicense and MIT licenses.
+
+You may use this code under the terms of either license.
+
+-----
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+-----
+
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org/>
+```
+
+### jiff-core 1.1.1 (Unlicense OR MIT)
 
 ```
 This project is dual-licensed under the Unlicense and MIT licenses.
@@ -42209,6 +42332,65 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
+### jiff-static 1.1.1 (Unlicense OR MIT)
+
+```
+This project is dual-licensed under the Unlicense and MIT licenses.
+
+You may use this code under the terms of either license.
+
+-----
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+-----
+
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org/>
+```
+
 ### jiff-tzdb 0.1.10 (Unlicense OR MIT)
 
 ```
@@ -42268,7 +42450,125 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
+### jiff-tzdb 1.0.0 (Unlicense OR MIT)
+
+```
+This project is dual-licensed under the Unlicense and MIT licenses.
+
+You may use this code under the terms of either license.
+
+-----
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+-----
+
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org/>
+```
+
 ### jiff-tzdb-platform 0.1.3 (Unlicense OR MIT)
+
+```
+This project is dual-licensed under the Unlicense and MIT licenses.
+
+You may use this code under the terms of either license.
+
+-----
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Andrew Gallant
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+-----
+
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org/>
+```
+
+### jiff-tzdb-platform 1.0.0 (Unlicense OR MIT)
 
 ```
 This project is dual-licensed under the Unlicense and MIT licenses.
@@ -46246,7 +46546,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### mac-notification-sys 0.6.15 (MIT/Apache-2.0)
+### mac-notification-sys 0.6.16 (MIT/Apache-2.0)
 
 ```
 Permission is hereby granted, free of charge, to any
@@ -46687,7 +46987,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### memchr 2.8.3 (Unlicense OR MIT)
+### memchr 2.8.4 (Unlicense OR MIT)
 
 ```
 This project is dual-licensed under the Unlicense and MIT licenses.
@@ -60523,7 +60823,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### r-efi 6.0.0 (MIT OR Apache-2.0 OR LGPL-2.1-or-later)
+### r-efi 7.2.0 (MIT OR Apache-2.0 OR LGPL-2.1-or-later)
 
 ```
 Permission is hereby granted, free of charge, to any
@@ -60730,7 +61030,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-### rand 0.10.4 (MIT OR Apache-2.0)
+### rand 0.10.5 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -66355,7 +66655,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### serde_with 3.24.0 (MIT OR Apache-2.0)
+### serde_with 3.25.0 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -66589,7 +66889,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### serde_with_macros 3.24.0 (MIT OR Apache-2.0)
+### serde_with_macros 3.25.0 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -68001,7 +68301,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### signal-hook-registry 1.4.8 (MIT OR Apache-2.0)
+### signal-hook-registry 1.4.9 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -68261,7 +68561,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### siphasher 1.0.4 (MIT OR Apache-2.0)
+### siphasher 1.0.5 (MIT OR Apache-2.0)
 
 ```
 Copyright 2012-2016 The Rust Project Developers.
@@ -70769,7 +71069,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### sync_wrapper 1.0.2 (Apache-2.0)
+### sync_wrapper 1.0.3 (Apache-2.0)
 
 ```
                                  Apache License
@@ -80284,7 +80584,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-### unicode-segmentation 1.13.3 (MIT OR Apache-2.0)
+### unicode-segmentation 1.14.0 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -96271,7 +96571,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @milkdown/core 7.23.1 (MIT)
+### @milkdown/core 7.25.0 (MIT)
 
 ```
 The MIT License (MIT)
@@ -96297,7 +96597,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @milkdown/ctx 7.23.1 (MIT)
+### @milkdown/ctx 7.25.0 (MIT)
 
 ```
 The MIT License (MIT)
@@ -96323,7 +96623,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @milkdown/plugin-clipboard 7.23.1 (MIT)
+### @milkdown/plugin-clipboard 7.25.0 (MIT)
 
 ```
 The MIT License (MIT)
@@ -96349,7 +96649,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @milkdown/plugin-history 7.23.1 (MIT)
+### @milkdown/plugin-history 7.25.0 (MIT)
 
 ```
 The MIT License (MIT)
@@ -96375,7 +96675,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @milkdown/plugin-listener 7.23.1 (MIT)
+### @milkdown/plugin-listener 7.25.0 (MIT)
 
 ```
 The MIT License (MIT)
@@ -96401,7 +96701,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @milkdown/preset-gfm 7.23.1 (MIT)
+### @milkdown/preset-gfm 7.25.0 (MIT)
 
 ```
 The MIT License (MIT)
@@ -96427,7 +96727,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @milkdown/prose 7.23.1 (MIT)
+### @milkdown/prose 7.25.0 (MIT)
 
 ```
 The MIT License (MIT)
@@ -96453,7 +96753,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @milkdown/utils 7.23.1 (MIT)
+### @milkdown/utils 7.25.0 (MIT)
 
 ```
 The MIT License (MIT)
@@ -96479,7 +96779,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @noble/ciphers 2.4.0 (MIT)
+### @noble/ciphers 2.5.0 (MIT)
 
 ```
 The MIT License (MIT)
@@ -96506,7 +96806,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @noble/curves 2.4.0 (MIT)
+### @noble/curves 2.5.0 (MIT)
 
 ```
 The MIT License (MIT)
@@ -96532,7 +96832,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @noble/hashes 2.4.0 (MIT)
+### @noble/hashes 2.5.0 (MIT)
 
 ```
 The MIT License (MIT)
@@ -96609,7 +96909,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### @pierre/diffs 1.7.2 (apache-2.0)
+### @pierre/diffs 1.7.3 (apache-2.0)
 
 ```
                                  Apache License
@@ -97157,7 +97457,7 @@ individual themes and prunes unused Zed style properties. The full Apache-2.0
 text is included in the package's [`LICENSE.md`](./LICENSE.md).
 ```
 
-### @simplewebauthn/browser 14.0.0 (MIT)
+### @simplewebauthn/browser 14.2.0 (MIT)
 
 ```
 MIT License
@@ -97206,7 +97506,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @solidjs/start 2.2.4 (MIT)
+### @solidjs/start 2.2.5 (MIT)
 
 ```
 MIT License
@@ -98417,7 +98717,7 @@ This Source Code Form is "Incompatible With Secondary Licenses", as
 defined by the Mozilla Public License, v. 2.0.
 ```
 
-### lucide-solid 1.82.0 (ISC)
+### lucide-solid 1.89.0 (ISC)
 
 ```
 ISC License
@@ -98873,7 +99173,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### seroval 1.8.2 (MIT)
+### seroval 1.9.1 (MIT)
 
 ```
 MIT License Copyright (c) 2025 Alexis Munsayac <alexis.munsayac@gmail.com>
