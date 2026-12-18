@@ -28,17 +28,6 @@ import (
 // SecretPlaceholder stands for a secret in every stored copy of an answer.
 const SecretPlaceholder = "[secret not stored]"
 
-// ControlPromptAsksSecret reports whether an answer to prompt can hold a secret.
-func ControlPromptAsksSecret(prompt *leapmuxv1.ControlPrompt) bool {
-	switch kind := prompt.GetKind().(type) {
-	case *leapmuxv1.ControlPrompt_Dialog:
-		return kind.Dialog.GetVariant() == leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET
-	case *leapmuxv1.ControlPrompt_Elicitation:
-		return len(secretFields(kind.Elicitation)) > 0
-	}
-	return false
-}
-
 // RedactControlDecision returns a copy of decision with SecretPlaceholder in place
 // of each secret that prompt marks. An empty value is no secret: it states that the
 // user gave none. The error states a decision that cannot be redacted, which the

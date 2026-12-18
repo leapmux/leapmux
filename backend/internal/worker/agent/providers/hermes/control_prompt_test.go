@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/controlprompt"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
@@ -244,7 +245,7 @@ func TestReadRequestsForAValue(t *testing.T) {
 		},
 	} {
 		agenttest.RequireProto(t, tc.want, agenttest.ControlPromptOf(hermesProvider{}, tc.payload), name)
-		assert.True(t, agent.ControlPromptAsksSecret(agent.ReadControlPrompt(hermesProvider{}, agent.NewControlRequestInput(tc.payload))), name)
+		assert.True(t, controlprompt.AsksSecret(agent.ReadControlPrompt(hermesProvider{}, agent.NewControlRequestInput(tc.payload))), name)
 	}
 }
 

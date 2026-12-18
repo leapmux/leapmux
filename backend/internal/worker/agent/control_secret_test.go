@@ -8,6 +8,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/controlprompt"
 )
 
 func secretDialogPrompt(variant leapmuxv1.DialogVariant) *leapmuxv1.ControlPrompt {
@@ -26,28 +27,6 @@ func formDecision(content string) *leapmuxv1.ControlDecision {
 	return &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Elicitation{Elicitation: &leapmuxv1.ElicitationDecision{
 		Action: leapmuxv1.ElicitationAction_ELICITATION_ACTION_ACCEPT, ContentJson: content,
 	}}}
-}
-
-func TestControlPromptAsksSecret(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name   string
-		prompt *leapmuxv1.ControlPrompt
-		want   bool
-	}{
-		{"a secret dialog", secretDialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET), true},
-		{"an input dialog", secretDialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_INPUT), false},
-		{"a form with a secret field", formPrompt(`{}`, &leapmuxv1.ElicitationFieldRule{Key: "password", Secret: true}), true},
-		{"a form whose rule only hides a field", formPrompt(`{}`, &leapmuxv1.ElicitationFieldRule{Key: "password", Hidden: true}), false},
-		{"a permission", GenericPermissionPrompt(), false},
-		{"no prompt", nil, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.want, ControlPromptAsksSecret(tc.prompt))
-		})
-	}
 }
 
 func TestRedactControlDecision_ReplacesTheValueOfASecretDialog(t *testing.T) {
@@ -161,5 +140,5 @@ func TestReadControlPrompt_MarksTheSecretFieldsOfAForm(t *testing.T) {
 	t.Parallel()
 	reader := &promptReader{prompt: formPrompt(`{"properties":{"password":{"type":"string","format":"password"}}}`)}
 	prompt := ReadControlPrompt(reader, NewControlRequestInput([]byte(`{"a":1}`)))
-	assert.True(t, ControlPromptAsksSecret(prompt))
+	assert.True(t, controlprompt.AsksSecret(prompt))
 }

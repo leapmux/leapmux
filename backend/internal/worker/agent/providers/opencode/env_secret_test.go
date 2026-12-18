@@ -15,6 +15,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/controlprompt"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -78,7 +79,7 @@ func TestWithOpenCodeEnvSecretsAddsTheFlagAfterTheListedFlags(t *testing.T) {
 func TestReadControlRequest_ASecretRequestIsAFormWithASecretValueAndAScope(t *testing.T) {
 	t.Parallel()
 	prompt := agent.ReadControlPrompt(opencodeProvider{}, agent.NewControlRequestInput([]byte(storedProjectSecretForm)))
-	require.True(t, agent.ControlPromptAsksSecret(prompt))
+	require.True(t, controlprompt.AsksSecret(prompt))
 	form := prompt.GetElicitation()
 	require.NotNil(t, form)
 	assert.Equal(t, contracts.MCPElicitationModeForm, form.GetMode())
@@ -126,7 +127,7 @@ func TestReadControlRequest_AnUnreadableSecretRequestStaysTheNativeForm(t *testi
 		payload := strings.Replace(storedProjectSecretForm, replace[0], replace[1], 1)
 		require.NotEqual(t, storedProjectSecretForm, payload, name)
 		prompt := agent.ReadControlPrompt(opencodeProvider{}, agent.NewControlRequestInput([]byte(payload)))
-		assert.False(t, agent.ControlPromptAsksSecret(prompt), name)
+		assert.False(t, controlprompt.AsksSecret(prompt), name)
 		assert.Contains(t, prompt.GetElicitation().GetSchemaJson(), `"status"`, name)
 	}
 }

@@ -119,15 +119,6 @@ func TestAnswerDecision_PromptsForASecretOnlyForm(t *testing.T) {
 	assert.JSONEq(t, `{"password":"typed"}`, got.GetElicitation().GetContentJson())
 }
 
-func TestPromptAsksSecret(t *testing.T) {
-	assert.True(t, promptAsksSecret(secretDialogPrompt()))
-	assert.True(t, promptAsksSecret(loginPrompt()))
-	assert.False(t, promptAsksSecret(dialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_INPUT)))
-	assert.False(t, promptAsksSecret(elicitationPrompt(repositorySchema)))
-	assert.False(t, promptAsksSecret(permissionPrompt()))
-	assert.False(t, promptAsksSecret(nil))
-}
-
 // A secret never arrives through the command line or a pipe: a script holds both. The
 // tests run with no terminal, so the command refuses the prompt and sends nothing.
 // `agent deny` needs no secret, and cancels the dialog.

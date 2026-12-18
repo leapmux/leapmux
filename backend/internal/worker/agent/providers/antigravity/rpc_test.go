@@ -5,11 +5,13 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -59,14 +61,14 @@ func TestAntigravityFrameDecoding(t *testing.T) {
 	second := []byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE"}}`)
 	stream := append(encodeSingleFrame(first), encodeSingleFrame(second)...)
 	stream = append(stream, 2, 0, 0, 0, 2, '{', '}')
-	var frames [][]byte
-	delivered, err := decodeStreamFrames(bytes.NewReader(stream), func(raw json.RawMessage) error {
-		frames = append(frames, raw)
+	var frames []string
+	delivered, err := consumeStateStream(bytes.NewReader(stream), func(update agentStateUpdate) error {
+		frames = append(frames, update.Status)
 		return nil
 	})
 	assert.True(t, delivered)
 	assert.ErrorIs(t, err, io.EOF)
-	assert.Equal(t, [][]byte{first, second}, frames)
+	assert.Equal(t, []string{"CASCADE_RUN_STATUS_RUNNING", "CASCADE_RUN_STATUS_IDLE"}, frames)
 }
 
 // A resumed conversation can carry its full generator history in the first
@@ -95,9 +97,82 @@ func TestAntigravityLargeInitialStateAndNextUpdate(t *testing.T) {
 	assert.Equal(t, []int{513, 514}, counts)
 }
 
+type measuredStateReader struct {
+	io.Reader
+	largest int
+}
+
+func (r *measuredStateReader) Read(p []byte) (int, error) {
+	r.largest = max(r.largest, len(p))
+	return r.Reader.Read(p)
+}
+
+func metadataStream(blocks int) io.Reader {
+	const prefix = `{"update":{"mainTrajectoryUpdate":{"generatorMetadata":[`
+	const suffix = `{}],"stepsUpdate":{"totalLength":513}}}}`
+	block := strings.Repeat(`{"payload":"a small metadata value"},`, 1024)
+	var header [5]byte
+	binary.BigEndian.PutUint32(header[1:], uint32(len(prefix)+blocks*len(block)+len(suffix)))
+	parts := []io.Reader{bytes.NewReader(header[:]), strings.NewReader(prefix)}
+	for range blocks {
+		parts = append(parts, strings.NewReader(block))
+	}
+	return io.MultiReader(append(parts, strings.NewReader(suffix), bytes.NewReader(encodeSingleFrame([]byte(`{"update":{"mainTrajectoryUpdate":{"stepsUpdate":{"totalLength":514}}}}`))))...)
+}
+
+func TestAntigravitySkipsMetadataWithoutReadingAWholeFrame(t *testing.T) {
+	t.Parallel()
+	reader := &measuredStateReader{Reader: metadataStream(256)}
+	var counts []int
+	delivered, err := consumeStateStream(reader, func(update agentStateUpdate) error {
+		counts = append(counts, update.MainTrajectory.StepsUpdate.TotalLength)
+		return nil
+	})
+	require.ErrorIs(t, err, io.EOF)
+	assert.True(t, delivered)
+	assert.Equal(t, []int{513, 514}, counts)
+	assert.LessOrEqual(t, reader.largest, connectReadBufferBytes)
+}
+
+func TestAntigravityRejectsTruncatedFrameWithValidJSON(t *testing.T) {
+	t.Parallel()
+	frame := encodeSingleFrame([]byte(`{"update":{}}`))
+	frame[4]++
+	delivered, err := consumeStateStream(bytes.NewReader(frame), func(agentStateUpdate) error {
+		t.Error("delivered a truncated frame")
+		return nil
+	})
+	assert.False(t, delivered)
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+}
+
+func TestStateFramePreservesTransportErrors(t *testing.T) {
+	t.Parallel()
+	header := []byte{0, 0, 0, 0, 9}
+	reader := io.MultiReader(bytes.NewReader(header), iotest.ErrReader(assert.AnError))
+	delivered, err := consumeStateStream(reader, func(agentStateUpdate) error { return nil })
+	assert.False(t, delivered)
+	assert.ErrorIs(t, err, assert.AnError)
+	assert.False(t, isUndecodableFrame(err))
+}
+
+func BenchmarkAntigravityMetadata(b *testing.B) {
+	for _, blocks := range []int{1, 256} {
+		b.Run(fmt.Sprint(blocks), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				_, err := consumeStateStream(metadataStream(blocks), func(agentStateUpdate) error { return nil })
+				if !errors.Is(err, io.EOF) {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestAntigravityStateRequiresAnUpdateObject(t *testing.T) {
 	t.Parallel()
-	for _, frame := range []string{`"bad"`, `{}`, `{"update":null}`, `{"update":1}`} {
+	for _, frame := range []string{`{"update":`, `{"update":{}} {}`, `"bad"`, `{}`, `{"update":null}`, `{"update":1}`} {
 		delivered, err := consumeStateStream(bytes.NewReader(encodeSingleFrame([]byte(frame))), func(agentStateUpdate) error {
 			t.Errorf("delivered invalid frame %s", frame)
 			return nil
@@ -108,18 +183,18 @@ func TestAntigravityStateRequiresAnUpdateObject(t *testing.T) {
 }
 
 func TestAntigravityFrameRejectsTruncationAndOversize(t *testing.T) {
-	_, err := decodeStreamFrames(bytes.NewReader([]byte{0, 0, 0, 0, 5, '{'}), func(json.RawMessage) error { return nil })
+	_, err := consumeStateStream(bytes.NewReader([]byte{0, 0, 0, 0, 5, '{'}), func(agentStateUpdate) error { return nil })
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	header := make([]byte, 5)
 	binary.BigEndian.PutUint32(header[1:], antigravityMaxFrameBytes+1)
-	_, err = decodeStreamFrames(bytes.NewReader(header), func(json.RawMessage) error { return nil })
+	_, err = consumeStateStream(bytes.NewReader(header), func(agentStateUpdate) error { return nil })
 	assert.True(t, isFrameOversized(err), "%v", err)
 }
 
 func TestAntigravityFrameEndError(t *testing.T) {
 	frame := encodeSingleFrame([]byte(`{"error":{"code":"not_found","message":"missing"}}`))
 	frame[0] = 2
-	_, err := decodeStreamFrames(bytes.NewReader(frame), func(json.RawMessage) error { return nil })
+	_, err := consumeStateStream(bytes.NewReader(frame), func(agentStateUpdate) error { return nil })
 	assert.True(t, isStreamNotFound(err), "%v", err)
 }
 

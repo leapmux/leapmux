@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/controlprompt"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -216,7 +217,7 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 		chosen.followUp = agent.FeedbackFollowUp(answer.FollowUp)
 	}
 	chosen.planApproval = answer.PlanApproval
-	if agent.ControlPromptAsksSecret(prompt) {
+	if controlprompt.AsksSecret(prompt) {
 		if err := redactWorkerAnswer(plugin, meta, input, answer, &chosen); err != nil {
 			return nil, err
 		}

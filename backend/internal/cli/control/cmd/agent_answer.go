@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"io"
-	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -12,6 +11,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/controlprompt"
 )
 
 // `agent approve`, `agent deny` and `agent answer` answer one pending
@@ -183,7 +183,7 @@ func runControlAnswer(inv *cli.Invocation, req controlAnswerRequest) (any, error
 		if err := requireAnswerable(got.ID, request); err != nil {
 			return err
 		}
-		if promptAsksSecret(request.GetPrompt()) {
+		if controlprompt.AsksSecret(request.GetPrompt()) {
 			secretRequest = request
 			return nil
 		}
@@ -197,15 +197,6 @@ func runControlAnswer(inv *cli.Invocation, req controlAnswerRequest) (any, error
 		return answerAlone(secretRequest)
 	}
 	return result, nil
-}
-
-// promptAsksSecret reports whether an answer to prompt can hold a secret: a secret
-// dialog, or a form with a secret field.
-func promptAsksSecret(prompt *leapmuxv1.ControlPrompt) bool {
-	if prompt.GetDialog().GetVariant() == leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET {
-		return true
-	}
-	return slices.ContainsFunc(prompt.GetElicitation().GetFieldRules(), (*leapmuxv1.ElicitationFieldRule).GetSecret)
 }
 
 func resolveAnswerText(raw string, stdin *lazyStdin) (string, error) {
