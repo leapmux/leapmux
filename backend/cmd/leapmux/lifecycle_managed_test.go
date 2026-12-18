@@ -173,8 +173,9 @@ func TestManagedRunRejectsMalformedSavedConfigurationBeforeRuntime(t *testing.T)
 	require.NoFileExists(t, lifecycle.PathsOf(spec.DataDirectory).RuntimeRecord)
 }
 
+// applyManagedEnvironment changes the process working directory and
+// environment, so this test runs alone.
 func TestManagedEnvironmentDiscoversProviderFromFilePath(t *testing.T) {
-	t.Parallel()
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "environment.yaml")

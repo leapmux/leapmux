@@ -327,9 +327,21 @@ func (c capturedCommand) assertNotRun() {
 	assert.NoFileExists(c.t, c.out, "the command must not run")
 }
 
+// dockerScriptsDir is the image's script directory. go test starts this
+// process in the package directory, and a parallel test can later change the
+// working directory to the home directory. Reading it again would build
+// /docker/rootfs/... and the script would be missing. The compiled file path
+// is not a substitute: the test binary trims it to the module path.
+var dockerScriptsDir = func() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(wd, "..", "..", "..", "docker", "rootfs", "usr", "local", "bin")
+}()
+
 func dockerScriptPath(t *testing.T, name string) string {
 	t.Helper()
-	wd, err := os.Getwd()
-	require.NoError(t, err)
-	return filepath.Join(wd, "..", "..", "..", "docker", "rootfs", "usr", "local", "bin", name)
+	require.NotEmpty(t, dockerScriptsDir, "locate the image scripts")
+	return filepath.Join(dockerScriptsDir, name)
 }

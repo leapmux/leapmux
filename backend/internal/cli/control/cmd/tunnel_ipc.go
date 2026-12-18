@@ -364,9 +364,14 @@ func ipcTunnelStreamError(streamCtx context.Context, err error, workerID string)
 // than Canceled. The Worker sends Canceled only for a request that its closing
 // socket cancelled. ok is false for every other err, and so for a Connect
 // error that this side made, such as a response that does not decode.
+//
+// A lost connection is remote too: connect-go reports it as Unavailable and
+// keeps the transport error, such as an unexpected EOF, as the cause. The
+// Worker sends only a code and a message. A cause stays in this process, so a
+// verdict the Worker sent has none.
 func workerRefusal(err error) (refusal *channelwire.RPCError, ok bool) {
 	var connectErr *connect.Error
-	if !errors.As(err, &connectErr) || !connectErr.IsRemote() || connectErr.Code() == connect.CodeCanceled {
+	if !errors.As(err, &connectErr) || !connectErr.IsRemote() || connectErr.Code() == connect.CodeCanceled || connectErr.Unwrap() != nil {
 		return nil, false
 	}
 	return &channelwire.RPCError{Code: int32(connectErr.Code()), Message: connectErr.Message()}, true

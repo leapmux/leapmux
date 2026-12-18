@@ -513,6 +513,25 @@ func TestIPCTunnelOpenError_KeepsOnlyARefusalOfTheWorker(t *testing.T) {
 	assert.Equal(t, stageChannelOpenFailed, coded.Code)
 }
 
+// connect-go reports a dropped connection as a remote Unavailable whose cause
+// is the transport error. The stream reports that as the closed control socket.
+func TestWorkerRefusal_IgnoresALostConnection(t *testing.T) {
+	lost := connect.NewError(connect.CodeUnavailable, io.ErrUnexpectedEOF.Error()).
+		WithCause(io.ErrUnexpectedEOF).
+		WithRemote()
+	_, ok := workerRefusal(lost)
+	assert.False(t, ok, "a lost connection is not a refusal of the Worker")
+
+	sent := connect.NewError(connect.CodeUnavailable, "worker-B is offline").WithRemote()
+	refusal, ok := workerRefusal(sent)
+	require.True(t, ok, "a verdict the Worker sent has no local cause")
+	assert.Equal(t, int32(connect.CodeUnavailable), refusal.Code)
+	assert.Equal(t, "worker-B is offline", refusal.Message)
+
+	err := ipcTunnelStreamError(context.Background(), lost, ipcTunnelSibling)
+	requireCLIFailure(t, err, cli.CodeUnavailable, "the control socket of this tab closed")
+}
+
 // The first message of a connection is `opened` or `session_ended`. After any
 // other one the CLI has no connection, and it must end the stream.
 func TestIPCTunnelSession_DialRefusesAnUnexpectedFirstMessage(t *testing.T) {
