@@ -150,6 +150,29 @@ func TestStopCancelsQueuedPromptAndRefusesNewWork(t *testing.T) {
 	assert.Equal(t, receipt.TurnID, r.gateway.called(methodPromptCancel)[0]["admission_id"])
 }
 
+func TestStopWaitsForAnOutstandingAdmission(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	r.gateway.handle(methodPromptSubmit, func(object) any {
+		close(started)
+		<-release
+		return object{"admission_id": "late"}
+	})
+	result := make(chan error, 1)
+	go func() { _, err := r.agent.SendInput("Work.", nil); result <- err }()
+	<-started
+	stopped := make(chan struct{})
+	go func() { r.agent.Stop(); close(stopped) }()
+	r.eventually(r.agent.IsStopped, "shutdown did not close admission")
+	_, err := r.agent.SendInput("Too late.", nil)
+	assert.ErrorIs(t, err, errAgentStopped)
+	close(release)
+	require.NoError(t, testutil.Receive(t, result, "acknowledgement"))
+	<-stopped
+	assert.Equal(t, []string{methodPromptSubmit, methodPromptCancel, methodSessionDetach}, r.gateway.order(methodPromptSubmit, methodPromptCancel, methodSessionDetach))
+}
+
 func TestStopGoesOnWhenTheGatewayRefuses(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)

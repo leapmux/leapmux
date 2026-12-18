@@ -143,7 +143,9 @@ func TestStartDevinUsesTheLaunchedCacheDirectory(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	agenttest.WriteFixtureFile(t, filepath.Join(cache, "devin", "cli", "user_status.a.bin"), string(devinUserStatus(t, 1797454541, fullPlan())))
-	f := startFakeDevin(t, agent.Options{ExtraEnv: []string{"XDG_CACHE_HOME=" + cache}})
+	data := t.TempDir()
+	f := startFakeDevin(t, agent.Options{ExtraEnv: []string{"XDG_CACHE_HOME=" + cache, "XDG_DATA_HOME=" + data}})
+	assert.Equal(t, filepath.Join(data, "devin", "cli", "sessions.db"), devinStorePath(f.agent.storeQuery()))
 	_, found := f.sink.LastSessionInfoValue(contracts.SessionInfoKeyRateLimits)
 	require.True(t, found, "the launch, not the Worker, selects the quota cache")
 }

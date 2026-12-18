@@ -77,6 +77,24 @@ func TestUnansweredPingDropsOnlyItsConnection(t *testing.T) {
 	testutil.RequireEventually(t, func() bool { client.mu.Lock(); defer client.mu.Unlock(); return client.conn == nil })
 }
 
+func TestGatewayQueueTracksBytesUntilDispatch(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := newGatewayClient("queue", nil, gatewayHooks{}, testutil.NewQuartzMock(t), 0)
+	dispatched := make(chan struct{})
+	require.True(t, c.queueFrame(gatewayQueueBytes, func() { close(dispatched) }))
+	require.False(t, c.queueFrame(1, func() { t.Error("an oversized queue retained the frame") }))
+	done := make(chan struct{})
+	go func() { defer close(done); c.runHandler(ctx) }()
+	<-dispatched
+	assert.True(t, c.queueFrame(1, func() {}))
+	cancel()
+	<-done
+	c.close()
+	assert.False(t, c.enqueue(func() {}))
+}
+
 func TestBusyHandlerDoesNotStopRPCResponses(t *testing.T) {
 	t.Parallel()
 	g := newFakeGateway(t)
