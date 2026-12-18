@@ -463,11 +463,11 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [scopeguard 1.2.0 (MIT OR Apache-2.0)](#scopeguard-120-mit-or-apache-20)
 - [selectors 0.41.0 (MPL-2.0)](#selectors-0410-mpl-20)
 - [semver 1.0.28 (MIT OR Apache-2.0)](#semver-1028-mit-or-apache-20)
-- [serde 1.0.229 (MIT OR Apache-2.0)](#serde-10229-mit-or-apache-20)
-- [serde_core 1.0.229 (MIT OR Apache-2.0)](#serde_core-10229-mit-or-apache-20)
-- [serde_derive 1.0.229 (MIT OR Apache-2.0)](#serde_derive-10229-mit-or-apache-20)
+- [serde 1.0.230 (MIT OR Apache-2.0)](#serde-10230-mit-or-apache-20)
+- [serde_core 1.0.230 (MIT OR Apache-2.0)](#serde_core-10230-mit-or-apache-20)
+- [serde_derive 1.0.230 (MIT OR Apache-2.0)](#serde_derive-10230-mit-or-apache-20)
 - [serde_derive_internals 0.29.1 (MIT OR Apache-2.0)](#serde_derive_internals-0291-mit-or-apache-20)
-- [serde_json 1.0.154 (MIT OR Apache-2.0)](#serde_json-10154-mit-or-apache-20)
+- [serde_json 1.0.157 (MIT OR Apache-2.0)](#serde_json-10157-mit-or-apache-20)
 - [serde_repr 0.1.21 (MIT OR Apache-2.0)](#serde_repr-0121-mit-or-apache-20)
 - [serde_spanned 1.1.3 (MIT OR Apache-2.0)](#serde_spanned-113-mit-or-apache-20)
 - [serde_with 3.24.0 (MIT OR Apache-2.0)](#serde_with-3240-mit-or-apache-20)
@@ -64885,7 +64885,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### serde 1.0.229 (MIT OR Apache-2.0)
+### serde 1.0.230 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -65092,7 +65092,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### serde_core 1.0.229 (MIT OR Apache-2.0)
+### serde_core 1.0.230 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -65299,7 +65299,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### serde_derive 1.0.229 (MIT OR Apache-2.0)
+### serde_derive 1.0.230 (MIT OR Apache-2.0)
 
 ```
                               Apache License
@@ -65713,7 +65713,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### serde_json 1.0.154 (MIT OR Apache-2.0)
+### serde_json 1.0.157 (MIT OR Apache-2.0)
 
 ```
                               Apache License
