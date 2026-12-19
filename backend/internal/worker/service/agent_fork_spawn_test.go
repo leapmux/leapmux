@@ -1383,3 +1383,55 @@ func TestForkRequiresCurrentSessionTurnAfterClear(t *testing.T) {
 		assert.False(t, listAgentInfo(t, dispatcher, "fresh").SupportsFork)
 	}
 }
+
+func TestForkReservesClosedSessionUntilLastReader(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	t.Cleanup(func() { drainAllInFlight(svc) })
+	ctx := t.Context()
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
+	dir := t.TempDir()
+	seedTranscriptSource(t, svc, "closed", dir, "native", provider, true)
+	source, err := svc.getAgentByID(ctx, "closed")
+	require.NoError(t, err)
+	require.NoError(t, svc.Queries.UpdateAgentSessionHandle(ctx, db.UpdateAgentSessionHandleParams{ID: source.ID, ResumeHandle: "stored-file"}))
+	source, err = svc.getAgentByID(ctx, source.ID)
+	require.NoError(t, err)
+	params := db.CreateAgentParams{ID: "resumed", WorkingDir: dir, AgentProvider: provider, Resumed: 1}
+	hold := func() func() {
+		release, err := svc.InputQueue.HoldForkSource(ctx, source.ID)
+		require.NoError(t, err)
+		done, err := svc.holdNativeFork(ctx, source, release)
+		require.NoError(t, err)
+		t.Cleanup(done)
+		return done
+	}
+	first, second := hold(), hold()
+	first()
+	first()
+	for _, identity := range []string{"native", "stored-file"} {
+		require.ErrorIs(t, svc.createAgentRecordWithTranscript(ctx, params, identity), errNativeSessionAlreadyOpen)
+	}
+	second()
+	require.NoError(t, svc.createAgentRecordWithTranscript(ctx, params, "native"))
+}
+
+func TestForkRejectsChangedSourceOnRecovery(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	t.Cleanup(func() { drainAllInFlight(svc) })
+	ctx := t.Context()
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
+	seedTranscriptSource(t, svc, "closed", t.TempDir(), "native", provider, true)
+	source, err := svc.getAgentByID(ctx, "closed")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		handle string
+		seq    int64
+	}{{"other", source.MessageSeqHwm}, {"native", source.MessageSeqHwm + 1}} {
+		session, release, err := svc.holdStoredFork(ctx, source.ID, tc.handle, tc.seq)
+		require.ErrorContains(t, err, "source conversation changed")
+		assert.Nil(t, release)
+		assert.False(t, session.IsFork())
+	}
+}

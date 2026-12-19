@@ -512,3 +512,23 @@ func readDirectoryPatch(t *testing.T, r *http.Request) map[string]json.RawMessag
 	assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 	return body
 }
+
+func TestReconcileDirectoryGrantsKeepsUserDenialAndIsIdempotent(t *testing.T) {
+	t.Parallel()
+	old := openCodePermissionRule{Action: "external_directory", Resource: "/old/*", Effect: "allow"}
+	selected := openCodePermissionRule{Action: "external_directory", Resource: "/new/*", Effect: "allow"}
+	deny := openCodePermissionRule{Action: "external_directory", Resource: "/new/private/*", Effect: "deny"}
+	info := openCodeSessionInfo{Permissions: []openCodePermissionRule{old, deny}, Metadata: directoryMetadata([]openCodePermissionRule{old})}
+	info.Metadata["other"] = json.RawMessage(`true`)
+	grants := []openCodePermissionRule{selected}
+	patch, err := reconcileDirectoryGrants(info, grants)
+	require.NoError(t, err)
+	require.NotNil(t, patch)
+	assert.Equal(t, []openCodePermissionRule{selected, deny}, patch.Permissions)
+	assert.JSONEq(t, `["/new/*"]`, string(patch.Metadata[directoryOwnerKey]))
+	assert.JSONEq(t, `true`, string(patch.Metadata["other"]))
+	assert.JSONEq(t, `["/old/*"]`, string(info.Metadata[directoryOwnerKey]))
+	again, err := reconcileDirectoryGrants(openCodeSessionInfo{Permissions: patch.Permissions, Metadata: patch.Metadata}, grants)
+	require.NoError(t, err)
+	assert.Nil(t, again)
+}
