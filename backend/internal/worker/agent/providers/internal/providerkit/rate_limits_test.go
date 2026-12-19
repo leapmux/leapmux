@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -38,4 +39,21 @@ func TestRateLimitStatusForUtilization(t *testing.T) {
 	} {
 		assert.Equal(t, tc.want, RateLimitStatusForUtilization(tc.utilization), "utilization %v", tc.utilization)
 	}
+}
+
+func TestReplaceRateLimitsPublishesOneSnapshotPerReading(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	ReplaceRateLimits(sink, map[string]any{
+		contracts.RateLimitTypeFiveHour: map[string]any{contracts.RateLimitFieldUtilization: 0},
+		contracts.RateLimitTypeSevenDay: map[string]any{contracts.RateLimitFieldStatus: contracts.RateLimitStatusExceeded},
+	})
+	ReplaceRateLimits(sink, map[string]any{})
+	assert.JSONEq(t, `[
+		{"rate_limits":{"mode":"replace","values":{
+			"five_hour":{"utilization":0},
+			"seven_day":{"status":"exceeded"}
+		}}},
+		{"rate_limits":{"mode":"replace","values":{}}}
+	]`, string(agenttest.MustJSON(t, sink.SessionInfos())))
 }

@@ -191,8 +191,14 @@ func TestDevinReportsTheQuotaAndNothingElseOfTheAccount(t *testing.T) {
 
 	value, found := p.sink.LastSessionInfoValue(contracts.SessionInfoKeyRateLimits)
 	require.True(t, found)
+	update, ok := value.(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, contracts.RateLimitUpdateModeReplace, update[contracts.RateLimitUpdateFieldMode])
+	windows, ok := update[contracts.RateLimitUpdateFieldValues].(map[string]any)
+	require.True(t, ok)
+	assert.Contains(t, windows, devinQuotaDaily)
+	assert.Contains(t, windows, contracts.RateLimitTypeSevenDay)
 	encoded := string(agenttest.MustJSON(t, value))
-	assert.Contains(t, encoded, `"daily"`)
 	for _, text := range []string{encoded, log.String()} {
 		assert.NotContains(t, text, devinTestAccountName)
 		assert.NotContains(t, text, devinTestAccountEmail)

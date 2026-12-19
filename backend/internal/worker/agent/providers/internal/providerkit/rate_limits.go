@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 )
 
 // The used shares of a quota window at which its status changes. A provider
@@ -31,4 +32,13 @@ func RateLimitStatusForUtilization(utilization float64) string {
 	default:
 		return contracts.RateLimitStatusAllowed
 	}
+}
+
+// ReplaceRateLimits publishes a complete snapshot. An empty map clears all
+// windows. Each provider decides whether a reading warrants publication.
+func ReplaceRateLimits(sink agent.SessionServices, windows map[string]any) {
+	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyRateLimits: map[string]any{
+		contracts.RateLimitUpdateFieldMode:   contracts.RateLimitUpdateModeReplace,
+		contracts.RateLimitUpdateFieldValues: windows,
+	}})
 }

@@ -139,8 +139,5 @@ func (a *Agent) refreshUsage() {
 	if reply.Usage == nil {
 		return
 	}
-	a.sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyRateLimits: map[string]any{
-		contracts.RateLimitUpdateFieldMode:   contracts.RateLimitUpdateModeReplace,
-		contracts.RateLimitUpdateFieldValues: qoderRateLimitValues(reply.Usage),
-	}})
+	providerkit.ReplaceRateLimits(a.sink, qoderRateLimitValues(reply.Usage))
 }

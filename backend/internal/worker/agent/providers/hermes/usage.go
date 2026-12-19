@@ -70,10 +70,7 @@ func (a *Agent) applyUsage(payload json.RawMessage) {
 				return json.Unmarshal(source, &end) == nil && end.ErrorSurface != nil && end.ErrorSurface.ResetsAt != nil && resets[int64(*end.ErrorSurface.ResetsAt)]
 			})
 		}
-		a.sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyRateLimits: map[string]any{
-			contracts.RateLimitUpdateFieldMode:   contracts.RateLimitUpdateModeReplace,
-			contracts.RateLimitUpdateFieldValues: windows,
-		}})
+		providerkit.ReplaceRateLimits(a.sink, windows)
 	}
 }
 

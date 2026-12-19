@@ -176,13 +176,10 @@ func (a *Agent) handleUsage(raw []byte, sink agent.ProviderServices) {
 			return json.Unmarshal(source, &report) == nil && (report.Quota.Tier == "" || report.Quota.Tier == tier)
 		})
 	}
-	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyRateLimits: map[string]any{
-		contracts.RateLimitUpdateFieldMode: contracts.RateLimitUpdateModeReplace,
-		contracts.RateLimitUpdateFieldValues: map[string]any{
-			contracts.RateLimitTypeFiveHour: event.Window.normalized(contracts.RateLimitTypeFiveHour),
-			contracts.RateLimitTypeSevenDay: event.Weekly.normalized(contracts.RateLimitTypeSevenDay),
-		},
-	}})
+	providerkit.ReplaceRateLimits(sink, map[string]any{
+		contracts.RateLimitTypeFiveHour: event.Window.normalized(contracts.RateLimitTypeFiveHour),
+		contracts.RateLimitTypeSevenDay: event.Weekly.normalized(contracts.RateLimitTypeSevenDay),
+	})
 }
 
 func (a *Agent) settleUsageRetry(completion agent.MessageCompletion, raw json.RawMessage) {

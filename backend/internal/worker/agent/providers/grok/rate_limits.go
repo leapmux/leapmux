@@ -76,7 +76,7 @@ func (a *Agent) reportUsageLimit(err error) {
 		window[contracts.RateLimitFieldLabel] = "7-Day Rate Limit (estimated reset)"
 		a.Sink().ScheduleUsageLimitRetry(reset, rpc.Data)
 	}
-	a.publishUsageLimits(map[string]any{contracts.RateLimitTypeSevenDay: window})
+	providerkit.ReplaceRateLimits(a.Sink(), map[string]any{contracts.RateLimitTypeSevenDay: window})
 }
 
 func (a *Agent) clearUsageLimit() {
@@ -84,12 +84,5 @@ func (a *Agent) clearUsageLimit() {
 		return
 	}
 	a.Sink().CancelUsageLimitRetry(nil)
-	a.publishUsageLimits(map[string]any{})
-}
-
-func (a *Agent) publishUsageLimits(windows map[string]any) {
-	a.Sink().BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyRateLimits: map[string]any{
-		contracts.RateLimitUpdateFieldMode:   contracts.RateLimitUpdateModeReplace,
-		contracts.RateLimitUpdateFieldValues: windows,
-	}})
+	providerkit.ReplaceRateLimits(a.Sink(), map[string]any{})
 }

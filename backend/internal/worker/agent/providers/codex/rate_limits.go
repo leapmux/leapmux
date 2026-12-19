@@ -32,12 +32,7 @@ func (a *Agent) handleRateLimitsUpdated(content []byte, params json.RawMessage) 
 		reachedType = *notif.RateLimits.RateLimitReachedType
 	}
 	summary := summarizeCodexRateLimits([]*codexRateLimitTier{notif.RateLimits.Primary, notif.RateLimits.Secondary}, reachedType)
-	a.sink.BroadcastSessionInfo(map[string]interface{}{
-		contracts.SessionInfoKeyRateLimits: map[string]interface{}{
-			contracts.RateLimitUpdateFieldMode:   contracts.RateLimitUpdateModeReplace,
-			contracts.RateLimitUpdateFieldValues: summary.rateLimits,
-		},
-	})
+	providerkit.ReplaceRateLimits(a.sink, summary.rateLimits)
 
 	if resumeReset := codexRateLimitResumeReset(reachedType, summary); resumeReset != nil {
 		a.sink.ScheduleUsageLimitRetry(*resumeReset, append([]byte(nil), content...))
