@@ -508,7 +508,7 @@ func (a *Agent) handleDelta(raw []byte, state *sessionState) {
 		}
 		state.generation.Append(scope, assembled, delta.Delta, providerkit.JoinVerbatim)
 		if !retired {
-			state.sink.ReportProgress(agent.ModelTextProgress(delta.ItemID, delta.Delta))
+			state.sink.ReportProgress(agent.VisibleModelProgress(delta.ItemID, delta.Delta, assembled))
 		}
 	case contracts.MuseItemKindToolCall, contracts.MuseItemKindUserShell:
 		if field == "output" && !retired {
@@ -579,6 +579,7 @@ func (a *Agent) finishTurn(raw []byte, id, turnID string) {
 		return
 	}
 	if root {
+		a.settleUsageRetry(ended, frame.Params.Error)
 		a.PublishTurnActive()
 	}
 }

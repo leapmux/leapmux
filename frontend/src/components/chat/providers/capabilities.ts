@@ -171,6 +171,9 @@ export interface ProviderTranscriptCapability {
    */
   notificationEntry?: (msg: Record<string, unknown>) => NotificationEntry[]
 
+  /** Extract a readable cause from provider diagnostics inside a Worker error. */
+  formatAgentError?: (error: string) => string
+
   /**
    * Read a turn-end frame into the details of its divider for the given outcome.
    *

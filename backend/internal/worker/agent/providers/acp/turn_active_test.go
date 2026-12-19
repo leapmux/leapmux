@@ -145,9 +145,9 @@ func TestPromptResponseSeparatesLaterSessionText(t *testing.T) {
 	testutil.RequireEventually(t, func() bool { return len(sink.TurnActives()) == 2 })
 	const scope = "acp:agent_message_chunk"
 	assert.Equal(t, []agent.ProgressUpdate{
-		agent.ModelTextProgress(scope, "prompt reply"),
+		agent.VisibleModelProgress(scope, "prompt reply", agent.AssembledMessageKindText),
 		agent.CompleteModelProgress(scope),
-		agent.ModelTextProgress(scope, "later session text"),
+		agent.VisibleModelProgress(scope, "later session text", agent.AssembledMessageKindText),
 	}, sink.ProgressUpdates())
 	messages := sink.Messages()
 	require.NotEmpty(t, messages)

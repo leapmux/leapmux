@@ -95,6 +95,9 @@ export function classifyACPMessage(config: ACPClassifyConfig = {}): (input: Clas
     if (config.agentTurnEnd?.(parent) !== undefined)
       return { kind: 'result_divider' }
 
+    if (parent.id == null && config.nativeNotifications?.hiddenMethods?.has(pickString(parent, 'method')))
+      return { kind: 'hidden' }
+
     if (config.nativeNotifications?.isMember(parent))
       return classifyNotifications([parent], input.agentProvider, config.nativeNotifications.entries)
 

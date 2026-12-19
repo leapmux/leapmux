@@ -189,3 +189,30 @@ func TestZCodeForgetConversationSendsNothing(t *testing.T) {
 	assert.False(t, a.workflows.active())
 	assert.Empty(t, stdin.Requests(t))
 }
+
+func TestZCodeAdmissionPatchesKeepHooksAndMCPSeparate(t *testing.T) {
+	t.Parallel()
+	var c zcodeConversation
+	c.observeAdmissions(zcodeLogicalFrame(t, zcodeSnapshotFrame()))
+	require.True(t, c.hasSnapshot)
+	require.NotNil(t, c.admissions.Hooks)
+	assert.Nil(t, c.admissions.MCP)
+	apply := func(delta string) {
+		t.Helper()
+		var frame zcodeConversationFrame
+		require.NoError(t, json.Unmarshal([]byte(`{"payload":{"kind":"deltas","deltas":[`+delta+`]}}`), &frame))
+		c.observeAdmissions(frame)
+	}
+	apply(`{"op":"state.updated","patch":{"workspaceMcpAdmission":{"pendingCount":2,"bundleDigest":"servers"}}}`)
+	require.NotNil(t, c.admissions.MCP)
+	assert.Equal(t, 2, c.admissions.MCP.Pending)
+	require.NotNil(t, c.admissions.Hooks)
+	assert.Equal(t, zcodeTestBundleDigest, c.admissions.Hooks.Digest)
+	apply(`{"op":"state.updated","patch":{"workspaceHookAdmission":null}},
+		{"op":"row.appended","patch":{"workspaceMcpAdmission":null}}`)
+	assert.Nil(t, c.admissions.Hooks)
+	require.NotNil(t, c.admissions.MCP)
+	assert.Equal(t, "servers", c.admissions.MCP.Digest)
+	apply(`{"op":"state.updated","patch":{"workspaceMcpAdmission":{"pendingCount":"invalid"}}}`)
+	assert.Nil(t, c.admissions.MCP, "an unreadable update must not retain an earlier grant candidate")
+}

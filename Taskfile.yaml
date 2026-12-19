@@ -1635,6 +1635,13 @@ tasks:
       - mkdir -p .tmp
       - cd backend && go build -o ../.tmp/sshtestd{{if eq OS "windows"}}.exe{{end}} ./sshworker/sshtest/cmd/sshtest
 
+  test-provider-upgrades:
+    desc: Run versioned provider specs when an installed CLI differs from the audited version
+    cmds:
+      - task: prepare-frontend
+      - task: build-sshtestd
+      - node scripts/check-provider-upgrades.mjs {{.CLI_ARGS}}
+
   test-e2e:
     desc: Run E2E tests in isolated shards (--workers=1 for serial execution; skips full lint when CLI_ARGS selects specs)
     cmds:

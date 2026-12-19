@@ -108,6 +108,9 @@ func (a *Agent) openDaemonSession(workerArgs []string) error {
 	if err != nil {
 		return fmt.Errorf("open the Qoder session: %w", err)
 	}
+	if a.opts.Session.IsFork() && opened.SessionID == a.opts.Session.ForkID() {
+		return fmt.Errorf("the Qoder fork returned its source session")
+	}
 	if opened.SessionID == "" {
 		return fmt.Errorf("the Qoder daemon did not identify the opened session")
 	}

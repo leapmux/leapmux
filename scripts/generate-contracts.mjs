@@ -4937,6 +4937,13 @@ export const PROVIDER_PROTOCOLS = [
         doc: '`sessionUpdate` words of a session notification both sides read',
       },
       {
+        key: 'rateLimit',
+        goTable: 'RateLimit',
+        tsTable: 'RATE_LIMIT',
+        tsType: 'GrokRateLimit',
+        doc: 'diagnostics for a refused model request',
+      },
+      {
         key: 'meta',
         goTable: 'Meta',
         tsTable: 'META',
@@ -5427,6 +5434,16 @@ export const PROVIDER_PROTOCOLS = [
         owner: 'LeapMux chose these',
         readers: ['go', 'ts'],
         doc: 'modes on LeapMux\'s permission-mode axis',
+      },
+      {
+        key: 'options',
+        goTable: 'Option',
+        tsTable: 'OPTION',
+        tsType: 'AntigravityOption',
+        owner: 'LeapMux chose these',
+        readers: ['go'],
+        readersWhy: WORKER_OPTION_READERS_WHY,
+        doc: 'Antigravity option IDs',
       },
       {
         key: 'stepTypes',

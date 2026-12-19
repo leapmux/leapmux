@@ -108,3 +108,5 @@ func (museProvider) ExtractTodoEvent(_ string, raw []byte, _ func() []byte) (tod
 	}
 	return todoevents.Event{Kind: todoevents.KindSnapshot, Snapshot: items}, true
 }
+
+func (museProvider) SupportsFork() bool { return true }

@@ -343,3 +343,24 @@ func TestChildSnapshotReplaySkipsStaleJobRegisteredEvents(t *testing.T) {
 	require.True(t, liveFound)
 	assert.Equal(t, bgtask.StatusRunning, row.Status)
 }
+
+func TestForkSessionRejectsMissingOrReusedIDs(t *testing.T) {
+	t.Parallel()
+	for name, reply := range map[string]map[string]string{
+		"missing": {},
+		"reused":  {"sessionId": "source"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newOfflineAgent(t, &agenttest.Sink{})
+			calls := serveNativeReplies(t, a, map[string]map[string]any{
+				"session/fork": {"ok": true, "value": reply},
+			})
+			id, err := a.forkSession(t.Context(), "source")
+			require.ErrorContains(t, err, "invalid fork session ID")
+			assert.Empty(t, id)
+			assert.Equal(t, []string{"session/fork"}, calls.methods())
+			assert.Equal(t, map[string]any{"request": map[string]any{"sessionId": "source"}}, calls.first("session/fork"))
+		})
+	}
+}

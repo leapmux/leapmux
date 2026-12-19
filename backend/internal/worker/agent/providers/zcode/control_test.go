@@ -170,7 +170,7 @@ func TestZCodeControlRequestKeyIsTheKeyOfEachPublication(t *testing.T) {
 		"input":{"plan":"# Welcome plan"},
 		"schema":{"interaction":"plan_approval","toolName":"ExitPlanMode"}
 	}`))
-	a.HandleOutput(zcodeAdmissionLine(t, 1, 1))
+	publishHookReview(a, 1)
 	require.Equal(t, 3, sink.PublishedControlCount())
 	assert.Equal(t, providerkit.WorkspaceTrustRequestID("sess-1"), sink.LastPublishedControl().RequestID)
 	agenttest.AssertPublishedControlKeys(t, zcodeProvider{}, sink)

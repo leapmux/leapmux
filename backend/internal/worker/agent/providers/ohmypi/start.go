@@ -187,7 +187,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	if err := os.WriteFile(configPath, configBytes, 0o600); err != nil {
 		return failPrepare(fmt.Errorf("write the Oh My Pi runtime configuration: %w", err))
 	}
-	steerExtension, steerBridge, err := writeOMPSteerBridge(directory.Path())
+	steerExtension, steerBridge, err := writeOMPSteerBridge(directory.Path(), opts.AdditionalDirs...)
 	if err != nil {
 		return failPrepare(err)
 	}

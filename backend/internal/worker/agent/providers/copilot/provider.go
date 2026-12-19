@@ -253,3 +253,5 @@ func (copilotProvider) ChildCapabilities(options optionmap.Map) agent.ChildCapab
 		AcceptsInterrupt: true,
 	}
 }
+
+func (copilotProvider) SupportsFork() bool { return true }

@@ -284,6 +284,9 @@ export async function exerciseTokenProgress(context: ManagedNativeScenarioContex
     })
     await sendMessage(context.page, context.modelScript.prompt('Stream the scripted answer, then complete the task.'))
     await context.modelScript.waitForGate(firstGate)
+    const preview = context.page.getByTestId(step.reasoning ? 'live-reasoning' : 'live-answer')
+    if (options.supported)
+      await expect(preview).toContainText((step.reasoning || text).slice(0, 24))
     const first = options.supported
       ? await waitForIncreasingCounter(context, 'tokens')
       : 0
@@ -291,9 +294,12 @@ export async function exerciseTokenProgress(context: ManagedNativeScenarioContex
     await context.modelScript.waitForGate(secondGate)
     if (options.supported)
       await waitForIncreasingCounter(context, 'tokens', first)
+    if (options.supported)
+      await expect(preview).toContainText((step.reasoning || text).slice(0, 48))
     await context.modelScript.releaseGate(secondGate)
     await context.modelScript.waitForSteps(start + 1)
     await expect(assistantBubbles(context.page).filter({ hasText: marker }).first()).toBeVisible()
+    await expect(preview).toHaveCount(0)
     return marker
   })
 }

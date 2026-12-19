@@ -9,6 +9,19 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
+func (a *Agent) forkSession(ctx context.Context, source string) (string, error) {
+	var fork struct {
+		ID string `json:"sessionId"`
+	}
+	if err := a.rpc.request(ctx, "session/fork", map[string]string{"sessionId": source}, &fork); err != nil {
+		return "", err
+	}
+	if fork.ID == "" || fork.ID == source {
+		return "", fmt.Errorf("DeepSeek Harness returned an invalid fork session ID")
+	}
+	return fork.ID, nil
+}
+
 // createSession opens a new native Session, or the stored Session resume.
 //
 // dsh 0.2.1-rc.2 resumes a stored Session inside each Session method, and its

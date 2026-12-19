@@ -481,7 +481,7 @@ func TestAntigravityClearTimeoutCompensatesRetiredSetup(t *testing.T) {
 				switch r.URL.Path {
 				case languageServerService + "StartCascade":
 					_, _ = w.Write([]byte(`{"cascadeId":"replacement"}`))
-				case languageServerService + "ForceStopCascadeTree":
+				case languageServerService + "GetSlashCommands", languageServerService + "ForceStopCascadeTree":
 					_, _ = w.Write([]byte(`{}`))
 				case languageServerService + "CancelCascadeInvocation":
 					var request struct {
@@ -777,7 +777,7 @@ func installClearTestRPC(t *testing.T, a *Agent) (chan string, chan struct{}) {
 		switch r.URL.Path {
 		case languageServerService + "StartCascade":
 			_, _ = w.Write([]byte(`{"cascadeId":"replacement"}`))
-		case languageServerService + "ForceStopCascadeTree":
+		case languageServerService + "GetSlashCommands", languageServerService + "ForceStopCascadeTree":
 			_, _ = w.Write([]byte(`{}`))
 		case languageServerService + "CancelCascadeInvocation":
 			var request struct {

@@ -275,6 +275,29 @@ export function validateCodingAgentMatrix(features, checklist, providerContract,
     compareKeys(new Set(Object.keys(row)), providerIds, `feature ${featureId} provider cells`, errors)
     for (const [providerId, cell] of Object.entries(row)) {
       const key = `${providerId}/${featureId}`
+      const versioned = [
+        'auto-retry-usage-limit',
+        'auto-retry-server-error',
+        'session-fork',
+        'agent-directories',
+        'generation-progress',
+      ].includes(featureId)
+      || [
+        'antigravity-cli/swarm-mode',
+        'zcode/workspace-trust',
+        'zcode/thinking-in-the-transcript',
+        'claude-code/subagent-live-transcript',
+      ].includes(key)
+      if (versioned && !cell.evidence)
+        errors.push(`cell ${key} needs native and negative evidence`)
+      if (cell.evidence) {
+        const { version, verifiedOn, mechanism, negative, destinations } = cell.evidence
+        const date = new Date(`${verifiedOn}T00:00:00Z`)
+        if (!version || !mechanism?.trim() || !negative?.trim() || Number.isNaN(date.valueOf()) || date.toISOString().slice(0, 10) !== verifiedOn)
+          errors.push(`cell ${key} has incomplete native evidence`)
+        if (featureId === 'session-fork' && (!destinations?.includes('same') || (destinations.length < 3 && !cell.userNote)))
+          errors.push(`cell ${key} needs the fork destinations and a note for any restriction`)
+      }
       if (cell.verified !== true)
         errors.push(`cell ${key} is not verified`)
       validateCellNotes(cell, key, {

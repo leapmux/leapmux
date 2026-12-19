@@ -468,7 +468,7 @@ func (svc *Service) agentStateLevel(
 		RootAgentId:            rootAgentID,
 		QueuedInputDispatch:    svc.queuedInputDispatch(a, live.running),
 		ForkedFromAgentId:      a.ForkedFromAgentID,
-		SupportsFork:           svc.agentSupportsFork(a),
+		SupportsFork:           svc.forkCapabilities(a).UnavailableReason == "",
 		SupportsStoredSecrets:  svc.agentStoresSecrets(a),
 		ResumeHandle:           a.ResumeHandle,
 		PermissionPresets:      svc.Agents.Registry().PermissionPresets(a.AgentProvider),

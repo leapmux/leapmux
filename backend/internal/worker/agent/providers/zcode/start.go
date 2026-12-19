@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -106,21 +108,6 @@ func prepareZCodeAgent(ctx context.Context, opts agent.Options, sink agent.Provi
 	}
 	script := zcodeInstalledScript(spec, fileExists)
 	appVersion := zcodeAppVersion(script)
-	if appVersion != zcodeUnknownAppVersion {
-		if bundlePath, ok := findZCodeBuiltinProviderConfig(script, fileExists); ok {
-			if runtimePath, ok := resolveZCodeStartupBuiltinConfig(
-				accountEnvironment.dataBaseDir,
-				appVersion,
-				bundlePath,
-				accountEnvironment.builtinProviderConfigPath,
-				os.Getenv(zcodeBuiltinProviderConfigEnv),
-				opts.ExtraEnv,
-			); ok {
-				cmd.Env = envutil.PinEnv(cmd.Env, zcodeBuiltinProviderConfigEnv+"="+runtimePath)
-				accountEnvironment.builtinProviderConfigPath = runtimePath
-			}
-		}
-	}
 	opts.HomeDir = accountEnvironment.home
 	credentials := accountEnvironment.credentials
 	if err := credentials.prepareOSKeyForStartup(ctx, opts.ConfirmStartupPrompt); err != nil {
@@ -131,17 +118,36 @@ func prepareZCodeAgent(ctx context.Context, opts agent.Options, sink agent.Provi
 		return abortPreparation(err)
 	}
 
+	var configDir *agentdir.Dir
+	if bundle, ok := findZCodeBuiltinProviderConfig(script, fileExists); ok {
+		path, automatic := resolveZCodeStartupBuiltinConfig(
+			accountEnvironment.dataBaseDir, appVersion, bundle, accountEnvironment.builtinProviderConfigPath,
+			os.Getenv(zcodeBuiltinProviderConfigEnv), opts.ExtraEnv,
+		)
+		if automatic {
+			if path == bundle {
+				configDir, path, err = privateBuiltinConfig(ctx, opts.AgentDirs, bundle)
+				if err != nil {
+					return abortPreparation(err)
+				}
+			}
+			cmd.Env = envutil.PinEnv(cmd.Env, zcodeBuiltinProviderConfigEnv+"="+path)
+			accountEnvironment.builtinProviderConfigPath = path
+		}
+	}
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, configDir.Close())
 	}
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
 	a := &Agent{
+		configDir:                 configDir,
 		Process:                   providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "zcode", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
 		sink:                      sink,
 		workingDir:                opts.WorkingDir,
 		workspace:                 zcodeWorkspaceFor(opts.WorkingDir),
+		additionalDirs:            opts.AdditionalDirs,
 		homeDir:                   accountEnvironment.home,
 		catalog:                   catalog,
 		registryRevision:          "leapmux-" + opts.AgentID,
@@ -182,14 +188,14 @@ func prepareZCodeAgent(ctx context.Context, opts agent.Options, sink agent.Provi
 		stderr:              stderrPipe,
 		abortBeforeStart: func() error {
 			cancel()
-			return pipes.Close()
+			return errors.Join(pipes.Close(), configDir.Close())
 		},
 	}, nil
 }
 
 func connectZCodeSession(ctx context.Context, a *Agent, stdout, stderrPipe io.ReadCloser, opts agent.Options) (func(), error) {
 	if err := a.StartCmd(); err != nil {
-		return nil, err
+		return nil, errors.Join(err, a.configDir.Close())
 	}
 	a.DrainStderr(stderrPipe)
 
@@ -222,9 +228,27 @@ func connectZCodeSession(ctx context.Context, a *Agent, stdout, stderrPipe io.Re
 		return nil, a.FormatStartupError("provider configuration", err)
 	}
 
-	if err := a.openSession(opts.Session.ResumeID(), timeout); err != nil {
+	resume := opts.Session.ResumeID()
+	if source := opts.Session.ForkID(); source != "" {
+		id, err := a.forkSource(ctx, opts, source)
+		if err != nil {
+			cleanup()
+			return nil, a.FormatStartupError("session fork", err)
+		}
+		resume = id
+	}
+	if err := a.openSession(resume, timeout); err != nil {
 		cleanup()
 		return nil, a.FormatStartupError("session open", err)
+	}
+	if opts.Session.IsFork() {
+		a.Mu.Lock()
+		opened := a.sessionID
+		a.Mu.Unlock()
+		if opened != resume {
+			cleanup()
+			return nil, errors.New("ZCode did not open the forked session")
+		}
 	}
 	return cleanup, nil
 }
@@ -287,9 +311,8 @@ func (a *Agent) pushProviderRegistry(timeout time.Duration) error {
 	return a.pushAccountProviderConfig(account, timeout)
 }
 
-// resolveZCodeStartupBuiltinConfig upgrades the bundle built-in provider config
-// to a desktop-maintained runtime copy when neither the Worker environment,
-// opts.ExtraEnv, nor the user's shell profile pinned the variable.
+// resolveZCodeStartupBuiltinConfig selects the desktop runtime copy or the
+// bundle to copy into the private directory. Explicit paths stay unchanged.
 func resolveZCodeStartupBuiltinConfig(dataBaseDir, appVersion, bundlePath, resolvedPath, workerBuiltin string, extraEnv []string) (string, bool) {
 	if bundlePath == "" {
 		return "", false
@@ -303,7 +326,10 @@ func resolveZCodeStartupBuiltinConfig(dataBaseDir, appVersion, bundlePath, resol
 	if resolvedPath == "" || !zcodeSameConfigPath(resolvedPath, bundlePath) {
 		return "", false
 	}
-	return findZCodeRuntimeBuiltinConfig(dataBaseDir, appVersion, bundlePath)
+	if path, ok := findZCodeRuntimeBuiltinConfig(dataBaseDir, appVersion, bundlePath); ok {
+		return path, true
+	}
+	return bundlePath, true
 }
 
 func zcodeLastEnvValue(environ []string, key string) (string, bool) {
@@ -329,4 +355,26 @@ func zcodeSameConfigPath(a, b string) bool {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
+}
+
+// ZCode locks the provider file by creating a sibling directory. A bundled file
+// can be read-only, so give each process a private copy when the desktop has
+// not prepared a writable runtime file.
+func privateBuiltinConfig(ctx context.Context, dirs *agentdir.Dirs, bundle string) (*agentdir.Dir, string, error) {
+	if dirs == nil {
+		return nil, "", errors.New("ZCode needs a private directory for the bundled provider configuration")
+	}
+	data, err := os.ReadFile(bundle)
+	if err != nil {
+		return nil, "", err
+	}
+	dir, err := dirs.New(ctx, *Registration().AgentDir)
+	if err != nil {
+		return nil, "", err
+	}
+	path := filepath.Join(dir.Path(), zcodeBuiltinProviderConfigFilename)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return nil, "", errors.Join(err, dir.Close())
+	}
+	return dir, path, nil
 }

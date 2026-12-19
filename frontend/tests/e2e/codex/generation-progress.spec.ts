@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 import { codexTest } from '../codex-fixtures'
-import { exerciseOutputByteProgress } from '../helpers/generationProgress'
+import { exerciseOutputByteProgress, exerciseTokenProgress } from '../helpers/generationProgress'
 import { toolRows } from '../helpers/ui'
 import { waitForCodexCommandStart } from './commandStart'
 
@@ -25,4 +25,8 @@ codexTest.describe('generation progress', () => {
     await page.reload()
     await expect(toolRows(page).filter({ hasText: OUTPUT_MARKER }).first()).toBeVisible()
   })
+})
+
+codexTest('shows streamed text before the native message completes', async ({ native }) => {
+  await exerciseTokenProgress(native, { supported: true })
 })

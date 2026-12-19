@@ -11,6 +11,7 @@ import { Icon } from '~/components/common/Icon'
 import { PillGroup } from '~/components/common/PillGroup'
 import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
+import { GitMode } from '~/hooks/useGitModeState'
 import { shallowEqual } from '~/lib/shallowEqual'
 import { activityInterruptsWork } from '~/stores/agentActivity.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
@@ -98,7 +99,17 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
     if (!source)
       return 'The source agent is unavailable.'
     if (!source.supportsFork)
-      return 'This agent does not support conversation-history forks.'
+      return source.forkCapabilities?.unavailableReason || 'This agent does not support conversation-history forks.'
+    const policy = source.forkCapabilities
+    const form = props.launch.form
+    const target = form.git?.mode === GitMode.UseWorktree
+      ? form.git.useWorktreePath
+      : form.workingDir
+    if (policy && (form.git?.mode === GitMode.CreateWorktree
+      ? !policy.newWorktree
+      : !policy.differentDirectory && target && target !== source.workingDir)) {
+      return 'This agent can copy history only in the source directory. Choose Settings only to change directories.'
+    }
     if (source.status === AgentStatus.STARTING || activityInterruptsWork(source.activityState))
       return 'Wait for the source agent to finish its work before copying history.'
     if (source.activityState !== AgentActivityState.IDLE)

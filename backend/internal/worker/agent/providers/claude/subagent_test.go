@@ -3240,3 +3240,49 @@ func TestAbortedChildResultClosesItsTaskAsInterrupted(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, bgtask.StatusInterrupted, row.Status)
 }
+
+func TestClaudeTaskReportPrecedesTheParentReply(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, fields string
+		want         int
+	}{
+		{"delivered", `"handback":"send","handback_report":{"toolUseId":"hand-1","text":"Findings"}`, 1},
+		{"flagged", `"handback":"flagged","handback_report":{"toolUseId":"hand-1","text":"Findings"}`, 1},
+		{"withheld", `"handback":"withheld","handback_report":{"toolUseId":"hand-1","text":"Findings"}`, 0},
+		{"ordinary status", `"summary":"Findings"`, 0},
+		{"report summary", `"summary":"Findings","summary_is_report":true`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sink := &agenttest.Sink{}
+			a := newTestAgent(agentapi.NewProviderServices(sink))
+			a.HandleOutput([]byte(`{"type":"system","subtype":"task_started","task_id":"t","tool_use_id":"spawn","task_type":"local_agent","description":"Review","prompt":"Check."}`))
+			a.HandleOutput([]byte(`{"type":"system","subtype":"task_updated","task_id":"t","patch":{"status":"completed"}}`))
+			event := []byte(`{"type":"system","subtype":"task_notification","task_id":"t","run_id":"run","tool_use_id":"spawn","uuid":"event","status":"completed","description":"Review",` + tc.fields + `}`)
+			a.HandleOutput(event)
+			require.Len(t, sink.LeapMuxNotifications(), tc.want)
+			a.HandleOutput(event)
+			if tc.want == 1 {
+				if tc.name != "report summary" {
+					a.HandleOutput([]byte(fmt.Sprintf(`{"type":"result","uuid":"later","origin":{"kind":"peer","handback":true,"senderTaskId":"t","handbackToolUseId":"hand-1","flagged":%t,"body":"The report follows:\n  Findings"}}`, tc.name == "flagged")))
+				}
+				require.Len(t, sink.LeapMuxNotifications(), 1)
+				assert.Equal(t, "Findings", sink.LeapMuxNotifications()[0]["text"])
+				if tc.name == "flagged" {
+					assert.Equal(t, "flagged", sink.LeapMuxNotifications()[0]["status"])
+				}
+			}
+		})
+	}
+}
+
+func TestClaudeChildStreamReachesOnlyItsOwnTranscript(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newTestAgent(agentapi.NewProviderServices(sink))
+	a.HandleOutput([]byte(`{"type":"system","subtype":"task_started","task_id":"task-1","tool_use_id":"tu-spawn","task_type":"local_agent","description":"Scan"}`))
+	a.HandleOutput([]byte(`{"type":"stream_event","parent_tool_use_id":"tu-spawn","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Reading"}}}`))
+	assert.Contains(t, sink.Child("child-of-tu-spawn").ProgressUpdates(), agentapi.VisibleModelProgress("claude:text", "Reading", agentapi.AssembledMessageKindText))
+	assert.Empty(t, sink.ProgressUpdates())
+}

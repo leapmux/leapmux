@@ -51,6 +51,9 @@ type antigravityModelAlias struct {
 }
 
 type antigravityModelConfig struct {
+	QuotaInfo struct {
+		Remaining *float64 `json:"remainingFraction"`
+	} `json:"quotaInfo"`
 	Label              string                `json:"label"`
 	ModelID            string                `json:"modelId"`
 	ModelOrAlias       antigravityModelAlias `json:"modelOrAlias"`
@@ -59,6 +62,7 @@ type antigravityModelConfig struct {
 }
 
 type catalogVariant struct {
+	modelID   string
 	token     string
 	mimeTypes map[string]bool
 }
@@ -126,7 +130,7 @@ func buildAntigravityCatalog(reply antigravityCatalogReply) antigravityCatalog {
 			familyOrder = append(familyOrder, family)
 		}
 		_, exists := fam.variants[effort]
-		fam.variants[effort] = catalogVariant{token: config.ModelOrAlias.Model, mimeTypes: config.SupportedMimeTypes}
+		fam.variants[effort] = catalogVariant{modelID: config.ModelID, token: config.ModelOrAlias.Model, mimeTypes: config.SupportedMimeTypes}
 		catalog.families[family] = fam
 		if !exists {
 			entries = append(entries, catalogEntry{family: family, effort: effort})
@@ -161,7 +165,7 @@ func buildAntigravityCatalog(reply antigravityCatalogReply) antigravityCatalog {
 		} else if override.ModelOrAlias.Model != "" {
 			catalog.families[agent.DefaultModelSentinel] = catalogFamily{
 				variants: map[string]catalogVariant{
-					"": {token: override.ModelOrAlias.Model, mimeTypes: override.SupportedMimeTypes},
+					"": {modelID: override.ModelID, token: override.ModelOrAlias.Model, mimeTypes: override.SupportedMimeTypes},
 				},
 			}
 			catalog.defaultModel = agent.DefaultModelSentinel
@@ -443,6 +447,16 @@ func (a *Agent) refreshAccountCatalog() {
 	changed := model != a.model || effort != a.effort || !agent.ModelInfosEqual(a.catalog.models, catalog.models)
 	a.catalog, a.model, a.effort = catalog, model, effort
 	a.Mu.Unlock()
+	recovered := make(map[string]bool)
+	for _, model := range reply.ClientModelConfigs {
+		remaining := model.QuotaInfo.Remaining
+		if !model.Disabled && model.ModelID != "" && remaining != nil && *remaining > 0 && *remaining <= 1 {
+			recovered[model.ModelID] = true
+		}
+	}
+	if len(recovered) > 0 {
+		a.sink.CancelUsageLimitRetry(quotaForModels(recovered))
+	}
 	if changed {
 		// The delta deletes a stored effort only when this refresh dropped the
 		// selection, as when the model that held it left the catalog.

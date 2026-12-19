@@ -135,11 +135,11 @@ func (NopServiceFacets) GoalWriterFor(CapturedTranscript) (CapturedGoalWriter, e
 	return nil, errors.New("the no-op sink captures no goal authority")
 }
 
-func (NopServiceFacets) ScheduleUsageLimitRetry(time.Time, []byte) {}
-func (NopServiceFacets) ScheduleServerErrorRetry([]byte)           {}
-func (NopServiceFacets) CancelUsageLimitRetry()                    {}
-func (NopServiceFacets) CancelServerErrorRetry()                   {}
-func (NopServiceFacets) CaptureAutoRetry() AutoRetryWriter         { return NopServiceFacets{} }
+func (NopServiceFacets) ScheduleUsageLimitRetry(time.Time, []byte)   {}
+func (NopServiceFacets) ScheduleServerErrorRetry([]byte)             {}
+func (NopServiceFacets) CancelUsageLimitRetry(match UsageLimitMatch) {}
+func (NopServiceFacets) CancelServerErrorRetry()                     {}
+func (NopServiceFacets) CaptureAutoRetry() AutoRetryWriter           { return NopServiceFacets{} }
 
 func (NopServiceFacets) EnsureChildAgent(ChildAgentSpec) (string, error) { return "", nil }
 func (NopServiceFacets) ChildSpawnSpan(string) (string, error)           { return "", nil }

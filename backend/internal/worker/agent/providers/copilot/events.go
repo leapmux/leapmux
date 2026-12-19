@@ -917,7 +917,11 @@ func (a *Agent) reportNativeTextProgress(sink agent.ProviderServices, event copi
 		return
 	}
 	if body != "" {
-		sink.ReportProgress(agent.ModelTextProgress(scope, body))
+		update := agent.ModelTextProgress(scope, body)
+		if isDelta {
+			update.PreviewKind = kind
+		}
+		sink.ReportProgress(update)
 	}
 	if !isDelta {
 		// The finished message is the row. Its own deltas are not a second one.

@@ -543,6 +543,17 @@ message AgentInfo {
   // commands that LeapMux can list and remove (ListAgentSecrets). False for a
   // stopped agent and for a virtual child agent.
   bool supports_stored_secrets = 35;
+  AgentForkCapabilities fork_capabilities = 36;
+}
+
+// Conditions for copying native history. The Worker checks them again at creation.
+message AgentForkCapabilities {
+  bool active_source = 1;
+  bool stored_source = 2;
+  bool different_directory = 3;
+  bool new_worktree = 4;
+  bool requires_completed_turn = 5;
+  string unavailable_reason = 6;
 }
 
 // AgentStartupPrompt describes a one-time user confirmation that a provider

@@ -27,6 +27,7 @@ const (
 	methodInitialize          = "initialize"
 	methodInitialized         = "initialized"
 	methodSessionStart        = "session/start"
+	methodSessionFork         = "session/fork"
 	methodSessionResume       = "session/resume"
 	methodSessionRead         = "session/read"
 	methodSessionList         = "session/list"

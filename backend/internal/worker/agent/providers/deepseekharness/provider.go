@@ -153,3 +153,5 @@ func (deepseekHarnessProvider) ChildCapabilities(options optionmap.Map) agent.Ch
 	accepts := options[contracts.DeepseekHarnessOptionChildMode] == "continuable"
 	return agent.ChildCapabilities{AcceptsMessages: accepts, AcceptsInterrupt: accepts}
 }
+
+func (deepseekHarnessProvider) SupportsFork() bool { return true }

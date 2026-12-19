@@ -9,6 +9,7 @@
     "_readme",
     "methods",
     "notifications",
+    "rateLimit",
     "meta",
     "toolNames",
     "modes",
@@ -138,6 +139,9 @@
       "$ref": "#/$defs/table"
     },
     "notifications": {
+      "$ref": "#/$defs/table"
+    },
+    "rateLimit": {
       "$ref": "#/$defs/table"
     },
     "meta": {

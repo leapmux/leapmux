@@ -390,10 +390,8 @@ type ForkCapable interface {
 	SupportsNativeFork() bool
 }
 
-// SessionForker is an optional interface for a RUNNING agent whose native store
-// gives a session to one process at a time. The process of a new tab cannot open
-// such a session to fork it, so the process that holds the session makes the fork.
-// Devin is the one provider that needs it.
+// SessionForker lets the process that owns an active session fork it for another tab.
+// Some providers require an active source or give only one process access to it.
 type SessionForker interface {
 	// ForkHeldSession forks sessionID and returns the id of the fork, or "" for a
 	// session that holds no conversation. held is false when this process does not

@@ -55,21 +55,25 @@ type Agent struct {
 
 	// Mu protects streamCtx, streamCancel, streamWG, and every field below.
 	// No caller holds Mu across a sink call or an HTTP request.
-	sessionID        string
-	generation       uint64
-	sessionSwitching bool
-	root             *cascadeState
-	cascades         map[string]*cascadeState
-	fatalStreamErr   error
-	catalog          antigravityCatalog
-	model            string
-	effort           string
-	mode             string
-	autoSettingsPath string
-	slashCommands    []listedSlashCommand
+	sessionID            string
+	generation           uint64
+	sessionSwitching     bool
+	root                 *cascadeState
+	cascades             map[string]*cascadeState
+	fatalStreamErr       error
+	catalog              antigravityCatalog
+	model                string
+	effort               string
+	mode                 string
+	swarm                bool
+	autoSettingsPath     string
+	slashCommands        []listedSlashCommand
+	swarmPath            string
+	slashDiscoveryFailed bool
 }
 
 type cascadeState struct {
+	turnModelID string
 	// updateMu serializes applyUpdate against idle interrupt cleanup. Take it before Agent.Mu.
 	updateMu     sync.Mutex
 	id           string
@@ -176,6 +180,7 @@ type stepState struct {
 	liveOutputAccepted bool
 	spanID             string
 	text               string
+	thinking           string
 	toolStep           bool
 	modelUsage         antigravityModelUsage
 	raw                json.RawMessage
@@ -696,6 +701,10 @@ func (a *Agent) beginTurnLocked(state *cascadeState, queue *agent.OutputQueue) *
 		return nil
 	}
 	state.turnPhase = cascadeTurnActive
+	if state.turnModelID == "" {
+		variant, _, _ := a.catalog.resolveModel(a.model, a.effort)
+		state.turnModelID = variant.modelID
+	}
 	state.wakeupPending = false
 	state.sendInFlight = false
 	state.interrupted = false

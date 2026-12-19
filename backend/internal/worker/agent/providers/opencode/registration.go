@@ -30,6 +30,8 @@ var opencodeLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.Ag
 // any of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
+		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE,
 		Plugin:              opencodeProvider{},
 		Start:               Start,

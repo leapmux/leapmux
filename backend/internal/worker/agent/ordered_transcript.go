@@ -992,9 +992,9 @@ func (services *orderedProviderServices) ScheduleServerErrorRetry(sourcePayload 
 	writer := services.CaptureAutoRetry()
 	services.after("schedule server-error retry", func() { writer.ScheduleServerErrorRetry(sourcePayload) })
 }
-func (services *orderedProviderServices) CancelUsageLimitRetry() {
+func (services *orderedProviderServices) CancelUsageLimitRetry(match UsageLimitMatch) {
 	writer := services.CaptureAutoRetry()
-	services.after("cancel usage-limit retry", func() { writer.CancelUsageLimitRetry() })
+	services.after("cancel usage-limit retry", func() { writer.CancelUsageLimitRetry(match) })
 }
 func (services *orderedProviderServices) CancelServerErrorRetry() {
 	writer := services.CaptureAutoRetry()

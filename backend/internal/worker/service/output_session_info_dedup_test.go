@@ -348,13 +348,6 @@ func TestSessionInfoKeysStateTheirDedupPolicy(t *testing.T) {
 		// cached suggestion.
 		contracts.SessionInfoKeyPromptSuggestion: {},
 	}
-	progress := map[string]struct{}{
-		contracts.SessionInfoKeyThinkingTokens:             {},
-		contracts.SessionInfoKeyOutputBytes:                {},
-		contracts.SessionInfoKeyOutputBytesMinimum:         {},
-		contracts.SessionInfoKeyGenerationProgressRevision: {},
-	}
-
 	contractPath := filepath.Join("..", "..", "..", "..",
 		"contracts", "session-info.json")
 	raw, err := os.ReadFile(contractPath)
@@ -371,7 +364,7 @@ func TestSessionInfoKeysStateTheirDedupPolicy(t *testing.T) {
 		tokens[token] = struct{}{}
 		_, exempt := dedupExemptSessionInfoKeys[token]
 		_, dedup := deduped[token]
-		_, generated := progress[token]
+		generated := isGenerationProgressKey(token)
 		categories := 0
 		for _, member := range []bool{exempt, dedup, generated} {
 			if member {

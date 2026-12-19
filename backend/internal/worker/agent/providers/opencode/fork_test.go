@@ -387,6 +387,7 @@ func TestOpenCodeForkWorkerRestartDoesNotDuplicatePreforkHistory(t *testing.T) {
 				`{"id":"msg_pre_a1","type":"assistant","content":[{"type":"tool","id":"call_pre","name":"read","state":{"status":"completed","input":{"path":"a.go"},"content":[{"type":"text","text":"ok"}]}},{"type":"text","text":"pre-fork answer"}],"tokens":{"input":100,"output":20,"reasoning":0,"cache":{"read":0,"write":0}},"model":{"providerID":"provider","id":"model"},"time":{"completed":1}},` +
 				`{"id":"msg_pre_idle1","type":"idle","outcome":"succeeded"}`
 			if includePostFork.Load() {
+				msgs += `,{"id":"msg_fork_notice_ses_1","type":"synthetic","text":"<fork-notice>model instructions</fork-notice>"},{"id":"msg_env","type":"system","metadata":{"notice":"instructions"},"text":"model environment"}`
 				msgs += `,{"id":"msg_post_a1","type":"assistant","content":[{"type":"text","text":"post-fork answer"}],"time":{"completed":2}},` +
 					`{"id":"msg_post_idle1","type":"idle","outcome":"succeeded"}`
 			}
@@ -449,4 +450,82 @@ func TestOpenCodeForkWorkerRestartDoesNotDuplicatePreforkHistory(t *testing.T) {
 	usageVal, found := sink.LastSessionInfoValue(contracts.SessionInfoKeyContextUsage)
 	require.True(t, found)
 	assert.NotNil(t, usageVal)
+}
+
+func TestOpenCodeReplacesExternalGrantsAndPreservesOtherRules(t *testing.T) {
+	t.Parallel()
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPatch, r.Method)
+		assert.Equal(t, "/api/session/ses_fork", r.URL.Path)
+		var body map[string]json.RawMessage
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		assert.JSONEq(t, `{"foreign":true,"leapmux.additionalDirectories":["/new/*"]}`, string(body["metadata"]))
+		assert.JSONEq(t, `[{"action":"external_directory","resource":"/new/*","effect":"allow"},{"action":"external_directory","resource":"/secret/*","effect":"deny"},{"action":"edit","resource":"*","effect":"ask"}]`, string(body["permissions"]))
+		w.WriteHeader(http.StatusNoContent)
+	})
+	info := openCodeSessionInfo{ID: "ses_fork", Metadata: map[string]json.RawMessage{directoryOwnerKey: json.RawMessage(`["/old/*"]`), "foreign": json.RawMessage("true")}, Permissions: []openCodePermissionRule{{"external_directory", "/old/*", "allow"}, {"external_directory", "/secret/*", "deny"}, {"edit", "*", "ask"}}}
+	require.NoError(t, rpc.setDirectoryGrants(t.Context(), info, []openCodePermissionRule{{"external_directory", "/new/*", "allow"}}))
+	for _, path := range []string{"/extra*", "/dir?"} {
+		_, _, err := (&Agent{}).openRootSession(t.Context(), agent.Options{AdditionalDirs: []string{path}})
+		require.ErrorContains(t, err, "wildcard")
+	}
+}
+
+func TestOpenCodeClearsInheritedGrantsAndReportsRefusal(t *testing.T) {
+	t.Parallel()
+	var patches atomic.Int32
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		patches.Add(1)
+		assert.Equal(t, http.MethodPatch, r.Method)
+		assert.Equal(t, "/api/session/ses_fork", r.URL.Path)
+		var body map[string]json.RawMessage
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		assert.JSONEq(t, "[]", string(body["permissions"]))
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"message":"grant change refused"}`))
+	})
+	info := openCodeSessionInfo{ID: "ses_fork"}
+	require.NoError(t, rpc.setDirectoryGrants(t.Context(), info, nil))
+	assert.Zero(t, patches.Load())
+	info.Permissions = []openCodePermissionRule{{"external_directory", "/source/*", "allow"}}
+	info.Metadata = directoryMetadata(info.Permissions)
+	require.ErrorContains(t, rpc.setDirectoryGrants(t.Context(), info, nil), "grant change refused")
+	assert.Equal(t, int32(1), patches.Load())
+}
+
+func TestOpenCodeKeepsIndependentDirectoryGrants(t *testing.T) {
+	t.Parallel()
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("rewrote independent permissions")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	info := openCodeSessionInfo{ID: "ses_1", Permissions: []openCodePermissionRule{{"external_directory", "/own/*", "allow"}, {"external_directory", "/private/*", "deny"}}}
+	require.NoError(t, rpc.setDirectoryGrants(t.Context(), info, nil))
+}
+
+func TestOpenCodeReplacesOnlyItsOwnCopyOfASharedGrant(t *testing.T) {
+	t.Parallel()
+	grant := openCodePermissionRule{Action: "external_directory", Resource: "/shared/*", Effect: "allow"}
+	var writes atomic.Int32
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		writes.Add(1)
+		assert.Equal(t, http.MethodPatch, r.Method)
+		var body map[string]json.RawMessage
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		assert.JSONEq(t, `[{"action":"external_directory","resource":"/shared/*","effect":"allow"}]`, string(body["permissions"]))
+		assert.JSONEq(t, `{}`, string(body["metadata"]))
+		w.WriteHeader(http.StatusNoContent)
+	})
+	info := openCodeSessionInfo{ID: "ses_1", Permissions: []openCodePermissionRule{grant}}
+	require.NoError(t, rpc.setDirectoryGrants(t.Context(), info, []openCodePermissionRule{grant}))
+	assert.Zero(t, writes.Load(), "a matching independent rule stays independent")
+
+	info.Metadata = map[string]json.RawMessage{directoryOwnerKey: json.RawMessage(`{"malformed":true}`)}
+	require.ErrorContains(t, rpc.setDirectoryGrants(t.Context(), info, nil), "directory ownership")
+	assert.Zero(t, writes.Load(), "invalid metadata cannot authorize a rule change")
+
+	info.Metadata = directoryMetadata([]openCodePermissionRule{grant})
+	info.Permissions = append(info.Permissions, grant)
+	require.NoError(t, rpc.setDirectoryGrants(t.Context(), info, nil))
+	assert.Equal(t, int32(1), writes.Load())
 }

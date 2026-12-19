@@ -244,3 +244,18 @@ func serveNativeReplies(t *testing.T, a *Agent, results map[string]map[string]an
 	a.rpc = remoteRPC{endpoint: endpoint}
 	return calls
 }
+
+func TestForkSessionDoesNotReplayAfterResponseLoss(t *testing.T) {
+	t.Parallel()
+	rpc, requests := responseLossRPC(t)
+	_, err := rpc.value(t.Context(), "session/projections", nil)
+	require.NoError(t, err)
+	a := &Agent{rpc: rpc}
+	id, err := a.forkSession(t.Context(), "source")
+	require.ErrorIs(t, err, io.EOF)
+	assert.Empty(t, id)
+	got := requests()
+	require.Len(t, got, 2, "a lost response may already have created the fork")
+	assert.Equal(t, "session/fork", got[1].method)
+	assert.Empty(t, got[1].key)
+}

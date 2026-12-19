@@ -155,7 +155,7 @@ func (c *conversation) bufferChunk(content json.RawMessage, messageID string) {
 		return
 	}
 	c.out.appendAssistant(text, messageID)
-	c.sink().ReportProgress(agent.ModelTextProgress("acp:"+contracts.ACPUpdateAgentMessageChunk, text))
+	c.sink().ReportProgress(agent.VisibleModelProgress("acp:"+contracts.ACPUpdateAgentMessageChunk, text, agent.AssembledMessageKindText))
 }
 
 // handleThoughtChunk buffers an agent_thought_chunk notification's text for
@@ -173,7 +173,7 @@ func (c *conversation) handleThoughtChunk(content json.RawMessage, messageID str
 	if freshSegment {
 		c.sink().ReportProgress(agent.CompleteModelProgress("acp:" + contracts.ACPUpdateAgentMessageChunk))
 	}
-	c.sink().ReportProgress(agent.ModelTextProgress("acp:"+contracts.ACPUpdateAgentThoughtChunk, text))
+	c.sink().ReportProgress(agent.VisibleModelProgress("acp:"+contracts.ACPUpdateAgentThoughtChunk, text, agent.AssembledMessageKindReasoning))
 }
 
 // flushThoughtBuffer persists the buffered thought text (if any) as one assembled

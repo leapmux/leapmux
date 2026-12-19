@@ -2,6 +2,7 @@ package zcode
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -441,10 +442,10 @@ func (a *Agent) stopCanCancelLocked() bool {
 // SendRawInput observes native stop replies without changing the caller's frame.
 // A stop request requires its native integer ID and the current native session.
 // It takes the queued steers back first, as Interrupt does. The answer to the
-// hook-trust question goes to the question, because no ZCode request waits for it.
+// workspace-trust question goes to the question, because no ZCode request waits for it.
 func (a *Agent) SendRawInput(input agent.RawInput) error {
 	data, stop := input.Data, input.Stop
-	if handled, err := a.workspaceTrust.Answer(a.sink, zcodeWorkspaceTrustHost{a}, input); handled {
+	if handled, err := a.answerWorkspaceReview(input); handled {
 		return err
 	}
 	var method struct {
@@ -785,7 +786,7 @@ func (a *Agent) Wait() error {
 	a.finalizeZCodeProcessTranscript()
 	a.resetZCodeSteers()
 	a.forgetZCodeConversation()
-	return err
+	return errors.Join(err, a.configDir.Close())
 }
 
 func (a *Agent) finalizeZCodeProcessTranscript() {

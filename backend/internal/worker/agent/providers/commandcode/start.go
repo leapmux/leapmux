@@ -164,6 +164,11 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	id := a.sessionID
 	bridge := a.bridge
 	a.Mu.Unlock()
+	if opts.Session.IsFork() && id == opts.Session.ForkID() {
+		a.Stop()
+		_ = a.Wait()
+		return nil, fmt.Errorf("the Command Code fork returned its source session")
+	}
 	if bridge == nil {
 		a.Stop()
 		_ = a.Wait()
@@ -180,12 +185,18 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 func launchArgs(opts agent.Options, directory string) ([]string, error) {
 	args := []string{"--experimental", "--rpc", "--no-auto-update", "--skip-onboarding", "--mod", filepath.Join(directory, "bridge.mjs")}
-	if resumeID := opts.Session.ResumeID(); resumeID != "" {
+	for _, dir := range opts.AdditionalDirs {
+		args = append(args, "--add-dir", dir)
+	}
+	if resumeID := opts.Session.SessionID; resumeID != "" {
 		id, err := (commandcodeProvider{}).ResolveResumeHandle(resumeID, opts.HomeDir)
 		if err != nil {
 			return nil, providerkit.ResumeFailedError(resumeID, err)
 		}
 		args = append(args, "--resume", id)
+		if opts.Session.IsFork() {
+			args = append(args, "--fork-session")
+		}
 	}
 	if model := opts.Model(); model != "" && model != agent.DefaultModelSentinel {
 		args = append(args, "--model", model)

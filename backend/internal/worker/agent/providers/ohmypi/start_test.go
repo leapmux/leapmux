@@ -21,6 +21,7 @@ func TestLaunchArgs(t *testing.T) {
 	cases := []struct {
 		name    string
 		options optionmap.Map
+		dirs    []string
 		resume  []string
 		want    []string
 	}{
@@ -30,6 +31,7 @@ func TestLaunchArgs(t *testing.T) {
 		},
 		{
 			name:    "every option",
+			dirs:    []string{"/extra dir", "/other"},
 			options: optionmap.Map{agent.OptionIDModel: "anthropic/claude-sonnet-4-5", agent.OptionIDEffort: "high", agent.OptionIDPermissionMode: "always-ask"},
 			resume:  []string{"--resume", "/s/a.jsonl"},
 			want:    []string{"--mode", "rpc-ui", "--cwd", "/work", "--model", "anthropic/claude-sonnet-4-5", "--thinking", "high", "--approval-mode", "always-ask", "--resume", "/s/a.jsonl"},
@@ -62,7 +64,7 @@ func TestLaunchArgs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := launchArgs(agent.Options{WorkingDir: "/work", Options: tc.options}, tc.resume)
+			got := launchArgs(agent.Options{WorkingDir: "/work", AdditionalDirs: tc.dirs, Options: tc.options}, tc.resume)
 			assert.Equal(t, tc.want, got)
 		})
 	}

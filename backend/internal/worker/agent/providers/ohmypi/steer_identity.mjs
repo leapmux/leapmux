@@ -94,7 +94,23 @@ function installIdentityBridge() {
   return true
 }
 
+// --add-dir unions the supplied roots with every saved grant. The native
+// session manager can also remove roots. Keep independent grants in order.
+async function applyDirectories(_, { sessionManager }) {
+  const key = 'leapmux.directoryGrants'
+  const entry = sessionManager.getEntries().findLast(row => row.type === 'custom' && row.customType === key)
+  const previous = new Set(entry?.data ?? [])
+  if (!previous.size && !selectedDirectories.length)
+    return
+  const independent = new Set(sessionManager.getAdditionalDirectories().filter(path => !previous.has(path)))
+  const selected = selectedDirectories.filter(path => !independent.has(path))
+  await sessionManager.setAdditionalDirectories([...independent, ...selected])
+  if (selected.length !== previous.size || selected.some(path => !previous.has(path)))
+    sessionManager.appendCustomEntry(key, selected)
+}
+
 export default function (pi) {
+  pi.on('session_start', applyDirectories)
   if (!installIdentityBridge())
     return
   // Native RPC bypasses emitInput when there are zero registered input hooks.

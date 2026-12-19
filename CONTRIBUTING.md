@@ -791,6 +791,7 @@ Rules:
 - `task validate-json` requires every cell to specify its own spec and mark that spec passed.
 - Mark a browser entry passed only after its complete spec passes; unsupported features still require native refusal or limitation assertions.
 - Run `task test-scripts` to verify matrix scripts and `task site` to regenerate the published feature matrix.
+- Run `task test-provider-upgrades` after a provider upgrade. Pass provider IDs after `--` to check selected installations. The task compares each installed version with the dated evidence and runs the affected browser specs. Review the mechanism and negative case before recording the new version and date. A short native retry of an HTTP 429 does not prove a scheduled continuation at the quota reset.
 
 ---
 

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
+import { changedProviderSpecs } from './check-provider-upgrades.mjs'
 import { readCodingAgentMatrix, validateCodingAgentMatrix } from './validate-coding-agent-matrix.mjs'
 import { buildAjv } from './validate-json.mjs'
 
@@ -626,12 +627,12 @@ describe('validateCodingAgentMatrix', () => {
         [],
       ],
       [
-        'records hosted hook trust and the project MCP trust limitation for ZCode',
+        'records hook and project MCP declaration trust for ZCode',
         'workspace-trust',
         'zcode',
         {
-          support: 'leapmux-limit',
-          audit: 'covered-negative',
+          support: 'supported',
+          audit: 'source-verified',
           testStatus: 'passed',
           verified: true,
           spec: 'frontend/tests/e2e/zcode/workspace-trust.spec.ts',
@@ -1096,10 +1097,9 @@ describe('validateCodingAgentMatrix', () => {
     it('records the audited support totals and the native question and compaction corrections', () => {
       const { features, checklist, providerContract } = readCodingAgentMatrix()
       expect(validateCodingAgentMatrix(features, checklist, providerContract)).toEqual([])
-      // agy 1.5.5 added the /swarm skill command, so the Antigravity cell is a LeapMux limit, not an agent limit.
       expect(checklist.cells['swarm-mode']['antigravity-cli']).toMatchObject({
-        support: 'leapmux-limit',
-        audit: 'covered-negative',
+        support: 'supported',
+        audit: 'source-verified',
         testStatus: 'passed',
         verified: true,
         spec: 'frontend/tests/e2e/antigravity-cli/swarm-mode.spec.ts',
@@ -1144,61 +1144,28 @@ describe('validateCodingAgentMatrix', () => {
         'qoder-cli',
         'zcode',
       ])
-      expect(counts).toEqual({ 'supported': 670, 'agent-limit': 167, 'leapmux-limit': 18 })
-      const supportedDirectoryProviders = [
-        'antigravity-cli',
-        'claude-code',
-        'codex',
-        'devin',
-      ]
-      for (const provider of supportedDirectoryProviders) {
-        expect(checklist.cells['agent-directories'][provider]).toMatchObject({
-          support: 'supported',
-          audit: 'covered',
+      expect(counts).toEqual({ 'supported': 719, 'agent-limit': 166, 'leapmux-limit': 0 })
+      const singleRoot = new Set(['grok-build', 'hermes', 'pi'])
+      for (const { id } of checklist.providerGroups.flat()) {
+        expect(checklist.cells['agent-directories'][id]).toMatchObject({
+          support: singleRoot.has(id)
+            ? 'agent-limit'
+            : 'supported',
+          audit: singleRoot.has(id)
+            ? 'refusal-covered'
+            : 'covered',
           testStatus: 'passed',
           verified: true,
-          spec: `frontend/tests/e2e/${provider}/agent-directories.spec.ts`,
+          spec: `frontend/tests/e2e/${id}/agent-directories.spec.ts`,
         })
-      }
-      const leapmuxLimitDirectoryProviders = [
-        'command-code',
-        'deepseek-harness',
-        'github-copilot',
-        'muse-code',
-        'oh-my-pi',
-        'opencode',
-        'qoder-cli',
-        'zcode',
-      ]
-      expect(
-        Object.entries(checklist.cells['agent-directories'])
-          .filter(([, cell]) => cell.support === 'leapmux-limit')
-          .map(([provider]) => provider)
-          .sort(),
-      ).toEqual(leapmuxLimitDirectoryProviders)
-      for (const [provider, cell] of Object.entries(checklist.cells['agent-directories'])) {
-        if (!supportedDirectoryProviders.includes(provider)) {
-          expect(cell).toMatchObject({
-            audit: 'refusal-covered',
-            testStatus: 'passed',
-            verified: true,
-            spec: `frontend/tests/e2e/${provider}/agent-directories.spec.ts`,
-          })
-        }
-      }
-      for (const provider of [
-        'claude-code',
-        'codex',
-        'opencode',
-        'pi',
-        'oh-my-pi',
-      ]) {
-        expect(checklist.cells['session-fork'][provider]).toMatchObject({
+        expect(checklist.cells['session-fork'][id]).toMatchObject({
           support: 'supported',
-          audit: 'covered',
+          audit: id === 'hermes'
+            ? 'source-verified'
+            : 'covered',
           testStatus: 'passed',
           verified: true,
-          spec: `frontend/tests/e2e/${provider}/session-fork.spec.ts`,
+          spec: `frontend/tests/e2e/${id}/session-fork.spec.ts`,
         })
       }
       for (const feature of [
@@ -1227,7 +1194,7 @@ describe('validateCodingAgentMatrix', () => {
     it('records the complete Devin audit and its native limits', () => {
       const { checklist } = readCodingAgentMatrix()
       const cells = Object.entries(checklist.cells).map(([feature, row]) => [feature, row.devin])
-      expect(cells).toHaveLength(57)
+      expect(cells).toHaveLength(59)
       for (const [feature, cell] of cells) {
         expect(cell).toMatchObject({ verified: true, testStatus: 'passed', spec: `frontend/tests/e2e/devin/${feature}.spec.ts` })
         expect(cell.detailNote).toMatch(/Devin CLI \d+\.\d+\.\d+/)
@@ -1447,6 +1414,8 @@ describe('validateCodingAgentMatrix', () => {
       ['conversation', 'steer-mid-turn'],
       ['conversation', 'agent-questions'],
       ['conversation', 'secret-requests'],
+      ['conversation', 'auto-retry-usage-limit'],
+      ['conversation', 'auto-retry-server-error'],
       ['context', 'context-usage'],
       ['context', 'compaction-notice'],
       ['context', 'manual-compaction'],
@@ -1712,5 +1681,29 @@ describe('checklist.schema.json', () => {
       noteRefs: [1],
     }))).toContain('additionalProperties /providerGroups/0/0 noteRefs')
     expect(failures(document({}, {}, { notes: '' }))).toContain('additionalProperties /providerGroups/0/0 notes')
+  })
+})
+
+describe('native verification evidence', () => {
+  it('selects only the affected provider and versions', () => {
+    const { checklist } = readCodingAgentMatrix()
+    const version = checklist.cells['session-fork'].codex.evidence.version
+    expect(changedProviderSpecs(checklist, { codex: version })).toEqual([])
+    const specs = changedProviderSpecs(checklist, { codex: '0.0.0' })
+    expect(specs).toContain('tests/e2e/codex/session-fork.spec.ts')
+    expect(specs.every(spec => spec.startsWith('tests/e2e/codex/'))).toBe(true)
+    expect(() => changedProviderSpecs(checklist, { missing: '1.0.0' })).toThrow('No versioned checks')
+  })
+
+  it('requires dated negative evidence and a visible fork restriction', () => {
+    const { features, checklist, providerContract } = readCodingAgentMatrix()
+    delete checklist.cells['agent-directories'].codex.evidence
+    checklist.cells['session-fork'].hermes.userNote = ''
+    checklist.cells['session-fork'].pi.evidence.verifiedOn = '2026-02-31'
+    expect(validateCodingAgentMatrix(features, checklist, providerContract)).toEqual(expect.arrayContaining([
+      'cell codex/agent-directories needs native and negative evidence',
+      'cell hermes/session-fork needs the fork destinations and a note for any restriction',
+      'cell pi/session-fork has incomplete native evidence',
+    ]))
   })
 })

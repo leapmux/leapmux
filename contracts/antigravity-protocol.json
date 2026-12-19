@@ -11,6 +11,9 @@
   "controlPayload": {
     "PlanContent": "planContent"
   },
+  "options": {
+    "SwarmMode": "swarmMode"
+  },
   "modes": {
     "Default": "default",
     "AcceptEdits": "accept-edits",

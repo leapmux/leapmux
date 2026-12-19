@@ -22,10 +22,12 @@ const (
 	autoReviewPackage = "@deepseek-ai/dsh-experimental-auto-review"
 )
 
-// prepareAutoReviewOverlay writes the overlay that loads the Auto review layer
-// into the private agent directory, and returns its path.
-func prepareAutoReviewOverlay(directory string) (string, error) {
+// preparePolicyOverlay loads Auto review and grants extra writable roots to the sandbox.
+func preparePolicyOverlay(directory string, additionalDirs []string) (string, error) {
 	rows := []any{map[string]any{"insert": []any{map[string]any{"id": autoReviewRowID, "name": autoReviewPackage}}}}
+	if len(additionalDirs) > 0 {
+		rows = append(rows, map[string]any{"id": "sandbox-policy", "config": map[string]any{"additionalWritableRoots": additionalDirs}})
+	}
 	raw, err := json.Marshal(rows)
 	if err != nil {
 		return "", fmt.Errorf("encode the DeepSeek Harness Auto review overlay: %w", err)

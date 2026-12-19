@@ -1,7 +1,10 @@
 package grok
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -129,6 +132,7 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 		},
 		InitializeResponse:     a.seedAvailableCommands,
 		SessionParams:          a.adjustSessionParams,
+		ForkSession:            a.forkSession,
 		PromptParams:           a.adjustPromptParams,
 		ModelDecorator:         decorateModel,
 		LocalOptionGroups:      a.localOptionGroups,
@@ -154,9 +158,11 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 		// A stopped turn clears every permission-check badge for the current
 		// session; normal and error turns keep badges for open spans alive
 		// until those calls finish. Every prompt end forgets a pending retry row.
-		PromptEnded: func(_ error, stopped bool) acp.PromptEnding {
+		PromptEnded: func(err error, stopped bool) acp.PromptEnding {
 			if stopped {
 				a.clearPermissionChecks(a.CurrentSessionID())
+			} else if err != nil {
+				a.reportUsageLimit(err)
 			}
 			a.retryResolution.Reset()
 			// Every prompt end clears a live compaction: a native end frame
@@ -166,6 +172,7 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 			a.reopenTrustedSession()
 			return acp.PromptEnding{}
 		},
+		PromptSucceeded:   a.clearUsageLimit,
 		TurnEndCompletion: grokTurnEndCompletion,
 		// The first genuine model output after a retry resolves its row. The
 		// handler claims no update.
@@ -191,4 +198,29 @@ func (a *Agent) clearProviderState() {
 	a.turns = turnState{}
 	// The new session reads the trusted configuration as it opens.
 	a.trust = trustState{}
+}
+
+// Grok implements its own fork request and does not advertise ACP session/fork.
+func (*Agent) SupportsNativeFork() bool { return true }
+
+func (a *Agent) forkSession(opts agent.Options) (string, error) {
+	params, err := json.Marshal(map[string]string{
+		"sourceSessionId": opts.Session.ForkID(),
+		"sourceCwd":       cmp.Or(opts.Session.ForkSourceWorkingDir(), opts.WorkingDir),
+		"newCwd":          opts.WorkingDir,
+	})
+	if err != nil {
+		return "", err
+	}
+	raw, err := a.SendRequest("_x.ai/session/fork", params, opts.EffectiveStartupTimeout())
+	if err != nil {
+		return "", err
+	}
+	var reply struct {
+		ID string `json:"newSessionId"`
+	}
+	if json.Unmarshal(raw, &reply) != nil || reply.ID == "" {
+		return "", errors.New("the Grok fork returned no session ID")
+	}
+	return reply.ID, nil
 }

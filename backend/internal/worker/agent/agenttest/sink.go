@@ -1436,7 +1436,7 @@ func (writer *capturedAutoRetryWriter) ScheduleServerErrorRetry(payload []byte) 
 	writer.schedule(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR, time.Time{}, payload)
 }
 
-func (writer *capturedAutoRetryWriter) CancelUsageLimitRetry() {
+func (writer *capturedAutoRetryWriter) CancelUsageLimitRetry(match agent.UsageLimitMatch) {
 	writer.cancel(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT)
 }
 
@@ -1456,7 +1456,7 @@ func (s *Sink) ScheduleServerErrorRetry(sourcePayload []byte) {
 		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR, SourcePayload: sourcePayload,
 	})
 }
-func (s *Sink) CancelUsageLimitRetry() {
+func (s *Sink) CancelUsageLimitRetry(match agent.UsageLimitMatch) {
 	s.recordAutoCancel(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT)
 }
 func (s *Sink) CancelServerErrorRetry() {

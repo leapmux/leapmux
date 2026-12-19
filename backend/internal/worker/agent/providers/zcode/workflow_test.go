@@ -455,7 +455,7 @@ func TestZCodeProcessTeardownEndsActiveWorkflowRows(t *testing.T) {
 func TestZCodeWorkflowRunSharesTheSubscriptionWithATrust(t *testing.T) {
 	t.Parallel()
 	a, _, stdin := newZCodeTrustAgent(t, 1)
-	a.HandleOutput(zcodeWorkflowTaskLine(t, 2, "running"))
+	a.HandleOutput(zcodeWorkflowTaskLine(t, 1, "running"))
 	answerZCodeSubscribe(t, a, stdin, 0)
 	require.Eventually(t, func() bool { _, id := zcodeConversationOpen(a); return id == "sub-1" }, zcodeTestRPCTimeout, zcodeTestPollInterval)
 
@@ -465,7 +465,7 @@ func TestZCodeWorkflowRunSharesTheSubscriptionWithATrust(t *testing.T) {
 		a.HandleOutput(zcodeCompleteWireLine(t, zcodeTestTopic, zcodeDeltaFrame(review)))
 		ackZCodeHookCommand(t, a, waitZCodeRequestNumber(t, stdin, MethodCommand, 1), zcodeCommandAccepted)
 	}()
-	require.NoError(t, zcodeWorkspaceTrustHost{a}.TrustWorkspace())
+	require.NoError(t, a.currentReview().TrustWorkspace())
 	topic, _ := zcodeConversationOpen(a)
 	assert.Equal(t, zcodeTestTopic, topic, "the run still needs the subscription")
 	assert.Zero(t, zcodeRequestCount(t, stdin, MethodConversationUnsubscribe))

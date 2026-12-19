@@ -1439,8 +1439,8 @@ func TestSummarizeCodexRateLimits_ResumeFallsBackToLatestReset(t *testing.T) {
 
 	resetSecondary := int64(1894000000)
 	tiers := []*codexRateLimitTier{
-		{UsedPercent: 99, WindowDurationMins: 300},                              // binding, no reset
-		{UsedPercent: 20, WindowDurationMins: 10080, ResetsAt: &resetSecondary}, // sibling, has reset
+		{UsedPercent: new(99.0), WindowDurationMins: 300},                              // binding, no reset
+		{UsedPercent: new(20.0), WindowDurationMins: 10080, ResetsAt: &resetSecondary}, // sibling, has reset
 	}
 	s := summarizeCodexRateLimits(tiers, codexRateLimitReachedTimeWindow)
 
@@ -1465,8 +1465,8 @@ func TestSummarizeCodexRateLimits_ExceededWindowGatesElevate(t *testing.T) {
 	t.Parallel()
 
 	tiers := []*codexRateLimitTier{
-		{UsedPercent: 100, WindowDurationMins: 300},  // exceeded by status, no reset
-		{UsedPercent: 20, WindowDurationMins: 10080}, // low sibling
+		{UsedPercent: new(100.0), WindowDurationMins: 300},  // exceeded by status, no reset
+		{UsedPercent: new(20.0), WindowDurationMins: 10080}, // low sibling
 	}
 	s := summarizeCodexRateLimits(tiers, codexRateLimitReachedTimeWindow)
 
@@ -1575,7 +1575,7 @@ func TestHandleCodexOutput_TurnCompletedSuccessCancelsAPIError(t *testing.T) {
 	handleCodexOutput(a, providerkit.ParseLine([]byte(input)))
 
 	require.Equal(t, 0, sink.AutoScheduleCount())
-	require.Equal(t, 1, sink.AutoCancelCount())
+	require.Equal(t, 2, sink.AutoCancelCount())
 	require.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR, sink.LastAutoCancel())
 }
 
@@ -2862,6 +2862,11 @@ func TestHandleCodexOutput_InterruptedReasoningPrefersLateSummary(t *testing.T) 
 	agent.threadID = "main-thread"
 	handleCodexOutput(agent, providerkit.ParseLine([]byte(`{"method":"item/reasoning/textDelta","params":{"threadId":"main-thread","itemId":"reason-1","delta":"raw detail"}}`)))
 	handleCodexOutput(agent, providerkit.ParseLine([]byte(`{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"main-thread","itemId":"reason-1","summaryIndex":0,"delta":"summary"}}`)))
+	updates := sink.ProgressUpdates()
+	require.NotEmpty(t, updates)
+	assert.Equal(t, "summary", updates[len(updates)-1].Text)
+	assert.Equal(t, agentapi.AssembledMessageKindReasoning, updates[len(updates)-1].PreviewKind)
+	assert.Equal(t, int64(2), sink.LastThinkingTokens(), "the summary must not count the same reasoning twice")
 	handleCodexOutput(agent, providerkit.ParseLine([]byte(`{"method":"turn/completed","params":{"threadId":"main-thread","turn":{"id":"turn-1","status":"interrupted","items":[]}}}`)))
 
 	require.NotEmpty(t, sink.Messages())
@@ -4308,4 +4313,51 @@ func TestCodexLateOutputDeltaAndItemCompletedAfterInterruptAreDropped(t *testing
 	assert.Equal(t, agentapi.ProgressSnapshot{}, sink.ProgressSnapshot())
 	assert.Len(t, codexSpanRows(sink.Messages(), "cmd-1"), rowsAfterInterrupt)
 	assert.Zero(t, a.TurnToolUses)
+}
+
+func TestCodexUsageRecoveryRequiresAReading(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, tiers string
+		cancel      bool
+	}{
+		{"missing", `"primary":{"windowDurationMins":300}`, false},
+		{"null", `"primary":{"usedPercent":null,"windowDurationMins":300}`, false},
+		{"incomplete sibling", `"primary":{"usedPercent":0},"secondary":{"windowDurationMins":10080}`, false},
+		{"negative", `"primary":{"usedPercent":-1}`, false},
+		{"exhausted sibling without reset", `"primary":{"usedPercent":0},"secondary":{"usedPercent":100}`, false},
+		{"explicit zero", `"primary":{"usedPercent":0,"windowDurationMins":300}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sink := &agenttest.Sink{}
+			a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
+			input := `{"method":"account/rateLimits/updated","params":{"rateLimits":{` + tc.tiers + `}}}`
+			handleCodexOutput(a, providerkit.ParseLine([]byte(input)))
+			require.Zero(t, sink.AutoScheduleCount())
+			if tc.cancel {
+				require.Equal(t, 1, sink.AutoCancelCount())
+				assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, sink.LastAutoCancel())
+			} else {
+				assert.Zero(t, sink.AutoCancelCount())
+			}
+		})
+	}
+}
+
+func TestCodexTimedBlockWithoutUsageKeepsOnlyValidReset(t *testing.T) {
+	t.Parallel()
+	for _, reset := range []int64{-1, 0, 1893456000} {
+		sink := &agenttest.Sink{}
+		a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
+		input := fmt.Sprintf(`{"method":"account/rateLimits/updated","params":{"rateLimits":{"rateLimitReachedType":"rate_limit_reached","primary":{"resetsAt":%d,"windowDurationMins":300}}}}`, reset)
+		handleCodexOutput(a, providerkit.ParseLine([]byte(input)))
+		require.Zero(t, sink.AutoCancelCount())
+		if reset > 0 {
+			require.Equal(t, 1, sink.AutoScheduleCount())
+			assert.Equal(t, reset, sink.LastAutoSchedule().ResetAt.Unix())
+		} else {
+			assert.Zero(t, sink.AutoScheduleCount())
+		}
+	}
 }

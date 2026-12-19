@@ -463,3 +463,15 @@ func TestChildFollowDoesNotRetryAnotherFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestRetryExhaustedQuotaAtReportedReset(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newOfflineAgent(t, sink)
+	a.active = true
+	raw := []byte(`{"type":"turn/end","seq":1,"time":1000,"data":{"reason":{"kind":"error","error":{"status":429,"code":"QUOTA","message":"Individual quota reached. Resets in 1h."}}}}`)
+	require.NoError(t, a.handleSessionEvent(a.streams["root"], raw))
+	require.NoError(t, a.handleSessionEvent(a.streams["root"], raw))
+	require.Equal(t, 1, sink.AutoScheduleCount())
+	assert.Equal(t, int64(3601), sink.LastAutoSchedule().ResetAt.Unix())
+}

@@ -190,3 +190,16 @@ func TestDaemonAuthenticationWithoutACredentialRefusesTheCallback(t *testing.T) 
 	assert.JSONEq(t, `{"type":"control_response","response":{"subtype":"error","request_id":"missing-token","error":"No Qoder job token is configured"}}`, stdin.String())
 	assert.Empty(t, sink.PublishedControls())
 }
+
+func TestQoderForkCannotAttachToItsSource(t *testing.T) {
+	t.Parallel()
+	a, _, _ := newGoalAgent(t)
+	a.sessionID = ""
+	a.opts.Session = agent.ForkSession("opened-session", "/source")
+	stdin := &daemonHandshakeStdin{agent: a}
+	a.SetStdinForTest(stdin)
+	err := a.startDaemon([]string{"--resume", "opened-session", "--fork-session"})
+	require.ErrorContains(t, err, "source session")
+	assert.Empty(t, a.nativeSessionID())
+	assert.Len(t, stdin.frames, 4, "the stream must not initialize on the source")
+}

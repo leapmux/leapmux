@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/coder/quartz"
 
@@ -1221,4 +1222,22 @@ func TestMuseCompletesModelProgressOnItemEndAndResetsOnInterruptAndClear(t *test
 			assert.Contains(t, sink.ProgressUpdates()[progressBefore:], agent.ResetProgress())
 		})
 	}
+}
+
+func TestRetryExhaustedQuotaAtReportedReset(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+	feed(t, a, "turn/started", map[string]any{"sessionId": "session", "turnId": "turn"})
+	feed(t, a, "turn/completed", map[string]any{"sessionId": "session", "turnId": "turn", "terminal": "failed", "error": map[string]any{"kind": "modelError", "message": "API error 429: Individual quota reached. Resets in 1h. (rate_limit_error)", "retryable": true}})
+	require.Equal(t, 1, sink.AutoScheduleCount())
+	assert.WithinDuration(t, a.Clock().Now().Add(time.Hour), sink.LastAutoSchedule().ResetAt, time.Second)
+}
+
+func TestMuseTypedTierLimitSchedulesOnlyAtReset(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+	feed(t, a, "turn/started", map[string]any{"sessionId": "session", "turnId": "turn"})
+	feed(t, a, "turn/completed", map[string]any{"sessionId": "session", "turnId": "turn", "terminal": "failed", "error": map[string]any{"kind": "modelError", "message": "API error 429: Quota exhausted", "quota": map[string]any{"limitKind": "tierLimit", "resetsAtMs": 1797694042000}, "retryable": false}})
+	require.Equal(t, 1, sink.AutoScheduleCount())
+	assert.Equal(t, int64(1797694042000), sink.LastAutoSchedule().ResetAt.UnixMilli())
 }

@@ -113,6 +113,7 @@ func listedSlashCommands(t *testing.T, infos ...string) []listedSlashCommand {
 func slashCommandTestAgent(t *testing.T, infos ...string) (*Agent, func(string) []map[string]any) {
 	t.Helper()
 	a, _, requests := rpcTestAgent(t)
+	a.swarmPath = "/home/.gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md"
 	a.slashCommands = listedSlashCommands(t, infos...)
 	return a, requests
 }
@@ -851,4 +852,85 @@ func TestAntigravityLoadSlashCommandsRetriesAFailedRead(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSwarmModeUsesOnlyTheNativeSkillForOrdinaryPrompts(t *testing.T) {
+	t.Parallel()
+	const shadow = `{"name":"swarm","type":"SLASH_COMMAND_TYPE_SKILL","definitionPath":"/repo/.agents/skills/swarm/SKILL.md"}`
+	for _, tc := range []struct {
+		name, content, mode, command string
+		listed                       []string
+	}{
+		{"ordinary", "work", "", swarmCommandInfo, []string{shadow, swarmCommandInfo}},
+		{"project skill alone", "work", "", "", []string{shadow}},
+		{"no skills", "work", "", "", nil},
+		{"explicit command", "/plan work", "", planCommandInfo, []string{planCommandInfo, swarmCommandInfo}},
+		{"Plan mode", "work", contracts.AntigravityModePlan, planCommandInfo, []string{planCommandInfo, swarmCommandInfo}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, requests := slashCommandTestAgent(t, tc.listed...)
+			a.swarm = true
+			a.mode = tc.mode
+			err := agenttest.SendInput(a, tc.content, nil)
+			if tc.command == "" {
+				require.ErrorContains(t, err, "native swarm skill")
+				assert.Empty(t, requests("SendUserCascadeMessage"))
+				return
+			}
+			require.NoError(t, err)
+			request, items := sentMessage(t, requests)
+			assert.JSONEq(t, `[`+commandItem(tc.command)+`,{"text":" work"}]`, items)
+			if tc.content == "work" {
+				assert.NotEmpty(t, request["clientMessageId"])
+			}
+		})
+	}
+}
+
+func TestSwarmModeKeepsTheLastExplicitChoice(t *testing.T) {
+	t.Parallel()
+	a, requests := slashCommandTestAgent(t, swarmCommandInfo)
+	const key = contracts.AntigravityOptionSwarmMode
+	for _, value := range []string{"true", "", "invalid"} {
+		result := a.UpdateSettings(map[string]string{key: value})
+		assert.Equal(t, "true", result.ConfirmedOptions()[key])
+	}
+	a.UpdateSettings(map[string]string{agent.OptionIDPermissionMode: contracts.AntigravityModeDefault})
+	require.NoError(t, agenttest.SendInput(a, "work", nil))
+	_, items := sentMessage(t, requests)
+	assert.JSONEq(t, `[`+commandItem(swarmCommandInfo)+`,{"text":" work"}]`, items)
+}
+
+func TestSwarmRejectsProjectBuiltinSuffix(t *testing.T) {
+	t.Parallel()
+	a := &Agent{slashCommands: []listedSlashCommand{{Name: "swarm", Type: "SLASH_COMMAND_TYPE_SKILL", Info: json.RawMessage(`{"definitionPath":"/project/builtin/skills/native_swarm/SKILL.md"}`)}}}
+	_, err := a.swarmCommandLocked()
+	require.Error(t, err)
+}
+
+func TestSwarmCatalogDistinguishesMissingUnavailableAndPlan(t *testing.T) {
+	t.Parallel()
+	a, _ := slashCommandTestAgent(t)
+	const key = contracts.AntigravityOptionSwarmMode
+	group := func() *leapmuxv1.AvailableOptionGroup {
+		for _, g := range a.OptionGroups() {
+			if g.Id == key {
+				return g
+			}
+		}
+		return nil
+	}
+	assert.Nil(t, group())
+	a.slashDiscoveryFailed = true
+	require.NotNil(t, group())
+	assert.False(t, group().Mutable, "a failed probe cannot confirm a new selection")
+	assert.NotEmpty(t, group().ReadOnlyReason)
+	a.swarm = true
+	assert.True(t, group().Mutable, "the user can turn off a saved choice")
+	a.slashDiscoveryFailed = false
+	assert.Contains(t, group().Label, "unavailable")
+	a.slashCommands = listedSlashCommands(t, swarmCommandInfo)
+	a.mode = contracts.AntigravityModePlan
+	assert.Contains(t, group().Label, "paused")
 }

@@ -867,7 +867,7 @@ func TestClaudeResult_APIErrorUsesAPIErrorReason(t *testing.T) {
 		"result":"ok"
 	}`))
 
-	require.Equal(t, 1, sink.AutoCancelCount())
+	require.Equal(t, 2, sink.AutoCancelCount())
 	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR, sink.LastAutoCancel())
 }
 
@@ -3983,4 +3983,20 @@ func TestClaudeSpanInfoForMixedSpawnAndMultiToolEnvelope(t *testing.T) {
 	assert.False(t, closed.Opening)
 	assert.Empty(t, closed.ExtraOpens)
 	assert.Equal(t, []string{"b-1"}, closed.ExtraCloses)
+}
+
+func TestClaudeRateLimitEventNeedsTheActiveWindow(t *testing.T) {
+	t.Parallel()
+	for _, fields := range []string{
+		`"status":"allowed","isUsingOverage":true`,
+		`"status":"allowed_warning","isUsingOverage":true,"overageStatus":"unknown"`,
+		`"status":"rejected","resetsAt":0`,
+		`"status":"rejected","isUsingOverage":true,"overageStatus":"rejected","overageResetsAt":-1`,
+	} {
+		sink := &outputTestSink{}
+		a := newTestAgent(agent.NewProviderServices(sink))
+		a.HandleOutput([]byte(`{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour",` + fields + `}}`))
+		assert.Zero(t, sink.AutoScheduleCount(), fields)
+		assert.Zero(t, sink.AutoCancelCount(), fields)
+	}
 }

@@ -242,6 +242,14 @@ SELECT * FROM messages
 WHERE agent_id = ? AND agent_session_id = ?
 ORDER BY seq DESC LIMIT 1;
 
+-- A queued or recorded user message alone is not a native fork point.
+-- LandmarkKind 3 is the turn-end row. A clear starts a new sequence range.
+-- name: HasSessionTurnEnd :one
+SELECT EXISTS(
+    SELECT 1 FROM messages m JOIN agents a ON m.agent_id = a.id
+    WHERE m.agent_id = ? AND m.landmark_kind = 3 AND m.seq > a.session_start_seq
+) AS has_end;
+
 -- name: HasUserMessages :one
 SELECT EXISTS(SELECT 1 FROM messages m JOIN agents a ON m.agent_id = a.id WHERE m.agent_id = ? AND m.source = 1 AND m.seq > a.session_start_seq) AS has_messages;
 

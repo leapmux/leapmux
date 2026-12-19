@@ -336,6 +336,9 @@ type Hooks struct {
 	// The result can suppress a failure note or supply the agent's native failure frame.
 	// A stop ignores that frame and writes no failure note.
 	PromptEnded func(err error, stopped bool) PromptEnding
+	// PromptSucceeded runs only for an uninterrupted root prompt with an explicit end_turn.
+	// An empty reply or a refusal can also arrive without an RPC error.
+	PromptSucceeded func()
 	// BackgroundTasksEnded runs when the last open registry row of the agent
 	// closes: no subagent, background command or workflow run of the agent
 	// runs any more. It runs inside the publication of that row, under base
