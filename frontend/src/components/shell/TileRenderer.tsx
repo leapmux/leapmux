@@ -180,7 +180,7 @@ interface TileRendererOpts {
     setIsTabEditing: (tileId: string, fn: () => boolean) => () => void
     isTabEditing: () => boolean
     closingTabKeys: () => Set<string>
-    hierarchyActions?: TabItemOps
+    tabItemOps?: TabItemOps
   }
   /** New-tab loading flags + dialog handles. */
   newTab: {
@@ -1254,7 +1254,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           : {})}
         tileActions={liveActions()}
         tabPop={tab => tabPopFor(tileId, tab)}
-        hierarchyActions={opts.tab.hierarchyActions}
+        tabItemOps={opts.tab.tabItemOps}
       />
     )
   }

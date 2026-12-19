@@ -1,9 +1,11 @@
 import type { Component } from 'solid-js'
 import type { ContextMenuTargetProps, DropdownMenuProps } from '~/components/common/DropdownMenu'
+import type { Tab, TabItemOps } from '~/stores/tab.types'
 import { Show } from 'solid-js'
 import { DropdownMenu, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { optionalProp } from '~/lib/optionalProp'
 import { getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
+import { canParentTab, isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import { dangerMenuItem } from '~/styles/shared.css'
 
 /**
@@ -24,6 +26,7 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'onRename'?: () => void
   'onChooseParent'?: () => void
   'onDetach'?: () => void
+  'onNewWithSameSettings'?: () => void
   'onOpenChild'?: () => void
   'onFork'?: () => void
   'onJumpToSourceAgent'?: () => void
@@ -39,6 +42,29 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'data-testid'?: string
 }
 
+// Both menus act on the clicked tab, which may belong to an inactive workspace.
+export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, archived: boolean | undefined): TabContextMenuProps {
+  if (archived || !actions || tab.parentTabId === undefined)
+    return {}
+  return {
+    ...(actions.onChooseParent && {
+      onChooseParent: () => actions.onChooseParent?.(tab),
+    }),
+    ...(tab.parentTabId && actions.onDetach && {
+      onDetach: () => actions.onDetach?.(tab),
+    }),
+    ...((isAgentTab(tab) || isTerminalTab(tab)) && actions.onNewWithSameSettings && {
+      onNewWithSameSettings: () => actions.onNewWithSameSettings?.(tab),
+    }),
+    ...(canParentTab(tab) && actions.onOpenChild && {
+      onOpenChild: () => actions.onOpenChild?.(tab),
+    }),
+    ...(isAgentTab(tab) && actions.onFork && {
+      onFork: () => actions.onFork?.(tab),
+    }),
+  }
+}
+
 /**
  * Both the sidebar and tile tab bar open this menu on right-click or long press.
  * The sidebar also supplies a three-dot button beside Close.
@@ -50,6 +76,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
   const hasPrimaryItems = () => Boolean(
     props.onRename
     || props.pop
+    || props.onNewWithSameSettings
     || props.onOpenChild
     || props.onFork
     || props.onChooseParent
@@ -81,6 +108,9 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
               {pop().label}
             </button>
           )}
+        </Show>
+        <Show when={props.onNewWithSameSettings}>
+          {open => <button type="button" role="menuitem" disabled={props.isClosing} onClick={() => open()()}>New Tab with Same Settings</button>}
         </Show>
         <Show when={props.onOpenChild}>
           {open => <button type="button" role="menuitem" onClick={() => open()()}>New Child Tab…</button>}

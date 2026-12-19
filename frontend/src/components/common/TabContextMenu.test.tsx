@@ -1,10 +1,12 @@
+import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { activateBindings } from '~/lib/shortcuts/keybindings'
-import { TabContextMenu } from './TabContextMenu'
+import { sharedTabMenuActions, TabContextMenu } from './TabContextMenu'
 
 /** Records what the mocked DropdownMenu last received for `contextMenuFor`. */
 const captured: { contextMenuFor?: () => HTMLElement | undefined } = {}
@@ -29,6 +31,52 @@ vi.mock('~/components/common/DropdownMenu', () => ({
 }))
 
 describe('TabContextMenu', () => {
+  it('opens a fresh sibling from the current agent or terminal and disables the action during close', () => {
+    const onNewWithSameSettings = vi.fn()
+    const [archived, setArchived] = createSignal(false)
+    const [closing, setClosing] = createSignal(false)
+    const agent: Tab = {
+      type: TabType.AGENT,
+      id: 'agent',
+      workspaceId: 'other',
+      parentTabId: '',
+    }
+    const terminal: Tab = {
+      type: TabType.TERMINAL,
+      id: 'shell',
+      workspaceId: 'other',
+      parentTabId: 'parent',
+    }
+    const [tab, setTab] = createSignal<Tab>(agent)
+    render(() => <TabContextMenu {...sharedTabMenuActions(tab(), { onNewWithSameSettings }, archived())} isClosing={closing()} />)
+    const item = () => screen.getByRole('menuitem', { name: 'New Tab with Same Settings' })
+    fireEvent.click(item())
+    expect(onNewWithSameSettings).toHaveBeenCalledExactlyOnceWith(agent)
+    setTab(terminal)
+    setClosing(true)
+    expect(item()).toBeDisabled()
+    setClosing(false)
+    fireEvent.click(item())
+    expect(onNewWithSameSettings).toHaveBeenLastCalledWith(terminal)
+    setArchived(true)
+    expect(screen.queryByRole('menuitem')).not.toBeInTheDocument()
+    setArchived(false)
+    setTab({
+      type: TabType.AGENT,
+      id: 'virtual',
+      workspaceId: 'other',
+      nativeRootAgentId: 'root',
+    })
+    expect(screen.queryByRole('menuitem')).not.toBeInTheDocument()
+    setTab({
+      type: TabType.FILE,
+      id: 'file',
+      workspaceId: 'other',
+      parentTabId: '',
+    })
+    expect(screen.queryByRole('menuitem')).not.toBeInTheDocument()
+  })
+
   it('renders nothing when the tab offers no action', () => {
     const { container } = render(() => <TabContextMenu />)
 

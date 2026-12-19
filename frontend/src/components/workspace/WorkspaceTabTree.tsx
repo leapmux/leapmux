@@ -40,7 +40,7 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
 import { NotificationDot } from '~/components/common/NotificationDot'
-import { TabContextMenu } from '~/components/common/TabContextMenu'
+import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
 import { TabTypeIcon } from '~/components/common/TabTypeIcon'
 import { TerminalProgressBar } from '~/components/common/TerminalProgressBar'
@@ -59,7 +59,7 @@ import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { diffStatsFromRepo, repoKey } from '~/stores/repoGit'
 import { canCloseTab, canRenameTab, isSubagentTab, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus, terminalProgressVisible } from '~/stores/tab.helpers'
-import { canParentTab, isAgentTab, isImageTab } from '~/stores/tab.types'
+import { isImageTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { terminalStatusClassList } from '../shell/terminalStatus'
 import { RowLabelWithStats } from '../tree/gitStatusUtils'
@@ -411,10 +411,8 @@ const TabLeaf: Component<{
   onClick: () => void
   onDblClick: () => void
   onRename?: () => void
-  onChooseParent?: () => void
-  onDetach?: () => void
-  onOpenChild?: () => void
-  onFork?: () => void
+  tabItemOps: TabItemOps | undefined
+  archived: boolean | undefined
   onReopenClosedTab?: () => void
   canReopenClosedTab?: boolean
   childrenOpen?: boolean | undefined
@@ -607,18 +605,7 @@ const TabLeaf: Component<{
           />
         </Show>
         <TabContextMenu
-          {...(props.onChooseParent
-            ? { onChooseParent: props.onChooseParent }
-            : {})}
-          {...(props.onDetach
-            ? { onDetach: props.onDetach }
-            : {})}
-          {...(props.onOpenChild
-            ? { onOpenChild: props.onOpenChild }
-            : {})}
-          {...(props.onFork
-            ? { onFork: props.onFork }
-            : {})}
+          {...sharedTabMenuActions(props.tab, props.tabItemOps, props.archived)}
           {...(props.onJumpToSourceAgent
             ? { onJumpToSourceAgent: props.onJumpToSourceAgent }
             : {})}
@@ -755,26 +742,8 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
         : undefined}
       childrenOpen={!sel.isCollapsed(`tab:${tabKey(props.tab)}`)}
       hiddenChildNotification={sel.isCollapsed(`tab:${tabKey(props.tab)}`) && anyTabHasNotification(sel.liveTabs(flattenTabNodes(props.childNodes)))}
-      {...(!sel.archived() && props.tab.parentTabId !== undefined && sel.tabItemOps()?.onChooseParent
-        ? {
-            onChooseParent: () => sel.tabItemOps()?.onChooseParent?.(props.tab),
-          }
-        : {})}
-      {...(!sel.archived() && props.tab.parentTabId && sel.tabItemOps()?.onDetach
-        ? {
-            onDetach: () => sel.tabItemOps()?.onDetach?.(props.tab),
-          }
-        : {})}
-      {...(!sel.archived() && canParentTab(props.tab) && sel.tabItemOps()?.onOpenChild
-        ? {
-            onOpenChild: () => sel.tabItemOps()?.onOpenChild?.(props.tab),
-          }
-        : {})}
-      {...(!sel.archived() && isAgentTab(props.tab) && props.tab.parentTabId !== undefined && sel.tabItemOps()?.onFork
-        ? {
-            onFork: () => sel.tabItemOps()?.onFork?.(props.tab),
-          }
-        : {})}
+      tabItemOps={sel.tabItemOps()}
+      archived={sel.archived()}
       {...(!sel.archived() && sel.tabItemOps()?.onReopenClosedTab
         ? {
             onReopenClosedTab: () => sel.tabItemOps()?.onReopenClosedTab?.(sel.workspaceId()),

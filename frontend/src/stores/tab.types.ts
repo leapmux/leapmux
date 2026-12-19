@@ -407,6 +407,7 @@ export interface TabItemOps {
   onRename?: (tab: Tab, title: string) => void
   onChooseParent?: (tab: Tab) => void
   onDetach?: (tab: Tab) => void
+  onNewWithSameSettings?: (tab: AgentTab | TerminalTab) => void
   onOpenChild?: (tab: Tab) => void
   onFork?: (tab: Tab) => void
   onReopenClosedTab?: (workspaceId: string) => void

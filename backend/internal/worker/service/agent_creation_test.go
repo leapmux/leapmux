@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,10 +19,119 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/codex"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
+
+func TestOpenAgentWithSameSettings(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, writer := setupTestService(t)
+	defer drainAllInFlight(svc)
+	started := make(chan agent.Options, 1)
+	svc.startAgentFn = func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+		started <- opts
+		return opts.Options, nil
+	}
+	ctx := t.Context()
+	dir := pathutil.Canonicalize(t.TempDir())
+	extra := []string{pathutil.Canonicalize(t.TempDir()), pathutil.Canonicalize(t.TempDir())}
+	dirs, err := json.Marshal(extra)
+	require.NoError(t, err)
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	options := OptionMap{
+		agent.OptionIDModel:                    "custom-model",
+		agent.OptionIDEffort:                   "high",
+		agent.OptionIDPermissionMode:           codex.ModeUnlessTrusted,
+		contracts.CodexOptionPermissionProfile: codex.ProfileReadOnly,
+		contracts.CodexOptionCollaborationMode: codex.CollaborationPlan,
+		"private-option":                       "saved",
+	}
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID: "source", Title: "Original", AgentProvider: provider, WorkingDir: dir,
+	}))
+	require.NoError(t, svc.Queries.SetAgentOptions(ctx, db.SetAgentOptionsParams{ID: "source", Options: marshalOptions(options)}))
+	_, err = svc.Queries.SetAgentDirectories(ctx, db.SetAgentDirectoriesParams{ID: "source", AdditionalDirs: string(dirs)})
+	require.NoError(t, err)
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: "source", AgentSessionID: "original-session"}))
+	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
+		SessionSource: &leapmuxv1.OpenAgentRequest_SettingsSourceAgentId{SettingsSourceAgentId: "source"},
+	}, writer)
+	info := decodeOpenAgentResponse(t, writer).GetAgent()
+	require.NotEmpty(t, info.GetId())
+	assert.NotEqual(t, "source", info.GetId())
+	assert.NotEqual(t, "Original", info.GetTitle())
+	assert.Equal(t, provider, info.GetAgentProvider())
+	assert.Empty(t, info.GetForkedFromAgentId())
+	assert.Empty(t, info.GetAgentSessionId())
+	select {
+	case opts := <-started:
+		assert.Equal(t, agent.FreshSession(), opts.Session)
+		assert.Equal(t, dir, opts.WorkingDir)
+		assert.Equal(t, extra, opts.AdditionalDirs)
+		for id, value := range options {
+			assert.Equal(t, value, opts.Get(id), id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the new agent did not start")
+	}
+}
+
+func TestOpenAgentRejectsInvalidSettingsSource(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	ctx := t.Context()
+	dir := t.TempDir()
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+	seedTranscriptSource(t, svc, "closed", dir, "closed-session", provider, true)
+	seedTranscriptSource(t, svc, "archived", dir, "archived-session", provider, false)
+	_, err := svc.Queries.SetAgentWorkspaceArchived(ctx, db.SetAgentWorkspaceArchivedParams{ID: "archived", WorkspaceArchived: true})
+	require.NoError(t, err)
+	seedTranscriptSource(t, svc, "root", dir, "root-session", provider, false)
+	require.NoError(t, svc.Queries.CreateChildAgent(ctx, db.CreateChildAgentParams{
+		ID: "child", ParentAgentID: sql.NullString{String: "root", Valid: true},
+		SpawnSpanID: "span", WorkingDir: dir, AgentProvider: provider, AgentSessionID: "child-session",
+	}))
+	before, err := svc.Queries.ListAllAgentIDs(ctx)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		id, message string
+		code        int32
+		request     *leapmuxv1.OpenAgentRequest
+	}{
+		{"", "settings_source_agent_id", codeInvalidArgument, nil},
+		{"missing", "unavailable", codeFailedPrecondition, nil},
+		{"closed", "unavailable", codeFailedPrecondition, nil},
+		{"archived", "unavailable", codeFailedPrecondition, nil},
+		{"child", "subagent", codeFailedPrecondition, nil},
+		{"root", "other launch settings", codeInvalidArgument, &leapmuxv1.OpenAgentRequest{Options: map[string]string{"model": "other"}}},
+		{"root", "initial input", codeInvalidArgument, &leapmuxv1.OpenAgentRequest{InitialMessage: proto.String("do not send")}},
+		{"root", "initial input", codeInvalidArgument, &leapmuxv1.OpenAgentRequest{InitialAttachments: []*leapmuxv1.Attachment{testPNGAttachment("input.png")}}},
+	} {
+		t.Run(tc.message+" "+tc.id, func(t *testing.T) {
+			req := tc.request
+			if req == nil {
+				req = &leapmuxv1.OpenAgentRequest{}
+			}
+			req.SessionSource = &leapmuxv1.OpenAgentRequest_SettingsSourceAgentId{SettingsSourceAgentId: tc.id}
+			writer := newTestWriter()
+			dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, req, writer)
+			require.Len(t, writer.errors, 1)
+			assert.Equal(t, tc.code, writer.errors[0].code)
+			if tc.code == codeFailedPrecondition {
+				assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_TAB_CREATION_REFUSED, writer.errors[0].reason)
+			}
+			assert.Contains(t, writer.errors[0].message, tc.message)
+			assert.Empty(t, writer.responses)
+			after, err := svc.Queries.ListAllAgentIDs(ctx)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, before, after)
+		})
+	}
+}
 
 func testPNGAttachment(name string) *leapmuxv1.Attachment {
 	return &leapmuxv1.Attachment{

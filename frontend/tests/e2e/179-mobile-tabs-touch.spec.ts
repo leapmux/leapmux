@@ -9,6 +9,7 @@ import { openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { retryUntilPass } from './helpers/retryUntilPass'
+import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm } from './helpers/terminal'
 import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchHold, touchSwipe, touchTap } from './helpers/touch'
 import { appMenuTrigger, chatScrollContainer, composerEditor, openAppAs, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
@@ -216,6 +217,16 @@ test.describe('mobile tab sheet (phone)', () => {
 
     // The hold did not also reorder anything.
     expect(await rows.allTextContents()).toEqual(before)
+  })
+
+  test('reveals a new tab with the same settings after a long press in the sheet', async ({ page, authenticatedWorkspace }) => {
+    const rows = await openSheet(page)
+    const source = rows.and(page.locator(tabIdSelector(authenticatedWorkspace.agentId)))
+    await touchHold(page, await boxCenter(source), motion.longPress + 100)
+    await page.getByRole('menuitem', { name: 'New Tab with Same Settings' }).tap()
+    await expect(page.getByTestId('tab-chip-count')).toHaveText('2')
+    await expect(page.getByTestId('tab-chip')).toHaveAttribute('aria-expanded', 'false')
+    await expect(source).toHaveAttribute('aria-selected', 'false')
   })
 
   test('closing a tab from the sheet removes its row and updates the chip count', async ({ page, authenticatedWorkspace, leapmuxServer }) => {

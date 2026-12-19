@@ -47,6 +47,8 @@ export interface TabCreationOrigin {
   draftOrigin?: DraftOrigin | undefined
   parentTabId?: string | undefined
   tileId?: string | undefined
+  /** Insert beside this tab even when a different tab is active. */
+  afterTabId?: string
   onParentInvalid?: ((parentTabId: string) => void) | undefined
   workspaceId: string
   workerId: string
@@ -392,7 +394,8 @@ export function useTabCreation(options: UseTabCreationOptions) {
     }
   }
 
-  function capturePlacement(workspaceId: string, parentTabId?: string, sourceTileId?: string, draft?: DraftOrigin): TabPlacement {
+  function capturePlacement(origin: Pick<TabCreationOrigin, 'workspaceId' | 'parentTabId' | 'tileId' | 'afterTabId' | 'draftOrigin'>): TabPlacement {
+    const { workspaceId, parentTabId, tileId: sourceTileId, draftOrigin: draft } = origin
     const currentAccount = options.userId()
     if (!currentAccount || options.state()?.userId !== currentAccount)
       throw new Error('The workspace is not ready for a new tab yet.')
@@ -416,14 +419,14 @@ export function useTabCreation(options: UseTabCreationOptions) {
       })
     }
     const selected = options.selection.activeKeyForTile(tileId)
-    const anchor = selected
-      ? parseTabKey(selected)
-      : null
+    const anchorId = origin.afterTabId ?? (selected
+      ? parseTabKey(selected)?.id
+      : undefined)
     return create(TabPlacementSchema, {
       workspaceId,
       destination: { case: 'tileId', value: tileId },
-      insertion: anchor ? TabInsertion.AFTER : TabInsertion.LAST,
-      relativeTabId: anchor?.id ?? '',
+      insertion: anchorId ? TabInsertion.AFTER : TabInsertion.LAST,
+      relativeTabId: anchorId ?? '',
       parentTabId: parentTabId ?? '',
     })
   }
@@ -747,6 +750,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
       origin.draftOrigin?.id,
       origin.workerId,
       origin.parentTabId ?? '',
+      origin.afterTabId,
       type,
       origin.workspaceId,
       requestKey,
@@ -874,14 +878,16 @@ export function useTabCreation(options: UseTabCreationOptions) {
       origin: input,
       frame,
       operation,
-      placement: () => capturePlacement(input.workspaceId, input.parentTabId, input.tileId, input.draftOrigin),
+      placement: () => capturePlacement(input),
       prepare: (prepared) => {
         if (request.initialMessage || request.initialAttachments.length > 0)
           request.initialMessageId = generateId()
         request.creation = prepared.creation
         const landed = watchTabWrites(options.metadata, [prepared.creation.tabId])
         options.metadata.patch(prepared.creation.tabId, {
-          agentProvider: request.agentProvider,
+          ...(request.agentProvider
+            ? { agentProvider: request.agentProvider }
+            : {}),
           ...(!request.gitSetup && request.workingDir
             ? { workingDir: request.workingDir }
             : {}),
@@ -951,7 +957,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         operation,
         origin: input,
         frame,
-        placement: () => capturePlacement(input.workspaceId, input.parentTabId, input.tileId, input.draftOrigin),
+        placement: () => capturePlacement(input),
         prepare: (prepared) => {
           request.target = { case: 'creation', value: prepared.creation }
           options.metadata.patch(prepared.creation.tabId, {
@@ -1008,7 +1014,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
     const frame = captureFrame({})
     if (!frame)
       return undefined
-    const placement = capturePlacement(workspaceId)
+    const placement = capturePlacement({ workspaceId })
     const isCurrent = () => accountIsCurrent(frame)
     return {
       workspaceId,
@@ -1058,7 +1064,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         origin: input,
         frame,
         presentation,
-        placement: () => placement ?? capturePlacement(input.workspaceId, input.parentTabId, input.tileId, input.draftOrigin),
+        placement: () => placement ?? capturePlacement(input),
         prepare: (prepared) => {
           request.creation = prepared.creation
           // Artifact requests carry the caller's source. The Worker's payload
