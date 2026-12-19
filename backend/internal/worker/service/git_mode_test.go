@@ -284,6 +284,10 @@ func TestExecuteGitModeRejectsMovedTrackedWorktree(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, first.WorktreeID)
 
+	// executeGitMode schedules an async GitRepos probe in the worktree. On
+	// Windows, an in-flight git subprocess with CWD in that directory makes
+	// `git worktree move` fail with Permission denied.
+	svc.GitRepos.Stop()
 	run(t, repoDir, "git", "worktree", "move", worktreeDir, movedDir)
 	result, err := svc.executeGitMode(t.Context(), plan)
 	require.ErrorIs(t, err, errSelectedWorktreeChanged)
@@ -312,6 +316,10 @@ func TestSavedWorktreeRejectsADifferentCheckoutAtTheSamePath(t *testing.T) {
 	_, err = plan.readSelectedWorktree(t.Context())
 	require.NoError(t, err)
 
+	// executeGitMode schedules an async GitRepos probe in originalDir. On
+	// Windows, an in-flight git subprocess with CWD in that directory makes
+	// `git worktree move` fail with Permission denied.
+	svc.GitRepos.Stop()
 	run(t, repoDir, "git", "worktree", "move", originalDir, movedDir)
 	run(t, repoDir, "git", "worktree", "move", replacementDir, originalDir)
 	require.ErrorIs(t, op.validateSavedCheckpoint(t.Context(), intent, result), errSelectedWorktreeChanged)

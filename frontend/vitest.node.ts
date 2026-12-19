@@ -605,6 +605,7 @@ export const NODE_SHARED_TEST_FILES = [
   'tests/e2e/helpers/timingFixture.test.ts',
   'tests/e2e/helpers/toast.test.ts',
   'tests/e2e/helpers/toolOutputControl.test.ts',
+  'tests/e2e/helpers/writeExecutable.test.ts',
   'tests/e2e/helpers/zcodeEnvironment.test.ts',
   'tests/e2e/hermes/outputFilePaths.test.ts',
   'tests/e2e/hermes/questionResult.test.ts',

@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mcpProbeServer } from './mcpProbeServer'
 import { createPiEnvironment, piAgentDirectory } from './piEnvironment'
+import { writeExecutable } from './writeExecutable'
 
 let runDirectory: string
 let homeDir: string
@@ -51,7 +52,7 @@ function installRecordingPi(): string {
   const binaries = join(runDirectory, 'binaries')
   mkdirSync(binaries)
   const record = join(runDirectory, 'started')
-  writeFileSync(join(binaries, 'pi'), `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(record)}\n`, { mode: 0o755 })
+  writeExecutable(join(binaries, 'pi'), `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(record)}\n`)
   process.env.PATH = binaries
   return record
 }
@@ -142,7 +143,7 @@ describe('createPiEnvironment', () => {
   // The wrapper directory is first on the PATH of each agent. A wrapper that found itself would start itself again,
   // forever.
   it.runIf(process.platform !== 'win32')('refuses to wrap a pi in the wrapper directory itself', () => {
-    writeFileSync(join(shimsDirectory, 'pi'), '#!/bin/sh\n', { mode: 0o755 })
+    writeExecutable(join(shimsDirectory, 'pi'), '#!/bin/sh\n')
     process.env.PATH = shimsDirectory
     expect(() => createPiEnvironment(options())).toThrow(`The pi on PATH (${join(shimsDirectory, 'pi')}) is the private wrapper itself`)
   })
