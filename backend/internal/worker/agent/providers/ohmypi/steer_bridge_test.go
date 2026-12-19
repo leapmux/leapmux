@@ -101,7 +101,7 @@ export class AgentSession {
 	require.NoError(t, os.MkdirAll(b2Dir, 0o755))
 	path1, cfg1, err := writeOMPSteerBridge(b1Dir)
 	require.NoError(t, err)
-	path2, cfg2, err := writeOMPSteerBridge(b2Dir)
+	path2, cfg2, err := writeOMPSteerBridge(b2Dir, "/new")
 	require.NoError(t, err)
 
 	runner := filepath.Join(dir, "verify.mjs")
@@ -119,9 +119,26 @@ const field = process.argv[6]
 const id = 'b'.repeat(48)
 
 const cmds = []
-ext1({ on: () => {}, registerCommand: (n) => cmds.push(n) })
+let reconcile
+ext1({ on: (event, fn) => { if (event === 'session_start') reconcile = fn }, registerCommand: (n) => cmds.push(n) })
+const entries = [{type:'custom', customType:'leapmux.directoryGrants', data:['/owned']}]
+let roots=['/owned','/personal']
+const sessionManager={
+  flush:async()=>{}, getEntries:()=>entries, getAdditionalDirectories:()=>roots,
+  setAdditionalDirectories:async (next)=>{roots=next},
+  appendCustomEntry:(customType,data)=>entries.push({type:'custom', customType, data}),
+}
+assert.equal(typeof reconcile,'function')
+await reconcile({}, {sessionManager})
+assert.deepEqual(roots,['/personal'])
+assert.deepEqual(entries.at(-1).data,[])
 // Reloading with a new nonce must not throw or double-wrap.
-ext2({ on: () => {}, registerCommand: (n) => cmds.push(n) })
+ext2({ on: (event, fn) => { if (event === 'session_start') reconcile = fn }, registerCommand: (n) => cmds.push(n) })
+await assert.rejects(reconcile({}, {sessionManager:{...sessionManager, appendCustomEntry:()=>{throw Error('write failed')}}}),/write failed/)
+assert.deepEqual(roots,['/personal'])
+await reconcile({}, {sessionManager})
+assert.deepEqual(roots,['/personal','/new'])
+assert.deepEqual(entries.at(-1).data,['/new'])
 assert.equal(cmds.length, 2)
 
 const er = new ExtensionRunner()

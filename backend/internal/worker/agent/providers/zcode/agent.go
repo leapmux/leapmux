@@ -13,6 +13,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/tooltranscript"
 )
@@ -58,8 +59,10 @@ type Agent struct {
 	pendingSessionObservation   *zcodeSessionObservationEffects
 	sessionPublicationDeferrals int
 	sink                        agent.ProviderServices
+	configDir                   *agentdir.Dir
 	workingDir                  string
 	workspace                   zcodeWorkspace
+	additionalDirs              []string
 	// seenInputTurns retains the native starts already admitted in this session.
 	seenInputTurns zcodeSeenInputTurns
 	// homeDir is the finalized home directory used at startup. The refresh owner
@@ -206,15 +209,14 @@ type Agent struct {
 	// stopWindow ends a turn whose stop the app-server accepted and then never
 	// reported. Guarded by a.Mu. See stoppedTurnWindow and armStoppedZCodeTurnLocked.
 	stopWindow stoppedTurnWindow
-	// workspaceTrust holds the hook-trust question that LeapMux asks for ZCode.
-	// See workspace_trust.go.
-	workspaceTrust providerkit.WorkspaceTrust
-	// hookAdmission is the latest hook admission of the current session.
-	// Guarded by a.Mu.
-	hookAdmission zcodeHookAdmission
-	// hookTrustDeferred is true while the hook-trust question waits for the end
-	// of the turn that stated the admission. Guarded by a.Mu.
-	hookTrustDeferred bool
+	// A public admission hint requests a typed conversation snapshot. The
+	// review keeps the declarations of the question until the answer arrives.
+	declinedMCP   map[zcodeMCPGrant]bool
+	declinedHooks map[string]bool
+	restartForMCP string
+	trustHint     string
+	trustRead     chan struct{}
+	review        *zcodeWorkspaceReview
 	// hookReview is the wait of the trust that runs now, which the frames of
 	// the conversation subscription feed. Guarded by a.Mu.
 	hookReview *zcodeHookReviewWait
@@ -596,6 +598,7 @@ func (a *Agent) sendInputForSession(expected *string, content string, attachment
 		a.Mu.Lock()
 		delete(a.inputAdmissions, inputID)
 		a.Mu.Unlock()
+		a.publishPendingMCPRestart()
 	}()
 	// The app-server's session/send schema rejects delivery hints such as
 	// requestedDelivery with -32602.

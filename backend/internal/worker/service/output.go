@@ -323,7 +323,7 @@ type OutputHandler struct {
 	// SetAutoRetryFuncs in service.New; nil in tests that build an
 	// OutputHandler directly, where a request is logged and dropped.
 	scheduleAutoRetry  func(agentID string, schedule agent.AutoRetrySchedule)
-	cancelAutoRetry    func(agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission)
+	cancelAutoRetry    func(agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission, match agent.UsageLimitMatch)
 	cancelAllAutoRetry func(agentID string)
 
 	// queuedInputDispatch answers how a queued input reaches the agent while its
@@ -509,7 +509,7 @@ func (h *OutputHandler) hasOpenRootSpans(rootAgentID string) bool {
 // cleanup. Call before any agent output is processed.
 func (h *OutputHandler) SetAutoRetryFuncs(
 	schedule func(agentID string, schedule agent.AutoRetrySchedule),
-	cancel func(agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission),
+	cancel func(agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission, match agent.UsageLimitMatch),
 	cancelAll func(agentID string),
 ) {
 	h.scheduleAutoRetry = schedule
@@ -528,11 +528,11 @@ func (h *OutputHandler) scheduleAutoRetryRequest(agentID string, schedule agent.
 }
 
 // cancelAutoRetryKind forwards one provider cancellation of its retry kind.
-func (h *OutputHandler) cancelAutoRetryKind(agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission) {
+func (h *OutputHandler) cancelAutoRetryKind(agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission, match agent.UsageLimitMatch) {
 	if h.cancelAutoRetry == nil {
 		return
 	}
-	h.cancelAutoRetry(agentID, kind, admission)
+	h.cancelAutoRetry(agentID, kind, admission, match)
 }
 
 // cancelAllAutoRetries removes every pending retry of one agent. Runtime
@@ -1389,11 +1389,7 @@ type agentOutputSink struct {
 // --- Provider-service facets ---
 
 func (s *agentOutputSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
-	if content.WriteReceipt == nil {
-		content.WriteReceipt = agent.NewTranscriptWriteReceipt()
-	}
-	content = s.CaptureMessage(content, span)
-	owner, err := s.capturedOwner(content)
+	content, owner, err := s.captureWrite(content, span)
 	if err != nil {
 		return err
 	}
@@ -1446,11 +1442,7 @@ func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agen
 	if !publish {
 		return s.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span)
 	}
-	if content.WriteReceipt == nil {
-		content.WriteReceipt = agent.NewTranscriptWriteReceipt()
-	}
-	content = s.CaptureMessage(content, span)
-	owner, err := s.capturedOwner(content)
+	content, owner, err := s.captureWrite(content, span)
 	if err != nil {
 		return err
 	}
@@ -2705,8 +2697,8 @@ func (s *agentOutputSink) ScheduleServerErrorRetry(sourcePayload []byte) {
 	s.CaptureAutoRetry().ScheduleServerErrorRetry(sourcePayload)
 }
 
-func (s *agentOutputSink) CancelUsageLimitRetry() {
-	s.CaptureAutoRetry().CancelUsageLimitRetry()
+func (s *agentOutputSink) CancelUsageLimitRetry(match agent.UsageLimitMatch) {
+	s.CaptureAutoRetry().CancelUsageLimitRetry(match)
 }
 
 func (s *agentOutputSink) CancelServerErrorRetry() {
@@ -3448,4 +3440,13 @@ func (sink *agentOutputSink) ReserveTranscriptOutput(queue *agent.OutputQueue, w
 
 func (sink *agentOutputSink) ValidateTranscriptOutput(ticket *agent.OutputTicket) error {
 	return agent.ValidateTranscriptOutputTicket(ticket)
+}
+
+func (s *agentOutputSink) captureWrite(content agent.MessageContent, span agent.SpanInfo) (agent.MessageContent, *transcriptOwner, error) {
+	if content.WriteReceipt == nil {
+		content.WriteReceipt = agent.NewTranscriptWriteReceipt()
+	}
+	content = s.CaptureMessage(content, span)
+	owner, err := s.capturedOwner(content)
+	return content, owner, err
 }

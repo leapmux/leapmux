@@ -1,6 +1,6 @@
 import { devinTest } from '../devin-fixtures'
-import { exerciseNativeFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
 
-devinTest('forks conversation history into an isolated native session', async ({ native }) => {
-  await exerciseNativeFork(native)
-})
+for (const { title, run } of forkTests('devin')) {
+  devinTest(title, async ({ native }) => run(native))
+}

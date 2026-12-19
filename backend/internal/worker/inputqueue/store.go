@@ -620,6 +620,24 @@ func enqueuePreparedItemWithEphemeral(ctx context.Context, tx *sql.Tx, input New
 	return EnqueueReceipt{Added: true}, nil
 }
 
+func (s *Store) checkForkSource(ctx context.Context, agentID string) error {
+	var busy bool
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(q.active_turn,0) OR EXISTS (
+   SELECT 1 FROM agent_input_queue_items i WHERE i.agent_id=a.id AND i.state=?
+ ) FROM agents a LEFT JOIN agent_input_queue_state q ON a.id=q.agent_id WHERE a.id=?`,
+		leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING, agentID).Scan(&busy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if busy {
+		return ErrConflict
+	}
+	return nil
+}
+
 func (s *Store) Snapshot(ctx context.Context, agentID string) (Snapshot, error) {
 	if !validateIdentity(agentID) {
 		return Snapshot{}, fmt.Errorf("%w: agent ID is required", ErrInvalidInput)
@@ -3028,8 +3046,15 @@ func (s *Store) scheduleAutoRetry(ctx context.Context, agentID string, schedule 
 // snapshot with false. The Boolean reports whether a row left the queue; the
 // backoff is not part of the snapshot.
 func (s *Store) cancelAutoRetries(ctx context.Context, agentID string, kinds ...leapmuxv1.AgentInputKind) (Snapshot, bool, error) {
+	return s.cancelMatchingRetries(ctx, agentID, nil, kinds...)
+}
+
+func (s *Store) cancelMatchingRetries(ctx context.Context, agentID string, match agent.UsageLimitMatch, kinds ...leapmuxv1.AgentInputKind) (Snapshot, bool, error) {
 	if len(kinds) == 0 {
 		return Snapshot{}, false, nil
+	}
+	if match != nil && (len(kinds) != 1 || kinds[0] != leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT) {
+		return Snapshot{}, false, ErrInvalidInput
 	}
 	for _, kind := range kinds {
 		if !IsAutoRetryKind(kind) {
@@ -3058,6 +3083,19 @@ func (s *Store) cancelAutoRetries(ctx context.Context, agentID string, kinds ...
 		return Snapshot{}, false, err
 	}
 	defer q.rollback()
+	if match != nil {
+		// A newer quota event may have replaced the queued report since the
+		// provider observed recovery. Check the exact row we are about to delete.
+		var source []byte
+		var updated sqltime.SQLiteTime
+		err := q.tx.QueryRowContext(ctx, `SELECT source_payload, updated_at FROM agent_input_queue_items WHERE agent_id=? AND state=? AND kind=?`, agentID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, kinds[0]).Scan(&source, &updated)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && !match(source, updated.Time) {
+			return Snapshot{}, false, nil
+		}
+		if err != nil {
+			return Snapshot{}, false, err
+		}
+	}
 	rows, err := q.tx.QueryContext(ctx, `DELETE FROM agent_input_queue_items WHERE agent_id = ? AND state = ? AND kind IN (`+kindList+`) RETURNING id`,
 		append([]any{agentID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED}, kindArgs...)...)
 	if err != nil {

@@ -22,6 +22,7 @@ type qoderChildStream struct {
 }
 
 type qoderChildBlock struct {
+	index        int
 	kind         string
 	id           string
 	name         string
@@ -61,11 +62,13 @@ func (a *Agent) handleChildStreamFrame(childID, spawnID string, raw []byte) {
 		slog.Warn("qoder child stream frame is unreadable", "agent_id", a.AgentID(), "error", err)
 		return
 	}
+	sink := a.sink.ChildSink(childID)
 	if frame.Event.Type == "content_block_start" || frame.Event.Type == "content_block_delta" {
-		a.notificationState(spawnID).retry.Resolve(a.sink.ChildSink(childID))
+		a.notificationState(spawnID).retry.Resolve(sink)
 	}
 
 	var completed []*qoderChildBlock
+	var preview agent.ProgressUpdate
 	a.childStreamMu.Lock()
 	if a.childStreams == nil {
 		a.childStreams = make(map[string]*qoderChildStream)
@@ -81,13 +84,14 @@ func (a *Agent) handleChildStreamFrame(childID, spawnID string, raw []byte) {
 	case "content_block_start":
 		if start := frame.Event.ContentBlock; start != nil {
 			if len(stream.blocks) < qoderChildPendingBlockLimit || stream.blocks[frame.Event.Index] != nil {
-				block := &qoderChildBlock{kind: start.Type, id: start.ID, name: start.Name, initialInput: start.Input}
+				block := &qoderChildBlock{index: frame.Event.Index, kind: start.Type, id: start.ID, name: start.Name, initialInput: start.Input}
 				switch start.Type {
 				case "thinking":
 					block.truncated = appendQoderChildDelta(&block.text, start.Thinking)
 				case "text":
 					block.truncated = appendQoderChildDelta(&block.text, start.Text)
 				}
+				preview = qoderPreview(block.kind, block.index, block.text.String())
 				stream.blocks[frame.Event.Index] = block
 			} else {
 				slog.Warn("qoder child has too many open content blocks", "agent_id", a.AgentID(), "spawn_tool_use_id", spawnID)
@@ -100,8 +104,10 @@ func (a *Agent) handleChildStreamFrame(childID, spawnID string, raw []byte) {
 			switch {
 			case block.kind == "text" && frame.Event.Delta.Type == "text_delta":
 				target, value = &block.text, frame.Event.Delta.Text
+				preview = qoderPreview(block.kind, block.index, value)
 			case block.kind == "thinking" && frame.Event.Delta.Type == "thinking_delta":
 				target, value = &block.text, frame.Event.Delta.Thinking
+				preview = qoderPreview(block.kind, block.index, value)
 			case block.kind == "tool_use" && frame.Event.Delta.Type == "input_json_delta":
 				target, value = &block.input, frame.Event.Delta.PartialJSON
 			}
@@ -120,9 +126,28 @@ func (a *Agent) handleChildStreamFrame(childID, spawnID string, raw []byte) {
 	}
 	a.childStreamMu.Unlock()
 
+	if preview.Text != "" {
+		sink.ReportProgress(preview)
+	}
 	for _, block := range completed {
 		a.persistQoderChildBlock(childID, spawnID, block)
+		if block.kind == "text" || block.kind == "thinking" {
+			sink.ReportProgress(agent.CompleteModelProgress(qoderProgressScope(block.kind, block.index)))
+		}
 	}
+}
+
+func qoderPreview(name string, index int, text string) agent.ProgressUpdate {
+	var kind agent.AssembledMessageKind
+	switch name {
+	case "text":
+		kind = agent.AssembledMessageKindText
+	case "thinking":
+		kind = agent.AssembledMessageKindReasoning
+	default:
+		return agent.ProgressUpdate{}
+	}
+	return agent.VisibleModelProgress(qoderProgressScope(name, index), text, kind)
 }
 
 // takeBlocks retains native block order when a message ends without stop frames.

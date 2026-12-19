@@ -17,7 +17,7 @@ import (
 
 func TestOhMyPiProviderSupportsFork(t *testing.T) {
 	t.Parallel()
-	assert.True(t, Registration().Plugin.SupportsFork())
+	assert.True(t, Registration().Fork.StoredSource)
 }
 
 func TestForkOhMyPiSessionFile(t *testing.T) {
@@ -35,7 +35,7 @@ func TestForkOhMyPiSessionFile(t *testing.T) {
 		uMsg := userMessage("Implement native forking.")
 		srcPath := writeSession(t, srcBucket, "src-session-1", time.Now(),
 			titleSlot,
-			sessionHeader("src-session-1", srcDir),
+			strings.TrimSuffix(sessionHeader("src-session-1", srcDir), "}")+`,"additionalDirectories":["/old"]}`,
 			uMsg,
 			assistantMessage,
 		)
@@ -64,6 +64,7 @@ func TestForkOhMyPiSessionFile(t *testing.T) {
 		require.NoError(t, parseErr)
 		assert.Equal(t, canonicalPath(targetDir), header["cwd"])
 		assert.Equal(t, srcPath, header["parentSession"])
+		assert.Equal(t, []any{"/old"}, header["additionalDirectories"])
 		assert.True(t, strings.HasSuffix(filepath.Base(dstPath), "_"+newID+".jsonl"))
 
 		// Subsequent entry lines stay verbatim.

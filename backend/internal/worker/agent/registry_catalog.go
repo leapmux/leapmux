@@ -429,6 +429,10 @@ func sanitizePreLaunchGroup(g *leapmuxv1.AvailableOptionGroup, staticByID map[st
 			c.Options = clonedOpts
 			c.DefaultValue = static.GetDefaultValue()
 		}
+		// Labels on a running tab can describe a temporary session state.
+		if static.Label != "" {
+			c.Label = static.Label
+		}
 		c.Mutable = static.GetMutable()
 		c.ReadOnlyReason = static.GetReadOnlyReason()
 	}

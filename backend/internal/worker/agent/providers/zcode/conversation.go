@@ -63,6 +63,8 @@ type zcodeConversation struct {
 	// right after its reply.
 	topic          string
 	subscriptionID string
+	admissions     zcodeAdmissions
+	hasSnapshot    bool
 	// pendingInteractions is the newest list of the session's pending
 	// interactions. A frame that changes nothing in the list carries none.
 	pendingInteractions json.RawMessage
@@ -82,10 +84,9 @@ type zcodeFrameAssembly struct {
 }
 
 // zcodeConversationNeededLocked reports whether a consumer needs the
-// subscription: a hook trust that waits for its review, or a workflow run whose
-// end the frames have not reported. The caller holds a.Mu.
+// subscription for a workspace review or a running workflow. The caller holds a.Mu.
 func (a *Agent) zcodeConversationNeededLocked() bool {
-	return a.hookReview != nil || a.workflows.active()
+	return a.trustRead != nil || a.hookReview != nil || a.workflows.active()
 }
 
 // reconcileZCodeConversation opens or closes the subscription, so that it is
@@ -215,6 +216,7 @@ type zcodeConversationFrame struct {
 	Payload struct {
 		Kind     string `json:"kind"`
 		Snapshot struct {
+			zcodeAdmissions
 			PendingInteractions json.RawMessage         `json:"pendingInteractions"`
 			WorkflowRuns        *zcodeWorkflowRunsState `json:"workflowRuns"`
 		} `json:"snapshot"`
@@ -226,6 +228,8 @@ type zcodeConversationFrame struct {
 type zcodeConversationDelta struct {
 	Op    string `json:"op"`
 	Patch struct {
+		Hooks               json.RawMessage         `json:"workspaceHookAdmission"`
+		MCP                 json.RawMessage         `json:"workspaceMcpAdmission"`
 		PendingInteractions json.RawMessage         `json:"pendingInteractions"`
 		WorkflowRuns        *zcodeWorkflowRunsState `json:"workflowRuns"`
 	} `json:"patch"`
@@ -275,6 +279,13 @@ func (a *Agent) handleZCodeConversationFrame(params json.RawMessage) {
 		slog.Warn("zcode conversation frame payload unmarshal failed", "agent_id", a.AgentID(), "error", err)
 		return
 	}
+	a.conversation.observeAdmissions(frame)
+	if a.trustRead != nil && a.conversation.hasSnapshot {
+		select {
+		case a.trustRead <- struct{}{}:
+		default:
+		}
+	}
 	a.conversation.observePendingInteractions(frame)
 	if wait := a.hookReview; wait != nil {
 		if review, ok := zcodeHookReviewInList(a.conversation.pendingInteractions, wait.bundleDigest); ok {
@@ -288,6 +299,7 @@ func (a *Agent) handleZCodeConversationFrame(params json.RawMessage) {
 	a.Mu.Unlock()
 	a.upsertZCodeWorkflowRows(upserts)
 	if ended {
+		a.publishPendingMCPRestart()
 		a.reconcileZCodeConversationInBackground()
 	}
 }

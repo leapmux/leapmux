@@ -1,6 +1,6 @@
-import { exerciseNativeFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
 import { ohMyPiTest } from '../ohmypi-fixtures'
 
-ohMyPiTest('forks conversation history into an isolated native session', async ({ native }) => {
-  await exerciseNativeFork(native)
-})
+for (const { title, run } of forkTests('oh-my-pi')) {
+  ohMyPiTest(title, async ({ native }) => run(native))
+}

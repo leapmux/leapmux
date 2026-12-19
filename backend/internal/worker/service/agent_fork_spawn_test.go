@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,19 +33,13 @@ import (
 	"github.com/leapmux/leapmux/util/repopaths"
 )
 
-type forkCapabilityPlugin struct {
-	agent.Provider
-	supportsFork bool
-}
-
-func (p forkCapabilityPlugin) SupportsFork() bool { return p.supportsFork }
-
 func registryWithForkSupport(t *testing.T, overrides map[leapmuxv1.AgentProvider]bool) *agent.Registry {
 	t.Helper()
 	regs := providers.Registrations()
 	for i := range regs {
 		if supports, ok := overrides[regs[i].Provider]; ok {
-			regs[i].Plugin = forkCapabilityPlugin{Provider: regs[i].Plugin, supportsFork: supports}
+			regs[i].Fork.ActiveSource = supports
+			regs[i].Fork.StoredSource = supports
 		}
 	}
 	r, err := agent.NewRegistry(regs...)
@@ -193,10 +188,7 @@ func TestOpenAgentForkSourceClonesTranscriptTodosAndChildren(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
-	reg := registryWithPlugin(t, provider, forkCapabilityPlugin{
-		Provider:     testRegistry.Plugin(provider),
-		supportsFork: true,
-	})
+	reg := registryWithForkSupport(t, map[leapmuxv1.AgentProvider]bool{provider: true})
 	svc, dispatcher, _ := setupTestService(t, withRegistry(reg))
 	t.Cleanup(func() { drainAllInFlight(svc) })
 
@@ -662,11 +654,9 @@ func TestAgentSupportsForkStaticAndDynamicCapability(t *testing.T) {
 
 func TestRestoreAgentCreationForFork(t *testing.T) {
 	t.Parallel()
-	for _, confirmed := range []bool{false, true} {
-		name := "before session confirmation preserves fork intent"
-		if confirmed {
-			name = "after session confirmation switches to resume"
-		}
+	for _, name := range []string{"before session confirmation preserves fork intent", "after session confirmation switches to resume", "changed source refuses recovery"} {
+		confirmed := name == "after session confirmation switches to resume"
+		changed := name == "changed source refuses recovery"
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
@@ -681,6 +671,7 @@ func TestRestoreAgentCreationForFork(t *testing.T) {
 
 			targetDir := t.TempDir()
 			sourceDir := t.TempDir()
+			seedTranscriptSource(t, svc, "orig-agent", sourceDir, "source-session-id", leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN, false)
 			tabID := "restored-fork-agent"
 			require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 				ID:                tabID,
@@ -704,6 +695,9 @@ func TestRestoreAgentCreationForFork(t *testing.T) {
 				Session:      agent.ForkSession("source-session-id", sourceDir),
 				Options:      OptionMap{},
 				DefaultedIDs: map[string]bool{},
+			}
+			if changed {
+				require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: "orig-agent", AgentSessionID: "replacement"}))
 			}
 			runtimeBytes, err := json.Marshal(savedRuntime)
 			require.NoError(t, err)
@@ -753,6 +747,14 @@ func TestRestoreAgentCreationForFork(t *testing.T) {
 			svc.restoreAgentCreation(op, writer)
 			require.Empty(t, writer.errors, "unexpected restore errors: %+v", writer.errors)
 
+			if changed {
+				svc.AgentStartup.WaitForInFlight()
+				latest, err := svc.Queries.GetAgentByID(ctx, tabID)
+				require.NoError(t, err)
+				assert.Contains(t, latest.StartupError, "source conversation changed")
+				assert.Empty(t, capturedCh)
+				return
+			}
 			select {
 			case opts := <-capturedCh:
 				assert.Equal(t, agent.PermissionPresetBypass, opts.RequiredPermissionPreset.GetKind())
@@ -886,10 +888,7 @@ func TestOpenAgentForkSourceReadsSnapshotUnderTranscriptMutex(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
-			reg := registryWithPlugin(t, provider, forkCapabilityPlugin{
-				Provider:     testRegistry.Plugin(provider),
-				supportsFork: true,
-			})
+			reg := registryWithForkSupport(t, map[leapmuxv1.AgentProvider]bool{provider: true})
 			svc, dispatcher, _ := setupTestService(t, withRegistry(reg))
 			t.Cleanup(func() { drainAllInFlight(svc) })
 
@@ -1237,4 +1236,202 @@ func TestListAgents_SpawnedByAgentIds(t *testing.T) {
 		assert.Empty(t, resp.GetAgents())
 		assert.Empty(t, resp.GetVerdicts())
 	})
+}
+
+func TestForkDestinationRefusedBeforePublication(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	t.Cleanup(func() { drainAllInFlight(svc) })
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES
+	seedTranscriptSource(t, svc, "source", t.TempDir(), "session", provider, false)
+	caller := channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant())
+	w := openAgentAs(t, dispatcher, caller, &leapmuxv1.OpenAgentRequest{
+		WorkingDir: t.TempDir(), AgentProvider: provider,
+		SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "source"}},
+	})
+	require.Len(t, w.errors, 1)
+	assert.Contains(t, w.errors[0].message, "source directory")
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_TAB_CREATION_REFUSED, w.errors[0].reason)
+}
+
+func TestNativeForkHoldsSourceInputUntilConfirmation(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	t.Cleanup(func() { drainAllInFlight(svc) })
+	ctx := t.Context()
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
+	dir := t.TempDir()
+	seedTranscriptSource(t, svc, "source", dir, "session", provider, false)
+	svc.Agents.PutAgentForTest("source", agenttest.IdleAgent{})
+	started, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		close(started)
+		<-release
+		return nil, nil
+	}
+	caller := channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant())
+	response := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, caller, &leapmuxv1.OpenAgentRequest{
+		WorkingDir: dir, AgentProvider: provider,
+		SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "source"}},
+	}))
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the native fork did not start")
+	}
+	_, err := svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{AgentID: "source", ID: "after", Text: "after the fork", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
+	require.NoError(t, err)
+	require.NoError(t, svc.InputQueue.WaitForRetiredDispatch(ctx, "source"))
+	snapshot, err := svc.InputQueue.Snapshot(ctx, "source")
+	require.NoError(t, err)
+	require.Len(t, snapshot.Items, 1)
+	require.False(t, snapshot.Paused)
+	unblock()
+	svc.AgentStartup.WaitForInFlight()
+	require.NoError(t, svc.InputQueue.WaitForRetiredDispatch(ctx, "source"))
+	snapshot, err = svc.InputQueue.Snapshot(ctx, "source")
+	require.NoError(t, err)
+	require.Empty(t, snapshot.Items)
+	forked, err := svc.Queries.HasUserMessages(ctx, response.Agent.Id)
+	require.NoError(t, err)
+	assert.False(t, forked)
+}
+
+func TestForkRequiresStoredTurnEndForFreshSession(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	t.Cleanup(func() { drainAllInFlight(svc) })
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE
+	seedTranscriptSource(t, svc, "fresh", t.TempDir(), "native", provider, false)
+	sink := newTestRootOutputSink(t, svc.Output, "fresh", provider)
+	sink.UpdateSessionID("native")
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, agent.MessageContent{Original: []byte(`{"content":"start"}`), AgentSessionID: "native"}, agent.SpanInfo{}))
+	info := listAgentInfo(t, dispatcher, "fresh")
+	require.True(t, info.ForkCapabilities.RequiresCompletedTurn)
+	assert.False(t, info.SupportsFork)
+	require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"type":"turn.completed"}`), AgentSessionID: "native", Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
+	assert.True(t, listAgentInfo(t, dispatcher, "fresh").SupportsFork)
+}
+
+func TestForkRefusesSupersededNativeSource(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	t.Cleanup(func() { drainAllInFlight(svc) })
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
+	dir := t.TempDir()
+	seedTranscriptSource(t, svc, "previous", dir, "native", provider, true)
+	seedTranscriptSource(t, svc, "current", dir, "native", provider, false)
+	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		return nil, nil
+	}
+	caller := channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant())
+	for range 2 {
+		w := openAgentAs(t, dispatcher, caller, &leapmuxv1.OpenAgentRequest{WorkingDir: dir, AgentProvider: provider, SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "previous"}}})
+		if assert.Len(t, w.errors, 1) {
+			assert.Contains(t, w.errors[0].message, "newer tab")
+		}
+		_, err := svc.Queries.CloseAgent(t.Context(), "current")
+		require.NoError(t, err)
+	}
+}
+
+func TestForkColdStartBeforeNativeConfirmation(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	t.Cleanup(func() { drainAllInFlight(svc) })
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
+	dir := t.TempDir()
+	seedTranscriptSource(t, svc, "source", dir, "native", provider, true)
+	var launches []agent.SessionInit
+	svc.startAgentFn = func(_ context.Context, o agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+		launches = append(launches, o.Session)
+		return nil, nil
+	}
+	caller := channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant())
+	resp := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, caller, &leapmuxv1.OpenAgentRequest{WorkingDir: dir, AgentProvider: provider, SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "source"}}}))
+	svc.AgentStartup.WaitForInFlight()
+	require.NoError(t, svc.ensureAgentRunning(resp.Agent.Id, resumeStoredSession, interactiveStart))
+	require.Len(t, launches, 2)
+	assert.Equal(t, agent.ForkSession("native", dir), launches[1])
+	svc.clearAgentSessionID(resp.Agent.Id)
+	require.NoError(t, svc.ensureAgentRunning(resp.Agent.Id, resumeStoredSession, interactiveStart))
+	assert.Equal(t, agent.FreshSession(), launches[2])
+}
+
+func TestForkRequiresCurrentSessionTurnAfterClear(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	t.Cleanup(func() { drainAllInFlight(svc) })
+	ctx := t.Context()
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{ID: "old", WorkingDir: t.TempDir(), AgentProvider: provider, Resumed: 1}))
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: "old", AgentSessionID: "native"}))
+	assert.True(t, listAgentInfo(t, dispatcher, "old").SupportsFork)
+	svc.clearAgentSessionID("old")
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: "old", AgentSessionID: "new"}))
+	assert.False(t, listAgentInfo(t, dispatcher, "old").SupportsFork)
+	seedTranscriptSource(t, svc, "fresh", t.TempDir(), "current", provider, false)
+	kind := leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END
+	for _, record := range []struct {
+		id, session string
+		retained    bool
+	}{{"stale", "previous", false}, {"late", "current", true}} {
+		_, err := svc.Queries.CreateMessage(ctx, db.CreateMessageParams{ID: record.id, AgentID: "fresh", AgentSessionID: record.session, LandmarkKind: &kind, ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE, SupplementalContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE, Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, Content: []byte("{}"), CreatedAt: sqltime.NewSQLiteTime(time.Now()), TranscriptOnly: record.retained})
+		require.NoError(t, err)
+		assert.False(t, listAgentInfo(t, dispatcher, "fresh").SupportsFork)
+	}
+}
+
+func TestForkReservesClosedSessionUntilLastReader(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	t.Cleanup(func() { drainAllInFlight(svc) })
+	ctx := t.Context()
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
+	dir := t.TempDir()
+	seedTranscriptSource(t, svc, "closed", dir, "native", provider, true)
+	source, err := svc.getAgentByID(ctx, "closed")
+	require.NoError(t, err)
+	require.NoError(t, svc.Queries.UpdateAgentSessionHandle(ctx, db.UpdateAgentSessionHandleParams{ID: source.ID, ResumeHandle: "stored-file"}))
+	source, err = svc.getAgentByID(ctx, source.ID)
+	require.NoError(t, err)
+	params := db.CreateAgentParams{ID: "resumed", WorkingDir: dir, AgentProvider: provider, Resumed: 1}
+	hold := func() func() {
+		release, err := svc.InputQueue.HoldForkSource(ctx, source.ID)
+		require.NoError(t, err)
+		done, err := svc.holdNativeFork(ctx, source, release)
+		require.NoError(t, err)
+		t.Cleanup(done)
+		return done
+	}
+	first, second := hold(), hold()
+	first()
+	first()
+	for _, identity := range []string{"native", "stored-file"} {
+		require.ErrorIs(t, svc.createAgentRecordWithTranscript(ctx, params, identity), errNativeSessionAlreadyOpen)
+	}
+	second()
+	require.NoError(t, svc.createAgentRecordWithTranscript(ctx, params, "native"))
+}
+
+func TestForkRejectsChangedSourceOnRecovery(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	t.Cleanup(func() { drainAllInFlight(svc) })
+	ctx := t.Context()
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
+	seedTranscriptSource(t, svc, "closed", t.TempDir(), "native", provider, true)
+	source, err := svc.getAgentByID(ctx, "closed")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		handle string
+		seq    int64
+	}{{"other", source.MessageSeqHwm}, {"native", source.MessageSeqHwm + 1}} {
+		session, release, err := svc.holdStoredFork(ctx, source.ID, tc.handle, tc.seq)
+		require.ErrorContains(t, err, "source conversation changed")
+		assert.Nil(t, release)
+		assert.False(t, session.IsFork())
+	}
 }

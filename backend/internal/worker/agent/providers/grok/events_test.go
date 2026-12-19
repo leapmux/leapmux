@@ -201,3 +201,15 @@ func TestGrokUnknownNotificationPersists(t *testing.T) {
 		return &sink.Sink
 	})
 }
+
+func TestGrokClientUpdatesStayOutOfChat(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+	for _, method := range []string{"_x.ai/settings/update", "_x.ai/announcements/update"} {
+		for _, gen := range []int{1797693829, 1797693844} {
+			a.HandleOutput(frame(t, map[string]any{"method": method, "params": map[string]any{"gen": gen}}))
+		}
+		assert.False(t, a.handleExtraMethod(parsedLine(t, frame(t, map[string]any{"method": method, "id": 42}))))
+	}
+	assert.Empty(t, sink.Messages())
+}

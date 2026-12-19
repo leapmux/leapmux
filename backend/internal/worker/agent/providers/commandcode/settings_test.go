@@ -222,3 +222,15 @@ func TestConfirmLaunchEffortKeepsTheHostStateWhenTheHostRefuses(t *testing.T) {
 }
 
 func ptr[T any](value T) *T { return &value }
+
+func TestCommandCodeRejectsSourceBeforeEffortChange(t *testing.T) {
+	t.Parallel()
+	var calls []string
+	a := agentWithPeer(t, func(method string, _ json.RawMessage) agenttest.RPCReply {
+		calls = append(calls, method)
+		return agenttest.RPCReply{Result: json.RawMessage(`{"protocolVersion":1,"session":{"id":"native-session","model":"native-model","effort":"high","permissionMode":"default"}}`)}
+	})
+	err := a.initializeSession(agent.Options{Session: agent.ForkSession("native-session", ""), Options: optionmap.Map{agent.OptionIDEffort: "low"}})
+	require.Equal(t, []string{methodInitialize}, calls)
+	require.ErrorContains(t, err, "source session")
+}

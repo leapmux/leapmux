@@ -2091,6 +2091,7 @@ describe('clearOfflineAgentState', () => {
       expect(s.chatStore.getToolProgress('a1', TOOL_B)).toBeUndefined()
       expect(s.agentSessionStore.getProgress('a1').thinkingTokens).toBeUndefined()
       expect(s.agentSessionStore.getProgress('a1').output).toBeUndefined()
+      expect(s.agentSessionStore.getProgress('a1').revision).toBe(0)
       // The disconnected worker cannot report a settle. Remove the stored activity level.
       // The view then removes its spinner and unavailable Interrupt control.
 

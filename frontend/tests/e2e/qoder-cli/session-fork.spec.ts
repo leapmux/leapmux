@@ -1,6 +1,6 @@
-import { expectUnsupportedFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
 import { qoderTest } from '../qoder-fixtures'
 
-qoderTest('reports supportsFork false and refuses native session forking', async ({ native }) => {
-  await expectUnsupportedFork(native)
-})
+for (const { title, run } of forkTests('qoder-cli')) {
+  qoderTest(title, async ({ native }) => run(native))
+}

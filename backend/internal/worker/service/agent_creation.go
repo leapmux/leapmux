@@ -19,9 +19,73 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
 	"google.golang.org/protobuf/proto"
 )
+
+type nativeSessionKey struct {
+	provider leapmuxv1.AgentProvider
+	handle   string
+}
+
+// A closed source can be opened in another tab. Exclude resumes while a
+// fork reads either the native ID or the file handle. The resume checks
+// this reservation inside its transaction, before claiming the handle.
+func (svc *Service) holdNativeFork(ctx context.Context, source db.Agent, releaseInput func()) (func(), error) {
+	key := nativeSessionKey{source.AgentProvider, storedResumeHandle(source)}
+	id := nativeSessionKey{source.AgentProvider, storedSessionID(source)}
+	keys := []nativeSessionKey{key}
+	if id != key && id.handle != "" {
+		keys = append(keys, id)
+	}
+	svc.nativeForkMu.Lock()
+	if svc.nativeForkReaders == nil {
+		svc.nativeForkReaders = make(map[nativeSessionKey]int)
+	}
+	for _, k := range keys {
+		svc.nativeForkReaders[k]++
+	}
+	svc.nativeForkMu.Unlock()
+	release := sync.OnceFunc(func() {
+		svc.nativeForkMu.Lock()
+		for _, k := range keys {
+			if svc.nativeForkReaders[k] <= 1 {
+				delete(svc.nativeForkReaders, k)
+			} else {
+				svc.nativeForkReaders[k]--
+			}
+		}
+		svc.nativeForkMu.Unlock()
+		releaseInput()
+	})
+	newer, err := svc.Queries.HasNewerSessionOwner(ctx, db.HasNewerSessionOwnerParams{SourceID: source.ID, Handle: key.handle})
+	if err != nil || newer {
+		release()
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("a newer tab owns this conversation. Fork from the newer tab")
+	}
+	return release, nil
+}
+
+func (svc *Service) holdStoredFork(ctx context.Context, id, handle string, seq int64) (agent.SessionInit, func(), error) {
+	release, err := svc.InputQueue.HoldForkSource(ctx, id)
+	if err != nil {
+		return agent.SessionInit{}, nil, err
+	}
+	source, err := svc.getAgentByID(ctx, id)
+	if err != nil || source.MessageSeqHwm != seq || storedResumeHandle(source) != handle || svc.isAgentBusyForFork(&source) {
+		release()
+		if err != nil {
+			return agent.SessionInit{}, nil, err
+		}
+		return agent.SessionInit{}, nil, errors.New("the source conversation changed before the native fork. Create a new fork")
+	}
+	release, err = svc.holdNativeFork(ctx, source, release)
+	return agent.ForkSession(handle, source.WorkingDir), release, err
+}
 
 type preparedForkSource struct {
 	source     db.Agent
@@ -38,6 +102,7 @@ func (svc *Service) prepareForkSource(
 	ctx context.Context,
 	sourceAgentID string,
 	agentProvider leapmuxv1.AgentProvider,
+	plan gitModePlan,
 	sender channel.ResponseWriter,
 ) (*preparedForkSource, bool) {
 	mutation := svc.Output.transcriptMutationMutex(sourceAgentID)
@@ -60,10 +125,6 @@ func (svc *Service) prepareForkSource(
 		sendInternalError(sender, "failed to read fork source agent")
 		return nil, false
 	}
-	if src.ParentAgentID.Valid {
-		sendCreationRefused(sender, "cannot fork a virtual child subagent transcript")
-		return nil, false
-	}
 	if src.AgentProvider != agentProvider {
 		sendInvalidArgument(sender, fmt.Sprintf("fork provider %s does not match source agent provider %s",
 			agentlabels.CLIAlias(agentProvider), agentlabels.CLIAlias(src.AgentProvider)))
@@ -74,13 +135,14 @@ func (svc *Service) prepareForkSource(
 		return nil, false
 	}
 	sourceSessionID := storedResumeHandle(src)
-	if sourceSessionID == "" {
-		sendCreationRefused(sender, fmt.Sprintf("agent %s has no native session to fork yet", src.ID))
+	capabilities := svc.forkCapabilities(&src, svc.sessionTurnEnds(ctx, []db.Agent{src}))
+	if capabilities.UnavailableReason != "" {
+		sendCreationRefused(sender, capabilities.UnavailableReason)
 		return nil, false
 	}
-	if !svc.providerSupportsFork(src.ID, agentProvider) {
-		sendCreationRefused(sender, fmt.Sprintf("provider %s does not support native conversation-history forking",
-			agentlabels.CLIAlias(agentProvider)))
+	if plan.Mode == gitModeCreateWorktree && !capabilities.NewWorktree ||
+		plan.Mode != gitModeCreateWorktree && !capabilities.DifferentDirectory && !pathutil.SamePath(src.WorkingDir, plan.PlannedWorkingDir) {
+		sendCreationRefused(sender, "This provider can copy conversation history only in the source directory. Copy settings only to change directories.")
 		return nil, false
 	}
 	ok = true
@@ -398,14 +460,40 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	// its SQLite transaction to preserve the transcriptMutationMutex -> SQLite
 	// lock order) so no live message, session update, or child write lands
 	// mid-clone and both runtime and SQLite derive from the same locked snapshot.
+	var releaseSource func()
+	defer func() {
+		if releaseSource != nil {
+			releaseSource()
+		}
+	}()
 	var forkPrep *preparedForkSource
 	if forkSourceAgentID != "" {
+		var holdErr error
+		releaseSource, holdErr = svc.InputQueue.HoldForkSource(ctx, forkSourceAgentID)
+		if holdErr != nil {
+			switch {
+			case errors.Is(holdErr, inputqueue.ErrNotFound):
+				sendNotFoundError(sender, "source agent not found")
+			case errors.Is(holdErr, inputqueue.ErrInvalidInput):
+				sendInvalidArgument(sender, holdErr.Error())
+			case errors.Is(holdErr, inputqueue.ErrConflict):
+				sendCreationRefused(sender, fmt.Sprintf("agent %s is busy. Wait for the current turn to finish before forking", forkSourceAgentID))
+			default:
+				sendInternalError(sender, holdErr.Error())
+			}
+			return
+		}
 		var ok bool
-		forkPrep, ok = svc.prepareForkSource(ctx, forkSourceAgentID, agentProvider, sender)
+		forkPrep, ok = svc.prepareForkSource(ctx, forkSourceAgentID, agentProvider, plan, sender)
 		if !ok {
 			return
 		}
 		defer forkPrep.unlock()
+		releaseSource, holdErr = svc.holdNativeFork(ctx, forkPrep.source, releaseSource)
+		if holdErr != nil {
+			sendCreationRefused(sender, holdErr.Error())
+			return
+		}
 	}
 
 	var sessionInit agent.SessionInit
@@ -420,6 +508,10 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		Session:      sessionInit,
 		Options:      options,
 		DefaultedIDs: launch.DefaultedIDs,
+	}
+
+	if forkPrep != nil {
+		runtime.SourceSequence = forkPrep.source.MessageSeqHwm
 	}
 
 	if err := op.persist(runtime, func(ctx context.Context, q *db.Queries, tx *sql.Tx) error {
@@ -495,16 +587,20 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	}
 
 	releaseWorktree()
+	runtime.releaseSource = releaseSource
+	releaseSource = nil
 	svc.finishAgentCreation(op, sender, dbAgent, runtime, startupCtx, startupHandle)
 }
 
 // agentCreationRuntime contains resolved launch intent while publication is pending.
 type agentCreationRuntime struct {
-	Startup      creationStartupIntent
-	Directories  agentDirectorySelection `json:",omitzero"`
-	Session      agent.SessionInit
-	Options      OptionMap
-	DefaultedIDs map[string]bool
+	SourceSequence int64 `json:",omitempty"`
+	releaseSource  func()
+	Startup        creationStartupIntent
+	Directories    agentDirectorySelection `json:",omitzero"`
+	Session        agent.SessionInit
+	Options        OptionMap
+	DefaultedIDs   map[string]bool
 }
 
 func (svc *Service) handleOpenAgent(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenAgentRequest, sender channel.ResponseWriter) {
@@ -569,6 +665,9 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 	handedOff := false
 	defer func() {
 		if !handedOff {
+			if runtime.releaseSource != nil {
+				runtime.releaseSource()
+			}
 			svc.agentCleanups.retire(row.ID)
 
 		}

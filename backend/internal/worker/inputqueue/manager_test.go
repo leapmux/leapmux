@@ -578,10 +578,7 @@ func (o *recordingObserver) InputAccepted(message AcceptedTranscript) {
 func TestManagerDispatchesOneTurnAtATime(t *testing.T) {
 	t.Parallel()
 
-	_, store := newStoreFixture(t)
-	dispatcher := &recordingDispatcher{}
-	manager := NewManager(store, dispatcher, &recordingObserver{})
-	t.Cleanup(manager.StopAndWait)
+	_, dispatcher, manager := newRecordingManager(t)
 	ctx := context.Background()
 	for _, inputID := range []string{"one", "two"} {
 		_, err := manager.Enqueue(ctx, NewItem{ID: inputID, AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: inputID})
@@ -602,10 +599,7 @@ func TestManagerDispatchesOneTurnAtATime(t *testing.T) {
 func TestManagerEnqueueReportingAddedReportsOnlyTheCallThatAddsTheItem(t *testing.T) {
 	t.Parallel()
 
-	_, store := newStoreFixture(t)
-	dispatcher := &recordingDispatcher{}
-	manager := NewManager(store, dispatcher, &recordingObserver{})
-	t.Cleanup(manager.StopAndWait)
+	_, dispatcher, manager := newRecordingManager(t)
 	ctx := context.Background()
 	// The running turn keeps the item in the queue until the test ends it.
 	_, err := manager.TurnStarted(ctx, "agent-1", false)
@@ -731,10 +725,7 @@ func TestManagerEnqueueReportingAddedReportsOneAddAcrossConcurrentCalls(t *testi
 func TestManagerWaitsForExternallyStartedChildTurn(t *testing.T) {
 	t.Parallel()
 
-	_, store := newStoreFixture(t)
-	dispatcher := &recordingDispatcher{}
-	manager := NewManager(store, dispatcher, &recordingObserver{})
-	t.Cleanup(manager.StopAndWait)
+	_, dispatcher, manager := newRecordingManager(t)
 	ctx := context.Background()
 	_, err := manager.TurnStarted(ctx, "agent-1", false)
 	require.NoError(t, err)
@@ -749,10 +740,7 @@ func TestManagerWaitsForExternallyStartedChildTurn(t *testing.T) {
 func TestManagerWaitsForActiveTurnBeforeCompactOperation(t *testing.T) {
 	t.Parallel()
 
-	_, store := newStoreFixture(t)
-	dispatcher := &recordingDispatcher{}
-	manager := NewManager(store, dispatcher, &recordingObserver{})
-	t.Cleanup(manager.StopAndWait)
+	_, dispatcher, manager := newRecordingManager(t)
 	ctx := context.Background()
 	_, err := manager.Enqueue(ctx, NewItem{ID: "message", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "message"})
 	require.NoError(t, err)
@@ -989,10 +977,7 @@ func TestManagerPreemptInterruptsAndDrainsOnTurnEnd(t *testing.T) {
 func TestManagerPreemptRefusesWithoutCapability(t *testing.T) {
 	t.Parallel()
 
-	_, store := newStoreFixture(t)
-	dispatcher := &recordingDispatcher{}
-	manager := NewManager(store, dispatcher, &recordingObserver{})
-	t.Cleanup(manager.StopAndWait)
+	_, dispatcher, manager := newRecordingManager(t)
 	_, err := manager.Preempt(context.Background(), "agent-1", "one")
 	assert.ErrorIs(t, err, ErrPreemptionUnsupported)
 	assert.Empty(t, dispatcher.interrupts())
@@ -1769,10 +1754,7 @@ func TestManagerRepeatedTurnEndRestartsADrainAStoreErrorStopped(t *testing.T) {
 	// unpaused and no turn in flight. Nothing schedules another drain, so the
 	// only event left is the provider's turn flag -- which repeats a state the
 	// queue already holds, and therefore moves no revision.
-	_, store := newStoreFixture(t)
-	dispatcher := &recordingDispatcher{}
-	manager := NewManager(store, dispatcher, &recordingObserver{})
-	t.Cleanup(manager.StopAndWait)
+	store, dispatcher, manager := newRecordingManager(t)
 	ctx := context.Background()
 
 	// Enqueue through the STORE, which writes the item and schedules nothing.
@@ -3670,3 +3652,88 @@ func (d *prepareOrderDispatcher) Dispatch(item DispatchItem) (DispatchResult, er
 }
 
 func approveRecoveredQueue(context.Context, string) (bool, error) { return true, nil }
+
+func TestOverlappingForkReadersReleaseSourceInputOnce(t *testing.T) {
+	t.Parallel()
+	_, dispatcher, manager := newRecordingManager(t)
+	ctx, cancel := context.WithTimeout(t.Context(), eventuallyWait)
+	defer cancel()
+	const id = "agent-1"
+	first, err := manager.HoldForkSource(ctx, id)
+	require.NoError(t, err)
+	second, err := manager.HoldForkSource(ctx, id)
+	require.NoError(t, err)
+	waiting, err := manager.Enqueue(ctx, NewItem{ID: "after-fork", AgentID: id, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "Continue here."})
+	require.NoError(t, err)
+
+	assert.False(t, waiting.Items[0].DispatchesNow)
+	current, err := manager.Snapshot(ctx, id)
+	require.NoError(t, err)
+	assert.False(t, current.Items[0].DispatchesNow)
+	var releases sync.WaitGroup
+	for range 2 {
+		releases.Go(first)
+	}
+	releases.Wait()
+	require.NoError(t, manager.WaitForRetiredDispatch(ctx, id))
+	assert.Empty(t, dispatcher.dispatches(), "the second fork still reads the original session")
+	second()
+	require.NoError(t, manager.WaitForRetiredDispatch(ctx, id))
+	assert.Equal(t, []string{"after-fork"}, dispatcher.dispatches())
+	_, err = manager.HoldForkSource(ctx, id)
+	require.ErrorIs(t, err, ErrConflict, "the dispatched input now owns the active turn")
+}
+
+func TestForkSourceRejectsDirectDispatch(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, store := newStoreFixture(t)
+	dispatcher := &recordingDispatcher{steering: true, preemption: true}
+	m := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(m.StopAndWait)
+	const id = "agent-1"
+	_, err := store.Enqueue(ctx, NewItem{ID: "one", AgentID: id, Text: "test", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
+	require.NoError(t, err)
+	_, _, err = store.PrepareDispatch(ctx, id, false)
+	require.NoError(t, err)
+	_, err = store.FailDispatch(ctx, id, "one", assert.AnError, false)
+	require.NoError(t, err)
+	release, err := m.HoldForkSource(ctx, id)
+	require.NoError(t, err)
+	defer release()
+	if restart, err := m.BeginPlannedRestart(ctx, id); err == nil {
+		require.NoError(t, restart.Finish(ctx, false, true))
+		assert.Fail(t, "restart took a fork source")
+	} else {
+		assert.ErrorIs(t, err, ErrConflict)
+	}
+	_, err = m.Retry(ctx, id, "one", false)
+	assert.ErrorIs(t, err, ErrConflict)
+	assert.Empty(t, dispatcher.dispatches())
+	insertBackgroundTaskRow(t, database, id, "shell", 1, leapmuxv1.BackgroundTaskKind_BACKGROUND_TASK_KIND_SHELL, bgtask.RoleTaskOutcome, "", "", bgtask.StatusRunning)
+	_, err = m.Steer(ctx, id, "one")
+	assert.ErrorIs(t, err, ErrConflict)
+	_, err = m.Preempt(ctx, id, "one")
+	assert.ErrorIs(t, err, ErrConflict)
+}
+func TestForkSourceMustExist(t *testing.T) {
+	t.Parallel()
+	_, store := newStoreFixture(t)
+	m := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
+	t.Cleanup(m.StopAndWait)
+	release, err := m.HoldForkSource(t.Context(), "missing")
+	if release != nil {
+		release()
+	}
+	assert.ErrorIs(t, err, ErrNotFound)
+	assert.NotContains(t, m.coordinators, "missing")
+}
+
+func newRecordingManager(t *testing.T) (*Store, *recordingDispatcher, *Manager) {
+	t.Helper()
+	_, store := newStoreFixture(t)
+	dispatcher := &recordingDispatcher{}
+	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
+	return store, dispatcher, manager
+}

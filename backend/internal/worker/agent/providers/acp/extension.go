@@ -15,6 +15,13 @@ import (
 // provider block that read two fields under one lock thus stays one atomic
 // read.
 
+// PromptOutcome captures the owned response and any concurrent stop.
+type PromptOutcome struct {
+	Err        error
+	Stopped    bool
+	StopReason string
+}
+
 // PromptEnding describes the native end frame and any failure note that the provider already wrote.
 type PromptEnding struct {
 	NoteWritten bool
@@ -332,10 +339,9 @@ type Hooks struct {
 	// No turn or state mutex is held.
 	PromptPrepared func()
 	// PromptEnded observes a current-session prompt before the base stores its end.
-	// err is nil for a successful response. stopped also includes a stopped process.
-	// The result can suppress a failure note or supply the agent's native failure frame.
+	// The result can suppress a failure note or supply a native failure frame.
 	// A stop ignores that frame and writes no failure note.
-	PromptEnded func(err error, stopped bool) PromptEnding
+	PromptEnded func(PromptOutcome) PromptEnding
 	// BackgroundTasksEnded runs when the last open registry row of the agent
 	// closes: no subagent, background command or workflow run of the agent
 	// runs any more. It runs inside the publication of that row, under base

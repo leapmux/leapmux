@@ -45,7 +45,9 @@ func (a *Agent) discardFailedCodexAttempt(threadID string, match func(string, ag
 	}
 	if !mainThread {
 		// A discarded attempt releases its share of the unresolved child's memory limit.
-		a.codexChildStateLocked(threadID).pendingGenerationBytes = remainingBytes
+		if child := a.codexChildStateLocked(threadID); child.pendingGenerationBytes != 0 {
+			child.pendingGenerationBytes = remainingBytes
+		}
 	}
 	a.Mu.Unlock()
 	if sink, routed := a.codexReadyThreadSink(threadID); routed {
@@ -84,13 +86,12 @@ func (a *Agent) bufferCodexModelText(
 			return
 		}
 		a.replayPendingCodexChildEvents(threadID, route)
-		a.clearPendingCodexChildGenerationBytes(threadID)
 		sink = route.childSink
 	}
-	if reportProgress {
-		sink.ReportProgress(agent.ModelTextProgress(scopeID, text))
-	}
-	buffer.AppendForNativeTurn(scopeID, kind, text, join, providerkit.NativeTurnRef{SessionID: threadID, TurnID: turnID})
+	fragment := buffer.AppendForNativeTurn(scopeID, kind, text, join, providerkit.NativeTurnRef{SessionID: threadID, TurnID: turnID})
+	update := agent.VisibleModelProgress(scopeID, fragment, kind)
+	update.PreviewOnly = !reportProgress
+	sink.ReportProgress(update)
 }
 
 func (a *Agent) reportCodexModelProgress(scopeID, threadID, text string) {
@@ -181,14 +182,6 @@ func (a *Agent) appendPendingCodexChildGeneration(
 	buffer := &state.generationBuffer
 	a.Mu.Unlock()
 	buffer.Append(scopeID, kind, text, join)
-}
-
-func (a *Agent) clearPendingCodexChildGenerationBytes(threadID string) {
-	a.Mu.Lock()
-	if state := a.collabChildren[threadID]; state != nil {
-		state.pendingGenerationBytes = 0
-	}
-	a.Mu.Unlock()
 }
 
 // childSinkForItem resolves the child services that own a tool item. Output
@@ -303,6 +296,13 @@ func (a *Agent) observeReasoningText(itemID, kind, threadID, text string, summar
 
 	if resetRetained {
 		a.discardCodexModelText(itemID, threadID)
+		// The summary replaces the raw preview. Retain the count of the
+		// stream that arrived first and continue to count only that stream.
+		if sink, ok := a.codexReadyThreadSink(threadID); ok {
+			reset := agent.ResetModelScopeProgress(itemID)
+			reset.PreviewOnly = true
+			sink.ReportProgress(reset)
+		}
 	}
 	if retainText {
 		a.bufferCodexModelText(itemID, threadID, "", text, agent.AssembledMessageKindReasoning, join, countKind == kind)

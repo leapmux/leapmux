@@ -1,9 +1,14 @@
+import type { NativeContextFixtures } from '../helpers/nativeScenario'
+import type { ProviderWorkingDir } from '../helpers/providerWorkingDir'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { writeMcpFormServer } from '../helpers/mcpFormServer'
+import { waitForMcpToolListed } from '../helpers/mcpServerReceipt'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { currentNativeAgent } from '../helpers/nativeScenario'
+import { currentNativeAgent, nativeModelToolNames } from '../helpers/nativeScenario'
 import { exerciseNativeWorkspaceTrustLimit, instructionFileConfiguration } from '../helpers/nativeWorkspaceTrustLimit'
+import { mcpToolCall } from '../helpers/providerToolCalls'
 import { newProviderWorkingDir } from '../helpers/providerWorkingDir'
 import { answerControl, assistantBubbles, expectNoControlBanner, openWorkspace, waitForControlBanner } from '../helpers/ui'
 import { openProviderAgent } from '../helpers/workspace'
@@ -16,11 +21,22 @@ const FIRST_TURN_ANSWER = 'The first turn ran without the project hooks.'
 /** The answer of the one turn after the decision. */
 const TRUST_TURN_ANSWER = 'The hook trust decision reached this turn.'
 
-/** Write a project whose UserPromptSubmit hook appends to a marker file, and return the path of the marker. */
-function writeHookProject(workingDir: string): string {
-  const marker = join(workingDir, 'hook-marker.txt')
+function writeProject(workingDir: string, config: Record<string, unknown>) {
   mkdirSync(join(workingDir, '.zcode'), { recursive: true })
-  writeFileSync(join(workingDir, '.zcode', 'config.json'), JSON.stringify({
+  writeFileSync(join(workingDir, '.zcode', 'config.json'), JSON.stringify(config))
+}
+
+async function openTrustProject(fixtures: NativeContextFixtures, workingDir: ProviderWorkingDir) {
+  await openProviderAgent(fixtures.leapmuxServer, fixtures.workspaceId, ZCODE_AGENT, { workingDir })
+  await openWorkspace(fixtures.page, fixtures.workspaceId)
+  return nativeContext(fixtures)
+}
+
+/** Write a project whose UserPromptSubmit hook appends to a marker file, and return the path of the marker. */
+function writeHookProject(workingDir: string, extra: Record<string, unknown> = {}): string {
+  const marker = join(workingDir, 'hook-marker.txt')
+  writeProject(workingDir, {
+    ...extra,
     hooks: {
       enabled: true,
       events: {
@@ -33,12 +49,12 @@ function writeHookProject(workingDir: string): string {
         ],
       },
     },
-  }))
+  })
   return marker
 }
 
 // Instruction files load without trust. Project hooks and MCP declarations have separate native trust controls.
-// LeapMux exposes hook trust only. Project MCP declaration reviews: https://github.com/leapmux/leapmux/issues/647.
+// Project MCP declaration reviews: https://github.com/leapmux/leapmux/issues/647.
 zcodeTest('starts and reads a private project without a workspace trust request', async ({ authenticatedEmptyWorkspace, page, modelScript, leapmuxServer }) => {
   const context = await nativeContext({
     page,
@@ -60,14 +76,12 @@ for (const decision of ['allow', 'deny'] as const) {
     const { workspaceId } = authenticatedEmptyWorkspace
     const workingDir = newProviderWorkingDir(ZCODE_AGENT, 'zcode-trust-project-')
     const marker = writeHookProject(workingDir)
-    await openProviderAgent(leapmuxServer, workspaceId, ZCODE_AGENT, { workingDir })
-    await openWorkspace(page, workspaceId)
-    const context = await nativeContext({
+    const context = await openTrustProject({
       page,
       modelScript,
       leapmuxServer,
       workspaceId,
-    })
+    }, workingDir)
     const before = await currentNativeAgent(context)
 
     await sendNativeAnswer(context, 'Reply once before the hook trust decision.', FIRST_TURN_ANSWER)
@@ -92,6 +106,68 @@ for (const decision of ['allow', 'deny'] as const) {
     // The answered question stays answered.
     await page.reload()
     await expect(assistantBubbles(page).filter({ hasText: TRUST_TURN_ANSWER }).first()).toBeVisible()
+    await expectNoControlBanner(page)
+  })
+}
+
+for (const { decision, withHooks } of [
+  { decision: 'allow', withHooks: false },
+  { decision: 'deny', withHooks: false },
+  { decision: 'allow', withHooks: true },
+] as const) {
+  zcodeTest(`applies ${decision} to a project MCP server ${withHooks ? 'with hooks' : 'without hooks'}`, async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
+    const { workspaceId } = authenticatedEmptyWorkspace
+    const workingDir = newProviderWorkingDir(ZCODE_AGENT, 'zcode-mcp-trust-')
+    const receiptLog = join(workingDir, 'receipt.json')
+    const server = writeMcpFormServer(workingDir, 'project-server.mjs', { receiptLog })
+    const tool = mcpToolCall(ZCODE_AGENT.provider, 'probe', { server: server.name, tool: 'ask', input: {} })
+    const declaration = {
+      type: 'stdio',
+      command: server.command,
+      args: server.args,
+      env: {},
+    }
+    const config = {
+      mcp: {
+        servers: { [server.name]: declaration },
+      },
+    }
+    const marker = withHooks
+      ? writeHookProject(workingDir, config)
+      : undefined
+    if (!withHooks)
+      writeProject(workingDir, config)
+    const context = await openTrustProject({
+      page,
+      modelScript,
+      leapmuxServer,
+      workspaceId,
+    }, workingDir)
+    const original = await currentNativeAgent(context)
+    const first = await sendNativeAnswer(context, 'Check the initial catalog.', 'Initial catalog checked.')
+    expect(nativeModelToolNames(first)).not.toContain(tool.name)
+    const banner = await waitForControlBanner(page)
+    await expect(banner).toContainText(server.name)
+    await expect(banner).toContainText('project-server.mjs')
+    if (marker) {
+      await expect(banner).toContainText('hooks')
+      expect(existsSync(marker)).toBe(false)
+    }
+    else {
+      await expect(banner).not.toContainText('hooks')
+    }
+    expect(existsSync(receiptLog)).toBe(false)
+    await answerControl(page, decision)
+    await expectNoControlBanner(page)
+    if (decision === 'allow')
+      await waitForMcpToolListed(receiptLog, 'ask')
+    const next = await sendNativeAnswer(context, 'Check the updated catalog.', 'Updated catalog checked.')
+    expect((await currentNativeAgent(context)).agentSessionId).toBe(original.agentSessionId)
+    expect(JSON.stringify(next.body)).toContain('Initial catalog checked.')
+    if (marker)
+      expect(existsSync(marker)).toBe(true)
+    expect(nativeModelToolNames(next).includes(tool.name)).toBe(decision === 'allow')
+    expect(existsSync(receiptLog)).toBe(decision === 'allow')
     await expectNoControlBanner(page)
   })
 }

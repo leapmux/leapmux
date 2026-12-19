@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,14 +43,16 @@ type openCodePermissionRule struct {
 }
 
 type openCodeSessionInfo struct {
-	Title    string            `json:"title"`
-	ID       string            `json:"id"`
-	ParentID string            `json:"parentID"`
-	Agent    string            `json:"agent"`
-	Model    *openCodeModelRef `json:"model"`
-	Location openCodeLocation  `json:"location"`
-	Outcome  string            `json:"outcome"`
-	Time     struct {
+	Metadata    map[string]json.RawMessage `json:"metadata,omitempty"`
+	Permissions []openCodePermissionRule   `json:"permissions"`
+	Title       string                     `json:"title"`
+	ID          string                     `json:"id"`
+	ParentID    string                     `json:"parentID"`
+	Agent       string                     `json:"agent"`
+	Model       *openCodeModelRef          `json:"model"`
+	Location    openCodeLocation           `json:"location"`
+	Outcome     string                     `json:"outcome"`
+	Time        struct {
 		Created int64  `json:"created"`
 		Updated int64  `json:"updated"`
 		Busy    *int64 `json:"busy"`
@@ -60,11 +64,12 @@ type openCodeSessionInfo struct {
 }
 
 type openCodeSessionCreate struct {
-	Location    *openCodeLocation        `json:"location,omitempty"`
-	ParentID    string                   `json:"parentID,omitempty"`
-	Agent       string                   `json:"agent,omitempty"`
-	Model       *openCodeModelRef        `json:"model,omitempty"`
-	Permissions []openCodePermissionRule `json:"permissions,omitempty"`
+	Metadata    map[string]json.RawMessage `json:"metadata,omitempty"`
+	Location    *openCodeLocation          `json:"location,omitempty"`
+	ParentID    string                     `json:"parentID,omitempty"`
+	Agent       string                     `json:"agent,omitempty"`
+	Model       *openCodeModelRef          `json:"model,omitempty"`
+	Permissions []openCodePermissionRule   `json:"permissions,omitempty"`
 }
 
 type openCodePromptFile struct {
@@ -133,6 +138,76 @@ func openCodeSessionRoute(id, suffix string) (string, error) {
 		return "", err
 	}
 	return "/api/session/" + id + suffix, nil
+}
+
+const directoryOwnerKey = "leapmux.additionalDirectories"
+
+func directoryMetadata(grants []openCodePermissionRule) map[string]json.RawMessage {
+	if len(grants) == 0 {
+		return nil
+	}
+	paths := make([]string, 0, len(grants))
+	for _, grant := range grants {
+		paths = append(paths, grant.Resource)
+	}
+	data, _ := json.Marshal(paths)
+	return map[string]json.RawMessage{directoryOwnerKey: data}
+}
+
+type directoryGrantPatch struct {
+	Permissions []openCodePermissionRule   `json:"permissions"`
+	Metadata    map[string]json.RawMessage `json:"metadata"`
+}
+
+// OpenCode applies the last matching rule. Keep independent policies after
+// our grants and remove only one previously recorded allow per resource.
+func reconcileDirectoryGrants(info openCodeSessionInfo, grants []openCodePermissionRule) (*directoryGrantPatch, error) {
+	var previous []string
+	if raw, ok := info.Metadata[directoryOwnerKey]; ok {
+		if err := json.Unmarshal(raw, &previous); err != nil {
+			return nil, fmt.Errorf("read OpenCode directory ownership: %w", err)
+		}
+	}
+	if len(previous) == 0 && len(grants) == 0 {
+		return nil, nil
+	}
+	owned := make(map[string]bool, len(previous))
+	for _, path := range previous {
+		owned[path] = true
+	}
+	other := make([]openCodePermissionRule, 0, len(info.Permissions))
+	for _, rule := range info.Permissions {
+		if rule.Action == "external_directory" && rule.Effect == "allow" && owned[rule.Resource] {
+			delete(owned, rule.Resource)
+			continue
+		}
+		other = append(other, rule)
+	}
+	selected := make([]openCodePermissionRule, 0, len(grants))
+	for _, grant := range grants {
+		if !slices.Contains(other, grant) {
+			selected = append(selected, grant)
+		}
+	}
+	metadata := maps.Clone(info.Metadata)
+	if metadata == nil {
+		metadata = make(map[string]json.RawMessage)
+	}
+	delete(metadata, directoryOwnerKey)
+	maps.Copy(metadata, directoryMetadata(selected))
+	rules := append(selected, other...)
+	if slices.Equal(rules, info.Permissions) && slices.Equal(metadata[directoryOwnerKey], info.Metadata[directoryOwnerKey]) {
+		return nil, nil
+	}
+	return &directoryGrantPatch{Permissions: rules, Metadata: metadata}, nil
+}
+
+func (r openCodeRPC) setDirectoryGrants(ctx context.Context, info openCodeSessionInfo, grants []openCodePermissionRule) error {
+	patch, err := reconcileDirectoryGrants(info, grants)
+	if err != nil || patch == nil {
+		return err
+	}
+	return r.sessionCall(ctx, http.MethodPatch, info.ID, "", patch, nil)
 }
 
 func (r openCodeRPC) createSession(ctx context.Context, request openCodeSessionCreate) (openCodeSessionInfo, error) {

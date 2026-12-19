@@ -9,6 +9,7 @@
     "frameKinds",
     "controlTools",
     "controlPayload",
+    "options",
     "modes",
     "stepTypes",
     "stepStatuses",
@@ -42,6 +43,9 @@
       "$ref": "#/$defs/table"
     },
     "controlPayload": {
+      "$ref": "#/$defs/table"
+    },
+    "options": {
       "$ref": "#/$defs/table"
     },
     "modes": {

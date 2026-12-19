@@ -128,3 +128,21 @@ func TestNativeChildRecoveryActiveRevivesFinishedRow(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, bgtask.StatusRunning, item.Status)
 }
+
+func TestRecoverySkipsInstructionsBeforeLookahead(t *testing.T) {
+	t.Parallel()
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"msg_a","type":"assistant"},{"id":"msg_fork_notice_1","type":"synthetic"},{"id":"msg_s","type":"system","metadata":{"notice":"instructions"}},{"id":"msg_end","type":"idle","outcome":"failed"}],"cursor":{}}`))
+	})
+	var seen []string
+	err := rpc.visitMessagesWithNext(t.Context(), "ses_1", func(message openCodeStoredMessage, next *openCodeStoredMessage) error {
+		seen = append(seen, message.ID)
+		if message.ID == "msg_a" {
+			require.NotNil(t, next)
+			assert.Equal(t, "msg_end", next.ID)
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"msg_a", "msg_end"}, seen)
+}

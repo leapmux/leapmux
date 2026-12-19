@@ -9,5 +9,5 @@ import (
 
 func TestAgentDirectories(t *testing.T) {
 	t.Parallel()
-	agenttest.CheckDirectories(t, Registration(), agent.DirectorySupport{})
+	agenttest.CheckDirectories(t, Registration(), agent.DirectorySupport{Fresh: true, Resume: true, Fork: true})
 }

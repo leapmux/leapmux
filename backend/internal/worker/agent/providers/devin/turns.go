@@ -95,12 +95,12 @@ func (a *Agent) handleAgentStopped(line *providerkit.ParsedLine) {
 
 // handlePromptEnded supplies the native end of a prompt that failed
 // (Hooks.PromptEnded). The base writes the error of the reply above it.
-func (a *Agent) handlePromptEnded(err error, stopped bool) acp.PromptEnding {
+func (a *Agent) handlePromptEnded(result acp.PromptOutcome) acp.PromptEnding {
 	a.stateMu.Lock()
 	frame := a.turns.failedStop
 	a.turns.failedStop = nil
 	a.stateMu.Unlock()
-	if err == nil || stopped {
+	if result.Err == nil || result.Stopped {
 		return acp.PromptEnding{}
 	}
 	return acp.PromptEnding{EndFrame: frame}

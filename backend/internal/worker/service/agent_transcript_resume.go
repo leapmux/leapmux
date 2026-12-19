@@ -31,6 +31,9 @@ func (svc *Service) createAgentRecordForForkUsing(ctx context.Context, queries *
 	if err := svc.createAgentRecordUsing(ctx, queries, params); err != nil {
 		return fmt.Errorf("create forked agent: %w", err)
 	}
+	if err := queries.SetPendingFork(ctx, db.SetPendingForkParams{ID: params.ID, PendingForkHandle: storedResumeHandle(source), PendingForkSeq: source.MessageSeqHwm}); err != nil {
+		return err
+	}
 	if source.PlanFilePath != "" || source.PlanTitle != "" {
 		if err := queries.UpdateAgentPlan(ctx, db.UpdateAgentPlanParams{
 			PlanFilePath: source.PlanFilePath,
@@ -73,6 +76,14 @@ func (svc *Service) createAgentRecordWithTranscript(ctx context.Context, params 
 func (svc *Service) createAgentRecordWithTranscriptUsing(ctx context.Context, queries *db.Queries, params db.CreateAgentParams, resumeSessionID string) error {
 	if err := validateAgentRecordProvider(params); err != nil {
 		return err
+	}
+	if resumeSessionID != "" {
+		svc.nativeForkMu.Lock()
+		held := svc.nativeForkReaders[nativeSessionKey{params.AgentProvider, resumeSessionID}] > 0
+		svc.nativeForkMu.Unlock()
+		if held {
+			return fmt.Errorf("%w. Wait for the fork to finish", errNativeSessionAlreadyOpen)
+		}
 	}
 	params.PendingResumeSessionID = resumeSessionID
 	if err := svc.createAgentRecordUsing(ctx, queries, params); err != nil {

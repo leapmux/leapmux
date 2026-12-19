@@ -141,6 +141,11 @@ func runFakeOmp(scenario, recordDir string, args []string) int {
 		_, _ = out.WriteString(frame + "\n")
 		_ = out.Flush()
 	}
+	if i := slices.Index(args, "--extension"); i >= 0 && scenario != "no-directory-confirmation" {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(args[i+1]), "grants.ready"), nil, 0600); err != nil {
+			return 1
+		}
+	}
 	thinking := fakeOmpLaunchThinking(scenario, args)
 	write(frameReady)
 	scanner := bufio.NewScanner(os.Stdin)
@@ -608,4 +613,16 @@ func TestStartForkCleansUpAndRespectsExtraEnv(t *testing.T) {
 		require.Greater(t, len(args), resumeIdx+1)
 		assert.Equal(t, customSessionDir, filepath.Dir(args[resumeIdx+1]))
 	})
+}
+
+func TestStartRefusesUnconfirmedDirectoryGrants(t *testing.T) {
+	installFakeOmp(t, "no-directory-confirmation")
+	opts := ompStartOptions(t)
+	opts.AdditionalDirs = []string{t.TempDir()}
+	started, err := Start(t.Context(), opts, agent.NewProviderServices(&agenttest.Sink{}))
+	if started != nil {
+		started.Stop()
+		_ = started.Wait()
+	}
+	require.ErrorContains(t, err, "directory grants")
 }

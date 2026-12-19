@@ -635,3 +635,18 @@ export const editorPanelWrapper = style({
   flexShrink: 0,
   backgroundColor: 'var(--background)',
 })
+
+export const liveAnswer = style({
+  paddingBlock: 'var(--space-2)',
+  overflowWrap: 'anywhere',
+  whiteSpace: 'pre-wrap',
+  flexShrink: 0,
+})
+
+export const liveReasoning = style([
+  liveAnswer,
+  {
+    color: 'var(--muted-foreground)',
+    fontSize: 'var(--text-7)',
+  },
+])

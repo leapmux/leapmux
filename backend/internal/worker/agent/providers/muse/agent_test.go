@@ -31,6 +31,8 @@ func TestMuseSteerReceiptUsesTheTurnThatReadsTheInput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a, sink := testAgent(t)
+			a.opts.WorkingDir = "/primary"
+			a.opts.AdditionalDirs = []string{"/extra"}
 			const activeTurn = "active-turn"
 			a.startTurn("session", activeTurn)
 			var commandID string
@@ -47,10 +49,12 @@ func TestMuseSteerReceiptUsesTheTurnThatReadsTheInput(t *testing.T) {
 			a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
 				require.Equal(t, methodTurnSteer, method)
 				var params struct {
-					CommandID      string `json:"commandId"`
-					ExpectedTurnID string `json:"expectedTurnId"`
+					CommandID      string          `json:"commandId"`
+					ExpectedTurnID string          `json:"expectedTurnId"`
+					Roots          json.RawMessage `json:"workspaceRoots"`
 				}
 				require.NoError(t, json.Unmarshal(raw, &params))
+				assert.Nil(t, params.Roots, "MSP rejects workspace changes on steer")
 				require.Equal(t, activeTurn, params.ExpectedTurnID)
 				require.NotEmpty(t, params.CommandID)
 				commandID = params.CommandID
@@ -136,14 +140,18 @@ func TestMuseDisposesOfAnUnechoedSteerAtRefusalOrHostExit(t *testing.T) {
 func TestMuseInputReceiptRetainsATurnThatCompletedBeforeTheAcknowledgment(t *testing.T) {
 	t.Parallel()
 	a, sink := testAgent(t)
+	a.opts.WorkingDir = "/workspace"
+	a.opts.AdditionalDirs = []string{"/extra dir", "/second"}
 	const turnID = "native-turn"
 	var commandID string
 	a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
 		assert.Equal(t, methodTurnStart, method)
 		var params struct {
-			CommandID string `json:"commandId"`
+			CommandID string   `json:"commandId"`
+			Roots     []string `json:"workspaceRoots"`
 		}
 		require.NoError(t, json.Unmarshal(raw, &params))
+		assert.Equal(t, []string{"/workspace", "/extra dir", "/second"}, params.Roots)
 		commandID = params.CommandID
 		feed(t, a, methodTurnStarted, map[string]any{"sessionId": "session", "turnId": turnID})
 		turn := turnID

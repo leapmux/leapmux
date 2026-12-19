@@ -16,12 +16,12 @@ func AppendText(builder *strings.Builder, fragment string, join TextJoin) {
 		return
 	}
 	if builder.Len() > 0 && join == JoinParagraph {
-		builder.WriteString(missingParagraphSeparator(builder.String(), fragment))
+		builder.WriteString(MissingParagraphSeparator(builder.String(), fragment))
 	}
 	builder.WriteString(fragment)
 }
 
-func missingParagraphSeparator(previous, next string) string {
+func MissingParagraphSeparator(previous, next string) string {
 	existing := trailingLineBreaks(previous) + leadingLineBreaks(next)
 	if existing >= 2 {
 		return ""

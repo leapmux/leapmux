@@ -25,6 +25,7 @@ var grokLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentP
 // of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Fork:         agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
 		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true},
 		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
 		Plugin:       grokProvider{},

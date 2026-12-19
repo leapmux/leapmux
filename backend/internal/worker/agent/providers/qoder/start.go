@@ -96,7 +96,7 @@ func spawnQoder(ctx context.Context, opts agent.Options, sink agent.ProviderServ
 		return nil, nil, err
 	}
 
-	resumeID := opts.Session.ResumeID()
+	resumeID := opts.Session.SessionID
 	sessionArgs, err := qoderSessionArgs(resumeID)
 	if err != nil {
 		cancel()
@@ -132,7 +132,13 @@ func spawnQoder(ctx context.Context, opts agent.Options, sink agent.ProviderServ
 	}
 	workerArgs = append(workerArgs, qoderReasoningArgs(effort, thinking, resumeID != "")...)
 	workerArgs = append(workerArgs, qoderOutputStyleArgs(outputStyle)...)
+	for _, dir := range opts.AdditionalDirs {
+		workerArgs = append(workerArgs, "--add-dir", dir)
+	}
 	workerArgs = append(workerArgs, sessionArgs...)
+	if opts.Session.IsFork() {
+		workerArgs = append(workerArgs, "--fork-session")
+	}
 
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:        opts.Shell,

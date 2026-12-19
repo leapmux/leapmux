@@ -261,6 +261,15 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 		}
 		var forkSource *leapmuxv1.AgentForkSource
 		if !fresh {
+			if policy := srcInfo.GetForkCapabilities(); policy != nil {
+				if policy.UnavailableReason != "" {
+					return cli.Usagef("%s Pass --fresh to copy settings only.", policy.UnavailableReason)
+				}
+				// The Worker resolves existing selectors, symlinks and remote path syntax.
+				if flags.setup.GetCreateWorktree() != nil && !policy.NewWorktree {
+					return cli.Usagef("this provider can copy history only in the source directory. Pass --fresh to copy settings only")
+				}
+			}
 			forkSource = &leapmuxv1.AgentForkSource{SourceAgentId: srcTarget.ID}
 		}
 		var openErr error

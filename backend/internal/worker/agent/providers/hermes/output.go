@@ -198,7 +198,7 @@ func (a *Agent) appendReasoning(event gatewayEvent) {
 func (a *Agent) grow(scopeID string, kind agent.AssembledMessageKind, text string) {
 	a.out.generation.AppendForNativeTurn(scopeID, kind, text, providerkit.JoinVerbatim,
 		providerkit.NativeTurnRef{SessionID: a.session(), TurnID: a.out.admissionID})
-	a.sink.ReportProgress(agent.ModelTextProgress(scopeID, text))
+	a.sink.ReportProgress(agent.VisibleModelProgress(scopeID, text, kind))
 }
 
 // sealSegment stores a text that Hermes finished before the end of the turn, for
@@ -646,7 +646,7 @@ func (a *Agent) scheduleRetry(payload json.RawMessage, end turnCompletion, compl
 		return
 	}
 	if completion == agent.MessageCompletionComplete {
-		a.sink.CancelUsageLimitRetry()
+		a.sink.CancelUsageLimitRetry(nil)
 	}
 	surface := end.ErrorSurface
 	if completion == agent.MessageCompletionError && surface != nil && surface.ResetsAt != nil && *surface.ResetsAt > 0 {

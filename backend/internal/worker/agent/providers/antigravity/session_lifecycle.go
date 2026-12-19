@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -130,6 +132,17 @@ func (a *Agent) reopenChildLocked(state *cascadeState, completed chan struct{}) 
 func (a *Agent) sendToState(state *cascadeState, content string, attachments []*leapmuxv1.Attachment, delivery cascadeInputDelivery, allowSlash bool) (agent.NativeInputReceipt, error) {
 	var command json.RawMessage
 	a.Mu.Lock()
+	retry := allowSlash && a.slashDiscoveryFailed && state == a.root
+	needsCommands := strings.HasPrefix(content, "/") || delivery == deliverPrompt && a.swarm && a.mode != contracts.AntigravityModePlan
+	a.Mu.Unlock()
+	if retry {
+		if needsCommands {
+			a.loadSlashCommands(a.Context())
+		} else {
+			a.accountRefreshWork.Run("commands", func() { a.loadSlashCommands(a.Context()) })
+		}
+	}
+	a.Mu.Lock()
 	if allowSlash {
 		if info, rest, matched := a.slashCommand(content); matched {
 			command, content = info, rest
@@ -183,7 +196,17 @@ func (a *Agent) sendToStateCommand(state *cascadeState, content string, attachme
 		a.Mu.Unlock()
 		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
 	}
-	items, media, err := a.buildMessageItems(content, attachments, command)
+	// Keep the receipt of an ordinary input even when Swarm supplies the command.
+	effective := command
+	if a.swarm && len(command) == 0 && state.parent == nil && delivery == deliverPrompt && a.mode != contracts.AntigravityModePlan {
+		var err error
+		effective, err = a.swarmCommandLocked()
+		if err != nil {
+			a.Mu.Unlock()
+			return agent.NativeInputReceipt{}, err
+		}
+	}
+	items, media, err := a.buildMessageItems(content, attachments, effective)
 	if err != nil {
 		a.Mu.Unlock()
 		return agent.NativeInputReceipt{}, err
@@ -192,10 +215,13 @@ func (a *Agent) sendToStateCommand(state *cascadeState, content string, attachme
 		a.Mu.Unlock()
 		return agent.NativeInputReceipt{}, policyErr
 	}
-	config, err := a.cascadeConfigLocked(auto)
+	config, modelID, err := a.cascadeConfigLocked(auto)
 	if err != nil {
 		a.Mu.Unlock()
 		return agent.NativeInputReceipt{}, err
+	}
+	if delivery == deliverPrompt {
+		state.turnModelID = modelID
 	}
 	request := map[string]any{"cascadeId": state.id, "items": items, "media": media, "cascadeConfig": config, "tags": []string{antigravityQueueInputTag}}
 	receipt := agent.NativeInputReceipt{}
@@ -354,6 +380,7 @@ func (a *Agent) ClearContext() (string, error) {
 	if !current {
 		return "", agent.ErrInputSessionChanged
 	}
+	a.loadSlashCommands(a.Context())
 	a.PublishTurnActive()
 	return newID, nil
 }

@@ -436,22 +436,20 @@ func TestParseThinkingTokens_SanitizesThroughTheSharedClamp(t *testing.T) {
 	}
 }
 
-// NO type reaches the streaming text. The switch used to end in a catch-all that
-// forwarded every unhandled type as a span-less stream chunk, which printed the
-// raw line into the chat tail; the default case now drops it.
-//
-// `stream_event` is in this list on purpose. It was the one type the catch-all's
-// replacement still forwarded, and it is unreachable anyway: Start
-// passes no `--include-partial-messages`, which is the flag the CLI requires
-// before it emits the type at all.
+// An unhandled frame, an incomplete stream event or a delta for another
+// session must never appear in the live preview or the saved transcript.
 func TestHandleOutput_NoUnhandledTypeReachesTheStreamingText(t *testing.T) {
 	t.Parallel()
 
 	sink := &outputTestSink{}
 	agent := newTestAgent(agent.NewProviderServices(sink))
 
+	agent.sessionID = "current"
 	for _, line := range []string{
 		`{"type":"stream_event","event":{"type":"content_block_delta"}}`,
+		`{"type":"stream_event","session_id":"stale","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"old answer"}}}`,
+		`{"type":"stream_event","session_id":"current","event":{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"private argument"}}}`,
+		`{"type":"stream_event","parent_tool_use_id":"unknown","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"child thought"}}}`,
 		`{"type":"tool_use_summary","summary":"x"}`,
 		`{"type":"sdk_status","status":"requesting"}`,
 		`{"type":"compact_progress"}`,
@@ -459,6 +457,7 @@ func TestHandleOutput_NoUnhandledTypeReachesTheStreamingText(t *testing.T) {
 	} {
 		agent.HandleOutput([]byte(line))
 	}
+	assert.Empty(t, sink.ProgressUpdates())
 	assert.Equal(t, 0, sink.MessageCount())
 	assert.Equal(t, 0, sink.NotificationCount())
 }

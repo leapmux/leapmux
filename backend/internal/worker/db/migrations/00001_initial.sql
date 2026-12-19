@@ -51,6 +51,9 @@ CREATE TABLE agents (
     -- confirmed session ID, so the picker uses it only to exclude an open
     -- handle. The provider's session update clears it atomically.
     pending_resume_session_id TEXT NOT NULL DEFAULT '',
+    -- A provider can mint its fork only on the first prompt.
+    pending_fork_handle TEXT NOT NULL DEFAULT '',
+    pending_fork_seq INTEGER NOT NULL DEFAULT 0,
     resumed          INTEGER NOT NULL DEFAULT 0,
     -- options: chosen option values keyed by option-group id (model, effort,
     -- permissionMode, and provider-specific axes), as a JSON object.

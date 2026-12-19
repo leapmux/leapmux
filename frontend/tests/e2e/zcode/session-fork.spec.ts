@@ -1,6 +1,6 @@
-import { expectUnsupportedFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
 import { zcodeTest } from '../zcode-fixtures'
 
-zcodeTest('reports supportsFork false and refuses native session forking', async ({ native }) => {
-  await expectUnsupportedFork(native)
-})
+for (const { title, run } of forkTests('zcode')) {
+  zcodeTest(title, async ({ native }) => run(native))
+}

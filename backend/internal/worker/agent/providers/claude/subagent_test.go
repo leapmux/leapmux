@@ -2066,7 +2066,7 @@ func TestClaude_ForgetTaskIndexDropsAnUndeliveredHandback(t *testing.T) {
 	var echo messageEnvelope
 	echo.Message.RawContent = json.RawMessage(`[{"type":"text","text":"Report"}]`)
 	assert.False(t, idx.isHandbackEcho("spawn-1", &echo))
-	_, found := idx.takeHandbackForPeerResult("task-1")
+	_, found := idx.takeHandbackForPeerResult("task-1", "")
 	assert.False(t, found)
 }
 
@@ -3239,4 +3239,113 @@ func TestAbortedChildResultClosesItsTaskAsInterrupted(t *testing.T) {
 	row, ok := sink.BackgroundTask("task-aborted")
 	require.True(t, ok)
 	assert.Equal(t, bgtask.StatusInterrupted, row.Status)
+}
+
+func TestClaudeTaskReportPrecedesTheParentReply(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, fields string
+		want         int
+	}{
+		{"delivered", `"handback":"send","handback_report":{"toolUseId":"hand-1","text":"Findings"}`, 1},
+		{"flagged", `"handback":"flagged","handback_report":{"toolUseId":"hand-1","text":"Findings"}`, 1},
+		{"withheld", `"handback":"withheld","handback_report":{"toolUseId":"hand-1","text":"Findings"}`, 0},
+		{"ordinary status", `"summary":"Findings"`, 0},
+		{"report summary", `"summary":"Findings","summary_is_report":true`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sink := &agenttest.Sink{}
+			a := newTestAgent(agentapi.NewProviderServices(sink))
+			a.HandleOutput([]byte(`{"type":"system","subtype":"task_started","task_id":"t","tool_use_id":"spawn","task_type":"local_agent","description":"Review","prompt":"Check."}`))
+			a.HandleOutput([]byte(`{"type":"system","subtype":"task_updated","task_id":"t","patch":{"status":"completed"}}`))
+			event := []byte(`{"type":"system","subtype":"task_notification","task_id":"t","run_id":"run","tool_use_id":"spawn","uuid":"event","status":"completed","description":"Review",` + tc.fields + `}`)
+			a.HandleOutput(event)
+			require.Len(t, sink.LeapMuxNotifications(), tc.want)
+			a.HandleOutput(event)
+			if tc.want == 1 {
+				if tc.name != "report summary" {
+					a.HandleOutput([]byte(fmt.Sprintf(`{"type":"result","uuid":"later","origin":{"kind":"peer","handback":true,"senderTaskId":"t","handbackToolUseId":"hand-1","flagged":%t,"body":"The report follows:\n  Findings"}}`, tc.name == "flagged")))
+				}
+				require.Len(t, sink.LeapMuxNotifications(), 1)
+				assert.Equal(t, "Findings", sink.LeapMuxNotifications()[0]["text"])
+				if tc.name == "flagged" {
+					assert.Equal(t, "flagged", sink.LeapMuxNotifications()[0]["status"])
+				}
+			}
+		})
+	}
+}
+
+func TestClaudeChildStreamReachesOnlyItsOwnTranscript(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newTestAgent(agentapi.NewProviderServices(sink))
+	a.HandleOutput([]byte(`{"type":"system","subtype":"task_started","task_id":"task-1","tool_use_id":"tu-spawn","task_type":"local_agent","description":"Scan"}`))
+	a.HandleOutput([]byte(`{"type":"stream_event","parent_tool_use_id":"tu-spawn","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Reading"}}}`))
+	assert.Contains(t, sink.Child("child-of-tu-spawn").ProgressUpdates(), agentapi.VisibleModelProgress("claude:text", "Reading", agentapi.AssembledMessageKindText))
+	assert.Empty(t, sink.ProgressUpdates())
+}
+
+func TestClaudeTaskMetadataDoesNotLoseOrMisrouteCompletion(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, extra string
+		finished    bool
+	}{
+		{"malformed", `"summary_is_report":"true"`, true}, {"foreign", `"session_id":"other"`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sink := &agenttest.Sink{}
+			a := newTestAgent(agentapi.NewProviderServices(sink))
+			a.sessionID = "current"
+			a.HandleOutput([]byte(`{"type":"system","subtype":"task_started","task_id":"task","tool_use_id":"spawn","task_type":"local_agent","description":"Scan"}`))
+			a.HandleOutput([]byte(`{"type":"system","subtype":"task_notification","task_id":"task","status":"completed",` + tc.extra + `}`))
+			_, status, ok, err := sink.LookupBackgroundTask("task")
+			require.NoError(t, err)
+			require.True(t, ok)
+			assert.Equal(t, tc.finished, status.IsFinished())
+		})
+	}
+}
+
+func TestClaudeLatePeerKeepsNewerReport(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newTestAgent(agentapi.NewProviderServices(sink))
+	a.tasks.startTask("task", bgtask.KindSubagent, "spawn", "spawn")
+	require.True(t, a.tasks.rememberHandbackToolUse("spawn", "task", "new", "Later", "Second report"))
+	var env messageEnvelope
+	env.Origin.Kind = "peer"
+	env.Origin.Handback = true
+	env.Origin.SenderTaskID = "task"
+	env.Origin.HandbackToolUseID = "old"
+	env.Origin.HandbackReportText = "First report"
+	require.True(t, a.persistClaudePeerHandbackResult(&env))
+	_, found := a.tasks.takeHandbackForPeerResult("task", "new")
+	require.True(t, found)
+}
+
+func TestClaudeChildPreviewFollowsOutputOrder(t *testing.T) {
+	t.Parallel()
+	for _, delayed := range []bool{false, true} {
+		sink := &agenttest.Sink{}
+		a := newTestAgent(agentapi.NewProviderServices(sink))
+		row := []byte(`{"type":"assistant","parent_tool_use_id":"spawn","message":{"content":[{"type":"text","text":"First"}]}}`)
+		decision := &claudeOutputDecision{}
+		if delayed {
+			a.outputOrder.senders = map[string]*claudeOutputDecision{"spawn": decision}
+			a.HandleOutput([]byte(`{"type":"system","subtype":"task_started","task_id":"task","tool_use_id":"spawn","task_type":"local_agent","description":"Scan"}`))
+		} else {
+			a.HandleOutput(row)
+		}
+		a.HandleOutput([]byte(`{"type":"stream_event","parent_tool_use_id":"spawn","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Reading"}}}`))
+		decision.resolve(true)
+		child := sink.Child("child-of-spawn")
+		assert.Contains(t, child.ProgressUpdates(), agentapi.VisibleModelProgress("claude:text", "Reading", agentapi.AssembledMessageKindText))
+		before := len(child.ProgressUpdates())
+		a.HandleOutput(row)
+		assert.Contains(t, child.ProgressUpdates()[before:], agentapi.ResetModelProgress())
+	}
 }

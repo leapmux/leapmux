@@ -72,6 +72,8 @@ describe('ForkLaunchFields', () => {
           workerId: 'source-worker',
           status: AgentStatus.ACTIVE,
           supportsFork: true,
+          workingDir: '/source',
+          forkCapabilities: { activeSource: true, storedSource: true },
           activityState,
           agentProvider: AgentProvider.CLAUDE_CODE,
         }),
@@ -113,6 +115,12 @@ describe('ForkLaunchFields', () => {
     second.resolve(reply(AgentActivityState.IDLE))
     await waitFor(() => expect(submit).toBeEnabled())
     expect(screen.getByLabelText('Fixed Worker')).toHaveTextContent('source-worker')
+
+    launch.edit({ workingDir: '/another' })
+    await waitFor(() => expect(submit).toBeDisabled())
+    expect(screen.getByRole('status', { name: 'Reason' })).toHaveTextContent(/source directory/)
+    launch.edit({ workingDir: '/source/.' })
+    await waitFor(() => expect(submit).toBeEnabled())
 
     // An older exact IDLE reply must not resolve the latest observation.
     setActivity(AgentActivityState.IDLE)

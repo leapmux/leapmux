@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -215,7 +216,9 @@ func (a *Agent) applySessionEvent(stream *sessionStream, event sessionEvent, raw
 			Reason struct {
 				Kind  string `json:"kind"`
 				Error struct {
-					Message string `json:"message"`
+					Message string          `json:"message"`
+					Code    json.RawMessage `json:"code"`
+					Status  json.RawMessage `json:"status"`
 				} `json:"error"`
 			} `json:"reason"`
 		}
@@ -253,6 +256,14 @@ func (a *Agent) applySessionEvent(stream *sessionStream, event sessionEvent, raw
 		}
 		a.finishReplyTurn(stream.sessionID, end.Turn, outcome)
 		if stream.childAgentID == "" {
+			failure := end.Reason.Error
+			code, _ := providerkit.RawString(failure.Code)
+			status, _ := providerkit.RawInt64(failure.Status)
+			if completion == agent.MessageCompletionError && code == "QUOTA" && status == 429 && event.Time > 0 {
+				providerkit.ScheduleReportedQuotaReset(a.sink, failure.Message, time.UnixMilli(event.Time), event.Data)
+			} else if completion == agent.MessageCompletionComplete {
+				a.sink.CancelUsageLimitRetry(nil)
+			}
 			a.setTurnState(false)
 		} else if stream.replay != nil {
 			stream.replay.turnOpen = false
@@ -620,7 +631,7 @@ func (a *Agent) finishPendingTools(stream *sessionStream, completion agent.Messa
 	return nil
 }
 
-// Live stream text changes only the generation counter. The browser reads saved native blocks.
+// Only model text can be previewed. Tool arguments contribute to the counter alone.
 func (a *Agent) handleAssistantStream(stream *sessionStream, raw []byte) error {
 	var frame struct {
 		Type      string `json:"type"`
@@ -642,7 +653,16 @@ func (a *Agent) handleAssistantStream(stream *sessionStream, raw []byte) error {
 		text = frame.Chunk.Arguments
 	}
 	if text != "" {
-		a.streamSink(stream).ReportProgress(agent.ModelTextProgress(frame.AttemptID, text))
+		update := agent.ModelTextProgress(frame.AttemptID, text)
+		if frame.Chunk.Text != "" {
+			switch frame.Chunk.Type {
+			case "text-delta":
+				update.PreviewKind = agent.AssembledMessageKindText
+			case "reasoning-delta":
+				update.PreviewKind = agent.AssembledMessageKindReasoning
+			}
+		}
+		a.streamSink(stream).ReportProgress(update)
 	}
 	return nil
 }

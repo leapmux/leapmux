@@ -99,6 +99,20 @@
       "group": "conversation"
     },
     {
+      "id": "auto-retry-usage-limit",
+      "label": "Auto-retry after a usage limit",
+      "description": "After a service quota refusal, the agent retries the request or LeapMux queues a continuation for the reported reset time. A quota indicator alone does not count. The notes distinguish a native retry from a scheduled continuation.",
+      "showInMatrix": true,
+      "group": "conversation"
+    },
+    {
+      "id": "auto-retry-server-error",
+      "label": "Auto-retry after a server error",
+      "description": "After a temporary server error, the agent retries the request or LeapMux queues a continuation without a manual resend. A retry notice alone does not count.",
+      "showInMatrix": true,
+      "group": "conversation"
+    },
+    {
       "id": "context-usage",
       "label": "Context usage",
       "description": "Agent info shows the provider's reported context use as token counts or an occupancy ratio.",

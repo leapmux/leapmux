@@ -308,10 +308,15 @@ func (b *Base) finishFailedRootSnapshot(turn acpTurnSnapshot, err error, ending 
 	slog.Error("ACP prompt failed", "agent_id", b.AgentID(), "error", err)
 	b.finishRootSnapshot(turn, agentapi.MessageCompletionError, agentapi.MessageCompletionError, RootTranscriptPromptEnded, func(writer agentapi.TranscriptServices, count int) {
 		if !ending.NoteWritten {
+			note := map[string]any{contracts.NotificationFieldType: contracts.NotificationTypeAgentError, contracts.NotificationFieldError: fmt.Sprintf("prompt failed: %v", err)}
+			var rpc *providerkit.JSONRPCResponseError
+			if errors.As(err, &rpc) {
+				note[contracts.NotificationFieldRPCError] = map[string]any{"code": rpc.Code, "message": rpc.Message, "data": rpc.Data}
+			}
 			if !turn.endingAdmission.captured() {
-				b.sink.PersistLeapMuxNotification(map[string]any{contracts.NotificationFieldType: contracts.NotificationTypeAgentError, contracts.NotificationFieldError: fmt.Sprintf("prompt failed: %v", err)})
+				b.sink.PersistLeapMuxNotification(note)
 			} else {
-				b.persistRootFailure(writer, err)
+				b.persistRootFailure(writer, note)
 			}
 		}
 		if len(ending.EndFrame) > 0 {

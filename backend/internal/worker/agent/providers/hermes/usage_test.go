@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
 func TestContextUse(t *testing.T) {
@@ -56,7 +57,8 @@ func TestRateLimits(t *testing.T) {
 		"provider":      json.RawMessage(`"acme"`),
 	}
 	millis := float64(time.Unix(2000, 0).UnixMilli())
-	values := rateLimits(windows, &planGauge{ID: "weekly", UsedBasisPoints: 9900, Label: "Weekly", ResetsAtMillis: &millis})
+	values, recovered := rateLimits(windows, &planGauge{ID: "weekly", UsedBasisPoints: new(9900.0), Label: "Weekly", ResetsAtMillis: &millis})
+	assert.False(t, recovered, "the report contains invalid windows")
 	require.Len(t, values, 3)
 	requests := values["requests_min"].(map[string]any)
 	assert.InDelta(t, 0.75, requests[contracts.RateLimitFieldUtilization], 1e-9)
@@ -68,8 +70,12 @@ func TestRateLimits(t *testing.T) {
 	assert.InDelta(t, 0.99, plan[contracts.RateLimitFieldUtilization], 1e-9)
 	assert.EqualValues(t, 2000, plan[contracts.RateLimitFieldResetsAt])
 	assert.Equal(t, "Weekly", plan[contracts.RateLimitFieldLabel])
-	assert.Empty(t, rateLimits(nil, nil))
-	assert.Empty(t, rateLimits(nil, &planGauge{UsedBasisPoints: 10}), "a gauge without an id has no row")
+	empty, cleared := rateLimits(nil, nil)
+	assert.Empty(t, empty)
+	assert.False(t, cleared)
+	unnamed, cleared := rateLimits(nil, &planGauge{UsedBasisPoints: new(10.0)})
+	assert.Empty(t, unnamed, "a gauge without an id has no row")
+	assert.False(t, cleared)
 }
 
 func TestUsageEventsPublishTheRateLimits(t *testing.T) {
@@ -81,4 +87,72 @@ func TestUsageEventsPublishTheRateLimits(t *testing.T) {
 	update := value.(map[string]any)
 	assert.Equal(t, contracts.RateLimitUpdateModeReplace, update[contracts.RateLimitUpdateFieldMode])
 	assert.Contains(t, update[contracts.RateLimitUpdateFieldValues], "requests_min")
+}
+
+func TestHermesRecoveredUsageCancelsOnlyTheUsageRetry(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	for _, remaining := range []int{0, 4} {
+		r.emit("session.usage", "a1", object{"rate_limit": object{"requests_min": object{"limit": 10, "remaining": remaining}}})
+		if remaining == 0 {
+			require.Zero(t, r.sink.AutoCancelCount())
+		}
+	}
+	require.Equal(t, 1, r.sink.AutoCancelCount())
+}
+
+func TestHermesPlanRecoveryRequiresAReading(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		gauge  object
+		cancel bool
+	}{
+		{"missing", object{"id": "weekly"}, false},
+		{"null", object{"id": "weekly", "used_bp": nil}, false},
+		{"negative", object{"id": "weekly", "used_bp": -1}, false},
+		{"exhausted", object{"id": "weekly", "used_bp": 10000}, false},
+		{"explicit zero", object{"id": "weekly", "used_bp": 0}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			r.emit("session.usage", "a1", object{"plan_gauge": tc.gauge, "rate_limit": object{"requests_min": object{"limit": 10, "remaining": 5}}})
+			if tc.cancel {
+				require.Equal(t, 1, r.sink.AutoCancelCount())
+				assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, r.sink.LastAutoCancel())
+			} else {
+				assert.Zero(t, r.sink.AutoCancelCount())
+			}
+		})
+	}
+}
+
+func TestHermesPartialQuotaPublishesValidWindowWithoutCancellingRetry(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.emit("session.usage", "a1", object{
+		"rate_limit": object{
+			"requests_min": object{"limit": 10, "remaining": 5, "reset_seconds": 10, "captured_at": 100},
+			"tokens_hour":  object{"limit": 1000},
+		},
+	})
+	updates := r.sink.SessionInfoValues(contracts.SessionInfoKeyRateLimits)
+	require.Len(t, updates, 1)
+	update := updates[0].(map[string]any)
+	assert.Equal(t, contracts.RateLimitUpdateModeReplace, update[contracts.RateLimitUpdateFieldMode])
+	windows := update[contracts.RateLimitUpdateFieldValues].(map[string]any)
+	assert.Contains(t, windows, "requests_min")
+	assert.NotContains(t, windows, "tokens_hour")
+	assert.Zero(t, r.sink.AutoCancelCount(), "the missing token count prevents a recovery decision")
+}
+
+func TestHermesUsageRecoveryRequiresMatchingWindow(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.emit("session.usage", "a1", object{"rate_limit": object{"requests_min": object{"limit": 10, "remaining": 5, "reset_seconds": 10, "captured_at": 100}}})
+	for _, source := range []string{`{"error_surface":{"resets_at":7777}}`, `{"error_surface":{}}`, `{}`, `{`} {
+		assert.False(t, r.sink.UsageCancellationMatches([]byte(source), time.Time{}), "source %q", source)
+	}
+	assert.True(t, r.sink.UsageCancellationMatches([]byte(`{"error_surface":{"resets_at":110}}`), time.Time{}))
 }

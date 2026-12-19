@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 type antigravityQuotaSummary struct {
@@ -104,10 +105,7 @@ func (a *Agent) refreshAccountQuota() {
 	if !current {
 		return
 	}
-	a.sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyRateLimits: map[string]any{
-		contracts.RateLimitUpdateFieldMode:   contracts.RateLimitUpdateModeReplace,
-		contracts.RateLimitUpdateFieldValues: values,
-	}})
+	providerkit.ReplaceRateLimits(a.sink, values)
 }
 
 func (a *Agent) accountRefreshContext() (context.Context, uint64, bool) {

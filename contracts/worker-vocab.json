@@ -120,6 +120,7 @@
     "OldLabel": "old_label",
     "NewLabel": "new_label",
     "Label": "label",
+    "RPCError": "rpc_error",
     "Error": "error",
     "Text": "text",
     "Status": "status",

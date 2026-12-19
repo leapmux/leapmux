@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 
@@ -58,6 +59,11 @@ func (r openCodeRPC) visitMessagesWithNext(ctx context.Context, sessionID string
 	}
 	var held *openCodeStoredMessage
 	err := r.visitMessages(ctx, sessionID, func(message openCodeStoredMessage) error {
+		// Model-only instructions cannot separate an attempt from its failed ending.
+		if message.Type == "synthetic" && strings.HasPrefix(message.ID, "msg_fork_notice_") ||
+			message.Type == "system" && providerkit.StringField(providerkit.RawFields(message.Raw)["metadata"], "notice") == "instructions" {
+			return nil
+		}
 		if held != nil {
 			if err := visit(*held, &message); err != nil {
 				return err

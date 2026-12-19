@@ -828,3 +828,26 @@ func probeNodeSQLite(ctx context.Context, program string, env []string) launch.P
 	}
 	return launch.ProbeUnknown
 }
+
+// InstalledVersion reads the desktop package selected by the Worker without
+// starting the application or opening its account configuration.
+func InstalledVersion() (string, error) {
+	script := strings.TrimSpace(os.Getenv(zcodeScriptEnvOverride))
+	if script == "" {
+		script, _ = findZCodeScript(fileExists)
+	} else {
+		absolute, err := absoluteOverridePath(script)
+		if err != nil {
+			return "", err
+		}
+		script = absolute
+	}
+	if script == "" || !fileExists(script) {
+		return "", errors.New("the ZCode installation has no bundled script")
+	}
+	version := zcodeAppVersion(script)
+	if version == zcodeUnknownAppVersion {
+		return "", errors.New("cannot identify the desktop version of the selected ZCode script")
+	}
+	return version, nil
+}

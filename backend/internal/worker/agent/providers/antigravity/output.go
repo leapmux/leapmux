@@ -177,6 +177,8 @@ func (a *Agent) applyPlannerResponse(state *cascadeState, index int, step antigr
 		return
 	}
 	record := state.steps[index]
+	previousThinking := record.thinking
+	record.thinking = thinking
 	previous := record.text
 	record.text = text
 	resolveRetry := recovered && state.retryPending
@@ -185,17 +187,17 @@ func (a *Agent) applyPlannerResponse(state *cascadeState, index int, step antigr
 		state.heldErrorStep = nil
 	}
 	a.Mu.Unlock()
-	if text != previous {
-		delta := text
-		if strings.HasPrefix(text, previous) {
-			delta = text[len(previous):]
-		} else {
-			state.sink.ReportProgress(agent.ResetModelScopeProgress(scope))
+	publish := func(key, previous, current string, kind agent.AssembledMessageKind) {
+		delta, extends := strings.CutPrefix(current, previous)
+		if !extends {
+			state.sink.ReportProgress(agent.ResetModelScopeProgress(key))
 		}
 		if delta != "" {
-			state.sink.ReportProgress(agent.ModelTextProgress(scope, delta))
+			state.sink.ReportProgress(agent.VisibleModelProgress(key, delta, kind))
 		}
 	}
+	publish(scope+":thinking", previousThinking, thinking, agent.AssembledMessageKindReasoning)
+	publish(scope, previous, text, agent.AssembledMessageKindText)
 	if resolveRetry {
 		persistCascadeNotification(state, map[string]string{contracts.NotificationFieldType: contracts.NotificationTypeApiRetryResolved})
 	}
@@ -377,7 +379,9 @@ func (a *Agent) finalizeStep(state *cascadeState, index int, step antigravitySte
 		state.sink.ReportProgress(agent.CompleteOutputProgress(spanID))
 	}
 	if step.Type == contracts.AntigravityStepTypePlannerResponse {
-		state.sink.ReportProgress(agent.CompleteModelProgress(stepMessageKey(state.id, index)))
+		scope := stepMessageKey(state.id, index)
+		state.sink.ReportProgress(agent.CompleteModelProgress(scope + ":thinking"))
+		state.sink.ReportProgress(agent.CompleteModelProgress(scope))
 	}
 	for _, background := range a.backgroundForStep(state, index) {
 		a.finishBackgroundStep(state, background, step)
@@ -398,6 +402,7 @@ func (a *Agent) consumeStep(state *cascadeState, index int) {
 		record.consumed = true
 		record.raw = nil
 		record.text = ""
+		record.thinking = ""
 	}
 	control := state.controls[index]
 	delete(state.controls, index)
@@ -595,6 +600,7 @@ func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.Messag
 	state.turnPhase = cascadeTurnFinalizing
 	completion, interrupted := state.turnEndLocked(completion)
 	heldErrorStep := append(json.RawMessage(nil), state.heldErrorStep...)
+	turnModelID := state.turnModelID
 	a.Mu.Unlock()
 	defer func() {
 		if err != nil {
@@ -654,6 +660,9 @@ func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.Messag
 			return err
 		}
 	}
+	if nativeIdle && state.parent == nil && !wakeupPending && !a.IsDiscardingOutput() && a.cascadeCurrent(state) {
+		a.settleUsageRetry(completion, turnModelID, heldErrorStep)
+	}
 	a.finishInputReplies(state, nativeIdle, completion)
 	a.Mu.Lock()
 	if !a.cascadeInstalledLocked(state) {
@@ -662,12 +671,8 @@ func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.Messag
 	}
 	backgroundOpen := len(state.background) > 0
 	a.Mu.Unlock()
-	if includeToolSteps {
-		if !backgroundOpen || teardown {
-			providerkit.ResetSpansAndProgress(state.sink)
-		} else {
-			state.sink.ReportProgress(agent.ResetModelProgress())
-		}
+	if includeToolSteps && (!backgroundOpen || teardown) {
+		providerkit.ResetSpansAndProgress(state.sink)
 	} else {
 		state.sink.ReportProgress(agent.ResetModelProgress())
 	}
@@ -677,6 +682,7 @@ func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.Messag
 		return nil
 	}
 	state.turnPhase = cascadeTurnIdle
+	state.turnModelID = ""
 	state.wakeupPending = !teardown && wakeupPending
 	state.sendInFlight = false
 	state.interrupted = false

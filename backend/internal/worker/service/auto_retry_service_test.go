@@ -114,10 +114,10 @@ func TestAutoRetryRejectsAnOldProviderMutationAfterCleanup(t *testing.T) {
 			defer releaseMutation()
 			if cancel {
 				original := svc.Output.cancelAutoRetry
-				svc.Output.cancelAutoRetry = func(id string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission) {
+				svc.Output.cancelAutoRetry = func(id string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission, match agent.UsageLimitMatch) {
 					close(entered)
 					<-release
-					original(id, kind, admission)
+					original(id, kind, admission, match)
 				}
 			} else {
 				original := svc.Output.scheduleAutoRetry
@@ -130,7 +130,7 @@ func TestAutoRetryRejectsAnOldProviderMutationAfterCleanup(t *testing.T) {
 			ordered := agent.NewOrderedProviderServices(&agent.OutputQueue{}, sink)
 			go func() {
 				if cancel {
-					ordered.CancelUsageLimitRetry()
+					ordered.CancelUsageLimitRetry(nil)
 				} else {
 					ordered.ScheduleUsageLimitRetry(time.Now().Add(time.Hour), []byte(`{"old":true}`))
 				}

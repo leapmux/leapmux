@@ -44,7 +44,13 @@ func IsOutputProgress(op ProgressOperation) bool {
 // ProgressUpdate carries one provider observation to the Worker sink.
 type ProgressUpdate struct {
 	Operation ProgressOperation
-	ScopeID   string
+	// Only visible model content belongs in a live preview. Tool arguments
+	// and other counter-only observations leave this empty.
+	PreviewKind AssembledMessageKind
+	// PreviewOnly updates the displayed representation without counting
+	// the same generation a second time.
+	PreviewOnly bool
+	ScopeID     string
 	// PreserveModelScopes applies only to a global model reset. ScopeID takes priority.
 	PreserveModelScopes []string
 	Text                string
@@ -59,6 +65,12 @@ type ProgressUpdate struct {
 
 func ModelTextProgress(scopeID, text string) ProgressUpdate {
 	return ProgressUpdate{Operation: ProgressModelText, ScopeID: scopeID, Text: text}
+}
+
+func VisibleModelProgress(scopeID, text string, kind AssembledMessageKind) ProgressUpdate {
+	update := ModelTextProgress(scopeID, text)
+	update.PreviewKind = kind
+	return update
 }
 
 func NativeTokenProgress(scopeID string, tokens int64) ProgressUpdate {
@@ -150,6 +162,9 @@ type ProgressCounter struct {
 }
 
 func (c *ProgressCounter) Apply(update ProgressUpdate) (ProgressSnapshot, bool) {
+	if update.PreviewOnly {
+		return c.last, false
+	}
 	if update.Operation == ProgressReset {
 		c.scopes = nil
 		c.outputMinimumScopes = 0
@@ -383,10 +398,7 @@ type modelProgressResetTranscript struct {
 }
 
 func (s modelProgressResetTranscript) PersistMessage(source leapmuxv1.MessageSource, content MessageContent, span SpanInfo) error {
-	if content.WriteReceipt == nil {
-		content.WriteReceipt = NewTranscriptWriteReceipt()
-	}
-	content = s.CaptureMessage(content, span)
+	content = s.captureWrite(content, span)
 	err := s.TranscriptServices.PersistMessage(source, content, span)
 	if err == nil && source == leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT && span.ParentSpanID == "" {
 		s.resetModelProgress(content)
@@ -395,10 +407,7 @@ func (s modelProgressResetTranscript) PersistMessage(source leapmuxv1.MessageSou
 }
 
 func (s modelProgressResetTranscript) PersistNotification(source leapmuxv1.MessageSource, content MessageContent) (bool, error) {
-	if content.WriteReceipt == nil {
-		content.WriteReceipt = NewTranscriptWriteReceipt()
-	}
-	content = s.CaptureMessage(content, SpanInfo{})
+	content = s.captureWrite(content, SpanInfo{})
 	broadcast, err := s.TranscriptServices.PersistNotification(source, content)
 	if err == nil && broadcast && source == leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT {
 		s.resetModelProgress(content)
@@ -407,10 +416,7 @@ func (s modelProgressResetTranscript) PersistNotification(source leapmuxv1.Messa
 }
 
 func (s modelProgressResetTranscript) PersistTurnEnd(content MessageContent, span SpanInfo) error {
-	if content.WriteReceipt == nil {
-		content.WriteReceipt = NewTranscriptWriteReceipt()
-	}
-	content = s.CaptureMessage(content, span)
+	content = s.captureWrite(content, span)
 	err := s.TranscriptServices.PersistTurnEnd(content, span)
 	if err == nil {
 		s.resetModelProgress(content)
@@ -419,10 +425,7 @@ func (s modelProgressResetTranscript) PersistTurnEnd(content MessageContent, spa
 }
 
 func (s modelProgressResetTranscript) PersistTurnEndUnpublished(content MessageContent, span SpanInfo) error {
-	if content.WriteReceipt == nil {
-		content.WriteReceipt = NewTranscriptWriteReceipt()
-	}
-	content = s.CaptureMessage(content, span)
+	content = s.captureWrite(content, span)
 	err := s.TranscriptServices.PersistTurnEndUnpublished(content, span)
 	if err == nil {
 		s.resetModelProgress(content)
@@ -538,4 +541,12 @@ func NewModelProgressResetSink(inner ProviderServices) ProviderServices {
 		BackgroundTaskServices: inner,
 	}
 	return NewOrderedProviderServices(queue, decorated)
+}
+
+func (s modelProgressResetTranscript) captureWrite(content MessageContent, span SpanInfo) MessageContent {
+	if content.WriteReceipt == nil {
+		content.WriteReceipt = NewTranscriptWriteReceipt()
+	}
+	content = s.CaptureMessage(content, span)
+	return content
 }

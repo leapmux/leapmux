@@ -517,6 +517,12 @@ func (i *zcodeChildIndex) notifiedSpawn(taskID string) (spanID string, identity 
 	return "", zcodeSpawnIdentity{}, false
 }
 
+func (i *zcodeChildIndex) hasActiveSpawns() bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return len(i.spawns) > 0
+}
+
 // activeSpawns returns a deterministic snapshot of all currently open spawns.
 func (i *zcodeChildIndex) activeSpawns() []zcodeActiveSpawn {
 	i.mu.Lock()
@@ -972,6 +978,7 @@ func (a *Agent) cleanupZCodeChild(spanID, fallbackChildID string) {
 		a.sink.CleanupChildAgent(childID)
 	}
 	a.reapZCodeSettledTurns()
+	a.publishPendingMCPRestart()
 }
 
 func (a *Agent) zcodeForegroundSpawnResultPending(spanID string) bool {
@@ -1695,6 +1702,7 @@ func zcodeSubagentRowKey(toolCallID, childSessionID, taskID string) string {
 // closeZCodeToolCall either way. So an Agent tool call that the app-server never
 // reported as a background task correctly leaves the registry alone.
 func (a *Agent) applyZCodeSubagentEnd(payload zcodeToolUpdated, recovered *zcodeRecoveredClose) {
+	defer a.publishPendingMCPRestart()
 	// The only caller, closeZCodeToolCallInto, already returned for an empty tool-call
 	// id, so this is the key both subagent creators use.
 	rowKey := a.zcodeSubagentRegistryKey(payload.spanID())

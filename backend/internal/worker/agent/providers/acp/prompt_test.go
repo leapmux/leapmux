@@ -90,7 +90,8 @@ type promptEnd struct {
 // recordPromptEnds sets Hooks.PromptEnded to record each call.
 func recordPromptEnds(b *Base) *[]promptEnd {
 	var ends []promptEnd
-	b.hooks.PromptEnded = func(err error, stopped bool) PromptEnding {
+	b.hooks.PromptEnded = func(result PromptOutcome) PromptEnding {
+		err, stopped := result.Err, result.Stopped
 		ends = append(ends, promptEnd{err: err, stopped: stopped})
 		return PromptEnding{}
 	}
@@ -124,7 +125,8 @@ func TestACPPromptEndedReadsEachEndBeforeTheBaseWritesIt(t *testing.T) {
 			b, sink := newACPTurnBase(t, agenttest.NopStdin(&output))
 			var ends []promptEnd
 			written := -1
-			b.hooks.PromptEnded = func(err error, stopped bool) PromptEnding {
+			b.hooks.PromptEnded = func(result PromptOutcome) PromptEnding {
+				err, stopped := result.Err, result.Stopped
 				written = len(sink.Messages()) + sink.NotificationCount()
 				ends = append(ends, promptEnd{err: err, stopped: stopped})
 				return PromptEnding{}
@@ -168,7 +170,8 @@ func TestACPFinishOwnedPromptRequestSerializesPromptEndedWithStoppedAndOwnership
 
 		hookEntered := make(chan struct{}, 1)
 		var hookCalled, hookStopped, locksReleased bool
-		b.hooks.PromptEnded = func(_ error, stopped bool) PromptEnding {
+		b.hooks.PromptEnded = func(result PromptOutcome) PromptEnding {
+			stopped := result.Stopped
 			hookCalled = true
 			hookStopped = stopped
 			if b.sessionUpdates.mu.TryLock() {
@@ -229,7 +232,7 @@ func TestACPFinishOwnedPromptRequestSerializesPromptEndedWithStoppedAndOwnership
 
 		hookEntered := make(chan struct{}, 1)
 		var hookCalled bool
-		b.hooks.PromptEnded = func(_ error, _ bool) PromptEnding {
+		b.hooks.PromptEnded = func(PromptOutcome) PromptEnding {
 			hookCalled = true
 			select {
 			case hookEntered <- struct{}{}:

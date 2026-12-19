@@ -61,6 +61,7 @@ vi.mock('./ui', () => ({
   answerControl: async (_page: unknown, decision: string) => { fakes.events.push(`answer:${decision}`) },
   assistantBubbles: () => fakes.rows('assistant'),
   messageContents: () => fakes.rows('content'),
+  visibleOnly: (locator: { fake: string }) => fakes.rows(`${locator.fake}:visible`),
   sendMessage: async () => { fakes.events.push('send') },
   waitForAgentIdle: async () => { fakes.events.push('idle') },
   waitForControlBanner: async () => { fakes.events.push('banner') },
@@ -72,6 +73,9 @@ vi.mock('@playwright/test', async (importOriginal) => {
     if (typeof value === 'object' && value !== null && 'fake' in value && typeof value.fake === 'string') {
       const name = value.fake
       return {
+        toHaveCount: async (count: number) => {
+          fakes.events.push(`count:${name}:${count}`)
+        },
         toBeVisible: async () => {
           fakes.events.push(`visible:${name}`)
         },
@@ -104,6 +108,7 @@ afterEach(() => {
 function fakeContext(start: number, modelScript: Record<string, unknown> = {}): ManagedNativeScenarioContext {
   return {
     page: {
+      getByTestId: fakes.rows,
       evaluate: async () => {
         fakes.events.push('evaluate')
         return [...fakes.samples]
@@ -336,6 +341,7 @@ describe('exerciseTokenProgress', () => {
       'released:progress-second',
       'steps:6',
       `visible:assistant:${answer}`,
+      'count:live-answer:visible:0',
       'idle-receipt',
       'idle',
       'evaluate',

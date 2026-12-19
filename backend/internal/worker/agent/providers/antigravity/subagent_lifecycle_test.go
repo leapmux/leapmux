@@ -471,35 +471,7 @@ func TestAntigravityClearTimeoutCompensatesRetiredSetup(t *testing.T) {
 			newTimer, stopTimer := testutil.NewTimerTraps(t, clock, antigravityClearTimerTag)
 			entered := make(chan struct{}, 1)
 			release, unblock := newTestGate(t)
-			replacementStream := make(chan struct{}, 1)
-			canceledIDs := make(chan string, 4)
-			a.rpc = testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {
-				body, err := io.ReadAll(r.Body)
-				if !assert.NoError(t, err) {
-					return
-				}
-				switch r.URL.Path {
-				case languageServerService + "StartCascade":
-					_, _ = w.Write([]byte(`{"cascadeId":"replacement"}`))
-				case languageServerService + "ForceStopCascadeTree":
-					_, _ = w.Write([]byte(`{}`))
-				case languageServerService + "CancelCascadeInvocation":
-					var request struct {
-						CascadeID string `json:"cascadeId"`
-					}
-					assert.NoError(t, json.Unmarshal(body, &request))
-					canceledIDs <- request.CascadeID
-					_, _ = w.Write([]byte(`{}`))
-				case languageServerService + "StreamAgentStateUpdates":
-					_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE","fullyIdle":true}}`)))
-					w.(http.Flusher).Flush()
-					replacementStream <- struct{}{}
-					<-r.Context().Done()
-				default:
-					t.Errorf("unexpected native method: %s", r.URL.Path)
-					w.WriteHeader(http.StatusNotFound)
-				}
-			})
+			canceledIDs, replacementStream := installClearTestRPC(t, a)
 			retired := a.root
 			oldGroup := a.streamWG
 			rowKey := "late-" + kind
@@ -514,10 +486,7 @@ func TestAntigravityClearTimeoutCompensatesRetiredSetup(t *testing.T) {
 				require.NoError(t, json.Unmarshal([]byte(`{"status":"CASCADE_RUN_STATUS_RUNNING","backgroundTasksUpdate":{"indices":[0],"totalLength":1,"backgroundTasks":[{"taskSnapshot":{"taskId":"late-shell","stepIndex":2}}]},"contextWindowUsage":{"maxContextTokens":777}}`), &update))
 				work = func(_ context.Context, state *cascadeState) { assert.NoError(t, a.applyUpdate(state, update, false)) }
 			}
-			t.Cleanup(func() {
-				unblock()
-				stopTestStreams(a, oldGroup)
-			})
+			t.Cleanup(unblock)
 			a.startCascadeWorker(retired, work)
 			receiveTestValue(t, entered)
 			if kind == "shell" {
@@ -777,7 +746,7 @@ func installClearTestRPC(t *testing.T, a *Agent) (chan string, chan struct{}) {
 		switch r.URL.Path {
 		case languageServerService + "StartCascade":
 			_, _ = w.Write([]byte(`{"cascadeId":"replacement"}`))
-		case languageServerService + "ForceStopCascadeTree":
+		case languageServerService + "GetSlashCommands", languageServerService + "ForceStopCascadeTree":
 			_, _ = w.Write([]byte(`{}`))
 		case languageServerService + "CancelCascadeInvocation":
 			var request struct {

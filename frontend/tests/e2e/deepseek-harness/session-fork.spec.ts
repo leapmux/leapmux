@@ -1,6 +1,6 @@
 import { deepseekHarnessTest } from '../deepseek-harness-fixtures'
-import { expectUnsupportedFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
 
-deepseekHarnessTest('reports supportsFork false and refuses native session forking', async ({ native }) => {
-  await expectUnsupportedFork(native)
-})
+for (const { title, run } of forkTests('deepseek-harness')) {
+  deepseekHarnessTest(title, async ({ native }) => run(native))
+}

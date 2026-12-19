@@ -20,6 +20,7 @@ var devinLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.Agent
 // Registration states everything the Worker knows about Devin before an agent runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Fork: agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
 		// A fork opens the new session with session/load, which takes the directories.
 		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, Fork: true, CheckAtStart: true},
 		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,

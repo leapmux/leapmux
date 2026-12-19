@@ -1,6 +1,13 @@
-import { exerciseNativeFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
+import { gitRepositoryWorkingDir } from '../helpers/providerWorkingDir'
+import { authenticatedAgentWorkspace } from '../helpers/workspace'
 import { opencodeTest } from '../opencode-fixtures'
+import { OPENCODE_AGENT } from './scenarios'
 
-opencodeTest('forks conversation history into an isolated native session', async ({ native }) => {
-  await exerciseNativeFork(native)
+opencodeTest.use({
+  providerWorkspace: authenticatedAgentWorkspace({ ...OPENCODE_AGENT, workingDir: gitRepositoryWorkingDir }),
 })
+
+for (const { title, run } of forkTests('opencode')) {
+  opencodeTest(title, async ({ native }) => run(native))
+}

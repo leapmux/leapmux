@@ -799,13 +799,13 @@ func (a *Agent) persistClaudeRootFrame(sequence agent.TranscriptSequence, frame 
 		}
 		frame.destination.apiRetry.Reset()
 		if live && frame.result != nil {
-			a.finishClaudeRootResult(frame.result, env, raw)
+			a.finishClaudeRootResult(frame.result, env, raw, userInterruptedResult)
 		}
 	}
 	return nil
 }
 
-func (a *Agent) finishClaudeRootResult(result *claudeReceivedResult, env *messageEnvelope, raw []byte) {
+func (a *Agent) finishClaudeRootResult(result *claudeReceivedResult, env *messageEnvelope, raw []byte, interrupted bool) {
 	a.Mu.Lock()
 	a.TurnToolUses = 0
 	if a.awaitedInputRevision <= result.inputRevision {
@@ -822,6 +822,9 @@ func (a *Agent) finishClaudeRootResult(result *claudeReceivedResult, env *messag
 	a.tasks.clearClaudeRestarts("")
 	if current {
 		direct := agent.DirectProviderServices(a.sink)
+		if env.resultCompletion(interrupted) == agent.MessageCompletionComplete {
+			direct.CancelUsageLimitRetry(nil)
+		}
 		providerkit.ScheduleOrCancelServerErrorAutoRetry(direct, env.IsError && isRetryableClaudeResultError(env.Result), raw)
 		if !publishesState {
 			a.publishTurnActive(direct)

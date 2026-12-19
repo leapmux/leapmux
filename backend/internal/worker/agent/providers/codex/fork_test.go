@@ -14,7 +14,7 @@ import (
 
 func TestCodexProviderSupportsFork(t *testing.T) {
 	t.Parallel()
-	assert.True(t, Registration().Plugin.SupportsFork())
+	assert.True(t, Registration().Fork.StoredSource)
 }
 
 func TestCodexForkThread(t *testing.T) {

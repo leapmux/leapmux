@@ -83,6 +83,31 @@ async function handleGoogleRequest(request: IncomingMessage, response: ServerRes
   if (!await answer.holdStep({ request, response }))
     return
   if (step.error) {
+    if (step.error.quotaResetAt) {
+      const reset = new Date(step.error.quotaResetAt * 1000)
+      const delay = `${Math.max(1, Math.ceil((reset.getTime() - Date.now()) / 1000))}s`
+      writeMockJSON(response, 429, {
+        error: {
+          code: 429,
+          status: 'RESOURCE_EXHAUSTED',
+          message: step.error.message,
+          details: [
+            {
+              '@type': 'type.googleapis.com/google.rpc.ErrorInfo',
+              'reason': 'QUOTA_EXHAUSTED',
+              'domain': 'cloudcode-pa.googleapis.com',
+              'metadata': {
+                model,
+                quotaResetTimeStamp: reset.toISOString(),
+                quotaResetDelay: delay,
+              },
+            },
+            { '@type': 'type.googleapis.com/google.rpc.RetryInfo', 'retryDelay': delay },
+          ],
+        },
+      })
+      return
+    }
     writeGoogleError(response, step.error.status, step.error.code ?? 'UNKNOWN', step.error.message)
     return
   }

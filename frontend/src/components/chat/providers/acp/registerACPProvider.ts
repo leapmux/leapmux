@@ -83,6 +83,9 @@ export function createACPProvider(opts: Omit<ACPProviderOptions, 'provider'>): P
       ...(opts.nativeNotifications
         ? { notificationEntry: opts.nativeNotifications.entries }
         : {}),
+      ...(opts.nativeNotifications?.formatAgentError
+        ? { formatAgentError: opts.nativeNotifications.formatAgentError }
+        : {}),
       ...(opts.nativeNotifications?.compactionStart
         ? { compactionStart: opts.nativeNotifications.compactionStart }
         : {}),

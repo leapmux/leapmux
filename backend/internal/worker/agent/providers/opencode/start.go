@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -275,6 +276,15 @@ func (a *Agent) openRootSession(ctx context.Context, opts agent.Options) (openCo
 	if err := opts.ValidateSessionSource(); err != nil {
 		return openCodeSessionInfo{}, "", err
 	}
+	rules := make([]openCodePermissionRule, 0, len(opts.AdditionalDirs))
+	for _, dir := range opts.AdditionalDirs {
+		// A literal wildcard would also grant access to sibling directories.
+		dir = filepath.ToSlash(dir)
+		if strings.ContainsAny(dir, "*?") {
+			return openCodeSessionInfo{}, "", errors.New("OpenCode cannot grant an additional directory containing a wildcard")
+		}
+		rules = append(rules, openCodePermissionRule{Action: "external_directory", Resource: strings.TrimSuffix(dir, "/") + "/*", Effect: "allow"})
+	}
 	if forkID := opts.Session.ForkID(); forkID != "" {
 		info, err := a.rpc.forkSession(ctx, forkID)
 		if err != nil {
@@ -287,7 +297,7 @@ func (a *Agent) openRootSession(ctx context.Context, opts agent.Options) (openCo
 				return info, "", fmt.Errorf("move forked OpenCode session %q to %q: %w", info.ID, targetDir, err)
 			}
 		}
-		return info, "", nil
+		return info, "", a.rpc.setDirectoryGrants(ctx, info, rules)
 	}
 	if resumeID := opts.Session.ResumeID(); resumeID != "" {
 		info, err := a.rpc.session(ctx, resumeID)
@@ -297,9 +307,9 @@ func (a *Agent) openRootSession(ctx context.Context, opts agent.Options) (openCo
 		if info.ParentID != "" {
 			return info, "", providerkit.ResumeFailedError(resumeID, errors.New("a native subagent must be opened through its owning conversation"))
 		}
-		return info, "", nil
+		return info, "", a.rpc.setDirectoryGrants(ctx, info, rules)
 	}
-	request := openCodeSessionCreate{Location: &openCodeLocation{Directory: opts.WorkingDir}}
+	request := openCodeSessionCreate{Metadata: directoryMetadata(rules), Permissions: rules, Location: &openCodeLocation{Directory: opts.WorkingDir}}
 	primary := opts.Get(agent.OptionIDPrimaryAgent)
 	if opts.NewSessionDefaultOptionIDs[agent.OptionIDPrimaryAgent] {
 		primary = ""

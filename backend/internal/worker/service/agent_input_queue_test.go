@@ -1431,7 +1431,7 @@ func TestAutoRetryProducersUseGeneratedQueueKinds(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, snapshot.Items, 1)
 	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, snapshot.Items[0].Kind)
-	sink.CancelUsageLimitRetry()
+	sink.CancelUsageLimitRetry(nil)
 	snapshot, err = svc.InputQueue.Snapshot(ctx, "agent-1")
 	require.NoError(t, err)
 	assert.Empty(t, snapshot.Items)

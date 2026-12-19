@@ -1,6 +1,6 @@
-import { expectUnsupportedFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
 import { museTest } from '../muse-fixtures'
 
-museTest('reports supportsFork false and refuses native session forking', async ({ native }) => {
-  await expectUnsupportedFork(native)
-})
+for (const { title, run } of forkTests('muse-code')) {
+  museTest(title, async ({ native }) => run(native))
+}

@@ -3,6 +3,7 @@ package zcode
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -134,15 +135,16 @@ var zcodeToolDenylist = []string{
 	contracts.ZCodeToolNameCronDelete,
 }
 
-// buildZCodeResumeParams assembles the parameters of every session/resume.
-// Startup, catalog refresh and later recovery all resume through this one
-// builder, so one workspace and one tool policy apply to every resume.
+// buildZCodeResumeParams applies this tab’s policy to its own session.
+// A temporary fork source retains its own workspace and directory grants.
 func (a *Agent) buildZCodeResumeParams(resumeID string) map[string]any {
 	params := map[string]any{
 		"sessionId":    resumeID,
 		"workspace":    a.workspace,
 		"toolDenylist": zcodeToolDenylist,
 	}
+	// Omission restores the old grants, including those copied from a fork source.
+	params["additionalDirectories"] = append([]string{}, a.additionalDirs...)
 	a.Mu.Lock()
 	accountConfig := a.account != nil
 	a.Mu.Unlock()
@@ -160,6 +162,9 @@ func (a *Agent) buildZCodeCreateParams() (params map[string]any, mode string) {
 	params = map[string]any{
 		"workspace":    a.workspace,
 		"toolDenylist": zcodeToolDenylist,
+	}
+	if len(a.additionalDirs) > 0 {
+		params["additionalDirectories"] = a.additionalDirs
 	}
 	a.Mu.Lock()
 	// The axis value: session/create accepts `plan` and folds it into the plan flag.
@@ -200,6 +205,9 @@ func (a *Agent) openSessionState(resumeID string, timeout time.Duration) (zcodeS
 		snap, ok := a.parseStateSnapshot(raw)
 		if !ok || !zcodeUsableSessionID(snap.Session.SessionID) {
 			return zcodeStateSnapshot{}, providerkit.ResumeFailedError(resumeID, fmt.Errorf("%s returned no session id", MethodSessionResume))
+		}
+		if snap.Session.SessionID != resumeID {
+			return zcodeStateSnapshot{}, providerkit.ResumeFailedError(resumeID, errors.New("ZCode returned a different session"))
 		}
 		a.applyCompleteSessionSnapshot(snap)
 		return snap, nil
@@ -650,12 +658,84 @@ func (a *Agent) retireZCodeSession(sessionID string) {
 	if _, err := a.sendZCodeRequest(MethodSessionStop, params, zcodeStopTimeout); err != nil && !zcodeIsSessionGone(err) {
 		slog.Debug("zcode failed to stop a retired session", "agent_id", a.AgentID(), "session_id", sessionID, "error", err)
 	}
-	if _, err := a.sendZCodeRequest(MethodSessionClose, params, a.APITimeout()); err != nil && !zcodeIsSessionGone(err) {
+	if err := a.closeZCodeSession(sessionID); err != nil && !zcodeIsSessionGone(err) {
 		slog.Debug("zcode failed to close a retired session", "agent_id", a.AgentID(), "session_id", sessionID, "error", err)
 	}
+}
+
+func (a *Agent) closeZCodeSession(sessionID string) error {
+	_, err := a.sendZCodeRequest(MethodSessionClose, map[string]string{"sessionId": sessionID}, a.APITimeout())
+	return err
 }
 
 func zcodeIsSessionGone(err error) bool {
 	code, ok := zcodeErrorCode(err)
 	return ok && code == ErrSessionNotActive
+}
+
+// ZCode requires an active source. The process that makes the fork also
+// opens it, so release that runtime before the new tab resumes the fork.
+func (a *Agent) ForkHeldSession(ctx context.Context, source string) (string, bool, error) {
+	a.lockZCodeSessionLifecycle()
+	defer a.unlockZCodeSessionLifecycle()
+	a.Mu.Lock()
+	identity := a.captureZCodeObservationIdentityLocked()
+	held := source != "" && identity.sessionID == source && identity.usable
+	a.Mu.Unlock()
+	if !held {
+		return "", false, nil
+	}
+	fork, err := a.forkActiveSession(ctx, source, a.APITimeout())
+	return fork, true, err
+}
+
+func (a *Agent) forkSource(ctx context.Context, opts agent.Options, source string) (string, error) {
+	if opts.ForkHeldSession != nil {
+		fork, held, err := opts.ForkHeldSession(ctx, source)
+		if err != nil {
+			return "", err
+		}
+		if held {
+			return fork, nil
+		}
+	}
+	timeout := opts.EffectiveStartupTimeout()
+	params := map[string]any{"sessionId": source, "toolDenylist": zcodeToolDenylist}
+	if dir := opts.Session.ForkSourceWorkingDir(); dir != "" {
+		params["workspace"] = zcodeWorkspaceFor(dir)
+	}
+	raw, err := a.sendZCodeRequestContext(ctx, MethodSessionResume, params, timeout)
+	if err != nil {
+		return "", err
+	}
+	snap, ok := a.parseStateSnapshot(raw)
+	if !ok || snap.Session.SessionID != source {
+		return "", errors.New("ZCode did not open the source session")
+	}
+	fork, err := a.forkActiveSession(ctx, source, timeout)
+	closeErr := a.closeZCodeSession(source)
+	return fork, errors.Join(err, closeErr)
+}
+
+func (a *Agent) forkActiveSession(ctx context.Context, source string, timeout time.Duration) (string, error) {
+	// The default target is a file checkpoint. Text-only turns have none.
+	messages, err := a.fetchZCodeSessionMessages(ctx, source, 1)
+	if err != nil {
+		return "", err
+	}
+	if len(messages) != 1 || messages[0].Info.ID == "" {
+		return "", errors.New("ZCode has no message to fork")
+	}
+	raw, err := a.sendZCodeRequestContext(ctx, "session/fork", map[string]any{"sessionId": source, "target": map[string]string{"kind": "message", "messageId": messages[0].Info.ID}}, timeout)
+	if err != nil {
+		return "", err
+	}
+	var fork struct {
+		ID     string `json:"forkedSessionId"`
+		Parent string `json:"parentSessionId"`
+	}
+	if json.Unmarshal(raw, &fork) != nil || !zcodeUsableSessionID(fork.ID) || !agent.ValidForkID(source, fork.ID) || fork.Parent != "" && fork.Parent != source {
+		return "", errors.New("ZCode returned an invalid fork session")
+	}
+	return fork.ID, a.closeZCodeSession(fork.ID)
 }

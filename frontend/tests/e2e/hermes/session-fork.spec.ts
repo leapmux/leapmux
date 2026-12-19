@@ -1,6 +1,6 @@
-import { exerciseNativeFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
 import { hermesTest } from '../hermes-fixtures'
 
-hermesTest('copies the native conversation into a separate session', async ({ native }) => {
-  await exerciseNativeFork(native)
-})
+for (const { title, run } of forkTests('hermes')) {
+  hermesTest(title, async ({ native }) => run(native))
+}

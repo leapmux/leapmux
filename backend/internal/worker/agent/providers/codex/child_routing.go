@@ -414,10 +414,12 @@ func (a *Agent) enqueuePendingCodexChildEvent(threadID string, event codexPendin
 func (a *Agent) replayPendingCodexChildEvents(threadID string, route codexChildRoute) {
 	a.Mu.Lock()
 	state := a.collabChildren[threadID]
-	if state == nil || len(state.pendingEvents) == 0 && !state.pendingOutputDropped {
+	if state == nil || len(state.pendingEvents) == 0 && !state.pendingOutputDropped && state.pendingGenerationBytes == 0 {
 		a.Mu.Unlock()
 		return
 	}
+	preview := state.pendingGenerationBytes != 0
+	state.pendingGenerationBytes = 0
 	events := state.pendingEvents
 	dropped := state.pendingOutputDropped
 	state.pendingEvents = nil
@@ -461,6 +463,15 @@ func (a *Agent) replayPendingCodexChildEvents(threadID string, route codexChildR
 			a.handleCodexRawExecution(event.raw, event.params)
 		case codexPendingDroppedGeneration:
 			a.persistDroppedCodexGeneration(a.codexChildGenerationBuffer(threadID), route.childSink, event.scopeIDs)
+		}
+	}
+	// Completed and discarded items have already left the buffer.
+	if preview {
+		for _, scope := range state.generationBuffer.ScopeIDs() {
+			kind, text, ok := state.generationBuffer.ScopeSnapshot(scope)
+			if ok {
+				route.childSink.ReportProgress(agent.VisibleModelProgress(scope, text, kind))
+			}
 		}
 	}
 }

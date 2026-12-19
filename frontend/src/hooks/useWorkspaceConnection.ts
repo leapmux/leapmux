@@ -119,7 +119,8 @@ export function clearOfflineAgentState(
   // Remove its stored activity level so the view removes the spinner and the unusable Interrupt button.
   stores.agentActivityStore?.forget(agentId)
   stores.chatStore.clearLiveCompaction(agentId)
-  stores.agentSessionStore.clearModelAPIRetry(agentId)
+  // Progress revisions restart with the Worker. Discard the old watch and its watermark.
+  stores.agentSessionStore.forgetAgentWatch(agentId)
   clearPerTurnLiveState(agentId, stores)
 }
 

@@ -829,6 +829,9 @@ func (a *Agent) handleTurnCompleted(params json.RawMessage) {
 	if turnStatus != "" {
 		retryable := !authenticationFailure && turnStatus == "failed" &&
 			(codexErrorInfoName(turnErrorInfo) == "serverOverloaded" || isRetryableCodexTurnFailure(turnErrorMessage))
+		if turnStatus == "completed" && agent.OutputRetained(persistErr) {
+			a.sink.CancelUsageLimitRetry(nil)
+		}
 		providerkit.ScheduleOrCancelServerErrorAutoRetry(a.sink, retryable, params)
 		if turnStatus == "completed" && collaborationMode == CollaborationPlan && sawPlan && planText != "" {
 			// Persist plan content so initiatePlanExecution can use it.

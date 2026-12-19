@@ -42,8 +42,21 @@ const ToolNameSendMessage = "SendMessage"
 // ToolNameSubagentHandback identifies the one-time report delivery tool available to an auto-mode child in Claude Code 2.1.277.
 // The child stream carries its call and acknowledgement.
 // A foreground parent reports the outcome through tool_use_result.handback.
-// A background parent supplies a peer-origin result with handback=true.
+// A background task reports delivery in task_notification. The later peer
+// result repeats the handback tool ID after the parent has answered.
 const ToolNameSubagentHandback = "SubagentHandback"
+
+// Optional delivery fields must never prevent task lifecycle processing.
+type claudeTaskDelivery struct {
+	SummaryIsReport bool   `json:"summary_is_report"`
+	RunID           string `json:"run_id"`
+	UUID            string `json:"uuid"`
+	Handback        string `json:"handback"`
+	HandbackReport  *struct {
+		Text      string `json:"text"`
+		ToolUseID string `json:"toolUseId"`
+	} `json:"handback_report"`
+}
 
 // claudeToolSpawnsSubagent reports whether a Claude tool_use starts a child.
 // A spawn owns no span because its output enters a separate child transcript.
@@ -81,15 +94,17 @@ const (
 // Every field is optional.
 // For an unknown subtype, claudeHandleTaskEvent returns false and preserves the ordinary persistence path.
 type claudeTaskEnvelope struct {
-	Subtype          string                        `json:"subtype"`
-	TaskID           string                        `json:"task_id"`
-	ToolUseID        string                        `json:"tool_use_id"`
-	TaskType         string                        `json:"task_type"` // local_agent | local_bash | local_workflow
-	Description      string                        `json:"description"`
-	Prompt           string                        `json:"prompt"`         // task_started carries the spawn prompt
-	PromptIsNotice   bool                          `json:"promptIsNotice"` // Claude Code 2.1.329 marks harness notice prompts
-	Status           string                        `json:"status"`         // task_notification: completed|failed|stopped
-	Summary          string                        `json:"summary"`
+	SessionID        string `json:"session_id"`
+	Subtype          string `json:"subtype"`
+	TaskID           string `json:"task_id"`
+	ToolUseID        string `json:"tool_use_id"`
+	TaskType         string `json:"task_type"` // local_agent | local_bash | local_workflow
+	Description      string `json:"description"`
+	Prompt           string `json:"prompt"`         // task_started carries the spawn prompt
+	PromptIsNotice   bool   `json:"promptIsNotice"` // Claude Code 2.1.329 marks harness notice prompts
+	Status           string `json:"status"`         // task_notification: completed|failed|stopped
+	Summary          string `json:"summary"`
+	delivery         claudeTaskDelivery
 	OutputFile       string                        `json:"output_file"`
 	WorkflowName     string                        `json:"workflow_name"`
 	LastToolName     string                        `json:"last_tool_name"`
@@ -132,6 +147,11 @@ func (a *Agent) claudeHandleTaskEvent(content []byte) bool {
 	var ev claudeTaskEnvelope
 	if err := json.Unmarshal(content, &ev); err != nil {
 		return false
+	}
+	if ev.Subtype == contracts.ClaudeHiddenSystemSubtypeTaskNotification {
+		if err := json.Unmarshal(content, &ev.delivery); err != nil {
+			ev.delivery = claudeTaskDelivery{}
+		}
 	}
 	switch ev.Subtype {
 	case contracts.ClaudeHiddenSystemSubtypeTaskStarted,
@@ -568,6 +588,37 @@ func (a *Agent) handleClaudeTaskProgress(ev *claudeTaskEnvelope) {
 	providerkit.LogRegistryRefusal("claude", "workflow progress", a.workflows.progress(ev.TaskID, ev.WorkflowProgress, a.sink))
 }
 
+// The peer result can arrive a full model turn after task_notification.
+// Only explicit delivery evidence belongs in the parent transcript.
+func (a *Agent) persistClaudeTaskReport(ev *claudeTaskEnvelope) {
+	report := agent.SubagentReport{Label: ev.Description, Status: ev.delivery.Handback}
+	var reportID string
+	switch ev.delivery.Handback {
+	case "send", "flagged":
+		if ev.delivery.HandbackReport == nil || ev.delivery.HandbackReport.ToolUseID == "" {
+			return
+		}
+		reportID = ev.delivery.HandbackReport.ToolUseID
+		report.Text = ev.delivery.HandbackReport.Text
+	case "":
+		if !ev.delivery.SummaryIsReport {
+			return
+		}
+		identity := ev.delivery.RunID
+		if identity == "" {
+			identity = ev.delivery.UUID
+		}
+		if identity == "" {
+			return
+		}
+		reportID = "claude-task-report:" + ev.TaskID + ":" + identity
+		report.Text = ev.Summary
+	default:
+		return
+	}
+	providerkit.PersistSubagentReport(a.sink, agent.SubagentReportWrite{ReportID: reportID, Report: report})
+}
+
 func (a *Agent) handleClaudeTaskNotification(ev *claudeTaskEnvelope) {
 	if ev.TaskID == "" {
 		return
@@ -579,6 +630,10 @@ func (a *Agent) handleClaudeTaskNotification(ev *claudeTaskEnvelope) {
 	if !known {
 		return
 	}
+	if ev.SessionID != "" && ev.SessionID != a.nativeTranscriptSession() {
+		return
+	}
+	a.persistClaudeTaskReport(ev)
 	summary := strings.TrimSpace(ev.Summary)
 	// When task_updated already closed the row, attach the trailing summary and
 	// output_file while preserving the recorded closed status (for example
@@ -591,35 +646,7 @@ func (a *Agent) handleClaudeTaskNotification(ev *claudeTaskEnvelope) {
 		a.persistClaudeTaskOutputFile(ev.TaskID, closed.kind, closed.status, ev.OutputFile)
 		return
 	}
-	var knownRow claudeKnownTask
-	if !a.tasks.knowsTask(ev.TaskID) {
-		knownRow = lookupClaudeKnownTask(a.sink, ev.TaskID)
-		// Buffer an out-of-order end when absent from SQLite, or when the row
-		// holds a finished prior run and a restart is armed whose task_started
-		// has not arrived yet.
-		if !knownRow.exists && !knownRow.unreadable {
-			a.tasks.recordPendingTaskEndByID(ev.TaskID, claudePendingTaskEnd{
-				status:     status,
-				summary:    summary,
-				outputFile: ev.OutputFile,
-			})
-			return
-		}
-		if knownRow.exists && knownRow.status.IsFinished() && a.tasks.hasPendingRestart(ev.TaskID) {
-			a.tasks.recordPendingTaskEndByID(ev.TaskID, claudePendingTaskEnd{
-				status:     status,
-				summary:    summary,
-				outputFile: ev.OutputFile,
-				forRestart: true,
-			})
-			return
-		}
-	}
-	kind := a.tasks.kindForTask(ev.TaskID)
-	if kind == bgtask.KindUnspecified && knownRow.childID != "" {
-		kind = bgtask.KindSubagent
-	}
-	a.closeClaudeTask(ev.TaskID, kind, status, summary, ev.OutputFile, false)
+	a.finishClaudeTask(ev.TaskID, claudePendingTaskEnd{status: status, summary: summary, outputFile: ev.OutputFile}, false)
 }
 
 func (a *Agent) closeClaudeChildOpenTools(childID string, completion agent.MessageCompletion) {
@@ -687,32 +714,28 @@ func (a *Agent) handleClaudeTaskUpdated(ev *claudeTaskEnvelope) {
 	if summary == "" {
 		summary = strings.TrimSpace(ev.Patch.Description)
 	}
-	var knownRow claudeKnownTask
-	if !a.tasks.knowsTask(ev.TaskID) {
-		knownRow = lookupClaudeKnownTask(a.sink, ev.TaskID)
-		if knownRow.exists && knownRow.status.IsFinished() {
-			if a.tasks.hasPendingRestart(ev.TaskID) {
-				a.tasks.recordPendingTaskEndByID(ev.TaskID, claudePendingTaskEnd{
-					status:     status,
-					summary:    summary,
-					forRestart: true,
-				})
-			}
+	a.finishClaudeTask(ev.TaskID, claudePendingTaskEnd{status: status, summary: summary}, true)
+}
+
+func (a *Agent) finishClaudeTask(taskID string, end claudePendingTaskEnd, fromUpdate bool) {
+	var row claudeKnownTask
+	if !a.tasks.knowsTask(taskID) {
+		row = lookupClaudeKnownTask(a.sink, taskID)
+		finished := row.exists && row.status.IsFinished()
+		end.forRestart = finished && a.tasks.hasPendingRestart(taskID)
+		if end.forRestart || !row.exists && !row.unreadable {
+			a.tasks.recordPendingTaskEndByID(taskID, end)
 			return
 		}
-		if !knownRow.exists && !knownRow.unreadable {
-			a.tasks.recordPendingTaskEndByID(ev.TaskID, claudePendingTaskEnd{
-				status:  status,
-				summary: summary,
-			})
+		if finished && fromUpdate {
 			return
 		}
 	}
-	kind := a.tasks.kindForTask(ev.TaskID)
-	if kind == bgtask.KindUnspecified && knownRow.childID != "" {
+	kind := a.tasks.kindForTask(taskID)
+	if kind == bgtask.KindUnspecified && row.childID != "" {
 		kind = bgtask.KindSubagent
 	}
-	a.closeClaudeTask(ev.TaskID, kind, status, summary, "", true)
+	a.closeClaudeTask(taskID, kind, end.status, end.summary, end.outputFile, fromUpdate)
 }
 
 // closeClaudeTask upgrades an interrupted stop, records completed shells for
@@ -1017,6 +1040,7 @@ func (a *Agent) persistClaudeChildFrame(sequence agent.TranscriptSequence, frame
 	case claudeMsgTypeAssistant:
 		a.claudeRememberSubagentSpawnsFromBlocks(env)
 		if live {
+			frame.destination.sink.ReportProgress(agent.ResetModelProgress())
 			// A child's SendMessage can prepare a restart in its own run.
 			a.claudeArmRestartsFromBlocks(env, spawnSpanID)
 		}
@@ -1127,8 +1151,11 @@ func (a *Agent) persistClaudePeerHandbackResult(env *messageEnvelope) bool {
 	if env.Origin.Kind != "peer" || !env.Origin.Handback {
 		return false
 	}
-	pending, found := a.tasks.takeHandbackForPeerResult(env.Origin.SenderTaskID)
-	text := claudePeerHandbackText(env.Origin.Body)
+	pending, found := a.tasks.takeHandbackForPeerResult(env.Origin.SenderTaskID, env.Origin.HandbackToolUseID)
+	text := env.Origin.HandbackReportText
+	if text == "" {
+		text = claudePeerHandbackText(env.Origin.Body)
+	}
 	label := env.Origin.From
 	if found {
 		label = pending.label
@@ -1145,7 +1172,9 @@ func (a *Agent) persistClaudePeerHandbackResult(env *messageEnvelope) bool {
 	if eventID := strings.TrimSpace(env.UUID); eventID != "" {
 		reportID = "claude-peer-event:" + eventID
 	}
-	if found {
+	if env.Origin.HandbackToolUseID != "" {
+		reportID = env.Origin.HandbackToolUseID
+	} else if found {
 		reportID = pending.handbackToolUseID
 	}
 	providerkit.PersistSubagentReport(a.sink, agent.SubagentReportWrite{
@@ -1333,7 +1362,7 @@ func (i *claudeTaskIndex) takeHandbackForAgentResult(env *messageEnvelope) (clau
 	return claudePendingHandback{}, "", false
 }
 
-func (i *claudeTaskIndex) takeHandbackForPeerResult(taskID string) (claudePendingHandback, bool) {
+func (i *claudeTaskIndex) takeHandbackForPeerResult(taskID, handbackID string) (claudePendingHandback, bool) {
 	if taskID == "" {
 		return claudePendingHandback{}, false
 	}
@@ -1341,7 +1370,7 @@ func (i *claudeTaskIndex) takeHandbackForPeerResult(taskID string) (claudePendin
 	defer i.mu.Unlock()
 	spawnSpanID := i.handbacks.tasks[taskID]
 	pending, ok := i.handbacks.pending[spawnSpanID]
-	if !ok {
+	if !ok || handbackID != "" && pending.handbackToolUseID != handbackID {
 		return claudePendingHandback{}, false
 	}
 	i.deletePendingHandbackLocked(spawnSpanID, pending)

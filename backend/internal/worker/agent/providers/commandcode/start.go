@@ -135,13 +135,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		a.ReadOutputLoop(a.NewOutputScanner(stdout), a.handleOutput)
 		a.finishStream()
 	}()
-	reply, err := a.request(methodInitialize, nil, opts.EffectiveStartupTimeout())
-	if err == nil {
-		err = a.applyState(reply)
-	}
-	if err == nil {
-		err = a.confirmLaunchEffort(launchEffort(opts), opts.EffectiveStartupTimeout())
-	}
+	err = a.initializeSession(opts)
 	if err != nil {
 		a.Stop()
 		_ = a.Wait()
@@ -180,12 +174,18 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 func launchArgs(opts agent.Options, directory string) ([]string, error) {
 	args := []string{"--experimental", "--rpc", "--no-auto-update", "--skip-onboarding", "--mod", filepath.Join(directory, "bridge.mjs")}
-	if resumeID := opts.Session.ResumeID(); resumeID != "" {
+	for _, dir := range opts.AdditionalDirs {
+		args = append(args, "--add-dir", dir)
+	}
+	if resumeID := opts.Session.SessionID; resumeID != "" {
 		id, err := (commandcodeProvider{}).ResolveResumeHandle(resumeID, opts.HomeDir)
 		if err != nil {
 			return nil, providerkit.ResumeFailedError(resumeID, err)
 		}
 		args = append(args, "--resume", id)
+		if opts.Session.IsFork() {
+			args = append(args, "--fork-session")
+		}
 	}
 	if model := opts.Model(); model != "" && model != agent.DefaultModelSentinel {
 		args = append(args, "--model", model)
@@ -305,4 +305,26 @@ func (a *Agent) confirmLaunchEffort(want string, timeout time.Duration) error {
 		return fmt.Errorf("read the Command Code state after the launch effort: %w", err)
 	}
 	return a.applyState(raw)
+}
+
+func (a *Agent) initializeSession(opts agent.Options) error {
+	timeout := opts.EffectiveStartupTimeout()
+	reply, err := a.request(methodInitialize, nil, timeout)
+	if err != nil {
+		return err
+	}
+	state, err := decodeState(reply)
+	if err != nil {
+		return err
+	}
+	if opts.Session.IsFork() && !agent.ValidForkID(opts.Session.ForkID(), state.Session.ID) {
+		return fmt.Errorf("the Command Code fork returned its source session")
+	}
+	a.Mu.Lock()
+	err = a.adoptStateLocked(state)
+	a.Mu.Unlock()
+	if err == nil {
+		err = a.confirmLaunchEffort(launchEffort(opts), timeout)
+	}
+	return err
 }

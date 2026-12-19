@@ -271,8 +271,5 @@ func (a *Agent) refreshUsage() {
 		slog.Warn("OpenCode reported unreadable usage limits", "agent_id", a.AgentID(), "error", err)
 		return
 	}
-	a.sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyRateLimits: map[string]any{
-		contracts.RateLimitUpdateFieldMode:   contracts.RateLimitUpdateModeReplace,
-		contracts.RateLimitUpdateFieldValues: openCodeRateLimitValues(limits),
-	}})
+	providerkit.ReplaceRateLimits(a.sink, openCodeRateLimitValues(limits))
 }

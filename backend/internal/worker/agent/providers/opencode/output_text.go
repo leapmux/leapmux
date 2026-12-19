@@ -60,7 +60,7 @@ func openCodeTextScopeID(messageID string, kind agent.AssembledMessageKind, ordi
 func (s *openCodeTextStreams) append(segment *openCodeTextSegment, text string) {
 	segment.buffer.Append(segment.scopeID, segment.kind, text, providerkit.JoinVerbatim)
 	if text != "" {
-		s.sink.ReportProgress(agent.ModelTextProgress(segment.scopeID, text))
+		s.sink.ReportProgress(agent.VisibleModelProgress(segment.scopeID, text, segment.kind))
 	}
 }
 

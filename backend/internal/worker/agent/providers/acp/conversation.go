@@ -119,10 +119,8 @@ func (c *conversation) handleUpdate(header acpUpdateHeader, update json.RawMessa
 	}
 
 	switch updateType {
-	case contracts.ACPUpdateAgentMessageChunk:
-		c.bufferChunk(content, messageID)
-	case contracts.ACPUpdateAgentThoughtChunk:
-		c.handleThoughtChunk(content, messageID)
+	case contracts.ACPUpdateAgentMessageChunk, contracts.ACPUpdateAgentThoughtChunk:
+		c.bufferChunk(updateType, content, messageID)
 	case contracts.ACPUpdateToolCall:
 		c.handleToolCall(update)
 	case contracts.ACPUpdateToolCallUpdate:
@@ -148,32 +146,22 @@ func (c *conversation) flushOnNewMessage(kind agent.AssembledMessageKind, messag
 	}
 }
 
-// bufferChunk extracts text from a pre-parsed content envelope and counts it.
-func (c *conversation) bufferChunk(content json.RawMessage, messageID string) {
-	text := c.b.extractACPChunkText(content, contracts.ACPUpdateAgentMessageChunk)
+// Keep one segment per message and kind until it reaches a transcript boundary.
+func (c *conversation) bufferChunk(updateType string, content json.RawMessage, messageID string) {
+	text := c.b.extractACPChunkText(content, updateType)
 	if text == "" {
 		return
 	}
-	c.out.appendAssistant(text, messageID)
-	c.sink().ReportProgress(agent.ModelTextProgress("acp:"+contracts.ACPUpdateAgentMessageChunk, text))
-}
-
-// handleThoughtChunk buffers an agent_thought_chunk notification's text for
-// later flushing. ACP providers vary in chunk size. Persisting each
-// notification would produce a separate Thinking row for each token. The
-// buffer flushes when another event interrupts it or when the turn ends.
-func (c *conversation) handleThoughtChunk(content json.RawMessage, messageID string) {
-	text := c.b.extractACPChunkText(content, contracts.ACPUpdateAgentThoughtChunk)
-	if text == "" {
-		return
+	kind := agent.AssembledMessageKindText
+	if updateType == contracts.ACPUpdateAgentThoughtChunk {
+		kind = agent.AssembledMessageKindReasoning
+		if c.out.appendThought(text, messageID) {
+			c.sink().ReportProgress(agent.CompleteModelProgress("acp:" + contracts.ACPUpdateAgentMessageChunk))
+		}
+	} else {
+		c.out.appendAssistant(text, messageID)
 	}
-	// A chunk opens a segment when the thought buffer was empty before it.
-	freshSegment := c.out.appendThought(text, messageID)
-	// A new reasoning segment completes the preceding assistant counter scope.
-	if freshSegment {
-		c.sink().ReportProgress(agent.CompleteModelProgress("acp:" + contracts.ACPUpdateAgentMessageChunk))
-	}
-	c.sink().ReportProgress(agent.ModelTextProgress("acp:"+contracts.ACPUpdateAgentThoughtChunk, text))
+	c.sink().ReportProgress(agent.VisibleModelProgress("acp:"+updateType, text, kind))
 }
 
 // flushThoughtBuffer persists the buffered thought text (if any) as one assembled

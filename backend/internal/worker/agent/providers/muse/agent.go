@@ -366,6 +366,9 @@ func (a *Agent) sendInput(expected *string, text string, attachments []*leapmuxv
 	params := map[string]any{"sessionId": id, "input": parts}
 	if steer {
 		params["expectedTurnId"] = turn
+	} else if a.opts.WorkingDir != "" {
+		// MSP replaces roots on turn/start. Resume and fork cannot take them.
+		params["workspaceRoots"] = a.workspaceRoots()
 	}
 	var pdfContent string
 	if hasPDFContent {

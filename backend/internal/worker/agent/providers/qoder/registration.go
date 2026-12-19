@@ -127,6 +127,8 @@ func qoderOutputStyleGroup(current string, styles []string) *leapmuxv1.Available
 func Registration() agent.Registration {
 	directory := agentDirSpec()
 	return agent.Registration{
+		Fork:         agent.ForkSupport{ActiveSource: true, StoredSource: true, RequiresCompletedTurn: true},
+		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		AgentDir:     &directory,
 		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_QODER,
 		Plugin:       qoderProvider{},

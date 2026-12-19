@@ -15,7 +15,7 @@ import type { SelectionDestination } from '~/components/common/selectionDestinat
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TodoItem } from '~/models/todo'
-import type { LiveModelAPIRetry } from '~/stores/agentSession.store'
+import type { LiveGenerationProgress, LiveModelAPIRetry } from '~/stores/agentSession.store'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import type { LiveCompaction } from '~/stores/chatCompaction'
 import type { GoalSurface } from '~/stores/chatGoal'
@@ -190,15 +190,8 @@ export interface AgentLifecycleProps {
   liveModelAPIRetry?: LiveModelAPIRetry | undefined
   /** Whether the agent is actively working (for showing the thinking indicator). */
   agentWorking?: boolean
-  /**
-   * Running estimate of the in-flight turn's thinking (reasoning) tokens, forwarded to
-   * the thinking indicator. Broadcast-only telemetry, cleared at turn boundaries.
-   */
-  thinkingTokens?: number | undefined
-  /** Live bytes from process and tool output. */
-  outputBytes?: number | undefined
-  /** True when outputBytes is a minimum because the provider limits output. */
-  outputBytesMinimum?: boolean | undefined
+  /** Live counters and text from one Worker revision. */
+  progress?: LiveGenerationProgress
   /**
    * Agent status. STARTING shows a loader with the provider name in the empty-state
    * area; STARTUP_FAILED shows the server error in --danger. The editor beneath remains
@@ -1436,8 +1429,12 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   // shown, its thinking-token count climbs (a frequent reasoning-only-turn signal) and
   // can wrap the verb row to a taller line -- growth that does NOT move the auto-scroll
   // signature and that onExpandTick only catches during the expand/mount animation.
-  createEffect(on(() => props.agentLifecycle?.thinkingTokens, restickAfterCommit))
-  createEffect(on(() => props.agentLifecycle?.outputBytes, restickAfterCommit))
+  createEffect(on([
+    () => props.agentLifecycle?.progress?.thinkingTokens,
+    () => props.agentLifecycle?.progress?.liveAnswer,
+    () => props.agentLifecycle?.progress?.liveReasoning,
+  ], restickAfterCommit))
+  createEffect(on(() => props.agentLifecycle?.progress?.output?.bytes, restickAfterCommit))
   createEffect(on(() => {
     const retry = props.pagination?.hasNewerMessages ? undefined : props.agentLifecycle?.liveModelAPIRetry
     return [
@@ -1872,6 +1869,19 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                   them — the scroll-to-bottom button jumps back to the tail.
                 */}
                   <Show when={!props.pagination?.hasNewerMessages}>
+                    <Show when={props.agentLifecycle?.agentWorking}>
+                      <Show when={props.agentLifecycle?.progress?.liveReasoning}>
+                        {text => (
+                          <div class={styles.liveReasoning} data-testid="live-reasoning">
+                            <strong>Thinking</strong>
+                            <div>{text()}</div>
+                          </div>
+                        )}
+                      </Show>
+                      <Show when={props.agentLifecycle?.progress?.liveAnswer}>
+                        {text => <div class={styles.liveAnswer} data-testid="live-answer">{text()}</div>}
+                      </Show>
+                    </Show>
                     <CompactionIndicator compaction={props.agentLifecycle?.liveCompaction} />
                     {/* Each optional indicator prop is omitted (not undefined) while the lifecycle scope holds none. */}
                     <ThinkingIndicator
@@ -1879,14 +1889,14 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                         ? { id: props.agentId }
                         : {})}
                       visible={props.agentLifecycle?.agentWorking ?? false}
-                      {...(props.agentLifecycle?.thinkingTokens !== undefined
-                        ? { thinkingTokens: props.agentLifecycle.thinkingTokens }
+                      {...(props.agentLifecycle?.progress?.thinkingTokens !== undefined
+                        ? { thinkingTokens: props.agentLifecycle.progress.thinkingTokens }
                         : {})}
-                      {...(props.agentLifecycle?.outputBytes !== undefined
-                        ? { outputBytes: props.agentLifecycle.outputBytes }
+                      {...(props.agentLifecycle?.progress?.output?.bytes !== undefined
+                        ? { outputBytes: props.agentLifecycle.progress.output.bytes }
                         : {})}
-                      {...(props.agentLifecycle?.outputBytesMinimum !== undefined
-                        ? { outputBytesMinimum: props.agentLifecycle.outputBytesMinimum }
+                      {...(props.agentLifecycle?.progress?.output?.minimum !== undefined
+                        ? { outputBytesMinimum: props.agentLifecycle.progress.output.minimum }
                         : {})}
                       paused={props.tabActive === false}
                       {...(props.agentLifecycle?.backgroundTasks !== undefined

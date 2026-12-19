@@ -143,7 +143,7 @@ func (a *Agent) handleEvent(raw []byte) {
 			kind, scope = agent.AssembledMessageKindReasoning, "thinking"
 		}
 		a.generation.Append(scope, kind, event.Delta, providerkit.JoinVerbatim)
-		a.sink.ReportProgress(agent.ModelTextProgress(scope, event.Delta))
+		a.sink.ReportProgress(agent.VisibleModelProgress(scope, event.Delta, kind))
 	case contracts.CommandCodeEventThinkingEnd:
 		if event.Text != "" {
 			a.persist(raw, agent.SpanInfo{})

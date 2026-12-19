@@ -371,7 +371,7 @@ func TestAutoRetryCancelForAnAgentWithoutQueueStateSucceeds(t *testing.T) {
 	manager := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
 	t.Cleanup(manager.StopAndWait)
 
-	require.NoError(t, manager.CancelAutoRetry(t.Context(), "agent-1", leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR, nil))
+	require.NoError(t, manager.CancelAutoRetry(t.Context(), "agent-1", leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR, nil, nil))
 	require.NoError(t, manager.CancelAutoRetries(t.Context(), "agent-1"))
 }
 
@@ -918,7 +918,7 @@ func TestAutoRetryAdmissionReleasesBeforeObserversAndOnEveryExit(t *testing.T) {
 			kind := leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT
 			var err error
 			if operation == "cancel without a row" {
-				err = manager.CancelAutoRetry(t.Context(), "agent-1", kind, admission)
+				err = manager.CancelAutoRetry(t.Context(), "agent-1", kind, admission, nil)
 			} else {
 				err = manager.ScheduleAutoRetry(t.Context(), "agent-1", agent.AutoRetrySchedule{Kind: kind, ResetAt: time.Now().Add(time.Hour), Admission: admission})
 			}
@@ -947,5 +947,22 @@ func TestAutoRetryAdmissionReleasesBeforeObserversAndOnEveryExit(t *testing.T) {
 				assert.Zero(t, publications.Load())
 			}
 		})
+	}
+}
+
+func TestUsageLimitMatchChecksTheCurrentQueuedReport(t *testing.T) {
+	t.Parallel()
+	_, _, store := newPriorityFixture(t)
+	kind := leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT
+	for _, model := range []string{"first", "second"} {
+		scheduleRetry(t, store, kind, priorityBaseTime().Add(time.Hour), []byte(model))
+	}
+	for _, model := range []string{"first", "second"} {
+		snapshot, changed, err := store.cancelMatchingRetries(t.Context(), "agent-1", func(source []byte, updated time.Time) bool { return !updated.IsZero() && string(source) == model }, kind)
+		require.NoError(t, err)
+		assert.Equal(t, model == "second", changed)
+		if changed {
+			assert.Empty(t, snapshot.Items)
+		}
 	}
 }

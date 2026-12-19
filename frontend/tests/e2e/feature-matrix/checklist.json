@@ -1,5 +1,5 @@
 {
-  "_readme": "One source for provider support, evidence, and E2E test status. support states whether the cell is supported, or whether the agent or LeapMux sets the limit. userNote is the short note that the website shows. detailNote is the evidence for the maintainers, and the website never shows it. verified records the native support audit. testStatus records browser proof. The matrix validator that task validate-json runs requires one unique passing provider-feature spec for every cell. providerGroups sets the display order on the website, in the repository README and in the new-tab menus. The December 2026 order gives priority to CLI adoption, with developer surveys, package downloads and community interest as supporting evidence. Each group is one table of the matrix on the website.",
+  "_readme": "One source for provider support, evidence, and E2E test status. support states whether the cell is supported, or whether the agent or LeapMux sets the limit. userNote is the short note that the website shows. detailNote is the evidence for the maintainers, and the website never shows it. verified records the native support audit. testStatus records browser proof. The matrix validator that task validate-json runs requires one unique passing provider-feature spec for every cell. providerGroups sets the display order on the website, in the repository README and in the new-tab menus. The December 2026 order gives priority to CLI adoption, with developer surveys, package downloads and community interest as supporting evidence. Each group is one table of the matrix on the website. Evidence records the native mechanism, version, date and negative check for the features audited against installed providers. The spec field identifies the browser scenario. Previous audit notes describe older versions only.",
   "supportStates": [
     {
       "id": "supported",
@@ -1082,7 +1082,13 @@
         "spec": "frontend/tests/e2e/zcode/thinking-in-the-transcript.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
-        "verified": true
+        "verified": true,
+        "evidence": {
+          "version": "4.2.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "model.streaming reasoning deltas",
+          "negative": "Hold the first answer chunk and check that reasoning appears once."
+        }
       },
       "qoder-cli": {
         "support": "supported",
@@ -1543,13 +1549,19 @@
         "testStatus": "passed"
       },
       "grok-build": {
-        "support": "agent-limit",
-        "userNote": "Grok Build sends LeapMux no quota window, usage limit, or reset time, so Agent info shows none. It reports a rate limit only as an error or a retry line in the transcript.",
-        "detailNote": "The Grok Build output adapter supplies no quota window or usage value. It supplies no reset time for Agent info. Native service failures can still appear in the transcript.\n\nClassified as an agent limit with medium confidence: a search of xai-grok-shell in the Grok Build 1.0.45 source finds the rate-limit error code and retry waits but no quota or reset field in any ACP message. Usage reaches the client as token counts (response_completed, _x.ai/session/info) only (checked 2026-10-05).",
+        "support": "supported",
+        "userNote": "Agent info shows an exhausted weekly limit when Grok Build reports it. The reset countdown is an estimate. Grok Build does not report remaining usage.",
+        "detailNote": "Grok Build 2.0.15 reports a weekly refusal in ACP error -32003. A relative delay supplies the estimated reset. The browser verifies the exceeded window before and after reload. A successful prompt clears it.",
         "spec": "frontend/tests/e2e/grok-build/rate-limit-state.spec.ts",
-        "audit": "unsupported",
+        "audit": "covered",
         "testStatus": "passed",
-        "verified": true
+        "verified": true,
+        "evidence": {
+          "version": "2.0.15",
+          "verifiedOn": "2026-12-20",
+          "mechanism": "Weekly usage limit reached in a final -32003 prompt refusal",
+          "negative": "Generic quota headers on a successful request do not create a window."
+        }
       },
       "muse-code": {
         "support": "supported",
@@ -1649,6 +1661,460 @@
         "audit": "unsupported",
         "verified": true,
         "testStatus": "passed"
+      }
+    },
+    "auto-retry-usage-limit": {
+      "claude-code": {
+        "support": "supported",
+        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
+        "spec": "frontend/tests/e2e/claude-code/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.1.348",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 429 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "codex": {
+        "support": "supported",
+        "userNote": "LeapMux queues a continuation for the reported reset time. A successful turn can cancel it early.",
+        "detailNote": "The installed agent reports a timed refusal. The browser verifies one pending usage retry after the reset time and its removal after a successful manual prompt.",
+        "spec": "frontend/tests/e2e/codex/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.178.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "account/rateLimits/updated with a timed window",
+          "negative": "Verify no premature submission and no remaining retry after recovery."
+        }
+      },
+      "antigravity-cli": {
+        "support": "supported",
+        "userNote": "LeapMux queues a continuation for the reported reset time. A successful turn can cancel it early.",
+        "detailNote": "The installed agent reports a timed refusal. The browser verifies one pending usage retry after the reset time and its removal after a successful manual prompt.",
+        "spec": "frontend/tests/e2e/antigravity-cli/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.6.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "QUOTA_EXHAUSTED ErrorInfo and RetryInfo",
+          "negative": "Verify no premature submission and no remaining retry after recovery."
+        }
+      },
+      "grok-build": {
+        "support": "supported",
+        "userNote": "Grok Build retries a temporary rate limit itself. If the weekly limit persists, LeapMux queues a continuation for the estimated reset when Grok Build reports a delay. A successful prompt cancels it.",
+        "detailNote": "The installed client retries a single HTTP 429 without a new prompt. After two weekly refusals, LeapMux schedules one continuation using the four-day delay in the final prompt error. The browser checks the deadline and early cancellation.",
+        "spec": "frontend/tests/e2e/grok-build/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.0.15",
+          "verifiedOn": "2026-12-20",
+          "mechanism": "Native HTTP 429 retry and a scheduled continuation after a timed weekly refusal",
+          "negative": "A native recovery leaves no duplicate continuation. A successful manual prompt cancels the scheduled retry."
+        }
+      },
+      "muse-code": {
+        "support": "supported",
+        "userNote": "LeapMux queues a continuation for the reported reset time. A successful turn can cancel it early.",
+        "detailNote": "The installed agent reports a timed refusal. The browser verifies one pending usage retry after the reset time and its removal after a successful manual prompt.",
+        "spec": "frontend/tests/e2e/muse-code/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.5.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "turn/completed with quota.resetsAtMs or a service reset duration",
+          "negative": "Verify no premature submission and no remaining retry after recovery."
+        }
+      },
+      "github-copilot": {
+        "support": "supported",
+        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
+        "spec": "frontend/tests/e2e/github-copilot/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.0.127",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 429 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "devin": {
+        "support": "supported",
+        "userNote": "Devin retries a temporary quota refusal itself. This can happen before a long quota window resets.",
+        "detailNote": "Devin CLI 3000.17.20 retries after the streaming Connect service reports resource_exhausted. The error envelope travels inside an HTTP 200. The second call succeeds without another Worker input.",
+        "spec": "frontend/tests/e2e/devin/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "3000.17.20",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Connect resource_exhausted retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "opencode": {
+        "support": "supported",
+        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
+        "spec": "frontend/tests/e2e/opencode/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.5.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 429 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "command-code": {
+        "support": "supported",
+        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
+        "spec": "frontend/tests/e2e/command-code/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.96.3",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 429 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "pi": {
+        "support": "supported",
+        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
+        "spec": "frontend/tests/e2e/pi/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.10.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 429 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "oh-my-pi": {
+        "support": "supported",
+        "userNote": "LeapMux queues a continuation for the reported reset time. A successful turn can cancel it early.",
+        "detailNote": "The installed agent reports a timed refusal. The browser verifies one pending usage retry after the reset time and its removal after a successful manual prompt.",
+        "spec": "frontend/tests/e2e/oh-my-pi/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "19.7.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "agent_end with errorStatus 429 and a reset duration",
+          "negative": "Verify no premature submission and no remaining retry after recovery."
+        }
+      },
+      "hermes": {
+        "support": "supported",
+        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
+        "spec": "frontend/tests/e2e/hermes/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.0.7",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 429 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "zcode": {
+        "support": "supported",
+        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
+        "spec": "frontend/tests/e2e/zcode/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "4.2.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 429 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "qoder-cli": {
+        "support": "supported",
+        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
+        "spec": "frontend/tests/e2e/qoder-cli/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.1.113",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 429 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "deepseek-harness": {
+        "support": "supported",
+        "userNote": "LeapMux queues a continuation for the reported reset time. A successful turn can cancel it early.",
+        "detailNote": "The installed agent reports a timed refusal. The browser verifies one pending usage retry after the reset time and its removal after a successful manual prompt.",
+        "spec": "frontend/tests/e2e/deepseek-harness/auto-retry-usage-limit.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.3.0-rc.2",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "turn/end QUOTA with status 429 and a reset duration",
+          "negative": "Verify no premature submission and no remaining retry after recovery."
+        }
+      }
+    },
+    "auto-retry-server-error": {
+      "claude-code": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/claude-code/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.1.348",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "codex": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/codex/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.178.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "antigravity-cli": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/antigravity-cli/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.6.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "grok-build": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/grok-build/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.0.15",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "muse-code": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/muse-code/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.5.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "github-copilot": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/github-copilot/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.0.127",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "devin": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "Devin CLI 3000.17.20 retries after the streaming Connect service reports unavailable. The error envelope travels inside an HTTP 200. The second call succeeds without another Worker input.",
+        "spec": "frontend/tests/e2e/devin/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "3000.17.20",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Connect unavailable retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "opencode": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/opencode/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.5.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "command-code": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/command-code/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.96.3",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "pi": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/pi/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.10.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "oh-my-pi": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/oh-my-pi/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "19.7.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "hermes": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/hermes/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.0.7",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "zcode": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/zcode/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "4.2.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "qoder-cli": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/qoder-cli/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.1.113",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
+      },
+      "deepseek-harness": {
+        "support": "supported",
+        "userNote": "The agent retries temporary server errors itself.",
+        "detailNote": "The installed agent sends another model request after a 503. The successful response appears once and the Worker queue stays empty.",
+        "spec": "frontend/tests/e2e/deepseek-harness/auto-retry-server-error.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.3.0-rc.2",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Native HTTP 503 retry",
+          "negative": "Check that a native retry leaves no duplicate continuation."
+        }
       }
     },
     "model-context-on-resume": {
@@ -1796,7 +2262,18 @@
         "spec": "frontend/tests/e2e/claude-code/session-fork.spec.ts",
         "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.1.348",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "--resume and --fork-session with staged history",
+          "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
+          "destinations": [
+            "same",
+            "existing",
+            "worktree"
+          ]
+        }
       },
       "codex": {
         "support": "supported",
@@ -1805,43 +2282,100 @@
         "spec": "frontend/tests/e2e/codex/session-fork.spec.ts",
         "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.178.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "thread/fork with cwd",
+          "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
+          "destinations": [
+            "same",
+            "existing",
+            "worktree"
+          ]
+        }
       },
       "antigravity-cli": {
-        "support": "leapmux-limit",
-        "userNote": "Antigravity CLI supports native conversation forking through its language server `ForkConversation` RPC, and LeapMux does not call it yet.",
-        "detailNote": "Verified against agy 1.5.14 on 2026-11-28. The installed binary registers `/exa.language_server_pb.LanguageServerService/ForkConversation` on the Connect HTTP RPC service that LeapMux drives, accepting `source_cascade_id`, `fork_at_step_index`, and `target_fork_workspace` and returning `new_cascade_id` and `forked_at_step_index`. LeapMux currently calls `StartCascade` only.",
+        "support": "supported",
+        "userNote": "Copy conversation history in the source directory. Choose Settings only to start in another directory or worktree.",
+        "detailNote": "LeapMux reads the source step count and calls ForkConversation at the last step in the current workspace. It starts the new cascade stream after the copied steps. The browser spec verifies that the fork’s model request includes the original turn and the source’s next request excludes the fork’s turn.",
         "spec": "frontend/tests/e2e/antigravity-cli/session-fork.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.6.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "ForkConversation at the final cascade step",
+          "negative": "Reject a different directory or worktree before publishing a tab.",
+          "destinations": [
+            "same"
+          ],
+          "previousAudit": "Verified against agy 1.5.14 on 2026-11-28. The installed binary registers `/exa.language_server_pb.LanguageServerService/ForkConversation` on the Connect HTTP RPC service that LeapMux drives, accepting `source_cascade_id`, `fork_at_step_index`, and `target_fork_workspace` and returning `new_cascade_id` and `forked_at_step_index`. LeapMux currently calls `StartCascade` only."
+        }
       },
       "grok-build": {
-        "support": "leapmux-limit",
-        "userNote": "Grok Build 1.0.92 supports session forking through a custom ACP request and CLI flags, and LeapMux does not wire it yet.",
-        "detailNote": "Verified against grok 1.0.92 (b06756fd6256) on 2026-11-28. Live `grok agent --no-leader stdio` rejects standard `session/fork` with `-32601` but actively handles the unadvertised vendor extension `_x.ai/session/fork` (`{sourceSessionId, sourceCwd, newCwd}` -> `newSessionId`, verified live returning `-32602` on missing params and `-32603 not_found` on a nonexistent source), and the CLI also offers `--fork-session`. LeapMux does not wire `_x.ai/session/fork` yet.",
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "Grok handles _x.ai/session/fork even though it does not advertise the standard ACP fork method. LeapMux sends the source and target working directories and resumes the new session. The browser spec verifies that the fork’s model request includes the original turn and the source’s next request excludes the fork’s turn.",
         "spec": "frontend/tests/e2e/grok-build/session-fork.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.0.15",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "_x.ai/session/fork",
+          "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
+          "destinations": [
+            "same",
+            "existing",
+            "worktree"
+          ],
+          "previousAudit": "Verified against grok 1.0.92 (b06756fd6256) on 2026-11-28. Live `grok agent --no-leader stdio` rejects standard `session/fork` with `-32601` but actively handles the unadvertised vendor extension `_x.ai/session/fork` (`{sourceSessionId, sourceCwd, newCwd}` -> `newSessionId`, verified live returning `-32602` on missing params and `-32603 not_found` on a nonexistent source), and the CLI also offers `--fork-session`. LeapMux does not wire `_x.ai/session/fork` yet."
+        }
       },
       "muse-code": {
-        "support": "leapmux-limit",
-        "userNote": "Muse Code supports native session forking through its stable `session/fork` protocol method, and LeapMux does not call it yet.",
-        "detailNote": "Verified against Muse Code 1.4.25 (1.4.25-R9361.1) on 2026-11-28. The embedded stable Muse Session Protocol schema (`muse schema generate-json-schema`, compatibilityEpoch 0) defines `session/fork` accepting `{commandId, sessionId, cutPoint?, excludeItems?}` and returning `{session, history, pendingRequests, viewCursor}` with durable `ForkProvenance`. LeapMux currently invokes only `session/start` and `session/resume`.",
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "MSP session/fork copies all completed turns when the request omits cutPoint. LeapMux subscribes to the new session’s native log. The browser spec verifies that the fork’s model request includes the original turn and the source’s next request excludes the fork’s turn.",
         "spec": "frontend/tests/e2e/muse-code/session-fork.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.5.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "MSP session/fork",
+          "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
+          "destinations": [
+            "same",
+            "existing",
+            "worktree"
+          ],
+          "previousAudit": "Verified against Muse Code 1.4.25 (1.4.25-R9361.1) on 2026-11-28. The embedded stable Muse Session Protocol schema (`muse schema generate-json-schema`, compatibilityEpoch 0) defines `session/fork` accepting `{commandId, sessionId, cutPoint?, excludeItems?}` and returning `{session, history, pendingRequests, viewCursor}` with durable `ForkProvenance`. LeapMux currently invokes only `session/start` and `session/resume`."
+        }
       },
       "github-copilot": {
-        "support": "leapmux-limit",
-        "userNote": "GitHub Copilot CLI supports forking sessions over its native protocol, and LeapMux does not wire it yet.",
-        "detailNote": "Verified against GitHub Copilot CLI 1.0.105 on 2026-11-28. The native JSON-RPC v3 stdio server (`copilot --server --stdio --sync-session=off`) registers the experimental `sessions.fork` method (`{sessionId, toEventId?, name?}` -> `{sessionId, name?}`), verified live by invoking `sessions.fork` rather than receiving `-32601 Unhandled method`. LeapMux does not wire `sessions.fork` yet.",
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "LeapMux calls sessions.fork over stdio, then resumes the returned session with the new tab’s settings. The browser spec verifies that the fork’s model request includes the original turn and the source’s next request excludes the fork’s turn.",
         "spec": "frontend/tests/e2e/github-copilot/session-fork.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.0.127",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "sessions.fork and session.resume",
+          "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
+          "destinations": [
+            "same",
+            "existing",
+            "worktree"
+          ],
+          "previousAudit": "Verified against GitHub Copilot CLI 1.0.105 on 2026-11-28. The native JSON-RPC v3 stdio server (`copilot --server --stdio --sync-session=off`) registers the experimental `sessions.fork` method (`{sessionId, toEventId?, name?}` -> `{sessionId, name?}`), verified live by invoking `sessions.fork` rather than receiving `-32601 Unhandled method`. LeapMux does not wire `sessions.fork` yet."
+        }
       },
       "devin": {
         "support": "supported",
@@ -1850,7 +2384,18 @@
         "spec": "frontend/tests/e2e/devin/session-fork.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
-        "verified": true
+        "verified": true,
+        "evidence": {
+          "version": "3000.17.20",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Fork from the final Devin step target node",
+          "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
+          "destinations": [
+            "same",
+            "existing",
+            "worktree"
+          ]
+        }
       },
       "opencode": {
         "support": "supported",
@@ -1859,16 +2404,37 @@
         "spec": "frontend/tests/e2e/opencode/session-fork.spec.ts",
         "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.5.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "session fork and move routes",
+          "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
+          "destinations": [
+            "same",
+            "existing",
+            "worktree"
+          ]
+        }
       },
       "command-code": {
-        "support": "leapmux-limit",
-        "userNote": "Command Code 1.93.2 supports session forking via launch flags in RPC mode, and LeapMux does not wire it yet.",
-        "detailNote": "Verified against command-code 1.93.2 on 2026-11-28. `--help` documents `--fork-session` with `--resume`/`--continue`, and `--experimental --rpc` forwards `--fork-session` into `rpcMode` -> `resolvePrintSession` -> `forkResolvedPrintSession`, copying the resumed session files to a new session ID before starting the JSON-RPC dispatcher. LeapMux passes `--resume` only for resume and does not wire `--fork-session` yet.",
+        "support": "supported",
+        "userNote": "Copy conversation history in the source directory. Choose Settings only to start in another directory or worktree.",
+        "detailNote": "LeapMux starts Command Code in RPC mode with --resume and --fork-session and checks the session ID in the initialization reply. The browser spec verifies that the fork’s model request includes the original turn and the source’s next request excludes the fork’s turn.",
         "spec": "frontend/tests/e2e/command-code/session-fork.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.96.3",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "--resume and --fork-session",
+          "negative": "Reject a different directory or worktree before publishing a tab.",
+          "destinations": [
+            "same"
+          ],
+          "previousAudit": "Verified against command-code 1.93.2 on 2026-11-28. `--help` documents `--fork-session` with `--resume`/`--continue`, and `--experimental --rpc` forwards `--fork-session` into `rpcMode` -> `resolvePrintSession` -> `forkResolvedPrintSession`, copying the resumed session files to a new session ID before starting the JSON-RPC dispatcher. LeapMux passes `--resume` only for resume and does not wire `--fork-session` yet."
+        }
       },
       "pi": {
         "support": "supported",
@@ -1877,7 +2443,18 @@
         "spec": "frontend/tests/e2e/pi/session-fork.spec.ts",
         "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.10.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Copy the native session with a new ID and cwd",
+          "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
+          "destinations": [
+            "same",
+            "existing",
+            "worktree"
+          ]
+        }
       },
       "oh-my-pi": {
         "support": "supported",
@@ -1886,43 +2463,93 @@
         "spec": "frontend/tests/e2e/oh-my-pi/session-fork.spec.ts",
         "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "19.7.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Copy the native session with a new ID and cwd",
+          "negative": "Check that a relocated fork leaves the source directory and conversation untouched.",
+          "destinations": [
+            "same",
+            "existing",
+            "worktree"
+          ]
+        }
       },
       "hermes": {
         "support": "supported",
-        "userNote": "",
+        "userNote": "Copy conversation history in the source directory. Choose Settings only to start in another directory or worktree.",
         "detailNote": "LeapMux copies the idle session with session.branch, and the source session does not change.\n\nVerified with Hermes 1.0.5 on 2026-12-17.",
         "spec": "frontend/tests/e2e/hermes/session-fork.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
-        "verified": true
+        "verified": true,
+        "evidence": {
+          "version": "1.0.7",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "session.branch",
+          "negative": "Reject a different directory or worktree before publishing a tab.",
+          "destinations": [
+            "same"
+          ]
+        }
       },
       "zcode": {
-        "support": "leapmux-limit",
-        "userNote": "ZCode supports forking sessions through its app-server protocol, and LeapMux does not wire it yet.",
-        "detailNote": "Verified against ZCode 3.18.2 (build 3.18.2.10443) on 2026-11-28. The bundled `app-server --stdio` server registers `session/fork` accepting `{sessionId, target?, expectedRevision?}` (defaulting to the latest checkpoint) and returning `{forkedSessionId, parentSessionId?, targetMessageId?, targetCheckpointId?, response, snapshot}`. LeapMux does not invoke ZCode `session/fork` yet.",
+        "support": "supported",
+        "userNote": "Copy conversation history in the source directory. Choose Settings only to start in another directory or worktree.",
+        "detailNote": "ZCode requires an active source. LeapMux targets the latest message with session/fork because a text-only turn may have no file checkpoint. The new tab resumes the fork in its own app-server. The browser spec verifies that the fork’s model request includes the original turn and the source’s next request excludes the fork’s turn.",
         "spec": "frontend/tests/e2e/zcode/session-fork.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "4.2.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "session/fork at the latest message",
+          "negative": "Reject a different directory or worktree before publishing a tab.",
+          "destinations": [
+            "same"
+          ],
+          "previousAudit": "Verified against ZCode 3.18.2 (build 3.18.2.10443) on 2026-11-28. The bundled `app-server --stdio` server registers `session/fork` accepting `{sessionId, target?, expectedRevision?}` (defaulting to the latest checkpoint) and returning `{forkedSessionId, parentSessionId?, targetMessageId?, targetCheckpointId?, response, snapshot}`. LeapMux does not invoke ZCode `session/fork` yet."
+        }
       },
       "qoder-cli": {
-        "support": "leapmux-limit",
-        "userNote": "Qoder CLI supports forking a resumed session with `--fork-session` during session open, and LeapMux does not pass it yet.",
-        "detailNote": "Verified against @qoder-ai/qodercli 1.1.96 on 2026-11-28. On the SDK daemon path (`qodercli --sdk`, protocol v2 `multi_session_v2`), `daemon.open_session` parses `worker_args` and supports `--resume <sourceId> --fork-session` (with optional `--session-id <targetUUID>` and `--resume-session-at`), classifying the open as `fork` and copying the transcript and plan artifacts. LeapMux currently sends only `--session-id` or `--resume`.",
+        "support": "supported",
+        "userNote": "Copy conversation history in the source directory. Choose Settings only to start in another directory or worktree.",
+        "detailNote": "LeapMux sends --resume and --fork-session in the worker arguments of daemon.open_session and checks that the daemon returned a separate session. The browser spec verifies that the fork’s model request includes the original turn and the source’s next request excludes the fork’s turn.",
         "spec": "frontend/tests/e2e/qoder-cli/session-fork.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.1.113",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "daemon.open_session with --fork-session",
+          "negative": "Reject a different directory or worktree before publishing a tab.",
+          "destinations": [
+            "same"
+          ],
+          "previousAudit": "Verified against @qoder-ai/qodercli 1.1.96 on 2026-11-28. On the SDK daemon path (`qodercli --sdk`, protocol v2 `multi_session_v2`), `daemon.open_session` parses `worker_args` and supports `--resume <sourceId> --fork-session` (with optional `--session-id <targetUUID>` and `--resume-session-at`), classifying the open as `fork` and copying the transcript and plan artifacts. LeapMux currently sends only `--session-id` or `--resume`."
+        }
       },
       "deepseek-harness": {
-        "support": "leapmux-limit",
-        "userNote": "DeepSeek Harness exposes native session forking through `session/fork` on its Web Remote API, and LeapMux does not call it yet.",
-        "detailNote": "Verified against @deepseek-ai/dsh 0.2.2-rc.5 on 2026-11-28. The Web Remote API (`dsh --profile web`, `POST /api/<method>`) registers `session/fork` accepting `{sessionId, atSeq?, allowMigration?}` and returning `{sessionId}`, backed by `buildForkSeed` with `forkLineage.origin = \"fork\"`. LeapMux currently invokes `session/create` only.",
+        "support": "supported",
+        "userNote": "Copy conversation history in the source directory. Choose Settings only to start in another directory or worktree.",
+        "detailNote": "LeapMux calls session/fork on the Web Remote API and opens the event stream for the returned session. The browser spec verifies that the fork’s model request includes the original turn and the source’s next request excludes the fork’s turn.",
         "spec": "frontend/tests/e2e/deepseek-harness/session-fork.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.3.0-rc.2",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Web Remote session/fork",
+          "negative": "Reject a different directory or worktree before publishing a tab.",
+          "destinations": [
+            "same"
+          ],
+          "previousAudit": "Verified against @deepseek-ai/dsh 0.2.2-rc.5 on 2026-11-28. The Web Remote API (`dsh --profile web`, `POST /api/<method>`) registers `session/fork` accepting `{sessionId, atSeq?, allowMigration?}` and returning `{sessionId}`, backed by `buildForkSeed` with `forkLineage.origin = \"fork\"`. LeapMux currently invokes `session/create` only."
+        }
       }
     },
     "permission-prompts": {
@@ -3166,7 +3793,13 @@
         "spec": "frontend/tests/e2e/claude-code/agent-directories.spec.ts",
         "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.1.348",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "--add-dir",
+          "negative": "Check that a removed grant fails under dontAsk."
+        }
       },
       "codex": {
         "support": "supported",
@@ -3175,16 +3808,28 @@
         "spec": "frontend/tests/e2e/codex/agent-directories.spec.ts",
         "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.178.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "additional sandbox roots",
+          "negative": "Check separate markers in the primary and additional directories."
+        }
       },
       "antigravity-cli": {
         "support": "supported",
-        "userNote": "Antigravity CLI supports additional directories on fresh, resumed, and restarted sessions (not forks).",
-        "detailNote": "Verified against agy 1.5.30 on 2026-12-14. LeapMux passes repeatable `--add-dir` flags to `agy acp`, sends primary plus additional directory URIs in `LanguageServerService/StartCascade` (`workspaceUris`) on fresh starts and `/clear`, grants read/write permission rules for every workspace root in `cascadeConfig`, and allows `Accept edits` writes within any workspace root. Session forking is not offered by Antigravity CLI.",
+        "userNote": "Antigravity CLI supports additional directories on new, resumed, restarted, and forked sessions. A fork keeps the primary directory.",
+        "detailNote": "Verified against agy 1.5.30 on 2026-12-14. LeapMux passes repeatable `--add-dir` flags to `agy acp`, sends primary plus additional directory URIs in `LanguageServerService/StartCascade` (`workspaceUris`) on fresh starts and `/clear`, grants read/write permission rules for every workspace root in `cascadeConfig`, and allows `Accept edits` writes within any workspace root. The 1.6.1 fork scenario replaces the additional root and keeps the primary directory.",
         "spec": "frontend/tests/e2e/antigravity-cli/agent-directories.spec.ts",
         "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.6.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "--add-dir",
+          "negative": "In Accept edits, write inside the selected root and decline the same write outside it."
+        }
       },
       "grok-build": {
         "support": "agent-limit",
@@ -3193,25 +3838,45 @@
         "spec": "frontend/tests/e2e/grok-build/agent-directories.spec.ts",
         "audit": "refusal-covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.0.15",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "ACP capability negotiation",
+          "negative": "Reject unsupported directory grants."
+        }
       },
       "muse-code": {
-        "support": "leapmux-limit",
-        "userNote": "Muse Code supports multiple workspace roots through its native session protocol, and LeapMux currently sends only a single working directory.",
-        "detailNote": "Verified against Muse Code 1.4.28-R10562.1 on 2026-12-13. LeapMux drives `muse serve` over MSP JSON-RPC, which natively supports an ordered `workspaceRoots` array on `session/start`, `session/resume`, and `turn/submit` (with index 0 as the primary working directory). LeapMux currently sends only the singular `workspaceRoot` field.",
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "LeapMux sends the primary root first in workspaceRoots on session/start. MSP accepts a replacement list on turn/start, so resumed and forked sessions receive their selected roots there. The browser spec reads distinct files through native tools after launch, context clear, fork, resume and restart.",
         "spec": "frontend/tests/e2e/muse-code/agent-directories.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.5.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "workspaceRoots",
+          "negative": "With the native sandbox enabled, verify a selected write and refuse a write outside the selected roots.",
+          "previousAudit": "Verified against Muse Code 1.4.28-R10562.1 on 2026-12-13. LeapMux drives `muse serve` over MSP JSON-RPC, which natively supports an ordered `workspaceRoots` array on `session/start`, `session/resume`, and `turn/submit` (with index 0 as the primary working directory). LeapMux currently sends only the singular `workspaceRoot` field."
+        }
       },
       "github-copilot": {
-        "support": "leapmux-limit",
-        "userNote": "GitHub Copilot CLI supports additional working directories through its server protocol and `--add-dir` flag, and LeapMux does not pass them yet.",
-        "detailNote": "Verified against GitHub Copilot CLI 1.0.123 and copilot-sdk on 2026-12-13. Copilot CLI accepts repeatable `--add-dir <directory>`, and its stdio server JSON-RPC protocol accepts `additionalDirectories` on `session.create` and `session.resume` (top-level in protocol v3 and under `filesystem.additionalDirectories` in protocol v4). LeapMux currently sends only `WorkingDirectory` and no `--add-dir` flags.",
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "LeapMux sends filesystem.additionalDirectories on session.create and session.resume in protocol 4. Manual mode still asks before a tool call. The browser spec reads distinct files through native tools after launch, context clear, fork, resume and restart.",
         "spec": "frontend/tests/e2e/github-copilot/agent-directories.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.0.127",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "filesystem.additionalDirectories",
+          "negative": "Check separate markers in the primary and additional directories.",
+          "previousAudit": "Verified against GitHub Copilot CLI 1.0.123 and copilot-sdk on 2026-12-13. Copilot CLI accepts repeatable `--add-dir <directory>`, and its stdio server JSON-RPC protocol accepts `additionalDirectories` on `session.create` and `session.resume` (top-level in protocol v3 and under `filesystem.additionalDirectories` in protocol v4). LeapMux currently sends only `WorkingDirectory` and no `--add-dir` flags."
+        }
       },
       "devin": {
         "support": "supported",
@@ -3220,25 +3885,45 @@
         "spec": "frontend/tests/e2e/devin/agent-directories.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
-        "verified": true
+        "verified": true,
+        "evidence": {
+          "version": "3000.17.20",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "ACP additionalDirectories",
+          "negative": "Check separate markers in the primary and additional directories."
+        }
       },
       "opencode": {
-        "support": "leapmux-limit",
-        "userNote": "OpenCode supports granting additional working directories through session permission rules on its native server API, and LeapMux does not pass them yet.",
-        "detailNote": "Verified against opencode v2.4.6 and upstream source on 2026-12-13. LeapMux drives `opencode serve --stdio` (`POST /api/session` and `PATCH /api/session/:sessionID`), which accepts per-session `permissions` rulesets evaluated for `external_directory` file access (OpenCode's own ACP adapter implements `additionalDirectories` on top of this API via `{ action: \"external_directory\", resource: \"<dir>/*\", effect: \"allow\" }`). LeapMux currently sends only `Location.Directory`.",
+        "support": "supported",
+        "userNote": "OpenCode uses patterns for directory permissions. Choose an additional directory whose path contains neither `*` nor `?`.",
+        "detailNote": "LeapMux records the external_directory allows it adds in session metadata. Replacement preserves other rules and gives independent rules precedence.",
         "spec": "frontend/tests/e2e/opencode/agent-directories.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.5.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "external_directory rules with session metadata",
+          "negative": "Refuse a native permission request for the previous directory after a fork and after removal.",
+          "previousAudit": "Verified against opencode v2.4.6 and upstream source on 2026-12-13. LeapMux drives `opencode serve --stdio` (`POST /api/session` and `PATCH /api/session/:sessionID`), which accepts per-session `permissions` rulesets evaluated for `external_directory` file access (OpenCode's own ACP adapter implements `additionalDirectories` on top of this API via `{ action: \"external_directory\", resource: \"<dir>/*\", effect: \"allow\" }`). LeapMux currently sends only `Location.Directory`."
+        }
       },
       "command-code": {
-        "support": "leapmux-limit",
-        "userNote": "Command Code supports additional working directories in RPC mode through `--add-dir`, and LeapMux does not pass them yet.",
-        "detailNote": "Verified against command-code 1.96.1 on 2026-12-13. LeapMux launches `command-code --experimental --rpc`, which parses repeatable `--add-dir <directory>` flags before entering RPC mode and merges them with `permissions.additionalDirectories` into `runtime.workspaceRoots()` for permission checks and prompt context. LeapMux does not pass `--add-dir` yet.",
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "Command Code receives one --add-dir argument per directory in RPC mode. The browser spec reads distinct files through native tools after launch, context clear, fork, resume and restart.",
         "spec": "frontend/tests/e2e/command-code/agent-directories.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.96.3",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "--add-dir",
+          "negative": "Verify the --add-dir arguments of each RPC launch, including an empty list after removal.",
+          "previousAudit": "Verified against command-code 1.96.1 on 2026-12-13. LeapMux launches `command-code --experimental --rpc`, which parses repeatable `--add-dir <directory>` flags before entering RPC mode and merges them with `permissions.additionalDirectories` into `runtime.workspaceRoots()` for permission checks and prompt context. LeapMux does not pass `--add-dir` yet."
+        }
       },
       "pi": {
         "support": "agent-limit",
@@ -3247,16 +3932,29 @@
         "spec": "frontend/tests/e2e/pi/agent-directories.spec.ts",
         "audit": "refusal-covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.10.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Single cwd",
+          "negative": "Reject unsupported directory grants."
+        }
       },
       "oh-my-pi": {
-        "support": "leapmux-limit",
-        "userNote": "Oh My Pi supports additional working directories in RPC mode through `--add-dir` and its config file, and LeapMux does not pass them yet.",
-        "detailNote": "Verified against omp 19.4.9 and upstream source on 2026-12-13. LeapMux runs `omp --mode rpc-ui --cwd <dir> --config <path>`, and Oh My Pi merges repeatable `--add-dir` flags and `workspace.additionalDirectories` from `--config` into `options.additionalDirectories` for `rpc` and `rpc-ui` sessions, persisting them in session headers and passing them to subagents. LeapMux currently passes only `--cwd`.",
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "Oh My Pi merges --add-dir into saved grants. The session_start extension uses the native session manager to replace only the roots recorded by LeapMux. A custom entry records ownership across restarts and forks.",
         "spec": "frontend/tests/e2e/oh-my-pi/agent-directories.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "19.7.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "session_start and setAdditionalDirectories",
+          "negative": "Read the native session header after replacing and removing roots.",
+          "previousAudit": "Verified against omp 19.4.9 and upstream source on 2026-12-13. LeapMux runs `omp --mode rpc-ui --cwd <dir> --config <path>`, and Oh My Pi merges repeatable `--add-dir` flags and `workspace.additionalDirectories` from `--config` into `options.additionalDirectories` for `rpc` and `rpc-ui` sessions, persisting them in session headers and passing them to subagents. LeapMux currently passes only `--cwd`."
+        }
       },
       "hermes": {
         "support": "agent-limit",
@@ -3265,34 +3963,61 @@
         "spec": "frontend/tests/e2e/hermes/agent-directories.spec.ts",
         "audit": "refusal-covered",
         "testStatus": "passed",
-        "verified": true
+        "verified": true,
+        "evidence": {
+          "version": "1.0.7",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Single cwd",
+          "negative": "Reject unsupported directory grants."
+        }
       },
       "zcode": {
-        "support": "leapmux-limit",
-        "userNote": "ZCode supports additional working directories on session create and resume in its app-server protocol, and LeapMux does not pass them yet.",
-        "detailNote": "Verified against ZCode and upstream source on 2026-12-13. LeapMux drives `zcode app-server --stdio`, where both `session/create` (`zcodeSessionCreateParamsSchema`) and `session/resume` (`zcodeSessionResumeParamsSchema`) accept `additionalDirectories` (up to 256 paths) and propagate them into runtime config, path policy, context, skills, and subagents. LeapMux currently sends only `workspace`.",
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "LeapMux sends additionalDirectories with the primary workspace in session/create and session/resume, including the resume that opens a fork. The browser spec reads distinct files through native tools after launch, context clear, fork, resume and restart.",
         "spec": "frontend/tests/e2e/zcode/agent-directories.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "4.2.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "additionalDirectories",
+          "negative": "Check separate markers in the primary and additional directories.",
+          "previousAudit": "Verified against ZCode and upstream source on 2026-12-13. LeapMux drives `zcode app-server --stdio`, where both `session/create` (`zcodeSessionCreateParamsSchema`) and `session/resume` (`zcodeSessionResumeParamsSchema`) accept `additionalDirectories` (up to 256 paths) and propagate them into runtime config, path policy, context, skills, and subagents. LeapMux currently sends only `workspace`."
+        }
       },
       "qoder-cli": {
-        "support": "leapmux-limit",
-        "userNote": "Qoder CLI supports additional working directories in SDK daemon mode through `--add-dir` and settings, and LeapMux does not pass them yet.",
-        "detailNote": "Verified against qodercli 1.1.108 on 2026-12-13. LeapMux runs `qodercli --sdk` (`daemon.open_session` with `worker_args` and `--settings`), where `daemonOpenSession` parses `--add-dir` from `worker_args` and merges it with `permissions.additionalDirectories` from `--settings` into the session `WorkspaceContext`. LeapMux currently passes neither.",
+        "support": "supported",
+        "userNote": "When you resume or fork a session, keep all its additional directories. Qoder can add directories but cannot remove them.",
+        "detailNote": "LeapMux passes --add-dir to daemon.open_session. Qoder CLI 1.1.113 adds the saved roots to the launch arguments. LeapMux checks the effective directories through add_directories and refuses startup if they differ from the selection.",
         "spec": "frontend/tests/e2e/qoder-cli/agent-directories.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.1.113",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "daemon.open_session worker --add-dir",
+          "negative": "Reject forks and resumes that restore an unselected root. Accept a fork that keeps the old root and adds another.",
+          "previousAudit": "Verified against qodercli 1.1.108 on 2026-12-13. LeapMux runs `qodercli --sdk` (`daemon.open_session` with `worker_args` and `--settings`), where `daemonOpenSession` parses `--add-dir` from `worker_args` and merges it with `permissions.additionalDirectories` from `--settings` into the session `WorkspaceContext`. LeapMux currently passes neither."
+        }
       },
       "deepseek-harness": {
-        "support": "leapmux-limit",
-        "userNote": "DeepSeek Harness supports additional writable directories through its sandbox policy configuration, and LeapMux does not pass them yet.",
-        "detailNote": "Verified against dsh 0.2.2-rc.5 and upstream source on 2026-12-13. LeapMux runs `dsh --profile web` with `--patch` overlays, where the mounted `sandbox-policy` plugin accepts `additionalWritableRoots: string[]` (the same config field wired to `--add-dir` in headless mode) and applies it to file tools and OS sandboxes. LeapMux does not patch `additionalWritableRoots` yet.",
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "LeapMux sets additionalWritableRoots on the sandbox-policy plugin in the private Web profile overlay. The browser spec reads distinct files through native tools after launch, context clear, fork, resume and restart.",
         "spec": "frontend/tests/e2e/deepseek-harness/agent-directories.spec.ts",
-        "audit": "refusal-covered",
+        "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.3.0-rc.2",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "sandbox-policy additionalWritableRoots",
+          "negative": "Write to a selected root in workspace-write mode and require a refusal in an unselected sibling.",
+          "previousAudit": "Verified against dsh 0.2.2-rc.5 and upstream source on 2026-12-13. LeapMux runs `dsh --profile web` with `--patch` overlays, where the mounted `sandbox-policy` plugin accepts `additionalWritableRoots: string[]` (the same config field wired to `--add-dir` in headless mode) and applies it to file tools and OS sandboxes. LeapMux does not patch `additionalWritableRoots` yet."
+        }
       }
     },
     "model": {
@@ -4399,7 +5124,13 @@
         "spec": "frontend/tests/e2e/claude-code/subagent-live-transcript.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
-        "verified": true
+        "verified": true,
+        "evidence": {
+          "version": "2.1.348",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "task_notification and peer handback identity",
+          "negative": "Hold the parent answer and check that the report survives reload exactly once."
+        }
       },
       "codex": {
         "support": "supported",
@@ -6454,7 +7185,13 @@
         "spec": "frontend/tests/e2e/claude-code/generation-progress.spec.ts",
         "audit": "source-verified",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.1.348",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "stream_event",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "codex": {
         "support": "supported",
@@ -6463,7 +7200,13 @@
         "spec": "frontend/tests/e2e/codex/generation-progress.spec.ts",
         "audit": "source-verified",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.178.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "item deltas",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "antigravity-cli": {
         "support": "supported",
@@ -6472,7 +7215,13 @@
         "spec": "frontend/tests/e2e/antigravity-cli/generation-progress.spec.ts",
         "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.6.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Cascade step deltas",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "grok-build": {
         "support": "supported",
@@ -6481,7 +7230,13 @@
         "spec": "frontend/tests/e2e/grok-build/generation-progress.spec.ts",
         "audit": "source-verified",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.0.15",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "ACP message and thought chunks",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "muse-code": {
         "support": "supported",
@@ -6490,7 +7245,13 @@
         "spec": "frontend/tests/e2e/muse-code/generation-progress.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
-        "verified": true
+        "verified": true,
+        "evidence": {
+          "version": "1.5.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "MSP item deltas",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "github-copilot": {
         "support": "supported",
@@ -6499,7 +7260,13 @@
         "spec": "frontend/tests/e2e/github-copilot/generation-progress.spec.ts",
         "audit": "source-verified",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.0.127",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Assistant deltas",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "devin": {
         "support": "supported",
@@ -6508,7 +7275,13 @@
         "spec": "frontend/tests/e2e/devin/generation-progress.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
-        "verified": true
+        "verified": true,
+        "evidence": {
+          "version": "3000.17.20",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "ACP message and thought chunks",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "opencode": {
         "support": "supported",
@@ -6517,7 +7290,13 @@
         "spec": "frontend/tests/e2e/opencode/generation-progress.spec.ts",
         "audit": "source-verified",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "2.5.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Session text events",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "command-code": {
         "support": "supported",
@@ -6526,7 +7305,13 @@
         "spec": "frontend/tests/e2e/command-code/generation-progress.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
-        "verified": true
+        "verified": true,
+        "evidence": {
+          "version": "1.96.3",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Assistant stream deltas",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "pi": {
         "support": "supported",
@@ -6535,7 +7320,13 @@
         "spec": "frontend/tests/e2e/pi/generation-progress.spec.ts",
         "audit": "source-verified",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.10.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "message_update",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "oh-my-pi": {
         "support": "supported",
@@ -6544,7 +7335,13 @@
         "spec": "frontend/tests/e2e/oh-my-pi/generation-progress.spec.ts",
         "audit": "source-verified",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "19.7.0",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "message_update",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "hermes": {
         "support": "supported",
@@ -6553,7 +7350,13 @@
         "spec": "frontend/tests/e2e/hermes/generation-progress.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
-        "verified": true
+        "verified": true,
+        "evidence": {
+          "version": "1.0.7",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Assistant stream deltas",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "zcode": {
         "support": "supported",
@@ -6562,16 +7365,28 @@
         "spec": "frontend/tests/e2e/zcode/generation-progress.spec.ts",
         "audit": "source-verified",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "4.2.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "model.streaming",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "qoder-cli": {
         "support": "supported",
         "userNote": "",
-        "detailNote": "Qoder CLI streams model text and thinking as native stream_event deltas, and LeapMux feeds each nonempty root delta into the estimated-token counter. Each native block stop completes its progress, and the turn result resets it. Child-owned and malformed deltas publish no progress. Qoder states shell output once after the command, so no live byte count exists.\n\nVerified with Qoder CLI 1.1.78. All 84 Qoder browser cases passed with zero retries in e2e-WHnAIa. Held model streams prove that the token counter advances before the answer completes. All 346 Qoder backend tests and 346 race tests passed.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/521.",
+        "detailNote": "Qoder CLI streams model text and thinking as native stream_event deltas, and LeapMux feeds each nonempty root delta into the estimated-token counter. Each native block stop completes its progress, and the turn result resets it. Valid child deltas and block completions update only the child transcript. Malformed deltas supply no preview. Qoder states shell output once after the command, so no live byte count exists.\n\nVerified with Qoder CLI 1.1.78. All 84 Qoder browser cases passed with zero retries in e2e-WHnAIa. Held model streams prove that the token counter advances before the answer completes. All 346 Qoder backend tests and 346 race tests passed.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/521.",
         "spec": "frontend/tests/e2e/qoder-cli/generation-progress.spec.ts",
         "audit": "source-verified",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.1.113",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "stream_event",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       },
       "deepseek-harness": {
         "support": "supported",
@@ -6580,7 +7395,13 @@
         "spec": "frontend/tests/e2e/deepseek-harness/generation-progress.spec.ts",
         "audit": "covered",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "0.3.0-rc.2",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Attempt deltas",
+          "negative": "Hold the model answer open and require visible text before completion."
+        }
       }
     },
     "editor-requests": {
@@ -6830,13 +7651,20 @@
         "verified": true
       },
       "zcode": {
-        "support": "leapmux-limit",
+        "support": "supported",
         "userNote": "",
-        "detailNote": "LeapMux asks before project hooks run. Project MCP declarations require ZCode’s native trust control. User-configured MCP servers can run without that project trust.\n\nZCode 3.16.3 runs a project's hooks (`hooks` in `.zcode/config.json`) only after the user trusts each one. When the first turn of a session starts, ZCode states the hooks that wait for trust in a `hookAdmission` update, and the turn runs without them. ZCode's own hook review reaches only a subscriber of its desktop protocol, so the stdio app-server asks LeapMux nothing. LeapMux asks the shared workspace-trust question when that turn ends. Trust subscribes to the session's conversation (`v4/conversation/subscribe`), asks ZCode for the review (`requestWorkspaceHookReview`), and trusts each hook that waits for trust (`respondWorkspaceHookReview`). ZCode keeps the grant for each hook, and the running session runs the hooks from its next prompt. Do not trust sends nothing, so the hooks stay blocked. Instruction files such as `AGENTS.md` load without trust.\n\nVerified with ZCode 3.16.3 through a private native probe of a project hook: the review reached only a subscriber, and the answer let the hook run at the next prompt of the same session. All 93 ZCode browser cases passed with zero retries in e2e-E90HHm, including a project hook that stayed blocked at the first prompt, then ran at the next prompt after Trust, and stayed blocked after Do not trust.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/522.\n\nCurrent installed app-server inspection on 2026-11-17 found a separate project MCP declaration-trust control. mcp/list reports an untrusted project server with its declarationDigest, source path and execution details. workspace/mcp/trust grants that exact declaration. Public session.updated maps both hook and MCP admission hints to the same count/digest shape; the v4 conversation snapshot distinguishes them. LeapMux currently interprets the shared hint as hooks and does not expose the MCP grant. A complete repair requires using the explicit snapshot state for hook reviews and the exact native MCP declaration reviews. Native probes confirmed a project server stays untrusted while the same server in ~/.zcode/cli/config.json connects. This limitation is separate from typed MCP elicitation.",
+        "detailNote": "LeapMux reads the v4 conversation snapshot to distinguish project hooks from MCP declarations. It uses the native hook review for hooks and mcp/list for the server name, source, command and declarationDigest. Trust grants the reviewed declaration through workspace/mcp/trust and refreshes the idle session. Denial leaves the server disconnected. The browser spec checks both decisions, the next model request and the hook marker. See https://github.com/leapmux/leapmux/issues/647.",
         "spec": "frontend/tests/e2e/zcode/workspace-trust.spec.ts",
-        "audit": "covered-negative",
+        "audit": "source-verified",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "4.2.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "Hook review and workspace/mcp/trust with exact digests",
+          "negative": "Reject the review and verify that the project configuration remains inactive.",
+          "previousAudit": "LeapMux asks before project hooks run. Project MCP declarations require ZCode’s native trust control. User-configured MCP servers can run without that project trust.\n\nZCode 3.16.3 runs a project's hooks (`hooks` in `.zcode/config.json`) only after the user trusts each one. When the first turn of a session starts, ZCode states the hooks that wait for trust in a `hookAdmission` update, and the turn runs without them. ZCode's own hook review reaches only a subscriber of its desktop protocol, so the stdio app-server asks LeapMux nothing. LeapMux asks the shared workspace-trust question when that turn ends. Trust subscribes to the session's conversation (`v4/conversation/subscribe`), asks ZCode for the review (`requestWorkspaceHookReview`), and trusts each hook that waits for trust (`respondWorkspaceHookReview`). ZCode keeps the grant for each hook, and the running session runs the hooks from its next prompt. Do not trust sends nothing, so the hooks stay blocked. Instruction files such as `AGENTS.md` load without trust.\n\nVerified with ZCode 3.16.3 through a private native probe of a project hook: the review reached only a subscriber, and the answer let the hook run at the next prompt of the same session. All 93 ZCode browser cases passed with zero retries in e2e-E90HHm, including a project hook that stayed blocked at the first prompt, then ran at the next prompt after Trust, and stayed blocked after Do not trust.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/522.\n\nCurrent installed app-server inspection on 2026-11-17 found a separate project MCP declaration-trust control. mcp/list reports an untrusted project server with its declarationDigest, source path and execution details. workspace/mcp/trust grants that exact declaration. Public session.updated maps both hook and MCP admission hints to the same count/digest shape; the v4 conversation snapshot distinguishes them. LeapMux currently interprets the shared hint as hooks and does not expose the MCP grant. A complete repair requires using the explicit snapshot state for hook reviews and the exact native MCP declaration reviews. Native probes confirmed a project server stays untrusted while the same server in ~/.zcode/cli/config.json connects. This limitation is separate from typed MCP elicitation."
+        }
       },
       "qoder-cli": {
         "support": "agent-limit",
@@ -6877,13 +7705,20 @@
         "testStatus": "passed"
       },
       "antigravity-cli": {
-        "support": "leapmux-limit",
+        "support": "supported",
         "userNote": "",
-        "detailNote": "Verified against agy 1.5.14 on 2026-12-03. Antigravity CLI offers a native swarm through its `/swarm` skill command (a preview since agy 1.5.5): the agent becomes a coordinator, and its `swarm` tool adds workers, each in a conversation of its own, that share a message board. LeapMux supports the command: the provider sends the full skill command that the language server lists, so the model receives the swarm skill, and the Worker streams each worker as a child agent of its coordinator, in one sidebar group headed by the swarm's title, also after a Worker restart. `frontend/tests/e2e/antigravity-cli/swarm-command.spec.ts` covers it. The cell stays a LeapMux limit because LeapMux offers no swarm setting, which this feature requires. The Antigravity spec confirms that LeapMux exposes no corresponding setting.",
+        "detailNote": "The Swarm setting sends the built-in /swarm skill with ordinary prompts outside Plan mode. Explicit commands take precedence. The browser spec checks the native skill mention after enabling Swarm, reloading the page and disabling Swarm.",
         "spec": "frontend/tests/e2e/antigravity-cli/swarm-mode.spec.ts",
-        "audit": "covered-negative",
+        "audit": "source-verified",
         "verified": true,
-        "testStatus": "passed"
+        "testStatus": "passed",
+        "evidence": {
+          "version": "1.6.1",
+          "verifiedOn": "2026-12-19",
+          "mechanism": "GetSlashCommands and the bundled native_swarm skill",
+          "negative": "Leave ordinary prompts unchanged when Swarm is off.",
+          "previousAudit": "Verified against agy 1.5.14 on 2026-12-03. Antigravity CLI offers a native swarm through its `/swarm` skill command (a preview since agy 1.5.5): the agent becomes a coordinator, and its `swarm` tool adds workers, each in a conversation of its own, that share a message board. LeapMux supports the command: the provider sends the full skill command that the language server lists, so the model receives the swarm skill, and the Worker streams each worker as a child agent of its coordinator, in one sidebar group headed by the swarm's title, also after a Worker restart. `frontend/tests/e2e/antigravity-cli/swarm-command.spec.ts` covers it. The cell stays a LeapMux limit because LeapMux offers no swarm setting, which this feature requires. The Antigravity spec confirms that LeapMux exposes no corresponding setting."
+        }
       },
       "grok-build": {
         "support": "agent-limit",

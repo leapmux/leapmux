@@ -801,7 +801,7 @@ func TestMessageUpdateReportsProgressOnTheConversationSinkUnderTheSegmentScope(t
 	childSink := &agenttest.Sink{}
 	child := newConversation(agent.NewProviderServices(childSink), "")
 	r.agent.handleMessageUpdate(child, []byte(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":2,"delta":"Partial conversation text"}}`))
-	assert.Equal(t, []agent.ProgressUpdate{agent.ModelTextProgress("omp:content:2", "Partial conversation text")}, childSink.ProgressUpdates())
+	assert.Equal(t, []agent.ProgressUpdate{agent.VisibleModelProgress("omp:content:2", "Partial conversation text", agent.AssembledMessageKindText)}, childSink.ProgressUpdates())
 	assert.Empty(t, r.sink.ProgressUpdates())
 	r.agent.flushGeneration(child, agent.MessageCompletionInterrupted)
 	require.Len(t, childSink.Messages(), 1)
@@ -1065,4 +1065,21 @@ func TestHandleAgentEndYieldedWhilePendingSteersKeepsTurnActiveAndClosesReply(t 
 		Inputs:    []agent.NativeReplyBoundary{{InputID: lead.InputID, AfterOrdinal: 1}},
 		Items:     []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "omp-reply:" + lead.TurnID + ":2"}},
 	}}, r.sink.NativeReplyTurns(), "yielded reply boundary must exclude assistant messages emitted after yield")
+}
+
+func TestRetryExhaustedQuotaAtReportedReset(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.emit(`{"type":"agent_start"}`, `{"type":"agent_end","isTerminal":true,"messages":[{"role":"assistant","stopReason":"error","errorStatus":429,"errorMessage":"429 Individual quota reached. Resets in 1h. (type=rate_limit_error)"}]}`)
+	require.Equal(t, 1, r.sink.AutoScheduleCount())
+	assert.WithinDuration(t, r.agent.Clock().Now().Add(time.Hour), r.sink.LastAutoSchedule().ResetAt, time.Second)
+}
+
+func TestOMPUsageRecoveryRequiresAssistantSuccess(t *testing.T) {
+	t.Parallel()
+	for _, messages := range []string{`[]`, `[{"role":"assistant","stopReason":42}]`, `[{"role":"assistant","stopReason":"stop"}]`} {
+		r := newRig(t)
+		r.emit(`{"type":"agent_start"}`, `{"type":"agent_end","isTerminal":true,"messages":`+messages+`}`)
+		assert.Equal(t, strings.Contains(messages, `"stop"`), r.sink.UsageCancellationMatches(nil, time.Time{}))
+	}
 }

@@ -210,8 +210,5 @@ func (a *Agent) reportQuota() {
 	if len(values) == 0 {
 		return
 	}
-	a.Sink().BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyRateLimits: map[string]any{
-		contracts.RateLimitUpdateFieldMode:   contracts.RateLimitUpdateModeReplace,
-		contracts.RateLimitUpdateFieldValues: values,
-	}})
+	providerkit.ReplaceRateLimits(a.Sink(), values)
 }

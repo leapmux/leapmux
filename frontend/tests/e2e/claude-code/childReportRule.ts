@@ -130,7 +130,7 @@ export function claudeChildCompletionRule(requestBody: unknown, given: ClaudeChi
 }
 
 /** Register the expected parent report before the held child can deliver it. */
-export async function registerClaudeChildReportRules(modelScript: Pick<ModelScript, 'status' | 'rule'>, given: ClaudeChildReportOptions): Promise<{ reportRule: MockModelRule, completionRule: MockModelRule }> {
+export async function registerClaudeChildReportRules(modelScript: Pick<ModelScript, 'status' | 'rule'>, given: ClaudeChildReportOptions, gate?: string): Promise<{ reportRule: MockModelRule, completionRule: MockModelRule }> {
   const options = validateOptions(given)
   let requestBody: unknown
   await expect.poll(async () => {
@@ -140,6 +140,8 @@ export async function registerClaudeChildReportRules(modelScript: Pick<ModelScri
     return request !== undefined
   }).toBe(true)
   const reportRule = claudeChildReportRule(requestBody, options)
+  if (gate)
+    reportRule.respond = { text: options.reply, gate }
   const completionRule = claudeChildCompletionRule(requestBody, options)
   await modelScript.rule(reportRule, completionRule)
   return { reportRule, completionRule }

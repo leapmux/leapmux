@@ -62,7 +62,12 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	case <-startup.Done():
 		return nil, fail("Remote stream", startup.Err())
 	}
-	sessionID, err := a.createSession(startup, opts.Session.ResumeID())
+	var sessionID string
+	if source := opts.Session.ForkID(); source != "" {
+		sessionID, err = a.forkSession(startup, source)
+	} else {
+		sessionID, err = a.createSession(startup, opts.Session.ResumeID())
+	}
 	if err != nil {
 		return nil, fail("Session", err)
 	}
@@ -122,13 +127,13 @@ func connectDeepSeekHarness(ctx context.Context, opts agent.Options, sink agent.
 		cancel()
 		return nil, nil, nil, nil, errors.Join(err, directory.Close())
 	}
-	autoReviewOverlay, err := prepareAutoReviewOverlay(directory.Path())
+	policyOverlay, err := preparePolicyOverlay(directory.Path(), opts.AdditionalDirs)
 	if err != nil {
 		cancel()
 		return nil, nil, nil, nil, errors.Join(err, directory.Close())
 	}
 	pinnedEnv := []string{"TMPDIR=" + imageReceipts.Temporary, "TMP=" + imageReceipts.Temporary, "TEMP=" + imageReceipts.Temporary}
-	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec, BaseArgs: []string{"--profile", "web", "--patch", imageReceipts.Overlay, "--patch", autoReviewOverlay, "--host", "127.0.0.1", "--port", "0", "--no-open"}, WorkingDir: opts.WorkingDir, SetEnv: pinnedEnv})
+	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec, BaseArgs: []string{"--profile", "web", "--patch", imageReceipts.Overlay, "--patch", policyOverlay, "--host", "127.0.0.1", "--port", "0", "--no-open"}, WorkingDir: opts.WorkingDir, SetEnv: pinnedEnv})
 	if err != nil {
 		cancel()
 		return nil, nil, nil, nil, errors.Join(err, directory.Close())

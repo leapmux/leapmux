@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -50,6 +51,26 @@ func (r antigravityRPC) sendUserMessage(ctx context.Context, request map[string]
 
 func (r antigravityRPC) handleInteraction(ctx context.Context, cascadeID string, interaction map[string]any) error {
 	return r.deliver(ctx, "HandleCascadeUserInteraction", map[string]any{"cascadeId": cascadeID, "interaction": interaction})
+}
+
+func (r antigravityRPC) forkConversation(ctx context.Context, source string) (string, error) {
+	count, err := r.readStepCount(ctx, source)
+	if err != nil {
+		return "", err
+	}
+	if count < 1 {
+		return "", errors.New("the Antigravity conversation has no steps to fork")
+	}
+	var reply struct {
+		ID string `json:"newCascadeId"`
+	}
+	if err := r.do(ctx, "ForkConversation", map[string]any{"sourceCascadeId": source, "forkAtStepIndex": count - 1, "targetForkWorkspace": "FORK_TARGET_CURRENT_WORKSPACE"}, &reply); err != nil {
+		return "", err
+	}
+	if !agent.ValidForkID(source, reply.ID) {
+		return "", errors.New("the Antigravity fork returned an invalid ID")
+	}
+	return reply.ID, nil
 }
 
 func (r antigravityRPC) startCascade(ctx context.Context, dirs []string) (string, error) {
@@ -134,13 +155,14 @@ func (r antigravityRPC) slashCommands(ctx context.Context, cascadeID string, con
 	commands := make([]listedSlashCommand, 0, len(reply.Commands))
 	for _, command := range reply.Commands {
 		var info struct {
-			Name string `json:"name"`
-			Type string `json:"type"`
+			DefinitionPath string `json:"definitionPath"`
+			Name           string `json:"name"`
+			Type           string `json:"type"`
 		}
 		if len(command.Info) == 0 || json.Unmarshal(command.Info, &info) != nil || info.Name == "" {
 			continue
 		}
-		commands = append(commands, listedSlashCommand{Name: info.Name, Type: info.Type, Info: command.Info})
+		commands = append(commands, listedSlashCommand{DefinitionPath: info.DefinitionPath, Name: info.Name, Type: info.Type, Info: command.Info})
 	}
 	return commands, nil
 }

@@ -1,6 +1,13 @@
 import { antigravityTest } from '../antigravity-fixtures'
-import { expectUnsupportedFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
+import { gitRepositoryWorkingDir } from '../helpers/providerWorkingDir'
+import { authenticatedAgentWorkspace } from '../helpers/workspace'
+import { ANTIGRAVITY_AGENT } from './scenarios'
 
-antigravityTest('reports supportsFork false and refuses native session forking', async ({ native }) => {
-  await expectUnsupportedFork(native)
+antigravityTest.use({
+  providerWorkspace: authenticatedAgentWorkspace({ ...ANTIGRAVITY_AGENT, workingDir: gitRepositoryWorkingDir }),
 })
+
+for (const { title, run } of forkTests('antigravity-cli')) {
+  antigravityTest(title, async ({ native }) => run(native))
+}

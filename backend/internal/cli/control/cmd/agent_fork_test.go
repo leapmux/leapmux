@@ -76,12 +76,7 @@ func TestAgentFork_UseWorktreeDirectoryValidation(t *testing.T) {
 		t.Helper()
 		startForkIPC(t,
 			func(method string, _ []byte) (proto.Message, error) {
-				tab := &leapmuxv1.WorkspaceTab{
-					Tab:         &leapmuxv1.TabIdent{TabId: srcID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
-					WorkspaceId: wsID,
-					TileId:      tileID,
-					WorkerId:    "worker-A",
-				}
+				tab := forkSourceTab(srcID, wsID, tileID)
 				switch method {
 				case leapmuxv1connect.WorkspaceServiceLocateTabProcedure:
 					return &leapmuxv1.LocateTabResponse{Tab: tab}, nil
@@ -127,15 +122,7 @@ func TestAgentFork_UseWorktreeDirectoryValidation(t *testing.T) {
 					var req leapmuxv1.OpenAgentRequest
 					require.NoError(t, proto.Unmarshal(body, &req))
 					*captured = append(*captured, &req)
-					return &leapmuxv1.OpenAgentResponse{
-						Agent: &leapmuxv1.AgentInfo{Id: req.GetCreation().GetTabId(), WorkerId: "worker-A", Title: req.GetTitle()},
-						Publication: &leapmuxv1.PublishedTab{
-							Tab:         &leapmuxv1.TabIdent{TabId: req.GetCreation().GetTabId(), TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
-							WorkspaceId: wsID,
-							TileId:      tileID,
-							Position:    "a1",
-						},
-					}, nil
+					return publishedFork(&req, "worker-A", wsID, tileID), nil
 				default:
 					return nil, assert.AnError
 				}
@@ -209,12 +196,7 @@ func TestAgentFork_HistoryForkFreshAndPositionalPrompt(t *testing.T) {
 
 	makeEnv := func(t *testing.T, captured *[]*leapmuxv1.OpenAgentRequest) {
 		t.Helper()
-		tab := &leapmuxv1.WorkspaceTab{
-			Tab:         &leapmuxv1.TabIdent{TabId: srcID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
-			WorkspaceId: wsID,
-			TileId:      tileID,
-			WorkerId:    "worker-A",
-		}
+		tab := forkSourceTab(srcID, wsID, tileID)
 		startForkIPC(t,
 			func(method string, _ []byte) (proto.Message, error) {
 				switch method {
@@ -238,26 +220,19 @@ func TestAgentFork_HistoryForkFreshAndPositionalPrompt(t *testing.T) {
 				case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 					return &leapmuxv1.ListAgentsResponse{
 						Agents: []*leapmuxv1.AgentInfo{{
-							Id:            srcID,
-							Title:         "Source",
-							WorkerId:      "worker-A",
-							WorkingDir:    "/repo/source",
-							AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+							Id:               srcID,
+							Title:            "Source",
+							WorkerId:         "worker-A",
+							WorkingDir:       "/repo/source",
+							ForkCapabilities: &leapmuxv1.AgentForkCapabilities{ActiveSource: true, StoredSource: true},
+							AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 						}},
 					}, nil
 				case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
 					var req leapmuxv1.OpenAgentRequest
 					require.NoError(t, proto.Unmarshal(body, &req))
 					*captured = append(*captured, &req)
-					return &leapmuxv1.OpenAgentResponse{
-						Agent: &leapmuxv1.AgentInfo{Id: req.GetCreation().GetTabId(), WorkerId: "worker-A", Title: req.GetTitle()},
-						Publication: &leapmuxv1.PublishedTab{
-							Tab:         &leapmuxv1.TabIdent{TabId: req.GetCreation().GetTabId(), TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
-							WorkspaceId: wsID,
-							TileId:      tileID,
-							Position:    "a1",
-						},
-					}, nil
+					return publishedFork(&req, "worker-A", wsID, tileID), nil
 				default:
 					return nil, assert.AnError
 				}
@@ -274,6 +249,22 @@ func TestAgentFork_HistoryForkFreshAndPositionalPrompt(t *testing.T) {
 		assert.Equal(t, srcID, captured[0].GetForkSource().GetSourceAgentId())
 	})
 
+	t.Run("equivalent source directory and existing worktree selectors reach the Worker", func(t *testing.T) {
+		var captured []*leapmuxv1.OpenAgentRequest
+		makeEnv(t, &captured)
+		runControl(t, "agent", "fork", srcID, "--dir", "/repo/source/", "--no-focus").Data(t)
+		runControl(t, "agent", "fork", srcID, "--use-worktree", "path:/repo/source", "--no-focus").Data(t)
+		require.Len(t, captured, 2)
+		assert.Equal(t, "/repo/source", captured[1].GetGitSetup().GetUseWorktree().GetPath())
+	})
+	t.Run("history cannot create a worktree on a restricted provider", func(t *testing.T) {
+		var captured []*leapmuxv1.OpenAgentRequest
+		makeEnv(t, &captured)
+		failure := runControl(t, "agent", "fork", srcID, "--worktree", "other", "--no-focus").requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, failure.Message, "--fresh")
+		assert.Empty(t, captured)
+	})
+
 	t.Run("default cross-worker fork fails with usage error pointing at --fresh", func(t *testing.T) {
 		var captured []*leapmuxv1.OpenAgentRequest
 		makeEnv(t, &captured)
@@ -285,12 +276,7 @@ func TestAgentFork_HistoryForkFreshAndPositionalPrompt(t *testing.T) {
 
 	t.Run("--fresh omits ForkSource and allows cross-worker clone", func(t *testing.T) {
 		var openReq *leapmuxv1.OpenAgentRequest
-		tab := &leapmuxv1.WorkspaceTab{
-			Tab:         &leapmuxv1.TabIdent{TabId: srcID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
-			WorkspaceId: wsID,
-			TileId:      tileID,
-			WorkerId:    "worker-A",
-		}
+		tab := forkSourceTab(srcID, wsID, tileID)
 		disp := &codedWorkerDispatcher{fn: func(method string, body []byte) (proto.Message, error) {
 			switch method {
 			case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
@@ -307,15 +293,7 @@ func TestAgentFork_HistoryForkFreshAndPositionalPrompt(t *testing.T) {
 				var req leapmuxv1.OpenAgentRequest
 				require.NoError(t, proto.Unmarshal(body, &req))
 				openReq = &req
-				return &leapmuxv1.OpenAgentResponse{
-					Agent: &leapmuxv1.AgentInfo{Id: req.GetCreation().GetTabId(), WorkerId: "worker-B", Title: req.GetTitle()},
-					Publication: &leapmuxv1.PublishedTab{
-						Tab:         &leapmuxv1.TabIdent{TabId: req.GetCreation().GetTabId(), TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
-						WorkspaceId: wsID,
-						TileId:      tileID,
-						Position:    "a1",
-					},
-				}, nil
+				return publishedFork(&req, "worker-B", wsID, tileID), nil
 			default:
 				return nil, assert.AnError
 			}
@@ -434,12 +412,7 @@ func TestAgentFork_PostOpenEnqueueFailureReportsInProgressWithCreatedAgentHint(t
 
 	startForkIPC(t,
 		func(method string, _ []byte) (proto.Message, error) {
-			tab := &leapmuxv1.WorkspaceTab{
-				Tab:         &leapmuxv1.TabIdent{TabId: srcID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
-				WorkspaceId: wsID,
-				TileId:      tileID,
-				WorkerId:    "worker-A",
-			}
+			tab := forkSourceTab(srcID, wsID, tileID)
 			switch method {
 			case leapmuxv1connect.WorkspaceServiceLocateTabProcedure:
 				return &leapmuxv1.LocateTabResponse{Tab: tab}, nil
@@ -466,15 +439,7 @@ func TestAgentFork_PostOpenEnqueueFailureReportsInProgressWithCreatedAgentHint(t
 				var req leapmuxv1.OpenAgentRequest
 				require.NoError(t, proto.Unmarshal(body, &req))
 				openedID = req.GetCreation().GetTabId()
-				return &leapmuxv1.OpenAgentResponse{
-					Agent: &leapmuxv1.AgentInfo{Id: openedID, WorkerId: "worker-A", Title: req.GetTitle()},
-					Publication: &leapmuxv1.PublishedTab{
-						Tab:         &leapmuxv1.TabIdent{TabId: openedID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
-						WorkspaceId: wsID,
-						TileId:      tileID,
-						Position:    "a1",
-					},
-				}, nil
+				return publishedFork(&req, "worker-A", wsID, tileID), nil
 			case leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure:
 				return nil, connect.NewError(connect.CodeInvalidArgument, "unsupported attachment type")
 			default:
@@ -559,15 +524,7 @@ func TestAgentFork_DerivesDistinctRequestScopeFromAgentOpen(t *testing.T) {
 					var req leapmuxv1.OpenAgentRequest
 					require.NoError(t, proto.Unmarshal(body, &req))
 					*captured = append(*captured, &req)
-					return &leapmuxv1.OpenAgentResponse{
-						Agent: &leapmuxv1.AgentInfo{Id: req.GetCreation().GetTabId(), WorkerId: "worker-A", Title: req.GetTitle()},
-						Publication: &leapmuxv1.PublishedTab{
-							Tab:         &leapmuxv1.TabIdent{TabId: req.GetCreation().GetTabId(), TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
-							WorkspaceId: wsID,
-							TileId:      tileID,
-							Position:    "a1",
-						},
-					}, nil
+					return publishedFork(&req, "worker-A", wsID, tileID), nil
 				default:
 					return nil, assert.AnError
 				}
@@ -627,15 +584,7 @@ func TestAgentFork_SetsDeterministicInitialMessageID(t *testing.T) {
 					var req leapmuxv1.OpenAgentRequest
 					require.NoError(t, proto.Unmarshal(body, &req))
 					*captured = append(*captured, &req)
-					return &leapmuxv1.OpenAgentResponse{
-						Agent: &leapmuxv1.AgentInfo{Id: req.GetCreation().GetTabId(), WorkerId: "worker-A", Title: req.GetTitle()},
-						Publication: &leapmuxv1.PublishedTab{
-							Tab:         &leapmuxv1.TabIdent{TabId: req.GetCreation().GetTabId(), TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
-							WorkspaceId: wsID,
-							TileId:      tileID,
-							Position:    "a1",
-						},
-					}, nil
+					return publishedFork(&req, "worker-A", wsID, tileID), nil
 				default:
 					return nil, assert.AnError
 				}
@@ -1072,4 +1021,15 @@ func TestAgentFork_PlacementOverridesAndAmbientIsolation(t *testing.T) {
 		assert.Equal(t, wsSrc, openReq.GetCreation().GetPlacement().GetWorkspaceId())
 		assert.Equal(t, tileSrc, openReq.GetCreation().GetPlacement().GetTileId())
 	})
+}
+
+func publishedFork(req *leapmuxv1.OpenAgentRequest, worker, workspace, tile string) *leapmuxv1.OpenAgentResponse {
+	id := req.GetCreation().GetTabId()
+	return &leapmuxv1.OpenAgentResponse{
+		Agent:       &leapmuxv1.AgentInfo{Id: id, WorkerId: worker, Title: req.GetTitle()},
+		Publication: &leapmuxv1.PublishedTab{Tab: &leapmuxv1.TabIdent{TabId: id, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, WorkspaceId: workspace, TileId: tile, Position: "a1"},
+	}
+}
+func forkSourceTab(id, workspace, tile string) *leapmuxv1.WorkspaceTab {
+	return &leapmuxv1.WorkspaceTab{Tab: &leapmuxv1.TabIdent{TabId: id, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, WorkspaceId: workspace, TileId: tile, WorkerId: "worker-A"}
 }

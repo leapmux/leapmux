@@ -869,3 +869,18 @@ func TestUnchangedDefaultOptionIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestCopilotAdditionalDirectoriesUseProtocolFourFilesystem(t *testing.T) {
+	t.Parallel()
+	for _, resume := range []bool{false, true} {
+		dirs := []string{"/extra dir", "/another"}
+		config := newCopilotSessionConfig(agent.Options{WorkingDir: "/primary", AdditionalDirs: dirs}, "target", resume)
+		raw, err := json.Marshal(config)
+		require.NoError(t, err)
+		var fields map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(raw, &fields))
+		require.JSONEq(t, `{"additionalDirectories":["/extra dir","/another"]}`, string(fields["filesystem"]))
+		require.NotContains(t, fields, "additionalDirectories")
+		require.Nil(t, newCopilotSessionConfig(agent.Options{}, "target", resume).Filesystem)
+	}
+}

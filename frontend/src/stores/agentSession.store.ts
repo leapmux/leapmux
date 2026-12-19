@@ -26,6 +26,8 @@ export interface LiveModelAPIRetry {
 export interface LiveGenerationProgress {
   revision: number
   thinkingTokens?: number
+  liveAnswer?: string
+  liveReasoning?: string
   output?: { bytes: number, minimum: boolean }
 }
 
@@ -84,7 +86,7 @@ function saveToStorage(agentId: string, info: AgentSessionInfo) {
 
 interface AgentSessionStoreState {
   infoByAgent: Record<string, AgentSessionInfo>
-  progressByAgent: Record<string, LiveGenerationProgress>
+  progressByAgent: Record<string, LiveGenerationProgress | undefined>
   modelAPIRetryByAgent: Record<string, LiveModelAPIRetry | undefined>
 }
 
@@ -265,7 +267,7 @@ export function createAgentSessionStore() {
         active: true,
         liveFields: new Map(),
       })
-      // The current FULL replay can restore this memory-only value.
+      // A replay on the same connection must retain live progress.
       setState('modelAPIRetryByAgent', agentId, undefined)
     },
 
@@ -282,11 +284,12 @@ export function createAgentSessionStore() {
         replays.delete(agentId)
     },
 
-    /** Release the departed tab's replay receipt and live retry together. */
+    /** Release the departed tab's replay receipt and live state together. */
     forgetAgentWatch(agentId: string, replayId?: bigint) {
       if (replayId !== undefined && replays.get(agentId)?.replayId !== replayId)
         return
       replays.delete(agentId)
+      setState('progressByAgent', agentId, undefined)
       setState('modelAPIRetryByAgent', agentId, undefined)
     },
 
@@ -396,10 +399,16 @@ export function createAgentSessionStore() {
       })
     },
 
-    clearThinkingTokens(agentId: string) {
-      if (state.progressByAgent[agentId]?.thinkingTokens === undefined)
+    clearModelProgress(agentId: string) {
+      const progress = state.progressByAgent[agentId]
+      if (!progress || (progress.thinkingTokens === undefined && !progress.liveAnswer && !progress.liveReasoning))
         return
-      setState('progressByAgent', agentId, 'thinkingTokens', undefined)
+      setState('progressByAgent', agentId, reconcile({
+        revision: progress.revision,
+        ...(progress.output
+          ? { output: progress.output }
+          : {}),
+      }))
     },
 
     clearOutputBytes(agentId: string) {

@@ -46,9 +46,10 @@ func TestSDKInputRoutesSessionFrames(t *testing.T) {
 }
 
 type daemonHandshakeStdin struct {
-	agent   *Agent
-	frames  []map[string]json.RawMessage
-	failure string
+	agent       *Agent
+	frames      []map[string]json.RawMessage
+	failure     string
+	directories string
 }
 
 func (s *daemonHandshakeStdin) Write(raw []byte) (int, error) {
@@ -89,6 +90,8 @@ func (s *daemonHandshakeStdin) Write(raw []byte) (int, error) {
 		}
 	case "daemon.list_byok_configs":
 		payload = `{"configs":[]}`
+	case "add_directories":
+		payload = s.directories
 	case "mcp_status":
 		payload = `{"servers":[]}`
 	}
@@ -189,4 +192,54 @@ func TestDaemonAuthenticationWithoutACredentialRefusesTheCallback(t *testing.T) 
 	a.HandleOutput([]byte(`{"type":"control_request","request_id":"missing-token","request":{"type":"daemon.auth.fetch_job_token"}}`))
 	assert.JSONEq(t, `{"type":"control_response","response":{"subtype":"error","request_id":"missing-token","error":"No Qoder job token is configured"}}`, stdin.String())
 	assert.Empty(t, sink.PublishedControls())
+}
+
+func TestQoderForkCannotAttachToItsSource(t *testing.T) {
+	t.Parallel()
+	a, _, _ := newGoalAgent(t)
+	a.sessionID = ""
+	a.opts.Session = agent.ForkSession("opened-session", "/source")
+	stdin := &daemonHandshakeStdin{agent: a}
+	a.SetStdinForTest(stdin)
+	err := a.startDaemon([]string{"--resume", "opened-session", "--fork-session"})
+	require.ErrorContains(t, err, "source session")
+	assert.Empty(t, a.nativeSessionID())
+	assert.Len(t, stdin.frames, 4, "the stream must not initialize on the source")
+}
+
+func TestQoderRestoredDirectories(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		origin agent.SessionInit
+		roots  []string
+		reply  string
+		want   string
+	}{
+		{"retained root on fork", agent.ForkSession("original", "/work"), []string{"/new"}, `{"directories":["/work","/old","/new"]}`, "unselected directory"},
+		{"retained root on resume", agent.ResumeSession("opened-session"), nil, `{"directories":["/work","/old"]}`, "unselected directory"},
+		{"missing selected", agent.ResumeSession("opened-session"), []string{"/new"}, `{"directories":["/work"]}`, "did not confirm"},
+		{"empty response", agent.ResumeSession("opened-session"), nil, `{}`, "did not confirm"},
+		{"same grant", agent.ResumeSession("opened-session"), []string{"/new"}, `{"directories":["/work","/new"]}`, ""},
+		{"no extra grant", agent.ForkSession("original", "/work"), nil, `{"directories":["/work"]}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, _, _ := newGoalAgent(t)
+			a.sessionID = ""
+			a.opts.Session = tc.origin
+			a.opts.WorkingDir = "/work"
+			a.opts.AdditionalDirs = tc.roots
+			stdin := &daemonHandshakeStdin{agent: a, directories: tc.reply}
+			a.SetStdinForTest(stdin)
+			err := a.openDaemonSession([]string{"--resume", tc.origin.SessionID})
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Len(t, stdin.frames, 6)
+			assert.JSONEq(t, `{"subtype":"add_directories","directories":["/work"]}`, string(stdin.frames[5]["request"]))
+		})
+	}
 }

@@ -371,6 +371,9 @@ func (svc *Service) agentStateLevel(
 	rootIDCache map[string]string,
 	todoCounts map[string]todoCountSummary,
 ) *leapmuxv1.AgentStateLevel {
+	return svc.agentStateLevelWithTurns(ctx, a, rootCache, rootIDCache, todoCounts, svc.sessionTurnEnds(ctx, []db.Agent{*a}))
+}
+func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, rootCache map[string]*db.Agent, rootIDCache map[string]string, todoCounts map[string]todoCountSummary, ended map[string]bool) *leapmuxv1.AgentStateLevel {
 	var rootAgentID string
 	var acceptsMessages, acceptsInterrupt bool
 	if a.ParentAgentID.Valid {
@@ -468,7 +471,7 @@ func (svc *Service) agentStateLevel(
 		RootAgentId:            rootAgentID,
 		QueuedInputDispatch:    svc.queuedInputDispatch(a, live.running),
 		ForkedFromAgentId:      a.ForkedFromAgentID,
-		SupportsFork:           svc.agentSupportsFork(a),
+		SupportsFork:           svc.forkCapabilities(a, ended).UnavailableReason == "",
 		SupportsStoredSecrets:  svc.agentStoresSecrets(a),
 		ResumeHandle:           a.ResumeHandle,
 		PermissionPresets:      svc.Agents.Registry().PermissionPresets(a.AgentProvider),
@@ -1016,9 +1019,10 @@ func (svc *Service) buildPrivateEventsSnapshot(
 			}
 		}
 
+		ended := svc.sessionTurnEnds(ctx, openAgents)
 		var coldGitDirs []string
 		for i := range openAgents {
-			level := svc.agentStateLevel(ctx, &openAgents[i], rootCache, rootIDCache, todoCounts)
+			level := svc.agentStateLevelWithTurns(ctx, &openAgents[i], rootCache, rootIDCache, todoCounts, ended)
 			appendUpdate(&leapmuxv1.WorkerStateUpdate{
 				Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: level},
 			})

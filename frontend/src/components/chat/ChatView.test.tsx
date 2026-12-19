@@ -3193,8 +3193,14 @@ describe('ChatView', () => {
           <ChatView
             messages={messages}
             agentLifecycle={{
-              thinkingTokens: tokens(),
-              outputBytes: outputBytes(),
+              progress: {
+                revision: 1,
+                thinkingTokens: tokens(),
+                output: {
+                  bytes: outputBytes(),
+                  minimum: false,
+                },
+              },
             }}
           />
         </PreferencesProvider>

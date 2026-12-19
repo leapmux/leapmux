@@ -17,9 +17,6 @@ type devinProvider struct {
 	acp.Provider
 }
 
-// SupportsFork reports that Devin can fork a stored session (see fork.go).
-func (devinProvider) SupportsFork() bool { return true }
-
 // ListStoredSessions reads the session store of Devin. See sessions.go.
 func (devinProvider) ListStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
 	return devinStoredSessions(ctx, q)

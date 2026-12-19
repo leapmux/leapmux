@@ -141,14 +141,7 @@ func (owner *transcriptOwner) sessionCurrentLocked() bool {
 	if !owner.sink.ownsControlPublisher() || owner.session == nil || !owner.sink.currentMessageSessionFact().sameLifetime(owner.session) || owner.session.id != owner.sessionID {
 		return false
 	}
-	rootProgress := owner.sink.turnPublisherSink().progress
-	if rootProgress == nil {
-		return false
-	}
-	rootProgress.mu.Lock()
-	closed := rootProgress.closed
-	rootProgress.mu.Unlock()
-	return !closed
+	return owner.rootProgressOpen()
 }
 
 func (owner *transcriptOwner) IsCurrent() bool {
@@ -195,14 +188,7 @@ func (owner *transcriptOwner) spanCurrentLocked(liveTracker *SpanTracker) bool {
 	if liveTracker != nil && owner.tracker != nil && owner.tracker != liveTracker {
 		return false
 	}
-	rootProgress := owner.sink.turnPublisherSink().progress
-	if rootProgress == nil {
-		return false
-	}
-	rootProgress.mu.Lock()
-	closed := rootProgress.closed
-	rootProgress.mu.Unlock()
-	return !closed
+	return owner.rootProgressOpen()
 }
 
 func (owner *transcriptOwner) IsSpanCurrent() bool {
@@ -241,6 +227,18 @@ func (owner *transcriptOwner) PublishSessionInfo(info map[string]interface{}) bo
 	return owner.publishSessionInfo(info, false)
 }
 
+// The progress publisher owns replay. Caching part of a revision in the
+// scalar session fields could bring back a discarded draft on reconnect.
+func isGenerationProgressKey(key string) bool {
+	switch key {
+	case contracts.SessionInfoKeyGenerationProgressRevision, contracts.SessionInfoKeyThinkingTokens,
+		contracts.SessionInfoKeyOutputBytes, contracts.SessionInfoKeyOutputBytesMinimum,
+		contracts.SessionInfoKeyLiveAnswer, contracts.SessionInfoKeyLiveReasoning:
+		return true
+	}
+	return false
+}
+
 func (owner *transcriptOwner) publishSessionInfo(info map[string]interface{}, sessionScoped bool) bool {
 	encoded := make(map[string][]byte, len(info))
 	for key, value := range info {
@@ -269,7 +267,7 @@ func (owner *transcriptOwner) publishSessionInfo(info map[string]interface{}, se
 	changed := make(map[string]interface{}, len(info))
 	for key, data := range encoded {
 		_, exempt := dedupExemptSessionInfoKeys[key]
-		progress := key == contracts.SessionInfoKeyGenerationProgressRevision || key == contracts.SessionInfoKeyThinkingTokens || key == contracts.SessionInfoKeyOutputBytes || key == contracts.SessionInfoKeyOutputBytesMinimum
+		progress := isGenerationProgressKey(key)
 		if exempt || progress || !bytes.Equal(sink.lastSessionInfo[key], data) {
 			changed[key] = json.RawMessage(data)
 		}
@@ -285,7 +283,7 @@ func (owner *transcriptOwner) publishSessionInfo(info map[string]interface{}, se
 	}
 	for key := range changed {
 		_, exempt := dedupExemptSessionInfoKeys[key]
-		progress := key == contracts.SessionInfoKeyGenerationProgressRevision || key == contracts.SessionInfoKeyThinkingTokens || key == contracts.SessionInfoKeyOutputBytes || key == contracts.SessionInfoKeyOutputBytesMinimum
+		progress := isGenerationProgressKey(key)
 		if !exempt && !progress {
 			sink.lastSessionInfo[key] = encoded[key]
 		}
@@ -447,4 +445,15 @@ func (owner *transcriptOwner) withSpanSnapshot(tracker spanSnapshotter, span age
 	}
 	next.span = span
 	return &next
+}
+
+func (owner *transcriptOwner) rootProgressOpen() bool {
+	rootProgress := owner.sink.turnPublisherSink().progress
+	if rootProgress == nil {
+		return false
+	}
+	rootProgress.mu.Lock()
+	closed := rootProgress.closed
+	rootProgress.mu.Unlock()
+	return !closed
 }

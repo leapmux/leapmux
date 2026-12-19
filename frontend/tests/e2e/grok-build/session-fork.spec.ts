@@ -1,6 +1,6 @@
 import { grokTest } from '../grok-fixtures'
-import { expectUnsupportedFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
 
-grokTest('reports supportsFork false and refuses native session forking', async ({ native }) => {
-  await expectUnsupportedFork(native)
-})
+for (const { title, run } of forkTests('grok-build')) {
+  grokTest(title, async ({ native }) => run(native))
+}

@@ -164,7 +164,7 @@ func TestMuseNewSessionStartsOnTheProfileOfItsMode(t *testing.T) {
 			a.profiles = tc.catalog
 			start := a.sessionStartFor("", settledPermissionMode(tc.mode, tc.catalog))
 			a.stateMu.Unlock()
-			require.NoError(t, a.openSession("", start, a.APITimeout()))
+			require.NoError(t, a.openSession(agent.FreshSession(), start, a.APITimeout()))
 			require.Len(t, peer.starts, 1)
 			assert.Equal(t, tc.approval, peer.starts[0]["approvalMode"])
 			assert.Equal(t, tc.profile, peer.starts[0]["permissionProfile"])

@@ -15,6 +15,7 @@ var piLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentPro
 // agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Fork:          agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true, RequiresCompletedTurn: true},
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
 		Plugin:        piProvider{},
 		Start:         Start,

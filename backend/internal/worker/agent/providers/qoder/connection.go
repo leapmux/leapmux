@@ -108,6 +108,9 @@ func (a *Agent) openDaemonSession(workerArgs []string) error {
 	if err != nil {
 		return fmt.Errorf("open the Qoder session: %w", err)
 	}
+	if a.opts.Session.IsFork() && !agent.ValidForkID(a.opts.Session.ForkID(), opened.SessionID) {
+		return fmt.Errorf("the Qoder fork returned its source session")
+	}
 	if opened.SessionID == "" {
 		return fmt.Errorf("the Qoder daemon did not identify the opened session")
 	}
@@ -116,6 +119,43 @@ func (a *Agent) openDaemonSession(workerArgs []string) error {
 	a.mu.Unlock()
 	if err := a.initializeStream(); err != nil {
 		return fmt.Errorf("initialize Qoder stream: %w", err)
+	}
+	if a.opts.Session.SessionID != "" {
+		return a.verifyRestoredDirectories()
+	}
+	return nil
+}
+
+// Qoder restores the stored roots in addition to --add-dir. Its SDK has no
+// remove operation. Adding the primary root again is idempotent and returns
+// the effective set. The SDK rejects an empty request.
+func (a *Agent) verifyRestoredDirectories() error {
+	request, err := json.Marshal(map[string]any{"subtype": "add_directories", "directories": []string{a.opts.WorkingDir}})
+	if err != nil {
+		return err
+	}
+	reply, err := a.sendControlAndWait(string(request), initializeTimeout)
+	if err != nil {
+		return fmt.Errorf("verify Qoder workspace directories: %w", err)
+	}
+	var roots struct {
+		Directories []string `json:"directories"`
+	}
+	if err := json.Unmarshal(reply.RawResponse, &roots); err != nil {
+		return fmt.Errorf("read Qoder workspace directories: %w", err)
+	}
+	selected := map[string]bool{a.opts.WorkingDir: true}
+	for _, dir := range a.opts.AdditionalDirs {
+		selected[dir] = true
+	}
+	for _, dir := range roots.Directories {
+		if !selected[dir] {
+			return fmt.Errorf("the Qoder session restored an unselected directory %q. Include it or start a new session", dir)
+		}
+		delete(selected, dir)
+	}
+	if len(selected) > 0 {
+		return fmt.Errorf("the Qoder session did not confirm all selected workspace directories")
 	}
 	return nil
 }

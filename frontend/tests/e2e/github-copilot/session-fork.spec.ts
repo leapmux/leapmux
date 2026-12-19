@@ -1,6 +1,6 @@
 import { copilotTest } from '../copilot-fixtures'
-import { expectUnsupportedFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
 
-copilotTest('reports supportsFork false and refuses native session forking', async ({ native }) => {
-  await expectUnsupportedFork(native)
-})
+for (const { title, run } of forkTests('github-copilot')) {
+  copilotTest(title, async ({ native }) => run(native))
+}

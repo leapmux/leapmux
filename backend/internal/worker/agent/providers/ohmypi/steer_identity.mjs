@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { AgentSession, ExtensionRunner } from '@oh-my-pi/pi-coding-agent'
 import { Agent } from '@oh-my-pi/pi-agent-core'
@@ -94,7 +95,36 @@ function installIdentityBridge() {
   return true
 }
 
+// --add-dir unions the supplied roots with every saved grant. The native
+// session manager can also remove roots. Keep independent grants in order.
+async function applyDirectories(_, { sessionManager }) {
+  const key = 'leapmux.directoryGrants'
+  const entry = sessionManager.getEntries().findLast(row => row.type === 'custom' && row.customType === key)
+  const previous = new Set(entry?.data ?? [])
+  const independent = new Set(sessionManager.getAdditionalDirectories().filter(path => !previous.has(path)))
+  const selected = (directoryPolicy.roots ?? []).filter(path => !independent.has(path))
+  const desired = [...independent, ...selected]
+  // Record ownership before adding access. Keep old grants in the record
+  // until removal succeeds so a restart can finish either change.
+  if (selected.some(path => !previous.has(path))) {
+    sessionManager.appendCustomEntry(key, [...new Set([...previous, ...selected])])
+    await sessionManager.flush()
+  }
+  if (previous.size || selected.length) {
+    await sessionManager.setAdditionalDirectories(desired)
+    const effective = new Set(sessionManager.getAdditionalDirectories())
+    if (effective.size !== desired.length || desired.some(path => !effective.has(path)))
+      throw new Error('Oh My Pi did not apply the selected directory grants.')
+    if ([...previous].some(path => !selected.includes(path))) {
+      sessionManager.appendCustomEntry(key, selected)
+      await sessionManager.flush()
+    }
+  }
+  writeFileSync(directoryPolicy.receipt, '', { mode: 0o600 })
+}
+
 export default function (pi) {
+  pi.on('session_start', applyDirectories)
   if (!installIdentityBridge())
     return
   // Native RPC bypasses emitInput when there are zero registered input hooks.

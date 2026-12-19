@@ -77,7 +77,6 @@ var claudeHiddenSystemSubtypes = func() map[string]struct{} {
 
 // Claude Code 2.1.302 declares these stdout types. Each supplies no transcript row.
 var claudeDroppedFrameTypes = map[string]string{
-	"stream_event":      "the launch disables partial-message frames",
 	"tool_use_summary":  "the tool rows already state the calls",
 	"prompt_suggestion": "the launch does not request prompt suggestions",
 	"keep_alive":        "the heartbeat states no content",
@@ -196,6 +195,8 @@ func (a *Agent) handleClaudeOutput(content []byte, msgType string) {
 
 	slog.Debug("HandleOutput", "agent_id", a.AgentID(), "type", msgType, "len", len(content))
 	switch msgType {
+	case "stream_event":
+		a.handleClaudeStream(content)
 	case claudeMsgTypeAssistant, claudeMsgTypeUser, claudeMsgTypeResult:
 		a.receiveClaudeConversation(content, msgType)
 
@@ -399,12 +400,14 @@ type messageEnvelope struct {
 	ToolUseID         string `json:"tool_use_id"`
 	TaskDescription   string `json:"task_description"`
 	Origin            struct {
-		Kind         string `json:"kind"`
-		From         string `json:"from"`
-		SenderTaskID string `json:"senderTaskId"`
-		Body         string `json:"body"`
-		Handback     bool   `json:"handback"`
-		Flagged      bool   `json:"flagged"`
+		Kind               string `json:"kind"`
+		From               string `json:"from"`
+		SenderTaskID       string `json:"senderTaskId"`
+		Body               string `json:"body"`
+		Handback           bool   `json:"handback"`
+		HandbackToolUseID  string `json:"handbackToolUseId"`
+		HandbackReportText string `json:"handbackReportText"`
+		Flagged            bool   `json:"flagged"`
 	} `json:"origin"`
 	Message struct {
 		Role       string          `json:"role"`
@@ -903,7 +906,7 @@ func (a *Agent) handlePermissionCheckStatus(content []byte) bool {
 	if !ok {
 		return false
 	}
-	sink, resolved := a.claudePermissionCheckSink(agentID)
+	sink, resolved := a.claudeTaskSink(agentID)
 	if !resolved {
 		return true
 	}
@@ -948,15 +951,15 @@ func (a *Agent) adoptClaudeModelFallback(content []byte) {
 	a.sink.PersistSettingsRefresh(map[string]string{agent.OptionIDModel: model})
 }
 
-// claudePermissionCheckSink resolves the sink of the agent that made a tool
+// claudeTaskSink resolves the sink of the agent that made a tool
 // call. Claude Code identifies that agent by its `agent_id`, the task id of the
 // subagent. A signal with no `agent_id` describes the root. A signal that
 // identifies an unknown child resolves to nothing, and ok reports that.
 //
-// The permission-check broadcasts and the subagent's permission denial share
+// The permission checks and permission denials share
 // this one rule, so a badge and the denial of its call always reach the same
 // transcript.
-func (a *Agent) claudePermissionCheckSink(agentID string) (agent.ProviderServices, bool) {
+func (a *Agent) claudeTaskSink(agentID string) (agent.ProviderServices, bool) {
 	if agentID == "" {
 		return a.sink, true
 	}
@@ -986,7 +989,7 @@ func (a *Agent) handlePermissionDenied(content []byte) bool {
 	if err := json.Unmarshal(content, &msg); err != nil {
 		return false
 	}
-	sink, resolved := a.claudePermissionCheckSink(msg.AgentID)
+	sink, resolved := a.claudeTaskSink(msg.AgentID)
 	if !resolved {
 		return false
 	}
@@ -1471,56 +1474,25 @@ func (a *Agent) claudeCodeHandleRateLimitEvent(content []byte) {
 		content: content, source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, notification: true,
 	})
 
-	// Decide whether this event is an actual block that warrants waiting for a
-	// reset. Only a hard "rejected" status blocks; "allowed" and
-	// "allowed_warning" are both served -- a warning only states that the window
-	// fills -- so they clear any pending resume. This mirrors Claude Code's own
-	// block rule (it shows the blocking countdown only on "rejected")
-	// and fixes a bug where any non-"allowed" status, notably "allowed_warning",
-	// scheduled a spurious automatic retry.
-	usingOverage := rlInfo.IsUsingOverage != nil && *rlInfo.IsUsingOverage
-	blocked, resumeAt := claudeRateLimitResume(
-		rlInfo.Status, rlInfo.ResetsAt, usingOverage, rlInfo.OverageStatus, rlInfo.OverageResetsAt)
-	if !blocked {
-		a.sink.CancelUsageLimitRetry()
-		return
+	// Claude serves both allowed and allowed_warning requests. While
+	// overage is active, only the overage window can block or restore service.
+	status, reset := rlInfo.Status, rlInfo.ResetsAt
+	if rlInfo.IsUsingOverage != nil && *rlInfo.IsUsingOverage {
+		status, reset = rlInfo.OverageStatus, rlInfo.OverageResetsAt
 	}
-	// Blocked, but a resume can only be scheduled if the event says when the
-	// window lifts. A blocked-but-undated event leaves any existing schedule
-	// intact rather than cancelling a legitimate pending resume.
-	if resumeAt == nil {
-		return
-	}
-
-	a.sink.ScheduleUsageLimitRetry(time.Unix(*resumeAt, 0).UTC(), append([]byte(nil), rle.RateLimitInfo...))
-}
-
-// claudeRateLimitStatusRejected is the only Claude rate_limit_event status that
-// represents an actual block. The Anthropic-native status vocabulary is
-// "allowed" / "allowed_warning" / "rejected" (and the same three for the overage
-// status); "allowed" and "allowed_warning" are both served requests.
-const claudeRateLimitStatusRejected = "rejected"
-
-// claudeRateLimitResume reports whether a Claude rate_limit_event represents an
-// actual block and, if so, the Unix reset time to auto-resume at (nil when the
-// event is a block but carries no reset). Mirrors Claude Code's own block rule:
-//
-//   - While NOT on overage, the base window blocks only on a "rejected" status,
-//     lifting at resetsAt. "allowed" / "allowed_warning" are served.
-//   - While ON overage, the base window is absorbed by the overage allowance, so
-//     the block applies only once the overage itself is "rejected", lifting at
-//     overageResetsAt.
-func claudeRateLimitResume(status string, resetsAt *int64, usingOverage bool, overageStatus string, overageResetsAt *int64) (blocked bool, resumeAt *int64) {
-	if usingOverage {
-		if overageStatus == claudeRateLimitStatusRejected {
-			return true, overageResetsAt
+	switch status {
+	case contracts.RateLimitStatusAllowed, contracts.RateLimitStatusAllowedWarning:
+		tier := rlInfo.RateLimitType
+		a.sink.CancelUsageLimitRetry(func(source []byte, _ time.Time) bool {
+			previous := providerkit.StringField(source, "rateLimitType")
+			return previous == tier || previous == "" && tier == "unknown"
+		})
+	case "rejected":
+		// Without a valid reset, leave an earlier deadline intact.
+		if reset != nil && *reset > 0 {
+			a.sink.ScheduleUsageLimitRetry(time.Unix(*reset, 0).UTC(), append([]byte(nil), rle.RateLimitInfo...))
 		}
-		return false, nil
 	}
-	if status == claudeRateLimitStatusRejected {
-		return true, resetsAt
-	}
-	return false, nil
 }
 
 // extractAndBroadcastUsage extracts token usage from assistant/result messages.
@@ -1914,4 +1886,57 @@ func (a *Agent) joinFinalHoldReservation() {
 // passing the pre-parsed Type to avoid re-parsing the envelope.
 func (a *Agent) handleOutput(line *providerkit.ParsedLine) {
 	a.handleClaudeOutput(line.Raw, line.Type)
+}
+
+// Partial frames only update live previews. The complete assistant envelope
+// still supplies the durable row and the identity used for retraction.
+func (a *Agent) handleClaudeStream(content []byte) {
+	var frame struct {
+		Parent    string `json:"parent_tool_use_id"`
+		SessionID string `json:"session_id"`
+		Event     struct {
+			Type  string `json:"type"`
+			Delta struct {
+				Type     string `json:"type"`
+				Text     string `json:"text"`
+				Thinking string `json:"thinking"`
+			} `json:"delta"`
+		} `json:"event"`
+	}
+	if json.Unmarshal(content, &frame) != nil || frame.Event.Type != "content_block_delta" || !a.liveClaudeOutput() || frame.SessionID != "" && frame.SessionID != a.nativeTranscriptSession() {
+		return
+	}
+	var update agent.ProgressUpdate
+	switch frame.Event.Delta.Type {
+	case "text_delta":
+		update = agent.VisibleModelProgress("claude:text", frame.Event.Delta.Text, agent.AssembledMessageKindText)
+	case "thinking_delta":
+		update = agent.VisibleModelProgress("claude:thinking", frame.Event.Delta.Thinking, agent.AssembledMessageKindReasoning)
+	default:
+		return
+	}
+	if frame.Parent == "" {
+		a.sink.ReportProgress(update)
+		return
+	}
+	a.routeClaudeOutput(func() {
+		if !a.liveClaudeOutput() || frame.SessionID != "" && frame.SessionID != a.nativeTranscriptSession() {
+			return
+		}
+		task := a.tasks.taskIDForToolUse(frame.Parent)
+		child := a.tasks.childForTask(task)
+		if child == "" {
+			if task == "" {
+				task = claudePreStartRowKey(frame.Parent)
+			}
+			known := lookupClaudeKnownTask(a.sink, task)
+			if !known.exists || known.childID == "" || known.status.IsFinished() {
+				return
+			}
+			child = known.childID
+		}
+		if destination := a.childTranscript(child); destination != nil {
+			destination.sink.ReportProgress(update)
+		}
+	})
 }

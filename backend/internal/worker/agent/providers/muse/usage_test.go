@@ -3,6 +3,7 @@ package muse
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/stretchr/testify/assert"
@@ -146,6 +147,8 @@ func TestMuseSubscriptionUsageParsesTheLiveAccountFrame(t *testing.T) {
 	const live = `{"window":{"usedPercent":0,"windowDurationMins":300,"resetsAtMs":1791611340000},"weekly":{"usedPercent":0,"resetsAtMs":1791763200000},"tier":"27681393394859588","observedAtMs":1791593354940}`
 	a, sink := testAgent(t)
 	feed(t, a, contracts.MuseMethodUsageChanged, json.RawMessage(live))
+	assert.False(t, sink.UsageCancellationMatches([]byte(`{"quota":{"limitKind":"tierLimit"}}`), time.UnixMilli(1791593354941)))
+	assert.True(t, sink.UsageCancellationMatches([]byte(`{"quota":{"limitKind":"tierLimit"}}`), time.UnixMilli(1791593354939)))
 	value, exists := sink.LastSessionInfoValue(contracts.SessionInfoKeyRateLimits)
 	require.True(t, exists, "the live account frame is a valid observation")
 	assert.Equal(t, map[string]any{
@@ -155,4 +158,11 @@ func TestMuseSubscriptionUsageParsesTheLiveAccountFrame(t *testing.T) {
 			"seven_day": map[string]any{contracts.RateLimitFieldRateLimitType: "seven_day", contracts.RateLimitFieldUtilization: float64(0), contracts.RateLimitFieldResetsAt: float64(1791763200)},
 		},
 	}, value)
+}
+
+func TestMuseForeignUsageCannotRecoverRoot(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+	feed(t, a, contracts.MuseMethodUsageChanged, json.RawMessage(`{"sessionId":"another","window":{"usedPercent":0,"windowDurationMins":300,"resetsAtMs":1791611340000},"weekly":{"usedPercent":0,"resetsAtMs":1791763200000},"tier":"27681393394859588","observedAtMs":1791593354940}`))
+	assert.Zero(t, sink.AutoCancelCount())
 }
