@@ -46,6 +46,7 @@ func sendSetupError(sender channel.ResponseWriter, err error) {
 func (svc *Service) newSetupHost() *devtools.Host {
 	return devtools.New(devtools.Config{
 		Ephemeral:     svc.EphemeralSetup,
+		SSHManaged:    svc.SshManaged,
 		WorkerID:      svc.WorkerID,
 		Generator:     svc.ControlCLI,
 		CommandSource: svc.SetupCommandSource,

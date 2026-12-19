@@ -73,12 +73,13 @@ func (h *Host) buildStatusWith(
 	termNotes = append(termNotes, shellInsp.notes...)
 
 	termState := pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_OFF
+	unavailable := h.terminalUnavailable(cliInsp, shellInsp, state)
 	termUnavailable := ""
-	if !cliInsp.sourceAvailable {
+	if unavailable || !h.usesCachedSSHExecutable() {
 		termUnavailable = cliInsp.unavailableReason
 	}
 	switch {
-	case h.terminalUnavailable(cliInsp, shellInsp, state):
+	case unavailable:
 		termState = pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE
 	case state.TerminalEnabled:
 		termState = pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON
@@ -952,7 +953,7 @@ func (h *Host) applyTerminal(ctx context.Context, a Account, state *AccountState
 		}
 	}
 	terminalHadWarning := false
-	if req.GetTerminal() || len(selected.commands) > 0 {
+	if (req.GetTerminal() && !h.usesCachedSSHExecutable()) || len(selected.commands) > 0 {
 		cliResult, err := h.installCLI(a, state, sp, cliInstallOptions{
 			insp:       cliInsp,
 			resolveIDs: selected.commands,

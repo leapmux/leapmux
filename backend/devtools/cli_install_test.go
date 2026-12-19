@@ -205,6 +205,84 @@ func TestUninstallCLI_PreservesForeignReplacement(t *testing.T) {
 	assert.Equal(t, "user custom lmx", string(gotLmx))
 }
 
+func TestCachedSSHWorkerTerminal(t *testing.T) {
+	t.Parallel()
+	h, a := setupShellTestHost(t, []string{"zsh"})
+	h.cfg.SSHManaged = true
+	h.cfg.CommandSource = ""
+
+	on := true
+	result, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	require.Empty(t, result.ApplyError)
+	assert.Empty(t, result.Warnings)
+	assert.False(t, result.TerminalConfigured, "shell setup alone does not make lmx available")
+	terminal := result.Status.Terminal
+	require.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, terminal.State)
+	assert.Empty(t, terminal.UnavailableReason)
+	assert.Empty(t, terminal.Notes)
+	require.Len(t, terminal.CliCommands, 2)
+	for _, cmd := range terminal.CliCommands {
+		assert.Equal(t, cliMissing, cmd.State)
+		assert.NoFileExists(t, cmd.Path)
+	}
+
+	// A second program using the command path is still a real conflict.
+	bin := userCommandDir(a)
+	require.NoError(t, os.MkdirAll(bin, 0o700))
+	testutil.WriteExecutable(t, filepath.Join(bin, commandFilename("lmx")), "foreign program")
+	status, err := h.Get(t.Context(), nil)
+	require.NoError(t, err)
+	notes := status.Status.Terminal.Notes
+	require.Len(t, notes, 1)
+	assert.Equal(t, pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI, notes[0].Kind)
+	assert.Equal(t, warningNote, notes[0].Severity)
+	assert.False(t, notes[0].CanResolve)
+}
+
+func TestCachedSSHWorkerWithoutShells(t *testing.T) {
+	t.Parallel()
+	h, _ := setupShellTestHost(t, nil)
+	h.cfg.SSHManaged = true
+	h.cfg.CommandSource = ""
+	on := true
+	result, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	terminal := result.Status.Terminal
+	assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE, terminal.State)
+	assert.NotEmpty(t, terminal.UnavailableReason)
+	assert.Contains(t, result.Warnings, terminal.UnavailableReason)
+	assert.Empty(t, result.Changes)
+}
+
+func TestTerminalWarningsWithMissingCommands(t *testing.T) {
+	t.Parallel()
+	h, _ := setupShellTestHost(t, []string{"zsh"})
+	source := h.cfg.CommandSource
+	h.cfg.CommandSource = ""
+	on := true
+	result, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	require.Empty(t, result.ApplyError)
+	assert.Contains(t, result.Warnings, temporaryCLILocationReason)
+	require.Len(t, result.Status.Terminal.Notes, 2)
+	for _, note := range result.Status.Terminal.Notes {
+		assert.Equal(t, warningNote, note.Severity)
+		assert.False(t, note.CanResolve)
+	}
+
+	// The bridge can also launch an installed executable.
+	h.cfg.SSHManaged = true
+	h.cfg.CommandSource = source
+	status, err := h.Get(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, status.Status.Terminal.Notes, 2)
+	for _, note := range status.Status.Terminal.Notes {
+		assert.Equal(t, warningNote, note.Severity)
+		assert.True(t, note.CanResolve)
+	}
+}
+
 func TestCLI_UnavailableCommandSource(t *testing.T) {
 	t.Run("soft-degrades without flipping TerminalEnabled or touching dotfiles", func(t *testing.T) {
 		h, a := newTestHost(t)

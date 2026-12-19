@@ -1,11 +1,13 @@
 import type { ServerInfo } from '../fixtures'
 import { execFile } from 'node:child_process'
+import { mkdir } from 'node:fs/promises'
 import { delimiter, dirname, join } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 import { deregisterWorkerViaAPI } from './api'
 import { spawnRegisteredWorker } from './nativeWorker'
 import { stopProcess } from './process'
+import { copyRunBinary } from './runBinary'
 import { createTestDirectory } from './runDirectory'
 import { isInsideDirectory } from './runRoot'
 import { getGlobalState, hubSpawnEnv } from './server'
@@ -60,16 +62,32 @@ export interface DevtoolsWorker {
   dispose: () => Promise<void>
 }
 
-export async function startDevtoolsWorker(server: Pick<ServerInfo, 'hubUrl' | 'adminToken' | 'agentEnv'>, name: string, env = server.agentEnv): Promise<DevtoolsWorker> {
+export async function startDevtoolsWorker(server: Pick<ServerInfo, 'hubUrl' | 'adminToken' | 'agentEnv'>, name: string, source: 'installed' | 'ssh-cache' = 'installed'): Promise<DevtoolsWorker> {
   suiteDevtoolsHome()
-  const dataDir = createTestDirectory('tools-worker-')
+  const root = createTestDirectory('tools-worker-')
+  const env = separateAccountEnv(server.agentEnv)
+  let dataDir = root
+  let cached: { binaryPath: string, home: string } | undefined
+  if (source === 'ssh-cache') {
+    // Reproduce the bridge layout so StableWorkerCLI rejects the cached executable for permanent links.
+    const { binaryPath, runRoot } = getGlobalState()
+    const bin = join(root, 'bin', 'version')
+    await mkdir(bin, { recursive: true })
+    dataDir = join(root, 'hubs', 'test')
+    const executable = copyRunBinary(binaryPath, bin)
+    const fixture = setupWorkerFixtureEnvironment(runRoot, dataDir, env)
+    Object.assign(env, fixture, { LEAPMUX_SSH_MANAGED_WORKER: '1' })
+    await verifyFixtureRoots(executable, runRoot, hubSpawnEnv(env))
+    cached = { binaryPath: executable, home: fixture.HOME! }
+  }
   const { proc, workerId, setupEnv } = await spawnRegisteredWorker(server, {
     name,
     dataDir,
-    env: separateAccountEnv(env),
+    env,
+    ...(cached && { binaryPath: cached.binaryPath }),
     output: createServerOutput(),
   })
-  const home = fixturePath(setupEnv!.HOME!)
+  const home = fixturePath(cached?.home ?? setupEnv!.HOME!)
   let stopped: Promise<void> | undefined
   const stop = () => stopped ??= stopProcess(proc)
   return {

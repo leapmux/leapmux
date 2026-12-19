@@ -138,6 +138,12 @@ const (
 	cliUnreadableProblem       = "LeapMux couldn’t inspect this command. Check its permissions and try again."
 )
 
+// The SSH bridge can generate completions from its cached executable, but
+// permanent command links would break when the bridge replaces that cache.
+func (h *Host) usesCachedSSHExecutable() bool {
+	return h.cfg.SSHManaged && h.cfg.Generator != "" && h.cfg.CommandSource == ""
+}
+
 func (h *Host) inspectCLI(a Account, state AccountState, sp accountSearchPath) cliInspection {
 	source := h.cfg.CommandSource
 	sourceToken, sourceAvailable, unavailableReason := inspectCLISource(source)
@@ -173,7 +179,8 @@ func (h *Host) inspectCLI(a Account, state AccountState, sp accountSearchPath) c
 				out.notes = append(out.notes, &pb.SetupNote{Id: cliNoteID(a, pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, name, found), Kind: pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Severity: infoNote, Title: name + " is outside PATH", Path: found})
 			}
 		}
-		if cmd.State != cliCurrent && (state.TerminalEnabled || cmd.State == cliExternal || cmd.State == cliConflict) {
+		needsInstall := cmd.State == cliMissing && !h.usesCachedSSHExecutable()
+		if cmd.State == cliExternal || cmd.State == cliConflict || state.TerminalEnabled && (needsInstall || cmd.State == cliOutdated) {
 			n := &pb.SetupNote{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Path: issuePath, Severity: warningNote}
 			switch cmd.State {
 			case cliCurrent, pb.SetupCliCommandState_SETUP_CLI_COMMAND_STATE_UNSPECIFIED:

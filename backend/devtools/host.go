@@ -124,6 +124,7 @@ type Config struct {
 	CommandSource string
 	WorkerID      string
 	Ephemeral     bool
+	SSHManaged    bool
 	Account       func(context.Context) (Account, error)
 	Shells        func() shelldiscovery.Inventory
 	Getenv        func(string) string

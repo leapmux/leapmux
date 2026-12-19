@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { existsSync } from 'node:fs'
 import { lstat, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -28,7 +28,7 @@ import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { isInsideDirectory } from './helpers/runRoot'
 import { terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { appMenuTrigger, expandSidebarSection, loginViaToken, openTerminalLauncher, openWorkspace, pickMenuOption, setWorkingDir, sidebarSectionHeader, tabById, terminalTabs } from './helpers/ui'
+import { appMenuTrigger, expandSidebarSection, loginViaToken, openTerminalLauncher, openWorkspace, pickMenuOption, setWorkingDir, sidebarSectionHeader, stableBox, tabById, terminalTabs } from './helpers/ui'
 import { listTerminalsViaAPI } from './helpers/workerTabs'
 
 async function openDevtools(page: Page) {
@@ -149,6 +149,86 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
     await expect(detail).toBeVisible()
     await expect(detail).toContainText('leapmux-review')
     await expect(detail.getByRole('button', { name: 'Reset to bundled' })).toHaveCount(0)
+  }
+  finally {
+    await worker.dispose()
+  }
+})
+
+test('shows only actionable shell issues on a cached SSH Worker', setupFixtureRequired, async ({ page, leapmuxServer, authenticatedWorkspace }) => {
+  void authenticatedWorkspace
+  const worker = await startDevtoolsWorker(leapmuxServer, 'Remote', 'ssh-cache')
+  try {
+    const panel = await openDevtools(page)
+    const row = panel.getByTestId(`devtools-row-${worker.workerId}`)
+    const terminal = row.getByRole('switch', { name: /Terminal$/ })
+    await terminal.click()
+    await expect(terminal).toBeChecked()
+    await expect(terminal).toBeEnabled()
+    await expect(row.getByRole('button', { name: /issues?/ })).toHaveCount(0)
+    await expect(row).not.toContainText('temporary location')
+    await expect(row.getByRole('img', { name: 'Terminal configured' })).toBeVisible()
+
+    const tab = page.getByTestId('preferences-nav-devtools')
+    await expect(tab.getByTestId('devtools-attention')).toHaveCount(0)
+    const profile = fixturePath(process.platform === 'win32'
+      ? join(worker.home, 'Documents', 'PowerShell', 'profile.ps1')
+      : join(worker.home, '.zshrc'))
+    const startup = await readFile(profile, 'utf8')
+    await writeFile(profile, '')
+    await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(row.getByRole('button', { name: /^1 issue for .* Terminal$/ })).toBeVisible()
+    await expect(tab.getByTestId('devtools-attention')).toBeVisible()
+    await row.getByRole('button', { name: 'Fix', exact: true }).click()
+    await expect(tab.getByTestId('devtools-attention')).toHaveCount(0)
+    await expect(row.getByRole('img', { name: 'Terminal configured' })).toBeVisible()
+    expect(await readFile(profile, 'utf8')).toBe(startup)
+  }
+  finally {
+    await worker.dispose()
+  }
+})
+
+async function expectTrailingDot(item: Locator) {
+  const dot = await stableBox(item.getByTestId('devtools-attention'))
+  const right = await item.evaluate(button => button.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(button).paddingRight))
+  expect(Math.abs(right - dot.x - dot.width)).toBeLessThan(1)
+}
+
+test('aligns the Developer tools dot at the right of the app menu and section picker', setupFixtureRequired, async ({ page, leapmuxServer, authenticatedWorkspace }) => {
+  void authenticatedWorkspace
+  const worker = await startDevtoolsWorker(leapmuxServer, 'Studio')
+  try {
+    const panel = await openDevtools(page)
+    const row = panel.getByTestId(`devtools-row-${worker.workerId}`)
+    const terminal = row.getByRole('switch', { name: /Terminal$/ })
+    await terminal.click()
+    await expect(terminal).toBeChecked()
+    const command = process.platform === 'win32'
+      ? join(worker.home, 'localdata', 'LeapMux', 'bin', 'lmx.exe')
+      : join(worker.home, '.local', 'bin', 'lmx')
+    await unlink(fixturePath(command))
+    await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(row.getByRole('button', { name: /1 issue/ })).toBeVisible()
+    await expectTrailingDot(page.getByTestId('preferences-nav-devtools'))
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+
+    await page.setViewportSize({ width: 402, height: 874 })
+    await appMenuTrigger(page).click()
+    const item = page.getByRole('menuitem', { name: 'Developer Tools…' })
+    await expectTrailingDot(item)
+    await item.click()
+    const picker = page.getByTestId('preferences-nav')
+    const indicator = await stableBox(picker.getByTestId('devtools-attention'))
+    const chevron = await stableBox(picker.locator('svg'))
+    const gap = chevron.x - indicator.x - indicator.width
+    expect(gap).toBeGreaterThan(0)
+    expect(gap).toBeLessThanOrEqual(12)
+    expect(Math.abs(chevron.y + chevron.height / 2 - indicator.y - indicator.height / 2)).toBeLessThan(1)
+    await picker.click()
+    const option = page.getByTestId('preferences-nav-devtools')
+    await expect(option.getByTestId('devtools-attention')).toBeVisible()
   }
   finally {
     await worker.dispose()
