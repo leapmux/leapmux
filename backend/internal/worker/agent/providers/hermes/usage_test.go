@@ -128,10 +128,31 @@ func TestHermesPlanRecoveryRequiresAReading(t *testing.T) {
 	}
 }
 
+func TestHermesPartialQuotaPublishesValidWindowWithoutCancellingRetry(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.emit("session.usage", "a1", object{
+		"rate_limit": object{
+			"requests_min": object{"limit": 10, "remaining": 5, "reset_seconds": 10, "captured_at": 100},
+			"tokens_hour":  object{"limit": 1000},
+		},
+	})
+	updates := r.sink.SessionInfoValues(contracts.SessionInfoKeyRateLimits)
+	require.Len(t, updates, 1)
+	update := updates[0].(map[string]any)
+	assert.Equal(t, contracts.RateLimitUpdateModeReplace, update[contracts.RateLimitUpdateFieldMode])
+	windows := update[contracts.RateLimitUpdateFieldValues].(map[string]any)
+	assert.Contains(t, windows, "requests_min")
+	assert.NotContains(t, windows, "tokens_hour")
+	assert.Zero(t, r.sink.AutoCancelCount(), "the missing token count prevents a recovery decision")
+}
+
 func TestHermesUsageRecoveryRequiresMatchingWindow(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.emit("session.usage", "a1", object{"rate_limit": object{"requests_min": object{"limit": 10, "remaining": 5, "reset_seconds": 10, "captured_at": 100}}})
-	assert.False(t, r.sink.UsageCancellationMatches([]byte(`{"error_surface":{"resets_at":7777}}`), time.Time{}))
+	for _, source := range []string{`{"error_surface":{"resets_at":7777}}`, `{"error_surface":{}}`, `{}`, `{`} {
+		assert.False(t, r.sink.UsageCancellationMatches([]byte(source), time.Time{}), "source %q", source)
+	}
 	assert.True(t, r.sink.UsageCancellationMatches([]byte(`{"error_surface":{"resets_at":110}}`), time.Time{}))
 }

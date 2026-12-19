@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -201,4 +202,42 @@ func TestAntigravityQuotaRefreshContinuesWhileCatalogIsHeld(t *testing.T) {
 	a.beginTurn(a.root)
 	require.NoError(t, a.endTurn(a.root, agent.MessageCompletionComplete))
 	receiveTestValue(t, quota)
+}
+
+func TestAntigravityLateQuotaCannotReplaceNewSessionReading(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+	entered := make(chan struct{})
+	release, unblock := newTestGate(t)
+	var started atomic.Bool
+	a.rpc = testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		if !started.Swap(true) {
+			close(entered)
+			<-release
+			_, _ = w.Write([]byte(`{"response":{"buckets":[{"bucketId":"old","remainingFraction":0}]}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"response":{"buckets":[{"bucketId":"current","remainingFraction":1}]}}`))
+	})
+	defer unblock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.refreshAccountQuota()
+	}()
+	receiveTestValue(t, entered)
+	a.Mu.Lock()
+	a.generation++
+	a.installRoot("replacement", false)
+	a.Mu.Unlock()
+	a.sink.AdoptNativeSession("replacement")
+	a.refreshAccountQuota()
+	unblock()
+	receiveTestValue(t, done)
+
+	updates := sink.SessionInfoValues(contracts.SessionInfoKeyRateLimits)
+	require.Len(t, updates, 1)
+	windows := updates[0].(map[string]any)[contracts.RateLimitUpdateFieldValues]
+	assert.Contains(t, windows, "current")
+	assert.NotContains(t, windows, "old")
 }
