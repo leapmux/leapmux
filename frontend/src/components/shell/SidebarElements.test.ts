@@ -47,7 +47,6 @@ function proxyOpts(opts: SidebarElementsOpts, touched: string[]): SidebarElement
 const STATIC_PASSTHROUGHS = new Set([
   'sectionStore',
   'view',
-  'selection',
   'loadSections',
   'onSelectWorkspace',
   'onNewWorkspace',
@@ -56,8 +55,6 @@ const STATIC_PASSTHROUGHS = new Set([
   'onConfirmDelete',
   'onConfirmArchive',
   'onConfirmEmptyArchive',
-  // One bundle now, not three parallel fields. See `SectionActions`.
-  'sectionActions',
   'getCurrentTabContext',
   'onFileSelect',
   'onFileOpen',
@@ -80,7 +77,6 @@ const STATIC_PASSTHROUGHS = new Set([
   'onActivateLocalLink',
   'onSelectAttentionItem',
   'onDismissAttentionItem',
-  'onClearDismissableAttention',
   'onOpenArtifact',
   'onOpenArtifactsLibrary',
   'onRevealArtifactOrigin',
@@ -105,7 +101,10 @@ function trackedOpts() {
     },
     sectionStore: {},
     view: {},
-    selection: {},
+    get displayedTabKey() {
+      reads.push('displayedTabKey')
+      return 'agent:active'
+    },
     loadSections: noop,
     onSelectWorkspace: noop,
     onNewWorkspace: noop,
@@ -114,7 +113,6 @@ function trackedOpts() {
     onConfirmDelete: noop,
     onConfirmArchive: noop,
     onConfirmEmptyArchive: noop,
-    sectionActions: { onNew: noop, onRename: noop, onDelete: noop },
     getCurrentTabContext: tabContext,
     getFilesTerminalTarget: () => ({ workerId: 'w-1', workingDir: '/repo' }),
     get fileTreePath() {
@@ -135,17 +133,12 @@ function trackedOpts() {
       reads.push('activeTodos')
       return []
     },
-    get showNeedsAttention() {
-      reads.push('showNeedsAttention')
-      return false
-    },
     get attentionItems() {
       reads.push('attentionItems')
       return []
     },
     onSelectAttentionItem: noop,
     onDismissAttentionItem: noop,
-    onClearDismissableAttention: noop,
     termOps: { handleOpenTerminal: noop },
     gitStatusStore: {},
     get turnEndTrigger() {
@@ -264,6 +257,7 @@ describe('buildCommonSidebarProps', () => {
     const { opts } = trackedOpts()
     const props = buildCommonSidebarProps(opts)
 
+    expect(props.displayedTabKey).toBe('agent:active')
     expect(props.branchActions).toBe((opts as { branchActions?: unknown }).branchActions)
     expect(props.workerReconnect).toBe(opts.workerReconnect)
     expect(props.gitStatusStore).toBe(opts.gitStatusStore)

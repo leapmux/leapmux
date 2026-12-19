@@ -47,6 +47,7 @@ export interface UseShortcutsProps {
   toggleFloatingTab: () => void
   toggleLeftSidebar: () => void
   toggleRightSidebar: () => void
+  onLocateActiveTab?: () => void
   onNextAttentionTab?: () => void
   activeTabType: Accessor<TabType | null>
   resolveFocusedTab: () => Tab | null
@@ -256,6 +257,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
   }, 'Tab')
   cmd('app.toggleLeftSidebar', 'Toggle Left Sidebar', toggleLeftSidebar, 'Layout')
   cmd('app.toggleRightSidebar', 'Toggle Right Sidebar', toggleRightSidebar, 'Layout')
+  cmd('app.locateActiveTab', 'Locate Active Tab', () => props.onLocateActiveTab?.(), 'Tab')
   cmd('app.nextAttentionTab', 'Jump to Next Tab Needing Attention', () => props.onNextAttentionTab?.(), 'Tab')
   function withFocusedTile(fn: (id: string) => void) {
     const id = layoutStore.focusedTileId()

@@ -41,7 +41,7 @@ export interface TabSelectionState {
   activeByTile: Record<string, string | null>
 }
 
-export function createTabSelectionStore(view: TabView, metadata: TabMetadataStore, onSelect?: (tileId: string) => void) {
+export function createTabSelectionStore(view: TabView, metadata: TabMetadataStore, onSelect?: (tileId: string, key: string) => void) {
   const [state, setState] = createStore<TabSelectionState>({
     activeByWorkspace: {},
     activeByTile: {},
@@ -153,9 +153,9 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
      * MRU consumer stays ordered without degrading to position order.
      */
     setActive(tab: Tab) {
-      if (tab.tileId)
-        onSelect?.(tab.tileId)
       const key = tabKey(tab)
+      if (tab.tileId)
+        onSelect?.(tab.tileId, key)
       setState(produce((s) => {
         s.activeByWorkspace[tab.workspaceId] = key
         if (tab.tileId)
@@ -186,7 +186,7 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
         s.activeByTile[tileId] = tabKey(tab)
       }))
       markTouched(tab)
-      onSelect?.(tileId)
+      onSelect?.(tileId, tabKey(tab))
     },
 
     /**

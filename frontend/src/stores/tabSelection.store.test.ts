@@ -615,7 +615,7 @@ describe('claimTileIfUnclaimed', () => {
       const selection = createTabSelectionStore(view, metadata, onSelect)
       add('a', rootTileId)
       selection.setActiveInTile(view.getById(TabType.AGENT, 'a')!, rootTileId)
-      expect(onSelect).toHaveBeenCalledWith(rootTileId)
+      expect(onSelect).toHaveBeenCalledWith(rootTileId, key('a'))
     })
   })
 })

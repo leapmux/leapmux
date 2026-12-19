@@ -9,10 +9,11 @@ import { openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { retryUntilPass } from './helpers/retryUntilPass'
+import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm } from './helpers/terminal'
 import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchHold, touchSwipe, touchTap } from './helpers/touch'
-import { appMenuTrigger, chatScrollContainer, composerEditor, openAppAs, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
+import { appMenuTrigger, assistantBubbles, chatScrollContainer, composerEditor, openAppAs, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
 
 /**
  * The mobile tab UI and the touch drag model.
@@ -74,7 +75,8 @@ async function openSheet(page: Page): Promise<Locator> {
 }
 
 async function verticalCenterY(locator: Locator): Promise<number> {
-  const box = (await locator.boundingBox())!
+  // A provider update can replace the chip icon after the chip becomes visible.
+  const box = await stableBox(locator)
   return box.y + box.height / 2
 }
 
@@ -369,6 +371,22 @@ test.describe('mobile drawers (phone)', () => {
     await expect(page.getByTestId('tab-chip')).toContainText('KeepMe')
   })
 
+  test('leaves the drawer closed after jumping to the source agent', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await sendScriptedMarkdownTurn(page, modelScript, {
+      prompt: 'Show a table.',
+      answer: 'Mobile summary\n\n```csv\nMetric,Value\nChecks,42\n```',
+    })
+    await assistantBubbles(page).filter({ hasText: 'Mobile summary' }).getByRole('button', { name: 'Turn into artifact' }).click()
+    const toggle = page.getByRole('button', { name: 'Toggle workspaces' })
+    await toggle.click()
+    const drawer = page.getByTestId('mobile-drawer-left')
+    const viewer = drawer.getByTestId('tab-tree-leaf').filter({ hasText: 'CSV table' })
+    await viewer.click({ button: 'right' })
+    await viewer.getByTestId('tab-menu-jump-source-agent').click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(composerEditor(page)).toBeVisible()
+  })
+
   test('dismisses the mobile sidebar when tapping a Needs Attention tab but not on right-click or long-press', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const workDir = join(leapmuxServer.dataDir, 'mobile-attention-dir')
@@ -411,6 +429,11 @@ test.describe('mobile drawers (phone)', () => {
     await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
     const attentionRow = drawer.locator('[data-testid="needs-attention-row"]').filter({ hasText: 'Alert shell' })
     await expect(attentionRow).toBeInViewport()
+    const dismiss = await stableBox(attentionRow.getByTestId('needs-attention-dismiss'))
+    const titleY = await verticalCenterY(attentionRow.getByText('Alert shell', { exact: true }))
+    expect(Math.abs(dismiss.y + dismiss.height / 2 - titleY)).toBeLessThanOrEqual(1)
+    expect(dismiss.height).toBeGreaterThanOrEqual(32)
+    expect(dismiss.y).toBeGreaterThanOrEqual((await stableBox(attentionRow)).y)
 
     // Right-click must not select or dismiss the mobile sidebar.
     await attentionRow.click({ button: 'right' })

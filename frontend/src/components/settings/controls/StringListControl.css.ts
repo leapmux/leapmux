@@ -76,8 +76,8 @@ export const removeButton = style([
     '@media': {
       '(hover: hover)': {
         ':hover': {
-          color: 'var(--danger)',
-          backgroundColor: 'var(--card)',
+          color: 'var(--danger-text)',
+          backgroundColor: 'var(--hover-veil)',
         },
       },
     },

@@ -22,6 +22,8 @@ export interface TabPopAction {
 
 export interface TabContextMenuProps extends ContextMenuTargetProps {
   'trigger'?: DropdownMenuProps['trigger']
+  /** Reveal this tab in the sidebar without selecting it. */
+  'onLocate'?: () => void
   /** Start the inline rename. Omit to hide the item. */
   'onRename'?: () => void
   'onChooseParent'?: () => void
@@ -75,6 +77,7 @@ export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, 
 export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
   const hasPrimaryItems = () => Boolean(
     props.onRename
+    || props.onLocate
     || props.pop
     || props.onNewWithSameSettings
     || props.onOpenChild
@@ -102,6 +105,9 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
           </button>
         </Show>
 
+        <Show when={props.onLocate}>
+          {locate => <button type="button" role="menuitem" data-testid="tab-menu-locate" onClick={() => locate()()}>Locate in Sidebar</button>}
+        </Show>
         <Show when={props.pop}>
           {pop => (
             <button role="menuitem" data-testid="tab-menu-pop" onClick={() => pop().onClick()}>

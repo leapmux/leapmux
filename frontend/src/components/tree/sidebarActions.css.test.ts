@@ -82,11 +82,10 @@ describe('sidebarActions.css', () => {
     expect(source).toMatch(
       /globalStyle\(`\$\{actionSlot\} \$\{menuTrigger\}`[\s\S]{0,160}?position:\s*'absolute'/,
     )
+    // The browser checks the computed surface and hit testing both on
+    // hover and after the pointer leaves an open menu.
     expect(source).toMatch(
-      /globalStyle\(\s*`\$\{sidebarActions\}:has\(\[aria-expanded="true"\]\), \$\{sidebarActions\}:has\(\$\{menuTrigger\}:focus-visible\), \$\{sidebarActions\}:has\(\$\{primaryAction\}:focus-visible\)`[\s\S]{0,120}?backgroundColor:\s*'var\(--card\)'[\s\S]{0,60}?pointerEvents:\s*'auto'/,
-    )
-    expect(source).toMatch(
-      /globalStyle\(`:hover > \$\{sidebarActions\}`[\s\S]{0,120}?pointerEvents:\s*'auto'/,
+      /\$\{sidebarActions\}:has\(\$\{menuTrigger\}:focus-visible\), \$\{sidebarActions\}:has\(\$\{primaryAction\}:focus-visible\)`,\s*visibleActions,/,
     )
     expect(source).toMatch(
       /globalStyle\(`:hover > \$\{sidebarActions\} \$\{menuTrigger\}, :hover > \$\{sidebarActions\} \$\{primaryAction\}`[\s\S]{0,120}?pointerEvents:\s*'auto'/,

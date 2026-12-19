@@ -5,6 +5,18 @@ import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import { createDraftTabStore, draftTabLabel, hasAuthoredFormContent, hasMeaningfulFormContent, isDraftDirty, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
 
 describe('draftTabs', () => {
+  it('keeps a repeated draft reveal after a stale completion and cancels it on logout', () => {
+    const drafts = createDraftTabStore()
+    const draft = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile' })
+    const first = drafts.stripReveal('tile')!.revision
+    drafts.selectDraft(draft.id)
+    drafts.finishStripReveal('tile', first)
+    expect(drafts.stripReveal('tile')?.key).toBe(`draft:${draft.id}`)
+    expect(drafts.stripReveal('tile')?.revision).toBeGreaterThan(first)
+    drafts.clearAccount()
+    expect(drafts.stripReveal('tile')).toBeUndefined()
+  })
+
   it('resumes remote relocation after the last local close releases the same draft', () => {
     const drafts = createDraftTabStore()
     const draft = drafts.openDraft({ workspaceId: 'ws', tileId: 'floating' })

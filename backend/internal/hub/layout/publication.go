@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -395,7 +394,7 @@ func resolveCreationPlacement(ctx context.Context, tx store.Store, owner userid.
 		return result, nil
 	}
 
-	ranks, err := spacedCreationRanks(len(siblings) + 1)
+	ranks, err := lexorank.Spaced(len(siblings) + 1)
 	if err != nil {
 		return result, err
 	}
@@ -427,34 +426,6 @@ func validCreationRank(rank string) bool {
 		}
 	}
 	return true
-}
-
-func spacedCreationRanks(count int) ([]string, error) {
-	if count <= 0 {
-		return nil, errors.New("a positive tab count is required")
-	}
-	width, capacity := 1, uint64(26)
-	denominator := uint64(count) + 1
-	for capacity/denominator < 2 {
-		if capacity > math.MaxUint64/26 {
-			return nil, errors.New("too many tabs to normalize their positions")
-		}
-		capacity *= 26
-		width++
-	}
-	step := capacity / denominator
-	ranks := make([]string, count)
-	for i := range ranks {
-		value := uint64(i+1) * step
-		rank := make([]byte, width+1)
-		rank[width] = 'n'
-		for digit := width - 1; digit >= 0; digit-- {
-			rank[digit] = 'a' + byte(value%26)
-			value /= 26
-		}
-		ranks[i] = string(rank)
-	}
-	return ranks, nil
 }
 
 // CancelTabPublication fences an unpublished tab or retires a lost resource in

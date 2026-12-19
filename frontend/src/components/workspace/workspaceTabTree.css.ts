@@ -1,54 +1,55 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
-import { node } from '../tree/sharedTree.css'
 import { primaryAction } from '../tree/sidebarActions.css'
 
 export const treeWrapper = style({
-  paddingBottom: 'var(--space-1)',
+  paddingBottom: 'var(--space-2)',
 })
 
 export const leafNode = style({
-  '@media': {
-    '(hover: hover)': {
-      selectors: {
-        [`${node}&:hover`]: {
-          backgroundColor: 'var(--card)',
-        },
-      },
-    },
+  ':focus-visible': {
+    outline: '2px solid var(--sidebar-focus)',
+    outlineOffset: '-2px',
   },
 })
 
-export const leafActive = style({
-  'backgroundColor': 'var(--secondary)',
-  '@media': {
-    '(hover: hover)': {
-      selectors: {
-        [`${node}&:hover`]: {
-          backgroundColor: 'var(--muted)',
-        },
-      },
-    },
-  },
+export const checkoutLabel = style({
+  display: 'flex',
+  whiteSpace: 'pre',
+  minWidth: 0,
 })
+
+// Give the branch and collision qualifier priority over the repeated repository.
+// Both may still shrink when the sidebar cannot fit them together.
+export const repository = style([
+  clippedText,
+  { minWidth: 'min(4ch, 25%)', flexShrink: 3 },
+])
+export const branch = style([
+  clippedText,
+  { whiteSpace: 'pre', flexShrink: 1 },
+])
+export const qualifier = style([
+  clippedText,
+  { whiteSpace: 'pre', flexShrink: 1 },
+])
 
 export const leafDragging = style({
   opacity: 0.4,
 })
 
 export const nativeSubagentRow = style({
-  opacity: 0.85,
   fontStyle: 'italic',
 })
 
 export const groupIcon = style({
   flexShrink: 0,
-  color: 'var(--primary)',
+  color: 'var(--sidebar-icon)',
 })
 
 export const groupIconMuted = style({
   flexShrink: 0,
-  color: 'var(--muted-foreground)',
+  color: 'var(--sidebar-meta)',
 })
 
 export const groupIconWarning = style({
@@ -90,7 +91,7 @@ export const childContextPill = style({
   borderRadius: 'var(--radius-small)',
   border: '1px solid var(--border)',
   backgroundColor: 'var(--secondary)',
-  color: 'var(--muted-foreground)',
+  color: 'var(--sidebar-meta)',
   fontSize: 'var(--text-8)',
   lineHeight: 1,
   cursor: 'pointer',
@@ -114,14 +115,19 @@ export const childContextPillText = style([
 
 export const collapsedCountBadge = style({
   fontSize: 'var(--text-8)',
-  color: 'var(--muted-foreground)',
+  color: 'var(--sidebar-meta)',
   padding: '0 var(--space-1)',
   borderRadius: 'var(--radius-small)',
   backgroundColor: 'var(--secondary)',
   flexShrink: 0,
 })
 
+globalStyle(`${leafNode}[data-active="true"] ${tabLabel}`, {
+  fontWeight: 'var(--font-medium)',
+})
+
 export const placeRow = style({
+  paddingLeft: 'var(--space-1)',
   selectors: {
     '&[data-detach-drop="true"]': {
       outline: '1px dashed var(--primary)',
@@ -157,17 +163,46 @@ export const tabRenameInput = style({
   },
 })
 
-export const childDisclosure = style({
-  padding: 0,
-  width: 16,
-  height: 16,
-  border: 0,
-  background: 'transparent',
-  color: 'var(--muted-foreground)',
-  flexShrink: 0,
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
+// Keep the visual column at 16px. Extend the button into the gap on each side.
+export const disclosureSlot = style({
+  'width': '24px',
+  'marginInline': 'calc(-1 * var(--space-1))',
+  'flexShrink': 0,
+  '@media': {
+    '(pointer: coarse)': { width: '32px' },
+  },
+})
+
+export const childDisclosure = style([
+  disclosureSlot,
+  {
+    'padding': 0,
+    'height': '24px',
+    'minHeight': 0,
+    'border': 0,
+    'background': 'transparent',
+    'color': 'var(--sidebar-meta)',
+    'display': 'inline-flex',
+    'alignItems': 'center',
+    'justifyContent': 'center',
+    ':focus-visible': {
+      outline: '2px solid var(--sidebar-focus)',
+      outlineOffset: '-2px',
+    },
+    '@media': {
+      '(pointer: coarse)': { height: '32px' },
+    },
+  },
+])
+
+globalStyle(`[data-contains-current="true"] > ${childDisclosure}`, {
+  backgroundColor: 'var(--sidebar-selected)',
+  borderRadius: 'var(--radius-medium)',
+})
+
+globalStyle(`[data-contains-current="true"] > ${childDisclosure} svg`, {
+  color: 'var(--sidebar-icon)',
+  strokeWidth: 3,
 })
 
 export const parentDropHint = style({
@@ -175,4 +210,4 @@ export const parentDropHint = style({
   fontSize: 'var(--text-8)',
 })
 
-export const pin = style({ flexShrink: 0, color: 'var(--muted-foreground)' })
+export const pin = style({ flexShrink: 0, color: 'var(--sidebar-meta)' })

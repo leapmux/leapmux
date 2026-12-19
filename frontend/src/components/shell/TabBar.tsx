@@ -212,7 +212,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
   // a tile closed mid-rename would suppress every automatic focus from then on.
   onCleanup(() => deregisterEditing?.())
 
-  let editCancelled = false
   let tabListRef: HTMLDivElement | undefined
   // Blink synthesizes `dblclick` on the second click's target whenever two
   // clicks land close in time and viewport coordinates, even if the strip
@@ -243,21 +242,16 @@ export const TabBar: Component<TabBarProps> = (props) => {
   }
 
   const commitEdit = (tab: Tab) => {
-    if (editCancelled) {
-      editCancelled = false
+    if (editingTabKey() !== tabKey(tab))
       return
-    }
+    setEditingTabKey(null)
     const value = editingValue().trim()
     if (value && value !== tabDisplayLabel(tab)) {
       props.onRename(tab, value)
     }
-    setEditingTabKey(null)
   }
 
-  const cancelEdit = () => {
-    editCancelled = true
-    setEditingTabKey(null)
-  }
+  const cancelEdit = () => setEditingTabKey(null)
 
   /**
    * The element the rename is being typed into, while one is open.
@@ -287,6 +281,33 @@ export const TabBar: Component<TabBarProps> = (props) => {
       ? keyOf(item)
       : props.activeTabKey
   }
+  // Scroll only this tile. scrollIntoView on a tab can also move the
+  // surrounding workspace or floating window.
+  createEffect(() => {
+    const drafts = props.launcher?.drafts
+    const tileId = props.tileId
+    const request = drafts?.stripReveal(tileId)
+    if (!request || !drafts)
+      return
+    const { revision, key } = request
+    if (props.mobile) {
+      drafts.finishStripReveal(tileId, revision)
+      return
+    }
+    const frame = requestAnimationFrame(() => {
+      const strip = tabListRef
+      const row = strip?.querySelector<HTMLElement>('[data-selected="true"]')
+      if (selectedKey() === key && strip && row && strip.clientWidth > 0) {
+        const viewport = strip.getBoundingClientRect()
+        const tab = row.getBoundingClientRect()
+        if (tab.left < viewport.left || tab.right > viewport.right)
+          strip.scrollLeft += tab.left - viewport.left - Math.max(0, (viewport.width - tab.width) / 2)
+      }
+      drafts.finishStripReveal(tileId, revision)
+    })
+    onCleanup(() => cancelAnimationFrame(frame))
+  })
+
   const tabStop = (key: string) => {
     const focused = roving()
     return (focused && rows.byKey().has(focused)
@@ -646,6 +667,11 @@ export const TabBar: Component<TabBarProps> = (props) => {
             ? { contextMenuFor: dnd.rowEl }
             : {})}
           data-testid={surface.menuTestId}
+          {...(props.tabItemOps?.onLocateTab
+            ? {
+                onLocate: () => props.tabItemOps?.onLocateTab?.(tab()),
+              }
+            : {})}
           {...(canRename()
             ? {
                 onRename: () => startEditing(tab()),

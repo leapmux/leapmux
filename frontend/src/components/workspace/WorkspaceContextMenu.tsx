@@ -3,17 +3,14 @@ import type { RepoStartPoint } from './repoStartPoints'
 import type { WorkspaceStartActions, WorkspaceStartAt } from './workspaceStartActions'
 import type { PendingReason } from './workspaceTabTree.model'
 import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
-import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
-import { createMemo, createSignal, For, Show, useContext } from 'solid-js'
+import { createMemo, createSignal, Show, useContext } from 'solid-js'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
-import { SubMenu } from '~/components/common/SubMenu'
-import { isMoveTargetSection } from '~/components/shell/sectionUtils'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { repoGitView } from '~/stores/repoGit'
 import { dangerMenuItem } from '~/styles/shared.css'
@@ -32,8 +29,6 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
   /** The section the row sits in, for the info block. */
   sectionName: string
   isArchived: boolean
-  sections: Section[]
-  currentSectionId: string | undefined
   /** This workspace's tabs. */
   getTabs: () => Tab[]
   repoGitStore: RepoGitStore
@@ -52,7 +47,6 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
   /** Open a new agent / terminal at one of this workspace's checkouts. */
   startActions?: WorkspaceStartActions
   onRename: () => void
-  onMoveTo: (sectionId: string) => void
   onArchive: () => void
   onUnarchive: () => void
   onDelete: () => void
@@ -132,10 +126,6 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
   const infoRows = createMemo(() => (menuOpen()
     ? workspaceInfoRows(info())
     : []))
-
-  const moveTargets = () => props.sections.filter(
-    s => s.id !== props.currentSectionId && isMoveTargetSection(s.sectionType),
-  )
 
   const startAt = (repo: RepoStartPoint): WorkspaceStartAt => ({
     workspaceId: props.workspaceId,
@@ -303,23 +293,6 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
           states. */}
       <Show when={!props.isArchived}>
         {menuItem('Rename', () => props.onRename())}
-      </Show>
-
-      {/* KEPT while archived, and it is the only way to unarchive into a
-          SPECIFIC custom section, because `Unarchive` below always targets In
-          progress. The destination section decides the archive state, so
-          `onMoveTo` sends one `MoveWorkspace` that carries the destination, and
-          a crossing still runs the unarchive flow on this side -- see
-          `useWorkspaceOperations.moveWorkspace`. `isMoveTargetSection` excludes
-          Archived as a target, so for an archived workspace every other
-          workspace section is legal -- the list is non-empty exactly when it is
-          useful. */}
-      <Show when={moveTargets().length > 0}>
-        <SubMenu label="Move to" data-testid="workspace-move-to" popoverTestId="workspace-move-to-popover">
-          <For each={moveTargets()}>
-            {section => menuItem(section.name, () => props.onMoveTo(section.id))}
-          </For>
-        </SubMenu>
       </Show>
 
       <Show when={!props.isArchived}>

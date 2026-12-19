@@ -27,8 +27,8 @@ export const LeftSidebar: Component<LeftSidebarProps> = (props) => {
   // This allows workspace dragging to work through the shared DragDropProvider
   // instead of requiring a separate nested provider (which would shadow section DnD).
   //
-  // Registered HERE but global in effect, and that matters now that a custom
-  // workspace section can be created on the RIGHT sidebar. One
+  // Registered HERE but global in effect, and that matters because Workspaces
+  // and Archived can live on opposite sides. One
   // `SectionDragProvider` wraps both sidebars (see AppShell), and
   // `handleWorkspaceDragEnd` resolves its sections from the store rather than
   // from this sidebar -- so it serves a row dragged in either one, and

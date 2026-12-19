@@ -1065,6 +1065,17 @@ describe('useShortcuts', () => {
     })
   })
 
+  it('registers Locate Active Tab without requiring a default chord', () => {
+    const onLocateActiveTab = vi.fn()
+    renderShortcuts({
+      ...makeProps(),
+      onLocateActiveTab,
+    })
+    expect(getCommand('app.locateActiveTab')?.title).toBe('Locate Active Tab')
+    void executeCommand('app.locateActiveTab')
+    expect(onLocateActiveTab).toHaveBeenCalledOnce()
+  })
+
   it('registers app.nextAttentionTab and invokes onNextAttentionTab', () => {
     const onNextAttentionTab = vi.fn()
     const props = {

@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { controlReset } from '~/styles/shared.css'
+import { iconButtonHover } from '~/styles/tokens'
 
 export const row = style({
   display: 'flex',
@@ -30,7 +31,7 @@ export const revealButton = style([
     cursor: 'pointer',
     selectors: {
       '&:hover:not(:disabled)': {
-        color: 'var(--foreground)',
+        ...iconButtonHover,
         borderColor: 'var(--muted-foreground)',
       },
       '&:disabled': {

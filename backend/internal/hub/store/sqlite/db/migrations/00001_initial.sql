@@ -265,7 +265,7 @@ CREATE TABLE workspace_sections (
     -- SectionType and Sidebar ordinals (proto/leapmux/v1/section.proto).
     -- DEFAULT 1 is SECTION_TYPE_WORKSPACES_CUSTOM and SIDEBAR_LEFT.
     -- TestEnumColumnChecksMatchTheirProtoRanges checks both ranges.
-    section_type INTEGER NOT NULL DEFAULT 1 CHECK (typeof(section_type) = 'integer') CHECK (section_type BETWEEN 1 AND 9),
+    section_type INTEGER NOT NULL DEFAULT 1 CHECK (typeof(section_type) = 'integer') CHECK (section_type BETWEEN 1 AND 8),
     sidebar      INTEGER NOT NULL DEFAULT 1 CHECK (typeof(sidebar) = 'integer') CHECK (sidebar BETWEEN 1 AND 2),
     created_at   DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     -- The parent key of workspace_section_items' composite foreign key.
@@ -337,7 +337,8 @@ CREATE TABLE workspace_section_items (
     -- NOT NULL: SQLite lets a non-INTEGER PRIMARY KEY column hold NULL.
     workspace_id TEXT NOT NULL PRIMARY KEY,
     user_id      TEXT NOT NULL,
-    section_id   TEXT NOT NULL,
+    -- A workspace without a CLI section still has a shared rank.
+    section_id   TEXT,
     position     TEXT NOT NULL,
     -- The placement's user must own both the workspace and the section.
     FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE,

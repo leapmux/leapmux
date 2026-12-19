@@ -35,6 +35,7 @@ interface MoveWorkspaceRequestLike {
 }
 
 interface DeleteWorkspaceRequestLike {
+  requireArchived?: boolean
   workspaceId: string
   clientId?: string
   clientSeq?: bigint
@@ -434,6 +435,33 @@ describe('useWorkspaceOperations buildSectionGroups', () => {
   const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
   const archived = section('s-archived', SectionType.WORKSPACES_ARCHIVED)
 
+  it('consolidates custom membership and unassigned workspaces without duplicating rows', () => {
+    const custom = section('s-other', SectionType.WORKSPACES_CUSTOM)
+    const groups = groupsFor(
+      [
+        ws('main'),
+        ws('side'),
+        ws('orphan'),
+        ws('old'),
+      ],
+      [
+        inProgress,
+        custom,
+        archived,
+      ],
+      [
+        item('side', 's-other', 'a'),
+        item('main', 's-progress', 'a'),
+        item('old', 's-archived', 'a'),
+      ],
+    )
+    expect([
+      ...groups.keys(),
+    ]).toEqual(['s-progress', 's-archived'])
+    expect(groups.get('s-progress')).toEqual(['main', 'side', 'orphan'])
+    expect(groups.get('s-archived')).toEqual(['old'])
+  })
+
   it('lists each section\'s workspaces in position order', () => {
     const groups = groupsFor(
       [
@@ -534,6 +562,24 @@ describe('useWorkspaceOperations commitRename', () => {
     mockRenameWorkspace.mockReset()
     mockRenameWorkspace.mockResolvedValue({})
     mockShowWarnToast.mockReset()
+  })
+
+  it('submits once and keeps a later edit open when the first request finishes', async () => {
+    const held = deferred<unknown>()
+    mockRenameWorkspace.mockReturnValueOnce(held.promise)
+    const h = harness()
+    h.ops.startRename(ws('a'))
+    h.ops.onRenameInput('First')
+    const pending = h.ops.commitRename()
+    await h.ops.commitRename()
+    h.ops.startRename(ws('b'))
+    h.ops.onRenameInput('Second')
+    held.resolve({})
+    await pending
+    expect(mockRenameWorkspace).toHaveBeenCalledTimes(1)
+    expect(h.ops.renamingWorkspaceId()).toBe('b')
+    expect(h.ops.renameValue()).toBe('Second')
+    h.dispose()
   })
 
   async function rename(typed: string) {
@@ -1221,6 +1267,33 @@ describe('useWorkspaceOperations emptyArchive', () => {
     h.dispose()
   })
 
+  it('skips a workspace restored while a previous deletion waits', async () => {
+    const first = deferred<{ workerTabs: WorkerTabsLike[] }>()
+    mockDeleteWorkspace.mockReturnValueOnce(first.promise)
+    const h = bulkHarness(['w1', 'w2', 'w3'])
+    const deleting = h.ops.emptyArchive()
+    h.sectionStore.moveWorkspace('w2', 's-progress', 'n')
+    first.resolve({ workerTabs: [] })
+    await deleting
+    expect(mockDeleteWorkspace.mock.calls.map(([req]) => req.workspaceId)).toEqual(['w1', 'w3'])
+    expect(mockDeleteWorkspace.mock.calls.map(([req]) => req.requireArchived)).toEqual([true, true])
+    h.dispose()
+  })
+
+  it('stops deleting after the account changes during a batch', async () => {
+    const first = deferred<{ workerTabs: WorkerTabsLike[] }>()
+    mockDeleteWorkspace.mockReturnValueOnce(first.promise)
+    const refresh = vi.fn()
+    const h = bulkHarness(['w1', 'w2'], { onRefreshWorkspaces: refresh })
+    const deleting = h.ops.emptyArchive()
+    h.sectionStore.reset()
+    first.resolve({ workerTabs: [] })
+    await deleting
+    expect(mockDeleteWorkspace).toHaveBeenCalledTimes(1)
+    expect(refresh).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
   it('deletes nothing when the confirm is declined', async () => {
     const h = bulkHarness(['w1', 'w2'], {
       onConfirmEmptyArchive: async () => false,
@@ -1309,6 +1382,7 @@ describe('useWorkspaceOperations emptyArchive', () => {
     })
 
     await h.ops.deleteWorkspace('w1')
+    expect(mockDeleteWorkspace.mock.calls[0]![0].requireArchived).toBeFalsy()
 
     expect(onRefreshWorkspaces).toHaveBeenCalledTimes(1)
     h.dispose()
@@ -1661,13 +1735,87 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     h.dispose()
   })
 
+  it('places a workspace between ranked rows without assigning them to a CLI group', () => {
+    const h = dragHarness()
+    h.sectionStore.setItems([
+      item('a', '', 'n'),
+      item('b', '', 't'),
+      item('c', '', 'w'),
+    ])
+    drop(h, 'c', 's-progress', 'b', 's-progress')
+    const rows = h.ops.buildSectionGroups(h.sectionStore.state.sections)[0]!.workspaces
+    expect(rows.slice(0, 3).map(row => row.id)).toEqual(['a', 'c', 'b'])
+    expect(h.sectionStore.getItemsForSection('').map(row => row.workspaceId)).toEqual(['a', 'c', 'b'])
+    expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
+      anchorWorkspaceId: 'b',
+      afterAnchor: false,
+    }))
+    h.dispose()
+  })
+
+  it('never moves a workspace to an unrelated group on an unassigned drop target', () => {
+    const h = dragHarness()
+    h.sectionStore.setItems([
+      item('a', 's-progress', 'n'),
+      item('b', 's-other', 'n'),
+      item('c', 's-other', 't'),
+    ])
+    drop(h, 'c', 's-progress', 'd', 's-progress')
+    expect(h.sectionStore.getSectionForWorkspace('c')).toBe('s-other')
+    expect(mockMoveWorkspace).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('uses rank order even when the locale sorts y before w', () => {
+    const h = dragHarness()
+    const collator = new Intl.Collator('lt')
+    const compare = vi.spyOn(String.prototype, 'localeCompare').mockImplementation(function (this: string, other) {
+      return collator.compare(this, other)
+    })
+    try {
+      h.sectionStore.setItems([
+        item('a', 's-progress', 'w'),
+        item('b', 's-progress', 'x'),
+        item('c', 's-progress', 'y'),
+      ])
+      const order = () => h.ops.buildSectionGroups(h.sectionStore.state.sections)[0]!.workspaces.slice(0, 3).map(w => w.id)
+      expect(order()).toEqual(['a', 'b', 'c'])
+      drop(h, 'c', 's-progress', 'b', 's-progress')
+      expect(order()).toEqual(['a', 'c', 'b'])
+    }
+    finally {
+      compare.mockRestore()
+      h.dispose()
+    }
+  })
+
+  it('uses the target rank when dragging across groups in Workspaces', () => {
+    const h = dragHarness()
+    h.sectionStore.setItems([
+      item('a', 's-progress', 'n'),
+      item('c', 's-other', 'n'),
+      item('b', 's-other', 't'),
+    ])
+    drop(h, 'a', 's-progress', 'c', 's-progress')
+    const target = h.ops.buildSectionGroups(h.sectionStore.state.sections)[0]!.workspaces
+    expect(target.slice(0, 3).map(item => item.id)).toEqual(['c', 'a', 'b'])
+    expect(h.sectionStore.getSectionForWorkspace('a')).toBe('s-progress')
+    expect(h.sectionStore.assignments().get('a')?.position).toBe('q')
+    expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
+      sectionId: 's-progress',
+      anchorWorkspaceId: 'c',
+      afterAnchor: true,
+    }))
+    h.dispose()
+  })
+
   it('reorders within a section under the default manual sort', () => {
     const h = dragHarness()
     drop(h, 'a', 's-progress', 'b', 's-progress')
     expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       workspaceId: 'a',
       sectionId: 's-progress',
-      position: expect.any(String),
+      anchorWorkspaceId: 'b',
       expectedArchiveState: WorkspaceArchiveState.ACTIVE,
     }))
     h.dispose()
@@ -1742,7 +1890,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
       workspaceId: 'd',
       sectionId: 's-progress',
-      position: expect.any(String),
+      anchorWorkspaceId: 'a',
       expectedArchiveState: WorkspaceArchiveState.ARCHIVED,
     }))
     h.dispose()
@@ -1755,7 +1903,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
       workspaceId: 'a',
       sectionId: 's-archived',
-      position: expect.any(String),
+      anchorWorkspaceId: 'd',
       expectedArchiveState: WorkspaceArchiveState.ACTIVE,
     }))
     h.dispose()

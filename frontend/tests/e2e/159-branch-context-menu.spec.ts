@@ -570,6 +570,35 @@ test.describe('Branch context menu', () => {
     expect(git(repoDir, ['for-each-ref', '--format=%(upstream)', 'refs/heads/main']).trim()).toBe('refs/remotes/origin/main')
   })
 
+  test('centers both layers of the wrapped worktree label in a narrow dialog', async ({ page, leapmuxServer }) => {
+    const repo = createGitRepo(leapmuxServer.dataDir, 'wrapped-worktree-label')
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repo, 'Create New Worktree…')
+    await page.setViewportSize({ width: 402, height: 874 })
+    const group = dialog.getByRole('radiogroup', { name: 'Git options' })
+    const selected = group.getByRole('radio', { name: 'Create New Worktree' })
+    await expect(selected).toBeChecked()
+
+    // Flex alignment centers the text block. Check each line inside it.
+    await expect(group.locator('[data-pill-selection-labels]')).toBeVisible()
+    const offsets = await group.evaluate((element) => {
+      const radio = element.querySelector('[aria-checked="true"]')!
+      const overlay = element.querySelector('[data-label="Create New Worktree"]')!
+      const box = radio.getBoundingClientRect()
+      const center = box.left + box.width / 2
+      return [radio, overlay].map((label) => {
+        const range = document.createRange()
+        range.selectNodeContents(label)
+        return Array.from(range.getClientRects(), line => line.left + line.width / 2 - center)
+      })
+    })
+    // The divider on the left shifts the content center by half a pixel.
+    for (const lines of offsets) {
+      expect(lines.length).toBeGreaterThan(1)
+      for (const offset of lines)
+        expect(Math.abs(offset)).toBeLessThan(1)
+    }
+  })
+
   // The three items differ only in the radio the dialog opens on, and that is
   // the whole point of splitting them: the mode used to be invisible until the
   // dialog was already open on "Switch to branch".

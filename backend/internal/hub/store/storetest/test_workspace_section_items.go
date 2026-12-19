@@ -54,6 +54,27 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		assert.Equal(t, "a0", item.Position)
 	})
 
+	t.Run("rank without section membership", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "wsi-no-section")
+		owner := userid.MustNew(user.ID)
+		wsID := SeedWorkspace(t, st, user.ID, "Unassigned")
+		items := st.WorkspaceSectionItems()
+		require.NoError(t, items.Set(ctx, store.SetWorkspaceSectionItemParams{
+			UserID: owner, WorkspaceID: wsID, Position: "p",
+		}))
+		item, err := items.Get(ctx, store.GetWorkspaceSectionItemParams{UserID: owner, WorkspaceID: wsID})
+		require.NoError(t, err)
+		assert.Empty(t, item.SectionID)
+		assert.Equal(t, "p", item.Position)
+		all, err := items.ListByUser(ctx, owner)
+		require.NoError(t, err)
+		assert.Equal(t, []store.WorkspaceSectionItem{*item}, all)
+		archived, err := items.IsInArchivedSection(ctx, store.IsWorkspaceInArchivedSectionParams{UserID: owner, WorkspaceID: wsID})
+		require.NoError(t, err)
+		assert.False(t, archived)
+	})
+
 	t.Run("get not found", func(t *testing.T) {
 		st := s.NewStore(t)
 		_, err := st.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{

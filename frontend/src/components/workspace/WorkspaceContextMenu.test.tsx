@@ -1,11 +1,9 @@
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
-import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
 import { WorkspaceContextMenu } from '~/components/workspace/WorkspaceContextMenu'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { SectionSchema, SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -32,20 +30,6 @@ vi.mock('~/lib/clipboard', async importOriginal => ({
  * parent's item list, so an order assertion could not fail on a nesting
  * mistake; and it nulled out the item-content components this menu needs.
  */
-
-function makeSection(id: string, name: string, sectionType: SectionType) {
-  return create(SectionSchema, {
-    id,
-    name,
-    position: '',
-    sectionType,
-    sidebar: Sidebar.LEFT,
-  })
-}
-
-const IN_PROGRESS = makeSection('sec-ip', 'In Progress', SectionType.WORKSPACES_IN_PROGRESS)
-const CUSTOM = makeSection('sec-custom', 'My Section', SectionType.WORKSPACES_CUSTOM)
-const ARCHIVED = makeSection('sec-archived', 'Archived', SectionType.WORKSPACES_ARCHIVED)
 
 interface RepoSeed {
   workerId?: string
@@ -82,17 +66,14 @@ function renderMenu(overrides: Partial<Parameters<typeof WorkspaceContextMenu>[0
   const props = {
     workspaceId: 'ws-1',
     workspaceTitle: 'gentle-amber-fox',
-    sectionName: 'In Progress',
+    sectionName: 'Workspaces',
     isArchived: false,
-    sections: [IN_PROGRESS, CUSTOM],
-    currentSectionId: 'sec-ip',
     getTabs: () => tabs,
     repoGitStore: store,
     // Remote by default: the locality-dependent rows are the subject of a few
     // tests, and every other test should not have to think about them.
     isLocalWorkerFn: () => false,
     onRename: noop,
-    onMoveTo: noop as (sectionId: string) => void,
     onArchive: noop,
     onUnarchive: noop,
     onDelete: noop,
@@ -168,7 +149,6 @@ describe('WorkspaceContextMenu', () => {
       'New Terminal…',
       'New Browser…',
       'Rename',
-      'Move to',
       'Archive',
       'Delete',
     ])
@@ -198,7 +178,6 @@ describe('WorkspaceContextMenu', () => {
       'Collapse All Groups',
       'Expand All Groups',
       'Rename',
-      'Move to',
       'Archive',
       'Delete',
     ])
@@ -210,8 +189,6 @@ describe('WorkspaceContextMenu', () => {
     // `canRenameTab(archived, tab)`. This row was the one surface ignoring it.
     renderMenu({
       isArchived: true,
-      sections: [IN_PROGRESS, ARCHIVED],
-      currentSectionId: 'sec-archived',
     })
     openMenu()
 
@@ -223,8 +200,6 @@ describe('WorkspaceContextMenu', () => {
   it('hides the tab-creation items on an archived workspace', () => {
     renderMenu({
       isArchived: true,
-      sections: [IN_PROGRESS, ARCHIVED],
-      currentSectionId: 'sec-archived',
     })
     openMenu()
 
@@ -234,25 +209,9 @@ describe('WorkspaceContextMenu', () => {
     expect(items.some(i => i.startsWith('New browser'))).toBe(false)
   })
 
-  it('keeps Move to on an archived workspace', () => {
-    // Moving writes `workspace_section_items.section_id`, which is not a
-    // mutation OF the workspace -- and it is the only way to unarchive into a
-    // SPECIFIC custom section, because Unarchive always targets In progress.
-    renderMenu({
-      isArchived: true,
-      sections: [IN_PROGRESS, CUSTOM, ARCHIVED],
-      currentSectionId: 'sec-archived',
-    })
-    openMenu()
-
-    expect(itemsOf('workspace-context-menu')).toContain('Move to')
-  })
-
   it('swaps Archive for Unarchive once archived', () => {
     renderMenu({
       isArchived: true,
-      sections: [IN_PROGRESS, ARCHIVED],
-      currentSectionId: 'sec-archived',
     })
     openMenu()
 
@@ -261,43 +220,10 @@ describe('WorkspaceContextMenu', () => {
     expect(items).not.toContain('Archive')
   })
 
-  describe('move to', () => {
-    it('lists every other workspace section, and no other kind', () => {
-      renderMenu({
-        sections: [
-          IN_PROGRESS,
-          makeSection('sec-a', 'Alpha', SectionType.WORKSPACES_CUSTOM),
-          ARCHIVED,
-          makeSection('sec-files', 'Files', SectionType.FILES),
-        ],
-        currentSectionId: 'sec-ip',
-      })
-      openMenu()
-      fireEvent.click(screen.getByTestId('workspace-move-to'))
-
-      expect(itemsOf('workspace-move-to-popover')).toEqual(['Alpha'])
-    })
-
-    it('is absent when nothing else can hold the workspace', () => {
-      renderMenu({
-        sections: [IN_PROGRESS, ARCHIVED],
-        currentSectionId: 'sec-ip',
-      })
-      openMenu()
-
-      expect(itemsOf('workspace-context-menu')).not.toContain('Move to')
-      expect(screen.queryByTestId('workspace-move-to')).not.toBeInTheDocument()
-    })
-
-    it('reports the chosen section', () => {
-      const onMoveTo = vi.fn()
-      renderMenu({ onMoveTo })
-      openMenu()
-      fireEvent.click(screen.getByTestId('workspace-move-to'))
-      fireEvent.click(within(screen.getByTestId('workspace-move-to-popover')).getByText('My Section'))
-
-      expect(onMoveTo).toHaveBeenCalledWith('sec-custom')
-    })
+  it('omits the section picker from the consolidated workspace list', () => {
+    renderMenu()
+    openMenu()
+    expect(screen.queryByTestId('workspace-move-to')).not.toBeInTheDocument()
   })
 
   describe('tab creation, by repository count', () => {
@@ -356,7 +282,6 @@ describe('WorkspaceContextMenu', () => {
           'Collapse All Groups',
           'Delete',
           'Expand All Groups',
-          'Move to',
           'Rename',
           'alpha',
           'beta',
@@ -610,8 +535,6 @@ describe('WorkspaceContextMenu', () => {
         repoGitStore: store,
         isArchived: true,
         isLocalWorkerFn: () => false,
-        sections: [IN_PROGRESS, ARCHIVED],
-        currentSectionId: 'sec-archived',
       })
       openMenu()
 
@@ -638,7 +561,7 @@ describe('WorkspaceContextMenu', () => {
 
       const info = screen.getByTestId('workspace-info-button')
       expect(info.textContent).toContain('gentle-amber-fox')
-      expect(info.textContent).toContain('In Progress')
+      expect(info.textContent).toContain('Workspaces')
       expect(info.textContent).toContain('leapmux')
     })
 

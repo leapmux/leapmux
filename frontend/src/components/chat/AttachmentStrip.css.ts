@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { hideNativeScrollbar } from '~/styles/scrollbar'
+import { iconButtonHover } from '~/styles/tokens'
 
 export const strip = style({
   display: 'flex',
@@ -46,8 +47,5 @@ export const removeButton = style({
   'color': 'var(--muted-foreground)',
   'flexShrink': 0,
   'borderRadius': 'var(--radius-small)',
-  ':hover': {
-    color: 'var(--foreground)',
-    backgroundColor: 'var(--muted)',
-  },
+  ':hover': iconButtonHover,
 })

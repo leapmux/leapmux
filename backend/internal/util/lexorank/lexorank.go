@@ -3,7 +3,11 @@
 // between existing items without renumbering.
 package lexorank
 
-import "strings"
+import (
+	"errors"
+	"math"
+	"strings"
+)
 
 const (
 	minChar = 'a'
@@ -92,12 +96,13 @@ func between(a, b string) string {
 			return pa[:i] + string(mid)
 		}
 
-		// Adjacent characters - recurse into next position.
-		// Keep ca and go deeper comparing rest of a against minChar.
-		suffix := between(
-			trimTrailing(pa[i+1:], minChar),
-			strings.Repeat(string(maxChar), 1),
-		)
+		// The differing letter already keeps the result below b. A suffix
+		// starting with z cannot advance toward z, so extend a directly.
+		rest := trimTrailing(pa[i+1:], minChar)
+		if len(rest) > 0 && rest[0] >= maxChar {
+			return After(a)
+		}
+		suffix := between(rest, string(maxChar))
 		return pa[:i+1] + suffix
 	}
 
@@ -114,4 +119,33 @@ func padRight(s string, length int) string {
 
 func trimTrailing(s string, c byte) string {
 	return strings.TrimRight(s, string(c))
+}
+
+// Spaced leaves gaps on both sides of every rank for later insertions.
+func Spaced(count int) ([]string, error) {
+	if count <= 0 {
+		return nil, errors.New("a positive item count is required")
+	}
+	width, capacity := 1, uint64(26)
+	denominator := uint64(count) + 1
+	for capacity/denominator < 2 {
+		if capacity > math.MaxUint64/26 {
+			return nil, errors.New("too many items to normalize their positions")
+		}
+		capacity *= 26
+		width++
+	}
+	step := capacity / denominator
+	ranks := make([]string, count)
+	for i := range ranks {
+		value := uint64(i+1) * step
+		rank := make([]byte, width+1)
+		rank[width] = 'n'
+		for digit := width - 1; digit >= 0; digit-- {
+			rank[digit] = 'a' + byte(value%26)
+			value /= 26
+		}
+		ranks[i] = string(rank)
+	}
+	return ranks, nil
 }

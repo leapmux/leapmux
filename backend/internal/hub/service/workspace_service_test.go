@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -306,7 +307,7 @@ func placeWorkspaceInSection(t *testing.T, st store.Store, userID, workspaceID, 
 }
 
 // moveWorkspaceEnv is one user with the seeded sections, a custom section, and
-// one workspace in In progress that hosts tabs on two workers.
+// one workspace in Workspaces that hosts tabs on two workers.
 type moveWorkspaceEnv struct {
 	st           store.Store
 	owner        userid.UserID
@@ -391,6 +392,123 @@ func (e moveWorkspaceEnv) ownerCtx() context.Context {
 
 func (e moveWorkspaceEnv) bearerCtx() context.Context {
 	return auth.WithUser(context.Background(), &auth.UserInfo{ID: e.owner, Credential: auth.DelegationCredential("d1", "worker-mint")})
+}
+
+func TestWorkspaceService_DeleteWorkspace_RequireArchived(t *testing.T) {
+	t.Parallel()
+	env := newMoveWorkspaceEnv(t, "delete-restored")
+	ctx := env.ownerCtx()
+	require.NoError(t, env.move(ctx, env.archivedID, "", expectActive))
+	require.NoError(t, env.move(ctx, env.customID, "", expectArchived))
+	before, err := env.st.UserSync().GetRev(ctx, env.owner)
+	require.NoError(t, err)
+	req := &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: env.workspaceID, RequireArchived: true}
+	_, err = env.svc.DeleteWorkspace(ctx, req)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	assert.Equal(t, env.customID, env.item(t).SectionID)
+	tabs, err := env.st.Layout().ListTabsByWorkspace(ctx, env.owner, env.workspaceID)
+	require.NoError(t, err)
+	assert.Len(t, tabs, 3)
+	after, err := env.st.UserSync().GetRev(ctx, env.owner)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+
+	require.NoError(t, env.move(ctx, env.archivedID, "", expectActive))
+	resp, err := env.svc.DeleteWorkspace(ctx, req)
+	require.NoError(t, err)
+	assert.Len(t, resp.GetWorkerTabs(), 2)
+}
+
+func TestWorkspaceService_MoveWorkspace_SharedOrder(t *testing.T) {
+	t.Parallel()
+	env := newMoveWorkspaceEnv(t, "shared-order")
+	ctx := env.ownerCtx()
+	first, err := env.svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{Title: "First"})
+	require.NoError(t, err)
+	last, err := env.svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{Title: "Last"})
+	require.NoError(t, err)
+	require.NoError(t, env.move(ctx, env.customID, "", expectActive))
+	req := &leapmuxv1.MoveWorkspaceRequest{
+		WorkspaceId: env.workspaceID, SectionId: env.inProgressID, ExpectedArchiveState: expectActive,
+		AnchorWorkspaceId: first.GetWorkspaceId(), AfterAnchor: true,
+	}
+	_, err = env.svc.MoveWorkspace(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, env.customID, env.item(t).SectionID)
+	placement := func(id string) *store.WorkspaceSectionItem {
+		t.Helper()
+		row, err := env.st.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{UserID: env.owner, WorkspaceID: id})
+		require.NoError(t, err)
+		return row
+	}
+	a, b := placement(first.GetWorkspaceId()), placement(last.GetWorkspaceId())
+	assert.Empty(t, a.SectionID)
+	assert.Empty(t, b.SectionID)
+	assert.Less(t, a.Position, env.item(t).Position)
+	assert.Less(t, env.item(t).Position, b.Position)
+
+	req.WorkspaceId, req.AnchorWorkspaceId = last.GetWorkspaceId(), first.GetWorkspaceId()
+	req.AfterAnchor = false
+	_, err = env.svc.MoveWorkspace(ctx, req)
+	require.NoError(t, err)
+	moved := placement(last.GetWorkspaceId())
+	assert.Empty(t, moved.SectionID)
+	assert.Less(t, moved.Position, a.Position)
+
+	require.NoError(t, env.move(ctx, env.archivedID, "", expectActive))
+	req.WorkspaceId, req.ExpectedArchiveState = env.workspaceID, expectArchived
+	_, err = env.svc.MoveWorkspace(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, env.inProgressID, env.item(t).SectionID)
+	assert.Less(t, moved.Position, env.item(t).Position)
+	assert.Less(t, env.item(t).Position, a.Position)
+}
+
+func TestWorkspaceService_MoveWorkspace_SpacesTiedRanks(t *testing.T) {
+	t.Parallel()
+	env := newMoveWorkspaceEnv(t, "tied-rank")
+	ctx := env.ownerCtx()
+	for _, section := range []string{env.customID, ""} {
+		ws := storetest.SeedWorkspace(t, env.st, env.owner.String(), "peer")
+		require.NoError(t, env.st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
+			UserID: env.owner, WorkspaceID: ws, SectionID: section, Position: "n",
+		}))
+	}
+	list := func() []store.WorkspaceSectionItem {
+		t.Helper()
+		items, err := env.st.WorkspaceSectionItems().ListByUser(ctx, env.owner)
+		require.NoError(t, err)
+		return items
+	}
+	peers := slices.DeleteFunc(list(), func(i store.WorkspaceSectionItem) bool { return i.WorkspaceID == env.workspaceID })
+	require.Len(t, peers, 2)
+	_, err := env.svc.MoveWorkspace(ctx, &leapmuxv1.MoveWorkspaceRequest{
+		WorkspaceId: env.workspaceID, SectionId: env.inProgressID, ExpectedArchiveState: expectActive,
+		AnchorWorkspaceId: peers[0].WorkspaceID, AfterAnchor: true,
+	})
+	require.NoError(t, err)
+	items := list()
+	require.Len(t, items, 3)
+	assert.Equal(t, env.workspaceID, items[1].WorkspaceID)
+	assert.Equal(t, peers[0].SectionID, items[0].SectionID)
+	assert.Equal(t, peers[1].SectionID, items[2].SectionID)
+	assert.Less(t, items[0].Position, items[1].Position)
+	assert.Less(t, items[1].Position, items[2].Position)
+}
+
+func TestWorkspaceService_MoveWorkspace_RejectsInvalidAnchor(t *testing.T) {
+	t.Parallel()
+	env := newMoveWorkspaceEnv(t, "invalid-anchor")
+	ctx := env.ownerCtx()
+	before := env.item(t)
+	for _, anchor := range []string{env.workspaceID, "missing"} {
+		_, err := env.svc.MoveWorkspace(ctx, &leapmuxv1.MoveWorkspaceRequest{
+			WorkspaceId: env.workspaceID, SectionId: env.inProgressID, ExpectedArchiveState: expectActive,
+			AnchorWorkspaceId: anchor,
+		})
+		require.Error(t, err)
+		assert.Equal(t, before, env.item(t))
+	}
 }
 
 // The destination section decides the archive state, and the Hub owns the

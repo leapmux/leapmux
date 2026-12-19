@@ -66,20 +66,20 @@ export const treeInner = style({
 
 export const folderIcon = style({
   flexShrink: 0,
-  color: 'var(--primary)',
+  color: 'var(--sidebar-icon)',
 })
 
 export const fileIcon = style({
   flexShrink: 0,
-  color: 'var(--muted-foreground)',
+  color: 'var(--sidebar-meta)',
 })
 
 // Git-status icon color overrides (applied to folder/file icons).
-export const iconStaged = style({ color: 'var(--success)' })
-export const iconUnstaged = style({ color: 'var(--warning)' })
-export const iconUntracked = style({ color: 'var(--success)' })
-export const iconConflict = style({ color: 'var(--danger)' })
-export const iconDirChanged = style({ color: 'var(--warning)', opacity: 0.85 })
+export const iconStaged = style({ color: 'var(--sidebar-added)' })
+export const iconUnstaged = style({ color: 'var(--sidebar-untracked)' })
+export const iconUntracked = style({ color: 'var(--sidebar-added)' })
+export const iconConflict = style({ color: 'var(--sidebar-deleted)' })
+export const iconDirChanged = style({ color: 'var(--sidebar-untracked)' })
 
 export const nodeName = style({
   whiteSpace: 'nowrap',
@@ -88,7 +88,7 @@ export const nodeName = style({
 export const nodeNameMuted = style([
   nodeName,
   {
-    color: 'var(--muted-foreground)',
+    color: 'var(--sidebar-meta)',
   },
 ])
 

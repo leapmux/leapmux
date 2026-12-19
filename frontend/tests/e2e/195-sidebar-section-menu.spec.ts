@@ -10,7 +10,7 @@ import { callHub, deleteWorkspaceViaAPI, listWorkspacesViaAPI, openAgentViaAPI }
 import { withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { activeWorkspaceId, activeWorkspaceRow, archiveWorkspaceViaUI, branchGroupRow, clickRowMenuItem, clickWorkspaceMenuItem, expandWorkspaceRow, fillWorkspaceTitle, openRowMenu, sidebarSectionHeader, submitNewWorkspaceDialog, visibleLauncher, waitForWorker, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { activeWorkspaceId, activeWorkspaceRow, archiveWorkspaceViaUI, branchGroupRow, clickRowMenuItem, expandWorkspaceRow, fillWorkspaceTitle, openRowMenu, sidebarSectionHeader, submitNewWorkspaceDialog, visibleLauncher, waitForWorker, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { createUserEventsHold } from './helpers/userEventsHold'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 import { createGitRepo } from './helpers/worktree'
@@ -244,7 +244,7 @@ test.describe('sidebar section menu', () => {
   // The filter box lives in the section BODY, and this menu opens while the
   // section is collapsed -- where a hidden input takes no focus and the
   // checkbox would report itself checked for a control nobody can see. The
-  // section def expands first, the same rule "Reveal active workspace"
+  // section def expands first, the same rule "Locate active tab"
   // follows. jsdom cannot show this: a collapsed body is `visibility: hidden`
   // inside a zero-height row, which only a real layout produces.
   test('Filter workspaces expands the section it belongs to', async ({ page, authenticatedWorkspace }) => {
@@ -265,14 +265,42 @@ test.describe('sidebar section menu', () => {
     await expect(workspaceRow(page, authenticatedWorkspace.workspaceId)).toHaveCount(0)
   })
 
-  test('Unarchive all empties the archive back into In progress', async ({ page, authenticatedWorkspace }) => {
+  test('keeps a workspace restored while Empty Archive is in flight', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    const { workspaceId } = authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    await archiveWorkspaceViaUI(page, workspaceId)
+    const route = '**/leapmux.v1.WorkspaceService/DeleteWorkspace'
+    const restored = deferred<void>()
+    await page.route(route, async (request) => {
+      try {
+        await runCLI(cli, ['workspace', 'unarchive', workspaceId])
+        restored.resolve()
+        await request.continue()
+      }
+      catch (err) {
+        restored.reject(err)
+        await request.abort()
+      }
+    }, { times: 1 })
+    await clickSectionMenuItem(page, 'workspaces_archived', 'Empty Archive…')
+    const dialog = page.getByRole('dialog', { name: 'Empty archive' })
+    await dialog.getByRole('button', { name: 'Delete all', exact: true }).click()
+    const response = page.waitForResponse(resp => resp.url().endsWith('.WorkspaceService/DeleteWorkspace'))
+    await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
+    await restored.promise
+    expect(await (await response).json()).toMatchObject({ code: 'failed_precondition' })
+    await expect(sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId(`workspace-item-${workspaceId}`)).toBeVisible()
+    await expect(page.getByTestId('new-terminal-button').filter({ visible: true }).first()).toBeVisible()
+  })
+
+  test('Unarchive all empties the archive back into Workspaces', async ({ page, authenticatedWorkspace }) => {
     await archiveWorkspaceViaUI(page, authenticatedWorkspace.workspaceId)
 
     await clickSectionMenuItem(page, 'workspaces_archived', 'Unarchive All')
 
     // The row is back, and the archive offers no bulk operations any more.
     await expect(workspaceRow(page, authenticatedWorkspace.workspaceId)).toBeVisible()
-    const reopened = await openSectionMenu(page, 'workspaces_archived', 'New Section…')
+    const reopened = await openSectionMenu(page, 'workspaces_archived', 'Sort By')
     await expect(reopened.getByRole('menuitem', { name: 'Unarchive All', exact: true })).toHaveCount(0)
   })
 
@@ -317,62 +345,34 @@ test.describe('sidebar section menu', () => {
     await expect(other).toHaveAttribute('data-expanded', 'true')
   })
 
-  test('a custom section can be created, renamed and deleted from the menu', async ({ page, authenticatedWorkspace }) => {
-    await expect(workspaceRow(page, authenticatedWorkspace.workspaceId)).toBeVisible()
-
-    await clickSectionMenuItem(page, 'workspaces_in_progress', 'New Section…')
-
-    const dialog = page.locator('[data-testid="section-name-dialog"]')
-    await expect(dialog).toBeVisible()
-    await dialog.getByTestId('title-input').fill('Reviews')
-    await dialog.getByRole('button', { name: 'Create' }).click()
-
-    const custom = sidebarSectionHeader(page, 'workspaces_custom')
-    await expect(custom).toBeVisible()
-    await expect(custom).toContainText('Reviews')
-
-    // Rename. Only a CUSTOM section offers this -- the hub refuses a built-in.
-    await clickSectionMenuItem(page, 'workspaces_custom', 'Rename Section…')
-    await expect(dialog).toBeVisible()
-    await dialog.getByTestId('title-input').fill('Code review')
-    await dialog.getByRole('button', { name: 'Rename' }).click()
-    await expect(custom).toContainText('Code review')
-
-    // With a second workspace section on screen, the row menu offers Move to --
-    // and this is the ONLY place in the suite that opens a `SubMenu` in a real
-    // browser. Every item behind one (Move to, a repository's own submenu, and
-    // the `Open in ...` list inside it) is otherwise covered only under vitest,
-    // where `showPopover`/`hidePopover` are stubbed, so a nested popover that
-    // never opens would pass everything.
-    await clickWorkspaceMenuItem(page, authenticatedWorkspace.workspaceId, 'Move to')
-    const moveTo = page.locator('[data-testid="workspace-move-to-popover"]')
-    await expect(moveTo.getByRole('menuitem', { name: 'Code review', exact: true })).toBeVisible()
-    // `isMoveTargetSection` keeps a workspace out of a section it cannot live
-    // in, which is what 014 claimed to cover and could not.
-    await expect(moveTo.getByRole('menuitem', { name: 'Files', exact: true })).toHaveCount(0)
-    await expect(moveTo.getByRole('menuitem', { name: 'Goals & To-dos', exact: true })).toHaveCount(0)
-
-    await moveTo.getByRole('menuitem', { name: 'Code review', exact: true }).click()
-    await expect(custom.locator('..').locator(`[data-testid="workspace-item-${authenticatedWorkspace.workspaceId}"]`))
-      .toHaveCount(1)
-
-    // Delete, through the confirm that states where the workspaces go.
-    await clickSectionMenuItem(page, 'workspaces_custom', 'Delete Section…')
-    const confirm = page.locator('dialog:visible')
-    await expect(confirm).toContainText('Its workspaces move to In progress')
-    await confirm.getByRole('button', { name: 'Delete' }).click()
-    await confirm.getByRole('button', { name: 'Confirm?' }).click()
-
-    await expect(custom).toHaveCount(0)
+  test('locates the active tab through a filter and a collapsed workspace', async ({ page, authenticatedWorkspace }) => {
+    const id = authenticatedWorkspace.workspaceId
+    const section = sidebarSectionHeader(page, 'workspaces_in_progress')
+    await expect(section.getByText('Workspaces', { exact: true })).toBeVisible()
+    const filterItem = sectionMenuPopover(page, 'workspaces_in_progress').getByTestId('sidebar-filter-workspaces')
+    await clickRowMenuItem(null, sectionMenuTrigger(page, 'workspaces_in_progress'), filterItem)
+    const filter = section.getByRole('textbox', { name: 'Filter Workspaces' })
+    await filter.fill('does-not-match-any-workspace')
+    await expect(workspaceRow(page, id)).toHaveCount(0)
+    await section.getByTestId('section-header-workspaces_in_progress-summary').click()
+    await section.getByTestId('workspace-locate').click()
+    await expect(filter).toHaveValue('')
+    const leaf = section.locator('[data-testid="tab-tree-leaf"][aria-current="true"]:visible')
+    await expect(leaf).toBeFocused()
+    await expect(leaf).toBeInViewport({ ratio: 0.99 })
+    await filter.fill((await workspaceRowTitle(page, id).textContent())!.slice(0, 3))
+    const query = await filter.inputValue()
+    await clickSectionMenuItem(page, 'workspaces_in_progress', 'Collapse All')
+    await clickSectionMenuItem(page, 'workspaces_in_progress', 'Locate Active Tab')
+    await expect(leaf).toBeFocused()
+    await expect(filter).toHaveValue(query)
   })
 })
 
 test('retries and reveals a workspace created from a collapsed filtered section', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
   const { hubUrl, adminToken: cookie } = leapmuxServer
-  const sectionName = 'Creation publication'
   const title = `Published section ${randomUUID()}`
   const query = 'different-workspace'
-  let sectionId: string | undefined
   let staleList: Record<string, unknown> | undefined
   const { promise: sectionsReleased, resolve: releaseSections } = deferred<void>()
   let holdSections = false
@@ -413,21 +413,21 @@ test('retries and reveals a workspace created from a collapsed filtered section'
   })
 
   await withCleanup(async () => {
-    const created = await callHub<{ section?: { id?: string } }>(hubUrl, 'SectionService/CreateSection', { name: sectionName, sidebar: 'SIDEBAR_LEFT' }, { cookie, operation: 'create a section for publication acceptance' })
-    sectionId = created.section?.id
-    if (!sectionId)
-      throw new Error('The Hub returned no section identity.')
+    // The authenticated fixture already has a socket. Reconnect through
+    // the route installed by createUserEventsHold before testing the hold.
     await page.reload()
     await expect(workspaceRow(page, authenticatedWorkspace.workspaceId)).toBeVisible()
-    const custom = page.locator('[data-testid="section-header-workspaces_custom"]:visible').filter({ hasText: sectionName }).first()
-    await expect(custom).toBeVisible()
-    const trigger = custom.getByTestId('sidebar-section-menu-workspaces_custom')
-    const popover = page.locator('[data-testid="sidebar-section-menu-workspaces_custom-popover"]:visible').first()
+    const initial = await callHub<ListSectionsResponse>(hubUrl, 'SectionService/ListSections', {}, { cookie, operation: 'find Workspaces' })
+    const sectionId = initial.sections.find(section => section.name === 'Workspaces')?.id
+    expect(sectionId).toBeTruthy()
+    const workspaces = sidebarSectionHeader(page, 'workspaces_in_progress')
+    const trigger = workspaces.getByTestId('sidebar-section-menu-workspaces_in_progress')
+    const popover = page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress-popover"]:visible').first()
     await clickRowMenuItem(null, trigger, popover.getByTestId('sidebar-filter-workspaces'))
     const filter = page.getByTestId(`workspace-filter-${sectionId}`).filter({ visible: true })
     await filter.fill(query)
-    await custom.getByTestId('section-header-workspaces_custom-summary').click()
-    await expect(custom).toHaveAttribute('data-closed', '')
+    await workspaces.getByTestId('section-header-workspaces_in_progress-summary').click()
+    await expect(workspaces).toHaveAttribute('data-closed', '')
     await clickRowMenuItem(null, trigger, popover.getByRole('menuitem', { name: /^New Workspace…/ }))
     await fillWorkspaceTitle(page, title)
     const listBeforeCreation = await callHub<Record<string, unknown>>(hubUrl, 'WorkspaceService/ListWorkspaces', {}, { cookie, operation: 'read the workspace list before the creation' })
@@ -459,8 +459,8 @@ test('retries and reveals a workspace created from a collapsed filtered section'
     const workspaceId = rows[0]!.id
     const snapshot = await callHub<ListSectionsResponse>(hubUrl, 'SectionService/ListSections', {}, { cookie, operation: 'check the first workspace assignment' })
     expect(snapshot.items.find(item => item.workspaceId === workspaceId)?.sectionId).toBe(sectionId)
-    // While both UserEvents and ListSections are held, the custom section stays closed.
-    await expect(custom).toHaveAttribute('data-closed', '')
+    // While both UserEvents and ListSections are held, the Workspaces section stays closed.
+    await expect(workspaces).toHaveAttribute('data-closed', '')
 
     // Releasing UserEvents delivers the authoritative LayoutDelta + WorkspacesDelta
     // + SectionsDelta atomically, so the workspace reveals immediately without waiting
@@ -469,7 +469,7 @@ test('retries and reveals a workspace created from a collapsed filtered section'
     await expect(visibleLauncher(page)).toBeVisible()
     const notice = page.getByRole('status').filter({ hasText: 'The section filter hides the new workspace.' })
     await expect(notice).toBeVisible()
-    await expect(custom).not.toHaveAttribute('data-closed', '')
+    await expect(workspaces).not.toHaveAttribute('data-closed', '')
 
     holdSections = false
     releaseSections()
@@ -478,14 +478,14 @@ test('retries and reveals a workspace created from a collapsed filtered section'
     await notice.getByRole('button', { name: 'Reveal' }).click()
     await expect(filter).toHaveValue('')
     await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'true')
-    await expect(custom.locator('..')).toContainText(title)
+    await expect(workspaces.locator('..')).toContainText(title)
     await expect(page.getByTestId('tab')).toHaveCount(0)
     expect(moves).toEqual([])
 
     await page.reload()
     await waitForWorkspaceReady(page)
     expect(await activeWorkspaceId(page)).toBe(workspaceId)
-    await expect(custom.locator('..')).toContainText(title)
+    await expect(workspaces.locator('..')).toContainText(title)
     await expect(activeWorkspaceRow(page)).toContainText(title)
     await expect(page.getByTestId('tab')).toHaveCount(0)
   }, async () => {
@@ -493,7 +493,5 @@ test('retries and reveals a workspace created from a collapsed filtered section'
     releaseSections()
     for (const row of (await listWorkspacesViaAPI(hubUrl, cookie)).filter(row => row.title === title))
       await deleteWorkspaceViaAPI(hubUrl, cookie, row.id)
-    if (sectionId)
-      await callHub(hubUrl, 'SectionService/DeleteSection', { sectionId }, { cookie, operation: 'delete the publication acceptance section' })
   })
 })

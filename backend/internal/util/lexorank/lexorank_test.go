@@ -6,6 +6,28 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestSpaced(t *testing.T) {
+	t.Parallel()
+
+	for _, count := range []int{-1, 0} {
+		_, err := Spaced(count)
+		assert.Error(t, err)
+	}
+	for _, count := range []int{1, 12, 13, 500} {
+		ranks, err := Spaced(count)
+		if !assert.NoError(t, err) || !assert.Len(t, ranks, count) {
+			continue
+		}
+		previous := ""
+		for _, rank := range ranks {
+			mid := Mid(previous, rank)
+			assert.Greater(t, mid, previous)
+			assert.Less(t, mid, rank)
+			previous = rank
+		}
+	}
+}
+
 func TestFirst(t *testing.T) {
 	f := First()
 	assert.NotEmpty(t, f)

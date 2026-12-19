@@ -22,7 +22,7 @@ import {
 } from '~/lib/rehypeBlockRemoteImages'
 import { codeBlockCode, codeBlockPre, codeWrap } from '~/styles/codeBlock'
 import { overlineProperties } from '~/styles/shared.css'
-import { iconSize } from '~/styles/tokens'
+import { floatingActionSurface, iconSize } from '~/styles/tokens'
 import { codeSurface } from '../syntaxTokenColors.css'
 
 export const markdownContent = style({
@@ -130,7 +130,7 @@ globalStyle(`.${codeCopyHostClass} .copy-code-button`, {
   height: iconSize.container.md,
   borderRadius: 'var(--radius-small)',
   border: '1px solid var(--border)',
-  backgroundColor: 'var(--card)',
+  ...floatingActionSurface('var(--card)'),
   color: 'var(--muted-foreground)',
   cursor: 'pointer',
   opacity: '0',
@@ -142,7 +142,7 @@ globalStyle(`.${codeCopyHostClass}:hover .copy-code-button`, {
 })
 
 globalStyle(`.${codeCopyHostClass} .copy-code-button:hover`, {
-  backgroundColor: 'var(--card)',
+  backgroundImage: 'linear-gradient(var(--hover-veil), var(--hover-veil))',
   color: 'var(--foreground)',
 })
 

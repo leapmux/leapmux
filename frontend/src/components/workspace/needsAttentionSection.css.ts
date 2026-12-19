@@ -2,20 +2,40 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
 import { sidebarActionRight, sidebarRowInsetRight } from '~/styles/tokens'
 
+const titleLineHeight = '18px'
+
 export const list = style({
   display: 'flex',
   flexDirection: 'column',
   gap: '1px',
+  borderBottom: '1px solid var(--border)',
   padding: `var(--space-1) ${sidebarRowInsetRight} var(--space-1) var(--overlay-inset)`,
 })
 
 export const row = style({
   'position': 'relative',
+  'display': 'flex',
+  'alignItems': 'flex-start',
+  'borderRadius': 'var(--radius-pill)',
+  '@media': {
+    '(hover: hover)': {
+      selectors: {
+        '&:hover': { backgroundColor: 'var(--sidebar-hover)' },
+      },
+    },
+  },
+})
+
+export const open = style({
   'display': 'grid',
-  'gridTemplateColumns': 'auto minmax(0, 1fr) auto',
-  'gridTemplateRows': 'auto auto',
-  'columnGap': 'var(--space-2)',
-  'padding': `var(--space-1) ${sidebarActionRight} var(--space-1) var(--space-2)`,
+  'flex': 1,
+  'width': '100%',
+  'gridTemplateColumns': 'auto minmax(0, 1fr)',
+  // The dismiss button extends into the padding without separating the two lines.
+  'gridTemplateRows': `${titleLineHeight} auto`,
+  'gap': '0 var(--space-1)',
+  'fontWeight': 'var(--font-normal)',
+  'padding': `var(--space-1) ${sidebarActionRight} var(--space-1) var(--space-1)`,
   'margin': 0,
   'borderRadius': 'var(--radius-pill)',
   'cursor': 'pointer',
@@ -23,123 +43,115 @@ export const row = style({
   'textAlign': 'left',
   'background': 'transparent',
   'border': 'none',
-  'color': 'var(--foreground)',
+  'color': 'var(--sidebar-text)',
   'selectors': {
     '&:focus-visible': {
-      outline: '2px solid var(--primary)',
+      outline: '2px solid var(--sidebar-focus)',
       outlineOffset: '-2px',
     },
   },
   '@media': {
-    '(hover: hover)': {
-      selectors: {
-        '&:hover': {
-          backgroundColor: 'var(--card)',
-        },
-      },
-    },
+    '(pointer: coarse)': { paddingTop: 'var(--space-2)' },
   },
 })
 
-export const dot = style({
+export const symbol = style({
   gridColumn: 1,
   gridRow: 1,
   alignSelf: 'center',
-  width: '7px',
-  height: '7px',
-  borderRadius: 'var(--radius-full)',
+  display: 'flex',
 })
 
-export const dotAction = style({
-  backgroundColor: 'var(--warning)',
+export const title = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  gridColumn: 2,
+  gridRow: 1,
+  fontSize: 'var(--text-chrome)',
+  letterSpacing: 'var(--tracking-chrome)',
+  lineHeight: titleLineHeight,
+  fontWeight: 'var(--font-medium)',
 })
 
-export const dotError = style({
-  backgroundColor: 'var(--danger)',
+export const age = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  flexShrink: 0,
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
+  marginLeft: 'auto',
+  fontSize: 'var(--text-section-header)',
+  color: 'var(--sidebar-meta)',
+  fontWeight: 'var(--font-normal)',
 })
 
-export const dotReady = style({
-  backgroundColor: 'var(--success)',
-})
-
-export const title = style([
+export const label = clippedText
+export const reason = style([
   clippedText,
-  {
-    gridColumn: 2,
-    gridRow: 1,
-    fontSize: 'var(--text-chrome)',
-    letterSpacing: 'var(--tracking-chrome)',
-    lineHeight: 'var(--leading-normal)',
-    fontWeight: 'var(--font-medium)',
-  },
+  { flexShrink: 0, maxWidth: '60%' },
 ])
+export const subtitle = style({
+  display: 'flex',
+  gap: 'var(--space-1)',
+  gridColumn: 2,
+  gridRow: 2,
+  fontSize: 'var(--text-8)',
+  lineHeight: '16px',
+  color: 'var(--sidebar-meta)',
+})
 
-export const subtitle = style([
-  clippedText,
-  {
-    gridColumn: 2,
-    gridRow: 2,
-    fontSize: 'var(--text-8)',
-    lineHeight: 'var(--leading-normal)',
-    color: 'var(--muted-foreground)',
-  },
-])
+for (const [tier, color] of Object.entries({ action: 'var(--warning-text)', error: 'var(--danger-text)', ready: 'var(--success-text)' })) {
+  globalStyle(`${row}[data-tier="${tier}"] ${symbol}, ${row}[data-tier="${tier}"] ${reason}`, { color })
+}
 
 export const dismissAction = style({
-  'gridColumn': 3,
-  'gridRow': '1 / -1',
-  'alignSelf': 'center',
-  'opacity': 0,
-  'selectors': {
-    [`${row}:focus-within &`]: {
-      opacity: 1,
-    },
-  },
+  'display': 'flex',
+  'marginRight': sidebarActionRight,
+  'marginTop': `calc(var(--space-1) + (${titleLineHeight} - 24px) / 2)`,
   '@media': {
-    '(hover: hover)': {
-      selectors: {
-        [`${row}:hover &`]: {
-          opacity: 1,
-        },
-      },
-    },
-    // Always show the dismiss button on coarse pointers so it is discoverable
-    // and never acts as an invisible tap target on the row's trailing edge.
-    '(pointer: coarse)': {
-      opacity: 1,
-    },
+    '(pointer: coarse)': { marginTop: `calc(var(--space-2) + (${titleLineHeight} - 32px) / 2)` },
   },
 })
 
 globalStyle(`${dismissAction} button`, {
   '@media': {
-    '(pointer: coarse)': {
-      width: '32px',
-      height: '32px',
-    },
+    '(pointer: coarse)': { width: '32px', height: '32px' },
   },
 })
 
-export const showMoreButton = style({
-  'display': 'flex',
-  'alignItems': 'center',
-  'justifyContent': 'center',
-  'margin': 'var(--space-1) var(--space-2) 0',
-  'padding': 'var(--space-1) var(--space-2)',
-  'borderRadius': 'var(--radius-pill)',
-  'border': 'none',
-  'background': 'transparent',
-  'color': 'var(--muted-foreground)',
-  'fontSize': 'var(--text-8)',
-  'cursor': 'pointer',
-  '@media': {
-    '(hover: hover)': {
-      selectors: {
-        '&:hover': {
-          backgroundColor: 'var(--card)',
-          color: 'var(--foreground)',
-        },
-      },
+export const footer = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+})
+export const showMoreButton = style([
+  clippedText,
+  {
+    'borderRadius': 'var(--radius-pill)',
+    'border': 'none',
+    'background': 'transparent',
+    'color': 'var(--sidebar-meta)',
+    'fontSize': 'var(--text-8)',
+    'padding': 'var(--space-1)',
+    'minHeight': '26px',
+    'cursor': 'pointer',
+    ':hover': { backgroundColor: 'var(--sidebar-hover)' },
+    '@media': {
+      '(pointer: coarse)': { minHeight: '36px' },
     },
   },
+])
+
+export const bell = style({
+  'paddingInline': 'var(--space-1)',
+  'minWidth': '24px',
+  'height': '24px',
+  'gap': 'var(--space-1)',
+  'fontSize': 'var(--text-8)',
+  '@media': {
+    '(pointer: coarse)': { minWidth: '32px', height: '32px' },
+  },
 })
+globalStyle(`${bell} svg`, { color: 'var(--warning-text)' })

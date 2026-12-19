@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { controlReset } from '~/styles/shared.css'
-import { sidebarActionRight, sidebarRowInsetRight } from '~/styles/tokens'
+import { sidebarActionRight, sidebarRowInsetRight, sidebarRowSurface } from '~/styles/tokens'
 
 export const libraryRoot = style({
   display: 'flex',
@@ -354,9 +354,7 @@ export const sectionRow = style({
   '@media': {
     '(hover: hover)': {
       selectors: {
-        '&:hover': {
-          backgroundColor: 'var(--card)',
-        },
+        '&:hover': sidebarRowSurface('var(--sidebar-hover)'),
       },
     },
   },
@@ -384,7 +382,7 @@ export const sectionRowTitle = style({
   fontSize: 'var(--text-chrome)',
   letterSpacing: 'var(--tracking-chrome)',
   fontWeight: 'var(--font-normal)',
-  color: 'var(--foreground)',
+  color: 'var(--sidebar-text)',
 })
 
 export const sectionRowTitleRow = style({
@@ -395,8 +393,7 @@ export const sectionRowTitleRow = style({
   minWidth: 0,
 })
 
-// Declared after both `libraryMobileCard` and `sectionRow` so active fill wins
-// at equal specificity across table rows, mobile cards, and sidebar rows.
+// The library uses the catalog background. Sidebar rows sit on the card surface.
 export const catalogRowActive = style({
   'backgroundColor': 'var(--secondary)',
   '@media': {
@@ -411,21 +408,25 @@ export const catalogRowActive = style({
 })
 
 export const libraryRowActive = catalogRowActive
-export const sectionRowActive = catalogRowActive
+export const sectionRowActive = style({
+  ...sidebarRowSurface('var(--sidebar-selected)'),
+  '@media': {
+    '(hover: hover)': {
+      ':hover': sidebarRowSurface('var(--sidebar-selected-hover)'),
+    },
+  },
+})
 
-// Declared after `catalogRowActive` and `sectionRow` with matching `:hover`
+// Declared after `sectionRowActive` and `sectionRow` with matching `:hover`
 // so locating a row keeps its highlight even while the pointer rests on it.
-// Mixed against `--card` (the sidebar surface) so the background stays opaque
-// when `sidebarActions` inherits it to cover text under the floating trigger.
+// Mix against the sidebar surface to keep the highlight opaque.
 export const sectionRowLocated = style({
-  'backgroundColor': 'color-mix(in srgb, var(--primary) 16%, var(--card))',
+  ...sidebarRowSurface('color-mix(in srgb, var(--primary) 16%, var(--card))'),
   'boxShadow': 'inset 0 0 0 1.5px var(--primary)',
   '@media': {
     '(hover: hover)': {
       selectors: {
-        '&:hover': {
-          backgroundColor: 'color-mix(in srgb, var(--primary) 16%, var(--card))',
-        },
+        '&:hover': sidebarRowSurface('color-mix(in srgb, var(--primary) 16%, var(--card))'),
       },
     },
   },
@@ -459,6 +460,6 @@ export const sectionRowWorkerBadge = style([
 
 export const sectionRowMeta = style({
   fontSize: 'var(--text-8)',
-  color: 'var(--muted-foreground)',
+  color: 'var(--sidebar-meta)',
   fontVariantNumeric: 'tabular-nums',
 })

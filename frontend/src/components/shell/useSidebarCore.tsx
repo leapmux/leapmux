@@ -111,12 +111,9 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
       : {}),
     // The `recent` sort ranks a workspace by its most recently activated tab.
     getTabsForWorkspace: (wsId: string) => props.view?.forWorkspace(wsId) ?? [],
-    onPostArchiveWorkspace: (workspaceId) => {
-      props.onPostArchiveWorkspace?.(workspaceId)
-      const archivedSection = store.getArchivedSection()
-      if (archivedSection && expandSection)
-        expandSection(archivedSection.id)
-    },
+    ...(props.onPostArchiveWorkspace !== undefined
+      ? { onPostArchiveWorkspace: props.onPostArchiveWorkspace }
+      : {}),
     ...(props.onPendingWorkspaceMove !== undefined
       ? { onPendingWorkspaceMove: props.onPendingWorkspaceMove }
       : {}),
@@ -173,9 +170,8 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     // Captured from CollapsibleSidebar's ref callback, so a section menu can
     // open its own section before revealing a row inside it.
     expandSection: (sectionId: string) => expandSection?.(sectionId),
-    get sectionActions() { return props.sectionActions },
     get view() { return props.view },
-    get selection() { return props.selection },
+    get displayedTabKey() { return props.displayedTabKey },
     get onTabClick() { return props.onTabClick },
     get tabItemOps() { return props.tabItemOps },
     get getTileOrderForWorkspace() { return props.getTileOrderForWorkspace },
@@ -223,11 +219,9 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get activeBackgroundTasksFailed() { return props.activeBackgroundTasksFailed },
     get onOpenChildTab() { return props.onOpenChildTab },
     get onOpenBackgroundTask() { return props.onOpenBackgroundTask },
-    get showNeedsAttention() { return props.showNeedsAttention },
     get attentionItems() { return props.attentionItems },
     get onSelectAttentionItem() { return props.onSelectAttentionItem },
     get onDismissAttentionItem() { return props.onDismissAttentionItem },
-    get onClearDismissableAttention() { return props.onClearDismissableAttention },
     get workers() { return props.workers },
     get sshHosts() { return props.sshHosts },
     get localSolo() { return props.localSolo },

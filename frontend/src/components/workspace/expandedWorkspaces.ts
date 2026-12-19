@@ -6,11 +6,8 @@ import { registerTestResetHook } from '~/lib/testResetHooks'
  * Which workspace rows have their tab tree expanded, for the WHOLE app.
  *
  * One module-scope signal, because the set is one document under one key and
- * several components read it at once. `sections/defaults.go` seeds In progress
- * AND Archived into the left sidebar, and `CollapsibleSidebar` calls
- * `content()` for every expandable section -- so one sidebar mounts one
- * `WorkspaceSectionContent` per workspace section, and a custom workspace
- * section can now live on the right sidebar as well.
+ * several components read it at once. Workspaces and Archived can live
+ * on different sidebars, each with its own WorkspaceSectionContent.
  *
  * Each instance used to hold its own `createSignal(readExpandedWorkspaceIds())`
  * and write the WHOLE set back with no merge, so expanding a row in one

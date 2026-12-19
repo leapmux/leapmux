@@ -1,18 +1,5 @@
 import { style } from '@vanilla-extract/css'
 
-export const sectionMeta = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  alignSelf: 'flex-start',
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-medium)',
-  color: 'var(--muted-foreground)',
-  backgroundColor: 'var(--secondary)',
-  borderRadius: 'var(--radius-small)',
-  padding: '2px var(--space-2)',
-  lineHeight: 1.4,
-})
-
 /** Borderless fieldset used strictly for native `disabled` inheritance. */
 export const fieldset = style({
   display: 'flex',

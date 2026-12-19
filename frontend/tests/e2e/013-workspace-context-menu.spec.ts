@@ -1,10 +1,25 @@
+import type { Locator } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { motion } from '../../src/styles/tokens'
+import { colorAlpha } from '../../src/test-support/color'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { COARSE_POINTER_METRICS, touchDown, touchHold, touchTap } from './helpers/touch'
-import { branchGroupRow, clickWorkspaceMenuItem, deleteWorkspaceViaUI, directoryGroupRow, loginViaToken, openWorkspace, openWorkspaceRowMenu, sidebarLeaves, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
+import { branchGroupRow, clickWorkspaceMenuItem, deleteWorkspaceViaUI, directoryGroupRow, loginViaToken, openWorkspace, openWorkspaceRowMenu, resolvedColor, sidebarLeaves, stableBox, visibleLauncher, workspaceChildren, workspaceRow } from './helpers/ui'
 import { createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
+
+async function expectTranslucentTray(row: Locator, button: Locator) {
+  const style = await button.evaluate((el) => {
+    const tray = getComputedStyle(el.closest('div')!)
+    return { color: tray.backgroundColor, filter: tray.backdropFilter, pointerEvents: tray.pointerEvents }
+  })
+  expect(colorAlpha(style.color)).toBeGreaterThan(0)
+  expect(colorAlpha(style.color)).toBeLessThan(1)
+  const surface = await row.evaluate(el => getComputedStyle(el).backgroundColor)
+  expect(style.color).toBe(await resolvedColor(row.page(), `color-mix(in oklab, ${surface}, transparent)`))
+  expect(style.filter).toContain('blur(')
+  expect(style.pointerEvents).toBe('auto')
+}
 
 /**
  * The workspace row menu carries an INFO BLOCK and, once the workspace spans
@@ -37,6 +52,7 @@ test.describe('Workspace Context Menu', () => {
     await expect(workspaceItem).toBeVisible()
     const count = workspaceItem.getByText('(1)', { exact: true })
     await expect(count).toHaveCSS('opacity', '1')
+    await expect(workspaceItem.getByTestId('workspace-title')).toHaveCSS('font-weight', '600')
     await workspaceItem.hover()
     await expect(count).toHaveCSS('opacity', '0')
 
@@ -59,11 +75,13 @@ test.describe('Workspace Context Menu', () => {
     const closeBox = await stableBox(closeButton)
     const menuBox = await stableBox(tabMenuButton)
     expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(menuBox.x)
+    await expectTranslucentTray(tabRow, closeButton)
     await tabMenuButton.click()
     const menu = tabRow.getByTestId('tab-tree-leaf-menu')
     await expect(menu.getByRole('menuitem', { name: 'Close', exact: true })).toBeVisible()
     await page.mouse.move(0, 0)
     await expect(closeButton).toHaveCSS('opacity', '1')
+    await expectTranslucentTray(tabRow, closeButton)
     await page.keyboard.press('Escape')
     await expect(menu).toBeHidden()
 
@@ -93,7 +111,30 @@ test.describe('Workspace Context Menu', () => {
       .toEqual(new Set([workspaceHeight]))
   })
 
-  test('branch hover action tray reveals + beside ⋯ without overlap on a long branch name', async ({ page, leapmuxServer }) => {
+  test('truncates a long repository before the branch and preserves the full checkout label', async ({ page, leapmuxServer }) => {
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const repo = 'payments-api-with-a-long-repository-name-that-will-not-fit'
+    const { workspaceId } = await createWorkspaceWithWorktreeViaAPI(
+      hubUrl,
+      adminToken,
+      workerId,
+      'Checkout width',
+      createGitRepo(dataDir, repo),
+      'retry-jitter',
+    )
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+    const row = branchGroupRow(workspaceChildren(page, workspaceId))
+    const label = row.getByTestId('checkout-label')
+    await expect(label).toHaveText(`${repo} · retry-jitter`)
+    const clipped = await label.locator('span').evaluateAll(parts => parts.map(part => part.scrollWidth > part.clientWidth))
+    expect(clipped).toEqual([true, false])
+    await expect(row.getByRole('button', { name: 'Toggle group' })).toHaveCSS('width', '24px')
+    await label.hover()
+    await expect(page.getByRole('tooltip')).toContainText('retry-jitter')
+  })
+
+  test('branch hover action tray reveals + beside ⋯ without overlap on a long branch name', async ({ page, leapmuxServer }, testInfo) => {
     const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
     const repoDir = createGitRepo(dataDir, 'long-branch-tray-repo')
     const { workspaceId } = await createWorkspaceWithWorktreeViaAPI(
@@ -122,6 +163,11 @@ test.describe('Workspace Context Menu', () => {
     const plusBox = (await plusButton.boundingBox())!
     const menuBox = (await menuButton.boundingBox())!
     expect(plusBox.x + plusBox.width, '+ must sit to the left of ⋯ with no overlap').toBeLessThanOrEqual(menuBox.x + 1)
+
+    await plusButton.hover()
+    await expect(plusButton).toHaveCSS('opacity', '1')
+    await expectTranslucentTray(branchRow, plusButton)
+    await testInfo.attach('branch-hover', { body: await branchRow.screenshot(), contentType: 'image/png' })
 
     await plusButton.click()
     await expect(page.getByTestId('tab-launcher')).toBeVisible()
@@ -355,6 +401,10 @@ test.describe('Workspace Context Menu', () => {
       await expect(selected).toBeVisible()
       await expect(unselected).toBeVisible()
       await expect(selected).toHaveAttribute('data-active', 'true')
+      await expect(selected).toHaveCSS('height', '36px')
+      const toggle = selected.getByTestId(`workspace-chevron-${authenticatedWorkspace.workspaceId}`)
+      await expect(toggle).toHaveCSS('width', '32px')
+      await expect(toggle).toHaveCSS('height', '32px')
       await expect(unselected).toHaveAttribute('data-active', 'false')
 
       // Neither selected nor unselected workspace rows show the three-dot button on mobile.

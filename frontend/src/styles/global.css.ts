@@ -4,10 +4,7 @@
 //   --space-{1..18}                spacing scale
 //   --radius-{small,medium,large,full}
 //   --text-{1..8}, --text-regular  font-size scale
-//   --font-{normal,bold}           font-weight tokens (prefer these over
-//                                  numeric weights; --font-medium and
-//                                  --font-semibold also exist but our
-//                                  convention is normal-or-bold only)
+//   --font-{normal,medium,semibold,bold}  font-weight tokens
 //   --leading-normal               default line-height
 //   --shadow-{small,medium,large}
 //   --transition, --transition-fast
@@ -31,6 +28,7 @@ import { DIAGRAM_ROOT_STATIC_VARS, DIAGRAM_SURFACE_VARS, diagramVarsForVariant }
 import { DIFF_TINT } from '~/styles/diffTint'
 import { keyMaterialVarsForVariant } from '~/styles/keyMaterialPalette'
 import { declareAppLayers } from '~/styles/layers'
+import { sidebarVarsForVariant } from '~/styles/sidebarPalette'
 import { ALL_VARIANTS, DARK_VARIANTS, LIGHT_VARIANTS, resolveVariant } from '~/styles/themes'
 import { defaultTheme } from '~/styles/themes/default'
 import { bodyHeight, bodySafeAreaTop, breakpoints, scrollbarThumb, scrollbarThumbHover, scrollbarWidthPx } from '~/styles/tokens'
@@ -314,6 +312,7 @@ globalStyle('html', {
     ...DIAGRAM_SURFACE_VARS,
     ...diagramVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
     ...keyMaterialVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
+    ...sidebarVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
 
     // Crisp fast transition curve shared with the documentation site.
     '--transition-fast': `${DESIGN_TOKENS.motion.fastMs}ms ${DESIGN_TOKENS.motion.easingFast}`,
@@ -376,6 +375,7 @@ for (const variant of LIGHT_VARIANTS) {
         ...DIAGRAM_SURFACE_VARS,
         ...diagramVarsForVariant(variant),
         ...keyMaterialVarsForVariant(variant),
+        ...sidebarVarsForVariant(variant),
       },
     },
   )
@@ -392,6 +392,7 @@ for (const variant of DARK_VARIANTS) {
         ...DIAGRAM_SURFACE_VARS,
         ...diagramVarsForVariant(variant),
         ...keyMaterialVarsForVariant(variant),
+        ...sidebarVarsForVariant(variant),
       },
     },
   )

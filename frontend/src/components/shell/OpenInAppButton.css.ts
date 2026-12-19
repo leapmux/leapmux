@@ -30,22 +30,22 @@ const buttonReset = {
   font: 'inherit',
   color: 'inherit',
   cursor: 'pointer',
+  selectors: {
+    '&:hover:not(:disabled)': { backgroundColor: 'var(--hover-veil)' },
+  },
 }
 
 export const mainFace = style({
   ...buttonReset,
-  'display': 'inline-flex',
-  'alignItems': 'center',
-  'gap': 'var(--space-1)',
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
   // A little breathing room on the right so the label isn't hard up against
   // the chevron, but tighter than var(--space-2) so the two faces still
   // read as a single control.
-  'padding': '0 var(--space-1) 0 var(--space-2)',
-  'fontSize': 'var(--text-7)',
-  'whiteSpace': 'nowrap',
-  ':hover': {
-    backgroundColor: 'var(--card)',
-  },
+  padding: '0 var(--space-1) 0 var(--space-2)',
+  fontSize: 'var(--text-7)',
+  whiteSpace: 'nowrap',
 })
 
 export const chevronFace = style({
@@ -57,9 +57,6 @@ export const chevronFace = style({
   // visible gap between it and the label.
   'width': '16px',
   'paddingRight': 'var(--space-1)',
-  ':hover': {
-    backgroundColor: 'var(--card)',
-  },
   ':disabled': {
     cursor: 'default',
     opacity: 0.7,

@@ -1,6 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { chipBase, clippedText } from '~/styles/shared.css'
-import { breakpoints } from '~/styles/tokens'
+import { breakpoints, iconButtonHover } from '~/styles/tokens'
 
 /**
  * Styles for the simplified composer: the input box's `[+]` button, the
@@ -144,7 +144,7 @@ export const plusButton = style({
   cursor: 'pointer',
   flexShrink: 0,
   selectors: {
-    '&:hover': { color: 'var(--foreground)', backgroundColor: 'var(--secondary)' },
+    '&:hover': iconButtonHover,
   },
 })
 

@@ -9,15 +9,18 @@
  *   notify, notification send|list|clear.
  */
 
+import type { Page } from '@playwright/test'
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { CLIError, mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { boxCenter, mouseDragOnto } from './helpers/drag'
+import { withExtraClients } from './helpers/multiClient'
 import { nativeAgentById } from './helpers/nativeScenario'
 import { createTestDirectory } from './helpers/runDirectory'
 import { expectToastRecorded } from './helpers/toast'
-import { openWorkspace, reopenEmptyWorkspace, tabById, workspaceRowTitle } from './helpers/ui'
+import { loginViaToken, openWorkspace, reopenEmptyWorkspace, sidebarSectionHeader, tabById, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
 test.describe('control CLI workspaces, sections, tabs, and notifications', () => {
@@ -158,14 +161,84 @@ test.describe('control CLI workspaces, sections, tabs, and notifications', () =>
     await runCLI(cli, ['workspace', 'delete', created!.id])
   })
 
+  test('persists sidebar drags between CLI groups and unassigned workspaces on both clients', async ({ browser, page, authenticatedWorkspace, leapmuxServer }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const group = await runCLI(cli, ['section', 'create', 'Drag group']) as { id: string }
+    const create = async (title: string) => (await runCLI(cli, ['workspace', 'create', title]) as { id: string }).id
+    const first = await create('Unassigned first')
+    const second = await create('Unassigned second')
+    const grouped = await create('Grouped row')
+    await runCLI(cli, [
+      'workspace',
+      'move',
+      grouped,
+      '--section',
+      group.id,
+    ])
+    const titles = (client: Page) => sidebarSectionHeader(client, 'workspaces_in_progress').getByTestId('workspace-title').filter({ hasText: /^(?:Unassigned first|Unassigned second|Grouped row)$/ })
+    const counts = async () => {
+      const result = await runCLI(cli, ['section', 'list']) as { sections: { id: string, workspaces: number }[] }
+      return result.sections.map(({ id, workspaces }) => [id, workspaces])
+    }
+    const before = await counts()
+    const drag = async (source: string, target: string) => {
+      const from = await boxCenter(workspaceRowTitle(page, source))
+      const to = await boxCenter(workspaceRow(page, target))
+      const [response] = await Promise.all([
+        page.waitForResponse(resp => resp.url().endsWith('.WorkspaceService/MoveWorkspace')),
+        mouseDragOnto(page, { from, to }),
+      ])
+      expect(response.ok()).toBe(true)
+    }
+    await withExtraClients(browser, leapmuxServer, 1, async ([peer]) => {
+      await loginViaToken(peer, leapmuxServer.adminToken)
+      await openWorkspace(peer, authenticatedWorkspace.workspaceId)
+      const order = async (expected: string[]) => {
+        await expect(titles(page)).toHaveText(expected)
+        await expect(titles(peer)).toHaveText(expected)
+      }
+      await order(['Unassigned first', 'Unassigned second', 'Grouped row'])
+      await drag(grouped, second)
+      await order(['Unassigned first', 'Grouped row', 'Unassigned second'])
+      expect(await counts()).toEqual(before)
+      await drag(first, grouped)
+      const finalOrder = ['Grouped row', 'Unassigned first', 'Unassigned second']
+      await order(finalOrder)
+      await page.reload()
+      await expect(titles(page)).toHaveText(finalOrder)
+      expect(await counts()).toEqual(before)
+      await runCLI(cli, [
+        'workspace',
+        'move',
+        second,
+        '--section',
+        group.id,
+        '--before',
+        grouped,
+      ])
+      await order(['Unassigned second', 'Grouped row', 'Unassigned first'])
+    })
+    await runCLI(cli, ['section', 'delete', group.id])
+    for (const id of [first, second, grouped])
+      await runCLI(cli, ['workspace', 'delete', id])
+  })
+
   test('manages sections and workspaces through full lifecycle including export and apply', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
 
     // --- Sections: list, create, rename, move, delete ---
     const initialSections = await runCLI(cli, ['section', 'list']) as {
-      sections: Array<{ id: string, title?: string, name?: string }>
+      sections: Array<{ id: string, type: string, name: string }>
     }
-    expect(initialSections.sections.length).toBeGreaterThan(0)
+    expect(initialSections.sections).toContainEqual(expect.objectContaining({ type: 'artifacts' }))
+    expect(initialSections.sections).not.toContainEqual(expect.objectContaining({ type: 'needs_attention' }))
+
+    await expect(runCLI(cli, [
+      'section',
+      'move',
+      'Needs attention',
+      '--last',
+    ])).rejects.toMatchObject({ code: 'not_found' })
 
     const sec1 = await runCLI(cli, ['section', 'create', 'CLI Review']) as { id: string }
     const sec2 = await runCLI(cli, ['section', 'create', 'CLI Staging']) as { id: string }
@@ -239,6 +312,10 @@ test.describe('control CLI workspaces, sections, tabs, and notifications', () =>
     ])
     const unarchived = await runCLI(cli, ['workspace', 'list']) as { workspaces: Array<{ id: string }> }
     expect(unarchived.workspaces.some(w => w.id === ws.id)).toBe(true)
+
+    const workspaces = sidebarSectionHeader(page, 'workspaces_in_progress')
+    await expect(workspaces.getByTestId(`workspace-item-${ws.id}`)).toBeVisible()
+    await expect(sidebarSectionHeader(page, 'workspaces_custom')).toHaveCount(0)
 
     // --- Export and apply workspace template ---
     const exportDir = createTestDirectory('leapmux-ws-export-')

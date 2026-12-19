@@ -13,6 +13,7 @@ import { onStorageAccountChange, setStorageAccountForTests } from '~/lib/browser
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { tabKey } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred, settle } from '~/test-support/async'
@@ -140,6 +141,54 @@ function makeTab(type: TabType, id: string, title?: string): Tab {
 }
 
 describe('WorkspaceTabTree interactions', () => {
+  it('locates the new row when a tab changes places during expansion', async () => {
+    const tab = makeTab(TabType.AGENT, 'moving', 'Moving')
+    const [tabs, setTabs] = createSignal([tab])
+    const handled = vi.fn()
+    const request = {
+      workspaceId: 'ws-1',
+      tabKey: tabKey(tab),
+      focus: true,
+    }
+    const [locate, setLocate] = createSignal<typeof request>()
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={tabs()}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        tabItemOps={{
+          get sidebarFocusRequest() { return locate() },
+          onSidebarRevealHandled: handled,
+        }}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-1"
+      />
+    ))
+    const transition = deferred<Animation>()
+    const tree = screen.getByTestId('workspace-tab-tree')
+    tree.getAnimations = () => [
+      { transitionProperty: 'grid-template-rows', finished: transition.promise } as CSSTransition,
+    ]
+    const original = screen.getByTestId('tab-tree-leaf')
+    setLocate(request)
+    expect(handled).not.toHaveBeenCalled()
+    setTabs([
+      { ...tab, workerId: 'w1', workingDir: '/repo' } as Tab,
+    ])
+    const replacement = screen.getByTestId('tab-tree-leaf')
+    expect(replacement).not.toBe(original)
+    replacement.getClientRects = () => [
+      new DOMRect(),
+    ] as unknown as DOMRectList
+    transition.resolve({} as Animation)
+    await settle()
+    expect(replacement).toHaveFocus()
+    expect(replacement).toHaveAttribute('data-located', 'true')
+    expect(handled).toHaveBeenCalledTimes(1)
+  })
+
   it('uses a 24px close button with a 14px icon', () => {
     renderTree(() => (
       <WorkspaceTabTree
@@ -308,6 +357,9 @@ describe('WorkspaceTabTree interactions', () => {
     ))
 
     await fireEvent.dblClick(screen.getByTestId('tab-tree-leaf'))
+    await fireEvent.keyDown(screen.getByDisplayValue('Agent 1'), { key: 'Escape' })
+    expect(onRename).not.toHaveBeenCalled()
+    await fireEvent.dblClick(screen.getByTestId('tab-tree-leaf'))
     const input = screen.getByDisplayValue('Agent 1')
     await fireEvent.input(input, {
       target: { value: 'Renamed Agent' },
@@ -377,6 +429,63 @@ describe('WorkspaceTabTree interactions', () => {
       gitToplevel: toplevel,
     } as Tab
   }
+
+  it('distinguishes the current child from its collapsed ancestors and a draft', async () => {
+    const root = gitTab('root')
+    const child = {
+      ...root,
+      id: 'child',
+      title: 'Child',
+      parentTabId: root.id,
+    }
+    const [current, setCurrent] = createSignal<string | null>(tabKey(child))
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[root, child]}
+        activeTabKey={current()}
+        onTabClick={() => {}}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId={root.workspaceId}
+      />
+    ))
+
+    const group = screen.getByTestId('tab-tree-branch-group')
+    const parent = screen.getAllByTestId('tab-tree-leaf')[0]!
+    const toggle = within(parent).getByRole('button', { name: /Child tabs of/ })
+    const currentChild = () => screen.getByRole('group', { name: 'Child' })
+    expect(currentChild()).toHaveAttribute('aria-current', 'true')
+    await fireEvent.click(toggle)
+    expect(parent).toHaveAttribute('data-contains-current', 'true')
+    expect(parent).toHaveAttribute('data-active', 'false')
+    expect(toggle).toHaveAccessibleDescription('Contains the current tab')
+    await fireEvent.click(group)
+    expect(group).toHaveAttribute('data-contains-current', 'true')
+    expect(parent).not.toHaveAttribute('data-contains-current')
+    const groupToggle = within(group).getByRole('button', { name: 'Toggle group' })
+    expect(groupToggle).toHaveAccessibleDescription('Contains the current tab')
+
+    await fireEvent.click(groupToggle)
+    expect(groupToggle).not.toHaveAccessibleDescription()
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(parent).toHaveAttribute('data-contains-current', 'true')
+    await fireEvent.click(toggle)
+    expect(toggle).not.toHaveAccessibleDescription()
+    const reopened = currentChild()
+    expect(reopened).toHaveAttribute('aria-current', 'true')
+
+    // A draft can take focus while the entire checkout is folded.
+    await fireEvent.click(groupToggle)
+    expect(reopened).toBeInTheDocument()
+    expect(reopened).not.toHaveAttribute('aria-current')
+    expect(group).toHaveAttribute('data-contains-current', 'true')
+    setCurrent(null)
+    expect(group).not.toHaveAttribute('data-contains-current')
+    await fireEvent.click(groupToggle)
+    expect(currentChild()).toHaveAttribute('data-active', 'false')
+    expect(parent).toHaveAttribute('data-active', 'false')
+  })
 
   it('opens the branch menu and fires onChangeBranch with the row identity', async () => {
     const branchActions = stubBranchRefActions()
@@ -1020,6 +1129,7 @@ describe('WorkspaceTabTree interactions', () => {
         const tip = hoverForTooltip(row.querySelector(`.${labelWithStats}`)!)
         const name = tip!.querySelector('[data-testid="working-tree-worker"]')!.textContent
         unhoverTooltip(row.querySelector(`.${labelWithStats}`)!)
+        expect(within(row).getByTestId('checkout-label').textContent).toBe(`r · feature (${name})`)
         return name
       })
 
@@ -2160,8 +2270,7 @@ describe('WorkspaceTabTree subagent nesting', () => {
 
     const rows = leafIndents()
     expect(rows.map(r => r.id)).toEqual(['root', 'kid', 'grandkid'])
-    expect(indentAt(rows, 1)).toBeGreaterThan(indentAt(rows, 0))
-    expect(indentAt(rows, 2)).toBeGreaterThan(indentAt(rows, 1))
+    expect(rows.map(row => row.indent)).toEqual([20, 36, 52])
   })
 
   it('keeps a subagent flush with the roots when its parent tab is closed', () => {
@@ -2371,42 +2480,77 @@ describe('WorkspaceTabTree activity marker', () => {
     expect(within(branchRow()).queryByTestId(MARKER)).not.toBeInTheDocument()
   })
 
-  it('reads the LIVE tab, so a marker that changes no structure still rolls up', async () => {
+  it('leaves modified arrows to the browser', () => {
+    renderTabs(() => [
+      repoTab('a1'),
+    ], 'ws-modifiers')
+    const toggle = within(branchRow()).getByRole('button', { name: 'Toggle group' })
+    for (const modifier of [
+      'altKey',
+      'ctrlKey',
+      'metaKey',
+      'shiftKey',
+      'isComposing',
+    ]) {
+      expect(fireEvent.keyDown(toggle, { key: 'ArrowLeft', [modifier]: true })).toBe(true)
+      expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    }
+  })
+
+  it('restores focus when the disclosure hides a focused leaf', () => {
+    renderTabs(() => [
+      repoTab('a1'),
+    ], 'ws-focus')
+    const toggle = within(branchRow()).getByRole('button', { name: 'Toggle group' })
+    screen.getByTestId('tab-tree-leaf').focus()
+    toggle.click()
+    expect(toggle).toHaveFocus()
+  })
+
+  it('updates notifications independently of the hidden current tab and restores focus on collapse', async () => {
     // `tabBuildKey` deliberately excludes hasNotification, so this update
     // rebuilds nothing: the branch group keeps the tab objects it cached. A
     // roll-up that read those would stay dark for the rest of the session.
     // renderTabs cannot take this signal: solid/reactivity rejects an accessor
     // handed to a plain helper, and an arrow that calls it, and the rule exempts
     // only a `use*`/`create*` name that a test render helper should not carry.
-    const [tabs, setTabs] = createSignal<Tab[]>([
-      repoTab('a1'),
-    ])
+    const current = repoTab('a1')
+    const marked = { ...current, hasNotification: true }
+    const [tabs, setTabs] = createSignal<Tab[]>([current])
     renderTree(() => (
       <WorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={tabs()}
-        activeTabKey={null}
+        activeTabKey={tabKey(current)}
         onTabClick={() => {}}
         isLocalWorkerFn={() => false}
         isWorkerStreamOnline={() => true}
-        workspaceId="ws-marker-live"
+        workspaceId={current.workspaceId}
       />
     ))
 
-    await fireEvent.click(branchRow())
-    expect(within(branchRow()).queryByTestId(MARKER)).not.toBeInTheDocument()
+    const leaf = screen.getByTestId('tab-tree-leaf')
+    leaf.focus()
+    expect(leaf).toHaveFocus()
+    const group = branchRow()
+    await fireEvent.click(group)
+    expect(within(group).getByRole('button', { name: 'Toggle group' })).toHaveFocus()
+    expect(group).toHaveAttribute('data-contains-current', 'true')
+    expect(within(group).queryByTestId(MARKER)).not.toBeInTheDocument()
 
-    setTabs([
-      repoTab('a1', true),
-    ])
+    setTabs([marked])
+    expect(within(group).getByTestId(MARKER)).toBeInTheDocument()
+    expect(group).toHaveAttribute('data-contains-current', 'true')
 
-    expect(within(branchRow()).getByTestId(MARKER)).toBeInTheDocument()
+    setTabs([current])
+    expect(within(group).queryByTestId(MARKER)).not.toBeInTheDocument()
+    expect(group).toHaveAttribute('data-contains-current', 'true')
 
-    // And the other direction: a closed tab marks nothing. The branch group
-    // still holds the cached object for `a1`, so a roll-up that skipped the
-    // live resolution would keep the header lit for a tab that is gone.
+    // The group disappears when its last tab closes, even with a pending notification.
+    setTabs([marked])
+    expect(within(group).getByTestId(MARKER)).toBeInTheDocument()
     setTabs([])
-
+    expect(group).not.toBeInTheDocument()
     expect(screen.queryByTestId(MARKER)).not.toBeInTheDocument()
   })
 })

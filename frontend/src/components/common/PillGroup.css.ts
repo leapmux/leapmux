@@ -44,6 +44,8 @@ const pillOptionLayout = style({
   // The two rows then lay out to different widths, and the moving fill lands
   // off the option boundary it is clipped to.
   fontFamily: 'inherit',
+  // Center wrapped lines in both the button and its selection copy.
+  textAlign: 'center',
   whiteSpace: 'normal',
   overflowWrap: 'anywhere',
 })

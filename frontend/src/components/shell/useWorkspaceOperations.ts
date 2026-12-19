@@ -11,10 +11,11 @@ import { canReorderWithinSection, sectionFilterQuery, workspaceSortOrder } from 
 import { WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { hasStorageAccount } from '~/lib/browserStorage'
-import { appendPosition, mid } from '~/lib/lexorank'
+import { appendPosition, positionAtInsertIdx } from '~/lib/lexorank'
 import { laneClientId, nextLaneClientSeq } from '~/lib/sync/clientId'
 import { cleanName } from '~/lib/validate'
 import { filterWorkspaces, sortWorkspaces } from '~/lib/workspaceSort'
+import { compareSectionItems } from '~/stores/section.store'
 import { isWorkspaceSection } from './sectionUtils'
 import { removeWorkspaceFromMru } from './workspaceSwitcher'
 
@@ -54,10 +55,16 @@ export interface UseWorkspaceOperationsProps {
   isSyncConnected?: () => boolean
 }
 
-/** Where a lifecycle move lands: a section, and a lexorank inside it. */
+interface DropAnchor {
+  anchorWorkspaceId: string
+  afterAnchor: boolean
+}
+
+/** The local rank previews the move. The Hub resolves an anchor at commit. */
 interface MoveTarget {
   sectionId: string
-  position: string
+  position?: string
+  anchor?: DropAnchor | undefined
 }
 
 export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
@@ -100,83 +107,43 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   // Workspace grouping
   // ---------------------------------------------------------------------------
 
-  /**
-   * Build section groups for a given set of sections.
-   * Each group pairs a section with the workspaces it contains.
-   */
+  // A rank belongs to a workspace even when the CLI assigned no section.
+  // Only the archive boundary splits the manual order into separate lists.
+  const listItems = (sectionId: string) => {
+    if (store.getInProgressSection()?.id !== sectionId)
+      return store.getItemsForSection(sectionId)
+    const archived = store.getArchivedSection()?.id
+    return [
+      ...store.assignments().values(),
+    ].filter(item => item.sectionId !== archived).sort(compareSectionItems)
+  }
+
   const buildSectionGroups = (sections: Section[]): SectionGroup[] => {
-    const groups: SectionGroup[] = []
     const byId = new Map(props.workspaces().map(w => [w.id, w]))
-    // A workspace belongs in exactly ONE place in the sidebar. The item table
-    // can transiently carry two rows for the same workspace -- a CLI- or
-    // cross-worker-created workspace arrives via both the CRDT projection and
-    // the lifecycle event before they reconcile -- and rendering per item put
-    // two nodes with the SAME `workspace-item-<id>` test id on screen. That is
-    // a broken list for the user and a strict-mode violation for any spec that
-    // addresses the row by id (142 and 152 both died that way). First
-    // occurrence wins, so a workspace mid-move stays where it was instead of
-    // appearing twice.
-    const placed = new Set<string>()
-
-    const getWorkspacesForSection = (sectionId: string): Workspace[] => {
-      // Defense-in-depth tiebreaker on workspaceId: position is a
-      // lexorank string with NO uniqueness constraint (two items can
-      // legitimately share a position, e.g. each was dragged as the
-      // first into a different section and one of those sections was
-      // later deleted into this one). The backend SQL ORDER BY now
-      // tiebreaks on workspace_id, but Array.sort is stable only when
-      // the comparator returns 0 for genuinely-equal items — so on a
-      // tie we MUST keep the comparator's verdict deterministic
-      // ourselves rather than letting the upstream array order leak
-      // through. Without this, a future refactor that swaps the
-      // upstream source (e.g. a Map iteration) could reintroduce the
-      // shuffle.
-      const sectionItems = store.state.items
-        .filter(i => i.sectionId === sectionId)
-        .sort((a, b) => {
-          const cmp = a.position.localeCompare(b.position)
-          if (cmp !== 0)
-            return cmp
-          return a.workspaceId.localeCompare(b.workspaceId)
-        })
-      const out: Workspace[] = []
-      for (const item of sectionItems) {
-        if (placed.has(item.workspaceId))
-          continue
-        const ws = byId.get(item.workspaceId)
-        if (!ws)
-          continue
-        placed.add(item.workspaceId)
-        out.push(ws)
-      }
-      return out
-    }
-
-    const assignedIds = new Set(store.state.items.map(i => i.workspaceId))
-    const unassigned = props.workspaces().filter(w => !assignedIds.has(w.id))
-
+    const assigned = store.assignments()
+    const groups: SectionGroup[] = []
     for (const section of sections) {
-      if (isWorkspaceSection(section.sectionType)) {
-        const sectionWorkspaces = getWorkspacesForSection(section.id)
-        groups.push({
-          section,
-          workspaces: section.sectionType === SectionType.WORKSPACES_IN_PROGRESS
-            // No `!placed.has(...)` filter: `unassigned` is defined as the
-            // workspaces NOT in `assignedIds`, and `placed` only ever receives
-            // ids drawn from the same `store.state.items` that built it, so the
-            // two sets are disjoint by construction.
-            ? [
-                ...sectionWorkspaces,
-                ...unassigned,
-              ]
-            : sectionWorkspaces,
-        })
+      const type = section.sectionType
+      if (type === SectionType.WORKSPACES_CUSTOM)
+        continue
+      const workspaces: Workspace[] = []
+      if (isWorkspaceSection(type)) {
+        for (const item of listItems(section.id)) {
+          const workspace = byId.get(item.workspaceId)
+          if (workspace) {
+            workspaces.push(workspace)
+            byId.delete(workspace.id)
+          }
+        }
+        if (type === SectionType.WORKSPACES_IN_PROGRESS) {
+          for (const workspace of byId.values()) {
+            if (!assigned.has(workspace.id))
+              workspaces.push(workspace)
+          }
+        }
       }
-      else {
-        groups.push({ section, workspaces: [] })
-      }
+      groups.push({ section, workspaces })
     }
-
     return groups
   }
 
@@ -233,18 +200,17 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     // limit the hub enforces and never refuses, which is what the sibling
     // `renameTab` uses for exactly this reason.
     const title = cleanName(renameValue())
-    if (!id || !title) {
-      cancelRename()
+    // Consume the edit before blur can submit it again. The reply must
+    // leave any editor opened during the request alone.
+    cancelRename()
+    if (!id || !title)
       return
-    }
     // Archived between opening the input and committing it. `startRename`
     // refuses an archived workspace, but the row's grip stays draggable while
     // the input is open, so a user can drag the row onto Archived and the blur
     // then commits into a rename the hub answers with FailedPrecondition.
-    if (isWorkspaceArchived(id)) {
-      cancelRename()
+    if (isWorkspaceArchived(id))
       return
-    }
     const done = startWorkspaceLoading(id)
     try {
       await workspaceClient.renameWorkspace({
@@ -262,7 +228,6 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     finally {
       done()
     }
-    cancelRename()
   }
 
   /**
@@ -281,12 +246,12 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * caller can omit it. Call it BEFORE any local store write for the same
    * move: the state it reads must be the one the move starts from.
    */
-  const requestWorkspaceMove = (workspaceId: string, sectionId: string, position: string) => {
+  const requestWorkspaceMove = (workspaceId: string, target: MoveTarget) => {
     const clientSeq = nextLaneClientSeq('workspaces')
     const promise = workspaceClient.moveWorkspace({
       workspaceId,
-      sectionId,
-      position,
+      sectionId: target.sectionId,
+      ...(target.anchor ?? { position: target.position ?? '' }),
       expectedArchiveState: isWorkspaceArchived(workspaceId)
         ? WorkspaceArchiveState.ARCHIVED
         : WorkspaceArchiveState.ACTIVE,
@@ -300,7 +265,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   // the read replaced the items before the reply arrived.
   const moveInHub = async (
     workspaceId: string,
-    target: { sectionId: string, position?: string },
+    target: MoveTarget,
     action: 'archive' | 'unarchive' | 'move',
     refresh: 'always' | 'if-stale' | 'bulk',
   ) => {
@@ -309,7 +274,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     const done = startWorkspaceLoading(workspaceId)
     try {
       try {
-        await requestWorkspaceMove(workspaceId, target.sectionId, target.position ?? '').promise
+        await requestWorkspaceMove(workspaceId, target).promise
       }
       catch (err) {
         if (!current())
@@ -322,7 +287,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       if (!current())
         return
       if (fresh())
-        store.moveWorkspace(workspaceId, target.sectionId, target.position ?? appendPosition(store.getItemsForSection(target.sectionId)))
+        store.moveWorkspace(workspaceId, target.sectionId, target.position ?? appendPosition(listItems(target.sectionId)))
       if (refresh === 'always' || (refresh === 'if-stale' && !fresh()))
         await props.loadSections()
       if (current() && action === 'archive' && !store.state.loading && !store.state.error && isWorkspaceArchived(workspaceId))
@@ -368,7 +333,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * (`requestWorkspaceMove`), so the Hub refuses a move that would cross the
    * boundary unseen, and a refusal reloads the sections.
    */
-  const moveWorkspace = async (workspaceId: string, sectionId: string, dropPosition?: string) => {
+  const moveWorkspace = async (workspaceId: string, sectionId: string, dropPosition?: string, anchor?: DropAnchor) => {
     const destination = store.state.sections.find(section => section.id === sectionId)
     const destinationArchived = destination?.sectionType === SectionType.WORKSPACES_ARCHIVED
     // This code COMPARES the two sides, not the destination alone: a reorder
@@ -376,7 +341,11 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     // crossing would ask the user to confirm archiving a workspace that is
     // already archived.
     if (destinationArchived !== isWorkspaceArchived(workspaceId)) {
-      const target: MoveTarget = { sectionId, position: dropPosition ?? appendPosition(store.getItemsForSection(sectionId)) }
+      const target: MoveTarget = {
+        sectionId,
+        position: dropPosition ?? appendPosition(listItems(sectionId)),
+        anchor,
+      }
       if (destinationArchived)
         await archiveWorkspace(workspaceId, target)
       else
@@ -415,7 +384,8 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * set instead of N times. It is not exported: every caller outside this hook
    * goes through `deleteWorkspace` and gets the confirm.
    */
-  const performDelete = async (workspaceId: string, refresh = true): Promise<boolean> => {
+  const performDelete = async (workspaceId: string, mode: 'single' | 'empty-archive'): Promise<boolean> => {
+    const current = store.captureSectionAccount()
     const done = startWorkspaceLoading(workspaceId)
     try {
       // 1. Hub soft-deletes the workspace and answers with each hosting worker
@@ -429,9 +399,13 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       //    tabs -- so a projection-hidden tab was unreachable rather than late.
       const resp = await workspaceClient.deleteWorkspace({
         workspaceId,
+        requireArchived: mode === 'empty-archive',
         clientId: laneClientId('workspaces'),
         clientSeq: nextLaneClientSeq('workspaces'),
       })
+
+      if (!current())
+        return false
 
       // 2. Clean up resources on each worker via E2EE. Each worker gets exactly
       //    its own tabs; tab ids are unique per USER, not per worker, so a tab
@@ -439,20 +413,23 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       const cleanup = await Promise.allSettled(
         resp.workerTabs.map(wt => workerTab.cleanupWorkspace(wt.workerId, { tabs: wt.tabs })),
       )
+      if (!current())
+        return false
       if (cleanup.some(result => result.status === 'rejected'
         || result.value.pendingTabs.length > 0 || result.value.failedTabs.length > 0)) {
         showWarnToast('Workspace deleted. Worker cleanup is pending.')
       }
 
-      // A bulk caller passes `refresh: false` and runs `finishDelete` ONCE for
+      // Empty Archive runs `finishDelete` once for
       // all succeeded deletes. Both refresh calls are full-collection RPCs, so
       // a per-item refresh costs 2N round trips to fetch N-1 states nobody sees.
-      if (refresh)
+      if (mode === 'single')
         await finishDelete([workspaceId])
       return true
     }
     catch (err) {
-      showWarnToast('Failed to delete workspace', err)
+      if (current())
+        showWarnToast('Failed to delete workspace', err)
       return false
     }
     finally {
@@ -481,7 +458,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   }
 
   /**
-   * Move every archived workspace back to In progress.
+   * Move every archived workspace back to Workspaces.
    *
    * Move sequentially so the Hub appends the workspaces in archive order.
    * A peer can move a later item while the current request is in flight.
@@ -524,6 +501,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * partly emptied, with one warning toast per failed workspace.
    */
   const emptyArchive = async () => {
+    const current = store.captureSectionAccount()
     const workspaceIds = archivedWorkspaceIds()
     // Nothing to confirm and nothing to do. `archiveWorkspace` and
     // `unarchiveWorkspace` guard a missing SECTION; nothing guarded an empty
@@ -536,20 +514,16 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       if (!confirmed)
         return
     }
-    // The INTERSECTION of what the user confirmed with what is still archived.
-    // The confirm is an unbounded await, and any workspace lifecycle event
-    // reloads the sections under it -- so a workspace unarchived meanwhile is
-    // in the snapshot but must not be deleted. Deleting the fresh list instead
-    // would have the mirror fault: a workspace archived during the dialog was
-    // never part of the count the user agreed to.
-    const stillArchived = new Set(archivedWorkspaceIds())
-    const doomed = workspaceIds.filter(id => stillArchived.has(id))
+    // A peer can restore a workspace during confirmation or any earlier
+    // deletion. Check each confirmed workspace just before its own request.
     const deleted: string[] = []
-    for (const workspaceId of doomed) {
-      if (await performDelete(workspaceId, false))
+    for (const workspaceId of workspaceIds) {
+      if (!current())
+        return
+      if (isWorkspaceArchived(workspaceId) && await performDelete(workspaceId, 'empty-archive'))
         deleted.push(workspaceId)
     }
-    if (deleted.length > 0)
+    if (current() && deleted.length > 0)
       await finishDelete(deleted)
   }
 
@@ -559,7 +533,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       if (!confirmed)
         return
     }
-    await performDelete(workspaceId)
+    await performDelete(workspaceId, 'single')
   }
 
   const canAddToSection = (section: Section): boolean => {
@@ -570,36 +544,6 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   // ---------------------------------------------------------------------------
   // Workspace DnD helpers
   // ---------------------------------------------------------------------------
-
-  const computeDropPosition = (
-    wsId: string,
-    targetWsId: string,
-    targetSectionId: string,
-    direction: 'before' | 'after',
-  ): string => {
-    const items = store.getItemsForSection(targetSectionId)
-      .filter(i => i.workspaceId !== wsId)
-    const targetIdx = items.findIndex(i => i.workspaceId === targetWsId)
-    if (targetIdx < 0) {
-      return appendPosition(items)
-    }
-    if (direction === 'after') {
-      // findIndex proved targetIdx valid and the ternary bounds targetIdx + 1;
-      // the '' defaults are the type-level guard alone.
-      const prevPos = items[targetIdx]?.position ?? ''
-      const nextPos = targetIdx + 1 < items.length
-        ? items[targetIdx + 1]?.position ?? ''
-        : ''
-      return mid(prevPos, nextPos)
-    }
-    // findIndex proved targetIdx valid and the ternary bounds targetIdx - 1;
-    // the '' defaults are the type-level guard alone.
-    const prevPos = targetIdx > 0
-      ? items[targetIdx - 1]?.position ?? ''
-      : ''
-    const nextPos = items[targetIdx]?.position ?? ''
-    return mid(prevPos, nextPos)
-  }
 
   const handleWorkspaceDragEnd = ({ draggable, droppable }: { draggable: any, droppable?: any }) => {
     if (!draggable || !droppable || draggable.id === droppable.id)
@@ -616,61 +560,56 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
 
     let targetSectionId: string
     let position: string
+    let anchor: DropAnchor | undefined
 
     if (dropId.startsWith('ws-')) {
       const targetWsId = dropId.slice(3)
       targetSectionId = droppable.data?.sectionId as string
 
-      if (fromSectionId === targetSectionId) {
-        // A same-section reorder has no meaning while the view order differs
-        // from the model order, which is what a non-manual sort or a live
-        // filter produces. The rows stay sortable so a CROSS-section drop can
-        // still resolve a row target; only this case is suppressed.
-        if (!canReorderWithinSection(targetSectionId))
-          return
-        const items = store.getItemsForSection(targetSectionId)
-        const dragIdx = items.findIndex(i => i.workspaceId === wsId)
-        const dropIdx = items.findIndex(i => i.workspaceId === targetWsId)
-        const direction = dragIdx >= 0 && dragIdx < dropIdx
-          ? 'after'
-          : 'before'
-        position = computeDropPosition(wsId, targetWsId, targetSectionId, direction)
-      }
-      else {
-        position = computeDropPosition(wsId, targetWsId, targetSectionId, 'before')
-      }
+      const sameList = fromSectionId === targetSectionId
+      if (sameList && !canReorderWithinSection(targetSectionId))
+        return
+      const items = listItems(targetSectionId)
+      const targetIndex = items.findIndex(item => item.workspaceId === targetWsId)
+      // A workspace may arrive before its placement in the sync stream.
+      if (targetIndex < 0)
+        return
+      const sourceIndex = items.findIndex(item => item.workspaceId === wsId)
+      const afterAnchor = sameList && sourceIndex >= 0 && sourceIndex < targetIndex
+      anchor = { anchorWorkspaceId: targetWsId, afterAnchor }
+      // Removing a preceding source shifts the anchor one slot left.
+      position = positionAtInsertIdx(items.filter(item => item.workspaceId !== wsId), targetIndex)
     }
     else if (dropId.startsWith('section-')) {
       targetSectionId = dropId.slice(8)
       if (fromSectionId === targetSectionId)
         return
-      const items = store.getItemsForSection(targetSectionId)
-      position = appendPosition(items)
+      position = appendPosition(listItems(targetSectionId))
     }
     else {
       return
     }
 
-    // A drop that CROSSES the archive boundary -- in either direction -- is a
-    // lifecycle change, and `moveWorkspace` owns what that means: the archive
-    // confirmation on the way in, and the refresh in both directions. The drop
-    // POSITION goes with it, so the workspace lands exactly where the user
-    // dropped it; a same-side drop keeps the optimistic path below.
-    const resolvedTargetSection = store.state.sections.find(s => s.id === targetSectionId)
-    const targetArchived = resolvedTargetSection?.sectionType === SectionType.WORKSPACES_ARCHIVED
-    if (targetArchived !== isWorkspaceArchived(wsId)) {
-      void moveWorkspace(wsId, targetSectionId, position)
+    // An archive or restore needs the same confirmation and refresh as
+    // the menu action. Keep the anchor through the entire operation.
+    if ((targetSectionId === store.getArchivedSection()?.id) !== isWorkspaceArchived(wsId)) {
+      void moveWorkspace(wsId, targetSectionId, position, anchor)
       return
     }
 
-    // The request reads the archive state BEFORE the optimistic store write
-    // below moves the workspace, so it states the side the drag started from.
+    // A visual reorder preserves the source's CLI membership. The Hub
+    // checks the archive state before writing the authoritative rank.
     const current = store.captureSectionAccount()
-    const { clientSeq, promise: request } = requestWorkspaceMove(wsId, targetSectionId, position)
-    props.onPendingWorkspaceMove?.(clientSeq, wsId, targetSectionId, position)
-    store.moveWorkspace(wsId, targetSectionId, position)
+    const { clientSeq, promise: request } = requestWorkspaceMove(wsId, { sectionId: targetSectionId, position, anchor })
+    const membership = store.getSectionForWorkspace(wsId) ?? ''
+    props.onPendingWorkspaceMove?.(clientSeq, wsId, membership, position)
+    store.moveWorkspace(wsId, membership, position)
     const done = startWorkspaceLoading(wsId)
     request
+      .then(() => {
+        if (current() && !props.isSyncConnected?.())
+          void props.loadSections()
+      })
       .catch((err) => {
         props.onDropPendingWorkspaceMove?.(clientSeq)
         if (!current())
@@ -751,7 +690,6 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     onRenameInput: (v: string) => setRenameValue(v),
 
     // DnD
-    computeDropPosition,
     handleWorkspaceDragEnd,
   }
 }

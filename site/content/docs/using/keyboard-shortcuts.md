@@ -55,7 +55,8 @@ Press [[cmd:app.refreshNewTab]] on the New Tab view to refresh Workers, the sele
 | Switch to Tab 1–9 | `⌘1`–`⌘9` or `⌥1`–`⌥9` | `Ctrl+1`–`Ctrl+9` or `Alt+1`–`Alt+9` | Selects the Nth visible tab in the focused tile. |
 | Previous Tab | `⌘[` or `⌘PageUp` | `Ctrl+[` or `Ctrl+PageUp` | Wraps through tabs in the focused tile. |
 | Next Tab | `⌘]` or `⌘PageDown` | `Ctrl+]` or `Ctrl+PageDown` | Wraps through tabs in the focused tile. |
-| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Cycles through tabs in the **Needs attention** section across workspaces, starting with waiting prompts. |
+| Locate Active Tab | Unassigned | Unassigned | Reveals the active tab in the sidebar. Assign a shortcut in Preferences. |
+| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Cycles through tabs in the **Needs attention** queue across workspaces, starting with waiting prompts. |
 
 Without an active workspace, Agent, Terminal, and Browser shortcuts switch the welcome **New tab** launcher's mode; launching a tab creates a workspace automatically. Inside an open draft, `⌘Enter` / `Ctrl+Enter` submits the active mode (Agent, Terminal, or Browser), and `⌥⌘Enter` / `Ctrl+Alt+Enter` launches an Agent or Terminal tab in the background while keeping the draft open (**Keep draft**). Tab numbers and previous or next navigation include local drafts in displayed order.
 ### Layout & view

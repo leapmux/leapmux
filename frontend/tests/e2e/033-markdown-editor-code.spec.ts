@@ -139,6 +139,17 @@ test.describe('code block field', () => {
     const bubble = userBubbles(page).first()
     const sent = bubble.locator('pre')
     await expect(sent).toBeVisible()
+    const copy = sent.locator('.copy-code-button')
+    await sent.hover()
+    await expect(copy).toHaveCSS('opacity', '1')
+    await copy.hover()
+    const surface = await copy.evaluate((el) => {
+      const style = getComputedStyle(el)
+      return { background: style.backgroundColor, tint: style.backgroundImage }
+    })
+    expect(colorAlpha(surface.background)).toBeGreaterThan(0)
+    expect(colorAlpha(surface.background)).toBeLessThan(1)
+    expect(surface.tint).toContain('linear-gradient')
     await expect
       .poll(() => blockBackground(sent), { message: 'a sent code block wears the same field as the composer\'s' })
       .toBe(composed)

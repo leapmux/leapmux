@@ -1,6 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { controlReset } from '~/styles/shared.css'
-import { floatingToolbarButtonSize, floatingToolbarClearance } from '~/styles/tokens'
+import { floatingToolbarButtonSize, floatingToolbarClearance, iconButtonHover } from '~/styles/tokens'
 
 export const viewport = style({
   position: 'relative',
@@ -94,9 +94,7 @@ const toolbarControlBase = style([
       '&:last-child': {
         borderRadius: '0 var(--radius-small) var(--radius-small) 0',
       },
-      '&:hover': {
-        color: 'var(--foreground)',
-      },
+      '&:hover:not(:disabled)': iconButtonHover,
       '&:focus-visible': {
         outline: '2px solid var(--ring, var(--foreground))',
         outlineOffset: '-2px',

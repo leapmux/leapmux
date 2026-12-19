@@ -20,7 +20,7 @@ func (s *workspaceSectionItemStore) Set(ctx context.Context, p store.SetWorkspac
 	return s.conn.queryError(s.conn.q.SetWorkspaceSectionItem(ctx, gendb.SetWorkspaceSectionItemParams{
 		UserID:      p.UserID.String(),
 		WorkspaceID: p.WorkspaceID,
-		SectionID:   p.SectionID,
+		SectionID:   stringToNull(p.SectionID),
 		Position:    p.Position,
 	}))
 }
@@ -42,7 +42,7 @@ func (s *workspaceSectionItemStore) Get(ctx context.Context, p store.GetWorkspac
 	return &store.WorkspaceSectionItem{
 		UserID:      item.UserID,
 		WorkspaceID: item.WorkspaceID,
-		SectionID:   item.SectionID,
+		SectionID:   item.SectionID.String,
 		Position:    item.Position,
 	}, nil
 }
@@ -63,7 +63,7 @@ func (s *workspaceSectionItemStore) ListByUser(ctx context.Context, userID useri
 		result[i] = store.WorkspaceSectionItem{
 			UserID:      item.UserID,
 			WorkspaceID: item.WorkspaceID,
-			SectionID:   item.SectionID,
+			SectionID:   item.SectionID.String,
 			Position:    item.Position,
 		}
 	}
@@ -87,11 +87,11 @@ func (s *workspaceSectionItemStore) Delete(ctx context.Context, p store.DeleteWo
 }
 
 func (s *workspaceSectionItemStore) DeleteBySection(ctx context.Context, sectionID string) error {
-	return s.conn.queryError(s.conn.q.DeleteWorkspaceSectionItemsBySection(ctx, sectionID))
+	return s.conn.queryError(s.conn.q.DeleteWorkspaceSectionItemsBySection(ctx, stringToNull(sectionID)))
 }
 
 func (s *workspaceSectionItemStore) HasItemsBySection(ctx context.Context, sectionID string) (bool, error) {
-	ok, err := s.conn.q.HasWorkspaceSectionItemsBySection(ctx, sectionID)
+	ok, err := s.conn.q.HasWorkspaceSectionItemsBySection(ctx, stringToNull(sectionID))
 	return ok, s.conn.queryError(err)
 }
 

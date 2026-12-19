@@ -197,9 +197,6 @@ func createWorkspaceInSection(ctx context.Context, tx store.Store, p store.Works
 	}); err != nil {
 		return wrappedConnectError(connect.CodeInternal, fmt.Errorf("create workspace root node: %w", err))
 	}
-	if p.SectionID == "" {
-		return nil
-	}
 	items, err := tx.WorkspaceSectionItems().ListByUser(ctx, p.OwnerUserID)
 	if err != nil {
 		return wrappedConnectError(connect.CodeInternal, err)
@@ -280,10 +277,7 @@ func (s *WorkspaceService) CreateWorkspace(
 	if err != nil {
 		return nil, err
 	}
-	domains := syncbus.DomainWorkspaces | syncbus.DomainLayout | syncbus.DomainLayoutJournal
-	if p.SectionID != "" {
-		domains |= syncbus.DomainSections
-	}
+	domains := syncbus.DomainWorkspaces | syncbus.DomainLayout | syncbus.DomainLayoutJournal | syncbus.DomainSections
 	publishSync(s.broadcaster, user.ID, syncbus.Notification{
 		Rev:     rev,
 		Domains: domains,
@@ -481,18 +475,29 @@ func (s *WorkspaceService) MoveWorkspace(
 				return err
 			}
 		}
+		sectionID := destination.ID
 		position := req.GetPosition()
-		if position == "" {
+		if req.GetAnchorWorkspaceId() != "" {
+			if position != "" || req.GetAnchorWorkspaceId() == workspaceID {
+				return connect.Errorf(connect.CodeInvalidArgument, "a relative move requires a different workspace and no explicit position")
+			}
+			sectionID, position, err = placeBesideWorkspace(ctx, tx, user.ID, req, destinationArchived, archiveChanged)
+			if err != nil {
+				return err
+			}
+		} else if req.GetAfterAnchor() {
+			return connect.Errorf(connect.CodeInvalidArgument, "after_anchor requires an anchor workspace")
+		} else if position == "" {
 			items, err := tx.WorkspaceSectionItems().ListByUser(ctx, user.ID)
 			if err != nil {
 				return fmt.Errorf("list workspace section items: %w", err)
 			}
-			position = defaultMovePosition(items, workspaceID, destination.ID)
+			position = defaultMovePosition(items, workspaceID, sectionID)
 		}
 		if err := tx.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID:      user.ID,
 			WorkspaceID: workspaceID,
-			SectionID:   destination.ID,
+			SectionID:   sectionID,
 			Position:    position,
 		}); err != nil {
 			return fmt.Errorf("move workspace: %w", err)
@@ -550,7 +555,11 @@ func defaultMovePosition(items []store.WorkspaceSectionItem, workspaceID, destin
 			return item.Position
 		}
 	}
-	return appendPositionAfter(lastPositionInSection(items, destinationID), workspaceID)
+	last := ""
+	if len(items) > 0 {
+		last = items[len(items)-1].Position
+	}
+	return appendPositionAfter(last, workspaceID)
 }
 
 func distinctLayoutWorkerIDs(tabs []store.LayoutTab) []string {
@@ -609,6 +618,17 @@ func (s *WorkspaceService) DeleteWorkspace(
 		}
 		if !auth.IsOwner(ws, user.ID) {
 			return connect.Errorf(connect.CodePermissionDenied, "only workspace owner can modify workspace state")
+		}
+		if req.GetRequireArchived() {
+			archived, err := tx.WorkspaceSectionItems().IsInArchivedSection(ctx, store.IsWorkspaceInArchivedSectionParams{
+				UserID: user.ID, WorkspaceID: workspaceID,
+			})
+			if err != nil {
+				return wrappedConnectError(connect.CodeInternal, fmt.Errorf("check archive membership: %w", err))
+			}
+			if !archived {
+				return connect.Errorf(connect.CodeFailedPrecondition, "the workspace is no longer archived")
+			}
 		}
 		revokedViewers, err = tx.ArtifactViewerLifetimes().RevokeWorkspace(ctx, user.ID, workspaceID)
 		if err != nil {
@@ -714,6 +734,13 @@ func appendPositionAfter(last, workspaceID string) string {
 		h /= uint32(len(alphabet))
 	}
 	suffix[len(suffix)-1] = alphabet[1+uint32(suffix[len(suffix)-1]-'a')%uint32(len(alphabet)-1)]
+	// Advance the first available letter and discard the previous suffix.
+	// Copying the whole rank here adds seven bytes to every successive row.
+	for i := range len(last) {
+		if last[i] >= 'a' && last[i] < 'z' {
+			return last[:i] + string(last[i]+1) + string(suffix[:])
+		}
+	}
 	return lexorank.After(last) + string(suffix[:])
 }
 

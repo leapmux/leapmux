@@ -39,6 +39,7 @@ const MAX_REPO_ROWS = 8
 
 export interface WorkspaceSectionMenuProps {
   section: Section
+  triggerRef?: (el: HTMLElement) => void
   /** Whether a workspace may be created into this section. */
   canCreate: boolean
   /** Every tab of every workspace this section holds. */
@@ -50,7 +51,8 @@ export interface WorkspaceSectionMenuProps {
   isWorkerOnline?: (workerId: string) => boolean
   /** Whether the active workspace is one of this section's. */
   hasActiveWorkspace: () => boolean
-  onRevealActiveWorkspace: () => void
+  hasActiveTab: boolean
+  onLocate: () => void
   onCollapseAll: () => void
   onExpandAll: () => void
   /** Show or hide this section's filter box, expanding the section to show it. */
@@ -65,24 +67,15 @@ export interface WorkspaceSectionMenuProps {
    * which cannot be undone -- while the user could see one row of fifty.
    */
   hasArchivedWorkspaces: () => boolean
-  /** Archived only: move every archived workspace back to In progress. */
+  /** Archived only: move every archived workspace back to Workspaces. */
   onUnarchiveAll: () => void
   /** Archived only: delete every archived workspace, after one confirm. */
   onEmptyArchive: () => void
-  onNewSection: () => void
-  onRenameSection: () => void
-  onDeleteSection: () => void
 }
 
 /**
  * The section header's menu, replacing the `+` that only opened the New
  * workspace dialog.
- *
- * Three things it fixes. `SectionService`'s create, rename and delete were
- * implemented and tested server-side with no UI at all. The dialog re-asked
- * which worker and which directory for a repository the section already works
- * on. And Archived had no header action whatsoever, so its bulk operations had
- * nowhere to live.
  *
  * The trigger is `moreHorizontalTrigger`, NOT `rowContextMenuTrigger`: the
  * latter adds the `menuTrigger` class, whose `opacity: 0` reveal depends on
@@ -93,10 +86,6 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
   const [menuOpen, setMenuOpen] = createSignal(false)
 
   const isArchived = () => props.section.sectionType === SectionType.WORKSPACES_ARCHIVED
-  // The hub refuses a rename or a delete of a built-in section, so the two
-  // items are hidden rather than shown and refused. That refusal is the real
-  // enforcement; this is the second layer over it.
-  const isCustom = () => props.section.sectionType === SectionType.WORKSPACES_CUSTOM
 
   /**
    * The repositories this section works on.
@@ -136,13 +125,9 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
   /**
    * Whether this section shows any row.
    *
-   * A memo, because three items read it and `DropdownMenu` renders its children
-   * eagerly -- so this would otherwise run the row projection three times per
-   * tick in every section's menu, open or closed. `menuOpen()` deliberately
-   * does NOT restrict it: `disabled` describes the action, not the menu, and a
-   * check on the menu state would disable the second item the moment a click on
-   * the first closed the popover. The projection itself is memoized per section
-   * upstream, so one read costs a map lookup.
+   * Collapse All and Expand All share one mapping from the memoized rows
+   * to IDs. Keep it live while the menu closes so the selected action
+   * still sees the rows that the user saw.
    *
    * It answers about the VISIBLE rows, which is what Collapse all and Expand
    * all act on. The archive operations below ask a different question, because
@@ -161,22 +146,24 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
       // `title` is a GETTER. The section name is live now, and reading it
       // eagerly would rebuild the options object -- and with it the trigger
       // element -- on every rename, taking any open popover with it.
-      trigger={moreHorizontalTrigger({
+      trigger={trigger => moreHorizontalTrigger({
         'data-testid': `sidebar-section-menu-${sectionTypeTestId(props.section.sectionType)}`,
         get 'title'() { return `${props.section.name} actions` },
+      })({
+        get 'aria-expanded'() { return trigger['aria-expanded'] },
+        'onPointerDown': trigger.onPointerDown,
+        'onClick': trigger.onClick,
+        'ref': (el) => {
+          trigger.ref(el)
+          props.triggerRef?.(el)
+        },
       })}
     >
       <Show when={props.canCreate}>
         <button
           type="button"
           role="menuitem"
-          // Kept on the ITEM, and still only on In progress. `DropdownMenu`
-          // renders children eagerly into the DOM, so an unconditional test id
-          // would put one node per workspace section in the document and every
-          // Playwright lookup would fail strict mode.
-          data-testid={props.section.sectionType === SectionType.WORKSPACES_IN_PROGRESS
-            ? 'sidebar-new-workspace'
-            : undefined}
+          data-testid="sidebar-new-workspace"
           onClick={() => props.onNewWorkspace({ kind: 'directory' })}
         >
           <DropdownMenuItemContent
@@ -222,7 +209,7 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
           the section BODY, and this menu opens while the section is collapsed
           -- where a hidden input cannot take focus and the checkbox would
           report itself checked for a control nobody can see. The section def
-          expands first, the same rule "Reveal active workspace" follows. */}
+          expands first, the same rule "Locate" follows. */}
       <DropdownMenuCheckableItem
         kind="checkbox"
         label="Filter Workspaces"
@@ -289,8 +276,8 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
         Expand All
       </button>
       <Show when={props.hasActiveWorkspace()}>
-        <button type="button" role="menuitem" onClick={() => props.onRevealActiveWorkspace()}>
-          Reveal Active Workspace
+        <button type="button" role="menuitem" onClick={() => props.onLocate()}>
+          {props.hasActiveTab ? 'Locate Active Tab' : 'Locate Active Workspace'}
         </button>
       </Show>
 
@@ -304,19 +291,6 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
         </button>
         <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => props.onEmptyArchive()}>
           Empty Archive…
-        </button>
-      </Show>
-
-      <hr />
-      <button type="button" role="menuitem" data-testid="sidebar-new-section" onClick={() => props.onNewSection()}>
-        New Section…
-      </button>
-      <Show when={isCustom()}>
-        <button type="button" role="menuitem" onClick={() => props.onRenameSection()}>
-          Rename Section…
-        </button>
-        <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => props.onDeleteSection()}>
-          Delete Section…
         </button>
       </Show>
     </DropdownMenu>

@@ -1,26 +1,59 @@
-import { setWorkspacesExpanded } from './expandedWorkspaces'
+import { onCleanup } from 'solid-js'
+
+// Older DOM typings omit container. Browsers that support it keep the
+// surrounding drawer and document still when revealing a sidebar row.
+const scrollOptions = { block: 'nearest', inline: 'nearest', container: 'nearest' } as const
 
 /**
- * Bring one workspace row into view, with its tab tree open.
- *
- * A DOM read, deliberately: the row lives inside a scroll container the sidebar
- * owns, several components below whoever asks for the reveal, and threading a
- * ref up through the section list to serve one menu item would put a second
- * handle on every row.
- *
- * ONE node, so `querySelector` rather than a loop over every match. `AppShell`
- * mounts the desktop layer or the mobile one, never both; each layer builds
- * each sidebar once; a section lives on one sidebar; and a workspace lands in
- * one section. A row that is present but not on screen belongs to a sidebar
- * collapsed to its rail, which is `display: none` -- `scrollIntoView` there
- * does nothing, and there is no second copy to try instead.
- *
- * The caller expands the SECTION first when it is collapsed; a row inside a
- * collapsed section has no box to scroll to.
+ * Run inside a Solid effect. A new request cancels the previous one, even
+ * when both point at the same row. Wait for expanding ancestors, since a
+ * collapsed grid still gives its children nonzero rectangles.
  */
-export function revealWorkspaceRow(workspaceId: string): void {
-  setWorkspacesExpanded([workspaceId], true)
-  document
-    .querySelector(`[data-testid="workspace-item-${CSS.escape(workspaceId)}"]`)
-    ?.scrollIntoView({ block: 'nearest' })
+export function revealWorkspaceRow(
+  resolve: () => HTMLElement | null | undefined,
+  focus: boolean,
+  handled?: () => void,
+) {
+  let cancelled = false
+  const frame = requestAnimationFrame(async () => {
+    let row = resolve()
+    if (!row) {
+      handled?.()
+      return
+    }
+    const transitions: Promise<Animation>[] = []
+    for (let el = row.parentElement; el; el = el.parentElement) {
+      for (const animation of el.getAnimations?.() ?? []) {
+        if ('transitionProperty' in animation && (animation.transitionProperty === 'grid-template-rows' || animation.transitionProperty === 'flex-basis'))
+          transitions.push(animation.finished)
+      }
+    }
+    if (transitions.length)
+      await Promise.allSettled(transitions)
+    if (cancelled)
+      return
+    row = resolve()
+    if (row?.isConnected && row.getClientRects().length) {
+      cueRow(row)
+      row.scrollIntoView(scrollOptions)
+      if (focus)
+        (row.querySelector<HTMLElement>('[data-drag-row-body]') ?? row).focus({ preventScroll: true })
+    }
+    handled?.()
+  })
+  onCleanup(() => {
+    cancelled = true
+    cancelAnimationFrame(frame)
+  })
+}
+
+const cues = new WeakMap<HTMLElement, number>()
+
+function cueRow(row: HTMLElement) {
+  window.clearTimeout(cues.get(row))
+  row.dataset.located = 'true'
+  cues.set(row, window.setTimeout(() => {
+    delete row.dataset.located
+    cues.delete(row)
+  }, 1400))
 }

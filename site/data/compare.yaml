@@ -50,7 +50,7 @@ rows:
     cmux: "Workspace, in workspace groups"
     t3-code: "Project and thread"
     paseo: "Project and workspace"
-    leapmux: "**Workspace** (left sidebar, grouped under **In progress** and **Archived**)"
+    leapmux: "**Workspace** (left sidebar, grouped under **Workspaces** and **Archived**)"
   - concept: "Split panes & windows"
     tmux: "Windows + split panes"
     orca: "Agent panes / tabs"

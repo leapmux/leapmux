@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { callHub, createWorkspaceViaAPI, deleteWorkspaceViaAPI, listWorkersViaAPI, listWorkspacesViaAPI, openAgentViaAPI } from './helpers/api'
+import { boxCenter } from './helpers/drag'
 import { withExtraClients } from './helpers/multiClient'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { retryUntilPass } from './helpers/retryUntilPass'
@@ -166,18 +167,18 @@ processTest('retains a last-known checkout while offline and resolves its new br
     await clickBranchMenuItem(page, branchGroupRow(page), 'Pin Checkout')
     await expect(branchGroupRow(page).getByLabel('Pinned')).toBeVisible()
     const row = workspaceRow(page, workspaceId)
-    const dots = row.getByTestId('workspace-row-menu-trigger').locator('svg circle')
-    const lastDot = await dots.evaluateAll(circles => Math.max(...circles.map(dot => dot.getBoundingClientRect().right)))
-    const expectAligned = async (text: string) => {
-      const hint = row.getByText(text, { exact: true })
-      await expect(hint).toHaveCSS('opacity', '1')
-      const right = await hint.evaluate(el => el.getBoundingClientRect().right)
-      expect(Math.abs(right - lastDot), `${text} ends at ${right}, last dot at ${lastDot}`).toBeLessThanOrEqual(1)
-    }
-    await expectAligned('(1)')
+    const menu = row.getByTestId('workspace-row-menu-trigger')
+    const count = row.getByText('(1)', { exact: true })
+    await expect(count).toHaveCSS('opacity', '1')
+    expect((await boxCenter(count)).x).toBeCloseTo((await boxCenter(menu)).x)
     await tabById(page, agentIds[0]!).getByTestId('tab-close').click()
     await expect(page.getByTestId('tab')).toHaveCount(0)
-    await expectAligned('No tabs')
+    const hint = row.getByText('No tabs', { exact: true })
+    await expect(hint).toHaveCSS('opacity', '1')
+    const dots = menu.locator('svg circle')
+    const lastDot = await dots.evaluateAll(circles => Math.max(...circles.map(dot => dot.getBoundingClientRect().right)))
+    const right = await hint.evaluate(el => el.getBoundingClientRect().right)
+    expect(Math.abs(right - lastDot)).toBeLessThanOrEqual(1)
     await testInfo.attach('workspace-no-tabs', { body: await row.screenshot(), contentType: 'image/png' })
     await expect(branchGroupRow(page)).toContainText('main')
     await stopWorker(server)

@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
-import { iconSize, sidebarActionRight, sidebarRowInsetRight } from '~/styles/tokens'
+import { iconSize, sidebarActionRight, sidebarRowInsetRight, sidebarRowSurface } from '~/styles/tokens'
 
 export const node = style({
   'position': 'relative',
@@ -21,28 +21,24 @@ export const node = style({
   'cursor': 'pointer',
   'fontSize': 'var(--text-chrome)',
   'letterSpacing': 'var(--tracking-chrome)',
-  'color': 'var(--foreground)',
+  'color': 'var(--sidebar-text)',
   'userSelect': 'none',
   'whiteSpace': 'nowrap',
   '@media': {
     '(hover: hover)': {
       selectors: {
-        '&:hover': {
-          backgroundColor: 'var(--card)',
-        },
+        '&:hover': sidebarRowSurface('var(--sidebar-hover)'),
       },
     },
   },
 })
 
 export const nodeSelected = style({
-  'backgroundColor': 'var(--secondary)',
+  ...sidebarRowSurface('var(--sidebar-selected)'),
   '@media': {
     '(hover: hover)': {
       selectors: {
-        '&:hover': {
-          backgroundColor: 'var(--muted)',
-        },
+        '&:hover': sidebarRowSurface('var(--sidebar-selected-hover)'),
       },
     },
   },
@@ -50,7 +46,7 @@ export const nodeSelected = style({
 
 export const chevron = style({
   'flexShrink': 0,
-  'color': 'var(--muted-foreground)',
+  'color': 'var(--sidebar-meta)',
   'transition': 'transform 150ms cubic-bezier(0.4, 0, 0.2, 1)',
   '@media': {
     '(prefers-reduced-motion: reduce)': {

@@ -48,12 +48,20 @@ import {
  */
 export const NO_BRANCH_LABEL = '(no branch)'
 
+export function checkoutBranchText(branchName: string | null) {
+  return ` · ${branchName?.trim() || NO_BRANCH_LABEL}`
+}
+
+export function checkoutQualifierText(qualifier: string) {
+  return ` (${qualifier})`
+}
+
 /**
  * Shared `<shortRepo> · <branch>` formatting for checkout Places, cross-context
  * child pills, and Needs Attention subtitles.
  */
 export function formatCheckoutLabel(shortRepo: string, branchName: string | null): string {
-  return `${shortRepo} · ${branchName?.trim() || NO_BRANCH_LABEL}`
+  return shortRepo + checkoutBranchText(branchName)
 }
 
 /**
@@ -250,6 +258,7 @@ export interface CheckoutPlace extends CheckoutDescriptor {
   /** Stable key: `checkoutPlaceKey(workerId, gitToplevel)`. */
   key: string
   shortRepo: string
+  qualifier?: string
   nodes: TabNode[]
 }
 
@@ -903,8 +912,9 @@ export function buildTree(
         suffixes.push(resolveWorkerDisplayName(c.workerId, workerInfoFn))
       if (toplevelSuffix)
         suffixes.push(toplevelSuffix)
-      const displayLabel = suffixes.length > 0
-        ? `${baseDisplay} (${suffixes.join(', ')})`
+      const qualifier = suffixes.join(', ')
+      const displayLabel = qualifier
+        ? baseDisplay + checkoutQualifierText(qualifier)
         : baseDisplay
       return {
         kind: 'checkout',
@@ -912,6 +922,9 @@ export function buildTree(
         repoKey: c.repoKey,
         repoLabel: c.repoLabel,
         shortRepo,
+        ...(qualifier
+          ? { qualifier }
+          : {}),
         branchName: c.branchName,
         displayLabel,
         workerId: c.workerId,

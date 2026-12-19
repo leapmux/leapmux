@@ -58,6 +58,10 @@ test.describe('Workspace Chat', () => {
     await expect(agentTab).not.toContainText('Should Not Save')
     // Require the original title as a separate positive check.
     await expect(agentTab).toContainText('Agent')
+    await agentTab.dblclick()
+    await editInput.fill('Second rename')
+    await editInput.press('Enter')
+    await expect(agentTab).toContainText('Second rename')
   })
 
   test('should show dropdown menu when clicking the more button', async ({ page, authenticatedWorkspace }) => {

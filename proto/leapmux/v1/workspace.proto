@@ -25,7 +25,7 @@ service WorkspaceService {
   rpc RenameWorkspace(RenameWorkspaceRequest) returns (RenameWorkspaceResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
-  // MoveWorkspace puts a workspace in a section at a position. The section's
+  // MoveWorkspace reorders a workspace or changes its section. The section's
   // type decides the archive state: the Archived section archives the
   // workspace, any other workspace section makes it active. A move that crosses
   // the archive boundary nudges each worker that hosts one of its tabs, and a
@@ -199,8 +199,8 @@ message RenameWorkspaceResponse {}
 message MoveWorkspaceRequest {
   string workspace_id = 1;
   string section_id = 2; // Required.
-  // Lexorank inside section_id. Empty keeps the current rank when the
-  // workspace already sits in section_id, and appends at the end otherwise.
+  // Shared workspace rank for an explicit section move. An empty rank
+  // keeps the position in the same section and appends on a section change.
   string position = 3;
   // Required: ACTIVE or ARCHIVED. The archive state that the caller holds for
   // the workspace. The Hub refuses the move with FailedPrecondition when the
@@ -208,6 +208,11 @@ message MoveWorkspaceRequest {
   WorkspaceArchiveState expected_archive_state = 4;
   string client_id = 5;
   uint64 client_seq = 6;
+  // Sidebar drop. The Hub places the workspace relative to this live row
+  // instead of accepting a position. Within the active list a drop keeps
+  // the source's section membership, including an absent assignment.
+  string anchor_workspace_id = 7;
+  bool after_anchor = 8;
 }
 
 message MoveWorkspaceResponse {
@@ -218,6 +223,8 @@ message DeleteWorkspaceRequest {
   string workspace_id = 1;
   string client_id = 2;
   uint64 client_seq = 3;
+  // Empty Archive must skip workspaces restored before deletion commits.
+  bool require_archived = 4;
 }
 
 message DeleteWorkspaceResponse {

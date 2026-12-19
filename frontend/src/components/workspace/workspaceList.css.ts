@@ -1,77 +1,14 @@
 import { globalStyle, style } from '@vanilla-extract/css'
-import { node } from '~/components/tree/sharedTree.css'
+import { childrenWrapper, node } from '~/components/tree/sharedTree.css'
 import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
-import { clippedText, overlineProperties } from '~/styles/shared.css'
-import { iconSize } from '~/styles/tokens'
+import { clippedText } from '~/styles/shared.css'
+import { iconSize, sidebarRowSurface } from '~/styles/tokens'
+import { childDisclosure, disclosureSlot, leafNode, placeRow } from './workspaceTabTree.css'
 
 export const list = style({
   display: 'flex',
   flexDirection: 'column',
   padding: 'var(--space-1) 0',
-})
-
-export const sectionHeader = style({
-  'display': 'flex',
-  'alignItems': 'center',
-  'gap': 'var(--space-1)',
-  'marginInline': 'var(--overlay-inset)',
-  'padding': 'var(--space-1) var(--space-2)',
-  'borderRadius': 'var(--radius-pill)',
-  'cursor': 'pointer',
-  'userSelect': 'none',
-  '@media': {
-    '(hover: hover)': {
-      ':hover': {
-        backgroundColor: 'var(--card)',
-      },
-    },
-  },
-})
-
-export const sectionChevron = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: '16px',
-  height: '16px',
-  flexShrink: 0,
-  color: 'var(--faint-foreground)',
-  transition: 'transform 0.15s',
-})
-
-export const sectionChevronOpen = style([
-  sectionChevron,
-  {
-    transform: 'rotate(90deg)',
-  },
-])
-
-export const sectionName = style([
-  clippedText,
-  {
-    flex: 1,
-    ...overlineProperties,
-  },
-])
-
-export const sectionActions = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  position: 'relative',
-  width: '20px',
-  flexShrink: 0,
-})
-
-export const sectionCount = style({
-  fontSize: 'var(--text-8)',
-  color: 'var(--faint-foreground)',
-  transition: 'opacity var(--transition)',
-  selectors: {
-    [`${sectionHeader}:hover &.canToggle`]: {
-      opacity: 0,
-    },
-  },
 })
 
 /**
@@ -104,18 +41,31 @@ export const item = style([
 ])
 
 export const itemActive = style({
-  'backgroundColor': 'var(--secondary)',
+  backgroundColor: 'var(--card)',
+})
+
+export const currentCheck = style({ flexShrink: 0, color: 'var(--sidebar-text)' })
+
+// The workspace and its tree are adjacent siblings. The tree marks a tab
+// current only when every disclosure on its path is open.
+const hasCurrentTab = `:has(+ ${childrenWrapper} ${leafNode}[data-active="true"])`
+globalStyle(`${itemActive}${hasCurrentTab} ${currentCheck}`, { display: 'none' })
+
+const selectedWorkspace = `${itemActive}:not(${hasCurrentTab}):not([data-located])`
+globalStyle(selectedWorkspace, sidebarRowSurface('var(--sidebar-selected)'))
+globalStyle(`${selectedWorkspace}:hover`, {
   '@media': {
-    '(hover: hover)': {
-      ':hover': {
-        backgroundColor: 'var(--muted)',
-      },
-    },
+    '(hover: hover)': sidebarRowSurface('var(--sidebar-selected-hover)'),
   },
 })
 
-// Wraps the workspace title, shared-badge, and diff-stats-badge together so
-// a single tooltip can cover the pair. flex: 0 1 auto keeps the wrapper
+globalStyle(`${item}, ${placeRow}, ${leafNode}`, {
+  '@media': {
+    '(pointer: coarse)': { minHeight: '36px' },
+  },
+})
+
+// One tooltip covers the title and its Git stats. flex: 0 1 auto keeps the wrapper
 // sized to its content (shrinking with ellipsis when the row is narrow)
 // so the tooltip centers over the visible label, not trailing empty space.
 export const itemLabel = style({
@@ -133,13 +83,18 @@ export const itemLabel = style({
   overflow: 'hidden',
 })
 
+globalStyle(`${itemLabel}:focus-visible`, {
+  outline: '2px solid var(--sidebar-focus)',
+  outlineOffset: '-2px',
+})
+
 export const itemTitle = style([
   clippedText,
   {
     fontSize: 'var(--text-chrome)',
     letterSpacing: 'var(--tracking-chrome)',
-    fontWeight: 'var(--font-normal)',
-    color: 'var(--foreground)',
+    fontWeight: 'var(--font-semibold)',
+    color: 'var(--sidebar-text)',
   },
 ])
 
@@ -171,6 +126,8 @@ export const itemDropTarget = style({
 /** Suppress sidebarActions hover when the item is a drop target. */
 globalStyle(`${item}${itemDropTarget}:hover > ${sidebarActions}`, {
   backgroundColor: 'transparent',
+  WebkitBackdropFilter: 'none',
+  backdropFilter: 'none',
   pointerEvents: 'none',
 })
 
@@ -234,19 +191,22 @@ export const dragOverlay = style([
   },
 ])
 
-export const disclosureSpace = style({ width: 14, flexShrink: 0 })
-export const disclosure = style([
-  disclosureSpace,
-  {
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 0,
-    border: 0,
-    background: 'transparent',
-    minHeight: 0,
-  },
+// The workspace title starts 2px before a checkout icon. Keep the glyph
+// centers aligned even though the workspace gives the title those 2px.
+export const disclosureSpace = style([
+  disclosureSlot,
+  { marginLeft: 'calc(-1 * var(--space-1) - 2px)' },
 ])
+export const disclosure = style([
+  childDisclosure,
+  disclosureSpace,
+  { paddingLeft: 'var(--space-1)' },
+])
+globalStyle(`${itemActive} > ${disclosure} svg`, {
+  color: 'var(--sidebar-icon)',
+  strokeWidth: 3,
+})
+
 export const trailingMeta = style({
   display: 'inline-flex',
   alignItems: 'center',
@@ -256,16 +216,21 @@ export const trailingMeta = style({
 })
 
 export const itemHint = style({
-  color: 'var(--muted-foreground)',
+  color: 'var(--sidebar-meta)',
   fontSize: 'var(--text-8)',
   whiteSpace: 'nowrap',
   flexShrink: 0,
   transition: 'opacity var(--transition)',
 })
 
-// The three dots, including their strokes, span 18 of the icon's 24 units.
-// Align the text with the last dot inside the centered button.
-globalStyle(`${trailingMeta} > ${itemHint}:last-child`, {
+// The menu replaces the count on hover. Wider counts grow toward the title.
+globalStyle(`${trailingMeta} > ${itemHint}[data-tab-count]:last-child`, {
+  minWidth: iconSize.container.md,
+  textAlign: 'center',
+})
+
+// Align Empty and No tabs with the last dot. The dots span 18 of 24 icon units.
+globalStyle(`${trailingMeta} > ${itemHint}:not([data-tab-count]):last-child`, {
   marginRight: `calc((${iconSize.container.md} - ${iconSize.sm}px * 18 / 24) / 2)`,
 })
 
@@ -287,4 +252,11 @@ export const retryPinButton = style({
   minHeight: '22px',
   lineHeight: 1.3,
   flexShrink: 0,
+})
+
+// A static cue also works with reduced motion. The current check survives it.
+globalStyle(`${item}[data-located="true"], ${leafNode}[data-located="true"]`, {
+  ...sidebarRowSurface('color-mix(in srgb, var(--primary) 16%, var(--card))'),
+  boxShadow: 'inset 0 0 0 1.5px var(--primary)',
+  scrollMarginBlock: 'var(--space-2)',
 })

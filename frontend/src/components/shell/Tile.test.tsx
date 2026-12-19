@@ -51,6 +51,20 @@ function renderTile(opts: RenderOpts = {}) {
 }
 
 describe('tile', () => {
+  it('uses measured geometry before the first strip reveal', () => {
+    const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(285)
+    const height = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(100)
+    try {
+      renderTile()
+      expect(screen.getByTestId('tile')).toHaveAttribute('data-tile-size', 'compact')
+      expect(screen.getByTestId('tile')).toHaveAttribute('data-tile-height', 'short')
+    }
+    finally {
+      width.mockRestore()
+      height.mockRestore()
+    }
+  })
+
   it('renders the tab bar and children', () => {
     renderTile()
     expect(screen.getByTestId('tab-bar')).toBeInTheDocument()

@@ -25,6 +25,7 @@ import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { motion } from '~/styles/tokens'
 import { deferred, flush } from '~/test-support/async'
 import { setupHost } from '~/test-support/devtools'
+import { createManualFrames } from '~/test-support/manualFrames'
 import { pointerEvent } from '~/test-support/pointer'
 
 // Mock solid-dnd to avoid DragDropProvider context requirement. The sortable
@@ -849,6 +850,64 @@ describe('tabBar row identity', () => {
     const stillThere = document.querySelector('input.tabEditInput') as HTMLInputElement
     expect(stillThere, 'the rename input must survive a sibling row updating').toBe(input)
     expect(stillThere.value, 'and keep what the user typed').toBe('half-typed name')
+  })
+
+  it('saves the first rename after an Escape cancellation', () => {
+    const tab = makeTab(TabType.AGENT, 'a1', 'Alpha')
+    const onRename = vi.fn()
+    render(() => (
+      <PreferencesProvider>
+        <TabBar {...defaultProps} tabs={[tab]} activeTabKey={tabKey(tab)} onRename={onRename} />
+      </PreferencesProvider>
+    ))
+    fireEvent.dblClick(screen.getByTestId('tab'))
+    fireEvent.keyDown(screen.getByTestId('tab-rename-input'), { key: 'Escape' })
+    expect(onRename).not.toHaveBeenCalled()
+    fireEvent.dblClick(screen.getByTestId('tab'))
+    const input = screen.getByTestId('tab-rename-input')
+    fireEvent.input(input, {
+      target: { value: 'Beta' },
+    })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onRename).toHaveBeenCalledExactlyOnceWith(tab, 'Beta')
+  })
+
+  it('reveals simultaneous selections in two strips before the next frame', () => {
+    const drafts = createDraftTabStore()
+    const launcher = { drafts } as Launcher
+    const tab = makeTab(TabType.AGENT, 'a', 'Alpha')
+    const other = makeTab(TabType.AGENT, 'b', 'Beta')
+    render(() => (
+      <PreferencesProvider>
+        <TabBar {...defaultProps} tileId="one" tabs={[tab]} activeTabKey={tabKey(tab)} launcher={launcher} />
+        <TabBar {...defaultProps} tileId="two" tabs={[other]} activeTabKey={tabKey(other)} launcher={launcher} />
+      </PreferencesProvider>
+    ))
+    const strips = screen.getAllByTestId('tab-list')
+    for (const strip of strips) {
+      Object.defineProperty(strip, 'clientWidth', { value: 200 })
+      strip.getBoundingClientRect = () => new DOMRect(0, 0, 200, 24)
+      within(strip).getByTestId('tab').getBoundingClientRect = () => new DOMRect(300, 0, 100, 24)
+    }
+    const frames = createManualFrames()
+    vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+    try {
+      drafts.selectReal('one', tabKey(tab))
+      drafts.selectReal('two', tabKey(other))
+      frames.runFrames()
+      expect(strips.map(strip => strip.scrollLeft)).toEqual([250, 250])
+      // A moved tab must not cause its old strip to scroll to the replacement.
+      strips[0]!.scrollLeft = 0
+      drafts.selectReal('one', tabKey(tab))
+      drafts.selectReal('one', tabKey(other))
+      frames.runFrames()
+      expect(strips[0]!.scrollLeft).toBe(0)
+      expect(drafts.stripReveal('one')).toBeUndefined()
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('ignores a browser dblclick whose preceding click landed on a different tab', () => {

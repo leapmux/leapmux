@@ -32,7 +32,13 @@ describe('RelativeTime', () => {
     expect(bad.container.textContent?.trim()).toBe('')
   })
 
-  it.each(['', 'bad date'])('renders only the fallback for invalid input "%s"', (timestamp) => {
+  it.each([
+    '',
+    'bad date',
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.MAX_VALUE,
+  ])('renders only the fallback for invalid input "%s"', (timestamp) => {
     const { container } = render(() => <RelativeTime timestamp={timestamp} steadyWidth suffix=" ago" fallback="—" />)
     expect(container.textContent).toBe('—')
     expect(container.children).toHaveLength(0)
@@ -68,12 +74,12 @@ describe('RelativeTime', () => {
    * The refresh runs on ONE shared interval rather than one per instance, so
    * this pins that every mounted instance still updates from it.
    */
-  it('refreshes every mounted instance from the shared tick', () => {
+  it('refreshes ISO and millisecond timestamps from the same tick', () => {
     // Hoisted, NOT inlined into the JSX: Solid compiles a call expression in a
     // prop into a getter, so `timestamp={iso(10)}` would re-read Date.now() on
     // every tick and the elapsed time would never appear to move.
     const tenSecondsAgo = iso(10)
-    const twentySecondsAgo = iso(20)
+    const twentySecondsAgo = Date.now() - 20_000
     const { container } = render(() => (
       <>
         <RelativeTime timestamp={tenSecondsAgo} />

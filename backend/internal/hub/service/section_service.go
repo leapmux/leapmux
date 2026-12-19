@@ -286,7 +286,7 @@ func (s *SectionService) DeleteSection(
 	// The whole move-then-delete sequence runs in one transaction: the
 	// previous code looped N `Set` calls and then a `Delete` outside
 	// any transaction, so a mid-loop failure (ctx cancel, DB blip)
-	// left items split between the doomed section and "In progress"
+	// left items split between the doomed section and "Workspaces"
 	// with the row itself still around. The single bulk UPDATE this
 	// loop replaced was implicitly atomic at SQL level; rebuilding
 	// atomicity at the application boundary restores the same
@@ -299,7 +299,7 @@ func (s *SectionService) DeleteSection(
 		if err != nil {
 			return err
 		}
-		// Find the "In progress" section to move orphaned workspaces there.
+		// Find the "Workspaces" section to move orphaned workspaces there.
 		sections, err := tx.WorkspaceSections().ListByUserID(ctx, user.ID)
 		if err != nil {
 			return err
@@ -310,7 +310,7 @@ func (s *SectionService) DeleteSection(
 			return fmt.Errorf("in_progress section not found")
 		}
 
-		// Move items from the deleted section into "In progress",
+		// Move items from the deleted section into "Workspaces",
 		// reassigning positions so the relocated items APPEND past
 		// the existing in_progress items. A blind bulk UPDATE
 		// preserving each item's old position would collide with
@@ -489,19 +489,8 @@ func findSectionOfType(sections []store.WorkspaceSection, sectionType leapmuxv1.
 	return ""
 }
 
-// lastPositionInSection returns the greatest lexorank currently held in
-// sectionID, or "" when the section is empty. Pair it with lexorank.After to
-// append past everything already there.
-//
-// It depends on the ORDER its argument arrives in:
-// WorkspaceSectionItems().ListByUser orders by (ws.position, wsi.position,
-// wsi.workspace_id), so one section's rows are contiguous and the last one this
-// loop sees holds the greatest position within it. A caller that sorts the
-// slice differently must not use this function.
-//
-// Two callers share it -- DeleteSection's relocation and the archive move --
-// because both append into a built-in section, and a second hand-written scan
-// is where the two would drift.
+// lastPositionInSection returns the last rank in a section. ListByUser
+// orders by shared workspace rank, so the section's rows can interleave.
 func lastPositionInSection(items []store.WorkspaceSectionItem, sectionID string) string {
 	last := ""
 	for _, item := range items {

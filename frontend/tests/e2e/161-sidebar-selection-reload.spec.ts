@@ -9,29 +9,8 @@ import { readEntry } from './helpers/storage'
 import { openTerminalViaUI, sidebarLeaves, tiles, waitForActiveTabContext, waitForWorkspaceReady, workspaceRow } from './helpers/ui'
 
 /**
- * The sidebar tab tree and the tab bar read DIFFERENT pointers -- the tree asks
- * `activeKeyForWorkspace`, the bar asks `activeKeyForTile` -- so a reload is the
- * one moment they can disagree, and nothing exercised it.
- *
- * They used to disagree. `activeKeyForWorkspace` heals on read by synthesising
- * `mruHead` when nothing is chosen, and `mru` was never persisted, so every tab
- * came back scoring zero and the healed answer was always the FIRST tab.
- * `useTabPersistence` then had no ordering guarantee against
- * `restoreTabSelection`: on the ticks where the writer ran first it persisted
- * that synthesised first-tab answer over the real stored key, and the restore
- * read back its own clobbered value. The per-tile key was never synthesised, so
- * the bar stayed correct while the tree jumped to the first tab.
- *
- * That is now fixed at the root: `mru` is persisted to IndexedDB
- * (`KEY_TAB_MRU`, seeded eagerly by `createTabMetadataStore`), so the healed
- * head after a reload is the genuinely most-recent tab. `useTabPersistence`
- * also requires `isBootstrapped`, `hasProjectedTree`, and `isSettled` so it
- * cannot overwrite saved keys before restoration completes. This spec stays
- * as the end-to-end guard: both the bar and the tree must land on the tab the
- * user actually activated, not the first one.
- *
- * Only a real reload reproduces it -- the unit tests in
- * `useTabPersistence.test.ts` pin the window itself, this pins the symptom.
+ * Reload must restore the focused tile and its displayed tab. Compare
+ * the sidebar with the tab the user actually activated before reload.
  */
 
 const TAB_COUNT = 3
@@ -42,14 +21,7 @@ function tabs(page: Page): Locator {
 }
 
 /**
- * The sidebar tab-tree row the tree reports as active, scoped to THIS
- * workspace's subtree.
- *
- * `sidebarLeaves` carries the scoping this needs and a bare
- * `[data-testid="tab-tree-leaf"]` locator does not: the app mounts the sidebar
- * twice, and every EXPANDED workspace publishes its own `data-active` row, so
- * an app-wide locator can resolve to two nodes and fail on a strict-mode
- * violation that has nothing to do with the selection under test.
+ * Scope the current tab to the visible sidebar copy of this workspace.
  */
 function activeSidebarRow(page: Page, workspaceId: string): Locator {
   return sidebarLeaves(page, workspaceId).and(page.locator('[data-active="true"]'))
@@ -92,8 +64,7 @@ test.describe('sidebar selection across a reload', () => {
     await expect(tabs(page).nth(1)).toHaveAttribute('aria-selected', 'true')
     await expect(tabs(page).nth(1)).toHaveAttribute('data-tab-id', activeTabId!)
 
-    // The tree reads the per-workspace pointer, which is what the writer used
-    // to overwrite with the first tab.
+    // The sidebar must follow the restored tile selection.
     await expect(activeSidebarRow(page, wsId)).toHaveCount(1)
     await expect(activeSidebarRow(page, wsId)).toHaveAttribute('data-tab-id', activeTabId!)
   })

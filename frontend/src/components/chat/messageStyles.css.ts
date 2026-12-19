@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { codeTypography, codeWrap } from '~/styles/codeBlock'
 import { clippedText } from '~/styles/shared.css'
+import { floatingActionSurface } from '~/styles/tokens'
 import { CHAT_PAD_LEFT_VAR, CHAT_PAD_RIGHT_VAR, CHAT_RAIL_WIDTH_VAR } from './chatChromeVars'
 import { BAND_BORDER_PX } from './chatRowGeometry'
 import { codeSurface } from './syntaxTokenColors.css'
@@ -524,9 +525,7 @@ globalStyle(`${messageRow}:has(> .${metaMessage}) > .${toolHeaderActions}, ${mes
   position: 'absolute',
   right: railOverhang,
   marginLeft: 0,
-  // The surface the actions must occlude: the panel background on a meta row or a
-  // notification row, the band's gray on a band row (bandRow sets --row-surface).
-  background: 'var(--row-surface, var(--background))',
+  ...floatingActionSurface('var(--row-surface, var(--background))'),
   borderRadius: 'var(--radius-small)',
   paddingLeft: 'var(--space-1)',
 })

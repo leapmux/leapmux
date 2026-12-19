@@ -1,6 +1,12 @@
 import type { Section, SectionItem, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
+import { createMemo } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
+import { cmpStr } from '~/lib/sync/id'
+
+export function compareSectionItems(a: SectionItem, b: SectionItem) {
+  return cmpStr(a.position, b.position) || cmpStr(a.workspaceId, b.workspaceId)
+}
 
 interface SectionStoreState {
   sections: Section[]
@@ -26,11 +32,23 @@ export function createSectionStore() {
     loaded: false,
   })
 
+  // Sharing this index keeps an attention refresh from scanning the entire
+  // item list once per workspace. The first assignment owns the visible row.
+  const assignments = createMemo<ReadonlyMap<string, SectionItem>>(() => {
+    const byWorkspace = new Map<string, SectionItem>()
+    for (const item of state.items) {
+      if (!byWorkspace.has(item.workspaceId))
+        byWorkspace.set(item.workspaceId, item)
+    }
+    return byWorkspace
+  })
+
   let account = 0
   let itemsRevision = 0
 
   return {
     state,
+    assignments,
 
     captureSectionAccount() {
       const captured = account
@@ -77,19 +95,6 @@ export function createSectionStore() {
       setState('error', error)
     },
 
-    addSection(section: Section) {
-      setState('sections', prev => [...prev, section])
-    },
-
-    removeSection(id: string) {
-      setState('sections', prev => prev.filter(s => s.id !== id))
-      setState('items', prev => prev.filter(i => i.sectionId !== id))
-    },
-
-    updateSection(id: string, updates: Partial<Section>) {
-      setState('sections', s => s.id === id, updates)
-    },
-
     moveWorkspace(workspaceId: string, sectionId: string, position: string) {
       const existing = state.items.find(i => i.workspaceId === workspaceId)
       if (existing) {
@@ -110,10 +115,10 @@ export function createSectionStore() {
 
     /** Get the section ID for a workspace. */
     getSectionForWorkspace(workspaceId: string): string | undefined {
-      return state.items.find(i => i.workspaceId === workspaceId)?.sectionId
+      return assignments().get(workspaceId)?.sectionId
     },
 
-    /** Get the "In progress" section. */
+    /** Get the Workspaces section. */
     getInProgressSection(): Section | undefined {
       return state.sections.find(s => s.sectionType === SectionType.WORKSPACES_IN_PROGRESS)
     },
@@ -127,7 +132,7 @@ export function createSectionStore() {
     getSectionsForSidebar(sidebar: Sidebar): Section[] {
       return state.sections
         .filter(s => s.sidebar === sidebar)
-        .sort((a, b) => a.position.localeCompare(b.position))
+        .sort((a, b) => cmpStr(a.position, b.position))
     },
 
     /**
@@ -143,14 +148,11 @@ export function createSectionStore() {
      * SQL fix already addresses on the server.
      */
     getItemsForSection(sectionId: string): SectionItem[] {
-      return state.items
+      return [
+        ...assignments().values(),
+      ]
         .filter(i => i.sectionId === sectionId)
-        .sort((a, b) => {
-          const cmp = a.position.localeCompare(b.position)
-          if (cmp !== 0)
-            return cmp
-          return a.workspaceId.localeCompare(b.workspaceId)
-        })
+        .sort(compareSectionItems)
     },
   }
 }

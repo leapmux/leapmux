@@ -5,12 +5,13 @@ import type { FilesSectionProps } from '~/components/tree/FilesSection'
 import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
+import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { buildSectionDef, SECTION_DEFAULT_SIZES } from './buildSectionDef'
 
 const captured = vi.hoisted(() => ({
@@ -82,7 +83,6 @@ function context(over: Partial<SectionDefContext> = {}): SectionDefContext {
     showBackgroundTasks: true,
     activeBackgroundTasks: [],
     activeBackgroundTasksFailed: false,
-    showNeedsAttention: false,
     attentionItems: [],
     showArtifacts: true,
   }
@@ -108,8 +108,6 @@ describe('section default sizes', () => {
       .toBe(SECTION_DEFAULT_SIZES[SectionType.TODOS])
     expect(buildSectionDef(sectionOf(SectionType.BACKGROUND_TASKS, 'Background tasks'), context()).defaultSize)
       .toBe(SECTION_DEFAULT_SIZES[SectionType.BACKGROUND_TASKS])
-    expect(buildSectionDef(sectionOf(SectionType.NEEDS_ATTENTION, 'Needs attention'), context()).defaultSize)
-      .toBe(SECTION_DEFAULT_SIZES[SectionType.NEEDS_ATTENTION])
   })
 
   it('uses the requested 0.40:0.25:0.15:0.20 right-sidebar ratio', () => {
@@ -134,7 +132,7 @@ describe('section default sizes', () => {
     expect(container.textContent).toBe('')
   })
 
-  it('builds Needs attention with reactive visibility, count badges, and Clear done header action', async () => {
+  it('keeps the bell, rail count and locate action reactive in Workspaces', async () => {
     const makeAttention = (id: string, dismissable: boolean): AttentionItem => ({
       key: `${TabType.AGENT}:${id}`,
       tab: {
@@ -164,36 +162,53 @@ describe('section default sizes', () => {
     const [items, setItems] = createSignal<AttentionItem[]>([
       makeAttention('a1', false),
     ])
-    const onClearDismissableAttention = vi.fn()
+    const section = sectionOf(SectionType.WORKSPACES_IN_PROGRESS, 'Workspaces')
+    const locate = vi.fn()
     const ctx = context({
-      get showNeedsAttention() { return items().length > 0 },
+      sectionStore: {
+        state: {
+          sections: [section],
+        },
+      } as unknown as SectionDefContext['sectionStore'],
+      getWorkspacesForGroup: () => [
+        create(WorkspaceSchema, { id: 'ws-1' }),
+      ],
+      view: {
+        forWorkspace: () => [
+          {
+            ...makeAttention('other', false).tab,
+            hasNotification: true,
+          },
+        ],
+      } as unknown as SectionDefContext['view'],
+      activeWorkspaceId: 'ws-1',
+      displayedTabKey: '1:a1',
+      tabItemOps: { onLocateTab: locate },
+      wsOps: {
+        isWorkspaceArchived: () => false,
+        canAddToSection: () => true,
+        archivedWorkspaceIds: () => [],
+      } as unknown as SectionDefContext['wsOps'],
       get attentionItems() { return items() },
-      onClearDismissableAttention,
     })
-    const def = buildSectionDef(sectionOf(SectionType.NEEDS_ATTENTION, 'Needs attention'), ctx)
-
-    expect(def.visible).toBe(true)
-    expect(def.testId).toBe('section-header-needs_attention')
-
+    const def = buildSectionDef(section, ctx)
     const rail = render(() => def.railBadge?.())
-    expect(rail.container.textContent).toBe('1')
-
     const actions = render(() => def.headerActions?.())
-    expect(actions.queryByTestId('needs-attention-clear-done')).toBeNull()
-
-    // Adding a dismissable item toggles Clear done reactively without remounting headerActions.
+    const folded = render(() => def.foldedBadge?.())
+    expect(rail.container.querySelector('[data-testid="sidebar-tab-notification"]')).toBeInTheDocument()
+    expect(folded.container.querySelector('[data-testid="sidebar-tab-notification"]')).toBeInTheDocument()
+    expect(rail.container.textContent).toBe('1')
+    await fireEvent.click(actions.getByTestId('workspace-locate'))
+    expect(locate).toHaveBeenCalledOnce()
     setItems([
       makeAttention('a1', false),
       makeAttention('a2', true),
     ])
     expect(rail.container.textContent).toBe('2')
-    const clearBtn = screen.getByTestId('needs-attention-clear-done')
-    await fireEvent.click(clearBtn)
-    expect(onClearDismissableAttention).toHaveBeenCalledTimes(1)
-
+    expect(actions.getByTestId('needs-attention-toggle')).toHaveTextContent('2')
     setItems([])
     expect(rail.container.textContent).toBe('')
-    expect(actions.queryByTestId('needs-attention-clear-done')).toBeNull()
+    expect(actions.queryByTestId('needs-attention-toggle')).toBeNull()
   })
 })
 

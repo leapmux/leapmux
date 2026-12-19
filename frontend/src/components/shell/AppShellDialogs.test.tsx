@@ -20,7 +20,6 @@ import { GitMode } from '~/hooks/useGitModeState'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { createSectionStore } from '~/stores/section.store'
 import { makeInspectResp } from '~/test-support/gitBranchFixtures'
 /// <reference types="vitest/globals" />
 import { testKeyPinHex } from '~/test-support/keyPins'
@@ -120,8 +119,6 @@ function makeDialogs(): AppShellDialogStates {
     confirmArchiveWs: createDialogState(),
     confirmEmptyArchive: createDialogState(),
     confirmLink: createDialogState(),
-    sectionName: createDialogState(),
-    confirmDeleteSection: createDialogState(),
     lastTabConfirm: createUpdatableDialogState(),
     busyTabConfirm: createDialogState(),
     keyPinConfirm: createDialogState(),
@@ -200,7 +197,6 @@ function renderDialogs(
       cancel: vi.fn(),
       refresh: vi.fn(),
     },
-    sectionStore: createSectionStore(),
     creation,
     dialogs,
     onBranchChanged,
@@ -694,19 +690,13 @@ describe('launcher publication', () => {
   })
 })
 
-/**
- * The two confirms whose COPY lives only here: one prompt for the whole
- * archive, and one that states where a deleted section's workspaces go.
- */
-describe('AppShellDialogs section and bulk confirms', () => {
+describe('AppShellDialogs bulk confirms', () => {
   function renderConfirms() {
     const dialogs = makeDialogs()
     const props = {
       dialogs,
       activeWorkspace: () => null,
       isActiveWorkspaceMutatable: () => true,
-      loadSections: async () => {},
-      sectionStore: createSectionStore(),
     }
     render(() => <AppShellDialogs {...(props as unknown as ComponentProps<typeof AppShellDialogs>)} />)
     return dialogs
@@ -749,14 +739,6 @@ describe('AppShellDialogs section and bulk confirms', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm?' }))
     expect(second).toHaveBeenCalledWith(true)
   })
-
-  it('states where a deleted section\'s workspaces go, which is what the hub does', async () => {
-    const dialogs = renderConfirms()
-    dialogs.confirmDeleteSection.open({ sectionId: 'sec-1', sectionName: 'Reviews' })
-
-    expect(await screen.findByText(/Delete "Reviews"\? Its workspaces move to In progress\./))
-      .toBeInTheDocument()
-  })
 })
 describe('AppShellDialogs close tree and child dialogs', () => {
   it('renders RemoveStaleTabDialog for lost-worker-recovery and CloseTabTreeDialog for close', async () => {
@@ -773,8 +755,6 @@ describe('AppShellDialogs close tree and child dialogs', () => {
       activeWorkspace: () => ({ id: 'ws1' }),
       isWorkspaceMutatable: () => true,
       tabOps: { closeTree } as unknown as ReturnType<typeof useTabOperations>,
-      sectionStore: createSectionStore(),
-      loadSections: async () => {},
     }
     render(() => <AppShellDialogs {...(props as unknown as ComponentProps<typeof AppShellDialogs>)} />)
 

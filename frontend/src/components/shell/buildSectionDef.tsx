@@ -12,12 +12,12 @@ import type { ArtifactsSectionHandle } from '~/components/artifacts/ArtifactsSec
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
-import CheckCheck from 'lucide-solid/icons/check-check'
+import Bell from 'lucide-solid/icons/bell'
 import LocateFixed from 'lucide-solid/icons/locate-fixed'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
 import Plus from 'lucide-solid/icons/plus'
 import Terminal from 'lucide-solid/icons/terminal'
-import { Show } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { ArtifactsSection } from '~/components/artifacts/ArtifactsSection'
 import { BackgroundTaskPanel } from '~/components/backgroundtasks/BackgroundTaskPanel'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
@@ -28,7 +28,7 @@ import { FilesSection, FilesSectionHeaderActions } from '~/components/tree/Files
 import { WorkerSectionContent } from '~/components/workers/WorkerSectionContent'
 import { setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces'
 import { NeedsAttentionSection } from '~/components/workspace/NeedsAttentionSection'
-import { revealWorkspaceRow } from '~/components/workspace/revealWorkspaceRow'
+import { bell } from '~/components/workspace/needsAttentionSection.css'
 import { emptySection as emptySectionStyle } from '~/components/workspace/workspaceList.css'
 import { isSectionFilterShown, toggleSectionFilter } from '~/components/workspace/workspaceListState'
 import { WorkspaceSectionContent } from '~/components/workspace/WorkspaceSectionContent'
@@ -40,6 +40,7 @@ import { isLocalWorker } from '~/lib/workerLocality'
 import { todoProgress } from '~/models/todo'
 import { countActiveBackgroundTasks } from '~/stores/chatBackgroundTasks'
 import { focusedRepoKeyFromTab, gitStatusProbePath } from '~/stores/repoGit'
+import { tabKey } from '~/stores/tab.helpers'
 import * as csStyles from './CollapsibleSidebar.css'
 import { getSectionIcon, isWorkspaceSection, sectionTypeTestId } from './sectionUtils'
 import { WorkspaceSectionMenu } from './WorkspaceSectionMenu'
@@ -58,7 +59,6 @@ export const SECTION_DEFAULT_SIZES: Partial<Record<SectionType, number>> = {
   [SectionType.TODOS]: 0.15,
   [SectionType.BACKGROUND_TASKS]: 0.2,
   [SectionType.WORKERS]: 0.15,
-  [SectionType.NEEDS_ATTENTION]: 0.25,
 }
 
 /**
@@ -84,6 +84,11 @@ export interface SectionDefContext
   setArtifactsSectionHandle: (handle: ArtifactsSectionHandle | undefined) => void
   artifactsCount?: Accessor<number> | undefined
   setArtifactsCount?: ((count: number) => void) | undefined
+}
+
+function createQueueVisibility() {
+  const [visible, setVisible] = createSignal(true)
+  return { visible, setVisible }
 }
 
 /**
@@ -123,8 +128,8 @@ export function buildSectionDef(
    *
    * Header actions render while a section is COLLAPSED, and a collapsed body is
    * `visibility: hidden` inside a zero-height row -- so anything that reveals a
-   * node inside it scrolls a box with no height and the user sees nothing. Any
-   * header action that points INTO its own section goes through this.
+   * node inside it scrolls a box with no height. Workspace location also
+   * opens the owning sidebar when invoked from outside the section.
    */
   const revealing = (action: () => void) => () => {
     ctx.expandSection?.(sectionId)
@@ -132,20 +137,36 @@ export function buildSectionDef(
   }
 
   if (isWorkspaceSection(sectionType)) {
-    // The workspaces this section holds, for every item that acts on the whole
-    // section: the repository list, Collapse/Expand all, and Reveal.
+    // The repository list and bulk view actions follow the visible rows.
     const workspaceIds = () => ctx.getWorkspacesForGroup(sectionId).map(w => w.id)
     const sectionTabs = () => workspaceIds().flatMap(id => ctx.view?.forWorkspace(id) ?? [])
-    // `folded` is constant true: both slots RENDER only while their own
-    // container is folded, so the dot's own guard is already satisfied and only
-    // the tab walk is left to do.
-    const activityBadge = () => <RolledUpNotificationDot folded={() => true} tabs={sectionTabs} />
+    const archived = sectionType === SectionType.WORKSPACES_ARCHIVED
+    // Membership must not depend on a filter that can hide the destination.
+    const ownsActive = () => Boolean(ctx.activeWorkspaceId && ctx.wsOps.isWorkspaceArchived(ctx.activeWorkspaceId) === archived)
+    const locate = () => ctx.tabItemOps?.onLocateTab?.()
+    const count = () => archived ? 0 : ctx.attentionItems.length
+    const activityBadge = () => (
+      <RolledUpNotificationDot
+        folded={() => true}
+        tabs={() => {
+          if (!count())
+            return sectionTabs()
+          const queued = new Set(ctx.attentionItems.map(item => item.key))
+          return sectionTabs().filter(tab => !queued.has(tabKey(tab)))
+        }}
+      />
+    )
+    // Only the mounted definition needs a signal. Its header and body
+    // survive subsequent rebuilds of the section list.
+    let visibility: ReturnType<typeof createQueueVisibility> | undefined
+    const queue = () => visibility ??= createQueueVisibility()
+    let menuTrigger: HTMLElement | undefined
     return {
       id: sectionId,
       title: section.name,
       railIcon: getSectionIcon(section),
       railTitle: section.name,
-      defaultOpen: sectionType !== SectionType.WORKSPACES_ARCHIVED,
+      defaultOpen: !archived,
       collapsible: true,
       draggable: true,
       // The last two fold levels of the unseen-activity marker. A workspace row
@@ -154,95 +175,131 @@ export function buildSectionDef(
       // Without them the marker is missing in the two states that hide the
       // most, which are the states it exists for.
       foldedBadge: activityBadge,
-      railBadge: activityBadge,
-      // A MENU, not the `+` it replaces. Archived gains a header action it
-      // never had: `canAddToSection` refuses it (a workspace created there
-      // would be born read-only), so the old `+` was absent and the bulk
-      // archive operations and the section CRUD had nowhere to live.
-      headerActions: () => (
-        <WorkspaceSectionMenu
-          section={liveSection()}
-          canCreate={ctx.wsOps.canAddToSection(section)}
-          getTabs={sectionTabs}
-          getWorkspaceIds={workspaceIds}
-          repoGitStore={ctx.gitStatusStore}
-          workerInfoFn={ctx.workerInfoFn}
-          isWorkerOnline={workerId => isWorkerKnownOnline(ctx.workers, workerId)}
-          hasActiveWorkspace={() => {
-            const active = ctx.activeWorkspaceId
-            return active !== null && workspaceIds().includes(active)
-          }}
-          onRevealActiveWorkspace={revealing(() => {
-            const active = ctx.activeWorkspaceId
-            if (active)
-              revealWorkspaceRow(active)
-          })}
-          // Only SHOWING the box expands the section; hiding it must not.
-          onToggleFilter={() => {
-            if (!isSectionFilterShown(sectionId))
-              ctx.expandSection?.(sectionId)
-            toggleSectionFilter(sectionId)
-          }}
-          onCollapseAll={() => setWorkspacesExpanded(workspaceIds(), false)}
-          onExpandAll={() => setWorkspacesExpanded(workspaceIds(), true)}
-          onNewWorkspace={startPoint => ctx.onNewWorkspace(sectionId, startPoint)}
-          hasArchivedWorkspaces={() => ctx.wsOps.archivedWorkspaceIds().length > 0}
-          onUnarchiveAll={() => void ctx.wsOps.unarchiveAll()}
-          onEmptyArchive={() => void ctx.wsOps.emptyArchive()}
-          onNewSection={() => ctx.sectionActions.onNew(liveSection().sidebar)}
-          onRenameSection={() => ctx.sectionActions.onRename(liveSection())}
-          onDeleteSection={() => ctx.sectionActions.onDelete(liveSection())}
-        />
+      railBadge: () => (
+        <>
+          <Show when={count()}>
+            <span class={csStyles.railBadgeText}>{count()}</span>
+          </Show>
+          {activityBadge()}
+        </>
+      ),
+      headerActions: pane => (
+        <>
+          <Show when={count() > 0}>
+            <IconButton
+              class={bell}
+              icon={Bell}
+              title="Needs attention"
+              aria-label={`Needs attention (${count()})`}
+              aria-expanded={queue().visible() && pane?.open()}
+              data-testid="needs-attention-toggle"
+              onClick={() => {
+                const scroller = pane?.scroller()
+                if (pane?.open() && queue().visible() && scroller?.scrollTop === 0) {
+                  queue().setVisible(false)
+                  return
+                }
+                ctx.expandSection?.(sectionId)
+                queue().setVisible(true)
+                if (scroller)
+                  scroller.scrollTop = 0
+              }}
+            >
+              {count()}
+            </IconButton>
+          </Show>
+          <Show when={ownsActive()}>
+            <IconButton
+              icon={LocateFixed}
+              size="md"
+              title={ctx.displayedTabKey ? 'Locate active tab' : 'Locate active workspace'}
+              data-testid="workspace-locate"
+              onClick={locate}
+            />
+          </Show>
+          <WorkspaceSectionMenu
+            triggerRef={el => menuTrigger = el}
+            section={liveSection()}
+            canCreate={ctx.wsOps.canAddToSection(section)}
+            getTabs={sectionTabs}
+            getWorkspaceIds={workspaceIds}
+            repoGitStore={ctx.gitStatusStore}
+            workerInfoFn={ctx.workerInfoFn}
+            isWorkerOnline={workerId => isWorkerKnownOnline(ctx.workers, workerId)}
+            hasActiveWorkspace={ownsActive}
+            hasActiveTab={Boolean(ctx.displayedTabKey)}
+            onLocate={locate}
+            onToggleFilter={() => {
+              if (!isSectionFilterShown(sectionId))
+                ctx.expandSection?.(sectionId)
+              toggleSectionFilter(sectionId)
+            }}
+            onCollapseAll={() => setWorkspacesExpanded(workspaceIds(), false)}
+            onExpandAll={() => setWorkspacesExpanded(workspaceIds(), true)}
+            onNewWorkspace={startPoint => ctx.onNewWorkspace(sectionId, startPoint)}
+            hasArchivedWorkspaces={() => ctx.wsOps.archivedWorkspaceIds().length > 0}
+            onUnarchiveAll={() => void ctx.wsOps.unarchiveAll()}
+            onEmptyArchive={() => void ctx.wsOps.emptyArchive()}
+          />
+        </>
       ),
       testId: `section-header-${sectionTypeTestId(sectionType)}`,
       content: () => (
-        <WorkspaceSectionContent
-          workspaces={ctx.getWorkspacesForGroup(sectionId)}
-          sectionId={sectionId}
-          sectionName={liveSection().name}
-          activeWorkspaceId={ctx.activeWorkspaceId}
-          sections={ctx.sectionStore.state.sections}
-          onSelect={ctx.onSelectWorkspace}
-          onRename={ctx.wsOps.startRename}
-          onMoveTo={ctx.wsOps.moveWorkspace}
-          onArchive={ctx.wsOps.archiveWorkspace}
-          onUnarchive={ctx.wsOps.unarchiveWorkspace}
-          onDelete={ctx.wsOps.deleteWorkspace}
-          isArchived={ctx.wsOps.isWorkspaceArchived}
-          renamingWorkspaceId={ctx.wsOps.renamingWorkspaceId()}
-          renameValue={ctx.wsOps.renameValue()}
-          onRenameInput={ctx.wsOps.onRenameInput}
-          onRenameCommit={ctx.wsOps.commitRename}
-          onRenameCancel={ctx.wsOps.cancelRename}
-          isWorkspaceLoading={ctx.wsOps.isWorkspaceLoading}
-          getTabsForWorkspace={(wsId: string) => ctx.view?.forWorkspace(wsId) ?? []}
-          getActiveTabKeyForWorkspace={(wsId: string) => ctx.selection?.activeKeyForWorkspace(wsId) ?? null}
-          getTileOrderForWorkspace={(wsId: string) => ctx.getTileOrderForWorkspace?.(wsId) ?? []}
-          onTabClick={ctx.onTabClick ?? (() => {})}
-          {...(ctx.tabItemOps !== undefined
-            ? { tabItemOps: ctx.tabItemOps }
-            : {})}
-          workerInfoFn={ctx.workerInfoFn}
-          isWorkerKnownOnline={workerId => isWorkerKnownOnline(ctx.workers, workerId)}
-          {...(ctx.resolvePendingReason !== undefined
-            ? { resolvePendingReason: ctx.resolvePendingReason }
-            : {})}
-          {...(ctx.pendingActions !== undefined
-            ? { pendingActions: ctx.pendingActions }
-            : {})}
-          // Derived here, beside the liveness predicate and exactly the same
-          // way: one line off `ctx.workers` and one flag, rather than a prop
-          // threaded down the whole sidebar chain.
-          isLocalWorkerFn={workerId => isLocalWorker(ctx.workers, workerId, ctx.localSolo, ctx.localWorkerId)}
-          isWorkerStreamOnline={ctx.isWorkerStreamOnline}
-          {...(ctx.workspaceStartActions !== undefined
-            ? { startActions: ctx.workspaceStartActions }
-            : {})}
-          {...(ctx.branchActions !== undefined
-            ? { branchActions: ctx.branchActions }
-            : {})}
-          repoGitStore={ctx.gitStatusStore}
-        />
+        <>
+          <Show when={count() > 0 && queue().visible()}>
+            <NeedsAttentionSection
+              items={ctx.attentionItems}
+              onFocusAfterEmpty={() => menuTrigger?.focus()}
+              onSelect={item => ctx.onSelectAttentionItem?.(item)}
+              onDismiss={item => ctx.onDismissAttentionItem?.(item)}
+            />
+          </Show>
+          <WorkspaceSectionContent
+            workspaces={ctx.getWorkspacesForGroup(sectionId)}
+            sectionId={sectionId}
+            sectionName={liveSection().name}
+            activeWorkspaceId={ctx.activeWorkspaceId}
+            onSelect={ctx.onSelectWorkspace}
+            onRename={ctx.wsOps.startRename}
+            onArchive={ctx.wsOps.archiveWorkspace}
+            onUnarchive={ctx.wsOps.unarchiveWorkspace}
+            onDelete={ctx.wsOps.deleteWorkspace}
+            isArchived={ctx.wsOps.isWorkspaceArchived}
+            renamingWorkspaceId={ctx.wsOps.renamingWorkspaceId()}
+            renameValue={ctx.wsOps.renameValue()}
+            onRenameInput={ctx.wsOps.onRenameInput}
+            onRenameCommit={ctx.wsOps.commitRename}
+            onRenameCancel={ctx.wsOps.cancelRename}
+            isWorkspaceLoading={ctx.wsOps.isWorkspaceLoading}
+            getTabsForWorkspace={(wsId: string) => ctx.view?.forWorkspace(wsId) ?? []}
+            displayedTabKey={ctx.displayedTabKey ?? null}
+            getTileOrderForWorkspace={(wsId: string) => ctx.getTileOrderForWorkspace?.(wsId) ?? []}
+            onTabClick={ctx.onTabClick ?? (() => {})}
+            {...(ctx.tabItemOps !== undefined
+              ? { tabItemOps: ctx.tabItemOps }
+              : {})}
+            workerInfoFn={ctx.workerInfoFn}
+            isWorkerKnownOnline={workerId => isWorkerKnownOnline(ctx.workers, workerId)}
+            {...(ctx.resolvePendingReason !== undefined
+              ? { resolvePendingReason: ctx.resolvePendingReason }
+              : {})}
+            {...(ctx.pendingActions !== undefined
+              ? { pendingActions: ctx.pendingActions }
+              : {})}
+            // Derived here, beside the liveness predicate and exactly the same
+            // way: one line off `ctx.workers` and one flag, rather than a prop
+            // threaded down the whole sidebar chain.
+            isLocalWorkerFn={workerId => isLocalWorker(ctx.workers, workerId, ctx.localSolo, ctx.localWorkerId)}
+            isWorkerStreamOnline={ctx.isWorkerStreamOnline}
+            {...(ctx.workspaceStartActions !== undefined
+              ? { startActions: ctx.workspaceStartActions }
+              : {})}
+            {...(ctx.branchActions !== undefined
+              ? { branchActions: ctx.branchActions }
+              : {})}
+            repoGitStore={ctx.gitStatusStore}
+          />
+        </>
       ),
     }
   }
@@ -532,55 +589,6 @@ export function buildSectionDef(
           {...(ctx.onOpenBackgroundTask !== undefined
             ? { onOpenSubagent: ctx.onOpenBackgroundTask }
             : {})}
-        />
-      ),
-    }
-  }
-
-  if (sectionType === SectionType.NEEDS_ATTENTION) {
-    const countBadge = () => (
-      <Show when={ctx.attentionItems.length > 0}>
-        <span class={csStyles.railBadgeText}>{ctx.attentionItems.length}</span>
-      </Show>
-    )
-    return {
-      id: sectionId,
-      title: section.name,
-      railIcon: getSectionIcon(section),
-      railTitle: section.name,
-      visible: ctx.showNeedsAttention,
-      defaultOpen: true,
-      collapsible: true,
-      draggable: true,
-      ...(defaultSize !== undefined
-        ? { defaultSize }
-        : {}),
-      testId: `section-header-${sectionTypeTestId(sectionType)}`,
-      railBadge: countBadge,
-      foldedBadge: countBadge,
-      // `<Show>` lives inside the returned JSX because CollapsibleSidebar calls
-      // `headerActions()` once per section mount.
-      headerActions: () => (
-        <Show when={ctx.attentionItems.some(item => item.dismissable)}>
-          <IconButton
-            icon={CheckCheck}
-            iconSize="sm"
-            size="md"
-            title="Clear done"
-            data-testid="needs-attention-clear-done"
-            onClick={(e) => {
-              e.stopPropagation()
-              e.preventDefault()
-              ctx.onClearDismissableAttention?.()
-            }}
-          />
-        </Show>
-      ),
-      content: () => (
-        <NeedsAttentionSection
-          items={ctx.attentionItems}
-          onSelect={item => ctx.onSelectAttentionItem?.(item)}
-          onDismiss={item => ctx.onDismissAttentionItem?.(item)}
         />
       ),
     }
