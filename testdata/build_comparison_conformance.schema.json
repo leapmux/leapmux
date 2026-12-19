@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "build_comparison_conformance.schema.json",
   "title": "Build comparison conformance corpus",
-  "description": "Shared by backend/util/version/compare_test.go and frontend/src/lib/buildComparison.test.ts so Go's version.CompareBuilds and TypeScript's compareWorkerBuild stay differential.",
+  "description": "Shared examples of build identity and order for Go and TypeScript.",
   "type": "object",
   "additionalProperties": false,
   "required": ["_readme", "cases"],
@@ -19,11 +19,12 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "a", "b", "relation"],
+        "required": ["name", "a", "b", "relation", "order"],
         "properties": {
           "name": { "type": "string", "minLength": 1 },
           "a": { "$ref": "#/$defs/build" },
           "b": { "$ref": "#/$defs/build" },
+          "order": { "enum": ["unknown", "same", "older", "newer"] },
           "relation": {
             "type": "string",
             "enum": ["unknown", "match", "mismatch"]
@@ -42,7 +43,10 @@
           "required": ["version", "commitHash"],
           "properties": {
             "version": { "type": "string" },
-            "commitHash": { "type": "string" }
+            "commitHash": { "type": "string" },
+            "commitTime": { "type": "string" },
+            "buildTime": { "type": "string" },
+            "branch": { "type": "string" }
           }
         }
       ]

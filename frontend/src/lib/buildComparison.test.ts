@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { compareWorkerBuild, formatBuildLabel, isDevVersion, normalizeVersion } from './buildComparison'
+import { compareWorkerBuild, formatBuildLabel, isDevVersion, normalizeVersion, orderBuilds, workerBuildNotice } from './buildComparison'
 
 interface ConformanceBuild {
   version: string
   commitHash: string
+  commitTime?: string
+  branch?: string
 }
 
 interface ConformanceCorpus {
@@ -13,6 +15,7 @@ interface ConformanceCorpus {
     name: string
     a: ConformanceBuild | null
     b: ConformanceBuild | null
+    order: 'older' | 'newer' | 'same' | 'unknown'
     relation: 'unknown' | 'match' | 'mismatch'
   }>
 }
@@ -41,8 +44,30 @@ describe('buildComparison', () => {
       it(`matches Go version.CompareBuilds: ${tc.name}`, () => {
         const res = compareWorkerBuild(tc.a, tc.b)
         expect(res.status).toBe(tc.relation)
+        expect(orderBuilds(tc.a, tc.b)).toBe(tc.order)
+        const reverse = {
+          older: 'newer',
+          newer: 'older',
+          same: 'same',
+          unknown: 'unknown',
+        }
+        expect(orderBuilds(tc.b, tc.a)).toBe(reverse[tc.order])
       })
     }
+  })
+
+  it('requires a Hub mismatch and a proven upgrade before offering Update', () => {
+    const hub = { version: '0.9.0', commitHash: '' }
+    const worker = { version: '0.8.0', commitHash: '' }
+    const newer = { version: '0.10.0', commitHash: '' }
+    const untagged = { version: 'dev', commitHash: '' }
+    expect(workerBuildNotice(hub, hub, newer)).toBeUndefined()
+    expect(workerBuildNotice(untagged, untagged, newer)).toBeUndefined()
+    expect(workerBuildNotice(worker, null, newer)).toBeUndefined()
+    expect(workerBuildNotice(worker, hub, undefined)).toBe('version_mismatch')
+    expect(workerBuildNotice(worker, hub, worker)).toBe('version_mismatch')
+    expect(workerBuildNotice(newer, hub, worker)).toBe('newer_than_hub')
+    expect(workerBuildNotice(worker, hub, newer)).toBe('update_available')
   })
 
   it('formats labels cleanly for release and dev builds', () => {

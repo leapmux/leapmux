@@ -562,17 +562,6 @@ func (s *Supervisor) runConnectAttempt(
 	// prompt or caller context aborts provisioning and registration cleanly.
 	ctx = attemptCtx
 
-	s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_CHECKING_BINARY, "Checking remote LeapMux binary", -1, func(st *leapmuxv1.SshHostStatus) {
-		st.RemoteOs = probe.OS
-		st.RemoteArch = probe.Arch
-		st.RemoteHostname = probe.Hostname
-		if probe.ExistingBinaryVersion != "" {
-			st.RemoteWorkerVersion = probe.ExistingBinaryVersion
-		} else if probe.CachedBinaryPath != "" {
-			st.RemoteWorkerVersion = cmp.Or(s.version, version.Value)
-		}
-	})
-
 	localBin := ""
 	if s.localBinaryPath != "" && probe.OS == runtime.GOOS && probe.Arch == runtime.GOARCH {
 		localBin = s.localBinaryPath
@@ -585,6 +574,19 @@ func (s *Supervisor) runConnectAttempt(
 		BinaryProvider:     s.binaryProvider,
 		ForceRefresh:       opts.RefreshBinary,
 	}
+	refreshBuild := bootOpts.refreshBuild(cfg.GetBinarySource(), probe)
+	s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_CHECKING_BINARY, "Checking remote LeapMux binary", -1, func(st *leapmuxv1.SshHostStatus) {
+		st.RefreshBuild = refreshBuild
+		st.RemoteOs = probe.OS
+		st.RemoteArch = probe.Arch
+		st.RemoteHostname = probe.Hostname
+		if probe.ExistingBinaryVersion != "" {
+			st.RemoteWorkerVersion = probe.ExistingBinaryVersion
+		} else if probe.CachedBinaryPath != "" {
+			st.RemoteWorkerVersion = cmp.Or(s.version, version.Value)
+		}
+	})
+
 	onProgress := func(stage leapmuxv1.SshHostStage, detail string, percent int32) {
 		s.updateHostStage(spec, gen, stage, detail, percent, nil)
 	}

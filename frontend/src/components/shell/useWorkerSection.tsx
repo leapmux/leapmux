@@ -9,6 +9,7 @@ import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { OpenRegisterWorkerOptions, WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { DialogState } from '~/hooks/createDialogState'
+import type { BuildNotice } from '~/lib/buildComparison'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
 import { equals } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
@@ -30,11 +31,13 @@ import { WorkerSettingsDialog } from '~/components/workers/WorkerSettingsDialog'
 import { UpdateSshWorkerDialog, WorkerVersionMismatchDialog } from '~/components/workers/WorkerVersionDialogs'
 import { TAURI_EVENT_TUNNELS_CHANGED } from '~/generated/contracts/desktop'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { workerBuildNotice } from '~/lib/buildComparison'
 import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
 import { listAllWorkers } from '~/lib/listAllWorkers'
 import { createLogger } from '~/lib/logger'
-import { deriveCurrentSshGatewayWorkers, isCurrentLocalWorker } from '~/lib/sshGateways'
+import { buildSshHostByWorkerId, deriveCurrentSshGatewayWorkers, isCurrentLocalWorker } from '~/lib/sshGateways'
+import { getBackendBuildInfo } from '~/lib/systemInfo'
 import { cleanName } from '~/lib/validate'
 import { syncRemoteWorkerName } from '~/lib/workerRename'
 import { sshHostsStore } from '~/stores/sshHosts.store'
@@ -105,11 +108,9 @@ export interface WorkerSection {
   openWorkerSettings: (worker: Worker) => void
   renameWorker: (target: WorkerRenameTarget) => Promise<void>
   openRegisterWorker: (opts?: OpenRegisterWorkerOptions) => void
-  /** Whether `workerId` has an online SSH gateway capable of running Update & restart. */
-  canUpdateSshWorker: (workerId: string) => boolean
-  /** Opens the SSH update dialog when an online SSH gateway owns `workerId`, or the standalone mismatch instructions dialog otherwise. */
+  buildNoticeFor: (workerId: string) => BuildNotice | undefined
   openWorkerRemediation: (workerId: string) => void
-  /** Opens the standalone Worker version mismatch instructions dialog for `workerId`. */
+  /** Show the build comparison and the available recovery options. */
   openVersionMismatchDetails: (workerId: string) => void
   sshHostActions: SshHostActions
   Dialogs: Component
@@ -475,12 +476,21 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     setRemoveSshTarget(entry)
   }
 
-  function updatableSshHostFor(workerId: string): ManagedSshHost | undefined {
-    return sshHostsStore.hosts().find(entry => entry.host.workerId === workerId && canConnect(entry))
-  }
+  // Use the same connected host as the Worker row when several gateways
+  // or saved hosts link to the same Worker.
+  const refreshHosts = createMemo(() => buildSshHostByWorkerId(sshHostsStore.hosts().filter(canConnect)))
+  const updatableSshHostFor = (workerId: string) => refreshHosts().get(workerId)
 
-  function canUpdateSshWorker(workerId: string): boolean {
-    return Boolean(updatableSshHostFor(workerId))
+  // The store preserves the host object across equal snapshots. A replacement
+  // can change the target the user reviewed, so require a fresh confirmation.
+  createEffect(() => {
+    const entry = updateSshTarget()
+    if (entry && (!canConnect(entry) || sshHostsStore.hostById(entry.gatewayWorkerId, entry.host.id) !== entry.host))
+      setUpdateSshTarget(null)
+  })
+
+  function buildNoticeFor(workerId: string, linked = updatableSshHostFor(workerId)): BuildNotice | undefined {
+    return workerBuildNotice(workerInfoStore.workerInfo(workerId), getBackendBuildInfo(), linked?.host.status?.refreshBuild)
   }
 
   function openUpdateSshHost(entry: ManagedSshHost): void {
@@ -495,7 +505,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
 
   function openWorkerRemediation(workerId: string): void {
     const linked = updatableSshHostFor(workerId)
-    if (linked) {
+    if (linked && buildNoticeFor(workerId, linked) === 'update_available') {
       openUpdateSshHost(linked)
       return
     }
@@ -823,7 +833,15 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
 
       <Show when={versionMismatchWorkerId()} keyed>
         {(workerId) => {
-          const sshHost = () => sshHostsStore.hosts().find(entry => entry.host.workerId === workerId)
+          const activeHost = () => updatableSshHostFor(workerId)
+          const sshHost = () => activeHost() ?? sshHostsStore.hosts().find(entry => entry.host.workerId === workerId)
+          const reviewRefresh = () => {
+            const entry = activeHost()
+            if (entry) {
+              setVersionMismatchWorkerId(null)
+              openUpdateSshHost(entry)
+            }
+          }
           const gatewayName = () => {
             const gatewayId = sshHost()?.gatewayWorkerId ?? lostGateways().get(workerId)
             if (!gatewayId)
@@ -837,6 +855,9 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
               workerId={workerId}
               sshHost={sshHost()}
               gatewayName={gatewayName()}
+              onRefresh={activeHost()
+                ? reviewRefresh
+                : undefined}
               onClose={() => setVersionMismatchWorkerId(null)}
             />
           )
@@ -866,7 +887,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     openWorkerSettings: setDeregisterTarget,
     renameWorker,
     openRegisterWorker,
-    canUpdateSshWorker,
+    buildNoticeFor,
     openWorkerRemediation,
     openVersionMismatchDetails,
     sshHostActions: {

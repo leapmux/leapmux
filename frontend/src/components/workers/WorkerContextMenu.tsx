@@ -311,7 +311,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
                 disabled={sshBlocked()}
                 onClick={() => props.sshActions?.onUpdateWorker?.(host())}
               >
-                Update &amp; Restart Worker…
+                Refresh &amp; Restart Worker…
               </button>
             </Show>
             <Show when={isSshActive()}>

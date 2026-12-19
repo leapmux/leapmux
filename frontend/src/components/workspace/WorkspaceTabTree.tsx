@@ -50,6 +50,7 @@ import { WorkingTreeIcon, workingTreeKindLabel, WorkingTreeRows } from '~/compon
 import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX } from '~/components/shell/sectionDragUtils'
 import { useOptionalTabDrag } from '~/components/shell/TabDragContext'
 import { TabType as CommonTabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { buildNoticeLabels } from '~/lib/buildComparison'
 import { createStableContext } from '~/lib/createStableContext'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedDraggableRow } from '~/lib/dragRow'
@@ -1123,8 +1124,6 @@ const ViewersPlaceRow: Component<{ place: Accessor<ViewersPlace> }> = (props) =>
 }
 
 export interface PendingPlaceActions {
-  /** Whether `workerId` has an online SSH gateway capable of running Update & restart. */
-  canUpdateSshWorker?: (workerId: string) => boolean
   onUpdateWorker?: (workerId: string) => void
   onRetryStream?: (workerId: string) => void
   onVerifyWorkerKey?: (workerId: string) => void
@@ -1136,20 +1135,15 @@ const PendingPlaceRow: Component<{
 }> = (props) => {
   const reason = createMemo(() => props.place().reason)
   const workerId = createMemo(() => props.place().workerId)
-  const canUpdateSsh = createMemo(() => {
-    const id = workerId()
-    return reason() === 'version_mismatch' && id
-      ? (props.pendingActions?.canUpdateSshWorker?.(id) ?? false)
-      : false
-  })
+  const hasBuildNotice = () => Object.hasOwn(buildNoticeLabels, reason())
   const action = createMemo((): { label: string, testId: string, run: () => void } | undefined => {
     const actions = props.pendingActions
     if (!actions || !workerId())
       return undefined
     const curReason = reason()
-    if (curReason === 'version_mismatch' && actions.onUpdateWorker) {
+    if (hasBuildNotice() && actions.onUpdateWorker) {
       return {
-        label: canUpdateSsh()
+        label: curReason === 'update_available'
           ? 'Update'
           : 'Details',
         testId: 'pending-action-update',
@@ -1192,7 +1186,7 @@ const PendingPlaceRow: Component<{
       testId="tab-tree-pending-group"
       icon={(
         <Switch fallback={<Loader size={14} class={css.groupIconMuted} />}>
-          <Match when={reason() === 'version_mismatch' || reason() === 'stalled' || reason() === 'disconnected'}>
+          <Match when={hasBuildNotice() || reason() === 'stalled' || reason() === 'disconnected'}>
             <TriangleExclamationPoint size={14} class={css.groupIconWarning} />
           </Match>
           <Match when={reason() === 'key_pin_rejected'}>

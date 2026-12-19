@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -323,6 +324,56 @@ func normalizePlatform(rawOS, rawArch string) (string, string, error) {
 	return normOS, normArch, nil
 }
 
+func (opts BootstrapOptions) overridePath() string {
+	return cmp.Or(strings.TrimSpace(opts.OverrideBinaryPath), strings.TrimSpace(os.Getenv(EnvSSHWorkerBinary)))
+}
+
+func (opts BootstrapOptions) canUploadLocal(source leapmuxv1.SshBinarySource, probe *RemoteProbe) bool {
+	return (source == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO ||
+		source == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UPLOAD ||
+		source == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UNSPECIFIED) &&
+		opts.LocalBinaryPath != "" && probe.OS == runtime.GOOS && probe.Arch == runtime.GOARCH &&
+		ValidateLocalBinaryForTarget(opts.LocalBinaryPath, probe.OS, probe.Arch) == nil
+}
+
+// A release index identifies an archive but does not report its commit time.
+// Never assume a download, a custom override or a remote PATH binary matches
+// the gateway. Only advertise the CLI that ships with this gateway.
+func (opts BootstrapOptions) refreshBuild(source leapmuxv1.SshBinarySource, probe *RemoteProbe) *leapmuxv1.BuildInfo {
+	if opts.overridePath() != "" || !opts.canUploadLocal(source, probe) {
+		return nil
+	}
+	build := version.BuildInfoProto()
+	build.Version = cmp.Or(opts.ExpectedVersion, build.Version)
+	build.CommitHash = cmp.Or(opts.ExpectedCommit, build.CommitHash)
+	if !gatewayCLI(opts.LocalBinaryPath, build.CommitHash) {
+		return nil
+	}
+	return build
+}
+
+func gatewayCLI(path, commit string) bool {
+	// A standalone gateway uploads its own executable. Desktop ships a separate
+	// CLI. Check its embedded revision without executing it on the gateway.
+	if exe, err := os.Executable(); err == nil {
+		self, selfErr := os.Stat(exe)
+		cli, cliErr := os.Stat(path)
+		if selfErr == nil && cliErr == nil && os.SameFile(self, cli) {
+			return true
+		}
+	}
+	info, err := buildinfo.ReadFile(path)
+	if err != nil || info.Path != "github.com/leapmux/leapmux/cmd/leapmux" {
+		return false
+	}
+	for _, setting := range info.Settings {
+		if setting.Key == "vcs.revision" {
+			return version.CommitsMatch(commit, setting.Value)
+		}
+	}
+	return false
+}
+
 // ensureRemoteBinaryOnSession executes LeapMux's zero-preinstall binary
 // provisioning waterfall over an already-authenticated SingleSession without
 // opening additional SSH connections, and returns the remote executable path
@@ -368,10 +419,7 @@ func ensureRemoteBinaryOnSession(
 	}
 	cacheVer := CacheVersion(expectedVer, expectedCommit, opts.LocalBinaryPath)
 
-	overridePath := strings.TrimSpace(opts.OverrideBinaryPath)
-	if overridePath == "" {
-		overridePath = strings.TrimSpace(os.Getenv(EnvSSHWorkerBinary))
-	}
+	overridePath := opts.overridePath()
 
 	// Step 0: Explicit override binary (LEAPMUX_SSH_WORKER_BINARY or local CLI
 	// --worker-binary) preempts cached and remote PATH binaries whenever
@@ -396,12 +444,7 @@ func ensureRemoteBinaryOnSession(
 		return probe.CachedBinaryPath, nil
 	}
 
-	validSameArchLocal := opts.LocalBinaryPath != "" &&
-		probe.OS == runtime.GOOS &&
-		probe.Arch == runtime.GOARCH &&
-		ValidateLocalBinaryForTarget(opts.LocalBinaryPath, probe.OS, probe.Arch) == nil
-	canUploadLocal := (binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO ||
-		binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UPLOAD) && validSameArchLocal
+	canUploadLocal := opts.canUploadLocal(binarySource, probe)
 
 	// Step 2: Reuse compatible binary already on remote PATH or ~/.local/bin/leapmux
 	// when binary_source is EXISTING, or under AUTO when ForceRefresh is false.

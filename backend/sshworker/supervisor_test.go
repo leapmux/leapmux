@@ -993,6 +993,10 @@ func TestSupervisorBridgeAndProxyFilter(t *testing.T) {
 		t.Skip("OpenSSH shell helper test runs on Unix")
 	}
 	srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "bridge_and_proxy_check", nil)
+	// Reuse the existing PATH binary while reporting the local upload a refresh would select.
+	cfg.BinarySource = leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO
+	exe, err := os.Executable()
+	require.NoError(t, err)
 	cb := newFakeRegCallbacks()
 
 	var (
@@ -1001,6 +1005,7 @@ func TestSupervisorBridgeAndProxyFilter(t *testing.T) {
 	)
 	sup, err := NewSupervisor(SupervisorConfig{
 		Runner:          runner,
+		LocalBinaryPath: exe,
 		Endpoint:        endpoint,
 		Version:         "0.4.0",
 		Callbacks:       cb,
@@ -1022,6 +1027,8 @@ func TestSupervisorBridgeAndProxyFilter(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "wrk-bridge-1", res.WorkerID)
+	require.NotNil(t, res.Status.GetRefreshBuild())
+	assert.Equal(t, "0.4.0", res.Status.GetRefreshBuild().GetVersion())
 	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, res.Status.State)
 	assert.Equal(t, leapmuxv1.SshHostStage_SSH_HOST_STAGE_READY, res.Status.Stage)
 	assert.Equal(t, "wrk-bridge-1", cb.persistedWorkers["host-1"])

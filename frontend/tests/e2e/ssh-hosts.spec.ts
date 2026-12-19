@@ -234,6 +234,46 @@ async function openReconnectFixture(page: Page, server: SshFixtureHandle, name: 
 }
 
 test.describe('SSH hosts (UI and CLI)', () => {
+  test('reviews a manual refresh when the Hub differs and the SSH gateway uses an override', async ({ page, server }, testInfo) => {
+    const section = await openWorkersSidebar(page, server.adminToken)
+    const row = await connectSshHostViaDialog(page, section, server.alias, 'Refresh host', { expectHostKeyPrompt: true })
+    const workerId = await row.getAttribute('data-worker-id')
+    if (!workerId)
+      throw new Error('The connected SSH Worker has no ID.')
+
+    // Keep the actual gateway, override and remote Worker. Only the Hub reports a newer release.
+    await page.route('**/leapmux.v1.SystemService/GetSystemInfo', async (route) => {
+      const response = await route.fetch()
+      const info = await response.json()
+      await route.fulfill({
+        response,
+        json: {
+          ...info,
+          build: { version: '999.0.0' },
+        },
+      })
+    })
+    await page.reload()
+    await expandSidebarSection(section)
+    const warning = section.locator(`[data-worker-id="${cssAttributeValue(workerId)}"]:visible + [data-testid="worker-version-mismatch"]`)
+    await expect(warning).toContainText('Build mismatch')
+    await expect(warning.getByTestId('worker-update-ssh')).toHaveCount(0)
+    await warning.getByRole('button', { name: 'Details' }).click()
+    const details = page.getByTestId('worker-version-mismatch-dialog')
+    await expect(details).toContainText('999.0.0')
+    await details.getByTestId('review-ssh-refresh').click()
+    const dialog = page.getByTestId('update-ssh-worker-dialog')
+    await expect(dialog).toContainText('Refreshing may install an older build.')
+    const confirm = dialog.getByTestId('confirm-update-ssh-worker')
+    await expect(confirm).toHaveText('Refresh & restart')
+    await testInfo.attach('unknown-refresh-target', { body: await dialog.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
+    await dialog.getByTestId('update-ssh-refresh-binary').uncheck()
+    await expect(confirm).toHaveText('Restart')
+    await dialog.getByTestId('cancel-update-ssh-worker').click()
+    await expect(dialog).toBeHidden()
+    await expect(warning).toBeVisible()
+  })
+
   test('reconnects a live and disconnected SSH host without replacing the shell', async ({ page, server }, testInfo) => {
     const name = 'Build box with a long name on a remote network'
     const userEvents = await createUserEventsHold(page)

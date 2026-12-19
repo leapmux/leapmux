@@ -119,7 +119,7 @@ export interface SidebarSharedOptionalProps {
   workerNameFn?: ((id: string) => string) | undefined
   /** Rename a Worker or SSH host inline from the Workers sidebar section. */
   onRenameWorker?: ((target: WorkerRenameTarget) => Promise<void>) | undefined
-  /** Open the standalone version mismatch details dialog for a Worker. */
+  /** Open build details for a Worker and show the available recovery options. */
   onOpenVersionMismatch?: ((workerId: string) => void) | undefined
   /** Diagnostic PendingPlace reason resolver for Workspaces sidebar tabs. */
   resolvePendingReason?: ((workerId: string) => PendingReason) | undefined

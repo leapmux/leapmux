@@ -1,6 +1,8 @@
 syntax = "proto3";
 package leapmux.v1;
 
+import "leapmux/v1/build_info.proto";
+
 // Standalone SSH data types shared across Worker ConnectRPC (ssh.proto),
 // WorkerPrivateEvent (worker_private.proto), Go, and TypeScript.
 
@@ -140,6 +142,8 @@ message SshHostStatus {
   // Monotonic per-host attempt generation stamped by sshworker.Supervisor.
   uint64 generation = 14;
   string runtime_id = 15;
+  // The build the gateway would upload on refresh, when known.
+  BuildInfo refresh_build = 16;
 }
 
 // SshHost is a saved SSH host record paired with its live status and linked Worker ID.

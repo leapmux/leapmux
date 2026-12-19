@@ -8,23 +8,27 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
 type buildComparisonCorpus struct {
 	Cases []struct {
-		Name string `json:"name"`
-		A    *struct {
-			Version    string `json:"version"`
-			CommitHash string `json:"commitHash"`
-		} `json:"a"`
-		B *struct {
-			Version    string `json:"version"`
-			CommitHash string `json:"commitHash"`
-		} `json:"b"`
-		Relation string `json:"relation"`
-	} `json:"cases"`
+		Name            string
+		A, B            json.RawMessage
+		Relation, Order string
+	}
+}
+
+func corpusBuild(t *testing.T, raw json.RawMessage) *leapmuxv1.BuildInfo {
+	t.Helper()
+	if string(raw) == "null" {
+		return nil
+	}
+	var build leapmuxv1.BuildInfo
+	require.NoError(t, protojson.Unmarshal(raw, &build))
+	return &build
 }
 
 func TestCompareBuilds_Conformance(t *testing.T) {
@@ -47,16 +51,13 @@ func TestCompareBuilds_Conformance(t *testing.T) {
 	for _, tc := range corpus.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
 			t.Parallel()
-			var a, b *leapmuxv1.BuildInfo
-			if tc.A != nil {
-				a = &leapmuxv1.BuildInfo{Version: tc.A.Version, CommitHash: tc.A.CommitHash}
-			}
-			if tc.B != nil {
-				b = &leapmuxv1.BuildInfo{Version: tc.B.Version, CommitHash: tc.B.CommitHash}
-			}
+			a, b := corpusBuild(t, tc.A), corpusBuild(t, tc.B)
 			want, ok := relationByName[tc.Relation]
 			require.True(t, ok, "unknown relation %q", tc.Relation)
 			assert.Equal(t, want, CompareBuilds(a, b))
+			assert.Equal(t, tc.Order, string(OrderBuilds(a, b)))
+			reverse := map[string]string{"older": "newer", "newer": "older", "same": "same", "unknown": "unknown"}
+			assert.Equal(t, reverse[tc.Order], string(OrderBuilds(b, a)))
 		})
 	}
 }

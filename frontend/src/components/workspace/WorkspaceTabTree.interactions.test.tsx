@@ -3045,14 +3045,18 @@ it('renders diagnostic PendingPlaceRow actions and clicks them without toggling 
   const onUpdateWorker = vi.fn()
   const onRetryStream = vi.fn()
   const onVerifyWorkerKey = vi.fn()
-  const reasons: Record<string, 'version_mismatch' | 'stalled' | 'disconnected' | 'key_pin_rejected'> = {
-    'w-ssh': 'version_mismatch',
+  const reasons: Record<string, PendingReason> = {
+    'w-ssh': 'update_available',
+    'w-newer': 'newer_than_hub',
+    'w-unknown': 'version_mismatch',
     'w-stalled': 'stalled',
     'w-disc': 'disconnected',
     'w-pin': 'key_pin_rejected',
   }
   const names: Record<string, string> = {
     'w-ssh': 'devbox',
+    'w-newer': 'ahead',
+    'w-unknown': 'custom',
     'w-stalled': 'gpu-1',
     'w-disc': 'flaky-1',
     'w-pin': 'mac-mini',
@@ -3074,6 +3078,8 @@ it('renders diagnostic PendingPlaceRow actions and clicks them without toggling 
         pendingTab('a2', 'w-stalled'),
         pendingTab('a3', 'w-pin'),
         pendingTab('a4', 'w-disc'),
+        pendingTab('a5', 'w-newer'),
+        pendingTab('a6', 'w-unknown'),
       ]}
       activeTabKey={null}
       onTabClick={vi.fn()}
@@ -3092,7 +3098,6 @@ it('renders diagnostic PendingPlaceRow actions and clicks them without toggling 
       isWorkerStreamOnline={() => false}
       resolvePendingReason={id => reasons[id] ?? 'loading'}
       pendingActions={{
-        canUpdateSshWorker: id => id === 'w-ssh',
         onUpdateWorker,
         onRetryStream,
         onVerifyWorkerKey,
@@ -3101,8 +3106,8 @@ it('renders diagnostic PendingPlaceRow actions and clicks them without toggling 
   ))
 
   const rows = screen.getAllByTestId('tab-tree-pending-group')
-  expect(rows).toHaveLength(4)
-  expect(screen.getByText('Update required (devbox)')).toBeInTheDocument()
+  expect(rows).toHaveLength(6)
+  expect(screen.getByText('Update available (devbox)')).toBeInTheDocument()
   expect(screen.getByText('Connection failed (flaky-1)')).toBeInTheDocument()
   expect(screen.getByText('Connection stalled (gpu-1)')).toBeInTheDocument()
   expect(screen.getByText('Key verification needed (mac-mini)')).toBeInTheDocument()
@@ -3113,12 +3118,20 @@ it('renders diagnostic PendingPlaceRow actions and clicks them without toggling 
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
   }
 
-  fireEvent.click(screen.getByTestId('pending-action-update'))
+  fireEvent.click(screen.getByRole('button', { name: 'Update' }))
+  for (const label of ['Newer than Hub (ahead)', 'Build mismatch (custom)']) {
+    const row = rows.find(el => el.textContent?.includes(label))!
+    fireEvent.click(within(row).getByRole('button', { name: 'Details' }))
+  }
   for (const btn of screen.getAllByTestId('pending-action-retry'))
     fireEvent.click(btn)
   fireEvent.click(screen.getByTestId('pending-action-verify'))
 
-  expect(onUpdateWorker).toHaveBeenCalledExactlyOnceWith('w-ssh')
+  expect(onUpdateWorker.mock.calls).toEqual([
+    ['w-ssh'],
+    ['w-newer'],
+    ['w-unknown'],
+  ])
   expect(onRetryStream).toHaveBeenCalledTimes(2)
   expect(onRetryStream).toHaveBeenCalledWith('w-stalled')
   expect(onRetryStream).toHaveBeenCalledWith('w-disc')

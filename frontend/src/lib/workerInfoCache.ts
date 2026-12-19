@@ -16,6 +16,8 @@ export interface WorkerInfo {
   homeDir: string
   version: string
   commitHash: string
+  commitTime?: string
+  branch?: string
   buildTime: string
   sshHostsEnabled?: boolean
   sshAvailable?: boolean

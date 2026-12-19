@@ -2516,11 +2516,11 @@ describe('WorkerSectionContent ssh hosts unification', () => {
   })
 
   describe('version mismatch indicators', () => {
-    it('shows amber warning dot, Update button for SSH Workers, Details for standalone, and never masks SSH errors', () => {
+    it('offers Update only for a newer SSH target and never masks SSH errors', () => {
       const hubSpy = vi.spyOn(systemInfo, 'getBackendBuildInfo').mockReturnValue({
         version: '0.0.1-dev',
         commitHash: 'fad9377',
-        commitTime: '',
+        commitTime: '2026-12-17T00:00:00Z',
         buildTime: '',
         branch: 'main',
       })
@@ -2541,6 +2541,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
           }),
         }
+        const [entry, setEntry] = createSignal(sshEntry)
         const errorEntry = {
           gatewayWorkerId: 'gw-1',
           host: create(SshHostSchema, {
@@ -2580,9 +2581,15 @@ describe('WorkerSectionContent ssh hosts unification', () => {
                     name: id,
                     version: '0.0.1-dev',
                     commitHash: 'f9a8603',
+                    commitTime: id === 'w-ssh'
+                      ? '2026-12-18T00:00:00Z'
+                      : '',
                   }
                 }}
-                sshHosts={[sshEntry, errorEntry]}
+                sshHosts={[
+                  entry(),
+                  errorEntry,
+                ]}
                 sshHostActions={{
                   onConnect: vi.fn(),
                   onReconnect: vi.fn(),
@@ -2601,10 +2608,25 @@ describe('WorkerSectionContent ssh hosts unification', () => {
           </TunnelProvider>
         ))
 
+        expect(screen.queryByTestId('worker-update-ssh')).not.toBeInTheDocument()
+        expect(screen.getByText(/Newer than Hub/)).toBeInTheDocument()
+        expect(screen.getByText(/Build mismatch/)).toBeInTheDocument()
+        expect(screen.getAllByTestId('worker-mismatch-details')).toHaveLength(2)
+        setEntry({
+          ...sshEntry,
+          host: create(SshHostSchema, {
+            ...sshEntry.host,
+            status: create(SshHostStatusSchema, {
+              state: SshHostState.CONNECTED,
+              refreshBuild: { version: '0.0.1-dev', commitHash: '1111111', commitTime: '2026-12-19T00:00:00Z' },
+            }),
+          }),
+        })
+        expect(screen.getByText(/Update available/)).toBeInTheDocument()
         const updateBtn = screen.getByTestId('worker-update-ssh')
         expect(updateBtn).toHaveTextContent('Update')
         fireEvent.click(updateBtn)
-        expect(onUpdateWorker).toHaveBeenCalledExactlyOnceWith(sshEntry)
+        expect(onUpdateWorker).toHaveBeenCalledExactlyOnceWith(untrack(entry))
 
         const detailsBtn = screen.getByTestId('worker-mismatch-details')
         expect(detailsBtn).toHaveTextContent('Details')

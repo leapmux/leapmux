@@ -61,8 +61,29 @@ describe('WorkerVersionMismatchDialog', () => {
 
     const dialog = screen.getByTestId('worker-version-mismatch-dialog')
     expect(dialog).toHaveTextContent('build-node is running a different LeapMux build than this Hub')
-    expect(dialog).toHaveTextContent('Update the LeapMux binary on that host, then restart the Worker daemon:')
+    expect(dialog).toHaveTextContent('Install the matching LeapMux build on that host, then restart the Worker daemon.')
     expect(screen.getByTestId('version-mismatch-restart-cmd')).toHaveTextContent('leapmux daemon worker restart')
+  })
+
+  it('identifies a Worker ahead of the Hub and offers a manual refresh through the available gateway', () => {
+    workerInfoSpy.mockReturnValue(makeInfo({ version: '0.2.0-dev' }))
+    backendBuildSpy.mockReturnValue(HUB_BUILD)
+    const onRefresh = vi.fn()
+    render(() => (
+      <WorkerVersionMismatchDialog
+        workerId="w-ssh"
+        sshHost={makeManagedHost('devbox')}
+        gatewayName="Local"
+        onRefresh={onRefresh}
+        onClose={vi.fn()}
+      />
+    ))
+    const dialog = screen.getByTestId('worker-version-mismatch-dialog')
+    expect(dialog).toHaveTextContent('Newer than Hub')
+    expect(dialog).not.toHaveTextContent('Bring the gateway online')
+    expect(screen.queryByTestId('version-mismatch-restart-cmd')).not.toBeInTheDocument()
+    screen.getByTestId('review-ssh-refresh').click()
+    expect(onRefresh).toHaveBeenCalledOnce()
   })
 
   it('explains gateway remediation and leapmux ssh update for a linked SSH Worker whose gateway is unavailable', () => {
@@ -79,8 +100,8 @@ describe('WorkerVersionMismatchDialog', () => {
     ))
 
     const dialog = screen.getByTestId('worker-version-mismatch-dialog')
-    expect(dialog).toHaveTextContent('This Worker is managed over SSH via MacBook, which is currently unavailable.')
-    expect(dialog).toHaveTextContent('Bring MacBook back online and click Update on this Worker, or run:')
+    expect(dialog).toHaveTextContent('This Worker is managed over SSH via MacBook.')
+    expect(dialog).toHaveTextContent('Bring the gateway online to review the refresh options, or use the CLI.')
     expect(dialog).not.toHaveTextContent('leapmux daemon worker restart')
     expect(screen.getByTestId('version-mismatch-restart-cmd')).toHaveTextContent('leapmux ssh update devbox')
   })
@@ -110,7 +131,7 @@ describe('WorkerVersionMismatchDialog', () => {
     render(() => <WorkerVersionMismatchDialog workerId="w-ssh-unlinked" onClose={vi.fn()} />)
 
     const dialog = screen.getByTestId('worker-version-mismatch-dialog')
-    expect(dialog).toHaveTextContent('This Worker is managed over SSH. Bring its gateway Worker back online and click Update on this Worker, or run:')
+    expect(dialog).toHaveTextContent('This Worker is managed over SSH. Bring the gateway online to review the refresh options, or use the CLI.')
     expect(dialog).not.toHaveTextContent('leapmux daemon worker restart')
     expect(screen.getByTestId('version-mismatch-restart-cmd')).toHaveTextContent('leapmux ssh update <host>')
   })
@@ -128,7 +149,7 @@ describe('WorkerVersionMismatchDialog', () => {
     ))
 
     const dialog = screen.getByTestId('worker-version-mismatch-dialog')
-    expect(dialog).toHaveTextContent('This Worker is managed over SSH via Office Desktop, which is currently unavailable.')
+    expect(dialog).toHaveTextContent('This Worker is managed over SSH via Office Desktop.')
     expect(screen.getByTestId('version-mismatch-restart-cmd')).toHaveTextContent('leapmux ssh update <host>')
   })
 })

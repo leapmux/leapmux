@@ -65,7 +65,17 @@ When **Verify SSH host key** opens during **Test connection**, the button reads 
 
 Once connected, the host appears in the **Workers** sidebar with a green status dot and an **SSH** badge. Saved hosts that are offline or awaiting action stay visible with status labels (**SSH disconnected**, **Sign-in required** with **Sign in**, **Unknown host key** with **Verify key**, or **Host key changed**).
 
-If a connected SSH Worker is running a different LeapMux build than the Hub, the **Workers** sidebar highlights it with an amber dot, an **Update available** subtitle, and an inline **Update** button (also available from the row's context menu as **Update & restart Worker…**). In the **Workspaces** sidebar, any tabs waiting on that host group under **Update required (<host>)** with an inline **Update** button instead of a generic **Pending** state.
+An amber dot marks a Worker whose build differs from the Hub. The **Workers** sidebar and tabs waiting in the **Workspaces** sidebar show the same status.
+
+| Status | Meaning | Action |
+| --- | --- | --- |
+| **Update available** | The gateway can install a newer build. | Select **Update** to review the target. |
+| **Newer than Hub** | The Worker is newer than the Hub and the gateway has no known newer target. | Select **Details** to compare the builds. |
+| **Build mismatch** | The builds differ, but LeapMux cannot confirm an upgrade. | Select **Details** to review the refresh options. |
+
+LeapMux compares semantic versions. For the same development version, it uses the Git commit time to estimate order. Different known branches, dirty changes, or missing or equal commit times can leave the order unknown.
+
+Restarting stops remote agents and shells. For a manual refresh, select **Refresh & Restart Worker…** in the context menu. The confirmation says **Downgrade & restart** if the target is older. The gateway cannot always identify the target before it downloads a release or uses a custom binary. Clear **Refresh remote LeapMux binary before restarting** to request a restart only.
 
 When multiple gateways exist, LeapMux disambiguates SSH hosts with `via <gateway>` in the sidebar and on offline **SAVED SSH HOSTS** in the **Worker** selector, and shows `Gateway: <name>` in the row's context menu.
 
@@ -172,7 +182,7 @@ If you lose the connection before you see the result, check the **Workers** list
 | **Disconnect** | Context menu → **Disconnect SSH** | `leapmux ssh disconnect <host>` *(requires `--stop-worker` in zero-gateway CLI mode)* | Closed *(no bridge in Direct mode)* | Keep running | Kept (appears offline unless Direct) |
 | **Disconnect & stop daemon** | — | `leapmux ssh disconnect <host> --stop-worker` | Closed | Terminated | Kept (offline) |
 | **Reconnect** | **Retry now**, **Reconnect**, or menu → **Reconnect SSH** | `leapmux ssh reconnect <host>` | Replaced if present | Reattach to work still running | Reused when valid |
-| **Update & restart** | Inline **Update** or menu → **Update & restart Worker…** | `leapmux ssh update <host>` *(add `--restart-only` to skip binary refresh, or `--worker-binary <path>` in zero-gateway mode)* | Replaced | Terminated during restart | Reused (same Worker ID) |
+| **Update & restart** | Inline **Update** or menu → **Refresh & Restart Worker…** | `leapmux ssh update <host>` *(add `--restart-only` to skip binary refresh, or `--worker-binary <path>` in zero-gateway mode)* | Replaced | Terminated during restart | Reused (same Worker ID) |
 | **Remove (default)** | Context menu → **Remove SSH host...** (default checkboxes) | `leapmux ssh remove <host>` | Closed | Terminated if online; orphaned if disconnected | Deregistered |
 | **Remove & force-stop** | Check **Stop remote Worker daemon (ends remote agents/shells)** | `leapmux ssh remove <host> --stop-worker` | Closed | Terminated over SSH | Deregistered |
 | **Remove record only** | Clear **Deregister linked LeapMux Worker** | `leapmux ssh remove <host> --keep-worker` | Closed | Keep running | Kept |

@@ -387,6 +387,8 @@ export function createWorkerInfoStore(opts?: {
           homeDir: resp.homeDir,
           version: resp.build?.version ?? '',
           commitHash: resp.build?.commitHash ?? '',
+          commitTime: resp.build?.commitTime ?? '',
+          branch: resp.build?.branch ?? '',
           buildTime: resp.build?.buildTime ?? '',
           sshHostsEnabled: resp.sshHostsEnabled,
           sshAvailable: resp.sshAvailable,

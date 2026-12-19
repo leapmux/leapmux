@@ -78,7 +78,6 @@ import { assertNever } from '~/lib/assertNever'
 import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
 import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
 import { createBrowserTabIdentity } from '~/lib/browserTabIdentity'
-import { compareWorkerBuild } from '~/lib/buildComparison'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
 import { formatErrorMessage } from '~/lib/errors'
@@ -96,7 +95,7 @@ import { createTerminalPresence } from '~/lib/presence/terminalPresence'
 import { sameKeys } from '~/lib/sameKeys'
 import { emitAccountStateChanged, emitUserSettingsPush } from '~/lib/sync/accountStateBus'
 import { generateId } from '~/lib/sync/id'
-import { getBackendBuildInfo, printConsoleBanner } from '~/lib/systemInfo'
+import { printConsoleBanner } from '~/lib/systemInfo'
 import { tabPayloadView } from '~/lib/tabPayload'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
 import { generateSlug } from '~/lib/wordSlugs'
@@ -3115,8 +3114,9 @@ export const AppShell: Component = () => {
       const streamStatus = privateStreams.workerStreamStatus(workerId)
       if (streamStatus === 'key_pin_rejected')
         return 'key_pin_rejected'
-      if (compareWorkerBuild(workerSection.workerInfoFn(workerId), getBackendBuildInfo()).status === 'mismatch')
-        return 'version_mismatch'
+      const notice = workerSection.buildNoticeFor(workerId)
+      if (notice)
+        return notice
       if (streamStatus === 'stalled')
         return 'stalled'
       if (privateStreams.isWorkerStreamPersistentlyDisconnected(workerId) && !channelManager.fatalCloseInfo())
@@ -3124,7 +3124,6 @@ export const AppShell: Component = () => {
       return 'loading'
     },
     pendingActions: {
-      canUpdateSshWorker: workerSection.canUpdateSshWorker,
       onUpdateWorker: workerSection.openWorkerRemediation,
       onRetryStream: (workerId: string) => {
         privateStreams.reconnectNow(workerId)

@@ -1094,6 +1094,30 @@ func TestIsExistingBinaryCompatible_DevCommit(t *testing.T) {
 	assert.True(t, isExistingBinaryCompatible("0.0.1-dev · f9a8603", "0.0.1-dev", "", true))
 }
 
+func TestRefreshBuild(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows gateways cannot upload their own binary")
+	}
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	probe := &RemoteProbe{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	opts := BootstrapOptions{LocalBinaryPath: exe}
+	const auto = leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO
+	require.NotNil(t, opts.refreshBuild(auto, probe))
+	require.NotNil(t, opts.refreshBuild(leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UPLOAD, probe))
+	assert.Nil(t, opts.refreshBuild(leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD, probe))
+	assert.Nil(t, opts.refreshBuild(leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING, probe))
+	assert.Nil(t, opts.refreshBuild(auto, &RemoteProbe{OS: runtime.GOOS, Arch: "other"}))
+	opts.OverrideBinaryPath = "operator-selected"
+	assert.Nil(t, opts.refreshBuild(auto, probe))
+	opts = BootstrapOptions{}
+	assert.Nil(t, opts.refreshBuild(auto, probe))
+	opts.LocalBinaryPath = filepath.Join(t.TempDir(), "custom")
+	testutil.WriteExecutable(t, opts.LocalBinaryPath, string(hostTargetBinaryBytes(t)))
+	assert.Nil(t, opts.refreshBuild(auto, probe))
+}
+
 func TestEnsureRemoteBinary_ForceRefresh(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

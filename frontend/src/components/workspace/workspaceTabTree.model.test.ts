@@ -787,6 +787,11 @@ describe('diagnostic PendingPlace grouping', () => {
       workerId: p.workerId,
     }))).toEqual([
       {
+        label: 'Build mismatch (devbox)',
+        reason: 'version_mismatch',
+        workerId: 'w1',
+      },
+      {
         label: 'Connection failed (flaky-box)',
         reason: 'disconnected',
         workerId: 'w7',
@@ -815,11 +820,6 @@ describe('diagnostic PendingPlace grouping', () => {
         label: 'Unavailable (old-box)',
         reason: 'unavailable',
         workerId: 'w4',
-      },
-      {
-        label: 'Update required (devbox)',
-        reason: 'version_mismatch',
-        workerId: 'w1',
       },
     ])
   })

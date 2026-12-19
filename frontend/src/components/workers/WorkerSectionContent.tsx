@@ -7,6 +7,7 @@ import type { WorkerReconnect, WorkerRetryAction } from '~/components/shell/crea
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import type { BuildNotice } from '~/lib/buildComparison'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import ArrowBigRightDash from 'lucide-solid/icons/arrow-big-right-dash'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -34,7 +35,7 @@ import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { SshErrorCode, SshHostStage, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { createTrustScopedConfirm } from '~/hooks/createTrustScopedConfirm'
 import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
-import { compareWorkerBuild } from '~/lib/buildComparison'
+import { buildNoticeLabels, formatBuildLabel, workerBuildNotice } from '~/lib/buildComparison'
 import { formatErrorMessage } from '~/lib/errors'
 import { formatHostPort } from '~/lib/ipAddress'
 import {
@@ -567,23 +568,18 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
 
   function renderVersionMismatchLine(
     workerId: string,
-    workerLabel: () => string,
+    mismatch: () => { workerLabel: string, notice: BuildNotice },
     linked: () => ManagedSshHost | undefined,
   ) {
-    const sshEntry = () => {
-      const entry = linked()
-      return entry && props.sshHostActions?.onUpdateWorker && reconnect.gatewayAvailable(entry.gatewayWorkerId)
-        ? entry
-        : undefined
-    }
+    const sshEntry = () => mismatch().notice === 'update_available'
+      ? linked()
+      : undefined
     return (
       <div class={styles.sshSubtitle} data-testid="worker-version-mismatch">
         <ClippedText
           class={styles.sshSubtitleWarning}
           testId="worker-version-mismatch-text"
-          text={sshEntry()
-            ? `Update available (${workerLabel()})`
-            : `Version mismatch (${workerLabel()})`}
+          text={`${buildNoticeLabels[mismatch().notice]} (${mismatch().workerLabel})`}
         />
         <Show
           when={sshEntry()}
@@ -628,7 +624,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
     sshAction: () => WorkerRetryAction | undefined,
     menuTrigger: () => HTMLButtonElement | null,
     inlineRetry = sshAction,
-    mismatchWorker?: () => { workerId: string, workerLabel: string } | undefined,
+    mismatchWorker?: () => { workerId: string, workerLabel: string, notice: BuildNotice } | undefined,
   ) {
     const available = () => props.sshHostActions && reconnect.gatewayAvailable(getEntry().gatewayWorkerId)
     const inline = () => {
@@ -714,7 +710,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             </div>
           )}
         >
-          {m => renderVersionMismatchLine(m().workerId, () => m().workerLabel, getEntry)}
+          {m => renderVersionMismatchLine(m().workerId, m, getEntry)}
         </Show>
         <Show when={showGatewayLabel()}>
           <div class={styles.sshSubtitle} data-testid="ssh-host-gateway">
@@ -858,17 +854,23 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               const ssh = linkedSsh()
               return ssh !== undefined && ssh.host.status?.state === SshHostState.ERROR && isSshHostKeyError(ssh.host)
             }
-            const buildComparison = createMemo(() =>
-              worker().online
-                ? compareWorkerBuild(props.workerInfo(workerId), getBackendBuildInfo())
-                : null,
-            )
-            const versionMismatch = () => {
-              const cmp = buildComparison()
-              return cmp && cmp.status === 'mismatch'
-                ? { workerId, workerLabel: cmp.workerLabel }
+            const versionMismatch = createMemo(() => {
+              if (!worker().online)
+                return
+              const info = props.workerInfo(workerId)
+              const ssh = linkedSsh()
+              const target = ssh && props.sshHostActions?.onUpdateWorker && reconnect.gatewayAvailable(ssh.gatewayWorkerId)
+                ? ssh.host.status?.refreshBuild
                 : undefined
-            }
+              const notice = workerBuildNotice(info, getBackendBuildInfo(), target)
+              return notice
+                ? {
+                    workerId,
+                    workerLabel: formatBuildLabel(info),
+                    notice,
+                  }
+                : undefined
+            })
             // The row element, for its right-click / long-press menu.
             const [rowEl, setRowEl] = createContextMenuAnchor()
             preserveRowFocus(rowEl, menuTrigger)
@@ -925,7 +927,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                             label={sshWarning()
                               ? 'Host key verification required'
                               : versionMismatch()
-                                ? 'Version mismatch'
+                                ? buildNoticeLabels[versionMismatch()!.notice]
                                 : statusLabel[status()]}
                             status={sshWarning() || versionMismatch()
                               ? 'warning'
@@ -983,7 +985,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       when={workerAction()}
                       fallback={(
                         <Show when={versionMismatch()}>
-                          {m => renderVersionMismatchLine(m().workerId, () => m().workerLabel, () => undefined)}
+                          {m => renderVersionMismatchLine(m().workerId, m, () => undefined)}
                         </Show>
                       )}
                     >

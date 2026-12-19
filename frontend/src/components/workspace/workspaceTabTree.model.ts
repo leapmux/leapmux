@@ -8,12 +8,14 @@
  * Solid component, so tests, stores, and menus read the tree's shape without
  * loading UI row components.
  */
+import type { BuildNotice } from '~/lib/buildComparison'
 import type { PathFlavor } from '~/lib/paths'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { ResolvedPin } from '~/stores/checkoutPins.store'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { buildNoticeLabels } from '~/lib/buildComparison'
 import { cleanPath, detectFlavor, parentDirectory } from '~/lib/paths'
 import { shallowEqualExcept } from '~/lib/shallowEqual'
 import { tildifyForWorker, workerPathFlavor } from '~/lib/workerPaths'
@@ -269,7 +271,7 @@ export type PendingReason
   = | 'loading'
     | 'offline'
     | 'unavailable'
-    | 'version_mismatch'
+    | BuildNotice
     | 'key_pin_rejected'
     | 'stalled'
     | 'disconnected'
@@ -556,7 +558,9 @@ function formatPendingLabel(reason: PendingReason, workerName: string): string {
     case 'unavailable':
       return withWorker('Unavailable')
     case 'version_mismatch':
-      return withWorker('Update required')
+    case 'newer_than_hub':
+    case 'update_available':
+      return withWorker(buildNoticeLabels[reason])
     case 'stalled':
       return withWorker('Connection stalled')
     case 'disconnected':

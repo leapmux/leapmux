@@ -15,6 +15,7 @@ import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
+import * as systemInfo from '~/lib/systemInfo'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { createTunnelStore } from '~/stores/tunnel.store'
 import { deferred } from '~/test-support/async'
@@ -2282,16 +2283,32 @@ describe('useWorkerSection', () => {
             commitHash: 'fad9377',
           }
         }
-        if (id === 'w-ssh')
-          return { name: 'devbox', version: '0.0.1-dev', commitHash: 'f9a8603' }
+        if (id === 'w-ssh') {
+          return {
+            name: 'devbox',
+            version: '0.0.1-dev',
+            commitHash: 'f9a8603',
+            commitTime: '2026-12-18T00:00:00Z',
+          }
+        }
         return null
       })
 
+      const hubSpy = vi.spyOn(systemInfo, 'getBackendBuildInfo').mockReturnValue({
+        version: '0.0.1-dev',
+        commitHash: '2222222',
+        commitTime: '2026-12-20T00:00:00Z',
+        buildTime: '',
+        branch: '',
+      })
       const sshHost = create(SshHostSchema, {
         id: 'ssh-upd-1',
         workerId: 'w-ssh',
         config: create(SshHostConfigSchema, { target: 'devbox', displayName: 'devbox' }),
-        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.CONNECTED,
+          refreshBuild: { version: '0.0.1-dev', commitHash: 'fad9377', commitTime: '2026-12-19T00:00:00Z' },
+        }),
       })
       mockConnectSshHost.mockResolvedValue(sshHost)
 
@@ -2305,9 +2322,8 @@ describe('useWorkerSection', () => {
           await flush()
           disposeRender = render(() => createComponent(s.Dialogs, {}), container)
 
-          // canUpdateSshWorker agrees with openWorkerRemediation (true for online gateway, false for standalone).
-          expect(s.canUpdateSshWorker('w-ssh')).toBe(true)
-          expect(s.canUpdateSshWorker('w-standalone')).toBe(false)
+          expect(s.buildNoticeFor('w-ssh')).toBe('update_available')
+          expect(s.buildNoticeFor('w-standalone')).toBeUndefined()
 
           // openWorkerRemediation routes an SSH Worker with an online gateway to the update dialog.
           s.openWorkerRemediation('w-ssh')
@@ -2356,13 +2372,46 @@ describe('useWorkerSection', () => {
           await flush()
           expect(document.body.querySelector('[data-testid="worker-version-mismatch-dialog"]')).toBeNull()
 
+          s.openWorkerRemediation('w-ssh')
+          await flush()
+          expect(document.body.querySelector('[data-testid="confirm-update-ssh-worker"]')).toHaveTextContent('Update & restart')
+          const olderTarget = create(SshHostSchema, {
+            ...sshHost,
+            status: create(SshHostStatusSchema, {
+              state: SshHostState.CONNECTED,
+              refreshBuild: { version: '0.0.1-dev', commitHash: 'fffffff', commitTime: '2026-12-17T00:00:00Z' },
+            }),
+          })
+          sshHostsStore.setGatewayHosts('gw-1', [olderTarget])
+          await flush()
+          expect(document.body.querySelector('[data-testid="update-ssh-worker-dialog"]')).toBeNull()
+
+          // A second saved host for the same Worker loses to the connected host.
+          const inactive = create(SshHostSchema, {
+            ...sshHost,
+            id: 'inactive',
+            status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED, refreshBuild: sshHost.status?.refreshBuild }),
+          })
+          sshHostsStore.setGatewayHosts('gw-1', [inactive, olderTarget])
+          expect(s.buildNoticeFor('w-ssh')).toBe('version_mismatch')
+          s.openWorkerRemediation('w-ssh')
+          await flush()
+          const review = document.body.querySelector<HTMLButtonElement>('[data-testid="review-ssh-refresh"]')
+          expect(review).not.toBeNull()
+          review?.click()
+          await flush()
+          expect(document.body.querySelector('[data-testid="confirm-update-ssh-worker"]')).toHaveTextContent('Downgrade & restart')
+          expect(document.body.querySelector('[data-testid="update-ssh-worker-dialog"]')).toHaveTextContent('fffffff')
+          document.body.querySelector<HTMLButtonElement>('[data-testid="cancel-update-ssh-worker"]')?.click()
+          await flush()
+
           // SSH Worker whose gateway goes offline routes to the SSH-specific version mismatch details dialog.
           s.applyWorkersDelta([
             worker('gw-1', false),
             worker('w-ssh', true),
           ])
           await flush()
-          expect(s.canUpdateSshWorker('w-ssh')).toBe(false)
+          expect(s.buildNoticeFor('w-ssh')).toBe('version_mismatch')
           s.openWorkerRemediation('w-ssh')
           await flush()
           const sshDetailsDialog = document.body.querySelector('[data-testid="worker-version-mismatch-dialog"]')
@@ -2375,6 +2424,7 @@ describe('useWorkerSection', () => {
           expect(document.body.querySelector('[data-testid="worker-version-mismatch-dialog"]')).toBeNull()
         }
         finally {
+          hubSpy.mockRestore()
           disposeRender?.()
           container.remove()
           sshHostsStore.reset()

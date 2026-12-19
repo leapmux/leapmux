@@ -26,14 +26,20 @@ const { getWorkerInfo, setWorkerInfo, clearWorkerInfo } = workerInfoCache
 
 /** A GetWorkerSystemInfo reply: the identity fields, and the build in its own message. */
 function makeRespFor(id: string, overrides: Partial<WorkerInfo> = {}) {
-  const { version = '1.0.0', commitHash = 'deadbeef', buildTime = '2026-01-01', ...identity } = overrides
+  const { version = '1.0.0', commitHash = 'deadbeef', commitTime = '', branch = '', buildTime = '2026-01-01', ...identity } = overrides
   return {
     name: `worker-${id}`,
     os: 'linux',
     arch: 'x64',
     homeDir: `/home/${id}`,
     ...identity,
-    build: { version, commitHash, buildTime },
+    build: {
+      version,
+      commitHash,
+      commitTime,
+      branch,
+      buildTime,
+    },
   }
 }
 
@@ -81,12 +87,21 @@ describe('workerInfoStore', () => {
       mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id, {
         version: '2.0.0',
         commitHash: 'f00dcafe',
+        commitTime: '2026-10-01T00:00:00Z',
+        branch: 'main',
         buildTime: '2026-10-31',
       }))
 
       const info = await createWorkerInfoStore().fetchWorkerInfo(id)
 
-      expect(info).toMatchObject({ version: '2.0.0', commitHash: 'f00dcafe', buildTime: '2026-10-31' })
+      expect(info).toMatchObject({
+        version: '2.0.0',
+        commitHash: 'f00dcafe',
+        commitTime: '2026-10-01T00:00:00Z',
+        branch: 'main',
+        buildTime: '2026-10-31',
+      })
+      expect(await getWorkerInfo(id)).toEqual(info)
       dispose()
     })
   })

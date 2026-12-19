@@ -876,7 +876,7 @@ describe('WorkerContextMenu', () => {
         expect(screen.getByText('0.0.1-dev (fad9377) (mismatch)')).toBeInTheDocument()
 
         const updateItem = screen.getByTestId('worker-menu-update-ssh')
-        expect(updateItem).toHaveTextContent('Update & Restart Worker…')
+        expect(updateItem).toHaveTextContent('Refresh & Restart Worker…')
         updateItem.click()
         expect(onUpdateWorker).toHaveBeenCalledExactlyOnceWith(entry)
       }
