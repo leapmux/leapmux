@@ -5,28 +5,38 @@
 
   let assetsPromise = null;
 
+  function loadAsset(element) {
+    return new Promise((resolve, reject) => {
+      element.onload = resolve;
+      element.onerror = () => {
+        element.remove();
+        reject(new Error(`Failed to load ${element.href || element.src}`));
+      };
+      document.head.appendChild(element);
+    });
+  }
+
   function loadPlayerAssets(cssUrl, jsUrl) {
-    if (window.AsciinemaPlayer) return Promise.resolve(window.AsciinemaPlayer);
     if (assetsPromise) return assetsPromise;
-    assetsPromise = new Promise((resolve, reject) => {
-      if (cssUrl && !document.querySelector(`link[href="${cssUrl}"]`)) {
-        const link = document.createElement('link');
-        link.rel = 'stylesheet';
-        link.href = cssUrl;
-        document.head.appendChild(link);
-      }
+    // The player measures its font and padding once, when it mounts.
+    const assets = [];
+    if (cssUrl && !document.querySelector(`link[href="${cssUrl}"]`)) {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = cssUrl;
+      assets.push(loadAsset(link));
+    }
+    if (!window.AsciinemaPlayer) {
       const script = document.createElement('script');
       script.src = jsUrl;
-      script.async = true;
-      script.onload = () => {
-        if (window.AsciinemaPlayer) resolve(window.AsciinemaPlayer);
-        else reject(new Error('AsciinemaPlayer global not found after script load'));
-      };
-      script.onerror = () => {
-        assetsPromise = null;
-        reject(new Error(`Failed to load ${jsUrl}`));
-      };
-      document.head.appendChild(script);
+      assets.push(loadAsset(script));
+    }
+    assetsPromise = Promise.all(assets).then(() => {
+      if (!window.AsciinemaPlayer) throw new Error('The CLI player did not load.');
+      return window.AsciinemaPlayer;
+    }).catch((error) => {
+      assetsPromise = null;
+      throw error;
     });
     return assetsPromise;
   }
@@ -54,7 +64,7 @@
           fit: 'width',
           autoPlay: false,
           loop: true,
-          controls: 'auto',
+          controls: true,
           terminalFontFamily:
             '"Hack NF", "Hack", "SF Mono", Consolas, ui-monospace, Menlo, Monaco, monospace',
         };
@@ -70,19 +80,23 @@
           opts.poster = mount.dataset.castPoster;
         }
 
-        const player = AsciinemaPlayer.create(src, mount, opts);
         let intersecting = true;
         let userPaused = false;
+        let player = createPlayer();
 
-        // Track explicit user pause/play clicks so scrolling back into view
-        // respects a manual pause.
-        if (typeof player.addEventListener === 'function') {
-          player.addEventListener('pause', () => {
+        function createPlayer() {
+          const current = AsciinemaPlayer.create(src, mount, opts);
+          current.addEventListener('pause', () => {
+            if (current !== player) return;
+            mount.dataset.playback = 'paused';
             if (intersecting && !(mq && mq.matches)) userPaused = true;
           });
-          player.addEventListener('play', () => {
+          current.addEventListener('play', () => {
+            if (current !== player) return;
+            mount.dataset.playback = 'playing';
             userPaused = false;
           });
+          return current;
         }
 
         const syncPlayback = () => {
@@ -93,6 +107,22 @@
             safeCall(player.pause());
           }
         };
+
+        // The player reads the canvas palette only when it mounts. A poster
+        // has its own timestamp, so restore a position only after playback.
+        const root = document.documentElement;
+        let dark = root.classList.contains('dark');
+        new MutationObserver(() => {
+          const nextDark = root.classList.contains('dark');
+          if (dark === nextDark) return;
+          dark = nextDark;
+          const { playback } = mount.dataset;
+          const position = playback ? player.getCurrentTime() : undefined;
+          player.dispose();
+          player = createPlayer();
+          if (position !== undefined) safeCall(player.seek(position));
+          if (playback === 'playing') safeCall(player.play());
+        }).observe(root, { attributes: true, attributeFilter: ['class'] });
 
         if (typeof IntersectionObserver !== 'undefined') {
           const playObserver = new IntersectionObserver(

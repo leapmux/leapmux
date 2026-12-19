@@ -65,11 +65,18 @@
   width: 100%;
 }
 
-.lm-cli-cast-mount .ap-wrapper,
-.lm-cli-cast-mount .ap-player {
-  display: block;
-  width: 100%;
+.lm-cli-cast-mount .ap-wrapper .ap-player {
+  /* The canvas renderer accepts only hex colors. The site tokens already
+     convert the default theme's rgb() values to hex. */
+  --term-color-foreground: var(--lm-theme-foreground);
+  --term-color-background: var(--lm-theme-background);
   border-radius: 0;
+}
+
+/* A theme change remounts the player. Keep the initial play icon off a
+   paused frame so the reader can still select the terminal text. */
+.lm-cli-cast-mount[data-playback] .ap-overlay-start {
+  display: none;
 }
 
 .lm-cli-cast-noscript {

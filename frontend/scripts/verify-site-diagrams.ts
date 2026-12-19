@@ -1,6 +1,6 @@
 /**
  * Playwright Chromium E2E verification for the built site in `site/public/`.
- * Covers Mermaid cards, PanZoom dialogs, and the Browser tab scene.
+ * Covers Mermaid cards, PanZoom dialogs, the CLI replay, and the Browser tab scene.
  *
  * Run via `task test-site-e2e`. Serves `site/public/` locally over an ephemeral
  * `127.0.0.1` HTTP server with zero external network requests.
@@ -1154,6 +1154,72 @@ async function verifyNonMermaidHomePage(browser: Browser, baseUrl: string): Prom
   }
 }
 
+async function verifyCliReplay(browser: Browser, baseUrl: string): Promise<void> {
+  const context = await createIsolatedContext(browser, { width: 1280, height: 800, theme: 'light' })
+  try {
+    const page = await context.newPage()
+    // Deliver the script first. The player measures character width only at mount.
+    await page.route('**/asciinema-player.css', async (route) => {
+      await page.waitForFunction(() => 'AsciinemaPlayer' in window)
+      await route.continue()
+    })
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' })
+    const frame = page.locator('.lm-cli-cast-frame')
+    await frame.scrollIntoViewIfNeeded()
+    const playback = frame.locator('.ap-playback-button')
+    await expect(playback).toHaveAttribute('aria-label', 'Pause')
+    // Pause and seek to 40% of the recording, where the command and its output are visible.
+    const wrapper = frame.locator('.ap-wrapper')
+    await wrapper.press('Space')
+    await expect(playback).toHaveAttribute('aria-label', 'Play')
+    await wrapper.press('4')
+    const command = frame.locator('.ap-row span').filter({ hasText: 'leapmux agent list' })
+    await expect(command).toBeVisible()
+    const playerWidth = await frame.locator('.ap-player').evaluate(el => el.clientWidth)
+    await expect.poll(() => frame.locator('.ap-term').evaluate(el => el.clientWidth)).toBeGreaterThanOrEqual(playerWidth - 1)
+    const terminal = frame.locator('.ap-term-text')
+    const pausedText = await terminal.textContent()
+    assert(pausedText, 'The paused CLI replay has no text.')
+    for (const theme of THEMES) {
+      await applyThemeClass(page, theme)
+      const background = await frame.evaluate(el => getComputedStyle(el).backgroundColor)
+      // The player paints the background on a canvas and renders text in HTML.
+      // A CSS check alone misses a black canvas underneath dark command text.
+      await expect.poll(() => frame.locator('.ap-term canvas').evaluate((canvas: HTMLCanvasElement) => {
+        const [r, g, b, a] = canvas.getContext('2d')!.getImageData(1, 1, 1, 1).data
+        return a === 255
+          ? `rgb(${r}, ${g}, ${b})`
+          : 'transparent'
+      }), { message: `CLI replay canvas in ${theme} mode` }).toBe(background)
+      const foreground = await frame.locator('.lm-cli-cast-title').evaluate(el => getComputedStyle(el).color)
+      await expect(command).toHaveCSS('color', foreground)
+      await expect(terminal).toHaveText(pausedText)
+      await expect(frame.locator('.ap-overlay-start')).toBeHidden()
+      await expect(playback).toHaveAttribute('aria-label', 'Play')
+      await expect(frame.locator('.ap-control-bar')).toHaveCSS('opacity', '1')
+    }
+    await playback.click()
+    await expect(playback).toHaveAttribute('aria-label', 'Pause')
+    await applyThemeClass(page, 'light')
+    await expect(playback).toHaveAttribute('aria-label', 'Pause')
+    await expect(command).toBeVisible()
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await frame.scrollIntoViewIfNeeded()
+    await expect(terminal).toContainText('payments-api')
+    await expect(frame.locator('.ap-overlay-start')).toBeVisible()
+    await expect(playback).toHaveAttribute('aria-label', 'Play')
+    await playback.click()
+    await expect(playback).toHaveAttribute('aria-label', 'Pause')
+    await applyThemeClass(page, 'dark')
+    await expect(playback).toHaveAttribute('aria-label', 'Pause')
+  }
+  finally {
+    await context.close()
+  }
+}
+
 async function verifyBrowserTabScene(browser: Browser, baseUrl: string): Promise<void> {
   for (const scenario of [
     {
@@ -1246,13 +1312,14 @@ async function main(): Promise<void> {
       () => verifyNoJsFallback(browser!, baseUrl),
       () => verifyBrokenScriptFallback(browser!, baseUrl),
       () => verifyNonMermaidHomePage(browser!, baseUrl),
+      () => verifyCliReplay(browser!, baseUrl),
       () => verifyBrowserTabScene(browser!, baseUrl),
     )
 
     await runPool(interactiveTasks, MAX_CONCURRENT_CHECKS, task => task())
 
     console.log(
-      `Verified ${mermaidRoutes.length} Mermaid docs pages (${totalDiagrams} diagrams, 0 label overflows), ${INTERACTIVE_ROUTES.length} interactive pages across desktop/mobile light/dark, troubleshooting diagram links, wide mobile scroll, no-JS & failed-script fallbacks, home page isolation, and Browser tab scene playback.`,
+      `Verified ${mermaidRoutes.length} Mermaid docs pages (${totalDiagrams} diagrams, 0 label overflows), ${INTERACTIVE_ROUTES.length} interactive pages across desktop/mobile light/dark, troubleshooting diagram links, wide mobile scroll, no-JS & failed-script fallbacks, home page isolation, CLI replay colors and playback, and Browser tab scene playback.`,
     )
   }
   finally {

@@ -152,14 +152,8 @@
     {{- errorf "head-end.html: missing data/theme_default.json terminal theme contract" -}}
   {{- end -}}
   {{- $ansiKeys := slice "black" "red" "green" "yellow" "blue" "magenta" "cyan" "white" "brightBlack" "brightRed" "brightGreen" "brightYellow" "brightBlue" "brightMagenta" "brightCyan" "brightWhite" -}}
-  {{- $lightRules := slice
-    (printf "--term-color-foreground:%s;" (index $theme.light "--foreground"))
-    (printf "--term-color-background:%s;" (index $theme.light "--background"))
-  -}}
-  {{- $darkRules := slice
-    (printf "--term-color-foreground:%s;" (index $theme.dark "--foreground"))
-    (printf "--term-color-background:%s;" (index $theme.dark "--background"))
-  -}}
+  {{- $lightRules := slice -}}
+  {{- $darkRules := slice -}}
   {{- range $idx, $key := $ansiKeys -}}
     {{- $lightRules = $lightRules | append (printf "--term-color-%d:%s;" $idx (index $theme.terminal.light $key)) -}}
     {{- $darkRules = $darkRules | append (printf "--term-color-%d:%s;" $idx (index $theme.terminal.dark $key)) -}}
