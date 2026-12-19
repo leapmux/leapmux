@@ -11,10 +11,7 @@ export interface MoreHorizontalTriggerOptions {
    * Tooltip text, which `IconButton` renders as a `<Tooltip ariaLabel>` -- so
    * it is also the button's ACCESSIBLE NAME.
    *
-   * A row menu leaves it unset: the row beside it already says what the menu
-   * acts on, and every row would otherwise announce the same word. A trigger
-   * that stands alone (a section header, a titlebar) must set it, or it
-   * announces as an unnamed button.
+   * Set it for a standalone trigger or to distinguish adjacent row actions.
    */
   'title'?: string
 }
@@ -66,12 +63,7 @@ export function moreHorizontalTrigger(
 // Run `rg 'rowContextMenuTrigger' frontend/src` for the current call sites,
 // rather than a list here that drifts as menus are added.
 export function rowContextMenuTrigger(
-  opts: { 'data-testid'?: string } = {},
+  opts: Omit<MoreHorizontalTriggerOptions, 'class'> = {},
 ): (triggerProps: DropdownTriggerProps) => JSX.Element {
-  return moreHorizontalTrigger({
-    class: menuTrigger,
-    ...(opts['data-testid'] !== undefined
-      ? { 'data-testid': opts['data-testid'] }
-      : {}),
-  })
+  return moreHorizontalTrigger({ ...opts, class: menuTrigger })
 }

@@ -2,6 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { node } from '~/components/tree/sharedTree.css'
 import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
 import { clippedText, overlineProperties } from '~/styles/shared.css'
+import { iconSize } from '~/styles/tokens'
 
 export const list = style({
   display: 'flex',
@@ -254,7 +255,7 @@ export const trailingMeta = style({
   flexShrink: 0,
 })
 
-export const emptyHint = style({
+export const itemHint = style({
   color: 'var(--muted-foreground)',
   fontSize: 'var(--text-8)',
   whiteSpace: 'nowrap',
@@ -262,7 +263,13 @@ export const emptyHint = style({
   transition: 'opacity var(--transition)',
 })
 
-globalStyle(`${item}:not(${itemDropTarget}):has(> ${sidebarActions}):hover > ${trailingMeta} ${emptyHint}`, {
+// The three dots, including their strokes, span 18 of the icon's 24 units.
+// Align the text with the last dot inside the centered button.
+globalStyle(`${trailingMeta} > ${itemHint}:last-child`, {
+  marginRight: `calc((${iconSize.container.md} - ${iconSize.sm}px * 18 / 24) / 2)`,
+})
+
+globalStyle(`${item}:not(${itemDropTarget}):has(> ${sidebarActions}):hover > ${trailingMeta} ${itemHint}`, {
   '@media': {
     '(hover: hover)': {
       opacity: 0,
@@ -270,7 +277,7 @@ globalStyle(`${item}:not(${itemDropTarget}):has(> ${sidebarActions}):hover > ${t
   },
 })
 
-globalStyle(`${item}:has(> ${sidebarActions} [aria-expanded="true"]) > ${trailingMeta} ${emptyHint}`, {
+globalStyle(`${item}:has(> ${sidebarActions} :is([aria-expanded="true"], ${menuTrigger}:focus-visible)) > ${trailingMeta} ${itemHint}`, {
   opacity: 0,
 })
 

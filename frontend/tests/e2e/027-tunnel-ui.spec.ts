@@ -405,7 +405,7 @@ test.describe('Tab tunnel UI', () => {
 
       // 3. Stop... ends the tunnel, and the command reports why.
       await row.hover()
-      await row.getByRole('button').first().click()
+      await row.locator('[data-dropdown-trigger]').click()
       await page.getByRole('menuitem', { name: 'Stop…' }).click()
       const confirm = page.getByTestId('confirm-stop-tab-tunnel')
       await expect(confirm).toHaveAccessibleName('Stop')

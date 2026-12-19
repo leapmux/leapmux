@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { overlineProperties } from '~/styles/shared.css'
-import { sidebarActionRight, sidebarRowRightInset } from '~/styles/tokens'
+import { sidebarActionRight, sidebarRowInsetRight } from '~/styles/tokens'
 
 /**
  * The goal card: a header, the objective, its status, and its counters.
@@ -12,7 +12,7 @@ export const card = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 'var(--space-1)',
-  marginInline: `var(--overlay-inset) ${sidebarRowRightInset}`,
+  marginInline: `var(--overlay-inset) ${sidebarRowInsetRight}`,
   // No padding at the BOTTOM. What sits under the card is the separator, and
   // the separator owns the space on both sides. See GoalsAndTodos.separator.
   // Padding here would be a second contributor to one gap, which is what forced

@@ -105,14 +105,16 @@ Every workspace section header — including **Archived** — has a **`⋯`** ac
 Click a tab inside an inactive workspace to jump straight to it, or drag a workspace onto Archived to freeze it.
 {{< /tip-of-the-day >}}
 
-A workspace with no tabs or pins shows **Empty**. A workspace with only pins shows **No tabs**. Only rows with children have a disclosure button. The title selects the workspace independently of that button.
+The number in parentheses counts all open tabs in the workspace, including child tabs in collapsed groups. A workspace with no tabs or pins shows **Empty**. A workspace with only pins shows **No tabs**. Only rows with children have a disclosure button. The title selects the workspace independently of that button.
 
 - **Click** a row to switch to that workspace.
 - **Double-click** an active (non-archived) workspace row to rename it inline.
 - Press **Space** to toggle disclosure, **Right** to expand or enter the tree, and **Left** to return or collapse it. Use **F2** to rename and **Shift+F10** for the menu.
 - **Drag** a workspace row to reorder it or move it into another section. Dragging into **Archived** opens the archive confirmation dialog.
 
-Clicking a tab inside an inactive workspace switches to that workspace and activates the tab. Double-click an agent or terminal leaf to rename it inline; middle-click or click **×** to close it (when the workspace is not archived).
+Clicking a tab inside an inactive workspace switches to that workspace and activates the tab.
+Hover over a tab and click **⋯** to open its menu, or right-click the tab. On a touch screen, press and hold the tab.
+In a non-archived workspace, double-click an agent or terminal tab to rename it inline. Middle-click a tab or click **×** to close it.
 
 ## Renaming, moving, archiving, and deleting
 

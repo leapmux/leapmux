@@ -192,6 +192,36 @@ describe('WorkspaceTabTree interactions', () => {
     expect(onTabClick).not.toHaveBeenCalled()
   })
 
+  it('opens the tab menu beside Close without selecting or closing the tab', async () => {
+    const onTabClick = vi.fn()
+    const onClose = vi.fn()
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[
+          makeTab(TabType.TERMINAL, 't1'),
+        ]}
+        activeTabKey={null}
+        onTabClick={onTabClick}
+        tabItemOps={{ onClose }}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-1"
+      />
+    ))
+
+    const close = screen.getByTestId('workspace-tab-close')
+    const trigger = screen.getByTestId('workspace-tab-menu-trigger')
+    expect(trigger.closest('div')).toBe(close.closest('div'))
+    await fireEvent.click(trigger)
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(onClose).not.toHaveBeenCalled()
+    await fireEvent.click(screen.getByTestId('tab-menu-close'))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(callAt(onClose.mock.calls)[0]).toMatchObject({ id: 't1' })
+    expect(onTabClick).not.toHaveBeenCalled()
+  })
+
   it('middle-clicking a tab row closes the tab', async () => {
     const onTabClose = vi.fn()
     renderTree(() => (
@@ -1232,6 +1262,7 @@ describe('WorkspaceTabTree interactions', () => {
     // Nor a leaf menu: a read-only tree can neither rename nor close a tab, and
     // `TabContextMenu` renders nothing rather than an empty popover.
     expect(leafRowMenus()).toHaveLength(0)
+    expect(screen.queryByTestId('workspace-tab-menu-trigger')).toBeNull()
   })
 
   it('offers no Rename on a FILE leaf, whose title IS its path', () => {

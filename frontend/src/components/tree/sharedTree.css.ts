@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
-import { iconSize, sidebarActionRight, sidebarRowRightInset } from '~/styles/tokens'
+import { iconSize, sidebarActionRight, sidebarRowInsetRight } from '~/styles/tokens'
 
 export const node = style({
   'position': 'relative',
@@ -8,7 +8,7 @@ export const node = style({
   'alignItems': 'center',
   'gap': 'var(--space-1)',
   'minWidth': 0,
-  'marginInline': `var(--overlay-inset) ${sidebarRowRightInset}`,
+  'marginInline': `var(--overlay-inset) ${sidebarRowInsetRight}`,
   'padding': `2px ${sidebarActionRight} 2px var(--space-2)`,
   'borderRadius': 'var(--radius-pill)',
   // Every row reserves the height of a row-action button, whether or not it

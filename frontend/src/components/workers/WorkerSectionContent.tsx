@@ -47,6 +47,7 @@ import {
 import { getBackendBuildInfo } from '~/lib/systemInfo'
 import { cleanName } from '~/lib/validate'
 import { errorText, srOnly } from '~/styles/shared.css'
+import { iconSize } from '~/styles/tokens'
 import { isWorkerCollapsed, toggleWorkerCollapsed } from './collapsedWorkers'
 import {
   formatSshProgress,
@@ -897,7 +898,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   }}
                 >
                   <ChevronRight
-                    size={14}
+                    size={iconSize.sm}
                     class={`${shared.chevron} ${isExpanded(workerId)
                       ? shared.chevronExpanded
                       : ''}`}

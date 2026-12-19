@@ -1,14 +1,8 @@
 import { style } from '@vanilla-extract/css'
+import { iconSize } from '~/styles/tokens'
 
 /**
  * The workers list fills the width of its section, so a row clips its name.
- *
- * `sectionItems` in `~/components/workspace/workspaceList.css.ts` sizes to its
- * widest row instead, which lets the workspace tree scroll sideways to reveal a
- * deep path. A worker row has no depth to reveal that way, and that width made
- * the ellipsis on the name unreachable. This is a separate declaration rather
- * than an override of `sectionItems`, because a rule that overrides a rule in
- * another stylesheet wins or loses on the order the bundler emits them.
  */
 export const workerItems = style({
   display: 'flex',
@@ -32,7 +26,7 @@ export const statusWarning = style({
 
 export const chevronSpacer = style({
   flexShrink: 0,
-  width: '14px',
+  width: iconSize.sm,
 })
 
 export const sshBadge = style({
@@ -52,7 +46,9 @@ export const sshSubtitle = style({
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: 'var(--space-2)',
-  paddingLeft: 'calc(var(--space-1) + 14px + var(--space-1))',
+  // Match the name row's inset, left padding, chevron and gap.
+  marginLeft: 'var(--overlay-inset)',
+  paddingLeft: `calc(var(--space-1) + ${iconSize.sm}px + var(--space-1))`,
   paddingRight: 'var(--space-2)',
   paddingBottom: 'var(--space-1)',
   fontSize: 'var(--text-8)',

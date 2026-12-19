@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { sidebarActions } from '../tree/sidebarActions.css'
-import { leafActions, leafNode } from './workspaceTabTree.css'
+import { base as iconButtonBase } from '../common/IconButton.css'
+import { primaryAction } from '../tree/sidebarActions.css'
+import { leafNode } from './workspaceTabTree.css'
 
 const moduleSource = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), 'workspaceTabTree.css.ts'),
@@ -12,20 +13,20 @@ const moduleSource = readFileSync(
 )
 
 describe('workspaceTabTree.css.ts', () => {
-  it('hides the leaf close action on coarse pointers with higher specificity than sidebarActions', () => {
+  it('hides the leaf close action on coarse pointers with higher specificity than the icon button', () => {
     expect(moduleSource).toMatch(
-      /globalStyle\(`\$\{leafNode\} > \$\{leafActions\}`[\s\S]{0,160}?'\(pointer: coarse\)'[\s\S]{0,80}?display:\s*'none'/,
+      /globalStyle\(`\$\{leafNode\} \$\{primaryAction\}`[\s\S]{0,160}?'\(pointer: coarse\)'[\s\S]{0,80}?display:\s*'none'/,
     )
 
     const row = document.createElement('div')
     row.className = leafNode
-    const actions = document.createElement('div')
-    actions.className = `${sidebarActions} ${leafActions}`
-    row.appendChild(actions)
+    const close = document.createElement('button')
+    close.className = `${iconButtonBase} ${primaryAction}`
+    row.appendChild(close)
     document.body.appendChild(row)
 
-    const baseRule = `.${sidebarActions} { display: flex; }`
-    const hideRule = `.${leafNode} > .${leafActions} { display: none; }`
+    const baseRule = `.${iconButtonBase} { display: inline-flex; }`
+    const hideRule = `.${leafNode} .${primaryAction} { display: none; }`
 
     try {
       for (const texts of [
@@ -39,7 +40,7 @@ describe('workspaceTabTree.css.ts', () => {
           return style
         })
         try {
-          expect(getComputedStyle(actions).display).toBe('none')
+          expect(getComputedStyle(close).display).toBe('none')
         }
         finally {
           for (const tag of tags)
