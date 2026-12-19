@@ -212,7 +212,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
   // a tile closed mid-rename would suppress every automatic focus from then on.
   onCleanup(() => deregisterEditing?.())
 
-  let editCancelled = false
   let tabListRef: HTMLDivElement | undefined
   // Blink synthesizes `dblclick` on the second click's target whenever two
   // clicks land close in time and viewport coordinates, even if the strip
@@ -243,21 +242,16 @@ export const TabBar: Component<TabBarProps> = (props) => {
   }
 
   const commitEdit = (tab: Tab) => {
-    if (editCancelled) {
-      editCancelled = false
+    if (editingTabKey() !== tabKey(tab))
       return
-    }
+    setEditingTabKey(null)
     const value = editingValue().trim()
     if (value && value !== tabDisplayLabel(tab)) {
       props.onRename(tab, value)
     }
-    setEditingTabKey(null)
   }
 
-  const cancelEdit = () => {
-    editCancelled = true
-    setEditingTabKey(null)
-  }
+  const cancelEdit = () => setEditingTabKey(null)
 
   /**
    * The element the rename is being typed into, while one is open.
@@ -291,19 +285,25 @@ export const TabBar: Component<TabBarProps> = (props) => {
   // surrounding workspace or floating window.
   createEffect(() => {
     const drafts = props.launcher?.drafts
-    const request = drafts?.stripReveal()
-    if (!request || !drafts || request.tileId !== props.tileId || props.mobile || !selectedKey())
+    const tileId = props.tileId
+    const request = drafts?.stripReveal(tileId)
+    if (!request || !drafts)
       return
+    const { revision, key } = request
+    if (props.mobile) {
+      drafts.finishStripReveal(tileId, revision)
+      return
+    }
     const frame = requestAnimationFrame(() => {
       const strip = tabListRef
       const row = strip?.querySelector<HTMLElement>('[data-selected="true"]')
-      if (strip && row && strip.clientWidth > 0) {
+      if (selectedKey() === key && strip && row && strip.clientWidth > 0) {
         const viewport = strip.getBoundingClientRect()
         const tab = row.getBoundingClientRect()
         if (tab.left < viewport.left || tab.right > viewport.right)
           strip.scrollLeft += tab.left - viewport.left - Math.max(0, (viewport.width - tab.width) / 2)
       }
-      drafts.finishStripReveal(request)
+      drafts.finishStripReveal(tileId, revision)
     })
     onCleanup(() => cancelAnimationFrame(frame))
   })

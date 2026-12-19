@@ -36,7 +36,7 @@ import {
   setSectionFilterQuery,
   toggleSectionFilter,
 } from './workspaceListState'
-import { RolledUpNotificationDot, WorkspaceTabTree } from './WorkspaceTabTree'
+import { isTreeArrow, RolledUpNotificationDot, WorkspaceTabTree } from './WorkspaceTabTree'
 import { sumDiffStatsFromTabs } from './workspaceTabTree.model'
 
 /** solid-dnd directives are callable but typed as objects; this wraps the unsafe cast. */
@@ -287,13 +287,13 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                 else if (e.shiftKey && e.key === 'F10') {
                   rowEl()?.querySelector<HTMLElement>('[data-testid="workspace-row-menu-trigger"]')?.click()
                 }
-                else if (e.key === 'ArrowRight' && expandable()) {
+                else if (isTreeArrow(e) && e.key === 'ArrowRight' && expandable()) {
                   if (expanded())
                     rowEl()?.nextElementSibling?.querySelector<HTMLElement>('[tabindex="0"],button')?.focus()
                   else
                     setWorkspacesExpanded([id], true)
                 }
-                else if (e.key === 'ArrowLeft' && expanded()) {
+                else if (isTreeArrow(e) && e.key === 'ArrowLeft' && expanded()) {
                   setWorkspacesExpanded([id], false)
                 }
                 else {
@@ -488,7 +488,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                   </div>
                   <div
                     onKeyDown={(e) => {
-                      if (e.key === 'ArrowLeft' && !e.defaultPrevented && e.target instanceof HTMLElement && e.target.matches('[data-disclosure], [data-place]')) {
+                      if (isTreeArrow(e) && e.key === 'ArrowLeft' && e.target instanceof HTMLElement && e.target.matches('[data-disclosure], [data-place]')) {
                         e.preventDefault()
                         rowEl()?.querySelector<HTMLElement>('[data-testid="workspace-title"]')?.closest('button')?.focus()
                       }

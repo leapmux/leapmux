@@ -117,6 +117,25 @@ test.describe('unified flat places and needs attention section', () => {
     expect(await x(parentRow.getByTestId('sidebar-tab-label')) - titleLeft).toBe(36)
     expect(await x(childRow.getByTestId('sidebar-tab-label')) - titleLeft).toBe(52)
 
+    // Give the repository and branch exactly enough space for both strings.
+    const label = primaryCheckout.getByTestId('checkout-label')
+    const clipped = await label.evaluate((el) => {
+      const sample = el.cloneNode(true) as HTMLElement
+      Object.assign(sample.style, { position: 'fixed', width: '200px', font: '12px monospace' })
+      const repo = sample.children[0] as HTMLElement
+      const branch = sample.children[1] as HTMLElement
+      repo.textContent = 'app'
+      branch.textContent = ' · feature/sidebar-label'
+      el.parentElement!.append(sample)
+      try {
+        return branch.scrollWidth > branch.clientWidth
+      }
+      finally {
+        sample.remove()
+      }
+    })
+    expect(clipped).toBe(false)
+
     await groupToggle.press('ArrowRight')
     await expect(parentRow).toBeFocused()
     await parentRow.press('ArrowRight')

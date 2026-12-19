@@ -223,7 +223,8 @@ test.describe('Multi-client live state sync', () => {
       await expect(secondRowB).toHaveCount(1)
 
       await secondRowA.hover()
-      await secondRowA.getByTestId('needs-attention-dismiss').click()
+      await secondRowA.getByTestId('needs-attention-dismiss').press('Enter')
+      await expect(pageA.getByTestId('sidebar-section-menu-workspaces_in_progress')).toBeFocused()
       await expect(attentionToggle(pageA)).toHaveCount(0)
       await expect(attentionToggle(pageB)).toHaveCount(0)
     })

@@ -40,6 +40,7 @@ import { isLocalWorker } from '~/lib/workerLocality'
 import { todoProgress } from '~/models/todo'
 import { countActiveBackgroundTasks } from '~/stores/chatBackgroundTasks'
 import { focusedRepoKeyFromTab, gitStatusProbePath } from '~/stores/repoGit'
+import { tabKey } from '~/stores/tab.helpers'
 import * as csStyles from './CollapsibleSidebar.css'
 import { getSectionIcon, isWorkspaceSection, sectionTypeTestId } from './sectionUtils'
 import { WorkspaceSectionMenu } from './WorkspaceSectionMenu'
@@ -83,6 +84,11 @@ export interface SectionDefContext
   setArtifactsSectionHandle: (handle: ArtifactsSectionHandle | undefined) => void
   artifactsCount?: Accessor<number> | undefined
   setArtifactsCount?: ((count: number) => void) | undefined
+}
+
+function createQueueVisibility() {
+  const [visible, setVisible] = createSignal(true)
+  return { visible, setVisible }
 }
 
 /**
@@ -139,8 +145,22 @@ export function buildSectionDef(
     const ownsActive = () => Boolean(ctx.activeWorkspaceId && ctx.wsOps.isWorkspaceArchived(ctx.activeWorkspaceId) === archived)
     const locate = () => ctx.tabItemOps?.onLocateTab?.()
     const count = () => archived ? 0 : ctx.attentionItems.length
-    const activityBadge = () => <RolledUpNotificationDot folded={() => true} tabs={sectionTabs} />
-    const [queueHidden, setQueueHidden] = createSignal(false)
+    const activityBadge = () => (
+      <RolledUpNotificationDot
+        folded={() => true}
+        tabs={() => {
+          if (!count())
+            return sectionTabs()
+          const queued = new Set(ctx.attentionItems.map(item => item.key))
+          return sectionTabs().filter(tab => !queued.has(tabKey(tab)))
+        }}
+      />
+    )
+    // Only the mounted definition needs a signal. Its header and body
+    // survive subsequent rebuilds of the section list.
+    let visibility: ReturnType<typeof createQueueVisibility> | undefined
+    const queue = () => visibility ??= createQueueVisibility()
+    let menuTrigger: HTMLElement | undefined
     return {
       id: sectionId,
       title: section.name,
@@ -154,11 +174,14 @@ export function buildSectionDef(
       // THEY hide -- a closed section, and a collapsed rail with no tree at all.
       // Without them the marker is missing in the two states that hide the
       // most, which are the states it exists for.
-      foldedBadge: () => <Show when={!count()}>{activityBadge()}</Show>,
+      foldedBadge: activityBadge,
       railBadge: () => (
-        <Show when={count()} fallback={activityBadge()}>
-          <span class={csStyles.railBadgeText}>{count()}</span>
-        </Show>
+        <>
+          <Show when={count()}>
+            <span class={csStyles.railBadgeText}>{count()}</span>
+          </Show>
+          {activityBadge()}
+        </>
       ),
       headerActions: pane => (
         <>
@@ -168,16 +191,16 @@ export function buildSectionDef(
               icon={Bell}
               title="Needs attention"
               aria-label={`Needs attention (${count()})`}
-              aria-expanded={!queueHidden() && pane?.open()}
+              aria-expanded={queue().visible() && pane?.open()}
               data-testid="needs-attention-toggle"
               onClick={() => {
                 const scroller = pane?.scroller()
-                if (pane?.open() && !queueHidden() && scroller?.scrollTop === 0) {
-                  setQueueHidden(true)
+                if (pane?.open() && queue().visible() && scroller?.scrollTop === 0) {
+                  queue().setVisible(false)
                   return
                 }
                 ctx.expandSection?.(sectionId)
-                setQueueHidden(false)
+                queue().setVisible(true)
                 if (scroller)
                   scroller.scrollTop = 0
               }}
@@ -195,6 +218,7 @@ export function buildSectionDef(
             />
           </Show>
           <WorkspaceSectionMenu
+            triggerRef={el => menuTrigger = el}
             section={liveSection()}
             canCreate={ctx.wsOps.canAddToSection(section)}
             getTabs={sectionTabs}
@@ -222,9 +246,10 @@ export function buildSectionDef(
       testId: `section-header-${sectionTypeTestId(sectionType)}`,
       content: () => (
         <>
-          <Show when={count() > 0 && !queueHidden()}>
+          <Show when={count() > 0 && queue().visible()}>
             <NeedsAttentionSection
               items={ctx.attentionItems}
+              onFocusAfterEmpty={() => menuTrigger?.focus()}
               onSelect={item => ctx.onSelectAttentionItem?.(item)}
               onDismiss={item => ctx.onDismissAttentionItem?.(item)}
             />

@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
+import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { buildSectionDef, SECTION_DEFAULT_SIZES } from './buildSectionDef'
 
 const captured = vi.hoisted(() => ({
@@ -169,7 +170,17 @@ describe('section default sizes', () => {
           sections: [section],
         },
       } as unknown as SectionDefContext['sectionStore'],
-      getWorkspacesForGroup: () => [],
+      getWorkspacesForGroup: () => [
+        create(WorkspaceSchema, { id: 'ws-1' }),
+      ],
+      view: {
+        forWorkspace: () => [
+          {
+            ...makeAttention('other', false).tab,
+            hasNotification: true,
+          },
+        ],
+      } as unknown as SectionDefContext['view'],
       activeWorkspaceId: 'ws-1',
       displayedTabKey: '1:a1',
       tabItemOps: { onLocateTab: locate },
@@ -183,6 +194,9 @@ describe('section default sizes', () => {
     const def = buildSectionDef(section, ctx)
     const rail = render(() => def.railBadge?.())
     const actions = render(() => def.headerActions?.())
+    const folded = render(() => def.foldedBadge?.())
+    expect(rail.container.querySelector('[data-testid="sidebar-tab-notification"]')).toBeInTheDocument()
+    expect(folded.container.querySelector('[data-testid="sidebar-tab-notification"]')).toBeInTheDocument()
     expect(rail.container.textContent).toBe('1')
     await fireEvent.click(actions.getByTestId('workspace-locate'))
     expect(locate).toHaveBeenCalledOnce()

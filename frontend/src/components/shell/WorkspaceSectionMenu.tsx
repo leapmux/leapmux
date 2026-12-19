@@ -39,6 +39,7 @@ const MAX_REPO_ROWS = 8
 
 export interface WorkspaceSectionMenuProps {
   section: Section
+  triggerRef?: (el: HTMLElement) => void
   /** Whether a workspace may be created into this section. */
   canCreate: boolean
   /** Every tab of every workspace this section holds. */
@@ -124,13 +125,9 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
   /**
    * Whether this section shows any row.
    *
-   * A memo, because three items read it and `DropdownMenu` renders its children
-   * eagerly -- so this would otherwise run the row projection three times per
-   * tick in every section's menu, open or closed. `menuOpen()` deliberately
-   * does NOT restrict it: `disabled` describes the action, not the menu, and a
-   * check on the menu state would disable the second item the moment a click on
-   * the first closed the popover. The projection itself is memoized per section
-   * upstream, so one read costs a map lookup.
+   * Collapse All and Expand All share one mapping from the memoized rows
+   * to IDs. Keep it live while the menu closes so the selected action
+   * still sees the rows that the user saw.
    *
    * It answers about the VISIBLE rows, which is what Collapse all and Expand
    * all act on. The archive operations below ask a different question, because
@@ -149,9 +146,17 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
       // `title` is a GETTER. The section name is live now, and reading it
       // eagerly would rebuild the options object -- and with it the trigger
       // element -- on every rename, taking any open popover with it.
-      trigger={moreHorizontalTrigger({
+      trigger={trigger => moreHorizontalTrigger({
         'data-testid': `sidebar-section-menu-${sectionTypeTestId(props.section.sectionType)}`,
         get 'title'() { return `${props.section.name} actions` },
+      })({
+        get 'aria-expanded'() { return trigger['aria-expanded'] },
+        'onPointerDown': trigger.onPointerDown,
+        'onClick': trigger.onClick,
+        'ref': (el) => {
+          trigger.ref(el)
+          props.triggerRef?.(el)
+        },
       })}
     >
       <Show when={props.canCreate}>

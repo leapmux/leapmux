@@ -114,7 +114,7 @@ LeapMux records closed tabs and dirty drafts in a per-workspace stack (up to 20 
 ### Moving and reordering tabs
 
 {{< tip-of-the-day >}}
-Click a request, error or update above the workspace list to jump to its tab. Use **Clear done** to dismiss routine updates.
+Click a request, error or update above the workspace list to jump to its tab. Use **×** to dismiss an update. When the queue has more than two items, expand it and use **Clear Done** to dismiss all routine updates.
 {{< /tip-of-the-day >}}
 
 Inside each workspace, root tabs group under uniform **Place** headers in the left sidebar (see [Organizing workspaces in the sidebar](/docs/using/workspaces/#organizing-workspaces-in-the-sidebar) for **Place** headers and the **Needs attention** queue). Drag a sidebar tab onto an agent or terminal tab row in the same workspace to attach it, or drop a child tab onto any Place header or the workspace row to move it back to the top level without shifting the tree layout. The context menu offers the same actions, and standalone artifact tabs also offer **Jump to source agent** when their originating agent is still open. Moving tabs across workspaces clears any links whose endpoints move apart.

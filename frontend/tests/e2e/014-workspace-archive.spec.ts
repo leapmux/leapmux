@@ -10,6 +10,7 @@ import { ListSectionsResponseSchema, SectionType } from '../../src/generated/pro
 import { WorkerTerminalService } from '../../src/generated/proto/leapmux/v1/terminal_pb'
 import { deferred } from '../../src/test-support/async'
 import { test } from './fixtures'
+import { callHub } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
 import { withExtraClients } from './helpers/multiClient'
 import { bashToolCall } from './helpers/providerToolCalls'
@@ -115,29 +116,40 @@ test.describe('workspace archive', () => {
     await expect(page.locator('[data-testid="new-browser-button"]:visible').first()).toBeVisible()
   })
 
-  test('should not show Move-to when workspace is in the only target section', async ({ page, authenticatedWorkspace }) => {
+  test('offers archive and rename without a hidden section picker', async ({ page, authenticatedWorkspace }) => {
     const { workspaceId } = authenticatedWorkspace
-
     await openWorkspaceRowMenu(page, workspaceId)
-
-    // "Move to" should not be visible (no other non-archived, non-shared sections to move to)
-    await expect(workspaceMenuItem(page, workspaceId, 'Move to')).not.toBeVisible()
-
-    // Other menu items should be present
     await expect(workspaceMenuItem(page, workspaceId, 'Rename')).toBeVisible()
     await expect(workspaceMenuItem(page, workspaceId, 'Archive')).toBeVisible()
+    await expect(workspaceMenuItem(page, workspaceId, 'Move to')).toHaveCount(0)
   })
 
-  test('leaks no non-workspace section into the row menu', async ({ page, authenticatedWorkspace }) => {
-    const { workspaceId } = authenticatedWorkspace
-
-    await openWorkspaceRowMenu(page, workspaceId)
-
-    // Files and Goals & To-dos cannot hold workspaces and must not appear as move destinations.
-    // The items are read from this row's open menu: a role query skips the items of a closed menu.
-    const allLabels = await workspaceRow(page, workspaceId).getByRole('menuitem').allTextContents()
-    expect(allLabels).not.toContain('Files')
-    expect(allLabels).not.toContain('Goals & To-dos')
+  test('expands Archived on the opposite sidebar after archiving', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    const { hubUrl, adminToken: cookie } = leapmuxServer
+    const { sections } = await callHub<{ sections: { id: string, name: string, sidebar: string, position: string }[] }>(
+      hubUrl,
+      'SectionService/ListSections',
+      {},
+      { cookie, operation: 'read sidebar positions' },
+    )
+    const archived = sections.find(section => section.name === 'Archived')!
+    const move = (sidebar: string, position: string) => callHub(hubUrl, 'SectionService/MoveSection', {
+      sectionId: archived.id,
+      sidebar,
+      position,
+    }, { cookie, operation: 'move Archived' })
+    await withCleanup(async () => {
+      await move('SIDEBAR_RIGHT', 'k')
+      const pane = page.getByTestId('sidebar-right').getByTestId('section-header-workspaces_archived')
+      await expect(pane).toBeVisible()
+      if (await pane.getAttribute('data-closed') === null)
+        await pane.getByTestId('section-header-workspaces_archived-summary').click()
+      await expect(pane).toHaveAttribute('data-closed', '')
+      await archiveWorkspaceViaUI(page, authenticatedWorkspace.workspaceId)
+      await expect(pane).not.toHaveAttribute('data-closed', '')
+    }, async () => {
+      await move(archived.sidebar, archived.position)
+    })
   })
 
   test('should auto-expand archived section after archiving', async ({ page, authenticatedWorkspace }) => {

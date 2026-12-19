@@ -48,12 +48,20 @@ import {
  */
 export const NO_BRANCH_LABEL = '(no branch)'
 
+export function checkoutBranchText(branchName: string | null) {
+  return ` · ${branchName?.trim() || NO_BRANCH_LABEL}`
+}
+
+export function checkoutQualifierText(qualifier: string) {
+  return ` (${qualifier})`
+}
+
 /**
  * Shared `<shortRepo> · <branch>` formatting for checkout Places, cross-context
  * child pills, and Needs Attention subtitles.
  */
 export function formatCheckoutLabel(shortRepo: string, branchName: string | null): string {
-  return `${shortRepo} · ${branchName?.trim() || NO_BRANCH_LABEL}`
+  return shortRepo + checkoutBranchText(branchName)
 }
 
 /**
@@ -906,7 +914,7 @@ export function buildTree(
         suffixes.push(toplevelSuffix)
       const qualifier = suffixes.join(', ')
       const displayLabel = qualifier
-        ? `${baseDisplay} (${qualifier})`
+        ? baseDisplay + checkoutQualifierText(qualifier)
         : baseDisplay
       return {
         kind: 'checkout',

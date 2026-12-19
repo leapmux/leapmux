@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { accountStorageKey, KEY_EXPANDED_WORKSPACES, KEY_SIDEBAR, PREFIX_TAB_TREE, storageAccountFor } from '../../src/lib/browserStorage'
-import { contrast } from '../../src/styles/colorMath'
+import { contrast, cssColor4ToSrgb } from '../../src/styles/colorMath'
 import { test } from './fixtures'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { boxCenter, dragSidebarLeafTo, mouseDragOnto } from './helpers/drag'
@@ -85,6 +85,14 @@ test.describe('Multi-Workspace', () => {
     const empty = workspaceRow(page, authenticatedEmptyWorkspace.workspaceId)
     await page.getByRole('button', { name: 'Locate active workspace', exact: true }).click()
     await expect(empty.locator('[data-drag-row-body]')).toBeFocused()
+    const located = await empty.evaluate((el) => {
+      const style = getComputedStyle(el)
+      return {
+        fill: style.backgroundColor,
+        selected: style.getPropertyValue('--sidebar-selected').trim(),
+      }
+    })
+    expect(contrast(located.selected, cssColor4ToSrgb(located.fill) ?? located.fill)).toBeGreaterThan(1)
     const { workspaceId } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Other workspace', {
       agentTitles: ['Review changes'],
     })

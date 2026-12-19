@@ -35,6 +35,47 @@ function makeItem(id: string, overrides: Partial<AttentionItem> = {}): Attention
 }
 
 describe('NeedsAttentionSection', () => {
+  it('keeps same-title tabs distinguishable and exposes their event time to keyboard users', () => {
+    const first = makeItem('a', { subtitle: 'Backend · app · fix' })
+    const second = makeItem('b', {
+      tab: { ...first.tab, id: 'b' } as Tab,
+      subtitle: 'Backend · app · main',
+    })
+    render(() => <NeedsAttentionSection items={[first, second]} onSelect={() => {}} onDismiss={() => {}} />)
+    const rows = screen.getAllByTestId('needs-attention-row')
+    expect(rows[0]).toHaveTextContent('Backend · app · fix')
+    expect(rows[1]).toHaveTextContent('Backend · app · main')
+    const open = within(rows[0]!).getByRole('button', { name: /Agent a/ })
+    expect(open).toHaveAttribute('aria-description', formatLocalDateTime(new Date(first.timestamp)))
+    expect(open).not.toContainElement(within(rows[0]!).getByRole('button', { name: 'Dismiss' }))
+  })
+
+  it('keeps keyboard focus in the queue when dismissing an item or clearing updates', async () => {
+    const request = makeItem('request', { tier: 'action', dismissable: false })
+    const [items, setItems] = createSignal([
+      makeItem('one'),
+      makeItem('two'),
+      makeItem('three'),
+      request,
+    ])
+    render(() => (
+      <NeedsAttentionSection
+        items={items()}
+        onSelect={() => {}}
+        onDismiss={item => setItems(prev => prev.filter(other => other.key !== item.key))}
+      />
+    ))
+    const dismiss = screen.getAllByTestId('needs-attention-dismiss')[0]!
+    dismiss.focus()
+    dismiss.click()
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: /Agent two/ })).toHaveFocus())
+    screen.getByTestId('needs-attention-show-more').click()
+    const clear = screen.getByTestId('needs-attention-clear-done')
+    clear.focus()
+    clear.click()
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: /Agent request/ })).toHaveFocus())
+  })
+
   it('shows a compact clock with the event time and removes it when the same tab loses its timestamp', () => {
     vi.useFakeTimers()
     const timestamp = Date.now() - 50_000
@@ -44,6 +85,7 @@ describe('NeedsAttentionSection', () => {
     const view = render(() => <NeedsAttentionSection items={items()} onSelect={onSelect} onDismiss={() => {}} />)
     try {
       const row = screen.getByTestId('needs-attention-row')
+      expect(screen.getByRole('button', { name: /Agent clock/ })).toHaveAttribute('aria-description', formatLocalDateTime(new Date(timestamp)))
       const age = within(row).getByText('50s')
       expect(age.querySelector('svg')).toBeInTheDocument()
       expect(row.querySelector('[data-widest-age]')).toBeNull()
@@ -100,7 +142,7 @@ describe('NeedsAttentionSection', () => {
     const rows = screen.getAllByTestId('needs-attention-row')
     expect(rows).toHaveLength(3)
     expect(within(rows[0]!).getByTestId('needs-attention-reason')).toHaveTextContent('Needs permission')
-    expect(rows[0]!).toHaveAttribute('aria-label', 'Agent a1 — Needs permission (Backend · app · main)')
+    expect(within(rows[0]!).getByRole('button')).toHaveAttribute('aria-label', 'Agent a1 — Needs permission (Backend · app · main)')
     expect(rows[0]!).toHaveAttribute('data-tier', 'action')
     expect(within(rows[0]!).queryByTestId('needs-attention-dismiss')).toBeNull()
     expect(rows[1]!).toHaveAttribute('data-tier', 'error')
@@ -108,7 +150,7 @@ describe('NeedsAttentionSection', () => {
     expect(rows[2]!).toHaveAttribute('data-tier', 'ready')
     expect(within(rows[2]!).getByTestId('needs-attention-dismiss')).toBeInTheDocument()
 
-    await fireEvent.click(rows[0]!)
+    await fireEvent.click(within(rows[0]!).getByRole('button'))
     expect(onSelect).toHaveBeenCalledWith(blocker)
 
     await fireEvent.click(within(rows[1]!).getByTestId('needs-attention-dismiss'))
@@ -126,8 +168,8 @@ describe('NeedsAttentionSection', () => {
     const onDismiss = vi.fn()
     render(() => <NeedsAttentionSection items={[...requests, error, ready]} onSelect={() => {}} onDismiss={onDismiss} />)
     expect(screen.getAllByTestId('needs-attention-row')).toHaveLength(2)
-    await fireEvent.click(screen.getByText('Show 3 more · 1 request · 1 error'))
-    await fireEvent.click(screen.getByText('Clear done'))
+    await fireEvent.click(screen.getByText('Show 3 More · 1 request · 1 error'))
+    await fireEvent.click(screen.getByText('Clear Done'))
     expect(onDismiss).toHaveBeenCalledExactlyOnceWith(ready)
   })
 
@@ -143,7 +185,7 @@ describe('NeedsAttentionSection', () => {
     expect(screen.getByText('Agent older')).toBeVisible()
     expect(screen.queryByTestId('needs-attention-show-more')).toBeNull()
     setItems([request, newest, older])
-    await fireEvent.click(screen.getByText('Show 1 more'))
+    await fireEvent.click(screen.getByText('Show 1 More'))
     expect(screen.getByText('Agent older')).toBeVisible()
     setItems([older])
     setItems([request, newest, older])
@@ -152,7 +194,7 @@ describe('NeedsAttentionSection', () => {
     expect(screen.queryByTestId('needs-attention-row')).toBeNull()
   })
 
-  it('caps the initial list at NEEDS_ATTENTION_SOFT_CAP and expands on Show N more', async () => {
+  it('caps the initial list at NEEDS_ATTENTION_SOFT_CAP and expands on Show N More', async () => {
     const items = Array.from({ length: NEEDS_ATTENTION_SOFT_CAP + 2 }, (_, idx) => makeItem(`a${idx + 1}`))
 
     render(() => (
@@ -165,18 +207,18 @@ describe('NeedsAttentionSection', () => {
 
     expect(screen.getAllByTestId('needs-attention-row')).toHaveLength(NEEDS_ATTENTION_SOFT_CAP)
     const showMore = screen.getByTestId('needs-attention-show-more')
-    expect(showMore).toHaveTextContent('Show 2 more')
+    expect(showMore).toHaveTextContent('Show 2 More')
 
     await fireEvent.click(showMore)
     expect(screen.getAllByTestId('needs-attention-row')).toHaveLength(NEEDS_ATTENTION_SOFT_CAP + 2)
-    expect(screen.getByTestId('needs-attention-show-more')).toHaveTextContent('Show less')
+    expect(screen.getByTestId('needs-attention-show-more')).toHaveTextContent('Show Less')
 
     await fireEvent.click(screen.getByTestId('needs-attention-show-more'))
     expect(screen.getAllByTestId('needs-attention-row')).toHaveLength(NEEDS_ATTENTION_SOFT_CAP)
-    expect(screen.getByTestId('needs-attention-show-more')).toHaveTextContent('Show 2 more')
+    expect(screen.getByTestId('needs-attention-show-more')).toHaveTextContent('Show 2 More')
   })
 
-  it('does not intercept Enter or Space when focus is on the nested dismiss button', async () => {
+  it('does not intercept Enter or Space when focus is on the dismiss button', async () => {
     const onSelect = vi.fn()
     const onDismiss = vi.fn()
     const ready = makeItem('a2', { dismissable: true })
@@ -209,7 +251,7 @@ describe('NeedsAttentionSection', () => {
       />
     ))
 
-    const row = screen.getByTestId('needs-attention-row')
+    const row = screen.getByRole('button', { name: /Agent a1/ })
     const dismiss = screen.getByTestId('needs-attention-dismiss')
     const touchPointer = (pointerId: number, isPrimary = true) => ({
       pointerType: 'touch',
@@ -260,7 +302,7 @@ describe('NeedsAttentionSection', () => {
       fireEvent.click(row)
       expect(onSelect).toHaveBeenCalledTimes(2)
 
-      // Long-pressing the nested Dismiss button must not arm row click suppression.
+      // Long-pressing the sibling Dismiss button must not arm row click suppression.
       nowSpy.mockReturnValue(7000)
       fireEvent.pointerDown(dismiss, touchPointer(5))
       nowSpy.mockReturnValue(7000 + motion.longPress)

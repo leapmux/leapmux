@@ -434,10 +434,16 @@ export function createDraftTabStore() {
   const tileSelectionVersions = new Map<string, number>()
   // Real tabs and drafts both pass through recordSelection, including a
   // second click on the current tab. Restoring saved pointers bypasses it.
-  const [stripReveal, setStripReveal] = createSignal<{ tileId: string }>()
-  const revealSelectedTab = (tileId: string) => setStripReveal({ tileId })
-  const recordSelection = (tileId: string) => {
-    revealSelectedTab(tileId)
+  const [stripReveals, setStripReveals] = createStore<Record<string, { key: string, revision: number } | undefined>>({})
+  let revealRevision = 0
+  const revealSelectedTab = (tileId: string, key: string) => {
+    setStripReveals(tileId, { key, revision: ++revealRevision })
+  }
+  const recordSelection = (tileId: string, key?: string) => {
+    if (key)
+      revealSelectedTab(tileId, key)
+    else
+      setStripReveals(tileId, undefined)
     tileSelectionVersions.set(tileId, ++selectionVersion)
   }
   const get = (id: string | undefined) => id
@@ -451,14 +457,14 @@ export function createDraftTabStore() {
     const d = get(id)
     if (!d)
       return
-    recordSelection(d.tileId)
+    recordSelection(d.tileId, `draft:${id}`)
     batch(() => {
       update(id, { hidden: false })
       set('selected', d.tileId, id)
     })
   }
-  function selectReal(tileId: string) {
-    recordSelection(tileId)
+  function selectReal(tileId: string, key?: string) {
+    recordSelection(tileId, key)
     set('selected', tileId, undefined)
   }
   function stripForTile(tileId: string, tabs: readonly Tab[]) {
@@ -754,7 +760,7 @@ export function createDraftTabStore() {
           tileId,
         },
       })
-      recordSelection(tileId)
+      recordSelection(tileId, `draft:${id}`)
       set('selected', tileId, id)
     })
   }
@@ -986,7 +992,7 @@ export function createDraftTabStore() {
     selectionVersion++
     retries.clear()
     tileSelectionVersions.clear()
-    setStripReveal(undefined)
+    setStripReveals(reconcile({}))
     clearAttachmentsWithPrefix(DRAFT_ATTACHMENT_KEY_PREFIX)
     batch(() => {
       setLocalCloses([])
@@ -999,11 +1005,12 @@ export function createDraftTabStore() {
     get,
     generation: () => state.generation,
     selectionRevision: () => selectionVersion,
-    stripReveal,
+    stripReveal: (tileId: string) => stripReveals[tileId],
     revealSelectedTab,
-    finishStripReveal: (request: { tileId: string }) => setStripReveal(current => current === request
-      ? undefined
-      : current),
+    finishStripReveal: (tileId: string, revision: number) => {
+      if (stripReveals[tileId]?.revision === revision)
+        setStripReveals(tileId, undefined)
+    },
     selected,
     openDraft,
     promote,

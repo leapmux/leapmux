@@ -65,10 +65,7 @@ function subscribeResize(el: Element, cb: Subscriber): () => void {
 }
 
 export function useTileSize(ref: () => HTMLElement | undefined) {
-  // Default to the largest bucket so the tile starts in 'full'/'tall' mode
-  // until the first ResizeObserver measurement arrives. Storing buckets
-  // (rather than raw pixels) means single-pixel resizes don't re-notify
-  // downstream readers.
+  // Store size classes so single-pixel resizes within a class stay local.
   const [sizeClass, setSizeClass] = createSignal<TileSizeClass>('full')
   const [heightClass, setHeightClass] = createSignal<TileHeightClass>('tall')
 
@@ -76,11 +73,15 @@ export function useTileSize(ref: () => HTMLElement | undefined) {
     const el = ref()
     if (!el)
       return
-    const unobserve = subscribeResize(el, (width, height) => {
+    const measure = (width: number, height: number) => {
       setSizeClass(widthToSizeClass(width))
       setHeightClass(heightToHeightClass(height))
-    })
-    onCleanup(unobserve)
+    }
+    // A newly mounted strip can reveal a tab before the first observer
+    // callback. Use its compact geometry for that first scroll.
+    if (el.clientWidth > 0)
+      measure(el.clientWidth, el.clientHeight)
+    onCleanup(subscribeResize(el, measure))
   })
 
   return { sizeClass, heightClass }

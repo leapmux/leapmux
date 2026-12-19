@@ -1,5 +1,9 @@
 import { onCleanup } from 'solid-js'
 
+// Older DOM typings omit container. Browsers that support it keep the
+// surrounding drawer and document still when revealing a sidebar row.
+const scrollOptions = { block: 'nearest', inline: 'nearest', container: 'nearest' } as const
+
 /**
  * Run inside a Solid effect. A new request cancels the previous one, even
  * when both point at the same row. Wait for expanding ancestors, since a
@@ -12,7 +16,7 @@ export function revealWorkspaceRow(
 ) {
   let cancelled = false
   const frame = requestAnimationFrame(async () => {
-    const row = resolve()
+    let row = resolve()
     if (!row) {
       handled?.()
       return
@@ -28,9 +32,10 @@ export function revealWorkspaceRow(
       await Promise.allSettled(transitions)
     if (cancelled)
       return
-    if (row.isConnected && row.getClientRects().length) {
+    row = resolve()
+    if (row?.isConnected && row.getClientRects().length) {
       cueRow(row)
-      row.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      row.scrollIntoView(scrollOptions)
       if (focus)
         (row.querySelector<HTMLElement>('[data-drag-row-body]') ?? row).focus({ preventScroll: true })
     }

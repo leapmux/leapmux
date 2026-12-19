@@ -9,10 +9,11 @@ import { openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { retryUntilPass } from './helpers/retryUntilPass'
+import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm } from './helpers/terminal'
 import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchHold, touchSwipe, touchTap } from './helpers/touch'
-import { appMenuTrigger, chatScrollContainer, composerEditor, openAppAs, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
+import { appMenuTrigger, assistantBubbles, chatScrollContainer, composerEditor, openAppAs, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
 
 /**
  * The mobile tab UI and the touch drag model.
@@ -368,6 +369,22 @@ test.describe('mobile drawers (phone)', () => {
     await expect(keepLeaf.getByTestId('workspace-tab-close')).toBeHidden()
     await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByTestId('tab-chip')).toContainText('KeepMe')
+  })
+
+  test('leaves the drawer closed after jumping to the source agent', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await sendScriptedMarkdownTurn(page, modelScript, {
+      prompt: 'Show a table.',
+      answer: 'Mobile summary\n\n```csv\nMetric,Value\nChecks,42\n```',
+    })
+    await assistantBubbles(page).filter({ hasText: 'Mobile summary' }).getByRole('button', { name: 'Turn into artifact' }).click()
+    const toggle = page.getByRole('button', { name: 'Toggle workspaces' })
+    await toggle.click()
+    const drawer = page.getByTestId('mobile-drawer-left')
+    const viewer = drawer.getByTestId('tab-tree-leaf').filter({ hasText: 'CSV table' })
+    await viewer.click({ button: 'right' })
+    await viewer.getByTestId('tab-menu-jump-source-agent').click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(composerEditor(page)).toBeVisible()
   })
 
   test('dismisses the mobile sidebar when tapping a Needs Attention tab but not on right-click or long-press', async ({ page, authenticatedWorkspace, leapmuxServer }) => {

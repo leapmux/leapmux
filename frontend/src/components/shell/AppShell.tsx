@@ -2674,7 +2674,7 @@ export const AppShell: Component = () => {
       if (tab) {
         setWorkspacesExpanded([row.id], true)
         if (focus === 'sidebar' && tab.tileId && tabKey(tab) === activeTabIdentity())
-          drafts.revealSelectedTab(tab.tileId)
+          drafts.revealSelectedTab(tab.tileId, tabKey(tab))
       }
       setSidebarFocusRequest({
         workspaceId: row.id,
@@ -3092,6 +3092,9 @@ export const AppShell: Component = () => {
     onRefreshWorkspaces: () => loadWorkspaces(),
     onDeleteWorkspace: handleDeleteWorkspace,
     onPostArchiveWorkspace: (workspaceId) => {
+      const archived = sectionStore.getArchivedSection()
+      if (archived)
+        expandSectionBySide.get(archived.sidebar)?.(archived.id)
       for (const tab of tabView.forWorkspace(workspaceId)) {
         // Online Workers authoritatively clear and repopulate controlStore via
         // WatchWorkerPrivateEvents (AgentControlsState). Only clear locally
@@ -3219,6 +3222,10 @@ export const AppShell: Component = () => {
       onReopenClosedTab: (wsId) => { void closedTabReopen.reopenLast(wsId) },
       canReopenClosedTab: wsId => closedTabReopen.canReopen(wsId),
       ...sharedTabActions,
+      onRevealSource: (tab) => {
+        if (!isMobileLayout())
+          locateWorkspaceTab(tab)
+      },
       get sidebarFocusRequest() { return sidebarFocusRequest() },
       onSidebarRevealHandled: () => setSidebarFocusRequest(undefined),
       onRename: (tab, title) => renameTab({ view: tabView, metadata: tabMetadata }, tab, title),

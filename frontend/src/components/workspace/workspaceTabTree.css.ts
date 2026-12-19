@@ -23,17 +23,16 @@ export const checkoutLabel = style({
 // Both may still shrink when the sidebar cannot fit them together.
 export const repository = style([
   clippedText,
-  { minWidth: 'min(4ch, 25%)' },
+  { minWidth: 'min(4ch, 25%)', flexShrink: 3 },
 ])
 export const branch = style([
   clippedText,
-  { whiteSpace: 'pre', flexShrink: 0, maxWidth: '75%' },
+  { whiteSpace: 'pre', flexShrink: 1 },
 ])
 export const qualifier = style([
   clippedText,
-  { whiteSpace: 'pre', flexShrink: 0, maxWidth: '40%' },
+  { whiteSpace: 'pre', flexShrink: 1 },
 ])
-globalStyle(`${branch}:has(+ ${qualifier})`, { flexShrink: 1 })
 
 export const leafDragging = style({
   opacity: 0.4,

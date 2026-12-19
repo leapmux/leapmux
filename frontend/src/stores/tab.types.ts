@@ -412,6 +412,7 @@ export interface TabItemOps {
   onFork?: (tab: Tab) => void
   onReopenClosedTab?: (workspaceId: string) => void
   canReopenClosedTab?: (workspaceId: string) => boolean
+  onRevealSource?: (tab: Tab) => void
   onLocateTab?: (tab?: Tab) => void
   sidebarFocusRequest?: { workspaceId: string, tabKey: string | null, focus: boolean } | undefined
   onSidebarRevealHandled?: () => void

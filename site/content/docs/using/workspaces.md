@@ -75,7 +75,7 @@ The bell counts tabs across all non-archived workspaces. The queue shows up to t
 2. Errors and terminal exits, newest first.
 3. Completed turns and new terminal output, newest first.
 
-Click **Show more** to see the rest. The button reports how many requests and errors are hidden. **Clear done** dismisses completed turns and new output. Use **×** to dismiss an individual update or error. A request stays until someone answers or cancels it.
+For more than two items, click **Show N More** to see the rest. The button reports how many requests and errors are hidden. **Clear Done** appears below the expanded list when there are updates, or beside **Show N More** when only updates are hidden. It dismisses completed turns and new output. Use **×** to dismiss an individual update or error. A request stays until someone answers or cancels it.
 
 Click an item or press `⇧⌘A` / `Ctrl+Shift+A` to visit a tab. On desktop, LeapMux reveals it in the sidebar and its tab bar. Click the bell to return to the queue. At the top of the list, click the bell to hide or show the queue. The bell disappears when the queue is empty.
 

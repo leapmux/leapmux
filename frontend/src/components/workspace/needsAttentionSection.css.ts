@@ -14,11 +14,27 @@ export const list = style({
 
 export const row = style({
   'position': 'relative',
+  'display': 'flex',
+  'alignItems': 'flex-start',
+  'borderRadius': 'var(--radius-pill)',
+  '@media': {
+    '(hover: hover)': {
+      selectors: {
+        '&:hover': { backgroundColor: 'var(--sidebar-hover)' },
+      },
+    },
+  },
+})
+
+export const open = style({
   'display': 'grid',
-  'gridTemplateColumns': 'auto minmax(0, 1fr) auto',
+  'flex': 1,
+  'width': '100%',
+  'gridTemplateColumns': 'auto minmax(0, 1fr)',
   // The dismiss button extends into the padding without separating the two lines.
   'gridTemplateRows': `${titleLineHeight} auto`,
-  'columnGap': 'var(--space-1)',
+  'gap': '0 var(--space-1)',
+  'fontWeight': 'var(--font-normal)',
   'padding': `var(--space-1) ${sidebarActionRight} var(--space-1) var(--space-1)`,
   'margin': 0,
   'borderRadius': 'var(--radius-pill)',
@@ -36,13 +52,6 @@ export const row = style({
   },
   '@media': {
     '(pointer: coarse)': { paddingTop: 'var(--space-2)' },
-    '(hover: hover)': {
-      selectors: {
-        '&:hover': {
-          backgroundColor: 'var(--sidebar-hover)',
-        },
-      },
-    },
   },
 })
 
@@ -98,10 +107,12 @@ for (const [tier, color] of Object.entries({ action: 'var(--warning-text)', erro
 }
 
 export const dismissAction = style({
-  display: 'flex',
-  gridColumn: 3,
-  gridRow: 1,
-  alignSelf: 'center',
+  'display': 'flex',
+  'marginRight': sidebarActionRight,
+  'marginTop': `calc(var(--space-1) + (${titleLineHeight} - 24px) / 2)`,
+  '@media': {
+    '(pointer: coarse)': { marginTop: `calc(var(--space-2) + (${titleLineHeight} - 32px) / 2)` },
+  },
 })
 
 globalStyle(`${dismissAction} button`, {

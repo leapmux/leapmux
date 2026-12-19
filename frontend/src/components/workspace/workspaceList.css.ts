@@ -1,7 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { childrenWrapper, node } from '~/components/tree/sharedTree.css'
 import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
-import { clippedText, overlineProperties } from '~/styles/shared.css'
+import { clippedText } from '~/styles/shared.css'
 import { iconSize, sidebarRowSurface } from '~/styles/tokens'
 import { childDisclosure, disclosureSlot, leafNode, placeRow } from './workspaceTabTree.css'
 
@@ -9,70 +9,6 @@ export const list = style({
   display: 'flex',
   flexDirection: 'column',
   padding: 'var(--space-1) 0',
-})
-
-export const sectionHeader = style({
-  'display': 'flex',
-  'alignItems': 'center',
-  'gap': 'var(--space-1)',
-  'marginInline': 'var(--overlay-inset)',
-  'padding': 'var(--space-1) var(--space-2)',
-  'borderRadius': 'var(--radius-pill)',
-  'cursor': 'pointer',
-  'userSelect': 'none',
-  '@media': {
-    '(hover: hover)': {
-      ':hover': {
-        backgroundColor: 'var(--sidebar-hover)',
-      },
-    },
-  },
-})
-
-export const sectionChevron = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: '16px',
-  height: '16px',
-  flexShrink: 0,
-  color: 'var(--faint-foreground)',
-  transition: 'transform 0.15s',
-})
-
-export const sectionChevronOpen = style([
-  sectionChevron,
-  {
-    transform: 'rotate(90deg)',
-  },
-])
-
-export const sectionName = style([
-  clippedText,
-  {
-    flex: 1,
-    ...overlineProperties,
-  },
-])
-
-export const sectionActions = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  position: 'relative',
-  width: '20px',
-  flexShrink: 0,
-})
-
-export const sectionCount = style({
-  fontSize: 'var(--text-8)',
-  color: 'var(--faint-foreground)',
-  transition: 'opacity var(--transition)',
-  selectors: {
-    [`${sectionHeader}:hover &.canToggle`]: {
-      opacity: 0,
-    },
-  },
 })
 
 /**
@@ -115,7 +51,7 @@ export const currentCheck = style({ flexShrink: 0, color: 'var(--sidebar-text)' 
 const hasCurrentTab = `:has(+ ${childrenWrapper} ${leafNode}[data-active="true"])`
 globalStyle(`${itemActive}${hasCurrentTab} ${currentCheck}`, { display: 'none' })
 
-const selectedWorkspace = `${itemActive}:not(${hasCurrentTab})`
+const selectedWorkspace = `${itemActive}:not(${hasCurrentTab}):not([data-located])`
 globalStyle(selectedWorkspace, sidebarRowSurface('var(--sidebar-selected)'))
 globalStyle(`${selectedWorkspace}:hover`, {
   '@media': {

@@ -141,6 +141,54 @@ function makeTab(type: TabType, id: string, title?: string): Tab {
 }
 
 describe('WorkspaceTabTree interactions', () => {
+  it('locates the new row when a tab changes places during expansion', async () => {
+    const tab = makeTab(TabType.AGENT, 'moving', 'Moving')
+    const [tabs, setTabs] = createSignal([tab])
+    const handled = vi.fn()
+    const request = {
+      workspaceId: 'ws-1',
+      tabKey: tabKey(tab),
+      focus: true,
+    }
+    const [locate, setLocate] = createSignal<typeof request>()
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={tabs()}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        tabItemOps={{
+          get sidebarFocusRequest() { return locate() },
+          onSidebarRevealHandled: handled,
+        }}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-1"
+      />
+    ))
+    const transition = deferred<Animation>()
+    const tree = screen.getByTestId('workspace-tab-tree')
+    tree.getAnimations = () => [
+      { transitionProperty: 'grid-template-rows', finished: transition.promise } as CSSTransition,
+    ]
+    const original = screen.getByTestId('tab-tree-leaf')
+    setLocate(request)
+    expect(handled).not.toHaveBeenCalled()
+    setTabs([
+      { ...tab, workerId: 'w1', workingDir: '/repo' } as Tab,
+    ])
+    const replacement = screen.getByTestId('tab-tree-leaf')
+    expect(replacement).not.toBe(original)
+    replacement.getClientRects = () => [
+      new DOMRect(),
+    ] as unknown as DOMRectList
+    transition.resolve({} as Animation)
+    await settle()
+    expect(replacement).toHaveFocus()
+    expect(replacement).toHaveAttribute('data-located', 'true')
+    expect(handled).toHaveBeenCalledTimes(1)
+  })
+
   it('uses a 24px close button with a 14px icon', () => {
     renderTree(() => (
       <WorkspaceTabTree
@@ -308,6 +356,9 @@ describe('WorkspaceTabTree interactions', () => {
       />
     ))
 
+    await fireEvent.dblClick(screen.getByTestId('tab-tree-leaf'))
+    await fireEvent.keyDown(screen.getByDisplayValue('Agent 1'), { key: 'Escape' })
+    expect(onRename).not.toHaveBeenCalled()
     await fireEvent.dblClick(screen.getByTestId('tab-tree-leaf'))
     const input = screen.getByDisplayValue('Agent 1')
     await fireEvent.input(input, {
@@ -2427,6 +2478,33 @@ describe('WorkspaceTabTree activity marker', () => {
     await fireEvent.click(branchRow())
 
     expect(within(branchRow()).queryByTestId(MARKER)).not.toBeInTheDocument()
+  })
+
+  it('leaves modified arrows to the browser', () => {
+    renderTabs(() => [
+      repoTab('a1'),
+    ], 'ws-modifiers')
+    const toggle = within(branchRow()).getByRole('button', { name: 'Toggle group' })
+    for (const modifier of [
+      'altKey',
+      'ctrlKey',
+      'metaKey',
+      'shiftKey',
+      'isComposing',
+    ]) {
+      expect(fireEvent.keyDown(toggle, { key: 'ArrowLeft', [modifier]: true })).toBe(true)
+      expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    }
+  })
+
+  it('restores focus when the disclosure hides a focused leaf', () => {
+    renderTabs(() => [
+      repoTab('a1'),
+    ], 'ws-focus')
+    const toggle = within(branchRow()).getByRole('button', { name: 'Toggle group' })
+    screen.getByTestId('tab-tree-leaf').focus()
+    toggle.click()
+    expect(toggle).toHaveFocus()
   })
 
   it('updates notifications independently of the hidden current tab and restores focus on collapse', async () => {
