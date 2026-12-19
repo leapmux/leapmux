@@ -15,7 +15,7 @@ export const HTML_PREVIEW_LIMITS = {
   rate: 30,
   requestTimeoutMs: 250,
   startupTimeoutMs: 5000,
-  sliceMs: 50,
+  sliceMs: 1000,
   heapBytes: 16 * 1024 * 1024,
   stackBytes: 256 * 1024,
   stringLength: 4096,

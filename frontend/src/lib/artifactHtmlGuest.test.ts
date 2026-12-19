@@ -295,6 +295,42 @@ describe('createArtifactHtmlGuest', () => {
     }
   })
 
+  it.each([1000, 1001])('checks the one-second limit after an input takes %i ms', async (elapsed) => {
+    const parsed = parseArtifactHtml(`<button>Run</button><script>
+      document.querySelector('button').addEventListener('click', () => console.log('finished'))
+    </script>`)
+    const now = vi.fn(() => 0)
+    const guest = await createArtifactHtmlGuest(parsed, { now })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        { type: 'done' },
+      ])
+      const input = {
+        ...identity,
+        requestId: 2,
+        type: 'input',
+        nodeId: parsed.nodes[0]!.id,
+        event: 'click',
+      } as const
+      now.mockReturnValueOnce(0).mockReturnValue(elapsed)
+      const result = guest.run(input)
+      if (elapsed === 1000) {
+        expect(result).toMatchObject([
+          { type: 'log', text: 'finished' },
+          { type: 'done' },
+        ])
+      }
+      else {
+        expect(result).toMatchObject([
+          { type: 'failure', reason: 'The script exceeded its execution time limit.' },
+        ])
+      }
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
   it('interrupts a timer callback while its finite calculation is still executing', async () => {
     const parsed = parseArtifactHtml(`<p id="result">Static</p><script>
       setTimeout(() => {
@@ -762,6 +798,116 @@ describe('createArtifactHtmlGuest', () => {
             },
           ],
         },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('keeps scoped query work independent of unrelated rows', async () => {
+    // QuickJS checks the clock periodically as it runs bytecode. Count those
+    // checks during the click so document setup and CPU speed do not affect the test.
+    async function clickChecks(siblings: number) {
+      const parsed = parseArtifactHtml(`
+        ${'<div><button></button></div>'.repeat(siblings)}
+        <section id="row"><div><button id="first"></button></div> <button id="last"></button></section>
+        <button></button>
+        <script>
+          const row = document.getElementById('row')
+          row.addEventListener('click', () => {
+            for (let i = 0; i < 32; i++) {
+              if (row.querySelector('button').id !== 'first') throw new Error('Unexpected first button')
+              if (row.querySelectorAll('button').map(b => b.id).join() !== 'first,last') throw new Error('Unexpected order')
+            }
+            console.log('checked both queries')
+          })
+        </script>`)
+      expect(parsed.diagnostics).toEqual([])
+      const now = vi.fn(() => 0)
+      const guest = await createArtifactHtmlGuest(parsed, { now })
+      try {
+        expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+          { type: 'done' },
+        ])
+        const nodeId = parsed.nodes.find(node => node.tag === 'section')!.id
+        now.mockClear()
+        expect(guest.run({
+          ...identity,
+          requestId: 2,
+          type: 'input',
+          nodeId,
+          event: 'click',
+        })).toMatchObject([
+          { type: 'log', text: 'checked both queries' },
+          { type: 'done' },
+        ])
+        return now.mock.calls.length
+      }
+      finally {
+        guest.dispose()
+      }
+    }
+    // The first interrupt can fall anywhere in the interpreter's check interval.
+    const baseline = await clickChecks(0)
+    expect(await clickChecks(500)).toBeLessThanOrEqual(baseline + 1)
+  })
+
+  it('matches across the scope boundary and sees class changes on the next query', async () => {
+    const parsed = parseArtifactHtml(`
+      <div class="marker"></div>
+      <section id="row">Row <button id="toggle" class="active">Toggle</button></section>
+      <section><button class="active">Outside</button></section>
+      <script>
+        const row = document.getElementById('row')
+        const toggle = row.querySelector('.marker + section > .active')
+        const initial = row.querySelectorAll('.active')
+        toggle.classList.remove('active')
+        console.log(initial.length, initial[0] === toggle, row.querySelectorAll('.active').length)
+        console.log(row.querySelectorAll('*').length, toggle.querySelector('*'), toggle.querySelectorAll('*').length)
+      </script>`)
+    expect(parsed.diagnostics).toEqual([])
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        { type: 'log', text: '1 true 0' },
+        { type: 'log', text: '1 null 0' },
+        {
+          type: 'patch',
+          ops: [
+            { attribute: 'class', value: '' },
+          ],
+        },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+  })
+
+  it('stops at the match limit across branches of a deeply nested scope', async () => {
+    const { nodeDepth, maxQueryMatches } = HTML_PREVIEW_LIMITS
+    const nested = `${'<div>'.repeat(nodeDepth - 1)}<span id="deep"></span>${'</div>'.repeat(nodeDepth - 1)}`
+    const parsed = parseArtifactHtml(`<span id="outside"></span><section id="root">
+      ${nested}${'<span></span>'.repeat(maxQueryMatches - 2)}
+      <div><span id="last"></span></div><span id="extra"></span>
+    </section>
+    <script>
+      const root = document.getElementById('root')
+      const matches = root.querySelectorAll('span')
+      console.log(root.querySelector('section'), matches.length, matches[0].id, matches[matches.length - 1].id)
+    </script>`)
+    expect(parsed.diagnostics).toEqual([])
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        { type: 'log', text: `null ${maxQueryMatches} deep last` },
         { type: 'done' },
       ])
     }

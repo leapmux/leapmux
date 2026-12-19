@@ -125,9 +125,13 @@ export function createArtifactHtmlWorkerClient(
       requestId: ++requestId,
     }
     nextOperationTime = performance.now() + requestInterval
+    // Allow the full script slice in addition to Worker setup and message delivery.
+    const scriptMs = request.type === 'start' || request.type === 'input' || request.type === 'timer'
+      ? HTML_PREVIEW_LIMITS.sliceMs
+      : 0
     pending = {
       request,
-      watchdog: setTimeout(fail, HTML_PREVIEW_LIMITS.requestTimeoutMs, 'The preview stopped responding.'),
+      watchdog: setTimeout(fail, HTML_PREVIEW_LIMITS.requestTimeoutMs + scriptMs, 'The preview stopped responding.'),
       logs: [],
       timers: [],
     }

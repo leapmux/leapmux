@@ -340,6 +340,44 @@ test('runs a watch size toggle after dropping an unsupported presentation hint',
   await expect(toggle).toHaveCSS('font-size', '24px')
 })
 
+test('updates only the selected sidebar row in an interactive preview', async ({ page, authenticatedWorkspace, modelScript }) => {
+  const rows = Array.from({ length: 32 }, (_, i) => `
+    <div class="row">
+      <button aria-expanded="true"><span>Toggle row ${i}</span></button>
+      <div><span class="label">Workspace ${i}</span></div>
+    </div>`).join('')
+  await writeFile(join(reportDirectory(authenticatedWorkspace), 'sidebar.html'), `
+    <section class="sidebar">${rows}</section>
+    <script>
+      for (const row of document.querySelectorAll('.sidebar .row')) {
+        const button = row.querySelector('button')
+        button.addEventListener('click', () => {
+          const label = row.querySelector('.sidebar .label')
+          label.hidden = !label.hidden
+          button.setAttribute('aria-expanded', String(!label.hidden))
+        })
+      }
+    </script>`)
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Show the sidebar.',
+    answer: 'Open the [sidebar mockup](./sidebar.html).',
+  })
+  await assistantBubbles(page).getByRole('button', { name: 'sidebar mockup' }).click()
+  const file = visibleOnly(page.getByTestId('file-viewer-content'))
+  const preview = file.getByRole('region', { name: 'HTML preview' })
+  await file.getByRole('button', { name: 'Run preview' }).click()
+  await expect(file.getByText('Preview running.')).toBeVisible()
+  const toggle = preview.getByRole('button', { name: 'Toggle row 31' })
+  const label = preview.getByText('Workspace 31', { exact: true })
+  await expect(label).toBeVisible()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(label).toBeHidden()
+  await expect(preview.locator('.label:visible')).toHaveCount(31)
+  await toggle.click()
+  await expect(label).toBeVisible()
+})
+
 test('runs a local HTML preview only on request and retires a timer after a refused update', async ({ page, authenticatedWorkspace, modelScript }) => {
   const directory = reportDirectory(authenticatedWorkspace)
   const queuePath = join(directory, 'queue.html')

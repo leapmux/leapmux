@@ -6,7 +6,13 @@ import { createArtifactHtmlWorkerClient } from './artifactHtmlWorkerClient'
 afterEach(() => vi.useRealTimers())
 
 describe('createArtifactHtmlWorkerClient', () => {
-  it.each(['ready', 'stuck'] as const)('prepares the interpreter under a separate startup deadline when it is %s', async (status) => {
+  it.each([
+    'prepare',
+    'start',
+    'input',
+    'timer',
+    'motion',
+  ] as const)('enforces the Worker deadline for a stalled %s request', async (stalled) => {
     vi.useFakeTimers()
     const identity = { previewId: 'p1', runGeneration: 1, requestId: 0 }
     const requests: PreviewRequest[] = []
@@ -31,10 +37,14 @@ describe('createArtifactHtmlWorkerClient', () => {
     const ready = new Promise<void>((resolve) => {
       indicateReady = resolve
     })
+    let indicateStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      indicateStarted = resolve
+    })
     const onFailure = vi.fn()
-    const client = createArtifactHtmlWorkerClient('p1', 1, '<p>preview</p>', false, {
+    const client = createArtifactHtmlWorkerClient('p1', 1, '<button>Run</button>', false, {
       onTree: vi.fn(),
-      onStarted: vi.fn(),
+      onStarted: indicateStarted,
       onReady: indicateReady,
       onLog: vi.fn(),
       onPatches: vi.fn(),
@@ -47,7 +57,15 @@ describe('createArtifactHtmlWorkerClient', () => {
         ...identity,
         requestId: init.requestId,
         type: 'tree',
-        nodes: [],
+        nodes: [
+          {
+            id: 'n0',
+            parentId: null,
+            tag: 'button',
+            attributes: [],
+            declarations: [],
+          },
+        ],
         style: [],
         keyframes: [],
         scripts: true,
@@ -60,11 +78,12 @@ describe('createArtifactHtmlWorkerClient', () => {
       await vi.advanceTimersByTimeAsync(1000 / HTML_PREVIEW_LIMITS.rate + 1)
       expect(await preparing).toEqual({ ...identity, type: 'prepare', controls: [] })
 
-      const elapsed = HTML_PREVIEW_LIMITS.requestTimeoutMs + 1
+      const scriptTimeout = 1000 + HTML_PREVIEW_LIMITS.requestTimeoutMs
+      const elapsed = scriptTimeout + 1
       await vi.advanceTimersByTimeAsync(elapsed)
       expect(onFailure).not.toHaveBeenCalled()
       expect(requests).toHaveLength(2)
-      if (status === 'stuck') {
+      if (stalled === 'prepare') {
         await vi.advanceTimersByTimeAsync(HTML_PREVIEW_LIMITS.startupTimeoutMs - elapsed)
         expect(terminate).toHaveBeenCalledOnce()
         expect(onFailure).toHaveBeenCalledWith({ reason: 'The isolated preview interpreter could not be loaded.' })
@@ -73,9 +92,38 @@ describe('createArtifactHtmlWorkerClient', () => {
       }
       const running = nextRequest()
       workerPort.postMessage({ ...identity, type: 'prepared' })
-      expect(await running).toEqual({ ...identity, requestId: init.requestId + 1, type: 'start' })
+      const start = await running
+      expect(start).toEqual({ ...identity, requestId: init.requestId + 1, type: 'start' })
 
-      await vi.advanceTimersByTimeAsync(HTML_PREVIEW_LIMITS.requestTimeoutMs)
+      await vi.advanceTimersByTimeAsync(scriptTimeout - 1)
+      expect(terminate).not.toHaveBeenCalled()
+      if (stalled !== 'start') {
+        const pending = nextRequest()
+        if (stalled === 'timer') {
+          workerPort.postMessage({
+            ...start,
+            type: 'timerScheduled',
+            timerId: '1',
+            delayMs: 1,
+            frame: false,
+          })
+        }
+        workerPort.postMessage({ ...start, type: 'done' })
+        await started
+        if (stalled === 'input')
+          client.input('n0', 'click')
+        else if (stalled === 'motion')
+          client.motion(true)
+        else
+          await vi.advanceTimersByTimeAsync(1)
+        expect(await pending).toMatchObject({ type: stalled, requestId: start.requestId + 1 })
+        const timeout = stalled === 'motion'
+          ? HTML_PREVIEW_LIMITS.requestTimeoutMs
+          : scriptTimeout
+        await vi.advanceTimersByTimeAsync(timeout - 1)
+        expect(terminate).not.toHaveBeenCalled()
+      }
+      await vi.advanceTimersByTimeAsync(1)
       expect(terminate).toHaveBeenCalledOnce()
       expect(onFailure).toHaveBeenCalledWith({ reason: 'The preview stopped responding.' })
     }

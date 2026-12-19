@@ -238,25 +238,25 @@ export const guestPrelude = String.raw`
     const lastIndex = parsed.length - 1
     return node => matchStage(node, lastIndex)
   }
-  function isDescendantOf(node, ancestorId) {
-    let parent = node.parentId
-    while (parent !== null) {
-      if (parent === ancestorId) return true
-      parent = nodes.get(parent)?.parentId ?? null
-    }
-    return false
-  }
   function queryNodes(selector, scopeId, firstOnly) {
     const match = createMatcher(parseQuery(selector))
     const found = []
-    for (const candidate of input) {
-      if (candidate.tag === '#text') continue
-      if (scopeId !== null && !isDescendantOf(candidate, scopeId)) continue
-      if (match(candidate)) {
-        found.push(element(candidate))
-        if (firstOnly || found.length >= maxQueryMatches) break
+    // Visit descendants in document order. The matcher can still inspect
+    // ancestors outside the query scope. The parser limits the tree depth.
+    function visit(parentId) {
+      const childIds = elementChildren.get(parentId)
+      if (!childIds) return false
+      for (const id of childIds) {
+        const candidate = nodes.get(id)
+        if (match(candidate)) {
+          found.push(element(candidate))
+          if (firstOnly || found.length >= maxQueryMatches) return true
+        }
+        if (visit(id)) return true
       }
+      return false
     }
+    visit(scopeId)
     return firstOnly ? (found[0] || null) : found
   }
   const eventNames = new Set(['click', 'input', 'change'])
