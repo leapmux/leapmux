@@ -14,16 +14,15 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-// sessionStart selects a fork source or the initial settings for a new session.
+// sessionStart holds settings for a new session or a fork.
 // A resumed session keeps its own settings. An empty profile lets Muse choose.
 type sessionStart struct {
 	model        string
 	approvalMode string
 	profile      string
-	forkSource   string
 }
 
-// sessionStartFor returns the start of a session on the LeapMux permission mode mode.
+// sessionStartFor maps a LeapMux permission mode to the native approval mode and profile.
 // The caller holds stateMu, which guards the catalog.
 func (a *Agent) sessionStartFor(model, mode string) sessionStart {
 	approval, _ := musePermissionWire(mode)
@@ -35,12 +34,13 @@ func (a *Agent) workspaceRoots() []string {
 }
 
 // openSession starts, forks or resumes a session.
-func (a *Agent) openSession(resume string, start sessionStart, timeout time.Duration) error {
+func (a *Agent) openSession(origin agent.SessionInit, start sessionStart, timeout time.Duration) error {
+	resume, fork := origin.ResumeID(), origin.ForkID()
 	params := map[string]any{}
 	method := methodSessionStart
-	if start.forkSource != "" {
+	if fork != "" {
 		method = methodSessionFork
-		params["sessionId"] = start.forkSource
+		params["sessionId"] = fork
 	} else if resume != "" {
 		id, err := (museProvider{}).ResolveResumeHandle(resume, a.opts.HomeDir)
 		if err != nil {
@@ -91,7 +91,7 @@ func (a *Agent) openSession(resume string, start sessionStart, timeout time.Dura
 				return
 			}
 		}
-		if response.Session.ID == "" || response.Session.ID == start.forkSource || resume != "" && response.Session.ID != resume {
+		if !agent.ValidForkID(fork, response.Session.ID) || resume != "" && response.Session.ID != resume {
 			decodedErr = fmt.Errorf("the Muse host returned an invalid session")
 			return
 		}
@@ -139,6 +139,24 @@ func (a *Agent) openSession(resume string, start sessionStart, timeout time.Dura
 	if resume != "" {
 		if err := a.restoreChildRoutes(a.sessionID, history, head); err != nil {
 			return fmt.Errorf("restore the Muse child conversations: %w", err)
+		}
+	}
+	if fork != "" {
+		// session/fork takes no launch options. Confirm the requested model
+		// and approval mode on the new session before the first input.
+		for _, setting := range []struct{ key, value string }{
+			{agent.OptionIDModel, start.model},
+			{agent.OptionIDPermissionMode, musePermissionMode(start.approvalMode, start.profile)},
+		} {
+			if setting.value == "" || setting.key == agent.OptionIDModel && agent.UsesAccountDefaultModel(setting.value) || a.SettingsSnapshot().SurfacedOptions[setting.key] == setting.value {
+				continue
+			}
+			if err := a.applyOption(setting.key, setting.value, timeout); err != nil {
+				return fmt.Errorf("apply Muse fork %s: %w", setting.key, err)
+			}
+			if a.SettingsSnapshot().SurfacedOptions[setting.key] != setting.value {
+				return fmt.Errorf("the Muse host did not confirm the requested fork %s", setting.key)
+			}
 		}
 	}
 	return a.subscribeLog(a.sessionID, timeout)
@@ -191,7 +209,7 @@ func (a *Agent) ClearContext() (string, error) {
 	if busy {
 		return "", agent.ErrAgentBusy
 	}
-	if err := a.openSession("", start, a.APITimeout()); err != nil {
+	if err := a.openSession(agent.FreshSession(), start, a.APITimeout()); err != nil {
 		return "", err
 	}
 	// The replacement holds no standing effort default, so it runs the configured level. State the

@@ -48,6 +48,7 @@ func quotaRetry(raw json.RawMessage, now time.Time) (time.Time, []byte) {
 	}
 	if failure.Details != "" {
 		if json.Unmarshal([]byte(failure.Details), &nested) != nil {
+			nested.Error.Code = 0
 			nested.Error.Details = nil
 		}
 	}
@@ -108,7 +109,7 @@ func quotaForModels(models map[string]bool) agent.UsageLimitMatch {
 			eligible[family] = true
 		}
 	}
-	return func(source []byte) bool {
+	return func(source []byte, _ time.Time) bool {
 		var info quotaDetail
 		return json.Unmarshal(source, &info) == nil && info.Type == quotaErrorInfo && info.Reason == "QUOTA_EXHAUSTED" && eligible[info.Metadata.Model]
 	}
@@ -120,6 +121,11 @@ func (a *Agent) settleUsageRetry(completion agent.MessageCompletion, model strin
 	switch completion {
 	case agent.MessageCompletionError:
 		if reset, source := quotaRetry(failure, a.clock.Now()); source != nil {
+			var info quotaDetail
+			if model != "" && json.Unmarshal(source, &info) == nil && info.Metadata.Model == "" {
+				info.Metadata.Model = model
+				source, _ = json.Marshal(info)
+			}
 			a.sink.ScheduleUsageLimitRetry(reset, source)
 		}
 	case agent.MessageCompletionComplete:

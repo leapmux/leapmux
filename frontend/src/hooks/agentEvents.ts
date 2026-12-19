@@ -596,7 +596,7 @@ function clearTurnModelState(
   agentId: string,
   stores: Pick<AgentMessageStores, 'agentSessionStore' | 'chatStore'>,
 ): void {
-  stores.agentSessionStore.clearThinkingTokens(agentId)
+  stores.agentSessionStore.clearModelProgress(agentId)
   stores.chatStore.clearTurnRetryOffer(agentId)
   stores.chatStore.clearPromptSuggestion(agentId)
 }

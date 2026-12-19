@@ -109,6 +109,24 @@ describe('stored Grok notifications', () => {
     expect(plugin.transcript.classify(input({ method: '_x.ai/unknown/update' }, null, AgentProvider.GROK_BUILD))).toEqual({ kind: 'unknown' })
   })
 
+  it('uses structured quota details independently of diagnostic wording', () => {
+    const frame = {
+      type: 'agent_error',
+      error: 'A different diagnostic.',
+      rpc_error: {
+        code: -32003,
+        message: 'Rate limited',
+        data: { message: 'Weekly usage limit reached.' },
+      },
+    }
+    expect(plugin.transcript.classify(input(frame, null, AgentProvider.GROK_BUILD))).toEqual({
+      kind: 'notification',
+      entries: [
+        { kind: 'text', text: 'Weekly usage limit reached.' },
+      ],
+    })
+  })
+
   it('preserves unrelated or malformed diagnostics', () => {
     for (const error of [
       'prompt failed: json-rpc error -32603: Rate limited: {"message":"another error"}',

@@ -1,13 +1,6 @@
 import { grokTest } from '../grok-fixtures'
-import { exerciseForkDirectory } from '../helpers/forkDirectory'
-import { exerciseNativeFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
 
-grokTest('forks conversation history into an isolated native session', async ({ native }) => {
-  await exerciseNativeFork(native)
-})
-
-for (const destination of ['same', 'existing', 'worktree'] as const) {
-  grokTest(`checks the fork directory before and after restart for ${destination}`, async ({ native }) => {
-    await exerciseForkDirectory(native, destination, false)
-  })
+for (const { title, run } of forkTests('grok-build')) {
+  grokTest(title, async ({ native }) => run(native))
 }

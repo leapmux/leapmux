@@ -153,6 +153,7 @@ func (window *nativeQuotaWindow) normalized(kind string) map[string]any {
 
 func (a *Agent) handleUsage(raw []byte, sink agent.ProviderServices) {
 	var event struct {
+		Tier         string             `json:"tier"`
 		ObservedAtMs nativeCounter      `json:"observedAtMs"`
 		Weekly       *nativeQuotaWindow `json:"weekly"`
 		Window       *nativeQuotaWindow `json:"window"`
@@ -162,7 +163,18 @@ func (a *Agent) handleUsage(raw []byte, sink agent.ProviderServices) {
 		return
 	}
 	if event.Weekly.UsedPercent.value < 100 && event.Window.UsedPercent.value < 100 && !a.IsDiscardingOutput() {
-		sink.CancelUsageLimitRetry(nil)
+		observed, tier := event.ObservedAtMs.value, event.Tier
+		sink.CancelUsageLimitRetry(func(source []byte, updated time.Time) bool {
+			if observed <= updated.UnixMilli() {
+				return false
+			}
+			var report struct {
+				Quota struct {
+					Tier string `json:"tier"`
+				} `json:"quota"`
+			}
+			return json.Unmarshal(source, &report) == nil && (report.Quota.Tier == "" || report.Quota.Tier == tier)
+		})
 	}
 	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyRateLimits: map[string]any{
 		contracts.RateLimitUpdateFieldMode: contracts.RateLimitUpdateModeReplace,

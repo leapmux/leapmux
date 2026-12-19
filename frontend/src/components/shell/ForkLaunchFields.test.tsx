@@ -119,7 +119,7 @@ describe('ForkLaunchFields', () => {
     launch.edit({ workingDir: '/another' })
     await waitFor(() => expect(submit).toBeDisabled())
     expect(screen.getByRole('status', { name: 'Reason' })).toHaveTextContent(/source directory/)
-    launch.edit({ workingDir: '/source' })
+    launch.edit({ workingDir: '/source/.' })
     await waitFor(() => expect(submit).toBeEnabled())
 
     // An older exact IDLE reply must not resolve the latest observation.

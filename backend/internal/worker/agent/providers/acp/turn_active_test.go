@@ -187,7 +187,7 @@ func pausePromptCompletion(t *testing.T, b *Base) (wait, resume func()) {
 	ctx := testutil.DeadlineContext(t)
 	entered := make(chan struct{})
 	allow := make(chan struct{})
-	b.hooks.PromptEnded = func(error, bool) PromptEnding {
+	b.hooks.PromptEnded = func(PromptOutcome) PromptEnding {
 		close(entered)
 		select {
 		case <-allow:

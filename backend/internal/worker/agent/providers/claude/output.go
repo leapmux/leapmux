@@ -956,7 +956,7 @@ func (a *Agent) adoptClaudeModelFallback(content []byte) {
 // subagent. A signal with no `agent_id` describes the root. A signal that
 // identifies an unknown child resolves to nothing, and ok reports that.
 //
-// The partial output, permission checks and permission denials share
+// The permission checks and permission denials share
 // this one rule, so a badge and the denial of its call always reach the same
 // transcript.
 func (a *Agent) claudeTaskSink(agentID string) (agent.ProviderServices, bool) {
@@ -1481,9 +1481,9 @@ func (a *Agent) claudeCodeHandleRateLimitEvent(content []byte) {
 		status, reset = rlInfo.OverageStatus, rlInfo.OverageResetsAt
 	}
 	switch status {
-	case "allowed", "allowed_warning":
+	case contracts.RateLimitStatusAllowed, contracts.RateLimitStatusAllowedWarning:
 		tier := rlInfo.RateLimitType
-		a.sink.CancelUsageLimitRetry(func(source []byte) bool {
+		a.sink.CancelUsageLimitRetry(func(source []byte, _ time.Time) bool {
 			previous := providerkit.StringField(source, "rateLimitType")
 			return previous == tier || previous == "" && tier == "unknown"
 		})
@@ -1906,22 +1906,37 @@ func (a *Agent) handleClaudeStream(content []byte) {
 	if json.Unmarshal(content, &frame) != nil || frame.Event.Type != "content_block_delta" || !a.liveClaudeOutput() || frame.SessionID != "" && frame.SessionID != a.nativeTranscriptSession() {
 		return
 	}
-	sink := a.sink
-	if frame.Parent != "" {
-		task := a.tasks.taskIDForToolUse(frame.Parent)
-		if task == "" {
-			return
-		}
-		var ok bool
-		sink, ok = a.claudeTaskSink(task)
-		if !ok {
-			return
-		}
-	}
+	var update agent.ProgressUpdate
 	switch frame.Event.Delta.Type {
 	case "text_delta":
-		sink.ReportProgress(agent.VisibleModelProgress("claude:text", frame.Event.Delta.Text, agent.AssembledMessageKindText))
+		update = agent.VisibleModelProgress("claude:text", frame.Event.Delta.Text, agent.AssembledMessageKindText)
 	case "thinking_delta":
-		sink.ReportProgress(agent.VisibleModelProgress("claude:thinking", frame.Event.Delta.Thinking, agent.AssembledMessageKindReasoning))
+		update = agent.VisibleModelProgress("claude:thinking", frame.Event.Delta.Thinking, agent.AssembledMessageKindReasoning)
+	default:
+		return
 	}
+	if frame.Parent == "" {
+		a.sink.ReportProgress(update)
+		return
+	}
+	a.routeClaudeOutput(func() {
+		if !a.liveClaudeOutput() || frame.SessionID != "" && frame.SessionID != a.nativeTranscriptSession() {
+			return
+		}
+		task := a.tasks.taskIDForToolUse(frame.Parent)
+		child := a.tasks.childForTask(task)
+		if child == "" {
+			if task == "" {
+				task = claudePreStartRowKey(frame.Parent)
+			}
+			known := lookupClaudeKnownTask(a.sink, task)
+			if !known.exists || known.childID == "" || known.status.IsFinished() {
+				return
+			}
+			child = known.childID
+		}
+		if destination := a.childTranscript(child); destination != nil {
+			destination.sink.ReportProgress(update)
+		}
+	})
 }

@@ -320,7 +320,8 @@ func TestACPFinishOwnedPromptRequestHandlesNativeCancelledStopReason(t *testing.
 	out := &agenttest.Stdin{}
 	b, sink := newACPTurnBase(t, out)
 	var endedStopped bool
-	b.hooks.PromptEnded = func(_ error, stopped bool) PromptEnding {
+	b.hooks.PromptEnded = func(result PromptOutcome) PromptEnding {
+		stopped := result.Stopped
 		endedStopped = stopped
 		return PromptEnding{}
 	}
@@ -469,7 +470,8 @@ func TestACPWrappedResultEnvelopeCancelledStopReasonClosesOpenTools(t *testing.T
 	out := &agenttest.Stdin{}
 	b, sink := newACPTurnBase(t, out)
 	var endedStopped bool
-	b.hooks.PromptEnded = func(_ error, stopped bool) PromptEnding {
+	b.hooks.PromptEnded = func(result PromptOutcome) PromptEnding {
+		stopped := result.Stopped
 		endedStopped = stopped
 		return PromptEnding{}
 	}

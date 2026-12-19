@@ -958,7 +958,7 @@ func TestUsageLimitMatchChecksTheCurrentQueuedReport(t *testing.T) {
 		scheduleRetry(t, store, kind, priorityBaseTime().Add(time.Hour), []byte(model))
 	}
 	for _, model := range []string{"first", "second"} {
-		snapshot, changed, err := store.cancelMatchingRetries(t.Context(), "agent-1", func(source []byte) bool { return string(source) == model }, kind)
+		snapshot, changed, err := store.cancelMatchingRetries(t.Context(), "agent-1", func(source []byte, updated time.Time) bool { return !updated.IsZero() && string(source) == model }, kind)
 		require.NoError(t, err)
 		assert.Equal(t, model == "second", changed)
 		if changed {

@@ -76,5 +76,3 @@ func (commandcodeProvider) ExtractTodoEvent(_ string, content []byte, readReques
 	}
 	return todoEvent(request.ToolName, request.Input, nativeText(event.Result))
 }
-
-func (commandcodeProvider) SupportsFork() bool { return true }

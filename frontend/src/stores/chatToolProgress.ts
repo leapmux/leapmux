@@ -152,7 +152,7 @@ export function createToolProgressStore() {
       // The retry clear is a SEPARATE path set, not a `retry: undefined` in the
       // merge above: the merge would have to distinguish "omitted" from
       // "explicitly undefined", and a store proxy does not drop an omitted key.
-      // This is the same explicit-undefined idiom clearThinkingTokens uses.
+      // This is the same explicit-undefined idiom clearModelProgress uses.
       if (update.retry === null)
         setState('byAgent', agentId, key, 'retry', undefined!)
       if (update.permissionCheck === null)

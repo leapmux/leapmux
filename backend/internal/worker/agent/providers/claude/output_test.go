@@ -602,6 +602,16 @@ func TestClaudeRateLimitEvent_AllowedCancelsResume(t *testing.T) {
 	assert.Equal(t, 0, sink.AutoScheduleCount())
 }
 
+func TestClaudeUsageRecoveryMatchesTier(t *testing.T) {
+	t.Parallel()
+	sink := &outputTestSink{}
+	a := newTestAgent(agent.NewProviderServices(sink))
+	a.HandleOutput([]byte(`{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","status":"allowed"}}`))
+	assert.True(t, sink.UsageCancellationMatches([]byte(`{"rateLimitType":"five_hour"}`), time.Time{}))
+	assert.False(t, sink.UsageCancellationMatches([]byte(`{"rateLimitType":"seven_day"}`), time.Time{}))
+	assert.False(t, sink.UsageCancellationMatches(nil, time.Time{}))
+}
+
 // TestClaudeRateLimitEvent_AllowedWarningCancelsResume prevents an incorrect automatic continuation after allowed_warning.
 // That event warns about a served request without blocking it.
 // Only rejected blocks the request.

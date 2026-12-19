@@ -14,7 +14,7 @@ func TestDevinResumeHandleIsAToken(t *testing.T) {
 	t.Parallel()
 	agenttest.AssertTokenResumeRule(t, devinProvider{})
 	assert.NoError(t, agenttest.ResumeHandleErr(devinProvider{}, "suave-muskox", ""), "Devin identifies a session by two words")
-	assert.True(t, devinProvider{}.SupportsFork())
+	assert.True(t, Registration().Fork.StoredSource)
 }
 
 func TestDevinClassify(t *testing.T) {

@@ -1756,7 +1756,7 @@
       },
       "devin": {
         "support": "supported",
-        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "userNote": "Devin retries a temporary quota refusal itself. This can happen before a long quota window resets.",
         "detailNote": "Devin CLI 3000.17.20 retries after the streaming Connect service reports resource_exhausted. The error envelope travels inside an HTTP 200. The second call succeeds without another Worker input.",
         "spec": "frontend/tests/e2e/devin/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -3818,8 +3818,8 @@
       },
       "antigravity-cli": {
         "support": "supported",
-        "userNote": "Antigravity CLI supports additional directories on fresh, resumed, and restarted sessions (not forks).",
-        "detailNote": "Verified against agy 1.5.30 on 2026-12-14. LeapMux passes repeatable `--add-dir` flags to `agy acp`, sends primary plus additional directory URIs in `LanguageServerService/StartCascade` (`workspaceUris`) on fresh starts and `/clear`, grants read/write permission rules for every workspace root in `cascadeConfig`, and allows `Accept edits` writes within any workspace root. Session forking is not offered by Antigravity CLI.",
+        "userNote": "Antigravity CLI supports additional directories on new, resumed, restarted, and forked sessions. A fork keeps the primary directory.",
+        "detailNote": "Verified against agy 1.5.30 on 2026-12-14. LeapMux passes repeatable `--add-dir` flags to `agy acp`, sends primary plus additional directory URIs in `LanguageServerService/StartCascade` (`workspaceUris`) on fresh starts and `/clear`, grants read/write permission rules for every workspace root in `cascadeConfig`, and allows `Accept edits` writes within any workspace root. The 1.6.1 fork scenario replaces the additional root and keeps the primary directory.",
         "spec": "frontend/tests/e2e/antigravity-cli/agent-directories.spec.ts",
         "audit": "covered",
         "verified": true,
@@ -3828,7 +3828,7 @@
           "version": "1.6.1",
           "verifiedOn": "2026-12-19",
           "mechanism": "--add-dir",
-          "negative": "Check separate markers in the primary and additional directories."
+          "negative": "In Accept edits, write inside the selected root and decline the same write outside it."
         }
       },
       "grok-build": {
@@ -3858,7 +3858,7 @@
           "version": "1.5.0",
           "verifiedOn": "2026-12-19",
           "mechanism": "workspaceRoots",
-          "negative": "Check separate markers in the primary and additional directories.",
+          "negative": "With the native sandbox enabled, verify a selected write and refuse a write outside the selected roots.",
           "previousAudit": "Verified against Muse Code 1.4.28-R10562.1 on 2026-12-13. LeapMux drives `muse serve` over MSP JSON-RPC, which natively supports an ordered `workspaceRoots` array on `session/start`, `session/resume`, and `turn/submit` (with index 0 as the primary working directory). LeapMux currently sends only the singular `workspaceRoot` field."
         }
       },
@@ -3921,7 +3921,7 @@
           "version": "1.96.3",
           "verifiedOn": "2026-12-19",
           "mechanism": "--add-dir",
-          "negative": "Check separate markers in the primary and additional directories.",
+          "negative": "Verify the --add-dir arguments of each RPC launch, including an empty list after removal.",
           "previousAudit": "Verified against command-code 1.96.1 on 2026-12-13. LeapMux launches `command-code --experimental --rpc`, which parses repeatable `--add-dir <directory>` flags before entering RPC mode and merges them with `permissions.additionalDirectories` into `runtime.workspaceRoots()` for permission checks and prompt context. LeapMux does not pass `--add-dir` yet."
         }
       },
@@ -3989,8 +3989,8 @@
       },
       "qoder-cli": {
         "support": "supported",
-        "userNote": "",
-        "detailNote": "The SDK daemon receives each --add-dir in the worker arguments of daemon.open_session. The browser spec reads distinct files through native tools after launch, context clear, fork, resume and restart.",
+        "userNote": "When you resume or fork a session, keep all its additional directories. Qoder can add directories but cannot remove them.",
+        "detailNote": "LeapMux passes --add-dir to daemon.open_session. Qoder CLI 1.1.113 adds the saved roots to the launch arguments. LeapMux checks the effective directories through add_directories and refuses startup if they differ from the selection.",
         "spec": "frontend/tests/e2e/qoder-cli/agent-directories.spec.ts",
         "audit": "covered",
         "verified": true,
@@ -3999,7 +3999,7 @@
           "version": "1.1.113",
           "verifiedOn": "2026-12-19",
           "mechanism": "daemon.open_session worker --add-dir",
-          "negative": "Check separate markers in the primary and additional directories.",
+          "negative": "Reject forks and resumes that restore an unselected root. Accept a fork that keeps the old root and adds another.",
           "previousAudit": "Verified against qodercli 1.1.108 on 2026-12-13. LeapMux runs `qodercli --sdk` (`daemon.open_session` with `worker_args` and `--settings`), where `daemonOpenSession` parses `--add-dir` from `worker_args` and merges it with `permissions.additionalDirectories` from `--settings` into the session `WorkspaceContext`. LeapMux currently passes neither."
         }
       },
@@ -7376,7 +7376,7 @@
       "qoder-cli": {
         "support": "supported",
         "userNote": "",
-        "detailNote": "Qoder CLI streams model text and thinking as native stream_event deltas, and LeapMux feeds each nonempty root delta into the estimated-token counter. Each native block stop completes its progress, and the turn result resets it. Child-owned and malformed deltas publish no progress. Qoder states shell output once after the command, so no live byte count exists.\n\nVerified with Qoder CLI 1.1.78. All 84 Qoder browser cases passed with zero retries in e2e-WHnAIa. Held model streams prove that the token counter advances before the answer completes. All 346 Qoder backend tests and 346 race tests passed.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/521.",
+        "detailNote": "Qoder CLI streams model text and thinking as native stream_event deltas, and LeapMux feeds each nonempty root delta into the estimated-token counter. Each native block stop completes its progress, and the turn result resets it. Valid child deltas and block completions update only the child transcript. Malformed deltas supply no preview. Qoder states shell output once after the command, so no live byte count exists.\n\nVerified with Qoder CLI 1.1.78. All 84 Qoder browser cases passed with zero retries in e2e-WHnAIa. Held model streams prove that the token counter advances before the answer completes. All 346 Qoder backend tests and 346 race tests passed.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/521.",
         "spec": "frontend/tests/e2e/qoder-cli/generation-progress.spec.ts",
         "audit": "source-verified",
         "verified": true,

@@ -621,6 +621,7 @@ func (a *Agent) handleSubagentEvent(raw []byte) {
 	}
 	event := frame.Payload.Event
 	var head struct {
+		messageUpdateEnvelope
 		Type string `json:"type"`
 	}
 	if json.Unmarshal(event, &head) != nil {
@@ -640,7 +641,7 @@ func (a *Agent) handleSubagentEvent(raw []byte) {
 		contracts.OhMyPiEventNotice, contracts.OhMyPiEventExtensionError, contracts.OhMyPiEventCommandOutput:
 		a.persistConversationNotification(state.conv, event)
 	case contracts.OhMyPiEventMessageUpdate:
-		a.handleMessageUpdate(state.conv, event)
+		state.conv.appendMessageDelta(head.messageUpdateEnvelope)
 	case contracts.OhMyPiEventTurnStart,
 		contracts.OhMyPiEventToolStreamUpdate, contracts.OhMyPiEventQueueUpdate,
 		contracts.OhMyPiEventSessionSettled, contracts.OhMyPiEventCacheWarmingStart,

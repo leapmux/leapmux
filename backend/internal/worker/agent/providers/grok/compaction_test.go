@@ -102,7 +102,7 @@ func TestGrokPromptEndEndsALiveCompaction(t *testing.T) {
 			t.Parallel()
 			a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
 			a.HandleOutput(compactionNotification(t, map[string]any{"sessionUpdate": "auto_compact_started", "percent_of_window": 81}))
-			a.HooksForTest().PromptEnded(nil, stopped)
+			a.HooksForTest().PromptEnded(acp.PromptOutcome{Stopped: stopped})
 			assert.Equal(t, []interface{}{
 				map[string]interface{}{contracts.CompactionFieldTrigger: "auto"},
 				nil,

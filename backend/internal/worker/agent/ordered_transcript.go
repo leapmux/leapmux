@@ -571,10 +571,7 @@ type preparedModelProgressResetWriter struct {
 }
 
 func (w preparedModelProgressResetWriter) PersistPreparedMessage(source leapmuxv1.MessageSource, template MessageContent, span SpanInfo, prepare func() []byte) error {
-	if template.WriteReceipt == nil {
-		template.WriteReceipt = NewTranscriptWriteReceipt()
-	}
-	template = w.reset.CaptureMessage(template, span)
+	template = w.reset.captureWrite(template, span)
 	err := w.inner.PersistPreparedMessage(source, template, span, prepare)
 	if err == nil && source == leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT && span.ParentSpanID == "" {
 		w.reset.resetModelProgress(template)

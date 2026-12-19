@@ -55,7 +55,20 @@ func (a *Agent) applyUsage(payload json.RawMessage) {
 	}
 	if windows, recovered := rateLimits(report.RateLimit, report.PlanGauge); len(windows) > 0 {
 		if recovered && !a.discard.Load() {
-			a.sink.CancelUsageLimitRetry(nil)
+			// The error surface identifies the blocked window only by its reset.
+			// A different request or token counter cannot prove recovery.
+			resets := make(map[int64]bool)
+			for _, raw := range windows {
+				if values, ok := raw.(map[string]any); ok {
+					if reset, ok := values[contracts.RateLimitFieldResetsAt].(int64); ok {
+						resets[reset] = true
+					}
+				}
+			}
+			a.sink.CancelUsageLimitRetry(func(source []byte, _ time.Time) bool {
+				var end turnCompletion
+				return json.Unmarshal(source, &end) == nil && end.ErrorSurface != nil && end.ErrorSurface.ResetsAt != nil && resets[int64(*end.ErrorSurface.ResetsAt)]
+			})
 		}
 		a.sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyRateLimits: map[string]any{
 			contracts.RateLimitUpdateFieldMode:   contracts.RateLimitUpdateModeReplace,

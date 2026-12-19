@@ -1452,3 +1452,17 @@ func TestZCodeRelativeOverridesResolveAgainstTheWorker(t *testing.T) {
 	require.NoError(t, err, "%s", output)
 	assert.Contains(t, string(output), "worker interpreter: "+spec.PrefixArgs[0]+"|app-server\n")
 }
+
+func TestInstalledVersionUsesTheSelectedZCodeBundle(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "glm", "zcode.cjs")
+	t.Setenv(zcodeScriptEnvOverride, script)
+	_, err := InstalledVersion()
+	require.Error(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(script), 0700))
+	require.NoError(t, os.WriteFile(script, nil, 0600))
+	zcodeTestPackageAsar(t, filepath.Join(dir, "app.asar"), "3.16.4")
+	version, err := InstalledVersion()
+	require.NoError(t, err)
+	assert.Equal(t, "3.16.4", version)
+}

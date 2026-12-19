@@ -7,5 +7,5 @@ devinTest('applies only the verified directory grants through the native provide
 
 // Devin forgets the granted directories when it loads a session, so the Worker must send them again.
 devinTest('restores every directory after the workspace is unarchived', async ({ native }) => {
-  await exerciseAgentDirectories(native, undefined, 'restart')
+  await exerciseAgentDirectories(native, { restart: true })
 })

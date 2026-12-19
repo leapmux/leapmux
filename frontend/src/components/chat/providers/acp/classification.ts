@@ -48,7 +48,7 @@ export function classifyACPMessage(config: ACPClassifyConfig = {}): (input: Clas
 
     if (wrapper) {
       if (isACPNotifThread(wrapper, config.nativeNotifications))
-        return classifyNotifications(wrapper.messages, input.agentProvider, config.nativeNotifications?.entries)
+        return classifyNotifications(wrapper.messages, input.agentProvider, config.nativeNotifications?.entries, 'notification', config.nativeNotifications?.formatAgentError ?? null)
       if (wrapper.messages.length === 0)
         return { kind: 'hidden' }
     }
@@ -99,7 +99,7 @@ export function classifyACPMessage(config: ACPClassifyConfig = {}): (input: Clas
       return { kind: 'hidden' }
 
     if (config.nativeNotifications?.isMember(parent))
-      return classifyNotifications([parent], input.agentProvider, config.nativeNotifications.entries)
+      return classifyNotifications([parent], input.agentProvider, config.nativeNotifications.entries, 'notification', config.nativeNotifications?.formatAgentError ?? null)
 
     if (hiddenSessionUpdates.has(sessionUpdate))
       return { kind: 'hidden' }
@@ -114,7 +114,7 @@ export function classifyACPMessage(config: ACPClassifyConfig = {}): (input: Clas
       return { kind: 'result_divider' }
 
     if (isPlainNotificationType(type))
-      return classifyNotifications([parent], input.agentProvider, config.nativeNotifications?.entries)
+      return classifyNotifications([parent], input.agentProvider, config.nativeNotifications?.entries, 'notification', config.nativeNotifications?.formatAgentError ?? null)
 
     if (!sessionUpdateValue && typeof parent.content === 'string') {
       if (parent.planExecution === true)

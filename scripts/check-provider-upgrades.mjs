@@ -1,9 +1,12 @@
-import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { execFile, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
-import { readCodingAgentMatrix } from './validate-coding-agent-matrix.mjs'
+import { promisify } from 'node:util'
+import { agentSearchPath, findBinary, requireBinary } from '../frontend/tests/e2e/helpers/binaryOnPath.ts'
+import { readCodingAgentMatrix, slug } from './validate-coding-agent-matrix.mjs'
+
+const execute = promisify(execFile)
 
 export function changedProviderSpecs(checklist, versions) {
   const specs = new Set()
@@ -19,43 +22,76 @@ export function changedProviderSpecs(checklist, versions) {
   return [...specs].sort()
 }
 
-function installedVersion(id, contract) {
-  const provider = Object.values(contract.providers).find(entry => entry.displayName.toLowerCase().match(/[a-z0-9]+/g)?.join('-') === id)
+export async function installedVersion(id, contract, env = process.env) {
+  const provider = Object.values(contract.providers).find(entry => slug(entry.displayName) === id)
   if (!provider)
     throw new Error(`Unknown provider ${id}`)
-  if (id === 'zcode' && process.platform === 'darwin') {
-    for (const dir of [
-      join(homedir(), 'Applications'),
-      '/Applications',
-    ]) {
-      const plist = join(dir, 'ZCode.app/Contents/Info.plist')
-      if (existsSync(plist)) {
-        return execFileSync('plutil', [
-          '-extract',
-          'CFBundleShortVersionString',
-          'raw',
-          plist,
-        ], { encoding: 'utf8' }).trim()
-      }
-    }
+  if (id === 'zcode' && (env.LEAPMUX_ZCODE_SCRIPT?.trim() || !findBinary(provider.executables[0], env))) {
+    // Read app.asar through the Worker's native installation resolver.
+    const { stdout } = await execute('go', ['run', './backend/internal/worker/agent/providers/zcode/cmd/version'], {
+      cwd: join(import.meta.dirname, '..'),
+      env,
+    })
+    return stdout.trim()
   }
-  const output = execFileSync(provider.executables[0], ['--version'], { encoding: 'utf8', timeout: 30000 })
-  const version = output.match(/\bv?(\d+\.\d+\.\d+(?:-[\w.-]+)?)/u)?.[1]
-  if (!version)
-    throw new Error(`Could not identify the installed version of ${id}`)
-  return version
+  const binary = requireBinary(provider.executables, `No installation found for ${id}`, env)
+  const scratch = join(import.meta.dirname, '..', '.tmp')
+  mkdirSync(scratch, { recursive: true })
+  const home = mkdtempSync(join(scratch, 'version-'))
+  try {
+    const options = {
+      timeout: 30000,
+      cwd: home,
+      env: {
+        PATH: agentSearchPath(env.PATH),
+        SYSTEMROOT: env.SYSTEMROOT,
+        PATHEXT: env.PATHEXT,
+        HOME: home,
+        USERPROFILE: home,
+        APPDATA: home,
+        LOCALAPPDATA: home,
+        TMPDIR: home,
+        TMP: home,
+        TEMP: home,
+        GROK_DISABLE_AUTOUPDATER: '1',
+        LEAPMUX_VERSION_BINARY: binary,
+      },
+    }
+    const { stdout } = process.platform === 'win32' && /\.(?:bat|cmd)$/i.test(binary)
+      ? await execute(env.ComSpec || 'cmd.exe', [
+          '/d',
+          '/v:off',
+          '/s',
+          '/c',
+          '""%LEAPMUX_VERSION_BINARY%" --version"',
+        ], { ...options, windowsVerbatimArguments: true })
+      : await execute(binary, ['--version'], options)
+    const version = stdout.match(/\bv?(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)/u)?.[1]
+    if (!version)
+      throw new Error(`Could not identify the installed version of ${id}`)
+    return version
+  }
+  finally {
+    rmSync(home, { recursive: true, force: true })
+  }
 }
 
 if (import.meta.main) {
   const { checklist, providerContract } = readCodingAgentMatrix()
   const ids = process.argv.slice(2)
   const selected = ids.length
-    ? ids
+    ? [
+        ...new Set(ids),
+      ]
     : checklist.providerGroups.flat().map(entry => entry.id)
-  const versions = Object.fromEntries(selected.map(id => [
-    id,
-    installedVersion(id, providerContract),
-  ]))
+  const versions = {}
+  const parallel = 4
+  for (let i = 0; i < selected.length; i += parallel) {
+    const batch = selected.slice(i, i + parallel)
+    const values = await Promise.all(batch.map(id => installedVersion(id, providerContract)))
+    for (const [index, id] of batch.entries())
+      versions[id] = values[index]
+  }
   const specs = changedProviderSpecs(checklist, versions)
   console.log(JSON.stringify({ versions, specs }, null, 2))
   if (specs.length) {

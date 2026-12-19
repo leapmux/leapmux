@@ -679,7 +679,7 @@ type AutoRetryServices interface {
 // UsageLimitMatch checks the native report of the currently queued retry.
 // The queue calls it inside the cancellation transaction. A nil match
 // clears any usage retry for this agent.
-type UsageLimitMatch func(source []byte) bool
+type UsageLimitMatch func(source []byte, updatedAt time.Time) bool
 
 // AutoRetryWriter applies retry operations for one captured provider owner.
 type AutoRetryWriter interface {

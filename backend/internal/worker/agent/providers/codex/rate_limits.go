@@ -47,17 +47,21 @@ func (a *Agent) handleRateLimitsUpdated(content []byte, params json.RawMessage) 
 	// cancel only when all reported windows confirm recovery.
 	untimedBlock := reachedType != "" && reachedType != codexRateLimitReachedTimeWindow
 	recovered := reachedType == "" && summary.recovered
+	if untimedBlock && notif.RateLimits.LimitID == "" {
+		a.sink.CancelUsageLimitRetry(nil)
+		return
+	}
 	if untimedBlock || recovered {
 		id := notif.RateLimits.LimitID
-		a.sink.CancelUsageLimitRetry(func(source []byte) bool {
+		a.sink.CancelUsageLimitRetry(func(source []byte, _ time.Time) bool {
 			var previous struct {
 				Params struct {
-					RateLimits struct {
+					RateLimits *struct {
 						LimitID string `json:"limitId"`
 					} `json:"rateLimits"`
 				} `json:"params"`
 			}
-			return json.Unmarshal(source, &previous) == nil && previous.Params.RateLimits.LimitID == id
+			return json.Unmarshal(source, &previous) == nil && previous.Params.RateLimits != nil && previous.Params.RateLimits.LimitID == id
 		})
 	}
 }
@@ -95,6 +99,14 @@ func summarizeCodexRateLimits(tiers []*codexRateLimitTier, reachedType string) c
 		}
 		if tier.UsedPercent == nil || *tier.UsedPercent < 0 {
 			incomplete = true
+			if reachedType == codexRateLimitReachedTimeWindow && tierReset != nil && tier.WindowDurationMins > 0 {
+				kind := codexWindowToType(tier.WindowDurationMins)
+				summary.rateLimits[kind] = map[string]any{
+					contracts.RateLimitFieldRateLimitType: kind, contracts.RateLimitFieldStatus: contracts.RateLimitStatusExceeded,
+					contracts.RateLimitFieldResetsAt: *tier.ResetsAt,
+				}
+				exceeded = true
+			}
 			continue
 		}
 		used := *tier.UsedPercent

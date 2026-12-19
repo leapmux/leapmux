@@ -216,9 +216,9 @@ func (a *Agent) applySessionEvent(stream *sessionStream, event sessionEvent, raw
 			Reason struct {
 				Kind  string `json:"kind"`
 				Error struct {
-					Message string `json:"message"`
-					Code    string `json:"code"`
-					Status  int    `json:"status"`
+					Message string          `json:"message"`
+					Code    json.RawMessage `json:"code"`
+					Status  json.RawMessage `json:"status"`
 				} `json:"error"`
 			} `json:"reason"`
 		}
@@ -257,7 +257,9 @@ func (a *Agent) applySessionEvent(stream *sessionStream, event sessionEvent, raw
 		a.finishReplyTurn(stream.sessionID, end.Turn, outcome)
 		if stream.childAgentID == "" {
 			failure := end.Reason.Error
-			if completion == agent.MessageCompletionError && failure.Code == "QUOTA" && failure.Status == 429 && event.Time > 0 {
+			code, _ := providerkit.RawString(failure.Code)
+			status, _ := providerkit.RawInt64(failure.Status)
+			if completion == agent.MessageCompletionError && code == "QUOTA" && status == 429 && event.Time > 0 {
 				providerkit.ScheduleReportedQuotaReset(a.sink, failure.Message, time.UnixMilli(event.Time), event.Data)
 			} else if completion == agent.MessageCompletionComplete {
 				a.sink.CancelUsageLimitRetry(nil)

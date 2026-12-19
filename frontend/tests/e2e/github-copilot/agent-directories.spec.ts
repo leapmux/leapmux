@@ -6,5 +6,5 @@ copilotTest('applies only the verified directory grants through the native provi
 })
 
 copilotTest('retains its directory grant after restarting the same native agent', async ({ native }) => {
-  await exerciseAgentDirectories(native, undefined, 'restart')
+  await exerciseAgentDirectories(native, { restart: true })
 })

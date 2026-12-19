@@ -228,7 +228,8 @@ type zcodeConversationFrame struct {
 type zcodeConversationDelta struct {
 	Op    string `json:"op"`
 	Patch struct {
-		zcodeAdmissionPatch
+		Hooks               json.RawMessage         `json:"workspaceHookAdmission"`
+		MCP                 json.RawMessage         `json:"workspaceMcpAdmission"`
 		PendingInteractions json.RawMessage         `json:"pendingInteractions"`
 		WorkflowRuns        *zcodeWorkflowRunsState `json:"workflowRuns"`
 	} `json:"patch"`

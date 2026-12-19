@@ -121,6 +121,7 @@ type Sink struct {
 	inputProcessStatePublishes int
 	autoSchedules              []agent.AutoRetrySchedule
 	autoCancels                []leapmuxv1.AgentInputKind
+	usageMatcher               agent.UsageLimitMatch
 	planModeToolUses           sync.Map
 	// childSinkMu + children let Sink serve ChildSink as a per-child Sink
 	// so provider tests can assert what got routed into a subagent transcript.
@@ -1419,12 +1420,12 @@ func (writer *capturedAutoRetryWriter) schedule(kind leapmuxv1.AgentInputKind, r
 	}
 }
 
-func (writer *capturedAutoRetryWriter) cancel(kind leapmuxv1.AgentInputKind) {
+func (writer *capturedAutoRetryWriter) cancel(kind leapmuxv1.AgentInputKind, match agent.UsageLimitMatch) {
 	sink := writer.owner.sink
 	sink.mu.Lock()
 	defer sink.mu.Unlock()
 	if writer.owner.currentLocked() {
-		sink.autoCancels = append(sink.autoCancels, kind)
+		sink.recordCancelLocked(kind, match)
 	}
 }
 
@@ -1437,11 +1438,11 @@ func (writer *capturedAutoRetryWriter) ScheduleServerErrorRetry(payload []byte) 
 }
 
 func (writer *capturedAutoRetryWriter) CancelUsageLimitRetry(match agent.UsageLimitMatch) {
-	writer.cancel(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT)
+	writer.cancel(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, match)
 }
 
 func (writer *capturedAutoRetryWriter) CancelServerErrorRetry() {
-	writer.cancel(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR)
+	writer.cancel(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR, nil)
 }
 
 // The four retry methods record the request that the production sink sends,
@@ -1457,20 +1458,34 @@ func (s *Sink) ScheduleServerErrorRetry(sourcePayload []byte) {
 	})
 }
 func (s *Sink) CancelUsageLimitRetry(match agent.UsageLimitMatch) {
-	s.recordAutoCancel(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT)
+	s.recordAutoCancel(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, match)
 }
 func (s *Sink) CancelServerErrorRetry() {
-	s.recordAutoCancel(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR)
+	s.recordAutoCancel(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR, nil)
 }
 func (s *Sink) recordAutoSchedule(schedule agent.AutoRetrySchedule) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.autoSchedules = append(s.autoSchedules, schedule)
 }
-func (s *Sink) recordAutoCancel(kind leapmuxv1.AgentInputKind) {
+func (s *Sink) recordAutoCancel(kind leapmuxv1.AgentInputKind, match agent.UsageLimitMatch) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.recordCancelLocked(kind, match)
+}
+
+func (s *Sink) recordCancelLocked(kind leapmuxv1.AgentInputKind, match agent.UsageLimitMatch) {
 	s.autoCancels = append(s.autoCancels, kind)
+	if kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT {
+		s.usageMatcher = match
+	}
+}
+
+// UsageCancellationMatches evaluates the last usage cancellation on a queued report.
+func (s *Sink) UsageCancellationMatches(source []byte, updated time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Contains(s.autoCancels, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT) && (s.usageMatcher == nil || s.usageMatcher(source, updated))
 }
 
 // --- Subagent transcripts and the background-task registry (test recording) ---

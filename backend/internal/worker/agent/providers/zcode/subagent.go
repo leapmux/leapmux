@@ -517,6 +517,12 @@ func (i *zcodeChildIndex) notifiedSpawn(taskID string) (spanID string, identity 
 	return "", zcodeSpawnIdentity{}, false
 }
 
+func (i *zcodeChildIndex) hasActiveSpawns() bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return len(i.spawns) > 0
+}
+
 // activeSpawns returns a deterministic snapshot of all currently open spawns.
 func (i *zcodeChildIndex) activeSpawns() []zcodeActiveSpawn {
 	i.mu.Lock()
@@ -972,6 +978,7 @@ func (a *Agent) cleanupZCodeChild(spanID, fallbackChildID string) {
 		a.sink.CleanupChildAgent(childID)
 	}
 	a.reapZCodeSettledTurns()
+	a.publishPendingMCPRestart()
 }
 
 func (a *Agent) zcodeForegroundSpawnResultPending(spanID string) bool {

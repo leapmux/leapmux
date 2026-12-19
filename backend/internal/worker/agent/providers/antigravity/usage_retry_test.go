@@ -8,6 +8,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/stretchr/testify/require"
 )
 
@@ -40,6 +41,7 @@ func TestAntigravityUsageLimitRetry(t *testing.T) {
 		{"invalid", quotaStep(t, "not JSON", `{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED","metadata":{"quotaResetDelay":"-1m"}}`), ""},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
+			t.Parallel()
 			a, sink := testAgent(t)
 			feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{tc.step}))
 			require.Zero(t, sink.AutoScheduleCount())
@@ -62,11 +64,11 @@ func TestQuotaRecoveryMatchesOnlyTheAffectedModel(t *testing.T) {
 	t.Parallel()
 	_, source := quotaRetry(quotaStep(t, quotaInfo), time.Time{})
 	require.NotEmpty(t, source)
-	require.False(t, quotaForModels(map[string]bool{"gemini-4-neon-low": true})(source))
-	require.False(t, quotaForModels(map[string]bool{"other": true})(source))
+	require.False(t, quotaForModels(map[string]bool{"gemini-4-neon-low": true})(source, time.Time{}))
+	require.False(t, quotaForModels(map[string]bool{"other": true})(source, time.Time{}))
 	match := quotaForModels(map[string]bool{"gemini-4-neon-high": true})
-	require.True(t, match(source))
-	require.True(t, match([]byte(`{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED","metadata":{"model":"gemini-4-neon"}}`)))
+	require.True(t, match(source, time.Time{}))
+	require.True(t, match([]byte(`{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED","metadata":{"model":"gemini-4-neon"}}`), time.Time{}))
 }
 
 func TestAntigravityDoesNotScheduleARecoveredOrInterruptedQuotaFailure(t *testing.T) {
@@ -91,6 +93,7 @@ func TestAntigravityQuotaRetryRejectsUnrelatedFailuresAndUsesClockFallback(t *te
 	t.Parallel()
 	now := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
 	for _, failure := range []string{
+		`{"details":"{\"error\":{\"code\":429,\"details\":false}}","rpcErrorDetails":[` + quotaInfo + `]}`,
 		`{"errorCode":503,"rpcErrorDetails":[` + quotaInfo + `]}`,
 		`{"errorCode":429,"rpcErrorDetails":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"RATE_LIMIT_EXCEEDED"},` + quotaDelay + `]}`,
 		`{"errorCode":429,"details":"unreadable","rpcErrorDetails":[null,false,42]}`,
@@ -106,4 +109,34 @@ func TestAntigravityQuotaRetryRejectsUnrelatedFailuresAndUsesClockFallback(t *te
 	reset, source := quotaRetry([]byte(`{"errorMessage":{"error":{"errorCode":429,"rpcErrorDetails":[`+declaration+`,`+quotaDelay+`]}}}`), now)
 	require.Equal(t, now.Add(2250*time.Millisecond), reset)
 	require.JSONEq(t, declaration, string(source))
+}
+
+func TestQuotaUsesModelAndTimeOfObservation(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+	const model = "gemini-4-neon-high"
+	a.settleUsageRetry(agent.MessageCompletionError, model, quotaStep(t, quotaDelay, `{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED"}`))
+	require.Equal(t, 1, sink.AutoScheduleCount())
+	source := sink.LastAutoSchedule().SourcePayload
+	a.settleUsageRetry(agent.MessageCompletionComplete, model, nil)
+	require.True(t, sink.UsageCancellationMatches(source, time.Time{}))
+	require.False(t, quotaForModels(map[string]bool{"gemini-4-neon-low": true})(source, time.Time{}))
+}
+func TestQuotaRejectsOldCatalog(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+	a.rpc, _ = testCatalogSendRPC(t, `{"clientModelConfigs":[{"modelId":"gemini-4-neon-high","modelOrAlias":{"model":"HIGH"},"quotaInfo":{"remainingFraction":1}}]}`)
+	a.refreshAccountCatalog()
+	require.True(t, sink.UsageCancellationMatches([]byte(quotaInfo), time.Time{}))
+	require.False(t, sink.UsageCancellationMatches([]byte(quotaInfo), a.clock.Now().Add(time.Second)))
+}
+
+func TestAntigravityConsumedStepDropsReasoning(t *testing.T) {
+	t.Parallel()
+	a, _ := testAgent(t)
+	record := &stepState{thinking: "private", text: "draft"}
+	a.root.steps[1] = record
+	a.consumeStep(a.root, 1)
+	require.Empty(t, record.thinking)
+	require.Empty(t, record.text)
 }

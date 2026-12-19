@@ -19,7 +19,7 @@ import (
 
 func TestPiProviderSupportsFork(t *testing.T) {
 	t.Parallel()
-	assert.True(t, Registration().Plugin.SupportsFork())
+	assert.True(t, Registration().Fork.StoredSource)
 }
 
 func TestForkPiSessionFile(t *testing.T) {

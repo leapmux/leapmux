@@ -291,13 +291,14 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return
 		}
 
+		ended := svc.sessionTurnEnds(ctx, agents)
 		protoAgents := make([]*leapmuxv1.AgentInfo, 0, len(agents))
 		for i := range agents {
 			// agentToProto -> optionGroupsForAgent -> optionGroupsView already preloads the
 			// cached option-group catalog from the DB for an inactive agent (and decodes
 			// option_groups exactly once), so no separate PreloadCache is needed here -- a
 			// second one would decode and re-seed every closed agent's catalog redundantly.
-			protoAgents = append(protoAgents, svc.agentToProto(&agents[i], live[i], gitStatuses[i]))
+			protoAgents = append(protoAgents, svc.agentToProtoWithTurns(&agents[i], live[i], gitStatuses[i], ended))
 		}
 
 		sendProtoResponse(sender, &leapmuxv1.ListAgentsResponse{
@@ -1806,9 +1807,12 @@ func (svc *Service) agentStartupFailed(a *db.Agent) bool {
 // agentToProto converts a DB Agent to a proto AgentInfo. Status,
 // startup_error, and startup_message are derived via deriveAgentStatus.
 func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.GitRepoStatus) *leapmuxv1.AgentInfo {
+	return svc.agentToProtoWithTurns(a, live, gs, svc.sessionTurnEnds(bgCtx(), []db.Agent{*a}))
+}
+func (svc *Service) agentToProtoWithTurns(a *db.Agent, live agentLiveness, gs *leapmuxv1.GitRepoStatus, ended map[string]bool) *leapmuxv1.AgentInfo {
 	isRunning := live.running
 	derived := deriveAgentStatus(a, live)
-	fork := svc.forkCapabilities(a)
+	fork := svc.forkCapabilities(a, ended)
 	info := &leapmuxv1.AgentInfo{
 		Id:                a.ID,
 		Title:             a.Title,
@@ -1902,21 +1906,39 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 	return info
 }
 
-// providerSupportsFork reports whether the provider supports native
-// conversation-history forking for agentID. A running agent implementing
-// agent.ForkCapable takes precedence over the provider's static capability.
-func (svc *Service) providerSupportsFork(agentID string, provider leapmuxv1.AgentProvider) bool {
-	if live := svc.Agents.RunningAgent(agentID); live != nil {
-		if fc, ok := live.(agent.ForkCapable); ok {
-			return fc.SupportsNativeFork()
+// Read all eligible turn landmarks together for a list or private snapshot.
+// A single-agent operation reads the same query with one ID.
+func (svc *Service) sessionTurnEnds(ctx context.Context, rows []db.Agent) map[string]bool {
+	var ids []string
+	for i := range rows {
+		a := &rows[i]
+		if !a.ParentAgentID.Valid && a.Resumed == 0 && storedSessionID(*a) != "" && svc.Agents.Registry().ForkSupport(a.AgentProvider).RequiresCompletedTurn {
+			ids = append(ids, a.ID)
 		}
 	}
-	return svc.Agents.Registry().Plugin(provider).SupportsFork()
+	ended := make(map[string]bool)
+	for len(ids) > 0 {
+		n := min(len(ids), privateSnapshotBatchSize)
+		kind := leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END
+		matches, err := svc.Queries.ListAgentsWithSessionTurnEnd(ctx, db.ListAgentsWithSessionTurnEndParams{Ids: ids[:n], LandmarkKind: &kind})
+		if err != nil {
+			slog.Warn("read source turns before forking", "error", err)
+			return nil
+		}
+		for _, id := range matches {
+			ended[id] = true
+		}
+		ids = ids[n:]
+	}
+	return ended
 }
 
-func (svc *Service) forkCapabilities(a *db.Agent) *leapmuxv1.AgentForkCapabilities {
-	reg, _ := svc.Agents.Registry().Registration(a.AgentProvider)
-	policy := reg.Fork
+func (svc *Service) forkCapabilities(a *db.Agent, ended map[string]bool) *leapmuxv1.AgentForkCapabilities {
+	policy := svc.Agents.Registry().ForkSupport(a.AgentProvider)
+	live := svc.Agents.RunningAgent(a.ID)
+	if dynamic, ok := live.(agent.ForkCapable); ok {
+		policy.ActiveSource = dynamic.SupportsNativeFork()
+	}
 	result := &leapmuxv1.AgentForkCapabilities{
 		ActiveSource: policy.ActiveSource, StoredSource: policy.StoredSource,
 		DifferentDirectory: policy.DifferentDirectory, NewWorktree: policy.NewWorktree,
@@ -1924,22 +1946,17 @@ func (svc *Service) forkCapabilities(a *db.Agent) *leapmuxv1.AgentForkCapabiliti
 	}
 	switch {
 	case a.ParentAgentID.Valid:
-		result.UnavailableReason = "A subagent cannot provide conversation history."
-	case storedSessionID(*a) == "":
-		result.UnavailableReason = "Wait for the source agent to start a native session."
-	case !svc.providerSupportsFork(a.ID, a.AgentProvider):
-		result.UnavailableReason = fmt.Sprintf("provider %s does not support native conversation-history forking", agentlabels.CLIAlias(a.AgentProvider))
-	case !policy.ActiveSource && svc.Agents.RunningAgent(a.ID) != nil:
-		result.UnavailableReason = "Stop the source agent before copying history."
-	case !policy.StoredSource && svc.Agents.RunningAgent(a.ID) == nil:
+		result.UnavailableReason = "A virtual child subagent cannot provide conversation history."
+	case storedSessionID(*a) == "" || storedResumeHandle(*a) == "":
+		result.UnavailableReason = "The source agent has no native session to fork yet."
+	case !policy.ActiveSource && !policy.StoredSource || live != nil && !policy.ActiveSource:
+		result.UnavailableReason = fmt.Sprintf("provider %s does not support native conversation-history forking for this session", agentlabels.CLIAlias(a.AgentProvider))
+	case live == nil && !policy.StoredSource:
 		result.UnavailableReason = "Start the source agent before copying history."
 	case policy.RequiresCompletedTurn && a.Resumed == 0:
-		// A resumed native session can contain turns that predate its Worker transcript.
-		ended, err := svc.Queries.HasSessionTurnEnd(bgCtx(), a.ID)
-		if err != nil {
-			slog.Warn("read the source turn before a fork", "agent_id", a.ID, "error", err)
+		if ended == nil {
 			result.UnavailableReason = "The Worker could not check the last turn."
-		} else if !ended {
+		} else if !ended[a.ID] {
 			result.UnavailableReason = "Complete a turn before copying conversation history."
 		}
 	}
@@ -2050,7 +2067,7 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 		if release == nil {
 			// Recovery has no in-memory hold. Reacquire it and reject a changed source.
 			var err error
-			release, err = svc.InputQueue.HoldForkSource(ctx, dbAgent.ForkedFromAgentID)
+			_, release, err = svc.holdStoredFork(ctx, dbAgent.ForkedFromAgentID, agentOpts.Session.ForkID(), runtime.SourceSequence)
 			if err != nil {
 				svc.failAgentStartup(&dbAgent, gitModeResult{}, err, nil, h)
 				return
@@ -3434,6 +3451,15 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 		}
 		agentOpts := svc.launchOptionsForAgent(current, roots)
 		agentOpts.Session = agent.ResumeSession(resumeSessionID)
+		if current.PendingForkHandle != "" {
+			session, release, holdErr := svc.holdStoredFork(bgCtx(), current.ForkedFromAgentID, current.PendingForkHandle, current.PendingForkSeq)
+			if holdErr != nil {
+				return nil, false, holdErr
+			}
+			defer release()
+			agentOpts.Session = session
+			agentOpts.ForkSourceAgentID = current.ForkedFromAgentID
+		}
 		agentOpts.Options = options
 		agentOpts.RequiredPermissionPreset = preset
 		agentOpts.NewSessionDefaultOptionIDs = defaultSourcedOptionIDs(svc.Agents.Registry(), options, current.AgentProvider)
@@ -4424,7 +4450,15 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	if err != nil {
 		return err
 	}
-	resumeSessionID := resume.sessionID(svc, dbAgent)
+	session := agent.ResumeSession(resume.sessionID(svc, dbAgent))
+	if dbAgent.PendingForkHandle != "" {
+		var release func()
+		session, release, err = svc.holdStoredFork(bgCtx(), dbAgent.ForkedFromAgentID, dbAgent.PendingForkHandle, dbAgent.PendingForkSeq)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	// Register the start before anything can observe it. The registry is what
 	// makes this cold start reachable: a client that connects mid-start replays
 	// STARTING from it, a CloseTab cancels through it, and Shutdown drains it.
@@ -4473,7 +4507,10 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	// worker process, after a restart). Without this the auto-started agent
 	// comes up with no `leapmux control` at all.
 	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.launchOptionsForAgent(dbAgent, roots), &dbAgent)
-	launchOptions.Session = agent.ResumeSession(resumeSessionID)
+	launchOptions.Session = session
+	if session.IsFork() {
+		launchOptions.ForkSourceAgentID = dbAgent.ForkedFromAgentID
+	}
 	if priority != backgroundStart {
 		launchOptions.ConfirmStartupPrompt = svc.startupPromptConfirmer(agentID, handle, nil)
 	}
@@ -4497,13 +4534,19 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 		svc.broadcastAgentInactive(&dbAgent)
 		return err
 	}
-	if _, err := svc.validateLaunchedAgent(agentID); err != nil {
-		cancel()
-		if !isLaunchRowUnavailableError(err) {
-			slog.Error("ensureAgentRunning: agent row unavailable after launch", "agent_id", agentID, "error", err)
-			svc.AgentStartup.succeed(agentID, handle)
-			svc.broadcastAgentInactive(&dbAgent)
+	validateLaunch := func(message string) error {
+		if _, err := svc.validateLaunchedAgent(agentID); err != nil {
+			cancel()
+			if !isLaunchRowUnavailableError(err) {
+				slog.Error(message, "agent_id", agentID, "error", err)
+				svc.AgentStartup.succeed(agentID, handle)
+				svc.broadcastAgentInactive(&dbAgent)
+			}
+			return err
 		}
+		return nil
+	}
+	if err := validateLaunch("ensureAgentRunning: agent row unavailable after launch"); err != nil {
 		return err
 	}
 	activeDbAgent, err := svc.persistConfirmedStartupSettings(agentID, dbAgent.AgentProvider, launchOptions.Options, confirmedSettings)
@@ -4511,13 +4554,7 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 		slog.Warn("ensureAgentRunning: failed to persist confirmed settings", "agent_id", agentID, "error", err)
 		activeDbAgent = dbAgent
 	}
-	if _, err := svc.validateLaunchedAgent(agentID); err != nil {
-		cancel()
-		if !isLaunchRowUnavailableError(err) {
-			slog.Error("ensureAgentRunning: agent row unavailable before active status", "agent_id", agentID, "error", err)
-			svc.AgentStartup.succeed(agentID, handle)
-			svc.broadcastAgentInactive(&dbAgent)
-		}
+	if err := validateLaunch("ensureAgentRunning: agent row unavailable before active status"); err != nil {
 		return err
 	}
 

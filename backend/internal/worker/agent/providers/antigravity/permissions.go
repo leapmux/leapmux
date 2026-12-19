@@ -21,7 +21,7 @@ type autoPermissionSettings struct {
 	Deny  []string `json:"deny"`
 }
 
-func (a *Agent) discoverAutoSettingsPath(ctx context.Context) (string, error) {
+func (a *Agent) serverSettings(ctx context.Context) (string, bool, error) {
 	var reply struct {
 		Config struct {
 			SandboxAvailable bool   `json:"sandboxAvailable"`
@@ -29,22 +29,30 @@ func (a *Agent) discoverAutoSettingsPath(ctx context.Context) (string, error) {
 		} `json:"config"`
 	}
 	if err := a.rpc.do(ctx, "GetServerConfiguration", map[string]any{}, &reply); err != nil {
-		return "", fmt.Errorf("check terminal sandbox availability: %w", err)
+		return "", false, fmt.Errorf("read the Antigravity server configuration: %w", err)
 	}
-	settingsPath, err := resolveAutoSettingsPath(a.homeDir, reply.Config.AppDataDir)
+	path, err := resolveAutoSettingsPath(a.homeDir, reply.Config.AppDataDir)
+	return path, reply.Config.SandboxAvailable, err
+}
+
+func nativeSwarmPath(path string) string {
+	return filepath.Join(filepath.Dir(path), "builtin", "skills", "native_swarm", "SKILL.md")
+}
+
+func (a *Agent) discoverCapabilities(ctx context.Context) autoCapability {
+	path, sandbox, err := a.serverSettings(ctx)
 	if err != nil {
-		return "", err
+		return autoCapability{err: err}
 	}
-	a.Mu.Lock()
-	a.swarmPath = filepath.Join(filepath.Dir(settingsPath), "builtin", "skills", "native_swarm", "SKILL.md")
-	a.Mu.Unlock()
-	if !reply.Config.SandboxAvailable {
-		return "", fmt.Errorf("%w: the Antigravity language server reports no terminal sandbox", agent.ErrPermissionPresetUnavailable)
+	result := autoCapability{swarmPath: nativeSwarmPath(path)}
+	if !sandbox {
+		result.err = fmt.Errorf("%w: the Antigravity language server reports no terminal sandbox", agent.ErrPermissionPresetUnavailable)
+	} else if err := a.confirmAccountAutoMode(ctx); err != nil {
+		result.err = err
+	} else {
+		result.path = path
 	}
-	if err := a.confirmAccountAutoMode(ctx); err != nil {
-		return "", err
-	}
-	return settingsPath, nil
+	return result
 }
 
 // GetServerConfiguration reports appDataDir either as a directory name beneath

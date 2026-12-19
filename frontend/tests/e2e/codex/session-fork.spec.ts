@@ -1,13 +1,13 @@
 import { codexTest } from '../codex-fixtures'
-import { exerciseForkDirectory } from '../helpers/forkDirectory'
-import { exerciseNativeFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
+import { gitRepositoryWorkingDir } from '../helpers/providerWorkingDir'
+import { authenticatedAgentWorkspace } from '../helpers/workspace'
+import { CODEX_AGENT } from './scenarios'
 
-codexTest('forks conversation history into an isolated native session', async ({ native }) => {
-  await exerciseNativeFork(native)
+codexTest.use({
+  providerWorkspace: authenticatedAgentWorkspace({ ...CODEX_AGENT, workingDir: gitRepositoryWorkingDir }),
 })
 
-for (const destination of ['same', 'existing', 'worktree'] as const) {
-  codexTest(`checks the fork directory before and after restart for ${destination}`, async ({ native }) => {
-    await exerciseForkDirectory(native, destination, false)
-  })
+for (const { title, run } of forkTests('codex')) {
+  codexTest(title, async ({ native }) => run(native))
 }

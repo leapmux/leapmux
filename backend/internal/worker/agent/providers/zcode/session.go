@@ -135,9 +135,8 @@ var zcodeToolDenylist = []string{
 	contracts.ZCodeToolNameCronDelete,
 }
 
-// buildZCodeResumeParams assembles the parameters of every session/resume.
-// Startup, catalog refresh and later recovery all resume through this one
-// builder, so one workspace and one tool policy apply to every resume.
+// buildZCodeResumeParams applies this tab’s policy to its own session.
+// A temporary fork source retains its own workspace and directory grants.
 func (a *Agent) buildZCodeResumeParams(resumeID string) map[string]any {
 	params := map[string]any{
 		"sessionId":    resumeID,
@@ -206,6 +205,9 @@ func (a *Agent) openSessionState(resumeID string, timeout time.Duration) (zcodeS
 		snap, ok := a.parseStateSnapshot(raw)
 		if !ok || !zcodeUsableSessionID(snap.Session.SessionID) {
 			return zcodeStateSnapshot{}, providerkit.ResumeFailedError(resumeID, fmt.Errorf("%s returned no session id", MethodSessionResume))
+		}
+		if snap.Session.SessionID != resumeID {
+			return zcodeStateSnapshot{}, providerkit.ResumeFailedError(resumeID, errors.New("ZCode returned a different session"))
 		}
 		a.applyCompleteSessionSnapshot(snap)
 		return snap, nil
@@ -656,9 +658,14 @@ func (a *Agent) retireZCodeSession(sessionID string) {
 	if _, err := a.sendZCodeRequest(MethodSessionStop, params, zcodeStopTimeout); err != nil && !zcodeIsSessionGone(err) {
 		slog.Debug("zcode failed to stop a retired session", "agent_id", a.AgentID(), "session_id", sessionID, "error", err)
 	}
-	if _, err := a.sendZCodeRequest(MethodSessionClose, params, a.APITimeout()); err != nil && !zcodeIsSessionGone(err) {
+	if err := a.closeZCodeSession(sessionID); err != nil && !zcodeIsSessionGone(err) {
 		slog.Debug("zcode failed to close a retired session", "agent_id", a.AgentID(), "session_id", sessionID, "error", err)
 	}
+}
+
+func (a *Agent) closeZCodeSession(sessionID string) error {
+	_, err := a.sendZCodeRequest(MethodSessionClose, map[string]string{"sessionId": sessionID}, a.APITimeout())
+	return err
 }
 
 func zcodeIsSessionGone(err error) bool {
@@ -706,7 +713,7 @@ func (a *Agent) forkSource(ctx context.Context, opts agent.Options, source strin
 		return "", errors.New("ZCode did not open the source session")
 	}
 	fork, err := a.forkActiveSession(ctx, source, timeout)
-	_, closeErr := a.sendZCodeRequest(MethodSessionClose, map[string]string{"sessionId": source}, a.APITimeout())
+	closeErr := a.closeZCodeSession(source)
 	return fork, errors.Join(err, closeErr)
 }
 
@@ -727,9 +734,8 @@ func (a *Agent) forkActiveSession(ctx context.Context, source string, timeout ti
 		ID     string `json:"forkedSessionId"`
 		Parent string `json:"parentSessionId"`
 	}
-	if json.Unmarshal(raw, &fork) != nil || !zcodeUsableSessionID(fork.ID) || fork.ID == source || fork.Parent != "" && fork.Parent != source {
+	if json.Unmarshal(raw, &fork) != nil || !zcodeUsableSessionID(fork.ID) || !agent.ValidForkID(source, fork.ID) || fork.Parent != "" && fork.Parent != source {
 		return "", errors.New("ZCode returned an invalid fork session")
 	}
-	_, err = a.sendZCodeRequest(MethodSessionClose, map[string]string{"sessionId": fork.ID}, a.APITimeout())
-	return fork.ID, err
+	return fork.ID, a.closeZCodeSession(fork.ID)
 }

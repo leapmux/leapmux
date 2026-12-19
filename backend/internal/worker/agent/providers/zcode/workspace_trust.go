@@ -64,9 +64,15 @@ type zcodeAdmissions struct {
 	MCP   *zcodeAdmission `json:"workspaceMcpAdmission"`
 }
 
-type zcodeAdmissionPatch struct {
-	Hooks json.RawMessage `json:"workspaceHookAdmission"`
-	MCP   json.RawMessage `json:"workspaceMcpAdmission"`
+func applyAdmissionPatch(previous *zcodeAdmission, raw json.RawMessage) *zcodeAdmission {
+	if len(raw) == 0 {
+		return previous
+	}
+	var admission *zcodeAdmission
+	if json.Unmarshal(raw, &admission) != nil {
+		return nil
+	}
+	return admission
 }
 
 func (c *zcodeConversation) observeAdmissions(frame zcodeConversationFrame) {
@@ -78,21 +84,8 @@ func (c *zcodeConversation) observeAdmissions(frame zcodeConversationFrame) {
 		if delta.Op != "state.updated" {
 			continue
 		}
-		patch := delta.Patch
-		if len(patch.Hooks) != 0 {
-			var hooks *zcodeAdmission
-			if json.Unmarshal(patch.Hooks, &hooks) != nil {
-				hooks = nil
-			}
-			c.admissions.Hooks = hooks
-		}
-		if len(patch.MCP) != 0 {
-			var mcp *zcodeAdmission
-			if json.Unmarshal(patch.MCP, &mcp) != nil {
-				mcp = nil
-			}
-			c.admissions.MCP = mcp
-		}
+		c.admissions.Hooks = applyAdmissionPatch(c.admissions.Hooks, delta.Patch.Hooks)
+		c.admissions.MCP = applyAdmissionPatch(c.admissions.MCP, delta.Patch.MCP)
 	}
 }
 
@@ -100,7 +93,6 @@ func (c *zcodeConversation) observeAdmissions(frame zcodeConversationFrame) {
 // never change what the reader grants by answering the existing question.
 type zcodeWorkspaceReview struct {
 	question  providerkit.WorkspaceTrust
-	answered  bool
 	sessionID string
 	agent     *Agent
 	hooks     zcodeAdmission
@@ -135,6 +127,10 @@ func (a *Agent) currentReview() *zcodeWorkspaceReview {
 	return a.review
 }
 
+func (review *zcodeWorkspaceReview) currentLocked() bool {
+	return review.agent.review == review && review.agent.sessionID == review.sessionID
+}
+
 func (review *zcodeWorkspaceReview) WorkspaceTrusted() (bool, error) {
 	if review == nil {
 		return true, nil
@@ -142,7 +138,7 @@ func (review *zcodeWorkspaceReview) WorkspaceTrusted() (bool, error) {
 	a := review.agent
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
-	if a.review != review || a.sessionID != review.sessionID {
+	if !review.currentLocked() {
 		return true, nil
 	}
 	return review.hooks.Pending == 0 && len(review.servers) == 0, nil
@@ -156,7 +152,7 @@ func (review *zcodeWorkspaceReview) TrustWorkspace() error {
 	a.lockZCodeSessionLifecycle()
 	defer a.unlockZCodeSessionLifecycle()
 	a.Mu.Lock()
-	current := a.review == review && review.sessionID == a.sessionID && !a.StoppedLocked()
+	current := review.currentLocked() && !a.StoppedLocked()
 	a.Mu.Unlock()
 	if !current {
 		return providerkit.ErrWorkspaceTrustClosed
@@ -188,7 +184,7 @@ func (review *zcodeWorkspaceReview) TrustWorkspace() error {
 		// Admission persists per declaration. A refusal of a later server
 		// cannot undo an earlier grant or its required catalog refresh.
 		a.Mu.Lock()
-		if a.review != review || a.sessionID != review.sessionID {
+		if !review.currentLocked() {
 			a.Mu.Unlock()
 			return providerkit.ErrWorkspaceTrustClosed
 		}
@@ -214,25 +210,44 @@ func (a *Agent) listProjectMCP() (map[string]zcodeMCPStatus, error) {
 }
 
 func (a *Agent) observeZCodeAdmission(sessionID string, payload zcodeSessionUpdatedPayload) {
-	var pending int
-	if json.Unmarshal(payload.PendingCount, &pending) != nil || pending <= 0 {
+	var pending *int
+	if json.Unmarshal(payload.PendingCount, &pending) != nil || pending == nil || *pending < 0 {
 		return
 	}
 	a.Mu.Lock()
 	if sessionID == "" {
 		sessionID = a.sessionID
 	}
-	if sessionID != "" && (a.sessionID == "" || sessionID == a.sessionID) && (a.review == nil || a.review.answered || sessionID != a.review.sessionID) {
-		a.trustHint = sessionID
+	if sessionID == "" || a.sessionID != "" && sessionID != a.sessionID {
+		a.Mu.Unlock()
+		return
 	}
-	a.Mu.Unlock()
+	// Hooks and MCP have the same public hint. Only a matching digest
+	// can withdraw an open question. Never change a grant in flight.
+	if *pending == 0 {
+		review := a.review
+		digest, _ := providerkit.RawString(payload.BundleDigest)
+		if review == nil || review.sessionID != sessionID || digest == "" || digest != review.hooks.Digest || a.hookReview != nil {
+			a.Mu.Unlock()
+			return
+		}
+		a.review = nil
+		if len(review.servers) > 0 {
+			a.trustHint = sessionID
+		}
+		a.Mu.Unlock()
+		review.question.Retire(a.sink)
+	} else {
+		a.trustHint = sessionID
+		a.Mu.Unlock()
+	}
 	a.askZCodeTrustWhenIdle()
 }
 
 func (a *Agent) askZCodeTrustWhenIdle() {
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
-	if a.trustHint == "" || a.trustHint != a.sessionID || a.turnActive || a.compactionSessionID != "" || a.trustRead != nil || a.StoppedLocked() {
+	if a.review != nil || a.trustHint == "" || a.trustHint != a.sessionID || a.turnActive || a.compactionSessionID != "" || a.trustRead != nil || a.StoppedLocked() {
 		return
 	}
 	identity := a.captureZCodeObservationIdentityLocked()
@@ -288,32 +303,17 @@ func (a *Agent) readZCodeTrust(identity zcodeSessionObservationIdentity, ready c
 	if !current {
 		return
 	}
-	review := &zcodeWorkspaceReview{agent: a, sessionID: identity.sessionID}
-	var configuration []string
-	if hooks := admissions.Hooks; hooks != nil && hooks.Pending > 0 && hooks.Digest != "" && !declinedHooks[hooks.Digest] {
-		review.hooks = *hooks
-		configuration = append(configuration, hookConfiguration)
-	}
+	var statuses map[string]zcodeMCPStatus
 	if mcp := admissions.MCP; mcp != nil && mcp.Pending > 0 {
-		statuses, err := a.listProjectMCP()
+		var err error
+		statuses, err = a.listProjectMCP()
 		if err != nil {
 			slog.Warn("Read the ZCode project MCP declarations", "error", err)
-			return
-		}
-		for _, name := range slices.Sorted(maps.Keys(statuses)) {
-			status := statuses[name]
-			trust := status.Trust
-			if status.Status != "untrusted" || trust == nil || trust.Trusted || !trust.Enabled || trust.Digest == "" || trust.Display == "" || name == "" || len(trust.Paths) == 0 {
-				continue
-			}
-			grant := zcodeMCPGrant{Name: name, Digest: trust.Digest}
-			if declinedMCP[grant] {
-				continue
-			}
-			review.servers = append(review.servers, grant)
-			configuration = append(configuration, fmt.Sprintf("MCP server %q from %s (%s)", name, strings.Join(trust.Paths, ", "), trust.Display))
 		}
 	}
+	review, configuration := buildWorkspaceReview(admissions, statuses, declinedMCP, declinedHooks)
+	review.agent, review.sessionID = a, identity.sessionID
+
 	a.Mu.Lock()
 	if !a.zcodeSessionLifetimeCurrentLocked(identity) || a.trustRead != ready || len(configuration) == 0 {
 		a.Mu.Unlock()
@@ -324,10 +324,38 @@ func (a *Agent) readZCodeTrust(identity zcodeSessionObservationIdentity, ready c
 		a.Mu.Unlock()
 		return
 	}
-	a.trustHint = ""
 	a.review = review
 	a.Mu.Unlock()
-	review.question.Ask(a.sink, review, review.sessionID, a.workingDir, configuration)
+	if !review.question.Ask(a.sink, review, review.sessionID, a.workingDir, configuration) {
+		a.Mu.Lock()
+		if review.currentLocked() {
+			a.review = nil
+		}
+		a.Mu.Unlock()
+	}
+}
+
+func buildWorkspaceReview(admissions zcodeAdmissions, statuses map[string]zcodeMCPStatus, declinedMCP map[zcodeMCPGrant]bool, declinedHooks map[string]bool) (*zcodeWorkspaceReview, []string) {
+	review := &zcodeWorkspaceReview{}
+	var configuration []string
+	if hooks := admissions.Hooks; hooks != nil && hooks.Pending > 0 && hooks.Digest != "" && !declinedHooks[hooks.Digest] {
+		review.hooks = *hooks
+		configuration = append(configuration, hookConfiguration)
+	}
+	for _, name := range slices.Sorted(maps.Keys(statuses)) {
+		status := statuses[name]
+		trust := status.Trust
+		if status.Status != "untrusted" || trust == nil || trust.Trusted || !trust.Enabled || trust.Digest == "" || trust.Display == "" || name == "" || len(trust.Paths) == 0 {
+			continue
+		}
+		grant := zcodeMCPGrant{Name: name, Digest: trust.Digest}
+		if declinedMCP[grant] {
+			continue
+		}
+		review.servers = append(review.servers, grant)
+		configuration = append(configuration, fmt.Sprintf("MCP server %q from %s (%s)", name, strings.Join(trust.Paths, ", "), trust.Display))
+	}
+	return review, configuration
 }
 
 // zcodeHookReviewRequest is the payload of requestWorkspaceHookReview.
@@ -337,10 +365,7 @@ type zcodeHookReviewRequest struct {
 	BundleDigest      string `json:"bundleDigest"`
 }
 
-// zcodeHookReview is the part of a pending hook review that its answer repeats,
-// and its items.
-type zcodeHookReview struct {
-	Kind              string `json:"kind"`
+type zcodeHookReviewIdentity struct {
 	SessionID         string `json:"sessionId"`
 	TaskID            string `json:"taskId"`
 	RunID             string `json:"runId"`
@@ -350,7 +375,14 @@ type zcodeHookReview struct {
 	ReviewFlowID      string `json:"reviewFlowId"`
 	Generation        int64  `json:"generation"`
 	InteractionID     string `json:"interactionId"`
-	Items             []struct {
+}
+
+// zcodeHookReview is the part of a pending hook review that its answer repeats,
+// and its items.
+type zcodeHookReview struct {
+	Kind string `json:"kind"`
+	zcodeHookReviewIdentity
+	Items []struct {
 		ReviewItemID string `json:"reviewItemId"`
 		TrustState   string `json:"trustState"`
 	} `json:"items"`
@@ -371,16 +403,8 @@ func (r zcodeHookReview) pendingItemIDs() []string {
 // refuses a field that it does not know, so it carries the review's own
 // identity fields and the decision, and nothing more.
 type zcodeHookReviewAnswer struct {
-	SessionID         string                  `json:"sessionId"`
-	TaskID            string                  `json:"taskId"`
-	RunID             string                  `json:"runId"`
-	RemoteSessionID   string                  `json:"remoteSessionId,omitempty"`
-	WorkspaceIdentity string                  `json:"workspaceIdentity"`
-	BundleDigest      string                  `json:"bundleDigest"`
-	ReviewFlowID      string                  `json:"reviewFlowId"`
-	Generation        int64                   `json:"generation"`
-	InteractionID     string                  `json:"interactionId"`
-	Decision          zcodeHookReviewDecision `json:"decision"`
+	zcodeHookReviewIdentity
+	Decision zcodeHookReviewDecision `json:"decision"`
 }
 
 // zcodeHookReviewDecision trusts the listed review items.
@@ -439,7 +463,11 @@ func (a *Agent) trustZCodeHooks(sessionID string, admission zcodeAdmission) erro
 		return fmt.Errorf("ask ZCode for the hook review: %w", err)
 	}
 	if ack.Status != zcodeCommandAccepted {
-		return fmt.Errorf("ZCode did not start the hook review: %s", zcodeCommandRefusal(ack))
+		failure := fmt.Errorf("ZCode did not start the hook review: %s", zcodeCommandRefusal(ack))
+		if ack.Status == "stale" {
+			return errors.Join(failure, errDeclarationChanged)
+		}
+		return failure
 	}
 	review, err := a.awaitZCodeHookReview(wait)
 	if err != nil {
@@ -454,17 +482,19 @@ func (a *Agent) trustZCodeHooks(sessionID string, admission zcodeAdmission) erro
 			SessionID: sessionID,
 			Type:      zcodeCommandRespondWorkspaceHookReview,
 			Payload: zcodeHookReviewAnswer{
-				SessionID: review.SessionID, TaskID: review.TaskID, RunID: review.RunID, RemoteSessionID: review.RemoteSessionID,
-				WorkspaceIdentity: review.WorkspaceIdentity, BundleDigest: review.BundleDigest,
-				ReviewFlowID: review.ReviewFlowID, Generation: review.Generation, InteractionID: review.InteractionID,
-				Decision: zcodeHookReviewDecision{Action: zcodeHookTrustAction, ReviewItemIDs: ids},
+				zcodeHookReviewIdentity: review.zcodeHookReviewIdentity,
+				Decision:                zcodeHookReviewDecision{Action: zcodeHookTrustAction, ReviewItemIDs: ids},
 			},
 		})
 		if err != nil {
 			return fmt.Errorf("trust the ZCode hooks: %w", err)
 		}
 		if ack.Status != zcodeCommandAccepted {
-			return fmt.Errorf("ZCode did not trust the hooks: %s", zcodeCommandRefusal(ack))
+			failure := fmt.Errorf("ZCode did not trust the hooks: %s", zcodeCommandRefusal(ack))
+			if ack.Status == "stale" {
+				return errors.Join(failure, errDeclarationChanged)
+			}
+			return failure
 		}
 	}
 	a.Mu.Lock()
@@ -523,7 +553,7 @@ func (a *Agent) NativeTurnRestartRequired() bool {
 	defer a.Mu.Unlock()
 	return a.restartForMCP != "" && a.restartForMCP == a.sessionID && !a.StoppedLocked() &&
 		!a.turnActive && a.compactionSessionID == "" && !a.workflows.active() &&
-		len(a.openShellTasks) == 0 && len(a.children.activeSpawns()) == 0 && (a.review == nil || a.review.answered || len(a.review.servers) == 0) && len(a.inputAdmissions) == 0 && a.trustRead == nil
+		len(a.openShellTasks) == 0 && !a.children.hasActiveSpawns() && (a.review == nil || len(a.review.servers) == 0) && len(a.inputAdmissions) == 0 && a.trustRead == nil
 }
 
 func (a *Agent) publishPendingMCPRestart() {
@@ -549,8 +579,8 @@ func (a *Agent) answerWorkspaceReview(input agent.RawInput) (bool, error) {
 		review.question.Retire(a.sink)
 	}
 	a.Mu.Lock()
-	if a.review == review && a.sessionID == review.sessionID {
-		review.answered = true
+	if review.currentLocked() {
+		a.review = nil
 		if changed {
 			a.trustHint = review.sessionID
 		} else {
@@ -571,9 +601,7 @@ func (a *Agent) answerWorkspaceReview(input agent.RawInput) (bool, error) {
 		}
 	}
 	a.Mu.Unlock()
-	if changed {
-		a.askZCodeTrustWhenIdle()
-	}
+	a.askZCodeTrustWhenIdle()
 	a.publishPendingMCPRestart()
 	return handled, err
 }

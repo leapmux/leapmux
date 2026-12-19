@@ -16,19 +16,21 @@ opencodeTest('applies only the verified directory grants through the native prov
     leapmuxServer,
     modelScript,
   }, workingDir, async (native) => {
-    await exerciseAgentDirectories(native, undefined, 'lifecycle', async (removed) => {
-      const secret = uniqueMarker('REMOVED')
-      const path = join(removed, 'removed.txt')
-      writeFileSync(path, secret)
-      await exerciseOpenCodeDenial(native, {
-        toolCall: readToolCall(native.provider, uniqueMarker('denied'), path),
-        prompt: 'Read the test file in the previous directory.',
-        expectUnchanged: () => { expect(readFileSync(path, 'utf8')).toBe(secret) },
-      })
+    await exerciseAgentDirectories(native, {
+      verifyRemoved: async (removed) => {
+        const secret = uniqueMarker('REMOVED')
+        const path = join(removed, 'removed.txt')
+        writeFileSync(path, secret)
+        await exerciseOpenCodeDenial(native, {
+          toolCall: readToolCall(native.provider, uniqueMarker('denied'), path),
+          prompt: 'Read the test file in the previous directory.',
+          expectUnchanged: () => { expect(readFileSync(path, 'utf8')).toBe(secret) },
+        })
+      },
     })
   })
 })
 
 opencodeTest('retains its directory grant after restarting the same native agent', async ({ native }) => {
-  await exerciseAgentDirectories(native, undefined, 'restart')
+  await exerciseAgentDirectories(native, { restart: true })
 })

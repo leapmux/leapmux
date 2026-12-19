@@ -44,7 +44,7 @@ func TestFailedPromptWithEndFrameWritesTheDivider(t *testing.T) {
 	b.handleACPUpdate(json.RawMessage(`{"sessionUpdate":"agent_message_chunk","messageId":"answer","content":{"type":"text","text":"partial answer"}}`))
 	sink.events = nil
 	frame := json.RawMessage(`{"sessionUpdate":"session_info_update","_meta":{"native":{"kind":"turn_end","error":"failed"}}}`)
-	b.hooks.PromptEnded = func(error, bool) PromptEnding { return PromptEnding{EndFrame: frame} }
+	b.hooks.PromptEnded = func(PromptOutcome) PromptEnding { return PromptEnding{EndFrame: frame} }
 
 	b.finishPromptRequest("session-1", nil, errors.New("failed"))
 
@@ -67,7 +67,7 @@ func TestFailedPromptNoteWrittenSkipsTheNote(t *testing.T) {
 		t.Run(string(endFrame), func(t *testing.T) {
 			var output bytes.Buffer
 			b, sink := newACPTurnBase(t, agenttest.NopStdin(&output))
-			b.hooks.PromptEnded = func(error, bool) PromptEnding {
+			b.hooks.PromptEnded = func(PromptOutcome) PromptEnding {
 				return PromptEnding{NoteWritten: true, EndFrame: endFrame}
 			}
 			b.finishPromptRequest("session-1", nil, errors.New("failed"))
@@ -101,7 +101,7 @@ func TestFailedPromptWithEndFrameKeepsAQueuedAgentTurn(t *testing.T) {
 	b.handleACPUpdate(json.RawMessage(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"prompt text"}}`))
 	require.True(t, b.BeginAgentTurn())
 	b.handleACPUpdate(json.RawMessage(`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"agent text"}}`))
-	b.hooks.PromptEnded = func(error, bool) PromptEnding {
+	b.hooks.PromptEnded = func(PromptOutcome) PromptEnding {
 		return PromptEnding{EndFrame: json.RawMessage(`{"stopReason":"error"}`)}
 	}
 
@@ -122,7 +122,7 @@ func TestPromptEndedIgnoresFailureFrameAfterAStopOrSuccess(t *testing.T) {
 		t.Run(map[bool]string{false: "success", true: "stopped"}[stopped], func(t *testing.T) {
 			var output bytes.Buffer
 			b, sink := newACPTurnBase(t, agenttest.NopStdin(&output))
-			b.hooks.PromptEnded = func(error, bool) PromptEnding {
+			b.hooks.PromptEnded = func(PromptOutcome) PromptEnding {
 				return PromptEnding{EndFrame: json.RawMessage(`{"stopReason":"error"}`)}
 			}
 			var failure error

@@ -173,5 +173,3 @@ func (qoderProvider) PlanApprovalOptions(mode string) map[string]string {
 func (qoderProvider) ChildCapabilities(options optionmap.Map) agent.ChildCapabilities {
 	return agent.ChildCapabilities{AcceptsInterrupt: options[qoderOptionChildKind] == qoderChildKindTask}
 }
-
-func (qoderProvider) SupportsFork() bool { return true }

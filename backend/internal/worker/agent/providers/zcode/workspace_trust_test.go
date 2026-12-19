@@ -216,19 +216,25 @@ func publishHookReview(a *Agent, pending int) {
 
 func serveHookSnapshot(t *testing.T, a *Agent) {
 	t.Helper()
+	serveTrustSnapshot(t, a, zcodeSnapshotFrame(), nil)
+}
+func serveTrustSnapshot(t *testing.T, a *Agent, frame map[string]any, extra func(zcodeSentRequest) json.RawMessage) {
+	t.Helper()
 	zcodeRespondToRequestsForTest(t, a, func(req zcodeSentRequest) json.RawMessage {
 		switch req.Method {
 		case MethodSessionRead:
-			return nil // Leave the independent turn refresh pending until cleanup.
+			return nil
 		case MethodConversationSubscribe:
-			a.HandleOutput(zcodeCompleteWireLine(t, zcodeTestTopic, zcodeSnapshotFrame()))
+			a.HandleOutput(zcodeCompleteWireLine(t, zcodeTestTopic, frame))
 			return json.RawMessage(`{"ack":{"subscriptionId":"sub-1"}}`)
 		case MethodConversationUnsubscribe:
 			return json.RawMessage(`{}`)
-		default:
-			t.Errorf("unexpected request %s", req.Method)
-			return nil
 		}
+		if extra != nil {
+			return extra(req)
+		}
+		t.Errorf("unexpected request %s", req.Method)
+		return nil
 	})
 }
 
@@ -274,7 +280,7 @@ func TestZCodeHookAdmissionAsksTheTrustQuestionOnce(t *testing.T) {
 	assert.JSONEq(t, `{"type":"leapmux_workspace_trust","path":"/tmp/zcode-workspace","configuration":["hooks"]}`, string(published.Payload))
 	assert.False(t, zcodeHooksTrusted(t, a))
 
-	a.HandleOutput(zcodeAdmissionLine(t, 2, 3))
+	a.HandleOutput(zcodeAdmissionLine(t, 1, 3))
 	a.Mu.Lock()
 	assert.Equal(t, 2, a.review.hooks.Pending, "an open question keeps the reviewed bundle")
 	a.Mu.Unlock()
@@ -518,8 +524,7 @@ func TestZCodeTrustOfAReviewWithNothingPendingSendsNoAnswer(t *testing.T) {
 	assert.True(t, zcodeHooksTrusted(t, a))
 }
 
-// A failed trust leaves the hooks untrusted, ends its subscription, and keeps
-// the question open for another answer.
+// A transient refusal keeps the question open. A stale declaration requires a new review.
 func TestZCodeTrustFailures(t *testing.T) {
 	t.Parallel()
 	review := zcodeTestReview(zcodeTestBundleDigest, zcodeTestReviewItem{"workspace-hook-0-UserPromptSubmit-0-0", "pending_trust"})
@@ -547,8 +552,13 @@ func TestZCodeTrustFailures(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 			requests := <-served
 			assert.Equal(t, MethodConversationUnsubscribe, requests[len(requests)-1].Method)
-			assert.False(t, zcodeHooksTrusted(t, a))
-			assert.Empty(t, sink.CanceledControls(), "the question stays open")
+			if tc.name == "a refused answer" {
+				assert.ErrorIs(t, err, errDeclarationChanged)
+				assert.Len(t, sink.CanceledControls(), 1)
+			} else {
+				assert.False(t, zcodeHooksTrusted(t, a))
+				assert.Empty(t, sink.CanceledControls(), "the question stays open")
+			}
 		})
 	}
 }
@@ -607,7 +617,8 @@ func TestZCodeRejectLeavesTheHooksBlocked(t *testing.T) {
 	a, sink, stdin := newZCodeTrustAgent(t, 1)
 	require.NoError(t, a.SendRawInput(sink.Answer(providerkit.WorkspaceTrustRequestID("sess-1"), zcodeTrustAnswer(t, contracts.WorkspaceTrustDecisionReject))))
 	assert.Empty(t, stdin.Requests(t))
-	assert.False(t, zcodeHooksTrusted(t, a))
+	assert.Nil(t, a.currentReview())
+	assert.True(t, a.declinedHooks[zcodeTestBundleDigest])
 	assert.Equal(t, []string{providerkit.WorkspaceTrustRequestID("sess-1")}, sink.CanceledControls())
 }
 
@@ -639,13 +650,8 @@ func TestZCodeMCPAdmissionUsesOnlyTheReviewedDeclaration(t *testing.T) {
 			delete(snapshot, "workspaceHookAdmission")
 			snapshot["workspaceMcpAdmission"] = map[string]any{"pendingCount": 1, "bundleDigest": zcodeTestBundleDigest}
 			requests := make(chan zcodeSentRequest, 10)
-			zcodeRespondToRequestsForTest(t, a, func(req zcodeSentRequest) json.RawMessage {
+			serveTrustSnapshot(t, a, frame, func(req zcodeSentRequest) json.RawMessage {
 				switch req.Method {
-				case MethodConversationSubscribe:
-					a.HandleOutput(zcodeCompleteWireLine(t, zcodeTestTopic, frame))
-					return json.RawMessage(`{"ack":{"subscriptionId":"sub-1"}}`)
-				case MethodConversationUnsubscribe:
-					return json.RawMessage(`{}`)
 				case "mcp/list":
 					requests <- req
 					return json.RawMessage(fmt.Sprintf(`{"statuses":{"tools":{"status":"untrusted","workspaceTrust":{"display":"node server.js","sourcePaths":[".zcode/config.json"],"declarationDigest":%q,"configuredEnabled":true}},"personal":{"status":"connected"}}}`, zcodeTestBundleDigest))
@@ -659,6 +665,7 @@ func TestZCodeMCPAdmissionUsesOnlyTheReviewedDeclaration(t *testing.T) {
 			})
 			a.HandleOutput(zcodeAdmissionLine(t, 1, 1))
 			require.Eventually(t, func() bool { return sink.PublishedControlCount() == 1 }, time.Second, time.Millisecond)
+			waitForTrustRead(t, a)
 			question := string(sink.LastPublishedControl().Payload)
 			require.Contains(t, question, "node server.js")
 			assert.Contains(t, question, ".zcode/config.json")
@@ -717,9 +724,7 @@ func TestPartialMCPGrantPreservesProgress(t *testing.T) {
 		var grant struct {
 			ServerName string `json:"serverName"`
 		}
-		if json.Unmarshal(req.Params, &grant) != nil {
-			t.Error("bad grant")
-		}
+		assert.NoError(t, json.Unmarshal(req.Params, &grant))
 		calls <- grant.ServerName
 		return json.RawMessage(fmt.Sprintf(`{"accepted":%t}`, len(calls) != 2))
 	})
@@ -745,13 +750,8 @@ func TestZCodeChangedMCPDeclarationRequiresNewConsent(t *testing.T) {
 	delete(snapshot, "workspaceHookAdmission")
 	snapshot["workspaceMcpAdmission"] = map[string]any{"pendingCount": 1}
 	grants := make(chan string, 4)
-	zcodeRespondToRequestsForTest(t, a, func(req zcodeSentRequest) json.RawMessage {
+	serveTrustSnapshot(t, a, frame, func(req zcodeSentRequest) json.RawMessage {
 		switch req.Method {
-		case MethodConversationSubscribe:
-			a.HandleOutput(zcodeCompleteWireLine(t, zcodeTestTopic, frame))
-			return json.RawMessage(`{"ack":{"subscriptionId":"sub-1"}}`)
-		case MethodConversationUnsubscribe:
-			return json.RawMessage(`{}`)
 		case "mcp/list":
 			return json.RawMessage(`{"statuses":{"tools":{"status":"untrusted","workspaceTrust":{"display":"new command","sourcePaths":[".zcode/config.json"],"declarationDigest":"new","configuredEnabled":true}}}}`)
 		case "workspace/mcp/trust":
@@ -787,4 +787,73 @@ func TestZCodeMCPRestartWaitsForTheLastBackgroundTask(t *testing.T) {
 	require.Greater(t, len(sink.TurnActiveCalls), before)
 	a.sessionID = "replacement"
 	assert.False(t, a.NativeTurnRestartRequired())
+}
+
+func waitForTrustRead(t *testing.T, a *Agent) {
+	t.Helper()
+	require.Eventually(t, func() bool { a.Mu.Lock(); defer a.Mu.Unlock(); return a.trustRead == nil }, time.Second, time.Millisecond)
+}
+
+func TestZCodeTrustKeepsNewerHint(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newZCodeTrustAgent(t, 1)
+	a.HandleOutput(zcodeAdmissionLine(t, 1, 3))
+	a.Mu.Lock()
+	assert.Equal(t, "sess-1", a.trustHint)
+	a.Mu.Unlock()
+	assert.Equal(t, 1, sink.PublishedControlCount())
+}
+
+func TestZCodeTrustWithdrawsResolvedBundle(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newZCodeTrustAgent(t, 1)
+	a.HandleOutput(zcodeAdmissionLine(t, 1, 0))
+	assert.Nil(t, a.currentReview())
+	assert.Len(t, sink.CanceledControls(), 1)
+}
+
+func TestZCodeTrustRecoversPublication(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.ControlSink{PublicationError: assert.AnError}
+	a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
+	serveHookSnapshot(t, a)
+	a.HandleOutput(zcodeAdmissionLine(t, 1, 1))
+	waitForTrustRead(t, a)
+	require.Nil(t, a.currentReview())
+	sink.PublicationError = nil
+	a.HandleOutput(zcodeAdmissionLine(t, 2, 1))
+	waitForTrustRead(t, a)
+	assert.Equal(t, 1, sink.PublishedControlCount())
+}
+
+func TestZCodeTrustStillOffersHooksWhenMCPFails(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.ControlSink{}
+	a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
+	frame := zcodeSnapshotFrame()
+	frame["payload"].(map[string]any)["snapshot"].(map[string]any)["workspaceMcpAdmission"] = map[string]int{"pendingCount": 1}
+	serveTrustSnapshot(t, a, frame, func(req zcodeSentRequest) json.RawMessage {
+		switch req.Method {
+		case "mcp/list":
+			return json.RawMessage(`{"statuses":42}`)
+		}
+		return json.RawMessage(`{}`)
+	})
+	a.HandleOutput(zcodeAdmissionLine(t, 1, 1))
+	waitForTrustRead(t, a)
+	require.Equal(t, 1, sink.PublishedControlCount())
+	assert.Contains(t, string(sink.LastPublishedControl().Payload), "hooks")
+}
+
+func TestZCodeMCPRestartAfterFinalChild(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
+	a.restartForMCP = "sess-1"
+	a.children.rememberSession("spawn", "child")
+	require.False(t, a.NativeTurnRestartRequired())
+	before := len(sink.TurnActiveCalls)
+	a.cleanupZCodeChild("spawn", "")
+	require.True(t, a.NativeTurnRestartRequired())
+	assert.Greater(t, len(sink.TurnActiveCalls), before)
 }

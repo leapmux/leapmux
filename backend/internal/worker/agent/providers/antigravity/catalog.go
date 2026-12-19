@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -422,6 +423,7 @@ func (a *Agent) loadCatalog() error {
 }
 
 func (a *Agent) refreshAccountCatalog() {
+	observed := a.clock.Now().UnixMilli()
 	ctx, generation, current := a.accountRefreshContext()
 	if !current {
 		return
@@ -455,7 +457,10 @@ func (a *Agent) refreshAccountCatalog() {
 		}
 	}
 	if len(recovered) > 0 {
-		a.sink.CancelUsageLimitRetry(quotaForModels(recovered))
+		matches := quotaForModels(recovered)
+		a.sink.CancelUsageLimitRetry(func(source []byte, updated time.Time) bool {
+			return updated.UnixMilli() < observed && matches(source, updated)
+		})
 	}
 	if changed {
 		// The delta deletes a stored effort only when this refresh dropped the

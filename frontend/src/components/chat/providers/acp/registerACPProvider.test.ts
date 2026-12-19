@@ -17,6 +17,7 @@ const attachmentCapabilities = {
 describe('createACPProvider', () => {
   it('connects native notifications to classification and the context meter', () => {
     const nativeNotifications = {
+      formatAgentError: (message: string) => message.toUpperCase(),
       isMember: (message: Record<string, unknown>) => message.compacted === true,
       entries: (message: Record<string, unknown>): NotificationEntry[] => message.compacted === true
         ? [
@@ -29,6 +30,12 @@ describe('createACPProvider', () => {
     }
     const options = { attachments: attachmentCapabilities, defaultPermissionMode: 'default' as const, nativeNotifications }
     const plugin = createACPProvider(options)
+    expect(plugin.transcript.classify(input({ type: 'agent_error', error: 'cause' }))).toEqual({
+      kind: 'notification',
+      entries: [
+        { kind: 'text', text: 'CAUSE' },
+      ],
+    })
     const frame = { compacted: true }
     expect(plugin.transcript.notificationEntry).toBe(nativeNotifications.entries)
     expect(plugin.transcript.classify(input(frame))).toEqual({

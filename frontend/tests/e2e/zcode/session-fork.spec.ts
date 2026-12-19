@@ -1,13 +1,6 @@
-import { exerciseForkDirectory } from '../helpers/forkDirectory'
-import { exerciseNativeFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
 import { zcodeTest } from '../zcode-fixtures'
 
-zcodeTest('forks conversation history into an isolated native session', async ({ native }) => {
-  await exerciseNativeFork(native)
-})
-
-for (const destination of ['same', 'existing', 'worktree'] as const) {
-  zcodeTest(`checks the fork directory before and after restart for ${destination}`, async ({ native }) => {
-    await exerciseForkDirectory(native, destination, true)
-  })
+for (const { title, run } of forkTests('zcode')) {
+  zcodeTest(title, async ({ native }) => run(native))
 }

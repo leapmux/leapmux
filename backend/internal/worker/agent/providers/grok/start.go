@@ -23,22 +23,27 @@ var (
 // or applying startup mode mutations.
 func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
 	return acp.ProbeCatalog(ctx, opts, grokStartSpec(Registration(), func(a *Agent, _ agent.ProviderServices) acp.Hooks {
-		a.stateMu.Lock()
-		a.approval.current = initialApprovalMode("")
-		a.stateMu.Unlock()
-		return acp.Hooks{
-			ModeChannel:         acp.ModeChannelPermissionMode,
-			EffortConfigID:      contracts.GrokConfigReasoningEffort,
-			DisableHostTerminal: true,
-			InitializeMeta: map[string]any{
-				"clientType":       grokClientIdentifier,
-				"clientIdentifier": grokClientIdentifier,
-			},
-			SessionParams:     a.adjustSessionParams,
-			ModelDecorator:    decorateModel,
-			LocalOptionGroups: a.localOptionGroups,
-		}
+		return a.baseHooks("")
 	}), contracts.GrokModeDefault)
+}
+
+func (a *Agent) baseHooks(mode string) acp.Hooks {
+	a.stateMu.Lock()
+	a.approval.current = initialApprovalMode(mode)
+	a.stateMu.Unlock()
+	return acp.Hooks{
+		ModeChannel:    acp.ModeChannelPermissionMode,
+		EffortConfigID: contracts.GrokConfigReasoningEffort,
+		// Grok owns its shell commands and background jobs.
+		DisableHostTerminal: true,
+		InitializeMeta: map[string]any{
+			"clientType":       grokClientIdentifier,
+			"clientIdentifier": grokClientIdentifier,
+		},
+		SessionParams:     a.adjustSessionParams,
+		ModelDecorator:    decorateModel,
+		LocalOptionGroups: a.localOptionGroups,
+	}
 }
 
 // grokStartSpec is the launch that every Grok process shares: the stdio agent
@@ -96,95 +101,82 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 // before session/new, which states it, so configure also records the approval
 // mode that the launch asks for.
 func (a *Agent) configure(opts agent.Options) acp.Hooks {
-	a.stateMu.Lock()
-	a.approval.current = initialApprovalMode(opts.Get(contracts.GrokOptionApprovalMode))
-	a.stateMu.Unlock()
+	hooks := a.baseHooks(opts.Get(contracts.GrokOptionApprovalMode))
 	bypass := Registration().PermissionPresets[agent.PermissionPresetBypass]
-	return acp.Hooks{
-		// A dismissed question lets Grok resume its model loop.
-		CancelBeforeControlWithdrawal: true,
-		// Grok keeps its approval mode outside the ACP options, so the hook compares
-		// it with the mode that the Bypass preset selects.
-		WithBypassPermission: func(claim func()) {
-			a.stateMu.Lock()
-			defer a.stateMu.Unlock()
-			if agent.PermissionPresetMatches(bypass, func(id string) string {
-				if id == contracts.GrokOptionApprovalMode {
-					return a.approval.current
-				}
-				return ""
-			}) {
-				claim()
+
+	// A dismissed question lets Grok resume its model loop.
+	hooks.CancelBeforeControlWithdrawal = true
+	// Grok keeps its approval mode outside the ACP options, so the hook compares
+	// it with the mode that the Bypass preset selects.
+	hooks.WithBypassPermission = func(claim func()) {
+		a.stateMu.Lock()
+		defer a.stateMu.Unlock()
+		if agent.PermissionPresetMatches(bypass, func(id string) string {
+			if id == contracts.GrokOptionApprovalMode {
+				return a.approval.current
 			}
-		},
-		PermissionAllowsBypass: func(*providerkit.ParsedLine) bool { return true },
-		ModeChannel:            acp.ModeChannelPermissionMode,
-		EffortConfigID:         contracts.GrokConfigReasoningEffort,
-		// Grok runs its shell commands itself. Through the host terminal it would
-		// lose its own background commands and their completion events.
-		DisableHostTerminal: true,
-		InitializeMeta: map[string]any{
-			"clientType":       grokClientIdentifier,
-			"clientIdentifier": grokClientIdentifier,
-		},
-		ClientCapabilityMeta: map[string]any{
-			grokFolderTrustCapability: map[string]any{"interactive": true},
-		},
-		InitializeResponse:     a.seedAvailableCommands,
-		SessionParams:          a.adjustSessionParams,
-		ForkSession:            a.forkSession,
-		PromptParams:           a.adjustPromptParams,
-		ModelDecorator:         decorateModel,
-		LocalOptionGroups:      a.localOptionGroups,
-		ApplyLocalOption:       a.applyLocalOption,
-		ExtraMethod:            a.handleExtraMethod,
-		ControlRequestObserver: a.observeControlRequest,
-		ControlRequestSpanID: acp.ToolCallIDSpanForMethods(
-			contracts.GrokMethodAskUserQuestion,
-			contracts.GrokMethodExitPlanMode,
-			contracts.GrokMethodMcpElicit,
-		),
-		ControlOwner: a.grokControlOwner,
-		// Folder trust is Grok's one request with no cancel answer, and it asks
-		// about the repository rather than the turn. See grokControlCancelAnswer.
-		AnswerlessControlsOutliveTurns: true,
-		// Grok steers through `_x.ai/interject`, which its initialize response
-		// does not advertise.
-		SteersByOwnRoute:           true,
-		SubagentFromToolCall:       a.subagentFromToolCall,
-		SubagentFromToolCallUpdate: a.subagentFromToolCallUpdate,
-		// A final tool update ends the call its badge watched.
-		ToolOutputComplete: a.completeToolOutput,
-		// A stopped turn clears every permission-check badge for the current
-		// session; normal and error turns keep badges for open spans alive
-		// until those calls finish. Every prompt end forgets a pending retry row.
-		PromptEnded: func(err error, stopped bool) acp.PromptEnding {
-			if stopped {
-				a.clearPermissionChecks(a.CurrentSessionID())
-			} else if err != nil {
-				a.reportUsageLimit(err)
-			}
-			a.retryResolution.Reset()
-			// Every prompt end clears a live compaction: a native end frame
-			// usually arrived first, and a stop or a failure never gets one.
-			providerkit.EndCompaction(a.Sink())
-			// A trusted repository that waited for the turn loads now.
-			a.reopenTrustedSession()
-			return acp.PromptEnding{}
-		},
-		PromptSucceeded:   a.clearUsageLimit,
-		TurnEndCompletion: grokTurnEndCompletion,
-		// The first genuine model output after a retry resolves its row. The
-		// handler claims no update.
-		SessionUpdateHandler: a.observeRetryContent,
-		// The metadata states the context in use after each model request,
-		// and the prompt that produced each update (see
-		// readNotificationMetadata).
-		SessionNotificationMetadata: a.readNotificationMetadata,
-		ClearProviderState:          a.clearProviderState,
-		// A trusted repository that waited for the background tasks loads now.
-		BackgroundTasksEnded: a.reopenTrustedSession,
+			return ""
+		}) {
+			claim()
+		}
 	}
+	hooks.PermissionAllowsBypass = func(*providerkit.ParsedLine) bool { return true }
+	hooks.ClientCapabilityMeta = map[string]any{
+		grokFolderTrustCapability: map[string]any{"interactive": true},
+	}
+	hooks.InitializeResponse = a.seedAvailableCommands
+	hooks.ForkSession = a.forkSession
+	hooks.PromptParams = a.adjustPromptParams
+	hooks.ApplyLocalOption = a.applyLocalOption
+	hooks.ExtraMethod = a.handleExtraMethod
+	hooks.ControlRequestObserver = a.observeControlRequest
+	hooks.ControlRequestSpanID = acp.ToolCallIDSpanForMethods(
+		contracts.GrokMethodAskUserQuestion,
+		contracts.GrokMethodExitPlanMode,
+		contracts.GrokMethodMcpElicit,
+	)
+	hooks.ControlOwner = a.grokControlOwner
+	// Folder trust is Grok's one request with no cancel answer, and it asks
+	// about the repository rather than the turn. See grokControlCancelAnswer.
+	hooks.AnswerlessControlsOutliveTurns = true
+	// Grok steers through `_x.ai/interject`, which its initialize response
+	// does not advertise.
+	hooks.SteersByOwnRoute = true
+	hooks.SubagentFromToolCall = a.subagentFromToolCall
+	hooks.SubagentFromToolCallUpdate = a.subagentFromToolCallUpdate
+	// A final tool update ends the call its badge watched.
+	hooks.ToolOutputComplete = a.completeToolOutput
+	// A stopped turn clears every permission-check badge for the current
+	// session; normal and error turns keep badges for open spans alive
+	// until those calls finish. Every prompt end forgets a pending retry row.
+	hooks.PromptEnded = func(result acp.PromptOutcome) acp.PromptEnding {
+		if result.Stopped {
+			a.clearPermissionChecks(a.CurrentSessionID())
+		} else if result.Err != nil {
+			a.reportUsageLimit(result.Err)
+		} else if result.StopReason == contracts.ACPStopReasonEndTurn {
+			a.clearUsageLimit()
+		}
+		a.retryResolution.Reset()
+		// Every prompt end clears a live compaction: a native end frame
+		// usually arrived first, and a stop or a failure never gets one.
+		providerkit.EndCompaction(a.Sink())
+		// A trusted repository that waited for the turn loads now.
+		a.reopenTrustedSession()
+		return acp.PromptEnding{}
+	}
+	hooks.TurnEndCompletion = grokTurnEndCompletion
+	// The first genuine model output after a retry resolves its row. The
+	// handler claims no update.
+	hooks.SessionUpdateHandler = a.observeRetryContent
+	// The metadata states the context in use after each model request
+	// and the prompt that produced each update (see
+	// readNotificationMetadata).
+	hooks.SessionNotificationMetadata = a.readNotificationMetadata
+	hooks.ClearProviderState = a.clearProviderState
+	// A trusted repository that waited for the background tasks loads now.
+	hooks.BackgroundTasksEnded = a.reopenTrustedSession
+	return hooks
 }
 
 // clearProviderState drops what the outgoing session's ids key, when a context

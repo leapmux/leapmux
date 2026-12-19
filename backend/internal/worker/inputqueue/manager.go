@@ -42,7 +42,8 @@ type coordinator struct {
 	plannedRestarts int
 	// A native fork reads the current session until its startup handshake
 	// completes. Inputs can queue during that interval but cannot start a turn.
-	forkReaders int
+	forkReaders      int
+	forkDrainPending bool
 	// publications retain committed data until unlocked observer delivery.
 	publications []queuePublication
 	publishing   bool
@@ -86,8 +87,21 @@ func cloneQueueSnapshot(snapshot Snapshot) Snapshot {
 	return snapshot
 }
 
+func (c *coordinator) applyForkHold(snapshot Snapshot) {
+	if c.forkReaders == 0 {
+		return
+	}
+	for i := range snapshot.Items {
+		item := &snapshot.Items[i]
+		item.DispatchesNow = false
+		item.CanSteer = false
+		item.CanPreempt = false
+	}
+}
+
 // enqueueSnapshotLocked records one snapshot publication. The caller holds c.mu.
 func (m *Manager) enqueueSnapshotLocked(c *coordinator, snapshot Snapshot) {
+	c.applyForkHold(snapshot)
 	m.enqueuePublicationLocked(c, queuePublication{snapshot: cloneQueueSnapshot(snapshot)})
 }
 
@@ -543,21 +557,36 @@ func (m *Manager) HoldForkSource(ctx context.Context, agentID string) (func(), e
 		return nil, ErrManagerStopped
 	}
 	defer m.endActivity()
-	c := m.coordinator(agentID)
+	if !validateIdentity(agentID) {
+		return nil, ErrInvalidInput
+	}
+	// Check existence before allocating a permanent coordinator for a client-supplied ID.
+	m.mu.Lock()
+	c := m.coordinators[agentID]
+	m.mu.Unlock()
+	if c == nil {
+		if err := m.store.checkForkSource(ctx, agentID); err != nil {
+			return nil, err
+		}
+		c = m.coordinator(agentID)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	state, err := m.store.Snapshot(ctx, agentID)
-	if err != nil {
-		return nil, err
-	}
-	if state.ActiveTurn || hasDispatchingItem(state) || c.plannedRestarts != 0 {
+	if c.plannedRestarts != 0 || c.advancing {
 		return nil, ErrConflict
+	}
+	// A dispatch may have started while we acquired the coordinator.
+	if err := m.store.checkForkSource(ctx, agentID); err != nil {
+		return nil, err
 	}
 	c.forkReaders++
 	return sync.OnceFunc(func() {
 		c.mu.Lock()
 		c.forkReaders--
-		resume := c.forkReaders == 0 && !c.retired
+		resume := c.forkReaders == 0 && c.forkDrainPending && !c.retired
+		if c.forkReaders == 0 {
+			c.forkDrainPending = false
+		}
 		c.mu.Unlock()
 		if resume {
 			m.scheduleDrain(agentID)
@@ -575,6 +604,7 @@ func (m *Manager) Snapshot(ctx context.Context, agentID string) (Snapshot, error
 	defer c.mu.Unlock()
 	snapshot, err := m.store.Snapshot(ctx, agentID)
 	if err == nil {
+		c.applyForkHold(snapshot)
 		// A plain read is an arm point too: time moved since the last one, so
 		// a deadline may have come due while its timer still waits.
 		m.rearmMaturityLocked(c, snapshot)
@@ -596,6 +626,7 @@ func (m *Manager) GetItem(ctx context.Context, agentID, inputID string) (Snapsho
 	if err != nil {
 		return Snapshot{}, "", err
 	}
+	c.applyForkHold(snap)
 	m.rearmMaturityLocked(c, snap)
 	return snap, text, nil
 }
@@ -779,7 +810,7 @@ func (m *Manager) Retry(ctx context.Context, agentID, inputID string, confirmUnc
 	defer m.endActivity()
 	c := m.coordinator(agentID)
 	c.mu.Lock()
-	if c.retired {
+	if c.retired || c.forkReaders != 0 {
 		c.mu.Unlock()
 		return Snapshot{}, ErrConflict
 	}
@@ -901,7 +932,7 @@ func (m *Manager) Steer(ctx context.Context, agentID, inputID string) (Snapshot,
 		return Snapshot{}, ErrSteeringUnsupported
 	}
 	c.mu.Lock()
-	if c.retired {
+	if c.retired || c.forkReaders != 0 {
 		c.mu.Unlock()
 		return Snapshot{}, ErrConflict
 	}
@@ -933,6 +964,10 @@ func (m *Manager) Steer(ctx context.Context, agentID, inputID string) (Snapshot,
 // records the outcome. Steer and Advance share it. The caller holds c.mu,
 // which steerLocked releases on every return path.
 func (m *Manager) steerLocked(c *coordinator, ctx context.Context, agentID, inputID string, policy agent.SteerPolicy) (Snapshot, error) {
+	if c.forkReaders != 0 {
+		m.unlockAndPublish(c)
+		return Snapshot{}, ErrConflict
+	}
 	prepared, snapshot, err := m.store.PrepareSteer(ctx, agentID, inputID, policy.RowAtEcho)
 	if err != nil {
 		m.unlockAndPublish(c)
@@ -1255,7 +1290,7 @@ func (m *Manager) Preempt(ctx context.Context, agentID, inputID string) (Preempt
 	}
 	c := m.coordinator(agentID)
 	c.mu.Lock()
-	if c.retired {
+	if c.retired || c.forkReaders != 0 {
 		c.mu.Unlock()
 		return PreemptResult{}, ErrConflict
 	}
@@ -1395,8 +1430,9 @@ func (m *Manager) Advance(ctx context.Context, agentID string, hasRecovery func(
 
 	c := m.coordinator(agentID)
 	c.mu.Lock()
-	if c.retired || c.advancing {
+	if c.retired || c.advancing || c.forkReaders != 0 {
 		snapshot, err := m.store.Snapshot(ctx, agentID)
+		c.applyForkHold(snapshot)
 		c.mu.Unlock()
 		return snapshot, err
 	}
@@ -1526,6 +1562,11 @@ func (m *Manager) beginPlannedRestart(ctx context.Context, agentID string, input
 	}
 	c := m.coordinator(agentID)
 	c.mu.Lock()
+	if c.forkReaders != 0 {
+		c.mu.Unlock()
+		m.endActivity()
+		return nil, ErrConflict
+	}
 	if c.plannedRestarts != 0 {
 		c.mu.Unlock()
 		m.endActivity()
@@ -1786,6 +1827,12 @@ func (m *Manager) scheduleDrainFrom(agentID string, admission agent.InputReadine
 		m.endActivity()
 		return
 	}
+	if c.forkReaders != 0 {
+		c.forkDrainPending = true
+		c.mu.Unlock()
+		m.endActivity()
+		return
+	}
 	if c.draining {
 		c.drainAgain = true
 		c.mu.Unlock()
@@ -1825,6 +1872,7 @@ func (m *Manager) drain(agentID string, c *coordinator) {
 	for {
 		c.mu.Lock()
 		if m.isStopped() || c.forkReaders != 0 {
+			c.forkDrainPending = c.forkReaders != 0
 			c.draining = false
 			c.drainAgain = false
 			m.unlockAndPublish(c)

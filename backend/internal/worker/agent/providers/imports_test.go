@@ -55,6 +55,7 @@ var allowedProviderImports = map[string][]string{
 	"pi":                         nil,
 	"qoder":                      nil,
 	"zcode":                      nil,
+	"zcode/cmd/version":          {"zcode"},
 	"zcode/zcodetest":            nil,
 
 	"internal/providerkit":                       nil,

@@ -1332,6 +1332,16 @@ func TestHandleCodexOutput_RateLimitClearCancelsResume(t *testing.T) {
 	require.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, sink.LastAutoCancel())
 }
 
+func TestCodexUsageRecoveryMatchesLimit(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
+	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":0}}}}`)))
+	assert.True(t, sink.UsageCancellationMatches([]byte(`{"params":{"rateLimits":{"limitId":"codex"}}}`), time.Time{}))
+	assert.False(t, sink.UsageCancellationMatches([]byte(`{"params":{"rateLimits":{"limitId":"other"}}}`), time.Time{}))
+	assert.False(t, sink.UsageCancellationMatches(nil, time.Time{}))
+}
+
 // TestHandleCodexOutput_ReachedTypeRateLimitReachedSchedules covers a native rateLimitReachedType that confirms a timed rate-limit window.
 // Schedule a resume when that window blocks the request.
 func TestHandleCodexOutput_ReachedTypeRateLimitReachedSchedules(t *testing.T) {
@@ -1358,6 +1368,7 @@ func TestHandleCodexOutput_ReachedTypeCreditsDepletedCancels(t *testing.T) {
 	input := `{"method":"account/rateLimits/updated","params":{"rateLimits":{"rateLimitReachedType":"workspace_owner_credits_depleted","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1893456000}}}}`
 	handleCodexOutput(a, providerkit.ParseLine([]byte(input)))
 
+	assert.True(t, sink.UsageCancellationMatches([]byte(`{"params":{"rateLimits":{"limitId":"codex"}}}`), time.Time{}))
 	assert.Equal(t, 0, sink.AutoScheduleCount(), "credit depletion must not schedule an automatic retry")
 	require.Equal(t, 1, sink.AutoCancelCount())
 	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, sink.LastAutoCancel())
@@ -4356,8 +4367,28 @@ func TestCodexTimedBlockWithoutUsageKeepsOnlyValidReset(t *testing.T) {
 		if reset > 0 {
 			require.Equal(t, 1, sink.AutoScheduleCount())
 			assert.Equal(t, reset, sink.LastAutoSchedule().ResetAt.Unix())
+			limits := sink.LastSessionInfo()["rate_limits"].(map[string]any)["values"].(map[string]any)
+			assert.Equal(t, map[string]any{"rate_limit_type": "five_hour", "status": "exceeded", "resets_at": reset}, limits["five_hour"])
 		} else {
 			assert.Zero(t, sink.AutoScheduleCount())
 		}
 	}
+}
+
+func TestCodexPendingChildPreviewAppearsOnce(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
+	a.bufferCodexModelText("msg", "child-thread", "", "Reading ", agentapi.AssembledMessageKindText, providerkit.JoinVerbatim, true)
+	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"item/started","params":{"threadId":"main-thread","turnId":"root-turn","item":{"type":"subAgentActivity","id":"call-spawn","kind":"started","agentThreadId":"child-thread","agentPath":"/root/reuse_child"}}}`)))
+	route, ok := a.lookupCodexChildRoute("child-thread")
+	require.True(t, ok)
+	a.bufferCodexModelText("msg", "child-thread", "", "files", agentapi.AssembledMessageKindText, providerkit.JoinVerbatim, true)
+	var text string
+	for _, update := range sink.Child(route.agentID).ProgressUpdates() {
+		if update.PreviewKind == agentapi.AssembledMessageKindText {
+			text += update.Text
+		}
+	}
+	assert.Equal(t, "Reading files", text)
 }

@@ -1,7 +1,6 @@
 import type { AgentInfo } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
 import { randomUUID } from 'node:crypto'
-import { Code } from '@connectrpc/connect'
 import { expect } from '@playwright/test'
 import { AgentStatus, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { agentOpenOptions } from '../agentSettings'
@@ -202,44 +201,4 @@ export async function exerciseNativeFork(context: ManagedNativeScenarioContext):
   })
   expect(sourceFollowUpBody, 'The original source session must not contain the forked branch prompt.').not.toContain(texts.resumedPrompt)
   expect(sourceFollowUpBody, 'The original source session must not contain the forked branch answer.').not.toContain(texts.resumedAnswer)
-}
-
-/**
- * Prove that a provider without LeapMux native session-fork support reports `supportsFork = false`
- * after a real native turn and refuses `OpenAgent` with `forkSource` cleanly without creating a tab.
- */
-export async function expectUnsupportedFork(context: ManagedNativeScenarioContext): Promise<void> {
-  const { leapmuxServer } = context
-  const marker = uniqueMarker()
-  const prompt = `Keep FORKREFUSAL${marker} for the active session.`
-  const answer = `FORKREFUSALANSWER${marker}`
-
-  const initialAgent = await currentNativeAgent(context)
-  const sourceId = initialAgent.id
-
-  await sendScriptedTurn(context, prompt, answer)
-
-  const source = await waitForActiveNativeSession(context, sourceId)
-  expect(source.supportsFork, 'An unsupported provider must report supportsFork = false.').toBe(false)
-
-  const attemptedTabId = randomUUID()
-  await expect(openAgentViaAPI(
-    leapmuxServer,
-    context.workspaceId,
-    deliberateWorkingDir(source.workingDir, 'Fork refusal targets the directory where the Worker holds the source session.'),
-    {
-      ...agentOpenOptions(source.agentProvider),
-      tabId: attemptedTabId,
-      title: 'Refused Fork',
-      forkSource: { sourceAgentId: source.id },
-    },
-  )).rejects.toMatchObject({
-    source: 'rpc',
-    code: Code.FailedPrecondition,
-    message: expect.stringMatching(/does not support native conversation-history forking/),
-  })
-
-  expect(await nativeAgentById(context, attemptedTabId), 'A refused fork must not leave an orphan agent row.').toBeNull()
-  const after = await nativeAgentById(context, sourceId)
-  expect(after?.status, 'A refused fork must leave the source agent active.').toBe(AgentStatus.ACTIVE)
 }

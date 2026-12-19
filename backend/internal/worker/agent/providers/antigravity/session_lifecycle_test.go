@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -83,8 +85,10 @@ func TestAntigravitySendInputBuildsStrictRequest(t *testing.T) {
 
 // Info objects in the shape that GetSlashCommands returns on agy 1.5.14. A
 // skill command states its skill only in modelFacingText and definitionPath.
+var testSwarmPath = filepath.Join(os.TempDir(), "builtin", "skills", "native_swarm", "SKILL.md")
+var swarmCommandInfo = strings.ReplaceAll(`{"name":"swarm","modelFacingText":"<SKILL>The user requested you read and use the \"swarm\" skill. The path to the skill file is:\n/home/.gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md</SKILL>","type":"SLASH_COMMAND_TYPE_SKILL","icon":"hub","definitionPath":"/home/.gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md"}`, "/home/.gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md", strings.ReplaceAll(testSwarmPath, `\`, `\\`))
+
 const (
-	swarmCommandInfo   = `{"name":"swarm","modelFacingText":"<SKILL>The user requested you read and use the \"swarm\" skill. The path to the skill file is:\n/home/.gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md</SKILL>","type":"SLASH_COMMAND_TYPE_SKILL","icon":"hub","definitionPath":"/home/.gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md"}`
 	planCommandInfo    = `{"name":"plan","modelFacingText":"<PLAN>Plan before you change anything.</PLAN>","type":"SLASH_COMMAND_TYPE_SYSTEM","icon":"checklist"}`
 	compactCommandInfo = `{"name":"compact","type":"SLASH_COMMAND_TYPE_SYSTEM","icon":"collapse_all"}`
 	// A skill of the user's that has the name of a system command.
@@ -99,11 +103,12 @@ func listedSlashCommands(t *testing.T, infos ...string) []listedSlashCommand {
 	commands := make([]listedSlashCommand, 0, len(infos))
 	for _, info := range infos {
 		var header struct {
-			Name string `json:"name"`
-			Type string `json:"type"`
+			DefinitionPath string `json:"definitionPath"`
+			Name           string `json:"name"`
+			Type           string `json:"type"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(info), &header))
-		commands = append(commands, listedSlashCommand{Name: header.Name, Type: header.Type, Info: json.RawMessage(info)})
+		commands = append(commands, listedSlashCommand{DefinitionPath: header.DefinitionPath, Name: header.Name, Type: header.Type, Info: json.RawMessage(info)})
 	}
 	return commands
 }
@@ -113,7 +118,7 @@ func listedSlashCommands(t *testing.T, infos ...string) []listedSlashCommand {
 func slashCommandTestAgent(t *testing.T, infos ...string) (*Agent, func(string) []map[string]any) {
 	t.Helper()
 	a, _, requests := rpcTestAgent(t)
-	a.swarmPath = "/home/.gemini/antigravity-cli/builtin/skills/native_swarm/SKILL.md"
+	a.swarmPath = testSwarmPath
 	a.slashCommands = listedSlashCommands(t, infos...)
 	return a, requests
 }
@@ -933,4 +938,46 @@ func TestSwarmCatalogDistinguishesMissingUnavailableAndPlan(t *testing.T) {
 	a.slashCommands = listedSlashCommands(t, swarmCommandInfo)
 	a.mode = contracts.AntigravityModePlan
 	assert.Contains(t, group().Label, "paused")
+}
+
+func TestSwarmCatalogRestoresLauncherDefaults(t *testing.T) {
+	t.Parallel()
+	a, _ := testAgent(t)
+	a.root = nil
+	groups := a.OptionGroups()
+	var found bool
+	for _, group := range groups {
+		if group.Id == contracts.AntigravityOptionSwarmMode {
+			found = true
+		}
+	}
+	assert.True(t, found)
+	reg, err := agent.NewRegistry(Registration())
+	require.NoError(t, err)
+	paused := swarmGroup(true)
+	paused.Label = "Swarm (paused in Plan mode)"
+	clean := reg.SanitizeProviderOptionCatalog(Registration().Provider, []*leapmuxv1.AvailableOptionGroup{paused})
+	require.Len(t, clean, 1)
+	assert.Equal(t, "Swarm", clean[0].Label)
+}
+
+func TestSwarmRecoversMissingServerPath(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+	a.swarm = true
+	a.slashDiscoveryFailed = true
+	dir := t.TempDir()
+	path := filepath.Join(dir, "builtin", "skills", "native_swarm", "SKILL.md")
+	a.rpc = testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case languageServerService + "GetServerConfiguration":
+			_ = json.NewEncoder(w).Encode(map[string]any{"config": map[string]string{"appDataDir": dir}})
+		case languageServerService + "GetSlashCommands":
+			_ = json.NewEncoder(w).Encode(map[string]any{"commands": []any{map[string]any{"info": map[string]string{"name": "swarm", "type": "SLASH_COMMAND_TYPE_SKILL", "definitionPath": path}}}})
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+	require.NoError(t, agenttest.SendInput(a, "work", nil))
+	assert.Positive(t, sink.SettingsRefreshCount())
 }

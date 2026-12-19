@@ -1,3 +1,5 @@
+import type { NativeContextFixtures } from '../helpers/nativeScenario'
+import type { ProviderWorkingDir } from '../helpers/providerWorkingDir'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -19,11 +21,21 @@ const FIRST_TURN_ANSWER = 'The first turn ran without the project hooks.'
 /** The answer of the one turn after the decision. */
 const TRUST_TURN_ANSWER = 'The hook trust decision reached this turn.'
 
+function writeProject(workingDir: string, config: Record<string, unknown>) {
+  mkdirSync(join(workingDir, '.zcode'), { recursive: true })
+  writeFileSync(join(workingDir, '.zcode', 'config.json'), JSON.stringify(config))
+}
+
+async function openTrustProject(fixtures: NativeContextFixtures, workingDir: ProviderWorkingDir) {
+  await openProviderAgent(fixtures.leapmuxServer, fixtures.workspaceId, ZCODE_AGENT, { workingDir })
+  await openWorkspace(fixtures.page, fixtures.workspaceId)
+  return nativeContext(fixtures)
+}
+
 /** Write a project whose UserPromptSubmit hook appends to a marker file, and return the path of the marker. */
 function writeHookProject(workingDir: string, extra: Record<string, unknown> = {}): string {
   const marker = join(workingDir, 'hook-marker.txt')
-  mkdirSync(join(workingDir, '.zcode'), { recursive: true })
-  writeFileSync(join(workingDir, '.zcode', 'config.json'), JSON.stringify({
+  writeProject(workingDir, {
     ...extra,
     hooks: {
       enabled: true,
@@ -37,7 +49,7 @@ function writeHookProject(workingDir: string, extra: Record<string, unknown> = {
         ],
       },
     },
-  }))
+  })
   return marker
 }
 
@@ -64,14 +76,12 @@ for (const decision of ['allow', 'deny'] as const) {
     const { workspaceId } = authenticatedEmptyWorkspace
     const workingDir = newProviderWorkingDir(ZCODE_AGENT, 'zcode-trust-project-')
     const marker = writeHookProject(workingDir)
-    await openProviderAgent(leapmuxServer, workspaceId, ZCODE_AGENT, { workingDir })
-    await openWorkspace(page, workspaceId)
-    const context = await nativeContext({
+    const context = await openTrustProject({
       page,
       modelScript,
       leapmuxServer,
       workspaceId,
-    })
+    }, workingDir)
     const before = await currentNativeAgent(context)
 
     await sendNativeAnswer(context, 'Reply once before the hook trust decision.', FIRST_TURN_ANSWER)
@@ -125,18 +135,14 @@ for (const { decision, withHooks } of [
     const marker = withHooks
       ? writeHookProject(workingDir, config)
       : undefined
-    if (!withHooks) {
-      mkdirSync(join(workingDir, '.zcode'), { recursive: true })
-      writeFileSync(join(workingDir, '.zcode', 'config.json'), JSON.stringify(config))
-    }
-    await openProviderAgent(leapmuxServer, workspaceId, ZCODE_AGENT, { workingDir })
-    await openWorkspace(page, workspaceId)
-    const context = await nativeContext({
+    if (!withHooks)
+      writeProject(workingDir, config)
+    const context = await openTrustProject({
       page,
       modelScript,
       leapmuxServer,
       workspaceId,
-    })
+    }, workingDir)
     const original = await currentNativeAgent(context)
     const first = await sendNativeAnswer(context, 'Check the initial catalog.', 'Initial catalog checked.')
     expect(nativeModelToolNames(first)).not.toContain(tool.name)

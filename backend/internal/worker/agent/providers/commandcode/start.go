@@ -135,13 +135,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		a.ReadOutputLoop(a.NewOutputScanner(stdout), a.handleOutput)
 		a.finishStream()
 	}()
-	reply, err := a.request(methodInitialize, nil, opts.EffectiveStartupTimeout())
-	if err == nil {
-		err = a.applyState(reply)
-	}
-	if err == nil {
-		err = a.confirmLaunchEffort(launchEffort(opts), opts.EffectiveStartupTimeout())
-	}
+	err = a.initializeSession(opts)
 	if err != nil {
 		a.Stop()
 		_ = a.Wait()
@@ -164,11 +158,6 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	id := a.sessionID
 	bridge := a.bridge
 	a.Mu.Unlock()
-	if opts.Session.IsFork() && id == opts.Session.ForkID() {
-		a.Stop()
-		_ = a.Wait()
-		return nil, fmt.Errorf("the Command Code fork returned its source session")
-	}
 	if bridge == nil {
 		a.Stop()
 		_ = a.Wait()
@@ -316,4 +305,26 @@ func (a *Agent) confirmLaunchEffort(want string, timeout time.Duration) error {
 		return fmt.Errorf("read the Command Code state after the launch effort: %w", err)
 	}
 	return a.applyState(raw)
+}
+
+func (a *Agent) initializeSession(opts agent.Options) error {
+	timeout := opts.EffectiveStartupTimeout()
+	reply, err := a.request(methodInitialize, nil, timeout)
+	if err != nil {
+		return err
+	}
+	state, err := decodeState(reply)
+	if err != nil {
+		return err
+	}
+	if opts.Session.IsFork() && !agent.ValidForkID(opts.Session.ForkID(), state.Session.ID) {
+		return fmt.Errorf("the Command Code fork returned its source session")
+	}
+	a.Mu.Lock()
+	err = a.adoptStateLocked(state)
+	a.Mu.Unlock()
+	if err == nil {
+		err = a.confirmLaunchEffort(launchEffort(opts), timeout)
+	}
+	return err
 }

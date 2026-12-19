@@ -9,7 +9,7 @@ import { bashToolCall } from './providerToolCalls'
 import { uniqueMarker } from './shellArguments'
 import { createToolOutputControl } from './toolOutputControl'
 import { observeSettledReceipts, waitForIdleSoundReceipt } from './turnEndSound'
-import { answerControl, assistantBubbles, messageContents, sendMessage, waitForAgentIdle, waitForControlBanner } from './ui'
+import { answerControl, assistantBubbles, messageContents, sendMessage, visibleOnly, waitForAgentIdle, waitForControlBanner } from './ui'
 
 /** The state of the controlled output command when one of its segments holds. */
 export interface OutputBoundary {
@@ -284,7 +284,7 @@ export async function exerciseTokenProgress(context: ManagedNativeScenarioContex
     })
     await sendMessage(context.page, context.modelScript.prompt('Stream the scripted answer, then complete the task.'))
     await context.modelScript.waitForGate(firstGate)
-    const preview = context.page.getByTestId(step.reasoning ? 'live-reasoning' : 'live-answer')
+    const preview = visibleOnly(context.page.getByTestId(step.reasoning ? 'live-reasoning' : 'live-answer'))
     if (options.supported)
       await expect(preview).toContainText((step.reasoning || text).slice(0, 24))
     const first = options.supported

@@ -1639,7 +1639,6 @@ tasks:
     desc: Run versioned provider specs when an installed CLI differs from the audited version
     cmds:
       - task: prepare-frontend
-      - task: build-sshtestd
       - node scripts/check-provider-upgrades.mjs {{.CLI_ARGS}}
 
   test-e2e:

@@ -182,10 +182,7 @@ func (b *Base) finishOwnedPromptRequest(sessionID string, target *acpTranscriptT
 	b.sessionUpdates.mu.Unlock()
 	var ending PromptEnding
 	if b.hooks.PromptEnded != nil {
-		ending = b.hooks.PromptEnded(err, stopped)
-	}
-	if b.hooks.PromptSucceeded != nil && !stopped && err == nil && acpStopReason(response) == contracts.ACPStopReasonEndTurn {
-		b.hooks.PromptSucceeded()
+		ending = b.hooks.PromptEnded(PromptOutcome{Err: err, Stopped: stopped, StopReason: acpStopReason(response)})
 	}
 	proof := proveACPInputReply(request, turn, response, err, stopped)
 	switch {
@@ -251,15 +248,19 @@ func (p *PreparedPrompt) MarshalParams() (json.RawMessage, error) {
 	return raw, nil
 }
 
-// SendPromptDetached keeps validation and the write in the captured root session.
-func (b *Base) SendPromptDetached(sessionID, content string, attachments []*leapmuxv1.Attachment, handle func(json.RawMessage, error)) error {
-	return b.SendPromptDetachedUsing(sessionID, content, attachments, func(prepared PreparedPrompt) error {
+func (b *Base) detachedPromptSender(handle func(json.RawMessage, error)) func(PreparedPrompt) error {
+	return func(prepared PreparedPrompt) error {
 		params, err := prepared.MarshalParams()
 		if err != nil {
 			return err
 		}
 		return b.SendDetachedRequest(MethodSessionPrompt, params, providerkit.DetachedRequestOptions{}, handle)
-	})
+	}
+}
+
+// SendPromptDetached keeps validation and the write in the captured root session.
+func (b *Base) SendPromptDetached(sessionID, content string, attachments []*leapmuxv1.Attachment, handle func(json.RawMessage, error)) error {
+	return b.SendPromptDetachedUsing(sessionID, content, attachments, b.detachedPromptSender(handle))
 }
 
 // SendPromptDetachedUsing prepares a root prompt for a caller-owned transport.
@@ -443,13 +444,7 @@ func (b *Base) preparePromptBlocks(sessionID, content string, attachments []*lea
 // the answer when the turn ends. The provider's PromptParams hook does not
 // run: it states the settings of the main session.
 func (b *Base) SendChildPromptDetached(target ChildSessionTarget, content string, attachments []*leapmuxv1.Attachment, handle func(json.RawMessage, error)) error {
-	return b.SendChildPromptDetachedUsing(target, content, attachments, func(prepared PreparedPrompt) error {
-		params, err := prepared.MarshalParams()
-		if err != nil {
-			return err
-		}
-		return b.SendDetachedRequest(MethodSessionPrompt, params, providerkit.DetachedRequestOptions{}, handle)
-	})
+	return b.SendChildPromptDetachedUsing(target, content, attachments, b.detachedPromptSender(handle))
 }
 
 // SendChildPromptDetachedUsing prepares the prompt under the captured child's
@@ -465,10 +460,13 @@ func (b *Base) SendChildPromptDetachedUsing(target ChildSessionTarget, content s
 	defer release()
 	b.sessionMu.Lock()
 	defer b.sessionMu.Unlock()
-	b.Mu.Lock()
-	current := b.sessionID == target.RootSessionID && !b.inputAdmissionClosedLocked()
-	b.Mu.Unlock()
-	if !current || b.childSessionRow(target.SessionID) != target.RowKey {
+	childCurrent := func() bool {
+		b.Mu.Lock()
+		current := b.sessionID == target.RootSessionID && !b.inputAdmissionClosedLocked()
+		b.Mu.Unlock()
+		return current && b.childSessionRow(target.SessionID) == target.RowKey
+	}
+	if !childCurrent() {
 		return agent.ErrChildRouteNotReady
 	}
 	plan, blocks, err := b.preparePromptBlocks(target.SessionID, content, attachments)
@@ -482,10 +480,7 @@ func (b *Base) SendChildPromptDetachedUsing(target ChildSessionTarget, content s
 		if writeErr != nil {
 			return writeErr
 		}
-		b.Mu.Lock()
-		current := b.sessionID == target.RootSessionID && !b.inputAdmissionClosedLocked()
-		b.Mu.Unlock()
-		if !current || b.childSessionRow(target.SessionID) != target.RowKey {
+		if !childCurrent() {
 			return agent.ErrChildRouteNotReady
 		}
 	}

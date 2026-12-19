@@ -355,6 +355,11 @@ func (r *Registry) AgentDirSpecs() []agentdir.Spec {
 	return specs
 }
 
+// ForkSupport returns a value copy without cloning unrelated permission presets.
+func (r *Registry) ForkSupport(provider leapmuxv1.AgentProvider) ForkSupport {
+	return r.byProvider[provider].Fork
+}
+
 // Registration returns the provider's Registration and whether it has one.
 func (r *Registry) Registration(provider leapmuxv1.AgentProvider) (Registration, bool) {
 	reg, ok := r.byProvider[provider]

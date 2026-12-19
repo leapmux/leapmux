@@ -265,7 +265,8 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 				if policy.UnavailableReason != "" {
 					return cli.Usagef("%s Pass --fresh to copy settings only.", policy.UnavailableReason)
 				}
-				if flags.setup.GetCreateWorktree() != nil && !policy.NewWorktree || flags.setup.GetCreateWorktree() == nil && !policy.DifferentDirectory && (dir != srcInfo.GetWorkingDir() || flags.setup.GetUseWorktree() != nil) {
+				// The Worker resolves existing selectors, symlinks and remote path syntax.
+				if flags.setup.GetCreateWorktree() != nil && !policy.NewWorktree {
 					return cli.Usagef("this provider can copy history only in the source directory. Pass --fresh to copy settings only")
 				}
 			}

@@ -260,7 +260,7 @@ func TestAntigravitySlashCommandsKeepEachInfo(t *testing.T) {
 				`{"info":"text"},{"info":{"type":"SLASH_COMMAND_TYPE_SYSTEM"}},{"info":{"name":"","type":"SLASH_COMMAND_TYPE_SYSTEM"}},` +
 				`{"info":` + compactCommandInfo + `}]}`,
 			want: []listedSlashCommand{
-				{Name: "swarm", Type: "SLASH_COMMAND_TYPE_SKILL", Info: json.RawMessage(swarmCommandInfo)},
+				{Name: "swarm", Type: "SLASH_COMMAND_TYPE_SKILL", DefinitionPath: testSwarmPath, Info: json.RawMessage(swarmCommandInfo)},
 				{Name: "compact", Type: antigravitySystemSlashCommand, Info: json.RawMessage(compactCommandInfo)},
 			},
 		},

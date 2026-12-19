@@ -109,9 +109,6 @@ func (hermesProvider) ChildCapabilities(optionmap.Map) agent.ChildCapabilities {
 	return agent.ChildCapabilities{AcceptsMessages: true, AcceptsInterrupt: true}
 }
 
-// SupportsFork is true: Hermes copies a conversation without a running turn.
-func (hermesProvider) SupportsFork() bool { return true }
-
 // ListStoredSessions reads the sessions of the active profile.
 func (hermesProvider) ListStoredSessions(ctx context.Context, q agent.StoredSessionQuery) ([]agent.StoredSession, error) {
 	return storedSessions(ctx, q)

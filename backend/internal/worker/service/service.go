@@ -57,6 +57,8 @@ type SendFunc func(msg *leapmuxv1.ConnectRequest) error
 // worker-side RPC handler. Its methods ARE the handlers; RegisterAll wires
 // them into the inner-RPC dispatcher.
 type Service struct {
+	nativeForkMu       sync.Mutex
+	nativeForkReaders  map[nativeSessionKey]int
 	setupLifecycle     sync.Mutex
 	setupRefresh       drain.Counter
 	setupStartupArmed  atomic.Bool

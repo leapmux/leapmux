@@ -348,13 +348,6 @@ type Provider interface {
 	// into the runtime's own answer. A decision that does not answer the
 	// prompt fails with ErrInvalidControlDecision.
 	AnswerControlRequest(input ControlAnswerInput) (ControlAnswer, error)
-	// SupportsFork reports the provider's baseline native conversation-history
-	// fork support for inactive or unloaded tabs that have no running Agent.
-	// ACP providers whose upstream CLI advertises sessionCapabilities.fork
-	// return true here so unloaded tabs report fork support consistently, while
-	// a running Agent implementing ForkCapable overrides this baseline with its
-	// runtime capability. Defaults to false on ProviderDefaults.
-	SupportsFork() bool
 }
 
 // PlanExitModeDeferrer is a RUNNING provider that cannot apply the permission
@@ -382,13 +375,16 @@ type PlanExitModeDeferrer interface {
 // an ACP provider advertising sessionCapabilities.fork during initialize).
 //
 // The service type-asserts this on the live Agent before falling back to
-// Provider.SupportsFork(). A provider whose fork capability is purely static
+// Registration.Fork. A provider whose fork capability is purely static
 // does not need to implement this interface.
 type ForkCapable interface {
 	// SupportsNativeFork reports whether this running agent currently supports
 	// native conversation-history forking.
 	SupportsNativeFork() bool
 }
+
+// ValidForkID requires the provider to identify a distinct conversation.
+func ValidForkID(source, id string) bool { return id != "" && id != source }
 
 // SessionForker lets the process that owns an active session fork it for another tab.
 // Some providers require an active source or give only one process access to it.
@@ -496,10 +492,6 @@ func (ProviderDefaults) ChildCapabilities(optionmap.Map) ChildCapabilities {
 // concrete model ids only must keep the default badge on the entry its own
 // catalog designates, even when one of those ids happens to be "default".
 func (ProviderDefaults) ReportsDefaultModelSentinel() bool { return false }
-
-// SupportsFork defaults to false: a provider opts in by overriding this method
-// or by implementing ForkCapable on its live Agent.
-func (ProviderDefaults) SupportsFork() bool { return false }
 
 // DefaultTurnEndToolUses reads a top-level "num_tool_uses" number. Every
 // provider shipped today puts it there, but the decision stays behind the

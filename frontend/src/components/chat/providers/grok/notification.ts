@@ -16,10 +16,21 @@ const promptRateLimit = `prompt failed: json-rpc error ${GROK_RATE_LIMIT.Code}: 
 const apiRateLimit = `${GROK_RATE_LIMIT.APIError}: `
 const pricingRequired = `${GROK_RATE_LIMIT.UsagePricingRequired}: `
 
-function formatGrokError(error: string): string {
-  if (!error.startsWith(promptRateLimit))
-    return error
-  let detail = error.slice(promptRateLimit.length).trim()
+function formatGrokError(error: string, rpc: unknown): string {
+  let detail: string
+  if (isObject(rpc)) {
+    if (rpc.code !== Number(GROK_RATE_LIMIT.Code))
+      return error
+    detail = isObject(rpc.data)
+      ? pickString(rpc.data, 'message').trim()
+      : pickString(rpc, 'data').trim()
+  }
+  else {
+    // Saved agent_error rows can carry only the diagnostic text.
+    if (!error.startsWith(promptRateLimit))
+      return error
+    detail = error.slice(promptRateLimit.length).trim()
+  }
   if (detail.startsWith(apiRateLimit))
     detail = detail.slice(apiRateLimit.length)
   if (detail.startsWith(pricingRequired))

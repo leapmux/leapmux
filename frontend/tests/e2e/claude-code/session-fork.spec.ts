@@ -1,13 +1,13 @@
 import { claudeTest } from '../claude-fixtures'
-import { exerciseForkDirectory } from '../helpers/forkDirectory'
-import { exerciseNativeFork } from '../helpers/nativeFork'
+import { forkTests } from '../helpers/forkDirectory'
+import { gitRepositoryWorkingDir } from '../helpers/providerWorkingDir'
+import { authenticatedAgentWorkspace } from '../helpers/workspace'
+import { CLAUDE_AGENT } from './scenarios'
 
-claudeTest('forks conversation history into an isolated native session', async ({ native }) => {
-  await exerciseNativeFork(native)
+claudeTest.use({
+  providerWorkspace: authenticatedAgentWorkspace({ ...CLAUDE_AGENT, workingDir: gitRepositoryWorkingDir }),
 })
 
-for (const destination of ['same', 'existing', 'worktree'] as const) {
-  claudeTest(`checks the fork directory before and after restart for ${destination}`, async ({ native }) => {
-    await exerciseForkDirectory(native, destination, false)
-  })
+for (const { title, run } of forkTests('claude-code')) {
+  claudeTest(title, async ({ native }) => run(native))
 }

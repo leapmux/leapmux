@@ -127,23 +127,23 @@ type workspaceTrustRetirement struct {
 // (WorkspaceTrustRequestKey), and the Worker stores a request of no session
 // with the session that the sink holds, so the stored question would give
 // another key than its own, and the Worker would refuse every answer to it.
-func (w *WorkspaceTrust) Ask(sink agent.ProviderServices, host WorkspaceTrustHost, sessionID, path string, configuration []string) {
+func (w *WorkspaceTrust) Ask(sink agent.ProviderServices, host WorkspaceTrustHost, sessionID, path string, configuration []string) bool {
 	if sessionID == "" {
 		slog.Warn("Ask no workspace-trust question without a session", "path", path)
-		return
+		return false
 	}
 	requestID := WorkspaceTrustRequestID(sessionID)
 	generation, mayAsk := w.generationForAsk(requestID)
 	if !mayAsk {
-		return
+		return false
 	}
 	trusted, err := host.WorkspaceTrusted()
 	if err != nil {
 		slog.Warn("Read the workspace trust of the agent", "path", path, "error", err)
-		return
+		return false
 	}
 	if trusted {
-		return
+		return false
 	}
 	payload, err := json.Marshal(map[string]any{
 		contracts.WorkspaceTrustFieldType:          contracts.WorkspaceTrustControlTypeQuestion,
@@ -152,12 +152,12 @@ func (w *WorkspaceTrust) Ask(sink agent.ProviderServices, host WorkspaceTrustHos
 	})
 	if err != nil {
 		slog.Error("Encode the workspace-trust question", "error", err)
-		return
+		return false
 	}
 	question := &workspaceTrustQuestion{instanceID: id.Generate()}
 	state := w.beginPublication(requestID, generation, question)
 	if state == nil {
-		return
+		return false
 	}
 	err = sink.PublishControlRequest(agent.ControlRequest{
 		RequestID: requestID, InstanceID: question.instanceID, Payload: payload, AgentSessionID: sessionID,
@@ -177,6 +177,7 @@ func (w *WorkspaceTrust) Ask(sink agent.ProviderServices, host WorkspaceTrustHos
 		sink.CancelControlRequestInstance(requestID, question.instanceID)
 	}
 	w.finishRequestOperation(requestID, state)
+	return err == nil && !retired
 }
 
 // beginPublication registers a question after every earlier sink call for its

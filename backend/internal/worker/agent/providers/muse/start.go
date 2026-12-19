@@ -59,8 +59,8 @@ func openMuseCatalog(ctx context.Context, opts agent.Options, sink agent.Provide
 	mode := settledPermissionMode(opts.PermissionMode(), catalog)
 	start := a.sessionStartFor(opts.Model(), mode)
 	a.stateMu.Unlock()
-	start.forkSource = opts.Session.ForkID()
-	if err = a.openSession(resumeID, start, opts.EffectiveStartupTimeout()); err == nil {
+
+	if err = a.openSession(opts.Session, start, opts.EffectiveStartupTimeout()); err == nil {
 		// A resumed session can run another profile than its mode selects. A refusal keeps
 		// the session on its own profile, which the permission mode then reports, so it
 		// fails no start.

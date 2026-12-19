@@ -10,7 +10,7 @@ import (
 
 func TestReportedQuotaResetRequiresAnExplicitPositiveDuration(t *testing.T) {
 	t.Parallel()
-	for _, message := range []string{"Retry in 5s", "quota exceeded", "quota resets in 0s", "quota resets in -2h", "quota resets in 1h30", "quota resets in 9999999999999999999999h"} {
+	for _, message := range []string{"Request rate limit resets in 15s.", "Quota resets in 1h 30m.", "Quota resets in 1h, 30m.", "Retry in 5s", "quota exceeded", "quota resets in 0s", "quota resets in -2h", "quota resets in 1h30", "quota resets in 9999999999999999999999h"} {
 		sink := &agenttest.Sink{}
 		ScheduleReportedQuotaReset(sink, message, time.Unix(200, 0), nil)
 		require.Zero(t, sink.AutoScheduleCount(), message)

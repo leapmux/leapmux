@@ -366,6 +366,13 @@ func TestReasoningSummaryPartsKeepTheirBoundariesOnInterruption(t *testing.T) {
 	for index, part := range []struct{ field, text string }{{"summary.0", "first"}, {"summary.1", "second"}, {"summary.0", " part"}} {
 		feed(t, a, contracts.MuseMethodItemDelta, map[string]any{"sessionId": "session", "itemId": "reasoning", "viewCursor": "delta-" + jsonNumber(index), "field": part.field, "delta": part.text})
 	}
+	var preview string
+	for _, update := range sink.ProgressUpdates() {
+		if update.PreviewKind == agent.AssembledMessageKindReasoning {
+			preview += update.Text
+		}
+	}
+	assert.Equal(t, "first\n\nsecond\n\n part", preview)
 	feed(t, a, contracts.MuseMethodTurnCompleted, map[string]any{"sessionId": "session", "turnId": "turn", "terminal": contracts.MuseTurnOutcomeCancelled})
 	var texts []string
 	for _, message := range sink.Messages() {

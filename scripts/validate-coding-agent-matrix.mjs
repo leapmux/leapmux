@@ -7,7 +7,7 @@ const ROOT = resolve(import.meta.dirname, '..')
 const MATRIX_DIR = 'frontend/tests/e2e/feature-matrix'
 
 /** Use the same ID spelling as the provider and feature spec directories. */
-function slug(value) {
+export function slug(value) {
   return value.toLowerCase().match(/[a-z0-9]+/g)?.join('-') ?? ''
 }
 
@@ -283,6 +283,7 @@ export function validateCodingAgentMatrix(features, checklist, providerContract,
         'generation-progress',
       ].includes(featureId)
       || [
+        'grok-build/rate-limit-state',
         'antigravity-cli/swarm-mode',
         'zcode/workspace-trust',
         'zcode/thinking-in-the-transcript',

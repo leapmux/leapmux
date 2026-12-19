@@ -127,3 +127,11 @@ func TestHermesPlanRecoveryRequiresAReading(t *testing.T) {
 		})
 	}
 }
+
+func TestHermesUsageRecoveryRequiresMatchingWindow(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.emit("session.usage", "a1", object{"rate_limit": object{"requests_min": object{"limit": 10, "remaining": 5, "reset_seconds": 10, "captured_at": 100}}})
+	assert.False(t, r.sink.UsageCancellationMatches([]byte(`{"error_surface":{"resets_at":7777}}`), time.Time{}))
+	assert.True(t, r.sink.UsageCancellationMatches([]byte(`{"error_surface":{"resets_at":110}}`), time.Time{}))
+}

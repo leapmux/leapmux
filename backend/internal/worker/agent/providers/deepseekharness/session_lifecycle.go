@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -16,7 +17,7 @@ func (a *Agent) forkSession(ctx context.Context, source string) (string, error) 
 	if err := a.rpc.request(ctx, "session/fork", map[string]string{"sessionId": source}, &fork); err != nil {
 		return "", err
 	}
-	if fork.ID == "" || fork.ID == source {
+	if !agent.ValidForkID(source, fork.ID) {
 		return "", fmt.Errorf("DeepSeek Harness returned an invalid fork session ID")
 	}
 	return fork.ID, nil

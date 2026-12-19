@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 import { withCleanup } from '../helpers/cleanup'
 import { exerciseThinkingRows } from '../helpers/thinkingRows'
-import { bandRows, sendMessage, waitForAgentIdle } from '../helpers/ui'
+import { bandRows, sendMessage, visibleOnly, waitForAgentIdle } from '../helpers/ui'
 import { zcodeTest } from '../zcode-fixtures'
 
 zcodeTest('keeps a thought before its answer after reload', async ({ native }) => {
@@ -27,10 +27,10 @@ zcodeTest('shows reasoning before the first answer chunk and replaces the previe
     })
     await sendMessage(page, modelScript.prompt('Compare the two inputs.'))
     await modelScript.waitForGate(gate)
-    await expect(page.getByTestId('live-reasoning')).toContainText(reasoning)
+    await expect(visibleOnly(page.getByTestId('live-reasoning'))).toContainText(reasoning)
     await modelScript.releaseGate(gate)
     await waitForAgentIdle(page)
-    await expect(page.getByTestId('live-reasoning')).toHaveCount(0)
+    await expect(visibleOnly(page.getByTestId('live-reasoning'))).toHaveCount(0)
     await expect(bandRows(page, 'thought').filter({ hasText: reasoning })).toHaveCount(1)
     await expect(bandRows(page, 'text').filter({ hasText: answer })).toHaveCount(1)
   }, async () => { await modelScript.releaseGateIfHeld(gate) })

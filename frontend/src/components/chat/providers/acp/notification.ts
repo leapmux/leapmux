@@ -1,4 +1,5 @@
 import type { CompactionDetails, NotificationEntry } from '../../model/notification'
+import type { ProviderTranscriptCapability } from '../capabilities'
 import type { ParsedMessageContent } from '~/lib/messageParser'
 import { getInnerMessage } from '~/lib/messageParser'
 
@@ -6,7 +7,7 @@ import { getInnerMessage } from '~/lib/messageParser'
 export interface ACPNativeNotifications {
   /** Persisted snapshots of client state have no conversation content. */
   hiddenMethods?: ReadonlySet<string>
-  formatAgentError?: (error: string) => string
+  formatAgentError?: ProviderTranscriptCapability['formatAgentError']
   isMember: (message: Record<string, unknown>) => boolean
   entries: (message: Record<string, unknown>) => NotificationEntry[]
   compactionBoundary?: (message: Record<string, unknown>) => CompactionDetails | null

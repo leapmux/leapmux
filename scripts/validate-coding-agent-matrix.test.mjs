@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import process from 'node:process'
 import { afterEach, describe, expect, it } from 'bun:test'
-import { changedProviderSpecs } from './check-provider-upgrades.mjs'
+import { changedProviderSpecs, installedVersion } from './check-provider-upgrades.mjs'
 import { readCodingAgentMatrix, validateCodingAgentMatrix } from './validate-coding-agent-matrix.mjs'
 import { buildAjv } from './validate-json.mjs'
 
@@ -1097,20 +1098,15 @@ describe('validateCodingAgentMatrix', () => {
     it('records the audited support totals and the native question and compaction corrections', () => {
       const { features, checklist, providerContract } = readCodingAgentMatrix()
       expect(validateCodingAgentMatrix(features, checklist, providerContract)).toEqual([])
-      expect(checklist.cells['swarm-mode']['antigravity-cli']).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-        spec: 'frontend/tests/e2e/antigravity-cli/swarm-mode.spec.ts',
-      })
-      expect(checklist.cells['smart-permissions-shortcut']['antigravity-cli']).toMatchObject({
-        support: 'supported',
-        audit: 'source-verified',
-        testStatus: 'passed',
-        verified: true,
-        spec: 'frontend/tests/e2e/antigravity-cli/smart-permissions-shortcut.spec.ts',
-      })
+      for (const feature of ['swarm-mode', 'smart-permissions-shortcut']) {
+        expect(checklist.cells[feature]['antigravity-cli']).toMatchObject({
+          support: 'supported',
+          audit: 'source-verified',
+          testStatus: 'passed',
+          verified: true,
+          spec: `frontend/tests/e2e/antigravity-cli/${feature}.spec.ts`,
+        })
+      }
       // Grok Build 2.0.15 gives only its model the path of a long command's full output, and it cannot clear a goal.
       for (const feature of ['output-file-paths', 'session-goal-set-and-clear']) {
         expect(checklist.cells[feature]['grok-build']).toMatchObject({
@@ -1697,13 +1693,37 @@ describe('native verification evidence', () => {
 
   it('requires dated negative evidence and a visible fork restriction', () => {
     const { features, checklist, providerContract } = readCodingAgentMatrix()
+    delete checklist.cells['rate-limit-state']['grok-build'].evidence
     delete checklist.cells['agent-directories'].codex.evidence
     checklist.cells['session-fork'].hermes.userNote = ''
     checklist.cells['session-fork'].pi.evidence.verifiedOn = '2026-02-31'
     expect(validateCodingAgentMatrix(features, checklist, providerContract)).toEqual(expect.arrayContaining([
+      'cell grok-build/rate-limit-state needs native and negative evidence',
       'cell codex/agent-directories needs native and negative evidence',
       'cell hermes/session-fork needs the fork destinations and a note for any restriction',
       'cell pi/session-fork has incomplete native evidence',
     ]))
+  })
+})
+
+describe('installedVersion', () => {
+  it.skipIf(process.platform === 'win32')('resolves an alias and isolates even a version probe', async () => {
+    const { root } = fixture()
+    const file = join(root, 'test-alias')
+    const marker = join(root, 'unsafe')
+    writeFileSync(file, `#!/bin/sh
+if [ "$HOME" = "${process.env.HOME}" ]; then : > "${marker}"; fi
+echo "version v1.2.3+build.4"
+`, { mode: 0o700 })
+    const contract = {
+      providers: {
+        demo: {
+          displayName: 'Example',
+          executables: ['missing', 'test-alias'],
+        },
+      },
+    }
+    expect(await installedVersion('example', contract, { PATH: root })).toBe('1.2.3+build.4')
+    expect(existsSync(marker)).toBe(false)
   })
 })

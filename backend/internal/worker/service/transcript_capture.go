@@ -141,14 +141,7 @@ func (owner *transcriptOwner) sessionCurrentLocked() bool {
 	if !owner.sink.ownsControlPublisher() || owner.session == nil || !owner.sink.currentMessageSessionFact().sameLifetime(owner.session) || owner.session.id != owner.sessionID {
 		return false
 	}
-	rootProgress := owner.sink.turnPublisherSink().progress
-	if rootProgress == nil {
-		return false
-	}
-	rootProgress.mu.Lock()
-	closed := rootProgress.closed
-	rootProgress.mu.Unlock()
-	return !closed
+	return owner.rootProgressOpen()
 }
 
 func (owner *transcriptOwner) IsCurrent() bool {
@@ -195,14 +188,7 @@ func (owner *transcriptOwner) spanCurrentLocked(liveTracker *SpanTracker) bool {
 	if liveTracker != nil && owner.tracker != nil && owner.tracker != liveTracker {
 		return false
 	}
-	rootProgress := owner.sink.turnPublisherSink().progress
-	if rootProgress == nil {
-		return false
-	}
-	rootProgress.mu.Lock()
-	closed := rootProgress.closed
-	rootProgress.mu.Unlock()
-	return !closed
+	return owner.rootProgressOpen()
 }
 
 func (owner *transcriptOwner) IsSpanCurrent() bool {
@@ -459,4 +445,15 @@ func (owner *transcriptOwner) withSpanSnapshot(tracker spanSnapshotter, span age
 	}
 	next.span = span
 	return &next
+}
+
+func (owner *transcriptOwner) rootProgressOpen() bool {
+	rootProgress := owner.sink.turnPublisherSink().progress
+	if rootProgress == nil {
+		return false
+	}
+	rootProgress.mu.Lock()
+	closed := rootProgress.closed
+	rootProgress.mu.Unlock()
+	return !closed
 }

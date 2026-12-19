@@ -241,15 +241,6 @@ func connectZCodeSession(ctx context.Context, a *Agent, stdout, stderrPipe io.Re
 		cleanup()
 		return nil, a.FormatStartupError("session open", err)
 	}
-	if opts.Session.IsFork() {
-		a.Mu.Lock()
-		opened := a.sessionID
-		a.Mu.Unlock()
-		if opened != resume {
-			cleanup()
-			return nil, errors.New("ZCode did not open the forked session")
-		}
-	}
 	return cleanup, nil
 }
 

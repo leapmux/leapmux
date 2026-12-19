@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -132,9 +133,14 @@ func (a *Agent) sendToState(state *cascadeState, content string, attachments []*
 	var command json.RawMessage
 	a.Mu.Lock()
 	retry := allowSlash && a.slashDiscoveryFailed && state == a.root
+	needsCommands := strings.HasPrefix(content, "/") || delivery == deliverPrompt && a.swarm && a.mode != contracts.AntigravityModePlan
 	a.Mu.Unlock()
 	if retry {
-		a.loadSlashCommands(a.Context())
+		if needsCommands {
+			a.loadSlashCommands(a.Context())
+		} else {
+			a.accountRefreshWork.Run("commands", func() { a.loadSlashCommands(a.Context()) })
+		}
 	}
 	a.Mu.Lock()
 	if allowSlash {
@@ -209,14 +215,13 @@ func (a *Agent) sendToStateCommand(state *cascadeState, content string, attachme
 		a.Mu.Unlock()
 		return agent.NativeInputReceipt{}, policyErr
 	}
-	config, err := a.cascadeConfigLocked(auto)
+	config, modelID, err := a.cascadeConfigLocked(auto)
 	if err != nil {
 		a.Mu.Unlock()
 		return agent.NativeInputReceipt{}, err
 	}
 	if delivery == deliverPrompt {
-		variant, _, _ := a.catalog.resolveModel(a.model, a.effort)
-		state.turnModelID = variant.modelID
+		state.turnModelID = modelID
 	}
 	request := map[string]any{"cascadeId": state.id, "items": items, "media": media, "cascadeConfig": config, "tags": []string{antigravityQueueInputTag}}
 	receipt := agent.NativeInputReceipt{}

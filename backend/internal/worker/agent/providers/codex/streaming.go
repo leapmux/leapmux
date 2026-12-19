@@ -45,7 +45,9 @@ func (a *Agent) discardFailedCodexAttempt(threadID string, match func(string, ag
 	}
 	if !mainThread {
 		// A discarded attempt releases its share of the unresolved child's memory limit.
-		a.codexChildStateLocked(threadID).pendingGenerationBytes = remainingBytes
+		if child := a.codexChildStateLocked(threadID); child.pendingGenerationBytes != 0 {
+			child.pendingGenerationBytes = remainingBytes
+		}
 	}
 	a.Mu.Unlock()
 	if sink, routed := a.codexReadyThreadSink(threadID); routed {
@@ -84,19 +86,12 @@ func (a *Agent) bufferCodexModelText(
 			return
 		}
 		a.replayPendingCodexChildEvents(threadID, route)
-		a.clearPendingCodexChildGenerationBytes(threadID)
 		sink = route.childSink
 	}
-	update := agent.VisibleModelProgress(scopeID, text, kind)
+	fragment := buffer.AppendForNativeTurn(scopeID, kind, text, join, providerkit.NativeTurnRef{SessionID: threadID, TurnID: turnID})
+	update := agent.VisibleModelProgress(scopeID, fragment, kind)
 	update.PreviewOnly = !reportProgress
-	if join == providerkit.JoinParagraph {
-		_, previous, _ := buffer.ScopeSnapshot(scopeID)
-		if previous != "" {
-			update.Text = providerkit.MissingParagraphSeparator(previous, text) + text
-		}
-	}
 	sink.ReportProgress(update)
-	buffer.AppendForNativeTurn(scopeID, kind, text, join, providerkit.NativeTurnRef{SessionID: threadID, TurnID: turnID})
 }
 
 func (a *Agent) reportCodexModelProgress(scopeID, threadID, text string) {
@@ -187,14 +182,6 @@ func (a *Agent) appendPendingCodexChildGeneration(
 	buffer := &state.generationBuffer
 	a.Mu.Unlock()
 	buffer.Append(scopeID, kind, text, join)
-}
-
-func (a *Agent) clearPendingCodexChildGenerationBytes(threadID string) {
-	a.Mu.Lock()
-	if state := a.collabChildren[threadID]; state != nil {
-		state.pendingGenerationBytes = 0
-	}
-	a.Mu.Unlock()
 }
 
 // childSinkForItem resolves the child services that own a tool item. Output

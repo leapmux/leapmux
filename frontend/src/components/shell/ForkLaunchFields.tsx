@@ -12,6 +12,7 @@ import { PillGroup } from '~/components/common/PillGroup'
 import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { GitMode } from '~/hooks/useGitModeState'
+import { cleanPath, detectFlavor, pathEq } from '~/lib/paths'
 import { shallowEqual } from '~/lib/shallowEqual'
 import { activityInterruptsWork } from '~/stores/agentActivity.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
@@ -105,9 +106,10 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
     const target = form.git?.mode === GitMode.UseWorktree
       ? form.git.useWorktreePath
       : form.workingDir
+    const flavor = detectFlavor(source.workingDir)
     if (policy && (form.git?.mode === GitMode.CreateWorktree
       ? !policy.newWorktree
-      : !policy.differentDirectory && target && target !== source.workingDir)) {
+      : !policy.differentDirectory && target && !pathEq(cleanPath(target, flavor), cleanPath(source.workingDir, flavor), flavor))) {
       return 'This agent can copy history only in the source directory. Choose Settings only to change directories.'
     }
     if (source.status === AgentStatus.STARTING || activityInterruptsWork(source.activityState))

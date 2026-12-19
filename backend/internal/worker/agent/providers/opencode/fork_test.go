@@ -19,7 +19,7 @@ import (
 
 func TestOpenCodeProviderSupportsFork(t *testing.T) {
 	t.Parallel()
-	assert.True(t, Registration().Plugin.SupportsFork())
+	assert.True(t, Registration().Fork.StoredSource)
 }
 
 func TestOpenCodeRPCForkSession(t *testing.T) {
@@ -312,37 +312,7 @@ func TestOpenCodeRPCForkSession(t *testing.T) {
 func TestOpenCodeForkSSEReconnectDoesNotDuplicatePreforkHistory(t *testing.T) {
 	t.Parallel()
 	var includePostFork atomic.Bool
-	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/model/default":
-			_, _ = w.Write([]byte(`{"data":{"id":"model","providerID":"provider"}}`))
-		case "/api/model":
-			_, _ = w.Write([]byte(`{"data":` + openCodeCatalogModelsFixture + `}`))
-		case "/api/agent":
-			_, _ = w.Write([]byte(`{"data":` + openCodeCatalogAgentsFixture + `}`))
-		case "/api/session/ses_1":
-			_, _ = w.Write([]byte(`{"data":{"id":"ses_1","agent":"plan","model":{"providerID":"provider","id":"model"}}}`))
-		case "/api/session/ses_1/message":
-			msgs := `{"id":"msg_pre_u1","type":"user","content":[{"type":"text","text":"pre-fork question"}]},` +
-				`{"id":"msg_pre_a1","type":"assistant","content":[{"type":"tool","id":"call_pre","name":"read","state":{"status":"completed","input":{"path":"a.go"},"content":[{"type":"text","text":"ok"}]}},{"type":"text","text":"pre-fork answer"}],"tokens":{"input":100,"output":20,"reasoning":0,"cache":{"read":0,"write":0}},"model":{"providerID":"provider","id":"model"},"time":{"completed":1}},` +
-				`{"id":"msg_pre_idle1","type":"idle","outcome":"succeeded"}`
-			if includePostFork.Load() {
-				msgs += `,{"id":"msg_post_a1","type":"assistant","content":[{"type":"text","text":"post-fork answer"}],"time":{"completed":2}},` +
-					`{"id":"msg_post_idle1","type":"idle","outcome":"succeeded"}`
-			}
-			_, _ = w.Write([]byte(`{"data":[` + msgs + `],"cursor":{}}`))
-		case "/api/session/active":
-			_, _ = w.Write([]byte(`{"data":{}}`))
-		case "/api/session/ses_1/permission", "/api/session/ses_1/form", "/api/session/global/form":
-			_, _ = w.Write([]byte(`{"data":[]}`))
-		case openCodeGoalReadRoute:
-			// A fork starts without the goal of its source.
-			_, _ = w.Write([]byte(`{"output":null}`))
-		default:
-			t.Errorf("unexpected request: %s", r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
+	rpc := forkHistoryRPC(t, &includePostFork, false)
 	a, sink := assemblyAgent(t, rpc)
 	// Fork startup seeds baseline message IDs and syncs session metadata/usage without persisting pre-fork rows.
 	a.dispatch.Lock()
@@ -372,35 +342,7 @@ func TestOpenCodeForkSSEReconnectDoesNotDuplicatePreforkHistory(t *testing.T) {
 func TestOpenCodeForkWorkerRestartDoesNotDuplicatePreforkHistory(t *testing.T) {
 	t.Parallel()
 	var includePostFork atomic.Bool
-	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/model/default":
-			_, _ = w.Write([]byte(`{"data":{"id":"model","providerID":"provider"}}`))
-		case "/api/model":
-			_, _ = w.Write([]byte(`{"data":` + openCodeCatalogModelsFixture + `}`))
-		case "/api/agent":
-			_, _ = w.Write([]byte(`{"data":` + openCodeCatalogAgentsFixture + `}`))
-		case "/api/session/ses_1":
-			_, _ = w.Write([]byte(`{"data":{"id":"ses_1","agent":"plan","model":{"providerID":"provider","id":"model"}}}`))
-		case "/api/session/ses_1/message":
-			msgs := `{"id":"msg_pre_u1","type":"user","content":[{"type":"text","text":"pre-fork question"}]},` +
-				`{"id":"msg_pre_a1","type":"assistant","content":[{"type":"tool","id":"call_pre","name":"read","state":{"status":"completed","input":{"path":"a.go"},"content":[{"type":"text","text":"ok"}]}},{"type":"text","text":"pre-fork answer"}],"tokens":{"input":100,"output":20,"reasoning":0,"cache":{"read":0,"write":0}},"model":{"providerID":"provider","id":"model"},"time":{"completed":1}},` +
-				`{"id":"msg_pre_idle1","type":"idle","outcome":"succeeded"}`
-			if includePostFork.Load() {
-				msgs += `,{"id":"msg_fork_notice_ses_1","type":"synthetic","text":"<fork-notice>model instructions</fork-notice>"},{"id":"msg_env","type":"system","metadata":{"notice":"instructions"},"text":"model environment"}`
-				msgs += `,{"id":"msg_post_a1","type":"assistant","content":[{"type":"text","text":"post-fork answer"}],"time":{"completed":2}},` +
-					`{"id":"msg_post_idle1","type":"idle","outcome":"succeeded"}`
-			}
-			_, _ = w.Write([]byte(`{"data":[` + msgs + `],"cursor":{}}`))
-		case "/api/session/active":
-			_, _ = w.Write([]byte(`{"data":{}}`))
-		case "/api/session/ses_1/permission", "/api/session/ses_1/form", "/api/session/global/form":
-			_, _ = w.Write([]byte(`{"data":[]}`))
-		default:
-			t.Errorf("unexpected request: %s", r.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-		}
-	})
+	rpc := forkHistoryRPC(t, &includePostFork, true)
 	a1, sink := assemblyAgent(t, rpc)
 	a1.dispatch.Lock()
 	err := a1.restoreForkBaselineLocked(t.Context(), a1.root)
@@ -457,8 +399,7 @@ func TestOpenCodeReplacesExternalGrantsAndPreservesOtherRules(t *testing.T) {
 	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPatch, r.Method)
 		assert.Equal(t, "/api/session/ses_fork", r.URL.Path)
-		var body map[string]json.RawMessage
-		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		body := readDirectoryPatch(t, r)
 		assert.JSONEq(t, `{"foreign":true,"leapmux.additionalDirectories":["/new/*"]}`, string(body["metadata"]))
 		assert.JSONEq(t, `[{"action":"external_directory","resource":"/new/*","effect":"allow"},{"action":"external_directory","resource":"/secret/*","effect":"deny"},{"action":"edit","resource":"*","effect":"ask"}]`, string(body["permissions"]))
 		w.WriteHeader(http.StatusNoContent)
@@ -478,8 +419,7 @@ func TestOpenCodeClearsInheritedGrantsAndReportsRefusal(t *testing.T) {
 		patches.Add(1)
 		assert.Equal(t, http.MethodPatch, r.Method)
 		assert.Equal(t, "/api/session/ses_fork", r.URL.Path)
-		var body map[string]json.RawMessage
-		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		body := readDirectoryPatch(t, r)
 		assert.JSONEq(t, "[]", string(body["permissions"]))
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte(`{"message":"grant change refused"}`))
@@ -510,8 +450,7 @@ func TestOpenCodeReplacesOnlyItsOwnCopyOfASharedGrant(t *testing.T) {
 	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
 		writes.Add(1)
 		assert.Equal(t, http.MethodPatch, r.Method)
-		var body map[string]json.RawMessage
-		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		body := readDirectoryPatch(t, r)
 		assert.JSONEq(t, `[{"action":"external_directory","resource":"/shared/*","effect":"allow"}]`, string(body["permissions"]))
 		assert.JSONEq(t, `{}`, string(body["metadata"]))
 		w.WriteHeader(http.StatusNoContent)
@@ -528,4 +467,48 @@ func TestOpenCodeReplacesOnlyItsOwnCopyOfASharedGrant(t *testing.T) {
 	info.Permissions = append(info.Permissions, grant)
 	require.NoError(t, rpc.setDirectoryGrants(t.Context(), info, nil))
 	assert.Equal(t, int32(1), writes.Load())
+}
+
+func forkHistoryRPC(t *testing.T, includePostFork *atomic.Bool, withNotices bool) openCodeRPC {
+	t.Helper()
+	return openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/model/default":
+			_, _ = w.Write([]byte(`{"data":{"id":"model","providerID":"provider"}}`))
+		case "/api/model":
+			_, _ = w.Write([]byte(`{"data":` + openCodeCatalogModelsFixture + `}`))
+		case "/api/agent":
+			_, _ = w.Write([]byte(`{"data":` + openCodeCatalogAgentsFixture + `}`))
+		case "/api/session/ses_1":
+			_, _ = w.Write([]byte(`{"data":{"id":"ses_1","agent":"plan","model":{"providerID":"provider","id":"model"}}}`))
+		case "/api/session/ses_1/message":
+			msgs := `{"id":"msg_pre_u1","type":"user","content":[{"type":"text","text":"pre-fork question"}]},` +
+				`{"id":"msg_pre_a1","type":"assistant","content":[{"type":"tool","id":"call_pre","name":"read","state":{"status":"completed","input":{"path":"a.go"},"content":[{"type":"text","text":"ok"}]}},{"type":"text","text":"pre-fork answer"}],"tokens":{"input":100,"output":20,"reasoning":0,"cache":{"read":0,"write":0}},"model":{"providerID":"provider","id":"model"},"time":{"completed":1}},` +
+				`{"id":"msg_pre_idle1","type":"idle","outcome":"succeeded"}`
+			if includePostFork.Load() {
+				if withNotices {
+					msgs += `,{"id":"msg_fork_notice_ses_1","type":"synthetic","text":"<fork-notice>model instructions</fork-notice>"},{"id":"msg_env","type":"system","metadata":{"notice":"instructions"},"text":"model environment"}`
+				}
+				msgs += `,{"id":"msg_post_a1","type":"assistant","content":[{"type":"text","text":"post-fork answer"}],"time":{"completed":2}},` +
+					`{"id":"msg_post_idle1","type":"idle","outcome":"succeeded"}`
+			}
+			_, _ = w.Write([]byte(`{"data":[` + msgs + `],"cursor":{}}`))
+		case "/api/session/active":
+			_, _ = w.Write([]byte(`{"data":{}}`))
+		case "/api/session/ses_1/permission", "/api/session/ses_1/form", "/api/session/global/form":
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		case openCodeGoalReadRoute:
+			// A fork starts without the goal of its source.
+			_, _ = w.Write([]byte(`{"output":null}`))
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+}
+func readDirectoryPatch(t *testing.T, r *http.Request) map[string]json.RawMessage {
+	t.Helper()
+	var body map[string]json.RawMessage
+	assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+	return body
 }

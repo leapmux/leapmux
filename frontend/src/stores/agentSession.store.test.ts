@@ -235,6 +235,24 @@ describe('createAgentSessionStore', () => {
 })
 
 describe('agentSessionStore thinkingTokens', () => {
+  it('accepts a restarted Worker revision only after a new watch', () => {
+    createRoot((dispose) => {
+      const store = createAgentSessionStore()
+      store.beginReplay('a', 1n)
+      store.applyProgress('a', { revision: 500, liveAnswer: 'old' })
+      store.beginReplay('a', 1n)
+      expect(store.getProgress('a').liveAnswer).toBe('old')
+      store.forgetAgentWatch('a', 1n)
+      store.beginReplay('a', 2n)
+      store.applyProgress('a', { revision: 1, liveReasoning: 'new' })
+      store.forgetAgentWatch('a', 1n)
+      expect(store.getProgress('a')).toEqual({ revision: 1, liveReasoning: 'new' })
+      store.forgetAgentWatch('a', 2n)
+      expect(store.getProgress('a')).toEqual({ revision: 0 })
+      dispose()
+    })
+  })
+
   it('rejects a stale replay after a newer progress reset', () => {
     createRoot((dispose) => {
       const store = createAgentSessionStore()
@@ -258,13 +276,13 @@ describe('agentSessionStore thinkingTokens', () => {
     })
   })
 
-  it('drops only the estimate when clearThinkingTokens runs', () => {
+  it('drops only the estimate when clearModelProgress runs', () => {
     createRoot((dispose) => {
       const store = createAgentSessionStore()
       store.updateInfo('a-clear', { totalCostUsd: 0.5 })
       store.applyProgress('a-clear', { revision: 1, thinkingTokens: 230 })
 
-      store.clearThinkingTokens('a-clear')
+      store.clearModelProgress('a-clear')
 
       const info = store.getInfo('a-clear')
       expect(store.getProgress('a-clear').thinkingTokens).toBeUndefined()
@@ -293,12 +311,12 @@ describe('agentSessionStore thinkingTokens', () => {
     })
   })
 
-  it('makes clearThinkingTokens a no-op when no estimate is set', () => {
+  it('makes clearModelProgress a no-op when no estimate is set', () => {
     createRoot((dispose) => {
       const store = createAgentSessionStore()
       store.updateInfo('a-noop', { totalCostUsd: 0.5 })
 
-      expect(() => store.clearThinkingTokens('a-noop')).not.toThrow()
+      expect(() => store.clearModelProgress('a-noop')).not.toThrow()
       expect(store.getInfo('a-noop').totalCostUsd).toBe(0.5)
       dispose()
     })
@@ -312,7 +330,7 @@ describe('agentSessionStore thinkingTokens', () => {
         thinkingTokens: 0,
         output: { bytes: 8, minimum: false },
       })
-      store.clearThinkingTokens('zero-thinking')
+      store.clearModelProgress('zero-thinking')
       expect(store.getProgress('zero-thinking')).toEqual({
         revision: 1,
         output: { bytes: 8, minimum: false },
@@ -321,11 +339,11 @@ describe('agentSessionStore thinkingTokens', () => {
     })
   })
 
-  it('makes clearThinkingTokens a safe no-op on an untouched agent', () => {
+  it('makes clearModelProgress a safe no-op on an untouched agent', () => {
     createRoot((dispose) => {
       const store = createAgentSessionStore()
       // Every provider clears at turn end, including an agent with no loaded estimate.
-      expect(() => store.clearThinkingTokens('a-untouched')).not.toThrow()
+      expect(() => store.clearModelProgress('a-untouched')).not.toThrow()
       expect(store.getInfo('a-untouched')).toEqual({})
       dispose()
     })
@@ -336,7 +354,7 @@ describe('agentSessionStore thinkingTokens', () => {
       const store = createAgentSessionStore()
       store.updateInfo('a-persist', { totalCostUsd: 0.5 })
       store.applyProgress('a-persist', { revision: 1, thinkingTokens: 230 })
-      store.clearThinkingTokens('a-persist')
+      store.clearModelProgress('a-persist')
       dispose()
     })
 

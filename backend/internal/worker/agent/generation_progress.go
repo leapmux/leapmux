@@ -398,10 +398,7 @@ type modelProgressResetTranscript struct {
 }
 
 func (s modelProgressResetTranscript) PersistMessage(source leapmuxv1.MessageSource, content MessageContent, span SpanInfo) error {
-	if content.WriteReceipt == nil {
-		content.WriteReceipt = NewTranscriptWriteReceipt()
-	}
-	content = s.CaptureMessage(content, span)
+	content = s.captureWrite(content, span)
 	err := s.TranscriptServices.PersistMessage(source, content, span)
 	if err == nil && source == leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT && span.ParentSpanID == "" {
 		s.resetModelProgress(content)
@@ -410,10 +407,7 @@ func (s modelProgressResetTranscript) PersistMessage(source leapmuxv1.MessageSou
 }
 
 func (s modelProgressResetTranscript) PersistNotification(source leapmuxv1.MessageSource, content MessageContent) (bool, error) {
-	if content.WriteReceipt == nil {
-		content.WriteReceipt = NewTranscriptWriteReceipt()
-	}
-	content = s.CaptureMessage(content, SpanInfo{})
+	content = s.captureWrite(content, SpanInfo{})
 	broadcast, err := s.TranscriptServices.PersistNotification(source, content)
 	if err == nil && broadcast && source == leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT {
 		s.resetModelProgress(content)
@@ -422,10 +416,7 @@ func (s modelProgressResetTranscript) PersistNotification(source leapmuxv1.Messa
 }
 
 func (s modelProgressResetTranscript) PersistTurnEnd(content MessageContent, span SpanInfo) error {
-	if content.WriteReceipt == nil {
-		content.WriteReceipt = NewTranscriptWriteReceipt()
-	}
-	content = s.CaptureMessage(content, span)
+	content = s.captureWrite(content, span)
 	err := s.TranscriptServices.PersistTurnEnd(content, span)
 	if err == nil {
 		s.resetModelProgress(content)
@@ -434,10 +425,7 @@ func (s modelProgressResetTranscript) PersistTurnEnd(content MessageContent, spa
 }
 
 func (s modelProgressResetTranscript) PersistTurnEndUnpublished(content MessageContent, span SpanInfo) error {
-	if content.WriteReceipt == nil {
-		content.WriteReceipt = NewTranscriptWriteReceipt()
-	}
-	content = s.CaptureMessage(content, span)
+	content = s.captureWrite(content, span)
 	err := s.TranscriptServices.PersistTurnEndUnpublished(content, span)
 	if err == nil {
 		s.resetModelProgress(content)
@@ -553,4 +541,12 @@ func NewModelProgressResetSink(inner ProviderServices) ProviderServices {
 		BackgroundTaskServices: inner,
 	}
 	return NewOrderedProviderServices(queue, decorated)
+}
+
+func (s modelProgressResetTranscript) captureWrite(content MessageContent, span SpanInfo) MessageContent {
+	if content.WriteReceipt == nil {
+		content.WriteReceipt = NewTranscriptWriteReceipt()
+	}
+	content = s.CaptureMessage(content, span)
+	return content
 }

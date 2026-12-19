@@ -12,7 +12,7 @@ import { readNativeSidebarSnapshot } from '../helpers/nativeSidebarSnapshot'
 import { retryUntilPass } from '../helpers/retryUntilPass'
 import { HELD_CHILD_TASK, openHeldChildTab } from '../helpers/subagentRegistry'
 import { tabById, visibleOnly } from '../helpers/ui'
-import { claudeChildCompletionRule, claudeChildReportRule, registerClaudeChildReportRules } from './childReportRule'
+import { registerClaudeChildReportRules } from './childReportRule'
 import { nativeContext } from './scenarios'
 
 /** Check the actual forwarded child answer and every stored byte after reload. */
@@ -105,13 +105,7 @@ claudeTest('persists the child report before the parent model answers its notifi
   })
   await withCleanup(async () => {
     const options = { spawnCallId: 'spawn-held-child', report, reply: 'Report received.' }
-    const body = (await modelScript.requestAt(1)).body
-    const completion = claudeChildCompletionRule(body, options)
-    const handback = claudeChildReportRule(body, options)
-    await modelScript.rule({
-      ...handback,
-      respond: { text: options.reply, gate },
-    }, completion)
+    await registerClaudeChildReportRules(modelScript, options, gate)
     await tabById(page, child.parentId).click()
     await child.release()
     await modelScript.waitForGate(gate)

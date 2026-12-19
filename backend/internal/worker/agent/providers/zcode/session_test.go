@@ -76,7 +76,7 @@ func TestZCodeClearContextClosesBackgroundSubagentsAndShells(t *testing.T) {
 
 func TestZCodeForkUsesTheLatestMessageAndClosesOnlyTheFork(t *testing.T) {
 	t.Parallel()
-	require.True(t, Registration().Plugin.SupportsFork())
+	require.True(t, Registration().Fork.StoredSource)
 	for _, tc := range []struct {
 		name, reply string
 		ok          bool
@@ -175,4 +175,19 @@ func TestZCodeForkReleasesAnInactiveSource(t *testing.T) {
 			assert.Equal(t, append(want, "session/close source"), calls)
 		})
 	}
+}
+
+func TestZCodeRejectsMismatchedSessionBeforeAdoption(t *testing.T) {
+	t.Parallel()
+	stdin := &zcodeRecordedStdin{}
+	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(&agenttest.ControlSink{}), stdin)
+	a.Mu.Lock()
+	prior := a.sessionID
+	a.Mu.Unlock()
+	answerZCodeRequest(t, a, stdin, MethodSessionResume, `{"session":{"sessionId":"other"},"runtime":{"eventSeq":42},"projection":{"contextWindow":200000}}`)
+	err := a.openSession("requested", zcodeTestRPCTimeout)
+	assert.Error(t, err)
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	assert.Equal(t, prior, a.sessionID)
 }

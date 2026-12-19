@@ -1389,11 +1389,7 @@ type agentOutputSink struct {
 // --- Provider-service facets ---
 
 func (s *agentOutputSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
-	if content.WriteReceipt == nil {
-		content.WriteReceipt = agent.NewTranscriptWriteReceipt()
-	}
-	content = s.CaptureMessage(content, span)
-	owner, err := s.capturedOwner(content)
+	content, owner, err := s.captureWrite(content, span)
 	if err != nil {
 		return err
 	}
@@ -1446,11 +1442,7 @@ func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agen
 	if !publish {
 		return s.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span)
 	}
-	if content.WriteReceipt == nil {
-		content.WriteReceipt = agent.NewTranscriptWriteReceipt()
-	}
-	content = s.CaptureMessage(content, span)
-	owner, err := s.capturedOwner(content)
+	content, owner, err := s.captureWrite(content, span)
 	if err != nil {
 		return err
 	}
@@ -3448,4 +3440,13 @@ func (sink *agentOutputSink) ReserveTranscriptOutput(queue *agent.OutputQueue, w
 
 func (sink *agentOutputSink) ValidateTranscriptOutput(ticket *agent.OutputTicket) error {
 	return agent.ValidateTranscriptOutputTicket(ticket)
+}
+
+func (s *agentOutputSink) captureWrite(content agent.MessageContent, span agent.SpanInfo) (agent.MessageContent, *transcriptOwner, error) {
+	if content.WriteReceipt == nil {
+		content.WriteReceipt = agent.NewTranscriptWriteReceipt()
+	}
+	content = s.CaptureMessage(content, span)
+	owner, err := s.capturedOwner(content)
+	return content, owner, err
 }

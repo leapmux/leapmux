@@ -187,27 +187,17 @@ func (a *Agent) applyPlannerResponse(state *cascadeState, index int, step antigr
 		state.heldErrorStep = nil
 	}
 	a.Mu.Unlock()
-	if thinking != previousThinking {
-		thoughtScope := scope + ":thinking"
-		if !strings.HasPrefix(thinking, previousThinking) {
-			state.sink.ReportProgress(agent.ResetModelScopeProgress(thoughtScope))
-			previousThinking = ""
-		}
-		if delta := thinking[len(previousThinking):]; delta != "" {
-			state.sink.ReportProgress(agent.VisibleModelProgress(thoughtScope, delta, agent.AssembledMessageKindReasoning))
-		}
-	}
-	if text != previous {
-		delta := text
-		if strings.HasPrefix(text, previous) {
-			delta = text[len(previous):]
-		} else {
-			state.sink.ReportProgress(agent.ResetModelScopeProgress(scope))
+	publish := func(key, previous, current string, kind agent.AssembledMessageKind) {
+		delta, extends := strings.CutPrefix(current, previous)
+		if !extends {
+			state.sink.ReportProgress(agent.ResetModelScopeProgress(key))
 		}
 		if delta != "" {
-			state.sink.ReportProgress(agent.VisibleModelProgress(scope, delta, agent.AssembledMessageKindText))
+			state.sink.ReportProgress(agent.VisibleModelProgress(key, delta, kind))
 		}
 	}
+	publish(scope+":thinking", previousThinking, thinking, agent.AssembledMessageKindReasoning)
+	publish(scope, previous, text, agent.AssembledMessageKindText)
 	if resolveRetry {
 		persistCascadeNotification(state, map[string]string{contracts.NotificationFieldType: contracts.NotificationTypeApiRetryResolved})
 	}
@@ -412,6 +402,7 @@ func (a *Agent) consumeStep(state *cascadeState, index int) {
 		record.consumed = true
 		record.raw = nil
 		record.text = ""
+		record.thinking = ""
 	}
 	control := state.controls[index]
 	delete(state.controls, index)
@@ -680,12 +671,8 @@ func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.Messag
 	}
 	backgroundOpen := len(state.background) > 0
 	a.Mu.Unlock()
-	if includeToolSteps {
-		if !backgroundOpen || teardown {
-			providerkit.ResetSpansAndProgress(state.sink)
-		} else {
-			state.sink.ReportProgress(agent.ResetModelProgress())
-		}
+	if includeToolSteps && (!backgroundOpen || teardown) {
+		providerkit.ResetSpansAndProgress(state.sink)
 	} else {
 		state.sink.ReportProgress(agent.ResetModelProgress())
 	}

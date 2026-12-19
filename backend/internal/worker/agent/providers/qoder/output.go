@@ -162,11 +162,7 @@ func (a *Agent) handleRootStreamEvent(raw []byte) {
 	a.mu.Unlock()
 	if text != "" {
 		a.notificationState("").retry.Resolve(a.sink)
-		preview := agent.AssembledMessageKindText
-		if kind == "thinking" {
-			preview = agent.AssembledMessageKindReasoning
-		}
-		a.sink.ReportProgress(agent.VisibleModelProgress(qoderProgressScope(kind, event.Index), text, preview))
+		a.sink.ReportProgress(qoderPreview(kind, event.Index, text))
 	}
 }
 

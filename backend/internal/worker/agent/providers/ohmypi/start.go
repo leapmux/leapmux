@@ -206,6 +206,13 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 
 	a.sessionMu.Lock()
 	err = a.handshake(opts.EffectiveStartupTimeout())
+	// The host reports ready before session_start and treats extension
+	// failures as notices. get_state runs after the startup hooks finish.
+	if err == nil && (len(opts.AdditionalDirs) > 0 || len(resume) > 0) {
+		if _, receiptErr := os.Stat(filepath.Join(directory.Path(), "grants.ready")); receiptErr != nil {
+			err = fmt.Errorf("the Oh My Pi host did not confirm directory grants: %w", receiptErr)
+		}
+	}
 	if err == nil {
 		if value := opts.Options[OptionFastMode]; value != "" {
 			a.Mu.Lock()

@@ -642,7 +642,7 @@ func TestGrokTurnEndClearsTheChecksOnlyWhenStopped(t *testing.T) {
 			a.HandleOutput(notification(t, grokTestSession, map[string]any{
 				"sessionUpdate": "pending_interaction", "tool_call_id": "call_2", "kind": "permission",
 			}))
-			a.HooksForTest().PromptEnded(tc.err, tc.stopped)
+			a.HooksForTest().PromptEnded(acp.PromptOutcome{Err: tc.err, Stopped: tc.stopped})
 			running, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyRunningTool)
 			require.True(t, ok)
 			fields, ok := running.(map[string]interface{})

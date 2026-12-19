@@ -48,12 +48,16 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	swarm := a.swarm
 	_, swarmErr := a.swarmCommandLocked()
 	transient := a.slashDiscoveryFailed
+	probing := a.root == nil
 	autoSettingsPath := a.autoSettingsPath
 	a.Mu.Unlock()
 	_, autoErr := readAutoPermissionSettings(autoSettingsPath)
 	groups := providerkit.ModelAndEffortGroups(catalog.models, model, effort, agent.EffortGroupLabel, nil)
 	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, catalog.observedEffort(model, effort))
 	groups = append(groups, antigravityModeGroup(mode, autoErr == nil))
+	if probing {
+		return append(groups, swarmGroup(false))
+	}
 	if swarmErr != nil && !swarm && !transient {
 		return groups
 	}
@@ -176,15 +180,15 @@ func validAntigravityMode(mode string) bool {
 	return false
 }
 
-func (a *Agent) cascadeConfigLocked(auto *autoPermissionSettings) (map[string]any, error) {
+func (a *Agent) cascadeConfigLocked(auto *autoPermissionSettings) (map[string]any, string, error) {
 	variant, _, err := a.catalog.resolveModel(a.model, a.effort)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if a.mode == contracts.AntigravityModeAuto && auto == nil {
-		return nil, errors.New("the Antigravity Auto permission settings are unavailable")
+		return nil, "", errors.New("the Antigravity Auto permission settings are unavailable")
 	}
-	return cascadeConfigForToken(variant.token, a.workspaces, auto), nil
+	return cascadeConfigForToken(variant.token, a.workspaces, auto), variant.modelID, nil
 }
 
 func cascadeConfigForToken(token string, workspaces []string, auto *autoPermissionSettings) map[string]any {
@@ -242,9 +246,10 @@ func cascadeConfigForToken(token string, workspaces []string, auto *autoPermissi
 // name, its type, and the whole info object that the language server returned
 // for it.
 type listedSlashCommand struct {
-	Name string
-	Type string
-	Info json.RawMessage
+	DefinitionPath string
+	Name           string
+	Type           string
+	Info           json.RawMessage
 }
 
 // listedSlashCommandLocked returns the info object of the first listed command
@@ -268,10 +273,7 @@ func (a *Agent) swarmCommandLocked() (json.RawMessage, error) {
 		if command.Name != "swarm" || command.Type != "SLASH_COMMAND_TYPE_SKILL" {
 			continue
 		}
-		var skill struct {
-			Path string `json:"definitionPath"`
-		}
-		if json.Unmarshal(command.Info, &skill) == nil && a.swarmPath != "" && filepath.IsAbs(skill.Path) && filepath.Clean(skill.Path) == a.swarmPath {
+		if a.swarmPath != "" && filepath.IsAbs(command.DefinitionPath) && filepath.Clean(command.DefinitionPath) == a.swarmPath {
 			return command.Info, nil
 		}
 	}
@@ -314,10 +316,16 @@ func (a *Agent) loadSlashCommands(ctx context.Context) {
 		return
 	}
 	id := a.root.id
-	config, err := a.cascadeConfigLocked(auto)
+	retryPath := a.slashDiscoveryFailed && a.swarmPath == ""
+	config, _, err := a.cascadeConfigLocked(auto)
 	a.Mu.Unlock()
 	if policyErr != nil {
 		err = policyErr
+	}
+	var path string
+	var pathErr error
+	if retryPath && err == nil {
+		path, _, pathErr = a.serverSettings(ctx)
 	}
 	var commands []listedSlashCommand
 	if err == nil {
@@ -331,11 +339,20 @@ func (a *Agent) loadSlashCommands(ctx context.Context) {
 		slog.Warn("antigravity list the slash commands", "agent_id", a.AgentID(), "cascade_id", id, "error", err)
 	}
 	a.Mu.Lock()
-	defer a.Mu.Unlock()
+	changed := false
 	if a.root != nil && a.root.id == id && !a.StoppedLocked() {
-		a.slashDiscoveryFailed = err != nil
+		failed := err != nil || pathErr != nil
+		changed = a.slashDiscoveryFailed != failed
+		if path != "" {
+			a.swarmPath = nativeSwarmPath(path)
+		}
+		a.slashDiscoveryFailed = failed
 		if err == nil {
 			a.slashCommands = commands
 		}
+	}
+	a.Mu.Unlock()
+	if changed {
+		a.sink.PersistSettingsRefresh(nil)
 	}
 }

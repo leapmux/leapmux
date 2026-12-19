@@ -223,9 +223,9 @@ func TestMuseResumeUsesTheExactNativeSessionAndRejectsInvalidHandlesBeforeWritin
 		assert.NotEmpty(t, params["commandId"])
 		return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"` + id + `","modelId":null,"activeTurnId":null},"viewCursor":"native-cursor","history":{"mode":"inline","items":[],"snapshot":null}}`)}
 	}})
-	require.Error(t, a.openSession("../invalid", sessionStart{}, time.Second))
+	require.Error(t, a.openSession(agent.ResumeSession("../invalid"), sessionStart{}, time.Second))
 	assert.Zero(t, calls)
-	require.NoError(t, a.openSession(id, sessionStart{}, time.Second))
+	require.NoError(t, a.openSession(agent.ResumeSession(id), sessionStart{}, time.Second))
 	assert.Equal(t, 1, calls)
 	assert.Equal(t, id, a.sessionID)
 }
@@ -334,7 +334,7 @@ func TestMuseResumeRestoresChildRoutesWithoutReplayingParentConversation(t *test
 					return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 				}
 			}})
-			require.NoError(t, a.openSession("session", sessionStart{}, time.Second))
+			require.NoError(t, a.openSession(agent.ResumeSession("session"), sessionStart{}, time.Second))
 			child := a.sessions["native-child"]
 			require.NotNil(t, child, "the actual native child route must survive owner-process replacement")
 			assert.Equal(t, "session", child.parentSessionID)
@@ -357,7 +357,7 @@ func TestMuseResumeRejectsAForeignNativeSessionBeforeChangingState(t *testing.T)
 		require.Equal(t, methodSessionResume, method)
 		return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"foreign"},"viewCursor":"head","history":{"mode":"inline","items":[],"snapshot":null}}`)}
 	}})
-	require.Error(t, a.openSession("session", sessionStart{}, time.Second))
+	require.Error(t, a.openSession(agent.ResumeSession("session"), sessionStart{}, time.Second))
 	assert.Equal(t, "session", a.sessionID)
 	assert.NotContains(t, a.sessions, "foreign")
 }
@@ -371,7 +371,7 @@ func TestMuseResumeKeepsNewerLiveChildMetadata(t *testing.T) {
 		require.Equal(t, methodSessionResume, method)
 		return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"session"},"viewCursor":"head","history":{"mode":"inline","snapshot":null,"items":[{"itemId":"spawn","kind":"subagent","revision":4,"status":"completed","subagentId":"sub","childSessionId":"native-child","objective":"An older stored assignment"}]}}`)}
 	}})
-	require.NoError(t, a.openSession("session", sessionStart{}, time.Second))
+	require.NoError(t, a.openSession(agent.ResumeSession("session"), sessionStart{}, time.Second))
 	assert.Equal(t, int64(5), a.sessions["session"].items["spawn"].params.Item.Revision)
 	row, ok := sink.BackgroundTask(museChildRowKey("session", "sub"))
 	require.True(t, ok)
@@ -388,7 +388,7 @@ func TestMuseResumeReportsAnUnavailableChildHistoryPage(t *testing.T) {
 		require.Equal(t, methodViewPage, method)
 		return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32000,"message":"the native child history is unavailable"}`)}
 	}})
-	require.ErrorContains(t, a.openSession("session", sessionStart{}, time.Second), "the native child history is unavailable")
+	require.ErrorContains(t, a.openSession(agent.ResumeSession("session"), sessionStart{}, time.Second), "the native child history is unavailable")
 	assert.Len(t, a.sessions, 1)
 }
 
@@ -410,7 +410,7 @@ func TestMuseResumeReportsAChildCreationFailure(t *testing.T) {
 		require.Equal(t, methodSessionResume, method)
 		return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"session"},"viewCursor":"head","history":{"mode":"inline","snapshot":null,"items":[{"itemId":"spawn","kind":"subagent","revision":1,"status":"completed","subagentId":"sub","childSessionId":"native-child","objective":"A child"}]}}`)}
 	}})
-	require.ErrorIs(t, a.openSession("session", sessionStart{}, time.Second), failure)
+	require.ErrorIs(t, a.openSession(agent.ResumeSession("session"), sessionStart{}, time.Second), failure)
 	assert.NotContains(t, a.sessions, "native-child")
 }
 
@@ -465,7 +465,7 @@ func TestMuseResumeKeepsAQueuedPromptAndReportsAHardPromptFailure(t *testing.T) 
 				require.Equal(t, methodSessionResume, method)
 				return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"session"},"viewCursor":"head","history":{"mode":"inline","snapshot":null,"items":[{"itemId":"spawn","kind":"subagent","revision":1,"status":"completed","subagentId":"sub","childSessionId":"native-child","objective":"A retained child assignment"}]}}`)}
 			}})
-			err := a.openSession("session", sessionStart{}, time.Second)
+			err := a.openSession(agent.ResumeSession("session"), sessionStart{}, time.Second)
 			if retained {
 				require.NoError(t, err)
 			} else {
@@ -634,9 +634,47 @@ func TestMuseForkRejectsTheSourceBeforeReplacingTheActiveSession(t *testing.T) {
 		}
 		return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"source"}}`)}
 	}})
-	err := a.openSession("", sessionStart{forkSource: "source", model: "new-model"}, a.APITimeout())
+	err := a.openSession(agent.ForkSession("source", ""), sessionStart{model: "new-model"}, a.APITimeout())
 	require.ErrorContains(t, err, "invalid session")
 	assert.Equal(t, "session", a.sessionID)
 	assert.Same(t, original, a.sessions["session"])
 	assert.NotContains(t, a.sessions, "source")
+}
+
+func TestMuseForkConfirmsOverridesBeforeAcceptingInput(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"promptUnmatched", "allowAll"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			a, _ := testAgent(t)
+			a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
+				var params map[string]any
+				assert.NoError(t, json.Unmarshal(raw, &params))
+				result := map[string]any{"commandId": params["commandId"], "status": "accepted"}
+				switch method {
+				case methodSessionFork:
+					result["session"] = map[string]any{"sessionId": "fork", "modelId": "original", "approvalMode": map[string]string{"mode": "allowAll"}}
+				case methodSetApprovalMode:
+					assert.Equal(t, "fork", params["sessionId"])
+					assert.Equal(t, "promptUnmatched", params["mode"])
+					result["effectiveMode"] = map[string]string{"mode": mode}
+				case methodSetModel:
+					assert.Equal(t, "fork", params["sessionId"])
+					assert.Equal(t, map[string]any{"modelId": "selected"}, params["model"])
+				case methodSessionRead:
+					result["session"] = map[string]any{"sessionId": "fork", "modelId": "selected", "approvalMode": map[string]string{"mode": "allowAll"}}
+				}
+				return agenttest.RPCReply{Result: museJSON(t, result)}
+			}})
+			err := a.openSession(agent.ForkSession("source", ""), sessionStart{model: "selected", approvalMode: "promptUnmatched"}, a.APITimeout())
+			if mode == "allowAll" {
+				require.ErrorContains(t, err, "permissionMode")
+				return
+			}
+			require.NoError(t, err)
+			got := a.SettingsSnapshot().SurfacedOptions
+			assert.Equal(t, "selected", got[agent.OptionIDModel])
+			assert.Equal(t, mode, got[agent.OptionIDPermissionMode])
+		})
+	}
 }

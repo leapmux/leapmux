@@ -40,6 +40,7 @@ func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.Availab
 	}()
 	a.Mu.Lock()
 	a.autoSettingsPath = capability.path
+	a.swarmPath = capability.swarmPath
 	a.Mu.Unlock()
 	return a.OptionGroups(), nil
 }
@@ -69,6 +70,8 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	a.Mu.Lock()
 	a.autoSettingsPath = capability.path
+	a.swarmPath = capability.swarmPath
+	a.slashDiscoveryFailed = a.swarmPath == ""
 	a.swarm = swarm == "true"
 	if mode != "" {
 		a.mode = mode
@@ -220,8 +223,9 @@ func connectAntigravity(ctx context.Context, opts agent.Options, sink agent.Prov
 // autoCapability is the result of the Auto permission probe: the path of the
 // Antigravity settings, or why Auto is unavailable.
 type autoCapability struct {
-	path string
-	err  error
+	swarmPath string
+	path      string
+	err       error
 }
 
 // probeAutoAndLoadCatalog runs the Auto permission probe, then reads the model
@@ -232,8 +236,8 @@ type autoCapability struct {
 // instead. A probe that finds no sandbox opens no session, and the catalog then
 // reports the initial override.
 func (a *Agent) probeAutoAndLoadCatalog(ctx context.Context) (autoCapability, error) {
-	path, err := a.discoverAutoSettingsPath(ctx)
-	return autoCapability{path: path, err: err}, a.loadCatalog()
+	caps := a.discoverCapabilities(ctx)
+	return caps, a.loadCatalog()
 }
 
 func (a *Agent) seedStepCount(ctx context.Context, root *cascadeState) error {

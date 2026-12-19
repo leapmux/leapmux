@@ -169,5 +169,3 @@ func (antigravityProvider) Classify(raw json.RawMessage) agent.NotificationClass
 	}
 	return agent.NotificationClassification{}
 }
-
-func (antigravityProvider) SupportsFork() bool { return true }

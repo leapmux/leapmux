@@ -1,4 +1,5 @@
 import type { AutoReviewEntry, AutoReviewOutcome, CommandOutputNotificationEntry, CompactionDetails, NotificationEntry, SettingChange } from './model/notification'
+import type { ProviderTranscriptCapability } from './providers/capabilities'
 import type { GoalTransitionToken } from '~/generated/contracts/worker-vocab'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ParsedMessageContent } from '~/lib/messageParser'
@@ -94,8 +95,9 @@ export function notificationEntriesForReader(
   message: Record<string, unknown>,
   agentProvider: AgentProvider | undefined,
   providerReader?: (message: Record<string, unknown>) => NotificationEntry[],
+  formatError: ProviderTranscriptCapability['formatAgentError'] | null = pluginFor(agentProvider)?.transcript.formatAgentError,
 ): NotificationEntry[] {
-  return leapmuxNotificationEntry(message, agentProvider) ?? providerReader?.(message) ?? []
+  return leapmuxNotificationEntry(message, agentProvider, formatError) ?? providerReader?.(message) ?? []
 }
 
 /**
@@ -106,6 +108,7 @@ export function notificationEntriesForReader(
 export function leapmuxNotificationEntry(
   m: Record<string, unknown>,
   agentProvider: AgentProvider | undefined,
+  formatError: ProviderTranscriptCapability['formatAgentError'] | null = pluginFor(agentProvider)?.transcript.formatAgentError,
 ): NotificationEntry[] | null {
   switch (m.type) {
     case NOTIFICATION_TYPE.ApiRetryResolved:
@@ -160,7 +163,7 @@ export function leapmuxNotificationEntry(
     case NOTIFICATION_TYPE.AgentError: {
       const error = pickString(m, NOTIFICATION_FIELD.Error, UNKNOWN_ERROR_LABEL)
       return [
-        { kind: 'text', text: pluginFor(agentProvider)?.transcript.formatAgentError?.(error) ?? error },
+        { kind: 'text', text: formatError?.(error, m[NOTIFICATION_FIELD.RPCError]) ?? error },
       ]
     }
     case NOTIFICATION_TYPE.Interrupted:

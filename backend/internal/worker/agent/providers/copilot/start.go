@@ -207,7 +207,7 @@ func (c *copilotConnection) openingSessionID(opts agent.Options) (string, error)
 	var fork struct {
 		ID string `json:"sessionId"`
 	}
-	if json.Unmarshal(raw, &fork) != nil || fork.ID == "" || fork.ID == source {
+	if json.Unmarshal(raw, &fork) != nil || !agent.ValidForkID(source, fork.ID) {
 		return "", fmt.Errorf("the Copilot fork returned an invalid session ID")
 	}
 	return fork.ID, nil

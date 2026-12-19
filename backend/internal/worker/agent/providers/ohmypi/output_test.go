@@ -1074,3 +1074,12 @@ func TestRetryExhaustedQuotaAtReportedReset(t *testing.T) {
 	require.Equal(t, 1, r.sink.AutoScheduleCount())
 	assert.WithinDuration(t, r.agent.Clock().Now().Add(time.Hour), r.sink.LastAutoSchedule().ResetAt, time.Second)
 }
+
+func TestOMPUsageRecoveryRequiresAssistantSuccess(t *testing.T) {
+	t.Parallel()
+	for _, messages := range []string{`[]`, `[{"role":"assistant","stopReason":42}]`, `[{"role":"assistant","stopReason":"stop"}]`} {
+		r := newRig(t)
+		r.emit(`{"type":"agent_start"}`, `{"type":"agent_end","isTerminal":true,"messages":`+messages+`}`)
+		assert.Equal(t, strings.Contains(messages, `"stop"`), r.sink.UsageCancellationMatches(nil, time.Time{}))
+	}
+}

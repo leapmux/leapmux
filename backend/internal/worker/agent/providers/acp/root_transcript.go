@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -475,8 +474,8 @@ func (b *Base) resetCompletedRootSpans(sessionID string, resetProgress bool) {
 	}
 }
 
-func (b *Base) persistRootFailure(writer agent.TranscriptServices, err error) {
-	raw, encodeErr := json.Marshal(map[string]any{contracts.NotificationFieldType: contracts.NotificationTypeAgentError, contracts.NotificationFieldError: fmt.Sprintf("prompt failed: %v", err)})
+func (b *Base) persistRootFailure(writer agent.TranscriptServices, note map[string]any) {
+	raw, encodeErr := json.Marshal(note)
 	if encodeErr != nil {
 		slog.Error("encode ACP prompt failure", "error", encodeErr)
 		return

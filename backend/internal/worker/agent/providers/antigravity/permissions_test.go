@@ -32,7 +32,7 @@ func TestAntigravityDiscoversAutoForAnEligibleAccountAndSandbox(t *testing.T) {
 		wantSentinel  error
 		methods       []string
 	}{
-		{name: "server configuration fails", configFails: true, wantError: "check terminal sandbox availability"},
+		{name: "server configuration fails", configFails: true, wantError: "read the Antigravity server configuration"},
 		{name: "sandbox unavailable", appDataDir: "antigravity-cli", wantError: "no terminal sandbox", wantSentinel: agent.ErrPermissionPresetUnavailable},
 		{name: "empty settings directory", sandbox: true, appDataDir: "", wantError: "did not report its settings directory", wantSentinel: agent.ErrPermissionPresetUnavailable},
 		{name: "whitespace settings directory", sandbox: true, appDataDir: " ", wantError: "did not report its settings directory", wantSentinel: agent.ErrPermissionPresetUnavailable},
@@ -116,7 +116,8 @@ func TestAntigravityDiscoversAutoForAnEligibleAccountAndSandbox(t *testing.T) {
 				}
 				return len(data), nil
 			})))
-			path, err := a.discoverAutoSettingsPath(t.Context())
+			caps := a.discoverCapabilities(t.Context())
+			path, err := caps.path, caps.err
 			if tc.wantError == "" {
 				require.NoError(t, err)
 				assert.Equal(t, wantPath, path)
@@ -193,7 +194,7 @@ func TestAntigravitySmartPresetUsesAutoOnlyAfterLiveConfirmation(t *testing.T) {
 	assert.Equal(t, contracts.AntigravityModeAuto, result.ConfirmedOptions()[agent.OptionIDPermissionMode])
 	auto, err := readAutoPermissionSettings(settingsPath)
 	require.NoError(t, err)
-	config, err := a.cascadeConfigLocked(auto)
+	config, _, err := a.cascadeConfigLocked(auto)
 	require.NoError(t, err)
 	toolConfig := config["plannerConfig"].(map[string]any)["toolConfig"].(map[string]any)
 	assert.Equal(t, map[string]any{
@@ -211,7 +212,7 @@ func TestAntigravitySmartPresetUsesAutoOnlyAfterLiveConfirmation(t *testing.T) {
 
 	for _, mode := range []string{contracts.AntigravityModeAcceptEdits, contracts.AntigravityModePlan, contracts.AntigravityModeBypass, contracts.AntigravityModeDefault} {
 		assert.Equal(t, mode, a.UpdateSettings(optionmap.Map{agent.OptionIDPermissionMode: mode}).ConfirmedOptions()[agent.OptionIDPermissionMode])
-		config, err := a.cascadeConfigLocked(nil)
+		config, _, err := a.cascadeConfigLocked(nil)
 		require.NoError(t, err)
 		assert.Equal(t, cascadeConfigForToken("MODEL_TEST", a.workspaces, nil), config)
 	}

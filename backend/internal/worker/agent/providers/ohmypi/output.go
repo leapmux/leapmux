@@ -238,29 +238,31 @@ type contentBlock struct {
 // Other scheduled work can start much later, so its run starts a separate turn.
 // The native rule is in session/agent-session.ts, #flushPendingAgentEnd.
 type agentEndEnvelope struct {
-	Messages []struct {
-		Role         string `json:"role"`
-		StopReason   string `json:"stopReason"`
-		ErrorMessage string `json:"errorMessage"`
-		ErrorStatus  int    `json:"errorStatus"`
-	} `json:"messages"`
-	IsTerminal *bool `json:"isTerminal"`
-	Yielded    *bool `json:"yielded"`
-	Awaiting   bool  `json:"awaiting"`
+	Messages   []runMessage `json:"messages"`
+	IsTerminal *bool        `json:"isTerminal"`
+	Yielded    *bool        `json:"yielded"`
+	Awaiting   bool         `json:"awaiting"`
 }
 
-// completion reads how the run ended from its last assistant message: an error
-// stop reads as an error, and every other ending that left output unfinished
-// reads as an interruption.
+type runMessage struct {
+	Role         string `json:"role"`
+	StopReason   string `json:"stopReason"`
+	ErrorMessage string `json:"errorMessage"`
+	ErrorStatus  int    `json:"errorStatus"`
+}
+
+func (env agentEndEnvelope) lastAssistant() *runMessage {
+	for i, message := range slices.Backward(env.Messages) {
+		if message.Role == contracts.OhMyPiRoleAssistant {
+			return &env.Messages[i]
+		}
+	}
+	return nil
+}
+
 func (env agentEndEnvelope) completion() agent.MessageCompletion {
-	for i := len(env.Messages) - 1; i >= 0; i-- {
-		if env.Messages[i].Role != contracts.OhMyPiRoleAssistant {
-			continue
-		}
-		if env.Messages[i].StopReason == contracts.OhMyPiStopReasonError {
-			return agent.MessageCompletionError
-		}
-		break
+	if message := env.lastAssistant(); message != nil && message.StopReason == contracts.OhMyPiStopReasonError {
+		return agent.MessageCompletionError
 	}
 	return agent.MessageCompletionInterrupted
 }
@@ -276,13 +278,8 @@ func (env agentEndEnvelope) turnEndCompletion(interruptRequested bool) agent.Mes
 }
 
 func (env agentEndEnvelope) statesAborted() bool {
-	for i := len(env.Messages) - 1; i >= 0; i-- {
-		if env.Messages[i].Role != contracts.OhMyPiRoleAssistant {
-			continue
-		}
-		return env.Messages[i].StopReason == contracts.OhMyPiStopReasonAborted
-	}
-	return false
+	message := env.lastAssistant()
+	return message != nil && message.StopReason == contracts.OhMyPiStopReasonAborted
 }
 
 // handleAgentStart opens (or continues) the session's turn.
@@ -432,21 +429,13 @@ func (a *Agent) handleAgentEnd(raw []byte) {
 	}
 	// omp owns its short retries. Only a final error can request a later
 	// continuation at the service's quota reset.
-	if !a.IsDiscardingOutput() && env.IsTerminal != nil && *env.IsTerminal {
-		if content.Completion == agent.MessageCompletionComplete {
+	if message := env.lastAssistant(); decodeErr == nil && message != nil && !a.IsDiscardingOutput() && env.IsTerminal != nil && *env.IsTerminal {
+		if content.Completion == agent.MessageCompletionComplete && message.StopReason == "stop" {
 			a.sink.CancelUsageLimitRetry(nil)
 		}
-		if content.Completion == agent.MessageCompletionError {
-			for _, message := range slices.Backward(env.Messages) {
-				if message.Role != contracts.OhMyPiRoleAssistant {
-					continue
-				}
-				if message.ErrorStatus == 429 {
-					payload, _ := json.Marshal(message)
-					providerkit.ScheduleReportedQuotaReset(a.sink, message.ErrorMessage, endedAt, payload)
-				}
-				break
-			}
+		if content.Completion == agent.MessageCompletionError && message.ErrorStatus == 429 {
+			payload, _ := json.Marshal(message)
+			providerkit.ScheduleReportedQuotaReset(a.sink, message.ErrorMessage, endedAt, payload)
 		}
 	}
 	providerkit.ScheduleOrCancelServerErrorAutoRetry(a.sink, false, raw)
@@ -464,6 +453,9 @@ func (a *Agent) handleMessageUpdate(c *conversation, raw []byte) {
 		slog.Warn("omp message_update decode failed", "agent_id", a.AgentID(), "error", err)
 		return
 	}
+	c.appendMessageDelta(env)
+}
+func (c *conversation) appendMessageDelta(env messageUpdateEnvelope) {
 	event := env.AssistantMessageEvent
 	kind := agent.AssembledMessageKindText
 	switch event.Type {

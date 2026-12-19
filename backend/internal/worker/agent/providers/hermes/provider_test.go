@@ -99,7 +99,7 @@ func TestRegistration(t *testing.T) {
 	t.Parallel()
 	registration := Registration()
 	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES, registration.Provider)
-	assert.True(t, registration.Plugin.SupportsFork())
+	assert.True(t, registration.Fork.StoredSource)
 	assert.True(t, registration.ManagesEffort)
 	require.Len(t, registration.OptionGroups, 1)
 	modes := registration.OptionGroups[0]

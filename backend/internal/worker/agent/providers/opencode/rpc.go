@@ -154,17 +154,22 @@ func directoryMetadata(grants []openCodePermissionRule) map[string]json.RawMessa
 	return map[string]json.RawMessage{directoryOwnerKey: data}
 }
 
+type directoryGrantPatch struct {
+	Permissions []openCodePermissionRule   `json:"permissions"`
+	Metadata    map[string]json.RawMessage `json:"metadata"`
+}
+
 // OpenCode applies the last matching rule. Keep independent policies after
 // our grants and remove only one previously recorded allow per resource.
-func (r openCodeRPC) setDirectoryGrants(ctx context.Context, info openCodeSessionInfo, grants []openCodePermissionRule) error {
+func reconcileDirectoryGrants(info openCodeSessionInfo, grants []openCodePermissionRule) (*directoryGrantPatch, error) {
 	var previous []string
 	if raw, ok := info.Metadata[directoryOwnerKey]; ok {
 		if err := json.Unmarshal(raw, &previous); err != nil {
-			return fmt.Errorf("read OpenCode directory ownership: %w", err)
+			return nil, fmt.Errorf("read OpenCode directory ownership: %w", err)
 		}
 	}
 	if len(previous) == 0 && len(grants) == 0 {
-		return nil
+		return nil, nil
 	}
 	owned := make(map[string]bool, len(previous))
 	for _, path := range previous {
@@ -192,9 +197,17 @@ func (r openCodeRPC) setDirectoryGrants(ctx context.Context, info openCodeSessio
 	maps.Copy(metadata, directoryMetadata(selected))
 	rules := append(selected, other...)
 	if slices.Equal(rules, info.Permissions) && slices.Equal(metadata[directoryOwnerKey], info.Metadata[directoryOwnerKey]) {
-		return nil
+		return nil, nil
 	}
-	return r.sessionCall(ctx, http.MethodPatch, info.ID, "", map[string]any{"permissions": rules, "metadata": metadata}, nil)
+	return &directoryGrantPatch{Permissions: rules, Metadata: metadata}, nil
+}
+
+func (r openCodeRPC) setDirectoryGrants(ctx context.Context, info openCodeSessionInfo, grants []openCodePermissionRule) error {
+	patch, err := reconcileDirectoryGrants(info, grants)
+	if err != nil || patch == nil {
+		return err
+	}
+	return r.sessionCall(ctx, http.MethodPatch, info.ID, "", patch, nil)
 }
 
 func (r openCodeRPC) createSession(ctx context.Context, request openCodeSessionCreate) (openCodeSessionInfo, error) {

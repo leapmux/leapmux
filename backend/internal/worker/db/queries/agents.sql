@@ -157,6 +157,9 @@ UPDATE agents
 SET agent_session_id = sqlc.arg(agent_session_id),
     resume_handle = CASE WHEN agent_session_id = sqlc.arg(agent_session_id) AND sqlc.arg(agent_session_id) <> '' THEN resume_handle ELSE '' END,
     pending_resume_session_id = '',
+    pending_fork_handle = '',
+    pending_fork_seq = 0,
+    resumed = CASE WHEN sqlc.arg(agent_session_id) = '' THEN 0 ELSE resumed END,
     session_start_seq = (SELECT COALESCE(MAX(m.seq), 0) FROM messages m WHERE m.agent_id = agents.id)
 WHERE agents.id = sqlc.arg(id);
 
@@ -631,3 +634,19 @@ WHERE spawned_by_agent_id = ?
   AND spawned_by_agent_id <> ''
   AND closed_at IS NULL
 ORDER BY created_at ASC, id ASC;
+
+-- name: SetPendingFork :exec
+UPDATE agents SET pending_fork_handle = ?, pending_fork_seq = ? WHERE id = ?;
+
+-- A later tab can advance the native conversation even after it closes.
+-- name: HasNewerSessionOwner :one
+SELECT EXISTS (
+    SELECT 1 FROM agents a JOIN agents src ON src.id = sqlc.arg(source_id)
+    WHERE a.agent_provider = src.agent_provider AND a.parent_agent_id IS NULL
+      AND a.id <> src.id
+      AND (a.closed_at IS NULL OR a.rowid > src.rowid)
+      AND (a.agent_session_id = src.agent_session_id AND src.agent_session_id <> ''
+           OR a.resume_handle <> '' AND a.resume_handle = sqlc.arg(handle)
+           OR a.pending_resume_session_id <> '' AND a.pending_resume_session_id = sqlc.arg(handle)
+           OR a.agent_session_id <> '' AND a.agent_session_id = sqlc.arg(handle))
+) AS newer;

@@ -11,6 +11,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 )
 
 func TestDevinPromptEndsWithItsReplyAndNotWithTheStopNotification(t *testing.T) {
@@ -120,13 +121,13 @@ func TestDevinFailedStopServesOnePrompt(t *testing.T) {
 	p.prompt("hello")
 	p.stopped("error", "")
 
-	assert.NotEmpty(t, p.agent.handlePromptEnded(errors.New("failed"), false).EndFrame)
-	assert.Empty(t, p.agent.handlePromptEnded(errors.New("failed"), false).EndFrame)
+	assert.NotEmpty(t, p.agent.handlePromptEnded(acp.PromptOutcome{Err: errors.New("failed")}).EndFrame)
+	assert.Empty(t, p.agent.handlePromptEnded(acp.PromptOutcome{Err: errors.New("failed")}).EndFrame)
 
 	p.stopped("error", "")
-	assert.Empty(t, p.agent.handlePromptEnded(nil, false).EndFrame, "a successful reply needs no native line")
+	assert.Empty(t, p.agent.handlePromptEnded(acp.PromptOutcome{}).EndFrame, "a successful reply needs no native line")
 	p.stopped("error", "")
-	assert.Empty(t, p.agent.handlePromptEnded(errors.New("failed"), true).EndFrame, "a stopped prompt ends as interrupted")
+	assert.Empty(t, p.agent.handlePromptEnded(acp.PromptOutcome{Err: errors.New("failed"), Stopped: true}).EndFrame, "a stopped prompt ends as interrupted")
 }
 
 func TestDevinTurnOutcomes(t *testing.T) {
