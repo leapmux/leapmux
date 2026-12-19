@@ -24,7 +24,7 @@ import (
 
 func TestParseWaitUntil(t *testing.T) {
 	t.Parallel()
-	for _, token := range []string{"settled", "idle", "working", "waiting_for_user"} {
+	for _, token := range []string{"settled", "request", "idle", "working", "waiting_for_user"} {
 		got, err := parseWaitUntil(token)
 		require.NoError(t, err, token)
 		assert.Equal(t, waitUntil(token), got)
@@ -32,9 +32,103 @@ func TestParseWaitUntil(t *testing.T) {
 	_, err := parseWaitUntil("waiting")
 	e := cli.FromError(err)
 	assert.Equal(t, cli.CodeUsage, e.Code)
-	assert.Equal(t, []string{"accepted values: settled, idle, working, waiting_for_user"}, e.Hints)
+	assert.Equal(t, []string{"accepted values: settled, request, idle, working, waiting_for_user"}, e.Hints)
 	_, err = parseWaitUntil("")
 	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+}
+
+func TestReadyWaitRequests(t *testing.T) {
+	t.Parallel()
+	requests := []*leapmuxv1.AgentControlRequest{
+		nil,
+		pendingRequest("", permissionPrompt()),
+		pendingRequest("unknown", nil),
+		pendingRequest("unreadable", &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Unreadable{
+			Unreadable: leapmuxv1.ControlPayloadFault_CONTROL_PAYLOAD_FAULT_MALFORMED,
+		}}),
+	}
+	for value := range leapmuxv1.ControlResponseState_name {
+		state := leapmuxv1.ControlResponseState(value)
+		if state != leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY {
+			req := pendingRequest(state.String(), permissionPrompt())
+			req.ResponseState = state
+			requests = append(requests, req)
+		}
+	}
+	assert.Empty(t, readyWaitRequests(requests))
+	requests = append(requests, pendingRequest("plan", planPrompt()), pendingRequest("form", elicitationPrompt(repositorySchema)))
+	assert.Equal(t, waitRequests{
+		{ID: "plan", Kind: "plan", Blocking: true},
+		{ID: "form", Kind: "elicitation", Blocking: true},
+	}, readyWaitRequests(requests))
+}
+
+func TestAwaitAgents_RequestAndActivityMatches(t *testing.T) {
+	t.Parallel()
+	for _, anyAgent := range []bool{true, false} {
+		ready := waitRequests{{ID: "q1", Kind: "question"}}
+		events := feedEvents(level("a", working), level("b", working),
+			activityEvent{kind: activityRequests, agentID: "a", requests: ready},
+			change("a", idle), change("b", idle))
+		result, outcome, err := awaitAgents(testutil.DeadlineContext(t), testutil.NewQuartzMock(t), events, noQueuedInput,
+			agentWaitSpec{agentIDs: []string{"a", "b"}, anyAgent: anyAgent, until: waitConditions{waitUntilSettled, waitUntilRequest}})
+		require.NoError(t, err)
+		assert.Equal(t, agentWaitHeld, outcome)
+		assert.Equal(t, "request", result.Agents[0].Reason)
+		assert.Equal(t, ready, result.Agents[0].Requests)
+		if anyAgent {
+			assert.Equal(t, "working", result.Agents[0].State)
+			assert.False(t, result.Agents[1].Reached)
+			assert.Empty(t, result.Agents[1].Reason)
+		} else {
+			assert.Equal(t, "idle", result.Agents[0].State)
+			assert.Equal(t, "idle", result.Agents[1].Reason)
+		}
+	}
+}
+
+func TestAwaitAgents_RequestOnlyIgnoresActivityAndClosedAgents(t *testing.T) {
+	t.Parallel()
+	events := feedEvents(level("a", idle), change("a", waiting), activityEvent{kind: activityClosed, agentID: "a"},
+		activityEvent{kind: activityRequests, agentID: "a", requests: waitRequests{{ID: "stale"}}},
+		level("b", working), activityEvent{kind: activityRequests, agentID: "b", requests: waitRequests{{ID: "current"}}})
+	result, outcome, err := awaitAgents(testutil.DeadlineContext(t), testutil.NewQuartzMock(t), events, noQueuedInput,
+		agentWaitSpec{agentIDs: []string{"a", "b"}, anyAgent: true, until: waitConditions{waitUntilRequest}})
+	require.NoError(t, err)
+	assert.Equal(t, agentWaitHeld, outcome)
+	assert.False(t, result.Agents[0].Reached)
+	assert.Equal(t, "closed", result.Agents[0].State)
+	assert.Equal(t, "request", result.Agents[1].Reason)
+}
+
+func TestAwaitAgents_ReportsFailedRequestRead(t *testing.T) {
+	t.Parallel()
+	refused := errors.New("cannot read requests")
+	_, _, err := awaitAgents(testutil.DeadlineContext(t), testutil.NewQuartzMock(t),
+		feedEvents(level("a", working), change("a", waiting)), noQueuedInput, agentWaitSpec{
+			agentIDs: []string{"a"}, until: waitConditions{waitUntilSettled, waitUntilRequest},
+			readRequests: func(context.Context, string) (waitRequests, error) { return nil, refused },
+		})
+	assert.ErrorIs(t, err, refused)
+}
+
+func TestAwaitAgents_DeadlineCancelsARequestRead(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	clock := testutil.NewQuartzMock(t)
+	spec := agentWaitSpec{
+		agentIDs: []string{"a"}, until: waitConditions{waitUntilSettled, waitUntilRequest}, timeout: time.Minute,
+		readRequests: func(readCtx context.Context, id string) (waitRequests, error) {
+			require.Equal(t, "a", id)
+			clock.Advance(time.Minute).MustWait(ctx)
+			require.ErrorIs(t, context.Cause(readCtx), errAgentWaitExpired)
+			return nil, readCtx.Err()
+		},
+	}
+	result, outcome, err := awaitAgents(ctx, clock, feedEvents(level("a", working), change("a", waiting)), noQueuedInput, spec)
+	require.NoError(t, err)
+	assert.Equal(t, agentWaitTimedOut, outcome)
+	assert.Equal(t, []agentWaitRow{{ID: "a", State: "waiting_for_user", Requests: waitRequests{}}}, result.Agents)
 }
 
 func TestWaitUntilHolds(t *testing.T) {
@@ -116,7 +210,7 @@ func TestAwaitAgents_AnAgentInTheStateEndsTheWaitAtOnce(t *testing.T) {
 		noQueuedInput, agentWaitSpec{agentIDs: []string{"a-1"}, until: waitConditions{waitUntilSettled}})
 	require.NoError(t, err)
 	assert.Equal(t, agentWaitHeld, outcome)
-	assert.Equal(t, agentWaitResult{Agents: []agentWaitRow{{ID: "a-1", State: "idle", Reached: true}}}, result)
+	assert.Equal(t, agentWaitResult{Agents: []agentWaitRow{{ID: "a-1", State: "idle", Reached: true, Reason: "idle", Requests: waitRequests{}}}}, result)
 }
 
 func TestAwaitAgents_WaitsForEveryAgent(t *testing.T) {
@@ -133,8 +227,8 @@ func TestAwaitAgents_WaitsForEveryAgent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, agentWaitHeld, outcome)
 	assert.Equal(t, []agentWaitRow{
-		{ID: "a-1", State: "waiting_for_user", Reached: true},
-		{ID: "a-2", State: "idle", Reached: true},
+		{ID: "a-1", State: "waiting_for_user", Reached: true, Reason: "waiting_for_user", Requests: waitRequests{}},
+		{ID: "a-2", State: "idle", Reached: true, Reason: "idle", Requests: waitRequests{}},
 	}, result.Agents)
 	assert.Empty(t, events, "the wait read no event past the one that met the condition")
 }
@@ -152,8 +246,8 @@ func TestAwaitAgents_KeepsAStateThatAnAgentReachedOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, agentWaitHeld, outcome)
 	assert.Equal(t, []agentWaitRow{
-		{ID: "a-1", State: "working", Reached: true},
-		{ID: "a-2", State: "idle", Reached: true},
+		{ID: "a-1", State: "working", Reached: true, Reason: "idle", Requests: waitRequests{}},
+		{ID: "a-2", State: "idle", Reached: true, Reason: "idle", Requests: waitRequests{}},
 	}, result.Agents)
 }
 
@@ -167,8 +261,8 @@ func TestAwaitAgents_AnyEndsWithTheFirstAgent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, agentWaitHeld, outcome)
 	assert.Equal(t, []agentWaitRow{
-		{ID: "a-1", State: "working"},
-		{ID: "a-2", State: "waiting_for_user", Reached: true},
+		{ID: "a-1", State: "working", Requests: waitRequests{}},
+		{ID: "a-2", State: "waiting_for_user", Reached: true, Reason: "waiting_for_user", Requests: waitRequests{}},
 	}, result.Agents)
 }
 
@@ -182,8 +276,8 @@ func TestAwaitAgents_EndsWhenAnAgentClosesBeforeTheState(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, agentWaitImpossible, outcome)
 	assert.Equal(t, []agentWaitRow{
-		{ID: "a-1", State: agentStateClosed},
-		{ID: "a-2", State: "idle", Reached: true},
+		{ID: "a-1", State: agentStateClosed, Requests: waitRequests{}},
+		{ID: "a-2", State: "idle", Reached: true, Reason: "idle", Requests: waitRequests{}},
 	}, result.Agents)
 }
 
@@ -200,8 +294,8 @@ func TestAwaitAgents_ALaterLevelDoesNotReviveAClosedAgent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, agentWaitImpossible, outcome)
 	assert.Equal(t, []agentWaitRow{
-		{ID: "a-1", State: agentStateClosed},
-		{ID: "a-2", State: agentStateClosed},
+		{ID: "a-1", State: agentStateClosed, Requests: waitRequests{}},
+		{ID: "a-2", State: agentStateClosed, Requests: waitRequests{}},
 	}, result.Agents)
 }
 
@@ -215,7 +309,7 @@ func TestAwaitAgents_PrintsAnUnstatedStateAsUnknown(t *testing.T) {
 	), noQueuedInput, agentWaitSpec{agentIDs: []string{"a-1"}, until: waitConditions{waitUntilSettled}})
 	require.NoError(t, err)
 	assert.Equal(t, agentWaitImpossible, outcome)
-	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: agentStateClosed}}, result.Agents)
+	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: agentStateClosed, Requests: waitRequests{}}}, result.Agents)
 
 	ctx, cancel := context.WithCancel(ctx)
 	events := feedEvents(level("a-1", leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED))
@@ -226,7 +320,7 @@ func TestAwaitAgents_PrintsAnUnstatedStateAsUnknown(t *testing.T) {
 	}()
 	require.Eventually(t, func() bool { return len(events) == 0 }, 10*time.Second, time.Millisecond)
 	cancel()
-	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: agentStateUnknown}}, receive(t, testutil.DeadlineContext(t), done).Agents)
+	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: agentStateUnknown, Requests: waitRequests{}}}, receive(t, testutil.DeadlineContext(t), done).Agents)
 }
 
 func TestAwaitAgents_DeadlineCancelsAnInFlightQueueRead(t *testing.T) {
@@ -261,7 +355,7 @@ func TestAwaitAgents_DeadlineCancelsAnInFlightQueueRead(t *testing.T) {
 	got := receive(t, ctx, done)
 	require.NoError(t, got.err)
 	assert.Equal(t, agentWaitTimedOut, got.outcome)
-	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "idle"}}, got.result.Agents)
+	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "idle", Requests: waitRequests{}}}, got.result.Agents)
 }
 
 func TestAwaitAgents_EndsWhenTheTimeoutPasses(t *testing.T) {
@@ -289,7 +383,7 @@ func TestAwaitAgents_EndsWhenTheTimeoutPasses(t *testing.T) {
 		got := receive(t, ctx, done)
 		require.NoError(t, got.err)
 		assert.Equal(t, agentWaitTimedOut, got.outcome)
-		assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "working"}}, got.result.Agents)
+		assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "working", Requests: waitRequests{}}}, got.result.Agents)
 	})
 }
 
@@ -331,7 +425,7 @@ func TestAwaitAgents_AQueuedMessageKeepsAnIdleAgentFromSettling(t *testing.T) {
 	result, outcome, err := awaitAgents(ctx, testutil.NewQuartzMock(t), events, queued, agentWaitSpec{agentIDs: []string{"a-1"}, until: waitConditions{waitUntilSettled}})
 	require.NoError(t, err)
 	assert.Equal(t, agentWaitHeld, outcome)
-	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "idle", Reached: true}}, result.Agents)
+	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "idle", Reached: true, Reason: "idle", Requests: waitRequests{}}}, result.Agents)
 	assert.Equal(t, []string{"a-1", "a-1"}, asked, "the queue is asked only when the state holds")
 }
 
@@ -351,7 +445,7 @@ func TestAwaitAgents_RechecksTheQueueWithoutAnActivityChange(t *testing.T) {
 	result, outcome, err := awaitAgents(ctx, testutil.NewQuartzMock(t), events, queued, agentWaitSpec{agentIDs: []string{"a-1"}, until: waitConditions{"idle"}})
 	require.NoError(t, err)
 	assert.Equal(t, agentWaitHeld, outcome)
-	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "idle", Reached: true}}, result.Agents)
+	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "idle", Reached: true, Reason: "idle", Requests: waitRequests{}}}, result.Agents)
 	assert.Equal(t, []string{"a-1", "a-1"}, reads)
 	assert.Len(t, events, 1, "the wait ends before the close")
 }
@@ -385,7 +479,7 @@ func TestAwaitAgents_SettledWaitingForUserDoesNotBlockOnQueuedMessages(t *testin
 		agentWaitSpec{agentIDs: []string{"a-1"}, until: waitConditions{waitUntilSettled}})
 	require.NoError(t, err)
 	assert.Equal(t, agentWaitHeld, outcome)
-	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "waiting_for_user", Reached: true}}, result.Agents)
+	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "waiting_for_user", Reached: true, Reason: "waiting_for_user", Requests: waitRequests{}}}, result.Agents)
 }
 
 // TRAPS-11: a completed queue probe result (either a non-cancellation error or
@@ -416,7 +510,7 @@ func TestAwaitAgents_CompletedQueueProbeWinsOverTimeoutRace(t *testing.T) {
 			agentWaitSpec{agentIDs: []string{"a-1"}, until: waitConditions{"idle"}, timeout: time.Minute})
 		require.NoError(t, err)
 		assert.Equal(t, agentWaitHeld, outcome)
-		assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "idle", Reached: true}}, result.Agents)
+		assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "idle", Reached: true, Reason: "idle", Requests: waitRequests{}}}, result.Agents)
 	})
 }
 
@@ -437,7 +531,7 @@ func TestAwaitAgents_InvokesOnActivityCallback(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, agentWaitHeld, outcome)
-	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "idle", Reached: true}}, result.Agents)
+	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "idle", Reached: true, Reason: "idle", Requests: waitRequests{}}}, result.Agents)
 	assert.Equal(t, []activityEvent{level("a-1", working), change("a-1", idle)}, seen)
 }
 
@@ -449,11 +543,11 @@ func TestAwaitAgents_AlternativesAcrossAgents(t *testing.T) {
 			agentWaitSpec{agentIDs: []string{"a-1", "a-2"}, until: waitConditions{"working", "waiting_for_user"}, anyAgent: anyAgent})
 		require.NoError(t, err)
 		assert.Equal(t, agentWaitHeld, outcome)
-		assert.Equal(t, agentWaitRow{ID: "a-1", State: "working", Reached: true}, result.Agents[0])
+		assert.Equal(t, agentWaitRow{ID: "a-1", State: "working", Reached: true, Reason: "working", Requests: waitRequests{}}, result.Agents[0])
 		if anyAgent {
-			assert.Equal(t, agentWaitRow{ID: "a-2", State: agentStateUnknown}, result.Agents[1])
+			assert.Equal(t, agentWaitRow{ID: "a-2", State: agentStateUnknown, Requests: waitRequests{}}, result.Agents[1])
 		} else {
-			assert.Equal(t, agentWaitRow{ID: "a-2", State: "waiting_for_user", Reached: true}, result.Agents[1])
+			assert.Equal(t, agentWaitRow{ID: "a-2", State: "waiting_for_user", Reached: true, Reason: "waiting_for_user", Requests: waitRequests{}}, result.Agents[1])
 		}
 	}
 }
@@ -465,7 +559,7 @@ func TestAwaitAgents_DirectAlternativeNeedsNoQueueRead(t *testing.T) {
 		agentWaitSpec{agentIDs: []string{"a-1"}, until: waitConditions{waitUntilSettled, "waiting_for_user"}})
 	require.NoError(t, err)
 	assert.Equal(t, agentWaitHeld, outcome)
-	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "waiting_for_user", Reached: true}}, result.Agents)
+	assert.Equal(t, []agentWaitRow{{ID: "a-1", State: "waiting_for_user", Reached: true, Reason: "waiting_for_user", Requests: waitRequests{}}}, result.Agents)
 }
 
 func TestAwaitAgents_ReturnsTheFailureOfAQueueRead(t *testing.T) {
@@ -573,9 +667,9 @@ func TestRefuseSelfWait(t *testing.T) {
 
 func TestAgentWaitEnded(t *testing.T) {
 	result := agentWaitResult{Agents: []agentWaitRow{
-		{ID: "a-1", State: "working"},
-		{ID: "a-2", State: agentStateClosed},
-		{ID: "a-3", State: "idle", Reached: true},
+		{ID: "a-1", State: "working", Requests: waitRequests{}},
+		{ID: "a-2", State: agentStateClosed, Requests: waitRequests{}},
+		{ID: "a-3", State: "idle", Reached: true, Reason: "idle", Requests: waitRequests{}},
 	}}
 	for name, tc := range map[string]struct {
 		outcome agentWaitOutcome
@@ -592,19 +686,19 @@ func TestAgentWaitEnded(t *testing.T) {
 			require.ErrorAs(t, err, &status)
 			assert.Equal(t, cli.ExitWaitEnded, status.Code)
 			assert.JSONEq(t, `{"data":{"agents":[
-				{"id":"a-1","state":"working","reached":false},
-				{"id":"a-2","state":"closed","reached":false},
-				{"id":"a-3","state":"idle","reached":true}]}}`, out.String(), "the result prints whether the condition held or not")
+				{"id":"a-1","state":"working","reached":false,"requests":[]},
+				{"id":"a-2","state":"closed","reached":false,"requests":[]},
+				{"id":"a-3","state":"idle","reached":true,"reason":"idle","requests":[]}]}}`, out.String(), "the result prints whether the condition held or not")
 			assert.Equal(t, tc.notice, errOut.String())
 		})
 	}
 
 	t.Run("impossible with multiple closed agents and multiple conditions", func(t *testing.T) {
 		multi := agentWaitResult{Agents: []agentWaitRow{
-			{ID: "a-1", State: "working"},
-			{ID: "a-2", State: agentStateClosed},
-			{ID: "a-3", State: "idle", Reached: true},
-			{ID: "a-4", State: agentStateClosed},
+			{ID: "a-1", State: "working", Requests: waitRequests{}},
+			{ID: "a-2", State: agentStateClosed, Requests: waitRequests{}},
+			{ID: "a-3", State: "idle", Reached: true, Reason: "idle", Requests: waitRequests{}},
+			{ID: "a-4", State: agentStateClosed, Requests: waitRequests{}},
 		}}
 		var out, errOut bytes.Buffer
 		p := &cli.Printer{Out: &out, Err: &errOut, Format: cli.FormatJSON}
@@ -612,7 +706,7 @@ func TestAgentWaitEnded(t *testing.T) {
 		var status *cli.ExitStatus
 		require.ErrorAs(t, err, &status)
 		assert.Equal(t, cli.ExitWaitEnded, status.Code)
-		assert.Equal(t, "the wait ended, because agents a-2, a-4 closed before reaching any of the states idle, waiting_for_user\n", errOut.String())
+		assert.Equal(t, "the wait ended, because agents a-2, a-4 closed before reaching any of the conditions idle, waiting_for_user\n", errOut.String())
 	})
 }
 

@@ -552,6 +552,47 @@ func TestActivityFeed_EndsOnPermanentStreamRefusal(t *testing.T) {
 	assert.False(t, running, "a permanent refusal must not arm a reconnect timer")
 }
 
+func TestActivityFeed_ReconnectCombinesRequestsAndActivity(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	clock := testutil.NewQuartzMock(t)
+	timer := clock.Trap().NewTimer(activityReconnectTimerTag)
+	defer timer.Close()
+	tr := newFakeActivityPrivateTransport()
+	events := make(chan activityEvent, 16)
+	stop := startActivityFeed(ctx, activityFeedSource{
+		openTransport: func(context.Context) (streamevents.PrivateTransport, func(), error) { return tr, func() {}, nil },
+		clock:         clock, includeRequests: true,
+	}, []string{"a-1"}, events)
+	defer stop()
+	req := receive(t, ctx, tr.opened)
+	assert.ElementsMatch(t, []leapmuxv1.WorkerStateDomain{
+		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS,
+		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS,
+	}, req.GetDomains())
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, idle, 1))
+	tr.push(activityBootstrapCompleteEvent())
+	assert.Equal(t, level("a-1", idle), receive(t, ctx, events))
+	tr.endStream()
+	clock.Advance(testutil.WaitForTimer(t, ctx, timer)).MustWait(ctx)
+	receive(t, ctx, tr.opened)
+
+	// A queue revision must not let the previous idle level win during
+	// reconnect. The replacement claim is the only one still ready.
+	tr.push(activityQueueRevisionEvent("a-1", 3))
+	tr.push(activityInputReplyEvent("a-1"))
+	tr.push(controlsStateEvent("a-1", pendingRequest("old", permissionPrompt())))
+	tr.push(controlsStateEvent("a-1", pendingRequest("new", planPrompt())))
+	tr.push(activityAgentStateEvent("a-1", leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, working, 2))
+	requireNoEvent(t, events)
+	tr.push(activityBootstrapCompleteEvent())
+	assert.Equal(t, activityEvent{kind: activityLevel, agentID: "a-1", state: working,
+		requests: waitRequests{{ID: "new", Kind: "plan", Blocking: true}}}, receive(t, ctx, events))
+	tr.push(controlsStateEvent("other", pendingRequest("other", permissionPrompt())))
+	tr.push(controlsStateEvent("a-1"))
+	requireNoEvent(t, events)
+}
+
 // A stream that ends subscribes again, and the bootstrap of the new
 // subscription covers the gap. A failed subscription after the first one is a
 // gap too: it waits a longer backoff instead of ending the feed.

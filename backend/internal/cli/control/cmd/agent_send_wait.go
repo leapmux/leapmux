@@ -756,6 +756,9 @@ wait:
 					WithExitCode(cli.ExitWaitEnded)
 			case activityLevel, activityChange:
 				state = ev.state
+			case activityRequests:
+				// A request alone cannot complete a wait for a specific reply.
+				continue
 			case activityTurnEnd, activityStatusChange, activityInputChanged:
 				// Recheck the queue and transcript without changing the activity.
 			}
@@ -812,7 +815,7 @@ func awaitFirstLevel(ctx context.Context, events <-chan activityEvent, agentID s
 				return 0, cli.Newf(cli.CodeNotFound, "agent %s is closed", agentID)
 			case activityLevel:
 				return ev.state, nil
-			case activityChange, activityTurnEnd, activityStatusChange, activityInputChanged:
+			case activityChange, activityTurnEnd, activityStatusChange, activityInputChanged, activityRequests:
 				// The level read began after this event, so the level
 				// replaces it.
 			}
@@ -1016,7 +1019,7 @@ func (ws *replyWaitSession) drainEvents() error {
 				return cli.Newf(cli.CodeNotFound, "agent %s is closed", ws.agentID)
 			case activityLevel, activityChange:
 				ws.state = ev.state
-			case activityTurnEnd, activityStatusChange, activityInputChanged:
+			case activityTurnEnd, activityStatusChange, activityInputChanged, activityRequests:
 			}
 		default:
 			return nil

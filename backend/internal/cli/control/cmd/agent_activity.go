@@ -32,6 +32,8 @@ const (
 	activityStatusChange
 	// activityInputChanged wakes a read of input status without carrying its content.
 	activityInputChanged
+	// activityRequests carries a live snapshot of requests ready for an answer.
+	activityRequests
 	// activityClosed reports that the Worker holds no open agent with the id.
 	activityClosed
 	// activityFailed ends the feed, because it cannot observe the agents.
@@ -45,6 +47,8 @@ type activityEvent struct {
 	// state is the published activity of an activityLevel or an
 	// activityChange.
 	state leapmuxv1.AgentActivityState
+	// requests accompanies the initial activity level and live request updates.
+	requests waitRequests
 	// err is the cause of an activityFailed.
 	err error
 }
@@ -54,6 +58,8 @@ type activityFeedSource struct {
 	// openTransport opens a WatchWorkerPrivateEvents transport to the Worker.
 	// The function that it returns releases the transport.
 	openTransport func(ctx context.Context) (streamevents.PrivateTransport, func(), error)
+	// includeRequests subscribes to controls on the same stream as activity.
+	includeRequests bool
 	// clock supplies the backoff and bootstrap timeout timers.
 	clock quartz.Clock
 }
@@ -117,7 +123,7 @@ var errActivityBootstrapTimeout = cli.Newf(cli.CodeUnavailable, "the worker did 
 // times is safe.
 //
 // Each subscription opens a filtered WatchWorkerPrivateEvents stream for
-// WORKER_STATE_DOMAIN_AGENTS scoped to agentIDs. The Worker replays an
+// the selected agents and optionally their controls. The Worker replays an
 // authoritative AgentStateLevel for every open target agent followed by
 // WorkerBootstrapComplete; any target absent before WorkerBootstrapComplete
 // is reported as activityClosed.
@@ -229,16 +235,28 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 	booted := make(chan struct{})
 	var (
 		bootstrapped bool
-		bootLevels   = make(map[string]trackedAgentState, len(f.agentIDs))
+		bootRequests = make(map[string]waitRequests)
 		tracked      = make(map[string]trackedAgentState, len(f.agentIDs))
 	)
 	emit := func(ev activityEvent) bool {
 		return f.send(sessionCtx, ev)
 	}
 
+	inputChanged := func(id string) {
+		// The initial level already triggers a queue read. An earlier signal
+		// could apply the new queue to stale activity from before reconnect.
+		if bootstrapped && f.watched[id] {
+			delivered.Store(true)
+			emit(activityEvent{kind: activityInputChanged, agentID: id})
+		}
+	}
+
 	filter := streamevents.PrivateStreamFilter{
 		Domains:  []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS},
 		AgentIDs: f.agentIDs,
+	}
+	if f.source.includeRequests {
+		filter.Domains = append(filter.Domains, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS)
 	}
 	stream, err := streamevents.OpenWorkerPrivateStream(sessionCtx, transport, filter, streamevents.PrivateStreamHandlers{
 		OnStateUpdate: func(_ uint64, _ uint64, update *leapmuxv1.WorkerStateUpdate) {
@@ -246,6 +264,22 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 				return
 			}
 			switch u := update.GetUpdate().(type) {
+			case *leapmuxv1.WorkerStateUpdate_AgentControls:
+				id := u.AgentControls.GetAgentId()
+				if !f.source.includeRequests || !f.watched[id] {
+					return
+				}
+				requests := readyWaitRequests(u.AgentControls.GetRequests())
+				if !bootstrapped {
+					// The Worker can send either domain first. Deliver both
+					// together so an idle level cannot hide a ready question.
+					bootRequests[id] = requests
+					return
+				}
+				delivered.Store(true)
+				if len(requests) > 0 {
+					emit(activityEvent{kind: activityRequests, agentID: id, requests: requests})
+				}
 			case *leapmuxv1.WorkerStateUpdate_AgentState:
 				level := u.AgentState
 				id := level.GetAgentId()
@@ -257,13 +291,12 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 					activity:  level.GetPublishedActivityState(),
 					settleSeq: level.GetSettleSeq(),
 				}
+				prev, ok := tracked[id]
+				tracked[id] = next
 				if !bootstrapped {
-					bootLevels[id] = next
 					return
 				}
 				delivered.Store(true)
-				prev, ok := tracked[id]
-				tracked[id] = next
 				if !ok {
 					emit(activityEvent{kind: activityChange, agentID: id, state: next.activity})
 					return
@@ -281,22 +314,15 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 				if !f.watched[id] {
 					return
 				}
+				delete(tracked, id)
 				if !bootstrapped {
-					delete(bootLevels, id)
+					delete(bootRequests, id)
 					return
 				}
 				delivered.Store(true)
-				delete(tracked, id)
 				emit(activityEvent{kind: activityClosed, agentID: id})
 			case *leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision:
-				id := u.AgentInputQueueRevision.GetAgentId()
-				if !f.watched[id] {
-					return
-				}
-				if bootstrapped {
-					delivered.Store(true)
-				}
-				emit(activityEvent{kind: activityInputChanged, agentID: id})
+				inputChanged(u.AgentInputQueueRevision.GetAgentId())
 			case *leapmuxv1.WorkerStateUpdate_BootstrapComplete:
 				if bootstrapped {
 					return
@@ -306,9 +332,8 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 				onSubscribed()
 				close(booted)
 				for _, id := range f.agentIDs {
-					if st, ok := bootLevels[id]; ok {
-						tracked[id] = st
-						if !emit(activityEvent{kind: activityLevel, agentID: id, state: st.activity}) {
+					if st, ok := tracked[id]; ok {
+						if !emit(activityEvent{kind: activityLevel, agentID: id, state: st.activity, requests: bootRequests[id]}) {
 							return
 						}
 					} else {
@@ -317,7 +342,7 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 						}
 					}
 				}
-				clear(bootLevels)
+				bootRequests = nil
 			}
 		},
 		OnCommand: func(_ uint64, _ uint64, cmd *leapmuxv1.WorkerLiveCommand) {
@@ -335,14 +360,7 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 				}
 				emit(activityEvent{kind: activityTurnEnd, agentID: id})
 			case *leapmuxv1.WorkerLiveCommand_AgentInputReplyChanged:
-				id := c.AgentInputReplyChanged.GetAgentId()
-				if !f.watched[id] {
-					return
-				}
-				if bootstrapped {
-					delivered.Store(true)
-				}
-				emit(activityEvent{kind: activityInputChanged, agentID: id})
+				inputChanged(c.AgentInputReplyChanged.GetAgentId())
 			}
 		},
 	})

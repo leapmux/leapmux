@@ -49,6 +49,7 @@ func TestControlCompletionCompletesDeclaredFlagEnums(t *testing.T) {
 		args []string
 		want string
 	}{
+		{args: []string{"agent", "wait", "--until", "req"}, want: "request\n"},
 		{args: []string{"agent", "wait", "--until", "wait"}, want: "waiting_for_user\n"},
 		{args: []string{"events", "--kind", "agent,terminal.n"}, want: "agent,terminal.notification\n"},
 	} {

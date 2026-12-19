@@ -52,20 +52,20 @@ Record the exact returned tab IDs for this run.
 
 ## 3. Wait with `--any` and Handle Prompts
 
-Wait with `--any` over only the still-active members so a prompt on one member never stalls behind another. On each wakeup, handle any `waiting_for_user` member, drop finished `idle` members from the wait list, and repeat until all members are `idle`:
+Wait with `--any` over only the still-active members so a prompt on one member never stalls behind another. Check `reason` on each reached row. Remove a member only when the reason is `idle`. Repeat until every member finishes.
 
 ```sh
-leapmux agent wait "$C1" "$C2" --any --timeout 20m
+leapmux agent wait "$C1" "$C2" --any --timeout 20m --json
 leapmux agent tree
 leapmux agent requests children
 ```
 
-- When a member pauses on `waiting_for_user` (or exit code `6` occurs), inspect `leapmux agent requests <id>` and act by explicit request handle (`<handle>`), then resume waiting on the remaining active members:
+- When the reason is `request` or `waiting_for_user`, or the wait exits with code `6`, inspect `leapmux agent requests <id>`. Respond by explicit handle (`<handle>`) even if the member is working or idle. Resume waiting on the remaining members.
   - **Approve** (`leapmux agent approve <id> <handle>`) inspection, diagnostic probes, tests, builds, linters, temporary or gitignored files, and benign contextual lookups (such as docs).
   - **Deny** (`leapmux agent deny <id> <handle> --message "Analysis-only session: do not modify tracked files or git state"`) edits to tracked files or mutating git commands.
   - **Answer** clarifying questions (`leapmux agent answer <id> <handle> ...`); **escalate** destructive, secret-touching, or external-mutating requests to the user.
   - If launch fails, replace the member with a fallback provider using the same `--child` (or `--parent id:<coordinator>`) flag.
-- Once all council members are `idle`, read their outputs:
+- Once all council members finish, read their outputs.
 
 ```sh
 leapmux agent messages "$C1" --limit 3 --markdown

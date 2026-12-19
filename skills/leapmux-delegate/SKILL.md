@@ -101,20 +101,20 @@ Report:
 
 ## 3. Wait Without Polling and Triage Prompts
 
-When you are ready to supervise the children directly, block until any active child finishes or asks for input. Because `agent wait --any` matches initial states, pass only the still-active child IDs on each iteration (dropping finished `idle` children) and loop until all children are `idle`:
+When you are ready to supervise the children directly, block until any active child finishes or asks for input. Pass only unfinished child IDs. Check `reason` on each reached row. Remove a child only when the reason is `idle`. An idle child can still have an unanswered question.
 
 ```sh
-leapmux agent wait "$A1" "$A2" --any --timeout 20m
+leapmux agent wait "$A1" "$A2" --any --timeout 20m --json
 leapmux agent tree
 leapmux agent requests children
 ```
 
-- **Permission or question prompt (`waiting_for_user`):** Inspect `leapmux agent requests <agent>` and act on each spawned child by explicit request handle (`<handle>`), then resume waiting on the remaining active IDs:
+- **`request` or `waiting_for_user`** — Inspect `leapmux agent requests <agent>` even if the child is still working. Respond by explicit handle (`<handle>`) and resume waiting on the remaining children.
   - **Approve** (`leapmux agent approve <agent> <handle>`): Edits in the child's assigned worktree and owned slice, temp or gitignored files, builds, linters, tests, probes, local git commands in that worktree, and benign contextual lookups or dependency fetches needed for the task.
   - **Deny** (`leapmux agent deny <agent> <handle> --message "..."`): Edits to tracked files outside the child's owned slice or forbidden by its brief.
   - **Answer** (`leapmux agent answer <agent> <handle> ...`): Routine scope or design questions you can resolve from the task context.
   - **Escalate to the user:** Destructive, irreversible, secret-touching, privilege-escalating, or risky external-mutating actions (such as `git reset --hard`, destructive deletions outside temp/build directories, `sudo`, writes outside the worktree, credential access, system-wide changes, or suspicious requests).
-- **Mid-turn messages:** Send a correction, or an answer to a question that a working child asked, with `leapmux agent send "$A1" "..." --steer`. Without `--steer`, the child reads the message only after it finishes its whole task.
+- **Mid-turn messages:** Send a correction or a reply to a plain chat message with `leapmux agent send "$A1" "..." --steer`. Without `--steer`, the child reads the message only after it finishes its whole task.
 - **Timeout or stalled agent (exit code `6`, or no progress):** Inspect `leapmux agent tree`, `leapmux agent requests "$A1"`, and `leapmux agent messages "$A1" --limit 5 --markdown` before retrying. Do not resend a prompt blindly.
 - **Agent off scope:** Correct it with `leapmux agent send "$A1" "..." --steer`.
 - **Provider failed to start:** Close the failed tab (`leapmux agent close "$A1"`) and relaunch on an available provider from `leapmux agent providers` with `--child` (or `--parent id:<coordinator>`).

@@ -221,11 +221,15 @@ leapmux agent fork "$A" --fresh --worktree alt-fix --base main
 leapmux agent request-status "$A" <request-id>
 ```
 
-Wait for multiple agents or subagents:
+Wait for the first agent to settle or ask for input. Check `reason` on each
+reached row. A `request` can arrive while the agent is working or idle.
+Inspect the request before answering. An unanswered request matches again.
 
 ```sh
-leapmux agent wait "$A" "$B" --timeout 20m
-leapmux agent wait children
+leapmux agent wait "$A" "$B" --any --timeout 20m --json
+leapmux agent requests "$A" "$B"
+leapmux agent wait children --until request --any --timeout 20m
+leapmux agent wait "$B" --until settled --timeout 20m
 leapmux agent tree "$A"
 ```
 

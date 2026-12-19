@@ -196,7 +196,13 @@ claudeTest.describe('control CLI waits for an agent', () => {
     const waited = await runCLI(cli, ['agent', 'wait', agentId]) as Record<string, unknown>
     expect(waited).toEqual({
       agents: [
-        { id: agentId, state: 'idle', reached: true },
+        {
+          id: agentId,
+          state: 'idle',
+          reached: true,
+          reason: 'idle',
+          requests: [],
+        },
       ],
     })
   })

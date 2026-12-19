@@ -25,12 +25,12 @@ Respond concisely:
 Analysis only. Do NOT modify tracked repository files or git state. Read-only inspection, running tests, builds, linters, or probes to verify claims, and temporary scratch files are allowed.
 ```
 
-Send both in parallel and wait with `--any` over remaining active members (approving safe probes and dropping finished `idle` members until both settle):
+Send both in parallel. Wait with `--any` over the remaining members. Handle requests and approve safe probes as in the first round. Remove each member when `reason` is `idle`.
 
 ```sh
 leapmux agent send "$C1" --file "$LEAPMUX_DIR/tmp/council-r2-a.md"
 leapmux agent send "$C2" --file "$LEAPMUX_DIR/tmp/council-r2-b.md"
-leapmux agent wait "$C1" "$C2" --any --timeout 15m
+leapmux agent wait "$C1" "$C2" --any --timeout 15m --json
 # Once both members are idle:
 leapmux agent messages "$C1" --limit 2 --markdown
 leapmux agent messages "$C2" --limit 2 --markdown

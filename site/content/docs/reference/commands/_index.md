@@ -21,7 +21,7 @@ This section lists every control command of `leapmux` with its arguments, flags,
 | Open an agent in a new worktree | `leapmux agent open --provider claude --worktree feat/name --base main` |
 | Send a prompt and wait for the reply | `leapmux agent send <agent> "..." --wait` |
 | Request structured JSON from an agent | `leapmux agent send <agent> "..." --wait --output-schema schema.json` |
-| Wait for any of several agents to finish | `leapmux agent wait <a1> <a2> --any` |
+| Wait for any agent to finish or ask for input | `leapmux agent wait <a1> <a2> --any` |
 | Answer a pending permission or question prompt | `leapmux agent approve <agent> [request]` / `leapmux agent deny <agent> [request]` / `leapmux agent answer <agent> [request]` |
 | Open an interactive shell on a Worker | `leapmux worker shell [worker]` |
 | Run a command in a terminal and wait for exit | `leapmux terminal open --command "make test; exit" --wait --exit` |

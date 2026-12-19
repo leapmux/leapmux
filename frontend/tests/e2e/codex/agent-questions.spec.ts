@@ -1,11 +1,12 @@
 import { Buffer } from 'node:buffer'
 import { expect } from '@playwright/test'
 import { codexTest } from '../codex-fixtures'
+import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
 import { CODEX_ASYNC_QUESTION_MODEL } from '../helpers/mockAgentEnvironment'
 import { expectTurnEndedAfter } from '../helpers/modelScriptFixture'
 import { chooseQuestionOption, chooseQuestionOptionWithNote, exerciseQuestionAnswer, exerciseQuestionPages, exerciseTypedQuestionAnswer } from '../helpers/nativeQuestion'
 import { exerciseQuestionIsolation } from '../helpers/nativeQuestionIsolation'
-import { nativeModelLastUserText } from '../helpers/nativeScenario'
+import { currentNativeAgent, nativeModelLastUserText } from '../helpers/nativeScenario'
 import { codexAsyncQuestionToolCall } from '../helpers/providerToolCalls'
 import { chooseSettingsOption, composerEditor, controlButton, expectNoControlBanner, fillComposer, openPendingQuestions, pendingQuestionsBanner, queuePauseButton, resumePausedQueue, sendMessage, userBubbles, visibleOnly, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
 
@@ -116,7 +117,9 @@ codexTest.describe('async agent questions for Codex', () => {
     await expect(answer()).toContainText('Red')
   })
 
-  codexTest('steers an answer into the running turn', async ({ native }) => {
+  codexTest('steers an answer into the running turn', async ({ native, leapmuxServer }) => {
+    const { id } = await currentNativeAgent(native)
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
     await chooseSettingsOption(native.page, `model-${CODEX_ASYNC_QUESTION_MODEL}`)
     await waitForSettingsIdle(native.page)
     const start = await native.modelScript.queue(
@@ -141,6 +144,22 @@ codexTest.describe('async agent questions for Codex', () => {
     await expectNoControlBanner(native.page)
     await expect(native.page.locator('[data-testid="thinking-indicator"]:visible').first()).toBeVisible()
 
+    const { requests } = await runCLI(cli, ['agent', 'requests', id]) as { requests: Array<{ id: string }> }
+    expect(requests).toHaveLength(1)
+    expect(await runCLI(cli, ['agent', 'wait', id, '--timeout', '5s'])).toEqual({
+      agents: [
+        {
+          id,
+          state: 'working',
+          reached: true,
+          reason: 'request',
+          requests: [
+            { id: requests[0]!.id, kind: 'question', blocking: false },
+          ],
+        },
+      ],
+    })
+
     const opened = await openPendingQuestions(native.page)
     await chooseQuestionOption('Red')(opened)
 
@@ -149,6 +168,17 @@ codexTest.describe('async agent questions for Codex', () => {
     await native.modelScript.releaseGate('async-turn-holds')
     await native.modelScript.waitForSteps(start + 3)
     await waitForAgentIdle(native.page)
+    expect(await runCLI(cli, ['agent', 'wait', id, '--timeout', '5s'])).toEqual({
+      agents: [
+        {
+          id,
+          state: 'idle',
+          reached: true,
+          reason: 'idle',
+          requests: [],
+        },
+      ],
+    })
     const request = await native.modelScript.requestAt(start + 2)
     expect(nativeModelLastUserText(request)).toContain(`<${ASYNC_QUESTION_REPLY_TAG}>`)
   })

@@ -203,12 +203,12 @@ Pass `--request-id` on `agent send`, `open`, `fork`, or `terminal run` to make r
 `agent wait` and `agent send --wait` subscribe directly to Worker state over the encrypted stream without polling:
 
 ```bash
-# Run two agents in parallel, then wait until both settle
+# Run two agents in parallel and wait for either to finish or ask for input
 A=$(leapmux agent open --provider claude --message "Fix auth tests" -q)
 B=$(leapmux agent open --provider codex --message "Update release notes" -q)
-leapmux agent wait "$A" "$B" --timeout 30m
+leapmux agent wait "$A" "$B" --any --timeout 30m --json
 
-# Request a JSON Schema-validated reply with retry safety
+# After handling requests and finishing both tasks, request a validated reply
 leapmux agent send "$A" "Review the diff and report findings" \
   --wait \
   --output-schema review-schema.json \
@@ -217,7 +217,9 @@ leapmux agent send "$A" "Review the diff and report findings" \
   --timeout 15m
 ```
 
-- **`agent wait` and `agent tree`:** `agent wait` accepts `--until idle|working|waiting_for_user|settled` (repeatable; default `settled`) and `--any` to return when the first listed agent matches. Calling `agent wait` on `self` fails with `usage`. Run `leapmux agent tree` to inspect parent-child agent and subagent hierarchies and find subagent IDs.
+- **Wait conditions.** By default, `agent wait` accepts `settled` or `request`. An explicit `--until` replaces both defaults. Repeat it to accept alternatives. Use `--until settled` for `idle` or `waiting_for_user`, or select one activity state with `--until idle`, `--until working`, or `--until waiting_for_user`. Use `--until request` for requests alone.
+- **Wait results.** Use `--any` to return on the first match. For each row with `reached: true`, check `reason` first. A ready request takes precedence over activity in the same snapshot. The agent can still be working or already idle. With `--json`, `requests` includes each handle (`id`), `kind`, and `blocking` flag. Inspect `leapmux agent requests <agent>` before answering. An unanswered request matches again.
+- **Targets.** Calling `agent wait` on `self` fails with `usage`. Run `leapmux agent tree` to inspect parent-child agent and subagent hierarchies and find subagent IDs.
 - **Created agent IDs with `--wait`:** `agent open --wait -q` and `agent fork --wait -q` print the created agent ID on stdout (in text mode, they print a short ID notice on stderr before waiting).
 - **Turn correlation:** Providers that emit native turn IDs correlate `agent send --wait` replies directly to the submitted input; other providers correlate by turn boundaries. Unmet waits print current state and exit `6`.
 - **JSON Schema (`--output-schema`):** Accepts a file path, inline JSON, or `-` (stdin) alongside `--wait`. If a reply fails validation, the CLI automatically asks the agent to fix the schema errors up to `--schema-retries` times (default `2`, max `10`).

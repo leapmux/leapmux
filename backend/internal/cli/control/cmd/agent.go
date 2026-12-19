@@ -280,32 +280,37 @@ The timeout counts from the Worker's enqueue acknowledgment.`, contracts.MaxAgen
 		}), "Core"),
 		cli.SetCommandGroup(cli.NewLeaf(cli.Leaf{
 			Use:   "wait <agent>...",
-			Short: "Wait until agents settle, or until they reach another state",
+			Short: "Wait for agents to settle or ask for input",
 			// The calling agent cannot settle while it waits, so the wait
 			// refuses it, and the help offers no "self".
 			Args: map[string]string{"agent": resolve.KindAgent.HelpWithoutSelf()},
-			Long: `Wait until each agent reaches a requested state, then print the state of each.
+			Long: `By default, wait until each agent settles or has a request ready for an answer.
+Use --any to return on the first match. An explicit --until replaces both
+defaults. Repeat --until to accept alternatives. Each agent can match a
+different condition. The initial snapshot counts.
 
-Repeat --until to accept several states. Each agent can reach a different
-requested state. A state reported at any moment during the wait counts,
-including the agent's initial state.
-"settled" is "idle" or "waiting_for_user": the agent works no more, because it
-finished or because it waits for an answer to a permission prompt. An agent
-whose input queue holds a message that it will read is neither idle nor
-settled yet, as an agent that "agent open --message" just started.
+"settled" matches idle or waiting_for_user. An idle agent with an active
+turn or input ready for dispatch still has work to do and does not match.
+"request" matches both blocking and non-blocking requests. An unanswered
+request matches again on the next wait.
 
-The command exits 0 when the condition holds. It exits 6 when the wait ended
-without it: --timeout passed, or an agent closed before it reached a requested state.
-It prints the state of each agent in both cases.`,
+STATE shows the last activity. REASON shows the first match for each agent.
+A ready request takes precedence over activity in the same snapshot, even
+when the agent is working or idle. Inspect the handles in REQUESTS with
+"leapmux agent requests <agent>" before answering.
+
+The command prints every target and exits 0 on success. It exits 6 if the
+timeout expires or closed agents make the wait impossible.`,
 			Examples: []cli.Example{
 				{Command: "leapmux agent wait 87a19d5f"},
-				{Comment: "Wait for an agent to start working or ask for input.", Command: "leapmux agent wait 87a19d5f --until working --until waiting_for_user"},
-				{Comment: "Wait until the first of two agents waits for an answer, for 10 minutes at most.", Command: "leapmux agent wait 87a19d5f 5c2e0b91 --until waiting_for_user --any --timeout 10m"},
+				{Comment: "Wait for activity alone, ignoring non-blocking questions.", Command: "leapmux agent wait 87a19d5f --until settled"},
+				{Comment: "Wait for an agent to finish or ask for input.", Command: "leapmux agent wait 87a19d5f --until idle --until request"},
+				{Comment: "Wait up to 10 minutes for a request from either agent.", Command: "leapmux agent wait 87a19d5f 5c2e0b91 --until request --any --timeout 10m"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.StringArray("until", []string{string(waitUntilSettled)}, "a state to wait for; repeat to accept alternatives")
+				fs.StringArray("until", defaultWaitConditions(), "a condition to wait for. Repeat to accept alternatives")
 				cli.SetEnum(fs, "until", waitUntilTokens()...)
-				fs.Bool("any", false, "end the wait as soon as one agent reaches a requested state")
+				fs.Bool("any", false, "end the wait as soon as one agent matches")
 				fs.Duration("timeout", 0, "stop waiting after this long, such as 90s or 10m; 0 waits without a limit")
 				addTargetWorkspaceFlag(fs)
 			},

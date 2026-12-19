@@ -20,8 +20,7 @@ import (
 	"github.com/leapmux/leapmux/tunnel"
 )
 
-// waitUntil is the state that `agent wait --until` waits for: a token of
-// AgentActivityState, as `agent list` prints it, or "settled".
+// waitUntil selects an activity state, a settled agent or a ready request.
 type waitUntil string
 
 type waitConditions []waitUntil
@@ -42,23 +41,33 @@ func (conditions waitConditions) match(state string) (bool, bool) {
 
 func (conditions waitConditions) description() string {
 	if len(conditions) == 1 {
+		if conditions[0] == waitUntilRequest {
+			return "a request ready for an answer"
+		}
 		return "the state " + string(conditions[0])
 	}
 	tokens := make([]string, 0, len(conditions))
 	for _, condition := range conditions {
 		tokens = append(tokens, string(condition))
 	}
-	return "any of the states " + strings.Join(tokens, ", ")
+	return "any of the conditions " + strings.Join(tokens, ", ")
 }
 
 // waitUntilSettled is "idle" or "waiting_for_user": the agent works no more,
 // because it finished or because it waits for an answer. The Worker calls
 // the change from working to either of them the settle.
-const waitUntilSettled waitUntil = "settled"
+const (
+	waitUntilSettled waitUntil = "settled"
+	waitUntilRequest waitUntil = "request"
+)
 
-// waitUntilTokens lists every value of --until, the default first.
+func defaultWaitConditions() []string {
+	return []string{string(waitUntilSettled), string(waitUntilRequest)}
+}
+
+// waitUntilTokens lists every value of --until, with the defaults first.
 func waitUntilTokens() []string {
-	return append([]string{string(waitUntilSettled)}, enumTokens(leapmuxv1.AgentActivityState(0))...)
+	return append(defaultWaitConditions(), enumTokens(leapmuxv1.AgentActivityState(0))...)
 }
 
 // parseWaitUntil reads the value of --until.
@@ -108,8 +117,42 @@ type agentWaitRow struct {
 	// State is the last state that the wait observed: a token of
 	// AgentActivityState, "closed", or "unknown".
 	State string `json:"state" table:"STATE,state"`
-	// Reached reports whether the agent reached a requested state during the wait.
-	Reached bool `json:"reached" table:"REACHED"`
+	// A later state change does not replace the first match.
+	Reached  bool         `json:"reached" table:"REACHED"`
+	Reason   string       `json:"reason,omitempty" table:"REASON"`
+	Requests waitRequests `json:"requests" table:"REQUESTS"`
+}
+
+type waitRequest struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Blocking bool   `json:"blocking"`
+}
+
+type waitRequests []waitRequest
+
+func (requests waitRequests) TextValue() string {
+	handles := make([]string, len(requests))
+	for i, request := range requests {
+		handles[i] = cli.ShortID(request.ID)
+	}
+	return strings.Join(handles, ", ")
+}
+
+// The Worker sends the prompt and claim even when it omits a large raw payload.
+func readyWaitRequests(requests []*leapmuxv1.AgentControlRequest) waitRequests {
+	var ready waitRequests
+	for _, request := range requests {
+		if request.GetClaimToken() == "" || request.GetResponseState() != leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY {
+			continue
+		}
+		kind := controlPromptKind(request.GetPrompt())
+		if kind == controlKindUnreadable || kind == controlKindUnknown {
+			continue
+		}
+		ready = append(ready, waitRequest{ID: request.GetClaimToken(), Kind: kind, Blocking: !request.GetNonBlocking()})
+	}
+	return ready
 }
 
 // agentWaitResult is the result of `agent wait`.
@@ -138,6 +181,8 @@ type agentWaitSpec struct {
 	anyAgent bool
 	// timeout ends the wait after this long. Zero waits without a limit.
 	timeout time.Duration
+	// readRequests resolves a live blocking prompt before its controls update.
+	readRequests func(context.Context, string) (waitRequests, error)
 	// onActivity, when non-nil, runs for each activityLevel or activityChange
 	// observed for a watched, non-closed agent.
 	onActivity func(activityEvent)
@@ -192,11 +237,10 @@ func awaitAgents(ctx context.Context, clock quartz.Clock, events <-chan activity
 	rows := make([]agentWaitRow, len(spec.agentIDs))
 	index := make(map[string]int, len(spec.agentIDs))
 	for i, id := range spec.agentIDs {
-		rows[i] = agentWaitRow{ID: id, State: agentStateUnknown}
+		rows[i] = agentWaitRow{ID: id, State: agentStateUnknown, Requests: waitRequests{}}
 		index[id] = i
 	}
 	result := func() agentWaitResult { return agentWaitResult{Agents: slices.Clone(rows)} }
-	idleState := enumToken(leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE)
 wait:
 	for {
 		if outcome, done := agentWaitVerdict(rows, spec.anyAgent); done {
@@ -227,34 +271,20 @@ wait:
 				if spec.onActivity != nil {
 					spec.onActivity(ev)
 				}
-			case activityInputChanged:
-				// The published state stays the same. Recheck its queue below.
+			case activityInputChanged, activityRequests:
+				// Neither a queue revision nor a request changes activity.
 			case activityClosed:
 				rows[i].State = agentStateClosed
 				continue
 			case activityTurnEnd, activityStatusChange:
 				continue
 			}
-			if rows[i].Reached {
-				continue
-			}
-			matched, checkQueue := spec.until.match(rows[i].State)
-			if !matched || (ev.kind == activityInputChanged && !checkQueue) {
-				continue
-			}
-			if checkQueue {
-				busy, err := queueBlocksWait(ctx, ev.agentID, rows[i].State == idleState)
-				if err != nil {
-					if isContextCancelError(ctx, err) {
-						break wait
-					}
-					return result(), 0, err
+			if err := spec.matchEvent(ctx, &rows[i], ev, queueBlocksWait); err != nil {
+				if isContextCancelError(ctx, err) {
+					break wait
 				}
-				if busy {
-					continue
-				}
+				return result(), 0, err
 			}
-			rows[i].Reached = true
 		}
 	}
 	cause := context.Cause(ctx)
@@ -262,6 +292,43 @@ wait:
 		return result(), agentWaitTimedOut, nil
 	}
 	return result(), 0, cause
+}
+
+// matchEvent records the first match while awaitAgents keeps tracking activity.
+func (spec agentWaitSpec) matchEvent(ctx context.Context, row *agentWaitRow, ev activityEvent, queueBlocksWait queueWaitProbe) error {
+	if row.Reached || row.State == agentStateClosed {
+		return nil
+	}
+	matched, checkQueue := spec.until.match(row.State)
+	requests := ev.requests
+	// The Worker stores a blocking prompt before publishing the activity
+	// change, but the controls update can follow that change. Bootstrap
+	// already supplies both snapshots together.
+	if matched && spec.readRequests != nil && ev.kind == activityChange &&
+		ev.state == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER {
+		var err error
+		requests, err = spec.readRequests(ctx, ev.agentID)
+		if err != nil {
+			return err
+		}
+	}
+	switch {
+	case len(requests) > 0:
+		row.Requests = requests
+		row.Reason = string(waitUntilRequest)
+	case !matched || (ev.kind == activityInputChanged && !checkQueue):
+		return nil
+	default:
+		if checkQueue {
+			busy, err := queueBlocksWait(ctx, ev.agentID, true)
+			if err != nil || busy {
+				return err
+			}
+		}
+		row.Reason = row.State
+	}
+	row.Reached = true
+	return nil
 }
 
 // agentWaitTimerTag identifies the timeout of a wait to a test clock.
@@ -288,7 +355,7 @@ func agentWaitVerdict(rows []agentWaitRow, anyAgent bool) (agentWaitOutcome, boo
 	return 0, false
 }
 
-// runAgentWait waits for the agents to reach a requested state.
+// runAgentWait waits for the agents to meet a requested condition.
 // It prints the state of each agent whether the condition held or not, and
 // exits 6 when it did not.
 func runAgentWait(inv *cli.Invocation) (any, error) {
@@ -312,8 +379,20 @@ func runAgentWait(inv *cli.Invocation) (any, error) {
 	defer cancel()
 	events := make(chan activityEvent, 16)
 	workerOf := map[string]string{}
+	if slices.Contains(spec.until, waitUntilRequest) {
+		spec.readRequests = func(ctx context.Context, agentID string) (waitRequests, error) {
+			callCtx, cancel := rpcDeadline(ctx)
+			defer cancel()
+			var resp leapmuxv1.ListControlRequestsResponse
+			err := callInnerRPC(callCtx, s.c, workerOf[agentID], leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure,
+				&leapmuxv1.ListControlRequestsRequest{AgentId: agentID}, &resp)
+			return readyWaitRequests(resp.GetRequests()), err
+		}
+	}
 	for _, group := range byWorker {
-		stopFeed := startActivityFeed(ctx, workerActivitySource(s.c, group.workerID), group.agentIDs, events)
+		source := workerActivitySource(s.c, group.workerID)
+		source.includeRequests = spec.readRequests != nil
+		stopFeed := startActivityFeed(ctx, source, group.agentIDs, events)
 		defer stopFeed()
 		for _, id := range group.agentIDs {
 			workerOf[id] = group.workerID

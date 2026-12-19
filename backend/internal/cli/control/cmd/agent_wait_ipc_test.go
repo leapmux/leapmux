@@ -32,6 +32,7 @@ import (
 type activityWorker struct {
 	mu        sync.Mutex
 	agents    map[string]leapmuxv1.AgentActivityState
+	controls  map[string][]*leapmuxv1.AgentControlRequest
 	settleSeq uint64
 	queue     *leapmuxv1.AgentInputQueueSnapshot
 	rows      []*leapmuxv1.AgentChatMessage
@@ -115,9 +116,15 @@ func (w *activityWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 		}
 		w.streams = append(w.streams, frames)
 		bootSeq := w.settleSeq
+		controls := w.controls
 		w.mu.Unlock()
 		for _, a := range snapshot {
 			sendPrivateFrame(rw, activityAgentStateEvent(a.id, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, a.state, bootSeq))
+		}
+		if slices.Contains(in.GetDomains(), leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CONTROLS) {
+			for _, a := range snapshot {
+				sendPrivateFrame(rw, controlsStateEvent(a.id, controls[a.id]...))
+			}
 		}
 		sendPrivateFrame(rw, activityBootstrapCompleteEvent())
 		w.watched <- struct{}{}
@@ -129,6 +136,13 @@ func (w *activityWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 				return
 			}
 		}
+	case leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure:
+		var in leapmuxv1.ListControlRequestsRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		w.mu.Lock()
+		requests := w.controls[in.GetAgentId()]
+		w.mu.Unlock()
+		writeProtoResponse(rw, &leapmuxv1.ListControlRequestsResponse{Requests: requests})
 	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 		var in leapmuxv1.ListAgentsRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
@@ -329,13 +343,135 @@ func (w *activityWorker) called() []string {
 	return slices.Clone(w.methods)
 }
 
+func TestAgentWaitOverIPC_AsyncQuestionsWakeAWorkingAgentWait(t *testing.T) {
+	id := fullTestID("ag-2")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
+	startAgentWorker(t, id, w)
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "wait", id, "--json")
+	receive(t, ctx, w.watched)
+	first := pendingRequest("first-handle", questionPrompt(databaseQuestion()))
+	second := pendingRequest("second-handle", questionPrompt(extrasQuestion()))
+	first.NonBlocking, second.NonBlocking = true, true
+	w.mu.Lock()
+	frames := w.streams[0]
+	w.mu.Unlock()
+	frames <- controlsStateEvent(id, first, second)
+	// A later idle event lets an implementation that missed the questions
+	// finish with the wrong state instead of waiting for the test deadline.
+	w.setState(id, idle)
+	out := finishLiveRun(t, ctx, run)
+	require.Equal(t, cli.ExitOK, out.Code, "stderr: %s", out.Stderr)
+	assert.Equal(t, []any{map[string]any{
+		"id": id, "state": "working", "reached": true, "reason": "request",
+		"requests": []any{
+			map[string]any{"id": first.ClaimToken, "kind": "question", "blocking": false},
+			map[string]any{"id": second.ClaimToken, "kind": "question", "blocking": false},
+		},
+	}}, out.Data(t)["agents"])
+	assert.NotContains(t, w.called(), leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure)
+}
+
+func TestAgentWaitOverIPC_RequestOnlyWaitsForAReadyReplacement(t *testing.T) {
+	id := fullTestID("ag-2")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: idle})
+	answered := pendingRequest("old-handle", questionPrompt(databaseQuestion()))
+	answered.NonBlocking = true
+	answered.ResponseState = leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING
+	w.controls = map[string][]*leapmuxv1.AgentControlRequest{id: {answered}}
+	startAgentWorker(t, id, w)
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "wait", id, "--until", "request", "--json")
+	receive(t, ctx, w.watched)
+
+	// The provider reuses its request ID. Only the new claim takes an answer.
+	replacement := pendingRequest(strings.Repeat("a", 64), questionPrompt(extrasQuestion()))
+	replacement.RequestId = answered.RequestId
+	replacement.NonBlocking = true
+	w.mu.Lock()
+	frames := w.streams[0]
+	w.mu.Unlock()
+	frames <- controlsStateEvent(id)
+	frames <- controlsStateEvent(id, replacement)
+	out := finishLiveRun(t, ctx, run)
+	require.Equal(t, cli.ExitOK, out.Code, "stderr: %s", out.Stderr)
+	assert.Equal(t, []any{map[string]any{
+		"id": id, "state": "idle", "reached": true, "reason": "request",
+		"requests": []any{map[string]any{"id": replacement.ClaimToken, "kind": "question", "blocking": false}},
+	}}, out.Data(t)["agents"])
+	assert.NotContains(t, w.called(), leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure)
+}
+
+func TestAgentWaitOverIPC_RequestTakesPrecedenceOnBootstrap(t *testing.T) {
+	id := fullTestID("ag-2")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: idle})
+	question := pendingRequest("question-handle", questionPrompt(databaseQuestion()))
+	question.NonBlocking = true
+	question.PayloadTruncated = true
+	w.controls = map[string][]*leapmuxv1.AgentControlRequest{id: {question}}
+	startAgentWorker(t, id, w)
+
+	for _, flags := range [][]string{nil, {"--until", "request"}, {"--until", "idle", "--until", "request"}} {
+		args := append([]string{"agent", "wait", id, "--timeout", "5s"}, flags...)
+		out := runControl(t, args...)
+		require.Equal(t, cli.ExitOK, out.Code, "stderr: %s", out.Stderr)
+		assert.Equal(t, []any{map[string]any{
+			"id": id, "state": "idle", "reached": true, "reason": "request",
+			"requests": []any{map[string]any{"id": question.ClaimToken, "kind": "question", "blocking": false}},
+		}}, out.Data(t)["agents"])
+	}
+	assert.NotContains(t, w.called(), leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure)
+	assert.NotContains(t, w.called(), leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure)
+	out := runControl(t, "agent", "wait", id, "--until", "settled")
+	assert.Equal(t, []any{map[string]any{
+		"id": id, "state": "idle", "reached": true, "reason": "idle", "requests": []any{},
+	}}, out.Data(t)["agents"])
+	assert.Contains(t, w.called(), leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure)
+}
+
+func TestAgentWaitOverIPC_LiveBlockingPromptPrecedesItsControlsUpdate(t *testing.T) {
+	id := fullTestID("ag-2")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
+	startAgentWorker(t, id, w)
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "wait", id, "--json")
+	receive(t, ctx, w.watched)
+	approval := pendingRequest("approval-handle", permissionPrompt())
+	w.mu.Lock()
+	w.controls = map[string][]*leapmuxv1.AgentControlRequest{id: {approval}}
+	w.mu.Unlock()
+	// The Worker stores the prompt, publishes waiting_for_user and then
+	// publishes controls. The CLI can observe the state before the handles.
+	w.setState(id, waiting)
+	out := finishLiveRun(t, ctx, run)
+	require.Equal(t, cli.ExitOK, out.Code, "stderr: %s", out.Stderr)
+	assert.Equal(t, []any{map[string]any{
+		"id": id, "state": "waiting_for_user", "reached": true, "reason": "request",
+		"requests": []any{map[string]any{"id": approval.ClaimToken, "kind": "permission", "blocking": true}},
+	}}, out.Data(t)["agents"])
+}
+
+func TestAgentWaitOverIPC_PrintsHandlesInText(t *testing.T) {
+	id := fullTestID("ag-2")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: waiting})
+	w.controls = map[string][]*leapmuxv1.AgentControlRequest{id: {
+		pendingRequest("approval-handle", permissionPrompt()),
+		pendingRequest("question-handle", questionPrompt(databaseQuestion())),
+	}}
+	startAgentWorker(t, id, w)
+	out := runControlText(t, "agent", "wait", id)
+	require.Equal(t, cli.ExitOK, out.Code, "stderr: %s", out.Stderr)
+	assert.Equal(t, "AGENT STATE REACHED REASON REQUESTS "+cli.ShortID(id)+" waiting_for_user true request approval, question",
+		strings.Join(strings.Fields(out.Stdout), " "))
+}
+
 func TestAgentWaitOverIPC_AnIdleAgentEndsTheWaitAtOnce(t *testing.T) {
 	id := fullTestID("ag-2")
 	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: idle})
 	startAgentWorker(t, id, w)
 
 	data := runControl(t, "agent", "wait", id).Data(t)
-	assert.Equal(t, []any{map[string]any{"id": id, "state": "idle", "reached": true}}, data["agents"])
+	assert.Equal(t, []any{map[string]any{"id": id, "state": "idle", "reached": true, "reason": "idle", "requests": []any{}}}, data["agents"])
 }
 
 func TestAgentWaitOverIPC_AcceptsAnEarlierUntilAlternative(t *testing.T) {
@@ -345,7 +481,7 @@ func TestAgentWaitOverIPC_AcceptsAnEarlierUntilAlternative(t *testing.T) {
 
 	data := runControl(t, "agent", "wait", id,
 		"--until", "working", "--until", "waiting_for_user", "--timeout", "5s").Data(t)
-	assert.Equal(t, []any{map[string]any{"id": id, "state": "working", "reached": true}}, data["agents"])
+	assert.Equal(t, []any{map[string]any{"id": id, "state": "working", "reached": true, "reason": "working", "requests": []any{}}}, data["agents"])
 }
 
 func TestAgentWaitOverIPC_RejectsAnInvalidEarlierUntilValue(t *testing.T) {
@@ -381,7 +517,7 @@ func TestAgentWaitOverIPC_WakesWhenOnlyTheQueueChanges(t *testing.T) {
 			w.publishQueue(id, &leapmuxv1.AgentInputQueueSnapshot{Revision: 2})
 			receive(t, ctx, w.queueRead)
 			o := cliOutcome{Code: receive(t, ctx, run.code), Stdout: receive(t, ctx, run.out.lines)}
-			assert.Equal(t, []any{map[string]any{"id": id, "state": "idle", "reached": true}}, o.Data(t)["agents"])
+			assert.Equal(t, []any{map[string]any{"id": id, "state": "idle", "reached": true, "reason": "idle", "requests": []any{}}}, o.Data(t)["agents"])
 		})
 	}
 }
@@ -422,7 +558,7 @@ func TestAgentWaitOverIPC_WaitsForTheChange(t *testing.T) {
 
 	o := finishLiveRun(t, ctx, run)
 	require.Equal(t, cli.ExitOK, o.Code, "stderr: %s", o.Stderr)
-	assert.Equal(t, []any{map[string]any{"id": id, "state": "waiting_for_user", "reached": true}}, o.Data(t)["agents"])
+	assert.Equal(t, []any{map[string]any{"id": id, "state": "waiting_for_user", "reached": true, "reason": "waiting_for_user", "requests": []any{}}}, o.Data(t)["agents"])
 }
 
 // `agent open --message` enqueues the first message, and the starting agent
@@ -443,7 +579,7 @@ func TestAgentWaitOverIPC_WaitsForTheFirstMessageOfAStartingAgent(t *testing.T) 
 
 	o := finishLiveRun(t, ctx, run)
 	require.Equal(t, cli.ExitOK, o.Code, "stderr: %s", o.Stderr)
-	assert.Equal(t, []any{map[string]any{"id": id, "state": "waiting_for_user", "reached": true}}, o.Data(t)["agents"])
+	assert.Equal(t, []any{map[string]any{"id": id, "state": "waiting_for_user", "reached": true, "reason": "waiting_for_user", "requests": []any{}}}, o.Data(t)["agents"])
 }
 
 func TestAgentWaitOverIPC_SettledWaitingForUserIgnoresQueuedInput(t *testing.T) {
@@ -453,7 +589,7 @@ func TestAgentWaitOverIPC_SettledWaitingForUserIgnoresQueuedInput(t *testing.T) 
 	startAgentWorker(t, id, w)
 
 	data := runControl(t, "agent", "wait", id).Data(t)
-	assert.Equal(t, []any{map[string]any{"id": id, "state": "waiting_for_user", "reached": true}}, data["agents"])
+	assert.Equal(t, []any{map[string]any{"id": id, "state": "waiting_for_user", "reached": true, "reason": "waiting_for_user", "requests": []any{}}}, data["agents"])
 	assert.NotContains(t, w.called(), leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure)
 }
 

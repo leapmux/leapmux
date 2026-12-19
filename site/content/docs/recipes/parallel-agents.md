@@ -57,7 +57,7 @@ The skill starts or reuses the coordinator's request watcher before opening the 
 ## Run the same workflow from the CLI
 
 {{< tip-of-the-day >}}
-Wait on parallel agents without polling: run `leapmux agent wait children --any` to wake as soon as the first child settles.
+Run `leapmux agent wait children --any` to wake as soon as a child settles or asks for input.
 {{< /tip-of-the-day >}}
 
 You can also drive all three agents from a shell or script inside your repository root. First create `$LEAPMUX_DIR/tmp/` and write each assignment to a file so multiline briefs never break shell quoting. LeapMux sets `LEAPMUX_DIR` in each agent and terminal that it starts, and adds the `.leapmux` categories, `tmp` among them, to `.git/info/exclude`:
@@ -100,18 +100,20 @@ A3=$(leapmux agent open --dir . --worker "$WORKER" --provider gemini --prefer-pe
   --title docs-update --no-focus --file "$LEAPMUX_DIR/tmp/brief-docs.md" -q)
 ```
 
-Block until the first agent finishes or asks for permission — no sleep loop needed (inside a coordinator agent tab, you can pass `children` instead of listing explicit IDs):
+Wait until the first agent finishes or asks for input. Inside a coordinator agent tab, you can pass `children` instead of listing explicit IDs.
 
 ```sh
 leapmux agent wait "$A1" "$A2" "$A3" --any --timeout 20m
 ```
 
-If the wait reports `waiting_for_user`, set `BLOCKED_AGENT` to the agent ID on that row and inspect its requests. For a permission request you intend to approve, set `REQUEST` to the handle shown by `agent requests`.
+Check the **REASON** column. For `request` or `waiting_for_user`, set `AGENT` to that row’s agent ID and inspect its requests. An async question can arrive while the agent is working or idle. For a permission request you intend to approve, set `REQUEST` to the handle shown by `agent requests`.
 
 ```sh
-leapmux agent requests "$BLOCKED_AGENT"
-leapmux agent approve "$BLOCKED_AGENT" "$REQUEST"
+leapmux agent requests "$AGENT"
+leapmux agent approve "$AGENT" "$REQUEST"
 ```
+
+For a question, use `leapmux agent answer "$AGENT" "$REQUEST" --option 1` to choose the first option. An unanswered request matches again immediately. Repeat the wait with the remaining IDs. Remove a finished agent when its reason is `idle`.
 
 ## Inspect diffs and merge the results
 
