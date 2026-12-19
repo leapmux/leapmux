@@ -114,9 +114,88 @@ func PinGitTestConfig(t *testing.T, dir string) {
 
 func runGitConfigured(t *testing.T, dir string, args []string) {
 	t.Helper()
+	_ = gitOutput(t, dir, args...)
+}
+
+func gitOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "git %s: %s", strings.Join(args, " "), out)
+	return strings.TrimSpace(string(out))
+}
+
+// StageLocalSubmodule clones source into repo at relPath and stages the gitlink.
+//
+// Tests must not use `git submodule add` for this. Git for Windows implements
+// `git submodule` as an MSYS shell script, and that script can exit 0 without
+// cloning or staging when a fork fails under load. The superproject then looks
+// clean, and the next `git commit` fails with "nothing to commit".
+//
+// The clone uses public Git commands only: a local file URL with forward
+// slashes, `--separate-git-dir` under the superproject modules directory, a
+// `.gitmodules` entry, and `git add`. Callers commit when the fixture needs a
+// recorded gitlink.
+func StageLocalSubmodule(t *testing.T, repo, source, relPath string) {
+	t.Helper()
+
+	rel := filepath.ToSlash(relPath)
+	dest := filepath.Join(repo, filepath.FromSlash(rel))
+	require.NoError(t, os.MkdirAll(filepath.Dir(dest), 0o755), "create submodule parent")
+
+	gitDir := gitOutput(t, repo, "rev-parse", "--absolute-git-dir")
+	moduleDir := filepath.Join(gitDir, "modules", filepath.FromSlash(rel))
+	require.NoError(t, os.MkdirAll(filepath.Dir(moduleDir), 0o755), "create submodule modules directory")
+
+	url := localGitFileURL(source)
+	gitOutput(t, repo, "-c", "protocol.file.allow=always", "clone", "--no-local", "--separate-git-dir", moduleDir, "--", url, dest)
+	PinGitTestConfig(t, dest)
+
+	gitOutput(t, repo, "config", "-f", ".gitmodules", "submodule."+rel+".path", rel)
+	gitOutput(t, repo, "config", "-f", ".gitmodules", "submodule."+rel+".url", url)
+	gitOutput(t, repo, "add", "--", ".gitmodules", rel)
+
+	staged := gitOutput(t, repo, "ls-files", "--stage", "--", rel)
+	require.True(t, strings.HasPrefix(staged, "160000 "), "submodule gitlink was not staged: %s", staged)
+	require.FileExists(t, filepath.Join(repo, ".gitmodules"))
+}
+
+// CheckoutLocalSubmodule populates an uninitialized gitlink in repo at relPath.
+// Linked worktrees start with an empty stub directory; this clones the recorded
+// URL into that stub without invoking the `git submodule` shell wrapper.
+func CheckoutLocalSubmodule(t *testing.T, repo, relPath string) {
+	t.Helper()
+
+	rel := filepath.ToSlash(relPath)
+	dest := filepath.Join(repo, filepath.FromSlash(rel))
+	url := gitOutput(t, repo, "config", "-f", ".gitmodules", "--get", "submodule."+rel+".url")
+	require.NotEmpty(t, url, "missing .gitmodules URL for %s", rel)
+
+	if entries, err := os.ReadDir(dest); err == nil {
+		require.Empty(t, entries, "submodule checkout path %s is not an empty stub", dest)
+	} else {
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+
+	gitDir := gitOutput(t, repo, "rev-parse", "--absolute-git-dir")
+	moduleDir := filepath.Join(gitDir, "modules", filepath.FromSlash(rel))
+	require.NoError(t, os.MkdirAll(filepath.Dir(moduleDir), 0o755), "create submodule modules directory")
+	gitOutput(t, repo, "-c", "protocol.file.allow=always", "clone", "--no-local", "--separate-git-dir", moduleDir, "--", url, dest)
+	PinGitTestConfig(t, dest)
+}
+
+func localGitFileURL(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+	slash := filepath.ToSlash(abs)
+	if strings.HasPrefix(slash, "/") {
+		return "file://" + slash
+	}
+	// Windows drive paths become file:///C:/... so Git never treats
+	// backslashes or the drive colon as URL syntax.
+	return "file:///" + slash
 }
 
 // templateFile is one regular file of the template repo, held in memory.

@@ -134,6 +134,32 @@ func TestGitReposSupportLongWorktreeMarkerPaths(t *testing.T) {
 	}
 }
 
+func TestStageLocalSubmodule_CommitsAGitlinkWithoutTheSubmoduleShell(t *testing.T) {
+	t.Parallel()
+
+	repo := NewGitRepo(t)
+	source := NewGitRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(source, "lib.txt"), []byte("lib\n"), 0o600))
+	git(t, source, "add", "lib.txt")
+	git(t, source, "commit", "-m", "Add library file")
+
+	StageLocalSubmodule(t, repo, source, "vendor/lib")
+	git(t, repo, "commit", "-m", "Add submodule")
+
+	assert.Equal(t, "160000", strings.Fields(git(t, repo, "ls-files", "--stage", "--", "vendor/lib"))[0])
+	assert.FileExists(t, filepath.Join(repo, "vendor", "lib", "lib.txt"))
+	assert.Contains(t, git(t, repo, "config", "-f", ".gitmodules", "--get", "submodule.vendor/lib.url"), "file://")
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	git(t, repo, "worktree", "add", "-b", "sub-wt", wt)
+	entries, err := os.ReadDir(filepath.Join(wt, "vendor", "lib"))
+	require.NoError(t, err)
+	require.Empty(t, entries)
+
+	CheckoutLocalSubmodule(t, wt, "vendor/lib")
+	assert.FileExists(t, filepath.Join(wt, "vendor", "lib", "lib.txt"))
+}
+
 func TestInitBareGitRepo_AcceptsPushesAndDisablesBackgroundWriters(t *testing.T) {
 	t.Parallel()
 
