@@ -1368,6 +1368,48 @@ describe('useTabCreation captured placement', () => {
     expect(enqueue).not.toHaveBeenCalled()
   })
 
+  it('inserts after the requested source even when another tab is active', async () => {
+    const s = setup()
+    s.publisher.publish(TabType.AGENT, 'source', { workerId: 'worker', position: 'a' })
+    s.publisher.publish(TabType.AGENT, 'active', { workerId: 'worker', position: 'z' })
+    s.selection.setActive(s.view.getAgentTab('active')!)
+    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
+    expect(await s.coordinator.openAgent({
+      ...s.origin,
+      afterTabId: 'source',
+      request: {
+        sessionSource: { case: 'settingsSourceAgentId', value: 'source' },
+      },
+    })).toBe(true)
+    expect(sentAgent().sessionSource).toEqual({ case: 'settingsSourceAgentId', value: 'source' })
+    expect(sentAgent().creation?.placement).toMatchObject({ insertion: TabInsertion.AFTER, relativeTabId: 'source' })
+  })
+
+  it('keeps concurrent terminal launches separate by source and joins a repeat from the same tab', async () => {
+    const s = setup()
+    const first = deferred<unknown>()
+    const second = deferred<unknown>()
+    mockOpenTerminal.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const open = (afterTabId: string) => openKind(s, 'terminal', { afterTabId })
+    const launches = [
+      open('left'),
+      open('right'),
+      open('left'),
+    ]
+    await settle()
+    expect(mockOpenTerminal).toHaveBeenCalledTimes(2)
+    const left = sentCreation('terminal')
+    const right = sentCreation('terminal', 1)
+    expect(left.placement?.relativeTabId).toBe('left')
+    expect(right.placement?.relativeTabId).toBe('right')
+    expect(left.tabId).not.toBe(right.tabId)
+
+    second.reject(new ChannelError('rpc', 'Rejected', { code: Code.InvalidArgument }))
+    s.publisher.publish(TabType.TERMINAL, left.tabId, { workerId: 'worker' })
+    first.resolve(replyFor(s, 'terminal'))
+    expect(await Promise.all(launches)).toEqual([true, false, true])
+  })
+
   it('requests last insertion without a reference in an empty tile', async () => {
     const s = setup()
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))

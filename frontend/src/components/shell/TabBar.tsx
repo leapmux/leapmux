@@ -26,7 +26,7 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { browserUnavailableReason, NewTabMenuItems } from '~/components/common/NewTabMenuItems'
 import { NotificationDot } from '~/components/common/NotificationDot'
-import { TabContextMenu } from '~/components/common/TabContextMenu'
+import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
 import { TabTypeIcon } from '~/components/common/TabTypeIcon'
 import { TerminalProgressBar } from '~/components/common/TerminalProgressBar'
@@ -40,7 +40,6 @@ import { optionalProp } from '~/lib/optionalProp'
 import { getPrimaryShortcutHintText, shortcutHint } from '~/lib/shortcuts/display'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { canCloseTab, canRenameTab, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus, terminalProgressVisible } from '~/stores/tab.helpers'
-import { canParentTab, isAgentTab } from '~/stores/tab.types'
 import { menuSectionHeader } from '~/styles/shared.css'
 import { LAUNCH_MODE_ICONS } from './launcherHelpers'
 import { PendingLaunches } from './PendingLaunches'
@@ -162,7 +161,7 @@ interface TabBarProps {
    * Built by `TileRenderer` from the same function that builds the tile-level one.
    */
   tabPop?: (tab: Tab) => TabPopAction | undefined
-  hierarchyActions?: TabItemOps | undefined
+  tabItemOps?: TabItemOps | undefined
 }
 
 export const TabBar: Component<TabBarProps> = (props) => {
@@ -664,26 +663,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
               }
             : {})}
           isClosing={isClosing()}
-          {...(() => {
-            const actions = props.hierarchyActions
-            const current = tab()
-            if (props.archived || !actions || current.parentTabId === undefined)
-              return {}
-            return {
-              ...(actions.onChooseParent && {
-                onChooseParent: () => actions.onChooseParent?.(current),
-              }),
-              ...(current.parentTabId && actions.onDetach && {
-                onDetach: () => actions.onDetach?.(current),
-              }),
-              ...(canParentTab(current) && actions.onOpenChild && {
-                onOpenChild: () => actions.onOpenChild?.(current),
-              }),
-              ...(isAgentTab(current) && actions.onFork && {
-                onFork: () => actions.onFork?.(current),
-              }),
-            }
-          })()}
+          {...sharedTabMenuActions(tab(), props.tabItemOps, props.archived)}
           {...(() => {
             // Hoisted per evaluation so the spread narrows and stays reactive.
             const pop = props.tabPop?.(tab())

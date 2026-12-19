@@ -318,6 +318,10 @@ message OpenAgentRequest {
     // native conversation-history fork on the provider so the new agent starts
     // with an independent copy of that conversation.
     AgentForkSource fork_source = 11;
+    // Start a fresh session with the open source agent's provider, directories
+    // and current options. Supply only this ID and creation. The Worker never
+    // copies a session handle, transcript or initial input.
+    string settings_source_agent_id = 18;
   }
   // A standard permission preset that the Worker adds to `options`. The Worker
   // refuses a preset that the provider does not offer, and a preset that sets

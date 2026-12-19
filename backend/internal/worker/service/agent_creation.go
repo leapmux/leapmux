@@ -92,6 +92,47 @@ func (svc *Service) prepareForkSource(
 	}, true
 }
 
+// agentFromSettings builds a fresh launch from one snapshot of the source row.
+// The picker omits private options such as Pi's underlying model provider.
+// Keep the original request intact so a publication retry keeps its identity.
+func (svc *Service) agentFromSettings(r *leapmuxv1.OpenAgentRequest, sender channel.ResponseWriter) *leapmuxv1.OpenAgentRequest {
+	sourceID := strings.TrimSpace(r.GetSettingsSourceAgentId())
+	if sourceID == "" {
+		sendInvalidArgument(sender, "settings_source_agent_id is required")
+		return nil
+	}
+	if !proto.Equal(r, &leapmuxv1.OpenAgentRequest{Creation: r.Creation, SessionSource: r.SessionSource}) {
+		sendInvalidArgument(sender, "cannot combine a settings source with other launch settings or initial input")
+		return nil
+	}
+	source, err := svc.readOpenAgentForLaunch(sourceID)
+	if errors.Is(err, errAgentClosedDuringLaunch) || errors.Is(err, errAgentArchivedDuringLaunch) {
+		sendCreationRefused(sender, "the source agent is unavailable")
+		return nil
+	}
+	if err != nil {
+		slog.Error("failed to read source agent settings", "agent_id", sourceID, "error", err)
+		sendInternalError(sender, "failed to read source agent settings")
+		return nil
+	}
+	if source.ParentAgentID.Valid {
+		sendCreationRefused(sender, "a subagent transcript has no independent launch settings")
+		return nil
+	}
+	dirs, err := storedAgentDirectories(source)
+	if err != nil {
+		sendCreationRefused(sender, err.Error())
+		return nil
+	}
+	return &leapmuxv1.OpenAgentRequest{
+		Creation:       r.Creation,
+		AgentProvider:  source.AgentProvider,
+		WorkingDir:     dirs.WorkingDir,
+		AdditionalDirs: dirs.AdditionalDirs,
+		Options:        svc.optionValuesForAgent(&source),
+	}
+}
+
 func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenAgentRequest, sender channel.ResponseWriter, op *creationOperation) {
 	if svc.refuseIfShuttingDown(sender) {
 		return
@@ -103,6 +144,12 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	if proto.Size(r) > channelwire.ResolveMaxMessageSize(svc.MaxMessageSize) {
 		sendInvalidArgument(sender, "the launch request exceeds the Worker message size limit")
 		return
+	}
+	if _, copySettings := r.GetSessionSource().(*leapmuxv1.OpenAgentRequest_SettingsSourceAgentId); copySettings {
+		r = svc.agentFromSettings(r, sender)
+		if r == nil {
+			return
+		}
 	}
 	hasInitialInput := r.InitialMessage != nil || len(r.GetInitialAttachments()) > 0
 	if !hasInitialInput && strings.TrimSpace(r.GetInitialMessageId()) != "" {

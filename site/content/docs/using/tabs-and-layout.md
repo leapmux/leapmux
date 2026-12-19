@@ -37,6 +37,11 @@ Nest a helper tab under an agent with Options → Child tab (or New child tab…
 
 Click **+** or double-click empty tab-bar space to open the launcher in this tile. Choose **Agent**, **Terminal** or **Browser**. The arrow beside **+** opens the menu. A provider or shell button can launch directly when the Worker and folder are known.
 
+To reuse a setup, right-click an agent or terminal in the tab bar or workspace sidebar and choose **New Tab with Same Settings**. On a touch screen, long-press the tab. The new tab opens beside the original on the same Worker and keeps the same parent.
+
+- **Agent** starts a fresh conversation with the same provider, directories, model, effort, permissions, and other saved options. To copy the conversation too, choose **Fork Agent…** instead.
+- **Terminal** starts a new shell with the same shell program, working directory, and start directory. It does not rerun the initial command or follow a later `cd`.
+
 In **Options**, choose **Child tab** and select a parent agent or terminal. The parent's **New child tab…** action also offers **File**. File, image, artifact and provider-native transcript tabs cannot be parents.
 
 A child can use a different Worker, repository, branch, worktree, or working directory. The workspace sidebar keeps the child nested under its parent and displays an interactive checkout or folder pill on the child row instead of creating a duplicate checkout group. The child keeps its own checkout and tile.

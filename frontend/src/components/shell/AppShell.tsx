@@ -86,6 +86,7 @@ import { hubOrigin } from '~/lib/hubSite'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { canNotifyOnTabCompletion, getLayoutBridge, tabParentEligibility } from '~/lib/layout'
 import { createLogger } from '~/lib/logger'
+import { touchMruProvider } from '~/lib/mruAgentProviders'
 import { setDashboardTitle, setWorkspaceTitle } from '~/lib/pageTitle'
 import { parentDirectory } from '~/lib/paths'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
@@ -97,6 +98,7 @@ import { emitAccountStateChanged, emitUserSettingsPush } from '~/lib/sync/accoun
 import { generateId } from '~/lib/sync/id'
 import { printConsoleBanner } from '~/lib/systemInfo'
 import { tabPayloadView } from '~/lib/tabPayload'
+import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
 import { generateSlug } from '~/lib/wordSlugs'
 import { isWorkerKnownOnline, onlineWorkerIdSet, workerOnlineState } from '~/lib/workerLiveness'
@@ -2692,7 +2694,59 @@ export const AppShell: Component = () => {
       : `${tabDisplayLabel(tab)} moved to the top level.`)
     return true
   }
-  const tabHierarchyActions = {
+  const sharedTabActions = {
+    onNewWithSameSettings: (tab) => {
+      if (!isWorkspaceMutatableById(tab.workspaceId) || tabOps.closingTabKeys().has(tabKey(tab)))
+        return
+      if (!tab.workerId || !isWorkerAvailableForLaunch(tab.workerId)) {
+        showWarnToast('Connect to the source Worker before opening another tab.')
+        return
+      }
+      const origin = {
+        workspaceId: tab.workspaceId,
+        workerId: tab.workerId,
+        tileId: tab.tileId,
+        parentTabId: tab.parentTabId,
+        afterTabId: tab.id,
+        retryKey: 'same-settings',
+        onError: (error: unknown) => showWarnToast('Failed to open a tab with the same settings', error),
+      }
+      if (tab.type === TabType.AGENT) {
+        if (settingsLoading.pendingAxes(tab.id).size > 0) {
+          showWarnToast('Wait for the agent settings to finish updating.')
+          return
+        }
+        const provider = tab.agentProvider
+        void creation.openAgent({
+          ...origin,
+          request: {
+            sessionSource: { case: 'settingsSourceAgentId', value: tab.id },
+          },
+          onCommitted: () => {
+            if (provider)
+              touchMruProvider(provider)
+          },
+        })
+      }
+      else {
+        if (!tab.workingDir || !tab.shell) {
+          showWarnToast('Wait for the terminal settings to load.')
+          return
+        }
+        void creation.openTerminal({
+          ...origin,
+          request: {
+            workingDir: tab.workingDir,
+            shell: tab.shell,
+            shellStartDir: tab.shellStartDir ?? '',
+            cols: DEFAULT_TERMINAL_COLS,
+            rows: DEFAULT_TERMINAL_ROWS,
+          },
+        })
+      }
+      if (isMobileLayout())
+        closeMobileOverlay()
+    },
     onChooseParent: tab => reparentDialog.open(tab),
     onDetach: tab => void moveTabInSidebar(tab, ''),
     onOpenChild: tab => launcher.open('agent', {
@@ -2802,7 +2856,7 @@ export const AppShell: Component = () => {
       setIsTabEditing: tabOps.setIsTabEditing,
       isTabEditing: tabOps.isTabEditing,
       closingTabKeys: tabOps.closingTabKeys,
-      hierarchyActions: tabHierarchyActions,
+      tabItemOps: sharedTabActions,
     },
     newTab: {
       newAgentLoadingProvider,
@@ -3158,7 +3212,7 @@ export const AppShell: Component = () => {
       onCloseTabs: (tabs) => { void tabOps.closeTabTree(tabs) },
       onReopenClosedTab: (wsId) => { void closedTabReopen.reopenLast(wsId) },
       canReopenClosedTab: wsId => closedTabReopen.canReopen(wsId),
-      ...tabHierarchyActions,
+      ...sharedTabActions,
       get sidebarFocusRequest() { return sidebarFocusRequest() },
       onRename: (tab, title) => renameTab({ view: tabView, metadata: tabMetadata }, tab, title),
       get closingKeys() { return tabOps.closingTabKeys() },
