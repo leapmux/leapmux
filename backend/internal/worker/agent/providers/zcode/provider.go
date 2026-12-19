@@ -335,3 +335,5 @@ func (zcodeProvider) ResolveProviderData(content agent.MessageContent) []byte {
 		return content.Original
 	}
 }
+
+func (zcodeProvider) SupportsFork() bool { return true }

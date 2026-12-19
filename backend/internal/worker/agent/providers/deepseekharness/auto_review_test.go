@@ -18,7 +18,7 @@ import (
 func TestPrepareAutoReviewOverlayInsertsTheBundledLayer(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
-	overlay, err := prepareAutoReviewOverlay(directory)
+	overlay, err := preparePolicyOverlay(directory, nil)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(directory, "auto-review.patch.yml"), overlay)
 	raw, err := os.ReadFile(overlay)
@@ -34,7 +34,7 @@ func TestPrepareAutoReviewOverlayInsertsTheBundledLayer(t *testing.T) {
 
 func TestPrepareAutoReviewOverlayFailsWithoutItsDirectory(t *testing.T) {
 	t.Parallel()
-	_, err := prepareAutoReviewOverlay(filepath.Join(t.TempDir(), "absent"))
+	_, err := preparePolicyOverlay(filepath.Join(t.TempDir(), "absent"), nil)
 	require.Error(t, err)
 }
 
@@ -103,4 +103,13 @@ func TestStartupPermissionsKeepsAutoOnlyWhileTheNativeCatalogOffersIt(t *testing
 			assert.Equal(t, tc.want, startupPermissions("agent", tc.requested, tc.autoReview))
 		})
 	}
+}
+
+func TestPolicyOverlayKeepsAutoAndAddsOnlySelectedRoots(t *testing.T) {
+	t.Parallel()
+	overlay, err := preparePolicyOverlay(t.TempDir(), []string{"/one", "/second dir"})
+	require.NoError(t, err)
+	data, err := os.ReadFile(overlay)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"insert":[{"id":"auto-review","name":"@deepseek-ai/dsh-experimental-auto-review"}]},{"id":"sandbox-policy","config":{"additionalWritableRoots":["/one","/second dir"]}}]`, string(data))
 }

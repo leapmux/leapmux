@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // nativeCounter distinguishes an absent field from an actual zero.
@@ -158,6 +161,9 @@ func (a *Agent) handleUsage(raw []byte, sink agent.ProviderServices) {
 		!event.Window.WindowDurationMins.present || event.Window.WindowDurationMins.value == 0 {
 		return
 	}
+	if event.Weekly.UsedPercent.value < 100 && event.Window.UsedPercent.value < 100 && !a.IsDiscardingOutput() {
+		sink.CancelUsageLimitRetry(nil)
+	}
 	sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyRateLimits: map[string]any{
 		contracts.RateLimitUpdateFieldMode: contracts.RateLimitUpdateModeReplace,
 		contracts.RateLimitUpdateFieldValues: map[string]any{
@@ -165,4 +171,37 @@ func (a *Agent) handleUsage(raw []byte, sink agent.ProviderServices) {
 			contracts.RateLimitTypeSevenDay: event.Weekly.normalized(contracts.RateLimitTypeSevenDay),
 		},
 	}})
+}
+
+func (a *Agent) settleUsageRetry(completion agent.MessageCompletion, raw json.RawMessage) {
+	if a.IsDiscardingOutput() {
+		return
+	}
+	if completion == agent.MessageCompletionComplete {
+		a.sink.CancelUsageLimitRetry(nil)
+		return
+	}
+	var failure struct {
+		Kind      string `json:"kind"`
+		Message   string `json:"message"`
+		Retryable bool   `json:"retryable"`
+		Quota     *struct {
+			Reset int64  `json:"resetsAtMs"`
+			Kind  string `json:"limitKind"`
+		} `json:"quota"`
+	}
+	if completion != agent.MessageCompletionError || json.Unmarshal(raw, &failure) != nil || failure.Kind != "modelError" {
+		return
+	}
+	// Muse marks the current call non-retryable while a tier is exhausted.
+	// The typed reset is the earliest instant a new turn can use it again.
+	if quota := failure.Quota; quota != nil {
+		if quota.Kind == "tierLimit" && quota.Reset > 0 {
+			a.sink.ScheduleUsageLimitRetry(time.UnixMilli(quota.Reset), raw)
+		}
+		return
+	}
+	if failure.Retryable && strings.HasPrefix(failure.Message, "API error 429:") {
+		providerkit.ScheduleReportedQuotaReset(a.sink, failure.Message, a.Clock().Now(), raw)
+	}
 }

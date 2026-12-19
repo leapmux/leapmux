@@ -166,9 +166,9 @@ func (m *Manager) ScheduleAutoRetry(ctx context.Context, agentID string, schedul
 // CancelAutoRetry removes the pending retry of one kind. A server-error
 // cancellation also resets the backoff: the provider cancels exactly when the
 // cycle ended without another retryable failure.
-func (m *Manager) CancelAutoRetry(ctx context.Context, agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission) error {
+func (m *Manager) CancelAutoRetry(ctx context.Context, agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission, match agent.UsageLimitMatch) error {
 	snapshot, err := m.mutateAdmitted(agentID, admission, func() (Snapshot, bool, error) {
-		return m.store.cancelAutoRetries(ctx, agentID, kind)
+		return m.store.cancelMatchingRetries(ctx, agentID, match, kind)
 	})
 	if err == nil {
 		m.drainIfReleased(agentID, snapshot)

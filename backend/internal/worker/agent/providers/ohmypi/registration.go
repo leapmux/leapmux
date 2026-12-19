@@ -69,6 +69,8 @@ var staticOptionGroups = []*leapmuxv1.AvailableOptionGroup{approvalModeGroup, ou
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Fork:         agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true, RequiresCompletedTurn: true},
+		Directories:  agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		Provider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI,
 		Plugin:       ompProvider{},
 		Start:        Start,

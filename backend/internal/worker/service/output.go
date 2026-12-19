@@ -323,7 +323,7 @@ type OutputHandler struct {
 	// SetAutoRetryFuncs in service.New; nil in tests that build an
 	// OutputHandler directly, where a request is logged and dropped.
 	scheduleAutoRetry  func(agentID string, schedule agent.AutoRetrySchedule)
-	cancelAutoRetry    func(agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission)
+	cancelAutoRetry    func(agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission, match agent.UsageLimitMatch)
 	cancelAllAutoRetry func(agentID string)
 
 	// queuedInputDispatch answers how a queued input reaches the agent while its
@@ -509,7 +509,7 @@ func (h *OutputHandler) hasOpenRootSpans(rootAgentID string) bool {
 // cleanup. Call before any agent output is processed.
 func (h *OutputHandler) SetAutoRetryFuncs(
 	schedule func(agentID string, schedule agent.AutoRetrySchedule),
-	cancel func(agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission),
+	cancel func(agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission, match agent.UsageLimitMatch),
 	cancelAll func(agentID string),
 ) {
 	h.scheduleAutoRetry = schedule
@@ -528,11 +528,11 @@ func (h *OutputHandler) scheduleAutoRetryRequest(agentID string, schedule agent.
 }
 
 // cancelAutoRetryKind forwards one provider cancellation of its retry kind.
-func (h *OutputHandler) cancelAutoRetryKind(agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission) {
+func (h *OutputHandler) cancelAutoRetryKind(agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission, match agent.UsageLimitMatch) {
 	if h.cancelAutoRetry == nil {
 		return
 	}
-	h.cancelAutoRetry(agentID, kind, admission)
+	h.cancelAutoRetry(agentID, kind, admission, match)
 }
 
 // cancelAllAutoRetries removes every pending retry of one agent. Runtime
@@ -2705,8 +2705,8 @@ func (s *agentOutputSink) ScheduleServerErrorRetry(sourcePayload []byte) {
 	s.CaptureAutoRetry().ScheduleServerErrorRetry(sourcePayload)
 }
 
-func (s *agentOutputSink) CancelUsageLimitRetry() {
-	s.CaptureAutoRetry().CancelUsageLimitRetry()
+func (s *agentOutputSink) CancelUsageLimitRetry(match agent.UsageLimitMatch) {
+	s.CaptureAutoRetry().CancelUsageLimitRetry(match)
 }
 
 func (s *agentOutputSink) CancelServerErrorRetry() {

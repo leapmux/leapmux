@@ -262,3 +262,5 @@ func grokFolderTrustOutcome(content []byte) (string, bool) {
 func (grokProvider) ChildCapabilities(optionmap.Map) agent.ChildCapabilities {
 	return agent.ChildCapabilities{AcceptsMessages: true, AcceptsInterrupt: true}
 }
+
+func (grokProvider) SupportsFork() bool { return true }

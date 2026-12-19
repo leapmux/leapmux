@@ -4,13 +4,15 @@ import { expect } from '@playwright/test'
 import { BackgroundTaskStatus, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { isObject } from '../../../src/lib/jsonPick'
 import { claudeTest } from '../claude-fixtures'
+import { withCleanup } from '../helpers/cleanup'
 import { exerciseLiveChildTranscript } from '../helpers/liveChildTranscript'
 import { nativeMessageBody, readNativeMessageSnapshot } from '../helpers/nativeMessages'
 import { currentNativeAgent } from '../helpers/nativeScenario'
 import { readNativeSidebarSnapshot } from '../helpers/nativeSidebarSnapshot'
 import { retryUntilPass } from '../helpers/retryUntilPass'
-import { tabById } from '../helpers/ui'
-import { registerClaudeChildReportRules } from './childReportRule'
+import { HELD_CHILD_TASK, openHeldChildTab } from '../helpers/subagentRegistry'
+import { tabById, visibleOnly } from '../helpers/ui'
+import { claudeChildCompletionRule, claudeChildReportRule, registerClaudeChildReportRules } from './childReportRule'
 import { nativeContext } from './scenarios'
 
 /** Check the actual forwarded child answer and every stored byte after reload. */
@@ -87,5 +89,40 @@ claudeTest.describe('Claude subagent background tasks', () => {
       },
       afterComplete: () => expectNativeChildCompletion({ page, leapmuxServer }),
     })
+  })
+})
+
+claudeTest('persists the child report before the parent model answers its notification', async ({ native }) => {
+  const { page, modelScript } = native
+  const report = 'Parent report arrived before the reply.'
+  const gate = 'claude-parent-after-report'
+  const child = await openHeldChildTab(native, {
+    childTurn: { user: HELD_CHILD_TASK },
+    heldAnswer: { text: report },
+    rootTurnsAfterSpawn: [
+      { text: 'The child is working.' },
+    ],
+  })
+  await withCleanup(async () => {
+    const options = { spawnCallId: 'spawn-held-child', report, reply: 'Report received.' }
+    const body = (await modelScript.requestAt(1)).body
+    const completion = claudeChildCompletionRule(body, options)
+    const handback = claudeChildReportRule(body, options)
+    await modelScript.rule({
+      ...handback,
+      respond: { text: options.reply, gate },
+    }, completion)
+    await tabById(page, child.parentId).click()
+    await child.release()
+    await modelScript.waitForGate(gate)
+    const reports = visibleOnly(page.getByText(report, { exact: true }))
+    await expect(reports).toHaveCount(1)
+    await modelScript.releaseGate(gate)
+    await child.finish()
+    await page.reload()
+    await expect(reports).toHaveCount(1)
+  }, async () => {
+    await child.release()
+    await modelScript.releaseGateIfHeld(gate)
   })
 })

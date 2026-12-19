@@ -42,7 +42,8 @@ const ToolNameSendMessage = "SendMessage"
 // ToolNameSubagentHandback identifies the one-time report delivery tool available to an auto-mode child in Claude Code 2.1.277.
 // The child stream carries its call and acknowledgement.
 // A foreground parent reports the outcome through tool_use_result.handback.
-// A background parent supplies a peer-origin result with handback=true.
+// A background task reports delivery in task_notification. The later peer
+// result repeats the handback tool ID after the parent has answered.
 const ToolNameSubagentHandback = "SubagentHandback"
 
 // claudeToolSpawnsSubagent reports whether a Claude tool_use starts a child.
@@ -81,15 +82,24 @@ const (
 // Every field is optional.
 // For an unknown subtype, claudeHandleTaskEvent returns false and preserves the ordinary persistence path.
 type claudeTaskEnvelope struct {
-	Subtype          string                        `json:"subtype"`
-	TaskID           string                        `json:"task_id"`
-	ToolUseID        string                        `json:"tool_use_id"`
-	TaskType         string                        `json:"task_type"` // local_agent | local_bash | local_workflow
-	Description      string                        `json:"description"`
-	Prompt           string                        `json:"prompt"`         // task_started carries the spawn prompt
-	PromptIsNotice   bool                          `json:"promptIsNotice"` // Claude Code 2.1.329 marks harness notice prompts
-	Status           string                        `json:"status"`         // task_notification: completed|failed|stopped
-	Summary          string                        `json:"summary"`
+	SessionID       string `json:"session_id"`
+	Subtype         string `json:"subtype"`
+	TaskID          string `json:"task_id"`
+	ToolUseID       string `json:"tool_use_id"`
+	TaskType        string `json:"task_type"` // local_agent | local_bash | local_workflow
+	Description     string `json:"description"`
+	Prompt          string `json:"prompt"`         // task_started carries the spawn prompt
+	PromptIsNotice  bool   `json:"promptIsNotice"` // Claude Code 2.1.329 marks harness notice prompts
+	Status          string `json:"status"`         // task_notification: completed|failed|stopped
+	Summary         string `json:"summary"`
+	SummaryIsReport bool   `json:"summary_is_report"`
+	RunID           string `json:"run_id"`
+	UUID            string `json:"uuid"`
+	Handback        string `json:"handback"`
+	HandbackReport  *struct {
+		Text      string `json:"text"`
+		ToolUseID string `json:"toolUseId"`
+	} `json:"handback_report"`
 	OutputFile       string                        `json:"output_file"`
 	WorkflowName     string                        `json:"workflow_name"`
 	LastToolName     string                        `json:"last_tool_name"`
@@ -568,6 +578,37 @@ func (a *Agent) handleClaudeTaskProgress(ev *claudeTaskEnvelope) {
 	providerkit.LogRegistryRefusal("claude", "workflow progress", a.workflows.progress(ev.TaskID, ev.WorkflowProgress, a.sink))
 }
 
+// The peer result can arrive a full model turn after task_notification.
+// Only explicit delivery evidence belongs in the parent transcript.
+func (a *Agent) persistClaudeTaskReport(ev *claudeTaskEnvelope) {
+	report := agent.SubagentReport{Label: ev.Description, Status: ev.Handback}
+	var reportID string
+	switch ev.Handback {
+	case "send", "flagged":
+		if ev.HandbackReport == nil || ev.HandbackReport.ToolUseID == "" {
+			return
+		}
+		reportID = ev.HandbackReport.ToolUseID
+		report.Text = ev.HandbackReport.Text
+	case "":
+		if !ev.SummaryIsReport {
+			return
+		}
+		identity := ev.RunID
+		if identity == "" {
+			identity = ev.UUID
+		}
+		if identity == "" {
+			return
+		}
+		reportID = "claude-task-report:" + ev.TaskID + ":" + identity
+		report.Text = ev.Summary
+	default:
+		return
+	}
+	providerkit.PersistSubagentReport(a.sink, agent.SubagentReportWrite{ReportID: reportID, Report: report})
+}
+
 func (a *Agent) handleClaudeTaskNotification(ev *claudeTaskEnvelope) {
 	if ev.TaskID == "" {
 		return
@@ -578,6 +619,9 @@ func (a *Agent) handleClaudeTaskNotification(ev *claudeTaskEnvelope) {
 	status, known := claudeTaskStatusMap[ev.Status]
 	if !known {
 		return
+	}
+	if ev.SessionID == "" || ev.SessionID == a.nativeTranscriptSession() {
+		a.persistClaudeTaskReport(ev)
 	}
 	summary := strings.TrimSpace(ev.Summary)
 	// When task_updated already closed the row, attach the trailing summary and
@@ -1128,7 +1172,10 @@ func (a *Agent) persistClaudePeerHandbackResult(env *messageEnvelope) bool {
 		return false
 	}
 	pending, found := a.tasks.takeHandbackForPeerResult(env.Origin.SenderTaskID)
-	text := claudePeerHandbackText(env.Origin.Body)
+	text := env.Origin.HandbackReportText
+	if text == "" {
+		text = claudePeerHandbackText(env.Origin.Body)
+	}
 	label := env.Origin.From
 	if found {
 		label = pending.label
@@ -1145,7 +1192,9 @@ func (a *Agent) persistClaudePeerHandbackResult(env *messageEnvelope) bool {
 	if eventID := strings.TrimSpace(env.UUID); eventID != "" {
 		reportID = "claude-peer-event:" + eventID
 	}
-	if found {
+	if env.Origin.HandbackToolUseID != "" {
+		reportID = env.Origin.HandbackToolUseID
+	} else if found {
 		reportID = pending.handbackToolUseID
 	}
 	providerkit.PersistSubagentReport(a.sink, agent.SubagentReportWrite{

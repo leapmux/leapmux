@@ -3670,3 +3670,33 @@ func (d *prepareOrderDispatcher) Dispatch(item DispatchItem) (DispatchResult, er
 }
 
 func approveRecoveredQueue(context.Context, string) (bool, error) { return true, nil }
+
+func TestOverlappingForkReadersReleaseSourceInputOnce(t *testing.T) {
+	t.Parallel()
+	_, store := newStoreFixture(t)
+	dispatcher := &recordingDispatcher{}
+	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
+	ctx, cancel := context.WithTimeout(t.Context(), eventuallyWait)
+	defer cancel()
+	const id = "agent-1"
+	first, err := manager.HoldForkSource(ctx, id)
+	require.NoError(t, err)
+	second, err := manager.HoldForkSource(ctx, id)
+	require.NoError(t, err)
+	_, err = manager.Enqueue(ctx, NewItem{ID: "after-fork", AgentID: id, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "Continue here."})
+	require.NoError(t, err)
+
+	var releases sync.WaitGroup
+	for range 2 {
+		releases.Go(first)
+	}
+	releases.Wait()
+	require.NoError(t, manager.WaitForRetiredDispatch(ctx, id))
+	assert.Empty(t, dispatcher.dispatches(), "the second fork still reads the original session")
+	second()
+	require.NoError(t, manager.WaitForRetiredDispatch(ctx, id))
+	assert.Equal(t, []string{"after-fork"}, dispatcher.dispatches())
+	_, err = manager.HoldForkSource(ctx, id)
+	require.ErrorIs(t, err, ErrConflict, "the dispatched input now owns the active turn")
+}

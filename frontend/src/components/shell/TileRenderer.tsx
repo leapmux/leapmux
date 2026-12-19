@@ -1559,6 +1559,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 get liveCompaction() { return chatStore.getLiveCompaction(agentId) },
                 get liveModelAPIRetry() { return agentSessionStore.getModelAPIRetry(agentId) },
                 get agentWorking() { return agentThinking(agentId) },
+                get liveAnswer() { return agentSessionStore.getProgress(agentId).liveAnswer },
+                get liveReasoning() { return agentSessionStore.getProgress(agentId).liveReasoning },
                 get thinkingTokens() { return agentSessionStore.getProgress(agentId).thinkingTokens },
                 get outputBytes() { return agentSessionStore.getProgress(agentId).output?.bytes },
                 get outputBytesMinimum() { return agentSessionStore.getProgress(agentId).output?.minimum },

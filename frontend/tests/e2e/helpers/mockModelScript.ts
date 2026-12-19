@@ -70,6 +70,8 @@ export interface MockModelToolCall {
 }
 
 export interface MockModelError {
+  /** Reset time in Unix seconds for an exhausted service quota. */
+  quotaResetAt?: number
   /** The HTTP status of the error response. A `midStream` error answers 200 and does not send it. */
   status: number
   message: string
@@ -1076,11 +1078,16 @@ function parseModelError(value: unknown, label: string): MockModelError {
     throw new Error(`Model ${label} error needs an HTTP status and message`)
   if (value.code !== undefined && typeof value.code !== 'string')
     throw new Error(`Model ${label} error code must be a string`)
+  if (value.quotaResetAt !== undefined && (value.status !== 429 || !Number.isSafeInteger(value.quotaResetAt) || Number(value.quotaResetAt) <= 0 || Number(value.quotaResetAt) > 253402300799))
+    throw new Error(`Model ${label} quota reset needs HTTP 429 and a positive Unix timestamp`)
   if (value.midStream !== undefined && typeof value.midStream !== 'boolean' && value.midStream !== 'truncate')
     throw new Error(`Model ${label} error midStream must be a boolean or "truncate"`)
   return {
     status: Number(value.status),
     message: value.message,
+    ...(typeof value.quotaResetAt === 'number'
+      ? { quotaResetAt: value.quotaResetAt }
+      : {}),
     ...(typeof value.code === 'string'
       ? { code: value.code }
       : {}),

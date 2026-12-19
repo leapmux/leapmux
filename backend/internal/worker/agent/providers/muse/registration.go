@@ -47,7 +47,10 @@ func Registration() agent.Registration {
 	for _, group := range groups[1:] {
 		defaults[group.Id] = group.DefaultValue
 	}
-	return agent.Registration{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, Plugin: museProvider{}, Start: Start, ProbeCatalog: ProbeCatalog, Locator: launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE]...),
+	return agent.Registration{
+		Fork:        agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
+		Directories: agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
+		Provider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, Plugin: museProvider{}, Start: Start, ProbeCatalog: ProbeCatalog, Locator: launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE]...),
 		DefaultModels: []*agent.ModelInfo{agent.AccountDefaultModelEntry("Use the model that Muse selects")}, OptionGroups: groups, AdditionalOptionIDs: []string{agent.OptionIDEffort}, ManagesEffort: true, FixedPermissionModes: true,
 		PermissionPresets: agent.PermissionPresets{
 			// Auto-review lets the model of Muse's :auto-review profile judge each approval first.

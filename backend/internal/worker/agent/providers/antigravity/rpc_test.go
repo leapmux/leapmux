@@ -323,3 +323,54 @@ func TestAntigravityCascadeSummariesReturnsTheCallError(t *testing.T) {
 	require.ErrorContains(t, err, "busy")
 	assert.Nil(t, summaries)
 }
+
+func TestForkConversationUsesTheLastStepAndRejectsInvalidIDs(t *testing.T) {
+	t.Parallel()
+	for _, reply := range []string{"fork", "source", ""} {
+		t.Run("reply "+reply, func(t *testing.T) {
+			t.Parallel()
+			rpc := testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == languageServerService+"StreamAgentStateUpdates" {
+					w.Header().Set("Content-Type", connectJSONContentType)
+					_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"mainTrajectoryUpdate":{"stepsUpdate":{"totalLength":3}}}}`)))
+					return
+				}
+				assert.Equal(t, languageServerService+"ForkConversation", r.URL.Path)
+				data, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.JSONEq(t, `{"sourceCascadeId":"source","forkAtStepIndex":2,"targetForkWorkspace":"FORK_TARGET_CURRENT_WORKSPACE"}`, string(data))
+				w.Header().Set("Content-Type", "application/json")
+				assert.NoError(t, json.NewEncoder(w).Encode(map[string]string{"newCascadeId": reply}))
+			})
+			id, err := rpc.forkConversation(t.Context(), "source")
+			if reply == "fork" {
+				require.NoError(t, err)
+				assert.Equal(t, reply, id)
+			} else {
+				require.Error(t, err)
+				assert.Empty(t, id)
+			}
+		})
+	}
+}
+
+func TestForkConversationRequiresASourceStep(t *testing.T) {
+	t.Parallel()
+	for _, count := range []int{0, -1} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			t.Parallel()
+			rpc := testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {
+				if !assert.Equal(t, languageServerService+"StreamAgentStateUpdates", r.URL.Path) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.Header().Set("Content-Type", connectJSONContentType)
+				frame := fmt.Sprintf(`{"update":{"mainTrajectoryUpdate":{"stepsUpdate":{"totalLength":%d}}}}`, count)
+				_, _ = w.Write(encodeSingleFrame([]byte(frame)))
+			})
+			id, err := rpc.forkConversation(t.Context(), "source")
+			require.ErrorContains(t, err, "no steps to fork")
+			assert.Empty(t, id)
+		})
+	}
+}

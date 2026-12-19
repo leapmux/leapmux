@@ -6,6 +6,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -19,6 +20,9 @@ var zcodeLocator = launch.Custom(resolveZCodeLaunch)
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Fork:          agent.ForkSupport{ActiveSource: true, StoredSource: true, RequiresCompletedTurn: true},
+		AgentDir:      &agentdir.Spec{Prefix: "zcode"},
+		Directories:   agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
 		Plugin:        zcodeProvider{storageQuery: newZCodeStorageQuery(nil)},
 		Start:         Start,

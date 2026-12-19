@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
 	"google.golang.org/protobuf/proto"
 )
@@ -38,6 +39,7 @@ func (svc *Service) prepareForkSource(
 	ctx context.Context,
 	sourceAgentID string,
 	agentProvider leapmuxv1.AgentProvider,
+	plan gitModePlan,
 	sender channel.ResponseWriter,
 ) (*preparedForkSource, bool) {
 	mutation := svc.Output.transcriptMutationMutex(sourceAgentID)
@@ -78,9 +80,14 @@ func (svc *Service) prepareForkSource(
 		sendCreationRefused(sender, fmt.Sprintf("agent %s has no native session to fork yet", src.ID))
 		return nil, false
 	}
-	if !svc.providerSupportsFork(src.ID, agentProvider) {
-		sendCreationRefused(sender, fmt.Sprintf("provider %s does not support native conversation-history forking",
-			agentlabels.CLIAlias(agentProvider)))
+	capabilities := svc.forkCapabilities(&src)
+	if capabilities.UnavailableReason != "" {
+		sendCreationRefused(sender, capabilities.UnavailableReason)
+		return nil, false
+	}
+	if plan.Mode == gitModeCreateWorktree && !capabilities.NewWorktree ||
+		plan.Mode != gitModeCreateWorktree && !capabilities.DifferentDirectory && !pathutil.SamePath(src.WorkingDir, plan.PlannedWorkingDir) {
+		sendCreationRefused(sender, "This provider can copy conversation history only in the source directory. Copy settings only to change directories.")
 		return nil, false
 	}
 	ok = true
@@ -398,10 +405,22 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	// its SQLite transaction to preserve the transcriptMutationMutex -> SQLite
 	// lock order) so no live message, session update, or child write lands
 	// mid-clone and both runtime and SQLite derive from the same locked snapshot.
+	var releaseSource func()
+	defer func() {
+		if releaseSource != nil {
+			releaseSource()
+		}
+	}()
 	var forkPrep *preparedForkSource
 	if forkSourceAgentID != "" {
+		var holdErr error
+		releaseSource, holdErr = svc.InputQueue.HoldForkSource(ctx, forkSourceAgentID)
+		if holdErr != nil {
+			sendCreationRefused(sender, fmt.Sprintf("agent %s is busy or unavailable. Wait for the current turn to finish before forking", forkSourceAgentID))
+			return
+		}
 		var ok bool
-		forkPrep, ok = svc.prepareForkSource(ctx, forkSourceAgentID, agentProvider, sender)
+		forkPrep, ok = svc.prepareForkSource(ctx, forkSourceAgentID, agentProvider, plan, sender)
 		if !ok {
 			return
 		}
@@ -420,6 +439,10 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		Session:      sessionInit,
 		Options:      options,
 		DefaultedIDs: launch.DefaultedIDs,
+	}
+
+	if forkPrep != nil {
+		runtime.SourceSequence = forkPrep.source.MessageSeqHwm
 	}
 
 	if err := op.persist(runtime, func(ctx context.Context, q *db.Queries, tx *sql.Tx) error {
@@ -495,16 +518,20 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	}
 
 	releaseWorktree()
+	runtime.releaseSource = releaseSource
+	releaseSource = nil
 	svc.finishAgentCreation(op, sender, dbAgent, runtime, startupCtx, startupHandle)
 }
 
 // agentCreationRuntime contains resolved launch intent while publication is pending.
 type agentCreationRuntime struct {
-	Startup      creationStartupIntent
-	Directories  agentDirectorySelection `json:",omitzero"`
-	Session      agent.SessionInit
-	Options      OptionMap
-	DefaultedIDs map[string]bool
+	SourceSequence int64 `json:",omitempty"`
+	releaseSource  func()
+	Startup        creationStartupIntent
+	Directories    agentDirectorySelection `json:",omitzero"`
+	Session        agent.SessionInit
+	Options        OptionMap
+	DefaultedIDs   map[string]bool
 }
 
 func (svc *Service) handleOpenAgent(ctx context.Context, caller channel.Caller, r *leapmuxv1.OpenAgentRequest, sender channel.ResponseWriter) {
@@ -569,6 +596,9 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 	handedOff := false
 	defer func() {
 		if !handedOff {
+			if runtime.releaseSource != nil {
+				runtime.releaseSource()
+			}
 			svc.agentCleanups.retire(row.ID)
 
 		}

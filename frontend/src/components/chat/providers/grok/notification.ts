@@ -1,7 +1,7 @@
 import type { CompactionDetails, NotificationEntry } from '../../model/notification'
 import type { ACPNativeNotifications } from '../acp/notification'
-import { GROK_METHOD, GROK_NOTIFICATION } from '~/generated/contracts/grok-protocol'
-import { pickObject, pickString } from '~/lib/jsonPick'
+import { GROK_METHOD, GROK_NOTIFICATION, GROK_RATE_LIMIT } from '~/generated/contracts/grok-protocol'
+import { isObject, pickObject, pickString } from '~/lib/jsonPick'
 import { retryEntry, tokenCount } from '../../model/notification'
 
 // The Worker stores Grok's retry and compaction frames as whole session
@@ -12,11 +12,38 @@ function grokUpdate(message: Record<string, unknown>): Record<string, unknown> |
   return pickObject(pickObject(message, 'params'), 'update')
 }
 
+const promptRateLimit = `prompt failed: json-rpc error ${GROK_RATE_LIMIT.Code}: Rate limited: `
+const apiRateLimit = `${GROK_RATE_LIMIT.APIError}: `
+const pricingRequired = `${GROK_RATE_LIMIT.UsagePricingRequired}: `
+
+function formatGrokError(error: string): string {
+  if (!error.startsWith(promptRateLimit))
+    return error
+  let detail = error.slice(promptRateLimit.length).trim()
+  if (detail.startsWith(apiRateLimit))
+    detail = detail.slice(apiRateLimit.length)
+  if (detail.startsWith(pricingRequired))
+    detail = detail.slice(pricingRequired.length)
+  if (detail.startsWith('{')) {
+    try {
+      const data: unknown = JSON.parse(detail)
+      detail = isObject(data)
+        ? pickString(data, 'message').trim()
+        : ''
+    }
+    catch {
+      return error
+    }
+  }
+  return detail.replace(/\.: (?=[A-Z])/, '. ').trim() || error
+}
+
 export function grokNotificationEntry(message: Record<string, unknown>): NotificationEntry[] {
   const update = grokUpdate(message)
   if (!update)
     return []
   if (pickString(update, 'sessionUpdate') === GROK_NOTIFICATION.RetryState && pickString(update, 'type') === 'retrying') {
+    const reason = pickString(update, 'reason')
     const attempt = tokenCount(update.attempt)
     const maxAttempts = tokenCount(update.max_retries)
     return [
@@ -27,11 +54,9 @@ export function grokNotificationEntry(message: Record<string, unknown>): Notific
         ...(maxAttempts !== undefined
           ? { maxAttempts }
           : {}),
-        ...(pickString(update, 'reason').trim()
-          ? {
-              error: pickString(update, 'reason'),
-            }
-          : {}),
+        error: reason.startsWith(apiRateLimit + pricingRequired)
+          ? 'Rate limited'
+          : reason,
       }),
     ]
   }
@@ -106,6 +131,8 @@ export function grokCompactionBoundary(message: Record<string, unknown>): Compac
 }
 
 export const grokNativeNotifications: ACPNativeNotifications = {
+  hiddenMethods: new Set([GROK_METHOD.SettingsUpdate, GROK_METHOD.AnnouncementsUpdate]),
+  formatAgentError: formatGrokError,
   isMember: message => grokNotificationEntry(message).length > 0,
   entries: grokNotificationEntry,
   compactionBoundary: grokCompactionBoundary,

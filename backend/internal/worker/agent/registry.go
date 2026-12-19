@@ -23,6 +23,14 @@ type StartFunc func(ctx context.Context, opts Options, sink ProviderServices) (A
 // leaving a persistent session behind.
 type CatalogProbeFunc func(ctx context.Context, opts Options) ([]*leapmuxv1.AvailableOptionGroup, error)
 
+// ForkSupport describes native history forks. A running provider can also
+// withdraw support for a particular session through ForkCapable.
+type ForkSupport struct {
+	ActiveSource, StoredSource      bool
+	DifferentDirectory, NewWorktree bool
+	RequiresCompletedTurn           bool
+}
+
 // DirectorySupport reports the operations that can carry additional roots.
 // CheckAtStart requires verification by the running provider.
 // NoCommaOrOuterSpace rejects paths containing commas or surrounding whitespace
@@ -73,6 +81,7 @@ func IncludeDirectoryArgs(provider string, dirs []string) ([]string, error) {
 // static catalog, and its option policy. Each provider states one Registration,
 // and NewRegistry collects them; nothing mutates a Registration after that.
 type Registration struct {
+	Fork        ForkSupport
 	Directories DirectorySupport
 	// ShutdownGrace permits the native relay to drain before forced process cleanup.
 	// Zero selects the common process grace.

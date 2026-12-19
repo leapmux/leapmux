@@ -233,6 +233,10 @@ func (a *Agent) finishControlAnswer(requestID string, record *pendingControl, er
 
 func (a *Agent) withdrawPendingControls() {
 	a.Mu.Lock()
+	a.trustRead = nil
+	a.trustHint = ""
+	review := a.review
+	a.review = nil
 	canceled := make(map[string]string)
 	for requestID, record := range a.pendingControls {
 		if record.published && (!record.answering || record.automatic) {
@@ -245,6 +249,8 @@ func (a *Agent) withdrawPendingControls() {
 	for requestID, instanceID := range canceled {
 		a.sink.CancelControlRequestInstance(requestID, instanceID)
 	}
-	// The hook-trust question belongs to the session too.
-	a.workspaceTrust.Retire(a.sink)
+	// The workspace-trust question belongs to the session too.
+	if review != nil {
+		review.question.Retire(a.sink)
+	}
 }

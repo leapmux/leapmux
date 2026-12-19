@@ -46,9 +46,12 @@ const (
 	grokUpdateTaskCompleted       = "task_completed"
 )
 
-// grokKnownTwinNotifications identifies Grok's catalog, MCP and session store
+// grokKnownTwinNotifications identifies Grok's client, catalog, MCP and session store
 // notifications. They carry no conversation. Unknown methods still reach the transcript.
 var grokKnownTwinNotifications = map[string]bool{
+	contracts.GrokMethodSettingsUpdate:      true,
+	contracts.GrokMethodAnnouncementsUpdate: true,
+
 	"_x.ai/agent_host/session_ended": true,
 	"_x.ai/models/update":            true,
 	"_x.ai/mcp/auth_trigger":         true,

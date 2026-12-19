@@ -238,11 +238,12 @@ func TestAgentFork_HistoryForkFreshAndPositionalPrompt(t *testing.T) {
 				case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 					return &leapmuxv1.ListAgentsResponse{
 						Agents: []*leapmuxv1.AgentInfo{{
-							Id:            srcID,
-							Title:         "Source",
-							WorkerId:      "worker-A",
-							WorkingDir:    "/repo/source",
-							AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+							Id:               srcID,
+							Title:            "Source",
+							WorkerId:         "worker-A",
+							WorkingDir:       "/repo/source",
+							ForkCapabilities: &leapmuxv1.AgentForkCapabilities{ActiveSource: true, StoredSource: true},
+							AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 						}},
 					}, nil
 				case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
@@ -272,6 +273,14 @@ func TestAgentFork_HistoryForkFreshAndPositionalPrompt(t *testing.T) {
 		require.Len(t, captured, 1)
 		require.NotNil(t, captured[0].GetForkSource())
 		assert.Equal(t, srcID, captured[0].GetForkSource().GetSourceAgentId())
+	})
+
+	t.Run("history requires the source directory", func(t *testing.T) {
+		var captured []*leapmuxv1.OpenAgentRequest
+		makeEnv(t, &captured)
+		failure := runControl(t, "agent", "fork", srcID, "--dir", "/other", "--no-focus").requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, failure.Message, "--fresh")
+		assert.Empty(t, captured)
 	})
 
 	t.Run("default cross-worker fork fails with usage error pointing at --fresh", func(t *testing.T) {

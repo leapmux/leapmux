@@ -5,6 +5,8 @@
     "ExitPlanMode": "_x.ai/exit_plan_mode",
     "McpElicit": "_x.ai/mcp/elicit",
     "FolderTrust": "_x.ai/folder_trust/request",
+    "SettingsUpdate": "_x.ai/settings/update",
+    "AnnouncementsUpdate": "_x.ai/announcements/update",
     "SessionNotification": "_x.ai/session_notification"
   },
   "notifications": {
@@ -13,6 +15,11 @@
     "AutoCompactCompleted": "auto_compact_completed",
     "AutoCompactFailed": "auto_compact_failed",
     "AutoCompactCancelled": "auto_compact_cancelled"
+  },
+  "rateLimit": {
+    "Code": "-32003",
+    "APIError": "API error (status 429 Too Many Requests)",
+    "UsagePricingRequired": "usage_pricing_required"
   },
   "meta": {
     "Tool": "x.ai/tool"

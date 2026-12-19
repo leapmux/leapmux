@@ -119,7 +119,19 @@ const field = process.argv[6]
 const id = 'b'.repeat(48)
 
 const cmds = []
-ext1({ on: () => {}, registerCommand: (n) => cmds.push(n) })
+let reconcile
+ext1({ on: (event, fn) => { if (event === 'session_start') reconcile = fn }, registerCommand: (n) => cmds.push(n) })
+const entries = [{type:'custom', customType:'leapmux.directoryGrants', data:['/owned']}]
+let roots=['/owned','/personal']
+const sessionManager={
+  getEntries:()=>entries, getAdditionalDirectories:()=>roots,
+  setAdditionalDirectories:async (next)=>{roots=next},
+  appendCustomEntry:(customType,data)=>entries.push({type:'custom', customType, data}),
+}
+assert.equal(typeof reconcile,'function')
+await reconcile({}, {sessionManager})
+assert.deepEqual(roots,['/personal'])
+assert.deepEqual(entries.at(-1).data,[])
 // Reloading with a new nonce must not throw or double-wrap.
 ext2({ on: () => {}, registerCommand: (n) => cmds.push(n) })
 assert.equal(cmds.length, 2)

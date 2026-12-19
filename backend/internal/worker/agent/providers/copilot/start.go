@@ -2,6 +2,7 @@ package copilot
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -95,19 +96,15 @@ func openCopilotCatalogSession(ctx context.Context, opts agent.Options, sink age
 		a.clearNativeControls()
 		a.outputMu.Unlock()
 	}
-	id := opts.Session.ResumeID()
-	if id == "" {
-		generated, err := uuid.NewRandom()
-		if err != nil {
-			cleanup()
-			return nil, nil, fmt.Errorf("create Copilot session ID: %w", err)
-		}
-		id = generated.String()
+	id, err := connection.openingSessionID(opts)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
 	}
 	a.stateMu.Lock()
 	a.sessionID = id
 	a.stateMu.Unlock()
-	if _, err := connection.openSession(opts, id, opts.Session.IsResume(), opts.EffectiveStartupTimeout()); err != nil {
+	if _, err := connection.openSession(opts, id, opts.Session.IsResume() || opts.Session.IsFork(), opts.EffectiveStartupTimeout()); err != nil {
 		cleanup()
 		return nil, nil, connection.FormatStartupError("native session initialization", err)
 	}
@@ -184,4 +181,34 @@ func startNativeCopilotWithClock(ctx context.Context, opts agent.Options, sink a
 	a.sink.BroadcastStatusActive(id)
 	a.checkFolderTrustInBackground()
 	return a, nil
+}
+
+// A fork creates a stored session before session.resume attaches to it.
+func (c *copilotConnection) openingSessionID(opts agent.Options) (string, error) {
+	if id := opts.Session.ResumeID(); id != "" {
+		return id, nil
+	}
+	source := opts.Session.ForkID()
+	if source == "" {
+		id, err := uuid.NewRandom()
+		if err != nil {
+			return "", fmt.Errorf("create Copilot session ID: %w", err)
+		}
+		return id.String(), nil
+	}
+	params, err := json.Marshal(map[string]string{"sessionId": source})
+	if err != nil {
+		return "", err
+	}
+	raw, err := c.SendRequest("sessions.fork", params, opts.EffectiveStartupTimeout())
+	if err != nil {
+		return "", c.FormatStartupError("fork the Copilot session", err)
+	}
+	var fork struct {
+		ID string `json:"sessionId"`
+	}
+	if json.Unmarshal(raw, &fork) != nil || fork.ID == "" || fork.ID == source {
+		return "", fmt.Errorf("the Copilot fork returned an invalid session ID")
+	}
+	return fork.ID, nil
 }

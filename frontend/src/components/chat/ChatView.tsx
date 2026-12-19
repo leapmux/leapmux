@@ -195,6 +195,8 @@ export interface AgentLifecycleProps {
    * the thinking indicator. Broadcast-only telemetry, cleared at turn boundaries.
    */
   thinkingTokens?: number | undefined
+  liveAnswer?: string | undefined
+  liveReasoning?: string | undefined
   /** Live bytes from process and tool output. */
   outputBytes?: number | undefined
   /** True when outputBytes is a minimum because the provider limits output. */
@@ -1436,7 +1438,11 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   // shown, its thinking-token count climbs (a frequent reasoning-only-turn signal) and
   // can wrap the verb row to a taller line -- growth that does NOT move the auto-scroll
   // signature and that onExpandTick only catches during the expand/mount animation.
-  createEffect(on(() => props.agentLifecycle?.thinkingTokens, restickAfterCommit))
+  createEffect(on([
+    () => props.agentLifecycle?.thinkingTokens,
+    () => props.agentLifecycle?.liveAnswer,
+    () => props.agentLifecycle?.liveReasoning,
+  ], restickAfterCommit))
   createEffect(on(() => props.agentLifecycle?.outputBytes, restickAfterCommit))
   createEffect(on(() => {
     const retry = props.pagination?.hasNewerMessages ? undefined : props.agentLifecycle?.liveModelAPIRetry
@@ -1872,6 +1878,19 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                   them — the scroll-to-bottom button jumps back to the tail.
                 */}
                   <Show when={!props.pagination?.hasNewerMessages}>
+                    <Show when={props.agentLifecycle?.agentWorking}>
+                      <Show when={props.agentLifecycle?.liveReasoning}>
+                        {text => (
+                          <div class={styles.liveReasoning} data-testid="live-reasoning">
+                            <strong>Thinking</strong>
+                            <div>{text()}</div>
+                          </div>
+                        )}
+                      </Show>
+                      <Show when={props.agentLifecycle?.liveAnswer}>
+                        {text => <div class={styles.liveAnswer} data-testid="live-answer">{text()}</div>}
+                      </Show>
+                    </Show>
                     <CompactionIndicator compaction={props.agentLifecycle?.liveCompaction} />
                     {/* Each optional indicator prop is omitted (not undefined) while the lifecycle scope holds none. */}
                     <ThinkingIndicator

@@ -625,6 +625,23 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
     })
   })
 
+  it('replaces previews by revision without adding partial transcript rows', () => {
+    createRoot((dispose) => {
+      const s = boundaryStores()
+      function apply(revision: number, fields: Record<string, unknown>) {
+        const msg = sessionInfoMessage({ generation_progress_revision: revision, ...fields })
+        expect(handleAgentSessionInfo('a1', parseMessageContent(msg), s)).toBe(true)
+      }
+      apply(2, { live_reasoning: 'Check', live_answer: 'Answer' })
+      expect(s.agentSessionStore.getProgress('a1')).toMatchObject({ liveReasoning: 'Check', liveAnswer: 'Answer' })
+      apply(3, { live_reasoning: false })
+      apply(2, { live_reasoning: 'old' })
+      expect(s.agentSessionStore.getProgress('a1')).toEqual({ revision: 3 })
+      expect(s.chatStore.getMessages('a1')).toHaveLength(0)
+      dispose()
+    })
+  })
+
   it('clears tool progress and generation progress on worker progress reset for the target agent only', () => {
     createRoot((dispose) => {
       const s = boundaryStores()

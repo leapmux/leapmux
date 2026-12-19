@@ -1808,6 +1808,7 @@ func (svc *Service) agentStartupFailed(a *db.Agent) bool {
 func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.GitRepoStatus) *leapmuxv1.AgentInfo {
 	isRunning := live.running
 	derived := deriveAgentStatus(a, live)
+	fork := svc.forkCapabilities(a)
 	info := &leapmuxv1.AgentInfo{
 		Id:                a.ID,
 		Title:             a.Title,
@@ -1828,7 +1829,8 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 		QueuedInputDispatch:   svc.queuedInputDispatch(a, isRunning),
 		SpawnedByAgentId:      a.SpawnedByAgentID,
 		ForkedFromAgentId:     a.ForkedFromAgentID,
-		SupportsFork:          svc.agentSupportsFork(a),
+		SupportsFork:          fork.UnavailableReason == "",
+		ForkCapabilities:      fork,
 		SupportsStoredSecrets: svc.agentStoresSecrets(a),
 	}
 
@@ -1912,13 +1914,36 @@ func (svc *Service) providerSupportsFork(agentID string, provider leapmuxv1.Agen
 	return svc.Agents.Registry().Plugin(provider).SupportsFork()
 }
 
-// agentSupportsFork reports whether a can serve as the source of a native
-// conversation-history fork.
-func (svc *Service) agentSupportsFork(a *db.Agent) bool {
-	if a.ParentAgentID.Valid || storedSessionID(*a) == "" {
-		return false
+func (svc *Service) forkCapabilities(a *db.Agent) *leapmuxv1.AgentForkCapabilities {
+	reg, _ := svc.Agents.Registry().Registration(a.AgentProvider)
+	policy := reg.Fork
+	result := &leapmuxv1.AgentForkCapabilities{
+		ActiveSource: policy.ActiveSource, StoredSource: policy.StoredSource,
+		DifferentDirectory: policy.DifferentDirectory, NewWorktree: policy.NewWorktree,
+		RequiresCompletedTurn: policy.RequiresCompletedTurn,
 	}
-	return svc.providerSupportsFork(a.ID, a.AgentProvider)
+	switch {
+	case a.ParentAgentID.Valid:
+		result.UnavailableReason = "A subagent cannot provide conversation history."
+	case storedSessionID(*a) == "":
+		result.UnavailableReason = "Wait for the source agent to start a native session."
+	case !svc.providerSupportsFork(a.ID, a.AgentProvider):
+		result.UnavailableReason = fmt.Sprintf("provider %s does not support native conversation-history forking", agentlabels.CLIAlias(a.AgentProvider))
+	case !policy.ActiveSource && svc.Agents.RunningAgent(a.ID) != nil:
+		result.UnavailableReason = "Stop the source agent before copying history."
+	case !policy.StoredSource && svc.Agents.RunningAgent(a.ID) == nil:
+		result.UnavailableReason = "Start the source agent before copying history."
+	case policy.RequiresCompletedTurn && a.Resumed == 0:
+		// A resumed native session can contain turns that predate its Worker transcript.
+		ended, err := svc.Queries.HasSessionTurnEnd(bgCtx(), a.ID)
+		if err != nil {
+			slog.Warn("read the source turn before a fork", "agent_id", a.ID, "error", err)
+			result.UnavailableReason = "The Worker could not check the last turn."
+		} else if !ended {
+			result.UnavailableReason = "Complete a turn before copying conversation history."
+		}
+	}
+	return result
 }
 
 // isAgentBusyForFork reports whether a root agent is actively working or
@@ -2019,6 +2044,21 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 	agentID := agentOpts.AgentID
 	defer svc.AgentStartup.finishEntry(h)
 	defer func() { svc.finishCreationStartup(h.creation, svc.AgentStartup.creationOutcome(h)) }()
+	if agentOpts.Session.IsFork() && h.creation != nil {
+		runtime := h.creation.runtime.(*agentCreationRuntime)
+		release := runtime.releaseSource
+		if release == nil {
+			// Recovery has no in-memory hold. Reacquire it and reject a changed source.
+			var err error
+			release, err = svc.InputQueue.HoldForkSource(ctx, dbAgent.ForkedFromAgentID)
+			if err != nil {
+				svc.failAgentStartup(&dbAgent, gitModeResult{}, err, nil, h)
+				return
+			}
+		}
+		defer release()
+	}
+
 	sink, sourceErr := svc.Output.NewRootSink(agentID, agentOpts.AgentProvider)
 	if sourceErr != nil {
 		svc.failAgentStartup(&dbAgent, gitModeResult{}, sourceErr, nil, h)
@@ -2096,6 +2136,15 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 			if err := svc.verifyCreatedGitBeforeLaunch(ctx, gm); err != nil {
 				gm.Rollback.CreatedWorktree = nil
 				return nil, err
+			}
+			if opts.Session.IsFork() {
+				src, err := svc.getAgentByID(ctx, dbAgent.ForkedFromAgentID)
+				if err != nil {
+					return nil, fmt.Errorf("read fork source: %w", err)
+				}
+				if src.MessageSeqHwm != h.creation.runtime.(*agentCreationRuntime).SourceSequence || storedResumeHandle(src) != opts.Session.ForkID() || svc.isAgentBusyForFork(&src) {
+					return nil, errors.New("the source conversation changed before the native fork. Create a new fork")
+				}
 			}
 			return start(ctx, opts, sink)
 		}

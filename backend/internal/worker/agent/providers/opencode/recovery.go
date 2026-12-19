@@ -161,6 +161,12 @@ func (a *Agent) restoreRunWithModeLocked(ctx context.Context, run *openCodeRun, 
 		if suppressed {
 			return recordBaseline(message)
 		}
+		// The live stream omits model-only environment and fork instructions.
+		// They are not user inputs or replies when replaying persisted history.
+		if message.Type == "synthetic" && strings.HasPrefix(message.ID, "msg_fork_notice_") ||
+			message.Type == "system" && providerkit.StringField(providerkit.RawFields(message.Raw)["metadata"], "notice") == "instructions" {
+			return nil
+		}
 		if message.Type == contracts.OpenCodeNativeMessageTypeUser {
 			if err := run.confirmProjectedInput(message.ID); err != nil {
 				return err

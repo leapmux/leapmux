@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -241,6 +242,7 @@ type agentEndEnvelope struct {
 		Role         string `json:"role"`
 		StopReason   string `json:"stopReason"`
 		ErrorMessage string `json:"errorMessage"`
+		ErrorStatus  int    `json:"errorStatus"`
 	} `json:"messages"`
 	IsTerminal *bool `json:"isTerminal"`
 	Yielded    *bool `json:"yielded"`
@@ -428,8 +430,25 @@ func (a *Agent) handleAgentEnd(raw []byte) {
 	if err := a.sink.PersistTurnEnd(agent.WithToolUseCount(content, toolUses), agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Error("omp persist agent_end", "agent_id", a.AgentID(), "error", err)
 	}
-	// omp retries a failed request itself (auto_retry_*), so LeapMux schedules no
-	// continuation of its own, and a pending one is cancelled.
+	// omp owns its short retries. Only a final error can request a later
+	// continuation at the service's quota reset.
+	if !a.IsDiscardingOutput() && env.IsTerminal != nil && *env.IsTerminal {
+		if content.Completion == agent.MessageCompletionComplete {
+			a.sink.CancelUsageLimitRetry(nil)
+		}
+		if content.Completion == agent.MessageCompletionError {
+			for _, message := range slices.Backward(env.Messages) {
+				if message.Role != contracts.OhMyPiRoleAssistant {
+					continue
+				}
+				if message.ErrorStatus == 429 {
+					payload, _ := json.Marshal(message)
+					providerkit.ScheduleReportedQuotaReset(a.sink, message.ErrorMessage, endedAt, payload)
+				}
+				break
+			}
+		}
+	}
 	providerkit.ScheduleOrCancelServerErrorAutoRetry(a.sink, false, raw)
 	if interrupted {
 		providerkit.ResetSpansAndProgress(a.sink)
@@ -440,10 +459,6 @@ func (a *Agent) handleAgentEnd(raw []byte) {
 // handleMessageUpdate adds one streamed delta of the session's assistant message
 // to the generation buffer and to the live progress.
 func (a *Agent) handleMessageUpdate(c *conversation, raw []byte) {
-	if !c.isRoot() {
-		// A subagent's streamed text reaches its transcript with its message_end.
-		return
-	}
 	var env messageUpdateEnvelope
 	if err := json.Unmarshal(raw, &env); err != nil {
 		slog.Warn("omp message_update decode failed", "agent_id", a.AgentID(), "error", err)
@@ -464,7 +479,7 @@ func (a *Agent) handleMessageUpdate(c *conversation, raw []byte) {
 		return
 	}
 	scopeID := fmt.Sprintf("omp:content:%d", event.ContentIndex)
-	c.sink.ReportProgress(agent.ModelTextProgress(scopeID, event.Delta))
+	c.sink.ReportProgress(agent.VisibleModelProgress(scopeID, event.Delta, kind))
 	c.generation.Append(scopeID, kind, event.Delta, providerkit.JoinVerbatim)
 }
 

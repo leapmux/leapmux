@@ -52,7 +52,7 @@ func (a *Agent) claudeCodeHandleControlRequest(content []byte) {
 	// the record with its server, because a completion identifies that pair.
 	fields := parseClaudeControlRequestFields(content)
 	if fields.Subtype == claudeControlRequestCanUseTool {
-		if sink, ok := a.claudePermissionCheckSink(fields.AgentID); ok {
+		if sink, ok := a.claudeTaskSink(fields.AgentID); ok {
 			providerkit.PublishPermissionCheck(sink, fields.ToolUseID, false)
 		}
 	}

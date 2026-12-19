@@ -16,6 +16,7 @@ import (
 func (a *Agent) handleRateLimitsUpdated(content []byte, params json.RawMessage) {
 	var notif struct {
 		RateLimits struct {
+			LimitID              string              `json:"limitId"`
 			Primary              *codexRateLimitTier `json:"primary"`
 			Secondary            *codexRateLimitTier `json:"secondary"`
 			RateLimitReachedType *string             `json:"rateLimitReachedType"`
@@ -40,12 +41,29 @@ func (a *Agent) handleRateLimitsUpdated(content []byte, params json.RawMessage) 
 
 	if resumeReset := codexRateLimitResumeReset(reachedType, summary); resumeReset != nil {
 		a.sink.ScheduleUsageLimitRetry(*resumeReset, append([]byte(nil), content...))
-	} else {
-		a.sink.CancelUsageLimitRetry()
+		return
+	}
+	// A billing block supersedes an earlier timer. Without a new block,
+	// cancel only when all reported windows confirm recovery.
+	untimedBlock := reachedType != "" && reachedType != codexRateLimitReachedTimeWindow
+	recovered := reachedType == "" && summary.recovered
+	if untimedBlock || recovered {
+		id := notif.RateLimits.LimitID
+		a.sink.CancelUsageLimitRetry(func(source []byte) bool {
+			var previous struct {
+				Params struct {
+					RateLimits struct {
+						LimitID string `json:"limitId"`
+					} `json:"rateLimits"`
+				} `json:"params"`
+			}
+			return json.Unmarshal(source, &previous) == nil && previous.Params.RateLimits.LimitID == id
+		})
 	}
 }
 
 type codexRateLimitSummary struct {
+	recovered bool
 	// The session-info map includes a stable account-block member. An empty
 	// member clears a prior billing or workspace block in the frontend store.
 	rateLimits map[string]interface{}
@@ -57,46 +75,57 @@ type codexRateLimitSummary struct {
 
 func summarizeCodexRateLimits(tiers []*codexRateLimitTier, reachedType string) codexRateLimitSummary {
 	summary := codexRateLimitSummary{rateLimits: map[string]interface{}{}}
-	anyExceeded := false
+
+	var incomplete, exceeded bool
 	var bindingTierKey string
 	bindingPct := -1.0
 	for _, tier := range tiers {
 		if tier == nil {
 			continue
 		}
+		// A timed block can state its reset without reporting a percentage.
+		// Keep that deadline, but never infer recovery from missing usage.
+		var tierReset *time.Time
+		if tier.ResetsAt != nil && *tier.ResetsAt > 0 {
+			resetAt := time.Unix(*tier.ResetsAt, 0).UTC()
+			tierReset = &resetAt
+			if summary.latestReset == nil || resetAt.After(*summary.latestReset) {
+				summary.latestReset = tierReset
+			}
+		}
+		if tier.UsedPercent == nil || *tier.UsedPercent < 0 {
+			incomplete = true
+			continue
+		}
+		used := *tier.UsedPercent
 		rateLimitType := codexWindowToType(tier.WindowDurationMins)
-		utilization := tier.UsedPercent / 100
+		utilization := used / 100
 		status := providerkit.RateLimitStatusForUtilization(utilization)
 		if status == contracts.RateLimitStatusExceeded {
-			anyExceeded = true
+			exceeded = true
 		}
 		info := map[string]interface{}{
 			contracts.RateLimitFieldRateLimitType: rateLimitType,
 			contracts.RateLimitFieldUtilization:   utilization,
 			contracts.RateLimitFieldStatus:        status,
 		}
-		var tierReset *time.Time
-		if tier.ResetsAt != nil {
-			resetAt := time.Unix(*tier.ResetsAt, 0).UTC()
-			tierReset = &resetAt
+		if tierReset != nil {
 			info[contracts.RateLimitFieldResetsAt] = *tier.ResetsAt
-			if summary.latestReset == nil || resetAt.After(*summary.latestReset) {
-				summary.latestReset = &resetAt
-			}
 			if status == contracts.RateLimitStatusExceeded &&
-				(summary.latestExceededReset == nil || resetAt.After(*summary.latestExceededReset)) {
-				summary.latestExceededReset = &resetAt
+				(summary.latestExceededReset == nil || tierReset.After(*summary.latestExceededReset)) {
+				summary.latestExceededReset = tierReset
 			}
 		}
-		if tier.UsedPercent > bindingPct {
-			bindingPct = tier.UsedPercent
+		if used > bindingPct {
+			bindingPct = used
 			bindingTierKey = rateLimitType
 			summary.bindingReset = tierReset
 		}
 		summary.rateLimits[rateLimitType] = info
 	}
 
-	if reachedType == codexRateLimitReachedTimeWindow && !anyExceeded && bindingTierKey != "" {
+	summary.recovered = bindingTierKey != "" && !incomplete && !exceeded
+	if reachedType == codexRateLimitReachedTimeWindow && !exceeded && bindingTierKey != "" {
 		if info, ok := summary.rateLimits[bindingTierKey].(map[string]interface{}); ok {
 			info[contracts.RateLimitFieldStatus] = contracts.RateLimitStatusExceeded
 		}
@@ -111,9 +140,9 @@ func summarizeCodexRateLimits(tiers []*codexRateLimitTier, reachedType string) c
 }
 
 type codexRateLimitTier struct {
-	UsedPercent        float64 `json:"usedPercent"`
-	WindowDurationMins int     `json:"windowDurationMins"`
-	ResetsAt           *int64  `json:"resetsAt"`
+	UsedPercent        *float64 `json:"usedPercent"`
+	WindowDurationMins int      `json:"windowDurationMins"`
+	ResetsAt           *int64   `json:"resetsAt"`
 }
 
 // codexRateLimitReachedTimeWindow identifies the Codex limit that the rolling-window timer clears.

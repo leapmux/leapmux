@@ -29,6 +29,7 @@ type copilotSessionConfig struct {
 	EnableConfigDiscovery bool   `json:"enableConfigDiscovery"`
 	ContinuePendingWork   *bool  `json:"continuePendingWork,omitempty"`
 
+	Filesystem  *copilotFilesystemOptions `json:"filesystem,omitempty"`
 	Inference   copilotInferenceOptions   `json:"inference"`
 	Skills      copilotSkillOptions       `json:"skills"`
 	State       copilotStateOptions       `json:"state"`
@@ -37,6 +38,10 @@ type copilotSessionConfig struct {
 	Interaction copilotInteractionOptions `json:"interaction"`
 	Events      copilotEventOptions       `json:"events"`
 	Experiments copilotExperimentOptions  `json:"experiments"`
+}
+
+type copilotFilesystemOptions struct {
+	AdditionalDirectories []string `json:"additionalDirectories"`
 }
 
 type copilotInferenceOptions struct {
@@ -102,6 +107,9 @@ func newCopilotSessionConfig(opts agent.Options, sessionID string, resume bool) 
 		// LeapMux offers Assisted mode and starts a new session in it, so each session,
 		// new, resumed or replaced, asks for the flag that the runtime requires for it.
 		Experiments: copilotExperimentOptions{Flags: map[string]bool{copilotFeatureAutoApproval: true}},
+	}
+	if len(opts.AdditionalDirs) > 0 {
+		config.Filesystem = &copilotFilesystemOptions{AdditionalDirectories: opts.AdditionalDirs}
 	}
 	// Explicit event interests retain tool IDs that the SDK's question and plan callbacks omit.
 	// The caller registers those interests before it sends input.

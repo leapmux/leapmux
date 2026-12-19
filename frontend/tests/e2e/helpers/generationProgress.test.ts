@@ -72,6 +72,9 @@ vi.mock('@playwright/test', async (importOriginal) => {
     if (typeof value === 'object' && value !== null && 'fake' in value && typeof value.fake === 'string') {
       const name = value.fake
       return {
+        toHaveCount: async (count: number) => {
+          fakes.events.push(`count:${name}:${count}`)
+        },
         toBeVisible: async () => {
           fakes.events.push(`visible:${name}`)
         },
@@ -104,6 +107,7 @@ afterEach(() => {
 function fakeContext(start: number, modelScript: Record<string, unknown> = {}): ManagedNativeScenarioContext {
   return {
     page: {
+      getByTestId: fakes.rows,
       evaluate: async () => {
         fakes.events.push('evaluate')
         return [...fakes.samples]
@@ -336,6 +340,7 @@ describe('exerciseTokenProgress', () => {
       'released:progress-second',
       'steps:6',
       `visible:assistant:${answer}`,
+      'count:live-answer:0',
       'idle-receipt',
       'idle',
       'evaluate',

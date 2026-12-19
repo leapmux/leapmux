@@ -297,7 +297,7 @@ func (a *Agent) PublishTurnActive() agent.TurnState {
 		if a.hasPendingZCodeSteers() {
 			go a.withdrawZCodeSteersAfterTurnEnd()
 		}
-		a.askZCodeHookTrustWhenIdle()
+		a.askZCodeTrustWhenIdle()
 	}
 	return state
 }
@@ -955,7 +955,7 @@ func (a *Agent) handleZCodeModelStreaming(event zcodeEventEnvelope, owner *zcode
 		textScope := zcodeTextScope(payload.AssistantMessageID)
 		a.generationBuffer.Append(textScope, agent.AssembledMessageKindText, payload.Delta, providerkit.JoinVerbatim)
 		a.recordZCodeGenerationContent(owner, textScope, payload.Delta)
-		a.sink.ReportProgress(agent.ModelTextProgress(textScope, payload.Delta))
+		a.sink.ReportProgress(agent.VisibleModelProgress(textScope, payload.Delta, agent.AssembledMessageKindText))
 	case StreamReasoningDelta:
 		if payload.Delta == "" {
 			return
@@ -963,7 +963,7 @@ func (a *Agent) handleZCodeModelStreaming(event zcodeEventEnvelope, owner *zcode
 		reasoningScope := zcodeReasoningScope(payload.AssistantMessageID)
 		a.generationBuffer.Append(reasoningScope, agent.AssembledMessageKindReasoning, payload.Delta, providerkit.JoinVerbatim)
 		a.recordZCodeGenerationContent(owner, reasoningScope, payload.Delta)
-		a.sink.ReportProgress(agent.ModelTextProgress(reasoningScope, payload.Delta))
+		a.sink.ReportProgress(agent.VisibleModelProgress(reasoningScope, payload.Delta, agent.AssembledMessageKindReasoning))
 
 	case StreamToolInputStart:
 		// The completed model response supplies assistant text after this event.
@@ -1515,7 +1515,7 @@ type zcodeSessionUpdatedPayload struct {
 	Descriptor       json.RawMessage `json:"descriptor"`
 	Outcome          json.RawMessage `json:"outcome"`
 
-	// A workspace hook admission.
+	// A workspace hook or MCP admission.
 	PendingCount      json.RawMessage `json:"pendingCount"`
 	BundleDigest      json.RawMessage `json:"bundleDigest"`
 	WorkspaceIdentity json.RawMessage `json:"workspaceIdentity"`
@@ -1759,9 +1759,8 @@ func (a *Agent) handleZCodeSessionUpdated(event zcodeEventEnvelope) {
 			a.persistZCodeNotification(event)
 		}
 	case zcodeSessionUpdateHookAdmission:
-		// Hooks that wait for trust raise the workspace-trust question, which
-		// states them. See workspace_trust.go.
-		a.observeZCodeHookAdmission(event.SessionID, payload)
+		// The hint can describe hooks, MCP declarations or both.
+		a.observeZCodeAdmission(event.SessionID, payload)
 	case zcodeSessionUpdateSteerDiscarded:
 		if a.observeZCodeSteerDiscard(payload) {
 			// One of LeapMux's own steers: the ledger reported the outcome, and
@@ -2808,6 +2807,9 @@ func (a *Agent) handleZCodeBackgroundTask(event zcodeEventEnvelope) {
 		return
 	}
 	status, final := zcodeBackgroundStatus(task.Status)
+	if final {
+		defer a.publishPendingMCPRestart()
+	}
 
 	kind := bgtask.KindShell
 	switch task.TaskKind {

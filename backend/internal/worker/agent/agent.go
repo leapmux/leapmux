@@ -676,6 +676,11 @@ type AutoRetryServices interface {
 	CaptureAutoRetry() AutoRetryWriter
 }
 
+// UsageLimitMatch checks the native report of the currently queued retry.
+// The queue calls it inside the cancellation transaction. A nil match
+// clears any usage retry for this agent.
+type UsageLimitMatch func(source []byte) bool
+
 // AutoRetryWriter applies retry operations for one captured provider owner.
 type AutoRetryWriter interface {
 	// ScheduleUsageLimitRetry asks for a retry a jittered moment after the
@@ -685,7 +690,7 @@ type AutoRetryWriter interface {
 	// server-error backoff.
 	ScheduleServerErrorRetry(sourcePayload []byte)
 	// CancelUsageLimitRetry removes the pending usage-limit retry.
-	CancelUsageLimitRetry()
+	CancelUsageLimitRetry(match UsageLimitMatch)
 	// CancelServerErrorRetry removes the pending server-error retry and ends
 	// its backoff cycle.
 	CancelServerErrorRetry()

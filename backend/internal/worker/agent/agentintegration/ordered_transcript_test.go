@@ -286,7 +286,7 @@ func TestOrderedTranscriptKeepsTheOldRowAndSkipsAnEffectAfterSessionReplacement(
 	// sink at once.
 	services.ScheduleUsageLimitRetry(time.Now().Add(time.Hour), []byte(`{"reset":1}`))
 	services.ScheduleServerErrorRetry([]byte(`{"error":1}`))
-	services.CancelUsageLimitRetry()
+	services.CancelUsageLimitRetry(nil)
 	services.CancelServerErrorRetry()
 	sink.UpdateSessionID("new")
 	sink.PersistErr = nil

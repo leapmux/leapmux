@@ -39,6 +39,7 @@ func fastModeGroup(current string) *leapmuxv1.AvailableOptionGroup {
 // Registration states how the Worker finds Hermes and which options it offers.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true},
 		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES,
 		Plugin:              hermesProvider{},
 		Start:               Start,

@@ -4,6 +4,9 @@ import { getInnerMessage } from '~/lib/messageParser'
 
 /** Native frames that a provider stores as notifications. */
 export interface ACPNativeNotifications {
+  /** Persisted snapshots of client state have no conversation content. */
+  hiddenMethods?: ReadonlySet<string>
+  formatAgentError?: (error: string) => string
   isMember: (message: Record<string, unknown>) => boolean
   entries: (message: Record<string, unknown>) => NotificationEntry[]
   compactionBoundary?: (message: Record<string, unknown>) => CompactionDetails | null

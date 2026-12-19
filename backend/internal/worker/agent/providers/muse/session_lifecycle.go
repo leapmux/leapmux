@@ -14,13 +14,13 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-// sessionStart holds the model, the approval mode, and the permission profile that a new
-// session starts on. A resumed session keeps its own, so a resume ignores it. An empty
-// profile selects none, and Muse then starts the profile of its settings.
+// sessionStart selects a fork source or the initial settings for a new session.
+// A resumed session keeps its own settings. An empty profile lets Muse choose.
 type sessionStart struct {
 	model        string
 	approvalMode string
 	profile      string
+	forkSource   string
 }
 
 // sessionStartFor returns the start of a session on the LeapMux permission mode mode.
@@ -30,11 +30,18 @@ func (a *Agent) sessionStartFor(model, mode string) sessionStart {
 	return sessionStart{model: model, approvalMode: approval, profile: offeredProfile(mode, a.profiles)}
 }
 
-// openSession starts a new session on start, or resumes the stored session resume.
+func (a *Agent) workspaceRoots() []string {
+	return append([]string{a.opts.WorkingDir}, a.opts.AdditionalDirs...)
+}
+
+// openSession starts, forks or resumes a session.
 func (a *Agent) openSession(resume string, start sessionStart, timeout time.Duration) error {
 	params := map[string]any{}
 	method := methodSessionStart
-	if resume != "" {
+	if start.forkSource != "" {
+		method = methodSessionFork
+		params["sessionId"] = start.forkSource
+	} else if resume != "" {
 		id, err := (museProvider{}).ResolveResumeHandle(resume, a.opts.HomeDir)
 		if err != nil {
 			return err
@@ -44,7 +51,11 @@ func (a *Agent) openSession(resume string, start sessionStart, timeout time.Dura
 		params["history"] = "inline"
 		method = methodSessionResume
 	} else {
-		params["workspaceRoot"] = a.opts.WorkingDir
+		if len(a.opts.AdditionalDirs) > 0 {
+			params["workspaceRoots"] = a.workspaceRoots()
+		} else {
+			params["workspaceRoot"] = a.opts.WorkingDir
+		}
 		if !agent.UsesAccountDefaultModel(start.model) {
 			params["modelId"] = start.model
 		}
@@ -80,7 +91,7 @@ func (a *Agent) openSession(resume string, start sessionStart, timeout time.Dura
 				return
 			}
 		}
-		if response.Session.ID == "" || resume != "" && response.Session.ID != resume {
+		if response.Session.ID == "" || response.Session.ID == start.forkSource || resume != "" && response.Session.ID != resume {
 			decodedErr = fmt.Errorf("the Muse host returned an invalid session")
 			return
 		}

@@ -46,12 +46,12 @@ func (writer *capturedAutoRetryWriter) ScheduleServerErrorRetry(sourcePayload []
 	})
 }
 
-func (writer *capturedAutoRetryWriter) CancelUsageLimitRetry() {
+func (writer *capturedAutoRetryWriter) CancelUsageLimitRetry(match agent.UsageLimitMatch) {
 	sink := writer.owner.sink
-	sink.h.cancelAutoRetryKind(sink.agentID, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, writer)
+	sink.h.cancelAutoRetryKind(sink.agentID, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, writer, match)
 }
 
 func (writer *capturedAutoRetryWriter) CancelServerErrorRetry() {
 	sink := writer.owner.sink
-	sink.h.cancelAutoRetryKind(sink.agentID, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR, writer)
+	sink.h.cancelAutoRetryKind(sink.agentID, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR, writer, nil)
 }

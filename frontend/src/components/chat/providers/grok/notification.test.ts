@@ -89,3 +89,59 @@ describe('grok native notifications', () => {
     }
   })
 })
+
+describe('stored Grok notifications', () => {
+  const plugin = providerFor(AgentProvider.GROK_BUILD)!
+
+  it('hides settings and each announcement snapshot but preserves unknown methods and requests', () => {
+    for (const method of ['_x.ai/settings/update', '_x.ai/announcements/update']) {
+      for (const gen of [1797693829, 1797693844]) {
+        const frame = {
+          jsonrpc: '2.0',
+          method,
+          params: { gen },
+        }
+        expect(plugin.transcript.classify(input(frame, null, AgentProvider.GROK_BUILD))).toEqual({ kind: 'hidden' })
+        expect(plugin.transcript.classify(input({ ...frame, id: null }, null, AgentProvider.GROK_BUILD))).toEqual({ kind: 'hidden' })
+        expect(plugin.transcript.classify(input({ ...frame, id: 0 }, null, AgentProvider.GROK_BUILD))).toEqual({ kind: 'unknown' })
+      }
+    }
+    expect(plugin.transcript.classify(input({ method: '_x.ai/unknown/update' }, null, AgentProvider.GROK_BUILD))).toEqual({ kind: 'unknown' })
+  })
+
+  it('preserves unrelated or malformed diagnostics', () => {
+    for (const error of [
+      'prompt failed: json-rpc error -32603: Rate limited: {"message":"another error"}',
+      'prompt failed: json-rpc error -32003: Rate limited: {',
+      'prompt failed: json-rpc error -32003: Rate limited: {"message":null}',
+      'prompt failed: json-rpc error -32003: Rate limited: {"message":"  "}',
+    ]) {
+      expect(plugin.transcript.classify(input({ type: 'agent_error', error }, null, AgentProvider.GROK_BUILD))).toEqual({
+        kind: 'notification',
+        entries: [
+          { kind: 'text', text: error },
+        ],
+      })
+    }
+  })
+
+  it('shows the weekly limit and recovery options in a mixed notification thread', () => {
+    const message = 'Weekly usage limit reached. It resets in 4 days.: Buy credits to keep going now, or upgrade your plan for more weekly usage.'
+    const error = `prompt failed: json-rpc error -32003: Rate limited: ${JSON.stringify({ message, failure: 'usage_pricing_required' })}`
+    const wrapper = {
+      old_seqs: [],
+      messages: [
+        { type: 'agent_error', error },
+        { type: 'agent_error', error: 'another failure' },
+      ],
+    }
+    expect(plugin.transcript.classify(input(undefined, wrapper, AgentProvider.GROK_BUILD))).toEqual({
+      kind: 'notification',
+      entries: [
+        { kind: 'text', text: 'Weekly usage limit reached. It resets in 4 days. Buy credits to keep going now, or upgrade your plan for more weekly usage.' },
+        { kind: 'text', text: 'another failure' },
+      ],
+    })
+    expect(wrapper.messages[0]?.error).toBe(error)
+  })
+})

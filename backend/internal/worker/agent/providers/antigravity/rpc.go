@@ -52,6 +52,26 @@ func (r antigravityRPC) handleInteraction(ctx context.Context, cascadeID string,
 	return r.deliver(ctx, "HandleCascadeUserInteraction", map[string]any{"cascadeId": cascadeID, "interaction": interaction})
 }
 
+func (r antigravityRPC) forkConversation(ctx context.Context, source string) (string, error) {
+	count, err := r.readStepCount(ctx, source)
+	if err != nil {
+		return "", err
+	}
+	if count < 1 {
+		return "", errors.New("the Antigravity conversation has no steps to fork")
+	}
+	var reply struct {
+		ID string `json:"newCascadeId"`
+	}
+	if err := r.do(ctx, "ForkConversation", map[string]any{"sourceCascadeId": source, "forkAtStepIndex": count - 1, "targetForkWorkspace": "FORK_TARGET_CURRENT_WORKSPACE"}, &reply); err != nil {
+		return "", err
+	}
+	if reply.ID == "" || reply.ID == source {
+		return "", errors.New("the Antigravity fork returned an invalid ID")
+	}
+	return reply.ID, nil
+}
+
 func (r antigravityRPC) startCascade(ctx context.Context, dirs []string) (string, error) {
 	var reply struct {
 		CascadeID string `json:"cascadeId"`

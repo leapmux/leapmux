@@ -157,13 +157,12 @@ export function leapmuxNotificationEntry(
       return [
         { kind: 'text', text: 'Executing plan' },
       ]
-    case NOTIFICATION_TYPE.AgentError:
+    case NOTIFICATION_TYPE.AgentError: {
+      const error = pickString(m, NOTIFICATION_FIELD.Error, UNKNOWN_ERROR_LABEL)
       return [
-        {
-          kind: 'text',
-          text: pickString(m, NOTIFICATION_FIELD.Error, UNKNOWN_ERROR_LABEL),
-        },
+        { kind: 'text', text: pluginFor(agentProvider)?.transcript.formatAgentError?.(error) ?? error },
       ]
+    }
     case NOTIFICATION_TYPE.Interrupted:
       return [
         { kind: 'text', text: INTERRUPTED_LABEL },

@@ -1437,6 +1437,30 @@ function writeModelError(response: ServerResponse, protocol: MockModelProtocol, 
     writeMidStreamModelError(response, protocol, requestBody, error)
     return
   }
+  if (error.quotaResetAt) {
+    const headers = rateLimitHeaders({
+      rateLimits: {
+        type: 'five_hour',
+        status: 'rejected',
+        utilization: 1,
+        resetsAt: error.quotaResetAt,
+      },
+    })
+    for (const [key, value] of Object.entries(headers))
+      response.setHeader(key, value)
+    if (protocol === 'openai-responses') {
+      response.setHeader('x-codex-rate-limit-reached-type', 'rate_limit_reached')
+      writeJSON(response, 429, {
+        error: {
+          type: 'usage_limit_reached',
+          message: error.message,
+          resets_at: error.quotaResetAt,
+          plan_type: 'plus',
+        },
+      })
+      return
+    }
+  }
   const delivered = genericModelError(error)
   if (protocol === 'anthropic-messages') {
     writeJSON(response, error.status, {

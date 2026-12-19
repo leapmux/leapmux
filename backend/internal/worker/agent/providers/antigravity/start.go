@@ -45,6 +45,10 @@ func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.Availab
 }
 
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	swarm := opts.Get(contracts.AntigravityOptionSwarmMode)
+	if swarm != "" && swarm != "false" && swarm != "true" {
+		return nil, errors.New("invalid Antigravity Swarm setting")
+	}
 	mode := opts.PermissionMode()
 	if mode != "" && !validAntigravityMode(mode) {
 		return nil, fmt.Errorf("permission mode %q is not valid for Antigravity", mode)
@@ -65,23 +69,33 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	a.Mu.Lock()
 	a.autoSettingsPath = capability.path
+	a.swarm = swarm == "true"
 	if mode != "" {
 		a.mode = mode
 	}
 	a.Mu.Unlock()
 	resumeID := opts.Session.ResumeID()
 	sessionID := resumeID
-	if sessionID == "" {
+	if source := opts.Session.ForkID(); source != "" {
+		sessionID, err = a.rpc.forkConversation(ctx, source)
+		if err != nil {
+			return nil, fail("fork session", err)
+		}
+	} else if sessionID == "" {
 		sessionID, err = a.rpc.startCascade(ctx, a.workspaces)
 		if err != nil {
 			return nil, fail("session", err)
 		}
 	}
+	hasHistory := opts.Session.IsResume() || opts.Session.IsFork()
 	a.Mu.Lock()
-	root := a.installRoot(sessionID, resumeID != "")
+	root := a.installRoot(sessionID, hasHistory)
 	a.Mu.Unlock()
-	if resumeID != "" {
+	if hasHistory {
 		if err := a.seedStepCount(ctx, root); err != nil {
+			if opts.Session.IsFork() {
+				return nil, fail("fork step count", err)
+			}
 			return nil, fail("resume step count", providerkit.ResumeFailedError(resumeID, err))
 		}
 	}

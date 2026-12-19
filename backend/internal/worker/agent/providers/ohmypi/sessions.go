@@ -543,6 +543,8 @@ func forkOhMyPiSessionFile(q agent.StoredSessionQuery, forkFromHandle, srcWorkin
 		header["timestamp"] = now.Format(ompSessionTimestampLayout)
 		header["cwd"] = canonicalPath(targetWorkingDir)
 		header["parentSession"] = srcPath
+		// Keep independent grants. The session_start hook replaces the grants
+		// recorded by LeapMux in the copied custom entries.
 
 		encodedHeader, err := json.Marshal(header)
 		if err != nil {

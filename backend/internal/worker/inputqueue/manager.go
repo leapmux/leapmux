@@ -40,6 +40,9 @@ type coordinator struct {
 	// durable pause_owner column now carries what the mutex protected, so no
 	// lock spans a process stop.
 	plannedRestarts int
+	// A native fork reads the current session until its startup handshake
+	// completes. Inputs can queue during that interval but cannot start a turn.
+	forkReaders int
 	// publications retain committed data until unlocked observer delivery.
 	publications []queuePublication
 	publishing   bool
@@ -531,6 +534,35 @@ func (m *Manager) enqueue(ctx context.Context, input NewItem, apply func(*sql.Tx
 		return inner, innerErr
 	}))
 	return snapshot, receipt, err
+}
+
+// HoldForkSource prevents dispatch between the transcript snapshot and the
+// native fork. Never hold the coordinator mutex across provider I/O.
+func (m *Manager) HoldForkSource(ctx context.Context, agentID string) (func(), error) {
+	if !m.beginActivity() {
+		return nil, ErrManagerStopped
+	}
+	defer m.endActivity()
+	c := m.coordinator(agentID)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	state, err := m.store.Snapshot(ctx, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if state.ActiveTurn || hasDispatchingItem(state) || c.plannedRestarts != 0 {
+		return nil, ErrConflict
+	}
+	c.forkReaders++
+	return sync.OnceFunc(func() {
+		c.mu.Lock()
+		c.forkReaders--
+		resume := c.forkReaders == 0 && !c.retired
+		c.mu.Unlock()
+		if resume {
+			m.scheduleDrain(agentID)
+		}
+	}), nil
 }
 
 func (m *Manager) Snapshot(ctx context.Context, agentID string) (Snapshot, error) {
@@ -1792,7 +1824,7 @@ func (m *Manager) scheduleDrainFrom(agentID string, admission agent.InputReadine
 func (m *Manager) drain(agentID string, c *coordinator) {
 	for {
 		c.mu.Lock()
-		if m.isStopped() {
+		if m.isStopped() || c.forkReaders != 0 {
 			c.draining = false
 			c.drainAgain = false
 			m.unlockAndPublish(c)

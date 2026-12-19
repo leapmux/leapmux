@@ -448,6 +448,7 @@ func (a *Agent) endSubagent(id string, status bgtask.Status) {
 // final status, then releases its child state.
 func (a *Agent) finishSubagent(state *subagentState, status bgtask.Status) {
 	if state.conv != nil {
+		a.flushGeneration(state.conv, completionForStatus(status))
 		a.retireOMPChildInputs(state.conv)
 		a.persistIncompleteTools(state.conv, completionForStatus(status))
 		providerkit.ResetSpansAndProgress(state.conv.sink)
@@ -638,7 +639,9 @@ func (a *Agent) handleSubagentEvent(raw []byte) {
 	case contracts.OhMyPiEventAutoRetryStart, contracts.OhMyPiEventAutoRetryEnd,
 		contracts.OhMyPiEventNotice, contracts.OhMyPiEventExtensionError, contracts.OhMyPiEventCommandOutput:
 		a.persistConversationNotification(state.conv, event)
-	case contracts.OhMyPiEventMessageUpdate, contracts.OhMyPiEventTurnStart,
+	case contracts.OhMyPiEventMessageUpdate:
+		a.handleMessageUpdate(state.conv, event)
+	case contracts.OhMyPiEventTurnStart,
 		contracts.OhMyPiEventToolStreamUpdate, contracts.OhMyPiEventQueueUpdate,
 		contracts.OhMyPiEventSessionSettled, contracts.OhMyPiEventCacheWarmingStart,
 		contracts.OhMyPiEventCacheWarmingEnd, contracts.OhMyPiEventAdvisorCostChanged:
@@ -690,6 +693,7 @@ func (a *Agent) endChildRun(c *conversation, raw []byte) {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		slog.Warn("omp subagent agent_end decode failed", "agent_id", a.AgentID(), "error", err)
 	}
+	a.flushGeneration(c, env.turnEndCompletion(false))
 	a.finishOMPChildReplyAtYield(c, env, true)
 	endedAt := a.Clock().Now()
 	a.Mu.Lock()

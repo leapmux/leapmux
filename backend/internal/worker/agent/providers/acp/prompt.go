@@ -184,6 +184,9 @@ func (b *Base) finishOwnedPromptRequest(sessionID string, target *acpTranscriptT
 	if b.hooks.PromptEnded != nil {
 		ending = b.hooks.PromptEnded(err, stopped)
 	}
+	if b.hooks.PromptSucceeded != nil && !stopped && err == nil && acpStopReason(response) == contracts.ACPStopReasonEndTurn {
+		b.hooks.PromptSucceeded()
+	}
 	proof := proveACPInputReply(request, turn, response, err, stopped)
 	switch {
 	case err == nil && response != nil:

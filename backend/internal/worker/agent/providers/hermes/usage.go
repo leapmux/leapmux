@@ -17,17 +17,17 @@ type contextReading struct {
 // quotaWindow is one request or token window that the model service reported in
 // its response headers.
 type quotaWindow struct {
-	Limit        float64 `json:"limit"`
-	Remaining    float64 `json:"remaining"`
-	ResetSeconds float64 `json:"reset_seconds"`
-	CapturedAt   float64 `json:"captured_at"`
+	Limit        float64  `json:"limit"`
+	Remaining    *float64 `json:"remaining"`
+	ResetSeconds float64  `json:"reset_seconds"`
+	CapturedAt   float64  `json:"captured_at"`
 }
 
 // planGauge is the use of a subscription plan.
 type planGauge struct {
 	ID string `json:"id"`
 	// UsedBasisPoints is the used share, where 10000 is the whole plan.
-	UsedBasisPoints float64  `json:"used_bp"`
+	UsedBasisPoints *float64 `json:"used_bp"`
 	Label           string   `json:"label"`
 	ResetsAtMillis  *float64 `json:"resets_at_ms"`
 }
@@ -53,7 +53,10 @@ func (a *Agent) applyUsage(payload json.RawMessage) {
 	if report.Usage != nil {
 		a.publishContext(*report.Usage)
 	}
-	if windows := rateLimits(report.RateLimit, report.PlanGauge); len(windows) > 0 {
+	if windows, recovered := rateLimits(report.RateLimit, report.PlanGauge); len(windows) > 0 {
+		if recovered && !a.discard.Load() {
+			a.sink.CancelUsageLimitRetry(nil)
+		}
 		a.sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyRateLimits: map[string]any{
 			contracts.RateLimitUpdateFieldMode:   contracts.RateLimitUpdateModeReplace,
 			contracts.RateLimitUpdateFieldValues: windows,
@@ -89,15 +92,23 @@ func (a *Agent) publishContext(usage usageCounts) {
 	a.sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyContextUsage: values})
 }
 
-// rateLimits converts the quota windows that limit the session now.
-func rateLimits(windows map[string]json.RawMessage, plan *planGauge) map[string]any {
+// rateLimits reports the usable windows and whether every reported window
+// confirms recovery. An incomplete reading cannot cancel a pending retry.
+func rateLimits(windows map[string]json.RawMessage, plan *planGauge) (map[string]any, bool) {
+	recovered := true
 	values := map[string]any{}
 	for _, known := range quotaWindows {
-		var window quotaWindow
-		if json.Unmarshal(windows[known.key], &window) != nil || window.Limit <= 0 || window.Remaining < 0 {
+		raw, reported := windows[known.key]
+		if !reported {
 			continue
 		}
-		used := max(0, window.Limit-window.Remaining) / window.Limit
+		var window quotaWindow
+		if json.Unmarshal(raw, &window) != nil || window.Limit <= 0 || window.Remaining == nil || *window.Remaining < 0 {
+			recovered = false
+			continue
+		}
+		recovered = recovered && *window.Remaining > 0
+		used := max(0, window.Limit-*window.Remaining) / window.Limit
 		info := rateLimit(known.key, known.label, used)
 		// Hermes reads a plain number of seconds, so a reset such as `20s` arrives as
 		// 0. That is no reset time.
@@ -106,15 +117,19 @@ func rateLimits(windows map[string]json.RawMessage, plan *planGauge) map[string]
 		}
 		values[known.key] = info
 	}
-	if plan != nil && plan.ID != "" && plan.UsedBasisPoints >= 0 {
+	if plan != nil {
+		if plan.ID == "" || plan.UsedBasisPoints == nil || *plan.UsedBasisPoints < 0 {
+			return values, false
+		}
+		recovered = recovered && *plan.UsedBasisPoints < 10000
 		key := "plan:" + plan.ID
-		info := rateLimit(key, plan.Label, plan.UsedBasisPoints/10000)
+		info := rateLimit(key, plan.Label, *plan.UsedBasisPoints/10000)
 		if plan.ResetsAtMillis != nil && *plan.ResetsAtMillis > 0 {
 			info[contracts.RateLimitFieldResetsAt] = time.UnixMilli(int64(*plan.ResetsAtMillis)).Unix()
 		}
 		values[key] = info
 	}
-	return values
+	return values, len(values) > 0 && recovered
 }
 
 func rateLimit(kind, label string, used float64) map[string]any {

@@ -574,3 +574,25 @@ func TestInterruptDoesNotDropASteerThatEchoedDuringWithdrawal(t *testing.T) {
 	require.NoError(t, a.Interrupt(agent.StopContext{}))
 	assert.Equal(t, []agent.SteerResolution{testCopilotSteerResolution(agent.SteerOutcomeEchoed)}, sink.SteerResolutions())
 }
+
+func TestCopilotForkRefusesAnUnusableSession(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, reply, want string
+	}{
+		{"missing ID", `{}`, "invalid session ID"},
+		{"invalid ID type", `{"sessionId":42}`, "invalid session ID"},
+		{"source ID", `{"sessionId":"original"}`, "invalid session ID"},
+		{"refused", `{"error":{"code":-32001,"message":"session busy"}}`, "session busy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newCopilotRuntimeHarness(t, map[string]string{"sessions.fork": tc.reply}, nil)
+			id, err := h.agent.openingSessionID(agent.Options{Session: agent.ForkSession("original", "/repo")})
+			require.ErrorContains(t, err, tc.want)
+			assert.Empty(t, id)
+			assert.Equal(t, []string{"sessions.fork"}, h.methods())
+			assert.Equal(t, map[string]any{"sessionId": "original"}, h.lastParams(t))
+		})
+	}
+}

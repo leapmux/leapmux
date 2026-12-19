@@ -179,6 +179,7 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 		"--output-format", "stream-json",
 		"--input-format", "stream-json",
 		"--replay-user-messages",
+		"--include-partial-messages",
 		"--verbose",
 		"--dangerously-skip-permissions",
 		"--permission-prompt-tool", "stdio",

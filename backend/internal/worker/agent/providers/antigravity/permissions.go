@@ -31,12 +31,15 @@ func (a *Agent) discoverAutoSettingsPath(ctx context.Context) (string, error) {
 	if err := a.rpc.do(ctx, "GetServerConfiguration", map[string]any{}, &reply); err != nil {
 		return "", fmt.Errorf("check terminal sandbox availability: %w", err)
 	}
-	if !reply.Config.SandboxAvailable {
-		return "", fmt.Errorf("%w: the Antigravity language server reports no terminal sandbox", agent.ErrPermissionPresetUnavailable)
-	}
 	settingsPath, err := resolveAutoSettingsPath(a.homeDir, reply.Config.AppDataDir)
 	if err != nil {
 		return "", err
+	}
+	a.Mu.Lock()
+	a.swarmPath = filepath.Join(filepath.Dir(settingsPath), "builtin", "skills", "native_swarm", "SKILL.md")
+	a.Mu.Unlock()
+	if !reply.Config.SandboxAvailable {
+		return "", fmt.Errorf("%w: the Antigravity language server reports no terminal sandbox", agent.ErrPermissionPresetUnavailable)
 	}
 	if err := a.confirmAccountAutoMode(ctx); err != nil {
 		return "", err

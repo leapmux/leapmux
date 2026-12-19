@@ -617,3 +617,26 @@ func TestMuseClearContextStatesTheHeldEffortAgain(t *testing.T) {
 		})
 	}
 }
+
+func TestMuseForkRejectsTheSourceBeforeReplacingTheActiveSession(t *testing.T) {
+	t.Parallel()
+	a, _ := testAgent(t)
+	a.opts.WorkingDir = "/primary"
+	a.opts.AdditionalDirs = []string{"/extra"}
+	original := a.sessions[a.sessionID]
+	a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
+		assert.Equal(t, "session/fork", method)
+		var params map[string]any
+		if assert.NoError(t, json.Unmarshal(raw, &params)) {
+			assert.NotEmpty(t, params["commandId"])
+			delete(params, "commandId")
+			assert.Equal(t, map[string]any{"sessionId": "source"}, params)
+		}
+		return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"source"}}`)}
+	}})
+	err := a.openSession("", sessionStart{forkSource: "source", model: "new-model"}, a.APITimeout())
+	require.ErrorContains(t, err, "invalid session")
+	assert.Equal(t, "session", a.sessionID)
+	assert.Same(t, original, a.sessions["session"])
+	assert.NotContains(t, a.sessions, "source")
+}

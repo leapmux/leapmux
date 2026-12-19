@@ -22,6 +22,8 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir/agentdirtest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/util/oskeyring"
 )
@@ -452,6 +454,7 @@ exec `+quotedNode+` "$@"
 	return zcodeRuntimeCopyFixture{
 		opts: agent.Options{
 			AgentID:        agentID,
+			AgentDirs:      agentdirtest.NewDirs(t, []agentdir.Spec{{Prefix: "zcode"}}),
 			HomeDir:        agentHome,
 			WorkingDir:     working,
 			Shell:          bash,
@@ -541,8 +544,10 @@ func TestResolveZCodeStartupBuiltinConfig(t *testing.T) {
 			wantOK:       true,
 		},
 		{
-			name:         "no runtime copy keeps the bundle",
+			name:         "no runtime copy selects the bundle for a private copy",
 			dataBaseDir:  emptyDataBaseDir,
+			wantPath:     bundlePath,
+			wantOK:       true,
 			bundlePath:   bundlePath,
 			resolvedPath: bundlePath,
 		},
@@ -857,4 +862,21 @@ func TestStart_FailsBeforeSpawningSubprocessWhenStartupPromptCanceled(t *testing
 	require.ErrorIs(t, err, agent.ErrStartupCanceled)
 	assert.True(t, promptCalled)
 	assert.NoFileExists(t, calls, "zcode app-server must never be spawned when startup confirmation is canceled")
+}
+
+func TestZCodeStartKeepsNativeLocksOutsideTheBundle(t *testing.T) {
+	fx := newZCodeRuntimeCopyFixture(t, "private-config", nil)
+	require.NoError(t, os.Remove(fx.agentRuntime))
+	started, err := Start(t.Context(), fx.opts, agent.NewProviderServices(&agenttest.Sink{}))
+	require.NoError(t, err)
+	config := zcodeStartupCalls(t, fx.witness)
+	assert.NotEqual(t, filepath.Dir(fx.bundlePath), filepath.Dir(config))
+	assert.Equal(t, config, started.(*Agent).builtinProviderConfigPath)
+	data, err := os.ReadFile(config)
+	assert.NoError(t, err)
+	assert.JSONEq(t, zcodeBuiltinZAIAccountConfig, string(data))
+	started.Stop()
+	_ = started.Wait()
+	assert.NoFileExists(t, config)
+	assert.FileExists(t, fx.bundlePath)
 }

@@ -380,3 +380,38 @@ func TestGrokSteerWithoutAQueueInputHasNoReceipt(t *testing.T) {
 	assert.Equal(t, agent.NativeInputReceipt{}, receipt)
 	assert.Empty(t, sink.NativeReplyRetirements())
 }
+
+func TestGrokForkUsesTheSourceDirectoryAndRequiresANewID(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, from, want, reply string
+		refused                 bool
+	}{
+		{"different worktree", "/repo", "/repo", `{"newSessionId":"branch"}`, false},
+		{"implicit directory", "", "/new tree", `{"newSessionId":"branch"}`, false},
+		{"missing fork identity", "/repo", "/repo", `{"sessionId":"source"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			opts := agent.Options{Session: agent.ForkSession("source", tc.from), WorkingDir: "/new tree"}
+			a, _, requests := newGrokAgent(t, opts, func(agenttest.RecordedRequest) agenttest.RPCReply {
+				return agenttest.RPCReply{Result: json.RawMessage(tc.reply)}
+			})
+			require.True(t, a.SupportsNativeFork())
+			fork := a.HooksForTest().ForkSession
+			require.NotNil(t, fork)
+			id, err := fork(opts)
+			if tc.refused {
+				require.ErrorContains(t, err, "no session ID")
+				assert.Empty(t, id)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, "branch", id)
+			}
+			got := requests()
+			require.Len(t, got, 1)
+			assert.Equal(t, "_x.ai/session/fork", got[0].Method)
+			assert.Equal(t, map[string]any{"sourceSessionId": "source", "sourceCwd": tc.want, "newCwd": opts.WorkingDir}, got[0].Params)
+		})
+	}
+}
