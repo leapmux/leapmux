@@ -897,6 +897,13 @@ describe('tabBar row identity', () => {
       drafts.selectReal('two', tabKey(other))
       frames.runFrames()
       expect(strips.map(strip => strip.scrollLeft)).toEqual([250, 250])
+      // A moved tab must not cause its old strip to scroll to the replacement.
+      strips[0]!.scrollLeft = 0
+      drafts.selectReal('one', tabKey(tab))
+      drafts.selectReal('one', tabKey(other))
+      frames.runFrames()
+      expect(strips[0]!.scrollLeft).toBe(0)
+      expect(drafts.stripReveal('one')).toBeUndefined()
     }
     finally {
       vi.unstubAllGlobals()

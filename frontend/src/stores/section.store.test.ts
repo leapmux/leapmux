@@ -146,6 +146,29 @@ describe('createSectionStore', () => {
     })
   })
 
+  it('keeps the first placement until replacement and forgets it on account reset', () => {
+    createRoot((dispose) => {
+      const store = createSectionStore()
+      store.setItems([
+        makeItem('a', 'custom', 'y'),
+        makeItem('a', 'work', 'a'),
+        makeItem('Z', 'custom', 'y'),
+      ])
+      expect(store.getSectionForWorkspace('a')).toBe('custom')
+      expect(store.getItemsForSection('work')).toEqual([])
+      expect(store.getItemsForSection('custom').map(item => item.workspaceId)).toEqual(['Z', 'a'])
+      store.setItems([
+        makeItem('a', 'work', 'a'),
+      ])
+      expect(store.getSectionForWorkspace('a')).toBe('work')
+      expect(store.getSectionForWorkspace('Z')).toBeUndefined()
+      store.reset()
+      expect(store.getItemsForSection('work')).toEqual([])
+      expect(store.getSectionForWorkspace('a')).toBeUndefined()
+      dispose()
+    })
+  })
+
   it('should get items for section sorted by position', () => {
     createRoot((dispose) => {
       const store = createSectionStore()
