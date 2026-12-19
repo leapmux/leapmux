@@ -229,6 +229,35 @@ describe('WorkspaceSectionContent', () => {
     expect(title).toHaveFocus()
   })
 
+  it('counts all tabs per workspace even when collapsed and clears the count on last close', () => {
+    const parent = agentTab('parent', 'ws-1')
+    const child = {
+      ...agentTab('child', 'ws-1'),
+      parentTabId: parent.id,
+    }
+    const other = agentTab('other', 'ws-2')
+    const tabs = createTabStore({
+      'ws-1': [parent],
+      'ws-2': [other],
+    })
+    renderContent({
+      workspaceIds: ['ws-1', 'ws-2'],
+      getTabsForWorkspace: tabs.getTabsForWorkspace,
+    })
+    const row = screen.getByTestId('workspace-item-ws-1')
+    expect(row).toHaveAttribute('data-expanded', 'false')
+    expect(within(row).getByText('(1)').closest(`.${listStyles.trailingMeta}`)).not.toBeNull()
+    tabs.replace('ws-1', [
+      parent,
+      child,
+      agentTab('third', 'ws-1'),
+    ])
+    expect(within(row).getByText('(3)')).toBeInTheDocument()
+    expect(within(screen.getByTestId('workspace-item-ws-2')).getByText('(1)')).toBeInTheDocument()
+    tabs.replace('ws-1', [])
+    expect(row.querySelector(`.${listStyles.trailingMeta}`)).toBeNull()
+  })
+
   it('reserves an empty disclosure column without a false control', () => {
     renderContent()
     expect(screen.queryByTestId('workspace-chevron-ws-1')).toBeNull()

@@ -1,12 +1,12 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
-import { sidebarActionRight } from '~/styles/tokens'
+import { sidebarActionRight, sidebarRowInsetRight } from '~/styles/tokens'
 
 export const list = style({
   display: 'flex',
   flexDirection: 'column',
   gap: '1px',
-  padding: 'var(--space-1) var(--overlay-inset)',
+  padding: `var(--space-1) ${sidebarRowInsetRight} var(--space-1) var(--overlay-inset)`,
 })
 
 export const row = style({

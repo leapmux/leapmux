@@ -124,7 +124,8 @@ describe('artifacts.css', () => {
 
   it('styles Artifacts sidebar rows as inset pills without one-side accent borders', () => {
     const list = extractStyleCallBlock(librarySource, 'sectionList')
-    expect(list).toContain(`padding: 'var(--space-1) var(--overlay-inset)'`)
+    expect(list).toContain('sidebarRowInsetRight')
+    expect(list).toContain('var(--overlay-inset)')
 
     const row = extractStyleCallBlock(librarySource, 'sectionRow')
     expect(row).toContain(`'borderRadius': 'var(--radius-pill)'`)

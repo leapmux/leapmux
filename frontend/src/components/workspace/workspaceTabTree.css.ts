@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
 import { node } from '../tree/sharedTree.css'
+import { primaryAction } from '../tree/sidebarActions.css'
 
 export const treeWrapper = style({
   paddingBottom: 'var(--space-1)',
@@ -130,18 +131,9 @@ export const placeRow = style({
   },
 })
 
-export const leafActions = style({
-  minWidth: 0,
-})
-
-// Hide the hover close button on coarse pointers so tapping a tab leaf in the
-// workspace list cannot accidentally close it. Touch users close tabs from the
-// long-press context menu or the mobile tab sheet.
-//
-// Scoped under `leafNode` (`(0, 2, 0)`) so `display: none` beats
-// `sidebarActions`'s `display: flex` (`(0, 1, 0)`) regardless of stylesheet
-// emission order.
-globalStyle(`${leafNode} > ${leafActions}`, {
+// Hide only Close on touch screens. The same tray contains the long-press
+// menu, and the shared menuTrigger rule already hides its three-dot button.
+globalStyle(`${leafNode} ${primaryAction}`, {
   '@media': {
     '(pointer: coarse)': {
       display: 'none',

@@ -280,6 +280,16 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
               const [rowEl, setRowEl] = createContextMenuAnchor()
               const expandable = () => hasChildren(id)
               const expanded = () => expandable() && isWorkspaceExpanded(id)
+              const tabSummary = createMemo(() => {
+                const count = tabsFor(id).length
+                if (count > 0)
+                  return `(${count})`
+                if (!pins?.known(id))
+                  return undefined
+                return expandable()
+                  ? 'No tabs'
+                  : 'Empty'
+              })
               const navigate = (e: KeyboardEvent) => {
                 if (e.key === 'F2') {
                   props.onRename(workspace())
@@ -421,7 +431,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                       tabs={() => tabsFor(id)}
                     />
                     <Show when={pins?.pendingAddition(id)}>
-                      <span class={styles.emptyHint} role="status">Pin pending</span>
+                      <span class={styles.itemHint} role="status">Pin pending</span>
                     </Show>
                     <For each={pins?.retryablePinEdits().filter(edit => edit.workspaceId === id)}>
                       {edit => (
@@ -446,14 +456,10 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                     </For>
                     <DragHandle activators={dragRow.gripActivators} testId="workspace-drag-handle" />
 
-                    <Show when={(pins?.known(id) && !tabsFor(id).length) || isLoading()}>
+                    <Show when={tabSummary() || isLoading()}>
                       <div class={styles.trailingMeta}>
-                        <Show when={pins?.known(id) && !tabsFor(id).length}>
-                          <span class={styles.emptyHint}>
-                            {expandable()
-                              ? 'No tabs'
-                              : 'Empty'}
-                          </span>
+                        <Show when={tabSummary()}>
+                          {summary => <span class={styles.itemHint}>{summary()}</span>}
                         </Show>
                         <Show when={isLoading()}>
                           <Spinner size="xs" />

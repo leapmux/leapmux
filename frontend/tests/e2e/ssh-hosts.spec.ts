@@ -7,6 +7,7 @@ import process from 'node:process'
 import { fromBinary } from '@bufbuild/protobuf'
 import { test as base, expect } from '@playwright/test'
 import { TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED } from '~/generated/contracts/desktop'
+import { WS_USER_EVENTS_ROUTE } from '~/generated/contracts/wire'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { deferred } from '~/test-support/async'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
@@ -83,6 +84,11 @@ async function openWorkersSidebar(page: Page, adminToken: string): Promise<Locat
   await expandSidebarSection(workersSection)
   await expect(workersSection.getByTestId('worker-list')).toBeVisible()
   return workersSection
+}
+
+async function expectAlignedSubtitle(name: Locator, subtitle: Locator) {
+  const left = (el: Element) => el.getBoundingClientRect().left
+  expect(await subtitle.evaluate(left)).toBe(await name.evaluate(left))
 }
 
 /** Open the row context menu for an SSH-backed Worker or unlinked SSH host row. */
@@ -230,6 +236,19 @@ async function openReconnectFixture(page: Page, server: SshFixtureHandle, name: 
 
 test.describe('SSH hosts (UI and CLI)', () => {
   test('reconnects a live and disconnected SSH host without replacing the shell', async ({ page, server }, testInfo) => {
+    // Worker lists arrive through both account sync and HTTP refreshes.
+    // Attach the WebSocket route before the app opens its subscription.
+    let holdUpdates = false
+    const pendingUpdates: Array<() => void> = []
+    await page.routeWebSocket(url => url.pathname === WS_USER_EVENTS_ROUTE, (client) => {
+      const hub = client.connectToServer()
+      hub.onMessage((message) => {
+        if (holdUpdates)
+          pendingUpdates.push(() => client.send(message))
+        else
+          client.send(message)
+      })
+    })
     const name = 'Build box with a long name on a remote network'
     const { section, row, hostId, snapshot, initial, terminalId, force } = await openReconnectFixture(page, server, name)
     await force()
@@ -252,7 +271,9 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await openSshRowMenu(section, name)
     await row.getByRole('menuitem', { name: 'Disconnect SSH' }).click()
     const retry = section.getByRole('button', { name: `Reconnect for ${name}`, exact: true })
-    await expect(section.getByText('SSH disconnected', { exact: true })).toBeVisible()
+    const disconnected = section.getByText('SSH disconnected', { exact: true })
+    await expect(disconnected).toBeVisible()
+    await expectAlignedSubtitle(row.getByTestId('worker-name'), disconnected)
     await expect(row.locator('[data-status="disconnected"]')).toBeVisible()
     await expect(retry).toBeVisible()
     expect(await section.getByTestId('worker-list').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -279,11 +300,15 @@ test.describe('SSH hosts (UI and CLI)', () => {
       const trigger = worker.locator('button[aria-expanded]')
       await trigger.focus()
       await expect(trigger).toBeFocused()
+      holdUpdates = true
       await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, initial.workerId)
       await expect(saved).toBeVisible()
       await expect(worker).toBeVisible()
     }
     finally {
+      holdUpdates = false
+      for (const deliver of pendingUpdates.splice(0))
+        deliver()
       refresh.resolve()
     }
     await expect(worker).toHaveCount(0)
@@ -341,6 +366,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
     expect(layout.lines).toBeGreaterThan(1)
     expect(layout.textFits).toBe(true)
     expect(layout.buttonFits).toBe(true)
+    await expectAlignedSubtitle(row.getByTestId('ssh-host-name'), stage)
     await testInfo.attach('long-ssh-retry-error', { body: await subtitle.screenshot(), contentType: 'image/png' })
 
     const readHost = async () => {
@@ -966,7 +992,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
     })
   })
 
-  test('switches SSH gateways via DropdownMenu, re-discovers config hosts, and labels rows via gateway', async ({ page, server }) => {
+  test('switches SSH gateways via DropdownMenu, re-discovers config hosts, and labels rows via gateway', async ({ page, server }, testInfo) => {
     const secondDir = createTestDirectory('leapmux-e2e-ssh-gw2-')
     const secondDataDir = join(secondDir, 'worker')
     const secondSshConfigPath = join(secondDir, 'ssh_config')
@@ -1037,7 +1063,14 @@ test.describe('SSH hosts (UI and CLI)', () => {
         .filter({ hasText: 'Second GW Host' })
         .first()
       await expect(savedRow).toBeVisible()
-      await expect(workersSection.getByTestId('ssh-host-gateway').first()).toHaveText('via Second Gateway')
+      const gateway = workersSection.getByTestId('ssh-host-gateway').first()
+      await expect(gateway).toHaveText('via Second Gateway')
+      await expectAlignedSubtitle(savedRow.getByTestId('ssh-host-name'), gateway.getByText('via Second Gateway'))
+      await gateway.scrollIntoViewIfNeeded()
+      await testInfo.attach('worker-subtitles', {
+        body: await workersSection.screenshot({ animations: 'disabled' }),
+        contentType: 'image/png',
+      })
 
       // 2. WorkerContextMenu displays `Gateway: Second Gateway`.
       await openSshRowMenu(workersSection, 'Second GW Host')

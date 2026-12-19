@@ -63,7 +63,7 @@ import { workerInfoStore } from '~/stores/workerInfo.store'
 import { terminalStatusClassList } from '../shell/terminalStatus'
 import { RowLabelWithStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
-import { menuTrigger, primaryAction, sidebarActions, sidebarActionsCluster } from '../tree/sidebarActions.css'
+import { primaryAction, sidebarActions, sidebarActionsCluster } from '../tree/sidebarActions.css'
 import { bindBranchActions, WORKER_OFFLINE_BRANCH_REASON, WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
 import { BranchContextMenu } from './BranchContextMenu'
 import { repoOriginUrlFromKey } from './branchKeys'
@@ -586,13 +586,14 @@ const TabLeaf: Component<{
         <TerminalProgressBar tab={props.tab} />
       </Show>
       <DragHandle activators={dragRow.gripActivators} testId="sidebar-tab-drag-handle" />
-      <Show when={props.canClose}>
-        <div class={`${sidebarActions} ${css.leafActions}`}>
+      <div class={sidebarActions}>
+        <Show when={props.canClose}>
           <IconButton
             icon={X}
             iconSize="sm"
             size="md"
-            class={menuTrigger}
+            class={primaryAction}
+            title="Close Tab"
             state={props.isClosing ? IconButtonState.Loading : IconButtonState.Enabled}
             data-testid="workspace-tab-close"
             onPointerDown={e => e.stopPropagation()}
@@ -603,42 +604,43 @@ const TabLeaf: Component<{
               props.onClose?.()
             }}
           />
-        </div>
-      </Show>
-      <TabContextMenu
-        {...(props.onChooseParent
-          ? { onChooseParent: props.onChooseParent }
-          : {})}
-        {...(props.onDetach
-          ? { onDetach: props.onDetach }
-          : {})}
-        {...(props.onOpenChild
-          ? { onOpenChild: props.onOpenChild }
-          : {})}
-        {...(props.onFork
-          ? { onFork: props.onFork }
-          : {})}
-        {...(props.onJumpToSourceAgent
-          ? { onJumpToSourceAgent: props.onJumpToSourceAgent }
-          : {})}
-        {...(props.onReopenClosedTab
-          ? {
-              onReopenClosedTab: props.onReopenClosedTab,
-              canReopenClosedTab: Boolean(props.canReopenClosedTab),
-            }
-          : {})}
-        contextMenuFor={rowEl}
-        data-testid="tab-tree-leaf-menu"
-        {...(props.onRename !== undefined
-          ? { onRename: props.onRename }
-          : {})}
-        {...(props.canClose && props.onClose !== undefined
-          ? { onClose: props.onClose }
-          : {})}
-        {...(props.isClosing !== undefined
-          ? { isClosing: props.isClosing }
-          : {})}
-      />
+        </Show>
+        <TabContextMenu
+          {...(props.onChooseParent
+            ? { onChooseParent: props.onChooseParent }
+            : {})}
+          {...(props.onDetach
+            ? { onDetach: props.onDetach }
+            : {})}
+          {...(props.onOpenChild
+            ? { onOpenChild: props.onOpenChild }
+            : {})}
+          {...(props.onFork
+            ? { onFork: props.onFork }
+            : {})}
+          {...(props.onJumpToSourceAgent
+            ? { onJumpToSourceAgent: props.onJumpToSourceAgent }
+            : {})}
+          {...(props.onReopenClosedTab
+            ? {
+                onReopenClosedTab: props.onReopenClosedTab,
+                canReopenClosedTab: Boolean(props.canReopenClosedTab),
+              }
+            : {})}
+          trigger={rowContextMenuTrigger({ 'data-testid': 'workspace-tab-menu-trigger', 'title': 'Tab Actions' })}
+          contextMenuFor={rowEl}
+          data-testid="tab-tree-leaf-menu"
+          {...(props.onRename !== undefined
+            ? { onRename: props.onRename }
+            : {})}
+          {...(props.canClose && props.onClose !== undefined
+            ? { onClose: props.onClose }
+            : {})}
+          {...(props.isClosing !== undefined
+            ? { isClosing: props.isClosing }
+            : {})}
+        />
+      </div>
     </div>
   )
 }

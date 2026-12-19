@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
+import type { ContextMenuTargetProps, DropdownMenuProps } from '~/components/common/DropdownMenu'
 import { Show } from 'solid-js'
 import { DropdownMenu, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { optionalProp } from '~/lib/optionalProp'
@@ -19,6 +19,7 @@ export interface TabPopAction {
 }
 
 export interface TabContextMenuProps extends ContextMenuTargetProps {
+  'trigger'?: DropdownMenuProps['trigger']
   /** Start the inline rename. Omit to hide the item. */
   'onRename'?: () => void
   'onChooseParent'?: () => void
@@ -39,19 +40,8 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
 }
 
 /**
- * The right-click / long-press menu for a tab, shared by the sidebar's tab leaf
- * and the tile tab bar's tab.
- *
- * Every item is an action the row ALREADY performs through some other input --
- * double-click to rename, the hover X or a middle click to close -- promoted to a
- * place a finger and a secondary button can reach. Nothing new is invented here:
- * "close others", "close to the right", "duplicate" and "pin" have no
- * implementation anywhere in the app, and adding them is a different piece of work
- * from making the existing actions reachable.
- *
- * Neither tab row gets a kebab. Both already spend their one hover-revealed action
- * slot on the close X, and a second button beside it would widen every row and
- * duplicate Close.
+ * Both the sidebar and tile tab bar open this menu on right-click or long press.
+ * The sidebar also supplies a three-dot button beside Close.
  *
  * Renders nothing when no item would appear. A menu that opens empty is worse than
  * a right-click that falls through to the browser's own.
@@ -71,6 +61,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
   return (
     <Show when={hasAnyItem()}>
       <DropdownMenu
+        trigger={props.trigger}
         {...(props.contextMenuFor !== undefined
           ? { contextMenuFor: props.contextMenuFor }
           : {})}

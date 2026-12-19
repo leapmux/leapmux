@@ -245,7 +245,7 @@ test.describe('unified flat places and needs attention section', () => {
     authenticatedWorkspace,
     leapmuxServer,
     modelScript,
-  }) => {
+  }, testInfo) => {
     const { workspaceId } = authenticatedWorkspace
     const { dataDir, workerId, hubUrl, adminToken } = leapmuxServer
     const cli = await mintCLITokenForAdmin(leapmuxServer)
@@ -344,7 +344,7 @@ test.describe('unified flat places and needs attention section', () => {
     const dismissX = await centerXOf(dismissBtn)
     expect(Math.abs(dismissX - attentionHeaderX), `Needs attention dismiss (${dismissX}) vs header (${attentionHeaderX})`).toBeLessThanOrEqual(1)
 
-    // 3. Workspaces section (non-scrolling): workspace row, branch row (+ and ...), viewers row, leaf close button.
+    // 3. Workspaces section (non-scrolling): workspace row, branch row (+ and ...), viewers row, tab actions.
     const wsHeaderX = await headerChevronCenterX('section-header-workspaces_in_progress')
     const wsRow = workspaceRow(page, workspaceId)
     await wsRow.hover()
@@ -363,8 +363,14 @@ test.describe('unified flat places and needs attention section', () => {
     expect(Math.abs(viewersMenuX - wsHeaderX), `Viewers row (${viewersMenuX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
 
     await mainShellLeaf.hover()
+    const leafMenu = mainShellLeaf.getByTestId('workspace-tab-menu-trigger')
+    const leafMenuX = await centerXOf(leafMenu)
+    expect(Math.abs(leafMenuX - wsHeaderX), `Tab menu (${leafMenuX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
     const leafCloseX = await centerXOf(mainShellLeaf.getByTestId('workspace-tab-close'))
-    expect(Math.abs(leafCloseX - wsHeaderX), `Tab leaf close (${leafCloseX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
+    const branchPlusX = await centerXOf(branchRow.getByRole('button', { name: 'New Tab Here' }))
+    expect(Math.abs(leafCloseX - branchPlusX)).toBeLessThanOrEqual(1)
+    await expect(wsRow.getByText('(3)', { exact: true })).toHaveCSS('opacity', '1')
+    await testInfo.attach('workspace-tabs', { body: await sidebarSectionHeader(page, 'workspaces_in_progress').screenshot(), contentType: 'image/png' })
 
     // 4. Files section (vertically scrolling DirectoryTree): verify scrollbar is active and check alignment.
     const filesHeaderX = await headerChevronCenterX('section-header-files')
@@ -387,6 +393,11 @@ test.describe('unified flat places and needs attention section', () => {
     const artifactsHeaderX = await headerChevronCenterX('section-header-artifacts')
     const artifactRow = page.locator('[data-testid="artifacts-sidebar-section"] [data-artifact-sidebar-row]:visible').first()
     await expect(artifactRow).toBeVisible()
+    const artifactTitle = artifactRow.getByText('CSV table', { exact: true })
+    await expect(artifactTitle).toBeVisible()
+    const titleWeight = await wsRow.getByTestId('workspace-title').evaluate(el => getComputedStyle(el).fontWeight)
+    expect(await artifactTitle.evaluate(el => getComputedStyle(el).fontWeight)).toBe(titleWeight)
+    await testInfo.attach('artifact-row', { body: await artifactRow.screenshot(), contentType: 'image/png' })
     await artifactRow.hover()
     const artifactMenuBtn = artifactRow.locator('[data-dropdown-trigger]').first()
     const artifactMenuX = await centerXOf(artifactMenuBtn)
@@ -428,6 +439,7 @@ test.describe('unified flat places and needs attention section', () => {
       ])
     }
     await expect(subtree.locator('[data-testid="tab-tree-leaf"]')).toHaveCount(21)
+    await expect(wsRow.getByText('(21)', { exact: true })).toBeVisible()
     const wsOverflow = await wsRow.evaluate((el) => {
       let cur: HTMLElement | null = el.parentElement
       while (cur) {
@@ -448,8 +460,8 @@ test.describe('unified flat places and needs attention section', () => {
     expect(Math.abs(branchMenuScrollingX - wsHeaderX), `Branch scrolling row (${branchMenuScrollingX}, sb=${wsOverflow.sb}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
 
     await mainShellLeaf.hover()
-    const leafCloseScrollingX = await centerXOf(mainShellLeaf.getByTestId('workspace-tab-close'))
-    expect(Math.abs(leafCloseScrollingX - wsHeaderX), `Tab leaf scrolling close (${leafCloseScrollingX}, sb=${wsOverflow.sb}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
+    const leafMenuScrollingX = await centerXOf(leafMenu)
+    expect(Math.abs(leafMenuScrollingX - wsHeaderX), `Tab menu while scrolling (${leafMenuScrollingX}, sb=${wsOverflow.sb}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
 
     // 7. Verify classic 8px vertical scrollbar compensation on overlay-scrollbar hosts (e.g. macOS Chromium):
     // narrowing the scrollport by 8px while publishing `--sidebar-scrollbar-width: 8px` must keep the button
@@ -472,7 +484,7 @@ test.describe('unified flat places and needs attention section', () => {
         expect(Math.abs(compensatedBranchX - wsHeaderX), `Branch classic-scrollbar compensated (${compensatedBranchX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
 
         await mainShellLeaf.hover()
-        const compensatedLeafX = await centerXOf(mainShellLeaf.getByTestId('workspace-tab-close'))
+        const compensatedLeafX = await centerXOf(leafMenu)
         expect(Math.abs(compensatedLeafX - wsHeaderX), `Tab leaf classic-scrollbar compensated (${compensatedLeafX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
       }
       finally {

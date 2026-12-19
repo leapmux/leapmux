@@ -8,7 +8,7 @@ import { callHub, createWorkspaceViaAPI, deleteWorkspaceViaAPI, listWorkersViaAP
 import { withExtraClients } from './helpers/multiClient'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { activeWorkspaceId, branchGroupRow, clickBranchMenuItem, expectPrimaryDirectory, fillWorkspaceTitle, loginViaToken, openAppAs, openNewWorkspaceDialog, openWorkspace, PLATFORM_MOD, tabById, visibleLauncher, waitForActiveTabContext, waitForWorkspaceReady, workspaceChildren, workspaceRowTitle } from './helpers/ui'
+import { activeWorkspaceId, branchGroupRow, clickBranchMenuItem, expectPrimaryDirectory, fillWorkspaceTitle, loginViaToken, openAppAs, openNewWorkspaceDialog, openWorkspace, PLATFORM_MOD, tabById, visibleLauncher, waitForActiveTabContext, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { createGitRepo, git, initGitRepo } from './helpers/worktree'
 import { ensureWorkerOnline, processTest, restartWorker, stopWorker, waitForWorkerOffline } from './process-control-fixtures'
@@ -184,15 +184,27 @@ test('creates a workspace with no Workers and shares the pin without publishing 
   }
 })
 
-processTest('retains a last-known checkout while offline and resolves its new branch after reconnect', async ({ page, separateHubWorker: server }) => {
+processTest('retains a last-known checkout while offline and resolves its new branch after reconnect', async ({ page, separateHubWorker: server }, testInfo) => {
   await ensureWorkerOnline(server)
   const repo = createGitRepo(server.dataDir, 'offline-pin')
   const { workspaceId, agentIds } = await showWorkspaceWithAgents(page, server, 'Offline location', { workingDir: repo })
   try {
     await clickBranchMenuItem(page, branchGroupRow(page), 'Pin Checkout')
     await expect(branchGroupRow(page).getByLabel('Pinned')).toBeVisible()
+    const row = workspaceRow(page, workspaceId)
+    const dots = row.getByTestId('workspace-row-menu-trigger').locator('svg circle')
+    const lastDot = await dots.evaluateAll(circles => Math.max(...circles.map(dot => dot.getBoundingClientRect().right)))
+    const expectAligned = async (text: string) => {
+      const hint = row.getByText(text, { exact: true })
+      await expect(hint).toHaveCSS('opacity', '1')
+      const right = await hint.evaluate(el => el.getBoundingClientRect().right)
+      expect(Math.abs(right - lastDot), `${text} ends at ${right}, last dot at ${lastDot}`).toBeLessThanOrEqual(1)
+    }
+    await expectAligned('(1)')
     await tabById(page, agentIds[0]!).getByTestId('tab-close').click()
     await expect(page.getByTestId('tab')).toHaveCount(0)
+    await expectAligned('No tabs')
+    await testInfo.attach('workspace-no-tabs', { body: await row.screenshot(), contentType: 'image/png' })
     await expect(branchGroupRow(page)).toContainText('main')
     await stopWorker(server)
     await waitForWorkerOffline(server)

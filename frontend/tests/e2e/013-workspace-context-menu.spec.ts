@@ -35,7 +35,10 @@ test.describe('Workspace Context Menu', () => {
   test('sidebar row actions use a 24px button without changing the row height', async ({ page, authenticatedWorkspace }) => {
     const workspaceItem = workspaceRow(page, authenticatedWorkspace.workspaceId)
     await expect(workspaceItem).toBeVisible()
+    const count = workspaceItem.getByText('(1)', { exact: true })
+    await expect(count).toHaveCSS('opacity', '1')
     await workspaceItem.hover()
+    await expect(count).toHaveCSS('opacity', '0')
 
     const menuButton = workspaceItem.getByTestId('workspace-row-menu-trigger')
     await expect(menuButton).toHaveCSS('width', '24px')
@@ -43,11 +46,26 @@ test.describe('Workspace Context Menu', () => {
 
     const tabRow = sidebarLeaves(page, authenticatedWorkspace.workspaceId).first()
     await expect(tabRow).toBeVisible()
-    await tabRow.hover()
-
     const closeButton = tabRow.getByTestId('workspace-tab-close')
-    await expect(closeButton).toHaveCSS('width', '24px')
-    await expect(closeButton).toHaveCSS('height', '24px')
+    const tabMenuButton = tabRow.getByTestId('workspace-tab-menu-trigger')
+    await expect(tabMenuButton).toHaveCSS('opacity', '0')
+    await tabRow.hover()
+    await expect(count).toHaveCSS('opacity', '1')
+    for (const button of [closeButton, tabMenuButton]) {
+      await expect(button).toHaveCSS('opacity', '1')
+      await expect(button).toHaveCSS('width', '24px')
+      await expect(button).toHaveCSS('height', '24px')
+    }
+    const closeBox = await stableBox(closeButton)
+    const menuBox = await stableBox(tabMenuButton)
+    expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(menuBox.x)
+    await tabMenuButton.click()
+    const menu = tabRow.getByTestId('tab-tree-leaf-menu')
+    await expect(menu.getByRole('menuitem', { name: 'Close', exact: true })).toBeVisible()
+    await page.mouse.move(0, 0)
+    await expect(closeButton).toHaveCSS('opacity', '1')
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
 
     // Row actions float over the right edge instead of taking flex width away
     // from the row title. `<DropdownMenu>` wraps the kebab in `<ot-dropdown>`
@@ -57,8 +75,7 @@ test.describe('Workspace Context Menu', () => {
     expect(workspaceActionsPos).toBe('absolute')
     expect(tabActionsPos).toBe('absolute')
 
-    // A leaf that cannot close draws no action button, so its height states
-    // whether the row reserves one. Every sidebar row must measure the same.
+    // A second action must not change the row height.
     const workspaceHeight = (await workspaceItem.boundingBox())!.height
     // Labelled, because the bare count this used to compare named neither the
     // heights nor the row that broke the rhythm.
