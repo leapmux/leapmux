@@ -47,13 +47,14 @@ func TestListStoredSessionsReadsTheDatabaseOfHermes(t *testing.T) {
 
 func TestStoredSessionsShowEachConversationOnce(t *testing.T) {
 	t.Parallel()
-	home, dir := t.TempDir(), "/srv/project"
+	home := t.TempDir()
+	dir := filepath.Join(home, "project")
 	writeSessions(t, filepath.Join(home, ".hermes"),
 		storedRow{id: "local-1", source: "local", chat: "local-1", cwd: dir, title: "Before the reset", started: 100, active: 110.0, messages: 2},
 		storedRow{id: "seg-2", source: "local", chat: "local-1", cwd: dir, title: "After the reset", started: 200, active: 300.5, messages: 2},
 		storedRow{id: "seg-3", source: "local", chat: "local-1", cwd: dir, started: 250, messages: 1},
 		storedRow{id: "cli-1", source: "cli", cwd: dir, title: "From the terminal", started: 400, messages: 1},
-		storedRow{id: "elsewhere", source: "local", chat: "elsewhere", cwd: "/srv/other", started: 500, messages: 1},
+		storedRow{id: "elsewhere", source: "local", chat: "elsewhere", cwd: filepath.Join(home, "other"), started: 500, messages: 1},
 		storedRow{id: "child", source: "subagent", chat: "child", cwd: dir, started: 500, messages: 1},
 		storedRow{id: "telegram", source: "telegram", cwd: dir, started: 500, messages: 1},
 		storedRow{id: "empty", source: "local", chat: "empty", cwd: dir, started: 500},
@@ -70,7 +71,7 @@ func TestStoredSessionsShowEachConversationOnce(t *testing.T) {
 
 func TestAProfileWithoutADatabaseHasNoSessions(t *testing.T) {
 	t.Parallel()
-	sessions, err := hermesProvider{}.ListStoredSessions(t.Context(), agent.StoredSessionQuery{WorkingDir: "/srv/project", HomeDir: t.TempDir(), Getenv: agenttest.FixtureEnv(nil)})
+	sessions, err := hermesProvider{}.ListStoredSessions(t.Context(), agent.StoredSessionQuery{WorkingDir: t.TempDir(), HomeDir: t.TempDir(), Getenv: agenttest.FixtureEnv(nil)})
 	require.NoError(t, err)
 	assert.Empty(t, sessions)
 }

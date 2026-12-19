@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,18 +50,21 @@ func TestAskPictureLoaderLoadsAPictureAsOmpDoes(t *testing.T) {
 	server := pictureServer(t, map[string][]byte{"/logo.png": png, "/chart.svg": []byte(testSVG), "/named.gif": png})
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "shots"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "shots", "badge.png"), png, 0o600))
+	absolute := filepath.Join(dir, "shots", "badge #1.png")
+	require.NoError(t, os.WriteFile(absolute, png, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "chart.svg"), []byte(testSVG), 0o600))
-	absolute := filepath.Join(dir, "shots", "badge.png")
+	// A drive letter belongs in the path (file:///C:/...), and a literal
+	// '#' in a filename must not start a URL fragment.
+	fileURL := url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(absolute), "/")}
 	loader := newAskPictureLoader(dir)
 	sources := map[string]askLoadedPicture{
-		server.URL + "/logo.png":               {URL: dataURL("image/png", png)},
-		server.URL + "/chart.svg":              {URL: dataURL("image/svg+xml", []byte(testSVG))},
-		server.URL + "/named.gif":              {URL: dataURL("image/png", png)},
-		"shots/badge.png":                      {URL: dataURL("image/png", png)},
-		"./chart.svg":                          {URL: dataURL("image/svg+xml", []byte(testSVG))},
-		absolute:                               {URL: dataURL("image/png", png)},
-		"file://" + filepath.ToSlash(absolute): {URL: dataURL("image/png", png)},
+		server.URL + "/logo.png":  {URL: dataURL("image/png", png)},
+		server.URL + "/chart.svg": {URL: dataURL("image/svg+xml", []byte(testSVG))},
+		server.URL + "/named.gif": {URL: dataURL("image/png", png)},
+		"shots/badge #1.png":      {URL: dataURL("image/png", png)},
+		"./chart.svg":             {URL: dataURL("image/svg+xml", []byte(testSVG))},
+		absolute:                  {URL: dataURL("image/png", png)},
+		fileURL.String():          {URL: dataURL("image/png", png)},
 	}
 	list := make([]string, 0, len(sources))
 	for source := range sources {
@@ -317,7 +321,11 @@ func TestAFormShowsACardWhosePictureDoesNotLoad(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(elicitation.GetSchemaJson()), &schema))
 	assert.Equal(t, "Ship it?", schema.Properties["card1"].Title)
-	assert.Equal(t, askMarkdownText(`[LeapMux cannot show the picture "The web app": `+reason+`.]`)+"\n\nTests pass.", schema.Properties["card1"].Description)
+	// Windows already ends the file error with a period.
+	if !strings.HasSuffix(reason, ".") {
+		reason += "."
+	}
+	assert.Equal(t, askMarkdownText(`[LeapMux cannot show the picture "The web app": `+reason+`]`)+"\n\nTests pass.", schema.Properties["card1"].Description)
 }
 
 // omp withdraws a form while its pictures load: the form is never published.

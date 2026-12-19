@@ -376,6 +376,7 @@ func TestAskElicitationShowsALoadedPictureOfACard(t *testing.T) {
 	}{
 		"an entry that is no data URL": {map[string]any{"shots/logo.png": map[string]string{"url": "https://example.com/logo.png"}}, "the picture is no data URL"},
 		"an entry of a reason":         {map[string]any{"shots/logo.png": map[string]string{"error": "the server answered 404 Not Found"}}, "the server answered 404 Not Found"},
+		"a reason with a period":       {map[string]any{"shots/logo.png": map[string]string{"error": "The system cannot find the file specified."}}, "The system cannot find the file specified"},
 		"an entry of another address":  {map[string]any{"shots/other.png": map[string]string{"url": dataURL("image/png", logo)}}, "the picture did not load"},
 		"no entries":                   {map[string]any{}, "the picture did not load"},
 		"entries that are no object":   {[]string{dataURL("image/png", logo)}, "the picture did not load"},

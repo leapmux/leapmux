@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 var (
@@ -124,10 +125,7 @@ func closingIndex(data []byte) int {
 }
 
 func replace(data []byte, start, end int, value []byte) []byte {
-	result := make([]byte, 0, len(data)-(end-start)+len(value))
-	result = append(result, data[:start]...)
-	result = append(result, value...)
-	return append(result, data[end:]...)
+	return slices.Concat(data[:start], value, data[end:])
 }
 
 // Equal compares two encoded JSON values by their compact form, so a difference

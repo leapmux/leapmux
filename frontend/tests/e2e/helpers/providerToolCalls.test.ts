@@ -1341,7 +1341,8 @@ describe('spawnSubagentBatchToolCall', () => {
   const second = { description: 'List the files', prompt: 'List.' }
 
   it('starts several children in one call only where the native spawn tool takes a list', () => {
-    expect(PROVIDERS.filter(provider => hasToolFor(provider, 'spawnSubagentBatch'))).toEqual([AgentProvider.OH_MY_PI, AgentProvider.HERMES])
+    const supported = PROVIDERS.filter(provider => hasToolFor(provider, 'spawnSubagentBatch'))
+    expect(new Set(supported)).toEqual(new Set([AgentProvider.OH_MY_PI, AgentProvider.HERMES]))
   })
 
   it('puts each Oh My Pi child in one task call, with the descriptions as the context of the batch', () => {

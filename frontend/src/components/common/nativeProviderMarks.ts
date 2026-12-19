@@ -208,7 +208,14 @@ function validatePaint(value: string | undefined, gradients: readonly NativeLine
 
 /** Read the project's checked SVG assets without a DOM or raw HTML rendering. */
 export function readNativeProviderMark(source: string): NativeProviderMark {
-  const root = /^(?:\s*<!--[\s\S]*?-->)*\s*<svg\s+([^\s<>][^<>]*)>([\s\S]*)<\/svg>\s*$/.exec(source)
+  let document = source.trim()
+  while (document.startsWith('<!--')) {
+    const end = document.indexOf('-->', 4)
+    if (end === -1)
+      break
+    document = document.slice(end + 3).trimStart()
+  }
+  const root = /^<svg\s+([^\s<>][^<>]*)>([\s\S]*)<\/svg>$/.exec(document)
   if (!root?.[1] || !root[2])
     throw new Error('The native provider mark requires an SVG root with a viewBox and content.')
   const attributes = readAttributes(root[1], ROOT_ATTRIBUTES)

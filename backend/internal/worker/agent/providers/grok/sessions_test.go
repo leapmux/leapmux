@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
-	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -49,7 +48,6 @@ func listGrokSessions(t *testing.T, sessions []map[string]any, limit int) (strin
 		HomeDir:        home,
 		EnvEntries:     append(fixture.EnvEntries, groktest.SessionsEnv+"="+string(listed)),
 		RuntimeLocator: &fixture.Locator,
-		Shell:          testutil.TestShell(),
 		Limit:          limit,
 	}, nil)
 	require.NoError(t, err)
@@ -112,7 +110,7 @@ func TestGrokListsNothingWithoutGrok(t *testing.T) {
 		return shellwrap.Spec{}, launch.Missing
 	})
 	got, err := grokStoredSessions(context.Background(), agent.StoredSessionQuery{
-		WorkingDir: t.TempDir(), RuntimeLocator: &missing, Shell: testutil.TestShell(),
+		WorkingDir: t.TempDir(), RuntimeLocator: &missing,
 	}, nil)
 	require.NoError(t, err)
 	assert.Empty(t, got)

@@ -416,11 +416,9 @@ func (a *Agent) mergeZCodeLiveModelsLocked(available []zcodeAvailableModel, curr
 	if len(available) == 0 {
 		return
 	}
-	records := make(map[string]zcodeLiveModelRecord, len(a.liveModels)+len(available))
-	for id, record := range a.liveModels {
-		records[id] = record
-	}
-	order := make([]string, 0, len(available)+len(a.liveModelOrder))
+	records := make(map[string]zcodeLiveModelRecord, max(len(a.liveModels), len(available)))
+	maps.Copy(records, a.liveModels)
+	order := make([]string, 0, max(len(available), len(a.liveModelOrder)))
 	seen := make(map[string]struct{}, len(available))
 	currentID := a.model
 	if current.ModelID != "" {
@@ -523,7 +521,7 @@ func (a *Agent) replaceZCodeLiveModelsLocked(available []zcodeAvailableModel, cu
 // zcodeSelectableModelsLocked derives the one catalog used by display and selection.
 // Before complete discovery, configured models supplement native records.
 func (a *Agent) zcodeSelectableModelsLocked() []*agent.ModelInfo {
-	models := make([]*agent.ModelInfo, 0, len(a.liveModelOrder)+len(a.catalog.Models))
+	models := make([]*agent.ModelInfo, 0, max(len(a.liveModelOrder), len(a.catalog.Models)))
 	seen := make(map[string]bool)
 	for _, id := range a.liveModelOrder {
 		if record, ok := a.liveModels[id]; ok && record.info != nil {

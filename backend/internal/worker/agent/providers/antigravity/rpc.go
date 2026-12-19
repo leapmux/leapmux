@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -459,8 +460,7 @@ func streamErrorText(err error) string {
 }
 
 func encodeSingleFrame(payload []byte) []byte {
-	frame := make([]byte, 5+len(payload))
-	binary.BigEndian.PutUint32(frame[1:5], uint32(len(payload)))
-	copy(frame[5:], payload)
-	return frame
+	var header [5]byte
+	binary.BigEndian.PutUint32(header[1:], uint32(len(payload)))
+	return slices.Concat(header[:], payload)
 }

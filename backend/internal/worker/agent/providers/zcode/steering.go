@@ -289,7 +289,7 @@ func (a *Agent) observeZCodeSteerEvent(event zcodeEventEnvelope) bool {
 func (a *Agent) observeZCodeSteerDrain(event zcodeEventEnvelope, payload zcodeSteerEventPayload) bool {
 	// The native event gives queued IDs in read order. Use command IDs when
 	// the queue ID was never observed.
-	positions := make(map[string]int, len(payload.PendingInputIDs)+len(payload.QueryIDs))
+	positions := make(map[string]int, max(len(payload.PendingInputIDs), len(payload.QueryIDs)))
 	for _, ids := range [][]string{payload.PendingInputIDs, payload.QueryIDs} {
 		for _, nativeID := range ids {
 			if nativeID != "" && positions[nativeID] == 0 {

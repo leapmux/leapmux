@@ -495,17 +495,10 @@ func (a *Agent) beginPrompt(payload map[string]any, id string, observe func(json
 	if id == "" {
 		id = "leapmux-" + fmt.Sprint(a.nextReqID.Add(1))
 	}
-	envelope := make(map[string]any, len(payload)+2)
-	for key, value := range payload {
-		envelope[key] = value
-	}
-	envelope["id"] = id
-	envelope["type"] = CommandPrompt
-	data, err := json.Marshal(envelope)
+	data, err := encodeCommand(id, CommandPrompt, payload)
 	if err != nil {
-		return nil, fmt.Errorf("encode omp prompt: %w", err)
+		return nil, err
 	}
-	data = append(data, '\n')
 
 	ch, release, err := a.RegisterObserved(id, observe)
 	if err != nil {

@@ -56,6 +56,17 @@ func TestAntigravityStartCascade(t *testing.T) {
 	}
 }
 
+func TestAntigravityFrameEncodesTheByteLengthAndOwnsItsPayload(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []byte{0, 0, 0, 0, 0}, encodeSingleFrame(nil))
+	payload := bytes.Repeat([]byte{0xab}, 257)
+	frame := encodeSingleFrame(payload)
+	clear(payload)
+	require.Len(t, frame, 262)
+	assert.Equal(t, []byte{0, 0, 0, 1, 1}, frame[:5])
+	assert.Equal(t, bytes.Repeat([]byte{0xab}, 257), frame[5:])
+}
+
 func TestAntigravityFrameDecoding(t *testing.T) {
 	first := []byte(`{"update":{"status":"CASCADE_RUN_STATUS_RUNNING"}}`)
 	second := []byte(`{"update":{"status":"CASCADE_RUN_STATUS_IDLE"}}`)

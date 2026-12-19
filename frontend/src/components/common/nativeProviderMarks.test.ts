@@ -42,6 +42,14 @@ const BAD_IMAGE = 'image requires canonical base64, a PNG header, and positive d
 const PNG_HREF = `data:image/png;base64,${pngBase64(24, 24)}`
 
 describe('readNativeProviderMark', () => {
+  it('skips only consecutive complete comments before the SVG', () => {
+    const svg = '<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>'
+    expect(readNativeProviderMark(`  <!-- source -->\n<!-- license --> ${svg}`)).toEqual(readNativeProviderMark(svg))
+    expect(() => readNativeProviderMark(`<!-- source -->unexpected<!-- license -->${svg}`)).toThrow(NO_ROOT)
+    expect(() => readNativeProviderMark(`<!-- unfinished ${svg}`)).toThrow(NO_ROOT)
+    expect(() => readNativeProviderMark('<!-- source -->'.repeat(1000))).toThrow(NO_ROOT)
+  })
+
   it('preserves the Muse source geometry and gradient paint', () => {
     const mark = readNativeProviderMark(museCode)
     expect(mark.viewBox).toBe('0 0 100 100')
