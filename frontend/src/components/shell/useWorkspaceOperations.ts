@@ -13,7 +13,6 @@ import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { hasStorageAccount } from '~/lib/browserStorage'
 import { appendPosition, positionAtInsertIdx } from '~/lib/lexorank'
 import { laneClientId, nextLaneClientSeq } from '~/lib/sync/clientId'
-import { cmpStr } from '~/lib/sync/id'
 import { cleanName } from '~/lib/validate'
 import { filterWorkspaces, sortWorkspaces } from '~/lib/workspaceSort'
 import { compareSectionItems } from '~/stores/section.store'
@@ -56,10 +55,16 @@ export interface UseWorkspaceOperationsProps {
   isSyncConnected?: () => boolean
 }
 
-/** Where a lifecycle move lands: a section, and a lexorank inside it. */
+interface DropAnchor {
+  anchorWorkspaceId: string
+  afterAnchor: boolean
+}
+
+/** The local rank previews the move. The Hub resolves an anchor at commit. */
 interface MoveTarget {
   sectionId: string
-  position: string
+  position?: string
+  anchor?: DropAnchor | undefined
 }
 
 export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
@@ -102,23 +107,15 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   // Workspace grouping
   // ---------------------------------------------------------------------------
 
-  // The CLI can assign workspaces to custom sections on either side. Keep
-  // their stored ranks together, but give the sidebar one manual order.
+  // A rank belongs to a workspace even when the CLI assigned no section.
+  // Only the archive boundary splits the manual order into separate lists.
   const listItems = (sectionId: string) => {
     if (store.getInProgressSection()?.id !== sectionId)
       return store.getItemsForSection(sectionId)
-    const groups = store.state.sections
-      .filter(section => section.sectionType === SectionType.WORKSPACES_CUSTOM)
-      .sort((a, b) => a.sidebar - b.sidebar || cmpStr(a.position, b.position) || cmpStr(a.id, b.id))
-    const order = new Map([
-      sectionId,
-      ...groups.map(group => group.id),
-    ].map((id, index) => [id, index]))
+    const archived = store.getArchivedSection()?.id
     return [
       ...store.assignments().values(),
-    ].filter(item => order.has(item.sectionId)).sort((a, b) =>
-      order.get(a.sectionId)! - order.get(b.sectionId)!
-      || compareSectionItems(a, b))
+    ].filter(item => item.sectionId !== archived).sort(compareSectionItems)
   }
 
   const buildSectionGroups = (sections: Section[]): SectionGroup[] => {
@@ -127,7 +124,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     const groups: SectionGroup[] = []
     for (const section of sections) {
       const type = section.sectionType
-      if (type === SectionType.WORKSPACES_CUSTOM || type === SectionType.NEEDS_ATTENTION)
+      if (type === SectionType.WORKSPACES_CUSTOM)
         continue
       const workspaces: Workspace[] = []
       if (isWorkspaceSection(type)) {
@@ -249,12 +246,12 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * caller can omit it. Call it BEFORE any local store write for the same
    * move: the state it reads must be the one the move starts from.
    */
-  const requestWorkspaceMove = (workspaceId: string, sectionId: string, position: string) => {
+  const requestWorkspaceMove = (workspaceId: string, target: MoveTarget) => {
     const clientSeq = nextLaneClientSeq('workspaces')
     const promise = workspaceClient.moveWorkspace({
       workspaceId,
-      sectionId,
-      position,
+      sectionId: target.sectionId,
+      ...(target.anchor ?? { position: target.position ?? '' }),
       expectedArchiveState: isWorkspaceArchived(workspaceId)
         ? WorkspaceArchiveState.ARCHIVED
         : WorkspaceArchiveState.ACTIVE,
@@ -268,7 +265,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   // the read replaced the items before the reply arrived.
   const moveInHub = async (
     workspaceId: string,
-    target: { sectionId: string, position?: string },
+    target: MoveTarget,
     action: 'archive' | 'unarchive' | 'move',
     refresh: 'always' | 'if-stale' | 'bulk',
   ) => {
@@ -277,7 +274,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     const done = startWorkspaceLoading(workspaceId)
     try {
       try {
-        await requestWorkspaceMove(workspaceId, target.sectionId, target.position ?? '').promise
+        await requestWorkspaceMove(workspaceId, target).promise
       }
       catch (err) {
         if (!current())
@@ -290,7 +287,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       if (!current())
         return
       if (fresh())
-        store.moveWorkspace(workspaceId, target.sectionId, target.position ?? appendPosition(store.getItemsForSection(target.sectionId)))
+        store.moveWorkspace(workspaceId, target.sectionId, target.position ?? appendPosition(listItems(target.sectionId)))
       if (refresh === 'always' || (refresh === 'if-stale' && !fresh()))
         await props.loadSections()
       if (current() && action === 'archive' && !store.state.loading && !store.state.error && isWorkspaceArchived(workspaceId))
@@ -336,7 +333,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * (`requestWorkspaceMove`), so the Hub refuses a move that would cross the
    * boundary unseen, and a refusal reloads the sections.
    */
-  const moveWorkspace = async (workspaceId: string, sectionId: string, dropPosition?: string) => {
+  const moveWorkspace = async (workspaceId: string, sectionId: string, dropPosition?: string, anchor?: DropAnchor) => {
     const destination = store.state.sections.find(section => section.id === sectionId)
     const destinationArchived = destination?.sectionType === SectionType.WORKSPACES_ARCHIVED
     // This code COMPARES the two sides, not the destination alone: a reorder
@@ -344,7 +341,11 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     // crossing would ask the user to confirm archiving a workspace that is
     // already archived.
     if (destinationArchived !== isWorkspaceArchived(workspaceId)) {
-      const target: MoveTarget = { sectionId, position: dropPosition ?? appendPosition(store.getItemsForSection(sectionId)) }
+      const target: MoveTarget = {
+        sectionId,
+        position: dropPosition ?? appendPosition(listItems(sectionId)),
+        anchor,
+      }
       if (destinationArchived)
         await archiveWorkspace(workspaceId, target)
       else
@@ -383,7 +384,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * set instead of N times. It is not exported: every caller outside this hook
    * goes through `deleteWorkspace` and gets the confirm.
    */
-  const performDelete = async (workspaceId: string, refresh = true): Promise<boolean> => {
+  const performDelete = async (workspaceId: string, mode: 'single' | 'empty-archive'): Promise<boolean> => {
     const current = store.captureSectionAccount()
     const done = startWorkspaceLoading(workspaceId)
     try {
@@ -398,6 +399,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       //    tabs -- so a projection-hidden tab was unreachable rather than late.
       const resp = await workspaceClient.deleteWorkspace({
         workspaceId,
+        requireArchived: mode === 'empty-archive',
         clientId: laneClientId('workspaces'),
         clientSeq: nextLaneClientSeq('workspaces'),
       })
@@ -418,10 +420,10 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
         showWarnToast('Workspace deleted. Worker cleanup is pending.')
       }
 
-      // A bulk caller passes `refresh: false` and runs `finishDelete` ONCE for
+      // Empty Archive runs `finishDelete` once for
       // all succeeded deletes. Both refresh calls are full-collection RPCs, so
       // a per-item refresh costs 2N round trips to fetch N-1 states nobody sees.
-      if (refresh)
+      if (mode === 'single')
         await finishDelete([workspaceId])
       return true
     }
@@ -518,7 +520,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     for (const workspaceId of workspaceIds) {
       if (!current())
         return
-      if (isWorkspaceArchived(workspaceId) && await performDelete(workspaceId, false))
+      if (isWorkspaceArchived(workspaceId) && await performDelete(workspaceId, 'empty-archive'))
         deleted.push(workspaceId)
     }
     if (current() && deleted.length > 0)
@@ -531,7 +533,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       if (!confirmed)
         return
     }
-    await performDelete(workspaceId)
+    await performDelete(workspaceId, 'single')
   }
 
   const canAddToSection = (section: Section): boolean => {
@@ -542,23 +544,6 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   // ---------------------------------------------------------------------------
   // Workspace DnD helpers
   // ---------------------------------------------------------------------------
-
-  const computeDropPosition = (
-    wsId: string,
-    targetWsId: string,
-    targetSectionId: string,
-    direction: 'before' | 'after',
-  ): string => {
-    const items = store.getItemsForSection(targetSectionId)
-      .filter(i => i.workspaceId !== wsId)
-    const targetIdx = items.findIndex(i => i.workspaceId === targetWsId)
-    if (targetIdx < 0) {
-      return appendPosition(items)
-    }
-    return positionAtInsertIdx(items, targetIdx + (direction === 'after'
-      ? 1
-      : 0))
-  }
 
   const handleWorkspaceDragEnd = ({ draggable, droppable }: { draggable: any, droppable?: any }) => {
     if (!draggable || !droppable || draggable.id === droppable.id)
@@ -575,6 +560,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
 
     let targetSectionId: string
     let position: string
+    let anchor: DropAnchor | undefined
 
     if (dropId.startsWith('ws-')) {
       const targetWsId = dropId.slice(3)
@@ -585,47 +571,45 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
         return
       const items = listItems(targetSectionId)
       const targetIndex = items.findIndex(item => item.workspaceId === targetWsId)
-      const target = items[targetIndex]
-      // An unassigned row has no rank. Appending to the built-in section
-      // here can move a row up the list even when the user dragged it down.
-      if (!target)
+      // A workspace may arrive before its placement in the sync stream.
+      if (targetIndex < 0)
         return
       const sourceIndex = items.findIndex(item => item.workspaceId === wsId)
-      const after = sameList && sourceIndex >= 0 && sourceIndex < targetIndex
-      targetSectionId = target.sectionId
-      position = computeDropPosition(wsId, targetWsId, targetSectionId, after ? 'after' : 'before')
+      const afterAnchor = sameList && sourceIndex >= 0 && sourceIndex < targetIndex
+      anchor = { anchorWorkspaceId: targetWsId, afterAnchor }
+      // Removing a preceding source shifts the anchor one slot left.
+      position = positionAtInsertIdx(items.filter(item => item.workspaceId !== wsId), targetIndex)
     }
     else if (dropId.startsWith('section-')) {
       targetSectionId = dropId.slice(8)
       if (fromSectionId === targetSectionId)
         return
-      const items = store.getItemsForSection(targetSectionId)
-      position = appendPosition(items)
+      position = appendPosition(listItems(targetSectionId))
     }
     else {
       return
     }
 
-    // A drop that CROSSES the archive boundary -- in either direction -- is a
-    // lifecycle change, and `moveWorkspace` owns what that means: the archive
-    // confirmation on the way in, and the refresh in both directions. The drop
-    // POSITION goes with it, so the workspace lands exactly where the user
-    // dropped it; a same-side drop keeps the optimistic path below.
-    const resolvedTargetSection = store.state.sections.find(s => s.id === targetSectionId)
-    const targetArchived = resolvedTargetSection?.sectionType === SectionType.WORKSPACES_ARCHIVED
-    if (targetArchived !== isWorkspaceArchived(wsId)) {
-      void moveWorkspace(wsId, targetSectionId, position)
+    // An archive or restore needs the same confirmation and refresh as
+    // the menu action. Keep the anchor through the entire operation.
+    if ((targetSectionId === store.getArchivedSection()?.id) !== isWorkspaceArchived(wsId)) {
+      void moveWorkspace(wsId, targetSectionId, position, anchor)
       return
     }
 
-    // The request reads the archive state BEFORE the optimistic store write
-    // below moves the workspace, so it states the side the drag started from.
+    // A visual reorder preserves the source's CLI membership. The Hub
+    // checks the archive state before writing the authoritative rank.
     const current = store.captureSectionAccount()
-    const { clientSeq, promise: request } = requestWorkspaceMove(wsId, targetSectionId, position)
-    props.onPendingWorkspaceMove?.(clientSeq, wsId, targetSectionId, position)
-    store.moveWorkspace(wsId, targetSectionId, position)
+    const { clientSeq, promise: request } = requestWorkspaceMove(wsId, { sectionId: targetSectionId, position, anchor })
+    const membership = store.getSectionForWorkspace(wsId) ?? ''
+    props.onPendingWorkspaceMove?.(clientSeq, wsId, membership, position)
+    store.moveWorkspace(wsId, membership, position)
     const done = startWorkspaceLoading(wsId)
     request
+      .then(() => {
+        if (current() && !props.isSyncConnected?.())
+          void props.loadSections()
+      })
       .catch((err) => {
         props.onDropPendingWorkspaceMove?.(clientSeq)
         if (!current())
@@ -706,7 +690,6 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     onRenameInput: (v: string) => setRenameValue(v),
 
     // DnD
-    computeDropPosition,
     handleWorkspaceDragEnd,
   }
 }

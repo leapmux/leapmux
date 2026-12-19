@@ -265,6 +265,34 @@ test.describe('sidebar section menu', () => {
     await expect(workspaceRow(page, authenticatedWorkspace.workspaceId)).toHaveCount(0)
   })
 
+  test('keeps a workspace restored while Empty Archive is in flight', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    const { workspaceId } = authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    await archiveWorkspaceViaUI(page, workspaceId)
+    const route = '**/leapmux.v1.WorkspaceService/DeleteWorkspace'
+    const restored = deferred<void>()
+    await page.route(route, async (request) => {
+      try {
+        await runCLI(cli, ['workspace', 'unarchive', workspaceId])
+        restored.resolve()
+        await request.continue()
+      }
+      catch (err) {
+        restored.reject(err)
+        await request.abort()
+      }
+    }, { times: 1 })
+    await clickSectionMenuItem(page, 'workspaces_archived', 'Empty Archive…')
+    const dialog = page.getByRole('dialog', { name: 'Empty archive' })
+    await dialog.getByRole('button', { name: 'Delete all', exact: true }).click()
+    const response = page.waitForResponse(resp => resp.url().endsWith('.WorkspaceService/DeleteWorkspace'))
+    await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
+    await restored.promise
+    expect(await (await response).json()).toMatchObject({ code: 'failed_precondition' })
+    await expect(sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId(`workspace-item-${workspaceId}`)).toBeVisible()
+    await expect(page.getByTestId('new-terminal-button').filter({ visible: true }).first()).toBeVisible()
+  })
+
   test('Unarchive all empties the archive back into Workspaces', async ({ page, authenticatedWorkspace }) => {
     await archiveWorkspaceViaUI(page, authenticatedWorkspace.workspaceId)
 

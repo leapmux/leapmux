@@ -245,7 +245,7 @@ CREATE TABLE workspace_sections (
     -- SectionType and Sidebar ordinals (proto/leapmux/v1/section.proto).
     -- DEFAULT 1 is SECTION_TYPE_WORKSPACES_CUSTOM and SIDEBAR_LEFT.
     -- TestEnumColumnChecksMatchTheirProtoRanges checks both ranges.
-    section_type INTEGER NOT NULL DEFAULT 1 CHECK (section_type BETWEEN 1 AND 9),
+    section_type INTEGER NOT NULL DEFAULT 1 CHECK (section_type BETWEEN 1 AND 8),
     sidebar      INTEGER NOT NULL DEFAULT 1 CHECK (sidebar BETWEEN 1 AND 2),
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     -- The parent key of workspace_section_items' composite foreign key.
@@ -316,7 +316,8 @@ CREATE INDEX idx_checkout_pin_reservations_owner ON checkout_pin_reservations(ow
 CREATE TABLE workspace_section_items (
     workspace_id TEXT COLLATE "C" NOT NULL PRIMARY KEY,
     user_id      TEXT COLLATE "C" NOT NULL,
-    section_id   TEXT COLLATE "C" NOT NULL,
+    -- A workspace without a CLI section still has a shared rank.
+    section_id   TEXT COLLATE "C",
     position     TEXT COLLATE "C" NOT NULL,
     -- The placement's user must own both the workspace and the section.
     FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE,

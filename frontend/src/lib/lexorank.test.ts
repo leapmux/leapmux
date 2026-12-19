@@ -52,6 +52,15 @@ describe('lexorank', () => {
       expect(result < b).toBe(true)
     })
 
+    it('advances a lower suffix starting with z between adjacent letters', () => {
+      for (const lower of ['azpn', 'ayzpn', 'azzzn']) {
+        const rank = mid(lower, 'ban')
+        expect(rank > lower).toBe(true)
+        expect(rank < 'ban').toBe(true)
+        expect(mid('ban', lower)).toBe(rank)
+      }
+    })
+
     it('should handle adjacent characters', () => {
       const a = 'a'
       const b = 'b'

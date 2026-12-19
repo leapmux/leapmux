@@ -1,5 +1,4 @@
 import { create } from '@bufbuild/protobuf'
-import Bell from 'lucide-solid/icons/bell'
 import FileChartColumn from 'lucide-solid/icons/file-chart-column'
 import ListTree from 'lucide-solid/icons/list-tree'
 import { describe, expect, it } from 'vitest'
@@ -22,10 +21,6 @@ describe('isWorkspaceSection', () => {
   it('returns false for BACKGROUND_TASKS (a per-agent panel, not a workspace section)', () => {
     expect(isWorkspaceSection(SectionType.BACKGROUND_TASKS)).toBe(false)
   })
-  it('returns false for NEEDS_ATTENTION', () => {
-    expect(isWorkspaceSection(SectionType.NEEDS_ATTENTION)).toBe(false)
-  })
-
   it('returns false for ARTIFACTS', () => {
     expect(isWorkspaceSection(SectionType.ARTIFACTS)).toBe(false)
   })
@@ -48,10 +43,6 @@ describe('sectionTypeTestId', () => {
     expect(sectionTypeTestId(SectionType.BACKGROUND_TASKS)).toBe('background_tasks')
   })
 
-  it('returns "needs_attention" for the needs-attention section', () => {
-    expect(sectionTypeTestId(SectionType.NEEDS_ATTENTION)).toBe('needs_attention')
-  })
-
   it('returns "artifacts" for the artifacts section', () => {
     expect(sectionTypeTestId(SectionType.ARTIFACTS)).toBe('artifacts')
   })
@@ -69,11 +60,6 @@ describe('getSectionIcon', () => {
     // Identity check: the switch returns the same lucide-solid component the
     // sidebar renders, so a rename of the imported icon would surface here.
     expect(getSectionIcon(section)).toBe(ListTree)
-  })
-
-  it('returns the Bell icon for the needs-attention section', () => {
-    const section = create(SectionSchema, { sectionType: SectionType.NEEDS_ATTENTION })
-    expect(getSectionIcon(section)).toBe(Bell)
   })
 
   it('returns the FileChartColumn icon for the artifacts section', () => {

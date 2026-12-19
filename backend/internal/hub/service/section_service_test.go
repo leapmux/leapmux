@@ -104,18 +104,12 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 		&leapmuxv1.ListSectionsRequest{}, env.token))
 	require.NoError(t, err)
 
-	// CreateUser seeded all eight: Needs attention, Workspaces, Archived, Workers (left), Files,
-	// Artifacts, Goals & To-dos, Background tasks (right).
 	sections := resp.GetSections()
-	require.Len(t, sections, 8)
+	require.Len(t, sections, 7)
 
-	var hasNeedsAttention, hasInProgress, hasArchived, hasWorkers, hasFiles, hasArtifacts, hasTodos, hasBackgroundTasks bool
+	var hasInProgress, hasArchived, hasWorkers, hasFiles, hasArtifacts, hasTodos, hasBackgroundTasks bool
 	for _, s := range sections {
 		switch s.GetSectionType() {
-		case leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION:
-			hasNeedsAttention = true
-			assert.Equal(t, "Needs attention", s.GetName())
-			assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, s.GetSidebar())
 		case leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS:
 			hasInProgress = true
 			assert.Equal(t, "Workspaces", s.GetName())
@@ -149,7 +143,6 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 			// per-type assertions above do not apply to them.
 		}
 	}
-	assert.True(t, hasNeedsAttention, "missing needs_attention section")
 	assert.True(t, hasInProgress, "missing in_progress section")
 	assert.True(t, hasArchived, "missing archived section")
 	assert.True(t, hasWorkers, "missing workers section")
@@ -169,7 +162,6 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 	}
 	for _, chain := range [][]leapmuxv1.SectionType{
 		{
-			leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION,
 			leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 			leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
 			leapmuxv1.SectionType_SECTION_TYPE_WORKERS,
@@ -191,7 +183,7 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 	// Each sidebar starts its own chain, so the two first entries share a rank.
 	// That is the property a single shared chain would break.
 	assert.Equal(t,
-		positions[leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION],
+		positions[leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS],
 		positions[leapmuxv1.SectionType_SECTION_TYPE_FILES],
 		"each sidebar is ranked independently, so both start at the same first rank")
 }
@@ -249,11 +241,11 @@ func TestSectionService_ListSections_BackfillsMissingDefaultsConcurrently(t *tes
 
 	for res := range results {
 		require.NoError(t, res.err)
-		assert.Len(t, res.resp.GetSections(), 8, "every concurrent caller must observe the full default set")
+		assert.Len(t, res.resp.GetSections(), 7, "every concurrent caller must observe the full default set")
 	}
 
 	stored := mustListSections(t, env, userID)
-	assert.Len(t, stored, 8, "concurrent ListSections must backfill each default section exactly once")
+	assert.Len(t, stored, 7, "concurrent ListSections must backfill each default section exactly once")
 }
 
 // Existing users who already have older default sections plus custom sections
@@ -277,7 +269,7 @@ func TestSectionService_ListSections_BackfillsOnlyMissingDefaultSections(t *test
 	}))
 	owner := userid.MustNew(legacyID)
 
-	// Seed every default EXCEPT Artifacts and Needs attention, plus one custom section.
+	// Seed every default except Artifacts, plus one custom section.
 	// Give Workspaces and Goals & To-dos older labels to verify name sync during backfill.
 	preExisting := []store.CreateWorkspaceSectionParams{
 		{ID: "sec-inprog", UserID: owner, Name: "In Progress", Position: "n", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
@@ -297,7 +289,7 @@ func TestSectionService_ListSections_BackfillsOnlyMissingDefaultSections(t *test
 	require.NoError(t, err)
 
 	got := resp.GetSections()
-	require.Len(t, got, 9, "all 8 default sections plus the 1 custom section")
+	require.Len(t, got, 8, "all 7 default sections plus the 1 custom section")
 
 	byType := make(map[leapmuxv1.SectionType]*leapmuxv1.Section, len(got))
 	for _, s := range got {
@@ -317,12 +309,6 @@ func TestSectionService_ListSections_BackfillsOnlyMissingDefaultSections(t *test
 	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_RIGHT, art.GetSidebar())
 	assert.Greater(t, art.GetPosition(), "n")
 	assert.Less(t, art.GetPosition(), "nn")
-
-	na := byType[leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION]
-	require.NotNil(t, na)
-	assert.Equal(t, "Needs attention", na.GetName())
-	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, na.GetSidebar())
-	assert.Less(t, na.GetPosition(), "n")
 }
 
 // Prefix-filtered ListSections only reads the matching subset, so it must not
@@ -372,13 +358,13 @@ func TestSectionService_CreateUser_SeedsOneSectionPerType(t *testing.T) {
 	env := setupSectionTest(t)
 
 	sections := mustListSections(t, env, userid.MustNew(env.userID))
-	require.Len(t, sections, 8)
+	require.Len(t, sections, 7)
 
 	perType := map[leapmuxv1.SectionType]int{}
 	for _, sec := range sections {
 		perType[sec.SectionType]++
 	}
-	assert.Len(t, perType, 8, "eight distinct default types")
+	assert.Len(t, perType, 7, "seven distinct default types")
 	for sectionType, count := range perType {
 		assert.Equal(t, 1, count, "%v must exist exactly once", sectionType)
 	}
@@ -412,7 +398,7 @@ func TestSectionService_CreateSection(t *testing.T) {
 	// Verify it appears in the list.
 	listResp, _ := env.client.ListSections(authedReq(context.Background(),
 		&leapmuxv1.ListSectionsRequest{}, env.token))
-	require.Len(t, listResp.GetSections(), 9)
+	require.Len(t, listResp.GetSections(), 8)
 }
 
 func TestSectionService_CreateSection_EmptyName(t *testing.T) {
@@ -610,10 +596,10 @@ func TestSectionService_DeleteSection(t *testing.T) {
 		&leapmuxv1.DeleteSectionRequest{SectionId: sectionID}, env.token))
 	require.NoError(t, err)
 
-	// Verify it's gone (back to 8 default sections).
+	// Verify it's gone (back to 7 default sections).
 	listResp, _ := env.client.ListSections(authedReq(context.Background(),
 		&leapmuxv1.ListSectionsRequest{}, env.token))
-	require.Len(t, listResp.GetSections(), 8)
+	require.Len(t, listResp.GetSections(), 7)
 }
 
 func TestSectionService_MoveSection_ArtifactsToLeftSidebar(t *testing.T) {

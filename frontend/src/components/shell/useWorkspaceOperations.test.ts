@@ -35,6 +35,7 @@ interface MoveWorkspaceRequestLike {
 }
 
 interface DeleteWorkspaceRequestLike {
+  requireArchived?: boolean
   workspaceId: string
   clientId?: string
   clientSeq?: bigint
@@ -436,7 +437,6 @@ describe('useWorkspaceOperations buildSectionGroups', () => {
 
   it('consolidates custom membership and unassigned workspaces without duplicating rows', () => {
     const custom = section('s-other', SectionType.WORKSPACES_CUSTOM)
-    const attention = section('attention', SectionType.NEEDS_ATTENTION)
     const groups = groupsFor(
       [
         ws('main'),
@@ -447,7 +447,6 @@ describe('useWorkspaceOperations buildSectionGroups', () => {
       [
         inProgress,
         custom,
-        attention,
         archived,
       ],
       [
@@ -1277,6 +1276,7 @@ describe('useWorkspaceOperations emptyArchive', () => {
     first.resolve({ workerTabs: [] })
     await deleting
     expect(mockDeleteWorkspace.mock.calls.map(([req]) => req.workspaceId)).toEqual(['w1', 'w3'])
+    expect(mockDeleteWorkspace.mock.calls.map(([req]) => req.requireArchived)).toEqual([true, true])
     h.dispose()
   })
 
@@ -1382,6 +1382,7 @@ describe('useWorkspaceOperations emptyArchive', () => {
     })
 
     await h.ops.deleteWorkspace('w1')
+    expect(mockDeleteWorkspace.mock.calls[0]![0].requireArchived).toBeFalsy()
 
     expect(onRefreshWorkspaces).toHaveBeenCalledTimes(1)
     h.dispose()
@@ -1734,6 +1735,24 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     h.dispose()
   })
 
+  it('places a workspace between ranked rows without assigning them to a CLI group', () => {
+    const h = dragHarness()
+    h.sectionStore.setItems([
+      item('a', '', 'n'),
+      item('b', '', 't'),
+      item('c', '', 'w'),
+    ])
+    drop(h, 'c', 's-progress', 'b', 's-progress')
+    const rows = h.ops.buildSectionGroups(h.sectionStore.state.sections)[0]!.workspaces
+    expect(rows.slice(0, 3).map(row => row.id)).toEqual(['a', 'c', 'b'])
+    expect(h.sectionStore.getItemsForSection('').map(row => row.workspaceId)).toEqual(['a', 'c', 'b'])
+    expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
+      anchorWorkspaceId: 'b',
+      afterAnchor: false,
+    }))
+    h.dispose()
+  })
+
   it('never moves a workspace to an unrelated group on an unassigned drop target', () => {
     const h = dragHarness()
     h.sectionStore.setItems([
@@ -1778,11 +1797,14 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
       item('b', 's-other', 't'),
     ])
     drop(h, 'a', 's-progress', 'c', 's-progress')
-    const target = h.sectionStore.getItemsForSection('s-other')
-    expect(target.map(item => item.workspaceId)).toEqual(['c', 'a', 'b'])
+    const target = h.ops.buildSectionGroups(h.sectionStore.state.sections)[0]!.workspaces
+    expect(target.slice(0, 3).map(item => item.id)).toEqual(['c', 'a', 'b'])
+    expect(h.sectionStore.getSectionForWorkspace('a')).toBe('s-progress')
+    expect(h.sectionStore.assignments().get('a')?.position).toBe('q')
     expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
-      sectionId: 's-other',
-      position: 'q',
+      sectionId: 's-progress',
+      anchorWorkspaceId: 'c',
+      afterAnchor: true,
     }))
     h.dispose()
   })
@@ -1793,7 +1815,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       workspaceId: 'a',
       sectionId: 's-progress',
-      position: expect.any(String),
+      anchorWorkspaceId: 'b',
       expectedArchiveState: WorkspaceArchiveState.ACTIVE,
     }))
     h.dispose()
@@ -1868,7 +1890,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
       workspaceId: 'd',
       sectionId: 's-progress',
-      position: expect.any(String),
+      anchorWorkspaceId: 'a',
       expectedArchiveState: WorkspaceArchiveState.ARCHIVED,
     }))
     h.dispose()
@@ -1881,7 +1903,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
       workspaceId: 'a',
       sectionId: 's-archived',
-      position: expect.any(String),
+      anchorWorkspaceId: 'd',
       expectedArchiveState: WorkspaceArchiveState.ACTIVE,
     }))
     h.dispose()

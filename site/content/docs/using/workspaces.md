@@ -108,7 +108,7 @@ Every workspace section header — including **Archived** — has a **`⋯`** ac
 | **Collapse all** / **Expand all** | All non-empty sections | Collapses or expands every workspace tab tree in the section. |
 | **Locate Active Tab** / **Locate Active Workspace** | Section holding the active workspace | Reveals the current tab or its workspace. |
 | **Unarchive all** | Non-empty **Archived** section | Moves every archived workspace back to **Workspaces**. |
-| **Empty archive...** | Non-empty **Archived** section | Permanently deletes every archived workspace after confirmation. |
+| **Empty archive...** | Non-empty **Archived** section | Deletes the confirmed workspaces that are still archived when the Hub processes each deletion. |
 
 ### Workspace rows and tab trees
 
@@ -123,7 +123,7 @@ The number in parentheses counts all open tabs in the workspace, including child
 - **Click** a row to switch to that workspace.
 - **Double-click** an active (non-archived) workspace row to rename it inline.
 - Press **Space** to toggle disclosure, **Right** to expand or enter the tree, and **Left** to return or collapse it. Use **F2** to rename and **Shift+F10** for the menu.
-- **Drag** a workspace row to reorder it or move it into another section. Dragging into **Archived** opens the archive confirmation dialog.
+- **Drag** a workspace row in manual order to move it before or after another row. This keeps its CLI section membership. Workspaces in the same CLI section follow their relative order in the sidebar. Dragging into **Archived** opens the archive confirmation dialog.
 
 Clicking a tab inside an inactive workspace switches to that workspace and activates the tab.
 Hover over a tab and click **⋯** to open its menu, or right-click the tab. On a touch screen, press and hold the tab.

@@ -436,7 +436,8 @@ type WorkspaceSection struct {
 	CreatedAt   time.Time
 }
 
-// WorkspaceSectionItem represents a workspace-to-section assignment.
+// WorkspaceSectionItem stores a workspace rank and optional section membership.
+// An empty SectionID means that no section was assigned.
 type WorkspaceSectionItem struct {
 	UserID      string
 	WorkspaceID string

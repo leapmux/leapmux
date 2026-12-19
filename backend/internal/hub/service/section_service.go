@@ -489,19 +489,8 @@ func findSectionOfType(sections []store.WorkspaceSection, sectionType leapmuxv1.
 	return ""
 }
 
-// lastPositionInSection returns the greatest lexorank currently held in
-// sectionID, or "" when the section is empty. Pair it with lexorank.After to
-// append past everything already there.
-//
-// It depends on the ORDER its argument arrives in:
-// WorkspaceSectionItems().ListByUser orders by (ws.position, wsi.position,
-// wsi.workspace_id), so one section's rows are contiguous and the last one this
-// loop sees holds the greatest position within it. A caller that sorts the
-// slice differently must not use this function.
-//
-// Two callers share it -- DeleteSection's relocation and the archive move --
-// because both append into a built-in section, and a second hand-written scan
-// is where the two would drift.
+// lastPositionInSection returns the last rank in a section. ListByUser
+// orders by shared workspace rank, so the section's rows can interleave.
 func lastPositionInSection(items []store.WorkspaceSectionItem, sectionID string) string {
 	last := ""
 	for _, item := range items {

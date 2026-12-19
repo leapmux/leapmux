@@ -112,11 +112,12 @@ function between(a: string, b: string): string {
       return pa.slice(0, i) + String.fromCharCode(midCode)
     }
 
-    // Adjacent characters - recurse deeper
-    const suffix = between(
-      trimTrailing(pa.slice(i + 1), MIN_CHAR),
-      MAX_CHAR,
-    )
+    // The differing letter already keeps the result below b. A suffix
+    // starting with z cannot advance toward z, so extend a directly.
+    const rest = trimTrailing(pa.slice(i + 1), MIN_CHAR)
+    if (rest >= MAX_CHAR)
+      return after(a)
+    const suffix = between(rest, MAX_CHAR)
     return pa.slice(0, i + 1) + suffix
   }
 
