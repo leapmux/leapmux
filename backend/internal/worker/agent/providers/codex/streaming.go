@@ -227,6 +227,8 @@ type codexToolOutputEvent struct {
 }
 
 type codexIncompleteTool struct {
+	// Only file changes track the cells that could have started them.
+	possibleCells   []*codexRawExecutionCall
 	params          json.RawMessage
 	itemType        string
 	childThreadID   string

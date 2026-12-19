@@ -862,6 +862,9 @@ func (a *Agent) finishCodexRawExecution(key codexRawExecutionKey, completion age
 		call.output.Completion = codexRetainedCompletion(completion)
 		a.persistCodexRawExecution(key, call)
 	}
+	// An open file change can still refer to this cell. Drop its payloads
+	// even on eviction, which does not prove the cell ended.
+	call.release()
 	delete(a.rawExecutionCalls, key)
 }
 

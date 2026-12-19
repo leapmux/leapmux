@@ -57,7 +57,10 @@ export const HOUSEKEEPING_RULES: readonly MockModelRule[] = [
     priority: 'high',
     when: {
       protocol: 'openai-responses',
-      user: escapeRegExp('Memory Writing Agent: Phase 2 (Consolidation)'),
+      user: [
+        escapeRegExp('Memory Writing Agent: Phase 2 (Consolidation)'),
+        '^Consolidate the supplied rollout summaries into `memory_summary\\.md`',
+      ].join('|'),
     },
     respond: { text: 'No memories to consolidate.' },
   },

@@ -129,19 +129,31 @@ describe('mockScenarioPrompt', () => {
 })
 
 describe('HOUSEKEEPING_RULES', () => {
-  it('answers the Codex memory consolidation request', async () => {
-    const server = await startServer()
-    await registerAmbientScenario(server.url)
-    const response = await fetch(`${server.url}/v1/responses`, {
+  function sendCodexRequest(server: MockModelServer, content: string | { type: string, text: string }[]) {
+    return fetch(`${server.url}/v1/responses`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         stream: false,
         input: [
-          { role: 'user', content: 'Memory Writing Agent: Phase 2 (Consolidation)\nConsolidate the session memories.' },
+          { role: 'user', content },
         ],
       }),
     })
+  }
+
+  it.each([
+    { format: 'plain text', content: 'Memory Writing Agent: Phase 2 (Consolidation)\nConsolidate the session memories.' },
+    {
+      format: 'input blocks',
+      content: [
+        { type: 'input_text', text: 'Consolidate the supplied rollout summaries into `memory_summary.md` so another\nagent understands the user.' },
+      ],
+    },
+  ])('answers the Codex memory consolidation request in $format', async ({ content }) => {
+    const server = await startServer()
+    await registerAmbientScenario(server.url)
+    const response = await sendCodexRequest(server, content)
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({
       output: [
@@ -155,6 +167,18 @@ describe('HOUSEKEEPING_RULES', () => {
     expect(await readScenarioStatus(server.url, AMBIENT_SCENARIO_ID)).toMatchObject({
       nextStep: 0,
       ruleMatches: { 'codex-memory-consolidation': 1 },
+    })
+  })
+
+  it('leaves a user request about rollout summaries to the script', async () => {
+    const server = await startServer()
+    await withScenario(server, [
+      { text: 'User answer' },
+    ], async (scenario) => {
+      const content = scenario.prompt('Consolidate the supplied rollout summaries into my report.')
+      const response = await sendCodexRequest(server, content)
+      expect(response.status).toBe(200)
+      expect((await scenario.status()).nextStep).toBe(1)
     })
   })
 

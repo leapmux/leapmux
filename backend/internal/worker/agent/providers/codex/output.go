@@ -500,6 +500,9 @@ func (a *Agent) handleCodexItemStartedForSink(
 			ownerThreadID = ""
 		}
 		a.rememberCodexIncompleteTool(event.itemID, event.itemType, ownerThreadID, event.params)
+		if event.itemType == contracts.CodexItemTypeFileChange {
+			a.trackFileChangeCells(event)
+		}
 	}
 	switch event.itemType {
 	case contracts.CodexItemTypeAgentMessage:
@@ -731,11 +734,7 @@ func (a *Agent) handleTurnCompleted(params json.RawMessage) {
 	completion := codexTurnCompletion(params)
 	a.persistOpenCodexCompactionEnd(notif.ThreadID, completion)
 	a.flushCodexGeneration(completion)
-	incompleteToolUses := 0
-	if completion == agent.MessageCompletionInterrupted {
-		incompleteToolUses = a.persistIncompleteCodexTools("", false, completion)
-		a.finishCodexRawExecutions(notif.ThreadID, completion)
-	}
+	incompleteToolUses := a.finishCodexTurnTools("", completion)
 
 	// Enrich the params with num_tool_uses so the frontend can distinguish
 	// simple text-only exchanges from complex multi-tool turns.
@@ -877,10 +876,7 @@ func (a *Agent) handleChildTurnCompleted(threadID string, params json.RawMessage
 	completion := codexTurnCompletion(params)
 	a.persistOpenCodexCompactionEnd(threadID, completion)
 	a.flushCodexChildGeneration(threadID, completion)
-	if completion == agent.MessageCompletionInterrupted {
-		a.persistIncompleteCodexTools(threadID, false, completion)
-		a.finishCodexRawExecutions(threadID, completion)
-	}
+	a.finishCodexTurnTools(threadID, completion)
 	if reportID, label, report, ok := a.takeCodexChildReportCandidate(threadID); ok {
 		providerkit.PersistSubagentReport(route.parentSink, agent.SubagentReportWrite{
 			ReportID: reportID,

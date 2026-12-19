@@ -108,6 +108,52 @@ func (a *Agent) appendCodexToolEventLocked(itemID, text string, stdin bool) {
 // never holds more than a window per running call, whatever the command prints.
 const codexLiveTailLimit = 8192
 
+// Codex omits the parent cell ID from fileChange. Take the candidates when
+// the start reaches its transcript, after replaying earlier child events.
+// A yielded cell can still start an edit, but a later cell cannot own it.
+// The caller holds outputMu, which protects the cells and their lifetimes.
+func (a *Agent) trackFileChangeCells(event codexItemEvent) {
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	tool := a.incompleteTools[event.itemID]
+	if tool == nil || tool.possibleCells != nil {
+		return
+	}
+	// An empty snapshot also stays final if Codex repeats the start.
+	tool.possibleCells = []*codexRawExecutionCall{}
+	for key, call := range a.rawExecutionCalls {
+		if key.threadID == event.threadID && !call.ended && !call.completed {
+			tool.possibleCells = append(tool.possibleCells, call)
+		}
+	}
+}
+
+// A terminated cell can leave a file change without item/completed. Give
+// native results through turn/completed priority. If cells overlapped, keep
+// the edit open until every possible owner has reported its final output.
+func (a *Agent) finishCodexTurnTools(childThreadID string, completion agent.MessageCompletion) int {
+	if completion == agent.MessageCompletionInterrupted {
+		count := a.persistIncompleteCodexTools(childThreadID, false, completion)
+		threadID := childThreadID
+		if threadID == "" {
+			threadID = a.currentThreadID()
+		}
+		a.finishCodexRawExecutions(threadID, completion)
+		return count
+	}
+	return a.persistMatchingCodexTools(func(_ string, tool *codexIncompleteTool) bool {
+		if tool.childThreadID != childThreadID || len(tool.possibleCells) == 0 {
+			return false
+		}
+		for _, call := range tool.possibleCells {
+			if !call.ended {
+				return false
+			}
+		}
+		return true
+	}, completion)
+}
+
 func (a *Agent) persistIncompleteCodexTools(childThreadID string, all bool, completion agent.MessageCompletion) int {
 	return a.persistMatchingCodexTools(func(_ string, tool *codexIncompleteTool) bool {
 		return all || tool.childThreadID == childThreadID
