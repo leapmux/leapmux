@@ -7,6 +7,7 @@ import { cssAttributeValue } from './helpers/cssAttribute'
 import { boxCenter, dragSidebarLeafTo, mouseDragOnto } from './helpers/drag'
 import { selectedAgentTab } from './helpers/nativeScenario'
 import { readEntry, webStorageKeys } from './helpers/storage'
+import { tabIdSelector } from './helpers/tabSelectors'
 import { agentTabs, closeDraftTab, collapseWorkspaceRow, expandWorkspaceRow, expectAgentTabCount, loginViaToken, openAgentLauncher, openWorkspace, sidebarLeaves, waitForLayoutSave, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { maxVisibleCountDuring } from './helpers/visibleCountRecorder'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
@@ -135,9 +136,14 @@ test.describe('Multi-Workspace', () => {
     await openWorkspace(page, workspaceId)
     await expectAgentTabCount(page, agentTitles.length)
     const strip = page.locator('[data-testid="tab-list"]:visible').first()
+    async function visibleLeafFor(tab: Locator) {
+      const tabId = await tab.getAttribute('data-tab-id')
+      if (!tabId)
+        throw new Error('The agent tab has no data-tab-id attribute.')
+      return sidebarLeaves(page, workspaceId).and(page.locator(`${tabIdSelector(tabId)}:visible`))
+    }
     const last = agentTabs(page).last()
-    const id = await last.getAttribute('data-tab-id')
-    const leaf = workspaceChildren(page, workspaceId).locator(`[data-testid="tab-tree-leaf"][data-tab-id="${id}"]:visible`)
+    const leaf = await visibleLeafFor(last)
     for (let i = 0; i < 2; i++) {
       await strip.evaluate(el => el.scrollLeft = 0)
       await expect(last).not.toBeInViewport()
@@ -161,8 +167,7 @@ test.describe('Multi-Workspace', () => {
     // Right-click a visible neighbor. Scrolling a tab under an open
     // pointer menu dismisses that menu.
     const neighbor = agentTabs(page).nth(1)
-    const neighborId = await neighbor.getAttribute('data-tab-id')
-    const inactive = workspaceChildren(page, workspaceId).locator(`[data-testid="tab-tree-leaf"][data-tab-id="${neighborId}"]:visible`)
+    const inactive = await visibleLeafFor(neighbor)
     await expect(neighbor).toBeInViewport({ ratio: 0.99 })
     await neighbor.click({ button: 'right' })
     await page.locator('[data-testid="tab-bar-tab-menu"]:popover-open').getByTestId('tab-menu-locate').click()

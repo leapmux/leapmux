@@ -143,7 +143,10 @@ test.describe('code block field', () => {
     await sent.hover()
     await expect(copy).toHaveCSS('opacity', '1')
     await copy.hover()
-    const surface = await copy.evaluate((el) => {
+    const surface = await readAttached(copy, 'the copy button surface', (matches) => {
+      const el = matches.find(candidate => candidate.isConnected)
+      if (!el)
+        return null
       const style = getComputedStyle(el)
       return { background: style.backgroundColor, tint: style.backgroundImage }
     })

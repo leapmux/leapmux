@@ -103,9 +103,11 @@ describe('sidebarActions.css', () => {
     expect(extractStyleCallBlock(artifactsLibrarySource, 'sectionRow')).toContain('sidebarActionRight')
     expect(extractStyleCallBlock(goalCardSource, 'card')).toContain('sidebarActionRight')
 
-    const attentionRow = extractStyleCallBlock(needsAttentionSource, 'row')
-    expect(attentionRow).toContain('sidebarActionRight')
-    expect(attentionRow).toContain(`'margin': 0`)
+    expect(extractStyleCallBlock(needsAttentionSource, 'list')).toContain('sidebarRowInsetRight')
+    const open = extractStyleCallBlock(needsAttentionSource, 'open')
+    expect(open).toContain('sidebarActionRight')
+    expect(open).toContain(`'margin': 0`)
+    expect(extractStyleCallBlock(needsAttentionSource, 'dismissAction')).toContain(`'marginRight': sidebarActionRight`)
   })
 
   it('hides menuTrigger on coarse pointers with higher specificity than IconButton base and never reveals it on active rows', () => {

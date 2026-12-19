@@ -1266,7 +1266,6 @@ export const DOM_SHARED_TEST_FILES = [
   'src/components/shell/GridSizePopover.test.tsx',
   'src/components/shell/MobileLayout.test.tsx',
   'src/components/shell/PathInput.test.tsx',
-  'src/components/shell/SectionNameDialog.test.tsx',
   'src/components/shell/SessionIdInput.test.tsx',
   'src/components/shell/SessionSelect.test.tsx',
   'src/components/shell/ShellSelector.test.tsx',
