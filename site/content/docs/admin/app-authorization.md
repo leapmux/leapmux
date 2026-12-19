@@ -57,6 +57,8 @@ Every grant is a set of scopes rendered as plain-language sentences on the conse
 | `terminal:read` | Read the output of your terminals. |
 | `terminal:write` | Type into your terminals, which runs any command on your machine. |
 | `file:read` | Browse and read files on your machines. |
+| `file:write` | Create and replace files on your machines. |
+| `worker:exec` | Run arbitrary commands on your machines. |
 | `git:read` | Read the git state of your repositories: status, branches, diffs, and history. |
 | `git:write` | Commit, push, and create or delete branches in your repositories. |
 | `tunnel:open` | Open network connections from inside your private network to any address it can reach. |

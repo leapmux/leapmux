@@ -553,7 +553,7 @@ export function startControlEventStream(cli: CLIConfigDir, args: string[]) {
   return { child, finished, diagnostic, events }
 }
 
-function controlProcess(cfg: CLIConfigDir, args: string[], overrides?: Record<string, string>) {
+export function controlProcess(cfg: CLIConfigDir, args: string[], overrides?: Record<string, string>, json = true) {
   const { binaryPath } = getGlobalState()
   const env = {
     ...scrubLeapMuxEnv(process.env),
@@ -564,7 +564,9 @@ function controlProcess(cfg: CLIConfigDir, args: string[], overrides?: Record<st
   const cliArgs = [
     '--hub',
     cfg.hubURL,
-    '--json',
+    ...(json
+      ? ['--json']
+      : []),
     ...args,
   ]
   return { binaryPath, cliArgs, env }

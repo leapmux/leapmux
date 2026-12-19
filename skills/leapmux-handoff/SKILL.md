@@ -1,6 +1,6 @@
 ---
 name: leapmux-handoff
-description: Transfer an in-progress task cleanly to another LeapMux agent — via a fresh cloned-config fork (`--fresh`), a fresh worktree agent, another Worker, or a native history fork of an idle agent — with complete decisions, file paths, and acceptance criteria. Use for one-way handoffs or switching providers/machines. Do not use for supervised parallel fan-out (use `leapmux-delegate`) or read-only second opinions (use `leapmux-review`).
+description: Transfer an in-progress task cleanly to another LeapMux agent — via a fresh cloned-config fork (`--fresh`), a fresh worktree agent, another Worker, or a native history fork of an idle agent — with snapshot evidence, decisions, file paths, and acceptance criteria. Use for one-way handoffs or switching providers/machines. Do not use for supervised parallel fan-out (use `leapmux-delegate`) or read-only second opinions (use `leapmux-review`).
 user-invocable: true
 argument-hint: "[--provider <provider>] [--worker <worker>] [--worktree <branch>] [instructions]"
 ---
@@ -14,8 +14,10 @@ Read the **leapmux** skill first.
 ## 1. Choose the Right Handoff Mode
 
 - **Self-handoff on the same provider, model, and options (clean session)**: use `leapmux agent fork self --fresh --top-level` with a structured briefing file. It clones provider, model, options, and working directory into a clean empty session. An active agent running `/leapmux-handoff` is mid-turn (`WORKING`), so native history forking of `self` is rejected while the turn is running.
-- **Switch provider or move to another Worker** (handing off from Claude Code to Codex, or moving heavy builds to a remote Worker): use `leapmux agent open --top-level` with a structured briefing file.
+- **Switch provider or move to another Worker** (handing off from Claude Code to Codex, or moving responsibility to a remote Worker): use `leapmux agent open --top-level` with a structured briefing file.
 - **Fork an idle agent with native history** (branching an approach or moving onto a new git worktree while keeping prior context and prompt cache): once the source agent's turn finishes, run `leapmux agent fork <agent-id> --top-level` from another tab, terminal, or external CLI.
+
+If only execution moves, use `leapmux worker exec` for existing remote files or `leapmux worktree verify --snapshot <id> -- <program>` for a reviewed candidate. Use `leapmux file put` and `leapmux file get` for authorized transfers. Keep responsibility with the current agent. Read the core skill's integration and remote execution references before sending any data.
 
 Inspect `leapmux worker list`, `leapmux agent providers`, and `leapmux git status` before launching.
 
@@ -42,6 +44,12 @@ The template:
 - Branch & HEAD commit: <branch> (<short sha>)
 - Uncommitted changes: <clean | list of modified/untracked files>
 - Checks actually run and passed in this worktree: <exact commands + results, or "None yet">
+
+## Integration evidence
+- Source Worker, checkout revisions, merge order and excluded inputs
+- Snapshot and run IDs, expiration and last freshness check
+- Exact command and outcome per target, including unknown results and pending cleanup
+- Resume with `leapmux worktree status <run> --follow` on the source Worker. Never claim the current checkout passed a stale check. Omit secrets.
 
 ## 3. Key Files & Symbols
 - `<path/to/file.go>` — <why it matters>

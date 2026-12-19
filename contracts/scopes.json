@@ -125,6 +125,16 @@
       "token": "browser:write",
       "description": "Drive browser tabs on a worker.",
       "consentSentence": "Take control of your browser tabs, open pages, click, type, upload files and run scripts in them."
+    },
+    "SCOPE_WORKER_EXEC": {
+      "token": "worker:exec",
+      "description": "Run non-interactive commands and verification checks on a Worker.",
+      "consentSentence": "Run arbitrary commands on your machines."
+    },
+    "SCOPE_FILE_WRITE": {
+      "token": "file:write",
+      "description": "Create or replace files and upload directories on a Worker.",
+      "consentSentence": "Create and replace files on your machines."
     }
   },
   "categories": [
@@ -147,7 +157,8 @@
       "scopes": [
         "SCOPE_WORKER_READ",
         "SCOPE_WORKER_ADMIN",
-        "SCOPE_WORKER_SETUP"
+        "SCOPE_WORKER_SETUP",
+        "SCOPE_WORKER_EXEC"
       ]
     },
     {
@@ -174,7 +185,8 @@
     {
       "label": "File",
       "scopes": [
-        "SCOPE_FILE_READ"
+        "SCOPE_FILE_READ",
+        "SCOPE_FILE_WRITE"
       ]
     },
     {
@@ -273,6 +285,13 @@
     "SCOPE_BROWSER_WRITE": [
       "SCOPE_WORKER_READ",
       "SCOPE_BROWSER_READ"
+    ],
+    "SCOPE_WORKER_EXEC": [
+      "SCOPE_WORKER_READ"
+    ],
+    "SCOPE_FILE_WRITE": [
+      "SCOPE_WORKER_READ",
+      "SCOPE_FILE_READ"
     ]
   }
 }

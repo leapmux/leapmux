@@ -63,6 +63,7 @@ func newWorkerCommand() *cobra.Command {
 			Run:      runWorkerPing,
 		}), workerReadPolicy),
 		newShellCommand(),
+		newWorkerExecCommand(),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "rename <worker> <name>",
 			Short:   "Rename a worker",

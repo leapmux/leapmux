@@ -22,9 +22,41 @@ import {
   updateSettingViaAPI,
 } from './helpers/api'
 import { authorizeURL, listAppsViaAPI, registerAppViaAPI } from './helpers/oauthApps'
-import { loginViaToken } from './helpers/ui'
+import { loginViaToken, openPreferencesDialog } from './helpers/ui'
 
 test.describe('app registration visibility', () => {
+  test('saves and reopens execution and file write permissions', async ({ page, leapmuxServer }) => {
+    const cookie = await elevatedAdminSessionViaAPI(leapmuxServer.hubUrl)
+    await loginViaToken(page, cookie)
+    await page.goto('/')
+    await openPreferencesDialog(page, 'apps')
+    const list = page.getByTestId('app-registrations')
+    await list.getByRole('button', { name: 'Register an app' }).click()
+    const form = list.getByTestId('register-app-form')
+    await form.getByPlaceholder('My integration').fill('Development checks')
+    await form.getByPlaceholder('https://example.com/callback').fill('https://example.com/callback')
+    for (const name of ['worker:exec', 'file:write'])
+      await form.getByRole('checkbox', { name, exact: true }).check()
+    for (const name of ['worker:read', 'file:read']) {
+      const input = form.getByRole('checkbox', { name, exact: true })
+      await expect(input).toBeChecked()
+      await expect(input).toBeDisabled()
+    }
+    await form.getByRole('button', { name: 'Register', exact: true }).click()
+    const row = list.locator('[data-testid^="app-registration-"]').filter({ hasText: 'Development checks' })
+    await expect(row).toBeVisible()
+    await page.reload()
+    await openPreferencesDialog(page, 'apps')
+    await row.getByRole('button', { name: 'Edit', exact: true }).click()
+    for (const name of [
+      'worker:exec',
+      'file:write',
+      'file:read',
+      'worker:read',
+    ])
+      await expect(list.getByRole('checkbox', { name, exact: true })).toBeChecked()
+  })
+
   test('a second account can neither see nor authorize a private app', async ({ page, leapmuxServer }) => {
     const hubUrl = leapmuxServer.hubUrl
 

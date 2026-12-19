@@ -159,6 +159,8 @@ func TestNarrowToIntersectsAndAnUnscopedCeilingLimitsNothing(t *testing.T) {
 
 func TestCloseAddsWorkerReadToEveryWorkerSurfaceScope(t *testing.T) {
 	workerSurface := []leapmuxv1.Scope{
+		leapmuxv1.Scope_SCOPE_WORKER_EXEC,
+		leapmuxv1.Scope_SCOPE_FILE_WRITE,
 		leapmuxv1.Scope_SCOPE_WORKER_ADMIN,
 		leapmuxv1.Scope_SCOPE_AGENT_READ,
 		leapmuxv1.Scope_SCOPE_AGENT_WRITE,
@@ -181,6 +183,7 @@ func TestCloseAddsWorkerReadToEveryWorkerSurfaceScope(t *testing.T) {
 
 func TestCloseAddsTheReadHalfOfEachWritePair(t *testing.T) {
 	pairs := [][2]leapmuxv1.Scope{
+		{leapmuxv1.Scope_SCOPE_FILE_WRITE, leapmuxv1.Scope_SCOPE_FILE_READ},
 		{leapmuxv1.Scope_SCOPE_ACCOUNT_WRITE, leapmuxv1.Scope_SCOPE_ACCOUNT_READ},
 		{leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE, leapmuxv1.Scope_SCOPE_WORKSPACE_READ},
 		{leapmuxv1.Scope_SCOPE_AGENT_WRITE, leapmuxv1.Scope_SCOPE_AGENT_READ},
@@ -419,4 +422,18 @@ func TestDelegationCeilingIncludesBrowserReadAndWrite(t *testing.T) {
 	ceiling := authscope.DelegationCeiling()
 	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_BROWSER_READ))
 	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_BROWSER_WRITE))
+}
+
+func TestDevelopmentScopes(t *testing.T) {
+	t.Parallel()
+	for _, token := range []string{"file:write", "worker:exec"} {
+		grant, ok := authscope.ScopeFor(token)
+		require.True(t, ok)
+		assert.True(t, authscope.DelegationCeiling().Allows(grant))
+		stored, err := authscope.MustNew(grant).Storable()
+		require.NoError(t, err)
+		assert.Equal(t, token, stored)
+		assert.False(t, authscope.MustNew(leapmuxv1.Scope_SCOPE_FILE_READ, leapmuxv1.Scope_SCOPE_GIT_READ, leapmuxv1.Scope_SCOPE_TERMINAL_WRITE).Close().Allows(grant))
+		assert.False(t, authscope.MustNew(grant).Close().Allows(leapmuxv1.Scope_SCOPE_TERMINAL_WRITE))
+	}
 }

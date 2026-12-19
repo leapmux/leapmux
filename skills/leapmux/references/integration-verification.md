@@ -1,0 +1,23 @@
+# Verify an ordered integration
+
+Review each diff. Use one source Worker and an explicit base. Supply checkout paths in merge order. A preview saves a private, history-free candidate without updating the source refs, indexes or files. A disposable checkout cannot restrict the effects of a command. Run trusted commands within the user's authorization.
+
+```sh
+SNAP=$(leapmux worktree preview --base main branch:api branch:cli -q)
+leapmux worktree status "$SNAP" --files
+leapmux worktree verify --snapshot "$SNAP" --require-current -- task lint-backend
+```
+
+Stop if preview fails. For conflicts, inspect the reported step before assigning a correction. For dirty work, choose `--committed` only when the goal excludes local edits. Use `--working` for final tracked contents including staged additions. Add each intended new file with `--include-untracked` and a literal repository-relative path. Never stage changes solely to work around ambiguity. Report excluded inputs. A synthetic root commit lacks tags and history. Use a normal checkout for checks that require them.
+
+For a remote run, inspect the manifest, size, included secrets and resolved target IDs. Obtain authorization before sending source or executing remotely. The dry run sends no candidate bytes.
+
+```sh
+leapmux worktree verify --snapshot "$SNAP" --on "id:$TARGET" --dry-run -- task lint-backend
+RUN=$(leapmux worktree verify --snapshot "$SNAP" --on "id:$TARGET" --allow-transfer --detach --request-id "$REQUEST" -q -- task lint-backend)
+leapmux worktree status "$RUN" --follow --json
+```
+
+Repeat `--on` for more targets. Record the source Worker, snapshot, request and run IDs, exact commands and per-target outcomes. Run just the checks the project requires. Keep input freshness separate from results. A passed run with stale inputs proves only the old candidate. Repeat capture and checks if the task requires current results.
+
+Ctrl-C detaches the observer. Reconnect with the same run ID and source Worker. Check logs with `leapmux worktree status "$RUN" --logs`. Never submit a second command because a response was lost. Reuse the exact request ID and saved snapshot when recovering a reservation. Unknown outcomes need investigation. Cancel only an authorized run with `leapmux worktree cancel "$RUN"`. Check each target and cleanup separately. Retained snapshots normally expire after 24 hours. Use `leapmux worktree forget "$RUN"` only for an inactive record the user wants removed. Verification never authorizes branch promotion or checkout removal.

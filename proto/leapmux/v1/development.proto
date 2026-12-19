@@ -1,0 +1,225 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "leapmux/v1/access.proto";
+
+service WorkerDevelopmentService {
+  option (leapmux.v1.host) = SERVICE_HOST_WORKER;
+  rpc ExecuteProcess(ExecuteProcessRequest) returns (ExecuteProcessResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_EXEC };
+  }
+  rpc UploadFiles(UploadFilesRequest) returns (UploadFilesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_FILE_WRITE };
+  }
+  rpc DownloadFiles(DownloadFilesRequest) returns (DownloadFilesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
+  }
+  rpc InspectWorktreeActivity(InspectWorktreeActivityRequest) returns (InspectWorktreeActivityResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_EXEC };
+  }
+  rpc CompareWorktrees(CompareWorktreesRequest) returns (CompareWorktreesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
+  }
+  rpc PreviewIntegration(PreviewIntegrationRequest) returns (PreviewIntegrationResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
+  }
+  rpc InspectIntegration(InspectIntegrationRequest) returns (InspectIntegrationResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
+  }
+  rpc VerifyIntegration(VerifyIntegrationRequest) returns (VerifyIntegrationResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_EXEC };
+  }
+}
+
+message ProcessSpec {
+  repeated string argv = 1;
+  string dir = 2;
+  repeated string env = 3;
+  int64 timeout_ms = 4;
+  bool stdin = 5;
+}
+message ExecuteProcessRequest {
+  ProcessSpec start = 1;
+  string id = 2;
+  bytes input = 3;
+  bool eof = 4;
+  bool cancel = 5;
+}
+message ExecuteProcessResponse {
+  string id = 1;
+  bytes stdout = 2;
+  bytes stderr = 3;
+  optional int32 exit_code = 4;
+  string failure = 5;
+  bool timed_out = 6;
+  int32 signal = 7;
+  int32 chunk_limit = 8;
+}
+message TransferOptions {
+  string path = 1;
+  bool recursive = 2;
+  bool overwrite = 3;
+  bool mkdir = 4;
+  bool dry_run = 5;
+  bool directory = 6;
+  bool executable = 7;
+  int64 size = 8;
+}
+message UploadFilesRequest {
+  TransferOptions open = 1;
+  string id = 2;
+  int64 offset = 3;
+  bytes chunk = 4;
+  bool finish = 5;
+  bool abort = 6;
+}
+message UploadFilesResponse {
+  string id = 1;
+  int64 size = 2;
+  int64 files = 3;
+  int32 chunk_limit = 4;
+}
+message DownloadFilesRequest {
+  TransferOptions open = 1;
+  string id = 2;
+  int64 offset = 3;
+  bool abort = 4;
+}
+message DownloadFilesResponse {
+  string id = 1;
+  bytes chunk = 2;
+  bool eof = 3;
+  int64 size = 4;
+  int64 files = 5;
+  bool directory = 6;
+  bool executable = 7;
+}
+message InspectWorktreeActivityRequest {
+  string path = 1;
+}
+message InspectWorktreeActivityResponse {
+  repeated string processes = 1;
+  repeated string listeners = 2;
+  string pull_request = 3;
+  repeated string warnings = 4;
+}
+message WorktreeInputs {
+  string dir = 1;
+  repeated string selectors = 2;
+  string base = 3;
+  bool committed = 4;
+  bool working = 5;
+  repeated string include_untracked = 6;
+}
+message CheckoutChanges {
+  string path = 1;
+  string branch = 2;
+  string head = 3;
+  string tree = 4;
+  repeated string committed = 5;
+  repeated string staged = 6;
+  repeated string unstaged = 7;
+  repeated string untracked = 8;
+  repeated string agents = 9;
+  string error = 10;
+}
+message MergeCheck {
+  repeated string sources = 1;
+  string state = 2;
+  repeated string paths = 3;
+  string detail = 4;
+}
+message CompareWorktreesRequest {
+  WorktreeInputs inputs = 1;
+  bool check_merge = 2;
+  repeated string paths = 3;
+  string previous = 4;
+  string pinned_base = 5;
+}
+message CompareWorktreesResponse {
+  string base = 1;
+  repeated CheckoutChanges checkouts = 2;
+  repeated MergeCheck merges = 3;
+  string revision = 4;
+  string base_ref = 5;
+  string observed_base = 6;
+}
+message PreviewIntegrationRequest {
+  WorktreeInputs inputs = 1;
+}
+message PreviewIntegrationResponse {
+  string id = 1;
+  WorktreeInputs inputs = 2;
+  string base = 3;
+  repeated CheckoutChanges checkouts = 4;
+  repeated MergeCheck steps = 5;
+  string candidate = 6;
+  int64 size = 7;
+  int64 expires = 8;
+  string refusal = 9;
+  string object_format = 10;
+}
+message InspectIntegrationRequest {
+  string id = 1;
+  bool files = 2;
+  bool export_pack = 3;
+  int64 offset = 4;
+  bool forget = 5;
+}
+message CandidateFile {
+  string path = 1;
+  int64 size = 2;
+  string reason = 3;
+}
+message InspectIntegrationResponse {
+  PreviewIntegrationResponse snapshot = 1;
+  repeated CandidateFile files = 2;
+  string freshness = 3;
+  bytes chunk = 4;
+  bool eof = 5;
+  VerificationRun run = 6;
+}
+message TargetResult {
+  string state = 1;
+  optional int32 exit_code = 2;
+  string detail = 3;
+  string cleanup = 4;
+  string platform = 5;
+}
+message VerificationRun {
+  string id = 1;
+  string snapshot_id = 2;
+  repeated string targets = 3;
+  ProcessSpec command = 4;
+  string request_id = 5;
+  string candidate = 6;
+  int64 expires = 7;
+  bool require_current = 8;
+  string object_format = 9;
+  int64 size = 10;
+  string source = 11;
+  map<string, TargetResult> dispatch = 12;
+}
+message VerifyIntegrationRequest {
+  string action = 1;
+  VerificationRun run = 2;
+  string id = 3;
+  int64 offset = 4;
+  bytes chunk = 5;
+  bool allow_transfer = 6;
+  string target = 7;
+  TargetResult observation = 8;
+}
+message VerifyIntegrationResponse {
+  VerificationRun run = 1;
+  string state = 2;
+  string detail = 3;
+  optional int32 exit_code = 4;
+  string cleanup = 5;
+  bytes logs = 6;
+  string platform = 7;
+  string directory = 8;
+  bool eof = 9;
+  int32 chunk_limit = 10;
+  bool truncated = 11;
+}

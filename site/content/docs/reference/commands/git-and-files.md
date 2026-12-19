@@ -244,7 +244,7 @@ leapmux git commit -a -m "Checkpoint changes"
 
 ## `leapmux worktree`
 
-List, inspect, create, and remove git worktrees on a worker.
+Compare, verify and manage Git worktrees on a Worker.
 
 Aliases: `wt`.
 
@@ -341,12 +341,142 @@ _Does not support `-q` / `--quiet`._
 leapmux worktree inspect [path] [flags]
 ```
 
+| Flag | Description |
+|---|---|
+| `--verbose` | show processes, TCP listeners and GitHub pull request checks |
+
 _Common: `--dir`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux worktree inspect
 leapmux worktree inspect ~/wt/cli-v2
 ```
+
+### `leapmux worktree overlap`
+
+Use branch:&lt;name&gt;, path:&lt;absolute path&gt; or self. Omitting selectors inspects every checkout of one repository. The default base is origin/HEAD. With `--follow`, Ctrl-C ends observation. After a gap, inspect the reconciled view.
+
+_Does not support `-q` / `--quiet`._
+
+```text
+leapmux worktree overlap [selector...] [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--dir string` | repository directory on the source Worker (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--base string` | base commit or ref for the comparison |
+| `--path string` | check a proposed repository-relative path or glob, repeatable (repeatable) |
+| `--check-merge` | simulate pairwise merges of tracked changes |
+| `-f, --follow` | report meaningful changes until interrupted |
+| `--fail-on string` | exit 1 on a finding (one of: overlap, conflict) |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux worktree overlap --base main --path 'src/**'
+leapmux worktree overlap branch:api branch:cli --check-merge --follow
+```
+
+### `leapmux worktree preview`
+
+Save an ordered integration snapshot without moving any source branch.
+
+_Mutates state._
+
+```text
+leapmux worktree preview <selector>... [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--dir string` | repository directory on the source Worker (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--base string` | base commit or ref for the comparison |
+| `--working` | include final tracked edits and staged additions |
+| `--committed` | use committed tips and exclude local edits |
+| `--include-untracked string` | include one literal new path with `--working`, repeatable (repeatable) |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux worktree preview --base main branch:api branch:cli
+```
+
+### `leapmux worktree verify`
+
+Specify `--base` and ordered inputs for a source-only run, or `--snapshot` for a saved candidate. Each `--on` replaces the default source target. Only run trusted programs. The temporary checkout does not sandbox the command. Ctrl-C detaches the viewer.
+
+_Mutates state._
+
+```text
+leapmux worktree verify [selector...] -- <program> [arg...] [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--dir string` | repository directory on the source Worker (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--base string` | base commit or ref for the comparison |
+| `--working` | include final tracked edits and staged additions |
+| `--committed` | use committed tips and exclude local edits |
+| `--include-untracked string` | include one literal new path with `--working`, repeatable (repeatable) |
+| `--request-id string` | an id of your choice that makes a retry safe: a second run with the same id and the same arguments creates nothing new |
+| `--snapshot string` | saved snapshot ID |
+| `--on string` | execution Worker, repeatable (repeatable) |
+| `--allow-transfer` | authorize sending the full candidate to the selected Workers |
+| `--require-current` | require unchanged sources before and after the run |
+| `--detach` | return the run ID after submission |
+| `--dry-run` | check target access and show what would transfer without running the command |
+| `--timeout duration` | execution time per Worker (default and maximum 24h) (default: 0s) |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux worktree verify --base main branch:api branch:cli -- task lint-backend
+```
+
+### `leapmux worktree status`
+
+Inspect a snapshot or verification run.
+
+_Does not support `-q` / `--quiet`._
+
+```text
+leapmux worktree status <id> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--files` | show the full snapshot manifest |
+| `--logs` | include retained command output |
+| `--on string` | show output for this execution Worker |
+| `-f, --follow` | wait for completion and return the run verdict |
+| `--timeout duration` | limit the wait without cancelling execution (default: 0s) |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+### `leapmux worktree cancel`
+
+Stop a verification run on all its Workers.
+
+_Mutates state · Does not support `-q` / `--quiet`._
+
+```text
+leapmux worktree cancel <id> [flags]
+```
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+### `leapmux worktree forget`
+
+Remove an inactive snapshot or run and its retained data.
+
+_Mutates state · Does not support `-q` / `--quiet`._
+
+```text
+leapmux worktree forget <id> [flags]
+```
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ## `leapmux file`
 
@@ -490,6 +620,52 @@ leapmux file set <tab> [flags]
 ```sh
 leapmux file set 11aa22bb --view-mode unified_diff --diff-base HEAD
 leapmux file set 11aa22bb --display-mode split
+```
+
+### `leapmux file put`
+
+Provide an explicit Worker and absolute remote path. Use - for one local byte stream. A directory requires a new destination. A trailing slash never adds another directory level.
+
+_Mutates state · Does not support `-q` / `--quiet`._
+
+```text
+leapmux file put <local> <remote> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `-r, --recursive` | copy a directory including nested files |
+| `--overwrite` | replace a regular file at the destination |
+| `--mkdir` | create missing parent directories |
+| `--dry-run` | check both paths without publishing files |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux file put --worker name:build ./input /srv/input
+```
+
+### `leapmux file get`
+
+Provide an explicit Worker and absolute remote path. Use - for one local byte stream. A directory requires a new destination. A trailing slash never adds another directory level.
+
+_Mutates state · Does not support `-q` / `--quiet`._
+
+```text
+leapmux file get <remote> <local> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `-r, --recursive` | copy a directory including nested files |
+| `--overwrite` | replace a regular file at the destination |
+| `--mkdir` | create missing parent directories |
+| `--dry-run` | check both paths without publishing files |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux file get --worker name:build /srv/result ./result
 ```
 
 ### `leapmux file search`

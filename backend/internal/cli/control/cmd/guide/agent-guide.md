@@ -276,6 +276,19 @@ leapmux events --workspace self --kind agent --snapshot --json
 leapmux events --kind agent --checkpoint "$LEAPMUX_DIR/tmp/agent-events.json" --timeout 5m --json
 ```
 
+Check proposed edits before delegating. Preview ordered worktrees, then test the saved candidate. Stop on any failure. Replace the example checks and branch names with the project's own. Use an authorized Worker for remote commands and transfers.
+
+```sh
+leapmux worktree overlap --base main --path 'src/**'
+SNAP=$(leapmux worktree preview --base main branch:api branch:cli -q)
+leapmux worktree verify --snapshot "$SNAP" --require-current -- task lint-backend
+leapmux worker exec name:build -- uname -m
+leapmux file put --worker name:build ./input.bin /srv/input.bin
+leapmux file get --worker name:build /srv/result.bin ./result.bin
+```
+
+Check `leapmux worktree status <run>` after a disconnect. A stale result describes only its captured inputs. For interactive work, open a terminal.
+
 Inspect git state, diffs, history, worktrees, floating windows, and raw RPCs:
 
 ```sh

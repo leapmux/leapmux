@@ -272,6 +272,7 @@ func TestBundledSkills_KeepEssentialGuidanceInline(t *testing.T) {
 
 	inline := map[string][]string{
 		"leapmux": {
+			"worktree overlap", "worktree verify", "worker exec", "file put", "file get",
 			"[src/auth.ts:42](src/auth.ts#L42)",
 			"[src/auth.ts:42-50](src/auth.ts#L42-L50)",
 			`click Auth "src/auth/handler.ts#L42"`,
@@ -279,9 +280,10 @@ func TestBundledSkills_KeepEssentialGuidanceInline(t *testing.T) {
 			"```csv",
 			"[src/auth.ts:42](../src/auth.ts#L42)",
 		},
-		"leapmux-handoff":  {"## 7. Verification Commands"},
-		"leapmux-delegate": {"## Reaching the Coordinator"},
-		"leapmux-help":     {"| Symptom | First Read-Only Checks | What to Verify |", "- Expected behavior:"},
+		"leapmux-handoff":  {"## 7. Verification Commands", "worktree status", "Integration evidence"},
+		"leapmux-council":  {"worktree status", "snapshot freshness"},
+		"leapmux-delegate": {"## Reaching the Coordinator", "worktree overlap", "worktree preview", "worktree verify", "--require-current"},
+		"leapmux-help":     {"worktree status", "file stat", "worker exec", "| Symptom | First Read-Only Checks | What to Verify |", "- Expected behavior:"},
 	}
 	for name, phrases := range inline {
 		s, ok := Lookup(name)

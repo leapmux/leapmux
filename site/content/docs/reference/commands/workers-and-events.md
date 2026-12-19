@@ -132,6 +132,31 @@ leapmux worker shell name:gpu-box --dir ~/src/app --command 'git status'
 leapmux worker shell --keep
 ```
 
+### `leapmux worker exec`
+
+Provide a Worker or `--ssh`. Pass literal arguments after --. Use sh -c explicitly for shell syntax. Redirection is local. Raw output preserves both byte streams. With `--json`, each output chunk uses base64 and the last record gives the process outcome.
+
+_Mutates state · Does not support `-q` / `--quiet`._
+
+```text
+leapmux worker exec [worker] -- <program> [arg...] [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--dir string` | absolute directory on the Worker (default: home) |
+| `--env string` | environment assignment KEY=VALUE, repeatable (repeatable) |
+| `-i, --stdin` | forward standard input and close it at EOF |
+| `--status-file string` | save the process or transport result at a new local path |
+| `--timeout duration` | stop the remote process after this duration (maximum 24h) (default: 0s) |
+
+_Common: `[worker]` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux worker exec self -- uname -m
+leapmux worker exec name:build --stdin -- gzip -c < data > data.gz
+```
+
 ### `leapmux worker rename`
 
 Rename a worker.

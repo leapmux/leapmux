@@ -1,4 +1,4 @@
 interface:
   display_name: "LeapMux Control"
-  short_description: "Drive LeapMux agents, terminals, worktrees, and Workers via CLI"
-  default_prompt: "Use the leapmux skill to orient yourself in LeapMux and drive workspaces, agents, or terminals safely."
+  short_description: "Coordinate worktrees, verify snapshots and run remote commands"
+  default_prompt: "Use the leapmux skill to choose the appropriate operation and check its scope before acting."

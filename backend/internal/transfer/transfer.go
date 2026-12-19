@@ -1,0 +1,226 @@
+// Package transfer prepares immutable payloads and publishes them at exact destinations.
+package transfer
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+)
+
+const MaxBytes int64 = 2 << 30
+const maxEntries = 100000
+
+type Source struct {
+	File                  *os.File
+	Size, Files           int64
+	Directory, Executable bool
+}
+
+func (s *Source) Close() error { return errors.Join(s.File.Close(), os.Remove(s.File.Name())) }
+
+type limitedWriter struct {
+	ctx       context.Context
+	dst       io.Writer
+	remaining int64
+}
+
+func (w *limitedWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if int64(len(p)) > w.remaining {
+		return 0, errors.New("transfer exceeds the size limit")
+	}
+	n, err := w.dst.Write(p)
+	w.remaining -= int64(n)
+	return n, err
+}
+
+func Prepare(ctx context.Context, opts *pb.TransferOptions, stdin io.Reader) (*Source, error) {
+	file, err := os.CreateTemp("", "leapmux-transfer-*")
+	if err != nil {
+		return nil, err
+	}
+	src := &Source{File: file, Files: 1}
+	success := false
+	defer func() {
+		if !success {
+			_ = src.Close()
+		}
+	}()
+	out := &limitedWriter{ctx, file, MaxBytes}
+	if opts.Path == "-" && stdin != nil {
+		_, err = io.Copy(out, stdin)
+	} else {
+		err = src.capture(opts, out)
+	}
+	if err != nil {
+		return nil, err
+	}
+	src.Size = MaxBytes - out.remaining
+	if _, err = file.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	success = true
+	return src, nil
+}
+
+func parent(path string, mkdir, dry bool) (*os.Root, string, error) {
+	if path == "" || strings.ContainsRune(path, 0) {
+		return nil, "", errors.New("invalid file path")
+	}
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		if part == ".." {
+			return nil, "", errors.New("parent traversal is not allowed")
+		}
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, "", err
+	}
+	dir, name := filepath.Split(abs)
+	if name == "" || !filepath.IsLocal(name) {
+		return nil, "", errors.New("select a file or directory below the filesystem root")
+	}
+	prefix := filepath.VolumeName(dir) + string(filepath.Separator)
+	root, err := os.OpenRoot(prefix)
+	if err != nil {
+		return nil, "", err
+	}
+	for _, part := range strings.Split(strings.TrimPrefix(dir, prefix), string(filepath.Separator)) {
+		if part == "" {
+			continue
+		}
+		info, err := root.Lstat(part)
+		if errors.Is(err, fs.ErrNotExist) && mkdir {
+			if dry {
+				_ = root.Close()
+				return nil, name, nil
+			}
+			if err = root.Mkdir(part, 0700); err == nil {
+				info, err = root.Lstat(part)
+			}
+		}
+		if err == nil && !info.IsDir() {
+			err = fmt.Errorf("expected a directory at %q", part)
+		}
+		if err != nil {
+			_ = root.Close()
+			return nil, "", err
+		}
+		next, err := root.OpenRoot(part)
+		_ = root.Close()
+		if err != nil {
+			return nil, "", err
+		}
+		actual, err := next.Stat(".")
+		if err != nil || !os.SameFile(info, actual) {
+			_ = next.Close()
+			return nil, "", errors.New("directory changed during transfer")
+		}
+		root = next
+	}
+	return root, name, nil
+}
+
+func existing(root *os.Root, name string, o *pb.TransferOptions) (fs.FileInfo, error) {
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !o.Overwrite || o.Directory || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q: %w", name, fs.ErrExist)
+	}
+	return info, nil
+}
+
+func Publish(ctx context.Context, o *pb.TransferOptions, in io.Reader) (int64, error) {
+	if o.Size < 0 || o.Size > MaxBytes || o.Directory && !o.Recursive {
+		return 0, errors.New("invalid transfer size or directory mode")
+	}
+	root, name, err := parent(o.Path, o.Mkdir, o.DryRun)
+	if err != nil || root == nil {
+		return 0, err
+	}
+	defer func() { _ = root.Close() }()
+	old, err := existing(root, name, o)
+	if err != nil || o.DryRun {
+		return 0, err
+	}
+	tmp := ".leapmux-" + rand.Text()
+	var count int64
+	reader := &io.LimitedReader{R: in, N: o.Size}
+	if o.Directory {
+		if err = root.Mkdir(tmp, 0700); err != nil {
+			return 0, err
+		}
+		defer func() { _ = root.RemoveAll(tmp) }()
+		sub, err := root.OpenRoot(tmp)
+		if err != nil {
+			return 0, err
+		}
+		count, err = extract(ctx, sub, reader)
+		_ = sub.Close()
+		if err != nil {
+			return 0, err
+		}
+	} else {
+		if err = writeFile(ctx, root, tmp, reader, o.Executable); err != nil {
+			return 0, err
+		}
+		defer func() { _ = root.Remove(tmp) }()
+		count = 1
+	}
+	if reader.N != 0 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	if err = ctx.Err(); err != nil {
+		return 0, err
+	}
+	current, err := os.Stat(filepath.Dir(filepath.Clean(o.Path)))
+	if err != nil {
+		return 0, err
+	}
+	pinned, err := root.Stat(".")
+	if err != nil || !os.SameFile(current, pinned) {
+		return 0, errors.New("destination directory changed")
+	}
+	if old == nil {
+		err = publishNew(root, tmp, name)
+	} else {
+		now, checkErr := existing(root, name, o)
+		if checkErr != nil || now == nil || !os.SameFile(old, now) {
+			return 0, errors.New("destination changed")
+		}
+		err = root.Rename(tmp, name)
+	}
+	return count, err
+}
+
+func writeFile(ctx context.Context, root *os.Root, name string, in io.Reader, executable bool) error {
+	mode := fs.FileMode(0600)
+	if executable {
+		mode = 0700
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(&limitedWriter{ctx, f, MaxBytes}, in)
+	err = errors.Join(err, f.Close())
+	if err != nil {
+		_ = root.Remove(name)
+	}
+	return err
+}

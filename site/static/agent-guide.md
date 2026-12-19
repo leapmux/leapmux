@@ -52,6 +52,21 @@ Guide the user through these steps:
 5. **Adjust settings mid-session:** Change the model, reasoning effort, or provider-specific mode (such as **Permission Mode** in Claude Code) from the composer's status-bar chips or **`[+]`** menu.
 6. **Install Agent Skills (optional):** Run `leapmux setup agents` (or `leapmux skill install --all`) or turn on **Coding agents** in **Preferences → Developer tools**. For publishing saved reports and interactive files from an agent turn, see `https://leapmux.dev/docs/using/interactive-artifacts/` (and `https://leapmux.dev/docs/reference/troubleshooting/artifacts/` for setup or permission failures).
 
+## Verify parallel changes
+
+Check proposed edits before delegating. Preview ordered worktrees, then test the saved candidate. Stop on any failure. Replace the example checks and branch names with the project's own. Use an authorized Worker for remote commands and transfers.
+
+```sh
+leapmux worktree overlap --base main --path 'src/**'
+SNAP=$(leapmux worktree preview --base main branch:api branch:cli -q)
+leapmux worktree verify --snapshot "$SNAP" --require-current -- task lint-backend
+leapmux worker exec name:build -- uname -m
+leapmux file put --worker name:build ./input.bin /srv/input.bin
+leapmux file get --worker name:build /srv/result.bin ./result.bin
+```
+
+Check `leapmux worktree status <run>` after a disconnect. A stale result describes only its captured inputs. For interactive work, open a terminal.
+
 ## Diagnose problems safely
 
 Always confirm which machine has the problem (**Frontend**, **Hub**, or **Worker**) before checking paths or logs. Start with read-only diagnostics (and consult `https://leapmux.dev/docs/reference/troubleshooting/` and `https://leapmux.dev/docs/using/cli-guide/`):

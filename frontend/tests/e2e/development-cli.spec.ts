@@ -1,0 +1,162 @@
+import type { CLIConfigDir } from './helpers/cli'
+import { Buffer } from 'node:buffer'
+import { spawn } from 'node:child_process'
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import process from 'node:process'
+import { expect } from '@playwright/test'
+import { test } from './fixtures'
+import { controlProcess, mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
+import { withNativeWorker } from './helpers/nativeWorker'
+import { createTestDirectory } from './helpers/runDirectory'
+import { addWorktree, commitFile, git, initGitRepo } from './helpers/worktree'
+
+async function binaryCLI(cli: CLIConfigDir, args: string[], input?: Buffer) {
+  const { binaryPath, cliArgs, env } = controlProcess(cli, args, undefined, false)
+  const child = spawn(binaryPath, cliArgs, { env })
+  const stdout: Buffer[] = []
+  const stderr: Buffer[] = []
+  child.stdout.on('data', chunk => stdout.push(chunk))
+  child.stderr.on('data', chunk => stderr.push(chunk))
+  const code = await new Promise<number | null>((resolve, reject) => {
+    child.on('error', reject)
+    child.on('close', resolve)
+    child.stdin.end(input)
+  })
+  return {
+    code,
+    stdout: Buffer.concat(stdout),
+    stderr: Buffer.concat(stderr),
+  }
+}
+
+test('preserves binary streams and refuses accidental replacement', async ({ leapmuxServer }) => {
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const dir = realpathSync(createTestDirectory('transfers-'))
+  const input = Buffer.from([0, 255, 13, 10, 37, 128])
+  const file = join(dir, 'remote')
+  const flags = ['--worker', leapmuxServer.workerId]
+  const upload = await binaryCLI(cli, ['file', 'put', ...flags, '-', file], input)
+  expect(upload.code, upload.stderr.toString()).toBe(0)
+  expect(readFileSync(file)).toEqual(input)
+  expect((await binaryCLI(cli, ['file', 'put', ...flags, '-', file], Buffer.from('replace'))).code).toBe(5)
+  const downloaded = await binaryCLI(cli, ['file', 'get', ...flags, file, '-'])
+  expect(downloaded.stdout).toEqual(input)
+  await runCLI(cli, [
+    'file',
+    'get',
+    ...flags,
+    file,
+    join(dir, 'copy'),
+  ])
+  expect(readFileSync(join(dir, 'copy'))).toEqual(input)
+  const receipt = join(dir, 'status')
+  const result = await binaryCLI(cli, [
+    'worker',
+    'exec',
+    leapmuxServer.workerId,
+    '--status-file',
+    receipt,
+    '--stdin',
+    '--',
+    process.execPath,
+    '-e',
+    'process.stdin.pipe(process.stdout); process.stderr.write(Buffer.from([255,0])); process.exitCode=7',
+  ], input)
+  expect(result.code, result.stderr.toString()).toBe(7)
+  expect(result.stdout).toEqual(input)
+  expect(result.stderr).toEqual(Buffer.from([255, 0]))
+  expect(JSON.parse(readFileSync(receipt, 'utf8')).data).toMatchObject({ origin: 'child', exit_code: 7 })
+})
+
+test('verifies reviewed bytes on a second Worker while the source moves', async ({ leapmuxServer }) => {
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const dir = realpathSync(createTestDirectory('integration-'))
+  const repo = join(dir, 'repo')
+  initGitRepo(repo)
+  commitFile(repo, 'shared', 'one\ntwo\nthree\n', 'base')
+  const a = addWorktree(repo, dir, 'api', 'api')
+  const b = addWorktree(repo, dir, 'cli', 'cli')
+  commitFile(a, 'shared', 'api\ntwo\nthree\n', 'api')
+  writeFileSync(join(b, 'shared'), 'one\ntwo\ncli\n')
+  writeFileSync(join(b, '.env'), 'private')
+  const source = ['--worker', leapmuxServer.workerId]
+  const inputs = [
+    ...source,
+    '--dir',
+    repo,
+    '--base',
+    'main',
+    'branch:api',
+    'branch:cli',
+  ]
+  const overlap = await runCLI(cli, [
+    'wt',
+    'overlap',
+    ...inputs,
+    '--check-merge',
+  ]) as { paths: Record<string, string[]>, merges: Array<{ state: string }> }
+  expect(overlap.paths.shared).toHaveLength(2)
+  expect(overlap.merges[0]?.state).toBe('clean')
+  const snapshot = await runCLI(cli, [
+    'wt',
+    'preview',
+    ...inputs,
+    '--working',
+  ]) as { id: string, candidate: string }
+  expect(snapshot.id).toBeTruthy()
+  writeFileSync(join(b, 'shared'), 'edited after capture')
+  const inspect = await runCLI(cli, [
+    'wt',
+    'status',
+    snapshot.id,
+    ...source,
+    '--files',
+  ]) as { freshness: string, files: Array<{ path: string }> }
+  expect(inspect.freshness).toBe('stale')
+  expect(inspect.files.map(f => f.path)).not.toContain('.env')
+  await withNativeWorker(leapmuxServer, {
+    dataDirPrefix: 'verify-target',
+    workerName: 'integration-target',
+    env: { VERIFY_WORKER_MARKER: 'only-on-target' },
+  }, async ({ workerId }) => {
+    const check = [
+      'const fs = require("node:fs")',
+      'const head = require("node:child_process").execFileSync("git", ["rev-parse", "HEAD"]).toString().trim()',
+      'if (head !== process.argv[1] || process.env.VERIFY_WORKER_MARKER !== "only-on-target") process.exit(2)',
+      'if (fs.existsSync(".env") || fs.readFileSync("shared", "utf8") !== "api\\ntwo\\ncli\\n") process.exit(3)',
+      'fs.writeFileSync("created-in-isolation", "ok")',
+    ].join(';')
+    const args = [
+      'wt',
+      'verify',
+      ...source,
+      '--snapshot',
+      snapshot.id,
+      '--on',
+      workerId,
+    ]
+    const program = [
+      '--',
+      process.execPath,
+      '-e',
+      check,
+      snapshot.candidate,
+    ]
+    const refused = await runCLIText(cli, [
+      ...args,
+      ...program,
+    ], { allowNonZero: true })
+    expect(refused.code, refused.stderr).toBe(5)
+    const result = await runCLI(cli, [
+      ...args,
+      '--allow-transfer',
+      ...program,
+    ]) as { outcome: string, freshness: string, results: Record<string, { cleanup: string }> }
+    expect(result.outcome).toBe('passed')
+    expect(result.freshness).toBe('stale')
+    expect(result.results[workerId]?.cleanup).toBe('complete')
+  })
+  expect(git(repo, ['status', '--porcelain'])).toBe('')
+  expect(readFileSync(join(b, 'shared'), 'utf8')).toBe('edited after capture')
+})

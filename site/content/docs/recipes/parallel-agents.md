@@ -132,7 +132,16 @@ leapmux git diff --base main --dir "$WT"
 leapmux worktree inspect "$WT"
 ```
 
-Merge or cherry-pick the verified commits into your target branch and run the full test suite yourself. Once integrated, close the finished agent tabs and choose what happens to each worktree:
+Check for overlap and test the proposed combination before integration. Replace the sample check with a trusted command for your project. A disposable checkout has no original history and does not restrict what the command can do.
+
+```sh
+leapmux worktree overlap --base main --check-merge
+SNAP=$(leapmux worktree preview --base main branch:feat/backend-api branch:feat/cli-flags branch:feat/docs-update -q)
+leapmux worktree status "$SNAP" --files
+leapmux worktree verify --snapshot "$SNAP" --require-current -- task lint-backend
+```
+
+Stop on failure. Review any excluded work. The preview leaves the source checkouts intact. Merge or cherry-pick the verified commits only after checking their revisions and confirming the result is current. Once integrated, close the finished agent tabs and choose what happens to each worktree:
 
 ```sh
 # Discard temporary worktrees whose commits are already merged (or rejected attempts)

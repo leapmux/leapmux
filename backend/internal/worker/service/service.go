@@ -35,6 +35,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/config"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
+	"github.com/leapmux/leapmux/internal/worker/development"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
@@ -59,6 +60,7 @@ type SendFunc func(msg *leapmuxv1.ConnectRequest) error
 type Service struct {
 	nativeForkMu       sync.Mutex
 	nativeForkReaders  map[nativeSessionKey]int
+	development        *development.Manager
 	setupLifecycle     sync.Mutex
 	setupRefresh       drain.Counter
 	setupStartupArmed  atomic.Bool
@@ -898,7 +900,7 @@ func New(cfg Config) *Service {
 	output := NewOutputHandler(cfg.DB, queries, watchers, cfg.Agents, cfg.WakeLock, cfg.Clock)
 	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
 	setupContext, cancelSetup := context.WithCancel(context.Background())
-	svc := &Service{setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}),
+	svc := &Service{development: development.New(cfg.DataDir, cfg.HomeDir, cfg.Clock), setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}),
 		Config:                  cfg,
 		displayName:             cfg.Name,
 		Queries:                 queries,
@@ -1490,6 +1492,7 @@ func (svc *Service) shutdown() {
 	svc.setupLifecycle.Lock()
 	svc.cancelSetup()
 	svc.setupLifecycle.Unlock()
+	svc.development.Close()
 
 	// Set the Output-level shutdown latch too: a shutdown-driven StopAll below
 	// must leave background-task rows ACTIVE so the NEXT boot's RestoreState
@@ -2188,6 +2191,7 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	// Every other family is owner-only by construction: it receives only the
 	// owner gate (see ownerOnlyRegistrar).
 	ownerOnly := r.ownerOnly()
+	registerDevelopmentHandlers(ownerOnly, svc)
 	registerFileHandlers(ownerOnly, svc)
 	registerGitHandlers(ownerOnly, svc)
 	registerTerminalHandlers(ownerOnly, svc)

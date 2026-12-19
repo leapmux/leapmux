@@ -656,7 +656,7 @@ func OpenChannel(ctx context.Context, hubURL, workerID string, opts *OpenChannel
 		return nil, errors.New("open channel: channel closed before handout")
 	}
 
-	slog.Info("tunnel E2EE channel opened", "channel_id", channelID, "worker_id", workerID)
+	slog.Debug("tunnel E2EE channel opened", "channel_id", channelID, "worker_id", workerID)
 	rollback = false
 	return ch, nil
 }
