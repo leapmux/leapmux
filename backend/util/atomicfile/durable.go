@@ -1,6 +1,10 @@
 package atomicfile
 
-import "os"
+import (
+	"errors"
+	"io"
+	"os"
+)
 
 // SyncDirectory confirms directory-entry changes on platforms that require a
 // directory barrier. Windows uses its native publication operations instead.
@@ -33,6 +37,20 @@ func WriteFileDurable(path string, data []byte, mode os.FileMode) error {
 // A publication failure leaves either no destination or the complete new file.
 func CreateFileDurable(path string, data []byte, mode os.FileMode) error {
 	return createFileDurable(path, data, mode, renameNoReplace)
+}
+
+// CreateStreamDurable opens a private sibling temporary file before calling
+// write. It publishes the complete file without replacing the destination.
+func CreateStreamDurable(path string, mode os.FileMode, write func(io.Writer) error) error {
+	if write == nil {
+		return errors.New("atomicfile: write callback is nil")
+	}
+	if err := writeStreamSequenced(path, mode, func(f *os.File) error {
+		return write(f)
+	}, renameNoReplace); err != nil {
+		return err
+	}
+	return publishFileEntry(path)
 }
 
 // The publication function supplies a narrow seam for native collision/failure tests.

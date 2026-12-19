@@ -11,10 +11,29 @@ import (
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/transfer"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"google.golang.org/protobuf/proto"
 )
 
-type upload struct {
+type fileSession struct {
+	ctx    context.Context
+	cancel context.CancelFunc
 	mu     sync.Mutex
+}
+
+func (s *fileSession) requestContext(request context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	stop := context.AfterFunc(request, cancel)
+	if request.Err() != nil {
+		cancel()
+	}
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+type upload struct {
+	fileSession
 	file   *os.File
 	opts   *pb.TransferOptions
 	offset int64
@@ -22,6 +41,7 @@ type upload struct {
 }
 
 func (u *upload) close() {
+	u.cancel()
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.done = true
@@ -30,9 +50,16 @@ func (u *upload) close() {
 }
 
 func (m *Manager) UploadFiles(ctx context.Context, c channel.Caller, r *pb.UploadFilesRequest, budget int64) (*pb.UploadFilesResponse, error) {
+	return m.uploadFiles(ctx, c, r, budget, transfer.Publish)
+}
+
+func (m *Manager) uploadFiles(ctx context.Context, c channel.Caller, r *pb.UploadFilesRequest, budget int64, publish func(context.Context, *pb.TransferOptions, io.Reader) (int64, error)) (*pb.UploadFilesResponse, error) {
 	limit := chunkLimit(budget)
 	if limit == 0 || len(r.Chunk) > int(limit) {
 		return nil, errors.New("invalid upload chunk size")
+	}
+	if int64(proto.Size(r)) > budget {
+		return nil, errors.New("upload metadata exceeds the message budget")
 	}
 	if o := r.Open; o != nil {
 		if !filepath.IsAbs(o.Path) || o.Size < 0 || o.Size > transfer.MaxBytes || o.Directory && !o.Recursive || r.Id != "" || r.Offset != 0 || len(r.Chunk) != 0 || r.Abort || r.Finish {
@@ -46,7 +73,8 @@ func (m *Manager) UploadFiles(ctx context.Context, c channel.Caller, r *pb.Uploa
 		if err != nil {
 			return nil, err
 		}
-		u := &upload{file: f, opts: o}
+		lifetime, cancel := context.WithCancel(m.ctx)
+		u := &upload{fileSession: fileSession{ctx: lifetime, cancel: cancel}, file: f, opts: o}
 		s, err := m.admit(c, u, u.close)
 		if err != nil {
 			u.close()
@@ -67,6 +95,9 @@ func (m *Manager) UploadFiles(ctx context.Context, c channel.Caller, r *pb.Uploa
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if err := u.ctx.Err(); err != nil {
+		return nil, err
+	}
 	if u.done || r.Offset != u.offset || int64(len(r.Chunk)) > u.opts.Size-u.offset {
 		return nil, errors.New("invalid upload offset")
 	}
@@ -85,15 +116,67 @@ func (m *Manager) UploadFiles(ctx context.Context, c channel.Caller, r *pb.Uploa
 		if _, err = u.file.Seek(0, io.SeekStart); err != nil {
 			return nil, err
 		}
-		res.Files, err = transfer.Publish(ctx, u.opts, u.file)
+		publishCtx, done := u.requestContext(ctx)
+		defer done()
+		res.Files, err = publish(publishCtx, u.opts, u.file)
 	}
 	return res, err
 }
 
 type download struct {
-	mu     sync.Mutex
+	fileSession
 	source *transfer.Source
 	offset int64
+}
+
+func (d *download) close() {
+	d.cancel()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.source != nil {
+		_ = d.source.Close()
+	}
+}
+
+func (m *Manager) openDownload(ctx context.Context, c channel.Caller, o *pb.TransferOptions) (*pb.DownloadFilesResponse, error) {
+	lifetime, cancel := context.WithCancel(m.ctx)
+	d := &download{fileSession: fileSession{ctx: lifetime, cancel: cancel}}
+	d.mu.Lock()
+	s, err := m.admit(c, d, d.close)
+	if err != nil {
+		d.mu.Unlock()
+		cancel()
+		return nil, err
+	}
+	keep := false
+	defer func() {
+		d.mu.Unlock()
+		if !keep {
+			m.retire(s, 0)
+		}
+	}()
+	captureCtx, done := d.requestContext(ctx)
+	defer done()
+	d.source, err = transfer.Prepare(captureCtx, o, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := captureCtx.Err(); err != nil {
+		return nil, err
+	}
+	src := d.source
+	res := &pb.DownloadFilesResponse{Size: src.Size, Directory: src.Directory, Executable: src.Executable, Files: src.Files}
+	if o.DryRun {
+		err := src.Close()
+		d.source = nil
+		return res, err
+	}
+	if _, _, err := lookup[download](m, c, s.id); err != nil {
+		return nil, context.Canceled
+	}
+	keep = true
+	res.Id = s.id
+	return res, nil
 }
 
 func (m *Manager) DownloadFiles(ctx context.Context, c channel.Caller, r *pb.DownloadFilesRequest, budget int64) (*pb.DownloadFilesResponse, error) {
@@ -101,25 +184,14 @@ func (m *Manager) DownloadFiles(ctx context.Context, c channel.Caller, r *pb.Dow
 	if limit == 0 {
 		return nil, errors.New("message budget too small")
 	}
+	if int64(proto.Size(r)) > budget {
+		return nil, errors.New("download metadata exceeds the message budget")
+	}
 	if o := r.Open; o != nil {
 		if !filepath.IsAbs(o.Path) || r.Id != "" || r.Abort || r.Offset != 0 {
 			return nil, errors.New("invalid download parameters")
 		}
-		src, err := transfer.Prepare(ctx, o, nil)
-		if err != nil {
-			return nil, err
-		}
-		res := &pb.DownloadFilesResponse{Size: src.Size, Directory: src.Directory, Executable: src.Executable, Files: src.Files}
-		if o.DryRun {
-			return res, src.Close()
-		}
-		s, err := m.admit(c, &download{source: src}, func() { _ = src.Close() })
-		if err != nil {
-			_ = src.Close()
-			return nil, err
-		}
-		res.Id = s.id
-		return res, nil
+		return m.openDownload(ctx, c, o)
 	}
 	s, d, err := lookup[download](m, c, r.Id)
 	if err != nil {
@@ -129,19 +201,26 @@ func (m *Manager) DownloadFiles(ctx context.Context, c channel.Caller, r *pb.Dow
 		m.retire(s, 0)
 		return &pb.DownloadFilesResponse{}, nil
 	}
+	res, err := d.read(r.Offset, limit)
+	if err == nil && res.Eof {
+		m.retire(s, 0)
+	}
+	return res, err
+}
+
+func (d *download) read(offset int64, limit int32) (*pb.DownloadFilesResponse, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.offset != r.Offset {
+	if err := d.ctx.Err(); err != nil {
+		return nil, err
+	}
+	if d.offset != offset {
 		return nil, errors.New("invalid download offset")
 	}
 	buf := make([]byte, min(int64(limit), d.source.Size-d.offset))
-	if _, err = io.ReadFull(d.source.File, buf); err != nil {
+	if _, err := io.ReadFull(d.source.File, buf); err != nil {
 		return nil, err
 	}
 	d.offset += int64(len(buf))
-	res := &pb.DownloadFilesResponse{Chunk: buf, Eof: d.offset == d.source.Size}
-	if res.Eof {
-		m.retire(s, 0)
-	}
-	return res, nil
+	return &pb.DownloadFilesResponse{Chunk: buf, Eof: d.offset == d.source.Size}, nil
 }

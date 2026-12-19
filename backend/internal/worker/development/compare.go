@@ -59,6 +59,14 @@ func selectEntries(entries []gitutil.WorktreeEntry, selectors []string) ([]gitut
 	return out, nil
 }
 
+type expectedWorktreeBranchesKey struct{}
+
+// WithExpectedWorktreeBranches carries the branch identities validated during
+// Worker selection alongside their exact paths for capture and revalidation.
+func WithExpectedWorktreeBranches(ctx context.Context, branches map[string]string) context.Context {
+	return context.WithValue(ctx, expectedWorktreeBranchesKey{}, branches)
+}
+
 func inspect(ctx context.Context, tmp string, in *pb.WorktreeInputs, pin string, strict bool) (*comparison, error) {
 	if in == nil || !filepath.IsAbs(in.Dir) {
 		return nil, errors.New("an absolute repository directory is required")
@@ -91,14 +99,22 @@ func inspect(ctx context.Context, tmp string, in *pb.WorktreeInputs, pin string,
 	if err = g.init(ctx); err != nil {
 		return nil, err
 	}
-	ref := in.Base
+	ref, rev := in.Base, in.Base
 	if ref == "" {
-		ref = "origin/HEAD"
+		ref, rev = "origin/HEAD", "refs/remotes/origin/HEAD"
 	}
-	observed, err := g.git(ctx, nil, "--git-dir="+common, "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+	observed, err := g.git(ctx, nil, "--git-dir="+common, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}")
 	if err != nil {
 		if pin == "" {
-			return nil, fmt.Errorf("cannot resolve %q, specify --base", ref)
+			locals, listErr := g.git(ctx, nil, "--git-dir="+common, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags")
+			if listErr != nil {
+				return nil, listErr
+			}
+			if locals == "" {
+				return nil, fmt.Errorf("cannot resolve %q, specify --base with a commit ID", ref)
+			}
+			choices := strings.ReplaceAll(strings.ToValidUTF8(locals, "�"), "\n", ", ")
+			return nil, fmt.Errorf("cannot resolve %q, specify --base. Local refs: %s", ref, choices)
 		}
 		observed = ""
 	}
@@ -117,13 +133,44 @@ func inspect(ctx context.Context, tmp string, in *pb.WorktreeInputs, pin string,
 		}
 		include[p] = 0
 	}
-	for _, entry := range entries {
-		row, err := checkedCapture(ctx, g, common, entry, pin, include)
+	expectedBranches, _ := ctx.Value(expectedWorktreeBranchesKey{}).(map[string]string)
+	captures := make([]capturedCheckout, len(entries))
+	failures := make([]error, len(entries))
+	for i, entry := range entries {
+		if !utf8.ValidString(entry.Path) || !utf8.ValidString(entry.Branch) {
+			failures[i] = errors.New("worktree path or branch is not UTF-8")
+			continue
+		}
+		if len(expectedBranches) > 0 {
+			if branch, ok := expectedBranches[pathutil.Canonicalize(entry.Path)]; ok && entry.Branch != branch {
+				failures[i] = errors.New("checkout branch changed after selection")
+				continue
+			}
+		}
+		captures[i], failures[i] = g.capture(ctx, entry, common, include)
+	}
+	for i, entry := range entries {
+		var row *pb.CheckoutChanges
+		err := failures[i]
+		if err == nil {
+			current, captureErr := g.capture(ctx, entry, common, include)
+			switch {
+			case captureErr != nil:
+				err = fmt.Errorf("checkout changed during capture: %w", captureErr)
+			case !captures[i].equal(current):
+				err = errors.New("checkout changed during capture")
+			default:
+				row, err = g.checkoutChanges(ctx, entry, pin, captures[i], include)
+			}
+		}
 		if err != nil {
 			if strict || ctx.Err() != nil {
-				return nil, fmt.Errorf("inspect %s: %w", entry.Path, err)
+				return nil, fmt.Errorf("inspect %q: %w", entry.Path, err)
 			}
-			row = &pb.CheckoutChanges{Path: entry.Path, Branch: entry.Branch, Error: err.Error()}
+			row = &pb.CheckoutChanges{
+				Path: strings.ToValidUTF8(entry.Path, "�"), Branch: strings.ToValidUTF8(entry.Branch, "�"),
+				Error: strings.ToValidUTF8(err.Error(), "�"),
+			}
 		}
 		result.Checkouts = append(result.Checkouts, row)
 		tip := row.Head
@@ -141,17 +188,6 @@ func inspect(ctx context.Context, tmp string, in *pb.WorktreeInputs, pin string,
 		}
 	}
 	return cmp, nil
-}
-
-func checkedCapture(ctx context.Context, g gitSpace, common string, e gitutil.WorktreeEntry, pin string, include map[string]int) (*pb.CheckoutChanges, error) {
-	if !utf8.ValidString(e.Path + e.Branch) {
-		return nil, errors.New("invalid worktree path or branch encoding")
-	}
-	info, err := gitutil.QueryWorktreePaths(ctx, e.Path)
-	if err != nil || !pathutil.SamePath(info.TopLevel, e.Path) || !pathutil.SamePath(info.CommonDir, common) {
-		return nil, errors.New("checkout is missing or changed repository")
-	}
-	return g.capture(ctx, e, pin, include)
 }
 
 func (c *comparison) pairs(ctx context.Context) error {
@@ -192,25 +228,12 @@ func (m *Manager) CompareWorktrees(ctx context.Context, _ channel.Caller, r *pb.
 		if err != nil {
 			return nil, err
 		}
-		cmp, err := inspect(ctx, dir, r.Inputs, r.PinnedBase, false)
-		if err == nil && r.CheckMerge {
-			err = cmp.pairs(ctx)
-		}
+		heartbeat := !m.clock.Now().Before(deadline)
+		res, err := compare(ctx, dir, r, budget, heartbeat)
 		if removeErr := os.RemoveAll(dir); err != nil || removeErr != nil {
 			return nil, errors.Join(err, removeErr)
 		}
-		res := cmp.result
-		if proto.Size(res)+64 > int(budget) {
-			return nil, errors.New("comparison exceeds channel capacity, select fewer checkouts")
-		}
-		b, err := proto.Marshal(res)
-		if err != nil {
-			return nil, err
-		}
-		hash := fnv.New64a()
-		_, _ = hash.Write(b)
-		res.Revision = fmt.Sprintf("%x", hash.Sum64())
-		if res.Revision != r.Previous || !m.clock.Now().Before(deadline) {
+		if res.Revision != r.Previous || heartbeat {
 			return res, nil
 		}
 		timer := m.clock.NewTimer(2 * time.Second)
@@ -224,4 +247,48 @@ func (m *Manager) CompareWorktrees(ctx context.Context, _ channel.Caller, r *pb.
 		case <-timer.C:
 		}
 	}
+}
+
+// Revisions describe the captured inputs before the merge. A changed live
+// view returns pending once, then the next call computes its new verdict.
+func compare(ctx context.Context, dir string, r *pb.CompareWorktreesRequest, budget int64, heartbeat bool) (*pb.CompareWorktreesResponse, error) {
+	cmp, err := inspect(ctx, dir, r.Inputs, r.PinnedBase, false)
+	if err != nil {
+		return nil, err
+	}
+	res := cmp.result
+	if int64(proto.Size(res))+64 > budget {
+		return nil, fmt.Errorf("%w: comparison exceeds channel budget, select fewer checkouts", ErrRefused)
+	}
+	b, err := proto.Marshal(res)
+	if err != nil {
+		return nil, err
+	}
+	hash := fnv.New64a()
+	_, _ = hash.Write(b)
+	if r.CheckMerge {
+		policy, err := cmp.readMergePolicy(ctx, r.Inputs.Dir)
+		if err != nil {
+			return nil, err
+		}
+		cmp.mergePolicy = policy
+		_, _ = fmt.Fprintf(hash, "%q %q %q %q %t", cmp.sourceAttributes, policy.options, policy.defaultDriver, policy.externalDrivers, policy.renormalize)
+	}
+	res.Revision = fmt.Sprintf("%x", hash.Sum64())
+	pending := "pending:" + res.Revision
+	if r.CheckMerge {
+		switch {
+		case r.Previous == "" || r.Previous == pending || r.Previous == res.Revision && heartbeat:
+			if err := cmp.pairs(ctx); err != nil {
+				return nil, err
+			}
+		case r.Previous != res.Revision:
+			res.Revision = pending
+			res.Merges = []*pb.MergeCheck{{State: "pending"}}
+		}
+	}
+	if int64(proto.Size(res))+64 > budget {
+		return nil, fmt.Errorf("%w: comparison exceeds channel budget, select fewer checkouts", ErrRefused)
+	}
+	return res, nil
 }

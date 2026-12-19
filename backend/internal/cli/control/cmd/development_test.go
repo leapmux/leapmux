@@ -2,8 +2,10 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/coder/quartz"
@@ -31,17 +33,17 @@ func (d developmentIPC) DispatchWith(ctx context.Context, c channel.Caller, req 
 		_ = w.SendError(int32(codes.InvalidArgument), err.Error())
 		return
 	}
-	res, err := d.manager.ExecuteProcess(ctx, c, &r, 16384)
+	err := d.manager.ExecuteProcess(ctx, c, &r, 16384, func(res *pb.ExecuteProcessResponse) {
+		b, err := proto.Marshal(res)
+		if err != nil {
+			_ = w.SendError(int32(codes.Internal), err.Error())
+			return
+		}
+		_ = w.SendResponse(channelwire.NewPayloadResponse(b))
+	})
 	if err != nil {
 		_ = w.SendError(int32(codes.InvalidArgument), err.Error())
-		return
 	}
-	b, err := proto.Marshal(res)
-	if err != nil {
-		_ = w.SendError(int32(codes.Internal), err.Error())
-		return
-	}
-	_ = w.SendResponse(channelwire.NewPayloadResponse(b))
 }
 func TestDevelopmentCLI(t *testing.T) {
 	for _, args := range [][]string{
@@ -58,20 +60,20 @@ func TestDevelopmentCLI(t *testing.T) {
 	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, developmentIPC{m})
 	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
 	receipt := filepath.Join(t.TempDir(), "status")
-	out := runControlText(t, "wk", "exec", "self", "--status-file", receipt, "--", "sh", "-c", "printf '%s' \"$1\"; printf err >&2; exit 7", "sh", "--json")
+	out := runControlText(t, "wk", "exec", "self", "--status-file", receipt, "--", os.Args[0], "-test.run=^TestWorkerExecChildFixture$", "--", "child-7", "--json")
 	require.Equal(t, 7, out.Code, out.Stderr)
 	require.Equal(t, "--json", out.Stdout)
 	require.Equal(t, "err", out.Stderr)
 	saved, err := os.ReadFile(receipt)
 	require.NoError(t, err)
 	require.Contains(t, string(saved), `"origin":"child"`)
-	out = runControlText(t, "wk", "exec", "self", "--status-file", receipt, "--", "sh", "-c", "touch \"$1\"", "sh", receipt+".marker")
+	out = runControlText(t, "wk", "exec", "self", "--status-file", receipt, "--", os.Args[0], "-test.run=^TestWorkerExecChildFixture$", "--", "mark", receipt+".marker")
 	require.Equal(t, cli.ExitRefused, out.Code)
 	require.NoFileExists(t, receipt+".marker")
 	after, err := os.ReadFile(receipt)
 	require.NoError(t, err)
 	require.Equal(t, saved, after)
-	out = runControlIn(t, "input", "wk", "exec", "self", "--json", "--stdin", "--", "sh", "-c", "cat; exit 7")
+	out = runControlIn(t, "input", "wk", "exec", "self", "--json", "--stdin", "--", os.Args[0], "-test.run=^TestWorkerExecChildFixture$", "--", "copy")
 	require.Equal(t, cli.ExitFailure, out.Code, out.Stderr)
 	events := out.Events(t)
 	require.Len(t, events, 3, out.Stdout)
@@ -143,4 +145,27 @@ func TestDevelopmentCLIFollowOnlyMeaningfulChanges(t *testing.T) {
 	out := runControl(t, "wt", "overlap", "--dir", t.TempDir(), "--follow", "--fail-on", "conflict")
 	require.Equal(t, cli.ExitFailure, out.Code, out.Stderr)
 	require.Len(t, out.Events(t), 2, out.Stdout)
+}
+
+func TestDevelopmentCommandDiscovery(t *testing.T) {
+	t.Parallel()
+	root := NewCommand()
+	for _, pair := range [][]string{{"worker", "exec"}, {"worktree", "verify"}, {"worktree", "status"}, {"worktree", "preview"}} {
+		leaf, _, err := root.Find(pair)
+		require.NoError(t, err)
+		infos := cli.DescribeFiltered(root, cli.DescribeOptions{Prefix: strings.Join(pair, " ")}).Commands
+		require.Len(t, infos, 1)
+		if pair[0] == "worktree" {
+			require.NotEmpty(t, cli.NextOf(leaf))
+			b, err := json.Marshal(infos[0])
+			require.NoError(t, err)
+			require.Contains(t, string(b), `"next":`)
+		}
+		if pair[1] == "verify" || pair[1] == "exec" {
+			require.Contains(t, infos[0].Usage, "[flags] -- <program>")
+			for _, arg := range infos[0].Args {
+				require.NotEqual(t, "flags", arg.Name)
+			}
+		}
+	}
 }

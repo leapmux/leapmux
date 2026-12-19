@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -331,4 +332,22 @@ func TestOpenChannelPreHandoutPolicyCloseAfterPinPublicationPreservesCloseError(
 	assertPolicyCloseError(t, got.err)
 	assert.True(t, pin.wasPublished(), "a published pin must remain after a pre-handout close")
 	assert.Equal(t, pinHubChannelID, hub.closedChannelID(), "the failed open must roll the registration back")
+}
+
+func TestCallRPCKeepsCallerCancellationDistinctFromPeerClose(t *testing.T) {
+	ch, peer, peerWS, _ := pairedRekeyChannel(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := ch.CallRPC(ctx, leapmuxv1connect.WorkerSystemServicePingProcedure, nil)
+		done <- err
+	}()
+	_, _ = readPeerRequest(t, peer, peerWS)
+	cancel()
+	require.NoError(t, channelwire.WriteChannelMessage(t.Context(), peerWS, channelwire.CloseNotification(ch.channelID)))
+	err := testutil.Receive(t, done, "the canceled RPC")
+	require.ErrorIs(t, err, context.Canceled)
+	var closed *TransportClosedError
+	require.False(t, errors.As(err, &closed))
 }

@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/leapmux/leapmux/channelwire"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/util/termsanitize"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -32,9 +35,21 @@ func newWorktreeCommands() []*cobra.Command {
 		f.StringArray("include-untracked", nil, "include one literal new path with --working, repeatable")
 	}
 	complete := func(cmd *cobra.Command, _ cli.ArgSpec, word string) ([]string, cobra.ShellCompDirective) {
-		return completeGitWorktrees(cmd, word)
+		return completeWorktrees(cmd, word, true)
 	}
 	refs := map[string]cobra.CompletionFunc{"base": completeGitBranchFlag}
+	verifyRefs := maps.Clone(refs)
+	verifyRefs["on"] = completeViaWorkerFlag
+	verifyRefs["snapshot"] = func(cmd *cobra.Command, _ []string, word string) ([]string, cobra.ShellCompDirective) {
+		return completeIntegrationIDs(cmd, word, "s_")
+	}
+	records := func(cmd *cobra.Command, _ cli.ArgSpec, word string) ([]string, cobra.ShellCompDirective) {
+		if cmd.Name() == "cancel" {
+			return completeIntegrationIDs(cmd, word, "r_")
+		}
+		return completeIntegrationIDs(cmd, word, "s_", "r_")
+	}
+	statusRefs := map[string]cobra.CompletionFunc{"on": completeViaWorkerFlag}
 	commands := []*cobra.Command{
 		cli.NewLeaf(cli.Leaf{Use: "overlap [selector...]", Short: "Find shared edits or check proposed paths across Git worktrees",
 			Long: "Use branch:<name>, path:<absolute path> or self. Omitting selectors inspects every checkout of one repository. The default base is origin/HEAD. With --follow, Ctrl-C ends observation. After a gap, inspect the reconciled view.",
@@ -50,7 +65,7 @@ func newWorktreeCommands() []*cobra.Command {
 		cli.NewLeaf(cli.Leaf{Use: "preview <selector>...", Mutates: true, Short: "Save an ordered integration snapshot without moving any source branch", Flags: capture, FlagComplete: refs, Complete: complete,
 			Examples: []cli.Example{{Command: "leapmux worktree preview --base main branch:api branch:cli"}},
 			Next:     []string{"leapmux worktree status <snapshot> --files", "leapmux worktree verify --snapshot <snapshot> -- task lint-backend"}, Run: runPreview}),
-		cli.NewLeaf(cli.Leaf{Use: "verify [selector...] -- <program> [arg...]", Mutates: true, Short: "Check a snapshot in a disposable checkout on one or more Workers",
+		cli.NewLeaf(cli.Leaf{Use: "verify [selector...] [flags] -- <program> [arg...]", Mutates: true, Short: "Check a snapshot in a disposable checkout on one or more Workers",
 			Long: "Specify --base and ordered inputs for a source-only run, or --snapshot for a saved candidate. Each --on replaces the default source target. Only run trusted programs. The temporary checkout does not sandbox the command. Ctrl-C detaches the viewer.",
 			Flags: func(f *pflag.FlagSet) {
 				capture(f)
@@ -62,7 +77,7 @@ func newWorktreeCommands() []*cobra.Command {
 				f.Bool("detach", false, "return the run ID after submission")
 				f.Bool("dry-run", false, "check target access and show what would transfer without running the command")
 				f.Duration("timeout", 0, "execution time per Worker (default and maximum 24h)")
-			}, FlagComplete: refs, Complete: complete, Examples: []cli.Example{{Command: "leapmux worktree verify --base main branch:api branch:cli -- task lint-backend"}}, Run: runVerify}),
+			}, Next: []string{"leapmux worktree status <run> --worker <source> --follow", "leapmux worktree cancel <run> --worker <source>"}, FlagComplete: verifyRefs, Complete: complete, Examples: []cli.Example{{Command: "leapmux worktree verify --base main branch:api branch:cli -- task lint-backend"}}, Run: runVerify}),
 		cli.NewLeaf(cli.Leaf{Use: "status <id>", Short: "Inspect a snapshot or verification run", QuietUnsupported: true, Flags: func(f *pflag.FlagSet) {
 			addWorkerFlag(f)
 			f.Bool("files", false, "show the full snapshot manifest")
@@ -70,14 +85,14 @@ func newWorktreeCommands() []*cobra.Command {
 			f.String("on", "", "show output for this execution Worker")
 			f.BoolP("follow", "f", false, "wait for completion and return the run verdict")
 			f.Duration("timeout", 0, "limit the wait without cancelling execution")
-		}, Run: runIntegrationStatus}),
+		}, Next: []string{"leapmux worktree status <run> --worker <source> --logs", "leapmux worktree cancel <run> --worker <source>"}, FlagComplete: statusRefs, Complete: records, Run: runIntegrationStatus}),
 	}
 	for _, name := range []string{"cancel", "forget"} {
 		short := "Stop a verification run on all its Workers"
 		if name == "forget" {
 			short = "Remove an inactive snapshot or run and its retained data"
 		}
-		commands = append(commands, cli.NewLeaf(cli.Leaf{Use: name + " <id>", Short: short, Flags: addWorkerFlag, Destructive: true, Mutates: true, QuietUnsupported: true, Run: runIntegrationStatus}))
+		commands = append(commands, cli.NewLeaf(cli.Leaf{Use: name + " <id>", Short: short, Flags: addWorkerFlag, Destructive: true, Mutates: true, QuietUnsupported: true, Complete: records, Run: runIntegrationStatus}))
 	}
 	return commands
 }
@@ -89,38 +104,58 @@ type overlapReport struct {
 	Observed   string                `json:"observed_base"`
 	Coverage   string                `json:"coverage"`
 	Inspected  int                   `json:"inspected"`
+	Skipped    int                   `json:"skipped"`
 	Paths      map[string][]string   `json:"paths"`
 	Checkouts  []*pb.CheckoutChanges `json:"checkouts"`
 	Merges     []*pb.MergeCheck      `json:"merges,omitempty"`
 	Cleared    []string              `json:"cleared,omitempty"`
 	Reconciled bool                  `json:"reconciled,omitempty"`
+	wide       bool
+	proposed   bool
+	restart    string
 }
 
 func (o overlapReport) RenderText(w io.Writer) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s · %s@%s · %d inspected · %s coverage\n", cli.ShortID(o.Worker), o.BaseRef, cli.ShortID(o.Base), o.Inspected, o.Coverage)
+	displayID := cli.ShortID
+	if o.wide {
+		displayID = func(id string) string { return id }
+	}
+	fmt.Fprintf(&b, "%s · %s@%s · %d inspected · %d skipped · %s coverage\n", displayID(o.Worker), o.BaseRef, displayID(o.Base), o.Inspected, o.Skipped, o.Coverage)
 	if o.Base != o.Observed {
-		fmt.Fprintf(&b, "Base moved or disappeared. Restart to use its latest value. Current commit %q\n", o.Observed)
+		if o.Observed == "" {
+			fmt.Fprintf(&b, "Base %q disappeared.\n", o.BaseRef)
+		} else {
+			fmt.Fprintf(&b, "Base moved to %s.\n", displayID(o.Observed))
+		}
+		fmt.Fprintf(&b, "Restart with %s\n", o.restart)
 	}
 	for _, r := range o.Checkouts {
 		if r.Error != "" {
 			fmt.Fprintf(&b, "Unknown  %s  %s\n", r.Path, r.Error)
 		}
-		if len(r.Untracked) > 0 && len(o.Merges) > 0 {
-			fmt.Fprintf(&b, "Excluded from merges  %s  %d untracked\n", r.Path, len(r.Untracked))
+		if r.ExcludedUntracked > 0 && len(o.Merges) > 0 {
+			fmt.Fprintf(&b, "Excluded from merges  %s  %d untracked\n", r.Path, r.ExcludedUntracked)
 		}
 	}
 	if len(o.Paths) == 0 {
 		b.WriteString("No matching changes found.\n")
 	}
-	for _, p := range slices.Sorted(maps.Keys(o.Paths)) {
-		fmt.Fprintf(&b, "%s  %s\n", p, strings.Join(o.Paths[p], " · "))
+	paths := o.Paths
+	if !o.wide {
+		paths = overlapPaths(o.Checkouts, o.proposed, cli.ShortID)
+	}
+	for _, p := range slices.Sorted(maps.Keys(paths)) {
+		fmt.Fprintf(&b, "%s  %s\n", p, strings.Join(paths[p], " · "))
 	}
 	for _, p := range o.Cleared {
 		fmt.Fprintf(&b, "Cleared  %s\n", p)
 	}
 	for _, r := range o.Merges {
-		fmt.Fprintf(&b, "%s  %s  %s\n", r.State, strings.Join(r.Sources, " + "), strings.Join(r.Paths, ", "))
+		fmt.Fprintln(&b, strings.Join(slices.DeleteFunc([]string{r.State, strings.Join(r.Sources, " + "), strings.Join(r.Paths, ", ")}, func(s string) bool { return s == "" }), "  "))
+		if r.Detail != "" {
+			fmt.Fprintln(&b, r.Detail)
+		}
 	}
 	if len(o.Merges) == 0 {
 		b.WriteString("Merge not checked.\n")
@@ -130,13 +165,34 @@ func (o overlapReport) RenderText(w io.Writer) error {
 }
 
 func overlapOf(worker string, res *pb.CompareWorktreesResponse, proposed bool) overlapReport {
-	o := overlapReport{Worker: worker, Base: res.Base, BaseRef: res.BaseRef, Observed: res.ObservedBase, Paths: map[string][]string{}, Coverage: "complete", Checkouts: res.Checkouts, Merges: res.Merges}
-	for _, r := range res.Checkouts {
+	o := overlapReport{
+		Worker: worker, Base: res.Base, BaseRef: res.BaseRef, Observed: res.ObservedBase,
+		Coverage: "complete", Checkouts: res.Checkouts, Merges: res.Merges, proposed: proposed,
+	}
+	for _, row := range res.Checkouts {
+		if row.Error == "" {
+			o.Inspected++
+		} else {
+			o.Skipped++
+		}
+	}
+	if o.Skipped > 0 {
+		o.Coverage = "partial"
+	}
+	o.Paths = overlapPaths(o.Checkouts, proposed, func(id string) string { return id })
+	return o
+}
+
+func overlapPaths(checkouts []*pb.CheckoutChanges, proposed bool, displayID func(string) string) map[string][]string {
+	paths := map[string][]string{}
+	branchCounts := make(map[string]int, len(checkouts))
+	for _, r := range checkouts {
+		branchCounts[r.Branch]++
+	}
+	for _, r := range checkouts {
 		if r.Error != "" {
-			o.Coverage = "partial"
 			continue
 		}
-		o.Inspected++
 		states := map[string][]string{}
 		for _, part := range []struct {
 			label string
@@ -149,19 +205,22 @@ func overlapOf(worker string, res *pb.CompareWorktreesResponse, proposed bool) o
 		name := r.Branch
 		if name == "" {
 			name = r.Path
+		} else if branchCounts[r.Branch] > 1 {
+			name += " " + r.Path
 		}
 		for _, id := range r.Agents {
-			name += " " + cli.ShortID(id)
+			name += " " + displayID(id)
 		}
 		for path, changes := range states {
-			o.Paths[path] = append(o.Paths[path], name+" ("+strings.Join(changes, ", ")+")")
+			paths[path] = append(paths[path], name+" ("+strings.Join(changes, ", ")+")")
 		}
 	}
 	if !proposed {
-		maps.DeleteFunc(o.Paths, func(_ string, v []string) bool { return len(v) < 2 })
+		maps.DeleteFunc(paths, func(_ string, v []string) bool { return len(v) < 2 })
 	}
-	return o
+	return paths
 }
+
 func (o overlapReport) exit(fail string) int {
 	if o.Coverage != "complete" {
 		return cli.ExitUnavailable
@@ -175,8 +234,16 @@ func (o overlapReport) exit(fail string) int {
 				return cli.ExitFailure
 			}
 		}
+		for _, v := range o.Merges {
+			if v.State == "pending" {
+				return 0
+			}
+			if v.State == "unknown" {
+				return cli.ExitRefused
+			}
+		}
 		for _, r := range o.Checkouts {
-			if len(r.Untracked) > 0 {
+			if r.ExcludedUntracked > 0 || len(r.Untracked) > 0 {
 				return cli.ExitRefused
 			}
 		}
@@ -189,7 +256,7 @@ func (o overlapReport) exit(fail string) int {
 func (o overlapReport) sameFindings(prev overlapReport) bool {
 	if o.Worker != prev.Worker || o.Base != prev.Base || o.Observed != prev.Observed || o.Coverage != prev.Coverage ||
 		!maps.EqualFunc(o.Paths, prev.Paths, slices.Equal[[]string]) || !slices.EqualFunc(o.Merges, prev.Merges, func(a, b *pb.MergeCheck) bool {
-		return a.State == b.State && slices.Equal(a.Sources, b.Sources) && slices.Equal(a.Paths, b.Paths)
+		return a.State == b.State && a.Detail == b.Detail && slices.Equal(a.Sources, b.Sources) && slices.Equal(a.Paths, b.Paths)
 	}) {
 		return false
 	}
@@ -199,6 +266,47 @@ func (o overlapReport) sameFindings(prev overlapReport) bool {
 		right.Tree = ""
 		return proto.Equal(left, right)
 	})
+}
+
+func selectionFailure(err error) error {
+	var refusal *channelwire.RPCError
+	if errors.As(err, &refusal) && refusal.Reason == pb.RpcErrorReason_RPC_ERROR_REASON_AMBIGUOUS_WORKTREE {
+		return cli.Newf(cli.CodeAmbiguousTarget, "%s", refusal.Message)
+	}
+	return err
+}
+
+func overlapRestartCommand(inv *cli.Invocation, worker, dir, base string) string {
+	if base == "" {
+		base = "<ref>"
+	}
+	args := []string{"worktree", "overlap", "--base", base, "--dir", dir}
+	for _, flag := range []string{"hub", viaWorkerFlag, "fail-on"} {
+		if value := stringFlag(inv, flag); value != "" {
+			args = append(args, "--"+flag, value)
+		}
+	}
+	switch {
+	case stringFlag(inv, "ssh") != "":
+		args = append(args, "--ssh", stringFlag(inv, "ssh"))
+	case strings.HasPrefix(stringFlag(inv, "worker"), "ssh:"):
+		args = append(args, "--worker", stringFlag(inv, "worker"))
+	default:
+		args = append(args, "--worker", "id:"+worker)
+	}
+	for _, flag := range []string{"check-merge", "follow", "wide"} {
+		if boolFlag(inv, flag) {
+			args = append(args, "--"+flag)
+		}
+	}
+	for _, path := range inv.StringArray("path") {
+		args = append(args, "--path", path)
+	}
+	if len(inv.Args) != 0 {
+		args = append(args, "--")
+		args = append(args, inv.Args...)
+	}
+	return shellquote.ForOS(runtime.GOOS).Command("leapmux", args...)
 }
 
 func runOverlap(inv *cli.Invocation) (any, error) {
@@ -231,7 +339,7 @@ func runOverlap(inv *cli.Invocation) (any, error) {
 				return nil, nil
 			}
 			if !follow || !cli.FromError(err).Retryable() {
-				return nil, err
+				return nil, selectionFailure(err)
 			}
 			if !gap {
 				if err = inv.Printer.Record(map[string]string{"kind": "stream.unavailable", "worker": worker}); err != nil {
@@ -253,6 +361,10 @@ func runOverlap(inv *cli.Invocation) (any, error) {
 		req.PinnedBase = res.Base
 		req.Previous = res.Revision
 		report := overlapOf(worker, &res, len(req.Paths) > 0)
+		report.wide = inv.Printer.Wide
+		if report.Base != report.Observed {
+			report.restart = overlapRestartCommand(inv, worker, dir, report.Observed)
+		}
 		if !gap && report.sameFindings(previous) {
 			continue
 		}

@@ -58,8 +58,9 @@ type hubChannelHarness struct {
 	keys       *leapmuxv1.WorkerPublicKeys
 	dispatcher *channel.Dispatcher
 	// ctx ends with the test, and it ends every relay goroutine.
-	ctx   context.Context
-	opens atomic.Int32
+	ctx              context.Context
+	opens            atomic.Int32
+	relayFromWorkerA atomic.Bool
 
 	mu sync.Mutex
 	// relays maps a channel id to the socket that carries its frames. The hub
@@ -119,7 +120,7 @@ func sharedHarnessCompositeKeypair(t *testing.T) (*noiseutil.CompositeKeypair, *
 	return sharedHarnessKey, sharedHarnessKeys
 }
 
-func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatcher, localSocket bool) *hubChannelHarness {
+func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatcher, localSocket bool, discovered ...func(http.Handler) string) *hubChannelHarness {
 	t.Helper()
 	clearRemoteEnv(t)
 	t.Setenv("LEAPMUX_CONTROL_SOCK", "")
@@ -144,6 +145,10 @@ func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp contro
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 	mux.HandleFunc(contracts.WSRouteChannel, h.relayFrames)
+	if len(discovered) > 0 {
+		h.url = discovered[0](mux)
+		return h
+	}
 	if localSocket {
 		h.url = hubtransporttest.NewSocketServer(t, "local-hub-ch", mux)
 	} else {
@@ -160,6 +165,9 @@ func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp contro
 // the test's dispatcher. channel.Dispatcher matches a method exactly and has no
 // catch-all, so a new procedure under test goes here.
 var harnessWorkerProcedures = []string{
+	leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure,
+	leapmuxv1connect.WorkerDevelopmentServiceCompareWorktreesProcedure,
+	leapmuxv1connect.WorkerDevelopmentServiceUploadFilesProcedure,
 	leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure,
 	leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
 	leapmuxv1connect.WorkerAgentInputServiceDeleteQueuedAgentInputProcedure,
@@ -247,6 +255,14 @@ func (h *hubChannelHarness) sendToClient(msg *leapmuxv1.ConnectRequest) error {
 		return fmt.Errorf("no relay socket for channel %q", frame.GetChannelId())
 	}
 	return channelwire.WriteChannelMessage(h.ctx, ws, frame)
+}
+
+// notifyLatestChannelClosed sends the same notification the Hub sends when a Worker disconnects.
+func (h *hubChannelHarness) notifyLatestChannelClosed() error {
+	channelID := "channel-" + strconv.Itoa(h.channelOpens())
+	return h.sendToClient(&leapmuxv1.ConnectRequest{
+		Payload: &leapmuxv1.ConnectRequest_ChannelMessageResp{ChannelMessageResp: channelwire.CloseNotification(channelID)},
+	})
 }
 
 func (h *hubChannelHarness) trySendToClient(msg *leapmuxv1.ConnectRequest) bool {
@@ -342,11 +358,16 @@ func (h *hubChannelHarness) GetWorkerHandshakeParams(context.Context, *leapmuxv1
 func (h *hubChannelHarness) OpenChannel(_ context.Context, req *leapmuxv1.OpenChannelRequest) (*leapmuxv1.OpenChannelResponse, error) {
 	channelID := "channel-" + strconv.Itoa(int(h.opens.Add(1)))
 	manager := h.managerForWorker(req.GetWorkerId())
+	var relayWorkerID string
+	if h.relayFromWorkerA.Load() {
+		relayWorkerID = "worker-A"
+	}
 	opened := manager.HandleOpen(&leapmuxv1.ChannelOpenRequest{
 		ChannelId:        channelID,
 		UserId:           hubChannelUser,
 		HandshakePayload: req.GetHandshakePayload(),
 		MaxMessageSize:   uint64(contracts.MaxMessageSize),
+		RelayWorkerId:    relayWorkerID,
 		GrantedScopes:    []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_ALL},
 	})
 	if reason := opened.GetError(); reason != "" {

@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
@@ -287,6 +289,10 @@ func (c *Client) CallInner(ctx context.Context, targetWorkerID string, userID us
 	}
 	resp, err := ch.CallRequest(ctx, req)
 	if err != nil {
+		var closed *tunnel.TransportClosedError
+		if errors.As(err, &closed) {
+			return nil, connect.NewError(connect.CodeUnavailable, err.Error()).WithCause(err)
+		}
 		return nil, err
 	}
 	return resp.GetPayload(), nil

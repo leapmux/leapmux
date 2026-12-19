@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -13,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/logging"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 )
 
@@ -401,13 +401,13 @@ func (ch *Channel) broadcastRekeyResolution(claim rekeyResolution, outcome rekey
 		return
 	}
 	if outcome.err != nil {
-		slog.Warn("in-band rekey failed", "channel_id", ch.channelID, "reason", outcome.err)
+		logging.FromContext(ch.ctx).Warn("in-band rekey failed", "channel_id", ch.channelID, "reason", outcome.err)
 	}
 	for _, w := range claim.waiters {
 		select {
 		case w <- outcome:
 		default:
-			slog.Warn("tunnel channel dropped rekey outcome (waiter gone)",
+			logging.FromContext(ch.ctx).Warn("tunnel channel dropped rekey outcome (waiter gone)",
 				"channel_id", ch.channelID, "accepted", outcome.accepted)
 		}
 	}
@@ -522,7 +522,7 @@ func (ch *Channel) handleRekeyAck(correlationID uint64, ack *leapmuxv1.RekeyAck)
 	// never linger past the Ack they were generated for.
 	defer rm.zero()
 	if !inFlight {
-		slog.Warn("tunnel channel ignored rekey ack that does not match the in-flight request",
+		logging.FromContext(ch.ctx).Warn("tunnel channel ignored rekey ack that does not match the in-flight request",
 			"channel_id", ch.channelID, "ack_correlation_id", correlationID, "in_flight_correlation_id", staleFor)
 		return
 	}
@@ -546,7 +546,7 @@ func (ch *Channel) handleRekeyAck(correlationID uint64, ack *leapmuxv1.RekeyAck)
 	rm.pq = nil
 	pqSecret, err := offer.Accept(ack.GetMlkemEphemeralCt())
 	if err != nil {
-		slog.Error("rekey ack ML-KEM acceptance failed; closing channel",
+		logging.FromContext(ch.ctx).Error("rekey ack ML-KEM acceptance failed; closing channel",
 			"channel_id", ch.channelID, "error", err)
 		ch.cancelAndResolveRekeyTerminal(attempt, err)
 		return
@@ -558,7 +558,7 @@ func (ch *Channel) handleRekeyAck(correlationID uint64, ack *leapmuxv1.RekeyAck)
 		PQSharedSecret:     pqSecret,
 	})
 	if err != nil {
-		slog.Error("rekey ack DH derivation failed; closing channel",
+		logging.FromContext(ch.ctx).Error("rekey ack DH derivation failed; closing channel",
 			"channel_id", ch.channelID, "error", err)
 		ch.cancelAndResolveRekeyTerminal(attempt, err)
 		return
@@ -602,7 +602,7 @@ func (ch *Channel) handleRekeyReject(correlationID uint64, retryAfter time.Durat
 		// Correlation-checked for the same reason as the Ack: a stale Reject
 		// would arm a backoff (and drain waiters) against a rekey that is still
 		// legitimately in flight.
-		slog.Warn("tunnel channel ignored rekey reject that does not match the in-flight request",
+		logging.FromContext(ch.ctx).Warn("tunnel channel ignored rekey reject that does not match the in-flight request",
 			"channel_id", ch.channelID, "reject_correlation_id", correlationID, "in_flight_correlation_id", staleFor)
 		return
 	}

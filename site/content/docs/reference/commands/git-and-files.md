@@ -409,7 +409,7 @@ Specify `--base` and ordered inputs for a source-only run, or `--snapshot` for a
 _Mutates state._
 
 ```text
-leapmux worktree verify [selector...] -- <program> [arg...] [flags]
+leapmux worktree verify [selector...] [flags] -- <program> [arg...]
 ```
 
 | Flag | Description |

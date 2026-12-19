@@ -5,13 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/leapmux/leapmux/channelwire"
+	"github.com/leapmux/leapmux/generated/contracts"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/util/termsanitize"
 	"google.golang.org/protobuf/proto"
 )
@@ -21,6 +26,8 @@ type snapshotReport struct {
 	Worker    string              `json:"worker"`
 	Freshness string              `json:"freshness,omitempty"`
 	Files     []*pb.CandidateFile `json:"files,omitempty"`
+	wide      bool
+	route     agentLaunchReceipt
 }
 
 func (r snapshotReport) QuietLines() []string {
@@ -31,37 +38,80 @@ func (r snapshotReport) QuietLines() []string {
 }
 func (r snapshotReport) RenderText(w io.Writer) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s  %s  %s@%s  %s\n", r.Id, r.Worker, r.Inputs.Base, cli.ShortID(r.Base), r.Freshness)
+	inputs := r.GetInputs()
+	fmt.Fprintf(&b, "%s · %s@%s · %s · %s\n", verificationDisplayID(r.Worker, r.wide), inputs.GetBase(), verificationDisplayID(r.Base, r.wide), captureMode(inputs), r.Freshness)
+	if r.Id != "" {
+		fmt.Fprintf(&b, "Snapshot %s\n", verificationDisplayID(r.Id, r.wide))
+	}
 	for i, row := range r.Checkouts {
 		state := "not checked"
 		if i < len(r.Steps) {
 			v := r.Steps[i]
-			state = v.State + " " + strings.Join(v.Paths, ", ") + " " + v.Detail
+			state = strings.TrimSpace(v.State + " " + strings.Join(v.Paths, ", ") + " " + v.Detail)
 		}
-		fmt.Fprintf(&b, "%d  %s  %s  %s\n", i+1, row.Path, cli.ShortID(row.Head), state)
+		fmt.Fprintf(&b, "%d/%d  %s  %s  %s\n", i+1, len(r.Checkouts), row.Path, verificationDisplayID(row.Head, r.wide), state)
 		for _, file := range row.Untracked {
 			label := "excluded"
-			if slices.Contains(r.Inputs.IncludeUntracked, file) {
+			if slices.Contains(inputs.GetIncludeUntracked(), file) {
 				label = "included"
 			}
 			fmt.Fprintf(&b, "   %s  %s\n", label, file)
 		}
-		if r.Inputs.Committed && len(row.Staged)+len(row.Unstaged) > 0 {
+		if inputs.GetCommitted() && len(row.Staged)+len(row.Unstaged) > 0 {
 			b.WriteString("   Local edits excluded.\n")
+		}
+		if inputs.GetWorking() && len(row.Staged) != 0 && len(row.Unstaged) != 0 {
+			staged := make(map[string]bool, len(row.Staged))
+			for _, file := range row.Staged {
+				staged[file] = true
+			}
+			for _, file := range row.Unstaged {
+				if staged[file] {
+					fmt.Fprintf(&b, "   Unstaged edits supersede staged content in %s\n", file)
+				}
+			}
 		}
 	}
 	if r.Refusal != "" {
-		b.WriteString(r.Refusal + "\n")
+		fmt.Fprintln(&b, r.Refusal)
 	}
 	if r.Id != "" {
-		fmt.Fprintf(&b, "Candidate %s · %d bytes · expires %s\n", r.Candidate, r.Size, time.Unix(r.Expires, 0).UTC().Format(time.RFC3339))
+		fmt.Fprintf(&b, "Candidate %s · %d bytes · tests not run · expires %s\n", verificationDisplayID(r.Candidate, r.wide), r.Size, time.Unix(r.Expires, 0).UTC().Format(time.RFC3339))
 		for _, file := range r.Files {
 			fmt.Fprintf(&b, "%d  %s  %s\n", file.Size, file.Reason, file.Path)
 		}
-		fmt.Fprintf(&b, "Next  leapmux worktree verify --worker id:%s --snapshot %s -- <program> [args...]\n", r.Worker, r.Id)
+		fmt.Fprintf(&b, "Next  %s -- <program> [args...]\n", r.route.routeCommand(verificationCommand("verify", r.Worker, "--snapshot", r.Id)))
+	} else {
+		b.WriteString("No candidate created. No checkouts changed.\n")
+		if slices.ContainsFunc(r.Steps, func(step *pb.MergeCheck) bool { return step.GetState() == "conflict" }) {
+			args := []string{"--base", inputs.GetBase(), "--dir", inputs.GetDir(), "--check-merge", "--"}
+			fmt.Fprintf(&b, "Inspect the tracked overlap  %s\n", r.route.routeCommand(verificationCommand("overlap", r.Worker, append(args, inputs.GetSelectors()...)...)))
+		}
 	}
 	_, err := io.WriteString(w, termsanitize.Text(b.String()))
 	return err
+}
+
+func captureMode(inputs *pb.WorktreeInputs) string {
+	switch {
+	case inputs.GetWorking():
+		return "working copies"
+	case inputs.GetCommitted():
+		return "committed tips"
+	default:
+		return "clean checkouts"
+	}
+}
+
+func verificationDisplayID(value string, wide bool) string {
+	if wide {
+		return value
+	}
+	return cli.ShortID(value)
+}
+
+func verificationCommand(verb, source string, args ...string) string {
+	return shellquote.ForOS(runtime.GOOS).Command("leapmux", append([]string{"worktree", verb, "--worker", "id:" + source}, args...)...)
 }
 
 type integrations struct {
@@ -85,19 +135,31 @@ func integrationSession(inv *cli.Invocation) (integrations, error) {
 	}
 	return integrations{s, source}, nil
 }
-func (i integrations) call(worker, method string, in, out proto.Message) error {
-	ctx, cancel := context.WithTimeout(i.s.ctx, 5*time.Minute)
+func (i integrations) call(ctx context.Context, worker, method string, in, out proto.Message) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
-	return callInnerRPC(ctx, i.s.c, worker, method, in, out, untimedIPCLane)
+	return integrationFailure(callInnerRPC(ctx, i.s.c, worker, method, in, out, untimedIPCLane))
 }
+func integrationFailure(err error) error {
+	var refusal *channelwire.RPCError
+	if errors.As(err, &refusal) && refusal.Reason == pb.RpcErrorReason_RPC_ERROR_REASON_INTEGRATION_REFUSED {
+		return cli.FromError(err).WithExitCode(cli.ExitRefused)
+	}
+	return err
+}
+
+func (i integrations) command(verb string, args ...string) string {
+	return newAgentLaunchReceipt(i.s).routeCommand(verificationCommand(verb, i.source, args...))
+}
+
 func (i integrations) inspect(req *pb.InspectIntegrationRequest) (*pb.InspectIntegrationResponse, error) {
 	res := &pb.InspectIntegrationResponse{}
-	err := i.call(i.source, rpc.WorkerDevelopmentServiceInspectIntegrationProcedure, req, res)
+	err := i.call(i.s.ctx, i.source, rpc.WorkerDevelopmentServiceInspectIntegrationProcedure, req, res)
 	return res, err
 }
-func (i integrations) action(worker string, req *pb.VerifyIntegrationRequest) (*pb.VerifyIntegrationResponse, error) {
+func (i integrations) action(ctx context.Context, worker string, req *pb.VerifyIntegrationRequest) (*pb.VerifyIntegrationResponse, error) {
 	res := &pb.VerifyIntegrationResponse{}
-	err := i.call(worker, rpc.WorkerDevelopmentServiceVerifyIntegrationProcedure, req, res)
+	err := i.call(ctx, worker, rpc.WorkerDevelopmentServiceVerifyIntegrationProcedure, req, res)
 	return res, err
 }
 
@@ -115,17 +177,12 @@ func captureInputs(inv *cli.Invocation, selectors []string) (*pb.WorktreeInputs,
 	return in, nil
 }
 func (i integrations) preview(in *pb.WorktreeInputs) (snapshotReport, error) {
-	dir, err := i.s.resolveGitDir(i.source)
-	if err != nil {
-		return snapshotReport{}, err
-	}
-	in.Dir = dir
 	res := &pb.PreviewIntegrationResponse{}
-	err = i.call(i.source, rpc.WorkerDevelopmentServicePreviewIntegrationProcedure, &pb.PreviewIntegrationRequest{Inputs: in}, res)
+	err := i.call(i.s.ctx, i.source, rpc.WorkerDevelopmentServicePreviewIntegrationProcedure, &pb.PreviewIntegrationRequest{Inputs: in}, res)
 	if err != nil {
-		return snapshotReport{}, err
+		return snapshotReport{}, selectionFailure(err)
 	}
-	report := snapshotReport{PreviewIntegrationResponse: res, Worker: i.source, Freshness: "current"}
+	report := snapshotReport{PreviewIntegrationResponse: res, Worker: i.source, Freshness: "current", wide: i.s.inv.Printer.Wide, route: newAgentLaunchReceipt(i.s)}
 	if res.Id == "" {
 		code := cli.ExitFailure
 		if res.Refusal != "" {
@@ -151,47 +208,127 @@ func runPreview(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer i.s.Close()
+	in.Dir, err = i.s.resolveGitDir(i.source)
+	if err != nil {
+		return nil, err
+	}
 	return i.preview(in)
 }
 
 type verificationReport struct {
-	ID        string                      `json:"run_id,omitempty"`
-	Snapshot  string                      `json:"snapshot_id"`
-	Candidate string                      `json:"candidate"`
-	Source    string                      `json:"source"`
-	Targets   []string                    `json:"targets"`
-	Results   map[string]*pb.TargetResult `json:"results,omitempty"`
-	Logs      map[string]string           `json:"logs,omitempty"`
-	Coverage  string                      `json:"coverage"`
-	Freshness string                      `json:"freshness"`
-	Outcome   string                      `json:"outcome"`
-	Size      int64                       `json:"size"`
+	RequestID         string                      `json:"request_id,omitempty"`
+	ID                string                      `json:"run_id,omitempty"`
+	Snapshot          string                      `json:"snapshot_id"`
+	Candidate         string                      `json:"candidate"`
+	Source            string                      `json:"source"`
+	Targets           []string                    `json:"targets"`
+	Results           map[string]*pb.TargetResult `json:"results,omitempty"`
+	Logs              map[string]string           `json:"logs,omitempty"`
+	LogAvailability   map[string]string           `json:"log_availability,omitempty"`
+	LogErrors         map[string]string           `json:"log_errors,omitempty"`
+	Cancellation      map[string]string           `json:"cancellation,omitempty"`
+	Coverage          string                      `json:"coverage"`
+	Freshness         string                      `json:"freshness"`
+	Outcome           string                      `json:"outcome"`
+	Size              int64                       `json:"size"`
+	ManifestCommand   string                      `json:"manifest_command,omitempty"`
+	InputMode         string                      `json:"input_mode,omitempty"`
+	IncludedUntracked []string                    `json:"included_untracked,omitempty"`
+	wide              bool
+	route             agentLaunchReceipt
+	logTarget         string
 }
 
 func (v verificationReport) QuietLines() []string { return []string{v.ID} }
 func (v verificationReport) RenderText(w io.Writer) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s  %s · %s · %s · %s · %s\n", v.ID, v.Outcome, v.Snapshot, v.Candidate, v.Coverage, v.Freshness)
-	fmt.Fprintf(&b, "Source %s · candidate %d bytes\n", v.Source, v.Size)
+	display := func(id string) string { return verificationDisplayID(id, v.wide) }
+	if v.ID != "" {
+		fmt.Fprintf(&b, "Run %s · ", display(v.ID))
+	}
+	fmt.Fprintf(&b, "%s · %s coverage · sources %s\n", v.Outcome, v.Coverage, v.Freshness)
+	fmt.Fprintf(&b, "Snapshot %s · candidate %s · %d bytes\n", display(v.Snapshot), display(v.Candidate), v.Size)
+	fmt.Fprintf(&b, "Source %s\n", display(v.Source))
+	if v.ManifestCommand != "" {
+		fmt.Fprintf(&b, "Captured %s\n", v.InputMode)
+		for _, path := range v.IncludedUntracked {
+			fmt.Fprintf(&b, "Included untracked  %s\n", path)
+		}
+		fmt.Fprintf(&b, "Manifest  %s\n", v.ManifestCommand)
+	}
 	for _, target := range v.Targets {
 		row := v.Results[target]
-		fmt.Fprintf(&b, "%s  %s  %s", target, row.GetPlatform(), row.GetState())
+		fmt.Fprintf(&b, "%s  %s  %s", display(target), row.GetPlatform(), row.GetState())
 		if row != nil && row.ExitCode != nil {
 			fmt.Fprintf(&b, "  exit %d", row.GetExitCode())
 		}
-		fmt.Fprintf(&b, "  cleanup %s  %s\n", row.GetCleanup(), row.GetDetail())
+		if row.GetCleanup() != "" {
+			fmt.Fprintf(&b, "  cleanup %s", row.GetCleanup())
+		}
+		if cancellation := v.Cancellation[target]; cancellation != "" {
+			fmt.Fprintf(&b, "  cancel %s", strings.ReplaceAll(cancellation, "_", " "))
+		}
+		if row.GetDetail() != "" {
+			fmt.Fprintf(&b, "  %s", row.GetDetail())
+		}
+		b.WriteByte('\n')
+		if row.GetDirectory() != "" {
+			fmt.Fprintf(&b, "  Directory  %s\n", row.GetDirectory())
+		}
 		if output := v.Logs[target]; output != "" {
-			b.WriteString(output + "\n")
+			fmt.Fprintf(&b, "  Logs for %s\n%s\n", display(target), output)
+		}
+		if availability := v.LogAvailability[target]; availability != "" && availability != "available" {
+			fmt.Fprintf(&b, "  Logs %s", availability)
+			if detail := v.LogErrors[target]; detail != "" {
+				fmt.Fprintf(&b, " · %s", detail)
+			}
+			b.WriteByte('\n')
 		}
 	}
 	if v.ID != "" {
-		fmt.Fprintf(&b, "Resume  leapmux worktree status %s --worker id:%s --follow\n", v.ID, v.Source)
+		target := v.logTarget
+		if target == "" {
+			for _, worker := range v.Targets {
+				if v.Results[worker].GetState() == "failed" {
+					target = worker
+					break
+				}
+			}
+		}
+		if target != "" && v.Results[target].GetState() == "failed" {
+			fmt.Fprintf(&b, "Logs  %s\n", v.route.routeCommand(verificationCommand("status", v.Source, v.ID, "--on", "id:"+target, "--logs")))
+		}
+		if target == "" || v.Results[target].GetState() != "failed" || v.Coverage == "partial" {
+			fmt.Fprintf(&b, "Resume  %s\n", v.route.routeCommand(verificationCommand("status", v.Source, v.ID, "--follow")))
+		}
 	}
 	_, err := io.WriteString(w, termsanitize.Text(b.String()))
 	return err
 }
 
-func runVerify(inv *cli.Invocation) (any, error) {
+func (i integrations) verificationReport(run *pb.VerificationRun) verificationReport {
+	return verificationReport{
+		ID: run.Id, Snapshot: run.SnapshotId, Candidate: run.Candidate, Source: i.source, Size: run.Size,
+		Targets: run.Targets, Results: map[string]*pb.TargetResult{}, Coverage: "complete", Freshness: "unknown",
+		wide: i.s.inv.Printer.Wide, route: newAgentLaunchReceipt(i.s),
+	}
+}
+
+// verificationNotice sends progress to stderr and keeps the result on stdout.
+func (i integrations) verificationNotice(data any, render func() error) error {
+	printer := *i.s.inv.Printer
+	if printer.Err == nil || printer.Format == cli.FormatQuiet {
+		return nil
+	}
+	if printer.Format == cli.FormatJSON || printer.Format == cli.FormatNDJSON {
+		printer.Out, printer.Fields = printer.Err, nil
+		return printer.Record(data)
+	}
+	return render()
+}
+
+func runVerify(inv *cli.Invocation) (_ any, returnedErr error) {
 	selectors, argv, err := splitCommand(inv)
 	if err != nil {
 		return nil, err
@@ -211,7 +348,7 @@ func runVerify(inv *cli.Invocation) (any, error) {
 			return nil, err
 		}
 	}
-	id, _, err := ensureRequestID(inv)
+	id, explicit, err := ensureRequestID(inv)
 	if err != nil {
 		return nil, err
 	}
@@ -224,6 +361,40 @@ func runVerify(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer i.s.Close()
+	if in != nil {
+		in.Dir, err = i.s.resolveGitDir(i.source)
+		if err != nil {
+			return nil, err
+		}
+	}
+	run := &pb.VerificationRun{
+		Source: i.source, Command: &pb.ProcessSpec{Argv: argv, TimeoutMs: inv.Duration("timeout").Milliseconds()},
+		RequestId: id, RequireCurrent: boolFlag(inv, "require-current"),
+		CaptureInputs: in, SnapshotSelector: snapshot, TargetSelectors: inv.StringArray("on"),
+	}
+	consent := boolFlag(inv, "allow-transfer")
+	detach := boolFlag(inv, "detach")
+	route := newAgentLaunchReceipt(i.s)
+	receipt := retryReceipt{RequestID: id, Explicit: explicit, RetryCommand: route.routeCommand(verificationRetryCommand(inv, run, consent, detach))}
+	if explicit && !dry {
+		lookup, err := i.action(i.s.ctx, i.source, &pb.VerifyIntegrationRequest{Action: "lookup", Run: run})
+		if err != nil {
+			return nil, wrapRetryReceipt(err, retryStageDuringSend, receipt)
+		}
+		switch lookup.State {
+		case "existing":
+			if lookup.GetRun().GetId() == "" {
+				return nil, errors.New("source returned no saved verification run")
+			}
+			run = lookup.Run
+			defer func() { returnedErr = i.verificationWaitError(run.Id, returnedErr) }()
+			return i.viewVerification(run, detach, "unknown")
+		case "missing":
+		default:
+			return nil, errors.New("source returned an invalid request lookup result")
+		}
+	}
+
 	var snap *pb.PreviewIntegrationResponse
 	freshness := "current"
 	if in != nil {
@@ -243,13 +414,12 @@ func runVerify(inv *cli.Invocation) (any, error) {
 		snap = info.Snapshot
 		freshness = info.Freshness
 	}
-	run := &pb.VerificationRun{SnapshotId: snap.Id, Source: i.source, Command: &pb.ProcessSpec{Argv: argv, TimeoutMs: inv.Duration("timeout").Milliseconds()}, RequestId: id, RequireCurrent: boolFlag(inv, "require-current"), Candidate: snap.Candidate, Size: snap.Size}
-	consent := boolFlag(inv, "allow-transfer")
-	for _, target := range inv.StringArray("on") {
-		if strings.TrimSpace(target) == "" {
+	run.SnapshotId, run.Candidate, run.Size = snap.Id, snap.Candidate, snap.Size
+	for _, selector := range run.TargetSelectors {
+		if strings.TrimSpace(selector) == "" {
 			return nil, cli.Usagef("--on is empty")
 		}
-		worker, err := i.s.resolveOptionalWorker(target)
+		worker, err := i.s.resolveOptionalWorker(selector)
 		if err != nil {
 			return nil, err
 		}
@@ -265,79 +435,256 @@ func runVerify(inv *cli.Invocation) (any, error) {
 		run.Targets = []string{i.source}
 	}
 	if run.RequireCurrent && freshness != "current" {
-		return nil, cli.Newf(cli.CodeConflict, "snapshot is %s", freshness).WithExitCode(cli.ExitRefused)
+		return nil, i.refuseStaleSnapshot(snap.Id, freshness)
 	}
+	preflight := i.verificationReport(run)
+	preflight.Outcome, preflight.Freshness = "preflight", freshness
+	preflight.ManifestCommand = i.command("status", snap.Id, "--files")
+	preflight.InputMode = captureMode(snap.Inputs)
+	preflight.IncludedUntracked = snap.GetInputs().GetIncludeUntracked()
 	for _, worker := range run.Targets {
-		if _, err = i.action(worker, &pb.VerifyIntegrationRequest{Action: "preflight"}); err != nil {
-			return nil, err
+		res, err := i.action(i.s.ctx, worker, &pb.VerifyIntegrationRequest{Action: "preflight"})
+		if err != nil {
+			return nil, wrapRetryReceipt(err, retryStageBeforeSend, receipt)
 		}
+		preflight.Results[worker] = targetResult(res)
 	}
 	if dry {
-		return verificationReport{Snapshot: snap.Id, Source: i.source, Targets: run.Targets, Size: snap.Size, Candidate: snap.Candidate, Outcome: "dry_run", Coverage: "complete", Freshness: freshness}, nil
+		preflight.Outcome = "dry_run"
+		return preflight, nil
 	}
-	if inv.Printer.Format == cli.FormatText {
-		if err = inv.Printer.Notice("Snapshot %s · %d bytes · %s → %s", snap.Id, snap.Size, i.source, strings.Join(run.Targets, ", ")); err != nil {
-			return nil, err
-		}
+	if err := i.verificationNotice(preflight, func() error { return preflight.RenderText(inv.Printer.Err) }); err != nil {
+		return nil, err
 	}
-	reserved, err := i.action(i.source, &pb.VerifyIntegrationRequest{Action: "reserve", Run: run, AllowTransfer: consent})
+
+	reserved, err := i.action(i.s.ctx, i.source, &pb.VerifyIntegrationRequest{Action: "reserve", Run: run, AllowTransfer: consent})
 	if err != nil {
-		return nil, cli.FromError(err).WithHint("Check request %s using the same snapshot %s and --request-id before retrying", id, snap.Id)
+		return nil, wrapRetryReceipt(err, retryStageDuringSend, receipt)
+	}
+	if reserved.GetRun().GetId() == "" {
+		return nil, wrapRetryReceipt(errors.New("source returned no reserved verification run"), retryStageDuringSend, receipt)
 	}
 	run = reserved.Run
-	if inv.Printer.Format == cli.FormatText {
-		if err = inv.Printer.Notice("Run %s · resume with leapmux worktree status %s --worker id:%s --follow", run.Id, run.Id, i.source); err != nil {
-			return nil, err
-		}
-	}
+	defer func() { returnedErr = i.verificationWaitError(run.Id, returnedErr) }()
 	if reserved.State != "existing" {
-		if err = i.submit(run, consent); err != nil {
-			return nil, cli.FromError(err).WithHint("Check leapmux worktree status %s --worker id:%s before retrying", run.Id, i.source)
+		receipt.QueryCommand = i.command("status", run.Id)
+		accepted := i.verificationReport(run)
+		accepted.Outcome, accepted.Freshness, accepted.RequestID = "accepted", freshness, run.RequestId
+		if err := i.verificationNotice(accepted, func() error {
+			return i.s.inv.Printer.Notice("Run %s · resume with %s", verificationDisplayID(run.Id, accepted.wide), i.command("status", run.Id, "--follow"))
+		}); err != nil {
+			return nil, wrapRetryReceipt(err, retryStageDuringWait, receipt)
+		}
+		if startedDispatch, err := i.submit(run, consent); err != nil {
+			if startedDispatch {
+				partial := i.verificationReport(run)
+				partial.Outcome, partial.Coverage, partial.Freshness = "unknown", "partial", freshness
+				partial.RequestID, partial.Results = run.RequestId, run.Dispatch
+				if noticeErr := i.verificationNotice(partial, func() error { return partial.RenderText(inv.Printer.Err) }); noticeErr != nil {
+					err = errors.Join(err, noticeErr)
+				}
+			}
+			return nil, wrapRetryReceipt(err, retryStageDuringWait, receipt)
 		}
 	}
-	if boolFlag(inv, "detach") {
-		return verificationReport{ID: run.Id, Snapshot: run.SnapshotId, Source: i.source, Targets: run.Targets, Candidate: run.Candidate, Size: run.Size, Outcome: "submitted", Coverage: "complete", Freshness: freshness}, nil
+	return i.viewVerification(run, detach, freshness)
+}
+
+func verificationRetryCommand(inv *cli.Invocation, run *pb.VerificationRun, consent, detach bool) string {
+	args := []string{"--request-id", run.RequestId}
+	if in := run.CaptureInputs; in != nil {
+		args = append(args, "--dir", in.Dir, "--base", in.Base)
+		if in.Working {
+			args = append(args, "--working")
+		}
+		if in.Committed {
+			args = append(args, "--committed")
+		}
+		for _, file := range in.IncludeUntracked {
+			args = append(args, "--include-untracked="+file)
+		}
+		args = append(args, in.Selectors...)
+	} else {
+		args = append(args, "--snapshot", run.SnapshotSelector)
+	}
+	for _, target := range run.TargetSelectors {
+		args = append(args, "--on="+target)
+	}
+	if run.RequireCurrent {
+		args = append(args, "--require-current")
+	}
+	if consent {
+		args = append(args, "--allow-transfer")
+	}
+	if detach {
+		args = append(args, "--detach")
+	}
+	if inv.Changed("timeout") {
+		args = append(args, "--timeout", inv.Duration("timeout").String())
+	}
+	args = append(args, "--")
+	args = append(args, run.Command.Argv...)
+	return verificationCommand("verify", run.Source, args...)
+}
+
+func (i integrations) viewVerification(run *pb.VerificationRun, detach bool, freshness string) (any, error) {
+	if detach {
+		report := i.verificationReport(run)
+		report.Outcome, report.Freshness = "submitted", freshness
+		report.Results = run.Dispatch
+		return report, nil
 	}
 	return i.observe(run, true, "", false)
 }
 
-func (i integrations) record(run *pb.VerificationRun, target string, row *pb.TargetResult) error {
-	_, err := i.action(i.source, &pb.VerifyIntegrationRequest{Action: "record", Id: run.Id, Target: target, Observation: row})
-	return err
+func (i integrations) record(run *pb.VerificationRun, target string, row *pb.TargetResult) (*pb.TargetResult, error) {
+	canonical, err := i.recordObservation(i.s.ctx, run.Id, target, row)
+	if err == nil {
+		if run.Dispatch == nil {
+			run.Dispatch = make(map[string]*pb.TargetResult)
+		}
+		run.Dispatch[target] = canonical
+	}
+	return canonical, err
 }
 
-func (i integrations) submit(run *pb.VerificationRun, consent bool) error {
-	for _, target := range run.Targets {
-		if err := i.prepareTarget(run, target, consent); err != nil {
-			for _, worker := range run.Targets {
-				if result, e := i.action(worker, &pb.VerifyIntegrationRequest{Action: "cancel", Id: run.Id, Run: run}); e == nil {
-					_ = i.record(run, worker, targetResult(result))
-				}
-			}
-			return err
+func (i integrations) recordObservation(ctx context.Context, runID, target string, row *pb.TargetResult) (*pb.TargetResult, error) {
+	req := &pb.VerifyIntegrationRequest{Action: "record", Id: runID, Target: target, Observation: row}
+	// The source and execution targets negotiate independent budgets. Even
+	// the smallest legal source channel must be able to receive the verdict.
+	if proto.Size(req) > contracts.MaxPlaintextPerChunk/2 {
+		req.Observation = proto.CloneOf(row)
+		req.Observation.Detail = "Diagnostic exceeds the portable message limit."
+		if proto.Size(req) > contracts.MaxPlaintextPerChunk/2 {
+			req.Observation.Directory = ""
+			req.Observation.Platform = ""
 		}
 	}
-	for _, target := range run.Targets {
-		if err := i.record(run, target, &pb.TargetResult{State: "submitting"}); err != nil {
-			return err
-		}
-		res, err := i.action(target, &pb.VerifyIntegrationRequest{Action: "start", Id: run.Id, Run: run})
-		if err != nil {
-			_ = i.record(run, target, &pb.TargetResult{State: "unknown"})
-			return err
-		}
-		if err = i.record(run, target, targetResult(res)); err != nil {
-			return err
-		}
+	res, err := i.action(ctx, i.source, req)
+	if err != nil {
+		return nil, err
+	}
+	canonical := res.GetRun().GetDispatch()[target]
+	if canonical == nil {
+		return nil, errors.New("source returned no recorded result for " + target)
+	}
+	return canonical, nil
+}
+
+func (i integrations) refuseStaleSnapshot(id, freshness string) error {
+	return cli.Newf(cli.CodeConflict, "snapshot is %s", freshness).
+		WithExitCode(cli.ExitRefused).
+		WithHint("inspect the snapshot with %s", i.command("status", id, "--files"))
+}
+
+func (i integrations) checkLaunchFreshness(snapshot string) error {
+	info, err := i.inspect(&pb.InspectIntegrationRequest{Id: snapshot})
+	if err != nil && i.s.ctx.Err() != nil {
+		return err
+	}
+	if err != nil || info.GetSnapshot().GetId() != snapshot || info.GetFreshness() == "" {
+		return i.refuseStaleSnapshot(snapshot, "unverifiable")
+	}
+	if info.Freshness != "current" {
+		return i.refuseStaleSnapshot(snapshot, info.Freshness)
 	}
 	return nil
+}
+
+// Only the source persists dispatch observations. Sending earlier replies
+// to another Worker would disclose them and could overflow its channel.
+func targetLaunch(run *pb.VerificationRun) *pb.VerificationRun {
+	result := proto.CloneOf(run)
+	result.Dispatch = nil
+	return result
+}
+
+func (i integrations) submit(run *pb.VerificationRun, consent bool) (startedDispatch bool, err error) {
+	if run.Dispatch == nil {
+		run.Dispatch = make(map[string]*pb.TargetResult)
+	}
+	var stagingCount, submittedCount int
+	var uncertain string
+	defer func() {
+		if err != nil {
+			i.abortSubmission(run, submittedCount, stagingCount, uncertain)
+		}
+	}()
+	for index, target := range run.Targets {
+		// Prepare can create staging before the Worker sends its response.
+		stagingCount = index + 1
+		if err := i.prepareTarget(run, target, consent); err != nil {
+			return false, integrationFailure(err)
+		}
+	}
+	for index, target := range run.Targets {
+		if _, err := i.record(run, target, &pb.TargetResult{State: "submitting"}); err != nil {
+			return true, err
+		}
+		if index == 0 && run.RequireCurrent {
+			if err := i.checkLaunchFreshness(run.SnapshotId); err != nil {
+				return false, err
+			}
+		}
+		// A Worker may own the command as soon as it receives the start.
+		submittedCount = index + 1
+		res, err := i.action(i.s.ctx, target, &pb.VerifyIntegrationRequest{Action: "start", Id: run.Id, Run: targetLaunch(run)})
+		if err != nil {
+			uncertain = target
+			return true, err
+		}
+		row := targetResult(res)
+		run.Dispatch[target] = row
+		if _, err := i.record(run, target, row); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
+func (i integrations) abortSubmission(run *pb.VerificationRun, submittedCount, stagingCount int, uncertain string) {
+	ctx, stop := context.WithTimeout(context.WithoutCancel(i.s.ctx), 3*time.Second)
+	defer stop()
+	observations := make([]*pb.TargetResult, len(run.Targets))
+	cancelRun := targetLaunch(run)
+
+	var cleanup sync.WaitGroup
+	for index, worker := range run.Targets {
+		if index < submittedCount && worker != uncertain {
+			continue
+		}
+		cleanup.Go(func() {
+			row := &pb.TargetResult{State: "unknown"}
+			switch {
+			case index >= stagingCount:
+				row.State, row.Cleanup = "skipped", "complete"
+			case index >= submittedCount:
+				res, err := i.action(ctx, worker, &pb.VerifyIntegrationRequest{Action: "cancel", Id: run.Id, Run: cancelRun})
+				if err == nil {
+					row = targetResult(res)
+				} else {
+					row.Detail = "Could not confirm staging cleanup: " + err.Error()
+				}
+			}
+			if recorded, err := i.recordObservation(ctx, run.Id, worker, row); err == nil {
+				row = recorded
+			}
+			observations[index] = row
+		})
+	}
+	cleanup.Wait()
+	for index, row := range observations {
+		if row != nil {
+			run.Dispatch[run.Targets[index]] = row
+		}
+	}
 }
 
 func (i integrations) prepareTarget(run *pb.VerificationRun, target string, consent bool) error {
 	return withWorkerChannel(i.s.ctx, i.s.c, target, func(w workerCall) error {
 		const method = rpc.WorkerDevelopmentServiceVerifyIntegrationProcedure
 		var opened pb.VerifyIntegrationResponse
-		if err := w.Call(i.s.ctx, method, &pb.VerifyIntegrationRequest{Action: "prepare", Run: run, Id: run.Id, AllowTransfer: consent}, &opened); err != nil {
+		if err := w.Call(i.s.ctx, method, &pb.VerifyIntegrationRequest{Action: "prepare", Run: targetLaunch(run), Id: run.Id, AllowTransfer: consent}, &opened); err != nil {
 			return err
 		}
 		if opened.ChunkLimit <= 0 {
@@ -349,7 +696,12 @@ func (i integrations) prepareTarget(run *pb.VerificationRun, target string, cons
 				if err := source.Call(i.s.ctx, rpc.WorkerDevelopmentServiceInspectIntegrationProcedure, &pb.InspectIntegrationRequest{Id: run.SnapshotId, ExportPack: true, Offset: pos}, &data); err != nil {
 					return err
 				}
-				if len(data.Chunk) == 0 {
+				pageSize := int64(len(data.Chunk))
+				remaining := run.Size - pos
+				if pageSize > remaining {
+					return errors.New("source returned bytes beyond the candidate size")
+				}
+				if pageSize == 0 || data.Eof != (pageSize == remaining) {
 					return io.ErrUnexpectedEOF
 				}
 				for len(data.Chunk) > 0 {
@@ -378,27 +730,64 @@ func (i integrations) prepareTarget(run *pb.VerificationRun, target string, cons
 }
 
 func targetResult(v *pb.VerifyIntegrationResponse) *pb.TargetResult {
-	return &pb.TargetResult{State: v.State, Detail: v.Detail, ExitCode: v.ExitCode, Cleanup: v.Cleanup, Platform: v.Platform}
+	return &pb.TargetResult{State: v.State, Detail: v.Detail, ExitCode: v.ExitCode, Cleanup: v.Cleanup, Platform: v.Platform, Directory: v.Directory}
 }
 
-func runIntegrationStatus(inv *cli.Invocation) (any, error) {
+var errVerificationWaitDeadline = errors.New("verification viewer wait expired")
+
+func (i integrations) verificationWaitError(id string, err error) error {
+	if err == nil {
+		return nil
+	}
+	ctx := i.s.ctx
+	if cli.Interrupted(ctx) {
+		_ = i.s.inv.Printer.Notice("Resume  %s\nCancel  %s", i.command("status", id, "--follow"), i.command("cancel", id))
+		return &cli.ExitStatus{Code: cli.ExitInterrupted}
+	}
+	var verdict *cli.ExitStatus
+	if errors.Is(context.Cause(ctx), errVerificationWaitDeadline) && !errors.As(err, &verdict) {
+		return cli.Newf(cli.CodeTimeout, "stopped waiting for run %s", id).
+			WithHint("resume with %s", i.command("status", id, "--follow"))
+	}
+	return err
+}
+
+func runIntegrationStatus(inv *cli.Invocation) (_ any, returnedErr error) {
+	verb := inv.Command.Name()
+	following := verb == "status" && boolFlag(inv, "follow")
+	var timeout time.Duration
+	if inv.Changed("timeout") {
+		timeout = inv.Duration("timeout")
+	}
+	if inv.Changed("timeout") && (!following || timeout < 0) {
+		return nil, cli.Usagef("use a non-negative --timeout with --follow")
+	}
 	i, err := integrationSession(inv)
 	if err != nil {
 		return nil, err
 	}
 	defer i.s.Close()
 	id := inv.Arg("id")
+	if timeout > 0 {
+		ctx, cancel := context.WithTimeoutCause(i.s.ctx, timeout, errVerificationWaitDeadline)
+		defer cancel()
+		i.s.ctx = ctx
+	}
+	if following {
+		defer func() { returnedErr = i.verificationWaitError(id, returnedErr) }()
+	}
 	info, err := i.inspect(&pb.InspectIntegrationRequest{Id: id})
+	if i.s.ctx.Err() != nil {
+		return nil, i.s.ctx.Err()
+	}
 	if err != nil {
 		return nil, err
 	}
-	verb := inv.Command.Name()
 	if verb == "forget" {
 		if info.Run != nil {
-			for _, t := range info.Run.Targets {
-				if _, err = i.action(t, &pb.VerifyIntegrationRequest{Action: "forget", Id: info.Run.Id}); err != nil && cli.FromError(err).Code != cli.CodeNotFound {
-					return nil, err
-				}
+			id = info.Run.Id
+			if err = i.forgetTargets(info.Run); err != nil {
+				return nil, err
 			}
 		}
 		if _, err = i.inspect(&pb.InspectIntegrationRequest{Id: id, Forget: true}); err != nil {
@@ -406,11 +795,11 @@ func runIntegrationStatus(inv *cli.Invocation) (any, error) {
 		}
 		return map[string]string{"forgotten": id}, nil
 	}
-	if info.Snapshot != nil {
-		if verb != "status" || boolFlag(inv, "follow") || inv.Changed("on") || inv.Changed("logs") {
+	if info.Snapshot != nil && info.Run == nil {
+		if verb != "status" || following || inv.Changed("on") || inv.Changed("logs") {
 			return nil, cli.Usagef("this option needs a verification run")
 		}
-		report := snapshotReport{PreviewIntegrationResponse: info.Snapshot, Worker: i.source, Freshness: info.Freshness}
+		report := snapshotReport{PreviewIntegrationResponse: info.Snapshot, Worker: i.source, Freshness: info.Freshness, wide: inv.Printer.Wide, route: newAgentLaunchReceipt(i.s)}
 		if boolFlag(inv, "files") {
 			for {
 				part, err := i.inspect(&pb.InspectIntegrationRequest{Id: report.Id, Files: true, Offset: int64(len(report.Files))})
@@ -429,27 +818,21 @@ func runIntegrationStatus(inv *cli.Invocation) (any, error) {
 		return report, nil
 	}
 	run := info.Run
+	if run == nil {
+		return nil, errors.New("source returned no snapshot or verification run")
+	}
+	id = run.Id
 	if verb == "cancel" {
-		var failures []error
-		for _, worker := range run.Targets {
-			v, err := i.action(worker, &pb.VerifyIntegrationRequest{Action: "cancel", Id: run.Id, Run: run})
-			if err == nil {
-				err = i.record(run, worker, targetResult(v))
-			}
-			if err != nil {
-				failures = append(failures, err)
-			}
-		}
-		if len(failures) > 0 {
-			return nil, errors.Join(failures...)
-		}
-		return i.observe(run, false, "", false)
+		return i.cancelVerification(run, info.Freshness)
 	}
 	if boolFlag(inv, "files") {
 		return nil, cli.Usagef("--files needs a snapshot ID")
 	}
 	on := ""
 	if inv.Changed("on") {
+		if strings.TrimSpace(stringFlag(inv, "on")) == "" {
+			return nil, cli.Usagef("--on is empty")
+		}
 		on, err = i.s.resolveOptionalWorker(stringFlag(inv, "on"))
 		if err != nil {
 			return nil, err
@@ -458,126 +841,277 @@ func runIntegrationStatus(inv *cli.Invocation) (any, error) {
 			return nil, cli.Usagef("Worker is not a run target")
 		}
 	}
-	if timeout := inv.Duration("timeout"); timeout > 0 {
-		var cancel context.CancelFunc
-		i.s.ctx, cancel = context.WithTimeout(i.s.ctx, timeout)
-		defer cancel()
+	return i.observe(run, following, on, boolFlag(inv, "logs"))
+}
+
+func (i integrations) forgetTargets(run *pb.VerificationRun) error {
+	for _, worker := range run.Targets {
+		res, err := i.action(i.s.ctx, worker, &pb.VerifyIntegrationRequest{Action: "status", Id: run.Id, Offset: -1})
+		if err != nil {
+			if cli.FromError(err).Code == cli.CodeNotFound && isCompletedCheck(run.Dispatch[worker].GetState()) {
+				continue
+			}
+			return err
+		}
+		if !isCompletedCheck(res.State) {
+			return cli.Newf(cli.CodeConflict, "run %s is %s on Worker %s", run.Id, res.State, worker).
+				WithExitCode(cli.ExitRefused).
+				WithHint("inspect the run with %s", i.command("status", run.Id))
+		}
+		row, err := i.record(run, worker, targetResult(res))
+		if err != nil {
+			return err
+		}
+		if !isCompletedCheck(row.State) {
+			return cli.Newf(cli.CodeConflict, "source could not confirm inactivity of run %s on Worker %s", run.Id, worker).
+				WithExitCode(cli.ExitRefused)
+		}
 	}
-	return i.observe(run, boolFlag(inv, "follow"), on, boolFlag(inv, "logs"))
+	for _, worker := range run.Targets {
+		_, err := i.action(i.s.ctx, worker, &pb.VerifyIntegrationRequest{Action: "forget", Id: run.Id})
+		if err != nil && cli.FromError(err).Code != cli.CodeNotFound {
+			return err
+		}
+	}
+	return nil
+}
+
+func (i integrations) cancelVerification(run *pb.VerificationRun, freshness string) (any, error) {
+	report := i.verificationReport(run)
+	report.Freshness = freshness
+	report.Outcome = "cancellation_acknowledged"
+	report.Cancellation = make(map[string]string)
+	for _, worker := range run.Targets {
+		res, err := i.action(i.s.ctx, worker, &pb.VerifyIntegrationRequest{Action: "cancel", Id: run.Id, Run: targetLaunch(run)})
+		if err != nil {
+			report.Cancellation[worker] = "unconfirmed"
+			row := &pb.TargetResult{State: "unknown"}
+			if saved := run.Dispatch[worker]; isCompletedCheck(saved.GetState()) {
+				row = proto.CloneOf(saved)
+			}
+			row.Detail = strings.TrimSpace(row.Detail + " Could not confirm cancellation: " + err.Error())
+			report.Results[worker] = row
+			report.Coverage = "partial"
+			continue
+		}
+		row := targetResult(res)
+		switch row.State {
+		case "running":
+			report.Cancellation[worker] = "requested"
+		case "cancelled":
+			report.Cancellation[worker] = "confirmed"
+		case "passed", "failed", "timed_out", "skipped":
+			report.Cancellation[worker] = "already_finished"
+		default:
+			report.Cancellation[worker] = "unconfirmed"
+			report.Coverage = "partial"
+		}
+		recorded, err := i.record(run, worker, row)
+		if err == nil {
+			report.Results[worker] = recorded
+			if recorded.State == "cancelled" {
+				report.Cancellation[worker] = "confirmed"
+			} else if isCompletedCheck(recorded.State) {
+				report.Cancellation[worker] = "already_finished"
+			}
+			continue
+		}
+		report.Results[worker] = row
+		row.Detail = strings.TrimSpace(row.Detail + " Could not record the acknowledgement: " + err.Error())
+		report.Coverage = "partial"
+	}
+	code := cli.ExitOK
+	if report.Coverage == "partial" {
+		report.Outcome = "cancellation_partial"
+		code = cli.ExitUnavailable
+	}
+	return i.printVerification(report, code)
 }
 
 func (i integrations) observe(run *pb.VerificationRun, follow bool, on string, logs bool) (any, error) {
-	report := verificationReport{ID: run.Id, Snapshot: run.SnapshotId, Candidate: run.Candidate, Source: i.source, Size: run.Size, Targets: run.Targets, Results: map[string]*pb.TargetResult{}, Logs: map[string]string{}}
+	var previous map[string]*pb.TargetResult
 	for {
-		active, failed, timeout := false, false, false
-		report.Coverage = "complete"
+		report := i.verificationReport(run)
+		liveTargets := make(map[string]bool)
+		active, failed, timedOut, skipped := false, false, false, false
 		for _, worker := range run.Targets {
-			req := &pb.VerifyIntegrationRequest{Action: "status", Id: run.Id, Offset: -1}
-			res, err := i.action(worker, req)
-			if err != nil {
-				if i.s.ctx.Err() != nil {
-					return nil, i.s.ctx.Err()
-				}
-				saved := run.Dispatch[worker]
-				if saved != nil && isCompletedCheck(saved.State) {
-					report.Results[worker] = saved
-					if saved.State != "passed" {
-						failed = true
-					}
-					if logs {
-						report.Logs[worker] = "Retained logs unavailable."
-					}
-					continue
-				}
-				report.Coverage = "partial"
-				report.Results[worker] = &pb.TargetResult{State: "unknown", Detail: err.Error()}
-				continue
+			row, live := i.observeTarget(run, worker)
+			if err := i.s.ctx.Err(); err != nil {
+				return nil, err
 			}
-			row := targetResult(res)
-			if last := report.Results[worker]; !proto.Equal(row, last) {
-				if err = i.record(run, worker, row); err != nil {
-					return nil, err
-				}
-				report.Results[worker] = row
-				run.Dispatch[worker] = row
-			}
+			report.Results[worker], liveTargets[worker] = row, live
 			switch row.State {
 			case "passed":
+			case "skipped":
+				skipped = true
+			case "failed", "cancelled":
+				failed = true
 			case "timed_out":
-				timeout = true
+				timedOut = true
 			case "running":
 				active = true
-			case "preparing", "ready", "interrupted":
-				report.Coverage = "partial"
 			default:
-				failed = true
-			}
-			if (logs || row.State == "failed") && (on == "" || on == worker) && row.State != "running" {
-				var b strings.Builder
-				for {
-					req.Offset = int64(b.Len())
-					page, err := i.action(worker, req)
-					if err != nil {
-						return nil, err
-					}
-					b.Write(page.Logs)
-					if page.Eof {
-						if page.Truncated {
-							b.WriteString("\n[log truncated]")
-						}
-						break
-					}
-					if len(page.Logs) == 0 {
-						return nil, io.ErrUnexpectedEOF
-					}
-				}
-				output := b.String()
-				if !logs && len(output) > 2048 {
-					output = output[len(output)-2048:]
-				}
-				report.Logs[worker] = output
+				report.Coverage = "partial"
 			}
 		}
 		if !active || !follow || report.Coverage == "partial" {
+			report.logTarget = on
 			info, err := i.inspect(&pb.InspectIntegrationRequest{Id: run.Id})
-			if err != nil {
+			if err == nil && info.Freshness != "" {
+				report.Freshness = info.Freshness
+			}
+			for _, worker := range run.Targets {
+				row := report.Results[worker]
+				if (on == "" || on == worker) && (logs || row.State == "failed") {
+					i.readVerificationLogs(&report, worker, liveTargets[worker] && i.s.ctx.Err() == nil, logs)
+				}
+			}
+			if err := i.s.ctx.Err(); err != nil && !errors.Is(context.Cause(i.s.ctx), errVerificationWaitDeadline) {
 				return nil, err
 			}
-			report.Freshness = info.Freshness
-			code := 0
+			code := cli.ExitOK
 			switch {
 			case report.Coverage == "partial":
 				report.Outcome = "unknown"
 				code = cli.ExitUnavailable
 			case active:
 				report.Outcome = "running"
-			case timeout:
+			case timedOut:
 				report.Outcome = "timed_out"
 				code = cli.ExitWaitEnded
 			case failed:
 				report.Outcome = "failed"
 				code = cli.ExitFailure
-			case run.RequireCurrent && info.Freshness != "current":
+			case skipped:
+				report.Outcome = "skipped"
+				code = cli.ExitFailure
+			case run.RequireCurrent && report.Freshness != "current":
 				report.Outcome = "stale"
 				code = cli.ExitRefused
 			default:
 				report.Outcome = "passed"
 			}
-			if err = i.s.inv.Printer.Record(report); err != nil {
+			if !follow {
+				code = cli.ExitOK
+			}
+			return i.printVerification(report, code)
+		}
+		for _, worker := range run.Targets {
+			row := report.Results[worker]
+			last := previous[worker]
+			if last.GetState() == row.State && last.GetCleanup() == row.Cleanup {
+				continue
+			}
+			event := struct {
+				Kind   string           `json:"kind"`
+				RunID  string           `json:"run_id"`
+				Worker string           `json:"worker"`
+				Result *pb.TargetResult `json:"result"`
+			}{Kind: "verification.progress", RunID: run.Id, Worker: worker, Result: row}
+			if err := i.verificationNotice(event, func() error {
+				return i.s.inv.Printer.Notice("%s  %s", verificationDisplayID(worker, report.wide), row.State)
+			}); err != nil {
 				return nil, err
 			}
-			if follow && code != 0 {
-				return nil, &cli.ExitStatus{Code: code}
-			}
-			return nil, nil
 		}
+		previous = report.Results
 		select {
 		case <-i.s.ctx.Done():
-			return nil, cli.Newf(cli.CodeTimeout, "wait ended, inspect run %s", run.Id)
+			return nil, i.s.ctx.Err()
 		case <-time.After(time.Second):
 		}
 	}
 }
+
+func (i integrations) observeTarget(run *pb.VerificationRun, worker string) (*pb.TargetResult, bool) {
+	saved := run.Dispatch[worker]
+	res, err := i.action(i.s.ctx, worker, &pb.VerifyIntegrationRequest{Action: "status", Id: run.Id, Offset: -1})
+	live := err == nil
+	if live {
+		row := targetResult(res)
+		if proto.Equal(row, saved) {
+			return saved, true
+		}
+		recorded, err := i.record(run, worker, row)
+		if err == nil {
+			return recorded, true
+		}
+		if isCompletedCheck(saved.GetState()) {
+			return saved, true
+		}
+		return &pb.TargetResult{State: "unknown", Detail: err.Error()}, true
+	}
+	if isCompletedCheck(saved.GetState()) {
+		return saved, false
+	}
+	return &pb.TargetResult{State: "unknown", Detail: err.Error()}, false
+}
+
+func (i integrations) readVerificationLogs(report *verificationReport, worker string, reachable, full bool) {
+	if report.LogAvailability == nil {
+		report.LogAvailability = make(map[string]string)
+	}
+	if !reachable {
+		report.LogAvailability[worker] = "unavailable"
+		return
+	}
+	req := &pb.VerifyIntegrationRequest{Action: "status", Id: report.ID}
+	var b strings.Builder
+	for {
+		req.Offset = int64(b.Len())
+		page, err := i.action(i.s.ctx, worker, req)
+		if err == nil {
+			b.Write(page.Logs)
+			if page.Eof {
+				report.LogAvailability[worker] = "available"
+				if page.Truncated {
+					report.LogAvailability[worker] = "truncated"
+				}
+				break
+			}
+			if len(page.Logs) > 0 {
+				continue
+			}
+			err = io.ErrUnexpectedEOF
+		}
+		if b.Len() == 0 {
+			report.LogAvailability[worker] = "unavailable"
+		} else {
+			report.LogAvailability[worker] = "partial"
+		}
+		if report.LogErrors == nil {
+			report.LogErrors = make(map[string]string)
+		}
+		report.LogErrors[worker] = err.Error()
+		break
+	}
+	output := b.String()
+	if !full && len(output) > 2048 {
+		output = output[len(output)-2048:]
+	}
+	if output != "" {
+		if report.Logs == nil {
+			report.Logs = make(map[string]string)
+		}
+		report.Logs[worker] = output
+	}
+}
+
+func (i integrations) printVerification(report verificationReport, code int) (any, error) {
+	if err := i.s.inv.Printer.Record(report); err != nil {
+		return nil, err
+	}
+	if code != cli.ExitOK {
+		return nil, &cli.ExitStatus{Code: code}
+	}
+	return nil, nil
+}
+
 func isCompletedCheck(state string) bool {
-	return state == "passed" || state == "failed" || state == "cancelled" || state == "timed_out"
+	switch state {
+	case "passed", "failed", "cancelled", "timed_out", "skipped":
+		return true
+	default:
+		return false
+	}
 }

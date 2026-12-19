@@ -122,6 +122,8 @@ message CheckoutChanges {
   repeated string untracked = 8;
   repeated string agents = 9;
   string error = 10;
+  // Number excluded from a tracked merge before applying path filters.
+  int64 excluded_untracked = 11;
 }
 message MergeCheck {
   repeated string sources = 1;
@@ -165,6 +167,8 @@ message InspectIntegrationRequest {
   bool export_pack = 3;
   int64 offset = 4;
   bool forget = 5;
+  // List visible snapshot or run IDs starting with id for shell completion.
+  bool complete_id = 6;
 }
 message CandidateFile {
   string path = 1;
@@ -178,6 +182,7 @@ message InspectIntegrationResponse {
   bytes chunk = 4;
   bool eof = 5;
   VerificationRun run = 6;
+  repeated string matching_ids = 7;
 }
 message TargetResult {
   string state = 1;
@@ -185,6 +190,7 @@ message TargetResult {
   string detail = 3;
   string cleanup = 4;
   string platform = 5;
+  string directory = 6;
 }
 message VerificationRun {
   string id = 1;
@@ -199,6 +205,10 @@ message VerificationRun {
   int64 size = 10;
   string source = 11;
   map<string, TargetResult> dispatch = 12;
+  // Original arguments identify retries even after a worktree or target changes.
+  WorktreeInputs capture_inputs = 13;
+  string snapshot_selector = 14;
+  repeated string target_selectors = 15;
 }
 message VerifyIntegrationRequest {
   string action = 1;

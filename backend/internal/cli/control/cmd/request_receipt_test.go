@@ -827,7 +827,7 @@ func TestWaitedLaunchOfATemporaryHubGivesNoRecoveryCommand(t *testing.T) {
 			}
 			// socketRoute is the prefix that routes a command to the harness.
 			socketRoute := func() string {
-				return controlenv.SocketVariable + "=" + shellquote.POSIX.Arg(os.Getenv(controlenv.SocketVariable)) + " "
+				return expectedSocketPrefix()
 			}
 
 			t.Run("reports a reply that fails the output schema", func(t *testing.T) {
@@ -1397,9 +1397,9 @@ func TestAgentOpenReceiptFreezesResolvedPlacementAndProvider(t *testing.T) {
 	assert.Contains(t, failed.Receipt.RetryCommand, "--tile id:root-1")
 	assert.Contains(t, failed.Receipt.RetryCommand, "--before id:"+anchor)
 	assert.Contains(t, failed.Receipt.QueryCommand, "--worker id:worker-A")
-	socket := controlenv.SocketVariable + "=" + shellquote.POSIX.Arg(os.Getenv(controlenv.SocketVariable))
-	assert.True(t, strings.HasPrefix(failed.Receipt.QueryCommand, socket+" leapmux agent launch-status "))
-	assert.True(t, strings.HasPrefix(failed.Receipt.RetryCommand, socket+" leapmux agent open "))
+	socket := expectedSocketPrefix()
+	assert.True(t, strings.HasPrefix(failed.Receipt.QueryCommand, socket+"leapmux agent launch-status "))
+	assert.True(t, strings.HasPrefix(failed.Receipt.RetryCommand, socket+"leapmux agent open "))
 	assert.NotContains(t, failed.Receipt.QueryCommand, os.Getenv(controlenv.TokenVariable))
 	assert.NotContains(t, failed.Receipt.RetryCommand, os.Getenv(controlenv.TokenVariable))
 
@@ -1636,4 +1636,12 @@ func TestLaunchReceipt_ReplaysAnEmptyDirectoryFromInsideATab(t *testing.T) {
 	opens, _ = worker.recorded()
 	require.Len(t, opens, 2)
 	require.True(t, proto.Equal(opens[0], opens[1]), "replay changed the published request")
+}
+
+func expectedSocketPrefix() string {
+	socket := os.Getenv(controlenv.SocketVariable)
+	if strings.HasPrefix(socket, "npipe:") {
+		return ""
+	}
+	return controlenv.SocketVariable + "=" + shellquote.POSIX.Arg(socket) + " "
 }

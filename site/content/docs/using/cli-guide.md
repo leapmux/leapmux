@@ -158,16 +158,30 @@ How `--ssh <target>` executes depends on your environment:
 | **Standalone no-Hub** | Outside a tab with `--ssh <target>`, no `--hub`, no `--via-worker`, and zero stored Hub credentials | Local `leapmux` CLI (starts a temporary private local Hub) | Ephemeral remote dir (`~/.local/share/leapmux/ssh-worker/ephemeral/<run-id>/`, deleted on exit) | Supports `file` (except `open`/`set`), `git`, `worktree` (except saved integrations), `worker exec`, `tunnel`, read-only/dry-run `skill` commands, `worker list\|get\|info\|ping`, Worker `rpc`, and `--wait` launches (`agent open --wait`, `terminal open --wait`). The CLI refuses Hub-persistent commands (`tree`, `workspace *`, `tab *`, `agent list`, `ssh *`, `agent open` without `--wait`, and `setup`/skill writes) |
 | **Inside a managed tab** | `LEAPMUX_CONTROL_SOCK` is set | Existing gateway Worker | Existing Hub/gateway state | Resolves `--ssh` only against already-connected SSH hosts; only `leapmux ssh list` and `leapmux ssh get` run, and the CLI refuses every other `leapmux ssh` subcommand (including `test` and `config list`) |
 
+For GitHub.com pull request and check details in `leapmux worktree inspect --verbose`, set `LEAPMUX_WORKTREE_GH_CONFIG_DIR` on the Worker to an absolute GitHub CLI profile directory that you authorize for these lookups. The Worker ignores ambient GitHub token variables. Without a profile, the lookup uses an empty configuration.
+
 ## Verify the same inputs remotely
 
-Review the complete manifest with `leapmux worktree status <snapshot> --files`. A snapshot normally expires in 24 hours. Select the source with `--worker` and each execution target with `--on`. A dry run sends no candidate bytes. Only authorize transfer of reviewed source to trusted machines. A command runs with the target account's permissions.
+Set `SOURCE_WORKER` to the ID of the Worker that created the snapshot, `SNAP` to the snapshot ID, and `EXECUTION_WORKER` to the destination Worker ID. The source owns the snapshot and run records. A tab on the source Worker can supply the source implicitly. Snapshots normally expire after 24 hours.
+
+Review the complete manifest before authorizing transfer to a trusted machine. A dry run sends no candidate bytes. The command runs with the execution account's permissions.
 
 ```sh
-leapmux worktree verify --snapshot "$SNAP" --on name:build --dry-run -- task lint-backend
-leapmux worktree verify --snapshot "$SNAP" --on name:build --allow-transfer -- task lint-backend
+leapmux worktree status --worker "id:$SOURCE_WORKER" "$SNAP" --files
+leapmux worktree verify --worker "id:$SOURCE_WORKER" --snapshot "$SNAP" \
+  --on "id:$EXECUTION_WORKER" --dry-run -- task lint-backend
+leapmux worktree verify --worker "id:$SOURCE_WORKER" --snapshot "$SNAP" \
+  --on "id:$EXECUTION_WORKER" --allow-transfer -- task lint-backend
 ```
 
-Ctrl-C detaches from a verification run. Use `leapmux worktree status <run> --follow` to resume and `leapmux worktree cancel <run>` to stop it. Check target outcomes and freshness separately. A lost response does not establish that a command failed to start.
+Ctrl-C detaches from a verification run. Set `RUN` to the recorded run ID. Use the same source Worker to resume watching or to cancel the run.
+
+```sh
+leapmux worktree status --worker "id:$SOURCE_WORKER" "$RUN" --follow
+leapmux worktree cancel --worker "id:$SOURCE_WORKER" "$RUN"
+```
+
+Check target outcomes and freshness separately. A lost response does not establish that a command failed to start.
 
 ## Output, exit codes, and safety guards
 

@@ -6,19 +6,34 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
 // gitSpace keeps writes, attributes and merge configuration off the source repository.
-type gitSpace struct{ dir, objects, format string }
+type gitSpace struct {
+	dir, objects, format string
+	sourceAttributes     []byte
+	mergePolicy          mergePolicy
+}
+
+type mergePolicy struct {
+	options         []string
+	defaultDriver   string
+	externalDrivers []string
+	renormalize     bool
+}
 
 func (g gitSpace) command(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := gitutil.NewReviewedGitCmd(ctx, g.dir, args...)
@@ -53,7 +68,7 @@ func (g gitSpace) git(ctx context.Context, in io.Reader, args ...string) (string
 	err := g.pipe(ctx, in, &out, args...)
 	return strings.TrimSuffix(out.String(), "\n"), err
 }
-func (g gitSpace) init(ctx context.Context) error {
+func (g *gitSpace) init(ctx context.Context) error {
 	if g.format != "sha1" && g.format != "sha256" {
 		return errors.New("unsupported Git object format")
 	}
@@ -69,7 +84,16 @@ func (g gitSpace) init(ctx context.Context) error {
 		return err
 	}
 	// Preserve captured bytes even when the repository requests CRLF conversion.
-	return os.WriteFile(filepath.Join(info, "attributes"), []byte("* -text -ident -filter -working-tree-encoding -eol -crlf\n"), 0600)
+	var attributes []byte
+	if g.objects != "" {
+		attributes, err = os.ReadFile(filepath.Join(filepath.Dir(g.objects), "info", "attributes"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	g.sourceAttributes = attributes
+	attributes = append(attributes, "\n* -text -ident -filter -working-tree-encoding -eol -crlf\n"...)
+	return os.WriteFile(filepath.Join(info, "attributes"), attributes, 0600)
 }
 func (g gitSpace) treeDiff(ctx context.Context, a, b string) ([]string, error) {
 	data, err := g.git(ctx, nil, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", a, b, "--")
@@ -85,117 +109,332 @@ func (g gitSpace) commit(ctx context.Context, tree string, parents ...string) (s
 	}
 	return g.git(ctx, nil, args...)
 }
-func (g gitSpace) merge(ctx context.Context, current, next string) (string, *pb.MergeCheck, error) {
-	raw, err := g.git(ctx, nil, "merge-tree", "--write-tree", "--name-only", "-z", current, next)
-	parts := gitutil.SplitNUL([]byte(raw))
-	var exit *exec.ExitError
-	if len(parts) == 0 || !utf8.ValidString(raw) {
-		return "", nil, errors.Join(err, errors.New("invalid merge result"))
-	}
+
+// readMergePolicy copies the settings that the isolated merge can apply.
+// It records driver names without copying their commands.
+func (g gitSpace) readMergePolicy(ctx context.Context, source string) (mergePolicy, error) {
+	const keys = `^(diff\.(renames|renamelimit)|merge\.(default|renormalize|renames|renamelimit|directoryrenames|.+\.(driver|name|recursive)))$`
+	data, err := g.git(ctx, nil, "-C", source, "config", "--null", "--get-regexp", keys)
+	var policy mergePolicy
 	if err != nil {
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-			return "", nil, err
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 && data == "" {
+			return policy, nil
 		}
-		result := &pb.MergeCheck{State: "conflict"}
-		for i, f := range parts[1:] {
-			if f == "" {
-				result.Detail = strings.Join(parts[i+2:], " ")
-				break
+		return policy, errors.New("cannot read the repository merge configuration")
+	}
+	options := map[string]string{}
+	drivers := map[string]struct{}{}
+	for _, record := range gitutil.SplitNUL([]byte(data)) {
+		key, value, hasValue := strings.Cut(record, "\n")
+		switch key {
+		case "merge.default":
+			if !hasValue {
+				return policy, errors.New("repository merge.default requires a value")
 			}
-			result.Paths = append(result.Paths, f)
+			policy.defaultDriver = value
+		case "merge.renormalize":
+			switch strings.ToLower(value) {
+			case "", "false", "no", "off", "0":
+				policy.renormalize = !hasValue
+			default:
+				policy.renormalize = true
+			}
+		case "merge.renames", "merge.renamelimit", "merge.directoryrenames", "diff.renames", "diff.renamelimit":
+			if !hasValue {
+				value = "true"
+			}
+			options[key] = value
+		default:
+			name := strings.TrimPrefix(key, "merge.")
+			name = name[:strings.LastIndexByte(name, '.')]
+			drivers[name] = struct{}{}
 		}
-		return "", result, nil
+	}
+	policy.externalDrivers = slices.Sorted(maps.Keys(drivers))
+	if builtinMergeDriver(policy.defaultDriver) && !slices.Contains(policy.externalDrivers, policy.defaultDriver) {
+		options["merge.default"] = policy.defaultDriver
+	}
+	for _, key := range slices.Sorted(maps.Keys(options)) {
+		policy.options = append(policy.options, "-c", key+"="+options[key])
+	}
+	return policy, nil
+}
+
+func builtinMergeDriver(name string) bool {
+	return name == "text" || name == "binary" || name == "union"
+}
+
+func (g gitSpace) merge(ctx context.Context, current, next string) (string, *pb.MergeCheck, error) {
+	bases, err := g.git(ctx, nil, "merge-base", "--all", current, next)
+	if err != nil {
+		return "", nil, err
+	}
+	// Git's merge-tree messages omit content merges used to make virtual
+	// ancestors. Their driver requirements cannot be checked from the result.
+	if strings.ContainsRune(bases, '\n') {
+		return "", &pb.MergeCheck{State: "unknown", Detail: "merge has multiple merge bases"}, nil
+	}
+	if g.mergePolicy.renormalize && bases != current && bases != next {
+		return "", &pb.MergeCheck{State: "unknown", Detail: "merge requires unsupported normalization"}, nil
+	}
+	// Use Git's own content merge destinations, including rename targets.
+	// The isolated repository contains no external merge driver definitions.
+	args := append(slices.Clone(g.mergePolicy.options), "--attr-source="+current,
+		"merge-tree", "--write-tree", "--name-only", "--messages", "-z", current, next)
+	raw, err := g.git(ctx, nil, args...)
+	var exit *exec.ExitError
+	conflicted := errors.As(err, &exit) && exit.ExitCode() == 1
+	if err != nil && !conflicted {
+		return "", nil, err
+	}
+	parts := gitutil.SplitNUL([]byte(raw))
+	if len(parts) < 2 || !utf8.ValidString(raw) {
+		return "", nil, errors.New("invalid merge result from Git")
+	}
+	stageEnd := slices.Index(parts[1:], "") + 1
+	if stageEnd == 0 {
+		return "", nil, errors.New("invalid merge paths from Git")
+	}
+	var candidates, reasons []string
+	for i := stageEnd + 1; i < len(parts); {
+		count, parseErr := strconv.Atoi(parts[i])
+		if parseErr != nil || count < 0 || count > len(parts)-i-3 {
+			return "", nil, errors.New("invalid merge message from Git")
+		}
+		kind, message := parts[i+count+1], parts[i+count+2]
+		if kind == "Auto-merging" {
+			if count != 1 {
+				return "", nil, errors.New("invalid content merge path from Git")
+			}
+			candidates = append(candidates, parts[i+1])
+		}
+		if conflicted {
+			reasons = append(reasons, strings.TrimSpace(message))
+		}
+		i += count + 3
+	}
+	slices.Sort(candidates)
+	unsupported, err := g.unsupportedMergePaths(ctx, current, slices.Compact(candidates))
+	if err != nil {
+		return "", nil, err
+	}
+	if len(unsupported) > 0 {
+		return "", &pb.MergeCheck{
+			State: "unknown", Paths: unsupported, Detail: "merge requires an unsupported driver",
+		}, nil
+	}
+	if conflicted {
+		return "", &pb.MergeCheck{State: "conflict", Paths: parts[1:stageEnd], Detail: strings.Join(reasons, "\n")}, nil
 	}
 	nextCommit, err := g.commit(ctx, parts[0], current, next)
 	return nextCommit, &pb.MergeCheck{State: "clean"}, err
 }
 
-func (g gitSpace) capture(ctx context.Context, entry gitutil.WorktreeEntry, base string, include map[string]int) (*pb.CheckoutChanges, error) {
+func (g gitSpace) unsupportedMergePaths(ctx context.Context, current string, candidates []string) ([]string, error) {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	data, err := g.git(ctx, strings.NewReader(strings.Join(candidates, "\x00")+"\x00"),
+		"check-attr", "--source="+current, "--stdin", "-z", "merge")
+	if err != nil {
+		return nil, err
+	}
+	tokens := gitutil.SplitNUL([]byte(data))
+	if len(tokens) != len(candidates)*3 {
+		return nil, errors.New("invalid merge attributes from Git")
+	}
+	var unsupported []string
+	for i, path := range candidates {
+		if tokens[3*i] != path || tokens[3*i+1] != "merge" {
+			return nil, errors.New("invalid merge attributes from Git")
+		}
+		driver := tokens[3*i+2]
+		// check-attr prints the same tokens for special attribute states and
+		// string values with these spellings. Refuse a configured driver that
+		// uses one of those names when we cannot distinguish the two.
+		unknown := slices.Contains(g.mergePolicy.externalDrivers, driver)
+		switch driver {
+		case "unspecified":
+			driver = g.mergePolicy.defaultDriver
+			unknown = unknown || driver != "" && (!builtinMergeDriver(driver) || slices.Contains(g.mergePolicy.externalDrivers, driver))
+		case "set", "unset":
+		default:
+			unknown = unknown || !builtinMergeDriver(driver)
+		}
+		if unknown {
+			unsupported = append(unsupported, path)
+		}
+	}
+	return unsupported, nil
+}
+
+type capturedCheckout struct {
+	gitDir, head, staged, trackedWorking, working string
+	untracked                                     []string
+}
+
+func (c capturedCheckout) equal(other capturedCheckout) bool {
+	return pathutil.SamePath(c.gitDir, other.gitDir) &&
+		c.head == other.head && c.staged == other.staged && c.trackedWorking == other.trackedWorking && c.working == other.working &&
+		slices.Equal(c.untracked, other.untracked)
+}
+
+// parseStagedIndexDelta converts a raw cached diff into update-index records.
+func parseStagedIndexDelta(data string) (string, error) {
+	records := gitutil.SplitNUL([]byte(data))
+	if len(records)%2 != 0 {
+		return "", errors.New("invalid staged diff from Git")
+	}
+	var delta strings.Builder
+	for i := 0; i < len(records); i += 2 {
+		header := strings.Fields(records[i])
+		path := records[i+1]
+		if len(header) != 5 || !strings.HasPrefix(header[0], ":") || path == "" || !utf8.ValidString(path) {
+			return "", errors.New("invalid staged path from Git")
+		}
+		fmt.Fprintf(&delta, "%s %s\t%s\x00", header[1], header[3], path)
+	}
+	return delta.String(), nil
+}
+
+func (g gitSpace) capture(ctx context.Context, entry gitutil.WorktreeEntry, common string, include map[string]int) (capturedCheckout, error) {
 	path := entry.Path
+	var captured capturedCheckout
 	read := func(args ...string) (string, error) { return g.git(ctx, nil, append([]string{"-C", path}, args...)...) }
-	head, err := read("rev-parse", "--verify", "HEAD^{commit}")
-	if err != nil {
-		return nil, err
+	native, err := gitutil.QueryWorktreePathsAndHead(ctx, path)
+	if err != nil || !pathutil.SamePath(native.TopLevel, path) || !pathutil.SamePath(native.CommonDir, common) {
+		return captured, errors.New("checkout is missing or changed repository")
 	}
-	changes := &pb.CheckoutChanges{Path: path, Head: head, Branch: entry.Branch}
-	common, err := g.git(ctx, nil, "merge-base", base, head)
-	if err != nil {
-		return nil, err
+	head, ref := native.HeadSHA, native.HeadRef
+	if !native.HeadResolved {
+		head, err = read("rev-parse", "--verify", "HEAD^{commit}")
+		if err != nil {
+			return captured, err
+		}
+		ref, err = read("rev-parse", "--symbolic-full-name", "HEAD")
+		if err != nil {
+			return captured, err
+		}
 	}
-	changes.Committed, err = g.treeDiff(ctx, common, head)
-	if err != nil {
-		return nil, err
+	want := "HEAD"
+	if entry.Branch != "" {
+		want = "refs/heads/" + entry.Branch
+	}
+	if ref != want {
+		return captured, errors.New("checkout branch changed during capture")
 	}
 	index, err := read("ls-files", "--stage", "-z")
 	if err != nil {
-		return nil, err
+		return captured, err
 	}
 	if !utf8.ValidString(index) {
-		return nil, errors.New("index contains a non-UTF-8 path")
+		return captured, errors.New("index contains a non-UTF-8 path")
 	}
 	flags, err := read("ls-files", "-v", "-z")
 	if err != nil {
-		return nil, err
+		return captured, err
 	}
 	for _, row := range gitutil.SplitNUL([]byte(flags)) {
 		if !strings.HasPrefix(row, "H ") {
-			return nil, errors.New("unresolved, sparse or assume-unchanged index")
+			return captured, errors.New("unresolved, sparse or assume-unchanged index")
 		}
 	}
 	others, err := read("ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
-		return nil, err
+		return captured, err
 	}
 	if !utf8.ValidString(others) {
-		return nil, errors.New("untracked path is not UTF-8")
+		return captured, errors.New("untracked path is not UTF-8")
 	}
-	changes.Untracked = gitutil.SplitNUL([]byte(others))
+	untracked := gitutil.SplitNUL([]byte(others))
+	stagedDiff, err := read("diff", "--cached", "--ita-invisible-in-index", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--raw", "--no-abbrev", "-z", head, "--")
+	if err != nil {
+		return captured, err
+	}
+	staged := head + "^{tree}"
+	if stagedDiff != "" {
+		delta, err := parseStagedIndexDelta(stagedDiff)
+		if err != nil {
+			return captured, err
+		}
+		if _, err = g.git(ctx, nil, "read-tree", head); err != nil {
+			return captured, err
+		}
+		if _, err = g.git(ctx, strings.NewReader(delta), "update-index", "-z", "--index-info"); err != nil {
+			return captured, err
+		}
+		staged, err = g.git(ctx, nil, "write-tree")
+		if err != nil {
+			return captured, err
+		}
+	}
+	// Include intent-to-add paths when reading working bytes. Git lists them
+	// in the index, so they do not also appear in the untracked result.
 	if _, err = g.git(ctx, nil, "read-tree", "--empty"); err != nil {
-		return nil, err
+		return captured, err
 	}
 	if _, err = g.git(ctx, strings.NewReader(index), "update-index", "-z", "--index-info"); err != nil {
-		return nil, err
+		return captured, err
 	}
-	staged, err := g.git(ctx, nil, "write-tree")
-	if err != nil {
-		return nil, err
+	update := func(args ...string) error {
+		_, err := g.git(ctx, nil, append([]string{"-C", path, "--git-dir=" + filepath.Join(g.dir, ".git"), "--work-tree=" + path, "add"}, args...)...)
+		return err
 	}
-	changes.Staged, err = g.treeDiff(ctx, head, staged)
-	if err != nil {
-		return nil, err
+	if err = update("-u"); err != nil {
+		return captured, err
 	}
 	var add []string
-	for _, file := range changes.Untracked {
+	for _, file := range untracked {
 		if _, ok := include[file]; ok {
-			include[file]++
 			add = append(add, file)
 		}
 	}
-	gitDir := filepath.Join(g.dir, ".git")
-	update := func(args ...string) error {
-		_, err := g.git(ctx, nil, append([]string{"-C", path, "--git-dir=" + gitDir, "--work-tree=" + path, "add"}, args...)...)
-		return err
-	}
-	if err = update("-u", "--", "."); err != nil {
-		return nil, err
-	}
 	working, err := g.git(ctx, nil, "write-tree")
 	if err != nil {
-		return nil, err
+		return captured, err
 	}
-	changes.Unstaged, err = g.treeDiff(ctx, staged, working)
+	captured.working = working
+	if len(add) > 0 {
+		if err = update(append([]string{"--"}, add...)...); err != nil {
+			return captured, err
+		}
+		captured.working, err = g.git(ctx, nil, "write-tree")
+		if err != nil {
+			return captured, err
+		}
+	}
+	captured.gitDir, captured.head, captured.staged, captured.untracked = native.GitDir, head, staged, untracked
+	captured.trackedWorking = working
+	return captured, nil
+}
+
+func (g gitSpace) checkoutChanges(ctx context.Context, entry gitutil.WorktreeEntry, base string, capture capturedCheckout, include map[string]int) (*pb.CheckoutChanges, error) {
+	common, err := g.git(ctx, nil, "merge-base", base, capture.head)
 	if err != nil {
 		return nil, err
 	}
-	if len(add) > 0 {
-		if err = update(append([]string{"--"}, add...)...); err != nil {
-			return nil, err
-		}
-		working, err = g.git(ctx, nil, "write-tree")
-		if err != nil {
-			return nil, err
+	committed, err := g.treeDiff(ctx, common, capture.head)
+	if err != nil {
+		return nil, err
+	}
+	staged, err := g.treeDiff(ctx, capture.head, capture.staged)
+	if err != nil {
+		return nil, err
+	}
+	unstaged, err := g.treeDiff(ctx, capture.staged, capture.trackedWorking)
+	if err != nil {
+		return nil, err
+	}
+	excluded := int64(len(capture.untracked))
+	for _, path := range capture.untracked {
+		if count, ok := include[path]; ok {
+			include[path] = count + 1
+			excluded--
 		}
 	}
-	changes.Tree = working
-	return changes, nil
+	return &pb.CheckoutChanges{
+		Path: entry.Path, Branch: entry.Branch, Head: capture.head, Tree: capture.working,
+		Committed: committed, Staged: staged, Unstaged: unstaged, Untracked: capture.untracked, ExcludedUntracked: excluded,
+	}, nil
 }

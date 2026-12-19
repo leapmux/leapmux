@@ -11,44 +11,52 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/transfer"
 	"github.com/leapmux/leapmux/internal/worker/channel"
-	"github.com/leapmux/leapmux/util/procutil"
+	"github.com/leapmux/leapmux/util/atomicfile"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
 
 var runID = regexp.MustCompile(`^r_[a-zA-Z0-9]{26}$`)
 var commitID = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
-func sameLaunch(a, b *pb.VerificationRun) bool {
-	return a != nil && b != nil && a.SnapshotId == b.SnapshotId && a.Source == b.Source && a.RequestId == b.RequestId && a.RequireCurrent == b.RequireCurrent && slices.Equal(a.Targets, b.Targets) && proto.Equal(a.Command, b.Command)
+func sameRequest(a, b *pb.VerificationRun) bool {
+	return a.Source == b.Source && a.RequestId == b.RequestId &&
+		a.RequireCurrent == b.RequireCurrent && proto.Equal(a.Command, b.Command)
 }
 
-func (m *Manager) reserve(ctx context.Context, dir string, req *pb.VerifyIntegrationRequest) (*pb.VerifyIntegrationResponse, error) {
-	run := proto.CloneOf(req.Run)
-	if run == nil || run.RequestId == "" || len(run.RequestId) > 512 || len(run.Targets) == 0 || run.Source == "" || run.Command == nil {
+func sameOriginalInputs(a, b *pb.VerificationRun) bool {
+	return sameRequest(a, b) && a.SnapshotSelector == b.SnapshotSelector &&
+		proto.Equal(a.CaptureInputs, b.CaptureInputs) && slices.Equal(a.TargetSelectors, b.TargetSelectors)
+}
+
+func sameTargetRun(a, b *pb.VerificationRun) bool {
+	return sameOriginalInputs(a, b) && a.Id == b.Id && a.SnapshotId == b.SnapshotId &&
+		slices.Equal(a.Targets, b.Targets) && a.Candidate == b.Candidate && a.Size == b.Size &&
+		a.ObjectFormat == b.ObjectFormat && a.Expires == b.Expires
+}
+
+func originalInputs(run *pb.VerificationRun) bool {
+	return run.SnapshotSelector != "" || run.CaptureInputs != nil || len(run.TargetSelectors) > 0
+}
+
+func lookupRun(dir string, req *pb.VerifyIntegrationRequest, budget int64) (*pb.VerifyIntegrationResponse, error) {
+	run := req.Run
+	if run == nil || run.RequestId == "" || len(run.RequestId) > 512 || run.Source == "" {
 		return nil, errors.New("incomplete verification request")
 	}
-	if _, err := command(ctx, run.Command, dir); err != nil {
-		return nil, err
-	}
-	path, err := resolveRecord(dir, run.SnapshotId)
-	if err != nil {
-		return nil, err
-	}
-	if filepath.Base(path)[:2] != "s_" {
-		return nil, errors.New("expected a snapshot ID")
-	}
-	run.SnapshotId = filepath.Base(path)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	for _, entry := range entries {
-		if !runID.MatchString(entry.Name()) {
+		if !entry.IsDir() || !runID.MatchString(entry.Name()) {
 			continue
 		}
 		old := &pb.VerificationRun{}
@@ -58,10 +66,50 @@ func (m *Manager) reserve(ctx context.Context, dir string, req *pb.VerifyIntegra
 		if old.RequestId != run.RequestId {
 			continue
 		}
-		if !sameLaunch(old, run) {
+		same := sameOriginalInputs(old, run)
+		if !originalInputs(old) && !originalInputs(run) {
+			same = sameRequest(old, run) && slices.Equal(old.Targets, run.Targets) &&
+				len(run.SnapshotId) >= 6 && strings.HasPrefix(old.SnapshotId, run.SnapshotId)
+		}
+		if req.Action == "reserve" {
+			same = same && slices.Equal(old.Targets, run.Targets)
+			if run.CaptureInputs == nil {
+				same = same && len(run.SnapshotId) >= 6 && strings.HasPrefix(old.SnapshotId, run.SnapshotId)
+			}
+		}
+		if !same {
 			return nil, fmt.Errorf("%w: request ID has different inputs", ErrRefused)
 		}
-		return &pb.VerifyIntegrationResponse{Run: old, State: "existing"}, nil
+		reply := &pb.VerifyIntegrationResponse{Run: old, State: "existing"}
+		if err = checkBudget(reply, budget); err != nil {
+			return nil, err
+		}
+		// A previous call may have published the receipt before a directory
+		// sync failed. Confirm the entry before acknowledging a recovery.
+		return reply, atomicfile.SyncDirectory(dir)
+	}
+	return &pb.VerifyIntegrationResponse{State: "missing"}, nil
+}
+
+func (m *Manager) reserve(ctx context.Context, dir string, req *pb.VerifyIntegrationRequest, budget int64) (*pb.VerifyIntegrationResponse, error) {
+	reply, err := lookupRun(dir, req, budget)
+	if err != nil || reply.Run != nil {
+		return reply, err
+	}
+	run := proto.CloneOf(req.Run)
+	if len(run.Targets) == 0 || run.Command == nil || run.Command.Dir != "" || run.Command.Stdin {
+		return nil, errors.New("incomplete verification request")
+	}
+	if _, err = command(ctx, run.Command, dir); err != nil {
+		return nil, err
+	}
+	path, err := resolveRecord(dir, run.SnapshotId)
+	if err != nil {
+		return nil, err
+	}
+	run.SnapshotId = filepath.Base(path)
+	if !strings.HasPrefix(run.SnapshotId, "s_") {
+		return nil, errors.New("expected a snapshot ID")
 	}
 	var snapshot pb.PreviewIntegrationResponse
 	if err = load(path, &snapshot); err != nil {
@@ -88,38 +136,146 @@ func (m *Manager) reserve(ctx context.Context, dir string, req *pb.VerifyIntegra
 		}
 		run.Dispatch[target] = &pb.TargetResult{State: "pending"}
 	}
-	path = filepath.Join(dir, run.Id)
-	if err = os.Mkdir(path, 0700); err != nil {
+	reply = &pb.VerifyIntegrationResponse{Run: run, State: "reserved"}
+	if _, err = sourceObservationLimit(run, budget); err != nil {
 		return nil, err
 	}
-	if err = save(path, run); err != nil {
-		_ = os.RemoveAll(path)
-		return nil, err
-	}
-	return &pb.VerifyIntegrationResponse{Run: run, State: "reserved"}, nil
+	return reply, saveNew(filepath.Join(dir, run.Id), run)
 }
 
-func recordObservation(dir string, req *pb.VerifyIntegrationRequest) (*pb.VerifyIntegrationResponse, error) {
+func observationPhase(state string) int {
+	switch state {
+	case "pending":
+		return 1
+	case "preparing":
+		return 2
+	case "ready":
+		return 3
+	case "submitting":
+		return 4
+	case "unknown":
+		return 5
+	case "running":
+		return 6
+	case "interrupted":
+		return 7
+	case "passed", "failed", "cancelled", "timed_out", "skipped":
+		return 8
+	default:
+		return 0
+	}
+}
+
+func reconcileObservation(old, next *pb.TargetResult) *pb.TargetResult {
+	if finished(old.State) {
+		if old.State == next.State && old.Cleanup != "complete" && next.Cleanup == "complete" {
+			result := proto.CloneOf(old)
+			result.Cleanup = "complete"
+			return result
+		}
+		return old
+	}
+	if observationPhase(next.State) < observationPhase(old.State) {
+		return old
+	}
+	if old.Cleanup == "complete" && next.Cleanup != "complete" {
+		if old.State == next.State {
+			return old
+		}
+		result := proto.CloneOf(next)
+		result.Cleanup = "complete"
+		return result
+	}
+	return next
+}
+
+func recordObservation(dir string, req *pb.VerifyIntegrationRequest, budget int64) (*pb.VerifyIntegrationResponse, error) {
 	run := &pb.VerificationRun{}
 	if err := load(dir, run); err != nil {
 		return nil, err
 	}
 	old, next := run.Dispatch[req.Target], req.Observation
-	if old == nil || next == nil {
-		return nil, errors.New("missing target or observation")
+	if old == nil || next == nil || observationPhase(next.State) == 0 ||
+		next.Cleanup != "" && next.Cleanup != "pending" && next.Cleanup != "complete" {
+		return nil, errors.New("missing target or invalid observation")
 	}
-	if !finished(old.State) || old.State == next.State && old.Cleanup != "complete" && next.Cleanup == "complete" {
-		run.Dispatch[req.Target] = next
+	limit, err := sourceObservationLimit(run, budget)
+	if err != nil {
+		return nil, err
+	}
+	canonical := fitObservation(reconcileObservation(old, next), limit)
+	run.Dispatch[req.Target] = canonical
+	reply := &pb.VerifyIntegrationResponse{Run: run}
+	if err := checkRunBudget(run, budget); err != nil {
+		return nil, err
+	}
+	if !proto.Equal(old, canonical) {
 		if err := save(dir, run); err != nil {
 			return nil, err
 		}
 	}
-	return &pb.VerifyIntegrationResponse{Run: run}, nil
+	return reply, nil
+}
+
+// sourceObservationLimit reserves the same space for each target. Charge the
+// full channel length prefix for each nested message so one target's details
+// cannot consume space another needs for its result.
+func sourceObservationLimit(run *pb.VerificationRun, budget int64) (int, error) {
+	base := proto.CloneOf(run)
+	base.Dispatch = nil
+	lengthPrefix := protowire.SizeVarint(uint64(budget))
+	envelope := max(
+		proto.Size(&pb.VerifyIntegrationResponse{State: "reserved"}),
+		proto.Size(&pb.InspectIntegrationResponse{Freshness: "current"}),
+	)
+	fixed := envelope + protowire.SizeTag(1) + lengthPrefix + proto.Size(base)
+	for _, target := range run.Targets {
+		fixed += protowire.SizeTag(12) + lengthPrefix +
+			protowire.SizeTag(1) + protowire.SizeBytes(len(target)) +
+			protowire.SizeTag(2) + lengthPrefix
+	}
+	limit := int((budget - verificationEnvelopeBytes - int64(fixed)) / int64(len(run.Targets)))
+	exitCode := int32(-1)
+	mandatory := &pb.TargetResult{State: "interrupted", Cleanup: "complete", ExitCode: &exitCode}
+	if limit < proto.Size(mandatory) {
+		return 0, errors.New("verification result metadata exceeds channel budget")
+	}
+	return limit, nil
+}
+
+func fitObservation(row *pb.TargetResult, limit int) *pb.TargetResult {
+	if proto.Size(row) <= limit {
+		return row
+	}
+	fitted := &pb.TargetResult{
+		State: row.State, Cleanup: row.Cleanup, ExitCode: row.ExitCode,
+		Platform: row.Platform, Directory: row.Directory,
+	}
+	if proto.Size(fitted) > limit {
+		fitted.Directory = ""
+	}
+	if proto.Size(fitted) > limit {
+		fitted.Platform = ""
+	}
+	available := limit - proto.Size(fitted)
+	fitted.Detail = limitDetail(row.Detail, available-protowire.SizeTag(3)-protowire.SizeVarint(uint64(available)))
+	return fitted
+}
+
+func checkRunBudget(run *pb.VerificationRun, budget int64) error {
+	// The same run is returned by lookup and by inspect, which adds freshness.
+	if err := checkBudget(&pb.VerifyIntegrationResponse{Run: run, State: "existing"}, budget); err != nil {
+		return err
+	}
+	return checkBudget(&pb.InspectIntegrationResponse{Run: run, Freshness: "current"}, budget)
 }
 
 func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb.VerifyIntegrationRequest, budget int64) (*pb.VerifyIntegrationResponse, error) {
-	if chunkLimit(budget) == 0 || len(r.Chunk) > int(chunkLimit(budget)) {
-		return nil, errors.New("invalid message size")
+	if err := checkBudget(r, budget); err != nil {
+		return nil, err
+	}
+	if len(r.Chunk) > MaxChunk {
+		return nil, errors.New("invalid candidate chunk size")
 	}
 	dir, err := m.storage(c)
 	if err != nil {
@@ -132,23 +288,33 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 	}
 	switch r.Action {
 	case "preflight":
-		return &pb.VerifyIntegrationResponse{ChunkLimit: chunkLimit(budget), Platform: runtime.GOOS + "/" + runtime.GOARCH}, nil
+		limit := verificationUploadLimit(budget)
+		if limit <= 0 {
+			return nil, errors.New("verification chunk exceeds channel budget")
+		}
+		reply := &pb.VerifyIntegrationResponse{ChunkLimit: limit, Platform: runtime.GOOS + "/" + runtime.GOARCH}
+		return reply, checkBudget(reply, budget)
+	case "lookup":
+		return lookupRun(dir, r, budget)
 	case "reserve":
-		return m.reserve(ctx, dir, r)
+		return m.reserve(ctx, dir, r, budget)
 	}
 	if !runID.MatchString(r.Id) {
 		return nil, errors.New("expected a full run ID")
 	}
 	if r.Action == "record" {
-		return recordObservation(filepath.Join(dir, r.Id), r)
+		return recordObservation(filepath.Join(dir, r.Id), r, budget)
 	}
 	path := filepath.Join(dir, "job_"+r.Id)
 	job := &pb.VerifyIntegrationResponse{}
 	err = load(path, job)
 	if errors.Is(err, fs.ErrNotExist) && (r.Action == "prepare" || r.Action == "cancel") {
 		run := r.Run
-		if run == nil || r.Id != run.Id || !commitID.MatchString(run.Candidate) || run.Size <= 0 || run.Size > transfer.MaxBytes || len(run.GetCommand().GetArgv()) == 0 || run.Command.Dir != "" || run.Command.Stdin {
+		if run == nil || r.Id != run.Id || run.Size <= 0 || run.Size > transfer.MaxBytes || len(run.GetCommand().GetArgv()) == 0 || run.Command.Dir != "" || run.Command.Stdin {
 			return nil, errors.New("invalid candidate or launch parameters")
+		}
+		if !validCandidateID(run.Candidate, run.ObjectFormat) {
+			return nil, errors.New("candidate ID does not match a supported Git object format")
 		}
 		if _, err = command(ctx, run.Command, path); err != nil {
 			return nil, err
@@ -156,34 +322,75 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 		if run.Expires > m.clock.Now().Add(launchWindow+skew).Unix() || run.Expires <= m.clock.Now().Unix() {
 			return nil, errors.New("launch deadline expired or Worker clocks differ")
 		}
-		if err = os.Mkdir(path, 0700); err != nil {
-			return nil, err
-		}
 		job = &pb.VerifyIntegrationResponse{Run: proto.CloneOf(run), State: "preparing", Platform: runtime.GOOS + "/" + runtime.GOARCH, Cleanup: "pending", Directory: filepath.Join(path, "checkout")}
 		if r.Action == "cancel" {
 			job.State = "cancelled"
 			job.Cleanup = "complete"
 		}
-		if err = save(path, job); err != nil {
-			_ = os.RemoveAll(path)
+		job.Run.Dispatch = nil
+		if err = checkJobBudget(job, budget); err != nil {
+			return nil, err
+		}
+		if err = saveNew(path, job); err != nil {
 			return nil, err
 		}
 	} else if err != nil {
 		return nil, err
 	}
-	if job.Run == nil || r.Run != nil && (!sameLaunch(job.Run, r.Run) || job.Run.Candidate != r.Run.Candidate) {
+	if job.State == "forgotten" {
+		switch r.Action {
+		case "status":
+			return nil, fs.ErrNotExist
+		case "forget":
+			return &pb.VerifyIntegrationResponse{}, removeForgottenData(path)
+		default:
+			return nil, fmt.Errorf("%w: target verification was forgotten", ErrRefused)
+		}
+	}
+	if job.Run == nil || r.Run != nil && !sameTargetRun(job.Run, r.Run) {
 		return nil, errors.New("run identity mismatch")
 	}
-	if job.State == "running" && m.running[path] == nil {
+	if r.Action == "prepare" || r.Action == "start" || r.Action == "cancel" {
+		if err = atomicfile.SyncDirectory(dir); err != nil {
+			return nil, err
+		}
+	}
+	if err = checkBudget(job, budget); err != nil {
+		return nil, err
+	}
+	restarted := job.State == "running" && m.running[path] == nil
+	if restarted {
 		job.State = "interrupted"
-		job.Detail = "Worker restarted with an unconfirmed outcome"
-		if err = save(path, job); err != nil {
+		setJobDetail(job, "Worker restarted with an unconfirmed outcome", budget)
+	}
+	if r.Action == "status" && job.Run.Expires <= m.clock.Now().Unix() && (job.State == "preparing" || job.State == "ready") {
+		job.State = "skipped"
+		delete(m.ready, path)
+		setJobDetail(job, "launch deadline expired", budget)
+	}
+	var logLimit int32
+	if r.Action == "status" && r.Offset >= 0 {
+		reply := proto.CloneOf(job)
+		reply.Eof = true
+		if reply.Cleanup == "pending" {
+			reply.Cleanup = "complete"
+		}
+		logLimit = verificationChunkLimit(reply, budget)
+		if logLimit == 0 {
+			return nil, errors.New("verification log metadata exceeds channel budget")
+		}
+	}
+	if restarted || r.Action == "status" && job.Cleanup != "complete" && (finished(job.State) || job.State == "interrupted") {
+		if err = checkBudget(job, budget); err != nil {
+			return nil, err
+		}
+		if err = finishJob(path, job); err != nil {
 			return nil, err
 		}
 	}
 	if r.Action == "status" {
 		if r.Offset >= 0 {
-			job.Logs, job.Eof, err = page(filepath.Join(path, "output"), r.Offset, chunkLimit(budget))
+			job.Logs, job.Eof, err = page(filepath.Join(path, "output"), r.Offset, logLimit)
 			if errors.Is(err, fs.ErrNotExist) {
 				job.Eof = true
 				err = nil
@@ -195,15 +402,25 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 		if !finished(job.State) {
 			return nil, ErrRefused
 		}
-		return job, os.RemoveAll(path)
+		receipt := &pb.VerifyIntegrationResponse{
+			Run: &pb.VerificationRun{Expires: job.Run.Expires}, State: "forgotten",
+		}
+		if err = save(path, receipt); err != nil {
+			return nil, err
+		}
+		return &pb.VerifyIntegrationResponse{}, removeForgottenData(path)
 	}
 	if r.Action == "cancel" {
 		if cancel := m.running[path]; cancel != nil {
 			cancel()
 			return job, nil
 		}
-		if !finished(job.State) {
+		if !finished(job.State) && job.State != "interrupted" {
 			job.State = "cancelled"
+			if err = checkJobBudget(job, budget); err != nil {
+				return nil, err
+			}
+			delete(m.ready, path)
 			return job, finishJob(path, job)
 		}
 		return job, nil
@@ -215,17 +432,42 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 		return nil, errors.New("launch deadline expired")
 	}
 	if r.Action == "start" && job.State == "ready" {
-		return m.launch(path, job)
+		if err = checkJobBudget(job, budget); err != nil {
+			return nil, err
+		}
+		if !m.ready[path] {
+			// A ready receipt can survive a crash that loses checkout writes.
+			if err = materialize(ctx, path, job.Run); err != nil {
+				return nil, failPreparation(path, job, err, budget)
+			}
+			m.ready[path] = true
+		}
+		if job.Run.Expires <= m.clock.Now().Unix() {
+			return nil, errors.New("launch deadline expired")
+		}
+		reply, launchErr := m.launch(path, job, budget)
+		if job.State != "ready" {
+			delete(m.ready, path)
+		}
+		return reply, launchErr
 	}
 	if job.State != "preparing" {
 		return nil, fmt.Errorf("%w: target is %s", ErrRefused, job.State)
 	}
 	switch r.Action {
 	case "prepare":
-		job.ChunkLimit = chunkLimit(budget)
-		return job, nil
+		job.ChunkLimit = verificationUploadLimit(budget)
+		if job.ChunkLimit <= 0 {
+			return nil, errors.New("verification chunk exceeds channel budget")
+		}
+		return job, checkBudget(job, budget)
 	case "append":
-		file, err := os.OpenFile(filepath.Join(path, packName), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+		if _, err := os.Stat(filepath.Join(path, packName)); err == nil {
+			return nil, fmt.Errorf("%w: candidate pack is already sealed", ErrRefused)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		file, err := os.OpenFile(filepath.Join(path, incomingPackName), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 		if err != nil {
 			return nil, err
 		}
@@ -240,34 +482,102 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 		_, err = file.Write(r.Chunk)
 		return &pb.VerifyIntegrationResponse{}, err
 	case "ready":
+		if err = sealIncomingPack(path); err != nil {
+			return nil, failPreparation(path, job, err, budget)
+		}
 		if err = materialize(ctx, path, job.Run); err != nil {
-			job.State = "failed"
-			job.Detail = err.Error()
-			return nil, errors.Join(err, finishJob(path, job))
+			return nil, failPreparation(path, job, err, budget)
 		}
 		job.State = "ready"
-		return job, save(path, job)
+		if err = save(path, job); err != nil {
+			return nil, err
+		}
+		m.ready[path] = true
+		return job, nil
 	default:
 		return nil, errors.New("invalid verification transition")
 	}
 }
 
+func validCandidateID(id, format string) bool {
+	return commitID.MatchString(id) && (format == "sha1" && len(id) == 40 || format == "sha256" && len(id) == 64)
+}
+
+func verificationUploadLimit(budget int64) int32 {
+	// Offsets are at most MaxBytes, and this request uses a full job ID.
+	request := &pb.VerifyIntegrationRequest{
+		Action: "append", Id: "r_abcdefghijklmnopqrstuvwxyz", Offset: transfer.MaxBytes,
+	}
+	return verificationChunkLimit(request, budget)
+}
+
+func checkJobBudget(job *pb.VerifyIntegrationResponse, budget int64) error {
+	// Allow for state, cleanup, exit code, EOF and the advertised chunk limit.
+	reply := proto.CloneOf(job)
+	reply.State, reply.Cleanup = "interrupted", "complete"
+	exitCode := int32(-1)
+	reply.ExitCode = &exitCode
+	reply.Eof, reply.Truncated = true, true
+	reply.ChunkLimit = verificationUploadLimit(budget)
+	return checkBudget(reply, budget)
+}
+
+func setJobDetail(job *pb.VerifyIntegrationResponse, detail string, budget int64) {
+	// Preserve space for an EOF flag and a nonempty page after cleanup.
+	job.Detail = ""
+	reply := proto.CloneOf(job)
+	reply.Cleanup = "complete"
+	reply.Eof = true
+	job.Detail = limitDetail(detail, int(verificationChunkLimit(reply, budget))-5)
+}
+
+func limitDetail(detail string, limit int) string {
+	limit = max(0, limit)
+	detail = strings.ToValidUTF8(detail, "?")
+	if len(detail) > limit {
+		return strings.ToValidUTF8(detail[:limit], "")
+	}
+	return detail
+}
+
+func failPreparation(path string, job *pb.VerifyIntegrationResponse, err error, budget int64) error {
+	job.State = "failed"
+	setJobDetail(job, err.Error(), budget)
+	return errors.Join(err, finishJob(path, job))
+}
+
+func removeCandidate(path string) error {
+	return errors.Join(
+		os.RemoveAll(filepath.Join(path, "checkout")),
+		os.RemoveAll(filepath.Join(path, packName)),
+		os.RemoveAll(filepath.Join(path, incomingPackName)),
+	)
+}
+
+func removeForgottenData(path string) error {
+	if err := errors.Join(removeCandidate(path), os.RemoveAll(filepath.Join(path, "output"))); err != nil {
+		return err
+	}
+	return atomicfile.SyncDirectory(path)
+}
+
 func finishJob(path string, job *pb.VerifyIntegrationResponse) error {
-	if err := os.RemoveAll(filepath.Join(path, "checkout")); err == nil {
-		if err = os.Remove(filepath.Join(path, packName)); err == nil || errors.Is(err, fs.ErrNotExist) {
-			job.Cleanup = "complete"
-		}
+	if err := removeCandidate(path); err == nil {
+		job.Cleanup = "complete"
 	}
 	return save(path, job)
 }
 
 type logWriter struct {
+	mu        sync.Mutex
 	f         *os.File
 	remaining int
 	truncated bool
 }
 
 func (w *logWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	n := min(len(p), w.remaining)
 	if n < len(p) {
 		w.truncated = true
@@ -280,7 +590,24 @@ func (w *logWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (m *Manager) launch(path string, job *pb.VerifyIntegrationResponse) (*pb.VerifyIntegrationResponse, error) {
+func reserveJobLog(path string) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if !errors.Is(err, fs.ErrExist) {
+		return file, err
+	}
+	// A crash before the running receipt can leave the ready job's log
+	// reservation behind. A ready job can reuse that empty file.
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() != 0 {
+		return nil, errors.New("ready verification has an invalid log reservation")
+	}
+	return os.OpenFile(path, os.O_WRONLY, 0600)
+}
+
+func (m *Manager) launch(path string, job *pb.VerifyIntegrationResponse, budget int64) (*pb.VerifyIntegrationResponse, error) {
 	ctx, cancel := context.WithCancel(m.ctx)
 	duration := time.Duration(job.Run.Command.TimeoutMs) * time.Millisecond
 	if duration == 0 {
@@ -293,15 +620,14 @@ func (m *Manager) launch(path string, job *pb.VerifyIntegrationResponse) (*pb.Ve
 		stop()
 		return nil, err
 	}
-	file, err := os.OpenFile(filepath.Join(path, "output"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	file, err := reserveJobLog(filepath.Join(path, "output"))
 	if err != nil {
 		cancel()
 		stop()
 		return nil, err
 	}
 	log := &logWriter{f: file, remaining: 1 << 20}
-	cmd.Stdout = log
-	cmd.Stderr = log
+
 	job.State = "running"
 	if err = save(path, job); err != nil {
 		_ = file.Close()
@@ -309,13 +635,13 @@ func (m *Manager) launch(path string, job *pb.VerifyIntegrationResponse) (*pb.Ve
 		stop()
 		return nil, err
 	}
-	owner := procutil.PrepareProcess(cmd)
-	if err = owner.Start(); err != nil {
+	owned, err := startTrackedCommand(cmd, m.clock, log, log)
+	if err != nil {
 		cancel()
 		stop()
 		_ = file.Close()
 		job.State = "failed"
-		job.Detail = err.Error()
+		setJobDetail(job, err.Error(), budget)
 		return job, finishJob(path, job)
 	}
 	m.running[path] = cancel
@@ -323,29 +649,29 @@ func (m *Manager) launch(path string, job *pb.VerifyIntegrationResponse) (*pb.Ve
 	reply := proto.CloneOf(job)
 	go func() {
 		defer m.jobs.Done()
-		defer stop()
 		defer cancel()
-		result := waitCommand(ctx, owner)
+		result, executionCause := owned.wait(ctx, stop)
 		closeErr := file.Close()
 		m.records.Lock()
 		defer m.records.Unlock()
 		delete(m.running, path)
 		job.ExitCode = result.ExitCode
-		job.Detail = result.Failure
+		detail := result.Failure
 		job.Truncated = log.truncated
 		switch {
 		case result.TimedOut:
 			job.State = "timed_out"
-		case ctx.Err() != nil:
+		case errors.Is(executionCause, context.Canceled):
 			job.State = "cancelled"
 		case closeErr != nil:
 			job.State = "failed"
-			job.Detail = closeErr.Error()
+			detail = closeErr.Error()
 		case result.ExitCode != nil && *result.ExitCode == 0:
 			job.State = "passed"
 		default:
 			job.State = "failed"
 		}
+		setJobDetail(job, detail, budget)
 		_ = finishJob(path, job)
 	}()
 	return reply, nil

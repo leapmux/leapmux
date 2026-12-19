@@ -478,11 +478,14 @@ func matchGlobSegment(tokens []globToken, seg string) bool {
 // compileGlobPattern compiles a slash-separated glob pattern supporting `*`,
 // `?`, character classes `[...]`, and `**` multi-segment wildcards.
 func compileGlobPattern(pattern string) (func(string) bool, error) {
-	p := strings.TrimSpace(pattern)
-	if p == "" {
+	return compilePathGlobPattern(strings.TrimSpace(pattern))
+}
+
+func compilePathGlobPattern(pattern string) (func(string) bool, error) {
+	if pattern == "" {
 		return nil, errors.New("empty pattern")
 	}
-	rawSegs := strings.Split(p, "/")
+	rawSegs := strings.Split(pattern, "/")
 	segs := make([]globSegment, len(rawSegs))
 	for i, raw := range rawSegs {
 		compiled, err := compileGlobSegment(raw)

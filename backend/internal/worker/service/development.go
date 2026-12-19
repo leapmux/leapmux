@@ -18,7 +18,15 @@ import (
 )
 
 func registerDevelopmentHandlers(d ownerOnlyRegistrar, svc *Service) {
-	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceExecuteProcessProcedure, svc.development.ExecuteProcess)
+	registerOwnerGuarded(d, rpc.WorkerDevelopmentServiceExecuteProcessProcedure, dispatchTracked,
+		func(ctx context.Context, c channel.Caller, r *pb.ExecuteProcessRequest, w channel.ResponseWriter) {
+			err := svc.development.ExecuteProcess(ctx, c, r, svc.payloadBudget(w), func(out *pb.ExecuteProcessResponse) {
+				sendProtoResponse(w, out)
+			})
+			if err != nil {
+				sendDevelopmentError(w, rpc.WorkerDevelopmentServiceExecuteProcessProcedure, err)
+			}
+		})
 	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceUploadFilesProcedure, svc.development.UploadFiles)
 	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceDownloadFilesProcedure, svc.development.DownloadFiles)
 	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceInspectWorktreeActivityProcedure, svc.development.InspectWorktreeActivity)
@@ -30,16 +38,21 @@ func registerDevelopmentHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 func registerDevelopment[T any, R decodedRequest[T], Out proto.Message](d ownerOnlyRegistrar, svc *Service, method string, call func(context.Context, channel.Caller, R, int64) (Out, error)) {
 	registerOwnerGuarded(d, method, dispatchTracked, func(ctx context.Context, c channel.Caller, r R, w channel.ResponseWriter) {
+		budget := svc.payloadBudget(w)
 		var inputs *pb.WorktreeInputs
 		var filters []func(string) bool
 		switch req := any(r).(type) {
 		case *pb.CompareWorktreesRequest:
+			if int64(proto.Size(req)) > budget {
+				_ = w.SendError(int32(codes.FailedPrecondition), "comparison request exceeds channel budget, select fewer worktrees or paths")
+				return
+			}
 			inputs = req.Inputs
 			for _, p := range req.Paths {
 				if strings.HasSuffix(p, "/") {
 					p += "**"
 				}
-				match, err := compileGlobPattern(p)
+				match, err := compilePathGlobPattern(p)
 				if err != nil || !filepath.IsLocal(p) {
 					sendInvalidArgument(w, "provide a repository-relative path or glob")
 					return
@@ -59,11 +72,11 @@ func registerDevelopment[T any, R decodedRequest[T], Out proto.Message](d ownerO
 				return
 			}
 		case *pb.VerifyIntegrationRequest:
-			if req.Action == "reserve" || req.Action == "record" {
+			if req.Action == "reserve" || req.Action == "record" || req.Action == "lookup" {
 				if refuseUngranted(w, c, pb.Scope_SCOPE_GIT_READ) || refuseUngranted(w, c, pb.Scope_SCOPE_FILE_READ) {
 					return
 				}
-				if req.Action == "reserve" && req.GetRun().GetSource() != svc.WorkerID {
+				if (req.Action == "reserve" || req.Action == "lookup") && req.GetRun().GetSource() != svc.WorkerID {
 					sendInvalidArgument(w, "wrong source Worker")
 					return
 				}
@@ -77,6 +90,7 @@ func registerDevelopment[T any, R decodedRequest[T], Out proto.Message](d ownerO
 			if len(inputs.IncludeUntracked) > 0 && refuseUngranted(w, c, pb.Scope_SCOPE_FILE_READ) {
 				return
 			}
+			expectedBranches := map[string]string{}
 			for i, s := range inputs.Selectors {
 				if s == "self" {
 					sel, err := svc.resolveCallingWorktree(ctx, c)
@@ -86,33 +100,57 @@ func registerDevelopment[T any, R decodedRequest[T], Out proto.Message](d ownerO
 					}
 					inputs.Selectors[i] = "path:" + sel.GetPath()
 				} else if name, ok := strings.CutPrefix(s, "branch:"); ok {
-					_, _, err := svc.resolveGitWorktree(ctx, inputs.Dir, &pb.GitWorktreeSelector{Selector: &pb.GitWorktreeSelector_Branch{Branch: name}})
+					_, entry, err := svc.resolveGitWorktree(ctx, inputs.Dir, &pb.GitWorktreeSelector{Selector: &pb.GitWorktreeSelector_Branch{Branch: name}})
+					if errors.Is(err, errGitWorktreeAmbiguous) {
+						_ = w.SendErrorWithDetails(int32(codes.NotFound), err.Error(), pb.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, pb.RpcErrorReason_RPC_ERROR_REASON_AMBIGUOUS_WORKTREE)
+						return
+					}
+					if errors.Is(err, errGitWorktreeNotFound) {
+						sendNotFoundError(w, err.Error())
+						return
+					}
 					if err != nil {
 						sendValidationError(w, err)
 						return
 					}
+					inputs.Selectors[i] = "path:" + entry.Path
+					expectedBranches[entry.Path] = entry.Branch
 				}
 			}
-		}
-		out, err := call(ctx, c, r, svc.payloadBudget(w))
-		if err != nil {
-			switch {
-			case errors.Is(err, fs.ErrNotExist):
-				sendNotFoundError(w, err.Error())
-			case errors.Is(err, fs.ErrExist), errors.Is(err, development.ErrRefused):
-				_ = w.SendError(int32(codes.FailedPrecondition), err.Error())
-			case errors.Is(err, context.DeadlineExceeded):
-				_ = w.SendError(int32(codes.DeadlineExceeded), err.Error())
-			default:
-				sendInvalidArgument(w, err.Error())
+			if len(expectedBranches) > 0 {
+				ctx = development.WithExpectedWorktreeBranches(ctx, expectedBranches)
 			}
+		}
+		out, err := call(ctx, c, r, budget)
+		if err != nil {
+			sendDevelopmentError(w, method, err)
 			return
 		}
 		if result, ok := any(out).(*pb.CompareWorktreesResponse); ok {
 			svc.decorateComparison(ctx, c, result, filters)
+			if int64(proto.Size(result)) > budget {
+				_ = w.SendError(int32(codes.FailedPrecondition), "comparison with attached tabs exceeds channel budget, select fewer checkouts")
+				return
+			}
 		}
 		sendProtoResponse(w, out)
 	})
+}
+
+func sendDevelopmentError(w channel.ResponseWriter, method string, err error) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		sendNotFoundError(w, err.Error())
+	case errors.Is(err, development.ErrRefused) &&
+		(method == rpc.WorkerDevelopmentServiceVerifyIntegrationProcedure || method == rpc.WorkerDevelopmentServiceInspectIntegrationProcedure):
+		_ = w.SendErrorWithDetails(int32(codes.FailedPrecondition), err.Error(), pb.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, pb.RpcErrorReason_RPC_ERROR_REASON_INTEGRATION_REFUSED)
+	case errors.Is(err, fs.ErrExist), errors.Is(err, development.ErrRefused):
+		sendFailedPrecondition(w, err.Error())
+	case errors.Is(err, context.DeadlineExceeded):
+		_ = w.SendError(int32(codes.DeadlineExceeded), err.Error())
+	default:
+		sendInvalidArgument(w, err.Error())
+	}
 }
 
 func (svc *Service) decorateComparison(ctx context.Context, c channel.Caller, res *pb.CompareWorktreesResponse, filters []func(string) bool) {
@@ -129,6 +167,9 @@ func (svc *Service) decorateComparison(ctx context.Context, c channel.Caller, re
 			row.Staged = slices.DeleteFunc(row.Staged, skip)
 			row.Unstaged = slices.DeleteFunc(row.Unstaged, skip)
 			row.Untracked = slices.DeleteFunc(row.Untracked, skip)
+		}
+		if row.Error != "" {
+			continue
 		}
 		for _, tab := range tabs {
 			if tab.key.tabType != pb.TabType_TAB_TYPE_AGENT {

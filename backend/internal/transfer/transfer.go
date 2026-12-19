@@ -73,7 +73,9 @@ func Prepare(ctx context.Context, opts *pb.TransferOptions, stdin io.Reader) (*S
 	return src, nil
 }
 
-func parent(path string, mkdir, dry bool) (*os.Root, string, error) {
+// openTransferParent pins the parent of the first missing component or the
+// selected entry. It returns the remaining path relative to that directory.
+func openTransferParent(path string, allowMissing bool) (*os.Root, string, error) {
 	if path == "" || strings.ContainsRune(path, 0) {
 		return nil, "", errors.New("invalid file path")
 	}
@@ -95,19 +97,11 @@ func parent(path string, mkdir, dry bool) (*os.Root, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	for _, part := range strings.Split(strings.TrimPrefix(dir, prefix), string(filepath.Separator)) {
-		if part == "" {
-			continue
-		}
+	components := strings.Split(strings.TrimPrefix(abs, prefix), string(filepath.Separator))
+	for i, part := range components[:len(components)-1] {
 		info, err := root.Lstat(part)
-		if errors.Is(err, fs.ErrNotExist) && mkdir {
-			if dry {
-				_ = root.Close()
-				return nil, name, nil
-			}
-			if err = root.Mkdir(part, 0700); err == nil {
-				info, err = root.Lstat(part)
-			}
+		if errors.Is(err, fs.ErrNotExist) && allowMissing {
+			return root, filepath.Join(components[i:]...), nil
 		}
 		if err == nil && !info.IsDir() {
 			err = fmt.Errorf("expected a directory at %q", part)
@@ -131,6 +125,27 @@ func parent(path string, mkdir, dry bool) (*os.Root, string, error) {
 	return root, name, nil
 }
 
+func reopenTransferParent(root *os.Root, name string) (*os.Root, error) {
+	pinned, err := root.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+	current, _, err := openTransferParent(filepath.Join(root.Name(), name), false)
+	if err != nil {
+		return nil, err
+	}
+	info, err := current.Stat(".")
+	if err != nil {
+		_ = current.Close()
+		return nil, err
+	}
+	if !os.SameFile(pinned, info) {
+		_ = current.Close()
+		return nil, errors.New("directory identity changed")
+	}
+	return current, nil
+}
+
 func existing(root *os.Root, name string, o *pb.TransferOptions) (fs.FileInfo, error) {
 	info, err := root.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -140,33 +155,61 @@ func existing(root *os.Root, name string, o *pb.TransferOptions) (fs.FileInfo, e
 		return nil, err
 	}
 	if !o.Overwrite || o.Directory || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%q: %w", name, fs.ErrExist)
+		return nil, fmt.Errorf("%q: %w", o.Path, fs.ErrExist)
 	}
 	return info, nil
 }
 
 func Publish(ctx context.Context, o *pb.TransferOptions, in io.Reader) (int64, error) {
+	return publish(ctx, o, in, renameStaged)
+}
+
+func publish(ctx context.Context, o *pb.TransferOptions, in io.Reader, rename func(*os.Root, string, string, bool) error) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	if o.Size < 0 || o.Size > MaxBytes || o.Directory && !o.Recursive {
 		return 0, errors.New("invalid transfer size or directory mode")
 	}
-	root, name, err := parent(o.Path, o.Mkdir, o.DryRun)
-	if err != nil || root == nil {
+	root, relativePath, err := openTransferParent(o.Path, o.Mkdir)
+	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = root.Close() }()
-	old, err := existing(root, name, o)
+	name, suffix, missingParents := strings.Cut(relativePath, string(filepath.Separator))
+	var old fs.FileInfo
+	if !missingParents {
+		old, err = existing(root, name, o)
+	}
 	if err != nil || o.DryRun {
 		return 0, err
 	}
+
 	tmp := ".leapmux-" + rand.Text()
-	var count int64
-	reader := &io.LimitedReader{R: in, N: o.Size}
-	if o.Directory {
-		if err = root.Mkdir(tmp, 0700); err != nil {
+	stage := tmp
+	if missingParents || o.Directory {
+		if err := root.Mkdir(tmp, 0700); err != nil {
 			return 0, err
 		}
 		defer func() { _ = root.RemoveAll(tmp) }()
-		sub, err := root.OpenRoot(tmp)
+	}
+	if missingParents {
+		// Publish all missing parents and the payload in one exclusive rename.
+		stage = filepath.Join(tmp, suffix)
+		if err := root.MkdirAll(filepath.Dir(stage), 0700); err != nil {
+			return 0, err
+		}
+		if o.Directory {
+			if err := root.Mkdir(stage, 0700); err != nil {
+				return 0, err
+			}
+		}
+	}
+
+	var count int64
+	reader := &io.LimitedReader{R: in, N: o.Size}
+	if o.Directory {
+		sub, err := root.OpenRoot(stage)
 		if err != nil {
 			return 0, err
 		}
@@ -176,36 +219,39 @@ func Publish(ctx context.Context, o *pb.TransferOptions, in io.Reader) (int64, e
 			return 0, err
 		}
 	} else {
-		if err = writeFile(ctx, root, tmp, reader, o.Executable); err != nil {
+		if err := writeFile(ctx, root, stage, reader, o.Executable); err != nil {
 			return 0, err
 		}
-		defer func() { _ = root.Remove(tmp) }()
+		if !missingParents {
+			defer func() { _ = root.Remove(tmp) }()
+		}
 		count = 1
 	}
 	if reader.N != 0 {
 		return 0, io.ErrUnexpectedEOF
 	}
-	if err = ctx.Err(); err != nil {
-		return 0, err
-	}
-	current, err := os.Stat(filepath.Dir(filepath.Clean(o.Path)))
+	current, err := reopenTransferParent(root, name)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("destination directory changed: %w", err)
 	}
-	pinned, err := root.Stat(".")
-	if err != nil || !os.SameFile(current, pinned) {
-		return 0, errors.New("destination directory changed")
-	}
-	if old == nil {
-		err = publishNew(root, tmp, name)
-	} else {
+	_ = current.Close()
+	if old != nil {
 		now, checkErr := existing(root, name, o)
 		if checkErr != nil || now == nil || !os.SameFile(old, now) {
 			return 0, errors.New("destination changed")
 		}
-		err = root.Rename(tmp, name)
 	}
-	return count, err
+	if err = ctx.Err(); err != nil {
+		return 0, err
+	}
+	return count, rename(root, tmp, name, old != nil)
+}
+
+func renameStaged(root *os.Root, stage, name string, replace bool) error {
+	if replace {
+		return root.Rename(stage, name)
+	}
+	return publishNew(root, stage, name)
 }
 
 func writeFile(ctx context.Context, root *os.Root, name string, in io.Reader, executable bool) error {

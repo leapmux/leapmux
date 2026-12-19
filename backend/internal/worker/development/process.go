@@ -5,21 +5,26 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/coder/quartz"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/util/procutil"
+	"google.golang.org/protobuf/proto"
 )
 
 type process struct {
 	input  sync.Mutex
+	read   sync.Mutex
 	stdin  io.WriteCloser
 	output chan *pb.ExecuteProcessResponse
 	ctx    context.Context
@@ -76,21 +81,147 @@ func command(ctx context.Context, spec *pb.ProcessSpec, dir string) (*exec.Cmd, 
 	return cmd, nil
 }
 
-func waitCommand(ctx context.Context, owner *procutil.ProcessOwner) *pb.ExecuteProcessResponse {
-	waitErr := owner.Wait()
-	closeErr := owner.Close()
+const processPipeReadTimeout = 5 * time.Second
+
+type commandOutputPipe struct {
+	file   *os.File
+	mu     sync.Mutex
+	exited bool
+}
+
+func (p *commandOutputPipe) startDrain() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// Apply the deadline to a read already in progress when the child exits.
+	if err := p.file.SetReadDeadline(time.Now().Add(processPipeReadTimeout)); err != nil {
+		// Windows anonymous pipes are not pollable. Closing the owned Job
+		// Object above already closed the child writers. Drain through EOF.
+		if errors.Is(err, os.ErrNoDeadline) {
+			return nil
+		}
+		return errors.Join(err, p.file.Close())
+	}
+	p.exited = true
+	return nil
+}
+
+func (p *commandOutputPipe) Read(buf []byte) (int, error) {
+	p.mu.Lock()
+	if p.exited {
+		// A write to the destination may have blocked since the previous read.
+		if err := p.file.SetReadDeadline(time.Now().Add(processPipeReadTimeout)); err != nil {
+			p.mu.Unlock()
+			return 0, err
+		}
+	}
+	p.mu.Unlock()
+	n, err := p.file.Read(buf)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return n, fmt.Errorf("process output did not drain before the pipe deadline: %w", err)
+	}
+	return n, err
+}
+
+// trackedCommand keeps the pipe and process results independent. os/exec
+// suppresses its copy error when the native wait also returns an ExitError.
+type trackedCommand struct {
+	owner        *procutil.ProcessOwner
+	readEnds     [2]*commandOutputPipe
+	copyErrors   chan error
+	stopTracking func() error
+}
+
+func startTrackedCommand(cmd *exec.Cmd, clock quartz.Clock, stdout, stderr io.Writer) (*trackedCommand, error) {
+	c := &trackedCommand{owner: procutil.PrepareProcess(cmd), copyErrors: make(chan error, 2)}
+	for i, childEnd := range []*io.Writer{&cmd.Stdout, &cmd.Stderr} {
+		readEnd, writeEnd, err := os.Pipe()
+		if err != nil {
+			c.closeOutput()
+			return nil, err
+		}
+		c.readEnds[i] = &commandOutputPipe{file: readEnd}
+		*childEnd = writeEnd
+		defer func() { _ = writeEnd.Close() }()
+	}
+	if err := c.owner.Start(); err != nil {
+		c.closeOutput()
+		return nil, err
+	}
+	c.stopTracking = observeCommand(clock, c.owner)
+	for i, dst := range []io.Writer{stdout, stderr} {
+		go func() {
+			_, err := io.Copy(dst, c.readEnds[i])
+			c.copyErrors <- err
+		}()
+	}
+	return c, nil
+}
+
+func observeCommand(clock quartz.Clock, owner *procutil.ProcessOwner) func() error {
+	if runtime.GOOS == "windows" {
+		// The Job Object retains descendants after the root exits.
+		return func() error { return nil }
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	var observationErr error
+	observation := clock.TickerFunc(ctx, 250*time.Millisecond, func() error {
+		// Capture creation identities while the original process can establish ownership.
+		if _, err := owner.ObserveTree(ctx); err != nil && ctx.Err() == nil {
+			observationErr = err
+		}
+		return nil
+	})
+	return func() error {
+		stop()
+		_ = observation.Wait()
+		return observationErr
+	}
+}
+
+func (c *trackedCommand) closeOutput() {
+	for _, readEnd := range c.readEnds {
+		if readEnd != nil {
+			_ = readEnd.file.Close()
+		}
+	}
+}
+
+func (c *trackedCommand) wait(ctx context.Context, stopDeadline context.CancelFunc) (*pb.ExecuteProcessResponse, error) {
+	waitErr := c.owner.Wait()
+	cause := context.Cause(ctx)
+	if stopDeadline != nil {
+		stopDeadline()
+	}
+	cleanupErr := errors.Join(c.stopTracking(), c.owner.Close())
+	defer c.closeOutput()
+	var drainErr error
+	for _, pipe := range c.readEnds {
+		drainErr = errors.Join(drainErr, pipe.startDrain())
+	}
+	for range c.readEnds {
+		drainErr = errors.Join(drainErr, <-c.copyErrors)
+	}
+	return commandOutcome(c.owner, cause, waitErr, cleanupErr, drainErr), cause
+}
+
+func commandOutcome(owner *procutil.ProcessOwner, cause, waitErr, cleanupErr, drainErr error) *pb.ExecuteProcessResponse {
 	res := &pb.ExecuteProcessResponse{}
+	var problems []error
+	if cleanupErr != nil {
+		problems = append(problems, fmt.Errorf("process cleanup unconfirmed: %w", cleanupErr))
+	}
+	if drainErr != nil {
+		problems = append(problems, fmt.Errorf("process output or cleanup incomplete: %w", drainErr))
+	}
 	var exit *exec.ExitError
 	switch {
-	case errors.Is(context.Cause(ctx), context.DeadlineExceeded):
+	case errors.Is(cause, context.DeadlineExceeded):
 		res.TimedOut = true
-	case ctx.Err() != nil:
-		res.Failure = ctx.Err().Error()
-	case closeErr != nil:
-		res.Failure = fmt.Sprintf("process cleanup unconfirmed: %v", closeErr)
+	case cause != nil:
+		problems = append(problems, cause)
 	case waitErr != nil && !errors.As(waitErr, &exit):
-		res.Failure = fmt.Sprintf("process output or cleanup incomplete: %v", waitErr)
-	default:
+		problems = append(problems, fmt.Errorf("process output or cleanup incomplete: %w", waitErr))
+	case len(problems) == 0:
 		state := owner.ProcessState()
 		code := int32(state.ExitCode())
 		if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
@@ -98,6 +229,9 @@ func waitCommand(ctx context.Context, owner *procutil.ProcessOwner) *pb.ExecuteP
 			code = 128 + res.Signal
 		}
 		res.ExitCode = &code
+	}
+	if err := errors.Join(problems...); err != nil {
+		res.Failure = err.Error()
 	}
 	return res
 }
@@ -109,7 +243,7 @@ func (m *Manager) startProcess(c channel.Caller, spec *pb.ProcessSpec, limit int
 	}
 	delivery, cancel := context.WithCancel(m.ctx)
 	ctx, stop := context.WithCancelCause(delivery)
-	p := &process{output: make(chan *pb.ExecuteProcessResponse, 8), ctx: ctx}
+	p := &process{output: make(chan *pb.ExecuteProcessResponse, 8), ctx: delivery}
 	started := false
 	defer func() {
 		if !started {
@@ -130,8 +264,6 @@ func (m *Manager) startProcess(c channel.Caller, spec *pb.ProcessSpec, limit int
 			return nil, err
 		}
 	}
-	cmd.Stdout = processWriter{p, false, int(limit)}
-	cmd.Stderr = processWriter{p, true, int(limit)}
 	m.mu.Lock()
 	if m.ctx.Err() != nil {
 		m.mu.Unlock()
@@ -148,13 +280,20 @@ func (m *Manager) startProcess(c channel.Caller, spec *pb.ProcessSpec, limit int
 	if err != nil {
 		return nil, err
 	}
-	owner := procutil.PrepareProcess(cmd)
-	if err = owner.Start(); err != nil {
+	stdout := processWriter{p: p, size: int(limit)}
+	stderr := processWriter{p: p, stderr: true, size: int(limit)}
+	owned, err := startTrackedCommand(cmd, m.clock, stdout, stderr)
+	if err != nil {
 		m.retire(s, 0)
 		return nil, err
 	}
 	started = true
-	stopTimeout := func() {}
+	stopInput := func() bool { return false }
+	if stdin := p.stdin; stdin != nil {
+		// Closing the pipe does not need the mutex held by a blocked write.
+		stopInput = context.AfterFunc(ctx, func() { _ = stdin.Close() })
+	}
+	var stopTimeout context.CancelFunc
 	if spec.TimeoutMs > 0 {
 		timer := m.clock.AfterFunc(time.Duration(spec.TimeoutMs)*time.Millisecond, func() { stop(context.DeadlineExceeded) })
 		stopTimeout = func() { timer.Stop() }
@@ -162,8 +301,8 @@ func (m *Manager) startProcess(c channel.Caller, spec *pb.ProcessSpec, limit int
 	go func() {
 		defer m.jobs.Done()
 		defer stop(nil)
-		defer stopTimeout()
-		result := waitCommand(ctx, owner)
+		defer stopInput()
+		result, _ := owned.wait(ctx, stopTimeout)
 		select {
 		case p.output <- result:
 		case <-delivery.Done():
@@ -173,54 +312,89 @@ func (m *Manager) startProcess(c channel.Caller, spec *pb.ProcessSpec, limit int
 	return &pb.ExecuteProcessResponse{Id: s.id, ChunkLimit: limit}, nil
 }
 
-func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, r *pb.ExecuteProcessRequest, budget int64) (*pb.ExecuteProcessResponse, error) {
+// ExecuteProcess holds read ownership until send returns. Input can proceed
+// while a read waits for output or sends a response.
+func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, r *pb.ExecuteProcessRequest, budget int64, send func(*pb.ExecuteProcessResponse)) error {
 	limit := chunkLimit(budget)
 	if limit == 0 || len(r.Input) > int(limit) {
-		return nil, errors.New("invalid process chunk size")
+		return errors.New("invalid process chunk size")
 	}
 	if r.Start != nil {
 		if r.Id != "" || r.Cancel || r.Eof || len(r.Input) > 0 {
-			return nil, errors.New("invalid process start")
+			return errors.New("invalid process start")
 		}
-		return m.startProcess(c, r.Start, limit)
+		if int64(proto.Size(r)) > budget {
+			return errors.New("process metadata exceeds channel budget")
+		}
+		result, err := m.startProcess(c, r.Start, limit)
+		if err != nil {
+			return err
+		}
+		send(result)
+		return nil
 	}
 	s, p, err := lookup[process](m, c, r.Id)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if r.Cancel {
 		m.retire(s, 0)
-		return &pb.ExecuteProcessResponse{}, nil
+		send(&pb.ExecuteProcessResponse{})
+		return nil
 	}
 	if r.Eof || len(r.Input) > 0 {
-		p.input.Lock()
-		defer p.input.Unlock()
-		if p.stdin == nil {
-			return nil, errors.New("process input is closed")
+		result, err := p.writeInput(r)
+		if err != nil {
+			return err
 		}
-		if len(r.Input) > 0 {
-			_, err = p.stdin.Write(r.Input)
-		}
-		if r.Eof {
-			err = errors.Join(err, p.stdin.Close())
-			p.stdin = nil
-		}
-		return &pb.ExecuteProcessResponse{}, err
+		send(result)
+		return nil
 	}
+	if !p.read.TryLock() {
+		return fmt.Errorf("%w: a process output read is already in progress", ErrRefused)
+	}
+	defer p.read.Unlock()
 	timer := m.clock.NewTimer(10 * time.Second)
 	defer timer.Stop()
 	select {
 	case msg, ok := <-p.output:
 		if !ok {
-			return nil, errors.New("process output is closed")
+			return errors.New("process output is closed")
 		}
 		if msg.ExitCode != nil || msg.Failure != "" || msg.TimedOut {
 			m.retire(s, 0)
 		}
-		return msg, nil
+		send(msg)
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return ctx.Err()
 	case <-timer.C:
-		return &pb.ExecuteProcessResponse{}, nil
+		send(&pb.ExecuteProcessResponse{})
 	}
+	return nil
+}
+
+func (p *process) writeInput(r *pb.ExecuteProcessRequest) (*pb.ExecuteProcessResponse, error) {
+	p.input.Lock()
+	defer p.input.Unlock()
+	if p.stdin == nil {
+		return &pb.ExecuteProcessResponse{Failure: "process input is closed"}, nil
+	}
+	var err error
+	if len(r.Input) > 0 {
+		_, err = p.stdin.Write(r.Input)
+	}
+	closed := errors.Is(err, os.ErrClosed) || processInputPipeClosed(err)
+	if closed || r.Eof {
+		closeErr := p.stdin.Close()
+		p.stdin = nil
+		if closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {
+			return nil, errors.Join(err, closeErr)
+		}
+	}
+	if closed {
+		// This acknowledgement ends only the input stream. The final
+		// process outcome still arrives through a read request.
+		return &pb.ExecuteProcessResponse{Failure: "process input is closed"}, nil
+	}
+	return &pb.ExecuteProcessResponse{}, err
 }

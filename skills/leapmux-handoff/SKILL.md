@@ -17,7 +17,14 @@ Read the **leapmux** skill first.
 - **Switch provider or move to another Worker** (handing off from Claude Code to Codex, or moving responsibility to a remote Worker): use `leapmux agent open --top-level` with a structured briefing file.
 - **Fork an idle agent with native history** (branching an approach or moving onto a new git worktree while keeping prior context and prompt cache): once the source agent's turn finishes, run `leapmux agent fork <agent-id> --top-level` from another tab, terminal, or external CLI.
 
-If only execution moves, use `leapmux worker exec` for existing remote files or `leapmux worktree verify --snapshot <id> -- <program>` for a reviewed candidate. Use `leapmux file put` and `leapmux file get` for authorized transfers. Keep responsibility with the current agent. Read the core skill's integration and remote execution references before sending any data.
+If only execution moves, keep responsibility with the current agent. Use `leapmux worker exec` for existing remote files. For a reviewed candidate, identify the source Worker, snapshot and execution Worker. Read the core skill's integration and remote execution references. Disclose the candidate contents and destination, and obtain transfer consent before passing `--allow-transfer`.
+
+```sh
+leapmux worktree verify --worker "id:$SOURCE_WORKER" --snapshot "$SNAPSHOT_ID" \
+  --on "id:$EXECUTION_WORKER" --allow-transfer -- task lint-backend
+```
+
+Use `leapmux file put` and `leapmux file get` for authorized file transfers.
 
 Inspect `leapmux worker list`, `leapmux agent providers`, and `leapmux git status` before launching.
 
@@ -49,7 +56,7 @@ The template:
 - Source Worker, checkout revisions, merge order and excluded inputs
 - Snapshot and run IDs, expiration and last freshness check
 - Exact command and outcome per target, including unknown results and pending cleanup
-- Resume with `leapmux worktree status <run> --follow` on the source Worker. Never claim the current checkout passed a stale check. Omit secrets.
+- Resume with `leapmux worktree status --worker id:<source-worker-id> <run-id> --follow`. Never claim the current checkout passed a stale check. Omit secrets.
 
 ## 3. Key Files & Symbols
 - `<path/to/file.go>` — <why it matters>

@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"io/fs"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,6 +39,8 @@ type session struct {
 	owner      identity
 	value      any
 	cleanup    func()
+	retiring   bool
+	closed     chan struct{}
 	generation uint64
 	timer      *quartz.Timer
 	stop       func() bool
@@ -48,16 +52,22 @@ type Manager struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 	mu         sync.Mutex
-	active     map[string]*session
+	sessions   map[string]*session
 	jobs       sync.WaitGroup
 	records    sync.Mutex
 	running    map[string]context.CancelFunc
+	ready      map[string]bool
+	staging    map[string]bool
 	sweep      *quartz.Timer
 }
 
 func New(dataDir, home string, clock quartz.Clock) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &Manager{running: map[string]context.CancelFunc{}, root: dataDir, home: home, clock: clock, ctx: ctx, cancel: cancel, active: map[string]*session{}}
+	m := &Manager{
+		root: dataDir, home: home, clock: clock, ctx: ctx, cancel: cancel,
+		sessions: map[string]*session{}, running: map[string]context.CancelFunc{},
+		ready: map[string]bool{}, staging: map[string]bool{},
+	}
 	m.scheduleSweep()
 	return m
 }
@@ -65,11 +75,13 @@ func New(dataDir, home string, clock quartz.Clock) *Manager {
 func (m *Manager) Close() {
 	m.mu.Lock()
 	m.cancel()
-	entries := m.active
-	m.active = nil
+	entries := slices.Collect(maps.Values(m.sessions))
 	m.mu.Unlock()
 	for _, s := range entries {
-		s.close()
+		m.retire(s, 0)
+	}
+	for _, s := range entries {
+		<-s.closed
 	}
 	m.records.Lock()
 	if m.sweep != nil {
@@ -90,17 +102,17 @@ func (s *session) close() {
 func (m *Manager) admit(c channel.Caller, v any, cleanup func()) (*session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.active) >= 64 || m.ctx.Err() != nil || c.UserID.String() == "" {
+	if len(m.sessions) >= 64 || m.ctx.Err() != nil || c.UserID.String() == "" {
 		return nil, ErrRefused
 	}
-	s := &session{id: rand.Text(), owner: principal(c), value: v, cleanup: cleanup}
+	s := &session{id: rand.Text(), owner: principal(c), value: v, cleanup: cleanup, closed: make(chan struct{})}
 	if s.owner.direct != nil {
 		if s.owner.direct.Err() != nil {
 			return nil, context.Canceled
 		}
 		s.stop = context.AfterFunc(s.owner.direct.Context(), func() { m.retire(s, 0) })
 	}
-	m.active[s.id] = s
+	m.sessions[s.id] = s
 	m.renew(s)
 	return s, nil
 }
@@ -116,20 +128,26 @@ func (m *Manager) renew(s *session) {
 
 func (m *Manager) retire(s *session, generation uint64) {
 	m.mu.Lock()
-	if m.active[s.id] != s || generation != 0 && s.generation != generation {
+	if m.sessions[s.id] != s || s.retiring || generation != 0 && s.generation != generation {
 		m.mu.Unlock()
 		return
 	}
-	delete(m.active, s.id)
+	s.retiring = true
 	m.mu.Unlock()
+
 	s.close()
+
+	m.mu.Lock()
+	delete(m.sessions, s.id)
+	close(s.closed)
+	m.mu.Unlock()
 }
 
 func lookup[T any](m *Manager, c channel.Caller, id string) (*session, *T, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := m.active[id]
-	if s == nil || s.owner != principal(c) || s.owner.direct != nil && s.owner.direct.Err() != nil {
+	s := m.sessions[id]
+	if s == nil || s.retiring || m.ctx.Err() != nil || s.owner != principal(c) || s.owner.direct != nil && s.owner.direct.Err() != nil {
 		return nil, nil, fs.ErrNotExist
 	}
 	v, ok := s.value.(*T)

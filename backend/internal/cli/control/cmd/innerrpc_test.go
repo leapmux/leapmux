@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/tunnel"
 )
@@ -580,4 +581,40 @@ func TestCallInnerRPC_UntimedLaneOutlastsTheTimedLane(t *testing.T) {
 	}
 	close(release)
 	require.NoError(t, <-untimed)
+}
+
+func TestCallInnerRPCProcessInputUsesUntimedIPCLane(t *testing.T) {
+	release := make(chan struct{})
+	inputEntered := make(chan struct{})
+	startSpawnIPC(t, &recordingHub{}, funcDispatcher(func(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+		if channelwire.IsProcessInputWrite(req.GetMethod(), req.GetPayload()) {
+			close(inputEntered)
+		}
+		select {
+		case <-ctx.Done():
+		case <-release:
+			writeProtoResponse(w, &leapmuxv1.ExecuteProcessResponse{})
+		}
+	}))
+	peer, err := control.NewClientFromEnv("")
+	require.NoError(t, err)
+	ipc, ok := peer.(*control.WorkerIPCClient)
+	require.True(t, ok)
+	capped := *ipc.HTTPClient
+	capped.Timeout = 100 * time.Millisecond
+	ipc.HTTPClient = &capped
+	const method = leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure
+	inputDone := make(chan error, 1)
+	go func() {
+		inputDone <- callInnerRPC(t.Context(), ipc, "worker-A", method,
+			&leapmuxv1.ExecuteProcessRequest{Id: "session", Input: []byte("data")}, &leapmuxv1.ExecuteProcessResponse{})
+	}()
+	testutil.Receive(t, inputEntered, "the process input request")
+	// A read of the same procedure keeps the ordinary IPC timeout.
+	err = callInnerRPC(t.Context(), ipc, "worker-A", method,
+		&leapmuxv1.ExecuteProcessRequest{Id: "session"}, &leapmuxv1.ExecuteProcessResponse{})
+	close(release)
+	require.Error(t, err)
+	require.Equal(t, cli.CodeUnavailable, cli.FromError(err).Code)
+	require.NoError(t, <-inputDone)
 }

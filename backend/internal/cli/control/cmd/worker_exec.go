@@ -1,17 +1,22 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
+	"strings"
+	"sync"
 	"time"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -19,7 +24,7 @@ import (
 
 func newWorkerExecCommand() *cobra.Command {
 	cmd := cli.NewLeaf(cli.Leaf{
-		Use: "exec [worker] -- <program> [arg...]", Short: "Run a command without a terminal and return its exit status",
+		Use: "exec [worker] [flags] -- <program> [arg...]", Short: "Run a command without a terminal and return its exit status",
 		Long:    "Provide a Worker or --ssh. Pass literal arguments after --. Use sh -c explicitly for shell syntax. Redirection is local. Raw output preserves both byte streams. With --json, each output chunk uses base64 and the last record gives the process outcome.",
 		Mutates: true, QuietUnsupported: true,
 		Examples: []cli.Example{{Command: "leapmux worker exec self -- uname -m"}, {Command: "leapmux worker exec name:build --stdin -- gzip -c < data > data.gz"}},
@@ -46,6 +51,20 @@ func splitCommand(inv *cli.Invocation) ([]string, []string, error) {
 	return inv.Args[:i], inv.Args[i:], nil
 }
 
+type workerExecResult struct {
+	Kind        string          `json:"kind,omitempty"`
+	Origin      string          `json:"origin"`
+	Outcome     string          `json:"outcome,omitempty"`
+	ExitCode    *int32          `json:"exit_code,omitempty"`
+	Signal      int32           `json:"signal,omitempty"`
+	Code        cli.Code        `json:"code,omitempty"`
+	Message     string          `json:"message,omitempty"`
+	Disposition string          `json:"disposition,omitempty"`
+	Hints       []string        `json:"hints,omitempty"`
+	Candidates  []cli.Candidate `json:"candidates,omitempty"`
+	Diagnostics string          `json:"diagnostics,omitempty"`
+}
+
 func runWorkerExec(inv *cli.Invocation) (any, error) {
 	targets, argv, err := splitCommand(inv)
 	if err != nil {
@@ -59,12 +78,78 @@ func runWorkerExec(inv *cli.Invocation) (any, error) {
 	if inv.Printer.Format == cli.FormatTSV || inv.Changed("status-file") && (status == "" || inv.Printer.Format != cli.FormatText) {
 		return nil, cli.Usagef("use text output with --status-file or use --json alone")
 	}
-	if status != "" {
-		if _, err = os.Lstat(status); !errors.Is(err, fs.ErrNotExist) {
-			return nil, cli.Newf(cli.CodeConflict, "choose a new status file").WithExitCode(cli.ExitRefused)
-		}
-	}
 	spec := &pb.ProcessSpec{Argv: argv, Dir: stringFlag(inv, "dir"), Env: inv.StringArray("env"), Stdin: boolFlag(inv, "stdin"), TimeoutMs: inv.Duration("timeout").Milliseconds()}
+	if status != "" {
+		return nil, runWorkerExecWithReceipt(inv, status, spec)
+	}
+	result, code, err := executeWorkerProcess(inv, spec)
+	if inv.Printer.Format != cli.FormatText {
+		result.Kind = "result"
+		if printErr := inv.Printer.Record(result); printErr != nil {
+			return nil, printErr
+		}
+		if err == nil && code != 0 {
+			code = cli.ExitFailure
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	if code != 0 {
+		return nil, &cli.ExitStatus{Code: code}
+	}
+	return nil, nil
+}
+
+type execDiagnostics struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (d *execDiagnostics) Write(p []byte) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.buf.Write(p)
+}
+
+func (d *execDiagnostics) text() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return strings.TrimSuffix(d.buf.String(), "\n")
+}
+
+func runWorkerExecWithReceipt(inv *cli.Invocation, status string, spec *pb.ProcessSpec) error {
+	if _, err := os.Lstat(status); err == nil {
+		return cli.Newf(cli.CodeConflict, "choose a new status file").WithExitCode(cli.ExitRefused)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	var code int
+	err := atomicfile.CreateStreamDurable(status, 0600, func(out io.Writer) error {
+		var diagnostics execDiagnostics
+		receiptInv, printer := *inv, *inv.Printer
+		printer.NoticeOut = &diagnostics
+		receiptInv.Printer = &printer
+		receiptInv.Context = logging.WithLogger(inv.Context, slog.New(slog.NewTextHandler(&diagnostics, &slog.HandlerOptions{Level: logging.Level})))
+		result, exitCode, runErr := executeWorkerProcess(&receiptInv, spec)
+		code = exitCode
+		result.Diagnostics = diagnostics.text()
+		key := "data"
+		if runErr != nil {
+			key = "error"
+			result.Outcome = ""
+		}
+		return json.NewEncoder(out).Encode(map[string]workerExecResult{key: result})
+	})
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return &cli.ExitStatus{Code: code}
+	}
+	return nil
+}
+
+func executeWorkerProcess(inv *cli.Invocation, spec *pb.ProcessSpec) (workerExecResult, int, error) {
 	var last pb.ExecuteProcessResponse
 	s, err := openStreamSession(inv)
 	if err == nil {
@@ -75,49 +160,33 @@ func runWorkerExec(inv *cli.Invocation) (any, error) {
 			err = withWorkerChannel(s.ctx, s.c, worker, func(w workerCall) error { return streamProcess(s.ctx, inv, w, spec, &last) })
 		}
 	}
-	var receipt any
-	code := 0
-	switch {
-	case err != nil || last.TimedOut || last.Failure != "":
-		if err == nil {
-			if last.TimedOut {
-				err = cli.Newf(cli.CodeTimeout, "process timed out")
-			} else {
-				err = cli.Newf(cli.CodeInternal, "%s", last.Failure)
+	outcome := "unknown"
+	if err == nil {
+		switch {
+		case last.TimedOut:
+			outcome = "timed_out"
+			message := "process timed out"
+			if last.Failure != "" {
+				message += ". " + last.Failure
 			}
+			err = cli.Newf(cli.CodeTimeout, "%s", message)
+		case last.Failure != "":
+			outcome = "failed"
+			err = cli.Newf(cli.CodeInternal, "%s", last.Failure)
 		}
+	}
+	result := workerExecResult{Origin: "child", Outcome: "exited", ExitCode: last.ExitCode, Signal: last.Signal}
+	code := int(last.GetExitCode())
+	if err != nil {
 		problem := cli.FromError(err)
-		if status == "" {
-			return nil, err
-		}
 		code = problem.ExitCode()
-		receipt = map[string]any{"error": map[string]any{"origin": "leapmux", "code": problem.Code, "message": problem.Message, "disposition": "outcome_unknown"}}
-	default:
-		code = int(last.GetExitCode())
-		result := map[string]any{"origin": "child", "outcome": "exited", "exit_code": code, "signal": last.Signal}
-		receipt = map[string]any{"data": result}
-		if inv.Printer.Format != cli.FormatText {
-			if err = inv.Printer.Record(result); err != nil {
-				return nil, err
-			}
-			if code != 0 {
-				code = cli.ExitFailure
-			}
+		if cli.Interrupted(inv.Context) {
+			code = cli.ExitInterrupted
 		}
+		result = workerExecResult{Origin: "leapmux", Outcome: outcome, Code: problem.Code, Message: problem.Message,
+			Disposition: "outcome_unknown", Hints: problem.Hints, Candidates: problem.Candidates}
 	}
-	if status != "" {
-		data, err := json.Marshal(receipt)
-		if err != nil {
-			return nil, err
-		}
-		if err = atomicfile.CreateFileDurable(status, append(data, '\n'), 0600); err != nil {
-			return nil, err
-		}
-	}
-	if code != 0 {
-		return nil, &cli.ExitStatus{Code: code}
-	}
-	return nil, nil
+	return result, code, err
 }
 
 func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec *pb.ProcessSpec, last *pb.ExecuteProcessResponse) error {
@@ -156,11 +225,16 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 					return
 				}
 				req := &pb.ExecuteProcessRequest{Id: first.Id, Input: buf[:n], Eof: readErr == io.EOF}
-				if err := w.Call(ctx, method, req, &pb.ExecuteProcessResponse{}); err != nil {
-					cancel(err)
+				var ack pb.ExecuteProcessResponse
+				if err := w.Call(ctx, method, req, &ack); err != nil {
+					// Reading the final frame retires the session. A late
+					// input call can see that before the final frame arrives.
+					if cli.FromError(err).Code != cli.CodeNotFound {
+						cancel(err)
+					}
 					return
 				}
-				if readErr == io.EOF {
+				if readErr == io.EOF || ack.Failure != "" {
 					return
 				}
 			}

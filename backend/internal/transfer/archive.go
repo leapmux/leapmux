@@ -12,10 +12,13 @@ import (
 	"strings"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/util/validate"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 func (s *Source) capture(opts *pb.TransferOptions, out io.Writer) error {
-	root, name, err := parent(opts.Path, false, false)
+	root, name, err := openTransferParent(opts.Path, false)
 	if err != nil {
 		return err
 	}
@@ -27,7 +30,10 @@ func (s *Source) capture(opts *pb.TransferOptions, out io.Writer) error {
 	s.Directory = info.IsDir()
 	if !s.Directory {
 		s.Executable = info.Mode()&0100 != 0
-		return copyRegular(root, name, info, out)
+		if err := copyRegular(root, name, info, out); err != nil {
+			return err
+		}
+		return checkSourcePath(root, name, info)
 	}
 	if !opts.Recursive {
 		return errors.New("pass --recursive to transfer a directory")
@@ -38,8 +44,12 @@ func (s *Source) capture(opts *pb.TransferOptions, out io.Writer) error {
 	}
 	defer func() { _ = dir.Close() }()
 	tw := tar.NewWriter(out)
-	dirs := map[string]fs.FileInfo{".": info}
-	s.Files = 0
+	type observation struct {
+		path string
+		info fs.FileInfo
+	}
+	observed := []observation{{path: ".", info: info}}
+	seen := archiveNames{}
 	err = fs.WalkDir(dir.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil || path == "." {
 			return walkErr
@@ -51,9 +61,9 @@ func (s *Source) capture(opts *pb.TransferOptions, out io.Writer) error {
 		if !info.IsDir() && !info.Mode().IsRegular() {
 			return fmt.Errorf("unsupported entry %q", path)
 		}
-		s.Files++
-		if s.Files > maxEntries {
-			return errors.New("too many directory entries")
+		name, err := seen.add(path)
+		if err != nil {
+			return err
 		}
 		h, err := tar.FileInfoHeader(info, "")
 		if err != nil {
@@ -63,22 +73,39 @@ func (s *Source) capture(opts *pb.TransferOptions, out io.Writer) error {
 		if err = tw.WriteHeader(h); err != nil {
 			return err
 		}
+		observed = append(observed, observation{path: name, info: info})
 		if info.IsDir() {
-			dirs[filepath.FromSlash(path)] = info
 			return nil
 		}
-		return copyRegular(dir, filepath.FromSlash(path), info, tw)
+		return copyRegular(dir, name, info, tw)
 	})
 	if err != nil {
 		return err
 	}
-	for path, old := range dirs {
-		now, err := dir.Lstat(path)
-		if err != nil || !unchanged(old, now) {
-			return errors.New("directory changed during capture")
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	for _, entry := range observed {
+		now, err := dir.Lstat(entry.path)
+		if err != nil || !unchanged(entry.info, now) {
+			return fmt.Errorf("entry %q changed during capture", entry.path)
 		}
 	}
-	return tw.Close()
+	s.Files = int64(len(seen))
+	return checkSourcePath(root, name, info)
+}
+
+func checkSourcePath(root *os.Root, name string, before fs.FileInfo) error {
+	current, err := reopenTransferParent(root, name)
+	if err != nil {
+		return fmt.Errorf("source parent changed during capture: %w", err)
+	}
+	defer func() { _ = current.Close() }()
+	actual, err := current.Lstat(name)
+	if err != nil || !unchanged(before, actual) {
+		return fmt.Errorf("source %q changed during capture", name)
+	}
+	return nil
 }
 
 func unchanged(old, now fs.FileInfo) bool {
@@ -108,10 +135,48 @@ func copyRegular(root *os.Root, name string, before fs.FileInfo, out io.Writer) 
 	return nil
 }
 
+type archiveNames map[string]string
+
+// Fold is stateless and safe to use concurrently.
+var archiveCaseFold = cases.Fold()
+
+func (seen archiveNames) add(path string) (string, error) {
+	name, err := filepath.Localize(path)
+	if err != nil || name == "." || strings.ContainsAny(path, `\:<>"|?*`) ||
+		strings.IndexFunc(path, func(c rune) bool { return c < ' ' }) >= 0 {
+		return "", fmt.Errorf("invalid archive entry %q", path)
+	}
+	for component := range strings.SplitSeq(path, "/") {
+		if strings.TrimRight(component, ". ") != component || validate.IsReservedDeviceName(component) {
+			return "", fmt.Errorf("invalid archive entry %q", path)
+		}
+	}
+	key := norm.NFD.String(archiveCaseFold.String(norm.NFD.String(path)))
+	if previous, exists := seen[key]; exists {
+		return "", fmt.Errorf("archive entry %q collides with %q", path, previous)
+	}
+	if len(seen) >= maxEntries {
+		return "", errors.New("too many directory entries")
+	}
+	seen[key] = path
+	return name, nil
+}
+
+type completeTarReader struct{ io.Reader }
+
+// Only archive/tar can report a complete archive after reading two zero blocks.
+func (r completeTarReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err == io.EOF {
+		return n, io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
 func extract(ctx context.Context, root *os.Root, in io.Reader) (int64, error) {
-	reader := tar.NewReader(in)
+	reader := tar.NewReader(completeTarReader{in})
 	remaining := MaxBytes
-	seen := map[string]bool{}
+	seen := archiveNames{}
 	for {
 		if err := ctx.Err(); err != nil {
 			return 0, err
@@ -123,10 +188,12 @@ func extract(ctx context.Context, root *os.Root, in io.Reader) (int64, error) {
 		if err != nil {
 			return 0, err
 		}
-		name, err := filepath.Localize(h.Name)
-		key := strings.ToLower(h.Name)
-		if err != nil || name == "." || seen[key] || len(seen) >= maxEntries || h.Size < 0 || h.Size > remaining {
-			return 0, errors.New("invalid or oversized archive entry")
+		if h.Size < 0 || h.Size > remaining {
+			return 0, fmt.Errorf("oversized archive entry %q", h.Name)
+		}
+		name, err := seen.add(h.Name)
+		if err != nil {
+			return 0, err
 		}
 		for k := range h.PAXRecords {
 			if strings.HasPrefix(k, "GNU.sparse") {
@@ -134,7 +201,6 @@ func extract(ctx context.Context, root *os.Root, in io.Reader) (int64, error) {
 			}
 		}
 		remaining -= h.Size
-		seen[key] = true
 		switch h.Typeflag {
 		case tar.TypeDir:
 			err = root.Mkdir(name, 0700)

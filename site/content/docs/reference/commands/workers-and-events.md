@@ -139,7 +139,7 @@ Provide a Worker or `--ssh`. Pass literal arguments after --. Use sh -c explicit
 _Mutates state · Does not support `-q` / `--quiet`._
 
 ```text
-leapmux worker exec [worker] -- <program> [arg...] [flags]
+leapmux worker exec [worker] [flags] -- <program> [arg...]
 ```
 
 | Flag | Description |

@@ -13,6 +13,23 @@ import (
 	"github.com/mattn/go-isatty"
 )
 
+type loggerKey struct{}
+
+// WithLogger associates a logger with the operation and its derived contexts.
+func WithLogger(ctx context.Context, logger *slog.Logger) context.Context {
+	return context.WithValue(ctx, loggerKey{}, logger)
+}
+
+// FromContext returns the operation's logger or the process logger.
+func FromContext(ctx context.Context) *slog.Logger {
+	if ctx != nil {
+		if logger, ok := ctx.Value(loggerKey{}).(*slog.Logger); ok {
+			return logger
+		}
+	}
+	return slog.Default()
+}
+
 // Level is the global atomic log level. It can be changed at runtime
 // (e.g. via the admin API) without restarting the process.
 var Level = new(slog.LevelVar) // default: INFO

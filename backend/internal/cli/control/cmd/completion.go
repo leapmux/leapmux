@@ -463,7 +463,36 @@ func completeGitBranches(cmd *cobra.Command, word string, candidates func(*leapm
 	})
 }
 
+func completeIntegrationIDs(cmd *cobra.Command, word string, kinds ...string) ([]string, cobra.ShellCompDirective) {
+	return withCompletionWorker(cmd, func(ctx context.Context, c control.Peer, workerID string) []string {
+		var matches []string
+		for _, kind := range kinds {
+			if !strings.HasPrefix(kind, word) && !strings.HasPrefix(word, kind) {
+				continue
+			}
+			prefix := kind
+			if len(word) > len(kind) {
+				prefix = word
+			}
+			var response leapmuxv1.InspectIntegrationResponse
+			if err := callInnerRPC(ctx, c, workerID, leapmuxv1connect.WorkerDevelopmentServiceInspectIntegrationProcedure, &leapmuxv1.InspectIntegrationRequest{Id: prefix, CompleteId: true}, &response); err != nil {
+				continue
+			}
+			for _, id := range response.MatchingIds {
+				if strings.HasPrefix(id, prefix) && termsanitize.SingleLine(id) == id {
+					matches = append(matches, id)
+				}
+			}
+		}
+		return matches
+	})
+}
+
 func completeGitWorktrees(cmd *cobra.Command, word string) ([]string, cobra.ShellCompDirective) {
+	return completeWorktrees(cmd, word, false)
+}
+
+func completeWorktrees(cmd *cobra.Command, word string, selectors bool) ([]string, cobra.ShellCompDirective) {
 	return withCompletionWorker(cmd, func(ctx context.Context, c control.Peer, workerID string) []string {
 		dir := completionGitDir(cmd, c, workerID)
 		if dir == "" {
@@ -474,10 +503,26 @@ func completeGitWorktrees(cmd *cobra.Command, word string) ([]string, cobra.Shel
 			return nil
 		}
 		var out []string
+		add := func(value, label string) {
+			if value != "" && strings.HasPrefix(value, word) && termsanitize.SingleLine(value) == value && strings.TrimSpace(value) == value {
+				out = append(out, formatCompletionCandidate(value, label))
+			}
+		}
+		if selectors && inTabEnv() {
+			add("self", "calling tab's checkout")
+		}
+		branches := map[string]int{}
 		for _, wt := range resp.GetWorktrees() {
-			cleanPath := termsanitize.SingleLine(wt.GetPath())
-			if cleanPath != "" && strings.HasPrefix(cleanPath, word) {
-				out = append(out, formatCompletionCandidate(cleanPath, wt.GetBranch()))
+			branches[wt.GetBranch()]++
+		}
+		for _, wt := range resp.GetWorktrees() {
+			path, branch := wt.GetPath(), wt.GetBranch()
+			add(path, branch)
+			if selectors && path != "" {
+				add("path:"+path, branch)
+				if branch != "" && branches[branch] == 1 {
+					add("branch:"+branch, path)
+				}
 			}
 		}
 		return out

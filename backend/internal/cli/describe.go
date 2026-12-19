@@ -23,6 +23,7 @@ type CommandInfo struct {
 	Aliases               []string   `json:"aliases,omitempty"`
 	Args                  []ArgSpec  `json:"args,omitempty"`
 	Flags                 []FlagInfo `json:"flags,omitempty"`
+	Next                  []string   `json:"next,omitempty"`
 	Examples              []Example  `json:"examples,omitempty"`
 }
 
@@ -114,6 +115,7 @@ func DescribeFiltered(root *cobra.Command, opts DescribeOptions) CommandTree {
 func compactCommandInfo(info CommandInfo) CommandInfo {
 	info.Description = ""
 	info.Examples = nil
+	info.Next = nil
 	var reqFlags []FlagInfo
 	for _, f := range info.Flags {
 		if f.Required {
@@ -144,6 +146,7 @@ func describeOne(cmd *cobra.Command) CommandInfo {
 		info.Args = ArgsOf(cmd)
 	}
 	info.Examples = ExamplesOf(cmd)
+	info.Next = NextOf(cmd)
 	cmd.LocalFlags().VisitAll(func(f *pflag.Flag) {
 		if f.Hidden || f.Name == "help" {
 			return

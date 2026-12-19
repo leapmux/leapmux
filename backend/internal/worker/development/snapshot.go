@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -47,16 +49,18 @@ func freshness(ctx context.Context, s *pb.PreviewIntegrationResponse) string {
 	return "current"
 }
 
-func (g gitSpace) manifest(ctx context.Context, candidate string, inputs *pb.WorktreeInputs) (*pb.InspectIntegrationResponse, error) {
+type candidateFile struct {
+	path    string
+	size    int64
+	symlink bool
+}
+
+func (g gitSpace) candidateFiles(ctx context.Context, candidate string) ([]candidateFile, error) {
 	data, err := g.git(ctx, nil, "ls-tree", "-rlz", candidate)
 	if err != nil {
 		return nil, err
 	}
-	manifest := &pb.InspectIntegrationResponse{}
-	include := map[string]bool{}
-	for _, file := range inputs.IncludeUntracked {
-		include[file] = true
-	}
+	var files []candidateFile
 	remaining := transfer.MaxBytes
 	for _, entry := range gitutil.SplitNUL([]byte(data)) {
 		header, path, ok := strings.Cut(entry, "\t")
@@ -64,18 +68,19 @@ func (g gitSpace) manifest(ctx context.Context, candidate string, inputs *pb.Wor
 		if !ok || !utf8.ValidString(path) || len(fields) != 4 || fields[1] != "blob" || !filepath.IsLocal(path) {
 			return nil, errors.New("unsupported submodule or invalid candidate path")
 		}
+		switch fields[0] {
+		case "100644", "100755", "120000":
+		default:
+			return nil, errors.New("unsupported candidate file mode")
+		}
 		size, err := strconv.ParseInt(fields[3], 10, 64)
 		if err != nil || size < 0 || size > remaining {
 			return nil, errors.New("candidate exceeds size limit")
 		}
 		remaining -= size
-		reason := "tracked"
-		if include[path] {
-			reason = "explicitly included"
-		}
-		manifest.Files = append(manifest.Files, &pb.CandidateFile{Path: path, Size: size, Reason: reason})
+		files = append(files, candidateFile{path: path, size: size, symlink: fields[0] == "120000"})
 	}
-	return manifest, nil
+	return files, nil
 }
 
 type packWriter struct {
@@ -101,11 +106,11 @@ func (m *Manager) PreviewIntegration(ctx context.Context, c channel.Caller, r *p
 	if err != nil {
 		return nil, err
 	}
-	tmp, err := os.MkdirTemp(dir, "capture-")
+	tmp, removeCapture, err := m.previewStaging(dir, capturePrefix)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = os.RemoveAll(tmp) }()
+	defer removeCapture()
 	cmp, err := inspect(ctx, tmp, in, "", true)
 	if err != nil {
 		return nil, err
@@ -114,8 +119,12 @@ func (m *Manager) PreviewIntegration(ctx context.Context, c channel.Caller, r *p
 	for _, row := range res.Checkouts {
 		if !in.Committed && !in.Working && len(row.Staged)+len(row.Unstaged)+len(row.Untracked) > 0 {
 			res.Refusal = fmt.Sprintf("%s has local changes. Choose --committed or --working and explicitly include new files", row.Path)
-			return res, nil
+			return res, checkBudget(res, budget)
 		}
+	}
+	cmp.mergePolicy, err = cmp.readMergePolicy(ctx, in.Dir)
+	if err != nil {
+		return nil, err
 	}
 	head := res.Base
 	for i, tip := range cmp.tips {
@@ -130,7 +139,7 @@ func (m *Manager) PreviewIntegration(ctx context.Context, c channel.Caller, r *p
 		res.Steps = append(res.Steps, step)
 	}
 	if head == "" {
-		return res, nil
+		return res, checkBudget(res, budget)
 	}
 	tree, err := cmp.git(ctx, nil, "rev-parse", head+"^{tree}")
 	if err != nil {
@@ -140,15 +149,27 @@ func (m *Manager) PreviewIntegration(ctx context.Context, c channel.Caller, r *p
 	if err != nil {
 		return nil, err
 	}
-	manifest, err := cmp.manifest(ctx, res.Candidate, in)
+	files, err := cmp.candidateFiles(ctx, res.Candidate)
 	if err != nil {
 		return nil, err
 	}
-	staging, err := os.MkdirTemp(dir, "sealing-")
+	manifest := &pb.InspectIntegrationResponse{}
+	included := map[string]bool{}
+	for _, file := range in.IncludeUntracked {
+		included[file] = true
+	}
+	for _, file := range files {
+		reason := "tracked"
+		if included[file.path] {
+			reason = "explicitly included"
+		}
+		manifest.Files = append(manifest.Files, &pb.CandidateFile{Path: file.path, Size: file.size, Reason: reason})
+	}
+	staging, removeStaging, err := m.previewStaging(dir, sealingPrefix)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = os.RemoveAll(staging) }()
+	defer removeStaging()
 	if err = os.Mkdir(filepath.Join(staging, "manifest"), 0700); err != nil {
 		return nil, err
 	}
@@ -161,14 +182,17 @@ func (m *Manager) PreviewIntegration(ctx context.Context, c channel.Caller, r *p
 	}
 	out := &packWriter{file: f}
 	err = cmp.pipe(ctx, strings.NewReader(res.Candidate+"\n"), out, "pack-objects", "--revs", "--stdout", "--no-reuse-delta")
+	if err == nil {
+		err = f.Sync()
+	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return nil, err
 	}
 	res.Size = out.size
 	res.Id = "s_" + rand.Text()
 	res.Expires = m.clock.Now().Add(retention).Unix()
-	if proto.Size(res)+128 > int(budget) {
-		return nil, errors.New("snapshot metadata exceeds channel budget")
+	if err = checkBudget(&pb.InspectIntegrationResponse{Snapshot: res, Freshness: "current"}, budget); err != nil {
+		return nil, err
 	}
 	if freshness(ctx, res) != "current" {
 		return nil, fmt.Errorf("%w: inputs changed during capture", ErrRefused)
@@ -176,7 +200,28 @@ func (m *Manager) PreviewIntegration(ctx context.Context, c channel.Caller, r *p
 	if err = save(staging, res); err != nil {
 		return nil, err
 	}
-	return res, atomicfile.RenameNoReplace(staging, filepath.Join(dir, res.Id))
+	return res, publishDirectory(staging, filepath.Join(dir, res.Id))
+}
+
+func sealIncomingPack(dir string) error {
+	sealed := filepath.Join(dir, packName)
+	if _, err := os.Stat(sealed); errors.Is(err, fs.ErrNotExist) {
+		incoming := filepath.Join(dir, incomingPackName)
+		file, err := os.OpenFile(incoming, os.O_RDWR, 0)
+		if err != nil {
+			return err
+		}
+		if err = errors.Join(file.Sync(), file.Close()); err != nil {
+			return err
+		}
+		if err = atomicfile.RenameNoReplace(incoming, sealed); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	// A crash can leave the pack published while the receipt is still preparing.
+	return atomicfile.SyncDirectory(dir)
 }
 
 func materialize(ctx context.Context, dir string, run *pb.VerificationRun) error {
@@ -192,7 +237,19 @@ func materialize(ctx context.Context, dir string, run *pb.VerificationRun) error
 	if stat.Size() != run.Size {
 		return io.ErrUnexpectedEOF
 	}
+	// The pack header includes the count of all entries, including deltas.
+	// index-pack verifies the header before we use the count.
+	var header [12]byte
+	if _, err = f.ReadAt(header[:], 0); err != nil {
+		return err
+	}
+	objects := int64(binary.BigEndian.Uint32(header[8:]))
 	g := gitSpace{dir: filepath.Join(dir, "checkout"), format: run.ObjectFormat}
+	// A crash during ready can leave a checkout behind while the job is
+	// still preparing. Import into an empty repository on every attempt.
+	if err = os.RemoveAll(g.dir); err != nil {
+		return err
+	}
 	if err = g.init(ctx); err != nil {
 		return err
 	}
@@ -203,26 +260,61 @@ func materialize(ctx context.Context, dir string, run *pb.VerificationRun) error
 	if _, err = g.git(ctx, nil, "fsck", "--no-reflogs", "--strict", head); err != nil {
 		return err
 	}
-	if _, err = g.manifest(ctx, head, &pb.WorktreeInputs{}); err != nil {
+	if roots, err := g.git(ctx, nil, "rev-list", "--parents", "--max-count=1", head); err != nil || roots != head {
+		return errors.Join(errors.New("candidate must be a parentless commit"), err)
+	}
+	var reachable gitObjectCount
+	if err = g.pipe(ctx, nil, &reachable, "rev-list", "--objects", "--no-object-names", head); err != nil {
 		return err
 	}
-	if _, err = g.git(ctx, nil, "update-ref", "--no-deref", "HEAD", head); err != nil {
+	if int64(reachable) != objects {
+		return errors.New("pack contains objects outside the candidate tree")
+	}
+	files, err := g.candidateFiles(ctx, head)
+	if err != nil {
 		return err
 	}
-	if _, err = g.git(ctx, nil, "read-tree", head); err != nil {
+	return g.checkoutCandidate(ctx, head, files)
+}
+
+func (g gitSpace) checkoutCandidate(ctx context.Context, head string, files []candidateFile) error {
+	if _, err := g.git(ctx, nil, "update-ref", "--no-deref", "HEAD", head); err != nil {
+		return err
+	}
+	if _, err := g.git(ctx, nil, "read-tree", head); err != nil {
 		return err
 	}
 	// checkout-index reads the private attribute override. Refuse a platform
 	// that cannot represent the snapshot without changing its contents.
-	if _, err = g.git(ctx, nil, "checkout-index", "--all"); err != nil {
+	if _, err := g.git(ctx, nil, "checkout-index", "--all"); err != nil {
 		return err
 	}
+	// With core.symlinks=false, Git treats a regular file containing a
+	// symlink's destination as clean. Check the filesystem type directly.
+	for _, file := range files {
+		info, err := os.Lstat(filepath.Join(g.dir, file.path))
+		if err != nil {
+			return err
+		}
+		mode := info.Mode()
+		if file.symlink && mode&os.ModeSymlink == 0 || !file.symlink && !mode.IsRegular() {
+			return fmt.Errorf("%w: checkout cannot represent candidate file type at %q", ErrRefused, file.path)
+		}
+	}
 	var diff bytes.Buffer
-	if err = g.pipe(ctx, nil, &diff, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", head, "--"); err != nil {
+	if err := g.pipe(ctx, nil, &diff, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", head, "--"); err != nil {
 		return err
 	}
 	if len(gitutil.SplitNUL(diff.Bytes())) != 0 {
 		return errors.New("checkout differs from the captured candidate")
 	}
 	return nil
+}
+
+// rev-list emits one object ID per line when called with --no-object-names.
+type gitObjectCount int64
+
+func (n *gitObjectCount) Write(p []byte) (int, error) {
+	*n += gitObjectCount(bytes.Count(p, []byte{'\n'}))
+	return len(p), nil
 }

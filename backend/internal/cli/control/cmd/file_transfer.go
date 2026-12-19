@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"time"
@@ -37,8 +36,10 @@ type transferResult struct {
 	Worker      string `json:"worker"`
 	Source      string `json:"source"`
 	Destination string `json:"destination"`
-	Bytes       int64  `json:"bytes"`
-	Files       int64  `json:"files"`
+	Bytes       *int64 `json:"bytes,omitempty"`
+	Files       *int64 `json:"files,omitempty"`
+	Conflict    string `json:"conflict,omitempty"`
+	Failure     string `json:"failure,omitempty"`
 	DryRun      bool   `json:"dry_run"`
 }
 
@@ -68,8 +69,24 @@ func runTransfer(inv *cli.Invocation, put bool) (any, error) {
 		return downloadSource(s.ctx, inv, w, local, o, result)
 	})
 	if err != nil {
-		if errors.Is(err, fs.ErrExist) || cli.FromError(err).Code == cli.CodeConflict {
-			return nil, cli.Wrap(cli.CodeConflict, err, "transfer refused").WithExitCode(cli.ExitRefused)
+		cause := cli.FromError(err)
+		if errors.Is(err, fs.ErrExist) || cause.Code == cli.CodeConflict {
+			result.Conflict = cause.Message
+			err = cli.Wrap(cli.CodeConflict, err, "transfer refused").WithExitCode(cli.ExitRefused)
+		} else {
+			result.Failure = cause.Message
+		}
+		if o.DryRun {
+			if printErr := inv.Printer.Result(result); printErr != nil {
+				return nil, errors.Join(err, printErr)
+			}
+			if inv.Printer.Format == cli.FormatNDJSON {
+				problem := cli.FromError(err)
+				if printErr := inv.Printer.FailureRecord(problem); printErr != nil {
+					return nil, errors.Join(err, printErr)
+				}
+				return nil, &cli.ExitStatus{Code: problem.ExitCode()}
+			}
 		}
 		return nil, err
 	}
@@ -86,7 +103,7 @@ func uploadSource(ctx context.Context, inv *cli.Invocation, w workerCall, local 
 		return err
 	}
 	defer func() { _ = src.Close() }()
-	result.Bytes, result.Files = src.Size, src.Files
+	result.Bytes, result.Files = &src.Size, &src.Files
 	o.Directory, o.Executable, o.Size = src.Directory, src.Executable, src.Size
 	var open pb.UploadFilesResponse
 	if err = w.Call(ctx, method, &pb.UploadFilesRequest{Open: o}, &open); err != nil || o.DryRun {
@@ -112,8 +129,11 @@ func uploadSource(ctx context.Context, inv *cli.Invocation, w workerCall, local 
 		finish := pos+int64(n) == src.Size
 		req := &pb.UploadFilesRequest{Id: open.Id, Offset: pos, Chunk: buf[:n], Finish: finish}
 		if err = w.Call(ctx, method, req, &pb.UploadFilesResponse{}); err != nil {
-			if finish && cli.FromError(err).Code == cli.CodeUnavailable {
-				return fmt.Errorf("upload outcome unknown, inspect the destination before retrying: %w", err)
+			if finish {
+				problem := cli.FromError(err)
+				if problem.Retryable() && ctx.Err() == nil {
+					return cli.Wrap(problem.Code, err, "upload outcome unknown, inspect the destination before retrying")
+				}
 			}
 			return err
 		}
@@ -162,7 +182,7 @@ func downloadSource(ctx context.Context, inv *cli.Invocation, w workerCall, loca
 	if err := w.Call(ctx, method, &pb.DownloadFilesRequest{Open: o}, &open); err != nil {
 		return err
 	}
-	result.Bytes, result.Files = open.Size, open.Files
+	result.Bytes, result.Files = &open.Size, &open.Files
 	d := &remoteDownload{ctx: ctx, w: w, id: open.Id, size: open.Size}
 	defer func() {
 		if !d.done && open.Id != "" {

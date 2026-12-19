@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 )
@@ -963,4 +964,15 @@ func ReadUserEventsFrames(ctx context.Context, ws *websocket.Conn, stripPrefix b
 			return err
 		}
 	}
+}
+
+// IsProcessInputWrite identifies a process call that can wait for the child
+// to consume stdin. The invocation and process lifetime limit this wait.
+func IsProcessInputWrite(method string, payload []byte) bool {
+	if method != leapmuxv1connect.WorkerDevelopmentServiceExecuteProcessProcedure {
+		return false
+	}
+	var req leapmuxv1.ExecuteProcessRequest
+	return proto.Unmarshal(payload, &req) == nil && req.GetStart() == nil && !req.GetCancel() &&
+		(req.GetEof() || len(req.GetInput()) > 0)
 }

@@ -3307,7 +3307,7 @@ func encryptInner(t *testing.T, session *noiseutil.Session, msg *leapmuxv1.Inner
 	require.NoError(t, err)
 	return channelwire.SealChannelMessage(session, channelID, correlationID, flags, plain)
 }
-func TestArtifactDiagnosticsStayOffTheDebugLog(t *testing.T) {
+func TestPrivateDiagnosticsStayOffTheDebugLog(t *testing.T) {
 	logs := testutil.CaptureDefaultLogger(t)
 	workerSession, clientSession := setupTestSessions(t)
 	collector := newCollectSender()
@@ -3322,6 +3322,7 @@ func TestArtifactDiagnosticsStayOffTheDebugLog(t *testing.T) {
 		leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure,
 		leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure,
 		leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure,
+		leapmuxv1connect.WorkerDevelopmentServiceDownloadFilesProcedure,
 	}
 	for _, method := range methods {
 		sender.method = method

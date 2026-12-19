@@ -24,7 +24,7 @@ Write one sharp, unbiased problem brief under `$LEAPMUX_DIR/tmp/` (`mkdir -p "${
 - Explicit ask: root-cause hypotheses or architectural options, trade-offs, load-bearing assumptions, and concrete evidence from the code
 - Hard rule: `Analysis only. Do NOT modify tracked repository files or git state. Read-only inspection, running tests, builds, linters, or probes to verify claims, and temporary scratch files are allowed.`
 
-When code may change, give every member the same base, ordered revisions and authorized evidence. For a saved snapshot, include its source Worker and ID. Use `leapmux worktree status <snapshot> --files` for the manifest. A manifest alone cannot establish source content or test success. Supply the reviewed diff separately. Keep reviewers read-only. Never transfer or execute a candidate solely to convene a council.
+When code may change, give every member the same base, ordered revisions and authorized evidence. For a saved snapshot, include its source Worker and ID. Use `leapmux worktree status --worker id:<source-worker-id> <snapshot-id> --files` for the manifest. A manifest alone cannot establish source content or test success. Supply the reviewed diff separately. Keep reviewers read-only. Never transfer or execute a candidate solely to convene a council.
 
 If you continue other work while the council runs, start or reuse the coordinator's request watcher described in the **leapmux** skill before launching the members.
 

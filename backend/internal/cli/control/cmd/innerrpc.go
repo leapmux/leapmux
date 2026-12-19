@@ -238,7 +238,8 @@ func (w workerCall) callPayload(ctx context.Context, method string, payload []by
 		return w.openErr
 	}
 	if w.ipc != nil {
-		return localIPCCallInnerBest(ctx, w.ipc, w.untimedIPC, w.workerID, method, payload, out)
+		untimed := w.untimedIPC || channelwire.IsProcessInputWrite(method, payload)
+		return localIPCCallInnerBest(ctx, w.ipc, untimed, w.workerID, method, payload, out)
 	}
 	if w.ch == nil {
 		return &codedRPCError{Code: stageInvalidRequest, Cause: errors.New("worker_id is required")}
@@ -271,6 +272,10 @@ func (w workerCall) callPayload(ctx context.Context, method string, payload []by
 func channelRPCError(err error) *codedRPCError {
 	if errors.As(err, new(*channelwire.RPCError)) {
 		return &codedRPCError{Code: stageRPCError, Cause: inBandError(err)}
+	}
+	var closed *tunnel.TransportClosedError
+	if errors.As(err, &closed) {
+		err = connect.NewError(connect.CodeUnavailable, err.Error()).WithCause(err)
 	}
 	return &codedRPCError{Code: stageRPCFailed, Cause: err}
 }

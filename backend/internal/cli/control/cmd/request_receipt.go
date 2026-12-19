@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -288,9 +289,11 @@ func (r agentLaunchReceipt) routeCommand(command string) string {
 		return ""
 	}
 	if r.hubURL != "" {
-		return "leapmux --hub " + shellquote.POSIX.Arg(r.hubURL) + " " + strings.TrimPrefix(command, "leapmux ")
+		return "leapmux --hub " + shellquote.ForOS(runtime.GOOS).Arg(r.hubURL) + " " + strings.TrimPrefix(command, "leapmux ")
 	}
-	if r.socketURL != "" {
+	// The originating PowerShell tab inherits its named pipe and token.
+	// A POSIX environment assignment would be an invalid command there.
+	if r.socketURL != "" && !strings.HasPrefix(r.socketURL, "npipe:") {
 		return controlenv.SocketVariable + "=" + shellquote.POSIX.Arg(r.socketURL) + " " + command
 	}
 	return command

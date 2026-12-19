@@ -479,6 +479,7 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 	path := raw
 	var rmResp leapmuxv1.InspectWorktreeRemovalResponse
 	var brResp leapmuxv1.InspectBranchDeletionResponse
+	var activity *leapmuxv1.InspectWorktreeActivityResponse
 	if err := withWorkerChannel(s.ctx, s.c, workerID, func(w workerCall) error {
 		if selector != nil {
 			var rerr error
@@ -494,7 +495,17 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 		g.Go(func() error {
 			return w.Call(gctx, leapmuxv1connect.WorkerGitServiceInspectBranchDeletionProcedure, &leapmuxv1.InspectBranchDeletionRequest{Path: path}, &brResp)
 		})
-		return g.Wait()
+		if err := g.Wait(); err != nil {
+			return err
+		}
+		if boolFlag(inv, "verbose") {
+			activity = &leapmuxv1.InspectWorktreeActivityResponse{}
+			req := &leapmuxv1.InspectWorktreeActivityRequest{Path: path}
+			if err := w.Call(s.ctx, leapmuxv1connect.WorkerDevelopmentServiceInspectWorktreeActivityProcedure, req, activity); err != nil {
+				activity.Warnings = []string{err.Error()}
+			}
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -505,13 +516,6 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 	var forceReasons []string
 	if blocked == "" {
 		forceReasons = brResp.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons()
-	}
-	var activity *leapmuxv1.InspectWorktreeActivityResponse
-	if boolFlag(inv, "verbose") {
-		activity = &leapmuxv1.InspectWorktreeActivityResponse{}
-		if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerDevelopmentServiceInspectWorktreeActivityProcedure, &leapmuxv1.InspectWorktreeActivityRequest{Path: path}, activity); err != nil {
-			activity.Warnings = []string{err.Error()}
-		}
 	}
 	gs := brResp.GetGitState()
 	return worktreeInspectResult{Activity: activity,

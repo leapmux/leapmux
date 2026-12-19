@@ -1,6 +1,6 @@
 # Coordinate edits in one repository
 
-Check the selected Worker and repository before partitioning work. Use the same base as the planned integration. Without selectors, overlap scans all checkouts of the repository. Repeat a quoted repository-relative pattern for each proposed area.
+Check the selected Worker and repository before partitioning work. Use the same base as the planned integration. Without selectors, overlap scans all checkouts of the repository. Repeat a quoted repository-relative pattern for each proposed area. These examples use the calling tab's Worker and repository. In an external shell, pass `--worker id:<source-worker-id>` and `--dir <absolute-worker-repo-path>` to each command.
 
 ```sh
 leapmux worktree overlap --base main --path 'src/api/**' --path README.md --json
@@ -18,4 +18,4 @@ leapmux worktree overlap --base main branch:api branch:cli --check-merge --follo
 
 For a script use `--fail-on overlap` or `--fail-on conflict`. Exit 1 reports a matching finding. The conflict check includes tracked edits and reports excluded untracked paths. A missing checkout, partial coverage, changed base or disconnected Worker needs inspection. After a gap, use the reconciled view. There is no retained path history. Restart on a new base deliberately. Pairwise results do not establish that all branches integrate in order.
 
-Use `--verbose` on inspection only when process, TCP or GitHub details matter. It can contact GitHub through the Worker's authenticated CLI. Missing permissions or tools can leave fields unavailable.
+Use `--verbose` on inspection only when process, TCP or GitHub details matter. For a GitHub.com origin it runs the GitHub CLI with an isolated profile. A Worker operator can set `LEAPMUX_WORKTREE_GH_CONFIG_DIR` to an absolute directory containing an explicitly authorized GitHub CLI profile. The command ignores ambient GitHub token variables. Missing permissions or tools can leave fields unavailable.
