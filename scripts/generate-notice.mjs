@@ -1195,7 +1195,20 @@ body {
   max-width: 900px;
   margin: 0 auto;
   padding: var(--space-6);
+  overflow-wrap: anywhere;
   -webkit-font-smoothing: ${designTokens.typography.fontSmoothing};
+}
+pre {
+  white-space: pre-wrap;
+  overflow: visible;
+}
+/* Defer offscreen license text while keeping the headings available for
+   fragment navigation. Print the full document regardless of scroll position. */
+@media screen {
+  pre {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 100vh;
+  }
 }
 `
 }

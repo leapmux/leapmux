@@ -173,3 +173,56 @@ test.describe('Untrusted link prompt', () => {
     expect(await openedUrls(page)).toEqual([])
   })
 })
+
+test.describe('About on a phone', () => {
+  test.use({
+    viewport: { width: 402, height: 874 },
+    isMobile: true,
+    hasTouch: true,
+    deviceScaleFactor: 3,
+  })
+
+  test('opens NOTICE without laying out every license and follows links across the document', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    const about = await openAboutDialog(page)
+    const [notice] = await Promise.all([
+      page.waitForEvent('popup'),
+      about.getByRole('link', { name: 'NOTICE.html' }).tap(),
+    ])
+    try {
+      await notice.waitForLoadState()
+      await expect(notice.getByRole('heading', { name: 'Third-Party Licenses' })).toBeVisible()
+      const entries = notice.locator('a[href^="#"]')
+      const licenses = notice.locator('pre code')
+      const count = await entries.count()
+      expect(count).toBeGreaterThan(1)
+      await expect(licenses).toHaveCount(count)
+      expect(await notice.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+      const renderedLicenses = () => licenses.evaluateAll(blocks =>
+        blocks.filter(block => block.checkVisibility({ contentVisibilityAuto: true })).length)
+      expect(await renderedLicenses()).toBe(0)
+
+      for (const entry of [
+        entries.first(),
+        entries.last(),
+      ]) {
+        const title = await entry.textContent()
+        expect(title).toBeTruthy()
+        await entry.tap()
+        const target = notice.locator('h3:target')
+        await expect(target).toHaveText(title!)
+        await expect(target).toBeInViewport()
+        const text = target.locator('xpath=following-sibling::pre[1]')
+        await expect(text.locator('code')).toBeInViewport()
+        expect(await text.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        await notice.goBack()
+      }
+
+      await notice.emulateMedia({ media: 'print' })
+      expect(await renderedLicenses()).toBe(count)
+    }
+    finally {
+      await notice.close()
+    }
+  })
+})
