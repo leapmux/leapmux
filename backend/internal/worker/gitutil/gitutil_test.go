@@ -315,7 +315,8 @@ func TestGetToplevelInfo_NonStandardRepoRoot(t *testing.T) {
 		subDir := filepath.Join(super, "sub")
 		subWt := filepath.Join(t.TempDir(), "sub-wt")
 
-		runGit(t, super, "-c", "protocol.file.allow=always", "submodule", "add", subOrigin, "sub")
+		testutil.StageLocalSubmodule(t, super, subOrigin, "sub")
+		runGit(t, super, "commit", "-m", "Add submodule")
 		runGit(t, subDir, "config", "core.fsmonitor", "false")
 		runGit(t, subDir, "config", "gc.auto", "0")
 		runGit(t, subDir, "config", "maintenance.auto", "false")

@@ -442,7 +442,7 @@ func addLocalSubmoduleForTest(t *testing.T, repo, relPath string) string {
 	require.NoError(t, os.WriteFile(filepath.Join(source, "lib.txt"), []byte("lib\n"), 0o600))
 	run(t, source, "git", "add", "lib.txt")
 	run(t, source, "git", "commit", "-m", "Add library file")
-	run(t, repo, "git", "-c", "protocol.file.allow=always", "submodule", "add", source, relPath)
+	testutil.StageLocalSubmodule(t, repo, source, relPath)
 	run(t, repo, "git", "commit", "-m", "Add submodule")
 	return source
 }
@@ -1570,7 +1570,7 @@ func TestWorktreeRemovalPolicyDeepReviewRegressions(t *testing.T) {
 		repo := initRepo(t)
 		addLocalSubmoduleForTest(t, repo, "vendor/lib")
 		checkout := createWorktreeForTest(t, svc, repo, "prompt-submod")
-		run(t, checkout.WorkingDir, "git", "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+		testutil.CheckoutLocalSubmodule(t, checkout.WorkingDir, "vendor/lib")
 		tabID := "agent-prompt-submod"
 		createAgentForPath(t, svc, tabID, checkout.WorkingDir)
 		svc.registerTabForWorktree(checkout.WorktreeID, leapmuxv1.TabType_TAB_TYPE_AGENT, tabID)

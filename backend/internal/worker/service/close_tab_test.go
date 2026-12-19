@@ -21,6 +21,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/pathutil"
@@ -1746,7 +1747,7 @@ func TestCloseTab_ForceWorktreeRemovalPolicy(t *testing.T) {
 				branch := fmt.Sprintf("wt-init-sub-%t", force)
 				wtDir := filepath.Join(t.TempDir(), branch)
 				run(t, repo, "git", "worktree", "add", "-b", branch, wtDir)
-				run(t, wtDir, "git", "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+				testutil.CheckoutLocalSubmodule(t, wtDir, "vendor/lib")
 				wtID, err := svc.ensureTrackedWorktree(ctx, wtDir)
 				require.NoError(t, err)
 				tabID := "agent-" + branch

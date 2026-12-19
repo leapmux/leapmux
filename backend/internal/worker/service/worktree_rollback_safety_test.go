@@ -32,7 +32,7 @@ func TestAutomaticWorktreeRollback_PreservesProgressAndOtherOwners(t *testing.T)
 			run(t, repo, "git", "commit", "-m", "initial tracked data")
 			if condition == "initialized submodule" {
 				module := canonicalRepoDir(t)
-				run(t, repo, "git", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "protocol.file.allow=always", "submodule", "add", module, "nested")
+				testutil.StageLocalSubmodule(t, repo, module, "nested")
 				configureRollbackFixtureRepository(t, filepath.Join(repo, "nested"))
 				run(t, repo, "git", "commit", "-m", "add submodule")
 			}
@@ -96,7 +96,7 @@ func TestAutomaticWorktreeRollback_PreservesProgressAndOtherOwners(t *testing.T)
 			case "locked worktree":
 				run(t, repo, "git", "worktree", "lock", "--reason", "keep this worktree", workingDir)
 			case "initialized submodule":
-				run(t, workingDir, "git", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+				testutil.CheckoutLocalSubmodule(t, workingDir, "nested")
 				configureRollbackFixtureRepository(t, filepath.Join(workingDir, "nested"))
 				require.Empty(t, run(t, workingDir, "git", "status", "--porcelain"), "the initialized submodule must remain clean")
 			case "unreadable status":
