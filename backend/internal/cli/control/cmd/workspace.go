@@ -86,7 +86,7 @@ func newWorkspaceCommand() *cobra.Command {
 				{Command: `leapmux workspace unarchive 9f3kQ2aB --section "Client Work"`},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.String("section", "", `destination active section (default: "In progress")`)
+				fs.String("section", "", `destination active section (default: "Workspaces")`)
 			},
 			FlagComplete: map[string]cobra.CompletionFunc{
 				"section": completeSectionFlag,
@@ -374,7 +374,7 @@ func runWorkspaceUnarchive(inv *cli.Invocation) (any, error) {
 	} else {
 		destSec = findSectionByType(list.GetSections(), leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
 		if destSec == nil {
-			return nil, cli.Newf(cli.CodeNotFound, "no In progress sidebar section exists for this account")
+			return nil, cli.Newf(cli.CodeNotFound, "no Workspaces sidebar section exists for this account")
 		}
 	}
 	secIdx := indexSections(list)

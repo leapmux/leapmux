@@ -287,6 +287,27 @@ export const TabBar: Component<TabBarProps> = (props) => {
       ? keyOf(item)
       : props.activeTabKey
   }
+  // Scroll only this tile. scrollIntoView on a tab can also move the
+  // surrounding workspace or floating window.
+  createEffect(() => {
+    const drafts = props.launcher?.drafts
+    const request = drafts?.stripReveal()
+    if (!request || !drafts || request.tileId !== props.tileId || props.mobile || !selectedKey())
+      return
+    const frame = requestAnimationFrame(() => {
+      const strip = tabListRef
+      const row = strip?.querySelector<HTMLElement>('[data-selected="true"]')
+      if (strip && row && strip.clientWidth > 0) {
+        const viewport = strip.getBoundingClientRect()
+        const tab = row.getBoundingClientRect()
+        if (tab.left < viewport.left || tab.right > viewport.right)
+          strip.scrollLeft += tab.left - viewport.left - Math.max(0, (viewport.width - tab.width) / 2)
+      }
+      drafts.finishStripReveal(request)
+    })
+    onCleanup(() => cancelAnimationFrame(frame))
+  })
+
   const tabStop = (key: string) => {
     const focused = roving()
     return (focused && rows.byKey().has(focused)
@@ -646,6 +667,11 @@ export const TabBar: Component<TabBarProps> = (props) => {
             ? { contextMenuFor: dnd.rowEl }
             : {})}
           data-testid={surface.menuTestId}
+          {...(props.tabItemOps?.onLocateTab
+            ? {
+                onLocate: () => props.tabItemOps?.onLocateTab?.(tab()),
+              }
+            : {})}
           {...(canRename()
             ? {
                 onRename: () => startEditing(tab()),

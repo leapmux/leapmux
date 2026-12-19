@@ -1,9 +1,12 @@
 import type { AttentionItem } from './attentionQueue'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { CLICK_AFTER_RELEASE_GRACE_MS } from '~/components/common/contextMenuGesture'
+import { SHOW_DELAY_MS } from '~/components/common/Tooltip'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { formatLocalDateTime } from '~/lib/dateFormat'
 import { motion } from '~/styles/tokens'
 import { NEEDS_ATTENTION_SOFT_CAP, NeedsAttentionSection } from './NeedsAttentionSection'
 
@@ -32,6 +35,40 @@ function makeItem(id: string, overrides: Partial<AttentionItem> = {}): Attention
 }
 
 describe('NeedsAttentionSection', () => {
+  it('shows a compact clock with the event time and removes it when the same tab loses its timestamp', () => {
+    vi.useFakeTimers()
+    const timestamp = Date.now() - 50_000
+    const initial = makeItem('clock', { timestamp })
+    const [items, setItems] = createSignal([initial])
+    const onSelect = vi.fn()
+    const view = render(() => <NeedsAttentionSection items={items()} onSelect={onSelect} onDismiss={() => {}} />)
+    try {
+      const row = screen.getByTestId('needs-attention-row')
+      const age = within(row).getByText('50s')
+      expect(age.querySelector('svg')).toBeInTheDocument()
+      expect(row.querySelector('[data-widest-age]')).toBeNull()
+      fireEvent.mouseEnter(age)
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
+      expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent(formatLocalDateTime(new Date(timestamp)))
+      vi.advanceTimersByTime(15_000)
+      expect(age.textContent?.trim()).toBe('1m')
+      fireEvent.click(age)
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(initial)
+      const title = within(row).getByText('Agent clock').parentElement!
+      for (const unavailable of [0, -1, Number.NaN, Number.MAX_VALUE]) {
+        setItems([
+          makeItem('clock', { timestamp: unavailable }),
+        ])
+        expect(title).toHaveTextContent(/^Agent clock$/)
+        expect(title.querySelector('svg')).toBeNull()
+      }
+    }
+    finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('renders rows with tier metadata, fires onSelect on click, and offers dismiss only on dismissable items', async () => {
     const onSelect = vi.fn()
     const onDismiss = vi.fn()
@@ -59,9 +96,10 @@ describe('NeedsAttentionSection', () => {
       />
     ))
 
+    await fireEvent.click(screen.getByTestId('needs-attention-show-more'))
     const rows = screen.getAllByTestId('needs-attention-row')
     expect(rows).toHaveLength(3)
-    expect(within(rows[0]!).queryByTestId('needs-attention-reason')).toBeNull()
+    expect(within(rows[0]!).getByTestId('needs-attention-reason')).toHaveTextContent('Needs permission')
     expect(rows[0]!).toHaveAttribute('aria-label', 'Agent a1 — Needs permission (Backend · app · main)')
     expect(rows[0]!).toHaveAttribute('data-tier', 'action')
     expect(within(rows[0]!).queryByTestId('needs-attention-dismiss')).toBeNull()
@@ -79,6 +117,39 @@ describe('NeedsAttentionSection', () => {
     await fireEvent.click(within(rows[2]!).getByTestId('needs-attention-dismiss'))
     expect(onDismiss).toHaveBeenCalledWith(ready)
     expect(onSelect).toHaveBeenCalledTimes(1)
+  })
+
+  it('previews two tabs and reports requests and errors below them', async () => {
+    const requests = ['a', 'b', 'c'].map(id => makeItem(id, { tier: 'action', dismissable: false }))
+    const error = makeItem('d', { tier: 'error', reasonLabel: 'Exited (1)' })
+    const ready = makeItem('e')
+    const onDismiss = vi.fn()
+    render(() => <NeedsAttentionSection items={[...requests, error, ready]} onSelect={() => {}} onDismiss={onDismiss} />)
+    expect(screen.getAllByTestId('needs-attention-row')).toHaveLength(2)
+    await fireEvent.click(screen.getByText('Show 3 more · 1 request · 1 error'))
+    await fireEvent.click(screen.getByText('Clear done'))
+    expect(onDismiss).toHaveBeenCalledExactlyOnceWith(ready)
+  })
+
+  it('fills an open slot with the next update and resets the preview after the queue shrinks', async () => {
+    const request = makeItem('request', { tier: 'action', dismissable: false, timestamp: 0 })
+    const newest = makeItem('newest')
+    const older = makeItem('older')
+    const [items, setItems] = createSignal([request, newest, older])
+    render(() => <NeedsAttentionSection items={items()} onSelect={() => {}} onDismiss={() => {}} />)
+    expect(screen.getByText('Agent newest')).toBeVisible()
+    expect(screen.queryByText('Agent older')).toBeNull()
+    setItems([newest, older])
+    expect(screen.getByText('Agent older')).toBeVisible()
+    expect(screen.queryByTestId('needs-attention-show-more')).toBeNull()
+    setItems([request, newest, older])
+    await fireEvent.click(screen.getByText('Show 1 more'))
+    expect(screen.getByText('Agent older')).toBeVisible()
+    setItems([older])
+    setItems([request, newest, older])
+    expect(screen.queryByText('Agent older')).toBeNull()
+    setItems([])
+    expect(screen.queryByTestId('needs-attention-row')).toBeNull()
   })
 
   it('caps the initial list at NEEDS_ATTENTION_SOFT_CAP and expands on Show N more', async () => {

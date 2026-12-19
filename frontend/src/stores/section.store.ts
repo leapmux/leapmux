@@ -77,19 +77,6 @@ export function createSectionStore() {
       setState('error', error)
     },
 
-    addSection(section: Section) {
-      setState('sections', prev => [...prev, section])
-    },
-
-    removeSection(id: string) {
-      setState('sections', prev => prev.filter(s => s.id !== id))
-      setState('items', prev => prev.filter(i => i.sectionId !== id))
-    },
-
-    updateSection(id: string, updates: Partial<Section>) {
-      setState('sections', s => s.id === id, updates)
-    },
-
     moveWorkspace(workspaceId: string, sectionId: string, position: string) {
       const existing = state.items.find(i => i.workspaceId === workspaceId)
       if (existing) {
@@ -113,7 +100,7 @@ export function createSectionStore() {
       return state.items.find(i => i.workspaceId === workspaceId)?.sectionId
     },
 
-    /** Get the "In progress" section. */
+    /** Get the Workspaces section. */
     getInProgressSection(): Section | undefined {
       return state.sections.find(s => s.sectionType === SectionType.WORKSPACES_IN_PROGRESS)
     },

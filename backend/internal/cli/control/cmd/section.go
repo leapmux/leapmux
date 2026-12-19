@@ -75,7 +75,7 @@ func newSectionCommand() *cobra.Command {
 		cli.NewLeaf(cli.Leaf{
 			Use:         "delete <section>",
 			Aliases:     []string{"rm"},
-			Short:       "Delete a custom section (moves its workspaces to In progress)",
+			Short:       "Delete a custom section (moves its workspaces to Workspaces)",
 			Mutates:     true,
 			Destructive: true,
 			Examples: []cli.Example{

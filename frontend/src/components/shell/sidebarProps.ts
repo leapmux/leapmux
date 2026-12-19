@@ -1,6 +1,5 @@
 import type { WorkerReconnect } from './createWorkerReconnect'
 import type { LocalLinkActivationSource } from './localLinkActivation'
-import type { SectionActions } from './sectionUtils'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { ArtifactCatalogWorkerTarget, OpenArtifactTabInfo } from '~/components/artifacts/artifactCatalog'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
@@ -24,7 +23,6 @@ import type { GoalSurface } from '~/stores/chatGoal'
 import type { createRepoGitStore, GitFilterTab } from '~/stores/repoGit.store'
 import type { createSectionStore } from '~/stores/section.store'
 import type { TabItemOps } from '~/stores/tab.types'
-import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 
 /**
@@ -46,7 +44,6 @@ export interface SidebarSharedRequiredProps {
   onSelectWorkspace: (id: string) => void
   /** Open the New workspace dialog, into `sectionId` and from `startPoint`. */
   onNewWorkspace: (sectionId: string | null, startPoint: WorkspaceStartPoint) => void
-  sectionActions: SectionActions
   fileTreePath: string
   onFileSelect: (path: string) => void
   gitStatusStore: ReturnType<typeof createRepoGitStore>
@@ -60,7 +57,6 @@ export interface SidebarSharedRequiredProps {
   activeBackgroundTasks: BackgroundTaskDisplayItem[]
   /** The worker could not answer for this root's registry. */
   activeBackgroundTasksFailed: boolean
-  showNeedsAttention: boolean
   attentionItems: readonly AttentionItem[]
   showArtifacts: boolean
   /** Whether the active tab's working dir is on disk and safe to query. */
@@ -94,7 +90,6 @@ export interface SidebarSharedOptionalProps {
   onOpenBackgroundTask?: ((item: BackgroundTaskItem) => void) | undefined
   onSelectAttentionItem?: ((item: AttentionItem) => void) | undefined
   onDismissAttentionItem?: ((item: AttentionItem) => void) | undefined
-  onClearDismissableAttention?: (() => void) | undefined
   tabItemOps?: TabItemOps | undefined
   /** Branch-menu callbacks, unbound. Each branch row binds them to its own ref. */
   branchActions?: BranchRefActions | undefined
@@ -134,7 +129,7 @@ export interface SidebarSharedOptionalProps {
  */
 export interface SidebarSectionWiringProps {
   view: TabView
-  selection: TabSelectionStore
+  displayedTabKey: string | null
   onTabClick: (type: number, id: string) => void
   /** Tile ids in top-left-first traversal order for `workspaceId`. */
   getTileOrderForWorkspace: (workspaceId: string) => readonly string[]

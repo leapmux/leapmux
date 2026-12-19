@@ -1,13 +1,18 @@
+import type { Locator } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
+import { boxCenter } from './helpers/drag'
+import { settleFrames } from './helpers/frames'
 import { withExtraClients } from './helpers/multiClient'
+import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { assistantBubbles, directoryGroupRow, expandWorkspaceRow, loginViaToken, needsAttentionRows, needsAttentionSectionHeader, openWorkspace, selectedTabRow, sidebarSectionHeader, viewersGroupRow, workspaceChildren, workspaceRow } from './helpers/ui'
+import { terminalXterm } from './helpers/terminal'
+import { assistantBubbles, attentionToggle, directoryGroupRow, expandWorkspaceRow, loginViaToken, needsAttentionRows, openWorkspace, selectedTabRow, sidebarSectionHeader, viewersGroupRow, workspaceChildren, workspaceRow } from './helpers/ui'
 import { createGitRepo } from './helpers/worktree'
 
 test.describe('unified flat places and needs attention section', () => {
@@ -18,7 +23,8 @@ test.describe('unified flat places and needs attention section', () => {
     modelScript,
   }) => {
     const { workspaceId } = authenticatedWorkspace
-    const { dataDir, workerId } = leapmuxServer
+    const { workerId } = leapmuxServer
+    const dataDir = createTestDirectory('flat-places-')
     const cli = await mintCLITokenForAdmin(leapmuxServer)
 
     const primaryRepo = createGitRepo(dataDir, 'flat-places-primary')
@@ -100,6 +106,52 @@ test.describe('unified flat places and needs attention section', () => {
     const childRow = subtree.locator(`[data-testid="tab-tree-leaf"]${tabIdSelector(childShell.id)}:visible`)
     await expect(childRow.getByTestId('tab-tree-child-context-pill')).toContainText('flat-places-secondary')
 
+    const parentRow = subtree.locator(`[data-testid="tab-tree-leaf"]${tabIdSelector(parentShell.id)}:visible`)
+    const workspace = workspaceRow(page, workspaceId)
+    const groupToggle = primaryCheckout.getByRole('button', { name: 'Toggle group' })
+    const workspaceToggle = workspace.getByTestId(`workspace-chevron-${workspaceId}`)
+    const x = (element: Locator) => element.evaluate(el => el.getBoundingClientRect().x)
+    expect(await x(groupToggle.locator('svg'))).toBe(await x(workspaceToggle.locator('svg')))
+    const titleLeft = await x(workspace.getByTestId('workspace-title'))
+    expect(await x(primaryCheckout.getByTestId('checkout-label')) - titleLeft).toBe(20)
+    expect(await x(parentRow.getByTestId('sidebar-tab-label')) - titleLeft).toBe(36)
+    expect(await x(childRow.getByTestId('sidebar-tab-label')) - titleLeft).toBe(52)
+
+    await groupToggle.press('ArrowRight')
+    await expect(parentRow).toBeFocused()
+    await parentRow.press('ArrowRight')
+    await expect(childRow).toBeFocused()
+    await childRow.press('Enter')
+    await expect(childRow).toHaveAttribute('aria-current', 'true')
+    // TerminalView focuses the terminal after fitting it on the next frame.
+    // Let that handoff finish before returning keyboard focus to the tree.
+    await settleFrames(page)
+    await expect(terminalXterm(page, childShell.id).locator('textarea.xterm-helper-textarea')).toBeFocused()
+    await childRow.press('ArrowLeft')
+    await expect(parentRow).toBeFocused()
+    await parentRow.press('ArrowLeft')
+    await expect(parentRow).toHaveAttribute('data-contains-current', 'true')
+    await expect(parentRow).toHaveAttribute('data-active', 'false')
+    await expect(workspace.getByTestId('workspace-current')).toBeVisible()
+    await parentRow.press('ArrowLeft')
+    await expect(groupToggle).toBeFocused()
+    await groupToggle.press('ArrowLeft')
+    await expect(primaryCheckout).toHaveAttribute('data-contains-current', 'true')
+    await groupToggle.press('ArrowRight')
+    await parentRow.press('ArrowRight')
+    await expect(childRow).toHaveAttribute('aria-current', 'true')
+    await expect(workspace.getByTestId('workspace-current')).toBeHidden()
+
+    // Locate walks the child's displayed parents even across repositories.
+    await parentRow.press('ArrowLeft')
+    await groupToggle.press('ArrowLeft')
+    await workspaceToggle.click()
+    await page.locator('[data-testid="workspace-locate"]:visible').click()
+    await expect(childRow).toBeFocused()
+    await expect(childRow).toBeInViewport({ ratio: 0.99 })
+    await expect(childRow).toHaveAttribute('aria-current', 'true')
+    await expect(childRow).toHaveAttribute('data-located', 'true')
+
     // Non-git folder Place renders and opens FolderContextMenu with Copy path.
     const dirRow = directoryGroupRow(subtree)
     await expect(dirRow).toContainText('flat-places-notes')
@@ -137,7 +189,7 @@ test.describe('unified flat places and needs attention section', () => {
     expect(`${parentRefusal.stdout}\n${parentRefusal.stderr}`).toMatch(/parent/i)
   })
 
-  test('shows Needs attention above In progress when a background terminal exits, jumps cross-workspace, and auto-hides across devices', async ({
+  test('shows the attention queue in Workspaces when a background terminal exits, jumps cross-workspace, and auto-hides across devices', async ({
     browser,
     page,
     leapmuxServer,
@@ -183,8 +235,8 @@ test.describe('unified flat places and needs attention section', () => {
       ])
 
       // Auto-hidden while empty (matching Goals & To-dos).
-      await expect(needsAttentionSectionHeader(page)).toHaveCount(0)
-      await expect(needsAttentionSectionHeader(peer)).toHaveCount(0)
+      await expect(attentionToggle(page)).toHaveCount(0)
+      await expect(attentionToggle(peer)).toHaveCount(0)
 
       // Exit the shell in background workspace A while workspace B is on screen.
       await runCLI(cli, [
@@ -196,18 +248,13 @@ test.describe('unified flat places and needs attention section', () => {
         'enter',
       ])
 
-      // Built-in Needs attention section appears ABOVE In progress on both devices.
-      const attentionHeader = needsAttentionSectionHeader(page)
-      await expect(attentionHeader).toBeVisible()
-      await expect(needsAttentionSectionHeader(peer)).toBeVisible()
-      const inProgressHeader = sidebarSectionHeader(page, 'workspaces_in_progress')
-      const [attBox, ipBox] = await Promise.all([
-        attentionHeader.boundingBox(),
-        inProgressHeader.boundingBox(),
-      ])
-      expect(attBox).not.toBeNull()
-      expect(ipBox).not.toBeNull()
-      expect(attBox!.y).toBeLessThan(ipBox!.y)
+      const bell = attentionToggle(page)
+      await expect(bell).toHaveText('1')
+      await expect(attentionToggle(peer)).toBeVisible()
+      await bell.click()
+      await expect(needsAttentionRows(page)).toHaveCount(0)
+      await bell.click()
+      await expect(sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId('needs-attention-list')).toBeVisible()
 
       const row = needsAttentionRows(page).filter({ hasText: 'Deploy shell' })
       await expect(row).toHaveCount(1)
@@ -227,8 +274,12 @@ test.describe('unified flat places and needs attention section', () => {
       await page.bringToFront()
       await row.click()
       await expect(workspaceRow(page, wsA)).toHaveAttribute('data-active', 'true')
-      await expect(needsAttentionSectionHeader(page)).toHaveCount(0)
-      await expect(needsAttentionSectionHeader(peer)).toHaveCount(0)
+      const active = workspaceChildren(page, wsA).locator('[data-testid="tab-tree-leaf"][aria-current="true"]:visible')
+      await expect(active).toHaveAttribute('data-tab-id', bgShell.id)
+      await expect(active).toBeInViewport({ ratio: 0.99 })
+      await expect(active).not.toBeFocused()
+      await expect(attentionToggle(page)).toHaveCount(0)
+      await expect(attentionToggle(peer)).toHaveCount(0)
 
       // CLI `--attention` reflects the cross-device ack as well.
       await expect.poll(async () => {
@@ -336,17 +387,39 @@ test.describe('unified flat places and needs attention section', () => {
     const workerMenuX = await centerXOf(workerMenuBtn)
     expect(Math.abs(workerMenuX - workersHeaderX), `Workers row (${workerMenuX}) vs header (${workersHeaderX})`).toBeLessThanOrEqual(1)
 
-    // 2. Needs attention section (dismiss button).
-    const attentionHeaderX = await headerChevronCenterX('section-header-needs_attention')
+    // 2. Align the dismiss button with the title and the header chevron.
+    const attentionHeaderX = await headerChevronCenterX('section-header-workspaces_in_progress')
     const attentionRow = needsAttentionRows(page).first()
     await attentionRow.hover()
     const dismissBtn = attentionRow.getByTestId('needs-attention-dismiss')
-    const dismissX = await centerXOf(dismissBtn)
-    expect(Math.abs(dismissX - attentionHeaderX), `Needs attention dismiss (${dismissX}) vs header (${attentionHeaderX})`).toBeLessThanOrEqual(1)
+    const dismiss = await boxCenter(dismissBtn)
+    const title = await boxCenter(attentionRow.getByText('Finished shell', { exact: true }))
+    const age = attentionRow.locator('span:has(> svg)').filter({ hasText: /^\s*\d+[sm]\s*$/u })
+    const clock = age.locator('svg')
+    await expect(clock).toBeVisible()
+    expect(Math.abs((await boxCenter(clock)).y - title.y)).toBeLessThanOrEqual(1)
+    await expect(age).toHaveCSS('font-size', '11px')
+    await clock.hover()
+    await expect(page.getByRole('tooltip')).toHaveText(/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d+\/\d+\/\d{4},? \d+:\d+:\d+ [AP]M \S+$/u)
+    await testInfo.attach('attention-clock', { body: await attentionRow.screenshot(), contentType: 'image/png' })
+    expect(Math.abs(dismiss.x - attentionHeaderX)).toBeLessThanOrEqual(1)
+    expect(Math.abs(dismiss.y - title.y)).toBeLessThanOrEqual(1)
+    await expect(dismissBtn).toHaveCSS('height', '24px')
+    await expect(attentionRow).toHaveCSS('height', '42px')
 
     // 3. Workspaces section (non-scrolling): workspace row, branch row (+ and ...), viewers row, tab actions.
     const wsHeaderX = await headerChevronCenterX('section-header-workspaces_in_progress')
     const wsRow = workspaceRow(page, workspaceId)
+    // Measure the text itself. A centered box can still contain right-aligned text.
+    async function expectCountAligned(count: Locator) {
+      const center = await count.evaluate((element) => {
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        const rect = range.getBoundingClientRect()
+        return rect.left + rect.width / 2
+      })
+      expect(Math.abs(center - wsHeaderX)).toBeLessThanOrEqual(1)
+    }
     await wsRow.hover()
     const wsMenuX = await centerXOf(wsRow.getByTestId('workspace-row-menu-trigger'))
     expect(Math.abs(wsMenuX - wsHeaderX), `Workspace row (${wsMenuX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
@@ -370,6 +443,8 @@ test.describe('unified flat places and needs attention section', () => {
     const branchPlusX = await centerXOf(branchRow.getByRole('button', { name: 'New Tab Here' }))
     expect(Math.abs(leafCloseX - branchPlusX)).toBeLessThanOrEqual(1)
     await expect(wsRow.getByText('(3)', { exact: true })).toHaveCSS('opacity', '1')
+    await expectCountAligned(workspaceRow(page, bgWs).getByText('(1)', { exact: true }))
+    await expectCountAligned(wsRow.getByText('(3)', { exact: true }))
     await testInfo.attach('workspace-tabs', { body: await sidebarSectionHeader(page, 'workspaces_in_progress').screenshot(), contentType: 'image/png' })
 
     // 4. Files section (vertically scrolling DirectoryTree): verify scrollbar is active and check alignment.
@@ -395,8 +470,8 @@ test.describe('unified flat places and needs attention section', () => {
     await expect(artifactRow).toBeVisible()
     const artifactTitle = artifactRow.getByText('CSV table', { exact: true })
     await expect(artifactTitle).toBeVisible()
-    const titleWeight = await wsRow.getByTestId('workspace-title').evaluate(el => getComputedStyle(el).fontWeight)
-    expect(await artifactTitle.evaluate(el => getComputedStyle(el).fontWeight)).toBe(titleWeight)
+    await expect(wsRow.getByTestId('workspace-title')).toHaveCSS('font-weight', '600')
+    await expect(artifactTitle).toHaveCSS('font-weight', '400')
     await testInfo.attach('artifact-row', { body: await artifactRow.screenshot(), contentType: 'image/png' })
     await artifactRow.hover()
     const artifactMenuBtn = artifactRow.locator('[data-dropdown-trigger]').first()
@@ -439,7 +514,38 @@ test.describe('unified flat places and needs attention section', () => {
       ])
     }
     await expect(subtree.locator('[data-testid="tab-tree-leaf"]')).toHaveCount(21)
-    await expect(wsRow.getByText('(21)', { exact: true })).toBeVisible()
+    const last = subtree.locator('[data-testid="tab-tree-leaf"]:visible').last()
+    await last.click()
+    await expect(last).toHaveAttribute('aria-current', 'true')
+    const workspaces = sidebarSectionHeader(page, 'workspaces_in_progress')
+    const locate = workspaces.getByTestId('workspace-locate')
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await attentionToggle(page).click()
+      await expect(attentionRow).toBeInViewport({ ratio: 0.99 })
+      await expect(last).not.toBeInViewport()
+      await locate.click()
+      await expect(last).toBeFocused()
+      await expect(last).toBeInViewport({ ratio: 0.99 })
+    }
+    await testInfo.attach('located-tab', { body: await workspaces.screenshot(), contentType: 'image/png' })
+    const count = wsRow.getByText('(21)', { exact: true })
+    await expect(count).toBeVisible()
+    await expectCountAligned(count)
+    // Force a count wider than the menu without starting hundreds of terminals.
+    const wide = await count.evaluate((element) => {
+      const normal = element.getBoundingClientRect()
+      element.style.fontSize = '24px'
+      const enlarged = element.getBoundingClientRect()
+      element.style.removeProperty('font-size')
+      return {
+        left: enlarged.left,
+        right: enlarged.right,
+        originalLeft: normal.left,
+        originalRight: normal.right,
+      }
+    })
+    expect(wide.left).toBeLessThan(wide.originalLeft)
+    expect(wide.right).toBeCloseTo(wide.originalRight)
     const wsOverflow = await wsRow.evaluate((el) => {
       let cur: HTMLElement | null = el.parentElement
       while (cur) {
@@ -484,6 +590,7 @@ test.describe('unified flat places and needs attention section', () => {
         expect(Math.abs(compensatedBranchX - wsHeaderX), `Branch classic-scrollbar compensated (${compensatedBranchX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
 
         await mainShellLeaf.hover()
+        await expectCountAligned(count)
         const compensatedLeafX = await centerXOf(leafMenu)
         expect(Math.abs(compensatedLeafX - wsHeaderX), `Tab leaf classic-scrollbar compensated (${compensatedLeafX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
       }

@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
+import { iconButtonHover } from '~/styles/tokens'
 
 export const bar = style({
   display: 'flex',
@@ -41,11 +42,7 @@ export const iconBtn = style({
   flexShrink: 0,
   transition: 'background-color 120ms ease, color 120ms ease, border-color 120ms ease',
   selectors: {
-    '&:hover:not(:disabled)': {
-      backgroundColor: 'var(--muted)',
-      color: 'var(--foreground)',
-      borderColor: 'var(--border)',
-    },
+    '&:hover:not(:disabled)': iconButtonHover,
     '&:focus-visible': {
       outline: '2px solid var(--ring)',
       outlineOffset: '1px',

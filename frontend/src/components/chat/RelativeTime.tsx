@@ -44,7 +44,8 @@ const REFRESH_INTERVAL_MS = 15_000
 const sharedTick = createSharedTicker(REFRESH_INTERVAL_MS)
 
 interface RelativeTimeProps {
-  timestamp: string
+  /** An ISO date string or milliseconds since the Unix epoch. */
+  timestamp: string | number
   fallback?: JSX.Element
   class?: string
   /**

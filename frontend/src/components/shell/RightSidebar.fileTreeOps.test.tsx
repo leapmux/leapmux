@@ -78,7 +78,6 @@ function makeProps() {
     hasActiveFileTab: true,
     showGoalsAndTodos: false,
     activeTodos: [],
-    showNeedsAttention: false,
     attentionItems: [],
     showArtifacts: false,
     turnEndTrigger: 0,

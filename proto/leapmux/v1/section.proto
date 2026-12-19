@@ -21,7 +21,7 @@ service SectionService {
   rpc RenameSection(RenameSectionRequest) returns (RenameSectionResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
-  // Delete a custom section (moves its workspaces to "In progress").
+  // Delete a custom section (moves its workspaces to "Workspaces").
   rpc DeleteSection(DeleteSectionRequest) returns (DeleteSectionResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }

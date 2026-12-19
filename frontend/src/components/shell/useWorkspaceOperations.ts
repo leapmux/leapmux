@@ -100,83 +100,55 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   // Workspace grouping
   // ---------------------------------------------------------------------------
 
-  /**
-   * Build section groups for a given set of sections.
-   * Each group pairs a section with the workspaces it contains.
-   */
+  // The CLI can assign workspaces to custom sections on either side. Keep
+  // their stored ranks together, but give the sidebar one manual order.
+  const listItems = (sectionId: string) => {
+    if (store.getInProgressSection()?.id !== sectionId)
+      return store.getItemsForSection(sectionId)
+    const groups = store.state.sections
+      .filter(section => section.sectionType === SectionType.WORKSPACES_CUSTOM)
+      .sort((a, b) => a.sidebar - b.sidebar || a.position.localeCompare(b.position) || a.id.localeCompare(b.id))
+    const order = new Map([
+      sectionId,
+      ...groups.map(group => group.id),
+    ].map((id, index) => [id, index]))
+    return store.state.items.filter(item => order.has(item.sectionId)).sort((a, b) =>
+      order.get(a.sectionId)! - order.get(b.sectionId)!
+      || a.position.localeCompare(b.position) || a.workspaceId.localeCompare(b.workspaceId))
+  }
+
   const buildSectionGroups = (sections: Section[]): SectionGroup[] => {
-    const groups: SectionGroup[] = []
     const byId = new Map(props.workspaces().map(w => [w.id, w]))
-    // A workspace belongs in exactly ONE place in the sidebar. The item table
-    // can transiently carry two rows for the same workspace -- a CLI- or
-    // cross-worker-created workspace arrives via both the CRDT projection and
-    // the lifecycle event before they reconcile -- and rendering per item put
-    // two nodes with the SAME `workspace-item-<id>` test id on screen. That is
-    // a broken list for the user and a strict-mode violation for any spec that
-    // addresses the row by id (142 and 152 both died that way). First
-    // occurrence wins, so a workspace mid-move stays where it was instead of
-    // appearing twice.
-    const placed = new Set<string>()
-
-    const getWorkspacesForSection = (sectionId: string): Workspace[] => {
-      // Defense-in-depth tiebreaker on workspaceId: position is a
-      // lexorank string with NO uniqueness constraint (two items can
-      // legitimately share a position, e.g. each was dragged as the
-      // first into a different section and one of those sections was
-      // later deleted into this one). The backend SQL ORDER BY now
-      // tiebreaks on workspace_id, but Array.sort is stable only when
-      // the comparator returns 0 for genuinely-equal items — so on a
-      // tie we MUST keep the comparator's verdict deterministic
-      // ourselves rather than letting the upstream array order leak
-      // through. Without this, a future refactor that swaps the
-      // upstream source (e.g. a Map iteration) could reintroduce the
-      // shuffle.
-      const sectionItems = store.state.items
-        .filter(i => i.sectionId === sectionId)
-        .sort((a, b) => {
-          const cmp = a.position.localeCompare(b.position)
-          if (cmp !== 0)
-            return cmp
-          return a.workspaceId.localeCompare(b.workspaceId)
-        })
-      const out: Workspace[] = []
-      for (const item of sectionItems) {
-        if (placed.has(item.workspaceId))
-          continue
-        const ws = byId.get(item.workspaceId)
-        if (!ws)
-          continue
-        placed.add(item.workspaceId)
-        out.push(ws)
-      }
-      return out
+    // During reconciliation a move can appear twice. Follow the same first
+    // assignment as getSectionForWorkspace, even across opposite sidebars.
+    const assigned = new Map<string, string>()
+    for (const item of store.state.items) {
+      if (!assigned.has(item.workspaceId))
+        assigned.set(item.workspaceId, item.sectionId)
     }
-
-    const assignedIds = new Set(store.state.items.map(i => i.workspaceId))
-    const unassigned = props.workspaces().filter(w => !assignedIds.has(w.id))
-
+    const groups: SectionGroup[] = []
     for (const section of sections) {
-      if (isWorkspaceSection(section.sectionType)) {
-        const sectionWorkspaces = getWorkspacesForSection(section.id)
-        groups.push({
-          section,
-          workspaces: section.sectionType === SectionType.WORKSPACES_IN_PROGRESS
-            // No `!placed.has(...)` filter: `unassigned` is defined as the
-            // workspaces NOT in `assignedIds`, and `placed` only ever receives
-            // ids drawn from the same `store.state.items` that built it, so the
-            // two sets are disjoint by construction.
-            ? [
-                ...sectionWorkspaces,
-                ...unassigned,
-              ]
-            : sectionWorkspaces,
-        })
+      const type = section.sectionType
+      if (type === SectionType.WORKSPACES_CUSTOM || type === SectionType.NEEDS_ATTENTION)
+        continue
+      const workspaces: Workspace[] = []
+      if (isWorkspaceSection(type)) {
+        for (const item of listItems(section.id)) {
+          const workspace = byId.get(item.workspaceId)
+          if (workspace && assigned.get(workspace.id) === item.sectionId) {
+            workspaces.push(workspace)
+            byId.delete(workspace.id)
+          }
+        }
+        if (type === SectionType.WORKSPACES_IN_PROGRESS) {
+          for (const workspace of byId.values()) {
+            if (!assigned.has(workspace.id))
+              workspaces.push(workspace)
+          }
+        }
       }
-      else {
-        groups.push({ section, workspaces: [] })
-      }
+      groups.push({ section, workspaces })
     }
-
     return groups
   }
 
@@ -481,7 +453,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   }
 
   /**
-   * Move every archived workspace back to In progress.
+   * Move every archived workspace back to Workspaces.
    *
    * Move sequentially so the Hub appends the workspaces in archive order.
    * A peer can move a later item while the current request is in flight.
@@ -628,15 +600,19 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
         // still resolve a row target; only this case is suppressed.
         if (!canReorderWithinSection(targetSectionId))
           return
-        const items = store.getItemsForSection(targetSectionId)
+        const items = listItems(targetSectionId)
         const dragIdx = items.findIndex(i => i.workspaceId === wsId)
         const dropIdx = items.findIndex(i => i.workspaceId === targetWsId)
         const direction = dragIdx >= 0 && dragIdx < dropIdx
           ? 'after'
           : 'before'
+        // The target row supplies the rank space for a drop across two
+        // underlying groups, even though the user sees one list.
+        targetSectionId = items[dropIdx]?.sectionId ?? targetSectionId
         position = computeDropPosition(wsId, targetWsId, targetSectionId, direction)
       }
       else {
+        targetSectionId = listItems(targetSectionId).find(item => item.workspaceId === targetWsId)?.sectionId ?? targetSectionId
         position = computeDropPosition(wsId, targetWsId, targetSectionId, 'before')
       }
     }

@@ -3,7 +3,7 @@ import { diffContainer } from '~/components/chat/diff/diffStyles.css'
 import { codeViewContainer } from '~/components/chat/markdownEditor/codeViewStyles.css'
 import { codeTypography } from '~/styles/codeBlock'
 import { controlReset } from '~/styles/shared.css'
-import { breakpoints, floatingToolbarButtonSize, floatingToolbarClearance } from '~/styles/tokens'
+import { breakpoints, floatingToolbarButtonSize, floatingToolbarClearance, iconButtonHover } from '~/styles/tokens'
 
 const fileViewerTopBarContainer = 'file-viewer-top-bar'
 
@@ -272,16 +272,15 @@ export const viewToggleButton = style([
       '&:last-child': {
         borderRadius: '0 var(--radius-small) var(--radius-small) 0',
       },
-      '&:hover': {
-        color: 'var(--foreground)',
-      },
+      '&:hover': iconButtonHover,
     },
   },
 ])
 
 export const viewToggleActive = style({
-  backgroundColor: 'var(--accent)',
-  color: 'var(--foreground)',
+  'backgroundColor': 'var(--accent)',
+  ':hover': { backgroundColor: 'var(--accent)' },
+  'color': 'var(--foreground)',
 })
 
 export const artifactMenuTrigger = style([

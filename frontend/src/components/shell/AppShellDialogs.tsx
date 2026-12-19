@@ -3,7 +3,6 @@ import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { BusyTabConfirmState } from './BusyTabCloseDialog'
 import type { LastTabConfirmState } from './LastTabCloseDialog'
 import type { LocalLinkActivationSource } from './localLinkActivation'
-import type { SectionNamePayload } from './SectionNameDialog'
 import type { TabBusyProbe } from './tabBusyProbe'
 import type { TabContext } from './tabContext'
 import type { TabCreationCoordinator } from './useTabCreation'
@@ -19,14 +18,12 @@ import type { KeyPinDecision, KeyPinExpectedSource } from '~/lib/keyPinStore'
 import type { TabPlacement } from '~/stores/draftTabs.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { createSectionStore } from '~/stores/section.store'
 import type { RepoRef } from '~/stores/tab.helpers'
 import type { ArtifactViewMode, FileOpenSource, Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { KeyPinMismatchDialog } from '~/components/common/KeyPinMismatchDialog'
-import { showWarnToast } from '~/components/common/Toast'
 import { UntrustedLinkDialog } from '~/components/common/UntrustedLinkDialog'
 import { SetGoalDialog } from '~/components/goal/SetGoalDialog'
 import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
@@ -41,9 +38,7 @@ import { CloseTabTreeDialog } from './CloseTabTreeDialog'
 import { LastTabCloseDialog } from './LastTabCloseDialog'
 import { lastTabStatus } from './lastTabStatus'
 import { RemoveStaleTabDialog } from './RemoveStaleTabDialog'
-import { SectionNameDialog } from './SectionNameDialog'
 import { newTabBlockedReason } from './useLauncher'
-import { useSectionOperations } from './useSectionOperations'
 
 export interface KeyPinConfirmState {
   workerId: string
@@ -132,12 +127,6 @@ export interface EmptyArchiveConfirmPayload {
   resolve: (confirmed: boolean) => void
 }
 
-/** Open-time payload for the "Delete section" confirm. */
-export interface SectionConfirmPayload {
-  sectionId: string
-  sectionName: string
-}
-
 // The Hub places the workspace at creation. Only the launcher sees the seed.
 export interface NewWorkspacePayload {
   mode?: 'agent' | 'terminal'
@@ -177,8 +166,6 @@ export interface AppShellDialogStates {
   confirmDeleteWs: DialogState<WorkspaceConfirmPayload>
   confirmArchiveWs: DialogState<WorkspaceConfirmPayload>
   confirmEmptyArchive: DialogState<EmptyArchiveConfirmPayload>
-  sectionName: DialogState<SectionNamePayload>
-  confirmDeleteSection: DialogState<SectionConfirmPayload>
   // The only updatable one: LastTabCloseDialog patches its own payload after
   // a status refresh. That capability is what keeps its <Show> non-keyed.
   lastTabConfirm: UpdatableDialogState<LastTabConfirmState>
@@ -230,9 +217,7 @@ interface AppShellDialogsProps {
    */
   busyProbe: Pick<TabBusyProbe, 'checkMany'>
   layoutStore: ReturnType<typeof createLayoutStore>
-  sectionStore: ReturnType<typeof createSectionStore>
   workspaceCreation: Pick<ReturnType<typeof useWorkspaceCreation>, 'createWorkspace' | 'submitting' | 'uncertain' | 'error' | 'refresh' | 'cancel'>
-  loadSections: () => Promise<void>
   repoGitStore: ReturnType<typeof createRepoGitStore>
   tabView?: TabView | undefined
   onMoveTabParent?: ((tab: Tab, parentId: string) => Promise<boolean>) | undefined
@@ -252,12 +237,6 @@ function createDialogViewIdentity(current: () => unknown) {
 }
 
 export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
-  const sectionOps = useSectionOperations({
-    // eslint-disable-next-line solid/reactivity -- the store is a stable object, and loadSections a stable callback
-    sectionStore: props.sectionStore,
-    loadSections: () => props.loadSections(),
-  })
-
   return (
     <>
       {/* Every payload dialog below renders under a KEYED <Show>, and that is
@@ -287,9 +266,6 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
               startPoint={payload.startPoint ?? { kind: 'directory' }}
               mode={payload.mode ?? 'agent'}
               targetSectionId={payload.targetSectionId ?? null}
-              sectionName={payload.targetSectionId
-                ? props.sectionStore.state.sections.find(s => s.id === payload.targetSectionId)?.name ?? 'Selected section unavailable'
-                : 'In progress'}
               submitting={props.workspaceCreation.submitting()}
               uncertain={props.workspaceCreation.uncertain()}
               error={props.workspaceCreation.error()}
@@ -355,42 +331,6 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
                 : 's'}? This cannot be undone, and a failure part way through leaves the rest in the archive.`}
             </p>
           </ConfirmDialog>
-        )}
-      </Show>
-
-      <Show when={props.dialogs.confirmDeleteSection.value()} keyed>
-        {state => (
-          <ConfirmDialog
-            title="Delete section"
-            confirmLabel="Delete"
-            danger
-            onConfirm={() => {
-              props.dialogs.confirmDeleteSection.close()
-              // The toast lives HERE, not in the operation. The confirm is
-              // already dismissed by the time the RPC settles, so this call
-              // site owns the only surface left to report a failure on -- and
-              // `useSectionOperations` keeps one policy for all three.
-              sectionOps.deleteSection(state.sectionId)
-                .catch(err => showWarnToast('Failed to delete section', err))
-            }}
-            onCancel={() => props.dialogs.confirmDeleteSection.close()}
-          >
-            {/* What the hub actually does inside the delete transaction, so the
-                sentence cannot drift from the behaviour. */}
-            <p>{`Delete "${state.sectionName}"? Its workspaces move to In progress.`}</p>
-          </ConfirmDialog>
-        )}
-      </Show>
-
-      <Show when={props.dialogs.sectionName.value()} keyed>
-        {payload => (
-          <SectionNameDialog
-            payload={payload}
-            onSubmit={name => payload.mode === 'create'
-              ? sectionOps.createSection(name, payload.sidebar)
-              : sectionOps.renameSection(payload.sectionId, name)}
-            onClose={() => props.dialogs.sectionName.close()}
-          />
         )}
       </Show>
 

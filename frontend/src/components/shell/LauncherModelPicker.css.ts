@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { chipBase, clippedText } from '~/styles/shared.css'
+import { iconButtonHover } from '~/styles/tokens'
 
 export const PROVIDER_ICON_PX = 15
 const MODEL_INDENT = `calc(var(--space-3) + ${PROVIDER_ICON_PX}px + var(--space-2))`
@@ -179,8 +180,6 @@ export const providerRefreshBtn = style({
     },
     '&:hover:not(:disabled)': {
       opacity: 1,
-      backgroundColor: 'var(--muted)',
-      color: 'var(--foreground)',
     },
     '&[data-refreshing="true"]': {
       opacity: 1,
@@ -207,10 +206,7 @@ export const providerExpandBtn = style({
   cursor: 'pointer',
   transition: 'background-color var(--transition-fast), color var(--transition-fast)',
   selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--muted)',
-      color: 'var(--foreground)',
-    },
+    '&:hover': iconButtonHover,
     '&:focus-visible': {
       outline: '2px solid var(--ring)',
       outlineOffset: '1px',

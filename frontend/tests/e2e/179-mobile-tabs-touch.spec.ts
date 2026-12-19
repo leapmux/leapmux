@@ -74,7 +74,8 @@ async function openSheet(page: Page): Promise<Locator> {
 }
 
 async function verticalCenterY(locator: Locator): Promise<number> {
-  const box = (await locator.boundingBox())!
+  // A provider update can replace the chip icon after the chip becomes visible.
+  const box = await stableBox(locator)
   return box.y + box.height / 2
 }
 
@@ -411,6 +412,11 @@ test.describe('mobile drawers (phone)', () => {
     await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
     const attentionRow = drawer.locator('[data-testid="needs-attention-row"]').filter({ hasText: 'Alert shell' })
     await expect(attentionRow).toBeInViewport()
+    const dismiss = await stableBox(attentionRow.getByTestId('needs-attention-dismiss'))
+    const titleY = await verticalCenterY(attentionRow.getByText('Alert shell', { exact: true }))
+    expect(Math.abs(dismiss.y + dismiss.height / 2 - titleY)).toBeLessThanOrEqual(1)
+    expect(dismiss.height).toBeGreaterThanOrEqual(32)
+    expect(dismiss.y).toBeGreaterThanOrEqual((await stableBox(attentionRow)).y)
 
     // Right-click must not select or dismiss the mobile sidebar.
     await attentionRow.click({ button: 'right' })

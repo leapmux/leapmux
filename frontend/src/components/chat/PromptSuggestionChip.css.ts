@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { compactAction, compactActionLabelled, compactTextSize } from '~/styles/tokens'
+import { compactAction, compactActionLabelled, compactTextSize, iconButtonHover } from '~/styles/tokens'
 
 export const chip = style({
   display: 'flex',
@@ -31,6 +31,7 @@ export const text = style({
 export const action = style(compactActionLabelled)
 export const dismiss = style({
   ...compactAction,
+  selectors: { '&:hover:not(:disabled)': iconButtonHover },
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',

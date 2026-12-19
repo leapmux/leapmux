@@ -15,7 +15,6 @@ interface NewWorkspaceDialogProps extends Omit<WorkspaceCreationInput, 'title' |
   onCreate: (input: WorkspaceCreationInput) => Promise<boolean>
   onClose: () => void
   onRefresh: () => void
-  sectionName: string
   submitting: boolean
   uncertain: boolean
   error: string | null
@@ -55,7 +54,6 @@ export const NewWorkspaceDialog: Component<NewWorkspaceDialogProps> = (props) =>
         }}
       >
         <section class="vstack gap-3">
-          <div class={styles.sectionMeta}>{props.sectionName}</div>
           <fieldset class={styles.fieldset} disabled={props.submitting || props.uncertain}>
             <div class="vstack gap-1">
               <TitleInput

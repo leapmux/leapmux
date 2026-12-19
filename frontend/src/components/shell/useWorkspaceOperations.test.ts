@@ -434,6 +434,35 @@ describe('useWorkspaceOperations buildSectionGroups', () => {
   const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
   const archived = section('s-archived', SectionType.WORKSPACES_ARCHIVED)
 
+  it('consolidates custom membership and unassigned workspaces without duplicating rows', () => {
+    const custom = section('s-other', SectionType.WORKSPACES_CUSTOM)
+    const attention = section('attention', SectionType.NEEDS_ATTENTION)
+    const groups = groupsFor(
+      [
+        ws('main'),
+        ws('side'),
+        ws('orphan'),
+        ws('old'),
+      ],
+      [
+        inProgress,
+        custom,
+        attention,
+        archived,
+      ],
+      [
+        item('side', 's-other', 'a'),
+        item('main', 's-progress', 'a'),
+        item('old', 's-archived', 'a'),
+      ],
+    )
+    expect([
+      ...groups.keys(),
+    ]).toEqual(['s-progress', 's-archived'])
+    expect(groups.get('s-progress')).toEqual(['main', 'side', 'orphan'])
+    expect(groups.get('s-archived')).toEqual(['old'])
+  })
+
   it('lists each section\'s workspaces in position order', () => {
     const groups = groupsFor(
       [
@@ -1658,6 +1687,18 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     expect(h.ops.isWorkspaceLoading('a')).toBe(false)
     expect(reload).not.toHaveBeenCalled()
     expect(mockShowWarnToast).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('uses the target rank when dragging across groups in Workspaces', () => {
+    const h = dragHarness()
+    drop(h, 'a', 's-progress', 'c', 's-progress')
+    const target = h.sectionStore.getItemsForSection('s-other')
+    expect(target.map(item => item.workspaceId)).toEqual(['c', 'a'])
+    expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
+      sectionId: 's-other',
+      position: target[1]!.position,
+    }))
     h.dispose()
   })
 

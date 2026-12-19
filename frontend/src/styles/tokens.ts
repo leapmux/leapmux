@@ -17,6 +17,31 @@ export const iconSize = {
   },
 }
 
+// Tint only the surface so the glyph stays at full contrast on every theme.
+export const iconButtonHover = {
+  color: 'var(--foreground)',
+  backgroundColor: 'var(--hover-veil)',
+} as const
+
+// The row and its floating actions share one color. A selected or located
+// row can have a different surface even while the pointer is over it.
+export function sidebarRowSurface(color: string) {
+  return {
+    backgroundColor: color,
+    vars: { '--sidebar-row-surface': color },
+  }
+}
+
+// A floating action can overlap a label or a code line. Soften that text
+// behind the controls without fading the icons or their focus rings.
+export function floatingActionSurface(surface: string) {
+  return {
+    backgroundColor: `color-mix(in oklab, ${surface}, transparent)`,
+    WebkitBackdropFilter: 'blur(var(--space-1))',
+    backdropFilter: 'blur(var(--space-1))',
+  } as const
+}
+
 export const headerHeightPx = 34
 export const headerHeight = `${headerHeightPx}px`
 

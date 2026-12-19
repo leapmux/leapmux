@@ -1,4 +1,5 @@
 import { globalStyle } from '@vanilla-extract/css'
+import { HOVER_VEIL_EXPR } from '~/generated/contracts/design-tokens'
 import { blendedTint, CODE_BORDER_TINT_PERCENT } from '~/styles/codePalette'
 
 /**
@@ -28,6 +29,7 @@ function codeSurfaceTheme(selector: string, kind: CodeSurfaceKind): void {
         ? 'transparent'
         : 'var(--code-background)',
       '--foreground': 'var(--code-foreground)',
+      '--hover-veil': HOVER_VEIL_EXPR,
       '--card': 'var(--code-card)',
       '--border': block
         ? blendedTint(CODE_BORDER_TINT_PERCENT)

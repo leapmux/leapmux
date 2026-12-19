@@ -92,8 +92,10 @@ export const collapsibleTrigger = style({
   'position': 'relative',
   'cursor': 'pointer',
   'userSelect': 'none',
-  ':hover': {
-    backgroundColor: 'var(--card)',
+  '@media': {
+    '(hover: hover)': {
+      ':hover': { backgroundColor: 'var(--sidebar-hover)' },
+    },
   },
   '::after': {
     content: '""',

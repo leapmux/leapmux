@@ -117,7 +117,7 @@ func TestEnsureDefaults_BackfillsMissingArtifactsBetweenFilesAndTodos(t *testing
 	owner := userid.MustNew("user-legacy")
 	existing := []store.WorkspaceSection{
 		{ID: "l1", UserID: "user-legacy", Name: "Needs attention", Position: "n", SectionType: leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
-		{ID: "l2", UserID: "user-legacy", Name: "In progress", Position: "nn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
+		{ID: "l2", UserID: "user-legacy", Name: "Workspaces", Position: "nn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{ID: "l3", UserID: "user-legacy", Name: "Archived", Position: "nnn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{ID: "l4", UserID: "user-legacy", Name: "Workers", Position: "nnnn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKERS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{ID: "r1", UserID: "user-legacy", Name: "Files", Position: "n", SectionType: leapmuxv1.SectionType_SECTION_TYPE_FILES, Sidebar: leapmuxv1.Sidebar_SIDEBAR_RIGHT},
@@ -179,7 +179,7 @@ func TestEnsureDefaults_BackfillsFirstSectionAndAdjacentMissingDefaults(t *testi
 
 	owner := userid.MustNew("user-partial")
 	existing := []store.WorkspaceSection{
-		{ID: "l2", UserID: "user-partial", Name: "In progress", Position: "n", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
+		{ID: "l2", UserID: "user-partial", Name: "Workspaces", Position: "n", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{ID: "l3", UserID: "user-partial", Name: "Archived", Position: "nn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{ID: "l4", UserID: "user-partial", Name: "Workers", Position: "nnn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKERS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		// Files moved to Left sidebar; Right only holds Background tasks.
@@ -200,7 +200,7 @@ func TestEnsureDefaults_BackfillsFirstSectionAndAdjacentMissingDefaults(t *testi
 
 	na := byType[leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION]
 	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, na.Sidebar)
-	assert.Less(t, na.Position, "n", "Needs attention must sort before In progress")
+	assert.Less(t, na.Position, "n", "Needs attention must sort before Workspaces")
 
 	art := byType[leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS]
 	todos := byType[leapmuxv1.SectionType_SECTION_TYPE_TODOS]
@@ -216,7 +216,7 @@ func TestEnsureDefaults_BackfillAnchorsAvoidCollisionsWithCustomSections(t *test
 	t.Run("inserts between a leading custom section and nextPos without colliding", func(t *testing.T) {
 		t.Parallel()
 		owner := userid.MustNew("user-leading-custom")
-		// Drop Needs attention and place a custom section before In progress ("n").
+		// Drop Needs attention and place a custom section before Workspaces ("n").
 		var existing []store.WorkspaceSection
 		for _, sec := range allSeededSections("user-leading-custom") {
 			if sec.SectionType == leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION {
@@ -243,7 +243,7 @@ func TestEnsureDefaults_BackfillAnchorsAvoidCollisionsWithCustomSections(t *test
 		na := ws.created[0]
 		assert.Equal(t, leapmuxv1.SectionType_SECTION_TYPE_NEEDS_ATTENTION, na.SectionType)
 		assert.Greater(t, na.Position, leadingPos, "must not collide with leading custom section")
-		assert.Less(t, na.Position, "nn", "must sort before In progress")
+		assert.Less(t, na.Position, "nn", "must sort before Workspaces")
 	})
 
 	t.Run("appends after custom sections when no default anchor remains on that sidebar", func(t *testing.T) {
@@ -328,7 +328,7 @@ func TestEnsureDefaults_SyncsStaleBuiltInNames(t *testing.T) {
 			case leapmuxv1.SectionType_SECTION_TYPE_TODOS:
 				existing[i].Name = "To-dos"
 			case leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS:
-				existing[i].Name = "In Progress"
+				existing[i].Name = "In progress"
 			default:
 			}
 		}
@@ -347,7 +347,7 @@ func TestEnsureDefaults_SyncsStaleBuiltInNames(t *testing.T) {
 		assert.True(t, changed)
 		assert.Empty(t, ws.created)
 		require.Len(t, ws.renamed, 2)
-		assert.Equal(t, "In progress", ws.renamed[0].Name)
+		assert.Equal(t, "Workspaces", ws.renamed[0].Name)
 		assert.Equal(t, "Goals & To-dos", ws.renamed[1].Name)
 	})
 

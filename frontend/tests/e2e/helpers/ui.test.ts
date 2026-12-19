@@ -23,6 +23,7 @@ import {
   ARITHMETIC_ANSWER,
   ARITHMETIC_ANSWER_TEXT,
   ARITHMETIC_PROMPT,
+  attentionToggle,
   branchGroupRow,
   branchMenuItem,
   chatDistanceFromBottom,
@@ -56,7 +57,6 @@ import {
   interruptButton,
   isMaybeVisible,
   needsAttentionRows,
-  needsAttentionSectionHeader,
   offeredSettingsOptions,
   openAgentInfoCard,
   openAppAs,
@@ -2456,8 +2456,8 @@ describe('flat place and needs attention locators', () => {
       .toBe('page >> [data-testid="tab-tree-directory-group"]:visible.first')
     expect((viewersGroupRow(root) as unknown as { path: string }).path)
       .toBe('page >> [data-testid="tab-tree-viewers-group"]:visible.first')
-    expect((needsAttentionSectionHeader(root) as unknown as { path: string }).path)
-      .toBe('page >> [data-testid="section-header-needs_attention"]:visible.first')
+    expect((attentionToggle(root) as unknown as { path: string }).path)
+      .toBe('page >> [data-testid="needs-attention-toggle"]:visible.first')
     expect((needsAttentionRows(root) as unknown as { path: string }).path)
       .toBe('page >> [data-testid="needs-attention-row"]:visible')
     expect((branchMenuItem(branchGroupRow(root), 'Copy Repository Path') as unknown as { path: string }).path)

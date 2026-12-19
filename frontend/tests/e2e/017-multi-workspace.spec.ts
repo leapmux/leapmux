@@ -1,12 +1,13 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { accountStorageKey, KEY_EXPANDED_WORKSPACES, KEY_SIDEBAR, PREFIX_TAB_TREE, storageAccountFor } from '../../src/lib/browserStorage'
+import { contrast } from '../../src/styles/colorMath'
 import { test } from './fixtures'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { boxCenter, dragSidebarLeafTo, mouseDragOnto } from './helpers/drag'
 import { selectedAgentTab } from './helpers/nativeScenario'
 import { readEntry, webStorageKeys } from './helpers/storage'
-import { agentTabs, collapseWorkspaceRow, expandWorkspaceRow, expectAgentTabCount, loginViaToken, openWorkspace, sidebarLeaves, waitForLayoutSave, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { agentTabs, closeDraftTab, collapseWorkspaceRow, expandWorkspaceRow, expectAgentTabCount, loginViaToken, openAgentLauncher, openWorkspace, sidebarLeaves, waitForLayoutSave, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { maxVisibleCountDuring } from './helpers/visibleCountRecorder'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 
@@ -68,6 +69,132 @@ test.describe('Multi-Workspace', () => {
     await expect(sidebarLeaves(page, ws1)).toHaveCount(1)
     await expect(sidebarLeaves(page, ws2)).toHaveCount(1)
     await expect(sidebarLeaves(page, ws2)).toBeVisible()
+    await expect(sidebarLeaves(page, ws2)).toHaveAttribute('data-active', 'false')
+    await expect(sidebarLeaves(page, ws1)).toHaveAttribute('aria-current', 'true')
+    await sidebarLeaves(page, ws2).click()
+    await expect(sidebarLeaves(page, ws2)).toHaveAttribute('aria-current', 'true')
+    await expect(sidebarLeaves(page, ws1)).toHaveAttribute('data-active', 'false')
+    await expect(workspaceRow(page, ws2).getByTestId('workspace-current')).toBeHidden()
+    await collapseWorkspaceRow(page, ws2)
+    await expect(workspaceRow(page, ws2).getByTestId('workspace-current')).toBeVisible()
+    await expandWorkspaceRow(page, ws2)
+    await expect(sidebarLeaves(page, ws2)).toHaveAttribute('aria-current', 'true')
+  })
+
+  test('keeps the empty workspace current while keyboard focus moves through another tree', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {
+    const empty = workspaceRow(page, authenticatedEmptyWorkspace.workspaceId)
+    await page.getByRole('button', { name: 'Locate active workspace', exact: true }).click()
+    await expect(empty.locator('[data-drag-row-body]')).toBeFocused()
+    const { workspaceId } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Other workspace', {
+      agentTitles: ['Review changes'],
+    })
+    const other = workspaceRow(page, workspaceId)
+    const title = other.getByRole('button', { name: 'Other workspace', exact: true })
+    const group = workspaceChildren(page, workspaceId).getByRole('button', { name: 'Toggle group' })
+    const tab = sidebarLeaves(page, workspaceId)
+    await expect(empty.getByTestId('workspace-current')).toBeVisible()
+    await expect(other).toHaveAttribute('data-expanded', 'false')
+    await title.press('ArrowRight')
+    await expect(tab).toHaveAccessibleName('Review changes')
+    await expect(title).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(group).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(tab).toBeFocused()
+    await expect(tab).not.toHaveAttribute('aria-current')
+    await expect(empty.getByTestId('workspace-current')).toBeVisible()
+
+    await page.keyboard.press('ArrowLeft')
+    await expect(group).toBeFocused()
+    await page.keyboard.press('ArrowLeft')
+    await expect(group).toHaveAttribute('aria-expanded', 'false')
+    await page.keyboard.press('ArrowLeft')
+    await expect(title).toBeFocused()
+    await expect(other).toHaveAttribute('data-active', 'false')
+    await page.keyboard.press('Enter')
+    await expect(empty.getByTestId('workspace-current')).toHaveCount(0)
+    await expect(other.getByTestId('workspace-current')).toBeVisible()
+    await expect(group).toHaveAccessibleDescription('Contains the current tab')
+    await group.press('ArrowRight')
+    await expect(tab).toHaveAttribute('aria-current', 'true')
+    await expect(other.getByTestId('workspace-current')).toBeHidden()
+  })
+
+  test('reveals the selected tab in an overflowing tab bar even on repeat activation', async ({ page, leapmuxServer }) => {
+    const agentTitles = Array.from({ length: 8 }, (_, i) => `Workspace navigation target ${i}`)
+    const { workspaceId } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Scroll tabs', { agentTitles })
+    await loginViaToken(page, leapmuxServer.adminToken)
+    await openWorkspace(page, workspaceId)
+    await expectAgentTabCount(page, agentTitles.length)
+    const strip = page.locator('[data-testid="tab-list"]:visible').first()
+    const last = agentTabs(page).last()
+    const id = await last.getAttribute('data-tab-id')
+    const leaf = workspaceChildren(page, workspaceId).locator(`[data-testid="tab-tree-leaf"][data-tab-id="${id}"]:visible`)
+    for (let i = 0; i < 2; i++) {
+      await strip.evaluate(el => el.scrollLeft = 0)
+      await expect(last).not.toBeInViewport()
+      await leaf.click()
+      await expect(last).toHaveAttribute('data-selected', 'true')
+      await expect(last).toBeInViewport({ ratio: 0.99 })
+    }
+    await collapseWorkspaceRow(page, workspaceId)
+    await strip.evaluate(el => el.scrollLeft = 0)
+    const locate = page.locator('[data-testid="workspace-locate"]:visible')
+    await locate.click()
+    await expect(leaf).toBeFocused()
+    await expect(last).toBeInViewport({ ratio: 0.99 })
+    await expect(leaf).toHaveAttribute('aria-current', 'true')
+    await expect(leaf).toBeInViewport({ ratio: 0.99 })
+    await page.keyboard.press('Alt+1')
+    const first = agentTabs(page).first()
+    await expect(first).toHaveAttribute('data-selected', 'true')
+    await expect(first).toBeInViewport({ ratio: 0.99 })
+    await collapseWorkspaceRow(page, workspaceId)
+    // Right-click a visible neighbor. Scrolling a tab under an open
+    // pointer menu dismisses that menu.
+    const neighbor = agentTabs(page).nth(1)
+    const neighborId = await neighbor.getAttribute('data-tab-id')
+    const inactive = workspaceChildren(page, workspaceId).locator(`[data-testid="tab-tree-leaf"][data-tab-id="${neighborId}"]:visible`)
+    await expect(neighbor).toBeInViewport({ ratio: 0.99 })
+    await neighbor.click({ button: 'right' })
+    await page.locator('[data-testid="tab-bar-tab-menu"]:popover-open').getByTestId('tab-menu-locate').click()
+    await expect(inactive).toBeFocused()
+    await expect(inactive).toHaveAttribute('data-located', 'true')
+    await expect(inactive).not.toHaveAttribute('aria-current')
+    await expect(first).toHaveAttribute('data-selected', 'true')
+  })
+
+  test('increases row contrast on hover while preserving the current tab', async ({ page, authenticatedWorkspace }) => {
+    const { workspaceId } = authenticatedWorkspace
+    const current = sidebarLeaves(page, workspaceId).first()
+    await expect(current).toHaveAttribute('data-active', 'true')
+    const header = workspaceRow(page, workspaceId)
+    const fill = (row: Locator) => row.evaluate(el => getComputedStyle(el).backgroundColor)
+    const surface = await header.evaluate(el => getComputedStyle(el).getPropertyValue('--card').trim())
+    await header.hover()
+    const selected = contrast(surface, await fill(current))
+    const hover = contrast(surface, await fill(header))
+    await current.hover()
+    expect(contrast(surface, await fill(current))).toBeGreaterThan(selected)
+    expect(hover).toBeGreaterThan(1)
+    expect(hover).toBeLessThan(selected)
+    await expect(current).toHaveAttribute('aria-current', 'true')
+  })
+
+  test('marks the workspace while the focused tile displays a draft', async ({ page, authenticatedWorkspace }) => {
+    const { workspaceId } = authenticatedWorkspace
+    const current = sidebarLeaves(page, workspaceId).first()
+    const check = workspaceRow(page, workspaceId).getByTestId('workspace-current')
+    await expect(current).toHaveAttribute('aria-current', 'true')
+    await openAgentLauncher(page)
+    await expect(current).toHaveAttribute('data-active', 'false')
+    await expect(check).toBeVisible()
+    await page.getByRole('button', { name: 'Locate active workspace', exact: true }).click()
+    await expect(workspaceRow(page, workspaceId).locator('[data-drag-row-body]')).toBeFocused()
+    await expect(current).toHaveAttribute('data-active', 'false')
+    await closeDraftTab(page)
+    await expect(current).toHaveAttribute('aria-current', 'true')
+    await expect(check).toBeHidden()
   })
 
   test('cross-workspace drag: tabbar tab to sidebar workspace', async ({ page, leapmuxServer }) => {

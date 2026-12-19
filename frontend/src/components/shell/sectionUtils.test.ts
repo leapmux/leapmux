@@ -3,47 +3,8 @@ import Bell from 'lucide-solid/icons/bell'
 import FileChartColumn from 'lucide-solid/icons/file-chart-column'
 import ListTree from 'lucide-solid/icons/list-tree'
 import { describe, expect, it } from 'vitest'
-import { getSectionIcon, isMoveTargetSection, isWorkspaceMutatable, isWorkspaceSection, sectionTypeTestId } from '~/components/shell/sectionUtils'
+import { getSectionIcon, isWorkspaceMutatable, isWorkspaceSection, sectionTypeTestId } from '~/components/shell/sectionUtils'
 import { SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
-
-describe('isMoveTargetSection', () => {
-  it('returns true for IN_PROGRESS', () => {
-    expect(isMoveTargetSection(SectionType.WORKSPACES_IN_PROGRESS)).toBe(true)
-  })
-
-  it('returns true for CUSTOM', () => {
-    expect(isMoveTargetSection(SectionType.WORKSPACES_CUSTOM)).toBe(true)
-  })
-
-  it('returns false for ARCHIVED', () => {
-    expect(isMoveTargetSection(SectionType.WORKSPACES_ARCHIVED)).toBe(false)
-  })
-
-  it('returns false for FILES', () => {
-    expect(isMoveTargetSection(SectionType.FILES)).toBe(false)
-  })
-
-  it('returns false for TODOS', () => {
-    expect(isMoveTargetSection(SectionType.TODOS)).toBe(false)
-  })
-
-  it('returns false for WORKERS', () => {
-    expect(isMoveTargetSection(SectionType.WORKERS)).toBe(false)
-  })
-
-  it('returns false for BACKGROUND_TASKS (not a workspace move target)', () => {
-    // Background tasks is a per-agent panel, not a workspace section: a
-    // cross-workspace move must never offer it as a destination.
-    expect(isMoveTargetSection(SectionType.BACKGROUND_TASKS)).toBe(false)
-  })
-  it('returns false for NEEDS_ATTENTION (not a workspace move target)', () => {
-    expect(isMoveTargetSection(SectionType.NEEDS_ATTENTION)).toBe(false)
-  })
-
-  it('returns false for ARTIFACTS (not a workspace move target)', () => {
-    expect(isMoveTargetSection(SectionType.ARTIFACTS)).toBe(false)
-  })
-})
 
 describe('isWorkspaceSection', () => {
   it('returns true for the three workspace section types', () => {
@@ -59,9 +20,6 @@ describe('isWorkspaceSection', () => {
   })
 
   it('returns false for BACKGROUND_TASKS (a per-agent panel, not a workspace section)', () => {
-    // The negative half of the move-target guard: a section that does not hold
-    // workspaces must not answer true here, or isMoveTargetSection's
-    // isWorkspaceSection-based filter would leak.
     expect(isWorkspaceSection(SectionType.BACKGROUND_TASKS)).toBe(false)
   })
   it('returns false for NEEDS_ATTENTION', () => {

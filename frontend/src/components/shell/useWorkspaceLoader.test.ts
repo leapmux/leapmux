@@ -12,12 +12,10 @@ import { ChannelError } from '~/lib/channelError'
 import { laneClientId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
 import { createSectionStore } from '~/stores/section.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
-import { useSectionOperations } from './useSectionOperations'
 import { useWorkspaceLoader } from './useWorkspaceLoader'
 
 const mockListWorkspaces = vi.fn()
 const mockListSections = vi.fn()
-const mockCreateSection = vi.fn()
 const mockMoveSection = vi.fn()
 vi.mock('~/api/clients', () => ({
   workspaceClient: {
@@ -25,7 +23,6 @@ vi.mock('~/api/clients', () => ({
   },
   sectionClient: {
     listSections: (...args: unknown[]) => mockListSections(...args),
-    createSection: (...args: unknown[]) => mockCreateSection(...args),
     moveSection: (...args: unknown[]) => mockMoveSection(...args),
   },
 }))
@@ -93,7 +90,6 @@ describe('useWorkspaceLoader', () => {
     vi.clearAllMocks()
     mockListWorkspaces.mockResolvedValue({ workspaces: [] })
     mockListSections.mockResolvedValue({ sections: [], items: [] })
-    mockCreateSection.mockResolvedValue({})
     mockMoveSection.mockResolvedValue({})
   })
 
@@ -444,7 +440,7 @@ describe('useWorkspaceLoader sections lane clientSeq', () => {
     mockListSections.mockResolvedValue({ sections: [], items: [] })
   })
 
-  it('shares monotonic sections lane clientSeq with useSectionOperations and keeps pending moves across earlier acks', async () => {
+  it('keeps the latest pending section move across an earlier acknowledgment', async () => {
     resetTabInstanceIdForTest('tab-sections-shared')
     const expectedClientId = laneClientId('sections')
     const sec1 = create(SectionSchema, {
@@ -461,34 +457,25 @@ describe('useWorkspaceLoader sections lane clientSeq', () => {
       position: 'b',
       sectionType: SectionType.WORKSPACES_CUSTOM,
     })
-    mockCreateSection
-      .mockResolvedValueOnce({ section: sec1 })
-      .mockResolvedValueOnce({ section: sec2 })
     const moveReply = deferred<Record<string, never>>()
-    mockMoveSection.mockReturnValueOnce(moveReply.promise)
+    mockMoveSection.mockResolvedValueOnce({}).mockReturnValueOnce(moveReply.promise)
 
     const { sectionStore, loader, dispose } = mount()
-    const ops = useSectionOperations({ sectionStore, loadSections: loader.loadSections })
     try {
       await settle()
-      await ops.createSection('Custom 1', Sidebar.LEFT)
-      await ops.createSection('Custom 2', Sidebar.LEFT)
-
-      const firstCreateReq = mockCreateSection.mock.calls[0]?.[0] as { clientId?: string, clientSeq?: bigint }
-      const secondCreateReq = mockCreateSection.mock.calls[1]?.[0] as { clientId?: string, clientSeq?: bigint }
-      expect(firstCreateReq.clientId).toBe(expectedClientId)
-      expect(secondCreateReq.clientId).toBe(expectedClientId)
-      expect(secondCreateReq.clientSeq).toBeGreaterThan(firstCreateReq.clientSeq!)
-
+      sectionStore.setSections([sec1, sec2])
+      loader.handleMoveSection('sec-2', Sidebar.LEFT, 'c')
+      loader.handleMoveSectionServer('sec-2', Sidebar.LEFT, 'c')
       loader.handleMoveSection('sec-1', Sidebar.RIGHT, 'z')
       loader.handleMoveSectionServer('sec-1', Sidebar.RIGHT, 'z')
 
-      const moveReq = mockMoveSection.mock.calls[0]?.[0] as { clientId?: string, clientSeq?: bigint }
+      await settle()
+      const first = mockMoveSection.mock.calls[0]![0]
+      const moveReq = mockMoveSection.mock.calls[1]![0]
+      expect(first.clientId).toBe(expectedClientId)
       expect(moveReq.clientId).toBe(expectedClientId)
-      expect(moveReq.clientSeq).toBeGreaterThan(secondCreateReq.clientSeq!)
+      expect(moveReq.clientSeq).toBeGreaterThan(first.clientSeq)
 
-      // A delta acknowledging only the earlier createSection writes must NOT
-      // drop the in-flight moveSection overlay and snap the section back.
       const makeSec1AtLeft = () => create(SectionSchema, {
         id: 'sec-1',
         name: 'Custom 1',
@@ -508,7 +495,7 @@ describe('useWorkspaceLoader sections lane clientSeq', () => {
         makeSec2(),
       ]
       const emptyItems: SectionItem[] = []
-      loader.applySectionsDelta(baseSections, emptyItems, Number(secondCreateReq.clientSeq!))
+      loader.applySectionsDelta(baseSections, emptyItems, Number(first.clientSeq))
       const overlaySec = sectionStore.state.sections.find(s => s.id === 'sec-1')
       expect(overlaySec?.sidebar).toBe(Sidebar.RIGHT)
       expect(overlaySec?.position).toBe('z')

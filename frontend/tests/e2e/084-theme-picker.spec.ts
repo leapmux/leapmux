@@ -4,7 +4,7 @@ import { CODE_BLOCK_TINT_PERCENT } from '../../src/styles/codePalette'
 import { colorAlpha } from '../../src/test-support/color'
 import { test } from './fixtures'
 import { openPreferencesAs, pickThemeMode, setPreferenceScope, themeModeRadio } from './helpers/preferences'
-import { expectDialogStaysOpen, getBrowserPrefValue, openAppAs, openSettingsAt, pickTheme, resolvedColor } from './helpers/ui'
+import { expandSidebarSection, expectDialogStaysOpen, getBrowserPrefValue, openAppAs, openSettingsAt, pickTheme, resolvedColor, sidebarSectionHeader } from './helpers/ui'
 
 /**
  * The palette actually reaches the page.
@@ -23,6 +23,41 @@ async function backgroundVar(page: Page): Promise<string> {
 }
 
 test.describe('Theme picker', () => {
+  test('uses the same translucent icon hover across the sidebar, tab bar, composer and launcher', async ({ page, authenticatedWorkspace }, testInfo) => {
+    void authenticatedWorkspace
+    const workers = sidebarSectionHeader(page, 'workers')
+    await expandSidebarSection(workers)
+    const worker = workers.getByTestId('worker-row').filter({ hasText: 'Local' })
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
+
+      const tint = await resolvedColor(page, 'var(--hover-veil)')
+      expect(colorAlpha(tint)).toBeGreaterThan(0)
+      expect(colorAlpha(tint)).toBeLessThan(1)
+      const expectHover = async (button: Locator) => {
+        await button.hover()
+        await expect(button).toHaveCSS('background-color', tint)
+        await expect(button).toHaveCSS('opacity', '1')
+      }
+      const locate = page.locator('[data-testid="workspace-locate"]:visible')
+      await expectHover(locate)
+      const header = sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId('section-header-workspaces_in_progress-summary')
+      await testInfo.attach(`header-hover-${colorScheme}`, { body: await header.screenshot(), contentType: 'image/png' })
+      await worker.hover()
+      await expectHover(worker.locator('button[aria-expanded]'))
+      await expectHover(page.locator('[data-testid="composer-plus-trigger"]:visible'))
+      await page.locator('[data-testid="tab-more-menu"]:visible').first().click()
+      await expectHover(page.locator('menu[popover]:visible [data-testid^="menu-new-agent-"]').first())
+      await page.keyboard.press('Escape')
+      const newTab = page.locator('[data-testid="new-tab-button"]:visible').first()
+      await expectHover(newTab)
+      await newTab.click()
+      await expectHover(page.locator('[data-testid="launcher-more-options-trigger"]:visible'))
+      await page.getByRole('button', { name: 'Close local draft' }).click()
+    }
+  })
+
   test('repaints the app and survives a reload', async ({ page, leapmuxServer }) => {
     const dialog = await openPreferencesAs(page, leapmuxServer.adminToken, 'appearance')
     const themeRow = dialog.locator('[data-setting-id="appearance.theme"]')

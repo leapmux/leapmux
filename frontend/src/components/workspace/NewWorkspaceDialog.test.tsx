@@ -38,7 +38,6 @@ function renderDialog(overrides: Partial<Parameters<typeof NewWorkspaceDialog>[0
     submitting: false,
     uncertain: false,
     error: null,
-    sectionName: 'In progress',
     targetSectionId: null,
     mode: 'agent' as const,
     startPoint: { kind: 'directory' as const },
@@ -75,7 +74,7 @@ describe('NewWorkspaceDialog', () => {
       isWorktree: true,
     }
     const workerName = vi.spyOn(workerInfoStore, 'getName').mockReturnValue('Studio Mac')
-    renderDialog({ startPoint, targetSectionId: 'custom', sectionName: 'Review' })
+    renderDialog({ startPoint, targetSectionId: 'custom' })
     expect(screen.getByTestId('new-workspace-repo-path')).toHaveTextContent('/src/api on Studio Mac')
     workerName.mockRestore()
     const checkbox = screen.getByRole('checkbox', { name: 'Pin this checkout' })

@@ -250,6 +250,7 @@ export interface CheckoutPlace extends CheckoutDescriptor {
   /** Stable key: `checkoutPlaceKey(workerId, gitToplevel)`. */
   key: string
   shortRepo: string
+  qualifier?: string
   nodes: TabNode[]
 }
 
@@ -903,8 +904,9 @@ export function buildTree(
         suffixes.push(resolveWorkerDisplayName(c.workerId, workerInfoFn))
       if (toplevelSuffix)
         suffixes.push(toplevelSuffix)
-      const displayLabel = suffixes.length > 0
-        ? `${baseDisplay} (${suffixes.join(', ')})`
+      const qualifier = suffixes.join(', ')
+      const displayLabel = qualifier
+        ? `${baseDisplay} (${qualifier})`
         : baseDisplay
       return {
         kind: 'checkout',
@@ -912,6 +914,9 @@ export function buildTree(
         repoKey: c.repoKey,
         repoLabel: c.repoLabel,
         shortRepo,
+        ...(qualifier
+          ? { qualifier }
+          : {}),
         branchName: c.branchName,
         displayLabel,
         workerId: c.workerId,

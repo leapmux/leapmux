@@ -15,7 +15,7 @@ import { laneClientId, nextLaneClientSeq } from '~/lib/sync/clientId'
 const sectionsLaneQueue = createKeyedQueue()
 
 /** Serialize all `'sections'` lane RPCs so wire `clientSeq` matches dispatch order. */
-export function runOnSectionsLane<T>(fn: (clientId: string, clientSeq: bigint) => Promise<T>): Promise<T> {
+function runOnSectionsLane<T>(fn: (clientId: string, clientSeq: bigint) => Promise<T>): Promise<T> {
   return sectionsLaneQueue.run('sections', () => fn(laneClientId('sections'), nextLaneClientSeq('sections')))
 }
 

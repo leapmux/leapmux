@@ -14,12 +14,12 @@ import { sendScriptedTurn } from './helpers/scriptedTurn'
 import { quotePosixShellArgument } from './helpers/shellArguments'
 import {
   answerControl,
+  attentionToggle,
   clickRowMenuItem,
   expandSidebarSection,
   expectNoControlBanner,
   gotoWorkspace,
   needsAttentionRows,
-  needsAttentionSectionHeader,
   openAppAs,
   openSettingsAt,
   openWorkspace,
@@ -179,8 +179,8 @@ test.describe('Multi-client live state sync', () => {
         gotoWorkspace(pageB, adminToken, wsFg),
       ])
 
-      await expect(needsAttentionSectionHeader(pageA)).toHaveCount(0)
-      await expect(needsAttentionSectionHeader(pageB)).toHaveCount(0)
+      await expect(attentionToggle(pageA)).toHaveCount(0)
+      await expect(attentionToggle(pageB)).toHaveCount(0)
 
       // 1. Trigger background terminal exit -> view on pageA with focus -> clears on pageB.
       await runCLI(cli, [
@@ -200,8 +200,8 @@ test.describe('Multi-client live state sync', () => {
       await pageA.bringToFront()
       await firstRowA.click()
       await expect(workspaceRow(pageA, wsBg)).toHaveAttribute('data-active', 'true')
-      await expect(needsAttentionSectionHeader(pageA)).toHaveCount(0)
-      await expect(needsAttentionSectionHeader(pageB)).toHaveCount(0)
+      await expect(attentionToggle(pageA)).toHaveCount(0)
+      await expect(attentionToggle(pageB)).toHaveCount(0)
 
       // Return pageA to wsFg before triggering the second alert so it stays off-screen.
       await openWorkspace(pageA, wsFg)
@@ -224,8 +224,8 @@ test.describe('Multi-client live state sync', () => {
 
       await secondRowA.hover()
       await secondRowA.getByTestId('needs-attention-dismiss').click()
-      await expect(needsAttentionSectionHeader(pageA)).toHaveCount(0)
-      await expect(needsAttentionSectionHeader(pageB)).toHaveCount(0)
+      await expect(attentionToggle(pageA)).toHaveCount(0)
+      await expect(attentionToggle(pageB)).toHaveCount(0)
     })
   })
 

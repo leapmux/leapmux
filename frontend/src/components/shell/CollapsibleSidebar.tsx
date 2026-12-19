@@ -62,7 +62,7 @@ export interface SidebarSectionDef {
    * Solid's `JSX.Element` union excludes functions, so a producer that forgets
    * the `() =>` is a compile error rather than a menu that closes itself.
    */
-  headerActions?: () => JSX.Element
+  headerActions?: (pane?: { open: Accessor<boolean>, scroller: Accessor<HTMLElement | undefined> }) => JSX.Element
   /**
    * Rail-only section: no expandable content panel; only shows in the rail.
    * In the expanded sidebar it renders `content` at the bottom without a collapsible header.
@@ -261,7 +261,8 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
             // Rendered once per section mount, for the same reason as the
             // content above: a header action holds a popover trigger, and a
             // node rebuilt under an open popover takes the popover with it.
-            const renderedHeaderActions = section().headerActions?.()
+            const [contentEl, setContentEl] = createSignal<HTMLDivElement>()
+            const renderedHeaderActions = section().headerActions?.({ open: sectionOpen, scroller: contentEl })
 
             const isStatic = () => section().collapsible === false
             const isDraggable = () => section().draggable === true
@@ -285,7 +286,6 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
             // The grip element, for the reactive activator binding below. A
             // signal so the binding follows the grip through its `<Show>`.
             const [gripEl, setGripEl] = createSignal<HTMLDivElement | undefined>()
-            const [contentEl, setContentEl] = createSignal<HTMLDivElement | undefined>()
             // eslint-disable-next-line solid/reactivity -- contentEl is read inside attachScrollbarWidthObserver's effect
             attachScrollbarWidthObserver(contentEl)
             // Raw activators on the grip (touch included) — the one place a
@@ -417,17 +417,10 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
                     <Show when={!sectionOpen()}>
                       {section().foldedBadge?.()}
                     </Show>
-                    {/* `sectionOpen()` does NOT control this. The Archived
-                        section ships `defaultOpen: false`, and its header menu
-                        is the only route to Unarchive all, Empty archive and
-                        the section CRUD -- so a check on `sectionOpen()` made
-                        those items unreachable until the user expanded the
-                        section, and "Collapse all" removed the menu that offers
-                        "Expand all".
-
-                        A header action that reveals something INSIDE its own
-                        section must expand the section first, which
-                        `buildSectionDef` does through its `revealing` helper. */}
+                    {/* Keep header actions available while the section is closed.
+                        Archived starts closed and its menu offers both bulk
+                        operations. Actions that reveal a row open its section
+                        before scrolling. */}
                     <Show when={renderedHeaderActions}>
                       <div
                         class={styles.sidebarHeaderActions}

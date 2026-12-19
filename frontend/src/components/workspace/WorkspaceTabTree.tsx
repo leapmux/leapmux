@@ -22,6 +22,7 @@ import type { DiffStats } from '~/stores/repoGit'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { Tab, TabItemOps, TerminalDisplayStatus } from '~/stores/tab.types'
 import { createDroppable, useDragDropContext } from '@thisbeyond/solid-dnd'
+import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Folder from 'lucide-solid/icons/folder'
 import Loader from 'lucide-solid/icons/loader'
@@ -69,6 +70,7 @@ import { bindBranchActions, WORKER_OFFLINE_BRANCH_REASON, WORKER_OFFLINE_NEW_TAB
 import { BranchContextMenu } from './BranchContextMenu'
 import { repoOriginUrlFromKey } from './branchKeys'
 import { FolderContextMenu } from './FolderContextMenu'
+import { revealWorkspaceRow } from './revealWorkspaceRow'
 import { menuItem } from './workspaceMenuItem'
 import { bindNewTabActions } from './workspaceStartActions'
 import * as css from './workspaceTabTree.css'
@@ -404,6 +406,7 @@ const TabLeaf: Component<{
   workspaceId: string
   depth: number
   isActive: boolean
+  containsCurrent: boolean
   isEditing: boolean
   childContext?: ChildContext | undefined
   onJumpToSourceAgent?: (() => void) | undefined
@@ -456,7 +459,7 @@ const TabLeaf: Component<{
         dragRow.ref(el)
         parentDrop?.(el)
       }}
-      class={`${shared.node} ${css.leafNode} ${props.isActive ? css.leafActive : ''} ${dragRow.isActiveDraggable ? css.leafDragging : ''} ${isNativeSubagent()
+      class={`${shared.node} ${css.leafNode} ${props.isActive ? shared.nodeSelected : ''} ${dragRow.isActiveDraggable ? css.leafDragging : ''} ${isNativeSubagent()
         ? css.nativeSubagentRow
         : ''}`}
       style={{
@@ -488,7 +491,10 @@ const TabLeaf: Component<{
         props.onClose?.()
       }}
       data-testid="tab-tree-leaf"
+      data-contains-current={props.containsCurrent || undefined}
+      aria-current={props.isActive ? 'true' : undefined}
       data-active={props.isActive ? 'true' : 'false'}
+      data-tab-key={tabKey(props.tab)}
       data-tab-id={props.tab.id}
       data-parent-tab-id={props.tab.parentTabId || undefined}
       data-native-subagent={isNativeSubagent()
@@ -502,11 +508,13 @@ const TabLeaf: Component<{
         ? `Make child of ${tabDisplayLabel(props.tab)}`
         : tabDisplayLabel(props.tab)}
     >
-      <Show when={props.onToggleChildren} fallback={<div class={shared.chevronPlaceholder} />}>
+      <Show when={props.onToggleChildren} fallback={<div class={css.disclosureSlot} />}>
         {toggle => (
           <button
             type="button"
             class={css.childDisclosure}
+            data-disclosure=""
+            aria-description={props.containsCurrent ? 'Contains the current tab' : undefined}
             aria-expanded={props.childrenOpen}
             aria-label={`Child tabs of ${tabDisplayLabel(props.tab)}`}
             onClick={(event) => {
@@ -563,11 +571,15 @@ const TabLeaf: Component<{
         <Tooltip text={tabTooltipText(props.tab)} showWhen={tabTooltipShowWhen(props.tab)}>
           <span
             class={css.tabLabel}
+            data-testid="sidebar-tab-label"
             classList={terminalStatusClassList(props.terminalStatus)}
           >
             {tabDisplayLabel(props.tab)}
           </span>
         </Tooltip>
+      </Show>
+      <Show when={props.isActive && !props.isEditing}>
+        <Check size={14} class={css.tabIcon} aria-hidden="true" />
       </Show>
       <Show when={props.tab.type === CommonTabType.AGENT && !!props.tab.additionalDirs?.length && props.tab.additionalDirs}>
         {dirs => <Tooltip text={dirs().join('\n')}><span class={css.collapsedCountBadge}>{`+${dirs().length}`}</span></Tooltip>}
@@ -640,10 +652,10 @@ interface RowSelectionContextValue {
   allLiveTabs: () => Tab[]
   childContext: (tab: Tab) => ChildContext | undefined
   sourceAgentOf: (tab: Tab) => Tab | undefined
-  revealNested: (tab: Tab, activate?: boolean) => void
   workspaceId: Accessor<string>
   archived: Accessor<boolean | undefined>
   activeTabKey: Accessor<string | null>
+  currentAncestor: Accessor<string | undefined>
   tabItemOps: Accessor<TabItemOps | undefined>
   onTabClick: (type: TabType, id: string) => void
   canClose: () => boolean
@@ -720,14 +732,17 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
       onJumpToSourceAgent={provenanceAgent()
         ? () => {
             const agent = provenanceAgent()
-            if (agent)
-              sel.revealNested(agent, true)
+            if (agent) {
+              sel.onTabClick(agent.type, agent.id)
+              sel.tabItemOps()?.onLocateTab?.(agent)
+            }
           }
         : undefined}
       terminalStatus={terminalDisplayStatus(props.tab, sel.isWorkerStreamOnline)}
       workspaceId={sel.workspaceId()}
       depth={props.depth}
       isActive={tabKey(props.tab) === sel.activeTabKey()}
+      containsCurrent={sel.currentAncestor() === `tab:${tabKey(props.tab)}`}
       isEditing={edit.editingTabKey() === tabKey(props.tab)}
       editingValue={edit.editingValue()}
       onClick={() => sel.onTabClick(props.tab.type, props.tab.id)}
@@ -777,7 +792,11 @@ const TabNodeList: Component<{ nodes: readonly TabNode[], depth: number }> = (pr
         <>
           <TabLeafSlot tab={tab()} depth={props.depth} childNodes={childrenByKey().get(key) ?? []} />
           <Show when={!sel.isCollapsed(`tab:${key}`) && childrenByKey().get(key)}>
-            {children => <TabNodeList nodes={children()} depth={props.depth + 1} />}
+            {children => (
+              <div data-tab-children="">
+                <TabNodeList nodes={children()} depth={props.depth + 1} />
+              </div>
+            )}
           </Show>
         </>
       )}
@@ -814,7 +833,7 @@ const PlaceRowShell: Component<{
         createDroppable(dropId())(el)
     })
   }
-  const collapseKey = () => props.placeKey
+  const containsCurrent = () => sel.currentAncestor() === props.placeKey
 
   return (
     <>
@@ -824,11 +843,19 @@ const PlaceRowShell: Component<{
           setRow(el)
         }}
         class={`${shared.node} ${css.placeRow}`}
-        style={{ 'padding-left': '20px' }}
+        data-place=""
+        data-contains-current={containsCurrent() || undefined}
         tabIndex={!expandable() && props.pinned && props.onRowEl
           ? 0
           : undefined}
-        onClick={() => expandable() && sel.toggleCollapsed(collapseKey())}
+        onClick={(event) => {
+          if (!expandable())
+            return
+          const el = event.currentTarget
+          if (el.nextElementSibling?.contains(document.activeElement))
+            el.querySelector<HTMLElement>('[data-disclosure]')?.focus()
+          sel.toggleCollapsed(props.placeKey)
+        }}
         onKeyDown={(e) => {
           if (e.shiftKey && e.key === 'F10') {
             e.preventDefault()
@@ -840,20 +867,24 @@ const PlaceRowShell: Component<{
           ? 'true'
           : undefined}
       >
-        <Show when={expandable()} fallback={<span class={shared.chevronPlaceholder} />}>
+        <Show when={expandable()} fallback={<span class={css.disclosureSlot} />}>
           <button
             type="button"
             class={css.childDisclosure}
-            aria-expanded={!sel.isCollapsed(collapseKey())}
+            aria-expanded={!sel.isCollapsed(props.placeKey)}
+            data-disclosure=""
             aria-label="Toggle group"
+            aria-description={containsCurrent()
+              ? 'Contains the current tab'
+              : undefined}
             onClick={(e) => {
               e.stopPropagation()
-              sel.toggleCollapsed(collapseKey())
+              sel.toggleCollapsed(props.placeKey)
             }}
           >
             <ChevronRight
               size={14}
-              class={`${shared.chevron} ${!sel.isCollapsed(collapseKey())
+              class={`${shared.chevron} ${!sel.isCollapsed(props.placeKey)
                 ? shared.chevronExpanded
                 : ''}`}
             />
@@ -864,7 +895,7 @@ const PlaceRowShell: Component<{
         <Show when={props.pinned}><Tooltip text="Pinned"><Pin size={13} aria-label="Pinned" class={css.pin} /></Tooltip></Show>
         {props.trailing}
         <RolledUpNotificationDot
-          folded={() => sel.isCollapsed(collapseKey())}
+          folded={() => sel.isCollapsed(props.placeKey)}
           tabs={() => sel.liveTabs(flattenTabNodes(props.nodes))}
         />
         <Show when={(!sel.archived() && props.start) || props.actions !== undefined}>
@@ -894,12 +925,14 @@ const PlaceRowShell: Component<{
       </div>
 
       <Show when={expandable()}>
-        <div class={`${shared.childrenWrapper} ${!sel.isCollapsed(collapseKey())
-          ? shared.childrenWrapperExpanded
-          : ''}`}
+        <div
+          data-tab-children=""
+          class={`${shared.childrenWrapper} ${!sel.isCollapsed(props.placeKey)
+            ? shared.childrenWrapperExpanded
+            : ''}`}
         >
           <div class={shared.childrenInner}>
-            <TabNodeList nodes={props.nodes} depth={2} />
+            <TabNodeList nodes={props.nodes} depth={1} />
           </div>
         </div>
       </Show>
@@ -947,7 +980,15 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
       )}
       label={(
         <RowLabelWithStats
-          label={props.place().displayLabel}
+          label={(
+            <span class={css.checkoutLabel} data-testid="checkout-label">
+              <span class={css.repository}>{props.place().shortRepo}</span>
+              <span class={css.branch}>{` · ${props.place().branchName?.trim() || NO_BRANCH_LABEL}`}</span>
+              <Show when={props.place().qualifier}>
+                {suffix => <span class={css.qualifier}>{` (${suffix()})`}</span>}
+              </Show>
+            </span>
+          )}
           showWhen="always"
           tooltipContent={<CheckoutTooltipRows checkout={props.place()} stats={stats()} />}
           stats={stats()}
@@ -1188,6 +1229,41 @@ const PendingPlaceRow: Component<{
   )
 }
 
+// Both group rows and parent tabs precede their child container. Leave
+// Left on a top-level group to the workspace and ignore keys in row actions.
+function navigateTabTree(event: KeyboardEvent) {
+  if (event.defaultPrevented || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight'))
+    return
+  const target = event.target
+  if (!(target instanceof HTMLElement) || !target.matches('[data-disclosure], [data-tab-id], [data-place]'))
+    return
+  const row = target.closest<HTMLElement>('[data-place], [data-tab-id]')
+  if (!row)
+    return
+  const disclosure = row.querySelector<HTMLButtonElement>(':scope > [data-disclosure]')
+  const right = event.key === 'ArrowRight'
+  const expanded = disclosure?.getAttribute('aria-expanded') === 'true'
+  if (disclosure && expanded !== right) {
+    disclosure.click()
+  }
+  else if (right) {
+    if (!disclosure)
+      return
+    row.nextElementSibling?.querySelector<HTMLElement>('[data-tab-id]')?.focus()
+  }
+  else {
+    const parent = row.closest('[data-tab-children]')?.previousElementSibling
+    if (!(parent instanceof HTMLElement))
+      return
+    const focusTarget = parent.hasAttribute('data-place')
+      ? parent.querySelector<HTMLElement>('[data-disclosure]')
+      : parent
+    focusTarget?.focus()
+  }
+  event.preventDefault()
+  event.stopPropagation()
+}
+
 // --- Public API ---
 
 export interface WorkspaceTabTreeProps {
@@ -1373,34 +1449,36 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
   })
 
   let treeElement: HTMLDivElement | undefined
-  const revealNested = (tab: Tab, activate = true) => {
-    const key = tabKey(tab)
+  // Walk the displayed lineage. A cross-checkout child appears under its
+  // parent, even when the child belongs to a different checkout.
+  function ancestors(key: string): string[] {
     const locations = displayLocations()
-    const loc = locations.get(key)
+    const location = locations.get(key)
+    if (!location)
+      return []
     const keys: string[] = []
-    if (loc?.placeKey)
-      keys.push(loc.placeKey)
-    for (let parent = loc?.parent; parent; parent = locations.get(parent)?.parent)
+    for (let parent = location.parent; parent; parent = locations.get(parent)?.parent)
       keys.push(`tab:${parent}`)
-    setCollapsedMany(keys, false)
-    if (activate)
-      props.onTabClick(tab.type, tab.id)
-    requestAnimationFrame(() => {
-      const row = treeElement?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(tab.id)}"][data-testid="tab-tree-leaf"]`)
-      if (row?.getClientRects().length) {
-        row.focus({ preventScroll: true })
-        row.scrollIntoView({ block: 'nearest' })
-      }
-    })
+    keys.push(location.placeKey)
+    return keys.reverse()
   }
 
   createEffect(on(() => props.tabItemOps?.sidebarFocusRequest, (request) => {
-    if (request?.workspaceId !== props.workspaceId)
+    if (request?.workspaceId !== props.workspaceId || !request.tabKey)
       return
-    const tab = tabByKey().get(request.tabKey)
-    if (tab)
-      revealNested(tab, false)
+    const key = request.tabKey
+    setCollapsedMany(ancestors(key), false)
+    revealWorkspaceRow(
+      () => treeElement?.querySelector<HTMLElement>(`[data-tab-key="${CSS.escape(key)}"]`),
+      request.focus,
+      props.tabItemOps?.onSidebarRevealHandled,
+    )
   }))
+
+  // Only the outermost collapsed ancestor is visible.
+  const currentAncestor = createMemo(() => props.activeTabKey
+    ? ancestors(props.activeTabKey).find(isCollapsed)
+    : undefined)
 
   const selection: RowSelectionContextValue = {
     get repoGitStore() {
@@ -1426,10 +1504,12 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
         return undefined
       return tabByKey().get(tabKey({ type: CommonTabType.AGENT, id: agentId }))
     },
-    revealNested,
     workspaceId: () => props.workspaceId,
     archived: () => props.archived,
-    activeTabKey: () => props.activeTabKey,
+    activeTabKey: () => currentAncestor()
+      ? null
+      : props.activeTabKey,
+    currentAncestor,
     tabItemOps: () => props.tabItemOps,
     onTabClick: (type, id) => props.onTabClick(type, id),
     canClose,
@@ -1468,7 +1548,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     <RowSelectionContext.Provider value={selection}>
       <RowEditingContext.Provider value={editing}>
         <BranchActionsContext.Provider value={actions}>
-          <div ref={treeElement} class={css.treeWrapper} data-testid="workspace-tab-tree">
+          <div ref={treeElement} class={css.treeWrapper} data-testid="workspace-tab-tree" onKeyDown={navigateTabTree}>
             <KeyedFor each={placeKeys()} lookup={key => placeByKey().get(key)}>
               {place => (
                 <Switch>

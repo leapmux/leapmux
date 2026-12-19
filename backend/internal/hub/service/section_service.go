@@ -286,7 +286,7 @@ func (s *SectionService) DeleteSection(
 	// The whole move-then-delete sequence runs in one transaction: the
 	// previous code looped N `Set` calls and then a `Delete` outside
 	// any transaction, so a mid-loop failure (ctx cancel, DB blip)
-	// left items split between the doomed section and "In progress"
+	// left items split between the doomed section and "Workspaces"
 	// with the row itself still around. The single bulk UPDATE this
 	// loop replaced was implicitly atomic at SQL level; rebuilding
 	// atomicity at the application boundary restores the same
@@ -299,7 +299,7 @@ func (s *SectionService) DeleteSection(
 		if err != nil {
 			return err
 		}
-		// Find the "In progress" section to move orphaned workspaces there.
+		// Find the "Workspaces" section to move orphaned workspaces there.
 		sections, err := tx.WorkspaceSections().ListByUserID(ctx, user.ID)
 		if err != nil {
 			return err
@@ -310,7 +310,7 @@ func (s *SectionService) DeleteSection(
 			return fmt.Errorf("in_progress section not found")
 		}
 
-		// Move items from the deleted section into "In progress",
+		// Move items from the deleted section into "Workspaces",
 		// reassigning positions so the relocated items APPEND past
 		// the existing in_progress items. A blind bulk UPDATE
 		// preserving each item's old position would collide with

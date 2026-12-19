@@ -104,7 +104,7 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 		&leapmuxv1.ListSectionsRequest{}, env.token))
 	require.NoError(t, err)
 
-	// CreateUser seeded all eight: Needs attention, In progress, Archived, Workers (left), Files,
+	// CreateUser seeded all eight: Needs attention, Workspaces, Archived, Workers (left), Files,
 	// Artifacts, Goals & To-dos, Background tasks (right).
 	sections := resp.GetSections()
 	require.Len(t, sections, 8)
@@ -118,7 +118,7 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 			assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, s.GetSidebar())
 		case leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS:
 			hasInProgress = true
-			assert.Equal(t, "In progress", s.GetName())
+			assert.Equal(t, "Workspaces", s.GetName())
 			assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, s.GetSidebar())
 		case leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED:
 			hasArchived = true
@@ -278,7 +278,7 @@ func TestSectionService_ListSections_BackfillsOnlyMissingDefaultSections(t *test
 	owner := userid.MustNew(legacyID)
 
 	// Seed every default EXCEPT Artifacts and Needs attention, plus one custom section.
-	// Give In progress and Goals & To-dos older labels to verify name sync during backfill.
+	// Give Workspaces and Goals & To-dos older labels to verify name sync during backfill.
 	preExisting := []store.CreateWorkspaceSectionParams{
 		{ID: "sec-inprog", UserID: owner, Name: "In Progress", Position: "n", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{ID: "sec-arch", UserID: owner, Name: "Archived", Position: "nn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
@@ -304,7 +304,7 @@ func TestSectionService_ListSections_BackfillsOnlyMissingDefaultSections(t *test
 		byType[s.GetSectionType()] = s
 	}
 	assert.Equal(t, "sec-inprog", byType[leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS].GetId())
-	assert.Equal(t, "In progress", byType[leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS].GetName())
+	assert.Equal(t, "Workspaces", byType[leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS].GetName())
 	assert.Equal(t, "sec-todos", byType[leapmuxv1.SectionType_SECTION_TYPE_TODOS].GetId())
 	assert.Equal(t, "Goals & To-dos", byType[leapmuxv1.SectionType_SECTION_TYPE_TODOS].GetName())
 	assert.Equal(t, "sec-custom", byType[leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM].GetId())
@@ -672,12 +672,12 @@ func TestSectionService_DeleteSection_WithItems(t *testing.T) {
 		}, env.token))
 	require.NoError(t, err)
 
-	// Delete the custom section — items should be moved to "In progress".
+	// Delete the custom section — items should be moved to "Workspaces".
 	_, err = env.client.DeleteSection(authedReq(ctx,
 		&leapmuxv1.DeleteSectionRequest{SectionId: customID}, env.token))
 	require.NoError(t, err)
 
-	// Find the "In progress" section ID.
+	// Find the "Workspaces" section ID.
 	var inProgressID string
 	for _, s := range listResp.GetSections() {
 		if s.GetSectionType() == leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS {
@@ -687,7 +687,7 @@ func TestSectionService_DeleteSection_WithItems(t *testing.T) {
 	}
 	require.NotEmpty(t, inProgressID)
 
-	// Verify the workspace was moved to "In progress".
+	// Verify the workspace was moved to "Workspaces".
 	listResp2, err := env.client.ListSections(authedReq(ctx,
 		&leapmuxv1.ListSectionsRequest{}, env.token))
 	require.NoError(t, err)
@@ -699,7 +699,7 @@ func TestSectionService_DeleteSection_WithItems(t *testing.T) {
 			break
 		}
 	}
-	assert.True(t, found, "workspace should be in 'In progress' section after deleting custom section")
+	assert.True(t, found, "workspace should be in 'Workspaces' section after deleting custom section")
 }
 
 // TestDeleteSection_IgnoresAnItemOfASoftDeletedWorkspace pins the emptiness
@@ -745,7 +745,7 @@ func TestDeleteSection_IgnoresAnItemOfASoftDeletedWorkspace(t *testing.T) {
 
 // TestSectionService_DeleteSection_ReassignsPositionsOnMerge pins the
 // position-uniqueness fix: when a custom section is deleted, its items
-// must be appended to "In progress" with FRESH lexorank positions that
+// must be appended to "Workspaces" with FRESH lexorank positions that
 // don't collide with the items already there. The buggy bulk-move
 // preserved the source items' positions, so any source item at
 // lexorank.First() ("n") collided with an in-progress item that also
@@ -758,7 +758,7 @@ func TestSectionService_DeleteSection_ReassignsPositionsOnMerge(t *testing.T) {
 	env := setupSectionTest(t)
 	ctx := context.Background()
 
-	// Create two workspaces — one for In progress, one for the custom
+	// Create two workspaces — one for Workspaces, one for the custom
 	// section that's about to be merged in.
 	wsInProgress := id.Generate()
 	require.NoError(t, env.store.Workspaces().Create(ctx, store.CreateWorkspaceParams{
@@ -788,7 +788,7 @@ func TestSectionService_DeleteSection_ReassignsPositionsOnMerge(t *testing.T) {
 	}
 	require.NotEmpty(t, inProgressID)
 
-	// Drag wsInProgress into the In progress section at lexorank.First().
+	// Drag wsInProgress into the Workspaces section at lexorank.First().
 	_, err = env.workspaceClient.MoveWorkspace(authedReq(ctx,
 		&leapmuxv1.MoveWorkspaceRequest{
 			WorkspaceId:          wsInProgress,
@@ -813,7 +813,7 @@ func TestSectionService_DeleteSection_ReassignsPositionsOnMerge(t *testing.T) {
 		}, env.token))
 	require.NoError(t, err)
 
-	// Delete the custom section. wsCustom must land in In progress
+	// Delete the custom section. wsCustom must land in Workspaces
 	// AND its position must differ from wsInProgress's "n".
 	_, err = env.client.DeleteSection(authedReq(ctx,
 		&leapmuxv1.DeleteSectionRequest{SectionId: customID}, env.token))
@@ -872,7 +872,7 @@ func TestSectionService_MoveSection(t *testing.T) {
 	listResp, _ := env.client.ListSections(authedReq(context.Background(),
 		&leapmuxv1.ListSectionsRequest{}, env.token))
 
-	// Find the "In progress" section (should be on left sidebar).
+	// Find the "Workspaces" section (should be on left sidebar).
 	var inProgressID string
 	for _, s := range listResp.GetSections() {
 		if s.GetSectionType() == leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS {
@@ -1012,7 +1012,7 @@ func TestSectionService_IsWorkspaceInArchivedSection(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, archived)
 
-	// Return by moving back into In progress.
+	// Return by moving back into Workspaces.
 	_, err = env.workspaceClient.MoveWorkspace(authedReq(context.Background(),
 		&leapmuxv1.MoveWorkspaceRequest{
 			WorkspaceId: workspaceID, SectionId: inProgressID,

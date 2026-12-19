@@ -45,19 +45,12 @@ export const flatListItem = style({
   'cursor': 'pointer',
   'fontSize': 'var(--text-chrome)',
   'letterSpacing': 'var(--tracking-chrome)',
-  'color': 'var(--foreground)',
+  'color': 'var(--sidebar-text)',
   'userSelect': 'none',
   'whiteSpace': 'nowrap',
-  ':hover': {
-    backgroundColor: 'var(--card)',
-  },
-})
-
-export const flatListItemSelected = style({
-  backgroundColor: 'var(--secondary)',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--muted)',
+  '@media': {
+    '(hover: hover)': {
+      ':hover': { backgroundColor: 'var(--sidebar-hover)' },
     },
   },
 })

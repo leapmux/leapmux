@@ -1,8 +1,6 @@
 import type { Component } from 'solid-js'
-import type { AppShellDialogStates, ChangeBranchState, DeleteBranchState, EmptyArchiveConfirmPayload, KeyPinConfirmState, NewTabTarget, NewWorkspacePayload, OpenChildArtifactState, OpenChildFileState, SectionConfirmPayload, WorkspaceConfirmPayload } from './AppShellDialogs'
+import type { AppShellDialogStates, ChangeBranchState, DeleteBranchState, EmptyArchiveConfirmPayload, KeyPinConfirmState, NewTabTarget, NewWorkspacePayload, OpenChildArtifactState, OpenChildFileState, WorkspaceConfirmPayload } from './AppShellDialogs'
 import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
-import type { SectionNamePayload } from './SectionNameDialog'
-import type { SectionActions } from './sectionUtils'
 import type { SidebarElementsOpts } from './SidebarElements'
 import type { TabContext } from './tabContext'
 import type { ClosedTabReopener } from './useClosedTabReopen'
@@ -503,8 +501,6 @@ export const AppShell: Component = () => {
   const confirmDeleteWsDialog = createDialogState<WorkspaceConfirmPayload>()
   const confirmArchiveWsDialog = createDialogState<WorkspaceConfirmPayload>()
   const confirmEmptyArchiveDialog = createDialogState<EmptyArchiveConfirmPayload>()
-  const sectionNameDialog = createDialogState<SectionNamePayload>()
-  const confirmDeleteSectionDialog = createDialogState<SectionConfirmPayload>()
   const confirmLinkDialog = createDialogState<LinkConfirmState>()
   // ONE prompt for every untrusted link, whoever wrote it: an OSC 8 hyperlink
   // a program printed into a terminal, and an anchor an agent wrote into
@@ -1310,8 +1306,7 @@ export const AppShell: Component = () => {
     const row = workspaceStore.state.workspaces.find(w => w.id === workspaceId)
     if (!row || workspace.activeWorkspaceId() !== workspaceId)
       return
-    const sectionId = sectionStore.getSectionForWorkspace(row.id) ?? sectionStore.getInProgressSection()?.id
-    const section = sectionStore.state.sections.find(s => s.id === sectionId)
+    const section = sectionStore.getInProgressSection()
     if (!section)
       return
     untrack(() => {
@@ -1480,8 +1475,6 @@ export const AppShell: Component = () => {
     confirmDeleteWs: confirmDeleteWsDialog,
     confirmArchiveWs: confirmArchiveWsDialog,
     confirmEmptyArchive: confirmEmptyArchiveDialog,
-    sectionName: sectionNameDialog,
-    confirmDeleteSection: confirmDeleteSectionDialog,
     lastTabConfirm: tabOps.lastTabConfirmDialog,
     busyTabConfirm: tabOps.busyTabConfirmDialog,
     keyPinConfirm: keyPinConfirmDialog,
@@ -2211,7 +2204,6 @@ export const AppShell: Component = () => {
       ? tabAttentionAck.pendingAckSeq(tab.workerId, tab.type, tab.id)
       : 0,
   }))
-  const showNeedsAttention = createMemo(() => attentionItems().length > 0)
 
   useVisibleFocusedAttentionAutoAck({
     attentionAck: tabAttentionAck,
@@ -2229,6 +2221,9 @@ export const AppShell: Component = () => {
   function handleSelectAttentionItem(item: AttentionItem) {
     const live = tabView.get(item.key) ?? item.tab
     revealTab(live)
+    // A mobile selection closes the drawer so the user can reply immediately.
+    if (!isMobileLayout())
+      locateWorkspaceTab(live, 'content')
     if (live.type === TabType.AGENT) {
       const requests = controlStore.getRequests(live.id)
       const hasBlocking = requests.some(req => !req.nonBlocking)
@@ -2247,14 +2242,6 @@ export const AppShell: Component = () => {
     tabAttentionAck.ack({ workerId: live.workerId, tabType, tabId: live.id }, seq)
   }
 
-  function handleClearDismissableAttention() {
-    batch(() => {
-      for (const item of attentionItems()) {
-        if (item.dismissable)
-          handleDismissAttentionItem(item)
-      }
-    })
-  }
   // Open a subagent tab from a Background tasks row. Built once here and shared
   // with the sidebar section + the ThinkingIndicator popover (via sidebarOpts).
   const onOpenBackgroundTask = (item: { childAgentId?: string, parentAgentId?: string, title?: string }, rootAgentId = activeRootAgentId()) => {
@@ -2513,25 +2500,6 @@ export const AppShell: Component = () => {
       confirmArchiveWsDialog.open({ workspaceId, resolve })
     })
 
-  /**
-   * The three section-CRUD callbacks, bundled once. See `SectionActions`.
-   *
-   * A stable object built at setup: the three are plain callbacks over dialog
-   * handles, so nothing here needs to stay reactive.
-   */
-  const sectionActions: SectionActions = {
-    onNew: sidebar => sectionNameDialog.open({ mode: 'create', sidebar }),
-    onRename: section => sectionNameDialog.open({
-      mode: 'rename',
-      sectionId: section.id,
-      initialName: section.name,
-    }),
-    onDelete: section => confirmDeleteSectionDialog.open({
-      sectionId: section.id,
-      sectionName: section.name,
-    }),
-  }
-
   const handleConfirmEmptyArchive = (count: number): Promise<boolean> =>
     new Promise((resolve) => {
       confirmEmptyArchiveDialog.open({ count, resolve })
@@ -2676,6 +2644,48 @@ export const AppShell: Component = () => {
   }
 
   const [sidebarFocusRequest, setSidebarFocusRequest] = createSignal<TabItemOps['sidebarFocusRequest']>()
+  onCleanup(auth.onAccountEnd(() => setSidebarFocusRequest(undefined)))
+  function locateWorkspaceTab(tab = activeTab(), focus: 'sidebar' | 'content' = 'sidebar') {
+    const id = tab?.workspaceId ?? workspace.activeWorkspaceId()
+    const row = workspaceStore.state.workspaces.find(w => w.id === id)
+    if (!row)
+      return
+    const section = isWorkspaceArchived(row.id)
+      ? sectionStore.getArchivedSection()
+      : sectionStore.getInProgressSection()
+    if (!section)
+      return
+
+    const left = section.sidebar === Sidebar.LEFT
+    if (isMobileLayout()) {
+      mobileOverlayState.openDrawer(left ? 'left' : 'right')
+    }
+    else {
+      (left
+        ? expandLeftSidebarRef()
+        : expandRightSidebarRef())?.()
+    }
+
+    batch(() => {
+      expandSectionBySide.get(section.sidebar)?.(section.id)
+      const query = sectionFilterQuery(section.id)
+      if (query && !filterWorkspaces([row], query).length)
+        setSectionFilterQuery(section.id, '')
+      if (tab) {
+        setWorkspacesExpanded([row.id], true)
+        if (focus === 'sidebar' && tab.tileId && tabKey(tab) === activeTabIdentity())
+          drafts.revealSelectedTab(tab.tileId)
+      }
+      setSidebarFocusRequest({
+        workspaceId: row.id,
+        tabKey: tab
+          ? tabKey(tab)
+          : null,
+        focus: focus === 'sidebar',
+      })
+    })
+  }
+
   const moveTabInSidebar = async (tab: Tab, parentId: string) => {
     if (!isWorkspaceMutatableById(tab.workspaceId))
       return false
@@ -2685,10 +2695,7 @@ export const AppShell: Component = () => {
       ? tabView.forWorkspace(tab.workspaceId).find(tab => tab.id === parentId)
       : undefined
     selection.setActiveById(tab.type, tab.id)
-    setSidebarFocusRequest({
-      workspaceId: tab.workspaceId,
-      tabKey: tabKey(tab),
-    })
+    locateWorkspaceTab(tab)
     setTabLocationStatus(parent
       ? `${tabDisplayLabel(tab)} moved under ${tabDisplayLabel(parent)}.`
       : `${tabDisplayLabel(tab)} moved to the top level.`)
@@ -2747,6 +2754,7 @@ export const AppShell: Component = () => {
       if (isMobileLayout())
         closeMobileOverlay()
     },
+    onLocateTab: tab => locateWorkspaceTab(tab),
     onChooseParent: tab => reparentDialog.open(tab),
     onDetach: tab => void moveTabInSidebar(tab, ''),
     onOpenChild: tab => launcher.open('agent', {
@@ -2967,6 +2975,7 @@ export const AppShell: Component = () => {
     },
     toggleRightSidebar: () => toggleRightSidebarRef()?.(),
     onNextAttentionTab: handleNextAttentionTab,
+    onLocateActiveTab: () => locateWorkspaceTab(),
     activeTabType,
     resolveFocusedTab: tileRenderer.resolveFocusedTab,
     isActiveWorkspaceArchived,
@@ -3074,7 +3083,7 @@ export const AppShell: Component = () => {
     get activeWorkspaceId() { return workspace.activeWorkspaceId() },
     sectionStore,
     view: tabView,
-    selection,
+    get displayedTabKey() { return activeTabIdentity() || null },
     loadSections,
     onSelectWorkspace: handleSelectWorkspace,
     onNewWorkspace: (sectionId: string | null, startPoint: WorkspaceStartPoint) => {
@@ -3098,7 +3107,6 @@ export const AppShell: Component = () => {
     onConfirmDelete: handleConfirmDeleteWorkspace,
     onConfirmArchive: handleConfirmArchiveWorkspace,
     onConfirmEmptyArchive: handleConfirmEmptyArchive,
-    sectionActions,
     workspaceStartActions,
     getCurrentTabContext: filesContext,
     getFilesTerminalTarget: () => {
@@ -3129,11 +3137,9 @@ export const AppShell: Component = () => {
     get activeGoal() { return activeGoalSurface() },
     onOpenBackgroundTask: item => onOpenBackgroundTask(item),
     onOpenChildTab,
-    get showNeedsAttention() { return showNeedsAttention() },
     get attentionItems() { return attentionItems() },
     onSelectAttentionItem: handleSelectAttentionItem,
     onDismissAttentionItem: handleDismissAttentionItem,
-    onClearDismissableAttention: handleClearDismissableAttention,
     termOps,
     gitStatusStore: repoGitStore,
     get turnEndTrigger() { return turnEndTrigger() },
@@ -3214,6 +3220,7 @@ export const AppShell: Component = () => {
       canReopenClosedTab: wsId => closedTabReopen.canReopen(wsId),
       ...sharedTabActions,
       get sidebarFocusRequest() { return sidebarFocusRequest() },
+      onSidebarRevealHandled: () => setSidebarFocusRequest(undefined),
       onRename: (tab, title) => renameTab({ view: tabView, metadata: tabMetadata }, tab, title),
       get closingKeys() { return tabOps.closingTabKeys() },
     },
@@ -3513,7 +3520,6 @@ export const AppShell: Component = () => {
                     // path lets the rejection through rather than reporting it here.
                     onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
                     busyProbe={busyProbe}
-                    loadSections={loadSections}
                     onUncertainDeletion={recoverBranchDeletion}
                     onBranchChanged={(repo, newBranch) => handleBranchChanged(
                       { repoGitStore, pins },
@@ -3525,7 +3531,6 @@ export const AppShell: Component = () => {
                     getCurrentTabContext={getCurrentTabContext}
                     tabOps={tabOps}
                     layoutStore={layoutStore}
-                    sectionStore={sectionStore}
                     workspaceCreation={workspaceCreation}
                     repoGitStore={repoGitStore}
                     tabView={tabView}

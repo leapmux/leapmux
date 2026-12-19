@@ -25,15 +25,15 @@ Agents and terminals in other non-archived workspaces keep running in the backgr
 Keep private paths out of workspace titles — the Hub can read workspace titles while E2EE hides chats, terminals, and files.
 {{< /tip-of-the-day >}}
 
-{{< screenshot src="new-workspace-dialog" alt="New workspace with the title and destination section" caption="Create the workspace before choosing what to run." >}}
+{{< screenshot src="new-workspace-dialog" alt="New workspace with a suggested title" caption="Create the workspace before choosing what to run." >}}
 
 When no workspace is open, LeapMux shows the **New tab** launcher directly on the canvas — launching an agent, terminal, or browser tab automatically creates a new workspace with a generated three-word name. To create a named workspace up front, open the **New workspace** dialog in one of three ways:
 
-1. Open the **`⋯`** actions menu on any non-archived workspace section header (such as **In progress**) and choose **New workspace...**.
+1. Open the **`⋯`** actions menu on **Workspaces** and choose **New workspace...**.
 2. Open that same **`⋯`** menu and pick a repository under **New workspace in** to pre-fill the Worker, path, and last-used git mode for a recent repository.
 3. Press `⌥⌘N` / `Ctrl+Alt+N` when no dialog is open.
 
-Keep the suggested title or enter a nonblank title. Choose **Create** to add an empty workspace to the selected section. The title is visible to the Hub. Keep private paths and prompts out of it.
+Keep the suggested title or enter a nonblank title. Choose **Create** to add an empty workspace to **Workspaces**. The title is visible to the Hub. Keep private paths and prompts out of it.
 
 You can do this with no Worker online. Type a draft while you connect a Worker. A recent repository supplies a private starting location for the launcher. You can also choose to pin it. LeapMux waits for you to confirm the launch before starting a process.
 
@@ -60,50 +60,63 @@ Use **Retry pin change** when the Hub has not confirmed an edit. A second device
 ## Organizing workspaces in the sidebar
 
 {{< tip-of-the-day >}}
-Create custom sidebar sections from any section’s `⋯` menu, and double-click or press `F2` to rename a workspace.
+Click the crosshair on **Workspaces** or **Archived** to find the active tab, even inside a collapsed group.
 {{< /tip-of-the-day >}}
 
 {{< screenshot src="sidebar-workspaces" alt="LeapMux left sidebar showing workspaces, git worktree branch groups, Claude Code, Codex, and Antigravity tabs, Archived section, and connected Workers" caption="The left sidebar groups workspaces into collapsible sections and organizes each workspace's tabs by repository and git branch." >}}
 
-The left sidebar organizes workspaces into collapsible **sections**. Three built-in sections structure your active work:
+**Workspaces** lists all non-archived workspaces together, including those assigned to custom sections through the CLI. **Archived** holds read-only workspaces and starts collapsed.
 
-- **Needs attention** — appears automatically above **In progress** whenever any active workspace has an agent waiting on a permission/question/plan prompt, an error or exited terminal, or a completed root turn (and hides again once everything is addressed). Click any item to jump straight to that tab across workspaces, dismiss completed items individually or with **Clear done**, or press `⇧⌘A` / `Ctrl+Shift+A` to cycle through tabs needing attention.
-- **In progress** — expanded by default; holds new workspaces unless you create them in a custom section.
-- **Archived** — collapsed by default; holds read-only archived workspaces.
+### Needs attention
 
-Inside each workspace, the sidebar groups root tabs under uniform **Place** headers — git checkouts (`<repo> / <branch>`), non-git folders (`~/dir`), standalone viewers (**Viewers**), and pending or offline tabs. Every checkout header carries branch actions and the **Repository** menu directly; workspace-wide **Collapse all groups** and **Expand all groups** live in the workspace menu.
+The bell counts tabs across all non-archived workspaces. The queue shows up to two tabs above the workspace list, in this order.
+
+1. Requests for permission, answers or plan approval, oldest first.
+2. Errors and terminal exits, newest first.
+3. Completed turns and new terminal output, newest first.
+
+Click **Show more** to see the rest. The button reports how many requests and errors are hidden. **Clear done** dismisses completed turns and new output. Use **×** to dismiss an individual update or error. A request stays until someone answers or cancels it.
+
+Click an item or press `⇧⌘A` / `Ctrl+Shift+A` to visit a tab. On desktop, LeapMux reveals it in the sidebar and its tab bar. Click the bell to return to the queue. At the top of the list, click the bell to hide or show the queue. The bell disappears when the queue is empty.
+
+### Find a tab
+
+Click the crosshair in **Workspaces** or **Archived** to locate the tab in the focused tile. LeapMux opens its parent rows, scrolls to the tab and briefly highlights it. It clears a workspace filter only if that filter hides the destination. With an empty tile or a draft, the crosshair locates the workspace instead.
+
+To find another tab without switching to it, right-click its tab bar entry and choose **Locate in Sidebar**. The check mark stays on the current tab.
+
+Inside each workspace, the sidebar groups root tabs under uniform **Place** headers — git checkouts (`<repo> · <branch>`), non-git folders (`~/dir`), standalone viewers (**Viewers**), and pending or offline tabs. Every checkout header carries branch actions and the **Repository** menu directly; workspace-wide **Collapse all groups** and **Expand all groups** live in the workspace menu.
 
 Click any section header to collapse or expand it. Collapse state persists across reloads.
 
 ### Section header actions menu (`⋯`)
 
 {{< tip-of-the-day >}}
-Click a section’s `⋯` menu to filter or sort workspaces, reveal the active workspace, or start from a recent repo.
+Click a section’s `⋯` menu to filter or sort workspaces, locate the active tab, or start from a recent repo.
 {{< /tip-of-the-day >}}
 
-{{< screenshot src="workspace-section-menu" alt="LeapMux In progress section header actions menu showing New workspace, New workspace in recent repositories, Filter workspaces, Sort by, Collapse all, Expand all, Reveal active workspace, and New section" caption="Click the ⋯ actions button on any workspace section header to create, filter, sort, collapse, or organize workspaces." >}}
+{{< screenshot src="workspace-section-menu" alt="LeapMux Workspaces section header actions menu showing New workspace, New workspace in recent repositories, Filter workspaces, Sort by, Collapse all, Expand all, and Locate Active Tab" caption="Click the ⋯ actions button on Workspaces to create, filter or sort workspaces." >}}
 
 Every workspace section header — including **Archived** — has a **`⋯`** actions menu:
 
 | Action | Availability | What it does |
 | --- | --- | --- |
-| **New workspace...** | Non-archived sections | Opens the **New workspace** dialog targeting this section. |
-| **New workspace in** | Non-archived sections with recent repositories | Suggests a repository for the launcher after title confirmation. |
+| **New workspace...** | Workspaces | Opens the **New workspace** dialog. |
+| **New workspace in** | Workspaces with recent repositories | Suggests a repository for the launcher after title confirmation. |
 | **Filter workspaces** | All sections | Shows or hides a per-section filter input to narrow visible workspaces by title. |
 | **Sort by** | All sections | Sets the sort criterion and direction (ascending or descending) for workspace sections. |
 | **Collapse all** / **Expand all** | All non-empty sections | Collapses or expands every workspace tab tree in the section. |
-| **Reveal active workspace** | Section holding the active workspace | Expands the section and scrolls the active workspace into view. |
-| **Unarchive all** | Non-empty **Archived** section | Moves every archived workspace back to **In progress**. |
+| **Locate Active Tab** / **Locate Active Workspace** | Section holding the active workspace | Reveals the current tab or its workspace. |
+| **Unarchive all** | Non-empty **Archived** section | Moves every archived workspace back to **Workspaces**. |
 | **Empty archive...** | Non-empty **Archived** section | Permanently deletes every archived workspace after confirmation. |
-| **New section...** | All sections | Creates a custom section to group related workspaces (for example, by project or sprint). |
-| **Rename section...** | Custom sections | Renames a custom section. |
-| **Delete section...** | Custom sections | Deletes a custom section after confirmation, moving its workspaces back to **In progress**. |
 
 ### Workspace rows and tab trees
 
 {{< tip-of-the-day >}}
 Click a tab inside an inactive workspace to jump straight to it, or drag a workspace onto Archived to freeze it.
 {{< /tip-of-the-day >}}
+
+A checkmark shows which tab the focused tile displays. Other workspaces remember their last tab without highlighting it. If you collapse a group that contains the current tab, the checkmark moves to the workspace and a shaded chevron shows which group to expand. The workspace also carries the checkmark when you collapse it or focus an empty tile or a draft.
 
 The number in parentheses counts all open tabs in the workspace, including child tabs in collapsed groups. A workspace with no tabs or pins shows **Empty**. A workspace with only pins shows **No tabs**. Only rows with children have a disclosure button. The title selects the workspace independently of that button.
 
@@ -122,13 +135,12 @@ In a non-archived workspace, double-click an agent or terminal tab to rename it 
 Archive a workspace to stop processes while keeping transcripts read-only; Delete removes the workspace for good.
 {{< /tip-of-the-day >}}
 
-{{< screenshot src="workspace-context-menu" alt="LeapMux workspace context menu in the left sidebar showing repository paths and Rename, Archive, and Delete actions" caption="Open a workspace's context menu to rename, move between sections, archive, or delete it." >}}
+{{< screenshot src="workspace-context-menu" alt="LeapMux workspace context menu in the left sidebar showing repository paths and Rename, Archive, and Delete actions" caption="Open a workspace's context menu to rename, archive or delete it." >}}
 
 Open a workspace row's **`⋯`** context menu (or right-click the row) to manage it:
 
-- **Move to** — moves the workspace into **In progress** or any custom section without dragging.
 - **Rename** — edits the title inline (`Enter` or click away to save, `Esc` to cancel). Archived workspaces cannot be renamed.
-- **Archive** / **Unarchive** — freezes a workspace and moves it to **Archived**, or restores it to **In progress**.
+- **Archive** / **Unarchive** — freezes a workspace and moves it to **Archived**, or restores it to **Workspaces**.
 - **Delete** — permanently removes the workspace after confirmation.
 
 ### Archiving a workspace
@@ -137,7 +149,7 @@ Archiving freezes a workspace as a read-only record without deleting its transcr
 
 - **Processes stop cleanly.** Archiving pauses agent input queues, cancels in-flight startups, stops every running agent and terminal process in that workspace, and closes any [Quake terminal](/docs/using/terminals/#quake-terminal) whose working directory has no remaining active tabs in other workspaces.
 - **Read-only view.** While archived, you can inspect transcripts and layouts, but you cannot rename the workspace, open or close tabs, change branches, or edit the layout.
-- **Unarchiving.** Choose **Unarchive** (or **Unarchive all** from the **Archived** section menu) to return the workspace to **In progress**, re-enable editing, and let its agents resume.
+- **Unarchiving.** Choose **Unarchive** (or **Unarchive all** from the **Archived** section menu) to return the workspace to **Workspaces**, re-enable editing, and let its agents resume.
 
 ### Deleting a workspace
 

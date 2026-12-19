@@ -49,17 +49,17 @@ For custom listen addresses, data directories, and daemon options, see [Running 
 
 ### Create a workspace and start your first agent
 
-The LeapMux window has four areas: the **titlebar** at the top, the **left sidebar** (workspaces under **In progress** and **Archived**, plus **Workers**), the **center tiling area** for tabs, and the **right sidebar** for the git-aware **Files** browser and diff viewer.
+The LeapMux window has four areas: the **titlebar** at the top, the **left sidebar** (workspaces under **Workspaces** and **Archived**, plus **Workers**), the **center tiling area** for tabs, and the **right sidebar** for the git-aware **Files** browser and diff viewer.
 
-1. On first launch with no workspace, you can start right from the welcome **New tab** launcher (which creates a workspace automatically), or open the **`⋯` actions menu** on **In progress** in the left sidebar and choose **New workspace...** to name one up front.
+1. On first launch with no workspace, you can start right from the welcome **New tab** launcher (which creates a workspace automatically), or open the **`⋯` actions menu** on **Workspaces** in the left sidebar and choose **New workspace...** to name one up front.
 2. If creating a named workspace, keep the suggested title or type your own, then click **Create**. Your workspace opens with an empty tile showing the launcher.
 3. In **Agent**, choose an installed provider and model in the composer footer, and select the Worker in the context bar above. If no Worker is available, use the setup controls in the tile.
 4. Choose your repository and click **Use folder**. Under **Git options**, choose **Create new worktree** and enter a branch such as `feat/refactor-parser`.
 5. Click **Open without sending** (or enter a first prompt and click **Send**). LeapMux creates the worktree and opens your first agent there.
 
-{{< screenshot src="workspace-section-menu" alt="LeapMux In progress section header actions menu showing New workspace, New workspace in recent repositories, Filter workspaces, Sort by, and New section" caption="Click the ⋯ menu on In progress to create a new workspace or jump straight into a recent repository." >}}
+{{< screenshot src="workspace-section-menu" alt="LeapMux Workspaces section header actions menu showing New workspace, New workspace in recent repositories, Filter Workspaces and Sort By" caption="Click the ⋯ menu on Workspaces to create a new workspace or jump straight into a recent repository." >}}
 
-{{< screenshot src="new-workspace-dialog" alt="New workspace with a suggested title and destination section" caption="Confirm the workspace title first. Choose a Worker in the empty tile." >}}
+{{< screenshot src="new-workspace-dialog" alt="New workspace with a suggested title" caption="Confirm the workspace title first. Choose a Worker in the empty tile." >}}
 
 ### Open a second agent and a shell terminal side by side
 

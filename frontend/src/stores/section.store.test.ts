@@ -76,37 +76,6 @@ describe('createSectionStore', () => {
     })
   })
 
-  it('should add section', () => {
-    createRoot((dispose) => {
-      const store = createSectionStore()
-      store.addSection(makeSection('s1', 'Custom', SectionType.WORKSPACES_CUSTOM, 'n'))
-      expect(store.state.sections).toHaveLength(1)
-      expect(store.state.sections[0]?.name).toBe('Custom')
-      dispose()
-    })
-  })
-
-  it('should remove section and its items', () => {
-    createRoot((dispose) => {
-      const store = createSectionStore()
-      store.setSections([
-        makeSection('s1', 'In Progress', SectionType.WORKSPACES_IN_PROGRESS, 'n'),
-        makeSection('s2', 'Custom', SectionType.WORKSPACES_CUSTOM, 'nn'),
-      ])
-      store.setItems([
-        makeItem('w1', 's1', 'n'),
-        makeItem('w2', 's2', 'n'),
-      ])
-
-      store.removeSection('s2')
-      expect(store.state.sections).toHaveLength(1)
-      expect(store.state.sections[0]?.id).toBe('s1')
-      expect(store.state.items).toHaveLength(1)
-      expect(store.state.items[0]?.workspaceId).toBe('w1')
-      dispose()
-    })
-  })
-
   it('should move workspace to a different section', () => {
     createRoot((dispose) => {
       const store = createSectionStore()

@@ -118,8 +118,6 @@ test.describe('workspace archive', () => {
   test('should not show Move-to when workspace is in the only target section', async ({ page, authenticatedWorkspace }) => {
     const { workspaceId } = authenticatedWorkspace
 
-    // Open context menu — with only one workspace section (In Progress),
-    // "Move to" should not appear since there are no other target sections
     await openWorkspaceRowMenu(page, workspaceId)
 
     // "Move to" should not be visible (no other non-archived, non-shared sections to move to)
@@ -136,9 +134,6 @@ test.describe('workspace archive', () => {
     await openWorkspaceRowMenu(page, workspaceId)
 
     // Files and Goals & To-dos cannot hold workspaces and must not appear as move destinations.
-    // This case has only one workspace section, so it does not open a Move-to submenu.
-    // WorkspaceContextMenu.test.tsx verifies isMoveTargetSection with multiple sections.
-    // Test 195 also creates another section and opens that submenu in the browser.
     // The items are read from this row's open menu: a role query skips the items of a closed menu.
     const allLabels = await workspaceRow(page, workspaceId).getByRole('menuitem').allTextContents()
     expect(allLabels).not.toContain('Files')
@@ -164,6 +159,14 @@ test.describe('workspace archive', () => {
 
     // Archive the workspace
     await archiveWorkspaceViaUI(page, authenticatedWorkspace.workspaceId)
+
+    const archived = sidebarSectionHeader(page, 'workspaces_archived')
+    await expect(sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId('workspace-locate')).toHaveCount(0)
+    await archived.getByTestId('section-header-workspaces_archived-summary').click()
+    await archived.getByTestId('workspace-locate').click()
+    const leaf = archived.locator('[data-testid="tab-tree-leaf"][aria-current="true"]:visible')
+    await expect(leaf).toBeFocused()
+    await expect(leaf).toBeInViewport({ ratio: 0.99 })
 
     // Tabs should still be visible (read-only) after archiving
     await expect(agentTab).toBeVisible()

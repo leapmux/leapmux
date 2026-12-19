@@ -17,7 +17,7 @@ import { CLIError, mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { nativeAgentById } from './helpers/nativeScenario'
 import { createTestDirectory } from './helpers/runDirectory'
 import { expectToastRecorded } from './helpers/toast'
-import { openWorkspace, reopenEmptyWorkspace, tabById, workspaceRowTitle } from './helpers/ui'
+import { openWorkspace, reopenEmptyWorkspace, sidebarSectionHeader, tabById, workspaceRowTitle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
 test.describe('control CLI workspaces, sections, tabs, and notifications', () => {
@@ -239,6 +239,10 @@ test.describe('control CLI workspaces, sections, tabs, and notifications', () =>
     ])
     const unarchived = await runCLI(cli, ['workspace', 'list']) as { workspaces: Array<{ id: string }> }
     expect(unarchived.workspaces.some(w => w.id === ws.id)).toBe(true)
+
+    const workspaces = sidebarSectionHeader(page, 'workspaces_in_progress')
+    await expect(workspaces.getByTestId(`workspace-item-${ws.id}`)).toBeVisible()
+    await expect(sidebarSectionHeader(page, 'workspaces_custom')).toHaveCount(0)
 
     // --- Export and apply workspace template ---
     const exportDir = createTestDirectory('leapmux-ws-export-')

@@ -28,9 +28,8 @@ function makeSection(name: string, sectionType: SectionType, sidebar = Sidebar.L
   })
 }
 
-const IN_PROGRESS = makeSection('In progress', SectionType.WORKSPACES_IN_PROGRESS)
+const IN_PROGRESS = makeSection('Workspaces', SectionType.WORKSPACES_IN_PROGRESS)
 const ARCHIVED = makeSection('Archived', SectionType.WORKSPACES_ARCHIVED)
-const CUSTOM = makeSection('My Section', SectionType.WORKSPACES_CUSTOM)
 
 function tabsAndStore(toplevels: readonly string[], workerId = 'w1') {
   const store = createRepoGitStore()
@@ -58,7 +57,8 @@ function renderMenu(overrides: Partial<Parameters<typeof WorkspaceSectionMenu>[0
     getWorkspaceIds: () => ['ws-1'],
     repoGitStore: store,
     hasActiveWorkspace: () => false,
-    onRevealActiveWorkspace: noop,
+    onLocate: noop,
+    hasActiveTab: false,
     onCollapseAll: noop,
     onExpandAll: noop,
     onNewWorkspace: noop as Parameters<typeof WorkspaceSectionMenu>[0]['onNewWorkspace'],
@@ -69,9 +69,6 @@ function renderMenu(overrides: Partial<Parameters<typeof WorkspaceSectionMenu>[0
     onToggleFilter: noop,
     onUnarchiveAll: noop,
     onEmptyArchive: noop,
-    onNewSection: noop,
-    onRenameSection: noop,
-    onDeleteSection: noop,
     ...overrides,
   }
   render(() => <WorkspaceSectionMenu {...props} />)
@@ -81,9 +78,7 @@ function renderMenu(overrides: Partial<Parameters<typeof WorkspaceSectionMenu>[0
 function triggerId(section: typeof IN_PROGRESS): string {
   const slug = section === ARCHIVED
     ? 'workspaces_archived'
-    : section === CUSTOM
-      ? 'workspaces_custom'
-      : 'workspaces_in_progress'
+    : 'workspaces_in_progress'
   return `sidebar-section-menu-${slug}`
 }
 
@@ -111,10 +106,10 @@ describe('WorkspaceSectionMenu', () => {
 
   it('labels the trigger after its section, so it is not an unnamed button', () => {
     renderMenu()
-    expect(screen.getByTestId(triggerId(IN_PROGRESS))).toHaveAccessibleName('In progress actions')
+    expect(screen.getByTestId(triggerId(IN_PROGRESS))).toHaveAccessibleName('Workspaces actions')
   })
 
-  it('offers the create item, the view items and the section CRUD, in that order', () => {
+  it('offers creation and view commands, in that order', () => {
     renderMenu()
     openMenu()
 
@@ -125,7 +120,6 @@ describe('WorkspaceSectionMenu', () => {
       'Sort By',
       'Collapse All',
       'Expand All',
-      'New Section…',
     ])
   })
 
@@ -198,12 +192,12 @@ describe('WorkspaceSectionMenu', () => {
     })
   })
 
-  it('offers Reveal active workspace only while this section holds it', () => {
+  it('offers Locate active workspace only while this section holds it', () => {
     renderMenu({
       hasActiveWorkspace: () => true,
     })
     openMenu()
-    expect(inProgressItems()).toContain('Reveal Active Workspace')
+    expect(inProgressItems()).toContain('Locate Active Workspace')
   })
 
   it('disables Collapse all and Expand all for an empty section', () => {
@@ -370,7 +364,6 @@ describe('WorkspaceSectionMenu', () => {
         'Expand All',
         'Unarchive All',
         'Empty Archive…',
-        'New Section…',
       ])
     })
 
@@ -415,37 +408,6 @@ describe('WorkspaceSectionMenu', () => {
       const items = itemsOf('sidebar-section-menu-workspaces_archived-popover')
       expect(items).not.toContain('Rename Section…')
       expect(items).not.toContain('Delete Section…')
-    })
-  })
-
-  describe('a custom section', () => {
-    it('offers rename and delete of the section itself', () => {
-      renderMenu({ section: CUSTOM })
-      openMenu(CUSTOM)
-
-      const items = itemsOf('sidebar-section-menu-workspaces_custom-popover')
-      expect(items).toContain('Rename Section…')
-      expect(items).toContain('Delete Section…')
-    })
-
-    it('reports each section action', () => {
-      const onNewSection = vi.fn()
-      const onRenameSection = vi.fn()
-      const onDeleteSection = vi.fn()
-      renderMenu({
-        section: CUSTOM,
-        onNewSection,
-        onRenameSection,
-        onDeleteSection,
-      })
-      openMenu(CUSTOM)
-
-      fireEvent.click(screen.getByText('New Section…'))
-      fireEvent.click(screen.getByText('Rename Section…'))
-      fireEvent.click(screen.getByText('Delete Section…'))
-      expect(onNewSection).toHaveBeenCalledOnce()
-      expect(onRenameSection).toHaveBeenCalledOnce()
-      expect(onDeleteSection).toHaveBeenCalledOnce()
     })
   })
 

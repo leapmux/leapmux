@@ -432,7 +432,12 @@ export function createDraftTabStore() {
   const retries = new Map<string, Retry>()
   let selectionVersion = 0
   const tileSelectionVersions = new Map<string, number>()
+  // Real tabs and drafts both pass through recordSelection, including a
+  // second click on the current tab. Restoring saved pointers bypasses it.
+  const [stripReveal, setStripReveal] = createSignal<{ tileId: string }>()
+  const revealSelectedTab = (tileId: string) => setStripReveal({ tileId })
   const recordSelection = (tileId: string) => {
+    revealSelectedTab(tileId)
     tileSelectionVersions.set(tileId, ++selectionVersion)
   }
   const get = (id: string | undefined) => id
@@ -981,6 +986,7 @@ export function createDraftTabStore() {
     selectionVersion++
     retries.clear()
     tileSelectionVersions.clear()
+    setStripReveal(undefined)
     clearAttachmentsWithPrefix(DRAFT_ATTACHMENT_KEY_PREFIX)
     batch(() => {
       setLocalCloses([])
@@ -993,6 +999,11 @@ export function createDraftTabStore() {
     get,
     generation: () => state.generation,
     selectionRevision: () => selectionVersion,
+    stripReveal,
+    revealSelectedTab,
+    finishStripReveal: (request: { tileId: string }) => setStripReveal(current => current === request
+      ? undefined
+      : current),
     selected,
     openDraft,
     promote,

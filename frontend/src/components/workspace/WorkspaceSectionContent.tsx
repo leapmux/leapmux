@@ -4,15 +4,15 @@ import type { WorkspaceStartActions } from './workspaceStartActions'
 import type { PendingPlaceActions } from './WorkspaceTabTree'
 import type { PendingReason } from './workspaceTabTree.model'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { Tab, TabItemOps } from '~/stores/tab.types'
 
 import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
+import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import { createEffect, createMemo, For, Show, useContext } from 'solid-js'
+import { createEffect, createMemo, For, on, Show, useContext } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { Spinner } from '~/components/common/Spinner'
@@ -26,6 +26,7 @@ import { DiffStatsBadge, LabelWithDiffStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
 import { sidebarActions } from '../tree/sidebarActions.css'
 import { isWorkspaceExpanded, setWorkspacesExpanded, toggleWorkspaceExpanded } from './expandedWorkspaces'
+import { revealWorkspaceRow } from './revealWorkspaceRow'
 import { WorkspaceContextMenu } from './WorkspaceContextMenu'
 import * as styles from './workspaceList.css'
 import {
@@ -49,10 +50,8 @@ export interface WorkspaceSectionContentProps {
   /** The section's display name, for each row menu's info block. */
   sectionName: string
   activeWorkspaceId: string | null
-  sections: Section[]
   onSelect: (id: string) => void
   onRename: (workspace: Workspace) => void
-  onMoveTo: (workspaceId: string, targetSectionId: string) => void
   onArchive: (workspaceId: string) => void
   onUnarchive: (workspaceId: string) => void
   onDelete: (workspaceId: string) => void
@@ -64,7 +63,7 @@ export interface WorkspaceSectionContentProps {
   onRenameCancel: () => void
   isWorkspaceLoading: (id: string) => boolean
   getTabsForWorkspace: (workspaceId: string) => Tab[]
-  getActiveTabKeyForWorkspace: (workspaceId: string) => string | null
+  displayedTabKey: string | null
   /**
    * Tile ids in their top-left-first traversal order for the given
    * workspace. Drives the in-tree leaf ordering so it tracks the live
@@ -124,8 +123,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
   // ---------------------------------------------------------------------------
 
   // Which rows are expanded is APP state, not this instance's: one sidebar
-  // mounts this component once per workspace section, and a custom workspace
-  // section can sit on the other sidebar.
+  // can contain Workspaces while the other contains Archived.
   // `~/components/workspace/expandedWorkspaces` owns the signal and the
   // IndexedDB write for all of them -- a per-instance signal wrote the
   // whole set back with no merge and erased every other instance's rows.
@@ -153,25 +151,6 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
     if (activeId)
       setWorkspacesExpanded([activeId], true)
   })
-
-  // The active workspace used to be forked onto separate `tabs` /
-  // `activeTabKey` props "for backwards compatibility". Both were wired to the
-  // very same call at the very same argument as the per-workspace lookups
-  // (`view.forWorkspace(activeWorkspaceId)`), so the fork chose between two
-  // identical answers. Every workspace is live in the projection now; there is
-  // no active/inactive distinction left to make here.
-  function tabsFor(workspaceId: string): Tab[] {
-    return props.getTabsForWorkspace(workspaceId)
-  }
-
-  function activeTabKeyFor(workspaceId: string): string | null {
-    return props.getActiveTabKeyForWorkspace(workspaceId)
-  }
-
-  /** Per-workspace diff stats. */
-  function workspaceDiffStatsFor(workspaceId: string) {
-    return sumDiffStatsFromTabs(tabsFor(workspaceId), props.repoGitStore)
-  }
 
   const workspaceIds = () => props.workspaces.map(w => w.id)
 
@@ -263,10 +242,8 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
               const isRenaming = () => props.renamingWorkspaceId === id
               const isLoading = () => props.isWorkspaceLoading(id)
               const title = () => workspace().title || 'Untitled'
-              // workspaceDiffStatsFor sums diff stats across the
-              // workspace's tabs; memoize so we don't re-sum on every
-              // access.
-              const stats = createMemo(() => workspaceDiffStatsFor(id))
+              const tabs = () => props.getTabsForWorkspace(id)
+              const stats = createMemo(() => sumDiffStatsFromTabs(tabs(), props.repoGitStore))
 
               // Track whether the item was dragged so we can suppress the click
               // that fires on mouseup after a drag-and-drop operation.
@@ -280,8 +257,17 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
               const [rowEl, setRowEl] = createContextMenuAnchor()
               const expandable = () => hasChildren(id)
               const expanded = () => expandable() && isWorkspaceExpanded(id)
+              createEffect(on(() => props.tabItemOps?.sidebarFocusRequest, (request) => {
+                if (request?.workspaceId === id && !request.tabKey)
+                  revealWorkspaceRow(rowEl, request.focus, props.tabItemOps?.onSidebarRevealHandled)
+              }))
+              createEffect(on(expanded, (open) => {
+                const row = rowEl()
+                if (!open && row?.nextElementSibling?.contains(document.activeElement))
+                  row.querySelector<HTMLElement>('[aria-expanded]')?.focus()
+              }))
               const tabSummary = createMemo(() => {
-                const count = tabsFor(id).length
+                const count = tabs().length
                 if (count > 0)
                   return `(${count})`
                 if (!pins?.known(id))
@@ -303,7 +289,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                 }
                 else if (e.key === 'ArrowRight' && expandable()) {
                   if (expanded())
-                    rowEl()?.nextElementSibling?.querySelector<HTMLElement>('[tabindex],button')?.focus()
+                    rowEl()?.nextElementSibling?.querySelector<HTMLElement>('[tabindex="0"],button')?.focus()
                   else
                     setWorkspacesExpanded([id], true)
                 }
@@ -422,13 +408,16 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                               the sidebar, and the center of such a row lies under the three-dot trigger, which
                               stays pinned to the visible edge. */}
                           <span class={styles.itemTitle} data-testid="workspace-title">{title()}</span>
+                          <Show when={isActive()}>
+                            <Check class={styles.currentCheck} size={14} aria-hidden="true" data-testid="workspace-current" />
+                          </Show>
                           <DiffStatsBadge stats={stats()} />
                         </button>
                       </Tooltip>
                     </Show>
                     <RolledUpNotificationDot
                       folded={() => !isWorkspaceExpanded(id)}
-                      tabs={() => tabsFor(id)}
+                      tabs={tabs}
                     />
                     <Show when={pins?.pendingAddition(id)}>
                       <span class={styles.itemHint} role="status">Pin pending</span>
@@ -459,7 +448,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                     <Show when={tabSummary() || isLoading()}>
                       <div class={styles.trailingMeta}>
                         <Show when={tabSummary()}>
-                          {summary => <span class={styles.itemHint}>{summary()}</span>}
+                          {summary => <span class={styles.itemHint} data-tab-count={tabs().length || undefined}>{summary()}</span>}
                         </Show>
                         <Show when={isLoading()}>
                           <Spinner size="xs" />
@@ -474,9 +463,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                           workspaceTitle={title()}
                           sectionName={props.sectionName}
                           isArchived={props.isArchived(id)}
-                          sections={props.sections}
-                          currentSectionId={props.sectionId}
-                          getTabs={() => tabsFor(id)}
+                          getTabs={tabs}
                           repoGitStore={props.repoGitStore}
                           {...(props.workerInfoFn !== undefined
                             ? { workerInfoFn: props.workerInfoFn }
@@ -492,7 +479,6 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                             ? { startActions: props.startActions }
                             : {})}
                           onRename={() => props.onRename(workspace())}
-                          onMoveTo={targetSectionId => props.onMoveTo(id, targetSectionId)}
                           onArchive={() => props.onArchive(id)}
                           onUnarchive={() => props.onUnarchive(id)}
                           onDelete={() => props.onDelete(id)}
@@ -502,7 +488,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                   </div>
                   <div
                     onKeyDown={(e) => {
-                      if (e.key === 'ArrowLeft' && !e.defaultPrevented && !(e.target instanceof HTMLInputElement)) {
+                      if (e.key === 'ArrowLeft' && !e.defaultPrevented && e.target instanceof HTMLElement && e.target.matches('[data-disclosure], [data-place]')) {
                         e.preventDefault()
                         rowEl()?.querySelector<HTMLElement>('[data-testid="workspace-title"]')?.closest('button')?.focus()
                       }
@@ -514,9 +500,11 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                   >
                     <div class={shared.childrenInner}>
                       <WorkspaceTabTree
-                        tabs={tabsFor(id)}
+                        tabs={tabs()}
                         tileOrder={props.getTileOrderForWorkspace(id)}
-                        activeTabKey={activeTabKeyFor(id)}
+                        activeTabKey={isActive() && expanded()
+                          ? props.displayedTabKey
+                          : null}
                         onTabClick={(type, tabId) => {
                           // Select first, then switch. Both orders work now —
                           // every workspace's tabs are in the projection, so the

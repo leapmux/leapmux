@@ -2125,12 +2125,12 @@ export function viewersGroupRow(root: Page | Locator): Locator {
   return root.locator(`[data-testid="tab-tree-viewers-group"]${VISIBLE}`).first()
 }
 
-/** Locate the built-in `Needs attention` sidebar section header when visible. */
-export function needsAttentionSectionHeader(page: Page): Locator {
-  return sidebarSectionHeader(page, 'needs_attention')
+/** The Workspaces bell appears while any tab needs attention. */
+export function attentionToggle(page: Page): Locator {
+  return page.locator('[data-testid="needs-attention-toggle"]:visible').first()
 }
 
-/** Locate all visible rows inside the built-in `Needs attention` sidebar section. */
+/** Locate all visible rows in the Workspaces attention queue. */
 export function needsAttentionRows(page: Page): Locator {
   return page.locator(`[data-testid="needs-attention-row"]${VISIBLE}`)
 }

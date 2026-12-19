@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { compactAction, compactActionLabelled, compactActionSize, compactTextSize } from '~/styles/tokens'
+import { compactAction, compactActionLabelled, compactActionSize, compactTextSize, iconButtonHover } from '~/styles/tokens'
 
 export const root = style({
   display: 'flex',
@@ -101,15 +101,13 @@ export const actions = style({
  * row wider than a phone. Each button gives its name to the tooltip and to the
  * accessibility tree instead.
  *
- * This sets the geometry only. Oat declares its button rules inside
- * `@layer base`, and an unlayered class outranks every layered rule whatever
- * the specificity, so the `outline` class still supplies the border and the
- * colours.
+ * Oat's outline class supplies the border and the resting colors.
  */
 export const iconAction = style({
   ...compactAction,
   width: compactActionSize,
   padding: 0,
+  selectors: { '&:hover:not(:disabled)': iconButtonHover },
 })
 
 /**

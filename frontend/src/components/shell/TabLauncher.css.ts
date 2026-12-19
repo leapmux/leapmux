@@ -995,10 +995,6 @@ export const restoreChipDismiss = style([
     'flexShrink': 0,
     'color': 'var(--muted-foreground)',
     'borderRadius': 0,
-    ':hover': {
-      color: 'var(--foreground)',
-      backgroundColor: 'var(--muted)',
-    },
     ':focus-visible': {
       outline: '2px solid var(--ring)',
       outlineOffset: '-2px',

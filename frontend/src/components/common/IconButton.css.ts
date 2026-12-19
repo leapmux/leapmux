@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { iconSize } from '~/styles/tokens'
+import { iconButtonHover, iconSize } from '~/styles/tokens'
 
 export const base = style({
   // Reset button defaults explicitly (avoid `all: unset` which breaks
@@ -24,10 +24,7 @@ export const base = style({
   'cursor': 'pointer',
   'flexShrink': 0,
   'lineHeight': 0,
-  ':hover': {
-    color: 'var(--foreground)',
-    backgroundColor: 'var(--card)',
-  },
+  ':hover': iconButtonHover,
   // Opt out of the global `button:focus-visible` inset box-shadow — small
   // icon buttons don't have room for a double ring, and their transparent
   // background already provides enough contrast against the teal outline.

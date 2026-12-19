@@ -151,8 +151,6 @@ function makeDialogs(): AppShellDialogStates {
     confirmArchiveWs: createDialogState(),
     confirmEmptyArchive: createDialogState(),
     confirmLink: createDialogState(),
-    sectionName: createDialogState(),
-    confirmDeleteSection: createDialogState(),
     lastTabConfirm: createUpdatableDialogState(),
     busyTabConfirm: createDialogState(),
     keyPinConfirm: createDialogState(),

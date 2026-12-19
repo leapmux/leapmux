@@ -1,7 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { declareAppLayers } from '~/styles/layers'
-import { breakpoints, composerContainer } from '~/styles/tokens'
+import { breakpoints, composerContainer, iconButtonHover } from '~/styles/tokens'
 
 const layers = declareAppLayers()
 
@@ -106,7 +106,7 @@ export const chipBase = style([
     borderRadius: 'var(--radius-small)',
     color: 'var(--muted-foreground)',
     selectors: {
-      '&:hover': { color: 'var(--foreground)', backgroundColor: 'var(--card)' },
+      '&:hover': iconButtonHover,
     },
   },
 ])

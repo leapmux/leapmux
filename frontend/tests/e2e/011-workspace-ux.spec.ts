@@ -84,7 +84,7 @@ test.describe('workspace navigation', () => {
       expect(createRequests).toEqual([])
 
       await page.keyboard.press(`${PLATFORM_MOD}+Alt+n`)
-      await expect(modal).toContainText('In progress')
+      await expect(modal.getByLabel('Title')).toBeFocused()
       await fillWorkspaceTitle(page, title)
       await modal.getByRole('button', { name: 'Create', exact: true }).click()
       await expect(page.getByTestId('tab')).toHaveCount(0)

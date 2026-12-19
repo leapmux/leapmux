@@ -77,12 +77,10 @@ function renderContent(options: RenderOptions = {}) {
     <WorkspaceSectionContent
       workspaces={workspaces}
       sectionId="section-1"
-      sectionName="In progress"
+      sectionName="Workspaces"
       activeWorkspaceId={activeWorkspaceId()}
-      sections={[]}
       onSelect={options.onSelect ?? noop}
       onRename={noop}
-      onMoveTo={noop}
       onArchive={noop}
       onUnarchive={noop}
       onDelete={noop}
@@ -94,7 +92,7 @@ function renderContent(options: RenderOptions = {}) {
       onRenameCancel={noop}
       isWorkspaceLoading={options.isWorkspaceLoading ?? (() => false)}
       getTabsForWorkspace={getTabsForWorkspace}
-      getActiveTabKeyForWorkspace={() => null}
+      displayedTabKey={null}
       getTileOrderForWorkspace={() => []}
       onTabClick={noop}
       isLocalWorkerFn={() => false}

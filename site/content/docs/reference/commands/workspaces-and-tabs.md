@@ -125,7 +125,7 @@ leapmux workspace unarchive <workspace> [flags]
 
 | Flag | Description |
 |---|---|
-| `--section string` | destination active section (default: "In progress") |
+| `--section string` | destination active section (default: "Workspaces") |
 
 _Common: `<workspace>` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -315,7 +315,7 @@ leapmux section move "Client Work" --sidebar right --last
 
 ### `leapmux section delete`
 
-Delete a custom section (moves its workspaces to In progress).
+Delete a custom section (moves its workspaces to Workspaces).
 
 _Aliases: `rm` · Mutates state._
 
