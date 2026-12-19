@@ -1,10 +1,11 @@
 import type { McpProbeServer } from './mcpProbeServer'
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { agentSearchPathEnv, findBinary } from './binaryOnPath'
 import { writePrivateJSON } from './privateConfigFile'
 import { quotePosixShellArgument } from './shellArguments'
+import { writeExecutable } from './writeExecutable'
 
 /** Pi addresses a model through a named provider in its own `models.json`. */
 const PI_PROVIDER_ID = 'zai'
@@ -103,7 +104,7 @@ function writePiWrapper(shimsDirectory: string): void {
   if (realpathSync(dirname(installed)) === realpathSync(shimsDirectory))
     throw new Error(`The pi on PATH (${installed}) is the private wrapper itself. Remove ${shimsDirectory} from the PATH of the test run.`)
   const pi = quotePosixShellArgument(installed)
-  writeFileSync(join(shimsDirectory, 'pi'), `#!/bin/sh\ncase "\${1-}" in\n  ''|-*) exec ${pi} --no-context-files "$@" ;;\nesac\nexec ${pi} "$@"\n`, { mode: 0o755 })
+  writeExecutable(join(shimsDirectory, 'pi'), `#!/bin/sh\ncase "\${1-}" in\n  ''|-*) exec ${pi} --no-context-files "$@" ;;\nesac\nexec ${pi} "$@"\n`)
 }
 
 function piModels(options: PiEnvironmentOptions): Record<string, unknown> {
