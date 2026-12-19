@@ -66,10 +66,6 @@
 }
 
 .lm-cli-cast-mount .ap-wrapper .ap-player {
-  /* The canvas renderer accepts only hex colors. The site tokens already
-     convert the default theme's rgb() values to hex. */
-  --term-color-foreground: var(--lm-theme-foreground);
-  --term-color-background: var(--lm-theme-background);
   border-radius: 0;
 }
 

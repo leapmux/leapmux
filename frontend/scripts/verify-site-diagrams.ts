@@ -1182,6 +1182,10 @@ async function verifyCliReplay(browser: Browser, baseUrl: string): Promise<void>
     assert(pausedText, 'The paused CLI replay has no text.')
     for (const theme of THEMES) {
       await applyThemeClass(page, theme)
+      // The player parses these values as hex even when CSS accepts other formats.
+      for (const channel of ['foreground', 'background']) {
+        await expect(terminal).toHaveCSS(`--term-color-${channel}`, /^#(?:[\da-f]{3}){1,2}$/iu)
+      }
       const background = await frame.evaluate(el => getComputedStyle(el).backgroundColor)
       // The player paints the background on a canvas and renders text in HTML.
       // A CSS check alone misses a black canvas underneath dark command text.

@@ -152,13 +152,18 @@
     {{- errorf "head-end.html: missing data/theme_default.json terminal theme contract" -}}
   {{- end -}}
   {{- $ansiKeys := slice "black" "red" "green" "yellow" "blue" "magenta" "cyan" "white" "brightBlack" "brightRed" "brightGreen" "brightYellow" "brightBlue" "brightMagenta" "brightCyan" "brightWhite" -}}
-  {{- $lightRules := slice -}}
+  {{- /* The canvas accepts only hex colors. The site tokens convert rgb() to hex
+        and follow the active theme. Only the ANSI palette needs dark overrides. */ -}}
+  {{- $baseRules := slice
+    "--term-color-foreground:var(--lm-theme-foreground);"
+    "--term-color-background:var(--lm-theme-background);"
+  -}}
   {{- $darkRules := slice -}}
   {{- range $idx, $key := $ansiKeys -}}
-    {{- $lightRules = $lightRules | append (printf "--term-color-%d:%s;" $idx (index $theme.terminal.light $key)) -}}
+    {{- $baseRules = $baseRules | append (printf "--term-color-%d:%s;" $idx (index $theme.terminal.light $key)) -}}
     {{- $darkRules = $darkRules | append (printf "--term-color-%d:%s;" $idx (index $theme.terminal.dark $key)) -}}
   {{- end -}}
-<style>.lm-cli-cast-mount .ap-player.asciinema-player-theme-leapmux{ {{- delimit $lightRules "" | safeCSS -}} }.dark .lm-cli-cast-mount .ap-player.asciinema-player-theme-leapmux{ {{- delimit $darkRules "" | safeCSS -}} }</style>
+<style>.lm-cli-cast-mount .ap-player.asciinema-player-theme-leapmux{ {{- delimit $baseRules "" | safeCSS -}} }.dark .lm-cli-cast-mount .ap-player.asciinema-player-theme-leapmux{ {{- delimit $darkRules "" | safeCSS -}} }</style>
 {{- end -}}
 
 <style>
