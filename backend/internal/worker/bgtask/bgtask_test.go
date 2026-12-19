@@ -437,19 +437,6 @@ func TestUpsertCleanEmptiedTitleKeepsTheStoredOne(t *testing.T) {
 	assert.False(t, merged.TitleIsCommand, "the stored pair is restored whole")
 }
 
-// The flag states how the provider reports a row, which no later update of the
-// same row changes, so an update that leaves it unset keeps it. An upsert
-// carries it into the item that the registry stores.
-func TestEndReportedOnlyWithNextPromptSurvivesAnUpdateThatLeavesItUnset(t *testing.T) {
-	t.Parallel()
-	marked := Upsert{RowKey: "teammate", Title: "Teammate", Status: StatusRunning, EndReportedOnlyWithNextPrompt: true}.ToItem()
-	require.True(t, marked.EndReportedOnlyWithNextPrompt)
-	merged := Upsert{RowKey: "teammate", Title: "Teammate, renamed", Status: StatusRunning}.ToItem().PreservingBlanksFrom(marked)
-	assert.True(t, merged.EndReportedOnlyWithNextPrompt)
-	ordinary := Upsert{RowKey: "shell", Status: StatusRunning}.ToItem().PreservingBlanksFrom(Item{RowKey: "shell"})
-	assert.False(t, ordinary.EndReportedOnlyWithNextPrompt, "a row is ordinary unless its provider marks it")
-}
-
 // A blank group LABEL is a blank like every other descriptive field: a partial
 // upsert that omits it must not erase the heading it already set.
 //
@@ -522,8 +509,8 @@ func TestPreservingBlanksReviveCount(t *testing.T) {
 	})
 }
 
-// CleanTitle touches the title pair and nothing else.
-func TestUpsertCleanLeavesEveryOtherFieldAlone(t *testing.T) {
+func TestUpsertCleanPreservesCleanFields(t *testing.T) {
+	t.Parallel()
 	u := Upsert{
 		RowKey:        "task-1",
 		Kind:          KindShell,
@@ -539,8 +526,7 @@ func TestUpsertCleanLeavesEveryOtherFieldAlone(t *testing.T) {
 	assert.Equal(t, u, u.Clean())
 }
 
-// TestCleanTitleRunes covers the helper directly. Two provider call sites read
-// it, and both used to cut BEFORE the clean.
+// Providers must clean the title before they truncate it.
 func TestCleanTitleRunes(t *testing.T) {
 	t.Run("cleans before it cuts", func(t *testing.T) {
 		// The whole point. A cut-first rule kept 80 invisible runes, the clean

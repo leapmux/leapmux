@@ -245,8 +245,6 @@ func (h *OutputHandler) bgItemFromRow(ownerID string, r db.AgentBackgroundTask) 
 		CreatedAt:      r.CreatedAt.Time,
 		UpdatedAt:      r.UpdatedAt.Time,
 		EndedAt:        endedAt,
-
-		EndReportedOnlyWithNextPrompt: ptrconv.Int64ToBool(r.EndReportedOnlyWithNextPrompt),
 	}
 }
 
@@ -441,8 +439,9 @@ func (h *OutputHandler) broadcastBackgroundTasks(rootAgentID string, rows []bgta
 // through here so a warm cache returns without a DB read. For a CHILD agent this
 // returns empty (children own no registry).
 //
-// The list is capped at bgtask.MaxTasks per kind and is NOT exhaustive: a row
-// that carries a child transcript stays in the table after it leaves this list
+// Each kind keeps all active rows and fills any remaining space up to
+// bgtask.MaxTasks with the newest finished rows. A finished row that links
+// to a child transcript stays in the table after it leaves this list
 // (see registryOps.retention), so it is invisible in the sidebar and still
 // resolvable by key. A caller that needs the linkage must query the table --
 // LookupBackgroundTask and GetAgentBackgroundTaskByChildAgentID both do.
@@ -1670,12 +1669,10 @@ func (s *agentOutputSink) lookupBackgroundTask(rowKey string) (bgtask.Item, bool
 	// and the write order elsewhere is DB-then-cache, so an insert that lands in
 	// the gap is visible to this read rather than lost by it.
 	cache.Mu.Unlock()
-	// The cache holds only what the sidebar shows -- the newest MaxTasks rows of
-	// each kind -- and a row that carries a child transcript outlives that cap in
-	// the table. So a cache miss is not an answer yet: past MaxTasks finished
-	// subagents, EVERY revive of an older one would read "no such row", open a
-	// second transcript, and leave the real one unreachable. Fall through to the
-	// PRIMARY KEY, which is one indexed point lookup.
+	// The cache holds only the rows that the sidebar shows. Look up an
+	// evicted row by primary key so a revived subagent can reuse its stored
+	// transcript. Otherwise a revive would open a second transcript and
+	// leave the original unreachable.
 	//
 	// This READS the retained row without re-admitting it to the display list,
 	// unlike the appliers: a lookup answers a question, and a question is not the
@@ -1962,8 +1959,7 @@ func writeBackgroundTaskItemLocked(ctx context.Context, reg bgTaskView, meta *bg
 		Kind: leapmuxv1.BackgroundTaskKind(merged.Kind), Role: leapmuxv1.BackgroundTaskRole(merged.Role), ChildAgentID: merged.ChildAgentID, ParentAgentID: merged.ParentAgentID,
 		GroupKey: merged.GroupKey, GroupLabel: merged.GroupLabel, Title: merged.Title,
 		TitleIsCommand: ptrconv.BoolToInt64(merged.TitleIsCommand), Description: merged.Description,
-		Status: leapmuxv1.BackgroundTaskStatus(merged.Status), EndReportedOnlyWithNextPrompt: ptrconv.BoolToInt64(merged.EndReportedOnlyWithNextPrompt),
-		CreatedAt: sqltime.NewSQLiteTime(merged.CreatedAt),
+		Status: leapmuxv1.BackgroundTaskStatus(merged.Status), CreatedAt: sqltime.NewSQLiteTime(merged.CreatedAt),
 		UpdatedAt: sqltime.NewSQLiteTime(merged.UpdatedAt), EndedAt: endedAt,
 	})
 	if err != nil {

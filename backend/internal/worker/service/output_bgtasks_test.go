@@ -105,40 +105,6 @@ func setupBgTaskTestWithService(t *testing.T) (*Service, agent.ProviderServices,
 	return svc, sink, "agent-1", listRows
 }
 
-// A row whose end arrives only with the next user prompt keeps that mark in
-// storage, also through an update that leaves it unset, and the input queue
-// holds no input behind it. An ordinary working row beside it still holds.
-func TestBackgroundTaskEndReportedOnlyWithNextPromptReachesStorageAndTheQueue(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	svc, sink, ownerID, listRows := setupBgTaskTestWithService(t)
-	require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{
-		RowKey: "teammate", Kind: bgtask.KindShell, Title: "Teammate", Status: bgtask.StatusRunning,
-		EndReportedOnlyWithNextPrompt: true,
-	}))
-	require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{
-		RowKey: "teammate", Kind: bgtask.KindShell, Title: "Teammate, renamed", Status: bgtask.StatusRunning,
-	}))
-	rows := listRows()
-	require.Len(t, rows, 1)
-	assert.Equal(t, int64(1), rows[0].EndReportedOnlyWithNextPrompt)
-	items, err := svc.Output.LoadBackgroundTasks(ctx, ownerID)
-	require.NoError(t, err)
-	require.Len(t, items, 1)
-	assert.True(t, items[0].EndReportedOnlyWithNextPrompt)
-
-	snapshot, err := svc.InputQueue.Snapshot(ctx, ownerID)
-	require.NoError(t, err)
-	assert.False(t, snapshot.ActiveBackgroundWork, "the next prompt brings the end of the row, so the row must not hold it")
-
-	require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{
-		RowKey: "shell", Kind: bgtask.KindShell, Title: "Ordinary shell", Status: bgtask.StatusRunning,
-	}))
-	snapshot, err = svc.InputQueue.Snapshot(ctx, ownerID)
-	require.NoError(t, err)
-	assert.True(t, snapshot.ActiveBackgroundWork)
-}
-
 // displayedRowKeys returns the row keys of the capped display list -- what the
 // sidebar shows and what a client receives -- in cache order.
 func displayedRowKeys(t *testing.T, svc *Service, ownerID string) []string {
@@ -523,7 +489,7 @@ func TestBgTask_FinishedWithoutOutcomeClearsActivityAndCanBeEvicted(t *testing.T
 	assert.NotContains(t, keys, "unknown-outcome")
 }
 
-func TestBgTask_CapNoFinishedRowEvictsOldestActive(t *testing.T) {
+func TestBgTask_CapKeepsActiveRowsUntilTheyFinish(t *testing.T) {
 	t.Parallel()
 
 	svc, sink, ownerID, listRows := setupBgTaskTestWithService(t)
@@ -605,10 +571,10 @@ func TestBgTask_CapAllActiveLinkedHoldsTheDisplayCap(t *testing.T) {
 	}
 }
 
-// TestBgTask_CapAllActiveEvictsTheOldestWhateverItCarries verifies that when
+// TestBgTask_CapKeepsBothLinkedAndUnlinkedActiveRows verifies that when
 // every row in the pool is active, neither linked nor unlinked active rows are
 // evicted.
-func TestBgTask_CapAllActiveEvictsTheOldestWhateverItCarries(t *testing.T) {
+func TestBgTask_CapKeepsBothLinkedAndUnlinkedActiveRows(t *testing.T) {
 	t.Parallel()
 
 	svc, sink, ownerID, listRows := setupBgTaskTestWithService(t)
@@ -891,27 +857,22 @@ func TestBgTask_RenameOnColdCacheRekeysDBRow(t *testing.T) {
 	assert.NotEqual(t, "spawn-key", rows[0].RowKey, "old key replaced")
 }
 
-// TestBgTask_RenameSanitizesOldKey verifies the rename sanitizes oldKey the same
-// way UpsertBackgroundTask sanitizes the row key it opens. A spawn row opened
-// under a control-char-carrying toolCallId (one that embeds a newline)
-// is stored SANITIZED; the raw toolCallId a provider passes as RenameFrom must
-// be sanitized too, or the WHERE row_key = oldKey clause never matches and the
-// rename silently no-ops, leaking the spawn row Running.
-func TestBgTask_RenameSanitizesOldKey(t *testing.T) {
+func TestBgTask_RenamePreservesNewlineInLookupKey(t *testing.T) {
 	t.Parallel()
 
 	sink, _, listRows := setupBgTaskTest(t)
-	// Open the spawn row under a key containing a control char. Upsert sanitizes
-	// it, so the DB row is keyed by the sanitized form.
 	require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{
 		RowKey: "call-abc\nfc-def", Kind: bgtask.KindSubagent, Title: "x", Status: bgtask.StatusRunning,
 	}))
 
-	// A provider passes the RAW (unsanitized) toolCallId as RenameFrom.
+	rows := listRows()
+	require.Len(t, rows, 1)
+	assert.Equal(t, "call-abc\nfc-def", rows[0].RowKey)
+
 	require.NoError(t, sink.RenameBackgroundTask("call-abc\nfc-def", "sess-stable"))
 
-	rows := listRows()
-	require.Len(t, rows, 1, "the spawn row was re-keyed, not duplicated or leaked")
+	rows = listRows()
+	require.Len(t, rows, 1)
 	assert.Equal(t, "sess-stable", rows[0].RowKey)
 }
 

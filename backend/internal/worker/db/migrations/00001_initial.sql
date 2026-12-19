@@ -1000,13 +1000,6 @@ CREATE TABLE agent_background_tasks (
     -- title_is_command field on the BackgroundTaskItem proto.
     title_is_command INTEGER NOT NULL DEFAULT 0,
     description     TEXT NOT NULL DEFAULT '',
-    -- 1 when the provider reports no change of this row while the agent is
-    -- idle, so the end of the row arrives only with the next user prompt. A
-    -- working row with this flag does not hold queued input, because that
-    -- prompt is what brings its end. See bgtask.Item.
-    end_reported_only_with_next_prompt INTEGER NOT NULL DEFAULT 0
-        CHECK (typeof(end_reported_only_with_next_prompt) = 'integer')
-        CHECK (end_reported_only_with_next_prompt IN (0, 1)),
     -- A BackgroundTaskStatus ordinal. UNSPECIFIED (0) is outside the CHECK, so
     -- an upsert that forgot to set the status fails the write rather than
     -- storing a row no reader can classify.
@@ -1035,10 +1028,9 @@ CREATE UNIQUE INDEX idx_agent_background_tasks_canonical_child ON agent_backgrou
     WHERE child_agent_id <> '' AND role IN (2, 3);
 -- Covering indexes for active background-work queries: root lookup by owner_agent_id
 -- and recursive descendant traversal by parent_agent_id. Non-partial so queries that
--- bind proto enum ordinals as SQL parameters seek them directly. Each carries the
--- end_reported_only_with_next_prompt flag, which those queries also read.
-CREATE INDEX idx_agent_background_tasks_owner_status ON agent_background_tasks(owner_agent_id, status, end_reported_only_with_next_prompt);
-CREATE INDEX idx_agent_background_tasks_parent_child_status ON agent_background_tasks(parent_agent_id, child_agent_id, status, end_reported_only_with_next_prompt);
+-- bind proto enum ordinals as SQL parameters seek them directly.
+CREATE INDEX idx_agent_background_tasks_owner_status ON agent_background_tasks(owner_agent_id, status);
+CREATE INDEX idx_agent_background_tasks_parent_child_status ON agent_background_tasks(parent_agent_id, child_agent_id, status);
 
 -- Every OPEN tab and the directory its git questions are answered from, as one
 -- relation.

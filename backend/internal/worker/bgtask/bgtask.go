@@ -3,7 +3,7 @@
 // worker ProviderServices via neutral Upsert/Close primitives (see ProviderServices);
 // this package owns the in-memory model, the proto / DB-column conversions,
 // and the neutral normalization rules that every provider's write meets
-// (ValidateRowKey, Upsert.CleanTitle, Item.PreservingBlanksFrom). Each rule
+// (ValidateRowKey, Upsert.Clean, Item.PreservingBlanksFrom). Each rule
 // lives here so the registry applier and the provider tests' recording sink
 // share one copy and cannot drift.
 // There is no reducer here -- unlike agent_todos, the provider
@@ -25,11 +25,10 @@ import (
 	"github.com/leapmux/leapmux/util/validate"
 )
 
-// MaxTasks caps the display rows for each background-task kind.
-// Eviction selects the oldest finished row first. A full pool with no finished row evicts its oldest active display row.
-// A row linked to a child transcript remains in storage after display eviction.
-// Pending and running unlinked rows stay in storage after display eviction.
-// Other unlinked rows leave storage also.
+// MaxTasks sets the display limit for each background task kind.
+// The registry evicts the oldest finished rows first. Active rows stay
+// visible even when they exceed the limit. An evicted row stays in storage
+// if it links to a child transcript.
 // Separate pools keep a burst of shell tasks from evicting subagent display rows.
 const MaxTasks = 64
 
@@ -40,8 +39,7 @@ const MaxTasks = 64
 // 64 bytes. The cap exists because the PROVIDER chooses the length and
 // nothing else on the path does: the key is a primary key column, it is held
 // in memory for the life of the agent, and every registry snapshot broadcast
-// carries it again. MaxTasks caps how MANY rows exist and says nothing about
-// how large one is.
+// carries it again. MaxTasks does not limit the size of a row.
 const RowKeyByteLimit = 256
 
 // LabelByteLimit caps every provider-chosen LABEL field on a registry row.
@@ -50,8 +48,7 @@ const RowKeyByteLimit = 256
 // `Description` and `GroupLabel`: the PROVIDER chooses the length and nothing
 // else on the path does. They are model-written text, they are held in memory
 // for the life of the agent, and every registry snapshot broadcast carries them
-// again. MaxTasks caps how MANY rows exist and says nothing about how large one
-// is, and the sqlite column has no limit of its own.
+// again. Neither MaxTasks nor the SQLite column limits the label size.
 //
 // 512 rather than NameByteLimit's 128: `Description` carries a file path, which
 // a 128-byte cut would mangle. It matches notificationBodyByteLimit, which
@@ -163,9 +160,8 @@ func ValidateRowKey(s string) error {
 // why neither may be cut; the refusal was then built for one of the two.
 //
 // What a caller DOES with the refusal differs, and that difference is the whole
-// point. A refused row key fails the write, because a row with no identity
-// cannot exist. A refused group key clears the grouping in `Upsert.Clean` and
-// the row stands ungrouped.
+// point. NormalizeRowKey derives an identity for an unusable row key.
+// Upsert.Clean clears the grouping for an unusable group key.
 func ValidateGroupKey(s string) error {
 	return validateIdentity("registry group key", s)
 }
@@ -356,17 +352,10 @@ type Item struct {
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 	EndedAt        time.Time // zero == active
-
-	// EndReportedOnlyWithNextPrompt marks a row whose provider reports no
-	// change of it while the agent is idle: the end of the row arrives only
-	// with the next user prompt. The input queue does not hold queued input
-	// behind such a working row, because that input is what brings its end.
-	EndReportedOnlyWithNextPrompt bool
 }
 
 // PreservingBlanksFrom returns a copy of i with each descriptive field that the
-// caller left blank (empty string, unset EndReportedOnlyWithNextPrompt, KindUnspecified, or
-// RoleUnspecified) filled from existing.
+// caller left blank (empty string, KindUnspecified, or RoleUnspecified) filled from existing.
 // A new unlinked row defaults to TaskOutcome. Introducing a child link requires
 // an explicit role; metadata for an already linked row preserves its role.
 // GroupKey and GroupLabel are preserved together as a pair: a blank incoming
@@ -421,11 +410,6 @@ func (i Item) PreservingBlanksFrom(existing Item) Item {
 	if i.Description == "" {
 		i.Description = existing.Description
 	}
-	// The flag states how the provider reports this row, which no later
-	// update of the same row changes. An update that leaves it unset keeps it.
-	if !i.EndReportedOnlyWithNextPrompt {
-		i.EndReportedOnlyWithNextPrompt = existing.EndReportedOnlyWithNextPrompt
-	}
 	if i.ActiveForm == "" {
 		i.ActiveForm = existing.ActiveForm
 	}
@@ -455,12 +439,9 @@ type Upsert struct {
 	Description    string
 	ActiveForm     string
 	Status         Status
-
-	// See Item.EndReportedOnlyWithNextPrompt.
-	EndReportedOnlyWithNextPrompt bool
 }
 
-// CleanTitle returns a copy of u whose Title meets the rule that every title
+// Clean returns a copy of u whose Title meets the rule that every title
 // column in the worker shares: validate.CleanName, whose doc holds the steps.
 // The registry applier calls it, and so does the recording sink the provider
 // tests assert against, so the two cannot disagree about what a provider's
@@ -555,8 +536,6 @@ func (u Upsert) ToItem() Item {
 		Description:    u.Description,
 		ActiveForm:     u.ActiveForm,
 		Status:         u.Status,
-
-		EndReportedOnlyWithNextPrompt: u.EndReportedOnlyWithNextPrompt,
 	}
 }
 
