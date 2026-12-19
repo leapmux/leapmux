@@ -37,8 +37,7 @@ export type ACPTerminalExit
  *
  * It stays a RECORD rather than a closed interface because it is open by design, the
  * same way the Go `acpToolSupplement` is: a provider adds its own key beside the
- * shared ones -- Cursor stores an extension frame under `cursorExtension`, and both
- * Cursor and Reasonix store a native record under `rawOutput`. The payload readers
+ * shared ones. The payload readers
  * below are what keep the reads from being bare `pickObject(x, 'terminals')` guesses.
  */
 export type ACPToolSupplement = Record<string, unknown>

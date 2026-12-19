@@ -6,6 +6,7 @@ import { attachFile, sendWithAttachment, writeAttachmentFixture } from '../helpe
 import { finishCleanup, withCleanup } from '../helpers/cleanup'
 import { exerciseSteerAfterTool } from '../helpers/nativeToolSteering'
 import { queuedInputRow, steerButton, steerQueuedInput } from '../helpers/steer'
+import { expectToastRecorded } from '../helpers/toast'
 import { assistantBubbles, chooseSettingsOption, interruptButton, sendMessage, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
 
 test.describe('agent input queue', () => {
@@ -65,6 +66,8 @@ test.describe('agent input queue', () => {
       const queued = queuedInputRow(page, 'Read the attached PDF')
       await expect(queued).toBeVisible()
       await steerButton(queued).click()
+      // The refusal states the provider's reason.
+      await expectToastRecorded(page, 'a steered turn of Claude Code keeps text and images only, so "steered.pdf" goes in the next turn')
       expect((await modelScript.status()).requests.some(request => request.stepIndex === start + 1)).toBe(false)
     }
     finally {

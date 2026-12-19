@@ -12,3 +12,26 @@ export function readSuiteServerLog(path: string, from: number): string {
   const bytes = readFileSync(path)
   return bytes.subarray(Math.min(from, bytes.byteLength)).toString('utf8')
 }
+
+/** One JSON record of the server log, such as `{"level":"WARN","msg":"...","agent_id":"..."}`. */
+export type SuiteServerLogRecord = Record<string, unknown>
+
+/**
+ * Parse every JSON line of a log segment, which the hub and the worker of the suite server write. A line that is not
+ * a JSON object is skipped.
+ */
+export function suiteServerLogRecords(segment: string): SuiteServerLogRecord[] {
+  return segment.split('\n').flatMap((line) => {
+    if (!line.startsWith('{'))
+      return []
+    try {
+      const record: unknown = JSON.parse(line)
+      return typeof record === 'object' && record !== null && !Array.isArray(record)
+        ? [record as SuiteServerLogRecord]
+        : []
+    }
+    catch {
+      return []
+    }
+  })
+}

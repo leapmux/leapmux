@@ -49,8 +49,8 @@ func TestWrapControlCLIStepDiscardsWhatItsForkPrints(t *testing.T) {
 				t.Skipf("%s turns job control off without a terminal, so it puts no child into a group of its own", shell)
 			}
 
-			script := fmt.Sprintf("__lm_test_step=0\nwhile [ \"$__lm_test_step\" -lt %d ]; do\n%s__lm_test_step=$((__lm_test_step + 1))\ndone\n",
-				stepsPerShell, posixReprependControlCLI(posixBuiltinPrefix(name), cliVar))
+			script := posixProtocolSetup(name, runtime.GOOS) + fmt.Sprintf("__lm_test_step=0\nwhile [ \"$__lm_test_step\" -lt %d ]; do\n%s__lm_test_step=$((__lm_test_step + 1))\ndone\n",
+				stepsPerShell, posixReprependControlCLI(name, cliVar))
 			_, baseline, err := runLoginShell(ctx, shell, script, home, env)
 			require.NoError(t, err)
 

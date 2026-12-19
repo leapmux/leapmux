@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/coder/quartz"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -498,20 +501,56 @@ func TestCodex_ThreadClosedUnknownTurnStatusAndThreadStatusChanged(t *testing.T)
 		assert.Equal(t, bgtask.StatusEndedWithUnknownOutcome, row.Status)
 	})
 
-	t.Run("idle closes running child even when turnID is still set after missed turn/completed", func(t *testing.T) {
+	// startRunningChild opens a child whose turn runs, and returns the agent with its clock.
+	startRunningChild := func(t *testing.T, sink *agenttest.Sink) (*Agent, *quartz.Mock) {
+		t.Helper()
+		clock := testutil.NewQuartzMock(t)
+		a := newCodexAgentWithSink(agent.NewProviderServices(sink))
+		a.JSONRPCProcess = providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "test-agent", Clock: clock})}
+		for _, frame := range []string{
+			`{"method":"item/started","params":{"threadId":"main-thread","turnId":"t1","item":{"type":"subAgentActivity","id":"s-1","agentThreadId":"child","agentPath":"/root/child","kind":"started"}}}`,
+			`{"method":"thread/status/changed","params":{"threadId":"child","status":{"type":"active"}}}`,
+			`{"method":"turn/started","params":{"threadId":"child","turn":{"id":"turn-child"}}}`,
+			`{"method":"thread/status/changed","params":{"threadId":"child","status":{"type":"idle"}}}`,
+		} {
+			handleCodexOutput(a, providerkit.ParseLine([]byte(frame)))
+		}
+		return a, clock
+	}
+
+	t.Run("idle closes a running child when turn/completed never comes", func(t *testing.T) {
 		t.Parallel()
 		sink := &agenttest.Sink{}
-		a := newCodexAgentWithSink(agent.NewProviderServices(sink))
-
-		handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"item/started","params":{"threadId":"main-thread","turnId":"t1","item":{"type":"subAgentActivity","id":"s-missed","agentThreadId":"child-missed","agentPath":"/root/missed","kind":"started"}}}`)))
-		handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"turn/started","params":{"threadId":"child-missed","turn":{"id":"ct-missed"}}}`)))
-		handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"thread/status/changed","params":{"threadId":"child-missed","status":{"type":"active"}}}`)))
-		handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"thread/status/changed","params":{"threadId":"child-missed","status":{"type":"idle"}}}`)))
-
-		row, ok := sink.BackgroundTask("child-missed")
+		_, clock := startRunningChild(t, sink)
+		row, ok := sink.BackgroundTask("child")
 		require.True(t, ok)
+		assert.Equal(t, bgtask.StatusRunning, row.Status, "the outcome of the turn can still come")
+
+		clock.Advance(codexChildTurnEndGrace).MustWait(testutil.DeadlineContext(t))
+		row, _ = sink.BackgroundTask("child")
 		assert.Equal(t, bgtask.StatusEndedWithUnknownOutcome, row.Status)
 	})
+
+	// Codex 0.177 sends the idle status right before turn/completed.
+	for status, want := range map[string]bgtask.Status{
+		"interrupted": bgtask.StatusPaused,
+		"completed":   bgtask.StatusSucceeded,
+		"failed":      bgtask.StatusFailed,
+	} {
+		t.Run("turn/completed after idle states the outcome: "+status, func(t *testing.T) {
+			t.Parallel()
+			sink := &agenttest.Sink{}
+			a, clock := startRunningChild(t, sink)
+			handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"turn-child","status":"`+status+`"}}}`)))
+			row, ok := sink.BackgroundTask("child")
+			require.True(t, ok)
+			assert.Equal(t, want, row.Status)
+
+			clock.Advance(codexChildTurnEndGrace).MustWait(testutil.DeadlineContext(t))
+			row, _ = sink.BackgroundTask("child")
+			assert.Equal(t, want, row.Status, "the wait for a missed turn end changes nothing")
+		})
+	}
 
 	t.Run("resumed child closes on notLoaded and active-to-idle via durable registry fallback", func(t *testing.T) {
 		t.Parallel()

@@ -74,7 +74,7 @@ deepseekHarnessTest('preserves the computed canonical native MCP result while re
 const args = {count: 0, enabled: false, text: completeOutput};
 const value = await tools.mcp__${server.name}__inspect(args);
 const echoed = JSON.parse(value.content[0].text.slice('NATIVE_MCP_INSPECT:'.length));
-return JSON.stringify({contentMatches: value.content.length === 1 && value.content[0].type === 'text' && value.content[0].text === 'NATIVE_MCP_INSPECT:' + JSON.stringify(args), echoedCount: echoed.count, nextCount: value.structuredContent.nextCount, enabled: value.structuredContent.enabled, textMatches: value.structuredContent.text === args.text, textCharacters: value.structuredContent.text.length, nullable: value.structuredContent.nullable, hasNullable: Object.prototype.hasOwnProperty.call(value.structuredContent, 'nullable'), hasPrivateMeta: Object.prototype.hasOwnProperty.call(value, '_meta')});`
+inspect(JSON.stringify({contentMatches: value.content.length === 1 && value.content[0].type === 'text' && value.content[0].text === 'NATIVE_MCP_INSPECT:' + JSON.stringify(args), echoedCount: echoed.count, nextCount: value.structuredContent.nextCount, enabled: value.structuredContent.enabled, textMatches: value.structuredContent.text === args.text, textCharacters: value.structuredContent.text.length, nullable: value.structuredContent.nullable, hasNullable: Object.prototype.hasOwnProperty.call(value.structuredContent, 'nullable'), hasPrivateMeta: Object.prototype.hasOwnProperty.call(value, '_meta')}));`
     const { toolRequest } = await runNativeToolTurn(privateContext, {
       toolCalls: [
         deepseekHarnessRunCodeToolCall(callId, source),

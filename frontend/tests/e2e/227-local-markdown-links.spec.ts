@@ -93,7 +93,11 @@ test.describe('local Markdown links, directory reveal, and inline local images',
     await agentTabs(page).first().click()
     await expect(lineRefLink).toBeVisible()
     await lineRefLink.click()
-    await expect(fileContent.getByRole('heading', { level: 1, name: 'Local Guide Heading' })).toBeVisible()
+    // Line 2 is blank, so the rendered view has no block for it. The viewer then shows the line in the Source view.
+    const selectedLine = fileContent.locator('[data-line][data-selected-line]')
+    await expect(selectedLine).toHaveCount(1)
+    await expect(selectedLine).toHaveAttribute('data-line-num', '2')
+    await expect(fileContent.getByText('# Local Guide Heading')).toBeVisible()
   })
 
   test('renders inline local PNG and SVG images in FileViewer and resolves relative file links', async ({ page, authenticatedWorkspace, modelScript }) => {

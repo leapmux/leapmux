@@ -317,7 +317,7 @@ func (s *openCodeSessionRuntime) finishPendingSteers() {
 	for _, key := range slices.Sorted(maps.Keys(pending)) {
 		resolution := pending[key]
 		resolution.Outcome = agent.SteerOutcomeUncertain
-		if err := agent.RetainSteerResolution(s.sink, resolution); !agent.OutputRetained(err) {
+		if err := agent.RetainSteerResolution(s.sink, resolution); agent.OutputFailed(err) {
 			slog.Warn("could not retire an OpenCode steer", "session_id", s.id, "error", err)
 		}
 	}

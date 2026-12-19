@@ -12,7 +12,6 @@ import { agentOpenOptions } from '../agentSettings'
 import { getTestChannel } from './api'
 import { newNativeWorkingDir } from './nativeAgentOpen'
 import { sendNativeAnswer } from './nativeConversation'
-import { exerciseNativePermissionDecision } from './nativePermission'
 import { currentNativeAgent, nativeAgentById, nativeOptionValue, nativeToolOutcome } from './nativeScenario'
 import { runNativeToolSteps } from './nativeToolExecution'
 import { readToolCall } from './providerToolCalls'
@@ -61,16 +60,8 @@ const expectedDirectorySupport: Partial<Record<AgentProvider, typeof checksGrant
   [AgentProvider.ANTIGRAVITY_CLI]: directGrant,
   [AgentProvider.CLAUDE_CODE]: { ...directGrant, fork: true },
   [AgentProvider.CODEX]: { ...checksGrantAtStartup, acceptsGrant: true, fork: true },
-  [AgentProvider.CURSOR]: checksGrantAtStartup,
-  [AgentProvider.DIRAC]: checksGrantAtStartup,
-  [AgentProvider.FAST_AGENT]: checksGrantAtStartup,
-  [AgentProvider.GEMINI_CLI]: directGrant,
-  [AgentProvider.GOOSE]: checksGrantAtStartup,
+  [AgentProvider.DEVIN]: { ...checksGrantAtStartup, acceptsGrant: true, fork: true },
   [AgentProvider.GROK_BUILD]: checksGrantAtStartup,
-  [AgentProvider.JUNIE]: { ...checksGrantAtStartup, acceptsGrant: true },
-  [AgentProvider.KILO]: checksGrantAtStartup,
-  [AgentProvider.QWEN_CODE]: directGrant,
-  [AgentProvider.REASONIX]: { ...checksGrantAtStartup, acceptsGrant: true },
 }
 
 async function proveReads(context: ManagedNativeScenarioContext, allowed: string[], denied?: string) {
@@ -93,9 +84,7 @@ async function proveReads(context: ManagedNativeScenarioContext, allowed: string
     prompt: 'Read the indicated test files in order.',
     steps: reads,
     answer: uniqueMarker('DONE'),
-    permissions: context.provider === AgentProvider.JUNIE
-      ? 'allow'
-      : 'none',
+    permissions: 'none',
   })
   const results = await Promise.all(reads.map(async ({ callId }, index) => {
     const request = await context.modelScript.requestAt(start + index + 1)
@@ -118,7 +107,7 @@ async function proveReads(context: ManagedNativeScenarioContext, allowed: string
 export async function exerciseAgentDirectories(
   context: ManagedNativeScenarioContext,
   extraRoot?: string,
-  scenario: 'lifecycle' | 'fresh' | 'clear' | 'restart' | 'resume' | 'permission-refusal' = 'lifecycle',
+  scenario: 'lifecycle' | 'fresh' | 'clear' | 'restart' | 'resume' = 'lifecycle',
 ) {
   const { page, workspaceId, provider, leapmuxServer: server } = context
   const { workerId } = server
@@ -269,7 +258,7 @@ export async function exerciseAgentDirectories(
       return
 
     let source = initial
-    if (scenario === 'resume' || provider === AgentProvider.CURSOR) {
+    if (scenario === 'resume') {
       await tabById(page, initial.id).click()
       await sendNativeAnswer(context, 'Save this directory test session.', uniqueMarker('SAVED'))
       source = await currentNativeAgent(context)
@@ -309,25 +298,6 @@ export async function exerciseAgentDirectories(
     expect(restarted.additionalDirs).toEqual(beforeRestart.additionalDirs)
     await tabById(page, agent.id).click()
     await proveReads(context, [primary, extra])
-    return
-  }
-  if (scenario === 'permission-refusal') {
-    expect(provider).toBe(AgentProvider.JUNIE)
-    // Junie requests permission for an additional directory even when it
-    // advertises the ACP capability. Denying that read must still work.
-    const path = join(extra, 'not-approved.txt')
-    const marker = uniqueMarker('PRIVATE')
-    const callId = uniqueMarker('denied')
-    writeFileSync(path, marker)
-    await exerciseNativePermissionDecision(context, {
-      toolCall: readToolCall(provider, callId, path),
-      decision: 'deny',
-      nativeProof: async (request) => {
-        const result = await nativeToolOutcome(context, request, callId)
-        expect(result.text).toContain(`accessing ${path} was explicitly rejected by user.`)
-        expect(JSON.stringify(request.body)).not.toContain(marker)
-      },
-    })
     return
   }
   if (scenario !== 'clear')

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -352,13 +353,14 @@ func TestOpenCodeInputReplyRetiresOnShutdownIdleRestoreAndMissingEnding(t *testi
 	})
 }
 
-type openCodeFailFirstPersistSink struct {
+// openCodeFailingPersistSink fails the next `failures` writes.
+type openCodeFailingPersistSink struct {
 	*agenttest.ControlSink
-	failPersist atomic.Bool
+	failures atomic.Int32
 }
 
-func (s *openCodeFailFirstPersistSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
-	if s.failPersist.Swap(false) {
+func (s *openCodeFailingPersistSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
+	if s.failures.Add(-1) >= 0 {
 		return errors.New("transient store failure")
 	}
 	return s.ControlSink.PersistMessage(source, content, span)
@@ -385,7 +387,7 @@ func TestOpenCodeInputReplyRetainedOutputForgetsInputAndFinishesExecution(t *tes
 		}
 	})
 	baseSink := &agenttest.ControlSink{}
-	failingSink := &openCodeFailFirstPersistSink{ControlSink: baseSink}
+	failingSink := &openCodeFailingPersistSink{ControlSink: baseSink}
 	a, _ := assemblyAgent(t, rpc)
 	a.root.sink = agent.NewOrderedProviderServices(&agent.OutputQueue{}, agent.NewProviderServices(failingSink))
 	a.root.text.sink = a.root.sink
@@ -394,7 +396,7 @@ func TestOpenCodeInputReplyRetainedOutputForgetsInputAndFinishesExecution(t *tes
 	require.NoError(t, err)
 
 	// Force OutputQueue into backed-up state so subsequent writes return *PendingOutputError.
-	failingSink.failPersist.Store(true)
+	failingSink.failures.Store(1)
 	_ = a.root.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"seed":1}`), AgentSessionID: "ses_1"}, agent.SpanInfo{})
 
 	end := []byte(`{"id":"evt_done","created":9,"type":"session.execution.succeeded","data":{"sessionID":"ses_1"}}`)
@@ -402,4 +404,281 @@ func TestOpenCodeInputReplyRetainedOutputForgetsInputAndFinishesExecution(t *tes
 	assert.False(t, a.root.hasPendingInputReplies(), "retained PublishNativeReplyTurn must still forget replyInputs")
 	require.NoError(t, a.root.sink.OutputQueue().Flush())
 	assert.Len(t, baseSink.NativeReplyTurns(), 1)
+}
+
+// openCodeHeldWriteSink fails every write of one row until the test lets it through, so
+// the output queue holds that row and every retry of it fails again.
+type openCodeHeldWriteSink struct {
+	*agenttest.ControlSink
+	held    string
+	failing atomic.Bool
+}
+
+func (s *openCodeHeldWriteSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
+	if s.failing.Load() && string(content.Original) == s.held {
+		return errors.New("transient store failure")
+	}
+	return s.ControlSink.PersistMessage(source, content, span)
+}
+
+// The output queue holds a row whose write failed, and every retry of it fails again
+// while the turn of OpenCode ends. The turn end still ends the turn: it queues its row
+// behind the held one and clears the turn state, and a later flush writes both rows.
+func TestOpenCodeTurnEndBehindAHeldWriteStillEndsTheTurn(t *testing.T) {
+	t.Parallel()
+	var submitted atomic.Value
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/api/session/ses_1/prompt":
+			var prompt openCodePrompt
+			assert.NoError(t, json.NewDecoder(request.Body).Decode(&prompt))
+			submitted.Store(prompt.ID)
+			_, _ = fmt.Fprintf(w, `{"data":{"id":%q,"sessionID":"ses_1","type":"user"}}`, prompt.ID)
+		case "/api/session/ses_1/message":
+			_, _ = fmt.Fprintf(w, `{"data":[
+				{"id":"msg_done","type":"idle","outcome":"succeeded"},
+				{"id":"msg_answer","type":"assistant","content":[{"type":"text","text":"exact"}],"time":{"completed":8}},
+				{"id":%q,"type":"user"}
+			],"cursor":{}}`, submitted.Load().(string))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	baseSink := &agenttest.ControlSink{}
+	heldSink := &openCodeHeldWriteSink{ControlSink: baseSink, held: `{"held":1}`}
+	a, _ := assemblyAgent(t, rpc)
+	a.root.sink = agent.NewOrderedProviderServices(&agent.OutputQueue{}, agent.NewProviderServices(heldSink))
+	a.root.text.sink = a.root.sink
+	_, err := a.SendInput("prompt", nil)
+	require.NoError(t, err)
+	heldSink.failing.Store(true)
+	err = a.root.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(heldSink.held), AgentSessionID: "ses_1"}, agent.SpanInfo{})
+	require.True(t, agent.OutputRetained(err), "the queue holds the failed row: %v", err)
+
+	end := []byte(`{"id":"evt_done","created":9,"type":"session.execution.succeeded","data":{"sessionID":"ses_1"}}`)
+	err = a.acceptNativeEvent(t.Context(), end)
+	assert.False(t, agent.OutputFailed(err), "the queue holds every row of the turn end: %v", err)
+	a.root.mu.Lock()
+	state, ended := a.root.turnStateLocked(), a.root.ended["msg_done"]
+	a.root.mu.Unlock()
+	assert.False(t, state.Active, "the turn end clears the turn state behind the held row")
+	assert.True(t, ended, "the turn end settles its execution")
+	assert.Empty(t, baseSink.Messages(), "the held row blocks every later row")
+
+	heldSink.failing.Store(false)
+	require.NoError(t, a.root.sink.OutputQueue().Flush())
+	rows := baseSink.Messages()
+	require.Len(t, rows, 3)
+	assert.JSONEq(t, heldSink.held, string(rows[0].Content))
+	assert.Contains(t, string(rows[1].Content), `"text":"exact"`)
+	assert.True(t, rows[2].TurnEnd, "the queue writes the turn end after the held row")
+	assert.JSONEq(t, string(end), string(rows[2].Content))
+	assert.Len(t, baseSink.NativeReplyTurns(), 1)
+}
+
+// OpenCode 2.5.1 sets `retry` on a failed attempt only while the retry waits.
+// It clears the field when the next attempt starts or the execution ends, so
+// the stored attempt keeps only its error.
+const (
+	openCodeRetriedAttemptForTest = `{"id":"msg_failed","type":"assistant","finish":"error","content":[{"type":"text","text":"partial failed attempt"}],"time":{"completed":4},"error":{"type":"provider.unknown","message":"Service unavailable"}}`
+	openCodeRetryAnswerForTest    = `{"id":"msg_good","type":"assistant","finish":"stop","content":[{"type":"text","text":"full answer"}],"time":{"completed":8}}`
+)
+
+// assertOpenCodeReplyItemsStored checks the invariant of the Worker: every
+// reply item names a stored transcript row.
+func assertOpenCodeReplyItemsStored(t *testing.T, sink *agenttest.ControlSink, turn agent.NativeReplyTurn) {
+	t.Helper()
+	stored := make(map[string]bool)
+	for _, row := range sink.Messages() {
+		stored[row.IdempotencyKey] = true
+	}
+	for _, item := range turn.Items {
+		assert.True(t, stored[item.MessageKey], "the reply item %q has no stored row", item.MessageKey)
+	}
+}
+
+func openCodeRowTexts(sink *agenttest.ControlSink) []string {
+	var texts []string
+	for _, row := range sink.Messages() {
+		var content struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(row.Content, &content) == nil && content.Text != "" {
+			texts = append(texts, content.Text)
+		}
+	}
+	return texts
+}
+
+func TestOpenCodeInputReplyOmitsTheTextOfARetriedAttempt(t *testing.T) {
+	t.Parallel()
+	failedAttempt := []string{
+		`{"id":"evt_text_failed","created":2,"type":"session.text.ended","data":{"sessionID":"ses_1","assistantMessageID":"msg_failed","ordinal":0,"text":"partial failed attempt"}}`,
+		`{"id":"evt_step_failed","created":3,"type":"session.step.failed","data":{"sessionID":"ses_1","assistantMessageID":"msg_failed","error":{"type":"provider.unknown","message":"Service unavailable"}}}`,
+		`{"id":"evt_retry","created":4,"type":"session.retry.scheduled","data":{"sessionID":"ses_1","assistantMessageID":"msg_failed","attempt":1,"at":0,"error":{"type":"provider.unknown","message":"Service unavailable"}}}`,
+	}
+	for _, test := range []struct {
+		name    string
+		events  []string
+		stored  string
+		outcome leapmuxv1.AgentInputTurnOutcome
+		items   []agent.NativeReplyItem
+	}{
+		{
+			name: "the retried attempt answers",
+			events: []string{
+				`{"id":"evt_step_good","created":5,"type":"session.step.started","data":{"sessionID":"ses_1","assistantMessageID":"msg_good"}}`,
+				`{"id":"evt_text_good","created":6,"type":"session.text.ended","data":{"sessionID":"ses_1","assistantMessageID":"msg_good","ordinal":0,"text":"full answer"}}`,
+				`{"id":"evt_step_ended","created":7,"type":"session.step.ended","data":{"sessionID":"ses_1","assistantMessageID":"msg_good"}}`,
+				`{"id":"evt_done","created":9,"type":"session.execution.succeeded","data":{"sessionID":"ses_1"}}`,
+			},
+			stored:  `{"id":"msg_done","type":"idle","outcome":"succeeded"},` + openCodeRetryAnswerForTest + `,` + openCodeRetriedAttemptForTest,
+			outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
+			items:   []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "opencode:msg_good:text:0"}},
+		},
+		{
+			name: "the user interrupts while the retry waits",
+			events: []string{
+				`{"id":"evt_done","created":9,"type":"session.execution.interrupted","data":{"sessionID":"ses_1","reason":"user"}}`,
+			},
+			stored:  `{"id":"msg_done","type":"idle","outcome":"interrupted"},` + openCodeRetriedAttemptForTest,
+			outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_INTERRUPTED,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			a, sink, receipt := openCodeInputReplyFixture(t, func(query url.Values, inputID string) string {
+				assert.Equal(t, "desc", query.Get("order"))
+				return fmt.Sprintf(`{"data":[%s,{"id":%q,"type":"user"}],"cursor":{}}`, test.stored, inputID)
+			})
+			events := slices.Clone(failedAttempt)
+			if test.outcome == leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED {
+				events = slices.Insert(events, 1, `{"id":"boundary","created":2,"type":"session.tool.input.started","data":{"sessionID":"ses_1","assistantMessageID":"msg_failed","id":"call","name":"read"}}`)
+			}
+			for _, event := range append(events, test.events...) {
+				require.NoError(t, a.acceptNativeEvent(t.Context(), []byte(event)))
+			}
+			turns := sink.NativeReplyTurns()
+			require.Len(t, turns, 1)
+			assert.Equal(t, test.outcome, turns[0].Outcome)
+			assert.Equal(t, []agent.NativeReplyBoundary{{InputID: receipt.InputID, AfterOrdinal: 1}}, turns[0].Inputs)
+			assert.Equal(t, test.items, turns[0].Items)
+			assertOpenCodeReplyItemsStored(t, sink, turns[0])
+			if test.outcome == leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED {
+				assert.Contains(t, openCodeRowTexts(sink), "partial failed attempt", "the tool boundary persisted the partial text")
+			} else {
+				assert.NotContains(t, openCodeRowTexts(sink), "partial failed attempt")
+			}
+			assert.False(t, a.root.hasPendingInputReplies())
+		})
+	}
+}
+
+func TestOpenCodeRestoreRecognizesARetriedAttemptWithoutItsRetryState(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name    string
+		stored  string
+		outcome leapmuxv1.AgentInputTurnOutcome
+		items   []agent.NativeReplyItem
+		texts   []string
+	}{
+		{
+			name:    "the retried attempt answers",
+			stored:  openCodeRetriedAttemptForTest + `,` + openCodeRetryAnswerForTest + `,{"id":"msg_done","type":"idle","outcome":"succeeded"}`,
+			outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
+			items:   []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "opencode:msg_good:text:0"}},
+			texts:   []string{"full answer"},
+		},
+		{
+			name:    "the user interrupts while the retry waits",
+			stored:  openCodeRetriedAttemptForTest + `,{"id":"msg_done","type":"idle","outcome":"interrupted"}`,
+			outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_INTERRUPTED,
+		},
+		{
+			name:    "the failure ends the execution",
+			stored:  openCodeRetriedAttemptForTest + `,{"id":"msg_done","type":"idle","outcome":"failed"}`,
+			outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_FAILED,
+			items:   []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "opencode:msg_failed:text:0"}},
+			texts:   []string{"partial failed attempt"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			a, sink, receipt := openCodeInputReplyFixture(t, func(query url.Values, inputID string) string {
+				assert.Equal(t, "asc", query.Get("order"))
+				return fmt.Sprintf(`{"data":[{"id":%q,"type":"user"},%s],"cursor":{}}`, inputID, test.stored)
+			})
+			require.NoError(t, a.restoreRun(t.Context(), a.root))
+			turns := sink.NativeReplyTurns()
+			require.Len(t, turns, 1)
+			assert.Equal(t, test.outcome, turns[0].Outcome)
+			assert.Equal(t, []agent.NativeReplyBoundary{{InputID: receipt.InputID, AfterOrdinal: 1}}, turns[0].Inputs)
+			assert.Equal(t, test.items, turns[0].Items)
+			assertOpenCodeReplyItemsStored(t, sink, turns[0])
+			assert.Equal(t, test.texts, openCodeRowTexts(sink))
+		})
+	}
+}
+
+func TestOpenCodeRestoreDropsAFailedAttemptThatNoEndingFollows(t *testing.T) {
+	t.Parallel()
+	// OpenCode clears `retry` and writes no ending when it shuts down while
+	// the retry waits. It retries the attempt when it starts again.
+	a, sink, receipt := openCodeInputReplyFixture(t, func(_ url.Values, inputID string) string {
+		return fmt.Sprintf(`{"data":[{"id":%q,"type":"user"},%s],"cursor":{}}`, inputID, openCodeRetriedAttemptForTest)
+	})
+	require.NoError(t, a.restoreRun(t.Context(), a.root))
+	assert.Empty(t, openCodeRowTexts(sink))
+	assert.Empty(t, sink.NativeReplyTurns())
+	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[receipt])
+}
+
+func TestOpenCodeInputReplyListsQueuedTextWhileTheStoreFails(t *testing.T) {
+	t.Parallel()
+	var submitted atomic.Value
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/api/session/ses_1/prompt":
+			var prompt openCodePrompt
+			assert.NoError(t, json.NewDecoder(request.Body).Decode(&prompt))
+			submitted.Store(prompt.ID)
+			_, _ = fmt.Fprintf(w, `{"data":{"id":%q,"sessionID":"ses_1","type":"user"}}`, prompt.ID)
+		case "/api/session/ses_1/message":
+			_, _ = fmt.Fprintf(w, `{"data":[
+				{"id":"msg_done","type":"idle","outcome":"succeeded"},
+				{"id":"msg_answer","type":"assistant","content":[{"type":"text","text":"first part"},{"type":"text","text":"second part"}],"time":{"completed":8}},
+				{"id":%q,"type":"user"}
+			],"cursor":{}}`, submitted.Load().(string))
+		default:
+			t.Errorf("unexpected OpenCode request %s %s", request.Method, request.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	baseSink := &agenttest.ControlSink{}
+	failingSink := &openCodeFailingPersistSink{ControlSink: baseSink}
+	a, _ := assemblyAgent(t, rpc)
+	a.root.sink = agent.NewOrderedProviderServices(&agent.OutputQueue{}, agent.NewProviderServices(failingSink))
+	a.root.text.sink = a.root.sink
+	_, err := a.SendInput("prompt", nil)
+	require.NoError(t, err)
+
+	// The store fails a write and its first retry. The reply then writes
+	// the text of the stored answer, which no live event wrote, behind the
+	// write that the queue still holds.
+	failingSink.failures.Store(2)
+	err = a.root.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"seed":1}`), AgentSessionID: "ses_1"}, agent.SpanInfo{})
+	require.True(t, agent.OutputRetained(err))
+	end := []byte(`{"id":"evt_done","created":9,"type":"session.execution.succeeded","data":{"sessionID":"ses_1"}}`)
+	require.True(t, agent.OutputRetained(a.acceptNativeEvent(t.Context(), end)))
+	require.NoError(t, a.root.sink.OutputQueue().Flush())
+
+	turns := baseSink.NativeReplyTurns()
+	require.Len(t, turns, 1)
+	assert.Equal(t, []agent.NativeReplyItem{
+		{Ordinal: 2, MessageKey: "opencode:msg_answer:text:0"},
+		{Ordinal: 3, MessageKey: "opencode:msg_answer:text:1"},
+	}, turns[0].Items)
+	assertOpenCodeReplyItemsStored(t, baseSink, turns[0])
+	assert.Equal(t, []string{"first part", "second part"}, openCodeRowTexts(baseSink))
 }

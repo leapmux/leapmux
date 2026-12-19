@@ -163,6 +163,11 @@ func (queue *OutputQueue) FlushOwnerAfterReady(owner *OutputOwner) error {
 
 // Flush attempts pending writes until the queue is empty or a write fails.
 // A concurrent or reentrant flush returns ErrOutputInFlight without waiting for the callback.
+//
+// A write that fails stays at the head of the queue, and a later flush retries it. So
+// a failure is a PendingOutputError that wraps the error of the write: the queue holds
+// the write (OutputRetained), and the caller must not submit it again. This holds also
+// when the failed write belongs to another caller, or when a retry fails again.
 func (queue *OutputQueue) Flush() (err error) {
 	queue.mu.Lock()
 	if queue.running {
@@ -228,7 +233,8 @@ func (queue *OutputQueue) drainRunning() (err error) {
 			queue.finishLocked()
 			finished = true
 			queue.mu.Unlock()
-			return writeErr
+			// The failed write stays at the head, so the queue still holds it.
+			return RetainedOutputError(writeErr)
 		}
 		ticket.done.Store(true)
 		queue.mu.Lock()

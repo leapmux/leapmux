@@ -24,11 +24,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-// Both consumers call this at MODULE EVALUATION -- `browserStorageDb` for the
-// storage channel, `clientIdentity` for the duplicate-tab handshake -- so an
-// uncaught throw here fails the import on exactly the platforms the helper
-// exists to tolerate. Each caller loses cross-tab sync and nothing else, which
-// is why null is the answer rather than a rejection.
+// `browserStorageDb` calls this at MODULE EVALUATION for the storage channel, and
+// `browserTabIdentity` calls it while the shell mounts, for the duplicate-tab
+// handshake. An uncaught throw here fails the import or the mount on exactly the
+// platforms the helper exists to tolerate. Each caller loses cross-tab sync and
+// nothing else, which is why null is the answer rather than a rejection.
 describe('tryCreateBroadcastChannel', () => {
   it('answers a channel where the class constructs', () => {
     vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel)
@@ -65,7 +65,7 @@ describe('tryCreateBroadcastChannel', () => {
     expect(onUnavailable.mock.calls[0]?.[1]).toBe(REFUSAL)
   })
 
-  // `onUnavailable` is optional and `clientIdentity` omits it, so calling an
+  // `onUnavailable` is optional and `browserTabIdentity` omits it, so calling an
   // absent callback would turn a tolerated absence back into a throw -- on both
   // paths, because each reports separately.
   it('degrades the same way for a caller that gave no callback', () => {

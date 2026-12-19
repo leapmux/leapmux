@@ -18,7 +18,6 @@ export type ProviderSettingChangeHandler = (change: ProviderSettingChange) => vo
  * A preset sets the axes that ITS provider needs, and nothing more:
  * - Claude switches one permission mode.
  * - Codex switches the approval policy and the permission profile together.
- * - Cursor switches a launch option that is not the permission mode at all.
  *
  * So no key is guaranteed, and a consumer that needs a specific one must check for
  * it. See `./controls/permissionPresets`, which reads a preset's permission mode only

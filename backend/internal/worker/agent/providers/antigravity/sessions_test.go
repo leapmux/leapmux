@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,6 +60,24 @@ func TestAntigravitySessions(t *testing.T) {
 	assert.Equal(t, want, sessions[0].Handle)
 	assert.Equal(t, "Root session", sessions[0].Title)
 	assert.Equal(t, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), sessions[0].UpdatedAt)
+}
+
+func TestAntigravityStoredSessionsSkipInvalidWorkspacesBeforeLimiting(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	dir := filepath.Join(home, "project")
+	want := seedAntigravitySessions(t, home, dir)
+	path := filepath.Join(home, ".gemini", "antigravity-cli", "conversation_summaries.db")
+	db := agenttest.NewFixtureDB(t, path, "")
+	for i, workspace := range []string{"", "  ", "[", "null", "[]", "{}", "[false]"} {
+		_, err := db.Exec("INSERT INTO conversation_summaries (conversation_id, workspace_uris, last_modified_time, last_user_input_time) VALUES (?, ?, ?, ?)",
+			fmt.Sprintf("invalid-%d", i), workspace, "2026-02-01 00:00:00", "2026-02-01 00:00:00")
+		require.NoError(t, err)
+	}
+	sessions, err := antigravityStoredSessions(t.Context(), agent.StoredSessionQuery{HomeDir: home, WorkingDir: dir, Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, want, sessions[0].Handle)
 }
 
 func TestAntigravitySessionsAbsentStore(t *testing.T) {

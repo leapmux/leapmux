@@ -106,21 +106,23 @@ export const GridSizePopover: Component<GridSizePopoverProps> = (props) => {
       popoverRef={(el) => { popoverEl = el }}
       class={styles.popover}
       data-testid="grid-size-popover"
+      onBeforeToggle={(opening) => {
+        if (!opening)
+          return
+        // The native toggle can arrive after a user starts typing.
+        // Reset the fields while the popover is still hidden.
+        batch(() => {
+          setHoverRow(-1)
+          setHoverCol(-1)
+          setManualRows('')
+          setManualCols('')
+        })
+      }}
       onToggle={(opening) => {
-        if (opening) {
-          // Reset state and focus the inner grid so arrow keys work
-          // immediately after open.
-          batch(() => {
-            setHoverRow(-1)
-            setHoverCol(-1)
-            setManualRows('')
-            setManualCols('')
-          })
-          queueMicrotask(() => gridEl?.focus())
-        }
-        else {
+        if (!opening)
           props.onClose()
-        }
+        else if (!popoverEl?.contains(document.activeElement))
+          gridEl?.focus({ preventScroll: true })
       }}
     >
       <div class={styles.sizeLabel} data-testid="grid-size-label">

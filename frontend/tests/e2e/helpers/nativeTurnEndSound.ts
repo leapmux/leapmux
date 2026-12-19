@@ -16,7 +16,7 @@ import { answerControl, sendMessage, waitForAgentIdle, waitForControlBanner } fr
  * - It holds no shell arithmetic expansion. In Accept Edits, qodercli 1.1.65 runs a plain `echo` at once, but it asks
  *   before a command with an expansion such as `$((40 + 2))`: its permission check keeps the ask at
  *   `mode.accept_edits.ineligible.keep_ask`.
- * - It holds no newline character. Junie 26.9.22 asks for a permission before a command that holds one.
+ * - It holds no newline character.
  *
  * A case that runs this command with no `approveTool` must not raise a permission request.
  */
@@ -45,8 +45,7 @@ export type NativeTurnEndSoundCase = NativeTurnEndSoundCommon & (
   }
   | {
     /**
-     * A custom script, for a provider whose turn does not fit `tool`: one Cursor turn is one Run exchange, so the
-     * tool call and the answer form one step.
+     * A custom script, for a provider whose turn does not fit `tool`.
      */
     steps: readonly MockModelStep[]
     tool?: never
@@ -55,7 +54,7 @@ export type NativeTurnEndSoundCase = NativeTurnEndSoundCommon & (
 
 /**
  * Return true when the script runs a tool apart from the provider's answer tools.
- * An answer tool delivers the provider's final answer and draws no tool row (Junie's `answer`), so it is no activity.
+ * An answer tool delivers the provider's final answer and draws no tool row, so it is no activity.
  */
 export function nativeSoundActivity(steps: readonly MockModelStep[], answerToolNames: readonly string[] = []): boolean {
   return steps.some(step => (step.toolCalls ?? []).some(call => !answerToolNames.includes(call.name)))

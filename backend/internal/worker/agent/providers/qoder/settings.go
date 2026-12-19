@@ -235,7 +235,10 @@ func (a *Agent) applyModel(model, effort string) error {
 	thinking := a.thinking
 	a.mu.Unlock()
 	if level, stated := qoderNativeEffort(effort, thinking); stated {
-		request["reasoningEffort"] = level
+		// Qoder 1.1.111 reads the effort as `reasoningEffort ?? reasoning_effort`, so a null
+		// `reasoningEffort` falls through to the absent snake-case key and arrives as no effort at
+		// all. The snake-case key alone carries both a level and null.
+		request["reasoning_effort"] = level
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
@@ -255,7 +258,7 @@ func (a *Agent) applyModel(model, effort string) error {
 	return nil
 }
 
-// qoderNativeEffort returns the `reasoningEffort` of a set_model request for a value of the effort
+// qoderNativeEffort returns the `reasoning_effort` of a set_model request for a value of the effort
 // axis, and whether the request states one. Qoder writes the value into the configuration of the
 // model that the request selects, for this session only.
 //   - Thinking Off states `none`, as its launch does. A model switch with thinking Off restarts

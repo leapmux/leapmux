@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import process from 'node:process'
 import { expect } from '@playwright/test'
 import { copilotTest } from '../copilot-fixtures'
 import { createNativePermissionFileWrite, exerciseNativePermissionReason, exerciseNativePermissionRefusal, exerciseNativePermissionWrite, exerciseRememberedAllow, expectDeclinedToolRow, expectSavedRefusalFeedback } from '../helpers/nativePermission'
-import { currentNativeAgent } from '../helpers/nativeScenario'
-import { writeToolCall } from '../helpers/providerToolCalls'
-import { savedControlAnswer } from '../helpers/ui'
+import { currentNativeAgent, nativeToolOutcome } from '../helpers/nativeScenario'
+import { bashToolCall, writeToolCall } from '../helpers/providerToolCalls'
+import { quotePosixShellArgument } from '../helpers/shellArguments'
+import { answerControl, assistantBubbles, controlActions, controlBanner, savedControlAnswer, sendMessage, waitForAgentIdle, waitForControlBanner } from '../helpers/ui'
 import { COPILOT_USER_REJECTION, copilotToolCompletion } from './permissionRefusal'
 
 copilotTest('keeps actual file bytes unchanged until the native Allow decision', async ({ native }) => {
@@ -89,4 +91,46 @@ copilotTest('a session answer covers a later write in the next turn', async ({ n
     secondProof: () => expect(readFileSync(second, 'utf8')).toBe('SECOND_SESSION_WRITE\n'),
     viewProof: () => expect(savedControlAnswer(native.page)).toHaveText('Allow for this session'),
   })
+})
+
+// Copilot asks two questions for a command that reaches a path outside the workspace: one for the path, and one for the
+// command. The session option of the first question covers the path alone.
+copilotTest('asks about a path outside the workspace before the command', async ({ native }) => {
+  const { page, modelScript } = native
+  const runProbe = async (marker: string, answers: () => Promise<void>) => {
+    const answer = `The ${marker} probe ended.`
+    const start = await modelScript.queue(
+      {
+        toolCalls: [
+          bashToolCall(native.provider, `copilot-path-${marker}`, `${quotePosixShellArgument(process.execPath)} -e ${quotePosixShellArgument(`process.stdout.write('${marker}_'+(40+2))`)}`),
+        ],
+      },
+      { text: answer },
+    )
+    await sendMessage(page, modelScript.prompt(`Run the ${marker} probe.`))
+    await answers()
+    await modelScript.waitForSteps(start + 2)
+    const outcome = await nativeToolOutcome(native, await modelScript.requestAt(start + 1), `copilot-path-${marker}`)
+    expect(outcome.text).toContain(`${marker}_42`)
+    await waitForAgentIdle(page)
+    await expect(assistantBubbles(page).filter({ hasText: answer })).toHaveCount(1)
+  }
+  const pathQuestion = `Allow access to ${process.execPath}`
+  const scope = (name: string) => controlActions(page).getByRole('radio', { name, exact: true })
+  const allowCommand = async () => {
+    await expect(controlBanner(page)).toContainText('Run the scripted command')
+    await expect(controlBanner(page)).not.toContainText(pathQuestion)
+    // The runtime takes no session rule for a command that it identifies by an absolute path.
+    await expect(scope('Session')).toHaveCount(0)
+    await answerControl(page, 'allow')
+  }
+
+  await runProbe('FIRST', async () => {
+    await expect(await waitForControlBanner(page)).toContainText(pathQuestion)
+    await scope('Session').click()
+    await expect(scope('Session')).toBeChecked()
+    await answerControl(page, 'allow')
+    await allowCommand()
+  })
+  await runProbe('SECOND', allowCommand)
 })

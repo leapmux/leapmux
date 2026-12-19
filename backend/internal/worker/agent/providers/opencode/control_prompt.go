@@ -20,6 +20,8 @@ import (
 // `{type, data, request}`: the native event type, the event's own data, and
 // the header of the tool call that the request is about.
 //
+//   - A `form.created` event of the `request_secret` tool is a form whose
+//     value field is a secret (openCodeEnvSecretPrompt).
 //   - A `form.created` event of the question tool is a question
 //     (openCodeQuestionPrompt).
 //   - Any other `form.created` event is a form (openCodeElicitationPrompt).
@@ -34,6 +36,9 @@ func (opencodeProvider) ReadControlRequest(input agent.ControlRequestInput) *lea
 	}
 	switch event.Type {
 	case contracts.OpenCodeNativeEventFormCreated:
+		if request, ok := readOpenCodeEnvSecretPayload(input.Payload); ok {
+			return openCodeEnvSecretPrompt(request)
+		}
 		if form, ok := readOpenCodePromptFormFrom(event.Data); ok {
 			if form.isQuestion() {
 				return openCodeQuestionPrompt(form)
@@ -52,7 +57,11 @@ func (opencodeProvider) ReadControlRequest(input agent.ControlRequestInput) *lea
 // in the shapes that ResolveControlResponse turns into the native reply:
 //
 //   - A question takes the native form reply (answerOpenCodeQuestions).
-//   - A form takes the neutral elicitation envelope. The resolver turns an
+//   - A secret request takes the neutral elicitation envelope of its value and
+//     its scope (answerOpenCodeEnvSecret). The resolver turns an accept into
+//     the secret that the Worker stores in OpenCode, and a decline or a cancel
+//     into the form's cancellation.
+//   - Any other form takes the neutral elicitation envelope. The resolver turns an
 //     accept into the form's answer, with each external field confirmed, and
 //     a decline or a cancel into the form's cancellation.
 //   - A permission selects one native decision (answerOpenCodePermission).
@@ -63,6 +72,9 @@ func (opencodeProvider) AnswerControlRequest(input agent.ControlAnswerInput) (ag
 	case *leapmuxv1.ControlPrompt_Question:
 		return answerOpenCodeQuestions(input)
 	case *leapmuxv1.ControlPrompt_Elicitation:
+		if request, ok := readOpenCodeEnvSecretPayload(input.Request.Payload); ok {
+			return answerOpenCodeEnvSecret(input, request)
+		}
 		return agent.AnswerElicitation(input, nil)
 	case *leapmuxv1.ControlPrompt_Permission:
 		if isOpenCodePermissionEvent(input.Request.Payload) {

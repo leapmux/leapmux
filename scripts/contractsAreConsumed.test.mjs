@@ -632,43 +632,47 @@ function tsReaders(spec, table, contract) {
 }
 
 describe('goKeyReaders', () => {
-  const spec = PROVIDER_PROTOCOLS.find(spec => spec.name === 'kimi-protocol')
-  const table = spec.tables.find(table => table.key === 'conversationFields')
-  const contract = contracts.get(spec.name)
+  const spec = PROVIDER_PROTOCOLS.find(spec => spec.name === 'qoder-protocol')
+  const table = spec.tables.find(table => table.key === 'capabilities')
+  // Start without the vocabulary exceptions so each test controls which fields are exempt.
+  const contract = {
+    ...contracts.get(spec.name),
+    _unread: {},
+  }
 
-  it('recognizes the declared reflection check for one native decoder field', () => {
-    expect(goKeyReaders(spec, table, contract, 'ItemID')).toEqual([table.goTagPin])
+  it('recognizes the declared vocabulary check for a native capability', () => {
+    expect(goKeyReaders(spec, table, contract, 'GoalMaxTurnsV1')).toEqual([table.goTagPin])
   })
 
   it('keeps a test-only vocabulary check from invalidating an unread reason', () => {
     const unread = {
       ...contract,
       _unread: {
-        conversationFields: {
-          ItemID: {
+        capabilities: {
+          GoalMaxTurnsV1: {
             sides: ['go'],
             why: 'The probe has no production reader for this field.',
           },
         },
       },
     }
-    expect(goKeyReaders(spec, table, unread, 'ItemID')).toEqual([])
+    expect(goKeyReaders(spec, table, unread, 'GoalMaxTurnsV1')).toEqual([])
   })
 
   it('retains a real production reader even when the contract excuses it', () => {
     const unread = {
       ...contract,
       _unread: {
-        conversationFields: {
-          SessionID: {
+        capabilities: {
+          GoalV1: {
             sides: ['go'],
             why: 'The probe incorrectly excuses a field that production reads.',
           },
         },
       },
     }
-    expect(goKeyReaders(spec, table, unread, 'SessionID')).not.toContain(table.goTagPin)
-    expect(goKeyReaders(spec, table, unread, 'SessionID').length).toBeGreaterThan(0)
+    expect(goKeyReaders(spec, table, unread, 'GoalV1')).not.toContain(table.goTagPin)
+    expect(goKeyReaders(spec, table, unread, 'GoalV1').length).toBeGreaterThan(0)
   })
 })
 

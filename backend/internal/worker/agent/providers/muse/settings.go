@@ -28,7 +28,7 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	groups := providerkit.ModelAndEffortGroups(a.models, view[agent.OptionIDModel], view[agent.OptionIDEffort], "Effort", nil)
 	// An effort that nobody chose shows the standing level that Muse reports, when it reports one.
 	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, a.settings[agent.OptionIDEffort])
-	groups = append(groups, providerkit.LiveGroup(permissionGroup(), view[agent.OptionIDPermissionMode]))
+	groups = append(groups, livePermissionGroup(a.profiles, view[agent.OptionIDPermissionMode]))
 	return append(groups, startupGroups(view)...)
 }
 func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
@@ -45,6 +45,11 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 // the record of an Auto request. The caller holds stateMu.
 func (a *Agent) settingsViewLocked() optionmap.Map {
 	view := a.settings.Clone()
+	// settings keeps the native approval mode, which the bypass of pending approvals reads.
+	// The view states the LeapMux mode of that approval mode and the committed profile.
+	if approval, ok := view[agent.OptionIDPermissionMode]; ok {
+		view[agent.OptionIDPermissionMode] = musePermissionMode(approval, a.profileID)
+	}
 	if a.effortChoice == "" {
 		delete(view, agent.OptionIDEffort)
 	} else {
@@ -102,11 +107,26 @@ func (a *Agent) applyOption(id, value string, timeout time.Duration) error {
 		method = methodSetModel
 		params["model"] = map[string]string{"modelId": value}
 	case agent.OptionIDPermissionMode:
-		if !validApprovalMode(value) {
+		approval, profile := musePermissionWire(value)
+		if !validApprovalMode(approval) {
 			return fmt.Errorf("the Muse approval mode is invalid")
 		}
+		a.stateMu.Lock()
+		catalog, current := a.profiles, a.profileID
+		a.stateMu.Unlock()
+		if value == museModeAutoReview && !catalog[profile] {
+			return fmt.Errorf("the Muse host offers no %s profile", profile)
+		}
+		// Muse changes the profile and the approval mode in two commands, and the profile
+		// goes first. A refused approval mode leaves the new profile on the earlier mode,
+		// which the view reports. A withheld :ask-me leaves the profile of the Muse settings.
+		if catalog[profile] && current != profile {
+			if err := a.selectPermissionProfile(session, profile, timeout); err != nil {
+				return err
+			}
+		}
 		method = methodSetApprovalMode
-		params["mode"] = value
+		params["mode"] = approval
 	default:
 		return fmt.Errorf("the Muse option %q requires a new agent", id)
 	}
@@ -264,6 +284,9 @@ func (a *Agent) refreshNativeSettings(session string, timeout time.Duration) err
 	}
 	if result.Session.ApprovalMode != nil {
 		a.settings[agent.OptionIDPermissionMode] = result.Session.ApprovalMode.Mode
+	}
+	if result.Session.PermissionState != nil {
+		a.profileID = result.Session.PermissionState.profile()
 	}
 	return nil
 }

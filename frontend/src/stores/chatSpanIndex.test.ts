@@ -163,13 +163,8 @@ describe('createSpanIndex', () => {
   })
 
   it.each([
-    AgentProvider.KILO,
-    AgentProvider.CURSOR,
-    AgentProvider.GOOSE,
     AgentProvider.GROK_BUILD,
-    AgentProvider.KIRO,
-    AgentProvider.QWEN_CODE,
-    AgentProvider.REASONIX,
+    AgentProvider.DEVIN,
   ])('pairs ACP provider %s by role when its result arrives first', (agentProvider) => {
     const idx = createSpanIndex()
     const request = create(AgentChatMessageSchema, {

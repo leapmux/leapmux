@@ -156,9 +156,10 @@ func TestQoderUpdateSettingsAppliesTheEffortLive(t *testing.T) {
 			setModel := stdin.logged(contracts.QoderControlRequestSubtypeSetModel)
 			require.Len(t, setModel, 1)
 			assert.Equal(t, "model-a", setModel[0]["model"], "the request selects the running model")
-			stated, present := setModel[0]["reasoningEffort"]
+			stated, present := setModel[0]["reasoning_effort"]
 			assert.True(t, present)
 			assert.Equal(t, tc.stated, stated)
+			assert.NotContains(t, setModel[0], "reasoningEffort", "Qoder 1.1.111 reads a null camelCase effort as an absent one")
 			assert.True(t, result.AppliedLive, "an effort change needs no restart")
 			assert.Equal(t, tc.effort, result.SurfacedOptions[agent.OptionIDEffort])
 			assert.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[agent.OptionIDEffort].State)

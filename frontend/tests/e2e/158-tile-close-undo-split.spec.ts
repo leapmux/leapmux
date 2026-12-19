@@ -26,6 +26,9 @@ import { agentTabs, expectAgentTabCount, tiles } from './helpers/ui'
 
 test.describe('Tile close undo-split', () => {
   test('closing the empty sibling leaves the surviving tab visible on the merged leaf; survives reload', async ({ page, authenticatedWorkspace }) => {
+    // Keep the draft inline after the split. A cramped tile opens the draft
+    // in full view, which covers both tiles and their close buttons.
+    await page.setViewportSize({ width: 1500, height: 1000 })
     // Fixture seeds one agent, and gives its ID. Capture its title so we can assert the
     // tab survives the undo-split path with full metadata intact.
     //

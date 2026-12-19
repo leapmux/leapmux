@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -259,7 +260,7 @@ func TestNativeCopilotAsksForAssistedApprovalWhenItOpensASession(t *testing.T) {
 					continue
 				}
 				seen++
-				require.Equal(t, map[string]any{"AUTO_APPROVAL": true}, request.Params["featureFlags"])
+				require.Equal(t, map[string]any{"flags": map[string]any{"AUTO_APPROVAL": true}}, request.Params["experiments"])
 			}
 			require.Equal(t, 1, seen)
 		})
@@ -291,7 +292,7 @@ func TestNativeCopilotKeepsAssistedApprovalAfterAContextClear(t *testing.T) {
 	for _, request := range readRecordedCopilotRequests(t, requestsPath) {
 		if request.Method == "session.create" {
 			created++
-			require.Equal(t, map[string]any{"AUTO_APPROVAL": true}, request.Params["featureFlags"])
+			require.Equal(t, map[string]any{"flags": map[string]any{"AUTO_APPROVAL": true}}, request.Params["experiments"])
 		}
 	}
 	require.Equal(t, 2, created)
@@ -303,7 +304,7 @@ func TestCopilotNativeSessionConfigAsksForAssistedApproval(t *testing.T) {
 		require.NoError(t, err)
 		var fields map[string]any
 		require.NoError(t, json.Unmarshal(raw, &fields))
-		require.Equal(t, map[string]any{"AUTO_APPROVAL": true}, fields["featureFlags"], "resume=%v", resume)
+		require.Equal(t, map[string]any{"flags": map[string]any{"AUTO_APPROVAL": true}}, fields["experiments"], "resume=%v", resume)
 	}
 }
 
@@ -320,7 +321,7 @@ func TestCopilotNativeSessionConfig(t *testing.T) {
 		var fields map[string]any
 		require.NoError(t, json.Unmarshal(raw, &fields))
 		require.NotContains(t, fields, "model")
-		require.NotContains(t, fields, "reasoningEffort")
+		require.Equal(t, map[string]any{"reasoningSummary": "detailed"}, fields["inference"])
 		if resume {
 			require.Equal(t, true, fields["continuePendingWork"])
 			require.NotContains(t, fields, "disableResume", "Copilot needs the resume event to recover pending work")
@@ -436,7 +437,7 @@ func TestCopilotNativeSessionRequestsReasoningSummaryOnCreateAndResume(t *testin
 			continue
 		}
 		openCalls++
-		require.Equal(t, "detailed", request.Params["reasoningSummary"], request.Method)
+		require.Equal(t, map[string]any{"reasoningSummary": "detailed"}, request.Params["inference"], request.Method)
 	}
 	require.Equal(t, 2, openCalls)
 }
@@ -471,29 +472,30 @@ func TestCopilotUsesNativeSessionProtocol(t *testing.T) {
 			created = request.Params
 			createdIndex = requestIndex
 		}
-		if request.Method == "session.options.update" && request.Params["enableReasoningSummaries"] == true {
+		if request.Method == "session.options.update" && reflect.DeepEqual(request.Params["inference"], map[string]any{"enableReasoningSummaries": true}) {
 			summaryOptions = request.Params
 			summaryIndex = requestIndex
 		}
 	}
+	var interests []any
+	for _, request := range readRecordedCopilotRequests(t, requestsPath) {
+		if request.Method == "session.eventLog.registerInterest" {
+			interests = append(interests, request.Params["eventType"])
+		}
+	}
+	require.Equal(t, []any{"user_input.requested", "exit_plan_mode.requested", "auto_mode_switch.requested", "sampling.requested"}, interests)
 	require.NotNil(t, created)
 	require.NotNil(t, summaryOptions, "the runtime must surface reasoning summary events")
 	require.Greater(t, summaryIndex, createdIndex, "the summary option needs an open session")
 	require.Equal(t, created["sessionId"], summaryOptions["sessionId"])
 	require.Equal(t, workingDir, created["workingDirectory"])
 	require.Equal(t, "probe-model", created["model"])
-	require.Equal(t, "high", created["reasoningEffort"])
-	for _, field := range []string{
-		"enableConfigDiscovery", "enableSkills", "enableSessionStore", "requestExtensions",
-		"requestPermission", "requestElicitation",
-		"streaming", "includeSubAgentStreamingEvents",
-	} {
-		require.Equal(t, true, created[field], field)
-	}
-	for _, field := range []string{"requestUserInput", "requestExitPlanMode"} {
-		require.Equal(t, false, created[field], field)
-	}
-	for _, field := range []string{"availableTools", "excludedTools", "mcpServers"} {
+	require.Equal(t, true, created["enableConfigDiscovery"])
+	require.Equal(t, map[string]any{"reasoningEffort": "high", "reasoningSummary": "detailed"}, created["inference"])
+	require.Equal(t, map[string]any{"enabled": true}, created["skills"])
+	require.Equal(t, map[string]any{"enableCrossSessionStore": true}, created["state"])
+	require.Equal(t, map[string]any{"enabled": true}, created["extensions"])
+	for _, field := range []string{"tools", "mcp"} {
 		require.NotContains(t, created, field, "session creation must retain the configured tool set")
 	}
 }

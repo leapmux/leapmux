@@ -1140,6 +1140,7 @@ describe('renderNotificationBlocks auto-review', () => {
       'timed-out',
       'aborted',
       'unknown',
+      'escalated',
     ] as const).map((outcome) => {
       const { container, unmount } = renderBlock({ ...deniedBlock, outcome, approvable: false })
       const glyph = container.querySelector('svg')?.innerHTML

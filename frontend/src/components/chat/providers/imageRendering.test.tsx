@@ -251,7 +251,7 @@ describe('codex image items', () => {
 })
 
 // ---------------------------------------------------------------------------
-// ACP (OpenCode / Kilo / Goose)
+// ACP (OpenCode / Grok / Devin)
 // ---------------------------------------------------------------------------
 
 describe('an ACP tool_call_update with image content', () => {
@@ -262,7 +262,7 @@ describe('an ACP tool_call_update with image content', () => {
     const toolUse = {
       sessionUpdate: 'tool_call_update',
       toolCallId: 'tc-1',
-      kind: 'read',
+      kind: 'execute',
       status: 'completed',
       content: [
         {
@@ -271,7 +271,7 @@ describe('an ACP tool_call_update with image content', () => {
         },
       ],
     }
-    const { container } = renderToolUse(AgentProvider.KILO, toolUse, 'read')
+    const { container } = renderToolUse(AgentProvider.GROK_BUILD, toolUse, 'execute')
     expect(container.querySelector('img')?.getAttribute('src')).toBe(PNG_DATA_URL)
   })
 
@@ -292,7 +292,7 @@ describe('an ACP tool_call_update with image content', () => {
         },
       ],
     }
-    const { container } = renderToolUse(AgentProvider.KILO, toolUse, 'read')
+    const { container } = renderToolUse(AgentProvider.GROK_BUILD, toolUse, 'read')
     expect(container.querySelector('img')).not.toBeNull()
     expect(container.textContent ?? '').toContain('read shot.png')
     expect(container.textContent ?? '').not.toContain('base64,')
@@ -532,7 +532,7 @@ describe('provider toolResultImages', () => {
   })
 
   it('an ACP update keeps wire order and falls back to the tool input path', () => {
-    const images = imagesOf(AgentProvider.KILO, {
+    const images = imagesOf(AgentProvider.GROK_BUILD, {
       sessionUpdate: 'tool_call_update',
       toolCallId: 'tc-1',
       kind: 'read',
@@ -778,7 +778,7 @@ describe('opening a tool-result image', () => {
     const toolUse = {
       sessionUpdate: 'tool_call_update',
       toolCallId: 'tc-1',
-      kind: 'read',
+      kind: 'execute',
       status: 'completed',
       rawInput: { description: 'Screenshot the login page' },
       content: [
@@ -788,7 +788,7 @@ describe('opening a tool-result image', () => {
         },
       ],
     }
-    const { container } = renderToolUse(AgentProvider.KILO, toolUse, 'read', {
+    const { container } = renderToolUse(AgentProvider.GROK_BUILD, toolUse, 'execute', {
       images: testImageActions({ openImage: onOpenImage }),
     })
     const imageButton = [
@@ -859,7 +859,7 @@ describe('opening a tool-result image', () => {
         },
       ],
     }
-    const { container } = renderToolUse(AgentProvider.KILO, toolUse, 'read', {
+    const { container } = renderToolUse(AgentProvider.GROK_BUILD, toolUse, 'read', {
       images: testImageActions({ openImage: onOpenImage }),
     })
     // Scoped to the buttons that WRAP an image: the row also carries an

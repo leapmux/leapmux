@@ -1,19 +1,6 @@
-/**
- * Providers use two spellings for a leading command exit line:
- *
- * - `Exit code 1` -- Claude Code, ZCode and Qoder CLI, as the first line of the
- *   result text.
- * - `exit code: 1` -- Goose, as a content block of its own ahead of the output.
- *
- * The parser requires the start of the result.
- * The same words inside command output belong to the command.
- *
- * The parser consumes every line break after the marker.
- * Goose supplies its marker as a separate content block.
- * Joining the blocks leaves a blank line where the marker was.
- * The parser cannot distinguish that line from a blank line printed by the command.
- */
-const EXIT_CODE_MARKER = /^(?:Exit code|exit code:) (\d+)(?:\n+|$)/
+// Claude Code, Qoder and ZCode use this first line. A similar line of
+// ordinary command output must remain visible.
+const EXIT_CODE_MARKER = /^Exit code (\d+)(?:\n+|$)/
 
 /**
  * Split a leading `Exit code N` line off a command result.

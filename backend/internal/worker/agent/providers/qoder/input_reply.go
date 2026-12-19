@@ -331,7 +331,7 @@ func (a *Agent) retireInputReply(reply *inputReply) {
 	if a.sink == nil {
 		return
 	}
-	if err := a.sink.RetireNativeInputTurn(reply.receipt, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED); !agent.OutputRetained(err) {
+	if err := a.sink.RetireNativeInputTurn(reply.receipt, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED); agent.OutputFailed(err) {
 		slog.Warn("Qoder could not retire the input reply", "agent_id", a.AgentID(), "error", err)
 	}
 }

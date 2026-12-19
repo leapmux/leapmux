@@ -145,6 +145,18 @@ func TestControlRequestRowOf_ProjectsEachKind(t *testing.T) {
 		notes.GetQuestion().PreservesSelectionNotes = true
 		row = controlRequestRowOf("ag-1", pendingRequest("c1", notes))
 		assert.True(t, row.Questions[0].TypedWithOptions, "a prompt that keeps notes takes both on one choice")
+		assert.Empty(t, row.Message, "a prompt that states no message has none")
+
+		encoded, err := json.Marshal(row)
+		require.NoError(t, err)
+		assert.NotContains(t, string(encoded), "message_mime_type", "no message states no type")
+
+		notes.GetQuestion().Message = "Set up the **service**."
+		row = controlRequestRowOf("ag-1", pendingRequest("c1", notes))
+		assert.Equal(t, "Set up the **service**.", row.Message, "the JSON form keeps the Markdown of the message")
+		encoded, err = json.Marshal(row)
+		require.NoError(t, err)
+		assert.Contains(t, string(encoded), `"message":"Set up the **service**.","message_mime_type":"text/markdown"`)
 	})
 	t.Run("elicitation", func(t *testing.T) {
 		prompt := elicitationPrompt(repositorySchema)
@@ -158,6 +170,34 @@ func TestControlRequestRowOf_ProjectsEachKind(t *testing.T) {
 
 		prompt.GetElicitation().Purpose = leapmuxv1.ElicitationPurpose_ELICITATION_PURPOSE_PERMISSION
 		assert.Equal(t, "permission", controlRequestRowOf("ag-1", pendingRequest("c1", prompt)).Elicitation.Purpose)
+	})
+	// The JSON form keeps the Markdown of a form's message, of its description
+	// and of the descriptions of its fields, and states "text/markdown" beside
+	// each that the form states.
+	t.Run("elicitation Markdown", func(t *testing.T) {
+		encode := func(prompt *leapmuxv1.ControlPrompt) map[string]any {
+			encoded, err := json.Marshal(controlRequestRowOf("ag-1", pendingRequest("c1", prompt)))
+			require.NoError(t, err)
+			var row map[string]any
+			require.NoError(t, json.Unmarshal(encoded, &row))
+			return row["elicitation"].(map[string]any)
+		}
+		prompt := elicitationPrompt(repositorySchema)
+		prompt.GetElicitation().Message = "Create the **repository**?"
+		prompt.GetElicitation().Description = "Fill in `the form`."
+		view := encode(prompt)
+		assert.Equal(t, "Create the **repository**?", view["message"])
+		assert.Equal(t, "text/markdown", view["message_mime_type"])
+		assert.Equal(t, "Fill in `the form`.", view["description"])
+		assert.Equal(t, "text/markdown", view["description_mime_type"])
+		assert.Equal(t, "text/markdown", view["field_description_mime_type"], "a field of the schema states a description")
+
+		bare := elicitationPrompt(`{"type":"object","properties":{"name":{"type":"string","title":"Name"}}}`)
+		bare.GetElicitation().Message = ""
+		view = encode(bare)
+		for _, key := range []string{"message_mime_type", "description_mime_type", "field_description_mime_type"} {
+			assert.NotContains(t, view, key, "a form that states no such text states no type of it")
+		}
 	})
 	t.Run("dialog", func(t *testing.T) {
 		row := controlRequestRowOf("ag-1", pendingRequest("c1", dialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_UNSPECIFIED)))
@@ -247,6 +287,45 @@ func TestControlRequestList_RenderText(t *testing.T) {
     3  Traces
 `, renderRequests(t, pendingRequest("c1", questionPrompt(databaseQuestion(), extrasQuestion()))))
 	})
+	// The text form shows the Markdown of a message and of a context as plain
+	// text: no escapes and no styles, a table in columns, and a Mermaid
+	// diagram as its source between fences.
+	t.Run("questions with Markdown", func(t *testing.T) {
+		prompt := questionPrompt(databaseQuestion())
+		prompt.GetQuestion().Message = "Set up the **service** for `prod`."
+		prompt.GetQuestion().GetQuestions()[0].Context = "Sessions are \\*kept\\*.\\\n\\- not a list" +
+			"\n\n| Store | Cost |\n| --- | --- |\n| SQLite | 0 \\| free |" +
+			"\n\n```mermaid\nflowchart LR\n  a --> b\n```"
+		assert.Equal(t, `request c1 of agent ag-1: question
+  message: Set up the service for prod.
+  question 1: Which database?
+    context: Sessions are *kept*.
+             - not a list
+
+             Store   Cost
+             ------  --------
+             SQLite  0 | free
+
+             `+"```"+`mermaid
+             flowchart LR
+               a --> b
+             `+"```"+`
+    answer:  one option or a typed answer
+    1  PostgreSQL  The default.
+    2  SQLite
+`, renderRequests(t, pendingRequest("c1", prompt)))
+	})
+	t.Run("questions with a message", func(t *testing.T) {
+		prompt := questionPrompt(databaseQuestion())
+		prompt.GetQuestion().Message = "Set up the service."
+		assert.Equal(t, `request c1 of agent ag-1: question
+  message: Set up the service.
+  question 1: Which database?
+    answer: one option or a typed answer
+    1  PostgreSQL  The default.
+    2  SQLite
+`, renderRequests(t, pendingRequest("c1", prompt)))
+	})
 	t.Run("elicitation", func(t *testing.T) {
 		assert.Equal(t, `request c1 of agent ag-1: elicitation
   purpose: form
@@ -263,6 +342,33 @@ func TestControlRequestList_RenderText(t *testing.T) {
     2  Allow for the session
 `, renderRequests(t, pendingRequest("c1", elicitationPrompt(repositorySchema))), "the fields keep the schema's order")
 	})
+	// The text form shows the Markdown of a form's message, of its description
+	// and of the descriptions of its fields as plain text. A description of
+	// several lines shows under its field, and a title that stands in for a
+	// description is plain text already.
+	t.Run("elicitation Markdown", func(t *testing.T) {
+		prompt := elicitationPrompt(`{"type":"object","properties":{` +
+			`"name":{"type":"string","description":"The repository **name**."},` +
+			`"notes":{"type":"string","description":"Sessions are \\*kept\\*:\n\n- one\n- two"},` +
+			`"label":{"type":"string","title":"Use *x*"}},"required":["name"]}`)
+		prompt.GetElicitation().Message = "Create the **repository**?"
+		prompt.GetElicitation().Description = "Fill in `the form`."
+		prompt.GetElicitation().AcceptChoices = nil
+		assert.Equal(t, `request c1 of agent ag-1: elicitation
+  purpose:     form
+  server:      github
+  description: Fill in the form.
+  message:     Create the repository?
+  fields:
+    name   string  required  The repository name.
+    notes  string
+      Sessions are *kept*:
+
+      - one
+      - two
+    label  string            Use *x*
+`, renderRequests(t, pendingRequest("c1", prompt)))
+	})
 	t.Run("dialog", func(t *testing.T) {
 		assert.Equal(t, `request c1 of agent ag-1: dialog
   variant:              input
@@ -270,6 +376,45 @@ func TestControlRequestList_RenderText(t *testing.T) {
   placeholder:          feature/…
   answers itself after: 30s
 `, renderRequests(t, pendingRequest("c1", dialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_INPUT))))
+	})
+	t.Run("secret dialog", func(t *testing.T) {
+		assert.Equal(t, `request c1 of agent ag-1: dialog
+  variant:              secret
+  title:                Name the branch
+  placeholder:          feature/…
+  answers itself after: 30s
+`, renderRequests(t, pendingRequest("c1", dialogPrompt(leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET))))
+	})
+	t.Run("secret field", func(t *testing.T) {
+		prompt := elicitationPrompt(`{"properties":{"user":{"type":"string"},"password":{"type":"string","format":"password"}},"required":["password"]}`)
+		prompt.GetElicitation().AcceptChoices = nil
+		prompt.GetElicitation().FieldRules = []*leapmuxv1.ElicitationFieldRule{{Key: "password", Secret: true}}
+		assert.Equal(t, `request c1 of agent ag-1: elicitation
+  purpose: form
+  server:  github
+  message: Create the repository?
+  fields:
+    user      string
+    password  string, secret  required
+`, renderRequests(t, pendingRequest("c1", prompt)))
+	})
+	t.Run("fields with pictures", func(t *testing.T) {
+		prompt := elicitationPrompt(`{"properties":{"card1":{"type":"boolean","title":"The web app"},"card2":{"type":"boolean"},"card3":{"type":"boolean"}}}`)
+		prompt.GetElicitation().AcceptChoices = nil
+		picture := &leapmuxv1.ElicitationPicture{MimeType: "image/png", Data: []byte("bytes"), Width: 1, Height: 1}
+		prompt.GetElicitation().FieldRules = []*leapmuxv1.ElicitationFieldRule{
+			{Key: "card1", Pictures: []*leapmuxv1.ElicitationPicture{picture}},
+			{Key: "card2", Pictures: []*leapmuxv1.ElicitationPicture{picture, picture}},
+		}
+		assert.Equal(t, `request c1 of agent ag-1: elicitation
+  purpose: form
+  server:  github
+  message: Create the repository?
+  fields:
+    card1  boolean, 1 picture   The web app
+    card2  boolean, 2 pictures
+    card3  boolean
+`, renderRequests(t, pendingRequest("c1", prompt)), "a picture that the terminal cannot draw is counted")
 	})
 	t.Run("unreadable, answered and not blocking", func(t *testing.T) {
 		unreadable := pendingRequest("c1", &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Unreadable{Unreadable: leapmuxv1.ControlPayloadFault_CONTROL_PAYLOAD_FAULT_MALFORMED}})
@@ -411,10 +556,12 @@ func TestQuestionViewsOf_ContextAndDefaults(t *testing.T) {
 	var got []map[string]any
 	require.NoError(t, json.Unmarshal(encoded, &got))
 	assert.Equal(t, "Pick one.", got[0]["context"])
+	assert.Equal(t, "text/markdown", got[0]["context_mime_type"], "the JSON form states that the context is Markdown")
 	assert.Equal(t, []any{"SQLite"}, got[0]["initial_selections"])
 	assert.Equal(t, []any{}, got[1]["initial_selections"], "an empty default is an answer, so it prints as an empty list")
 	assert.NotContains(t, got[2], "initial_selections", "a question with no default prints none")
 	assert.NotContains(t, got[2], "context")
+	assert.NotContains(t, got[2], "context_mime_type")
 }
 
 func TestFieldRuleViewsOf(t *testing.T) {
@@ -807,4 +954,20 @@ func TestAgentRequestsOverIPC_ChildrenDeduplicationAndQuietFormat(t *testing.T) 
 	o = runControlText(t, "agent", "requests", child1, "-q")
 	require.Equal(t, cli.ExitOK, o.Code, "stderr: %s", o.Stderr)
 	assert.Equal(t, "claim-c1\n", o.Stdout, "single explicit agent target prints bare handle")
+}
+
+// The JSON view of a field rule states that a text holds line breaks, the
+// hint that the form shows while the field is empty, and the pictures of the
+// field without their bytes, and omits each that the rule does not state.
+func TestFieldRuleViewsOf_MultilinePlaceholderAndPictures(t *testing.T) {
+	t.Parallel()
+	views := fieldRuleViewsOf([]*leapmuxv1.ElicitationFieldRule{
+		{Key: "notes", Multiline: true, Placeholder: "Write here"},
+		{Key: "plain"},
+		{Key: "card1", Pictures: []*leapmuxv1.ElicitationPicture{{MimeType: "image/png", Data: []byte("bytes"), Alt: "Logo", Width: 3, Height: 2}}},
+	})
+	encoded, err := json.Marshal(views)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"key":"notes","multiline":true,"placeholder":"Write here"},{"key":"plain"},`+
+		`{"key":"card1","pictures":[{"mime_type":"image/png","alt":"Logo","width":3,"height":2}]}]`, string(encoded), "a picture states no bytes")
 }

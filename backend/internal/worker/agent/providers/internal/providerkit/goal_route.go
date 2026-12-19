@@ -35,12 +35,11 @@ type GoalTextRoute struct {
 	ClearArgs []string
 	// PauseArgs and ResumeArgs list the arguments for the other two verbs, in
 	// the same form as ClearArgs. Empty means the provider's command has no such
-	// verb, and the action is unsupported: Goose's `/goal` takes an objective or
-	// a clear word, while Kilo's takes all four.
+	// verb, and the action is unsupported.
 	PauseArgs  []string
 	ResumeArgs []string
 	// SetVerb is the word that states an objective when the provider's command
-	// reads the first word of its argument as a verb (Qwen Code's `/goal set`).
+	// reads the first word of its argument as a verb.
 	// A route with one emits it before every objective, so no objective can
 	// reach the provider as a verb, and Set refuses none. Empty means the
 	// command takes the objective as its whole argument.
@@ -52,10 +51,7 @@ type GoalTextRoute struct {
 	QueryArgs []string
 	// SteerCarriesCommand is true when the provider's steer channel reaches the
 	// same command parser as its send channel. Claude Code steers by sending
-	// the identical user message, so a steered command changes its goal. Goose
-	// steers through a separate ACP method whose command handling LeapMux did
-	// not verify, and Copilot steers through its own immediate-send route whose
-	// command handling LeapMux did not verify either, so both leave this false.
+	// the identical user message, so a steered command changes its goal.
 	SteerCarriesCommand bool
 }
 

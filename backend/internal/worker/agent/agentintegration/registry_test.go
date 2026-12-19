@@ -74,16 +74,6 @@ func TestNewRegistryRefusesAnUnusableRegistration(t *testing.T) {
 			func(r *agent.Registration) { r.FixedPermissionModes = true },
 			"FixedPermissionModes with no static permission-mode group",
 		},
-		"a helper with a blank name": {
-			func(r *agent.Registration) {
-				r.Helpers = map[string]agent.HelperFunc{" ": func(context.Context, agent.HelperInvocation) int { return 0 }}
-			},
-			"a helper with no name",
-		},
-		"a nil helper": {
-			func(r *agent.Registration) { r.Helpers = map[string]agent.HelperFunc{"permission": nil} },
-			`a nil helper "permission"`,
-		},
 		"an agent directory prefix that the layout cannot hold": {
 			func(r *agent.Registration) { r.AgentDir = &agentdir.Spec{Prefix: "Not-A-Prefix"} },
 			"agent directory prefix",
@@ -443,8 +433,8 @@ func TestManagerStartsThroughTheRegistration(t *testing.T) {
 // A provider that registers no normalizer gets its model id back unchanged.
 func TestRegistryNormalizeModelIDKeepsTheIDWithoutANormalizer(t *testing.T) {
 	t.Parallel()
-	r := agenttest.MustNewRegistry(testRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE))
-	assert.Equal(t, "gpt-5.5", r.NormalizeModelID(leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE, "gpt-5.5"))
+	r := agenttest.MustNewRegistry(testRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN))
+	assert.Equal(t, "gpt-5.5", r.NormalizeModelID(leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN, "gpt-5.5"))
 }
 
 // A shell that never ran is not evidence that no provider is installed.

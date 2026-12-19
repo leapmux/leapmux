@@ -125,7 +125,8 @@ func TestPersistChildPrompt_RetriesWithoutAnotherProviderFrameAndOrdersEveryChil
 	assert.Equal(t, "The answer.", rows[1]["content"])
 	assert.Equal(t, "The later user input.", rows[2]["content"])
 	assert.Equal(t, "The turn end.", rows[3]["content"])
-	assert.False(t, agent.OutputQueueFor(sink.ChildSink(childID)).HasPending())
+	// The queue drops an entry only after its write commits, so the last row can be visible before the queue is empty.
+	testutil.RequireEventually(t, func() bool { return !agent.OutputQueueFor(sink.ChildSink(childID)).HasPending() })
 }
 
 func TestPersistChildPrompt_ConcurrentRepeatsKeepOneOriginalReservation(t *testing.T) {
@@ -1331,7 +1332,7 @@ func TestSubagentCompletion_FollowsWhicheverMutationEndsTheRow(t *testing.T) {
 			},
 		},
 		{
-			// The ACP close-only path (Goose, OpenCode, Kilo).
+			// The ACP close-only path.
 			name: "close only",
 			end: func(t *testing.T, sink agent.ProviderServices) {
 				require.NoError(t, sink.CloseBackgroundTask("task-1", bgtask.StatusStopped))

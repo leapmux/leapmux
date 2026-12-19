@@ -29,7 +29,7 @@ function receive(stores: Stores, info: unknown, transcriptOnly = false) {
   const message = create(AgentChatMessageSchema, {
     id: 'suggestion',
     source: MessageSource.AGENT,
-    agentProvider: AgentProvider.QWEN_CODE,
+    agentProvider: AgentProvider.GROK_BUILD,
     contentCompression: ContentCompression.NONE,
     content: new TextEncoder().encode(JSON.stringify({ type: 'agent_session_info', info })),
   })

@@ -392,6 +392,7 @@ type OutputHandler struct {
 	// Option 1b PrivateEvents callbacks wired by service.New.
 	onAgentStateChanged      func(agentID string)
 	onControlsChanged        func(agentID string)
+	onControlRequested       func(agentID string)
 	onAgentTurnEnd           func(agentID string)
 	onAgentInputReplyChanged func(agentID string)
 	onGitRefresh             func(workingDir string)
@@ -584,6 +585,12 @@ func (h *OutputHandler) SetBackgroundWorkFunc(fn func(rootAgentID string)) {
 // (Needs Attention recording and Option 1b AgentStateLevel publication).
 func (h *OutputHandler) SetActivityPublishedFunc(fn func(agentID string, decision activityPublishDecision)) {
 	h.onActivityPublished = fn
+}
+
+// SetControlRequestedFunc wires the Needs Attention record of a new control request. The
+// handler calls fn after it published the request, so a client never learns of the attention first.
+func (h *OutputHandler) SetControlRequestedFunc(fn func(agentID string)) {
+	h.onControlRequested = fn
 }
 
 // SetPrivateEventCallbacks wires Option 1b PrivateEvents publishers from Service
@@ -957,7 +964,9 @@ type controlPublicationFailure struct {
 // controlPublication retains local effects until the control mutation releases.
 type controlPublication struct {
 	activityChanged bool
-	failures        []controlPublicationFailure
+	// requested reports a new control request, as opposed to a repeat of a stored one.
+	requested bool
+	failures  []controlPublicationFailure
 }
 
 func (publication *controlPublication) recordFailure(message string, attributes ...any) {
@@ -1000,6 +1009,9 @@ func (h *OutputHandler) finishControlPublication(st *agentActivity, agentID, roo
 	h.watcher.DrainAgentEvents(agentID)
 	if h.onControlsChanged != nil {
 		h.onControlsChanged(agentID)
+	}
+	if publication.requested && h.onControlRequested != nil {
+		h.onControlRequested(agentID)
 	}
 }
 
@@ -2027,6 +2039,7 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 		publication.recordFailure("could not read the control response state", "agent_id", s.agentID, "request_id", requestID, "error", stateErr)
 	}
 	if isNewClaim {
+		publication.requested = true
 		s.h.watcher.RecordAgentFact(s.agentID, semanticevents.AgentFactInput{
 			ControlRequest: prepared,
 		})
@@ -2343,16 +2356,7 @@ func (s *agentOutputSink) UpdatePermissionMode(mode string) {
 	// status, and publish updated AgentStateLevel on PrivateEvents.
 	if fetchErr == nil {
 		sc := s.buildStatusChange(dbAgent, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, dbAgent.AgentSessionID)
-		optChanged := &leapmuxv1.AgentOptionGroupsChanged{
-			OptionGroups: sc.GetOptionGroups(),
-		}
-		if s.h.agents != nil {
-			optChanged.PermissionPresets = s.h.agents.Registry().PermissionPresets(dbAgent.AgentProvider)
-		}
-		if dbAgent.PendingPermissionPreset.Valid {
-			p := leapmuxv1.PermissionPresetKind(dbAgent.PendingPermissionPreset.Int64)
-			optChanged.PendingPermissionPreset = &p
-		}
+		optChanged := newAgentOptionGroupsChanged(s.h.agents, &dbAgent, sc.GetOptionGroups())
 		s.h.watcher.EnqueueAgentEventAndFact(s.agentID, &leapmuxv1.AgentEvent{
 			AgentId: s.agentID,
 			Event:   &leapmuxv1.AgentEvent_OptionGroupsChanged{OptionGroupsChanged: optChanged},
@@ -2378,7 +2382,7 @@ func (s *agentOutputSink) UpdatePermissionMode(mode string) {
 // server-initiated mode change (an ACP config_option_update routed through
 // UpdatePermissionMode) would otherwise carry only raw ids and depend entirely on the
 // frontend settings-label cache being primed, rendering an opaque mode id (e.g. a
-// Cursor/Copilot session-mode URL) on a cache miss.
+// Copilot session-mode URL) on a cache miss.
 func (s *agentOutputSink) NotifyPermissionModeChanged(oldMode, newMode string) {
 	if oldMode == "" || oldMode == newMode {
 		return

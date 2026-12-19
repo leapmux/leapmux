@@ -346,6 +346,7 @@ describe('useTabHydrators', () => {
       handleAgentOptionGroupsChanged(
         'a1',
         create(AgentOptionGroupsChangedSchema, {
+          agentProvider: AgentProvider.CLAUDE_CODE,
           optionGroups: optionGroups('live-model', 'Live Model', 'low'),
         }),
         { view: stores.view, metadata: stores.metadata },

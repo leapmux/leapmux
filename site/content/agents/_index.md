@@ -1,6 +1,6 @@
 ---
 title: "Agents"
-description: "Every coding agent that LeapMux runs, with the tested features of each one: Claude Code, Codex, Cursor, GitHub Copilot, Kilo, OpenCode, and more."
+description: "Every coding agent that LeapMux runs, with the tested features of each one: Claude Code, Codex, GitHub Copilot, Grok Build, OpenCode, and more."
 # The cards below are the navigation, so the sidebar would only repeat them.
 sidebar:
   hide: true

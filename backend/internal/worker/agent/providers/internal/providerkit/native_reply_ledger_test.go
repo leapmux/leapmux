@@ -36,6 +36,28 @@ func (s *recordingReplySink) RetireNativeInputTurn(receipt agent.NativeInputRece
 	return s.retireErr
 }
 
+func TestNativeReplyLedger_ResolvesSteersAfterTheTurnEnds(t *testing.T) {
+	t.Parallel()
+	var ledger NativeReplyLedger
+	sink := &recordingReplySink{}
+	lead := agent.NativeInputReceipt{SessionID: "session", InputID: "lead", TurnID: "turn"}
+	ledger.BeginStart()
+	ledger.FinishStart("turn", lead, sink)
+	ledger.RecordItem("turn", "before", nil)
+	first := ledger.ReserveSteerBoundary("turn", agent.NativeInputReceipt{SessionID: "session", InputID: "first", TurnID: "turn"}, sink)
+	ledger.RecordItem("turn", "after", nil)
+	second := ledger.ReserveSteerBoundary("turn", agent.NativeInputReceipt{SessionID: "session", InputID: "refused", TurnID: "turn"}, sink)
+	ledger.Finish("turn", leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED, sink)
+	assert.Empty(t, sink.published)
+	second(false)
+	assert.Empty(t, sink.published)
+	first(true)
+	require.Len(t, sink.published, 1)
+	assert.Equal(t, []agent.NativeReplyBoundary{{InputID: "lead", AfterOrdinal: 1}, {InputID: "first", AfterOrdinal: 2}}, sink.published[0].Inputs)
+	assert.Len(t, sink.published[0].Items, 2)
+	assert.Zero(t, ledger.Len())
+}
+
 func TestNativeReplyLedger_HappyPathAndDeduplication(t *testing.T) {
 	t.Parallel()
 	var ledger NativeReplyLedger

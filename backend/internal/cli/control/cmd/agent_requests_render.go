@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rivo/uniseg"
+
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
@@ -47,6 +49,7 @@ func (r controlRequestRow) writeText(w *bytes.Buffer) {
 	case r.Plan != nil:
 		r.Plan.writeText(w)
 	case len(r.Questions) > 0:
+		writeFields(w, "  ", []textField{{"message", markdownPlainText(r.Message)}})
 		for _, q := range r.Questions {
 			q.writeText(w)
 		}
@@ -131,7 +134,7 @@ func (q questionView) writeText(w *bytes.Buffer) {
 	}
 	fmt.Fprintf(w, "  question %d: %s\n", q.N, oneLine(heading))
 	writeFields(w, "    ", []textField{
-		{"context", q.Context},
+		{"context", markdownPlainText(q.Context)},
 		{"answer", q.answerRule()},
 		{"default", q.defaultText()},
 	})
@@ -211,13 +214,16 @@ func (e *elicitationView) writeText(w *bytes.Buffer) {
 		{"purpose", e.Purpose},
 		{"server", e.Server},
 		{"title", e.Title},
-		{"description", e.Description},
-		{"message", e.Message},
+		{"description", markdownPlainText(e.Description)},
+		{"message", markdownPlainText(e.Message)},
 		{"url", e.URL},
 		{"arguments", string(e.Arguments)},
 		{"argument notice", e.ArgumentNotice},
 	})
 	var rows [][]string
+	// A description of several lines shows under its field, and the row
+	// leaves it out.
+	var blocks []string
 	for _, field := range elicitationFields(e.Schema, e.FieldRules) {
 		if field.Hidden {
 			continue
@@ -230,15 +236,37 @@ func (e *elicitationView) writeText(w *bytes.Buffer) {
 		if len(field.Enum) > 0 {
 			kind += " (" + strings.Join(field.Enum, ", ") + ")"
 		}
+		if field.Secret {
+			kind += ", secret"
+		}
+		// A terminal draws no picture, so the reader learns that the form
+		// shows one (fieldRuleView states each).
+		switch {
+		case field.Pictures == 1:
+			kind += ", 1 picture"
+		case field.Pictures > 1:
+			kind += fmt.Sprintf(", %d pictures", field.Pictures)
+		}
 		when := ""
 		if len(field.Conditions) > 0 {
 			when = conditionText(field.Conditions)
 		}
-		rows = append(rows, []string{field.Name, kind, required, when, field.Description})
+		description, block := field.Description, ""
+		if strings.Contains(description, "\n") {
+			description, block = "", field.Description
+		}
+		rows = append(rows, []string{field.Name, kind, required, when, description})
+		blocks = append(blocks, block)
 	}
 	if len(rows) > 0 {
 		w.WriteString("  fields:\n")
-		writeRows(w, "    ", rows)
+		for index, line := range formatRows("    ", rows) {
+			w.WriteString(line)
+			w.WriteByte('\n')
+			if blocks[index] != "" {
+				writeIndented(w, "      ", blocks[index])
+			}
+		}
 	}
 	if len(e.AcceptChoices) > 0 {
 		w.WriteString("  accept choices:\n")
@@ -271,7 +299,8 @@ type textField struct {
 }
 
 // writeFields writes each field that has a value, with the values aligned.
-// A value of several lines continues under its first line.
+// A value of several lines continues under its first line, and a blank line
+// of it stays blank.
 func writeFields(w *bytes.Buffer, indent string, fields []textField) {
 	width := 0
 	for _, f := range fields {
@@ -287,24 +316,37 @@ func writeFields(w *bytes.Buffer, indent string, fields []textField) {
 		fmt.Fprintf(w, "%s%s:%s %s\n", indent, f.label, strings.Repeat(" ", width-len(f.label)), lines[0])
 		continuation := indent + strings.Repeat(" ", width+2)
 		for _, line := range lines[1:] {
+			if line == "" {
+				w.WriteByte('\n')
+				continue
+			}
 			fmt.Fprintf(w, "%s%s\n", continuation, line)
 		}
 	}
 }
 
-// writeRows writes rows with their columns aligned. It drops the empty cells
-// at the end of a row, and a column that is empty in every row takes no
-// space.
+// writeRows writes rows with their columns aligned (formatRows).
 func writeRows(w *bytes.Buffer, indent string, rows [][]string) {
+	for _, line := range formatRows(indent, rows) {
+		w.WriteString(line)
+		w.WriteByte('\n')
+	}
+}
+
+// formatRows is the line of each row, with the columns aligned. It drops the
+// empty cells at the end of a row, and a column that is empty in every row
+// takes no space.
+func formatRows(indent string, rows [][]string) []string {
 	var widths []int
 	for _, row := range rows {
 		for i, cell := range row {
 			if i >= len(widths) {
 				widths = append(widths, 0)
 			}
-			widths[i] = max(widths[i], len([]rune(oneLine(cell))))
+			widths[i] = max(widths[i], uniseg.StringWidth(oneLine(cell)))
 		}
 	}
+	lines := make([]string, 0, len(rows))
 	for _, row := range rows {
 		last := len(row)
 		for last > 0 && oneLine(row[last-1]) == "" {
@@ -321,18 +363,21 @@ func writeRows(w *bytes.Buffer, indent string, rows [][]string) {
 			cell = oneLine(cell)
 			line.WriteString(strings.Repeat(" ", padding))
 			line.WriteString(cell)
-			padding = widths[i] - len([]rune(cell)) + 2
+			padding = widths[i] - uniseg.StringWidth(cell) + 2
 		}
-		w.WriteString(line.String())
-		w.WriteByte('\n')
+		lines = append(lines, line.String())
 	}
+	return lines
 }
 
-// writeIndented writes text with indent before each line.
+// writeIndented writes text with indent before each line. A blank line stays
+// blank.
 func writeIndented(w *bytes.Buffer, indent, text string) {
 	for line := range strings.SplitSeq(strings.TrimRight(text, "\n"), "\n") {
-		w.WriteString(indent)
-		w.WriteString(line)
+		if line != "" {
+			w.WriteString(indent)
+			w.WriteString(line)
+		}
 		w.WriteByte('\n')
 	}
 }

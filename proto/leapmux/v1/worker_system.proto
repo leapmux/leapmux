@@ -149,7 +149,7 @@ message UpdateWorkerSkillsRequest {
   repeated string remove_skills = 5;
   bool add_all_skills = 6;
   bool remove_all_skills = 7;
-  // When non-empty, replace the target list ("agents", "claude", "codex", "cursor", "gemini").
+  // When non-empty, replace the target list ("agents", "claude", "codex", "antigravity", "hermes").
   repeated string targets = 8;
   repeated string add_targets = 9;
   repeated string remove_targets = 10;

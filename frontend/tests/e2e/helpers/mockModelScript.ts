@@ -1,6 +1,3 @@
-import type { CursorExecutionReceipt } from './cursorExecution'
-import type { CursorRunRequestWitness } from './cursorRequestWire'
-import type { GenericModelProtocol } from './modelRequestBody'
 import { isObject } from '../../../src/lib/jsonPick'
 import { googleLastUserText, googlePartsText } from './googleModelContent'
 import { isSystemRow, requestRows, requestSystemFields, rowContent } from './modelRequestBody'
@@ -16,18 +13,13 @@ import { isSystemRow, requestRows, requestSystemFields, rowContent } from './mod
 
 /**
  * The request shapes the installed coding agents send.
- *
- * `aws-event-stream` is the one vendor service among them: Kiro's own service, which
- * takes AWS JSON 1.0 and answers a turn with an AWS event stream. See
- * `./kiroSurface`.
  */
-export type MockModelProtocol = 'openai-chat-completions' | 'openai-responses' | 'anthropic-messages' | 'aws-event-stream' | 'google-generative-language'
+export type MockModelProtocol = 'openai-chat-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-language'
 
 export const MOCK_MODEL_PROTOCOLS: readonly MockModelProtocol[] = [
   'openai-chat-completions',
   'openai-responses',
   'anthropic-messages',
-  'aws-event-stream',
   'google-generative-language',
 ]
 
@@ -75,12 +67,6 @@ export interface MockModelToolCall {
    * The OpenAI Responses protocol is the only one that carries it.
    */
   namespace?: string
-  /** Hold a provider-service tool after its native started event. Never send this field as a tool argument. */
-  completionGate?: string
-  /** Native child text sent by a provider service before the task completes. */
-  taskProgress?: string
-  /** Request actual native client execution. The client supplies the child identity and report. */
-  nativeExecution?: { modelId: string }
 }
 
 export interface MockModelError {
@@ -95,7 +81,7 @@ export interface MockModelError {
    * "truncate" ends the event stream after that delta, with no error or completion event.
    * The HTTP response ends normally. This option does not reset the socket.
    * Each route requires a request that asks for a stream.
-   * The provider-service surfaces (Cursor, Kiro, Google) do not read this flag.
+   * The Google service does not read this flag.
    *
    * A client can treat this failure apart from an HTTP status failure.
    * qodercli 1.1.65 replaces an HTTP status error, and a stream error that
@@ -262,8 +248,6 @@ export interface MockModelStep {
    * `text`, `reasoning`, and every tool-call string with that value.
    *
    * This handles values that the agent chooses at runtime and the test cannot know.
-   * Kimi Code gives each plan a random path and states it only in a system reminder.
-   * The model must write the plan at that exact path.
    * A capture with no match marks the request as unexpected. The turn fails, and the server records its body.
    */
   captures?: Record<string, string>
@@ -369,12 +353,6 @@ export interface MockModelScenarioSpec {
   fallback?: MockModelStep
 }
 
-export interface MockModelServerContext {
-  previousExecutions?: readonly CursorExecutionReceipt[]
-  conversationId: string
-  messages: { role: 'user' | 'assistant', content: string }[]
-}
-
 export interface MockModelCredential {
   kind: 'bearer' | 'api-key' | 'service' | 'none'
   accepted: boolean
@@ -392,17 +370,12 @@ export interface MockModelRequestRecord {
   body: unknown
   /** Calls from completed earlier scripted responses, for exact native receipt correlation. */
   scriptedToolCalls?: MockModelToolCall[]
-  /** Completed native service history before this request. The native body stays unchanged. */
-  serverContext?: MockModelServerContext
-  /** The actual decoded native Run fields beside the unchanged request body. */
-  nativeRequest?: CursorRunRequestWitness
   /** Actual credential validation without the credential value. */
   mockCredential?: MockModelCredential
   /** The actual allowlisted beta header. Never retain arbitrary headers or credentials. */
   requestHeaders?: { 'anthropic-beta': string }
   /** The actual completed response. Cancelled responses produce no receipt. */
   response?: { status: number, headers: Record<string, string>, toolCalls?: readonly MockModelToolCall[], serviceError?: { code: string, message: string } }
-  serviceResponse?: { kind: 'amp-error-set', code: string, message: string }
 }
 
 export interface MockModelUnexpectedRequest {
@@ -1083,11 +1056,6 @@ function parseToolCall(value: unknown, label: string, toolIndex: number): MockMo
   const hasInput = typeof value.input === 'string'
   if (hasArguments === hasInput)
     throw new Error(`Model ${label} tool call ${toolIndex} needs either object arguments or raw text input, not both`)
-  const completionGate = parseGate(value.completionGate, `${label} tool call ${toolIndex} completion`)
-  if (value.taskProgress !== undefined && (typeof value.taskProgress !== 'string' || value.taskProgress.length === 0))
-    throw new Error(`Model ${label} tool call ${toolIndex} taskProgress must be a non-empty string`)
-  if (value.nativeExecution !== undefined && (!isObject(value.nativeExecution) || typeof value.nativeExecution.modelId !== 'string' || value.nativeExecution.modelId.length === 0 || Object.keys(value.nativeExecution).some(key => key !== 'modelId')))
-    throw new Error(`Model ${label} tool call ${toolIndex} nativeExecution requires only a non-empty modelId`)
   return {
     id: value.id,
     name: value.name,
@@ -1099,17 +1067,6 @@ function parseToolCall(value: unknown, label: string, toolIndex: number): MockMo
       : {}),
     ...(typeof value.namespace === 'string'
       ? { namespace: value.namespace }
-      : {}),
-    ...(completionGate === undefined
-      ? {}
-      : { completionGate }),
-    ...(typeof value.taskProgress === 'string'
-      ? { taskProgress: value.taskProgress }
-      : {}),
-    ...(isObject(value.nativeExecution) && typeof value.nativeExecution.modelId === 'string'
-      ? {
-          nativeExecution: { modelId: value.nativeExecution.modelId },
-        }
       : {}),
   }
 }
@@ -1149,12 +1106,9 @@ export function selectScenarioID(protocol: MockModelProtocol, body: unknown): st
  *
  * The system text selects the scenario only when no user text holds a marker.
  * A native summary request can quote the conversation in its system prompt
- * and send a fixed instruction as its only user text. Goose 1.53.0 does this
- * for `/compact`, so its user text never holds the marker of the prompts that
- * it summarizes.
+ * and send a fixed instruction as its only user text.
  *
  * A provider service reads its own user text when its request has no generic body.
- * Cursor's protobuf prompt and Kiro's event stream select their scenarios through this function.
  */
 export function scenarioIDFromTexts(userTexts: readonly string[], systemPrompt = ''): string {
   return userTexts.flatMap(text => scenarioMarkers(text)).at(-1) ?? scenarioMarkers(systemPrompt).at(-1) ?? AMBIENT_SCENARIO_ID
@@ -1178,8 +1132,6 @@ function scenarioMarkers(text: string): string[] {
  * A spec reads it to count the user rows of a recorded request that hold one prompt.
  */
 export function scenarioUserTexts(protocol: MockModelProtocol, body: unknown): string[] {
-  if (protocol === 'aws-event-stream')
-    return []
   const rows = requestRows(protocol, body)
   if (protocol === 'openai-responses' && typeof rows === 'string')
     return [rows]
@@ -1224,8 +1176,6 @@ export function matchesRequest(
     return false
   if (matcher.lastMessage !== undefined) {
     // The AWS event stream states no generic rows, so no last message matches.
-    if (request.protocol === 'aws-event-stream')
-      return false
     const rows = requestRows(request.protocol, request.body)
     const message: unknown = Array.isArray(rows)
       ? rows.at(-1)
@@ -1258,7 +1208,7 @@ function matchesPattern(pattern: MockModelPattern | undefined, subject: string):
  * The text of one content value of `protocol`, for a lenient matcher: the text parts of Google parts, else every
  * string that {@link contentText} finds.
  */
-function rowText(protocol: GenericModelProtocol, content: unknown): string {
+function rowText(protocol: MockModelProtocol, content: unknown): string {
   return protocol === 'google-generative-language'
     ? googlePartsText(content)
     : contentText(content)
@@ -1270,8 +1220,6 @@ function rowText(protocol: GenericModelProtocol, content: unknown): string {
  * own system text.
  */
 export function systemText(protocol: MockModelProtocol, body: unknown): string {
-  if (protocol === 'aws-event-stream')
-    return ''
   const rows = requestRows(protocol, body)
   const contents = [
     ...requestSystemFields(protocol, body),
@@ -1288,8 +1236,6 @@ export function systemText(protocol: MockModelProtocol, body: unknown): string {
  * is the prompt. The answer is empty for the AWS event stream, whose surface reads its own user text.
  */
 export function lastUserText(protocol: MockModelProtocol, body: unknown): string {
-  if (protocol === 'aws-event-stream')
-    return ''
   const rows = requestRows(protocol, body)
   if (protocol === 'google-generative-language')
     return googleLastUserText(rows)

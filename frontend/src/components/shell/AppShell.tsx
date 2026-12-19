@@ -77,6 +77,7 @@ import { isTabOnScreen } from '~/hooks/watchPlan'
 import { assertNever } from '~/lib/assertNever'
 import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
 import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
+import { createBrowserTabIdentity } from '~/lib/browserTabIdentity'
 import { compareWorkerBuild } from '~/lib/buildComparison'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
@@ -2766,6 +2767,9 @@ export const AppShell: Component = () => {
     }).catch(err => showWarnToast('Could not open the page in your browser.', err))
   }
 
+  const browserTab = createBrowserTabIdentity()
+  onCleanup(browserTab.dispose)
+
   const tileRenderer = createTileRenderer({
     agentComposerActionStates,
     mruEditorDeps,
@@ -2786,7 +2790,7 @@ export const AppShell: Component = () => {
     landmarkLabels,
     terminalPresence,
     ops: { agentOps, termOps },
-    clientId: ownClientId,
+    queueClientId: browserTab.tabId,
     workspace: {
       isActiveWorkspaceMutatable,
       isActiveWorkspaceArchived,

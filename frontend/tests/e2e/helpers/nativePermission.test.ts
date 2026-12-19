@@ -255,7 +255,7 @@ describe('createNativePermissionFileWrite', () => {
       commandFrom(plan),
     ], { cwd: native.directory, encoding: 'utf8' })
     const request: MockModelRequestRecord = {
-      protocol: 'aws-event-stream',
+      protocol: 'openai-responses',
       path: '/',
       body: { opaque: true },
     }
@@ -1164,54 +1164,17 @@ describe('exerciseRememberedAllow', () => {
     ])
   })
 
-  it('answers each turn in the step that calls the tool, in the group that the provider draws', async () => {
-    const { context: remembered, queued } = scriptedContext(() => ({}), [4, 5])
+  it('chooses the scope in the group that the provider draws', async () => {
+    const { context: remembered } = scriptedContext(() => ({}), [4, 6])
     await exerciseRememberedAllow(remembered, {
       scopeGroup: 'Allow as',
       scope: 'Session',
-      answerStep: 'same-step',
       firstCall,
       secondCall,
-      firstProof: () => { flow.events.push('first-proof') },
-      secondProof: () => { flow.events.push('second-proof') },
+      firstProof: () => {},
+      secondProof: () => {},
     })
-    expect(queued).toEqual([
-      [
-        {
-          text: expect.stringContaining('The first call ran.'),
-          toolCalls: [firstCall],
-        },
-      ],
-      [
-        {
-          text: expect.stringContaining('The covered call ran.'),
-          toolCalls: [secondCall],
-        },
-      ],
-    ])
-    expect(flow.events).toEqual([
-      'queue:1',
-      'send',
-      'steps:5',
-      'banner',
-      'radiogroup:Allow as',
-      'radio:Session:exact',
-      'click',
-      'answer:allow',
-      'steps:5',
-      'idle',
-      'request:4',
-      'first-proof',
-      'observe:control-banner',
-      'queue:1',
-      'send',
-      'steps:6',
-      'idle',
-      'no-banner',
-      'request:5',
-      'second-proof',
-      'observed',
-    ])
+    expect(flow.events.filter(event => event.startsWith('radio'))).toEqual(['radiogroup:Allow as', 'radio:Session:exact'])
   })
 
   it('restores each rule file after the scenario, and removes one that the scenario created', async () => {

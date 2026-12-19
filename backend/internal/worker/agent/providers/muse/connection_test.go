@@ -316,7 +316,7 @@ func TestMuseInitializeOptsOutOfTheCommandPlaneNoise(t *testing.T) {
 	assert.Equal(t, []string{
 		"session/statusChanged", "session/started", "session/closed", "skill/changed",
 		"account/changed", "account/loginCompleted", "mcpServer/oauthLoginCompleted",
-		"session/branchChanged", "session/nameChanged", "session/permissionProfileChanged", "turn/foregroundCompleted",
+		"session/branchChanged", "session/nameChanged", "turn/foregroundCompleted",
 		"turn/modelAttemptStarted",
 	}, initialize.Capabilities.Methods)
 	for _, method := range initialize.Capabilities.Methods {

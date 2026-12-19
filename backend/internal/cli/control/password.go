@@ -10,6 +10,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/util/procutil"
+	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
 // isInteractive reports whether a person drives this process, by testing
@@ -38,21 +39,48 @@ func isInteractive() bool {
 // The terminal reads with its echo off until the read returns, and the read
 // cannot stop, so the prompt turns the echo back on itself first.
 func PromptPassword(ctx context.Context, prompt string, in *os.File, errOut io.Writer) (string, error) {
-	return promptPassword(ctx, prompt, in, errOut, term.ReadPassword)
-}
-
-func promptPassword(ctx context.Context, prompt string, in *os.File, errOut io.Writer, readPassword func(int) ([]byte, error)) (string, error) {
-	if ctx.Err() != nil {
-		return "", context.Cause(ctx)
-	}
 	if in == nil {
 		in = os.Stdin
+	}
+	return promptHidden(ctx, prompt, in, errOut, passwordPromptRefusal, term.ReadPassword)
+}
+
+func passwordPromptRefusal() error {
+	return cli.Usagef("--password is required (%s)", noPromptReason())
+}
+
+// PromptSecret reads a secret that an agent asks the user for, such as a sudo
+// password, as PromptPassword reads a password: from the terminal of in, with no
+// echo. It refuses an in that is no terminal, and a process that may not prompt,
+// for the reason that PromptPassword states. No flag takes the secret instead, so
+// the refusal points at the app.
+func PromptSecret(ctx context.Context, prompt string, in io.Reader, errOut io.Writer) (string, error) {
+	file, ok := in.(*os.File)
+	if !ok {
+		if ctx.Err() != nil {
+			return "", context.Cause(ctx)
+		}
+		return "", secretPromptRefusal()
+	}
+	return promptHidden(ctx, termsanitize.SingleLine(prompt), file, errOut, secretPromptRefusal, term.ReadPassword)
+}
+
+func secretPromptRefusal() error {
+	return cli.Usagef("a secret is typed at the prompt of a terminal (%s)", noPromptReason()).
+		WithHint("answer the request in the LeapMux app")
+}
+
+// promptHidden reads one line from the terminal of in with no echo. refusal states
+// why a process that may not prompt gets no prompt.
+func promptHidden(ctx context.Context, prompt string, in *os.File, errOut io.Writer, refusal func() error, readPassword func(int) ([]byte, error)) (string, error) {
+	if ctx.Err() != nil {
+		return "", context.Cause(ctx)
 	}
 	if errOut == nil {
 		errOut = os.Stderr
 	}
 	if !PromptsAllowedFor(in) {
-		return "", cli.Usagef("--password is required (%s)", noPromptReason())
+		return "", refusal()
 	}
 	terminal, err := procutil.DuplicateFile(in)
 	if err != nil {

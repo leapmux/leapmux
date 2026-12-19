@@ -18,8 +18,7 @@ const (
 	// staleHookTimeout limits one OnStale call. The hook's context ends then.
 	staleHookTimeout = 15 * time.Second
 	// staleHookGrace is how long the sweep waits after staleHookTimeout for the
-	// hooks to return. A hook can still act when its context ends: the Cline
-	// hook kills the daemon that it verified.
+	// hooks to return. A hook can still run cleanup after cancellation.
 	staleHookGrace = 5 * time.Second
 )
 

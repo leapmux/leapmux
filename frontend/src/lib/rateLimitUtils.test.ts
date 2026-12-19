@@ -51,6 +51,47 @@ describe('rateLimitSummaryParts', () => {
       { resetsAt: 4_000_000_000 },
       [],
     ],
+    // A spend window states its amounts instead of the used percent.
+    [
+      {
+        status: 'allowed',
+        utilization: 0.248,
+        amountUsed: 12.4,
+        amountLimit: 50,
+        amountCurrency: 'USD',
+      },
+      ['Allowed', '$12.40 of $50.00 spent'],
+    ],
+    [
+      {
+        status: 'exceeded',
+        amountUsed: 0,
+        amountLimit: 0,
+        amountCurrency: 'USD',
+      },
+      ['Exceeded', '$0.00 of $0.00 spent'],
+    ],
+    // A window without all three amount fields keeps the used percent.
+    [
+      {
+        status: 'allowed',
+        utilization: 0.25,
+        amountUsed: 12.5,
+        amountLimit: 50,
+      },
+      ['Allowed', '25% used'],
+    ],
+    // A unit that is not a well-formed currency code stays after each number.
+    [
+      {
+        status: 'allowed',
+        utilization: 0.5,
+        amountUsed: 1,
+        amountLimit: 2,
+        amountCurrency: 'credits',
+      },
+      ['Allowed', '1 credits of 2 credits spent'],
+    ],
   ])('builds static parts for %j', (info, expected) => {
     expect(rateLimitSummaryParts(info)).toEqual(expected)
   })
@@ -373,6 +414,17 @@ describe('formatRateLimitMessage', () => {
   it('includes type label for known types', () => {
     const msg = formatRateLimitMessage({ rateLimitType: 'five_hour', utilization: 0.5 })
     expect(msg).toContain('5-hour')
+  })
+
+  it('states the amounts of a spend window instead of its used percent', () => {
+    expect(formatRateLimitMessage({
+      label: 'Monthly Budget',
+      utilization: 0.9,
+      amountUsed: 45,
+      amountLimit: 50,
+      amountCurrency: 'USD',
+    }))
+      .toBe('Monthly Budget: $45.00 of $50.00 spent')
   })
 
   it('labels a monthly window', () => {

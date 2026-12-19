@@ -2,7 +2,7 @@ import type { ToolKind } from '~/components/chat/model/toolKind'
 import type { ToolFailureFixture, ToolResultCheck, ToolResultFixture } from '~/test-support/toolVocabulary'
 import { ANTIGRAVITY_STEP_TYPE, ANTIGRAVITY_TOOL } from '~/generated/contracts/antigravity-protocol'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { parsedFrame } from '~/test-support/mimoFixtures'
+import { input } from '../testUtils'
 
 const TYPES = new Map<string, string>([
   [ANTIGRAVITY_TOOL.ReadFile, ANTIGRAVITY_STEP_TYPE.ViewFile],
@@ -39,7 +39,7 @@ function done(tool: string, args: Record<string, unknown>, extra: Record<string,
     payload: step(tool, 'CORTEX_STEP_STATUS_DONE', args, extra),
     options: {
       spanType: 'antigravity_step',
-      request: parsedFrame(step(tool, 'CORTEX_STEP_STATUS_RUNNING', args, extra)),
+      request: input(step(tool, 'CORTEX_STEP_STATUS_RUNNING', args, extra), undefined, AgentProvider.ANTIGRAVITY_CLI),
     },
   }
 }

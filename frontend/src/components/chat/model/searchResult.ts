@@ -10,7 +10,7 @@ export interface SearchMatch {
  * Which search-shaped kind a row draws as: it words the summary and picks the title.
  *
  * It is the CALL's kind rather than the result's, so a provider that decides the kind
- * from the result -- Cursor reads its title and its match counters -- answers with one
+ * from the result answers with one
  * of these. One name keeps the provider's answer and the renderer's switch in step.
  */
 export type SearchToolKind = 'glob' | 'grep' | 'search'

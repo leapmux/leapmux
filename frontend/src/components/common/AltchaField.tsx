@@ -27,6 +27,7 @@ interface AltchaFieldProps {
 // handed to the widget programmatically.
 export const AltchaField: Component<AltchaFieldProps> = (props) => {
   let widget: AltchaWidgetElement | undefined
+  let defaultWorkers: number | undefined
   // Re-arms can overlap (a reset while a fetch is in flight); the epoch
   // keeps a slower, older fetch from overwriting the newer challenge.
   let armEpoch = 0
@@ -49,7 +50,16 @@ export const AltchaField: Component<AltchaFieldProps> = (props) => {
         props.onUnavailable()
         return
       }
-      await widget.configure({ challenge, auto: 'off' })
+      // Each memory-hard solver allocates its own WASM memory. Starting
+      // one per CPU can exhaust the browser even on the smallest challenge.
+      // configure merges settings, so restore the original worker count
+      // when the Hub switches algorithms.
+      defaultWorkers ??= widget.getConfiguration().workers
+      const algorithm = challenge.parameters.algorithm
+      const workers = algorithm === 'ARGON2ID' || algorithm === 'SCRYPT'
+        ? Math.min(2, defaultWorkers)
+        : defaultWorkers
+      await widget.configure({ challenge, auto: 'off', workers })
       if (base.disposed() || epoch !== armEpoch || !widget)
         return
       base.setReady(true)

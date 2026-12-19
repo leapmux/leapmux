@@ -23,35 +23,19 @@ const agenttestPath = "github.com/leapmux/leapmux/internal/worker/agent/agenttes
 var providerDirs = map[leapmuxv1.AgentProvider]string{
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE:      "claude",
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX:            "codex",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR:           "cursor",
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT:   "copilot",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO:             "kilo",
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE:         "opencode",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE:            "goose",
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_PI:               "pi",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_REASONIX:         "reasonix",
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE:            "zcode",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE:        "codewhale",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE:        "kimi",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE:        "mimo",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_QWEN_CODE:        "qwen",
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI:         "ohmypi",
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD:       "grok",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_KIRO:             "kiro",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP:              "amp",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE:            "cline",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEBUDDY:        "codebuddy",
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_QODER:            "qoder",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_LETTA:            "letta",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_DROID:            "droid",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_JUNIE:            "junie",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC:            "dirac",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_FAST_AGENT:       "fastagent",
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE:     "commandcode",
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS: "deepseekharness",
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE:        "muse",
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI:       "gemini",
 	leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI:  "antigravity",
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN:            "devin",
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES:           "hermes",
 }
 
 // requiredSuites states, for each package directory, the agenttest suites that
@@ -61,7 +45,7 @@ var providerDirs = map[leapmuxv1.AgentProvider]string{
 //
 // The ACP providers run the turn, busy-refusal, session-input and
 // control-response suites once, over the shared base in package acp, because
-// the base implements those rules for all twelve providers. OpenCode also runs the
+// the base implements those rules for each of them. OpenCode also runs the
 // busy refusal over its own agent type.
 //
 // Each package that publishes a control request runs AssertPublishedControlKeys
@@ -74,6 +58,13 @@ var providerDirs = map[leapmuxv1.AgentProvider]string{
 // so it may not state a ControlRequestKey of its own
 // (TestAPackageWithItsOwnControlRequestKeyChecksItsKeys).
 var requiredSuites = map[string][]string{
+	"hermes": {
+		"AssertUnknownFramePersists",
+		"RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens",
+		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
+		"AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest",
+		"AssertTokenResumeRule", "AssertChildCapabilities", "RunSupplementConformance", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
+	},
 	"muse": {"AssertUnknownFramePersists", "RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens", "AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions", "AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest", "AssertTokenResumeRule", "AssertChildCapabilities", "RunSupplementConformance", "AssertPublishedControlKeys", "AssertTurnEndCompletion"},
 
 	"commandcode": {
@@ -82,23 +73,6 @@ var requiredSuites = map[string][]string{
 		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
 		"AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest",
 		"AssertTokenResumeRule", "AssertChildCapabilities", "AssertTurnEndCompletion",
-	},
-	"deepseekharness": {
-		"AssertUnknownFramePersists",
-		"RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens",
-		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
-		"AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest",
-		"AssertTokenResumeRule", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
-	},
-	"gemini": {
-		"RequireReadsSessionStore", "AssertTokenResumeRule", "AssertControlIdentitiesStaySeparate", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
-	},
-	"amp": {
-		"AssertUnknownFramePersists",
-		"RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens",
-		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
-		"AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest",
-		"AssertTokenResumeRule", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
 	},
 	"antigravity": {
 		"AssertUnknownFramePersists", "RunRetryAttemptCase",
@@ -120,33 +94,7 @@ var requiredSuites = map[string][]string{
 		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
 		"AssertPreservesTheResponseWithoutARequest", "AssertTokenResumeRule", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
 	},
-	"cline": {"AssertUnknownFramePersists",
-		"RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens",
-		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
-		"AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest",
-		"AssertTokenResumeRule", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
-	},
-	"codebuddy": {
-		"AssertUnknownFramePersists",
-		"RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens",
-		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
-		"AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest",
-		"AssertTokenResumeRule", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
-	},
 	"qoder": {"AssertUnknownFramePersists",
-		"RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens",
-		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
-		"AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest",
-		"AssertTokenResumeRule", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
-	},
-	"droid": {
-		"AssertUnknownFramePersists", "RunRetryAttemptCase",
-		"RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens",
-		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
-		"AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest",
-		"AssertTokenResumeRule", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
-	},
-	"codewhale": {"AssertUnknownFramePersists", "RunRetryAttemptCase",
 		"RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens",
 		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
 		"AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest",
@@ -164,34 +112,21 @@ var requiredSuites = map[string][]string{
 		"RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens",
 		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
 	},
-	"cursor": {
-		"RequireReadsSessionStore", "AssertTokenResumeRule", "AssertControlIdentitiesStaySeparate",
-		"RequireToolStoreHandlesClosed", "AssertChildCapabilities", "AssertPublishedControlKeys",
-	},
-	"goose": {"AssertUnknownFramePersists", "RequireReadsSessionStore", "AssertChildCapabilities"},
 	"grok": {"AssertUnknownFramePersists", "RunRetryAttemptCase",
 		"RequireReadsSessionStore", "AssertTokenResumeRule", "AssertControlIdentitiesStaySeparate", "AssertChildCapabilities", "AssertPublishedControlKeys"},
-	"kilo": {"RunRetryAttemptCase", "RequireReadsSessionStore", "AssertChildCapabilities"},
-	"letta": {"AssertUnknownFramePersists", "RunRetryAttemptCase",
+	"deepseekharness": {
+		"AssertUnknownFramePersists",
 		"RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens",
 		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
 		"AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest",
 		"AssertTokenResumeRule", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
 	},
-	"kiro":      {"AssertUnknownFramePersists", "RequireReadsSessionStore", "AssertTokenResumeRule", "AssertControlIdentitiesStaySeparate", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion"},
-	"dirac":     {"RequireReadsSessionStore", "AssertChildCapabilities"},
-	"fastagent": {"RequireReadsSessionStore", "AssertChildCapabilities", "AssertTurnEndCompletion"},
-	"junie":     {"RequireReadsSessionStore", "AssertChildCapabilities"},
-	"kimi": {"AssertUnknownFramePersists", "RunRetryAttemptCase",
-		"RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens",
-		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
-		"AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest",
-		"AssertTokenResumeRule", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
-	},
+	"devin": {"AssertUnknownFramePersists", "RunRetryAttemptCase",
+		"RequireReadsSessionStore", "AssertTokenResumeRule", "AssertControlIdentitiesStaySeparate",
+		"AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion"},
 	"opencode": {
-		"RunRetryAttemptCase",
-		"RequireReadsSessionStore", "AssertBusyRefusalRepublishesTheTurn", "AssertTokenResumeRule",
-		"AssertControlIdentitiesStaySeparate", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
+		"RequireReadsSessionStore", "AssertTokenResumeRule",
+		"AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
 	},
 	"pi": {
 		"AssertUnknownFramePersists",
@@ -205,20 +140,11 @@ var requiredSuites = map[string][]string{
 		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
 		"AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
 	},
-	"qwen": {"AssertUnknownFramePersists", "RunRetryAttemptCase",
-		"RequireReadsSessionStore", "AssertTokenResumeRule", "AssertControlIdentitiesStaySeparate", "AssertChildCapabilities", "AssertPublishedControlKeys"},
-	"reasonix": {"RequireReadsSessionStore", "AssertControlIdentitiesStaySeparate", "AssertChildCapabilities", "AssertPublishedControlKeys"},
 	"zcode": {
 		"AssertUnknownFramePersists", "RunRetryAttemptCase",
 		"RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens",
 		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
 		"AssertTokenResumeRule", "RequireToolStoreHandlesClosed", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
-	},
-	"mimo": {"AssertUnknownFramePersists", "RunRetryAttemptCase",
-		"RequireReadsSessionStore", "AssertTurnFrames", "AssertRisingTurnTokens",
-		"AssertBusyRefusalRepublishesTheTurn", "AssertRejectsMissingAndReplacedSessions",
-		"AssertPreservesTheResponseWithoutARequest", "AssertWithholdsTheResponseForAMalformedRequest",
-		"AssertTokenResumeRule", "AssertChildCapabilities", "AssertPublishedControlKeys", "AssertTurnEndCompletion",
 	},
 }
 

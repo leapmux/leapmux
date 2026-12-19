@@ -132,7 +132,7 @@ func (c *conversation) handleUpdate(header acpUpdateHeader, update json.RawMessa
 	default:
 		admission := c.out.reserveCurrentTranscript()
 		defer admission.release()
-		if err := admission.transcript(c.sink()).PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: update}, agent.SpanInfo{}); err != nil {
+		if err := admission.transcript(c.sink()).PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: update}, agent.SpanInfo{}); agent.OutputFailed(err) {
 			slog.Error("persist unknown acp sessionUpdate", "agent_id", c.b.AgentID(), "child_agent_id", c.childAgentID, "type", updateType, "error", err)
 		}
 	}
@@ -269,7 +269,7 @@ func (c *conversation) persistAssembledTextTo(admission *acpTranscriptAdmission,
 	if err == nil {
 		err = agent.PersistPreparedMessage(admission.transcript(c.sink()), leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, admission.tagReply(template), agent.SpanInfo{}, prepare)
 	}
-	if err != nil && !agent.OutputRetained(err) {
+	if agent.OutputFailed(err) {
 		slog.Error("persist assembled ACP text", "agent_id", c.b.AgentID(), "child_agent_id", c.childAgentID, "error", err)
 	}
 }
@@ -291,10 +291,10 @@ func (c *conversation) persistIncompleteTool(tool acpIncompleteTool, completion 
 		content := c.b.acpMessageContent(tool.original, tool.content)
 		content.Completion = completion
 		err := c.persistClosingToolTo(tool.admission.transcript(c.sink()), spans, tool.toolCallID, content)
-		if err != nil {
+		retained = agent.OutputRetained(err)
+		if !retained {
 			slog.Error("persist incomplete acp tool", "agent_id", c.b.AgentID(), "tool_call_id", tool.toolCallID, "error", err)
 		}
-		retained = agent.OutputRetained(err)
 	}
 	if !retained {
 		spans.CloseSpan(tool.toolCallID)
@@ -400,9 +400,18 @@ func (c *conversation) handleToolCall(update json.RawMessage) {
 		c.applySubagentObservation(finalObs)
 		if err := writer.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: update}, agent.SpanInfo{
 			SpanID: tc.ToolCallID, SpanType: spanType, Closing: true, NoSpan: !opened,
-		}); err != nil {
+		}); agent.OutputFailed(err) {
 			slog.Error("persist final acp tool_call", "agent_id", c.b.AgentID(), "kind", tc.Kind, "status", tc.Status, "error", err)
 		}
+		return
+	}
+
+	// An agent can announce one call twice: Devin sends a preview of the call and
+	// then the validated call, both as `tool_call` with one id. The second frame
+	// revises the request row that the first one opened, as a tool_call_update
+	// does. A second request row would draw one call as two.
+	if c.out.hasToolRequest(tc.ToolCallID) {
+		c.handleToolCallUpdate(update)
 		return
 	}
 
@@ -461,8 +470,7 @@ func (c *conversation) handleToolCallUpdate(update json.RawMessage) {
 		return
 	case acpSpanClosedNative:
 		// Duplicate final updates on a natively closed call emit no second
-		// closing row or CloseSpan. Non-final updates (such as Goose's delegate
-		// ACK notifications or subagent_tool_request events) still reach
+		// closing row or CloseSpan. Non-final updates still reach
 		// ToolNotification and SubagentFromToolCallUpdate without reviving
 		// toolUpdateState.
 		if StatusIsFinal(tcu.Status) {
@@ -491,8 +499,7 @@ func (c *conversation) handleToolCallUpdate(update json.RawMessage) {
 	// notification type alone and never reads the status, so a frame that carried
 	// both would have returned before `completeTool`, `persistClosingTool` and
 	// `CloseSpan` -- leaving the row a spinning card for the rest of the session,
-	// with its result never stored and nothing logged. Goose's own protocol is not
-	// supposed to send that pair, but nothing here enforces it.
+	// with its result never stored and nothing logged.
 	if c.b.hooks.ToolNotification != nil && c.b.hooks.ToolNotification(tcu) && !StatusIsFinal(tcu.Status) {
 		return
 	}
@@ -513,17 +520,14 @@ func (c *conversation) handleToolCallUpdate(update json.RawMessage) {
 		return
 	}
 
-	// Goose's tool-request meta rides content-less in_progress updates, so the
-	// subagent hook runs BEFORE the content-less early-return below. OpenCode/
-	// Kilo final updates close on the final-status branch below.
+	// An update can identify a subagent without carrying content. Let the
+	// provider inspect it before the early return for empty content.
 	if c.b.hooks.SubagentFromToolCallUpdate != nil {
 		if obs := c.b.hooks.SubagentFromToolCallUpdate(tcu); obs != nil {
 			rowKey := c.applySubagentObservation(obs)
 			c.rememberToolSubagentRow(tcu.ToolCallID, rowKey, obs)
 			// A spawn recognized only HERE already opened a span at its
-			// tool_call, so give that span back now. Kilo is why: it opens the
-			// spawn with `rawInput: {}` and fills the spawn shape only on the
-			// first in-progress update. CloseSpan frees the column although the
+			// tool_call, so give that span back now. CloseSpan frees the column although the
 			// subagent keeps running. The recorded span type survives it, so the
 			// closing branch below still persists the real kind.
 			//
@@ -570,14 +574,17 @@ func (c *conversation) handleToolCallUpdate(update json.RawMessage) {
 
 		content := c.b.acpMessageContent(originalUpdate, update)
 		// The reader stopped this turn, so the row reports the stop rather than the
-		// status a cancelled call happens to carry. Cursor and Reasonix send
-		// `failed` for a command the reader stopped, and `Error` states the wrong
-		// cause; OpenCode and Kilo send an empty `completed`, which states none.
+		// status a cancelled call happens to carry. An agent can send `failed`
+		// for a command the reader stopped, and `Error` states the wrong
+		// cause. An empty completion states no cause.
 		if c.b.acpInterruptRequested() {
 			content.Completion = agent.MessageCompletionInterrupted
 		}
 		spans := admission.spans(sink)
-		if err := c.persistClosingToolTo(writer, spans, tcu.ToolCallID, content); err != nil {
+		// The queue can retain the row behind a registry write that waits for
+		// the reader's locks. The flush after the reader's dispatch writes it,
+		// so a retained row is no failure.
+		if err := c.persistClosingToolTo(writer, spans, tcu.ToolCallID, content); agent.OutputFailed(err) {
 			slog.Error("persist acp tool_call_update", "agent_id", c.b.AgentID(), "status", tcu.Status, "error", err)
 		}
 	}
@@ -586,7 +593,7 @@ func (c *conversation) handleToolCallUpdate(update json.RawMessage) {
 func (c *conversation) handlePlan(update json.RawMessage) {
 	admission := c.out.reserveCurrentTranscript()
 	defer admission.release()
-	if err := admission.transcript(c.sink()).PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: update}, agent.SpanInfo{}); err != nil {
+	if err := admission.transcript(c.sink()).PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: update}, agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Error("persist acp plan", "agent_id", c.b.AgentID(), "child_agent_id", c.childAgentID, "error", err)
 	}
 }
@@ -597,9 +604,8 @@ func (c *conversation) handlePlan(update json.RawMessage) {
 // cancelled->Stopped.
 //
 // A close-only observation (Mode == ModeCloseOnly) skips the upsert: it
-// closes an existing row without first creating one. This matters for
-// Goose/Cursor, whose closing-update hooks fire for EVERY tool_call, not just
-// spawns -- the detector sets the Mode explicitly instead of relying on which
+// closes an existing row without first creating one. A closing update can arrive for any tool call.
+// The detector sets the Mode explicitly instead of relying on which
 // fields happen to be empty.
 //
 // The child agent is created through the sink of THIS conversation, so a
@@ -690,7 +696,7 @@ func (c *conversation) applySubagentObservation(obs *SubagentObservation) string
 	// PersistChildPrompt keeps an existing transcript's first message.
 	if childAgentID != "" {
 		if prompt := b.subagentPrompts.Take(promptKey); prompt != "" {
-			if err := sink.PersistChildPrompt(childAgentID, prompt); err != nil {
+			if err := sink.PersistChildPrompt(childAgentID, prompt); agent.OutputFailed(err) {
 				slog.Warn("acp subagent prompt persist failed", "provider", b.ProviderName(), "row_key", rowKey, "error", err)
 			}
 		}
@@ -707,7 +713,7 @@ func (c *conversation) applySubagentObservation(obs *SubagentObservation) string
 			}
 		}
 		if obs.ChildTranscriptPayload != nil && childAgentID != "" {
-			if err := sink.PersistChildMessage(childAgentID, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, obs.ChildTranscriptPayload, agent.SpanInfo{}); err != nil {
+			if err := sink.PersistChildMessage(childAgentID, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, obs.ChildTranscriptPayload, agent.SpanInfo{}); agent.OutputFailed(err) {
 				slog.Warn("acp subagent child persist failed", "provider", b.ProviderName(), "row_key", rowKey, "error", err)
 			}
 		}
@@ -781,7 +787,7 @@ func (c *conversation) applySubagentObservation(obs *SubagentObservation) string
 		//
 		// Drop BOTH keys. The prompt was remembered under the key the SPAWN
 		// carried, and a provider that learns the child's stable id only on the
-		// closing update (OpenCode, Kilo) re-keys the row, so obs.RowKey here is
+		// closing update re-keys the row, so obs.RowKey here is
 		// the new key and RenameFrom is the one the prompt sits under. Forgetting
 		// only obs.RowKey deletes a key that was never inserted and leaves the
 		// spawn's entry to accumulate for the life of the process.
@@ -857,7 +863,7 @@ func (c *conversation) noteToolRequestFields(fields map[string]json.RawMessage) 
 // the input: the agent never runs the tool, so no later update and no fs/*
 // request states the arguments.
 //
-// Fast Agent is an example. It opens a streamed write_text_file with no input.
+// A provider can open a streamed write_text_file with no input.
 // It states the path only in a content diff and in the permission request. The
 // refusal replaces the diff. Without this fold, no row of the refused call
 // states the file.

@@ -3,7 +3,8 @@ import { sniffImageDimensionsFromBase64 } from '~/lib/imageDimensions'
 import antigravityCli from '../../../../icons/agents/antigravity-cli.svg?raw'
 import commandCode from '../../../../icons/agents/command-code.svg?raw'
 import deepseekHarness from '../../../../icons/agents/deepseek-harness.svg?raw'
-import geminiCli from '../../../../icons/agents/gemini-cli.svg?raw'
+import devin from '../../../../icons/agents/devin.svg?raw'
+import hermes from '../../../../icons/agents/hermes.svg?raw'
 import museCode from '../../../../icons/agents/muse-code.svg?raw'
 
 export interface NativeProviderMark {
@@ -207,7 +208,14 @@ function validatePaint(value: string | undefined, gradients: readonly NativeLine
 
 /** Read the project's checked SVG assets without a DOM or raw HTML rendering. */
 export function readNativeProviderMark(source: string): NativeProviderMark {
-  const root = /^(?:\s*<!--[\s\S]*?-->)*\s*<svg\s+([^\s<>][^<>]*)>([\s\S]*)<\/svg>\s*$/.exec(source)
+  let document = source.trim()
+  while (document.startsWith('<!--')) {
+    const end = document.indexOf('-->', 4)
+    if (end === -1)
+      break
+    document = document.slice(end + 3).trimStart()
+  }
+  const root = /^<svg\s+([^\s<>][^<>]*)>([\s\S]*)<\/svg>$/.exec(document)
   if (!root?.[1] || !root[2])
     throw new Error('The native provider mark requires an SVG root with a viewBox and content.')
   const attributes = readAttributes(root[1], ROOT_ATTRIBUTES)
@@ -264,10 +272,19 @@ export function readNativeProviderMark(source: string): NativeProviderMark {
   }
 }
 
+// The standalone SVGs use a dark fill for the README. In the app they follow the theme.
+function monochromeMark(source: string): NativeProviderMark {
+  return {
+    ...readNativeProviderMark(source),
+    fill: 'currentColor',
+  }
+}
+
 export const NATIVE_PROVIDER_MARKS = {
   antigravityCli: readNativeProviderMark(antigravityCli),
   commandCode: readNativeProviderMark(commandCode),
+  devin: monochromeMark(devin),
   deepseekHarness: readNativeProviderMark(deepseekHarness),
-  geminiCli: readNativeProviderMark(geminiCli),
+  hermes: monochromeMark(hermes),
   museCode: readNativeProviderMark(museCode),
 } satisfies Record<string, NativeProviderMark>

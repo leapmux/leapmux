@@ -41,7 +41,8 @@ type agentReplyResult struct {
 	// Message is "queued" or "delivered".
 	Message string `json:"message"`
 	// State is the agent's activity when the wait ended: a token of
-	// AgentActivityState, or "unknown".
+	// AgentActivityState, or "unknown". A turn that a background task outlives
+	// ends in the state "working".
 	State string `json:"state"`
 	// TurnOutcome reports the native turn's result when the Worker proved it.
 	TurnOutcome string `json:"turn_outcome,omitempty"`
@@ -133,6 +134,12 @@ type replyVerdict struct {
 	message     string
 	replies     []string
 	turnOutcome leapmuxv1.AgentInputTurnOutcome
+	// activity is the exact activity of the agent, or UNSPECIFIED when the
+	// Worker states none.
+	activity leapmuxv1.AgentActivityState
+	// closing reports a finished reply whose turn still runs. The Worker commits
+	// the last row of a turn before it ends the turn.
+	closing bool
 	// paused is the pause reason of the queue that holds the message, or
 	// UNSPECIFIED. A pause can end by itself, as after a planned restart, so
 	// the wait goes on and only says why it waits.
@@ -501,6 +508,23 @@ const (
 	replyWaitUnproved
 )
 
+// waitOutcome is the outcome of a step that ends the wait because the turn of
+// the message finished.
+func (s replyStep) waitOutcome() (replyWaitOutcome, bool) {
+	switch s {
+	case replySettled:
+		return replyWaitSettled, true
+	case replyInterrupted:
+		return replyWaitInterrupted, true
+	case replyFailed:
+		return replyWaitFailed, true
+	case replyUnproved:
+		return replyWaitUnproved, true
+	default:
+		return 0, false
+	}
+}
+
 // replyEvaluator evaluates the message of one wait.
 type replyEvaluator struct {
 	reader replyReader
@@ -533,10 +557,15 @@ func (e *replyEvaluator) evaluate(ctx context.Context, state leapmuxv1.AgentActi
 	if err != nil {
 		return replyVerdict{}, err
 	}
-	if exact := observation.GetInputReply(); exact != nil {
-		return e.evaluateExact(ctx, exact)
-	}
 	queue := observation.GetSnapshot()
+	if exact := observation.GetInputReply(); exact != nil {
+		verdict, err := e.evaluateExact(ctx, exact)
+		verdict.activity = observation.GetActivityState()
+		_, finished := verdict.step.waitOutcome()
+		verdict.closing = finished && queue.GetActiveTurn() &&
+			verdict.activity == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING
+		return verdict, err
+	}
 	baseline := e.spec.baseline
 	if accepted := observation.GetAcceptedSeq(); accepted > 0 {
 		// Acceptance can commit after the Worker captured the queue snapshot.
@@ -648,11 +677,26 @@ func awaitReply(parentCtx context.Context, clock quartz.Clock, events <-chan act
 		if replies == nil {
 			replies = []string{}
 		}
+		activity := state
+		if _, finished := v.step.waitOutcome(); finished && v.activity != leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED {
+			// The published state still says "working" during the settle window.
+			activity = v.activity
+		}
 		return agentReplyResult{
-			ID: spec.agentID, InputID: spec.inputID, Message: v.message, State: agentStateToken(state),
+			ID: spec.agentID, InputID: spec.inputID, Message: v.message, State: agentStateToken(activity),
 			TurnOutcome: enumToken(v.turnOutcome), Replies: replies,
 		}
 	}
+	// closeGrace runs while the turn of a finished reply closes. The end of the
+	// turn wakes the next evaluation. A turn that runs past the grace is a later one.
+	var closeGrace *quartz.Timer
+	var closeGraceEnd <-chan time.Time
+	graceSpent := false
+	defer func() {
+		if closeGrace != nil {
+			closeGrace.Stop(replyCloseGraceTag)
+		}
+	}()
 	last := replyVerdict{message: messageQueued}
 	if spec.acceptedSeq > 0 {
 		last.message = messageDelivered
@@ -668,20 +712,20 @@ wait:
 			return agentReplyResult{}, 0, err
 		}
 		last = verdict
-		switch verdict.step {
-		case replySettled:
-			return result(verdict), replyWaitSettled, nil
-		case replyWaitingForUser:
+		outcome, finished := verdict.step.waitOutcome()
+		switch {
+		case finished && verdict.closing && !graceSpent:
+			if closeGrace == nil {
+				closeGrace = clock.NewTimer(replyCloseGrace, replyCloseGraceTag)
+				closeGraceEnd = closeGrace.C
+			}
+		case finished:
+			return result(verdict), outcome, nil
+		case verdict.step == replyWaitingForUser:
 			// The Worker can report the prompt before its activity event arrives.
 			state = leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER
 			return result(verdict), replyWaitWaiting, nil
-		case replyInterrupted:
-			return result(verdict), replyWaitInterrupted, nil
-		case replyFailed:
-			return result(verdict), replyWaitFailed, nil
-		case replyUnproved:
-			return result(verdict), replyWaitUnproved, nil
-		case replyPending:
+		case verdict.step == replyPending:
 			// The next event of the agent wakes the next evaluation.
 		default:
 			return agentReplyResult{}, 0, cli.Newf(cli.CodeInternal, "unexpected reply evaluation step %d", verdict.step)
@@ -692,12 +736,17 @@ wait:
 		select {
 		case <-waitCtx.Done():
 			break wait
+		case <-closeGraceEnd:
+			graceSpent = true
 		case ev := <-events:
 			if waitCtx.Err() != nil {
 				break wait
 			}
 			if spec.onActivity != nil {
 				spec.onActivity(ev)
+			}
+			if finished && (ev.kind == activityFailed || ev.kind == activityClosed) {
+				return result(verdict), outcome, nil
 			}
 			switch ev.kind {
 			case activityFailed:
@@ -714,6 +763,9 @@ wait:
 	}
 	cause := context.Cause(waitCtx)
 	if errors.Is(cause, errAgentWaitExpired) {
+		if outcome, finished := last.step.waitOutcome(); finished {
+			return result(last), outcome, nil
+		}
 		if evaluator.delivered {
 			last.message = messageDelivered
 		}
@@ -724,6 +776,12 @@ wait:
 	}
 	return agentReplyResult{}, 0, cause
 }
+
+// replyCloseGrace limits how long a finished reply waits for the end of its turn.
+const replyCloseGrace = time.Second
+
+// replyCloseGraceTag identifies the grace timer to a test clock.
+const replyCloseGraceTag = "agent-send-close-grace"
 
 // replyWaitTimerTag identifies the timeout of a wait for a reply to a test
 // clock.
@@ -899,6 +957,7 @@ func (e *heldBackInputError) CLIHints() []string {
 // replyWaitSession shares one activity feed and one persistent worker channel
 // across one or more send-and-wait rounds (including --output-schema retries).
 type replyWaitSession struct {
+	feedErr  error
 	agentID  string
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -944,6 +1003,9 @@ func (ws *replyWaitSession) Close() {
 // drainEvents consumes any buffered activity events before starting a new turn,
 // keeping ws.state current and surfacing feed closure or failure early.
 func (ws *replyWaitSession) drainEvents() error {
+	if ws.feedErr != nil {
+		return ws.feedErr
+	}
 	for {
 		select {
 		case ev := <-ws.events:
@@ -1015,6 +1077,12 @@ func (ws *replyWaitSession) sendAndWaitOne(
 			agentID: t.ID, inputID: inputID, baseline: baseline, all: all, timeout: timeout,
 			acceptedSeq: ack.GetAcceptedSeq(),
 			onActivity: func(ev activityEvent) {
+				if ev.kind == activityFailed {
+					ws.feedErr = ev.err
+				}
+				if ev.kind == activityClosed {
+					ws.feedErr = cli.Newf(cli.CodeNotFound, "agent %s is closed", ws.agentID)
+				}
 				if ev.kind == activityLevel || ev.kind == activityChange {
 					ws.state = ev.state
 					spin.Update(fmt.Sprintf("waiting for agent %s (%s)", cli.ShortID(t.ID), agentStateToken(ev.state)))

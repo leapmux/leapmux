@@ -1302,7 +1302,7 @@ func TestRetire_DoesNotCleanUpAfterAnyoneElse(t *testing.T) {
 	r.mu.Unlock()
 
 	// A failure that matches nothing, so retire drops nothing.
-	r.retire("e-1", []registration{{channelID: "ch-gone", gen: 99}})
+	r.retire([]registration{{entityID: "e-1", channelID: "ch-gone", gen: 99}})
 
 	assert.True(t, r.hasEntity("e-1"),
 		"retire must not remove an entry it did not empty")
@@ -1465,18 +1465,18 @@ func TestBroadcast_TodosChangedReachesFullWatcher(t *testing.T) {
 	assert.Equal(t, int64(1), mock.streamCount.Load())
 }
 
-func TestHasWatcher(t *testing.T) {
+func TestSetWatches_AddsAndRemovesTheEntity(t *testing.T) {
 	t.Parallel()
 
 	r := newWatcherRegistry()
 	mock := newTestWatcher("ch-1")
-	assert.False(t, r.hasWatcher("term-1"))
+	assert.False(t, r.hasEntity("term-1"))
 
 	r.setWatches("ch-1", []watchEntry{{id: "term-1"}}, mock)
-	assert.True(t, r.hasWatcher("term-1"))
+	assert.True(t, r.hasEntity("term-1"))
 
 	r.setWatches("ch-1", nil, mock)
-	assert.False(t, r.hasWatcher("term-1"))
+	assert.False(t, r.hasEntity("term-1"))
 }
 
 func TestEventClassCoversEveryTerminalOneofCase(t *testing.T) {
@@ -1520,7 +1520,7 @@ func TestRetire_DropsTheEntityOnceItsLastWatcherGoes(t *testing.T) {
 
 	live := r.snapshot("e-1")
 	require.Len(t, live, 1)
-	r.retire("e-1", live)
+	r.retire(live)
 
 	assert.Equal(t, 0, r.count("e-1"))
 	assert.False(t, r.hasEntity("e-1"),
@@ -1686,4 +1686,53 @@ func TestWatcher_FactPublicationDoesNotQueueOrDrainAgentEvents(t *testing.T) {
 
 	m.DrainAgentEvents("agent-1")
 	assert.Equal(t, int64(1), w.streamCount.Load())
+}
+
+// The sidebar of a subagent tab shows the background tasks and the to-dos of its root, so the
+// watcher of a subagent takes both changes of the root, and nothing else of it.
+func TestBroadcast_RootStateReachesTheWatchersOfItsSubagents(t *testing.T) {
+	t.Parallel()
+
+	manager := NewWatcherManager()
+	child := newTestWatcher("child-channel")
+	both := newTestWatcher("split-channel")
+	stranger := newTestWatcher("other-channel")
+	entry := func(id, rootID string) watchEntry {
+		return watchEntry{id: id, rootID: rootID, replay: agentReplayTuple{replayID: 1}}
+	}
+	manager.agents.setWatches(child.channelID, []watchEntry{entry("child", "root"), entry("sibling", "root")}, child)
+	manager.agents.setWatches(both.channelID, []watchEntry{entry("root", ""), entry("child", "root")}, both)
+	manager.agents.setWatches(stranger.channelID, []watchEntry{entry("other-child", "other-root")}, stranger)
+
+	manager.BroadcastAgentEvent("root", &leapmuxv1.AgentEvent{AgentId: "root", Event: &leapmuxv1.AgentEvent_BackgroundTasksChanged{
+		BackgroundTasksChanged: &leapmuxv1.AgentBackgroundTaskSnapshot{},
+	}})
+	manager.BroadcastAgentEvent("root", &leapmuxv1.AgentEvent{AgentId: "root", Event: &leapmuxv1.AgentEvent_TodosChanged{
+		TodosChanged: &leapmuxv1.AgentTodoSnapshot{},
+	}})
+	assert.Equal(t, int64(2), child.streamCount.Load(), "one event for each change, although the channel watches two subagents")
+	assert.Equal(t, int64(2), both.streamCount.Load(), "one event for each change, although the channel watches the root too")
+	assert.Zero(t, stranger.streamCount.Load())
+
+	manager.BroadcastAgentEvent("root", &leapmuxv1.AgentEvent{AgentId: "root", Event: &leapmuxv1.AgentEvent_AgentMessage{
+		AgentMessage: &leapmuxv1.AgentChatMessage{Id: "m"},
+	}})
+	assert.Equal(t, int64(2), child.streamCount.Load(), "the transcript of the root stays with the watchers of the root")
+	assert.Equal(t, int64(3), both.streamCount.Load())
+}
+
+// A dead transport that fails on a change of the root retires the subagent registration that the
+// change reached through.
+func TestBroadcast_RootStateFailureRetiresTheSubagentWatcher(t *testing.T) {
+	t.Parallel()
+
+	manager := NewWatcherManager()
+	writer := newTestWatcher("child-channel")
+	gone := channel.ErrTransportGone
+	writer.sendErr.Store(&gone)
+	manager.agents.setWatches(writer.channelID, []watchEntry{{id: "child", rootID: "root", replay: agentReplayTuple{replayID: 1}}}, writer)
+	manager.BroadcastAgentEvent("root", &leapmuxv1.AgentEvent{AgentId: "root", Event: &leapmuxv1.AgentEvent_TodosChanged{
+		TodosChanged: &leapmuxv1.AgentTodoSnapshot{},
+	}})
+	assert.False(t, manager.agents.hasEntity("child"))
 }

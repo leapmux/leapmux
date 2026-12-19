@@ -20,7 +20,7 @@ import (
 //
 // A live round stopped `sleep 45` on ten providers. Every turn divider read
 // `Turn interrupted`, and the TOOL row read five different ways: `Interrupted` from
-// Codex and Pi, `Error` from Cursor and Reasonix, `(no output)` from OpenCode and
+// Codex and Pi, `Error` from two ACP providers, `(no output)` from OpenCode and
 // Kilo, and nothing at all from ZCode.
 //
 // The split is what each provider sends when its command is cancelled. Codex and Pi
@@ -31,7 +31,7 @@ import (
 //
 // The reader pressed Stop. `Error` names the wrong cause, and Pi already carries a
 // flag for exactly this (see noteInterruptRequested); Base.Interrupt is one
-// implementation covering Cursor, Kilo, OpenCode, Goose and Reasonix.
+// implementation covering every ACP provider.
 func TestACPToolResultAfterAStopReportsTheStop(t *testing.T) {
 	t.Parallel()
 
@@ -127,8 +127,8 @@ func TestACPInterruptNoteNeedsARunningTurn(t *testing.T) {
 // cancelled prompt whose RPC returns an error finished the turn as an ERROR, and
 // every tool still in flight inherited it.
 //
-// That is the row Cursor drew: its stored status is `in_progress` and its stored
-// completion is `error`, for a command the reader stopped.
+// The row then drew a stored status of `in_progress` and a stored completion of
+// `error`, for a command the reader stopped.
 func TestACPStoppedPromptThatErrorsIsAStop(t *testing.T) {
 	t.Parallel()
 
@@ -174,7 +174,7 @@ func TestACPPromptThatFailsOnItsOwnIsAnError(t *testing.T) {
 //
 // `handleACPPromptResponse` persisted every incomplete tool as an ERROR, which is
 // right for a turn that simply ended with work unfinished and wrong for one the
-// reader stopped. Cursor takes this path: its cancel returns normally, so neither
+// reader stopped. A provider whose cancel returns normally takes this path, so neither
 // the error branch nor the tool-update branch applies to it.
 func TestACPStoppedPromptResponseReportsTheStop(t *testing.T) {
 	t.Parallel()

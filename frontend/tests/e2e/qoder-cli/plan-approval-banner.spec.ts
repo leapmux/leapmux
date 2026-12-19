@@ -27,7 +27,7 @@ qoderTest.describe('Qoder CLI plan approval', () => {
       },
       review: {
         toolCalls: [
-          exitPlanModeFromFileToolCall(PROVIDER, `exit-plan-${revision}`, []),
+          exitPlanModeFromFileToolCall(PROVIDER, `exit-plan-${revision}`),
         ],
       },
     }

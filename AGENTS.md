@@ -14,7 +14,7 @@ The rules below govern how AI coding agents execute work in this repository.
 
 ## Pre-Release Posture
 
-LeapMux is **pre-release**. Never raise backward compatibility, an upgrade path, wire compatibility, or migration hygiene, and never propose a shim. Edit `00001_initial.sql` in place across all three dialects, change public interfaces freely, and renumber protobuf fields cleanly with no `reserved` or holes (see [CONTRIBUTING.md](CONTRIBUTING.md#pre-release-schema-and-protobuf-rules)).
+LeapMux is **pre-release**. Never raise backward compatibility, an upgrade path, wire compatibility, or migration hygiene, and never propose a shim. Edit `00001_initial.sql` in place across all three dialects, change public interfaces freely, and renumber protobuf fields cleanly with no `reserved` or holes. Keep the assigned numbers of the `AgentProvider` enum even when that leaves gaps (see [CONTRIBUTING.md](CONTRIBUTING.md#pre-release-schema-and-protobuf-rules)).
 
 ## Execution & Verification Policy
 

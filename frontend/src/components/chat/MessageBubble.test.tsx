@@ -33,7 +33,6 @@ import { classSelector } from '~/test-support/composedClass'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { testMessageContext } from '~/test-support/messageContext'
 import { makeControlResponseMessage, makeMessage, rawContent, wrapContent } from '~/test-support/messageFactory'
-import { toolFrame } from '~/test-support/mimoFixtures'
 import { pngBase64 } from '~/test-support/pngFixture'
 import { expectReleasedAtRequestLimit } from '~/test-support/renderReadiness'
 import { composedTextContent } from '~/test-support/shadowDomQueries'
@@ -180,10 +179,6 @@ describe('standalone MCP result actions', () => {
           details: { server: 'docs', tool: 'lookup' },
         },
       },
-    },
-    {
-      provider: AgentProvider.MIMO_CODE,
-      content: toolFrame('docs_lookup', { input: {}, output }, 'call'),
     },
   ])('renders one result toolbar for provider $provider', ({ provider, content }) => {
     render(() => (
@@ -2920,7 +2915,7 @@ describe('tool row quote', () => {
 
   it('quotes a to-do row that carries a result with the saved checklist', () => {
     const msg = makeMsg({
-      agentProvider: AgentProvider.KILO,
+      agentProvider: AgentProvider.GROK_BUILD,
       source: MessageSource.AGENT,
       content: rawContent({
         sessionUpdate: 'plan',
@@ -3492,7 +3487,7 @@ describe('MessageBubble saved plan approval', () => {
 
   it.each([
     {
-      provider: AgentProvider.DROID,
+      provider: AgentProvider.DEVIN,
       mode: 'auto-medium',
       label: 'Auto (Medium)',
       groups: [

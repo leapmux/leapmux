@@ -105,7 +105,7 @@ describe('writeToolImage', () => {
   // The marker is what a tool row shows. A name that carries it can only come
   // from a real read of this file, not from the prompt or the scripted reply.
   it('keeps the marker in the file name so a tool row can name it', () => {
-    expect(writeToolImage(workingDir, 'kimi-77')).toBe('tool-image-kimi-77.png')
+    expect(writeToolImage(workingDir, 'cli-77')).toBe('tool-image-cli-77.png')
     expect(writeToolImage(workingDir, 'codex-77')).toBe('tool-image-codex-77.png')
   })
 })
@@ -289,7 +289,7 @@ describe('runToolImageTurn', () => {
     const context: NativeScenarioContext = {
       page: {} as Page,
       modelScript,
-      provider: AgentProvider.KILO,
+      provider: AgentProvider.GROK_BUILD,
       ...(options.textStep
         ? { textStep: options.textStep }
         : {}),
@@ -301,16 +301,16 @@ describe('runToolImageTurn', () => {
     const { context, queued } = scriptedContext({ start: 3 })
     const result = await runToolImageTurn(context, {
       workingDir,
-      marker: 'kilo',
+      marker: 'grok',
       toolCall: image => ({
         id: 'read-image',
         name: 'read',
         arguments: { path: image.path },
       }),
     })
-    expect(result.fileName).toBe('tool-image-kilo.png')
-    expect(result.path).toBe(join(workingDir, 'tool-image-kilo.png'))
-    expect(readdirSync(workingDir)).toEqual(['tool-image-kilo.png'])
+    expect(result.fileName).toBe('tool-image-grok.png')
+    expect(result.path).toBe(join(workingDir, 'tool-image-grok.png'))
+    expect(readdirSync(workingDir)).toEqual(['tool-image-grok.png'])
     expect(toolTurn.received).toEqual([
       {
         toolCalls: [
@@ -320,8 +320,8 @@ describe('runToolImageTurn', () => {
             arguments: { path: result.path },
           },
         ],
-        prompt: 'Read tool-image-kilo.png and describe it.',
-        answer: 'I inspected tool-image-kilo.png.',
+        prompt: 'Read tool-image-grok.png and describe it.',
+        answer: 'I inspected tool-image-grok.png.',
       },
     ])
     expect(result.resultRequest.stepIndex).toBe(7)
@@ -384,7 +384,7 @@ describe('runToolImageTurn', () => {
     })
     await runToolImageTurn(context, {
       workingDir,
-      marker: 'dirac',
+      marker: 'cli',
       approve: true,
       toolCall: image => ({
         id: 'read',
@@ -397,7 +397,7 @@ describe('runToolImageTurn', () => {
         {
           id: 'answer',
           name: 'respond',
-          arguments: { text: 'I inspected tool-image-dirac.png.' },
+          arguments: { text: 'I inspected tool-image-cli.png.' },
         },
       ],
     })

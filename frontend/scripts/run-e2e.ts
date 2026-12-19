@@ -1,7 +1,7 @@
 import type { CommandProcess } from './e2eCommandProcess'
 import type { ChildSelection, StaticShard } from './e2eOptions'
 import type { E2EDiscoveredTestCoverage } from './e2eReports'
-import { constants, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { constants, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
@@ -21,6 +21,7 @@ import { assertMergedTestCoverage, assertReportIsCurrent, collectShardBlobs, LAS
 import { DURATION_HISTORY_FILE, formatShardPlan, mergeDurationHistory, planShards, readDurationHistory, testListContent, writeDurationHistory } from './e2eShardPlan'
 import { readOptionalStateFile, writeFileAtomically } from './e2eStateFiles'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
+import { removeTree } from './removeTree'
 import { resolveTaskBin } from './resolve-task-bin'
 
 const require = createRequire(import.meta.url)
@@ -555,7 +556,7 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
       if (retained.has(directory))
         continue
       try {
-        rmSync(directory, { recursive: true, force: true })
+        removeTree(directory)
       }
       catch (error) {
         failures.push(error)
@@ -563,7 +564,7 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
     }
     if (runDir && failures.length === 0) {
       try {
-        rmSync(runDir, { recursive: true, force: true })
+        removeTree(runDir)
       }
       catch (error) {
         failures.push(error)

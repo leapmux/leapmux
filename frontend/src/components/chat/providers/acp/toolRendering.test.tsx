@@ -15,23 +15,20 @@ import { toolBodyBorder, toolUseHeader } from '../../toolStyles.css'
 import { providerFor } from '../registry'
 import { input } from '../testUtils'
 import { renderACPToolPair } from './testUtils'
-import '../kilo/plugin'
-import '../goose/plugin'
-import '../reasonix/plugin'
-import '../cursor/plugin'
+import '../grok/plugin'
+import '../devin/plugin'
 import '../copilot/plugin'
 import '~/components/chat/providers'
 
 function renderTool(tool: Record<string, unknown>, context?: MessageContentRenderContext) {
-  const plugin = providerFor(AgentProvider.KILO)!
+  const plugin = providerFor(AgentProvider.GROK_BUILD)!
   const category = plugin?.transcript.classify(input(tool))
-  return render(() => renderListedMessageContent(tool, context, category, AgentProvider.KILO))
+  return render(() => renderListedMessageContent(tool, context, category, AgentProvider.GROK_BUILD))
 }
 
 describe('acp tool rendering', () => {
   it.each([
-    [AgentProvider.KILO, 'todowrite'],
-    [AgentProvider.REASONIX, 'todo_write'],
+    [AgentProvider.GROK_BUILD, 'todo_write'],
   ])('composes the task-count header for a %s to-do pair', (provider, title) => {
     const todos = [
       { content: 'Inspect sample', status: 'pending' },
@@ -55,14 +52,14 @@ describe('acp tool rendering', () => {
       ],
     })
     // The REQUEST row's header: the renderer composes it from the list, and the
-    // frame's own tool word ('todowrite') must not stand in for that count.
+    // frame's own tool word ('todo_write') must not stand in for that count.
     expect(container.textContent).toContain('1 task')
     expect(container.textContent).not.toContain(title)
     expect(container.querySelector('[data-task-checkbox="pending"]')).not.toBeNull()
   })
 
   it.each(['completed'])('shows one requested diff and retains a %s edit result', async (status) => {
-    const { container } = renderACPToolPair(AgentProvider.KILO, {
+    const { container } = renderACPToolPair(AgentProvider.GROK_BUILD, {
       title: 'edit',
       kind: 'edit',
       rawInput: { filePath: '/project/example.ts', oldString: 'before', newString: 'after' },
@@ -93,7 +90,7 @@ describe('acp tool rendering', () => {
       ],
     }
     const message = makeMessage({
-      agentProvider: AgentProvider.GOOSE,
+      agentProvider: AgentProvider.DEVIN,
       spanId: 'terminal-call',
       content: rawContent(original),
       supplementalContent: rawContent({
@@ -128,7 +125,7 @@ describe('acp tool rendering', () => {
       ],
     }
     const message = makeMessage({
-      agentProvider: AgentProvider.KILO,
+      agentProvider: AgentProvider.GROK_BUILD,
       spanId: 'terminal-call',
       content: rawContent(original),
       supplementalContent: rawContent({
@@ -158,7 +155,7 @@ describe('acp tool rendering', () => {
       ],
     }
     const message = makeMessage({
-      agentProvider: AgentProvider.KILO,
+      agentProvider: AgentProvider.GROK_BUILD,
       spanId: 'terminal-call',
       content: rawContent(original),
       supplementalContent: rawContent({
@@ -174,14 +171,14 @@ describe('acp tool rendering', () => {
     expect(container.textContent).not.toContain('foreign output')
     expect(container.textContent).toContain('Terminal first')
   })
-  it('uses the common write header for Kilo file creation', () => {
+  it('uses the common write header for Grok file creation', () => {
     const request = {
       sessionUpdate: 'tool_call',
       toolCallId: 'write',
       kind: 'edit',
       title: 'write',
       status: 'pending',
-      rawInput: { filePath: '/project/created.txt', content: 'First line\nSecond line\n' },
+      rawInput: { variant: 'Write', file_path: '/project/created.txt', content: 'First line\nSecond line\n' },
     }
     const result = {
       sessionUpdate: 'tool_call_update',
@@ -195,15 +192,15 @@ describe('acp tool rendering', () => {
       premeasureMode: true,
       workingDir: '/project',
     })
-    expect(container.querySelector(`.${toolUseHeader}`)?.textContent).toBe('created.txt (2 lines)')
-    expect(providerFor(AgentProvider.KILO)!.transcript.needsRequest?.(input(result))).toBe(true)
+    expect(container.querySelector(`.${toolUseHeader}`)?.textContent).toBe('created.txt+2')
+    expect(providerFor(AgentProvider.GROK_BUILD)!.transcript.needsRequest?.(input(result))).toBe(true)
   })
 
   it('uses the common file search title without quoting the glob pattern', () => {
     const request = {
       sessionUpdate: 'tool_call',
       toolCallId: 'search',
-      kind: 'search',
+      kind: 'glob',
       title: 'glob',
       status: 'pending',
       rawInput: { pattern: '*.ts', path: '/project/src' },
@@ -227,7 +224,7 @@ describe('acp tool rendering', () => {
       workingDir: '/project',
     })
     expect(container.querySelector(`.${toolUseHeader}`)?.textContent).toBe('*.ts src')
-    expect(providerFor(AgentProvider.KILO)!.transcript.needsRequest?.(input(result))).toBe(true)
+    expect(providerFor(AgentProvider.GROK_BUILD)!.transcript.needsRequest?.(input(result))).toBe(true)
   })
 
   it('puts the content search path below the pattern', () => {
@@ -247,12 +244,12 @@ describe('acp tool rendering', () => {
     {
       title: 'bash',
       rawInput: { command: 'printf hello' },
-      expected: 'Run command',
+      expected: 'bash',
     },
     {
-      title: 'printf hello',
+      title: 'Check the project',
       rawInput: { command: 'printf hello' },
-      expected: 'Run command',
+      expected: 'Check the project',
     },
     {
       title: 'bash',
@@ -278,11 +275,9 @@ describe('acp tool rendering', () => {
   // print the whole frame, so the assertion found `File content` inside the JSON it
   // dumped. Copilot's own paired read is covered in `copilot/toolRendering.test.tsx`.
   it.each([
-    AgentProvider.KILO,
-    AgentProvider.KILO,
-    AgentProvider.GOOSE,
-    AgentProvider.REASONIX,
-    AgentProvider.CURSOR,
+    AgentProvider.GROK_BUILD,
+    AgentProvider.GROK_BUILD,
+    AgentProvider.DEVIN,
   ])('renders a paired read result without another header or body border (%s)', (provider) => {
     const request = {
       sessionUpdate: 'tool_call',
@@ -316,16 +311,14 @@ describe('acp tool rendering', () => {
     expect(container.querySelector(`.${toolBodyBorder}`)).toBeNull()
   })
 
-  // Every Agent Client Protocol provider, not the shared path once: Cursor adapts the
+  // Every Agent Client Protocol provider, not the shared path once: a provider can adapt the
   // presentation, and an adapter can lose a header as easily as gain one. The row is
   // credited per provider in the parity matrix, so the case runs per provider.
   it.each([
-    [AgentProvider.KILO, undefined],
-    [AgentProvider.KILO, 'different-call'],
-    [AgentProvider.KILO, undefined],
-    [AgentProvider.GOOSE, undefined],
-    [AgentProvider.REASONIX, undefined],
-    [AgentProvider.CURSOR, undefined],
+    [AgentProvider.GROK_BUILD, undefined],
+    [AgentProvider.GROK_BUILD, 'different-call'],
+    [AgentProvider.GROK_BUILD, undefined],
+    [AgentProvider.DEVIN, undefined],
   ])('keeps a result header when the request does not match (%s, request %s)', (provider, requestId) => {
     const result = {
       sessionUpdate: 'tool_call_update',
@@ -357,11 +350,9 @@ describe('acp tool rendering', () => {
   // than for the shared path once: a result draws its name from the request, and a
   // request draws from its own frame alone, also with an empty rawInput.
   it.each([
-    AgentProvider.KILO,
-    AgentProvider.KILO,
-    AgentProvider.GOOSE,
-    AgentProvider.REASONIX,
-    AgentProvider.CURSOR,
+    AgentProvider.GROK_BUILD,
+    AgentProvider.GROK_BUILD,
+    AgentProvider.DEVIN,
   ])('declares that only the result row needs its request (%s)', (provider) => {
     const plugin = providerFor(provider)!
     expect(plugin?.transcript.needsRequest?.(input({
@@ -384,11 +375,9 @@ describe('acp tool rendering', () => {
   // span type, the row has only its content to show, and it must show that rather than
   // a tool name it never read.
   it.each([
-    AgentProvider.KILO,
-    AgentProvider.KILO,
-    AgentProvider.GOOSE,
-    AgentProvider.REASONIX,
-    AgentProvider.CURSOR,
+    AgentProvider.GROK_BUILD,
+    AgentProvider.GROK_BUILD,
+    AgentProvider.DEVIN,
   ])('shows an unmatched completion by its content alone (%s)', async (provider) => {
     const result = {
       sessionUpdate: 'tool_call_update',
@@ -419,7 +408,7 @@ describe('acp tool rendering', () => {
       expect(container.textContent).not.toContain(invented)
   })
 
-  it('recovers a read header from matching result metadata without inventing a requested range', () => {
+  it('recovers a read header from matching result locations without inventing a requested range', () => {
     const request = {
       sessionUpdate: 'tool_call',
       toolCallId: 'read',
@@ -432,21 +421,19 @@ describe('acp tool rendering', () => {
       sessionUpdate: 'tool_call_update',
       toolCallId: 'read',
       status: 'completed',
-      rawOutput: {
-        metadata: {
-          display: {
-            type: 'file',
-            path: '/project/README.md',
-            text: 'File content',
-            lineStart: 1,
-            lineEnd: 1,
-          },
+      locations: [
+        { path: '/project/README.md' },
+      ],
+      content: [
+        {
+          type: 'content',
+          content: { type: 'text', text: 'File content' },
         },
-      },
+      ],
     }
     // The request row reads its own frame, which states no file. Its header states the
     // newest call of its span -- the result row's call, which recovered the file from the
-    // result's metadata -- once the browser holds the result (see ToolMessage).
+    // result locations -- once the browser holds the result (see ToolMessage).
     const context = (toolHeader?: ToolCall) => ({
       premeasureMode: true,
       workingDir: '/project',
@@ -461,7 +448,7 @@ describe('acp tool rendering', () => {
     const running = renderTool(request, context())
     expect(running.container.querySelector(`.${toolUseHeader}`)?.textContent).toBe('read')
     running.unmount()
-    const header = providerToolCall(AgentProvider.KILO, result, {
+    const header = providerToolCall(AgentProvider.GROK_BUILD, result, {
       request: input(request),
       role: 'result',
     })
@@ -469,8 +456,8 @@ describe('acp tool rendering', () => {
     const { container } = renderTool(request, context(header!))
     expect(container.querySelector(`.${toolUseHeader}`)?.textContent).toBe('README.md')
     expect(container.textContent).not.toContain('File content')
-    expect(providerFor(AgentProvider.KILO)!.transcript.needsRequest?.(input(request))).toBe(false)
-    expect(providerFor(AgentProvider.KILO)!.transcript.needsRequest?.(input(result))).toBe(true)
+    expect(providerFor(AgentProvider.GROK_BUILD)!.transcript.needsRequest?.(input(request))).toBe(false)
+    expect(providerFor(AgentProvider.GROK_BUILD)!.transcript.needsRequest?.(input(result))).toBe(true)
   })
 
   it('uses a protocol file location without a related-message request', () => {
@@ -487,7 +474,7 @@ describe('acp tool rendering', () => {
     }
     const { container } = renderTool(request, { premeasureMode: true, workingDir: '/project' })
     expect(container.querySelector(`.${toolUseHeader}`)?.textContent).toBe('sample.ts (Line 7–)')
-    expect(providerFor(AgentProvider.KILO)!.transcript.needsRequest?.(input(request))).toBe(false)
+    expect(providerFor(AgentProvider.GROK_BUILD)!.transcript.needsRequest?.(input(request))).toBe(false)
   })
 
   it('shows statistics from the applied diff instead of a single replacement fragment', async () => {
@@ -521,7 +508,7 @@ describe('acp tool rendering', () => {
       rawInput: {},
     }
     const message = makeMessage({
-      agentProvider: AgentProvider.KILO,
+      agentProvider: AgentProvider.GROK_BUILD,
       spanId: 'command',
       content: rawContent(original),
       supplementalContent: rawContent({
@@ -544,7 +531,7 @@ describe('acp tool rendering', () => {
       rawInput: { filePath: '/project/file.ts', oldString: 'hostBefore', newString: 'hostAfter' },
     }
     const message = makeMessage({
-      agentProvider: AgentProvider.KILO,
+      agentProvider: AgentProvider.GROK_BUILD,
       spanId: 'edit',
       id: 'edit-result',
       seq: 2n,
@@ -562,7 +549,7 @@ describe('acp tool rendering', () => {
                 makeMessage({
                   id: 'edit-request',
                   seq: 1n,
-                  agentProvider: AgentProvider.KILO,
+                  agentProvider: AgentProvider.GROK_BUILD,
                   spanId: 'edit',
                   content: rawContent(request),
                 }),
@@ -577,7 +564,7 @@ describe('acp tool rendering', () => {
   })
 
   it('identifies request and result roles without arrival-order assumptions', () => {
-    const plugin = providerFor(AgentProvider.KILO)!
+    const plugin = providerFor(AgentProvider.GROK_BUILD)!
     expect(plugin?.transcript.spanRole?.(input({ sessionUpdate: 'tool_call', toolCallId: 'edit', status: 'pending' }))).toBe('request')
     expect(plugin?.transcript.spanRole?.(input({ sessionUpdate: 'tool_call_update', toolCallId: 'edit', status: 'completed' }))).toBe('result')
   })
@@ -609,7 +596,7 @@ describe('acp tool rendering', () => {
     await settleWorkerReplies()
     expect(container.textContent).toContain('firstAfter')
     expect(container.textContent).toContain('secondAfter')
-    const meta = providerToolMeta(AgentProvider.KILO, tool, { spanType: 'edit' })
+    const meta = providerToolMeta(AgentProvider.GROK_BUILD, tool, { spanType: 'edit' })
     expect(meta?.hasDiff).toBe(true)
     expect(meta?.copyableContent()).toContain('secondAfter')
   })

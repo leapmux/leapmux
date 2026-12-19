@@ -26,6 +26,13 @@ var nonAgentWrapSites = map[string]string{
 	"zcode.newZCodeStorageQuery": "runs a read-only --prepare-storage probe with the caller's StoredSessionQuery environment",
 }
 
+// processlessProviders lists the registered providers that start no process for an
+// agent, so they have no launch environment to finalize. The guard fails when one
+// of them begins to call launch.Wrap, so an exemption cannot rot.
+var processlessProviders = map[string]string{
+	"hermes": "attaches to the gateway that the user's hermes installation runs; its short commands go through providerkit.RunCLI, which finalizes the environment itself",
+}
+
 type launchFuncInfo struct {
 	relPkg                 string
 	callsLaunchWrap        bool
@@ -77,7 +84,7 @@ func isExecCmdEnvField(info *types.Info, expr ast.Expr) bool {
 //     or identity scrubbing.
 //  2. Every registered provider reaches a finalized launch.Wrap, either in its
 //     own package or from its Start function through a shared base such as
-//     acp.Start.
+//     acp.Start. processlessProviders lists the exceptions.
 func TestEveryProviderFinalizesItsLaunchEnvironment(t *testing.T) {
 	t.Parallel()
 
@@ -273,7 +280,8 @@ func TestEveryProviderFinalizesItsLaunchEnvironment(t *testing.T) {
 		}
 	}
 
-	require.GreaterOrEqual(t, agentWrapCount, 20, "the scan found too few launch.Wrap sites; the guard may be broken")
+	// Grok and Devin share one ACP launch site. Hermes uses its gateway.
+	require.GreaterOrEqual(t, agentWrapCount, 13, "the scan missed an agent launch site")
 	for key := range nonAgentWrapSites {
 		assert.Truef(t, seenExempt[key], "nonAgentWrapSites lists %s, which no longer calls launch.Wrap; remove the stale exemption", key)
 	}
@@ -304,6 +312,10 @@ func TestEveryProviderFinalizesItsLaunchEnvironment(t *testing.T) {
 	for _, id := range registered {
 		dir := providerDirs[id]
 		hasFinalizedLaunch := finalizedWrapByPkg[dir] || reachesFinalizedWrap(dir+".Start")
+		if _, processless := processlessProviders[dir]; processless {
+			assert.Falsef(t, hasFinalizedLaunch, "processlessProviders lists %s, which launches a process; remove the stale exemption", dir)
+			continue
+		}
 		assert.Truef(t, hasFinalizedLaunch,
 			"provider %v (%s) does not launch through a path that calls providerkit.FinalizeAgentEnv", id, dir)
 	}

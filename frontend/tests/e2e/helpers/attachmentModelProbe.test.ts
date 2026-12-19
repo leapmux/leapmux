@@ -10,10 +10,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
-import { AMP_ACTOR_PATH_PREFIX } from './ampSurface'
 import { exerciseAttachmentDelivery, expectNativeAttachmentProof, expectNativeAudioPart, expectNativeFilePart, expectNativeImagePart, expectNativePdfPart, expectRefusedAttachmentsAbsent, nativeUserStrings, scriptedRequest } from './attachmentModelProbe'
 import { writeAttachmentFixture } from './attachments'
-import { CURSOR_RUN_PATH } from './cursorSurface'
 
 // The it.each tables read the fixture when vitest collects them, which is
 // before any beforeAll hook runs. So the fixture exists at module load.
@@ -67,17 +65,6 @@ function anthropicDocument(data: unknown, mediaType = 'application/pdf'): unknow
   }
 }
 
-function kiro(documents: unknown, history: unknown[] = []): MockModelRequestRecord {
-  return nativeRequest('aws-event-stream', {
-    conversationState: {
-      currentMessage: {
-        userInputMessage: { content: 'Inspect the attached file.', documents },
-      },
-      history,
-    },
-  })
-}
-
 function google(...contents: unknown[]): MockModelRequestRecord {
   return nativeRequest('google-generative-language', { contents })
 }
@@ -118,17 +105,6 @@ function anthropicImage(data: unknown, mediaType = 'image/png'): unknown {
 
 function responsesImage(url: unknown): unknown {
   return { type: 'input_image', image_url: url }
-}
-
-function kiroImages(images: unknown, history: unknown[] = []): MockModelRequestRecord {
-  return nativeRequest('aws-event-stream', {
-    conversationState: {
-      currentMessage: {
-        userInputMessage: { content: 'Inspect the attached file.', images },
-      },
-      history,
-    },
-  })
 }
 
 /**
@@ -186,34 +162,6 @@ function decoderFor(dataURI: string, pixels: number[][] = SOURCE_QUADRANTS): Qua
 
 function sha256Hex(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex')
-}
-
-/** Amp's thread content as the mock records it on Amp's actor route. */
-function amp(...messages: unknown[]): MockModelRequestRecord {
-  return {
-    protocol: 'anthropic-messages',
-    path: AMP_ACTOR_PATH_PREFIX,
-    stepIndex: 0,
-    body: { messages },
-  }
-}
-
-/** An image block in Amp's own shape, which spells the media type `mediaType` and adds `sourcePath`. */
-function ampImage(data: unknown, mediaType = 'image/png'): unknown {
-  return {
-    type: 'image',
-    sourcePath: 'stream-json://stdin/line-1/image-1',
-    source: { type: 'base64', mediaType, data },
-  }
-}
-
-function cursor(attachments: unknown): MockModelRequestRecord {
-  return {
-    protocol: 'openai-responses',
-    path: CURSOR_RUN_PATH,
-    stepIndex: 0,
-    body: { prompt: 'Inspect the attached file.', attachments, conversationId: 'conversation-1' },
-  }
 }
 
 /** Another valid PDF with the same page marker: the fixture with a later version header. */
@@ -320,8 +268,6 @@ describe('current text attachment evidence', () => {
     'responses',
     'response string',
     'Google',
-    'Cursor',
-    'Kiro',
   ] as const)('accepts current native text through %s', async (format) => {
     const path = writeAttachmentFixture('text', 'current-text-positive.txt')
     const source = readFileSync(path, 'utf8')
@@ -358,16 +304,6 @@ describe('current text attachment evidence', () => {
             ],
           },
         ],
-      }),
-      'Cursor': cursor([
-        { kind: 'file', filename: 'current-text-positive.txt', data: source },
-      ]),
-      'Kiro': nativeRequest('aws-event-stream', {
-        conversationState: {
-          currentMessage: {
-            userInputMessage: { content: source },
-          },
-        },
       }),
     }[format]
     await expect(expectNativeAttachmentProof(noBrowser, status(record), 'text', path)).resolves.toBeUndefined()
@@ -485,16 +421,6 @@ describe('expectNativePdfPart', () => {
       ), pdf)).not.toThrow()
     })
 
-    it('accepts a Kiro document of the current user input message', () => {
-      expect(() => expectNativePdfPart(kiro([
-        {
-          name: 'kiro-doc',
-          format: 'pdf',
-          source: { bytes: encoded },
-        },
-      ]), pdf)).not.toThrow()
-    })
-
     it('accepts a Google inlineData part', () => {
       expect(() => expectNativePdfPart(google(
         {
@@ -549,20 +475,13 @@ describe('expectNativePdfPart', () => {
     })
 
     it('accepts the exact part beside another typed part that carries different bytes', () => {
-      expect(() => expectNativePdfPart(kiro([
-        {
-          name: 'header',
-          format: 'pdf',
-          source: {
-            bytes: pdf.subarray(0, 8).toString('base64'),
-          },
-        },
-        {
-          name: 'kiro-doc',
-          format: 'pdf',
-          source: { bytes: encoded },
-        },
-      ]), pdf)).not.toThrow()
+      expect(() => expectNativePdfPart(anthropic({
+        role: 'user',
+        content: [
+          anthropicDocument(pdf.subarray(0, 8).toString('base64')),
+          anthropicDocument(encoded),
+        ],
+      }), pdf)).not.toThrow()
     })
   })
 
@@ -667,17 +586,6 @@ describe('expectNativePdfPart', () => {
         ],
       }), pdf)).toThrow(NO_PDF_PART)
     })
-
-    it('rejects the base64 in the Kiro user text with no document', () => {
-      const request = nativeRequest('aws-event-stream', {
-        conversationState: {
-          currentMessage: {
-            userInputMessage: { content: encoded },
-          },
-        },
-      })
-      expect(() => expectNativePdfPart(request, pdf)).toThrow(NO_PDF_PART)
-    })
   })
 
   describe('rejects a typed part that declares another type', () => {
@@ -711,27 +619,6 @@ describe('expectNativePdfPart', () => {
           ],
         }),
         'declares file.file_data=data:image/png, not PDF',
-      ],
-      [
-        'a Kiro document',
-        kiro([
-          {
-            name: 'doc',
-            format: 'docx',
-            source: { bytes: encoded },
-          },
-        ]),
-        'declares format=docx, not PDF',
-      ],
-      [
-        'a Kiro document with no format',
-        kiro([
-          {
-            name: 'doc',
-            source: { bytes: encoded },
-          },
-        ]),
-        'declares format=undefined, not PDF',
       ],
       [
         'a Google inlineData part',
@@ -835,25 +722,6 @@ describe('expectNativePdfPart', () => {
       }), pdf)).toThrow(message)
     })
 
-    it.each([
-      ['null', null, 'has null in place of base64 bytes'],
-      ['an empty string', '', 'has empty data'],
-    ])('rejects %s in Kiro document bytes', (_name, bytes, message) => {
-      expect(() => expectNativePdfPart(kiro([
-        {
-          name: 'doc',
-          format: 'pdf',
-          source: { bytes },
-        },
-      ]), pdf)).toThrow(message)
-    })
-
-    it('rejects a Kiro document with no source', () => {
-      expect(() => expectNativePdfPart(kiro([
-        { name: 'doc', format: 'pdf' },
-      ]), pdf)).toThrow('has no value in place of base64 bytes')
-    })
-
     it('rejects a Google inlineData part with no data', () => {
       expect(() => expectNativePdfPart(google({
         role: 'user',
@@ -891,15 +759,12 @@ describe('expectNativePdfPart', () => {
     it('rejects the PDF with one changed byte', () => {
       const corrupt = Buffer.from(pdf)
       corrupt[pdf.length - 2] = corrupt[pdf.length - 2]! ^ 0x01
-      expect(() => expectNativePdfPart(kiro([
-        {
-          name: 'doc',
-          format: 'pdf',
-          source: {
-            bytes: corrupt.toString('base64'),
-          },
-        },
-      ]), pdf)).toThrow(`has ${pdf.length} bytes with SHA-256`)
+      expect(() => expectNativePdfPart(anthropic({
+        role: 'user',
+        content: [
+          anthropicDocument(corrupt.toString('base64')),
+        ],
+      }), pdf)).toThrow(`has ${pdf.length} bytes with SHA-256`)
     })
 
     it('rejects the PDF with extra bytes after it', () => {
@@ -1076,7 +941,7 @@ describe('expectNativePdfPart', () => {
       expect(() => expectNativePdfPart(request, pdf)).toThrow(NO_PDF_PART)
     })
 
-    it('rejects a file part in the user row that follows a tool row, the synthetic carrier that Copilot and Junie build for a tool\'s file', () => {
+    it('rejects a file part in the user row that follows a tool row, the synthetic carrier that Copilot build for a tool\'s file', () => {
       expect(() => expectNativePdfPart(chat(
         { role: 'user', content: 'Read the plan.' },
         {
@@ -1216,22 +1081,6 @@ describe('expectNativePdfPart', () => {
       ), pdf)).toThrow(NO_PDF_PART)
     })
 
-    it('rejects a Kiro document that only the history carries', () => {
-      const earlier = {
-        userInputMessage: {
-          content: 'Earlier.',
-          documents: [
-            {
-              name: 'kiro-doc',
-              format: 'pdf',
-              source: { bytes: encoded },
-            },
-          ],
-        },
-      }
-      expect(() => expectNativePdfPart(kiro([], [earlier]), pdf)).toThrow(NO_PDF_PART)
-    })
-
     it('rejects a Google inlineData part that only an earlier turn carries', () => {
       expect(() => expectNativePdfPart(google(
         {
@@ -1259,24 +1108,17 @@ describe('expectNativePdfPart', () => {
   })
 
   it('states the location and the defect of each typed part that comes close', () => {
-    const request = kiro([
-      {
-        name: 'one',
-        format: 'docx',
-        source: { bytes: encoded },
-      },
-      {
-        name: 'two',
-        format: 'pdf',
-        source: {
-          bytes: pdf.subarray(0, 8).toString('base64'),
-        },
-      },
-    ])
+    const request = anthropic({
+      role: 'user',
+      content: [
+        anthropicDocument(encoded, 'application/msword'),
+        anthropicDocument(pdf.subarray(0, 8).toString('base64')),
+      ],
+    })
     expect(() => expectNativePdfPart(request, pdf)).toThrow(
-      'the current user turn of the scripted aws-event-stream request carries no typed PDF part with the exact source bytes: '
-      + 'conversationState.currentMessage.userInputMessage.documents[0] declares format=docx, not PDF; '
-      + 'conversationState.currentMessage.userInputMessage.documents[1] has 8 bytes with SHA-256',
+      'the current user turn of the scripted anthropic-messages request carries no typed PDF part with the exact source bytes: '
+      + 'messages[0].content[0] declares media_type=application/msword, not PDF; '
+      + 'messages[0].content[1] has 8 bytes with SHA-256',
     )
   })
 
@@ -1308,30 +1150,6 @@ describe('expectNativePdfPart', () => {
     },
   ])('rejects an absent or malformed Anthropic body: %j', (body) => {
     expect(() => expectNativePdfPart(nativeRequest('anthropic-messages', body), pdf)).toThrow('the current user turn of the scripted anthropic-messages request')
-  })
-
-  it.each([
-    undefined,
-    null,
-    { conversationState: null },
-    {
-      conversationState: {
-        currentMessage: {
-          userInputMessage: { documents: null },
-        },
-      },
-    },
-    {
-      conversationState: {
-        currentMessage: {
-          userInputMessage: {
-            documents: [null],
-          },
-        },
-      },
-    },
-  ])('rejects an absent or malformed Kiro body: %j', (body) => {
-    expect(() => expectNativePdfPart(nativeRequest('aws-event-stream', body), pdf)).toThrow('the current user turn of the scripted aws-event-stream request')
   })
 
   it.each([
@@ -1516,52 +1334,6 @@ describe('expectNativePdfPart', () => {
 })
 
 describe('expectNativeFilePart', () => {
-  it.each([
-    ['doc', 'application/msword'],
-    ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
-    ['xls', 'application/vnd.ms-excel'],
-    ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
-  ])('reads exact current AWS %s document bytes and rejects another format', (format, mime) => {
-    const source = Buffer.from([0x50, 0x4B, 3, 4, 0xFF])
-    const encoded = source.toString('base64')
-    expect(() => expectNativeFilePart(kiro([
-      {
-        name: 'office',
-        format,
-        source: { bytes: encoded },
-      },
-    ]), source, mime)).not.toThrow()
-    expect(() => expectNativeFilePart(kiro([
-      {
-        name: 'office',
-        format: 'pdf',
-        source: { bytes: encoded },
-      },
-    ]), source, mime)).toThrow('not')
-    expect(() => expectNativeFilePart(kiro([
-      {
-        name: 'office',
-        format,
-        source: {
-          bytes: Buffer.from([1, 2, 3]).toString('base64'),
-        },
-      },
-    ]), source, mime)).toThrow('bytes with SHA-256')
-    expect(() => expectNativeFilePart(kiro([], [
-      {
-        userInputMessage: {
-          documents: [
-            {
-              name: 'earlier',
-              format,
-              source: { bytes: encoded },
-            },
-          ],
-        },
-      },
-    ]), source, mime)).toThrow('the current user turn of the scripted aws-event-stream request carries no typed')
-  })
-
   const wav = Buffer.concat([
     Buffer.from('RIFF', 'latin1'),
     Buffer.from([0x24, 0, 0, 0]),
@@ -1725,31 +1497,6 @@ describe('expectNativeImagePart', () => {
         ),
       ],
       [
-        'a Cursor context image',
-        cursor([
-          { kind: 'image', data: pngBase64, mimeType: 'image/png' },
-        ]),
-      ],
-      [
-        'an Amp thread image in Amp\'s own block shape',
-        amp({
-          role: 'user',
-          content: [
-            { type: 'text', text: 'Inspect the attached file.' },
-            ampImage(pngBase64),
-          ],
-        }),
-      ],
-      [
-        'a Kiro image of the current user input message',
-        kiroImages([
-          {
-            format: 'png',
-            source: { bytes: pngBase64 },
-          },
-        ]),
-      ],
-      [
         'a Google inlineData part',
         google({
           role: 'user',
@@ -1837,72 +1584,29 @@ describe('expectNativeImagePart', () => {
     })
 
     it('accepts the exact part beside another typed part that carries different bytes', async () => {
-      await expect(expectNativeImagePart(kiroImages([
-        {
-          format: 'png',
-          source: {
-            bytes: png.subarray(0, 8).toString('base64'),
-          },
-        },
-        {
-          format: 'png',
-          source: { bytes: pngBase64 },
-        },
-      ]), png, noDecode)).resolves.toBeUndefined()
+      await expect(expectNativeImagePart(anthropic({
+        role: 'user',
+        content: [
+          anthropicImage(png.subarray(0, 8).toString('base64')),
+          anthropicImage(pngBase64),
+        ],
+      }), png, noDecode)).resolves.toBeUndefined()
     })
 
-    it('accepts another PNG fixture, such as the 64x64 tool image that the Kiro and Grok specs attach', async () => {
+    it('accepts another PNG fixture, such as the 64x64 tool image that the Grok specs attach', async () => {
       const tool = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAb0lEQVR42u3YMREAIAwEwZcYicjBFSigykwatjgDW15S63wdAAAAAAAAAODdTi8AAAAAAAAAAAAAAAAAAAAAgCECAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJjqArCUycOeoJLSAAAAAElFTkSuQmCC', 'base64')
-      await expect(expectNativeImagePart(kiroImages([
-        {
-          format: 'png',
-          source: {
-            bytes: tool.toString('base64'),
-          },
-        },
-      ]), tool, noDecode)).resolves.toBeUndefined()
-      await expect(expectNativeImagePart(kiroImages([
-        {
-          format: 'png',
-          source: { bytes: pngBase64 },
-        },
-      ]), tool, noDecode)).rejects.toThrow('not the 168-byte source')
-    })
-  })
-
-  describe('reads each route by its own block shape', () => {
-    it('rejects an Anthropic-shaped block on Amp\'s route, which Amp never sends', async () => {
-      await expect(expectNativeImagePart(amp({
+      await expect(expectNativeImagePart(anthropic({
+        role: 'user',
+        content: [
+          anthropicImage(tool.toString('base64')),
+        ],
+      }), tool, noDecode)).resolves.toBeUndefined()
+      await expect(expectNativeImagePart(anthropic({
         role: 'user',
         content: [
           anthropicImage(pngBase64),
         ],
-      }), png, noDecode)).rejects.toThrow('mediaType=undefined')
-    })
-
-    it('rejects an Amp-shaped block on the Anthropic route', async () => {
-      await expect(expectNativeImagePart(anthropic({
-        role: 'user',
-        content: [
-          ampImage(pngBase64),
-        ],
-      }), png, noDecode)).rejects.toThrow('media_type=undefined')
-    })
-
-    it('rejects an Amp image beside a tool result, and an Amp image of another type', async () => {
-      await expect(expectNativeImagePart(amp({
-        role: 'user',
-        content: [
-          { type: 'tool_result', tool_use_id: 'toolu_1', content: 'Read.' },
-          ampImage(pngBase64),
-        ],
-      }), png, noDecode)).rejects.toThrow(NO_IMAGE_PART)
-      await expect(expectNativeImagePart(amp({
-        role: 'user',
-        content: [
-          ampImage(pngBase64, 'image/jpeg'),
-        ],
-      }), png, noDecode)).rejects.toThrow('mediaType=image/jpeg')
+      }), tool, noDecode)).rejects.toThrow('not the 168-byte source')
     })
   })
 
@@ -1939,39 +1643,6 @@ describe('expectNativeImagePart', () => {
         'input[0].content[0] declares image_url=data:image/webp, not image/png',
       ],
       [
-        'a Cursor context image',
-        cursor([
-          { kind: 'image', data: pngBase64, mimeType: 'image/gif' },
-        ]),
-        'attachments[0] declares mimeType=image/gif, not image/png',
-      ],
-      [
-        'a Cursor context image with no media type',
-        cursor([
-          { kind: 'image', data: pngBase64 },
-        ]),
-        'attachments[0] declares mimeType=undefined, not image/png',
-      ],
-      [
-        'a Kiro image',
-        kiroImages([
-          {
-            format: 'pdf',
-            source: { bytes: pngBase64 },
-          },
-        ]),
-        'conversationState.currentMessage.userInputMessage.images[0] declares format=pdf, not image/png',
-      ],
-      [
-        'a Kiro image with no format',
-        kiroImages([
-          {
-            source: { bytes: pngBase64 },
-          },
-        ]),
-        'images[0] declares format=undefined, not image/png',
-      ],
-      [
         'a Google inlineData part',
         google({
           role: 'user',
@@ -2003,9 +1674,6 @@ describe('expectNativeImagePart', () => {
           chatFile(pngDataURI(pngBase64)),
         ],
       }), png, noDecode)).rejects.toThrow(NO_IMAGE_PART)
-      await expect(expectNativeImagePart(cursor([
-        { kind: 'document', data: pngBase64, mimeType: 'image/png' },
-      ]), png, noDecode)).rejects.toThrow(NO_IMAGE_PART)
       await expect(expectNativeImagePart(responses({
         role: 'user',
         content: [
@@ -2128,15 +1796,6 @@ describe('expectNativeImagePart', () => {
         ],
       }), png, noDecode)).rejects.toThrow('has empty data')
     })
-
-    it('rejects a Kiro image with no source and a Cursor image with no data', async () => {
-      await expect(expectNativeImagePart(kiroImages([
-        { format: 'png' },
-      ]), png, noDecode)).rejects.toThrow('has no value in place of base64 bytes')
-      await expect(expectNativeImagePart(cursor([
-        { kind: 'image', mimeType: 'image/png' },
-      ]), png, noDecode)).rejects.toThrow('has no value in place of base64 bytes')
-    })
   })
 
   describe('rejects bytes that differ from the source', () => {
@@ -2166,14 +1825,12 @@ describe('expectNativeImagePart', () => {
     it('rejects the PNG with one changed byte', async () => {
       const corrupt = Buffer.from(png)
       corrupt[png.length - 2] = corrupt[png.length - 2]! ^ 0x01
-      await expect(expectNativeImagePart(kiroImages([
-        {
-          format: 'png',
-          source: {
-            bytes: corrupt.toString('base64'),
-          },
-        },
-      ]), png, noDecode)).rejects.toThrow(`has ${png.length} bytes with SHA-256`)
+      await expect(expectNativeImagePart(anthropic({
+        role: 'user',
+        content: [
+          anthropicImage(corrupt.toString('base64')),
+        ],
+      }), png, noDecode)).rejects.toThrow(`has ${png.length} bytes with SHA-256`)
     })
 
     it('rejects the PNG with extra bytes after it', async () => {
@@ -2297,16 +1954,6 @@ describe('expectNativeImagePart', () => {
         { type: 'function_call_output', call_id: 'call_1', output: 'done' },
       ), png, noDecode)).rejects.toThrow(NO_IMAGE_PART)
     })
-
-    it('rejects a Cursor image that the mock projects from another route', async () => {
-      const elsewhere: MockModelRequestRecord = {
-        ...cursor([
-          { kind: 'image', data: pngBase64, mimeType: 'image/png' },
-        ]),
-        path: '/v1/responses',
-      }
-      await expect(expectNativeImagePart(elsewhere, png, noDecode)).rejects.toThrow(NO_IMAGE_PART)
-    })
   })
 
   it('states the location and the defect of each typed part that comes close', async () => {
@@ -2378,20 +2025,6 @@ describe('expectNativeImagePart', () => {
       ],
     ],
     [
-      'aws-event-stream',
-      [
-        undefined,
-        { conversationState: null },
-        {
-          conversationState: {
-            currentMessage: {
-              userInputMessage: { images: null },
-            },
-          },
-        },
-      ],
-    ],
-    [
       'google-generative-language',
       [
         undefined,
@@ -2414,19 +2047,6 @@ describe('expectNativeImagePart', () => {
   ] satisfies Array<[MockModelProtocol, unknown[]]>)('rejects an absent or malformed %s body', async (protocol, bodies) => {
     for (const body of bodies)
       await expect(expectNativeImagePart(nativeRequest(protocol, body), png, noDecode)).rejects.toThrow(`the current user turn of the scripted ${protocol} request does not carry the complete image file`)
-  })
-
-  it('rejects an absent or malformed Cursor projection', async () => {
-    for (const attachments of [
-      undefined,
-      null,
-      'image',
-      [
-        null,
-        { kind: 'file', data: 'text' },
-      ],
-    ])
-      await expect(expectNativeImagePart(cursor(attachments), png, noDecode)).rejects.toThrow(NO_IMAGE_PART)
   })
 
   it('fails when the fixture has no image signature', async () => {
@@ -2481,15 +2101,6 @@ describe('expectNativeImagePart', () => {
             },
           ],
         }),
-      ],
-      [
-        'a Kiro image',
-        kiroImages([
-          {
-            format: 'webp',
-            source: { bytes: webpBase64 },
-          },
-        ]),
       ],
     ])('accepts %s whose bytes decode to the four source colors', async (_name, request) => {
       await expect(expectNativeImagePart(request, png, decoderFor(webpURI), 'image/webp')).resolves.toBeUndefined()
@@ -2862,16 +2473,6 @@ describe('expectNativeAttachmentProof', () => {
           ],
         }),
       ],
-      [
-        'the Kiro user text',
-        nativeRequest('aws-event-stream', {
-          conversationState: {
-            currentMessage: {
-              userInputMessage: { content: pngBase64 },
-            },
-          },
-        }),
-      ],
     ])('rejects the base64 in %s', async (_name, request) => {
       await expect(imageProof(request)).rejects.toThrow(NO_COMPLETE_IMAGE)
     })
@@ -2959,25 +2560,6 @@ describe('expectNativeAttachmentProof', () => {
           ],
         }),
       ],
-      [
-        'a Kiro image with a document format',
-        kiroImages([
-          {
-            format: 'pdf',
-            source: { bytes: pngBase64 },
-          },
-        ]),
-      ],
-      [
-        'a Kiro document that holds the PNG',
-        kiro([
-          {
-            name: 'shot',
-            format: 'pdf',
-            source: { bytes: pngBase64 },
-          },
-        ]),
-      ],
     ])('rejects %s', async (_name, request) => {
       await expect(imageProof(request)).rejects.toThrow(NO_COMPLETE_IMAGE)
     })
@@ -3011,15 +2593,6 @@ describe('expectNativeAttachmentProof', () => {
             },
           ],
         }),
-      ],
-      [
-        'a Kiro image',
-        kiroImages([
-          {
-            format: 'jpeg',
-            source: { bytes: pngBase64 },
-          },
-        ]),
       ],
     ])('rejects PNG bytes that %s declares as another image type', async (_name, request) => {
       await expect(imageProof(request)).rejects.toThrow(NO_COMPLETE_IMAGE)
@@ -3125,7 +2698,7 @@ describe('expectNativeAttachmentProof', () => {
       ))).rejects.toThrow(NO_COMPLETE_IMAGE)
     })
 
-    it('rejects an image in the user row that follows a tool row, the synthetic carrier that Copilot and Junie build for a tool\'s image', async () => {
+    it('rejects an image in the user row that follows a tool row, the synthetic carrier that Copilot build for a tool\'s image', async () => {
       await expect(imageProof(chat(
         { role: 'user', content: 'Inspect the file.' },
         {
@@ -3295,36 +2868,6 @@ describe('expectNativeAttachmentProof', () => {
       ))).rejects.toThrow(NO_COMPLETE_IMAGE)
     })
 
-    it('rejects a Kiro image of a tool result turn', async () => {
-      const request = nativeRequest('aws-event-stream', {
-        conversationState: {
-          currentMessage: {
-            userInputMessage: {
-              content: '',
-              images: [
-                {
-                  format: 'png',
-                  source: { bytes: pngBase64 },
-                },
-              ],
-              userInputMessageContext: {
-                toolResults: [
-                  {
-                    toolUseId: 'tool_1',
-                    status: 'success',
-                    content: [
-                      { text: 'Read the image.' },
-                    ],
-                  },
-                ],
-              },
-            },
-          },
-        },
-      })
-      await expect(imageProof(request)).rejects.toThrow(NO_COMPLETE_IMAGE)
-    })
-
     it('rejects a Chat Completions image that only an earlier turn carries', async () => {
       await expect(imageProof(chat(
         {
@@ -3410,21 +2953,6 @@ describe('expectNativeAttachmentProof', () => {
           ],
         },
       ))).rejects.toThrow(NO_COMPLETE_IMAGE)
-    })
-
-    it('rejects a Kiro image that only the history carries', async () => {
-      const earlier = {
-        userInputMessage: {
-          content: 'Earlier.',
-          images: [
-            {
-              format: 'png',
-              source: { bytes: pngBase64 },
-            },
-          ],
-        },
-      }
-      await expect(imageProof(kiroImages([], [earlier]))).rejects.toThrow(NO_COMPLETE_IMAGE)
     })
   })
 })

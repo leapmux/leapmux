@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -16,8 +18,10 @@ import (
 )
 
 const (
-	languageServerService    = "/exa.language_server_pb.LanguageServerService/"
-	antigravityMaxFrameBytes = 32 << 20
+	languageServerService = "/exa.language_server_pb.LanguageServerService/"
+	// The first update includes conversation-wide metadata even when the
+	// requested page omits all steps. Long sessions can exceed 56 MiB.
+	antigravityMaxFrameBytes = 256 << 20
 	connectReadBufferBytes   = 64 * 1024
 	connectJSONContentType   = "application/connect+json"
 )
@@ -277,7 +281,47 @@ func (e frameSizeError) Error() string {
 	return fmt.Sprintf("Antigravity stream frame of %d bytes exceeds the %d-byte limit", e.size, antigravityMaxFrameBytes)
 }
 
-func decodeStreamFrames(reader io.Reader, handler func(json.RawMessage) error) (bool, error) {
+// frameReader preserves a transport failure even if the JSON decoder
+// consumes it before the rest of the frame is drained.
+type frameReader struct {
+	io.LimitedReader
+	readErr error
+}
+
+func (f *frameReader) Read(p []byte) (int, error) {
+	n, err := f.LimitedReader.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		f.readErr = err
+	}
+	return n, err
+}
+
+// Decode straight from the frame. The legacy error mode validates the
+// whole JSON value first, which would buffer the entire metadata array.
+// Each target is private to one frame until the decoder accepts it.
+func readStateFrame(reader io.Reader, length uint32, out any) error {
+	frame := frameReader{LimitedReader: io.LimitedReader{R: reader, N: int64(length)}}
+	err := jsonv2.UnmarshalRead(&frame, out, json.DefaultOptionsV1(), json.ReportErrorsWithLegacySemantics(false))
+	if frame.readErr != nil {
+		return frame.readErr
+	}
+	if frame.N > 0 {
+		// A semantic error can leave part of the frame unread. Distinguish
+		// that case from a short transport read, even if the JSON was valid.
+		if _, drainErr := io.Copy(io.Discard, &frame); drainErr != nil {
+			return drainErr
+		}
+		if frame.N > 0 {
+			return io.ErrUnexpectedEOF
+		}
+	}
+	if err != nil {
+		return &undecodableFrameError{err: err}
+	}
+	return nil
+}
+
+func consumeStateStream(reader io.Reader, handler func(agentStateUpdate) error) (bool, error) {
 	buffered := bufio.NewReaderSize(reader, connectReadBufferBytes)
 	delivered := false
 	for {
@@ -290,15 +334,11 @@ func decodeStreamFrames(reader io.Reader, handler func(json.RawMessage) error) (
 		if length > antigravityMaxFrameBytes {
 			return delivered, frameSizeError{size: length}
 		}
-		payload := make([]byte, int(length))
-		if _, err := io.ReadFull(buffered, payload); err != nil {
-			return delivered, err
-		}
 		if flags&0x02 != 0 {
 			var end struct {
 				Error *streamEndError `json:"error"`
 			}
-			if err := json.Unmarshal(payload, &end); err != nil {
+			if err := readStateFrame(buffered, length, &end); err != nil {
 				return delivered, fmt.Errorf("decode the Antigravity end frame: %w", err)
 			}
 			if end.Error != nil {
@@ -306,7 +346,14 @@ func decodeStreamFrames(reader io.Reader, handler func(json.RawMessage) error) (
 			}
 			return delivered, io.EOF
 		}
-		if err := handler(payload); err != nil {
+		var envelope agentStateEnvelope
+		if err := readStateFrame(buffered, length, &envelope); err != nil {
+			return delivered, err
+		}
+		if envelope.Update == nil {
+			return delivered, &undecodableFrameError{err: errors.New("frame has no update")}
+		}
+		if err := handler(*envelope.Update); err != nil {
 			return delivered, err
 		}
 		delivered = true
@@ -335,23 +382,6 @@ func (r antigravityRPC) consumeStream(ctx context.Context, conversationID string
 	}
 	defer func() { _ = body.Close() }()
 	return consumeStateStream(body, handler)
-}
-
-func consumeStateStream(reader io.Reader, handler func(agentStateUpdate) error) (bool, error) {
-	return decodeStreamFrames(reader, func(raw json.RawMessage) error {
-		var envelope agentStateEnvelope
-		if err := json.Unmarshal(raw, &envelope); err != nil || len(envelope.Update) == 0 {
-			if err == nil {
-				err = fmt.Errorf("frame has no update")
-			}
-			return &undecodableFrameError{err: err}
-		}
-		var update agentStateUpdate
-		if err := json.Unmarshal(envelope.Update, &update); err != nil {
-			return &undecodableFrameError{err: err}
-		}
-		return handler(update)
-	})
 }
 
 type preparedStateStream struct {
@@ -430,8 +460,7 @@ func streamErrorText(err error) string {
 }
 
 func encodeSingleFrame(payload []byte) []byte {
-	frame := make([]byte, 5+len(payload))
-	binary.BigEndian.PutUint32(frame[1:5], uint32(len(payload)))
-	copy(frame[5:], payload)
-	return frame
+	var header [5]byte
+	binary.BigEndian.PutUint32(header[1:], uint32(len(payload)))
+	return slices.Concat(header[:], payload)
 }

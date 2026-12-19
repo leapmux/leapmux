@@ -126,25 +126,41 @@ func (a *Agent) publishControl(line *providerkit.ParsedLine) {
 		return
 	}
 	nativeID := params.ApprovalID
-	if nativeID == "" {
+	var approval approvalFrame
+	if nativeID != "" {
+		approval = readApprovalFrame(line.Params)
+	} else {
 		nativeID = params.UserInputID
 	}
 	a.stateMu.Lock()
-	state := a.sessions[params.SessionID]
-	if !a.currentSessionState(params.SessionID, state) || state.settledChildControls[nativeID] != nil {
+	sessionID := params.SessionID
+	state := a.sessions[sessionID]
+	if !a.currentSessionState(sessionID, state) || state.settledChildControls[nativeID] != nil {
+		a.stateMu.Unlock()
+		return
+	}
+	if params.ApprovalID != "" {
+		sessionID, state = a.approvalOwnerLocked(sessionID, state, approval)
+	}
+	progress, escalation := state.applyJudgeControlLocked(line.Method, approval)
+	if progress {
 		a.stateMu.Unlock()
 		return
 	}
 	previous := state.controls[nativeID]
-	if previous.key == key && previous.fingerprint == fingerprint {
-		a.stateMu.Unlock()
-		return
-	}
+	published := previous.key == key && previous.fingerprint == fingerprint
 	spanID := params.ItemID
 	if spanID == "" {
 		spanID = previous.spanID
 	}
 	a.stateMu.Unlock()
+	if escalation != nil {
+		// The row states the escalation before the banner asks the person.
+		a.persistJudgeVerdict(line.Raw, params.ApprovalID, sessionID, state, judgeVerdictEscalated, escalation.subject)
+	}
+	if published {
+		return
+	}
 	if spanID == "" {
 		spanID = a.queuedControlSpanID(state, nativeID)
 	}
@@ -152,12 +168,14 @@ func (a *Agent) publishControl(line *providerkit.ParsedLine) {
 	if validControlRequestMethod(line.Method, params) {
 		automaticReply = onceApprovalReply(params)
 	}
-	a.enqueueControl(&controlRecord{kind: controlPublish, state: state, sessionID: params.SessionID, turnID: params.TurnID, spanID: spanID, nativeID: nativeID, key: key,
+	a.enqueueControl(&controlRecord{kind: controlPublish, state: state, sessionID: sessionID, turnID: params.TurnID, spanID: spanID, nativeID: nativeID, key: key,
 		fingerprint: fingerprint, raw: slices.Clone(line.Raw), automaticReply: automaticReply, publicationReady: make(chan struct{})})
 }
 
-func (a *Agent) settleControl(line *providerkit.ParsedLine, state *sessionState) {
-	params, nativeID, ok := validSettlement(line)
+// settleControl settles the control of a resolved approval or of a settled question.
+// sessionID and state identify the session that shows the control.
+func (a *Agent) settleControl(line *providerkit.ParsedLine, sessionID string, state *sessionState) {
+	_, nativeID, ok := validSettlement(line)
 	if !ok {
 		return
 	}
@@ -173,7 +191,7 @@ func (a *Agent) settleControl(line *providerkit.ParsedLine, state *sessionState)
 		pending.key = queued
 	}
 	if pending.key != "" || settlement != nil {
-		a.enqueueControl(&controlRecord{kind: controlSettlement, state: state, sessionID: params.SessionID, nativeID: nativeID, key: pending.key, raw: slices.Clone(line.Raw), settlement: settlement, cancelDone: settlement != nil, writeReceipt: agent.NewTranscriptWriteReceipt()})
+		a.enqueueControl(&controlRecord{kind: controlSettlement, state: state, sessionID: sessionID, nativeID: nativeID, key: pending.key, raw: slices.Clone(line.Raw), settlement: settlement, cancelDone: settlement != nil, writeReceipt: agent.NewTranscriptWriteReceipt()})
 	}
 }
 
@@ -287,7 +305,9 @@ func (a *Agent) applyControlRecord(record *controlRecord) bool {
 			}
 		}
 		if _, err := record.state.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: record.raw, AgentSessionID: record.sessionID, WriteReceipt: record.writeReceipt, IdempotencyKey: record.settlementKey()}); err != nil {
-			slog.Warn("persist a Muse control settlement", "error", err)
+			if agent.OutputFailed(err) {
+				slog.Warn("persist a Muse control settlement", "error", err)
+			}
 			if !agent.OutputRetained(err) {
 				return false
 			}

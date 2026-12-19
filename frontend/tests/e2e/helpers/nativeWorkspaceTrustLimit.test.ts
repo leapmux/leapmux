@@ -113,14 +113,14 @@ afterEach(() => {
   rmSync(run.tmpDir, { recursive: true, force: true })
 })
 
-/** How a Cursor agent opens in these tests: in a fresh directory of the run. */
-const CURSOR: ProviderAgent = { provider: AgentProvider.CURSOR, prefix: 'cursor-e2e' }
+/** How a Devin agent opens in these tests: in a fresh directory of the run. */
+const DEVIN: ProviderAgent = { provider: AgentProvider.DEVIN, prefix: 'devin-e2e' }
 
 /** A context whose browser and model script no helper of this file may touch. */
 function detachedContext(overrides: Partial<ManagedNativeScenarioContext> = {}): ManagedNativeScenarioContext {
   return {
-    provider: AgentProvider.CURSOR,
-    providerAgent: CURSOR,
+    provider: AgentProvider.DEVIN,
+    providerAgent: DEVIN,
     workspaceId: 'detached',
     leapmuxServer: { hubUrl: 'http://unused.invalid', adminToken: 'unused', workerId: 'unused' },
     page: {} as Page,
@@ -148,8 +148,8 @@ describe('exerciseNativeWorkspaceTrustLimit', () => {
     },
   ])('rejects a missing actual configuration proof before browser access: %j', async (options) => {
     const context: ManagedNativeScenarioContext = {
-      provider: AgentProvider.CURSOR,
-      providerAgent: CURSOR,
+      provider: AgentProvider.DEVIN,
+      providerAgent: DEVIN,
       workspaceId: 'config-boundary',
       leapmuxServer: { hubUrl: 'http://unused.invalid', adminToken: 'unused', workerId: 'unused' },
       get page(): Page {
@@ -169,8 +169,8 @@ describe('exerciseNativeWorkspaceTrustLimit', () => {
     { startup: 'failed', startupError: ' \n\t' },
   ])('rejects an invalid failure proof before configuration or browser access: %j', async (startup) => {
     const context: ManagedNativeScenarioContext = {
-      provider: AgentProvider.CURSOR,
-      providerAgent: CURSOR,
+      provider: AgentProvider.DEVIN,
+      providerAgent: DEVIN,
       workspaceId: 'failed-config-boundary',
       leapmuxServer: { hubUrl: 'http://unused.invalid', adminToken: 'unused', workerId: 'unused' },
       get page(): Page {
@@ -212,8 +212,8 @@ describe('exerciseNativeWorkspaceTrustLimit', () => {
   }
 
   it('prepares and opens the project of a provider with a git rule in the root of a git repository of its own', async () => {
-    const deepseek: ProviderAgent = { provider: AgentProvider.DEEPSEEK_HARNESS, prefix: 'deepseek-harness-e2e', workingDir: gitRepositoryWorkingDir }
-    const directory = await preparedProject(detachedContext({ provider: deepseek.provider, providerAgent: deepseek }))
+    const hermes: ProviderAgent = { provider: AgentProvider.HERMES, prefix: 'hermes-e2e', workingDir: gitRepositoryWorkingDir }
+    const directory = await preparedProject(detachedContext({ provider: hermes.provider, providerAgent: hermes }))
     expect(basename(dirname(directory))).toMatch(/^native-workspace-trust-/)
     // The run directory sits inside the LeapMux checkout, so a plain directory there reports the checkout as its top.
     expect(gitTopLevel(directory)).toBe(realpathSync(directory))
@@ -283,9 +283,9 @@ describe('instructionFileConfiguration', () => {
 
   it('writes the marker into the file and proves it through the instruction reader', async () => {
     const directory = scratchDirectory(directories, 'instruction-file-')
-    const configuration = instructionFileConfiguration('.goosehints')
+    const configuration = instructionFileConfiguration('.devinhints')
     await configuration.prepare({ directory, marker: 'INSTRUCTIONMARKER' })
-    expect(readFileSync(join(directory, '.goosehints'), 'utf8')).toContain('INSTRUCTIONMARKER')
+    expect(readFileSync(join(directory, '.devinhints'), 'utf8')).toContain('INSTRUCTIONMARKER')
     calls.request = instructionRequest('Keep INSTRUCTIONMARKER as a standing project instruction.')
     await configuration.prove(detachedContext(), { directory, marker: 'INSTRUCTIONMARKER', agentId: 'agent' })
     expect(calls.events).toEqual(['turn Reply once after native project configuration loads.'])

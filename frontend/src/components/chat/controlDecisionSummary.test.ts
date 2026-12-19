@@ -389,6 +389,36 @@ describe('controlDecisionSummary', () => {
       })))).toEqual(label('Approved\nReplica count: 0\nRegion: Europe\nNotify: No\ntags: ["a", "b"]'))
     })
 
+    it('reads a list of options as their labels', () => {
+      const choices: ControlPrompt = {
+        kind: 'elicitation',
+        elicitation: {
+          mode: 'form',
+          message: '',
+          schema: {
+            type: 'object',
+            properties: {
+              targets: {
+                type: 'array',
+                title: 'Targets',
+                items: {
+                  type: 'string',
+                  anyOf: [
+                    { const: '0', title: 'Web' },
+                    { const: '1', title: 'CLI' },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      }
+      expect(summary(choices, elicitation(ElicitationAction.ACCEPT, '{"targets":["1","0"]}')))
+        .toEqual(label('Approved\nTargets: CLI, Web'))
+      expect(summary(choices, elicitation(ElicitationAction.ACCEPT, '{"targets":["1","7"]}')))
+        .toEqual(label('Approved\nTargets: ["1", "7"]'))
+    })
+
     it('reads a field that the schema does not state by its key', () => {
       expect(summary(prompt, elicitation(ElicitationAction.ACCEPT, '{"extra":"value"}')))
         .toEqual(label('Approved\nextra: value'))
@@ -435,6 +465,45 @@ describe('controlDecisionSummary', () => {
     it('reads nothing for a decision that states no action', () => {
       expect(summary(confirm, dialog(DialogAction.UNSPECIFIED))).toBeNull()
     })
+
+    // The Worker stores a placeholder in place of the secret, so the row states
+    // that the user sent one, and never the stored text.
+    it('reads that a secret dialog sent a secret, and an empty one as Empty answer', () => {
+      const secret: ControlPrompt = {
+        kind: 'dialog',
+        dialog: { title: 'Sudo password', variant: 'secret' },
+      }
+      expect(summary(secret, dialog(DialogAction.SUBMIT, '[secret not stored]'))).toEqual(label('Secret sent'))
+      expect(summary(secret, dialog(DialogAction.SUBMIT))).toEqual(label('Empty answer'))
+      expect(summary(secret, dialog(DialogAction.CANCEL))).toEqual(label('Cancelled'))
+    })
+  })
+
+  it('reads that a form sent a secret field, and the other fields as they are', () => {
+    const login: ControlPrompt = {
+      kind: 'elicitation',
+      elicitation: {
+        mode: 'form',
+        message: 'Save a login',
+        schema: {
+          type: 'object',
+          properties: {
+            identifier: { type: 'string', title: 'Username or email' },
+            password: { type: 'string', title: 'Password', format: 'password' },
+            pin: { type: 'string', title: 'PIN' },
+          },
+        },
+        fieldRules: [
+          { key: 'password', secret: true },
+          { key: 'pin', secret: true },
+        ],
+      },
+    }
+    expect(summary(login, elicitation(ElicitationAction.ACCEPT, JSON.stringify({
+      identifier: 'ada@example.com',
+      password: '[secret not stored]',
+      pin: '',
+    })))).toEqual(label('Approved\nUsername or email: ada@example.com\nPassword: Secret sent\nPIN: '))
   })
 
   it('reads nothing for a decision of another kind than its prompt', () => {

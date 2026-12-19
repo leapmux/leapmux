@@ -83,7 +83,7 @@ type launchOptions struct {
 // The operator's default effort (LEAPMUX_*_DEFAULT_EFFORT) fills an absent effort here, for
 // any provider that registers one, and the agent row stores it like a chosen effort: a
 // provider that manages its effort (Claude Code, Codex, Pi, native Copilot -- see
-// Registry.ManagesEffort) launches with it, an ACP provider (Kilo) has it written to the
+// Registry.ManagesEffort) launches with it, an ACP provider (Grok Build) has it written to the
 // server's "effort" config option by applyStartupOptions, and OpenCode states it when it opens
 // or resumes the session. Only a new agent takes it (see resolveProviderDefaults).
 func resolveLaunchOptions(registry *agent.Registry, options OptionMap, provider leapmuxv1.AgentProvider, resumed bool) launchOptions {

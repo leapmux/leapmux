@@ -1,215 +1,138 @@
 package opencode
 
 import (
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
+	"encoding/base64"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp/acptest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-const familyAudioCatalog = `{"all":[{"id":"private","models":{"voice":{"id":"voice","providerID":"private","api":{"id":"gemini","npm":"@ai-sdk/google"},"capabilities":{"input":{"audio":true}}},"text":{"id":"text","providerID":"private","api":{"id":"text","npm":"@ai-sdk/google"},"capabilities":{"input":{"audio":false}}}}}]}`
+// openCodeAudioModel returns a native model whose catalog lists the given input kinds.
+func openCodeAudioModel(input ...string) *openCodeModelInfo {
+	model := &openCodeModelInfo{Name: "Voice model"}
+	model.Capabilities.Input = input
+	return model
+}
 
-func TestOpenCodeRefusesAudioBeforeNativePromptEncoding(t *testing.T) {
+func TestOpenCodePromptSendsAudioToAModelWithAudioInput(t *testing.T) {
 	t.Parallel()
-	for _, format := range []string{"wav", "flac"} {
+	for _, mime := range []string{"audio/wav", "audio/flac"} {
 		for _, content := range []string{"", "listen"} {
-			t.Run(format+"/"+content, func(t *testing.T) {
+			t.Run(mime+"/"+content, func(t *testing.T) {
 				t.Parallel()
-				attachments := []*leapmuxv1.Attachment{{Filename: "voice." + format, MimeType: "audio/" + format, Data: []byte{0, 255, 1}}}
-				model := &openCodeModelInfo{Name: "Advertised audio model"}
-				model.Capabilities.Input = []string{"audio"}
-				_, err := buildOpenCodePrompt(content, attachments, model)
-				require.ErrorContains(t, err, "does not support audio attachments")
+				data := []byte{0, 255, 1}
+				attachments := []*leapmuxv1.Attachment{{Filename: "voice." + strings.TrimPrefix(mime, "audio/"), MimeType: mime, Data: data}}
 				classified := agent.ClassifyAttachments(attachments)
 				require.Len(t, classified, 1)
-				assert.ErrorContains(t, Registration().Plugin.ValidateAttachment(classified[0]), "does not support audio attachments")
+				require.NoError(t, Registration().Plugin.ValidateAttachment(classified[0]))
+				request, err := buildOpenCodePrompt(content, attachments, openCodeAudioModel("text", "audio"))
+				require.NoError(t, err)
+				assert.Equal(t, content, request.Text, "the recording adds no text block")
+				require.Len(t, request.Files, 1)
+				assert.Equal(t, attachments[0].Filename, request.Files[0].Name)
+				assert.Equal(t, "data:"+mime+";base64,"+base64.StdEncoding.EncodeToString(data), request.Files[0].URI)
 				assert.Equal(t, []byte{0, 255, 1}, attachments[0].Data)
 			})
 		}
 	}
 }
 
-type familyAudioAgentConfig struct {
-	status     int
-	catalog    string
-	childModel string
-}
-
-func newFamilyAudioAgent(t *testing.T, config familyAudioAgentConfig) (*familyTestAgent, func() []agenttest.RecordedRequest, *atomic.Int64) {
-	t.Helper()
-	calls := &atomic.Int64{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		assert.Equal(t, http.MethodGet, r.Method)
-		assert.Equal(t, "/provider", r.URL.Path)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(config.status)
-		_, err := w.Write([]byte(config.catalog))
-		assert.NoError(t, err)
-	}))
-	t.Cleanup(server.Close)
-	childReply, err := json.Marshal(map[string]any{"models": map[string]string{"currentModelId": config.childModel}})
-	require.NoError(t, err)
-	a, requests := acptest.NewAgentForRPCWithResponder(t, func() *familyTestAgent { return &familyTestAgent{} }, func(a *familyTestAgent) *acp.Base { return &a.Base }, func(method string) agenttest.RPCReply {
-		if method == acp.MethodSessionLoad {
-			return agenttest.RPCReply{Result: childReply}
-		}
-		return agenttest.RPCReply{Result: json.RawMessage(`{"stopReason":"end_turn"}`)}
-	})
-	services := agent.NewProviderServices(&agenttest.Sink{})
-	a.SetSinkForTest(services)
-	a.configureQuestions(services)
-	a.Daemon().setBaseURL(server.URL)
-	*a.HooksForTest() = FamilyHooks(&a.FamilyBase)
-	a.SetCurrentModel("private/voice")
-	return a, requests, calls
-}
-
-func audioPromptRequests(t *testing.T, a *familyTestAgent, requests func() []agenttest.RecordedRequest) []agenttest.RecordedRequest {
-	t.Helper()
-	_, err := a.SendRequest("test/sync", nil, a.APITimeout())
-	require.NoError(t, err)
-	var prompts []agenttest.RecordedRequest
-	for _, req := range requests() {
-		if req.Method == acp.MethodSessionPrompt {
-			prompts = append(prompts, req)
-		}
-	}
-	return prompts
-}
-
-func TestFamilyAudioRequiresTheSelectedModelAndGoogleAdapter(t *testing.T) {
+func TestOpenCodePromptRefusesAudioThatTheModelCannotTake(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		catalog string
-		status  int
-		accepts bool
+	wav := []*leapmuxv1.Attachment{{Filename: "voice.wav", MimeType: "audio/wav", Data: []byte{0, 255, 1}}}
+	for _, tc := range []struct {
+		name, reason string
+		model        *openCodeModelInfo
 	}{
-		"google audio":       {familyAudioCatalog, http.StatusOK, true},
-		"no audio modality":  {strings.ReplaceAll(familyAudioCatalog, `"audio":true`, `"audio":false`), http.StatusOK, false},
-		"another adapter":    {strings.ReplaceAll(familyAudioCatalog, "@ai-sdk/google", "@ai-sdk/openai-compatible"), http.StatusOK, false},
-		"unknown model":      {strings.ReplaceAll(familyAudioCatalog, `"voice"`, `"another"`), http.StatusOK, false},
-		"unknown provider":   {strings.ReplaceAll(familyAudioCatalog, `"private"`, `"another"`), http.StatusOK, false},
-		"malformed modality": {strings.ReplaceAll(familyAudioCatalog, `"audio":true`, `"audio":"true"`), http.StatusOK, false},
-		"missing catalog":    {`{}`, http.StatusOK, false},
-		"malformed catalog":  {`invalid`, http.StatusOK, false},
-		"native failure":     {`{"error":"unavailable"}`, http.StatusServiceUnavailable, false},
+		{"no audio input", `OpenCode model "Voice model" does not accept audio attachments; choose a model that accepts audio input`, openCodeAudioModel("text", "image")},
+		{"no input listed", "does not accept audio attachments", openCodeAudioModel()},
+		{"unknown model", "the selected OpenCode model is unknown", nil},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			a, requests, calls := newFamilyAudioAgent(t, familyAudioAgentConfig{status: tc.status, catalog: tc.catalog})
-			err := agenttest.SendInput(a, "listen", []*leapmuxv1.Attachment{{Filename: "voice.wav", MimeType: "audio/wav", Data: []byte{0, 255, 1}}})
-			if tc.accepts {
-				require.NoError(t, err)
-			} else {
-				require.Error(t, err)
-				assert.False(t, a.PromptActive())
-			}
-			prompts := audioPromptRequests(t, a, requests)
-			assert.EqualValues(t, 1, calls.Load())
-			if tc.accepts {
-				require.Len(t, prompts, 1)
-				raw, marshalErr := json.Marshal(prompts[0].Params)
-				require.NoError(t, marshalErr)
-				assert.JSONEq(t, `{"sessionId":"session-1","prompt":[{"type":"text","text":"listen"},{"type":"resource","resource":{"uri":"voice.wav","mimeType":"audio/wav","blob":"AP8B"}}]}`, string(raw))
-			} else {
-				assert.Empty(t, prompts)
-			}
+			request, err := buildOpenCodePrompt("listen", wav, tc.model)
+			require.ErrorContains(t, err, tc.reason)
+			assert.Equal(t, openCodePrompt{}, request, "a refused recording must expose no partially encoded input")
+			assert.Equal(t, []byte{0, 255, 1}, wav[0].Data)
 		})
 	}
+	request, err := buildOpenCodePrompt("listen", []*leapmuxv1.Attachment{{Filename: "voice.wav", MimeType: "audio/wav"}}, openCodeAudioModel("audio"))
+	require.ErrorContains(t, err, "cannot send the OpenCode audio attachment")
+	assert.Equal(t, openCodePrompt{}, request)
 }
 
-func TestFamilyAudioChildUsesItsLoadedModelAndKeepsTheParentRunning(t *testing.T) {
+func TestOpenCodeAudioFormatPolicy(t *testing.T) {
 	t.Parallel()
-	for _, childAccepts := range []bool{false, true} {
-		t.Run(map[bool]string{false: "child refuses", true: "child accepts"}[childAccepts], func(t *testing.T) {
-			t.Parallel()
-			root, child := "private/voice", "private/text"
-			if childAccepts {
-				root, child = child, root
-			}
-			a, requests, _ := newFamilyAudioAgent(t, familyAudioAgentConfig{status: http.StatusOK, catalog: familyAudioCatalog, childModel: child})
-			a.SetCurrentModel(root)
-			a.HandleToolCallForTest(openCodeTaskRequest(t, "task", "", "Listen to the recording."))
-			a.handleDaemonEvent(taskPartEvent(t, a.CurrentSessionID(), "task", "task", "running", "child-session"))
-			testutil.RequireEventually(t, func() bool { return a.ActiveChildTurnState("task").Steerable })
-			require.True(t, a.BeginAgentTurn())
-			_, err := a.SteerChildInput("task", agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{{Filename: "voice.flac", MimeType: "audio/flac", Data: []byte{0, 255, 1}}}})
-			prompts := audioPromptRequests(t, a, requests)
-			if childAccepts {
+	validate := Registration().Plugin.ValidateAttachment
+	for _, mime := range []string{"audio/wav", "audio/mpeg", "audio/mp3", "audio/aac", "audio/ogg", "audio/flac"} {
+		require.NoError(t, validate(agent.ClassifiedAttachment{Kind: "audio", Filename: "voice", MIMEType: mime, Data: []byte{1}}), mime)
+		require.ErrorContains(t, validate(agent.ClassifiedAttachment{Kind: "audio", Filename: "voice", MIMEType: mime}), "cannot send the OpenCode audio attachment", mime)
+	}
+	// OpenCode reads WebM as video, and M4A as audio or video by its brand.
+	for _, mime := range []string{"audio/webm", "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/x-wav", "audio/x-flac", "audio/unknown"} {
+		require.ErrorContains(t, validate(agent.ClassifiedAttachment{Kind: "audio", Filename: "voice", MIMEType: mime, Data: []byte{1}}), "with media type "+mime, mime)
+		_, err := buildOpenCodePrompt("", []*leapmuxv1.Attachment{{Filename: "voice", MimeType: mime, Data: []byte{1}}}, openCodeAudioModel("audio"))
+		require.ErrorContains(t, err, "with media type "+mime, mime)
+	}
+}
+
+func TestOpenCodePromptSendsVideoToAModelWithVideoInput(t *testing.T) {
+	t.Parallel()
+	for _, mime := range []string{"video/mp4", "video/webm", "video/quicktime", "video/3gpp"} {
+		for _, content := range []string{"", "watch"} {
+			t.Run(mime+"/"+content, func(t *testing.T) {
+				t.Parallel()
+				data := []byte{0, 255, 1}
+				attachments := []*leapmuxv1.Attachment{{Filename: "clip", MimeType: mime, Data: data}}
+				classified := agent.ClassifyAttachments(attachments)
+				require.Len(t, classified, 1)
+				require.NoError(t, Registration().Plugin.ValidateAttachment(classified[0]))
+				request, err := buildOpenCodePrompt(content, attachments, openCodeAudioModel("text", "video"))
 				require.NoError(t, err)
-				require.Len(t, prompts, 1)
-				assert.Equal(t, "child-session", prompts[0].Params["sessionId"])
-			} else {
-				require.ErrorContains(t, err, "does not accept audio attachments")
-				assert.Empty(t, prompts)
-			}
-			assert.True(t, a.PromptActive())
-			assert.Equal(t, root, a.CurrentModel())
+				assert.Equal(t, content, request.Text, "the video adds no text block")
+				require.Len(t, request.Files, 1)
+				assert.Equal(t, "data:"+mime+";base64,"+base64.StdEncoding.EncodeToString(data), request.Files[0].URI)
+			})
+		}
+	}
+}
+
+func TestOpenCodePromptRefusesVideoThatTheModelCannotTake(t *testing.T) {
+	t.Parallel()
+	clip := []*leapmuxv1.Attachment{{Filename: "clip.mp4", MimeType: "video/mp4", Data: []byte{0, 255, 1}}}
+	for _, tc := range []struct {
+		name, reason string
+		model        *openCodeModelInfo
+	}{
+		{"no video input", `OpenCode model "Voice model" does not accept video attachments; choose a model that accepts video input`, openCodeAudioModel("text", "image", "audio")},
+		{"unknown model", "the selected OpenCode model is unknown", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			request, err := buildOpenCodePrompt("watch", clip, tc.model)
+			require.ErrorContains(t, err, tc.reason)
+			assert.Equal(t, openCodePrompt{}, request)
 		})
 	}
+	request, err := buildOpenCodePrompt("watch", []*leapmuxv1.Attachment{{Filename: "clip.mp4", MimeType: "video/mp4"}}, openCodeAudioModel("video"))
+	require.ErrorContains(t, err, "is empty")
+	assert.Equal(t, openCodePrompt{}, request)
 }
 
-func TestFamilyPlainPromptDoesNotQueryTheAudioCatalog(t *testing.T) {
+// OpenCode sends only the video types of Mime.audioVideo to a model. Any other binary file never reaches it.
+func TestOpenCodeVideoFormatPolicy(t *testing.T) {
 	t.Parallel()
-	a, requests, calls := newFamilyAudioAgent(t, familyAudioAgentConfig{status: http.StatusServiceUnavailable, catalog: `{}`})
-	require.NoError(t, agenttest.SendInput(a, "plain", nil))
-	require.Len(t, audioPromptRequests(t, a, requests), 1)
-	assert.Zero(t, calls.Load())
-}
-
-func TestFamilyAudioRefusalAllowsARecordingRetryAfterTheModelChanges(t *testing.T) {
-	t.Parallel()
-	a, requests, calls := newFamilyAudioAgent(t, familyAudioAgentConfig{status: http.StatusOK, catalog: familyAudioCatalog})
-	a.SetCurrentModel("private/text")
-	attachments := []*leapmuxv1.Attachment{{Filename: "voice.wav", MimeType: "audio/wav", Data: []byte{0, 255, 1}}}
-	require.ErrorContains(t, agenttest.SendInput(a, "listen", attachments), "does not accept audio attachments")
-	assert.Empty(t, audioPromptRequests(t, a, requests))
-	assert.False(t, a.PromptActive())
-	a.SetCurrentModel("private/voice")
-	require.NoError(t, agenttest.SendInput(a, "retry", attachments))
-	require.Len(t, audioPromptRequests(t, a, requests), 1)
-	assert.EqualValues(t, 2, calls.Load())
-}
-
-func TestFamilyAudioSteerRefusalKeepsTheParentTurnActive(t *testing.T) {
-	t.Parallel()
-	a, requests, _ := newFamilyAudioAgent(t, familyAudioAgentConfig{status: http.StatusOK, catalog: familyAudioCatalog})
-	a.SetCurrentModel("private/text")
-	require.True(t, a.BeginAgentTurn())
-	require.ErrorContains(t, agenttest.SteerInput(a, agent.SteerRequest{Content: "listen", Attachments: []*leapmuxv1.Attachment{{Filename: "voice.wav", MimeType: "audio/wav", Data: []byte{1}}}}), "does not accept audio attachments")
-	assert.Empty(t, audioPromptRequests(t, a, requests))
-	assert.True(t, a.PromptActive())
-}
-
-func TestFamilyAudioRejectsAnUnknownModelAndDuplicateCatalogProviders(t *testing.T) {
-	t.Parallel()
-	for _, model := range []string{"", "voice", "/voice", "private/"} {
-		require.Error(t, validateFamilyAudioModel([]byte(familyAudioCatalog), model))
+	validate := Registration().Plugin.ValidateAttachment
+	for _, mime := range []string{"video/mp4", "video/mpeg", "video/quicktime", "video/x-msvideo", "video/x-flv", "video/webm", "video/x-ms-wmv", "video/3gpp"} {
+		require.NoError(t, validate(agent.ClassifiedAttachment{Kind: "binary", Filename: "clip", MIMEType: mime, Data: []byte{1}}), mime)
 	}
-	provider := strings.TrimSuffix(strings.TrimPrefix(familyAudioCatalog, `{"all":[`), `]}`)
-	require.ErrorContains(t, validateFamilyAudioModel([]byte(`{"all":[`+provider+`,`+provider+`]}`), "private/voice"), "cannot verify")
-}
-
-func TestFamilyAudioFormatPolicy(t *testing.T) {
-	t.Parallel()
-	provider := FamilyProvider{}
-	for _, mime := range []string{"audio/wav", "audio/mpeg", "audio/mp3", "audio/aac", "audio/ogg", "audio/flac", "audio/webm"} {
-		require.NoError(t, provider.ValidateAttachment(agent.ClassifiedAttachment{Kind: "audio", MIMEType: mime, Data: []byte{1}}), mime)
-		require.Error(t, provider.ValidateAttachment(agent.ClassifiedAttachment{Kind: "audio", MIMEType: mime}), mime)
-	}
-	for _, mime := range []string{"audio/mp4", "audio/x-flac", "audio/x-wav", "audio/unknown"} {
-		require.Error(t, provider.ValidateAttachment(agent.ClassifiedAttachment{Kind: "audio", MIMEType: mime, Data: []byte{1}}), mime)
+	for _, mime := range []string{"video/x-matroska", "video/ogg", "application/octet-stream", "application/zip"} {
+		require.ErrorContains(t, validate(agent.ClassifiedAttachment{Kind: "binary", Filename: "clip", MIMEType: mime, Data: []byte{1}}), "does not support this binary attachment", mime)
+		_, err := buildOpenCodePrompt("", []*leapmuxv1.Attachment{{Filename: "clip", MimeType: mime, Data: []byte{0xff, 0xfe, 0xfd}}}, openCodeAudioModel("video"))
+		require.ErrorContains(t, err, "does not support this binary attachment", mime)
 	}
 }

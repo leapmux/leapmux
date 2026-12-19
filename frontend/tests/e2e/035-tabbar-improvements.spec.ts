@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { PROVIDER_DISPLAY_NAME } from '../../src/generated/contracts/providers'
+import { PROVIDER_DISPLAY_NAME, PROVIDER_DISPLAY_ORDER } from '../../src/generated/contracts/providers'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { WorkerSystemService } from '../../src/generated/proto/leapmux/v1/worker_system_pb'
 import { test } from './fixtures'
@@ -124,6 +124,7 @@ test.describe('TabBar Improvements', () => {
     )
     await expect.poll(readProviders, 'the dropdown menu offers at least one provider button').not.toHaveLength(0)
     const providers = await readProviders()
+    expect(providers).toEqual(PROVIDER_DISPLAY_ORDER.filter(provider => providers.includes(provider)))
     await page.keyboard.press('Escape')
 
     // The dropdown lists every provider CLI installed on the host, while the

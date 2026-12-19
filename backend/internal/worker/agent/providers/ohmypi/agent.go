@@ -130,8 +130,6 @@ type Agent struct {
 	spawns map[string]*taskSpawn
 	// shells maps a background shell job to its registry row key.
 	shells map[string]string
-	// asks holds the question bridge's state; see ask.go.
-	asks askBridge
 	// openDialogs holds each dialog that omp still waits on.
 	// Interrupt answers each unclaimed dialog that omp's abort leaves open.
 	// See control.go.
@@ -497,17 +495,10 @@ func (a *Agent) beginPrompt(payload map[string]any, id string, observe func(json
 	if id == "" {
 		id = "leapmux-" + fmt.Sprint(a.nextReqID.Add(1))
 	}
-	envelope := make(map[string]any, len(payload)+2)
-	for key, value := range payload {
-		envelope[key] = value
-	}
-	envelope["id"] = id
-	envelope["type"] = CommandPrompt
-	data, err := json.Marshal(envelope)
+	data, err := encodeCommand(id, CommandPrompt, payload)
 	if err != nil {
-		return nil, fmt.Errorf("encode omp prompt: %w", err)
+		return nil, err
 	}
-	data = append(data, '\n')
 
 	ch, release, err := a.RegisterObserved(id, observe)
 	if err != nil {
@@ -664,7 +655,6 @@ func (a *Agent) Stop() {
 	a.Mu.Lock()
 	stopped := a.StoppedLocked()
 	active := a.activityStateLocked().Active
-	a.asks.clearLocked()
 	a.Mu.Unlock()
 	if !stopped && active && a.IntentionalStopRequested() {
 		// Best effort. A failure falls through to the teardown below.
@@ -796,7 +786,7 @@ func (a *Agent) recordCompactionResult(pass *compactionPass, frame json.RawMessa
 		if err != nil {
 			slog.Warn("omp compact failed", "agent_id", a.AgentID(), "error", err)
 			providerkit.PersistCompactionEnded(root.sink, providerkit.CompactionEndFailed, err.Error())
-		} else if _, persistErr := root.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: frame}); persistErr != nil {
+		} else if _, persistErr := root.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: frame}); agent.OutputFailed(persistErr) {
 			slog.Error("omp persist compact response", "agent_id", a.AgentID(), "error", persistErr)
 		}
 	}

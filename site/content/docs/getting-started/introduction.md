@@ -7,7 +7,7 @@ weight: 1
 
 A plain terminal works for one or two coding agents. At three or four — one refactoring, one writing tests, and one chasing a build failure — shell tabs break down. Agents overwrite each other's files, you lose track of which tab owns which branch, and a reboot forces you to rebuild your layout and resume each session by hand.
 
-LeapMux solves that problem. It runs {{< agent-provider-count >}} coding-agent command-line interfaces (CLIs) — including Claude Code, Codex, OpenCode, Cursor, and Gemini CLI — alongside full pseudo-terminal (PTY) shells and a git-aware file browser. Each agent runs in its own linked git worktree and branch, sessions persist across restarts, layouts sync across your devices, and traffic between your app and your agents is end-to-end encrypted. See [Supported Agents](/docs/reference/supported-agents/) for the complete provider roster and feature matrix.
+LeapMux solves that problem. It runs {{< agent-provider-count >}} coding-agent command-line interfaces (CLIs) — including Claude Code, Codex, OpenCode, GitHub Copilot, and Grok Build — alongside full pseudo-terminal (PTY) shells and a git-aware file browser. Each agent runs in its own linked git worktree and branch, sessions persist across restarts, layouts sync across your devices, and traffic between your app and your agents is end-to-end encrypted. See [Supported Agents](/docs/reference/supported-agents/) for the complete provider roster and feature matrix.
 
 ## When to use LeapMux
 

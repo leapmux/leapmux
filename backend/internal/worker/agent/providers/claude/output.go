@@ -998,7 +998,7 @@ func (a *Agent) handlePermissionDenied(content []byte) bool {
 	// denial does: a system frame that states a tool_use_id and no
 	// parent_tool_use_id takes that tool_use_id as its parent span.
 	span := agent.SpanInfo{ParentSpanID: msg.ToolUseID}
-	if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: content}, span); err != nil {
+	if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: content}, span); agent.OutputFailed(err) {
 		slog.Warn("persist claude subagent permission denial", "agent_id", a.AgentID(), "task_id", msg.AgentID, "error", err)
 	}
 	return true

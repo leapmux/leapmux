@@ -123,7 +123,6 @@ func TestClearContext(t *testing.T) {
 		subagentKey := subagentRowKey(r.agent.sessionID, "Probe")
 		shellKey := shellRowKey(r.agent.sessionID, "bash-1")
 		r.emit(`{"type":"agent_start"}`, frameTaskStart, frameStarted, frameBackgroundBashStart, frameBackgroundBashEnd,
-			askCallMessage("call_1", singleAskArgs),
 			assistantWithUsage(`{"input":1000,"output":20,"cacheRead":0,"cacheWrite":0,"cost":{"total":0.25}}`))
 
 		_, err := r.agent.ClearContext()
@@ -141,7 +140,6 @@ func TestClearContext(t *testing.T) {
 		defer r.agent.Mu.Unlock()
 		assert.Empty(t, r.agent.subagents)
 		assert.Empty(t, r.agent.shells)
-		assert.Empty(t, r.agent.asks.calls, "a question of the replaced session claims no later dialog")
 		assert.Equal(t, usageSnapshot{}, r.agent.snapshotLocked(), "the new session's usage starts over")
 		assert.Equal(t, "new-id", r.agent.sessionID)
 	})

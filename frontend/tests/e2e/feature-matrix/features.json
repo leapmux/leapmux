@@ -92,6 +92,13 @@
       "group": "conversation"
     },
     {
+      "id": "secret-requests",
+      "label": "Secret requests",
+      "description": "LeapMux shows an agent's request for a password, a key or a code as a masked field, sends the value to the agent once, and stores only a placeholder in the transcript. A field that shows the value as plain text does not count.",
+      "showInMatrix": true,
+      "group": "conversation"
+    },
+    {
       "id": "context-usage",
       "label": "Context usage",
       "description": "Agent info shows the provider's reported context use as token counts or an occupancy ratio.",

@@ -69,7 +69,7 @@ func (a *Agent) observeOMPChildUserMessage(c *conversation, inputID string) {
 		a.reportOMPSteerTo(c.sink, input.steer)
 		return
 	}
-	if err := c.sink.BindNativeInputTurn(input.receipt, turnID); !agent.OutputRetained(err) {
+	if err := c.sink.BindNativeInputTurn(input.receipt, turnID); agent.OutputFailed(err) {
 		slog.Error("bind the Oh My Pi child input", "agent_id", a.AgentID(), "child_agent_id", c.childID, "error", err)
 	}
 }

@@ -128,7 +128,7 @@ func (c *conversation) applyRegistryObservation(observation *SubagentObservation
 			c.b.openRows.renamed(obs.RenameFrom, obs.RowKey)
 		}
 		if obs.CloseRow || obs.Status.IsFinished() {
-			c.b.openRows.closed(obs.RowKey)
+			c.b.closeOpenRow(obs.RowKey)
 		} else {
 			c.b.openRows.opened(obs.RowKey)
 		}
@@ -216,7 +216,7 @@ func (b *Base) FlushRegistryObservations() {
 	} else {
 		err = agent.FlushPendingOutput(b.sink)
 	}
-	if err != nil && !errors.Is(err, agent.ErrOutputInFlight) && !errors.Is(err, errRegistryPublicationLocked) {
+	if agent.OutputFailed(err) && !errors.Is(err, errRegistryPublicationLocked) {
 		slog.Warn("publish retained ACP registry output", "provider", b.ProviderName(), "error", err)
 	}
 }
@@ -271,6 +271,6 @@ func (c *conversation) appendFinalRegistryObservation(rowKey string, observation
 	if len(writes) == 0 {
 		return nil
 	}
-	c.appendRegistryWrites(queue, writes, func() { c.b.openRows.closed(rowKey) })
+	c.appendRegistryWrites(queue, writes, func() { c.b.closeOpenRow(rowKey) })
 	return nil
 }

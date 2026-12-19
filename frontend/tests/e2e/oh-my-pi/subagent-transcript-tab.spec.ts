@@ -10,10 +10,17 @@ import { ohMyPiChildTurn } from './childScenario'
  *
  * The Worker drives `omp --mode rpc-ui` through its JSON Lines protocol.
  *
- * Each task entry starts a separate child. Native subagent events identify its messages and progress. The yield tool ends that child. The test profile disables background tasks, so the parent waits for the child.
+ * Each task entry starts a separate child. Native subagent events identify its messages and progress. The yield tool ends that child.
+ *
+ * omp 19.6.0 runs each child of the bundled task agent as a background job: the `task` call returns at once, and the
+ * parent answers before the child ends. The child's completion notice then runs the parent's last turn. A gate holds
+ * the child's report until the parent answered the spawn, so the two parent turns arrive in a fixed order.
  */
 /** What the subagent yields, and what its row and its transcript report. */
 const REPORT = 'Apple, banana, cherry. One, two, three. Done.'
+
+/** The gate that holds the subagent's report until the parent answered the spawn. */
+const REPORT_GATE = 'omp-subagent-report'
 
 ohMyPiTest.describe('Oh My Pi subagent registry', () => {
   ohMyPiTest('follows a subagent from its spawn to its report', async ({ native }) => {
@@ -24,6 +31,7 @@ ohMyPiTest.describe('Oh My Pi subagent registry', () => {
       name: 'the subagent yields its report',
       when: ohMyPiChildTurn(),
       respond: {
+        gate: REPORT_GATE,
         toolCalls: [
           ohMyPiYieldToolCall('yield-report', REPORT),
         ],
@@ -38,6 +46,7 @@ ohMyPiTest.describe('Oh My Pi subagent registry', () => {
           }),
         ],
       },
+      { text: 'The subagent runs in the background.' },
       { text: 'The subagent listed three fruits and counted to three.' },
     )
     await sendMessage(page, modelScript.prompt('Spawn one subagent for the counting task and report what it says.'))
@@ -48,6 +57,9 @@ ohMyPiTest.describe('Oh My Pi subagent registry', () => {
     // The row's title is omp's id for the subagent, which is the task's name.
     await expect(row).toContainText('run_the_fruit_task')
     await modelScript.waitForSteps(start + 2)
+    await modelScript.waitForGate(REPORT_GATE)
+    await modelScript.releaseGate(REPORT_GATE)
+    await modelScript.waitForSteps(start + 3)
 
     await expectRowBecomesFinal(page, row)
     await expectSectionPersists(page)

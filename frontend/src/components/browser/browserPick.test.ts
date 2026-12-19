@@ -70,7 +70,7 @@ function snapshot(init: MessageInitShape<typeof AgentInputQueueSnapshotSchema>) 
 beforeEach(() => {
   __resetProviderRegistryForTest()
   registerProvider(AgentProvider.CLAUDE_CODE, pluginWithImages(true))
-  registerProvider(AgentProvider.KIRO, pluginWithImages(false))
+  registerProvider(AgentProvider.DEVIN, pluginWithImages(false))
 })
 
 afterEach(() => {
@@ -111,7 +111,7 @@ describe('pickAttachments', () => {
   })
 
   it('attaches nothing for a provider without image attachments', () => {
-    expect(pickAttachments(pick(), AgentProvider.KIRO)).toEqual([])
+    expect(pickAttachments(pick(), AgentProvider.DEVIN)).toEqual([])
   })
 
   it('attaches nothing for a provider that no plugin registered, or for no provider', () => {

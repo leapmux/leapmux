@@ -301,10 +301,15 @@ test.describe('layout convergence', () => {
         gotoWorkspace(pageB, adminToken, wsId),
       ])
 
+      // The layout can show three generic Terminal tabs before the Worker sends
+      // the titles. Shorter titles move the drag targets under the pointer.
       for (const page of [pageA, pageB]) {
-        await expect(tabById(page, alpha.id)).toBeVisible()
-        await expect(tabById(page, beta.id)).toBeVisible()
-        await expect(tabById(page, gamma.id)).toBeVisible()
+        for (const [tab, title] of [
+          [alpha, 'T1'],
+          [beta, 'T2'],
+          [gamma, 'T3'],
+        ] as const)
+          await expect(tabById(page, tab.id).getByRole('tab', { name: title, exact: true })).toBeVisible()
       }
 
       // Client A splits vertically so tabs can move between two main tiles.
@@ -395,6 +400,16 @@ test.describe('layout convergence', () => {
         await expect.poll(async () => (await readFloatingWindowState(win)).top).toBeCloseTo(movedWin.top, 1)
         await expect.poll(async () => (await readFloatingWindowState(win)).opacity).toBeCloseTo(0.85, 2)
       }
+
+      // Reload after the local edit, before waiting for the other client to receive it.
+      const titlebar = await boxOf(winB.getByTestId('floating-window-titlebar'))
+      await pageB.mouse.move(titlebar.x + titlebar.width * 0.35, titlebar.y + titlebar.height / 2)
+      await pageB.mouse.wheel(0, 120)
+      await expect.poll(async () => (await readFloatingWindowState(winB)).opacity).toBeCloseTo(0.8, 2)
+      await pageB.reload()
+      await expect(winB).toHaveAttribute('data-window-id', initialWin.id)
+      for (const win of [winA, winB])
+        await expect.poll(async () => (await readFloatingWindowState(win)).opacity).toBeCloseTo(0.8, 2)
     })
   })
 })

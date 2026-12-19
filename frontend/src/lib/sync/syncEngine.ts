@@ -98,6 +98,8 @@ export interface SyncEngineOptions<S, Cmd, R = void> {
 }
 
 export interface EnqueueOptions {
+  /** Set to false when the command may already be in the authoritative snapshot. */
+  optimistic?: boolean
   coalesceKey?: string
   idempotencyKey?: string
   requeueOnBootChange?: boolean
@@ -261,9 +263,19 @@ export function createSyncEngine<S, Cmd, R = void>(
   // lower clientSeq against persisted Hub or Worker client ack watermarks.
   const allocClientSeq = (): number => Number(nextLaneClientSeq(seqScope))
   let inFlight = false
+  /** Whether the request in flight outlives the page (keepalive). */
+  let inFlightUnload = false
   let pendingUnloadFlush = false
   let coalesceTimer: ReturnType<typeof setTimeout> | null = null
   let lastBootId: string | null = null
+  /**
+   * The highest command that the authoritative state holds.
+   *
+   * It can trail `ackedSeqSignal`: a reply acknowledges a command as soon as the authority ran it, and the state that
+   * shows the command arrives with a later push. A committed command stays applied on top of the state until then.
+   * Otherwise the change disappears for the time between the two, and comes back.
+   */
+  let includedSeq = 0
   let epoch = 0
   let flushWaiters: FlushWaiter[] = []
 
@@ -364,13 +376,15 @@ export function createSyncEngine<S, Cmd, R = void>(
     if (inFlight) {
       if (unload) {
         pendingUnloadFlush = true
-        // During pagehide, an existing non-keepalive fetch may be aborted by the
-        // browser before it finishes; fire a best-effort keepalive send for queued
-        // entries using their idempotent keys so final edits are not lost.
-        const queuedNow = pendingEntries().filter(e => e.status === 'queued')
-        if (queuedNow.length > 0) {
+        // The browser cancels an ordinary request when the page goes away, so the commands in
+        // flight can be lost with it. Send them again with keepalive, before the queued ones, which
+        // can depend on them. A command that already reached the Hub runs once: both requests carry
+        // the same idempotency key.
+        const unsent = pendingEntries().filter(e =>
+          e.status === 'queued' || (e.status === 'in_flight' && !inFlightUnload))
+        if (unsent.length > 0) {
           const cid = getClientId()
-          const unloadEnvelopes: SyncCommandEnvelope<Cmd>[] = queuedNow.map(entry => ({
+          const unloadEnvelopes: SyncCommandEnvelope<Cmd>[] = unsent.map(entry => ({
             clientId: cid,
             clientSeq: entry.clientSeq,
             idempotencyKey: entry.idempotencyKey,
@@ -387,6 +401,7 @@ export function createSyncEngine<S, Cmd, R = void>(
 
     clearCoalesceTimer()
     inFlight = true
+    inFlightUnload = unload
     const dispatchEpoch = epoch
 
     try {
@@ -423,6 +438,10 @@ export function createSyncEngine<S, Cmd, R = void>(
       }
 
       const priorAcked = ackedSeqSignal()
+      // `applyCommittedValue` writes a committed value into the state itself, so that state needs no push.
+      const includedAfter = (acked: number) => (options.applyCommittedValue
+        ? acked
+        : includedSeq)
       let returnedAcked = priorAcked
       for (const outcome of outcomes) {
         if (typeof outcome.ackedClientSeq === 'number' && Number.isFinite(outcome.ackedClientSeq) && outcome.ackedClientSeq > returnedAcked) {
@@ -458,8 +477,8 @@ export function createSyncEngine<S, Cmd, R = void>(
               // Preserve the previous authoritative baseline if the callback throws.
             }
           }
-          // Non-optimistic commands or already-acknowledged commands can drop immediately.
-          if (!entry.optimistic || entry.clientSeq <= returnedAcked) {
+          // A command that shows nothing, or that the state holds already, can drop immediately.
+          if (!entry.optimistic || entry.clientSeq <= includedAfter(returnedAcked)) {
             toRemove.add(entry.clientSeq)
           }
           else {
@@ -505,12 +524,13 @@ export function createSyncEngine<S, Cmd, R = void>(
           setAckedSeqSignal(returnedAcked)
           floorLaneClientSeq(seqScope, returnedAcked)
         }
+        includedSeq = Math.max(includedSeq, includedAfter(returnedAcked))
         setPendingEntries((prev) => {
           const next: PendingEntry<Cmd, R>[] = []
           for (const e of prev) {
             if (toRemove.has(e.clientSeq))
               continue
-            if (e.status === 'committed_awaiting_ack' && e.clientSeq <= returnedAcked)
+            if (e.status === 'committed_awaiting_ack' && e.clientSeq <= includedAfter(returnedAcked))
               continue
             if (committedSeqs.has(e.clientSeq)) {
               next.push({ ...e, status: 'committed_awaiting_ack' })
@@ -588,6 +608,7 @@ export function createSyncEngine<S, Cmd, R = void>(
               minClientSeq: Math.min(existing.minClientSeq, seq),
               idempotencyKey,
               cmd: mergedCmd,
+              optimistic: opts?.optimistic ?? true,
               requeueOnBootChange,
             })
             return withoutExisting
@@ -602,7 +623,7 @@ export function createSyncEngine<S, Cmd, R = void>(
           idempotencyKey,
           cmd,
           coalesceKey,
-          optimistic: true,
+          optimistic: opts?.optimistic ?? true,
           requeueOnBootChange,
           status: 'queued',
         },
@@ -704,6 +725,7 @@ export function createSyncEngine<S, Cmd, R = void>(
         // unsettled idempotent commands (never already-committed entries) with
         // fresh monotonic clientSeqs, and settle dropped non-requeued entries.
         setAckedSeqSignal(ackedClientSeq)
+        includedSeq = ackedClientSeq
         floorLaneClientSeq(seqScope, ackedClientSeq)
         setPendingEntries((prev) => {
           const next: PendingEntry<Cmd, R>[] = []
@@ -749,7 +771,8 @@ export function createSyncEngine<S, Cmd, R = void>(
         const nextAcked = Math.max(ackedSeqSignal(), ackedClientSeq)
         setAckedSeqSignal(nextAcked)
         floorLaneClientSeq(seqScope, nextAcked)
-        setPendingEntries(prev => prev.filter(e => e.clientSeq > nextAcked))
+        includedSeq = Math.max(includedSeq, ackedClientSeq)
+        setPendingEntries(prev => prev.filter(e => e.clientSeq > includedSeq))
       }
     })
 
@@ -848,6 +871,7 @@ export function createSyncEngine<S, Cmd, R = void>(
       setAuthoritativeConfirmed(() => emptyState)
       setPendingEntries([])
       setAckedSeqSignal(0)
+      includedSeq = 0
     })
 
     for (const entry of oldEntries) {

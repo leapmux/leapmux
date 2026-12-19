@@ -67,13 +67,12 @@ codexTest.describe('Codex images in tool results', () => {
       await expectMcpToolImage(page, fileName, callId)
       const occurrence = visibleOnly(page.locator('[data-artifact-title="Generated image"]'))
       await expect(occurrence).toHaveCount(1)
-      const revisionId = await occurrence.getAttribute('data-artifact-revision')
-      if (!revisionId)
-        throw new Error('The embedded image has no saved revision ID.')
-      await occurrence.getByRole('button', { name: 'Open in tab', exact: true }).click()
+      // The image becomes an artifact when the user asks for it, and its tab then opens.
+      await occurrence.getByRole('button', { name: 'Turn into artifact' }).click()
       const reader = visibleOnly(page.getByRole('region', { name: 'Generated image' }))
       await expect(reader.getByRole('img')).toBeVisible()
-      await expect(reader).toHaveAttribute('data-artifact-revision', revisionId)
+      await expect(reader).toHaveAttribute('data-artifact-revision', /\S/)
+      const revisionId = (await reader.getAttribute('data-artifact-revision'))!
 
       await unlink(path)
       await page.reload()

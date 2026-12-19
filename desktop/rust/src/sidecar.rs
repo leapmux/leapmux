@@ -31,8 +31,8 @@ use crate::sidecar_ipc::{
 #[cfg(unix)]
 use crate::sidecar_ipc::{finalize_sidecar_streams, SidecarReader, SidecarWriter};
 use crate::{
-    SidecarMetadata, DEV_SIDECAR_CONNECT_TIMEOUT, ENV_AGENT_HELPER, ENV_BINARY_HASH,
-    ENV_DEV_ENDPOINT, ENV_DEV_FRONTEND, ENV_SSH_ASKPASS_HELPER, SIDECAR_PROTOCOL_VERSION,
+    SidecarMetadata, DEV_SIDECAR_CONNECT_TIMEOUT, ENV_BINARY_HASH, ENV_DEV_ENDPOINT,
+    ENV_DEV_FRONTEND, ENV_SSH_ASKPASS_HELPER, SIDECAR_PROTOCOL_VERSION,
 };
 // `sidecar_info_frame` / `check_response` / `sidecar_info_from_response`
 // back the unix `fetch_sidecar_info` handshake; the Windows twin lives in
@@ -163,12 +163,7 @@ where
 #[cfg(any(unix, windows))]
 fn dev_sidecar_command(sidecar_path: &Path, endpoint: &str, binary_hash: &str) -> Command {
     let mut command = Command::new(sidecar_path);
-    // The sidecar starts with no argument, which is exactly how an agent's CLI
-    // starts the worker's executable as a provider helper. An inherited
-    // LEAPMUX_AGENT_HELPER -- a shell of an Amp agent that launched this app --
-    // or LEAPMUX_SSH_ASKPASS_HELPER would turn the sidecar into that helper, so
-    // it never reaches the sidecar.
-    command.env_remove(ENV_AGENT_HELPER);
+    // An inherited SSH askpass marker would start the sidecar as a helper.
     command.env_remove(ENV_SSH_ASKPASS_HELPER);
     // Same URL as tauri.conf.json build.devUrl and contracts.devFrontendUrl
     // (crate::DEV_FRONTEND_URL). Without it, TCP extra listen addresses serve
@@ -190,9 +185,6 @@ fn stdio_sidecar_command(sidecar_path: &Path) -> Command {
     // the parent environment — that would enable DevProxy onto a URL that is
     // not running. Debug spawn sets the env explicitly in dev_sidecar_command.
     command.env_remove(ENV_DEV_FRONTEND);
-    // See dev_sidecar_command: an inherited helper variable would turn the
-    // sidecar into a provider or SSH askpass helper.
-    command.env_remove(ENV_AGENT_HELPER);
     command.env_remove(ENV_SSH_ASKPASS_HELPER);
     command
         .stdin(Stdio::piped())
@@ -390,21 +382,6 @@ mod tests {
         command
             .get_envs()
             .any(|(name, value)| name == OsStr::new(key) && value.is_none())
-    }
-
-    // The sidecar starts with no argument, which is how an agent's CLI starts
-    // the worker's executable as a provider helper. Each spawn must remove an
-    // inherited LEAPMUX_AGENT_HELPER, or a shell of an Amp agent that launches
-    // the app runs the sidecar as that agent's helper.
-    #[test]
-    fn every_sidecar_spawn_removes_the_agent_helper_variable() {
-        let path = Path::new("leapmux-desktop-sidecar");
-        assert!(removes_env(&stdio_sidecar_command(path), ENV_AGENT_HELPER));
-        #[cfg(any(unix, windows))]
-        assert!(removes_env(
-            &dev_sidecar_command(path, "endpoint", "hash"),
-            ENV_AGENT_HELPER
-        ));
     }
 
     #[test]

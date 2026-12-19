@@ -73,6 +73,15 @@ describe('ohMyPiHeldChild', () => {
     ])
   })
 
+  // The `task` call returns at once, so the parent answers while the child runs, and the child's completion notice
+  // runs the parent's last turn.
+  it('answers the two parent turns around a background child', () => {
+    expect(ohMyPiHeldChild().rootTurnsAfterSpawn).toEqual([
+      { text: 'The parent waits for the background child.' },
+      { text: 'The actual native child completed.' },
+    ])
+  })
+
   // `openHeldChildTab` takes the case as its own, so two cells must not share one object.
   it('returns a new case for each call', () => {
     expect(ohMyPiHeldChild()).not.toBe(ohMyPiHeldChild())

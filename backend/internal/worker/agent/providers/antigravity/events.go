@@ -37,7 +37,9 @@ const (
 )
 
 type agentStateEnvelope struct {
-	Update json.RawMessage `json:"update"`
+	// Decode directly so a large initial frame needs no second copy of
+	// the entire update. A missing or null update is invalid.
+	Update *agentStateUpdate `json:"update"`
 }
 
 type agentStateUpdate struct {

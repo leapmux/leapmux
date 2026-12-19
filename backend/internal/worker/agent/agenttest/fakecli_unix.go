@@ -18,9 +18,9 @@ import (
 // InstallFakeCLI. Every provider's fake shares the same launcher shape; the
 // spec captures only what differs.
 type FakeCLI struct {
-	Binary    string // CLI name placed on PATH, e.g. "goose"
+	Binary    string // CLI name placed on PATH, e.g. "grok"
 	HelperRun string // TestHelperProcess* the launcher re-execs via -test.run
-	WantEnv   string // env var that confirms the re-exec, e.g. "GO_WANT_HELPER_PROCESS_GOOSE"
+	WantEnv   string // env var that confirms the re-exec, e.g. "GO_WANT_HELPER_PROCESS_GROK"
 	// Env entries ("KEY=value") exported inline on the exec line so the helper
 	// process can read them (e.g. a per-test scenario).
 	Env []string

@@ -2059,6 +2059,16 @@ describe('tabView', () => {
         // Child Tier-3 COMPLETED stays suppressed for dot badges.
         expect(view.getAgentTab('child-att')?.hasNotification).toBe(false)
 
+        // A child that asks the reader for an answer shows its dot.
+        metadata.applyTabAttentionState('wkr-1', create(TabAttentionStateSchema, {
+          tab: { tabType: TabType.AGENT, tabId: 'child-att' },
+          attentionSeq: 3n,
+          ackSeq: 2n,
+          kind: TabAttentionKind.INPUT,
+          occurredAtMs: 6000n,
+        }))
+        expect(view.getAgentTab('child-att')?.hasNotification).toBe(true)
+
         // Optimistic pendingAckSeq hides notification at 0 ms before ackSeq catches up.
         setPendingAck(3)
         expect(view.getAgentTab('root-att')?.hasNotification).toBe(false)

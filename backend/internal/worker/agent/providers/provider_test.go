@@ -52,20 +52,12 @@ func TestProviderFor_TurnEndToolUses(t *testing.T) {
 		{"pi present", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, `{"num_tool_uses":0}`, true, 0},
 		{"pi absent", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, `{}`, false, 0},
 		{"pi malformed", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, `{`, false, 0},
-		{"codewhale present", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE, `{"event":"turn.completed","num_tool_uses":4}`, true, 4},
-		{"codewhale absent", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE, `{"event":"turn.completed"}`, false, 0},
-		{"codewhale malformed", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE, `{`, false, 0},
 		{"oh my pi present", leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI, `{"type":"agent_end","num_tool_uses":4}`, true, 4},
 		{"oh my pi absent", leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI, `{"type":"agent_end"}`, false, 0},
 		{"oh my pi malformed", leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI, `{`, false, 0},
-		{"acp present", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{"num_tool_uses":1}`, true, 1},
-		{"acp absent", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{"type":"result"}`, false, 0},
-		{"acp malformed", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{`, false, 0},
-		// MiMo's turn end is its idle status, and the worker's own count rides in the
-		// row's metadata, which the merged content states at the top level.
-		{"mimo present", leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE, `{"type":"session.status","num_tool_uses":4}`, true, 4},
-		{"mimo absent", leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE, `{"type":"session.status"}`, false, 0},
-		{"mimo malformed", leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE, `{`, false, 0},
+		{"opencode present", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{"num_tool_uses":1}`, true, 1},
+		{"opencode absent", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{"type":"result"}`, false, 0},
+		{"opencode malformed", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{`, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			count, ok := registry.Plugin(tc.provider).TurnEndToolUses([]byte(tc.content))
@@ -100,16 +92,7 @@ func TestProviderFor_ChildMessagesDoNotInventToolCounts(t *testing.T) {
 		{"pi result-shaped", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, `{"type":"result"}`, false},
 		{"oh my pi agent_end", leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI, `{"type":"agent_end","messages":[]}`, false},
 		{"opencode result-shaped", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{"type":"result"}`, false},
-		{"goose result-shaped", leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE, `{"type":"result"}`, false},
-		{"codewhale child message", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE, `{"kind":"message","index":3,"block":0,"message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`, false},
 		{"grok turn completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD, `{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"update":{"sessionUpdate":"turn_completed"}}}`, false},
-		{"qwen end turn", leapmuxv1.AgentProvider_AGENT_PROVIDER_QWEN_CODE, `{"jsonrpc":"2.0","method":"_qwencode/end_turn","params":{"reason":"end_turn"}}`, false},
-		{"kiro turn end", leapmuxv1.AgentProvider_AGENT_PROVIDER_KIRO, `{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"turn_end","stopReason":"end_turn"}}}`, false},
-		{"mimo result-shaped", leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE, `{"type":"result"}`, false},
-		{"mimo idle", leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE, `{"type":"session.status","properties":{"status":{"type":"idle"}}}`, false},
-		{"amp result", leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP, `{"type":"result","subtype":"success","is_error":false}`, false},
-		{"cline assistant finished", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE, `{"version":"v1","event":"assistant.finished","payload":{"text":"done"}}`, false},
-		{"cline run completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE, `{"version":"v1","event":"run.completed","payload":{"reason":"completed"}}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			count, ok := registry.Plugin(tc.provider).TurnEndToolUses([]byte(tc.content))
@@ -157,8 +140,6 @@ func TestProviderFor_IsInterruptIsolatedPerProvider(t *testing.T) {
 		{"codex", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, `{"jsonrpc":"2.0","method":"turn/interrupt"}`},
 		{"pi", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, `{"type":"abort"}`},
 		{"zcode", leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE, `{"method":"session/stop"}`},
-		{"codewhale", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE, `{"frame":"interrupt"}`},
-		{"kimi", leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE, `{"action":"abort"}`},
 		// omp kept Pi's abort command when it forked, so the two own the SAME frame.
 		{"oh my pi", leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI, `{"type":"abort"}`},
 	}
@@ -179,33 +160,12 @@ func TestProviderFor_IsInterruptIsolatedPerProvider(t *testing.T) {
 			"%s plugin must reject malformed input", c.name)
 	}
 
-	// MiMo interrupts over HTTP, Amp with a signal and Cline with a hub command.
-	// None writes a frame, so none recognizes one.
-	for _, provider := range []leapmuxv1.AgentProvider{
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE,
-	} {
-		plugin := registry.Plugin(provider)
-		for _, c := range cases {
-			assert.False(t, plugin.IsInterrupt(c.ownFrame), "%v plugin must reject %s's interrupt frame", provider, c.name)
-		}
-	}
 }
 
 // acpProvidersForTest is the registry-boundary coverage for the shared ACP protocol.
 func acpProvidersForTest() []leapmuxv1.AgentProvider {
 	return []leapmuxv1.AgentProvider{
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_REASONIX,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_QWEN_CODE,
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_KIRO,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_FAST_AGENT,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_JUNIE,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 	}
 }

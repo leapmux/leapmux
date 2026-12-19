@@ -35,11 +35,22 @@ export function projectBesideProbe(prefix: string, content: string): { workingDi
   return { workingDir, file }
 }
 
-/** Run a scenario with Build configured to ask before external-directory access. */
+/**
+ * A policy statement that makes every external-directory request need a person. OpenCode marks such a request
+ * `required`, and its own `--auto` leaves it unanswered (`toolPolicy` in packages/core/src/managed-policy.ts and
+ * `evaluateInput` in packages/core/src/permission.ts of OpenCode 2.5.1).
+ */
+export const OUTSIDE_ACCESS_NEEDS_A_PERSON = { action: 'experimental.tool.auto', resource: 'external_directory:*', effect: 'deny' } as const
+
+/**
+ * Run a scenario with Build configured to ask before external-directory access. `policies` adds policy statements to
+ * the same private configuration.
+ */
 export async function withOutsideProjectAgent(
   fixtures: NativeContextFixtures,
   workingDir: ProviderWorkingDir,
   use: (context: ManagedNativeScenarioContext) => Promise<void>,
+  options: { policies?: readonly object[] } = {},
 ): Promise<void> {
   const configRoot = fixtures.leapmuxServer.agentEnv?.XDG_CONFIG_HOME
   if (!configRoot)
@@ -55,6 +66,9 @@ export async function withOutsideProjectAgent(
           ],
         },
       },
+      ...(options.policies
+        ? { policies: options.policies }
+        : {}),
     }),
     runDir: getGlobalState().tmpDir,
   }, async () => {

@@ -92,14 +92,14 @@ qoderTest.describe('Qoder CLI settings', () => {
     })
 
     await expectNoControlBanner(page)
+    // Qoder 1.1.111 joins the text parts of a tool result into one string for an OpenAI chat-completions provider,
+    // unless a part carries `cache_control`.
     expect(followUp?.body).toMatchObject({
       messages: expect.arrayContaining([
         expect.objectContaining({
           role: 'tool',
           tool_call_id: 'read-only',
-          content: [
-            { type: 'text', text: workingDir },
-          ],
+          content: workingDir,
         }),
       ]),
     })

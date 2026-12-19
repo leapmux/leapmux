@@ -325,7 +325,7 @@ var sendDeliveryCases = []struct {
 }{
 	{
 		flag: "--steer", method: leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure,
-		idleRefusal: "active turn ended before steering", turnRefusal: "agent provider does not support steering",
+		idleRefusal: "active turn ended before steering", turnRefusal: "the agent cannot take this steer",
 	},
 	{
 		flag: "--preempt", method: leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure,

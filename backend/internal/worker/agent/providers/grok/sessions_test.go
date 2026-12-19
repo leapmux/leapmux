@@ -1,246 +1,126 @@
 package grok
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/grok/groktest"
 )
 
-// writeGrokSession writes one session directory with its summary.
-func writeGrokSession(t *testing.T, group, id string, summary map[string]any) string {
-	t.Helper()
-	data, err := json.Marshal(summary)
-	require.NoError(t, err)
-	path := filepath.Join(group, id, grokSummaryFile)
-	agenttest.WriteFixtureFile(t, path, string(data))
-	return path
+const grokSessionPeerPattern = "^TestGrokSessionStorePeer$"
+
+// TestGrokSessionStorePeer is the controlled Grok of the listing tests.
+func TestGrokSessionStorePeer(*testing.T) {
+	groktest.RunSessionStorePeer()
 }
 
-// grokSummaryFixture is a top-level session summary that the picker lists.
-func grokSummaryFixture(id, cwd, title string, lastActive time.Time) map[string]any {
-	return map[string]any{
-		"info":            map[string]any{"id": id, "cwd": cwd},
-		"num_messages":    4,
-		"generated_title": title,
-		"created_at":      lastActive.Add(-time.Hour).Format(time.RFC3339Nano),
-		"updated_at":      lastActive.Add(-time.Minute).Format(time.RFC3339Nano),
-		"last_active_at":  lastActive.Format(time.RFC3339Nano),
+// listGrokSessions lists the sessions of a project directory, whose Grok
+// reports sessions on session/list. It requires that the listing started the
+// controlled Grok.
+func listGrokSessions(t *testing.T, sessions []map[string]any, limit int) (string, []agent.StoredSession) {
+	t.Helper()
+	home := t.TempDir()
+	dir := filepath.Join(home, "workspace", "project")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	for _, session := range sessions {
+		if session["cwd"] == "$dir" {
+			session["cwd"] = dir
+		}
 	}
-}
-
-func listGrokSessions(t *testing.T, home, dir string, env map[string]string) []agent.StoredSession {
-	t.Helper()
+	listed, err := json.Marshal(sessions)
+	require.NoError(t, err)
+	fixture := groktest.NewSessionRuntimeFixture(t, home, dir, grokSessionPeerPattern)
 	got, err := grokStoredSessions(context.Background(), agent.StoredSessionQuery{
-		WorkingDir: dir, HomeDir: home, Getenv: agenttest.FixtureEnv(env),
-	})
+		WorkingDir:     dir,
+		HomeDir:        home,
+		EnvEntries:     append(fixture.EnvEntries, groktest.SessionsEnv+"="+string(listed)),
+		RuntimeLocator: &fixture.Locator,
+		Limit:          limit,
+	}, nil)
 	require.NoError(t, err)
-	return got
+	fixture.AssertInvoked(t)
+	return dir, got
 }
 
-func TestGrokReadsItsSessionStore(t *testing.T) {
+// The picker lists what Grok's session/list reports for the directory, newest
+// first, with the title and the update time of each session.
+func TestGrokListsTheSessionsOfItsSessionList(t *testing.T) {
 	t.Parallel()
-	agenttest.RequireReadsSessionStore(t, Registration().Plugin, func(t *testing.T, home, dir string) string {
-		group := filepath.Join(home, ".grok", "sessions", grokEncodeCwd(dir))
-		writeGrokSession(t, group, "01a0cf79-ace2", grokSummaryFixture("01a0cf79-ace2", dir, "Fix the build", time.Now()))
-		return "01a0cf79-ace2"
-	})
-}
-
-func TestGrokEncodeCwdMatchesTheURLEncodingCrate(t *testing.T) {
-	t.Parallel()
-	for input, want := range map[string]string{
-		"/Users/a/b":            "%2FUsers%2Fa%2Fb",
-		"/Users/a b/c":          "%2FUsers%2Fa%20b%2Fc",
-		"/w/x-y_z.q~r":          "%2Fw%2Fx-y_z.q~r",
-		"/w/%41":                "%2Fw%2F%2541",
-		"/w/한":                  "%2Fw%2F%ED%95%9C",
-		`C:\Users\a`:            "C%3A%5CUsers%5Ca",
-		"/w/plus+and&equals=?#": "%2Fw%2Fplus%2Band%26equals%3D%3F%23",
-	} {
-		assert.Equal(t, want, grokEncodeCwd(input), input)
-	}
-}
-
-func TestGrokListsSessionsNewestFirstWithTheirTitles(t *testing.T) {
-	t.Parallel()
-	home := t.TempDir()
-	dir := filepath.Join(home, "project")
-	group := filepath.Join(home, ".grok", "sessions", grokEncodeCwd(dir))
-	now := time.Now().UTC().Truncate(time.Second)
-	writeGrokSession(t, group, "older", grokSummaryFixture("older", dir, "Older", now.Add(-2*time.Hour)))
-	writeGrokSession(t, group, "newer", grokSummaryFixture("newer", dir, "Newer", now))
-	summaryOnly := grokSummaryFixture("summary", dir, "", now.Add(-time.Hour))
-	summaryOnly["session_summary"] = "From the summary"
-	writeGrokSession(t, group, "summary", summaryOnly)
-
-	got := listGrokSessions(t, home, dir, nil)
-
-	require.Equal(t, []string{"newer", "summary", "older"}, agenttest.Handles(got))
-	assert.Equal(t, "Newer", got[0].Title)
-	assert.Equal(t, "From the summary", got[1].Title, "the session summary stands in for a missing title")
-	assert.True(t, got[0].UpdatedAt.Equal(now), "the last activity orders the list")
-}
-
-func TestGrokSessionTimeFallsBackToTheUpdateAndTheFile(t *testing.T) {
-	t.Parallel()
-	home := t.TempDir()
-	dir := filepath.Join(home, "project")
-	group := filepath.Join(home, ".grok", "sessions", grokEncodeCwd(dir))
-	updated := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-	byUpdate := grokSummaryFixture("by-update", dir, "t", updated)
-	delete(byUpdate, "last_active_at")
-	byUpdate["updated_at"] = updated.Format(time.RFC3339Nano)
-	writeGrokSession(t, group, "by-update", byUpdate)
-	byFile := grokSummaryFixture("by-file", dir, "t", updated)
-	delete(byFile, "last_active_at")
-	delete(byFile, "updated_at")
-	path := writeGrokSession(t, group, "by-file", byFile)
-	fileTime := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
-	agenttest.TouchFixture(t, path, fileTime)
-
-	got := listGrokSessions(t, home, dir, nil)
+	_, got := listGrokSessions(t, []map[string]any{
+		{"sessionId": "older", "cwd": "$dir", "title": "Fix the build", "updatedAt": "2026-12-17T08:06:05.682+00:00"},
+		{"sessionId": "newer", "cwd": "$dir", "title": "  Ship the release  ", "updatedAt": "2026-12-18T01:00:00+00:00"},
+	}, 0)
 
 	require.Len(t, got, 2)
-	times := map[string]time.Time{}
-	for _, session := range got {
-		times[session.Handle] = session.UpdatedAt
-	}
-	assert.True(t, times["by-update"].Equal(updated))
-	assert.True(t, times["by-file"].Equal(fileTime), "a summary with no time takes its file's")
+	assert.Equal(t, "newer", got[0].Handle)
+	assert.Equal(t, "Ship the release", got[0].Title)
+	assert.Equal(t, time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC), got[0].UpdatedAt.UTC())
+	assert.Equal(t, "older", got[1].Handle)
+	assert.Equal(t, "Fix the build", got[1].Title)
 }
 
-func TestGrokHidesSessionsThatItsOwnPickerHides(t *testing.T) {
+// Grok's list holds only a session with a title, and a subagent's session
+// never has one. The picker drops an untitled entry too, so a subagent's
+// session never reaches it. A session of another directory, or with no id,
+// does not either: Grok resumes a session only under the cwd that it stored.
+func TestGrokLeavesOutSubagentAndForeignSessions(t *testing.T) {
 	t.Parallel()
-	home := t.TempDir()
-	dir := filepath.Join(home, "project")
-	group := filepath.Join(home, ".grok", "sessions", grokEncodeCwd(dir))
-	now := time.Now()
-	with := func(id string, change func(map[string]any)) {
-		summary := grokSummaryFixture(id, dir, "Title "+id, now)
-		change(summary)
-		writeGrokSession(t, group, id, summary)
-	}
-	with("visible", func(map[string]any) {})
-	with("subagent", func(s map[string]any) { s["session_kind"] = "subagent" })
-	with("subagent-fork", func(s map[string]any) { s["session_kind"] = "subagent_fork" })
-	with("headless", func(s map[string]any) { s["session_kind"] = "headless" })
-	with("hidden", func(s map[string]any) { s["hidden"] = true })
-	with("unhidden-subagent", func(s map[string]any) { s["session_kind"] = "subagent"; s["hidden"] = false })
-	with("husk", func(s map[string]any) { s["num_messages"] = 0; delete(s, "generated_title") })
-	with("empty-fork", func(s map[string]any) {
-		s["num_messages"] = 0
-		delete(s, "generated_title")
-		s["session_kind"] = "fork"
+	_, got := listGrokSessions(t, []map[string]any{
+		{"sessionId": "kept", "cwd": "$dir", "title": "Kept"},
+		{"sessionId": "child", "cwd": "$dir"},
+		{"sessionId": "blank", "cwd": "$dir", "title": "   "},
+		{"sessionId": "elsewhere", "cwd": "/other/project", "title": "Elsewhere"},
+		{"sessionId": "", "cwd": "$dir", "title": "No id"},
+	}, 0)
+
+	require.Len(t, got, 1)
+	assert.Equal(t, "kept", got[0].Handle)
+}
+
+func TestGrokCapsTheSessionList(t *testing.T) {
+	t.Parallel()
+	_, got := listGrokSessions(t, []map[string]any{
+		{"sessionId": "a", "cwd": "$dir", "title": "A", "updatedAt": "2026-12-18T01:00:00Z"},
+		{"sessionId": "b", "cwd": "$dir", "title": "B", "updatedAt": "2026-12-18T02:00:00Z"},
+		{"sessionId": "c", "cwd": "$dir", "title": "C", "updatedAt": "2026-12-18T03:00:00Z"},
+	}, 2)
+
+	require.Len(t, got, 2)
+	assert.Equal(t, "c", got[0].Handle)
+	assert.Equal(t, "b", got[1].Handle)
+}
+
+// A Grok that is not installed lists nothing, as an absent store does.
+func TestGrokListsNothingWithoutGrok(t *testing.T) {
+	t.Parallel()
+	missing := launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{}, launch.Missing
 	})
-	with("empty-worktree", func(s map[string]any) {
-		s["num_messages"] = 0
-		delete(s, "generated_title")
-		s["session_kind"] = "worktree"
-	})
-	with("labeled-worktree", func(s map[string]any) {
-		s["num_messages"] = 0
-		delete(s, "generated_title")
-		s["worktree_label"] = "feature-x"
-	})
-	with("blank-title-husk", func(s map[string]any) {
-		s["num_messages"] = 0
-		s["generated_title"] = "   "
-	})
-	with("elsewhere", func(s map[string]any) { s["info"] = map[string]any{"id": "elsewhere", "cwd": "/somewhere/else"} })
-	with("no-id", func(s map[string]any) { s["info"] = map[string]any{"cwd": dir} })
-	with(".scratch", func(map[string]any) {})
-	agenttest.WriteFixtureFile(t, filepath.Join(group, "broken", grokSummaryFile), "{not json")
-	// A session directory with no summary is a session Grok did not finish
-	// writing.
-	require.NoError(t, os.MkdirAll(filepath.Join(group, "unfinished"), 0o755))
-
-	got := listGrokSessions(t, home, dir, nil)
-
-	assert.ElementsMatch(t, []string{"visible", "unhidden-subagent", "empty-fork", "empty-worktree", "labeled-worktree"}, agenttest.Handles(got),
-		"a husk is hidden unless the user made it on purpose, and a blank title is no title")
-}
-
-func TestGrokListsTheExactWorkingDirectoryOnly(t *testing.T) {
-	t.Parallel()
-	home := t.TempDir()
-	dir := filepath.Join(home, "project")
-	sessions := filepath.Join(home, ".grok", "sessions")
-	writeGrokSession(t, filepath.Join(sessions, grokEncodeCwd(dir)), "mine", grokSummaryFixture("mine", dir, "Mine", time.Now()))
-	sibling := dir + "-other"
-	writeGrokSession(t, filepath.Join(sessions, grokEncodeCwd(sibling)), "theirs", grokSummaryFixture("theirs", sibling, "Theirs", time.Now()))
-	child := filepath.Join(dir, "sub")
-	writeGrokSession(t, filepath.Join(sessions, grokEncodeCwd(child)), "child", grokSummaryFixture("child", child, "Child", time.Now()))
-
-	assert.Equal(t, []string{"mine"}, agenttest.Handles(listGrokSessions(t, home, dir, nil)))
-	assert.Equal(t, []string{"mine"}, agenttest.Handles(listGrokSessions(t, home, dir+string(os.PathSeparator), nil)),
-		"a trailing separator leaves the directory the same")
-}
-
-func TestGrokFindsAHashedGroupByItsMarker(t *testing.T) {
-	t.Parallel()
-	home := t.TempDir()
-	// A cwd whose encoded name passes the 255-byte limit of one component.
-	dir := filepath.Join(home, strings.Repeat("long-directory-name-", 10), "project")
-	require.Greater(t, len(grokEncodeCwd(dir)), grokMaxGroupNameBytes)
-	sessions := filepath.Join(home, ".grok", "sessions")
-	hashed := filepath.Join(sessions, "project-0123456789abcdef")
-	agenttest.WriteFixtureFile(t, filepath.Join(hashed, grokCwdMarkerFile), dir+"\n")
-	writeGrokSession(t, hashed, "hashed", grokSummaryFixture("hashed", dir, "Hashed", time.Now()))
-	// Another hashed group states another cwd.
-	other := filepath.Join(sessions, "project-fedcba9876543210")
-	agenttest.WriteFixtureFile(t, filepath.Join(other, grokCwdMarkerFile), dir+"-x")
-	writeGrokSession(t, other, "other", grokSummaryFixture("other", dir+"-x", "Other", time.Now()))
-
-	assert.Equal(t, []string{"hashed"}, agenttest.Handles(listGrokSessions(t, home, dir, nil)))
-}
-
-func TestGrokReadsTheHomeThatGrokHomeStates(t *testing.T) {
-	t.Parallel()
-	home := t.TempDir()
-	custom := filepath.Join(home, "elsewhere")
-	dir := filepath.Join(home, "project")
-	writeGrokSession(t, filepath.Join(custom, "sessions", grokEncodeCwd(dir)), "custom", grokSummaryFixture("custom", dir, "Custom", time.Now()))
-
-	assert.Equal(t, []string{"custom"}, agenttest.Handles(listGrokSessions(t, home, dir, map[string]string{"GROK_HOME": custom})))
-	assert.Empty(t, listGrokSessions(t, home, dir, nil), "without GROK_HOME the store is ~/.grok")
-}
-
-func TestGrokSessionStoreAbsenceIsNotAFailure(t *testing.T) {
-	t.Parallel()
-	home := t.TempDir()
-	assert.Empty(t, listGrokSessions(t, home, filepath.Join(home, "project"), nil))
-	assert.Empty(t, listGrokSessions(t, home, "", nil), "no working directory lists nothing")
-}
-
-func TestGrokSessionStoreCapsTheList(t *testing.T) {
-	t.Parallel()
-	home := t.TempDir()
-	dir := filepath.Join(home, "project")
-	group := filepath.Join(home, ".grok", "sessions", grokEncodeCwd(dir))
-	now := time.Now()
-	for i := range 5 {
-		id := "s" + string(rune('a'+i))
-		lastActive := now.Add(time.Duration(i) * time.Minute)
-		path := writeGrokSession(t, group, id, grokSummaryFixture(id, dir, id, lastActive))
-		// Grok rewrites each summary at its activity time. Give these entries
-		// distinct modification times to test a cutoff between timestamp groups.
-		agenttest.TouchFixture(t, path, lastActive)
-	}
 	got, err := grokStoredSessions(context.Background(), agent.StoredSessionQuery{
-		WorkingDir: dir, HomeDir: home, Getenv: agenttest.FixtureEnv(nil), Limit: 2,
-	})
+		WorkingDir: t.TempDir(), RuntimeLocator: &missing,
+	}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"se", "sd"}, agenttest.Handles(got))
+	assert.Empty(t, got)
+}
+
+func TestGrokListsNothingWithoutAWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	got, err := grokStoredSessions(context.Background(), agent.StoredSessionQuery{WorkingDir: "  "}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, got)
 }
 
 func TestGrokTrimCwdKeepsARoot(t *testing.T) {
@@ -252,71 +132,60 @@ func TestGrokTrimCwdKeepsARoot(t *testing.T) {
 	assert.Empty(t, grokTrimCwd("  "))
 }
 
-// longGrokCwd is a working directory whose encoded name passes the limit of one
-// path component, so Grok stores its sessions under a hashed group.
-func longGrokCwd(t *testing.T, home string) string {
-	t.Helper()
-	dir := filepath.Join(home, strings.Repeat("long-directory-name-", 10), "project")
-	require.Greater(t, len(grokEncodeCwd(dir)), grokMaxGroupNameBytes)
-	return dir
-}
+// grokStoredSessionPeerEnv selects the peer of TestGrokStoredSessionPeer.
+const grokStoredSessionPeerEnv = "LEAPMUX_GROK_STORED_SESSION_PEER"
 
-func TestGrokSessionGroupsFindOnlyAMarkedHashedGroup(t *testing.T) {
-	t.Parallel()
-	home := t.TempDir()
-	dir := longGrokCwd(t, home)
-	root := filepath.Join(home, ".grok", "sessions")
-	assert.Nil(t, grokSessionGroups(root, dir), "an absent store has no group")
+// grokStoredSessionPeerHandle is the one session that the peer reports.
+const grokStoredSessionPeerHandle = "grok-peer-stored-session"
 
-	matching := filepath.Join(root, "project-0123456789abcdef")
-	agenttest.WriteFixtureFile(t, filepath.Join(matching, grokCwdMarkerFile), " "+dir+"\n")
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "project-nomarker"), 0o755))
-	agenttest.WriteFixtureFile(t, filepath.Join(root, "%2Fplain", grokCwdMarkerFile), dir)
-	agenttest.WriteFixtureFile(t, filepath.Join(root, "project-a-file"), dir)
-	agenttest.WriteFixtureFile(t, filepath.Join(root, "project-longer", grokCwdMarkerFile), dir+strings.Repeat("/deeper", 20))
-
-	assert.Equal(t, []string{matching}, grokSessionGroups(root, dir),
-		"a group with no marker, a plain name, a file and a marker of a longer cwd are not the group of dir")
-
-	short := filepath.Join(home, "short")
-	assert.Equal(t, []string{filepath.Join(root, grokEncodeCwd(short))}, grokSessionGroups(root, short), "a short cwd has its plain group alone")
-}
-
-// Two hashed groups can hold a copy of one session. Grok's own picker lists
-// the session once, and so does this reader.
-func TestGrokListsASessionOnceWhenTwoGroupsHoldIt(t *testing.T) {
-	t.Parallel()
-	home := t.TempDir()
-	dir := longGrokCwd(t, home)
-	sessions := filepath.Join(home, ".grok", "sessions")
-	now := time.Now()
-	for _, name := range []string{"project-aaaa", "project-bbbb"} {
-		group := filepath.Join(sessions, name)
-		agenttest.WriteFixtureFile(t, filepath.Join(group, grokCwdMarkerFile), dir)
-		writeGrokSession(t, group, "copied", grokSummaryFixture("copied", dir, "Copied", now))
-		writeGrokSession(t, group, "only-"+name, grokSummaryFixture("only-"+name, dir, "Only", now.Add(-time.Minute)))
+// TestGrokStoredSessionPeer is a controlled Grok whose session/list reports
+// one titled session of the directory that the request states. The peer
+// re-executes the test binary, so no shell profile can put the developer's
+// real Grok in its place.
+func TestGrokStoredSessionPeer(*testing.T) {
+	if os.Getenv(grokStoredSessionPeerEnv) != "1" {
+		return
 	}
-
-	assert.ElementsMatch(t, []string{"copied", "only-project-aaaa", "only-project-bbbb"}, agenttest.Handles(listGrokSessions(t, home, dir, nil)))
-}
-
-func TestGrokKeepsFirstCopiesBeforeSelectingTheNewest(t *testing.T) {
-	t.Parallel()
-	home := t.TempDir()
-	dir := longGrokCwd(t, home)
-	root := filepath.Join(home, ".grok", "sessions")
-	stamp := time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC)
-	for index, groupName := range []string{"project-aaaa", "project-bbbb"} {
-		group := filepath.Join(root, groupName)
-		agenttest.WriteFixtureFile(t, filepath.Join(group, grokCwdMarkerFile), dir)
-		path := writeGrokSession(t, group, "x", grokSummaryFixture("x", dir, "First copy", stamp.Add(time.Duration(index)*2*time.Hour)))
-		agenttest.TouchFixture(t, path, stamp)
-		if index == 0 {
-			path = writeGrokSession(t, group, "y", grokSummaryFixture("y", dir, "Newest unique session", stamp.Add(time.Hour)))
-			agenttest.TouchFixture(t, path, stamp)
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		var request struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params struct {
+				Cwd string `json:"cwd"`
+			} `json:"params"`
 		}
+		if json.Unmarshal(scanner.Bytes(), &request) != nil || len(request.ID) == 0 {
+			continue
+		}
+		var result any = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"sessionCapabilities": map[string]any{"list": map[string]any{}}}}
+		if request.Method == "session/list" {
+			result = map[string]any{"sessions": []any{map[string]any{
+				"sessionId": grokStoredSessionPeerHandle, "cwd": request.Params.Cwd, "title": "Peer session", "updatedAt": "2026-12-17T08:06:05Z",
+			}}, "nextCursor": nil}
+		}
+		data, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result})
+		if err != nil {
+			os.Exit(2)
+		}
+		fmt.Println(string(data))
 	}
-	got, err := grokStoredSessions(t.Context(), agent.StoredSessionQuery{WorkingDir: dir, HomeDir: home, Getenv: agenttest.FixtureEnv(nil), Limit: 1})
+	os.Exit(0)
+}
+
+func TestGrokReadsItsSessionStore(t *testing.T) {
+	t.Parallel()
+	executable, err := os.Executable()
 	require.NoError(t, err)
-	assert.Equal(t, []string{"y"}, agenttest.Handles(got))
+	locator := launch.Custom(func(context.Context, string, bool) (shellwrap.Spec, launch.Resolution) {
+		return shellwrap.Spec{
+			Program:    executable,
+			PrefixArgs: []string{"-test.run=^TestGrokStoredSessionPeer$", "--"},
+			Env:        []string{grokStoredSessionPeerEnv + "=1"},
+		}, launch.Found
+	})
+	agenttest.RequireReadsSessionStore(t, grokProvider{locator: &locator}, func(t *testing.T, _, dir string) string {
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		return grokStoredSessionPeerHandle
+	})
 }

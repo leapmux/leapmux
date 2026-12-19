@@ -514,15 +514,15 @@ func TestRootConfinement_RejectsInRootRelativeSymlinks(t *testing.T) {
 	})
 }
 
-func TestResolveStandardTargetDir_Gemini(t *testing.T) {
-	dir, err := ResolveStandardTargetDir("/home/dev", TargetGemini)
+func TestResolveStandardTargetDir_Antigravity(t *testing.T) {
+	dir, err := ResolveStandardTargetDir("/home/dev", TargetAntigravity)
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join("/home/dev", ".gemini", "skills"), dir)
+	assert.Equal(t, filepath.Join("/home/dev", ".gemini", "config", "skills"), dir)
 
 	_, err = ResolveStandardTargetDir("/home/dev", Target("unknown"))
 	require.ErrorIs(t, err, ErrInvalidTarget)
 
-	_, err = ResolveStandardTargetDir("   ", TargetGemini)
+	_, err = ResolveStandardTargetDir("   ", TargetAntigravity)
 	require.Error(t, err)
 }
 
@@ -1061,7 +1061,7 @@ func TestTargets_NormalizeAndResolveHelpers(t *testing.T) {
 
 	// StandardTargets returns an immutable copy.
 	targets := StandardTargets()
-	require.Equal(t, []Target{TargetAgents, TargetClaude, TargetCodex, TargetCursor, TargetGemini, TargetAntigravity}, targets)
+	require.Equal(t, []Target{TargetAgents, TargetClaude, TargetCodex, TargetAntigravity, TargetHermes}, targets)
 	targets[0] = "mutated"
 	assert.Equal(t, TargetAgents, StandardTargets()[0])
 
@@ -1076,9 +1076,9 @@ func TestTargets_NormalizeAndResolveHelpers(t *testing.T) {
 	}
 
 	// NormalizeTargets deduplicates in order and fails on invalid items.
-	norm, err := NormalizeTargets([]string{"AGENTS", "claude", "agents", " gemini "})
+	norm, err := NormalizeTargets([]string{"AGENTS", "claude", "agents", " antigravity "})
 	require.NoError(t, err)
-	assert.Equal(t, []Target{TargetAgents, TargetClaude, TargetGemini}, norm)
+	assert.Equal(t, []Target{TargetAgents, TargetClaude, TargetAntigravity}, norm)
 
 	_, err = NormalizeTargets([]string{"agents", "auto"})
 	require.ErrorIs(t, err, ErrInvalidTarget)
@@ -1394,28 +1394,28 @@ func TestDetectInstalledTargetsAndAutoResolution(t *testing.T) {
 		t.Parallel()
 		baseDir := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(baseDir, ".claude"), 0o755))
-		// .codex without skills/ must NOT trigger detection.
-		require.NoError(t, os.MkdirAll(filepath.Join(baseDir, ".codex"), 0o755))
-		// .cursor/skills and .gemini/skills DO trigger detection.
-		require.NoError(t, os.MkdirAll(filepath.Join(baseDir, ".cursor", "skills"), 0o755))
-		require.NoError(t, os.MkdirAll(filepath.Join(baseDir, ".gemini", "skills"), 0o755))
+		// .gemini without skills/ must NOT trigger detection.
+		require.NoError(t, os.MkdirAll(filepath.Join(baseDir, ".gemini"), 0o755))
+		// .codex/skills and .gemini/config/skills DO trigger detection.
+		require.NoError(t, os.MkdirAll(filepath.Join(baseDir, ".codex", "skills"), 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(baseDir, ".gemini", "config", "skills"), 0o755))
 
-		assert.Equal(t, []Target{TargetAgents, TargetClaude, TargetCursor, TargetGemini}, DetectInstalledTargets(baseDir))
+		assert.Equal(t, []Target{TargetAgents, TargetClaude, TargetCodex, TargetAntigravity}, DetectInstalledTargets(baseDir))
 
 		// Case-insensitive AUTO deduplicates with explicit targets and custom dir: paths in first-seen order.
 		dirs, labels, err := ResolveLocalTargetDirs(baseDir, []string{
 			"claude",
 			"AUTO",
-			"dir:" + filepath.Join(baseDir, ".cursor", "skills"),
+			"dir:" + filepath.Join(baseDir, ".codex", "skills"),
 		})
 		require.NoError(t, err)
 		assert.Equal(t, []string{
 			filepath.Join(baseDir, ".claude", "skills"),
 			filepath.Join(baseDir, ".agents", "skills"),
-			filepath.Join(baseDir, ".cursor", "skills"),
-			filepath.Join(baseDir, ".gemini", "skills"),
+			filepath.Join(baseDir, ".codex", "skills"),
+			filepath.Join(baseDir, ".gemini", "config", "skills"),
 		}, dirs)
-		assert.Equal(t, []string{"claude", "agents", "cursor", "gemini"}, labels)
+		assert.Equal(t, []string{"claude", "agents", "codex", "antigravity"}, labels)
 	})
 
 	t.Run("file named .claude does not trigger TargetClaude", func(t *testing.T) {
@@ -1613,6 +1613,30 @@ func TestDiscoverConfiguredClaudeAndAntigravityRoots(t *testing.T) {
 	resolved, err := ResolveStandardTargetDir(home, TargetClaude)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(claude, "skills"), resolved)
+}
+
+func TestHermesSkillDirectory(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	env := func(values map[string]string) func(string) string {
+		return func(name string) string { return values[name] }
+	}
+	if runtime.GOOS != "windows" {
+		dir, err := UserTargetDir(home, TargetHermes, env(nil))
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(home, ".hermes", "skills"), dir)
+	}
+	custom := filepath.Join(home, "profile")
+	dir, err := UserTargetDir(home, TargetHermes, env(map[string]string{"HERMES_HOME": custom}))
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(custom, "skills"), dir)
+	_, err = UserTargetDir(home, TargetHermes, env(map[string]string{"HERMES_HOME": "relative"}))
+	require.Error(t, err)
+
+	getenv := env(map[string]string{"HERMES_HOME": custom})
+	assert.NotContains(t, DiscoverUserTargets(home, getenv), TargetHermes, "a machine without Hermes gets no directory")
+	require.NoError(t, os.MkdirAll(filepath.Join(custom, "skills"), 0o700))
+	assert.Contains(t, DiscoverUserTargets(home, getenv), TargetHermes)
 }
 
 func TestWriteSkillFilesRetirement(t *testing.T) {
@@ -1942,23 +1966,23 @@ func TestProbeUserTargetDir(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, present, "TargetClaude probes parent ~/.claude directory")
 
-	cursorDir, err := UserTargetDir(home, TargetCursor, os.Getenv)
+	codexDir, err := UserTargetDir(home, TargetCodex, os.Getenv)
 	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(filepath.Dir(cursorDir), 0o755))
-	present, err = ProbeUserTargetDir(TargetCursor, cursorDir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(codexDir), 0o755))
+	present, err = ProbeUserTargetDir(TargetCodex, codexDir)
 	require.NoError(t, err)
-	assert.False(t, present, "TargetCursor probes ~/.cursor/skills, not ~/.cursor")
-	require.NoError(t, os.WriteFile(cursorDir, []byte("not a dir"), 0o600))
-	present, err = ProbeUserTargetDir(TargetCursor, cursorDir)
+	assert.False(t, present, "TargetCodex probes ~/.codex/skills, not ~/.codex")
+	require.NoError(t, os.WriteFile(codexDir, []byte("not a dir"), 0o600))
+	present, err = ProbeUserTargetDir(TargetCodex, codexDir)
 	require.NoError(t, err)
-	assert.False(t, present, "regular file at ~/.cursor/skills must not be discovered as a skill target")
-	require.NoError(t, os.Remove(cursorDir))
-	require.NoError(t, os.MkdirAll(cursorDir, 0o755))
-	present, err = ProbeUserTargetDir(TargetCursor, cursorDir)
+	assert.False(t, present, "regular file at ~/.codex/skills must not be discovered as a skill target")
+	require.NoError(t, os.Remove(codexDir))
+	require.NoError(t, os.MkdirAll(codexDir, 0o755))
+	present, err = ProbeUserTargetDir(TargetCodex, codexDir)
 	require.NoError(t, err)
 	assert.True(t, present)
 
-	present, err = ProbeUserTargetDir(Target("unknown"), cursorDir)
+	present, err = ProbeUserTargetDir(Target("unknown"), codexDir)
 	require.NoError(t, err)
 	assert.False(t, present)
 }

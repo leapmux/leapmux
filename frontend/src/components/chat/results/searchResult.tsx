@@ -118,8 +118,8 @@ function summaryFor(source: SearchResult, kind: SearchToolKind): string {
       return `${pluralize(source.numLines, 'match', 'matches')} in ${pluralize(source.numFiles, 'file')}`
     if (source.numFiles > 0)
       return `Found ${pluralize(source.numFiles, 'file')}`
-    // A grep that counted MATCHES and no files states the count on its own. Cursor
-    // reports `totalMatches` with no file total, so this row read "No matches found"
+    // A grep that counted MATCHES and no files states the count on its own. An agent
+    // can report a match total with no file total, and this row then read "No matches found"
     // for a search that found nine.
     if (typeof source.matchCount === 'number' && source.matchCount > 0)
       return `Found ${pluralize(source.matchCount, 'match', 'matches')}`

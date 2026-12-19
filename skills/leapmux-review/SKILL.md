@@ -15,7 +15,7 @@ Read the **leapmux** skill first. Load [references/review-schemas.md](references
 
 1. Run `leapmux agent providers` to inspect installed providers on the target Worker.
 2. Honor any provider or model the user requested.
-3. Otherwise, prefer a **different provider family** from your own (for example, Codex reviewing Claude Code, or Claude Code reviewing Codex/Gemini) to reduce correlated blind spots.
+3. Otherwise, prefer a **different provider family** from your own (for example, Codex reviewing Claude Code, or Claude Code reviewing Codex or Grok Build) to reduce correlated blind spots.
 
 ## 2. Build a Self-Contained Read-Only Brief
 

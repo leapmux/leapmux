@@ -92,6 +92,12 @@ service WorkerAgentService {
   rpc SearchAgentMessages(SearchAgentMessagesRequest) returns (SearchAgentMessagesResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
+  rpc ListAgentSecrets(ListAgentSecretsRequest) returns (ListAgentSecretsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc RemoveAgentSecret(RemoveAgentSecretRequest) returns (RemoveAgentSecretResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
 }
 
 // WorkerAgentInputService manages an agent's queue of pending inputs. Served by
@@ -146,37 +152,23 @@ service WorkerAgentInputService {
 }
 
 // AgentProvider identifies the coding agent backend.
+// Keep assigned provider numbers when the roster changes. The Worker stores
+// these values, and the website defines the display order separately.
 enum AgentProvider {
   AGENT_PROVIDER_UNSPECIFIED = 0;
   AGENT_PROVIDER_CLAUDE_CODE = 1;
   AGENT_PROVIDER_CODEX = 2;
-  AGENT_PROVIDER_CURSOR = 3;
   AGENT_PROVIDER_GITHUB_COPILOT = 4;
-  AGENT_PROVIDER_KILO = 5;
   AGENT_PROVIDER_OPENCODE = 6;
-  AGENT_PROVIDER_GOOSE = 7;
   AGENT_PROVIDER_PI = 8;
-  AGENT_PROVIDER_REASONIX = 9;
   AGENT_PROVIDER_ZCODE = 10;
-  AGENT_PROVIDER_CODEWHALE = 11;
-  AGENT_PROVIDER_KIMI_CODE = 12;
-  AGENT_PROVIDER_MIMO_CODE = 13;
-  AGENT_PROVIDER_QWEN_CODE = 14;
+  AGENT_PROVIDER_DEVIN = 13;
+  AGENT_PROVIDER_HERMES = 14;
   AGENT_PROVIDER_OH_MY_PI = 15;
   AGENT_PROVIDER_GROK_BUILD = 16;
-  AGENT_PROVIDER_KIRO = 17;
-  AGENT_PROVIDER_AMP = 18;
-  AGENT_PROVIDER_CLINE = 19;
-  AGENT_PROVIDER_CODEBUDDY = 20;
-  AGENT_PROVIDER_JUNIE = 21;
-  AGENT_PROVIDER_LETTA = 22;
-  AGENT_PROVIDER_DIRAC = 23;
   AGENT_PROVIDER_QODER = 24;
-  AGENT_PROVIDER_DROID = 25;
-  AGENT_PROVIDER_FAST_AGENT = 26;
   AGENT_PROVIDER_COMMAND_CODE = 27;
   AGENT_PROVIDER_DEEPSEEK_HARNESS = 28;
-  AGENT_PROVIDER_GEMINI_CLI = 29;
   AGENT_PROVIDER_MUSE_CODE = 30;
   AGENT_PROVIDER_ANTIGRAVITY_CLI = 31;
 }
@@ -543,6 +535,10 @@ message AgentInfo {
   int32 pending_control_requests = 32;
   string scratch_id = 33;
   repeated string additional_dirs = 34;
+  // Whether the running agent's runtime stores secrets for the agent's shell
+  // commands that LeapMux can list and remove (ListAgentSecrets). False for a
+  // stopped agent and for a virtual child agent.
+  bool supports_stored_secrets = 35;
 }
 
 // AgentStartupPrompt describes a one-time user confirmation that a provider
@@ -857,6 +853,9 @@ message ListAgentInputQueueResponse {
   // The transcript sequence of the requested input, including providers that
   // supply no native receipt. Zero means the Worker found no accepted input.
   int64 accepted_seq = 3;
+  // The exact activity of the agent, as AgentInfo.activity_state. The published
+  // activity states the end of a turn only after the settle window.
+  AgentActivityState activity_state = 4;
 }
 
 message GetQueuedAgentInputRequest {
@@ -1344,15 +1343,9 @@ message AgentTodoSnapshot {
 //
 //   - Claude Task*/Workflow events.
 //   - Codex collab/subAgentActivity.
-//   - ACP tool notifications, and the subagent and workflow extensions of
-//     Qwen Code, Grok Build and Kiro.
+//   - ACP tool notifications and Grok Build subagent events.
 //   - Pi tool-execution updates.
-//   - Codewhale agent calls, workflow runs, and background shell jobs.
-//   - Kimi Code subagent, AgentSwarm and background-task events.
-//   - MiMo Code actor calls, workflow runs, and their events.
 //   - Oh My Pi task calls, subagent frames, and background jobs.
-//   - Amp subagent tool calls and background shell commands.
-//   - Cline spawn_agent calls and agent-team runs.
 //
 // Same security posture as TodoItem: content lives only in worker SQLite and
 // travels only over the E2EE WatchEvents channel.
@@ -1432,14 +1425,8 @@ message AgentBackgroundTaskSnapshot {
 //   - Claude Code's `active_goal` stdout frame.
 //   - GitHub Copilot's session.autopilotObjective.getState.
 //   - Pi's pi-goal-x tool results and goal files.
-//   - Reasonix's _reasonix.io/session/status_update.
-//   - Codewhale's thread_goal_updated event.
-//   - Kimi Code's goal.updated event.
-//   - MiMo Code's session.goal event.
-//   - Qwen Code's `_meta.goalState`.
 //   - Oh My Pi's goal_updated frame.
 //   - Grok Build's goal_updated session update.
-//   - Kiro's `_kiro/workflow/*` notifications of its goal workflow.
 //
 // There is at most ONE goal per agent. Every CLI that has the feature enforces
 // that itself, so this is a single message rather than a list.
@@ -1491,15 +1478,8 @@ enum AgentGoalStatus {
   //   - ZCode notSatisfied/failed.
   //   - GitHub Copilot cap_reached.
   //   - Pi blocked/budget_limited.
-  //   - Reasonix blocked/stopped.
-  //   - Codewhale blocked/usage_limited/budget_limited.
-  //   - Kimi Code blocked.
-  //   - MiMo Code's impossible verdict, its re-entry limit, and a judge that
-  //     failed.
-  //   - Qwen Code blocked/usage_limited.
   //   - Oh My Pi budget-limited.
   //   - Grok Build blocked/budget_limited.
-  //   - Kiro's goal workflow that failed.
   //
   // Several providers map unrecognized native words to this state.
   // A provider can preserve an unrecognized state through UNKNOWN instead.
@@ -1534,8 +1514,8 @@ message AgentGoalSnapshot {
   AgentGoal goal = 1;
   // What the RUNNING agent can do, decided by the worker from the live process
   // -- never a static per-provider table. Goal support is version-dependent
-  // (Claude Code shipped /goal in 2.1.139, ZCode in 3.10.2). Goose, Copilot,
-  // Qwen Code and Grok Build also advertise their commands at runtime, and a
+  // (Claude Code shipped /goal in 2.1.139, ZCode in 3.10.2). Copilot
+  // and Grok Build also advertise their commands at runtime, and a
   // Grok Build configuration can turn goals off. A hardcoded table would offer a
   // button that does nothing against an older CLI. Empty when the agent does
   // not run, or when its provider can report a goal but cannot change it.
@@ -1742,8 +1722,7 @@ message AvailableAgentProvider {
   // resolved fresh-session launch default (empty for unset effort).
   repeated AvailableOptionGroup option_groups = 7;
   // True when the Worker can probe this provider on demand for a live model,
-  // effort, or mode catalog. False for static-only providers (such as Amp and
-  // fast-agent) that report no dynamic catalog.
+  // effort, or mode catalog. False for providers with a static catalog.
   bool supports_catalog_refresh = 8;
 }
 
@@ -1898,3 +1877,41 @@ message SearchAgentMessagesResponse {
   repeated AgentMessageSearchHit hits = 1;
   bool truncated = 2;
 }
+
+// AgentSecretScope is where a runtime keeps a stored secret: for the project of
+// the agent's working directory, or for every project.
+enum AgentSecretScope {
+  AGENT_SECRET_SCOPE_UNSPECIFIED = 0;
+  AGENT_SECRET_SCOPE_PROJECT = 1;
+  AGENT_SECRET_SCOPE_GLOBAL = 2;
+}
+
+// AgentStoredSecret is one secret that an agent's runtime stores for the
+// agent's shell commands, such as an API key that the user gave the agent. It
+// states the name and the scope only: no value leaves the runtime.
+message AgentStoredSecret {
+  string name = 1;
+  AgentSecretScope scope = 2;
+}
+
+// ListAgentSecrets lists the secrets that the runtime of a running agent
+// stores and gives the agent's shell commands: those of the agent's project,
+// and those of every project. It fails with FAILED_PRECONDITION for a stopped
+// agent and for a runtime that stores no secret for LeapMux to list.
+message ListAgentSecretsRequest {
+  string agent_id = 1;
+}
+
+message ListAgentSecretsResponse {
+  // Ordered by name, then by scope.
+  repeated AgentStoredSecret secrets = 1;
+}
+
+// RemoveAgentSecret deletes one stored secret from the runtime of a running
+// agent. The agent's later shell commands no longer receive it.
+message RemoveAgentSecretRequest {
+  string agent_id = 1;
+  AgentStoredSecret secret = 2;
+}
+
+message RemoveAgentSecretResponse {}

@@ -1,6 +1,6 @@
 import type { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import type { MockModelStep, MockModelToolCall } from './mockModelScript'
-import type { ManagedNativeScenarioContext, NativeAnswerStep } from './nativeScenario'
+import type { ManagedNativeScenarioContext } from './nativeScenario'
 import { expect } from '@playwright/test'
 import { TodoStatus } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { expandGoalsAndTodosSection, goalsAndTodosList } from './goalsAndTodos'
@@ -27,8 +27,6 @@ export interface RelatedTodoOptions {
   toolCall?: MockModelToolCall
   /** The item text that the sidebar must show. The default is {@link RELATED_TODO_ITEM}. */
   item?: string
-  /** Where the turn states its answer. The default is the step after the tool call. */
-  answerStep?: NativeAnswerStep
   /** Prepare the session before the turn, for a provider that asks before a tool runs. */
   prepare?: () => Promise<void>
 }
@@ -43,7 +41,7 @@ export function relatedTodoTurn(provider: AgentProvider, options: Omit<RelatedTo
   ])
   return {
     item,
-    steps: toolTurnSteps([toolCall], { text: RELATED_TODO_ANSWER }, options.answerStep),
+    steps: toolTurnSteps([toolCall], { text: RELATED_TODO_ANSWER }),
   }
 }
 

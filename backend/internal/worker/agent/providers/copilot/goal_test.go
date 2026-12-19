@@ -5,6 +5,7 @@ package copilot
 import (
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -255,7 +256,7 @@ func TestNativeCopilotGoalClearReopensASessionTheStoreNeverRecorded(t *testing.T
 		case "session.create", "session.resume":
 			sessionCalls = append(sessionCalls, request.Method)
 		case "session.options.update":
-			if request.Params["enableReasoningSummaries"] == true {
+			if reflect.DeepEqual(request.Params["inference"], map[string]any{"enableReasoningSummaries": true}) {
 				require.Equal(t, sessionID, request.Params["sessionId"])
 				sessionCalls = append(sessionCalls, request.Method)
 			}

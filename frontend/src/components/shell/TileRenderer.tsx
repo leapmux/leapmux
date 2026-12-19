@@ -162,7 +162,8 @@ interface TileRendererOpts {
     agentOps: ReturnType<typeof useAgentOperations>
     termOps: ReturnType<typeof useTerminalOperations>
   }
-  clientId: () => string
+  /** The identity that owns this browser tab's queue edit locks. It must survive a reload. */
+  queueClientId: () => string
   /** Active-workspace state and tab-context accessors. */
   workspace: {
     isActiveWorkspaceMutatable: () => boolean
@@ -2326,7 +2327,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     view,
     store: agentInputQueueStore,
     chatStore,
-    clientId: opts.clientId,
+    clientId: opts.queueClientId,
     focusedAgentId,
     forceScrollToBottom: () => forceScrollToBottomRef()?.(),
   })
@@ -2465,7 +2466,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           inputQueueRevealTime={inputId => agentInputQueueStore.revealTime(agentId(), inputId)}
           actionStateStore={opts.agentComposerActionStates}
           {...editorOptionalProps()}
-          queueClientId={opts.clientId()}
+          queueClientId={opts.queueClientId()}
           tabTitle={agentTabTitle}
           repoGitStore={repoGitStore}
           onSendMessage={withReaderInput(queueOps.sendMessage)}

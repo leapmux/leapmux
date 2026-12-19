@@ -1,8 +1,10 @@
 package acp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"sync"
 	"testing"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -369,4 +372,152 @@ func TestACPRegistryPublicationBufferedFailedClearReleasesItsSessionLease(t *tes
 	assert.Equal(t, []registryPublicationEvent{{operation: "upsert", key: "buffered", committed: true}}, sink.snapshot())
 	assert.False(t, queue.HasPending())
 	assert.Equal(t, "session-1", a.CurrentSessionID())
+}
+
+// errorRecordHandler keeps the message of each ERROR record of one agent.
+type errorRecordHandler struct {
+	agentID string
+	mu      *sync.Mutex
+	errors  *[]string
+}
+
+func (h errorRecordHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h errorRecordHandler) Handle(_ context.Context, record slog.Record) error {
+	if record.Level < slog.LevelError {
+		return nil
+	}
+	ownAgent := false
+	record.Attrs(func(attr slog.Attr) bool {
+		if attr.Key == "agent_id" && attr.Value.String() == h.agentID {
+			ownAgent = true
+			return false
+		}
+		return true
+	})
+	if ownAgent {
+		h.mu.Lock()
+		*h.errors = append(*h.errors, record.Message)
+		h.mu.Unlock()
+	}
+	return nil
+}
+
+func (h errorRecordHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h errorRecordHandler) WithGroup(string) slog.Handler      { return h }
+
+// A final tool update that closes the tool's registry row runs while the reader
+// holds the session update lock, so the queue defers the registry close and the
+// closing tool row behind it. The reader's flush after the lock writes both in
+// order. The retained row is the normal case, and the Worker logs no error.
+//
+// t.Parallel is impossible here: the test replaces the process-global default
+// logger to see the Worker's ERROR records.
+func TestACPRegistryCloseDeferredUnderTheReaderLockLogsNoError(t *testing.T) {
+	b, sink, queue := newRegistryPublicationBase(t)
+	b.Process = providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "registry-close-agent", ProviderName: "kilo", Ctx: t.Context()})
+	b.hooks.SubagentFromToolCall = func(tc ToolCallEnvelope) *SubagentObservation {
+		return &SubagentObservation{RowKey: "row-" + tc.ToolCallID, Title: "Task", Status: bgtask.StatusRunning, Spawns: true}
+	}
+	b.hooks.SubagentFromToolCallUpdate = func(tcu ToolCallUpdateEnvelope) *SubagentObservation {
+		if !StatusIsFinal(tcu.Status) {
+			return nil
+		}
+		return &SubagentObservation{RowKey: "row-" + tcu.ToolCallID, Title: "Task", Status: bgtask.StatusSucceeded, CloseRow: true}
+	}
+	var mu sync.Mutex
+	var errorRecords []string
+	previous := slog.Default()
+	slog.SetDefault(slog.New(errorRecordHandler{agentID: "registry-close-agent", mu: &mu, errors: &errorRecords}))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	b.HandleSessionUpdateForTest(json.RawMessage(`{"sessionId":"session-1","update":{"sessionUpdate":"tool_call","toolCallId":"call-1","title":"Task","status":"in_progress"}}`))
+	b.HandleSessionUpdateForTest(json.RawMessage(`{"sessionId":"session-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"done"}}]}}`))
+
+	mu.Lock()
+	assert.Empty(t, errorRecords, "a write that the queue retains is no error")
+	mu.Unlock()
+	assert.False(t, queue.HasPending(), "the reader's flush writes the retained output")
+	row, found := sink.BackgroundTask("row-call-1")
+	require.True(t, found)
+	assert.Equal(t, bgtask.StatusSucceeded, row.Status)
+	assert.Equal(t, 2, sink.MessageCount(), "the opening and the closing rows of the tool are written")
+}
+
+// A prompt that ends under the session lease closes its open tools while an
+// earlier registry write waits for that lease. The queue retains the closing
+// tool row behind the write, and the flush after the lease writes both. The
+// retained row is no error.
+//
+// t.Parallel is impossible here: the test replaces the process-global default
+// logger to see the Worker's ERROR records.
+func TestACPIncompleteToolRetainedBehindARegistryWriteLogsNoError(t *testing.T) {
+	b, sink, queue := newRegistryPublicationBase(t)
+	b.Process = providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "incomplete-tool-agent", ProviderName: "kilo", Ctx: t.Context()})
+	var mu sync.Mutex
+	var errorRecords []string
+	previous := slog.Default()
+	slog.SetDefault(slog.New(errorRecordHandler{agentID: "incomplete-tool-agent", mu: &mu, errors: &errorRecords}))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	b.HandleSessionUpdateForTest(json.RawMessage(`{"sessionId":"session-1","update":{"sessionUpdate":"tool_call","toolCallId":"call-1","title":"Read","status":"in_progress"}}`))
+	require.Equal(t, 1, sink.MessageCount())
+	b.sessionMu.RLock()
+	require.NoError(t, b.ApplyRegistryObservation(&SubagentObservation{RegistryOnly: true, RowKey: "row", Status: bgtask.StatusRunning}))
+	b.finishIncompleteACPPrompt(agent.MessageCompletionInterrupted)
+	retainedDuringLease := sink.MessageCount()
+	b.sessionMu.RUnlock()
+	b.FlushRegistryObservations()
+
+	mu.Lock()
+	assert.Empty(t, errorRecords, "a write that the queue retains is no error")
+	mu.Unlock()
+	assert.Equal(t, 1, retainedDuringLease, "the closing row waits behind the registry write")
+	assert.False(t, queue.HasPending(), "the flush after the lease writes the retained output")
+	assert.Equal(t, 2, sink.MessageCount(), "the closing row of the tool is written")
+	_, found := sink.BackgroundTask("row")
+	assert.True(t, found)
+}
+
+// Each native record that the reader writes while a registry write waits for
+// the reader's lock stays in the queue behind that write, and the flush after
+// the dispatch writes both. The retained record is no error.
+//
+// t.Parallel is impossible here: the test replaces the process-global default
+// logger to see the Worker's ERROR records.
+func TestACPRecordRetainedBehindAWaitingRegistryWriteLogsNoError(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		update string
+	}{
+		{name: "a final tool call", update: `{"sessionUpdate":"tool_call","toolCallId":"call-final","title":"Task","status":"completed"}`},
+		{name: "a plan", update: `{"sessionUpdate":"plan","entries":[{"content":"Read","priority":"medium","status":"pending"}]}`},
+		{name: "an unknown update", update: `{"sessionUpdate":"future_update","detail":"native"}`},
+		{name: "a mode update", update: `{"sessionUpdate":"current_mode_update","currentModeId":"code"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, sink, queue := newRegistryPublicationBase(t)
+			b.Process = providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "retained-record-agent", ProviderName: "kilo", Ctx: t.Context()})
+			b.hooks.SubagentFromToolCall = func(tc ToolCallEnvelope) *SubagentObservation {
+				return &SubagentObservation{RowKey: "row-" + tc.ToolCallID, Title: "Task", Status: bgtask.StatusRunning, Spawns: true}
+			}
+			var mu sync.Mutex
+			var errorRecords []string
+			previous := slog.Default()
+			slog.SetDefault(slog.New(errorRecordHandler{agentID: "retained-record-agent", mu: &mu, errors: &errorRecords}))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			require.NoError(t, b.ApplyRegistryObservation(&SubagentObservation{RegistryOnly: true, RowKey: "waiting-row", Status: bgtask.StatusRunning}))
+			require.True(t, queue.HasPending())
+			b.HandleSessionUpdateForTest(json.RawMessage(`{"sessionId":"session-1","update":` + tc.update + `}`))
+
+			mu.Lock()
+			assert.Empty(t, errorRecords, "a write that the queue retains is no error")
+			mu.Unlock()
+			assert.False(t, queue.HasPending(), "the reader's flush writes the retained record")
+			assert.Equal(t, 1, sink.MessageCount(), "the native record is written")
+			_, found := sink.BackgroundTask("waiting-row")
+			assert.True(t, found)
+		})
+	}
 }

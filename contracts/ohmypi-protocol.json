@@ -1,5 +1,5 @@
 {
-  "_readme": "This contract holds the Oh My Pi RPC values that both the Go provider and TypeScript plugin read. The native command is omp --mode rpc-ui. Every JSONL frame carries a type. A dialog frame also carries a method. Both languages dispatch through those values.\n\nOh My Pi began as a Pi fork. Its events, frame shapes, and tools now differ from Pi. This contract shares no table with pi-protocol.json.\n\nThese tables hold native values:\n- events and assistantEvents identify native event types.\n- messageRoles and stopReasons identify native messages and outcomes.\n- dialogMethods and extensionMethods identify native dialog and extension operations.\n- toolNames and todoStatuses identify native tools and to-do states.\n- askArguments describes the native HTML tool arguments.\n- frameFields describes native frame fields. LeapMux owns askQuestion and askOption for the choice-form bridge.\n- approvalModes holds the values accepted by --approval-mode.\n- approvalDialog holds the native approval title prefix and two choices.\n- dialogResponse holds native reply fields.\n- customTypes identifies the native message that reports a completed background job.\n- commands includes compact because both languages read its persisted response.\n- asyncJobStates identifies a native background job that still runs.\n\n\nThe Worker selects approvalModes at launch. The browser offers the same values as permission modes. The Worker uses approvalDialog to associate a dialog with its tool call. The browser displays those choices as Approve and Deny.\n\nLeapMux owns askTypes, askEnvelope, askAnswer, askQuestion and askOption. The native ask call takes HTML. The Worker groups choice-only forms into one request and extracts each option's structured presentation (DisplayLabel, Description, Preview) directly from the parsed HTML label. Option values identify bridge choices; they are not native HTML values. The Worker builds the answer from the user's decision (Provider.AnswerControlRequest) and converts the submitted choices into the exact native dialog chain. Other forms keep the native input and editor dialogs, including their drafts and validation prompts.\n\nLeapMux owns the incomplete-result supplement. A retained start frame keeps the final partial result beside its unchanged native bytes. An artifact ID alone identifies no filesystem path. LeapMux reads no saved text file.\n\nOther Go-only command names stay in providers/ohmypi/protocol.go. The native labels that the question bridge answers also stay there. The one-side-only contract rule permits both sets.\n\nnotificationEvents lists the frames that the Worker persists as notifications. The browser threads them as one row. A compaction start is live session state, not a row. The Worker consumes cache_warming_start and cache_warming_end.\n\naskQuestion.Context retains the surrounding native form text. The exact dialog title puts that context before the question, separated by a blank line. The selected-count prefix belongs to the question after the context.",
+  "_readme": "This contract holds the Oh My Pi RPC values that both the Go provider and TypeScript plugin read. The native command is omp --mode rpc-ui. Every JSONL frame carries a type. A dialog frame also carries a method. Both languages dispatch through those values.\n\nOh My Pi began as a Pi fork. Its events, frame shapes, and tools now differ from Pi. This contract shares no table with pi-protocol.json.\n\nThese tables hold native values:\n- events and assistantEvents identify native event types.\n- messageRoles and stopReasons identify native messages and outcomes.\n- dialogMethods and extensionMethods identify native dialog and extension operations.\n- toolNames and todoStatuses identify native tools and to-do states.\n- askArguments describes the native HTML tool arguments.\n- frameFields describes native frame fields.\n- approvalModes holds the values accepted by --approval-mode.\n- approvalDialog holds the native approval title prefix and two choices.\n- dialogResponse holds native reply fields.\n- customTypes identifies the native message that reports a completed background job.\n- commands includes compact because both languages read its persisted response.\n- asyncJobStates identifies a native background job that still runs.\n\n\nThe Worker selects approvalModes at launch. The browser offers the same values as permission modes. The Worker uses approvalDialog to associate a dialog with its tool call. The browser displays those choices as Approve and Deny.\n\nThe native ask call takes HTML, and omp asks the whole form in one form dialog. The Worker publishes that dialog unchanged. It reads a form of choice fields as one question request, and extracts the structured presentation of each option (its title, description and code preview) directly from the parsed HTML label. It reads any other form, with its text fields, its tables of controls and its swipe cards, as one form of an elicitation. The Worker builds the form data from the user's decision (Provider.AnswerControlRequest), and the Data field of dialogResponse carries it. A swipe card shows its picture when the form carries it: a data URL of a PNG, JPEG, GIF, WebP or SVG image, or an inline svg. The browser draws an SVG through an img element, whose secure static mode runs no script and loads nothing, after it changes the figure tokens of the SVG, such as var(--fg), into the colours of the theme and gives its root a sans-serif font unless it states one, as omp's own form does. A card picture at an http or https URL, at a file: URL or at a path loads as omp's own form dialog loads it (media.ts, loadImage): the Worker loads it on its own machine, within limits, and publishes the form's frame with a leapmuxPictures field that maps each source to a data URL of the picture, or to the reason that it did not load. A swipe card whose picture the form cannot draw, such as a picture that did not load, shows a note in place of the picture that states why, as omp's own form does. The context of a field or a card is Markdown in the questions and in the form alike: escaped text with its line breaks and its bold, italic and code styles, and a Markdown block for each <pre> block, list and table, and a mermaid code block for each Mermaid diagram, which the browser draws as a diagram. The message of the form is the instruction of the ask call. omp 19.6.0 sends the form before the tool_execution_start of its call, so the Worker publishes the form again with the call when the call starts. An approval that arrives before its call gets the call the same way, when exactly one open approval of the tool and exactly one call of the tool exist.\n\nLeapMux owns the incomplete-result supplement. A retained start frame keeps the final partial result beside its unchanged native bytes. An artifact ID alone identifies no filesystem path. LeapMux reads no saved text file.\n\nOther Go-only command names stay in providers/ohmypi/protocol.go. The one-side-only contract rule permits them.\n\nnotificationEvents lists the frames that the Worker persists as notifications. The browser threads them as one row. A compaction start is live session state, not a row. The Worker consumes cache_warming_start and cache_warming_end.",
   "events": {
     "Ready": "ready",
     "RpcChunk": "rpc_chunk",
@@ -75,7 +75,8 @@
     "Select": "select",
     "Confirm": "confirm",
     "Input": "input",
-    "Editor": "editor"
+    "Editor": "editor",
+    "Form": "form"
   },
   "extensionMethods": {
     "Notify": "notify",
@@ -123,7 +124,8 @@
     "ID": "id",
     "Value": "value",
     "Confirmed": "confirmed",
-    "Cancelled": "cancelled"
+    "Cancelled": "cancelled",
+    "Data": "data"
   },
   "approvalDialog": {
     "TitlePrefix": "Allow tool: ",
@@ -137,39 +139,6 @@
     "Result": "result",
     "PartialResult": "partialResult",
     "Details": "details"
-  },
-  "askQuestion": {
-    "ID": "id",
-    "Question": "question",
-    "Header": "header",
-    "Options": "options",
-    "Multi": "multi",
-    "AllowEmpty": "allowEmpty",
-    "AllowCustomText": "allowCustomText",
-    "InitialSelections": "initialSelections",
-    "Context": "context"
-  },
-  "askOption": {
-    "Label": "label",
-    "Value": "value",
-    "DisplayLabel": "displayLabel",
-    "Description": "description",
-    "Preview": "preview"
-  },
-  "askTypes": {
-    "Request": "leapmux_ask",
-    "Answer": "leapmux_ask_answer"
-  },
-  "askEnvelope": {
-    "Type": "type",
-    "ID": "id",
-    "Questions": "questions",
-    "Answers": "answers"
-  },
-  "askAnswer": {
-    "ID": "id",
-    "Selected": "selected",
-    "Custom": "custom"
   },
   "supplement": {
     "ToolCallID": "toolCallId",
@@ -186,138 +155,6 @@
     "Running": "running"
   },
   "structs": {
-    "OhMyPiAskOption": {
-      "doc": "OhMyPiAskOption retains one native choice. Value identifies the choice in the bridge answer. Label keeps the native dialog text. DisplayLabel, Description, and Preview carry the structured presentation extracted from the HTML form label.",
-      "table": "askOption",
-      "fields": [
-        {
-          "key": "Label",
-          "type": "string"
-        },
-        {
-          "key": "Value",
-          "type": "string",
-          "omitempty": true
-        },
-        {
-          "key": "DisplayLabel",
-          "type": "string",
-          "omitempty": true
-        },
-        {
-          "key": "Description",
-          "type": "string",
-          "omitempty": true
-        },
-        {
-          "key": "Preview",
-          "type": "string",
-          "omitempty": true
-        }
-      ]
-    },
-    "OhMyPiAskQuestion": {
-      "doc": "OhMyPiAskQuestion is one choice field derived from the native HTML form. Its flags describe the native RPC dialog semantics. InitialSelections contains bridge option values.",
-      "table": "askQuestion",
-      "fields": [
-        {
-          "key": "ID",
-          "type": "string"
-        },
-        {
-          "key": "Question",
-          "type": "string"
-        },
-        {
-          "key": "Context",
-          "type": "string",
-          "omitempty": true
-        },
-        {
-          "key": "Header",
-          "type": "string",
-          "omitempty": true
-        },
-        {
-          "key": "Options",
-          "type": "[]#OhMyPiAskOption"
-        },
-        {
-          "key": "Multi",
-          "type": "bool",
-          "omitempty": true
-        },
-        {
-          "key": "AllowEmpty",
-          "type": "bool"
-        },
-        {
-          "key": "AllowCustomText",
-          "type": "bool"
-        },
-        {
-          "key": "InitialSelections",
-          "type": "[]string",
-          "omitempty": true
-        }
-      ]
-    },
-    "OhMyPiAskRequest": {
-      "doc": "OhMyPiAskRequest publishes the choice fields of one HTML ask call under its first native dialog ID. Forms that need native input or editor metadata keep the native dialog surface.",
-      "table": "askEnvelope",
-      "fields": [
-        {
-          "key": "Type",
-          "type": "string"
-        },
-        {
-          "key": "ID",
-          "type": "string"
-        },
-        {
-          "key": "Questions",
-          "type": "[]#OhMyPiAskQuestion"
-        }
-      ]
-    },
-    "OhMyPiAskQuestionAnswer": {
-      "doc": "OhMyPiAskQuestionAnswer contains the selected bridge option values and custom text for one field.",
-      "table": "askAnswer",
-      "fields": [
-        {
-          "key": "ID",
-          "type": "string"
-        },
-        {
-          "key": "Selected",
-          "type": "[]string",
-          "omitempty": true
-        },
-        {
-          "key": "Custom",
-          "type": "string",
-          "omitempty": true
-        }
-      ]
-    },
-    "OhMyPiAskAnswer": {
-      "doc": "OhMyPiAskAnswer is the answer to an OhMyPiAskRequest that AnswerControlRequest\nbuilds from the user's decision: one answer for each question, under the id of\nthe request.",
-      "table": "askEnvelope",
-      "fields": [
-        {
-          "key": "Type",
-          "type": "string"
-        },
-        {
-          "key": "ID",
-          "type": "string"
-        },
-        {
-          "key": "Answers",
-          "type": "[]#OhMyPiAskQuestionAnswer"
-        }
-      ]
-    },
     "OhMyPiIncompleteToolSupplement": {
       "doc": "OhMyPiIncompleteToolSupplement is the partial result a tool call reported before\nits turn ended.\n\nomp puts a call's result on its tool_execution_end frame and sends none when the\nturn ends first, so the last tool_execution_update is the only copy.",
       "table": "supplement",

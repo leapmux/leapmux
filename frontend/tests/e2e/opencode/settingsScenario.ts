@@ -5,9 +5,14 @@ import { nativeModelContextText } from '../helpers/nativeScenario'
 import { exerciseNativePlanWithEffort } from '../helpers/nativeSettings'
 import { expectSettingsChip } from '../helpers/ui'
 
-/** The reminder that OpenCode puts into the last user message of a Plan turn. */
+/**
+ * The instructions that OpenCode gives a Plan turn, and the instructions that leave Plan (`selected` and `unselected`
+ * of the Plan agent in packages/core/src/plugin/plan.ts of OpenCode 2.5.1). The system prompt keeps the Plan
+ * instructions for the prompt cache after the switch back to Build, and a system update in a later user message
+ * states the switch.
+ */
 export const OPENCODE_PLAN_REMINDER = 'You are in Plan mode.'
-const OPENCODE_PLAN_EXIT_REMINDER = 'You are NO LONGER in Plan mode.'
+const OPENCODE_PLAN_EXIT_REMINDER = 'You are no longer the Plan agent, so you are NO LONGER in Plan mode.'
 
 /** The last native reminder states the active mode, even when history keeps older reminders. */
 export function openCodePlanIsActive(request: MockModelRequestRecord): boolean {

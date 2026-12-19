@@ -2,11 +2,8 @@ import type { TranscriptFrame } from '~/test-support/messageFactory'
 import { describe, expect, it } from 'vitest'
 import { isFinishedToolCallStatus } from '~/components/chat/model/toolCallStatus'
 import { openCodeToolPart } from '~/components/chat/providers/opencode/toolResults.fixtures'
-import { MIMO_TOOL, MIMO_TOOL_STATUS } from '~/generated/contracts/mimo-protocol'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
-import { kimiConversationToolRecord } from '~/test-support/kimiFixtures'
 import { makeTranscriptMessage } from '~/test-support/messageFactory'
-import { openingFrame, toolFrame } from '~/test-support/mimoFixtures'
 import { createTranscriptScenario } from '~/test-support/transcriptScenario'
 
 // One request/result pair per protocol, through the whole scenario pipeline:
@@ -17,9 +14,8 @@ import { createTranscriptScenario } from '~/test-support/transcriptScenario'
 // degradation never does: the degrade always answers the generic row.
 //
 // Every Agent Client Protocol speaker shares one adapter, so Kilo stands for
-// the family here. The deviations of each family member (Cursor's names, Goose's
-// `_meta`, Reasonix's envelope, and the tool identities of Grok Build, Qwen Code
-// and Kiro) stay covered by that member's own extractor tests.
+// the family here. The deviations of each family member (Goose's `_meta`,
+// and the tool identities of Grok Build, Qwen Code and Kiro) stay covered by that member's own extractor tests.
 
 const SESSION = 'pairing-session'
 
@@ -77,34 +73,6 @@ const CASES: PairCase[] = [
     }),
     resultCompletion: MessageCompletion.COMPLETE,
     kind: 'execute',
-    status: 'completed',
-  },
-  {
-    label: 'Agent Client Protocol through Kilo',
-    provider: AgentProvider.KILO,
-    request: {
-      sessionUpdate: 'tool_call',
-      toolCallId: 'acp-call',
-      kind: 'execute',
-      title: 'Run command',
-      status: 'pending',
-      rawInput: { command: 'printf acp' },
-    },
-    result: {
-      sessionUpdate: 'tool_call_update',
-      toolCallId: 'acp-call',
-      kind: 'execute',
-      status: 'completed',
-      content: [
-        {
-          type: 'content',
-          content: { type: 'text', text: 'acp output' },
-        },
-      ],
-    },
-    kind: 'execute',
-    // The update frame's own status word completes the call; the request's
-    // 'pending' is a fact of the request half alone.
     status: 'completed',
   },
   {
@@ -241,80 +209,6 @@ const CASES: PairCase[] = [
     status: 'completed',
   },
   {
-    label: 'Amp',
-    provider: AgentProvider.AMP,
-    spanType: 'shell_command',
-    // The pair of a probe of the real CLI: a call the LeapMux helper refused with the
-    // reader's reason.
-    request: {
-      type: 'assistant',
-      message: {
-        role: 'assistant',
-        content: [
-          {
-            type: 'tool_use',
-            id: 'TU-034UC69EBKMhee2GCskCKE',
-            name: 'shell_command',
-            input: { command: 'printf b', workdir: '/work' },
-          },
-        ],
-        stop_reason: 'tool_use',
-      },
-      session_id: 'T-1',
-    },
-    result: {
-      type: 'user',
-      message: {
-        role: 'user',
-        content: [
-          {
-            type: 'tool_result',
-            tool_use_id: 'TU-034UC69EBKMhee2GCskCKE',
-            content: 'Plugin error: the user rejected printf b\n',
-            is_error: true,
-          },
-        ],
-      },
-      session_id: 'T-1',
-    },
-    kind: 'execute',
-    // The refusal's prefix states that the call never ran.
-    status: 'declined',
-  },
-  {
-    label: 'Cline',
-    provider: AgentProvider.CLINE,
-    spanType: 'run_commands',
-    // The pair of a probe of the real daemon: a call the reader refused, whose error
-    // closes with Cline's own rejection words.
-    request: {
-      version: 'v1',
-      event: 'tool.started',
-      sessionId: 's1',
-      payload: {
-        toolCallId: 'call_bash_2',
-        toolName: 'run_commands',
-        input: {
-          commands: ['printf b'],
-        },
-      },
-    },
-    result: {
-      version: 'v1',
-      event: 'tool.finished',
-      sessionId: 's1',
-      payload: {
-        toolCallId: 'call_bash_2',
-        toolName: 'run_commands',
-        output: { error: 'probe rejects -- NOT a tool or system failure. Clarify with user before proceeding.' },
-        error: '{"error":"probe rejects -- NOT a tool or system failure. Clarify with user before proceeding."}',
-      },
-    },
-    kind: 'execute',
-    // The rejection words state that the reader refused the call.
-    status: 'declined',
-  },
-  {
     label: 'ZCode',
     provider: AgentProvider.ZCODE,
     spanType: 'Bash',
@@ -338,75 +232,6 @@ const CASES: PairCase[] = [
     kind: 'execute',
     // `success: false` on the result payload is the failure the app-server
     // reported, over the frame's own completion.
-    status: 'failed',
-  },
-  {
-    label: 'Codewhale',
-    provider: AgentProvider.CODEWHALE,
-    spanType: 'bash',
-    request: {
-      event: 'item.started',
-      payload: {
-        item: {
-          kind: 'tool_call',
-          metadata: { tool_use_id: 'codewhale-call', tool_name: 'bash' },
-        },
-        tool: {
-          id: 'codewhale-call',
-          name: 'bash',
-          input: { command: 'printf codewhale' },
-        },
-      },
-    },
-    result: {
-      event: 'item.failed',
-      payload: {
-        item: {
-          kind: 'tool_call',
-          detail: 'codewhale failed',
-          metadata: { tool_use_id: 'codewhale-call', tool_name: 'bash' },
-        },
-      },
-    },
-    kind: 'execute',
-    // The `item.failed` event is the failure, which the result row states.
-    status: 'failed',
-  },
-  {
-    label: 'Kimi Code',
-    provider: AgentProvider.KIMI_CODE,
-    spanType: 'Bash',
-    request: kimiConversationToolRecord('request', {
-      item_id: 'kimi-call',
-      name: 'Bash',
-      input: { command: 'printf kimi' },
-    }),
-    result: kimiConversationToolRecord('result', {
-      item_id: 'kimi-call',
-      name: 'Bash',
-      input: { command: 'printf kimi' },
-      status: 'ended',
-      outcome: 'failed',
-      output: 'kimi failed\nCommand failed with exit code: 1.',
-    }),
-    kind: 'execute',
-    // The native failed outcome preserves the failure, including when the request row renders it.
-    status: 'failed',
-  },
-  {
-    label: 'MiMo',
-    provider: AgentProvider.MIMO_CODE,
-    spanType: MIMO_TOOL.Bash,
-    request: openingFrame(MIMO_TOOL.Bash, { command: 'printf mimo' }, 'mimo-call'),
-    result: toolFrame(MIMO_TOOL.Bash, {
-      status: MIMO_TOOL_STATUS.Error,
-      input: { command: 'printf mimo' },
-      error: 'Command exited with code 1',
-      metadata: { output: 'mimo failed', exit: 1 },
-    }, 'mimo-call'),
-    kind: 'execute',
-    // `error` is the final status word of the tool part, over the output the same
-    // frame carries.
     status: 'failed',
   },
 ]

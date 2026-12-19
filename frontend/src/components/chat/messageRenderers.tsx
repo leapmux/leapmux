@@ -186,7 +186,7 @@ function AgentMessageSenderLine(props: { sender: AgentMessageSender, context?: U
  * Provider-neutral renderer for user messages persisted as
  * `{"content":"...", "attachments":[...]}` by the LeapMux service layer.
  * Used by Claude, Codex, Pi, and every ACP-based provider
- * (OpenCode/Cursor/Goose/Kilo/Copilot/Reasonix) so no plugin has to reinvent
+ * (such as Grok and Devin) so no plugin has to reinvent
  * attachment + markdown rendering. Renders nothing when the parsed body has
  * no usable text or attachments. A message that another agent sent states its
  * sender above its body.

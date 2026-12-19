@@ -13,7 +13,7 @@ import { KIND_ALLOW_ALWAYS, KIND_REJECT_ALWAYS, KIND_REJECT_ONCE } from '../mode
 
 // The four option kinds the Agent Client Protocol defines. They are the only stable
 // discriminator across agents, because each agent spells its own optionId vocabulary.
-/** Goose sets every option's name to its kind (`name === optionId === kind`), which is no label at all. */
+/** Some agents set every option's name to its kind (`name === optionId === kind`), which is no label at all. */
 const KIND_FALLBACK_LABELS: Record<string, string> = {
   [ACP_PERMISSION_KIND.AllowOnce]: 'Allow once',
   [KIND_ALLOW_ALWAYS]: 'Allow always',

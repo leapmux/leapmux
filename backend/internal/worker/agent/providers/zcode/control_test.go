@@ -1516,6 +1516,25 @@ func TestAnswerOfficialMcpAuthHeaders_AccountConfigUsesTheCurrentShape(t *testin
 	assert.NotContains(t, result, "status")
 }
 
+// ZCode 4.2.0 asks for the reply language each time it collects the input of a
+// main turn. LeapMux holds no such setting, so it answers as a host without the
+// setting does: a null language, which tells ZCode to follow the language of the
+// conversation. An error would also skip the announcement, but ZCode treats it
+// as a failed read, and LeapMux would log an unknown request for every turn.
+func TestHandleZCodeServerRequest_ReadReplyLanguageAnswersNoLanguage(t *testing.T) {
+	t.Parallel()
+
+	stdin := &zcodeRecordedStdin{}
+	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(&agenttest.ControlSink{}), stdin)
+
+	a.HandleOutput(zcodeRequestLine(t, 18, MethodReadReplyLanguage, `{"sessionId":"sess-1"}`))
+
+	requests := stdin.Requests(t)
+	require.Len(t, requests, 1)
+	require.Nil(t, requests[0].Error)
+	assert.JSONEq(t, `{"language":null}`, string(requests[0].Result))
+}
+
 // An unknown server request is answered with method-not-found rather than ignored,
 // for the same reason: the app-server is blocked until something comes back.
 func TestHandleZCodeServerRequest_UnknownMethodAnswersMethodNotFound(t *testing.T) {

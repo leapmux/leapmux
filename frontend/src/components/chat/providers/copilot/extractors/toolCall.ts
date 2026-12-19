@@ -447,6 +447,18 @@ function copilotToolArgs(row: CopilotToolRow, requestedChanges: FileEditDiff[] |
   return args
 }
 
+/**
+ * The structured payload of a result, as text that the row draws under the output.
+ *
+ * Copilot CLI 1.0.125 gives each shell result the payload `{"shellId": "0"}`. The exit trailer of the output already
+ * states that ID, and the payload is no output of the command, so the row leaves it out.
+ */
+function copilotStructuredJson(payload: unknown): string | undefined {
+  if (isObject(payload) && Object.keys(payload).every(key => key === 'shellId'))
+    return undefined
+  return prettifyStructuredJson(payload)
+}
+
 /** Collect everything the readers and the reclassification step read, in one pass. */
 export function copilotToolFacts(row: CopilotToolRow): CopilotToolFacts {
   // The patch text off the UNTOUCHED arguments, and BEFORE the folded copy exists.
@@ -464,7 +476,7 @@ export function copilotToolFacts(row: CopilotToolRow): CopilotToolFacts {
   const contents = Array.isArray(row.raw?.contents)
     ? row.raw.contents
     : null
-  const structuredJson = prettifyStructuredJson(row.raw?.structuredContent)
+  const structuredJson = copilotStructuredJson(row.raw?.structuredContent)
   const hasResult = row.lifecycle.resultFrameLanded
   const answered = hasResult && !failed && status !== 'declined'
   return {

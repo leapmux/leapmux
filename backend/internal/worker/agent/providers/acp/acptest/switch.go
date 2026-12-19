@@ -29,8 +29,7 @@ type ModelSwitchAgent interface {
 //
 // The server answers a write with the complete configOptions snapshot, as the ACP
 // specification requires. Notify, when set, sends the same snapshot first as a
-// config_option_update notification, as OpenCode, Reasonix, Goose, Grok Build and
-// Dirac do before they reply to a model write.
+// config_option_update notification, as Grok Build does before it replies to a model write.
 type ModelSwitchServer struct {
 	// EffortID is the config-option id of the thought-level axis.
 	EffortID string

@@ -34,6 +34,8 @@ export const COPILOT_NOTIFICATION_TYPES = new Set<string>([
   // State whether the runtime changed the Auto tier.
   COPILOT_EVENT.SessionAutoTierRecommendation,
   COPILOT_EVENT.SessionAutoTierSwitchFailed,
+  // State that the model the reader chose is gone.
+  COPILOT_EVENT.SessionModelDeselected,
   // Record a prompt schedule from /every or /after. No other surface displays it.
   COPILOT_EVENT.SessionScheduleCreated,
   COPILOT_EVENT.SessionScheduleCancelled,

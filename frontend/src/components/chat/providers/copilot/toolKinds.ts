@@ -42,7 +42,7 @@ const COPILOT_TOOL_KINDS: Record<string, ToolKind> = {
   // A question asks the reader, which is not a thought.
   [COPILOT_TOOL.AskUser]: 'question',
   // Leaving plan mode changes the mode the session runs in, which the Agent Client
-  // Protocol spells `switch_mode` and Cursor sends under that exact word.
+  // Protocol spells `switch_mode`.
   [COPILOT_TOOL.ExitPlanMode]: 'switch_mode',
   // Both tool-search names find a TOOL rather than a file, which is still a search.
   [COPILOT_TOOL.ToolSearch]: 'search',

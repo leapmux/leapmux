@@ -179,6 +179,7 @@ export const ControlRequestContent: Component<BannerContentProps> = (props) => {
                     request={request()}
                     questions={question().questions}
                     preservesSelectionNotes={question().preservesSelectionNotes ?? false}
+                    message={question().message}
                   />
                 )}
               </Match>

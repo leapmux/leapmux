@@ -75,7 +75,7 @@ import (
 // Spec states the agent directories of one provider.
 type Spec struct {
 	// Prefix begins the name of each directory of the provider, for example
-	// "cline". It holds 1 to 16 lowercase ASCII letters and digits, so the name
+	// "hermes". It holds 1 to 16 lowercase ASCII letters and digits, so the name
 	// of a directory parses back into its parts.
 	Prefix string
 	// SocketName is the file name of the Unix domain socket that the provider

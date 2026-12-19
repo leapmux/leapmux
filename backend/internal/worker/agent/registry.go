@@ -84,9 +84,7 @@ type Registration struct {
 	// Start starts one agent of the provider.
 	Start StartFunc
 	// ProbeCatalog discovers the provider's live option-group catalog without
-	// leaving a persistent session behind. When nil (and StaticCatalogOnly is
-	// false), Manager.ProbeProviderOptionCatalog runs an ephemeral Start +
-	// OptionGroups + Stop cycle in an empty temp directory.
+	// leaving a persistent session behind. Each provider with a live catalog must supply this probe.
 	ProbeCatalog CatalogProbeFunc
 	// StaticCatalogOnly marks a provider whose option catalog is entirely
 	// static (no live models or options to probe on demand).
@@ -105,8 +103,7 @@ type Registration struct {
 	// so a restarting agent's groups still carry every model's dependent groups.
 	ModelSubGroups ModelSubGroupsFunc
 	// NormalizeModelID canonicalizes a model id into the provider's alias space (e.g.
-	// Claude's "claude-opus-4-8" -> "opus[1m]", Cursor's "default" -> "auto"). nil leaves
-	// the id unchanged. Registry.NormalizeModelID (the offline-label path) reads it, and the
+	// Claude's "claude-opus-4-8" -> "opus[1m]"). nil leaves the id unchanged. Registry.NormalizeModelID (the offline-label path) reads it, and the
 	// provider hands the same function to its live agent, so the two can't drift.
 	NormalizeModelID func(string) string
 	// AdditionalOptionIDs lists the option-group ids this provider can carry BEYOND the
@@ -114,7 +111,7 @@ type Registration struct {
 	// permission-mode/primary-agent axis): the well-known "effort" axis where the
 	// provider has one, Codex's permission-profile/collaboration/service-tier options,
 	// Pi's pi_provider, and the server-driven ACP config options each family exposes
-	// (Goose's thinking_effort/provider, Reasonix's tool_approval).
+	// (Devin's thought_level).
 	// Together with "model" and OptionGroups they form KnownOptionIDs -- the static
 	// allowlist UpdateAgentSettings validates an incoming options map against, so a
 	// foreign axis the provider can't apply is dropped instead of persisting a
@@ -169,10 +166,6 @@ type Registration struct {
 	// EnvEffortKey specifies the operator's default-effort variable, e.g.
 	// "LEAPMUX_CLAUDE_DEFAULT_EFFORT". "" for a provider that honors none.
 	EnvEffortKey string
-	// Helpers holds the helper programs the provider's CLI starts by itself,
-	// keyed by the name a HelperSpec states. nil for a provider whose CLI starts
-	// none. See helper.go for the mechanism.
-	Helpers map[string]HelperFunc
 	// AgentDir states the private directory of each agent of the provider: the
 	// prefix of its name, the socket that the provider binds in it, and the hook
 	// that ends what a stale one records. nil for a provider whose agents keep
@@ -185,11 +178,8 @@ type Registration struct {
 // PermissionDefaults is a provider's complete permission-policy declaration: what a NEW
 // session asks for, and what a session that stored nothing falls back to.
 //
-// The two live together because they are one policy read at two moments, and because
-// keeping them apart let them contradict each other: Goose declared `smart_approve` as
-// its new-session mode in one file and `auto` -- the very mode its bypass shortcut
-// selects -- as its fallback in another, so every RESUMED Goose session opened with
-// permission prompts disabled. One struct in one call puts both under the reader's eye.
+// Keep both in one declaration. A fallback that disagrees with the new-session
+// policy could disable prompts when the Worker resumes a session.
 //
 // They stay two FIELDS because they are genuinely two values: Claude asks for Auto Mode
 // but falls back to Default, since a CLI that cannot enter Auto must still start.
@@ -311,14 +301,6 @@ func validateRegistration(reg Registration) error {
 	}
 	if err := validatePermissionPresets(reg.PermissionPresets, reg.knownOptionIDs(), reg.OptionGroups, reg.FixedPermissionModes); err != nil {
 		errs = append(errs, err)
-	}
-	for name, helper := range reg.Helpers {
-		if strings.TrimSpace(name) == "" {
-			errs = append(errs, errors.New("a helper with no name"))
-		}
-		if helper == nil {
-			errs = append(errs, fmt.Errorf("a nil helper %q", name))
-		}
 	}
 	if reg.AgentDir != nil {
 		if err := reg.AgentDir.Validate(); err != nil {
@@ -531,15 +513,13 @@ func (r *Registry) EffortEnvOverride(provider leapmuxv1.AgentProvider) string {
 // default for this provider -- i.e. its effort tiers belong to the model. A provider
 // with a STATIC catalog states them in DefaultModels (Claude, Codex, Pi).
 // Providers with dynamic catalogs set Registration.ManagesEffort instead. For example,
-// Copilot and Letta read their catalogs from the open session, while Codewhale reads
-// its catalog from the configured model provider. For these providers,
+// Copilot reads its catalog from the open session. For these providers,
 // providerHasModelDependentGroups rebuilds the effort tiers on a model change. A model
 // switch that sends no effort keeps the stored tier when the catalog offers it for the
 // new model, and clears it otherwise (clearEffortUnsupportedByModel).
 //
 // A provider whose server owns the effort axis is not managed here, even when the
-// server's menu depends on the model: an ACP config option (Kilo, Qwen Code, Grok
-// Build, Kiro, Goose) or OpenCode's per-model variants. The server settles the value
+// server's menu depends on the model: an ACP config option (Grok Build or Devin) or OpenCode's per-model variants. The server settles the value
 // on a model switch, so leapmux must not clear it, and must not store a value that
 // the server never reported (that option's id is OptionIDEffort).
 func (r *Registry) ManagesEffort(provider leapmuxv1.AgentProvider) bool {

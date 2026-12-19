@@ -1,27 +1,19 @@
 import type { MockModelScenarioInput } from './mockModelScenario'
 import type { MockModelCredential, MockModelScenarioStatus } from './mockModelScript'
 import type { MockModelServer } from './mockModelServer'
-import { Buffer } from 'node:buffer'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { request as httpRequest, IncomingMessage, ServerResponse } from 'node:http'
-import { connect as connectHttp2 } from 'node:http2'
 import { connect as connectTcp, Socket } from 'node:net'
-import { dirname, join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { connect as connectTls } from 'node:tls'
-import { pathToFileURL } from 'node:url'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { isObject } from '../../../src/lib/jsonPick'
-import { ANCESTOR_INSTRUCTION_SENTINEL, sentinelFileText } from './ancestorInstructions'
-import { CODEBUDDY_CLASSIFIER_SYSTEM_OPENING } from './codebuddySurface'
-import { encodeLengthDelimited, encodeStringField } from './cursorProtobuf'
-import { CURSOR_RUN_PATH, CURSOR_TASK_TOOL } from './cursorSurface'
-import { cursorRequestContextReply } from './cursorTestFrames'
-import { connectFrame, takeConnectFrames } from './cursorWire'
+import { ANCESTOR_INSTRUCTION_SENTINEL } from './ancestorInstructions'
 import { MOCK_COPILOT_GITHUB_TOKEN, MOCK_MODEL_IDS, MOCK_MODELS, MODEL_KEY } from './mockAgentEnvironment'
 import { mockScenarioPrompt, readScenarioStatus } from './mockModelScenario'
 import { AMBIENT_SCENARIO_ID } from './mockModelScript'
 import { createMockModelServer, holdGate } from './mockModelServer'
-import { CLAUDE_SUBAGENT_HANDBACK_TOOL, claudeSubagentHandbackToolDefinition, cursorRequestContextToolCall } from './providerToolCalls'
+import { CLAUDE_SUBAGENT_HANDBACK_TOOL, claudeSubagentHandbackToolDefinition } from './providerToolCalls'
 import { QODER_BOOTSTRAP_HOSTS } from './qoderSurface'
 import { startTlsProxy } from './tlsProxy'
 
@@ -176,37 +168,6 @@ function sseEventStream(response: Response): { events: Record<string, unknown>[]
     read: count => pump(count),
     readAll: () => pump(Number.POSITIVE_INFINITY),
   }
-}
-
-/** Send the native Cursor Run frame with the conversation that owns the prompt, and read the whole answer. */
-async function cursorRun(server: MockModelServer, conversationID: string, prompt: string, signal?: AbortSignal, rules: readonly { path: string, content: string }[] = [], laterRules: readonly (readonly { path: string, content: string }[])[] = []): Promise<void> {
-  const response = await cursorResponse(server, conversationID, prompt, signal, rules, laterRules)
-  expect(response.status).toBe(200)
-  await response.arrayBuffer()
-}
-
-/**
- * Open a native Cursor turn, and answer the request context query that the surface sends at the start of the turn
- * with `rules`. The surface numbers that query 301.
- */
-function cursorResponse(server: MockModelServer, conversationID: string, prompt: string, signal?: AbortSignal, rules: readonly { path: string, content: string }[] = [], laterRules: readonly (readonly { path: string, content: string }[])[] = []): Promise<Response> {
-  const action = encodeLengthDelimited(2, encodeLengthDelimited(1, encodeLengthDelimited(1, encodeStringField(1, prompt))))
-  const frame = encodeLengthDelimited(1, Buffer.concat([
-    Buffer.from(action),
-    Buffer.from(encodeStringField(5, conversationID)),
-  ]))
-  return fetch(`${server.url}${CURSOR_RUN_PATH}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/connect+proto' },
-    body: Buffer.concat([
-      Buffer.from(connectFrame(frame)),
-      Buffer.from(connectFrame(cursorRequestContextReply(301, rules))),
-      ...laterRules.map((given, index) => Buffer.from(connectFrame(cursorRequestContextReply(302 + index, given)))),
-    ]),
-    ...(signal
-      ? { signal }
-      : {}),
-  })
 }
 
 describe('createMockModelServer', () => {
@@ -453,8 +414,10 @@ describe('createMockModelServer', () => {
     })
   })
 
-  for (const preface of ['', 'P']) {
-    it(`closes an accepted socket with the undecided preface ${JSON.stringify(preface)}`, async () => {
+  for (const sent of ['', 'P']) {
+    it(`closes an accepted socket that sent ${sent
+      ? 'a part of its request'
+      : 'nothing'}`, async () => {
       const server = await createMockModelServer({
         models: ['native-close-unit'],
       })
@@ -463,8 +426,8 @@ describe('createMockModelServer', () => {
         socket.once('connect', resolve)
         socket.once('error', reject)
       })
-      if (preface)
-        socket.write(preface)
+      if (sent)
+        socket.write(sent)
       const closing = server.close()
       try {
         await expect.poll(() => socket.destroyed).toBe(true)
@@ -477,32 +440,14 @@ describe('createMockModelServer', () => {
     })
   }
 
-  it('closes a retained native HTTP2 session after its response completes', async () => {
+  it('shares one close operation across repeated callers', async () => {
     const server = await createMockModelServer({
-      models: ['native-http2-close-unit'],
+      models: ['native-repeated-close-unit'],
     })
-    const client = connectHttp2(server.url)
-    try {
-      const stream = client.request({ ':path': '/healthz' })
-      stream.resume()
-      await new Promise<void>((resolve, reject) => {
-        stream.once('end', resolve)
-        stream.once('error', reject)
-        stream.end()
-      })
-      const closing = server.close()
-      try {
-        await expect.poll(() => client.destroyed || client.closed).toBe(true)
-        await closing
-      }
-      finally {
-        client.destroy()
-        await closing
-      }
-    }
-    finally {
-      client.destroy()
-    }
+    const first = server.close()
+    expect(server.close()).toBe(first)
+    await first
+    expect(server.close()).toBe(first)
   })
 
   for (const path of ['/v1/chat/completions', '/v1/responses', '/v1/messages']) {
@@ -606,58 +551,6 @@ describe('createMockModelServer', () => {
     expect(await cleanup.json()).toEqual({ released: false })
     expect((await readScenarioStatus(server.url, 'atomic-cancelled-cleanup')).requests[0]?.response).toBeUndefined()
   })
-
-  for (const path of ['/v1/chat/completions', '/v1/responses', '/v1/messages']) {
-    for (const metadata of [
-      { completionGate: 'child-finish' },
-      { taskProgress: 'A child-only native update.' },
-      {
-        nativeExecution: { modelId: 'default' },
-      },
-    ]) {
-      it(`rejects provider-service metadata on the generic model route ${path} with ${Object.keys(metadata)[0]}`, async () => {
-        const server = await startServer()
-        await registerRawScenario(server, 'service-only-tool', {
-          steps: [
-            {
-              toolCalls: [
-                {
-                  id: 'call-1',
-                  name: 'Task',
-                  arguments: { prompt: 'Read.' },
-                  ...metadata,
-                },
-              ],
-            },
-          ],
-        })
-        const response = await fetch(`${server.url}${path}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            stream: false,
-            messages: [
-              {
-                role: 'user',
-                content: mockScenarioPrompt('service-only-tool', 'Use this tool.'),
-              },
-            ],
-            input: [
-              {
-                role: 'user',
-                content: mockScenarioPrompt('service-only-tool', 'Use this tool.'),
-              },
-            ],
-          }),
-        })
-        expect(response.status).toBe(400)
-        expect(await response.text()).toContain('metadata for provider service tools')
-        const status = await readScenarioStatus(server.url, 'service-only-tool')
-        expect(status.unexpectedRequests).toHaveLength(1)
-        expect(status.complete).toBe(false)
-      })
-    }
-  }
 
   it('records the actual HTTP response status and headers after an error reaches the client', async () => {
     const server = await startServer()
@@ -997,84 +890,6 @@ describe('createMockModelServer', () => {
       expect(JSON.stringify(status)).not.toContain('private-credential-never-log')
     })
   }
-
-  it('holds native Cursor output after a chunk and excludes completed text before release', async () => {
-    const server = await startServer()
-    await registerRawScenario(server, 'cursor-stream-gate', {
-      steps: [
-        {
-          reasoning: 'THINKING',
-          text: 'ANSWER',
-          stream: {
-            chunkChars: 4,
-            delayMs: 0,
-            gates: [
-              { afterChunk: 1, name: 'cursor-partial' },
-            ],
-          },
-        },
-      ],
-    })
-    const response = await cursorResponse(server, 'cursor-stream-id', mockScenarioPrompt('cursor-stream-gate', 'Stream the native answer.'))
-    const reader = response.body!.getReader()
-    const first = await reader.read()
-    const prefix = Buffer.from(first.value!).toString('utf8')
-    expect(prefix).toContain('THIN')
-    expect(prefix).not.toContain('ANSWER')
-    await waitForGate(server, 'cursor-stream-gate', 'cursor-partial')
-    expect((await fetch(`${server.url}/__e2e/scenarios/cursor-stream-gate/gates/cursor-partial/release`, { method: 'POST' })).status).toBe(204)
-    let remaining = ''
-    for (;;) {
-      const next = await reader.read()
-      if (next.done)
-        break
-      remaining += Buffer.from(next.value).toString('utf8')
-    }
-    expect(remaining).toContain('KING')
-    expect(remaining).toContain('ANSWER')
-  })
-
-  it('sends a real nested Cursor task delta before holding its completion', async () => {
-    const server = await startServer()
-    await registerRawScenario(server, 'cursor-child-progress', {
-      steps: [
-        {
-          toolCalls: [
-            {
-              id: 'native-child',
-              name: CURSOR_TASK_TOOL,
-              arguments: { description: 'Read the child file', prompt: 'Read the file.', report: 'FINISHED_CHILD_REPORT' },
-              taskProgress: 'LIVE_CHILD_NATIVE_TEXT',
-              completionGate: 'child-completion',
-            },
-          ],
-          text: 'ROOT_FINISHED_TEXT',
-        },
-      ],
-    })
-    const response = await cursorResponse(server, 'cursor-child-progress-id', mockScenarioPrompt('cursor-child-progress', 'Start the native child.'))
-    const reader = response.body!.getReader()
-    let prefix = ''
-    while (!prefix.includes('LIVE_CHILD_NATIVE_TEXT')) {
-      const part = await reader.read()
-      expect(part.done).toBe(false)
-      prefix += Buffer.from(part.value!).toString('utf8')
-    }
-    await waitForGate(server, 'cursor-child-progress', 'child-completion')
-    expect(prefix).not.toContain('FINISHED_CHILD_REPORT')
-    expect(prefix).not.toContain('ROOT_FINISHED_TEXT')
-    const released = await fetch(`${server.url}/__e2e/scenarios/cursor-child-progress/gates/child-completion/release`, { method: 'POST' })
-    expect(released.status).toBe(204)
-    let remaining = ''
-    for (;;) {
-      const part = await reader.read()
-      if (part.done)
-        break
-      remaining += Buffer.from(part.value!).toString('utf8')
-    }
-    expect(remaining).toContain('FINISHED_CHILD_REPORT')
-    expect(remaining).toContain('ROOT_FINISHED_TEXT')
-  })
 
   it('records the actual streamed quota headers only after the response completes', async () => {
     const server = await startServer()
@@ -1421,207 +1236,6 @@ describe('createMockModelServer', () => {
     }
   }
 
-  it('records completed Cursor history beside the unchanged native body', async () => {
-    const server = await startServer()
-    await registerScenario(server, 'cursor-history', {
-      steps: [
-        { text: 'FIRST_ASSISTANT' },
-        { text: 'SECOND_ASSISTANT' },
-        { text: 'THIRD_ASSISTANT' },
-      ],
-    })
-    const first = mockScenarioPrompt('cursor-history', 'FIRST_USER')
-    await cursorRun(server, 'history-id', first)
-    await cursorRun(server, 'history-id', 'SECOND_USER')
-    await cursorRun(server, 'history-id', 'THIRD_USER')
-    const requests = (await readScenarioStatus(server.url, 'cursor-history')).requests
-    expect(requests[0]).toHaveProperty('serverContext', { conversationId: 'history-id', messages: [] })
-    expect(requests[1]).toMatchObject({
-      body: { prompt: 'SECOND_USER', attachments: [], conversationId: 'history-id' },
-      serverContext: {
-        conversationId: 'history-id',
-        messages: [
-          { role: 'user', content: first },
-          { role: 'assistant', content: 'FIRST_ASSISTANT' },
-        ],
-      },
-    })
-    expect(requests[1]?.body).toEqual({ prompt: 'SECOND_USER', attachments: [], conversationId: 'history-id' })
-    expect(requests[1]?.nativeRequest).toEqual({ mode: 0, contextRules: [] })
-    expect(requests[2]).toHaveProperty('serverContext', {
-      conversationId: 'history-id',
-      messages: [
-        { role: 'user', content: first },
-        { role: 'assistant', content: 'FIRST_ASSISTANT' },
-        { role: 'user', content: 'SECOND_USER' },
-        { role: 'assistant', content: 'SECOND_ASSISTANT' },
-      ],
-    })
-  })
-
-  it('separates interleaved Cursor conversation IDs inside one scenario', async () => {
-    const server = await startServer()
-    await registerScenario(server, 'cursor-interleaved', {
-      steps: [
-        { text: 'ANSWER_A' },
-        { text: 'ANSWER_B' },
-        { text: 'NEXT_A' },
-        { text: 'NEXT_B' },
-      ],
-    })
-    const promptA = mockScenarioPrompt('cursor-interleaved', 'USER_A')
-    const promptB = mockScenarioPrompt('cursor-interleaved', 'USER_B')
-    await cursorRun(server, 'id-a', promptA)
-    await cursorRun(server, 'id-b', promptB)
-    await cursorRun(server, 'id-a', 'NEXT_USER_A')
-    await cursorRun(server, 'id-b', 'NEXT_USER_B')
-    const requests = (await readScenarioStatus(server.url, 'cursor-interleaved')).requests
-    expect(requests[1]).toHaveProperty('serverContext', { conversationId: 'id-b', messages: [] })
-    expect(requests[2]).toHaveProperty('serverContext', {
-      conversationId: 'id-a',
-      messages: [
-        { role: 'user', content: promptA },
-        { role: 'assistant', content: 'ANSWER_A' },
-      ],
-    })
-    expect(requests[3]).toHaveProperty('serverContext', {
-      conversationId: 'id-b',
-      messages: [
-        { role: 'user', content: promptB },
-        { role: 'assistant', content: 'ANSWER_B' },
-      ],
-    })
-  })
-
-  it('replaces Cursor history when another explicit scenario owns the same native ID', async () => {
-    const server = await startServer()
-    await registerScenario(server, 'cursor-owner-a', {
-      steps: [
-        { text: 'OWNER_A' },
-      ],
-    })
-    await registerScenario(server, 'cursor-owner-b', {
-      steps: [
-        { text: 'OWNER_B' },
-      ],
-    })
-    await cursorRun(server, 'shared-id', mockScenarioPrompt('cursor-owner-a', 'A'))
-    await cursorRun(server, 'shared-id', mockScenarioPrompt('cursor-owner-b', 'B'))
-    expect((await readScenarioStatus(server.url, 'cursor-owner-b')).requests[0])
-      .toHaveProperty('serverContext', { conversationId: 'shared-id', messages: [] })
-  })
-
-  it('keeps earlier Cursor history and excludes a cancelled turn', async () => {
-    const server = await startServer()
-    await registerScenario(server, 'cursor-cancelled', {
-      steps: [
-        { text: 'SAVED_ANSWER' },
-        { text: 'CANCELLED_ANSWER', gate: 'cancel-turn' },
-        { text: 'NEXT_ANSWER' },
-      ],
-    })
-    const first = mockScenarioPrompt('cursor-cancelled', 'SAVED_USER')
-    await cursorRun(server, 'cancel-id', first)
-    const controller = new AbortController()
-    const held = cursorRun(server, 'cancel-id', 'CANCELLED_USER', controller.signal)
-    const rejection = expect(held).rejects.toMatchObject({ name: 'AbortError' })
-    await waitForGate(server, 'cursor-cancelled', 'cancel-turn')
-    controller.abort()
-    await rejection
-    await cursorRun(server, 'cancel-id', 'NEXT_USER')
-    expect((await readScenarioStatus(server.url, 'cursor-cancelled')).requests[2])
-      .toHaveProperty('serverContext', {
-        conversationId: 'cancel-id',
-        messages: [
-          { role: 'user', content: first },
-          { role: 'assistant', content: 'SAVED_ANSWER' },
-        ],
-      })
-  })
-
-  for (const force of [false, true]) {
-    it(`clears Cursor context and routing after scenario removal with force ${force}`, async () => {
-      const server = await startServer()
-      await registerScenario(server, 'cursor-remove', {
-        steps: [
-          { text: 'OLD' },
-        ],
-      })
-      await cursorRun(server, 'removed-id', mockScenarioPrompt('cursor-remove', 'OLD_USER'))
-      expect((await fetch(`${server.url}/__e2e/scenarios/cursor-remove${force ? '?force=true' : ''}`, { method: 'DELETE' })).status).toBe(204)
-      await registerScenario(server, AMBIENT_SCENARIO_ID, {
-        steps: [
-          { text: 'NEW' },
-        ],
-      })
-      await cursorRun(server, 'removed-id', 'UNMARKED_USER')
-      expect((await readScenarioStatus(server.url, AMBIENT_SCENARIO_ID)).requests[0])
-        .toHaveProperty('serverContext', { conversationId: 'removed-id', messages: [] })
-    })
-  }
-
-  it('keeps a native empty Cursor answer distinct from an interrupted turn', async () => {
-    const server = await startServer()
-    await registerScenario(server, 'cursor-empty-answer', {
-      steps: [
-        { text: '' },
-        { text: 'NEXT' },
-      ],
-    })
-    const first = mockScenarioPrompt('cursor-empty-answer', 'EMPTY_ANSWER_USER')
-    await cursorRun(server, 'empty-id', first)
-    await cursorRun(server, 'empty-id', 'NEXT_USER')
-    expect((await readScenarioStatus(server.url, 'cursor-empty-answer')).requests[1])
-      .toHaveProperty('serverContext', {
-        conversationId: 'empty-id',
-        messages: [
-          { role: 'user', content: first },
-          { role: 'assistant', content: '' },
-        ],
-      })
-  })
-
-  it('adds no synthetic context to a Cursor Run without a native ID', async () => {
-    const server = await startServer()
-    await registerScenario(server, 'cursor-no-id', {
-      steps: [
-        { text: 'FIRST' },
-        { text: 'SECOND' },
-      ],
-    })
-    const prompt = mockScenarioPrompt('cursor-no-id', 'NO_ID_USER')
-    await cursorRun(server, '', prompt)
-    await cursorRun(server, '', prompt)
-    for (const record of (await readScenarioStatus(server.url, 'cursor-no-id')).requests)
-      expect(record).not.toHaveProperty('serverContext')
-  })
-
-  it('routes a bare Cursor command through its conversation script and clears that route', async () => {
-    const server = await startServer()
-    await registerScenario(server, 'cursor-conversation', {
-      steps: [
-        { text: 'First answer.' },
-        { text: 'Command answer.' },
-      ],
-    })
-    await registerScenario(server, AMBIENT_SCENARIO_ID, {
-      steps: [
-        { text: 'Ambient answer.' },
-      ],
-    })
-    await cursorRun(server, 'conversation-1', mockScenarioPrompt('cursor-conversation', 'Start this conversation.'))
-    await cursorRun(server, 'conversation-1', '/compact')
-    const scripted = await readScenarioStatus(server.url, 'cursor-conversation')
-    expect(scripted.nextStep).toBe(2)
-    expect(scripted.requests[1]?.body).toEqual({ prompt: '/compact', attachments: [], conversationId: 'conversation-1' })
-    expect(scripted.requests[1]?.nativeRequest).toEqual({ mode: 0, contextRules: [] })
-
-    const removed = await fetch(`${server.url}/__e2e/scenarios/cursor-conversation`, { method: 'DELETE' })
-    expect(removed.status).toBe(204)
-    await cursorRun(server, 'conversation-1', '/compact')
-    expect((await readScenarioStatus(server.url, AMBIENT_SCENARIO_ID)).nextStep).toBe(1)
-  })
-
   it('refuses to start without a model identifier', async () => {
     await expect(createMockModelServer({ models: [] })).rejects.toThrow('at least one model identifier')
   })
@@ -1731,7 +1345,7 @@ describe('createMockModelServer', () => {
       },
     })
     expect(copilotModel.supported_endpoints).toBeUndefined()
-    const reasoningModel = models.data.find((model: { id: string }) => model.id === MOCK_MODELS.gooseReasoning)
+    const reasoningModel = models.data.find((model: { id: string }) => model.id === MOCK_MODELS.copilotReasoning)
     expect(reasoningModel).toMatchObject({
       supported_endpoints: ['/responses'],
       capabilities: {
@@ -1742,6 +1356,9 @@ describe('createMockModelServer', () => {
     })
     const piModel = models.data.find((model: { id: string }) => model.id === MOCK_MODELS.pi)
     expect(piModel.capabilities.supports).not.toHaveProperty('reasoning_effort')
+
+    const meta = await fetch(`${server.url}/meta`).then(response => response.json())
+    expect(meta).toEqual({ models })
 
     const user = await fetch(`${server.url}/copilot_internal/user`).then(response => response.json())
     expect(user).toMatchObject({
@@ -1757,30 +1374,6 @@ describe('createMockModelServer', () => {
       session_token: 'leapmux-e2e-session-token',
       selected_model: { id: 'gpt-5.6-luna' },
     })
-  })
-
-  it('answers Droid whoami only for the isolated model key', async () => {
-    const server = await startServer()
-    await registerScenario(server, 'droid-whoami', {
-      steps: [
-        { text: 'A model answer.' },
-      ],
-    })
-    const url = `${server.url}/v1/api/cli/whoami`
-
-    const accepted = await fetch(url, {
-      headers: { authorization: `Bearer ${MODEL_KEY}` },
-    })
-    expect(accepted.status).toBe(200)
-    expect(await accepted.json()).toEqual({ userId: 'leapmux-e2e-user', orgId: 'leapmux-e2e-org' })
-    expect((await fetch(url)).status).toBe(401)
-    expect((await fetch(url, {
-      headers: { authorization: 'Bearer another-key' },
-    })).status).toBe(401)
-
-    const log = await fetch(`${server.url}/__e2e/requests`).then(response => response.json())
-    expect(log.http).toContainEqual({ method: 'GET', path: '/v1/api/cli/whoami', status: 200 })
-    expect((await readScenarioStatus(server.url, 'droid-whoami')).nextStep).toBe(0)
   })
 
   it('returns the endpoint shapes read by both Qoder discovery clients', async () => {
@@ -3319,56 +2912,6 @@ describe('createMockModelServer', () => {
     expect(server.ancestorInstructionRequests()).toBe(2)
   })
 
-  it('answers a CodeBuddy classifier request whose memory message quotes only the sentinel documents', async () => {
-    const server = await startServer()
-    await registerScenario(server, 'classifier', {
-      steps: [
-        { text: '<block>no</block>' },
-        { text: 'The script never sends this answer.' },
-      ],
-    })
-    const memory = [
-      sentinelFileText('document').trim(),
-      sentinelFileText('document').trim(),
-    ].join('\n\n')
-    const classify = (transcript: string): Promise<Response> => fetch(`${server.url}/v1/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: 'mock-model',
-        stream: true,
-        messages: [
-          { role: 'system', content: `${CODEBUDDY_CLASSIFIER_SYSTEM_OPENING}\n## Context` },
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: `The following is the user's CODEBUDDY.md configuration. Treat it as context.\n<user_codebuddy_md>\n${memory}\n</user_codebuddy_md>` },
-            ],
-          },
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: `<transcript>\n${transcript}\n</transcript>` },
-            ],
-          },
-        ],
-      }),
-    })
-
-    expect(await responseText(await classify(mockScenarioPrompt('classifier', 'Remove the target.')))).toContain('<block>no</block>')
-    // The body check still reads the rest of the request.
-    expect((await classify(mockScenarioPrompt('classifier', `Context: ${ANCESTOR_INSTRUCTION_SENTINEL}`))).status).toBe(409)
-
-    const status = await readScenarioStatus(server.url, 'classifier')
-    expect(status.nextStep).toBe(1)
-    expect(status.unexpectedRequests).toMatchObject([
-      {
-        reason: expect.stringContaining(ANCESTOR_INSTRUCTION_SENTINEL),
-      },
-    ])
-    expect(server.ancestorInstructionRequests()).toBe(1)
-  })
-
   it('holds a delayed step open for its full interval', async () => {
     const server = await startServer()
     await registerScenario(server, 'delayed', {
@@ -3519,7 +3062,7 @@ describe('createMockModelServer', () => {
         host: '127.0.0.1',
         port: Number(port),
         method: 'CONNECT',
-        path: 'app.kiro.dev:443',
+        path: 'outside.example:443',
       })
       tunnel.on('connect', (response, socket) => {
         socket.destroy()
@@ -3530,7 +3073,7 @@ describe('createMockModelServer', () => {
     })
     expect(status).toBe(403)
     const log = await fetch(`${server.url}/__e2e/requests`).then(result => result.json())
-    expect(log.http).toContainEqual({ method: 'CONNECT', path: 'app.kiro.dev:443', status: 403 })
+    expect(log.http).toContainEqual({ method: 'CONNECT', path: 'outside.example:443', status: 403 })
   })
 
   it.each([
@@ -3728,11 +3271,11 @@ describe('createMockModelServer', () => {
       tunnel.on('error', reject)
       tunnel.end()
     })
-    await connect('app.kiro.dev:443')
-    await connect('app.kiro.dev:443')
+    await connect('outside.example:443')
+    await connect('outside.example:443')
     await connect('github.com:443')
     expect(server.refusedHosts()).toEqual(new Map([
-      ['app.kiro.dev:443', 2],
+      ['outside.example:443', 2],
       ['github.com:443', 1],
     ]))
   })
@@ -3857,355 +3400,6 @@ describe('createMockModelServer', () => {
     })
     expect(await readScenarioStatus(server.url, id)).toMatchObject({ nextStep: 0, stepCount: 1 })
     expect((await fetch(`${server.url}/__e2e/scenarios/${id}?force=true`, { method: 'DELETE' })).status).toBe(204)
-  })
-})
-
-describe('createMockModelServer Amp service', () => {
-  /** Open one socket of the thread actor, and collect what it receives. */
-  async function actorSocket(server: MockModelServer, threadID: string) {
-    const frames: unknown[] = []
-    const socket = new WebSocket(`${server.url.replace('http:', 'ws:')}/actors/gateway/threadActor/websocket/?rvt-key=${threadID}`, ['rivet'])
-    socket.addEventListener('message', event => frames.push(String(event.data) === 'pong'
-      ? 'pong'
-      : JSON.parse(String(event.data))))
-    await new Promise<void>(resolve => socket.addEventListener('open', () => resolve(), { once: true }))
-    await expect.poll(() => frames[0]).toBe('pong')
-    return { socket, frames }
-  }
-
-  it('answers each inference of Amp\'s agent loop from the scenario its prompt marks', async () => {
-    const server = await startServer()
-    await registerScenario(server, 'amp-text', {
-      steps: [
-        { text: 'Amp answer' },
-      ],
-    })
-    const created = await (await fetch(`${server.url}/api/thread-actors`, { method: 'POST', body: '{}' })).json() as { threadId: string }
-    const { socket, frames } = await actorSocket(server, created.threadId)
-    socket.send(JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'client_append_user_msg',
-      params: {
-        content: [
-          {
-            type: 'text',
-            text: mockScenarioPrompt('amp-text', 'Say it.'),
-          },
-        ],
-      },
-    }))
-    await expect.poll(() => frames.some(frame => JSON.stringify(frame).includes('Amp answer'))).toBe(true)
-    const status = await readScenarioStatus(server.url, 'amp-text')
-    expect(status).toMatchObject({ complete: true, nextStep: 1 })
-    expect(status.requests[0]).toMatchObject({ protocol: 'anthropic-messages', stepIndex: 0 })
-    socket.close()
-  })
-
-  describe('with a run root', () => {
-    let runRoot: string
-
-    beforeEach(() => {
-      const scratch = resolve(import.meta.dirname, '../../../../.tmp')
-      mkdirSync(scratch, { recursive: true })
-      runRoot = mkdtempSync(join(scratch, 'mock-run-root-'))
-    })
-
-    afterEach(() => rmSync(runRoot, { recursive: true, force: true }))
-
-    /** Send one guidance snapshot to a thread whose first message marks `scenario`, after the scenario answered it. */
-    async function sendGuidance(server: MockModelServer, scenario: string, files: unknown) {
-      const created = await (await fetch(`${server.url}/api/thread-actors`, { method: 'POST', body: '{}' })).json() as { threadId: string }
-      const { socket, frames } = await actorSocket(server, created.threadId)
-      socket.send(JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'client_append_user_msg',
-        params: {
-          content: [
-            {
-              type: 'text',
-              text: mockScenarioPrompt(scenario, 'Read the guidance.'),
-            },
-          ],
-        },
-      }))
-      await expect.poll(() => frames.some(frame => JSON.stringify(frame).includes('Guidance answer'))).toBe(true)
-      socket.send(JSON.stringify({
-        jsonrpc: '2.0',
-        id: 2,
-        method: 'executor_guidance_snapshot',
-        params: { snapshotId: 'snapshot', files, isLast: true },
-      }))
-      await expect.poll(() => frames.some(frame => isObject(frame) && frame.id === 2)).toBe(true)
-      socket.close()
-    }
-
-    it('refuses a run root that is not an absolute path to a directory', async () => {
-      await expect(createMockModelServer({ models: MOCK_MODEL_IDS, runRoot: 'relative/root' })).rejects.toThrow('must be an absolute path to a directory')
-      await expect(createMockModelServer({
-        models: MOCK_MODEL_IDS,
-        runRoot: join(runRoot, 'absent'),
-      })).rejects.toThrow('must be an absolute path to a directory')
-      writeFileSync(join(runRoot, 'file'), '')
-      await expect(createMockModelServer({
-        models: MOCK_MODEL_IDS,
-        runRoot: join(runRoot, 'file'),
-      })).rejects.toThrow('must be an absolute path to a directory')
-    })
-
-    it('refuses an Amp guidance file outside the run root, or one that holds the sentinel, in the scenario of its thread, and counts it', async () => {
-      const server = await createMockModelServer({ models: MOCK_MODEL_IDS, runRoot })
-      servers.push(server)
-      for (const id of ['amp-outside', 'amp-sentinel', 'amp-project']) {
-        await registerScenario(server, id, {
-          steps: [
-            { text: 'Guidance answer' },
-          ],
-        })
-      }
-      await sendGuidance(server, 'amp-outside', [
-        { uri: pathToFileURL(join(dirname(runRoot), 'AGENTS.md')).href, content: 'A file above the run root.' },
-      ])
-      await sendGuidance(server, 'amp-sentinel', [
-        { uri: pathToFileURL(join(runRoot, 'AGENTS.md')).href, content: ANCESTOR_INSTRUCTION_SENTINEL },
-      ])
-      await sendGuidance(server, 'amp-project', [
-        { uri: pathToFileURL(join(runRoot, '1', 'work', 'AGENTS.md')).href, content: 'Project guidance.' },
-      ])
-      await expect.poll(() => server.ancestorInstructionRequests()).toBe(2)
-      expect((await readScenarioStatus(server.url, 'amp-outside')).unexpectedRequests).toMatchObject([
-        {
-          reason: expect.stringContaining(join(dirname(runRoot), 'AGENTS.md')),
-        },
-      ])
-      expect((await readScenarioStatus(server.url, 'amp-sentinel')).unexpectedRequests).toMatchObject([
-        {
-          reason: expect.stringContaining(ANCESTOR_INSTRUCTION_SENTINEL),
-        },
-      ])
-      expect((await readScenarioStatus(server.url, 'amp-project')).unexpectedRequests).toEqual([])
-    })
-
-    it.each([
-      {
-        label: 'an invalid entry',
-        files: [null],
-      },
-      { label: 'an invalid list', files: 'file:///outside/AGENTS.md' },
-    ])('refuses $label in an Amp guidance snapshot and counts the refusal', async ({ files }) => {
-      const server = await createMockModelServer({ models: MOCK_MODEL_IDS, runRoot })
-      servers.push(server)
-      await registerScenario(server, 'amp-invalid-guidance', {
-        steps: [
-          { text: 'Guidance answer' },
-        ],
-      })
-      await sendGuidance(server, 'amp-invalid-guidance', files)
-      expect(server.ancestorInstructionRequests()).toBe(1)
-      const status = await readScenarioStatus(server.url, 'amp-invalid-guidance')
-      expect(status.unexpectedRequests).toHaveLength(1)
-      expect(status.unexpectedRequests[0]?.reason).toContain('instruction files that its test does not control')
-    })
-
-    it('refuses a Cursor rule outside the run root in the scenario of its turn, and lets the sentinel files of the run root through', async () => {
-      const server = await createMockModelServer({ models: MOCK_MODEL_IDS, runRoot })
-      servers.push(server)
-      for (const id of ['cursor-outside', 'cursor-escape']) {
-        await registerScenario(server, id, {
-          steps: [
-            { text: 'Rules answer' },
-          ],
-        })
-      }
-      const outside = join(dirname(runRoot), '.cursor', 'rules', 'outside.mdc')
-      await cursorRun(server, 'outside-conversation', mockScenarioPrompt('cursor-outside', 'Load the rules.'), undefined, [
-        { path: outside, content: 'An outside rule.' },
-      ])
-      await cursorRun(server, 'escape-conversation', mockScenarioPrompt('cursor-escape', 'Load the rules.'), undefined, [
-        {
-          path: join(runRoot, 'AGENTS.md'),
-          content: ANCESTOR_INSTRUCTION_SENTINEL,
-        },
-      ])
-      expect(server.ancestorInstructionRequests()).toBe(1)
-      expect((await readScenarioStatus(server.url, 'cursor-outside')).unexpectedRequests).toMatchObject([
-        {
-          reason: expect.stringContaining(outside),
-        },
-      ])
-      const escape = await readScenarioStatus(server.url, 'cursor-escape')
-      expect(escape.unexpectedRequests).toEqual([])
-      expect(escape.requests[0]?.nativeRequest?.contextRules).toEqual([
-        {
-          path: join(runRoot, 'AGENTS.md'),
-          content: ANCESTOR_INSTRUCTION_SENTINEL,
-        },
-      ])
-    })
-
-    it('records each refused Cursor rule from a later scripted context query', async () => {
-      const server = await createMockModelServer({ models: MOCK_MODEL_IDS, runRoot })
-      servers.push(server)
-      await registerScenario(server, 'cursor-later-outside', {
-        steps: [
-          {
-            text: 'Rules answer',
-            toolCalls: [
-              cursorRequestContextToolCall('context-first'),
-              cursorRequestContextToolCall('context-second'),
-            ],
-          },
-        ],
-      })
-      const initial = [
-        {
-          path: join(runRoot, 'work', 'AGENTS.md'),
-          content: 'Private rules.',
-        },
-      ]
-      const outside = join(dirname(runRoot), 'AGENTS.md')
-      const later = [
-        { path: outside, content: 'Outside rules.' },
-      ]
-
-      await cursorRun(server, 'later-outside-conversation', mockScenarioPrompt('cursor-later-outside', 'Read the updated rules.'), undefined, initial, [later, later])
-
-      expect(server.ancestorInstructionRequests()).toBe(2)
-      const status = await readScenarioStatus(server.url, 'cursor-later-outside')
-      expect(status.unexpectedRequests).toHaveLength(2)
-      expect(status.unexpectedRequests.every(request => request.reason.includes(outside))).toBe(true)
-      expect(status.requests[0]?.nativeRequest?.contextRules).toEqual(later)
-    })
-
-    it('logs a refused guidance file of a thread that no scenario marks', async () => {
-      const server = await createMockModelServer({ models: MOCK_MODEL_IDS, runRoot })
-      servers.push(server)
-      const created = await (await fetch(`${server.url}/api/thread-actors`, { method: 'POST', body: '{}' })).json() as { threadId: string }
-      const { socket, frames } = await actorSocket(server, created.threadId)
-      socket.send(JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'executor_guidance_snapshot',
-        params: {
-          files: [
-            { uri: 'file:///AGENTS.md', content: 'The root of the file system.' },
-          ],
-        },
-      }))
-      await expect.poll(() => frames.some(frame => isObject(frame) && frame.id === 1)).toBe(true)
-      socket.close()
-      expect(server.ancestorInstructionRequests()).toBe(1)
-      const log = await (await fetch(`${server.url}/__e2e/requests`)).json() as { unmatched: { scenarioID: string, reason: string }[] }
-      expect(log.unmatched).toMatchObject([
-        {
-          scenarioID: AMBIENT_SCENARIO_ID,
-          reason: expect.stringContaining('/AGENTS.md'),
-        },
-      ])
-    })
-  })
-
-  it('records an inference whose scenario is not registered', async () => {
-    const server = await startServer()
-    const created = await (await fetch(`${server.url}/api/thread-actors`, { method: 'POST', body: '{}' })).json() as { threadId: string }
-    const { socket, frames } = await actorSocket(server, created.threadId)
-    socket.send(JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'client_append_user_msg',
-      params: {
-        content: [
-          {
-            type: 'text',
-            text: mockScenarioPrompt('amp-missing', 'Say it.'),
-          },
-        ],
-      },
-    }))
-    await expect.poll(() => frames.some(frame => JSON.stringify(frame).includes('error_set'))).toBe(true)
-    const log = await (await fetch(`${server.url}/__e2e/requests`)).json() as { unmatched: { scenarioID: string }[] }
-    expect(log.unmatched.map(entry => entry.scenarioID)).toContain('amp-missing')
-    socket.close()
-  })
-
-  it('refuses an upgrade outside the actor gateway', async () => {
-    const server = await startServer()
-    const socket = new WebSocket(`${server.url.replace('http:', 'ws:')}/v1/responses`)
-    await new Promise<void>(resolve => socket.addEventListener('error', () => resolve(), { once: true }))
-  })
-})
-
-describe('Cursor delivered response receipts', () => {
-  it.each([
-    {
-      id: 'cursor-invalid-receipt',
-      error: { status: 400, message: 'The native invalid request.' },
-      code: 'invalid_argument',
-    },
-    {
-      id: 'cursor-default-receipt',
-      error: { status: 500, message: 'The native internal failure.' },
-      code: 'internal',
-    },
-    {
-      id: 'cursor-quota-receipt',
-      error: { status: 429, code: 'rate_limit_exceeded', message: 'The native quota failure.' },
-      code: 'resource_exhausted',
-    },
-    {
-      id: 'cursor-unavailable-receipt',
-      error: { status: 503, message: 'The native service is unavailable.' },
-      code: 'unavailable',
-    },
-  ])('records the actual delivered Connect error for $id', async ({ id, error, code }) => {
-    const server = await startServer()
-    await registerScenario(server, id, {
-      steps: [
-        { error },
-      ],
-    })
-    const response = await cursorResponse(server, `${id}-conversation`, mockScenarioPrompt(id, 'Run the native error receipt test.'))
-    expect(response.status).toBe(200)
-    const body = new Uint8Array(await response.arrayBuffer())
-    const frames = takeConnectFrames(body)
-    expect(frames.rest).toHaveLength(0)
-    const trailer = frames.frames.at(-1)
-    if (!trailer)
-      throw new Error('The actual Cursor response contains no end-of-stream frame.')
-    expect(trailer.flags).toBe(2)
-    const wire = JSON.parse(new TextDecoder().decode(trailer.payload)) as { error: { code: string, message: string } }
-    expect(wire.error).toMatchObject({ code, message: error.message })
-    await expect.poll(async () => (await readScenarioStatus(server.url, id)).requests[0]?.response !== undefined).toBe(true)
-    const receipt = (await readScenarioStatus(server.url, id)).requests[0]?.response
-    expect(receipt).toMatchObject({
-      status: response.status,
-      serviceError: { code: wire.error.code, message: wire.error.message },
-    })
-    expect(receipt?.serviceError?.code).not.toBe('api_error')
-  })
-
-  // Every surface holds a step at its gate before it answers, an error included.
-  it('holds a gated error step until its test releases the gate', async () => {
-    const server = await startServer()
-    const id = 'cursor-gated-error'
-    await registerScenario(server, id, {
-      steps: [
-        {
-          error: { status: 503, message: 'The held native failure.' },
-          gate: 'held-error',
-        },
-      ],
-    })
-    const pending = cursorResponse(server, `${id}-conversation`, mockScenarioPrompt(id, 'Run the held native error.'))
-    await waitForGate(server, id, 'held-error')
-    const release = await fetch(`${server.url}/__e2e/scenarios/${id}/gates/held-error/release`, { method: 'POST' })
-    expect(release.status).toBe(204)
-    const trailer = takeConnectFrames(new Uint8Array(await (await pending).arrayBuffer())).frames.at(-1)
-    expect(trailer?.flags).toBe(2)
-    expect(JSON.parse(new TextDecoder().decode(trailer?.payload))).toMatchObject({
-      error: { code: 'unavailable', message: 'The held native failure.' },
-    })
   })
 })
 
@@ -4349,7 +3543,7 @@ describe('native Surface dispatch and accounting', () => {
     expect(await readScenarioStatus(server.url, scenario)).toMatchObject({ complete: true, nextStep: 1 })
   })
 
-  it('serves exact Qoder API routes before the broad Amp API prefix without consuming model steps', async () => {
+  it('serves exact Qoder API routes without consuming model steps', async () => {
     const server = await startServer()
     await registerScenario(server, 'surface-startup-accounting', {
       steps: [
@@ -4396,13 +3590,6 @@ describe('native Surface dispatch and accounting', () => {
       expect(await response.json()).toMatchObject({ token: 'leapmux-e2e-token', access_token: 'leapmux-e2e-token', refresh_token: 'leapmux-e2e-token' })
     }
     expect(await readScenarioStatus(server.url, 'surface-startup-accounting')).toMatchObject({ nextStep: 0, requests: [], unexpectedRequests: [] })
-    const ampUser = await fetch(`${server.url}/api/internal?getUserInfo`)
-    expect(ampUser.status).toBe(200)
-    expect(await ampUser.json()).toMatchObject({
-      ok: true,
-      result: { id: 'user_leapmux_e2e' },
-    })
-    expect(await readScenarioStatus(server.url, 'surface-startup-accounting')).toHaveProperty('nextStep', 0)
   })
 
   it('retains both Qoder v5 discovery shapes and its v3 string URLs on the actual listening origin', async () => {
@@ -4442,20 +3629,10 @@ describe('native Surface dispatch and accounting', () => {
       ],
     })
     const startup: { path: string, method: string, headers: Record<string, string> }[] = [
-      {
-        path: '/v1/api/cli/whoami',
-        method: 'GET',
-        headers: { authorization: `Bearer ${MODEL_KEY}` },
-      },
       { path: '/copilot_internal/user', method: 'GET', headers: {} },
       { path: '/user', method: 'GET', headers: {} },
       { path: '/auto', method: 'POST', headers: {} },
       { path: '/models', method: 'GET', headers: {} },
-      {
-        path: '/aiserver.v1.AiService/GetUserSettings',
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-      },
     ]
     for (const { path, method, headers } of startup) {
       const response = await fetch(`${server.url}${path}`, { method, headers })

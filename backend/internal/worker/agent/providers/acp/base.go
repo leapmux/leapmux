@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -41,20 +42,13 @@ const (
 	acpMethodSessionRequestPermission = MethodSessionRequestPermission
 	MethodSessionCancel               = "session/cancel"
 	// An agent sends this JSON-RPC notification to withdraw a request.
-	// The providers use two spellings:
-	//   - Goose uses `$/cancel_request`.
-	//   - Language Server Protocol uses `$/cancelRequest`, the source of the same convention.
 	// Both spellings identify the request through `params.requestId`.
 	acpMethodCancelRequestSnake = "$/cancel_request"
 	acpMethodCancelRequestCamel = "$/cancelRequest"
 	MethodSessionNew            = "session/new"
 	MethodSessionLoad           = "session/load"
 	// MethodSessionResume opens a stored session without replaying it.
-	// These providers resume through this method:
-	//   - OpenCode.
-	//   - Kilo.
-	//   - Grok Build.
-	//   - Qwen Code.
+	// Grok Build resumes through this method.
 	// A session/load replay would draw the entire conversation in the transcript again.
 	MethodSessionResume   = "session/resume"
 	MethodSessionFork     = "session/fork"
@@ -64,7 +58,7 @@ const (
 	// MethodSessionSetConfigOption identifies ACP's session/set_config_option setter.
 	// Its params contain {sessionId, configId, value}, and its response contains the refreshed configOptions list.
 	// It writes mutable option groups that have no dedicated set_model or set_mode channel.
-	// Examples include OpenCode and Kilo's effort option and Goose's thinking_effort option.
+	// Examples include the effort options of Grok Build and Devin.
 	MethodSessionSetConfigOption = "session/set_config_option"
 
 	// These ACP host terminal methods run from the agent to the client.
@@ -87,7 +81,7 @@ type ModeChannel int
 const (
 	// ModeChannelUnmapped tracks permission mode through native modes/current_mode_update.
 	// It exposes configOptions `mode` as a separate mutable option group.
-	// This is the zero-value default. Fast Agent uses this channel.
+	// This is the zero-value default.
 	ModeChannelUnmapped ModeChannel = iota
 	// ModeChannelPermissionMode uses configOptions `mode` to select permission mode.
 	ModeChannelPermissionMode
@@ -101,7 +95,6 @@ const (
 type Base struct {
 	additionalDirs       []string
 	additionalDirsInArgs bool
-	pendingFollowUp      *acpFollowUpPrompt
 	rootCallbacks        rootTranscriptCallbacks
 	// stopDone closes when the pre-stop owner finishes teardown. Mu protects its installation.
 	stopDone chan struct{}
@@ -117,8 +110,8 @@ type Base struct {
 	promptActive bool
 	// interruptRequested records that the reader stopped the current turn.
 	// A later tool result then reports that stop instead of the provider's original status.
-	// Cursor and Reasonix send `failed` for a cancelled command.
-	// OpenCode and Kilo send an empty `completed` result.
+	// An agent can send `failed` for a cancelled command.
+	// A server can send an empty `completed` result.
 	// Without this field, the row reports a failure caused by the reader's stop or reports nothing.
 	// b.Mu protects the field. See noteACPInterruptRequested.
 	interruptRequested bool
@@ -133,8 +126,6 @@ type Base struct {
 	agentTurnQueued    bool
 	queuedAgentTurnEnd *acpAgentTurnEnd
 	publishTurnActive  func(active bool, seq uint64)
-	steerMethod        string
-	steerRunID         string
 	urlElicitations    map[string]acpURLElicitation
 	// closesSessions records that the initialize response advertised
 	// session/close, which a context clear sends for the session that it
@@ -165,7 +156,6 @@ type Base struct {
 	// Providers that support goals read their command token from it.
 	//
 	// The set belongs to the process, so ClearContext preserves it while clearing other session fields.
-	// Goose advertises it once in the first session/prompt, never in a session/new reply.
 	// Clearing it would disable a working control until the user's next message.
 	// A late update from a replaced session can only repeat the commands that the same binary offers.
 	// Claude's hasGoalCommand describes the binary for the same reason.
@@ -185,6 +175,7 @@ type Base struct {
 	reapplySettings       func()                // called by ClearContext after session/new to re-apply model, mode, etc.
 	refreshFromSession    func(json.RawMessage) // called by ClearContext after reapplySettings to sync state from the session response
 	sessionID             string
+	sessionClosed         bool
 	// seenSessionIDs includes observed conversation IDs after their routes
 	// retire. Mu protects it. Hash keys retain no large native ID strings.
 	seenSessionIDs      map[[sha256.Size]byte]struct{}
@@ -204,7 +195,7 @@ type Base struct {
 	// secondaryFallback holds this provider's static permission modes or primary agents.
 	// OptionGroups returns this list before the session reports its catalog.
 	// Start reads the list from the provider's static groups.
-	// It remains nil for a provider with no list, such as Reasonix.
+	// It remains nil for a provider with no list.
 	// The shared OptionGroups therefore serves every ACP family without a provider override.
 	// StaticSecondaryGroup uses the same fallback during registration.
 	secondaryFallback []*leapmuxv1.AvailableOption
@@ -425,7 +416,6 @@ func (b *Base) handleACPUpdateWithMeta(wrapper acpSessionUpdate) {
 		// Neither field belongs to the conversation, and each turn supplies an update.
 		// Persisting those updates put a raw JSON row in every transcript.
 		// A provider with its own metadata field uses sessionMetadataHandler before this switch.
-		// Goose reads its steer-run identifier there.
 		//
 		// The runtime computes a real title, while LeapMux assigns its own tab names.
 		// Adopting the runtime title requires a presentation decision, so this handler leaves it unread.
@@ -570,13 +560,8 @@ func (b *Base) ClearContext() (string, error) {
 	// A goal belongs to a session, and this call replaces that session.
 	// Codex and ZCode clear the goal in their ClearContext methods for the same reason.
 	// These ACP providers report goals:
-	//   - Goose.
+	//   - Devin.
 	//   - Grok Build.
-	//   - Junie.
-	//   - Kilo.
-	//   - Kiro.
-	//   - Qwen Code.
-	//   - Reasonix.
 	//
 	// A provider that reports no goal causes no write.
 	// ClearGoal reads the row and returns without a broadcast when no goal exists.
@@ -645,6 +630,7 @@ func (b *Base) newSessionLocked() (sessionID string, resp json.RawMessage, outgo
 			b.Mu.Lock()
 			b.recordSessionIDLocked(session.SessionID)
 			b.sessionID = session.SessionID
+			b.sessionClosed = false
 			// The swap ends the preceding session's turn and clears every field owned by that turn.
 			// The interrupt note is one such field.
 			// Keeping it would mark every completed tool row in the next turn as Interrupted.
@@ -1105,7 +1091,6 @@ func (b *Base) applySessionRefresh(resp json.RawMessage) {
 	//
 	// A settings write that returns a newer option snapshot replaces this captured snapshot completely.
 	// Skip the older snapshot, which could remove options that the write revealed.
-	// For example, Kiro reports effort after the model write and omits it from session/new.
 	// Compare the catalog with its state before the session change because the restoration writes do not broadcast status.
 	var optionListChanged bool
 	if b.options.foldedSinceSessionStart() {
@@ -1246,9 +1231,9 @@ func (b *Base) configurePrimaryAgents(modes []ModeInfo, currentModeID, requested
 }
 
 // buildPrimaryAgentOptions converts the handshake modes channel into primary-agent options.
-// It normalizes names because OpenCode-family agents often report name == id or names containing only whitespace.
+// It normalizes names because servers often report name == id or names containing only whitespace.
 // It skips IDs that primaryAgentHiddenFilter marks as hidden.
-// OpenCode hides its compaction, title, and summary pseudo-agents through that filter.
+// A hidden agent stays out of the picker.
 func (b *Base) buildPrimaryAgentOptions(modes []ModeInfo, currentModeID string) []*leapmuxv1.AvailableOption {
 	normalized := make([]ModeInfo, len(modes))
 	copy(normalized, modes)
@@ -1322,12 +1307,12 @@ func acpApplySetting(providerName, agentID, name, value string, apply func(strin
 //
 // The hooks control each provider's capabilities.
 // clientCapabilities.terminal is true unless Hooks.DisableHostTerminal disables host terminals.
-// Agents that honor this capability, such as Goose and Reasonix, route shell commands through terminal/*.
+// Agents that honor this capability route shell commands through terminal/*.
 // The handlers in terminal.go expose KindShell background-task rows.
 // Providers that run their own shell commands disable this capability.
 //
 // clientCapabilities.fs.* is true unless Hooks.DisableHostFileSystem disables the host filesystem.
-// Agents that edit through the client, such as Dirac's edit_file, read and write the same file state as the host.
+// Agents that edit through the client read and write the same file state as the host.
 // The handlers live in fs.go. See issue #370.
 // Providers that require their own filesystem disable both filesystem capabilities.
 // Hooks.ClientCapabilityMeta and Hooks.InitializeMeta supply the two `_meta` objects.
@@ -1406,18 +1391,10 @@ func buildACPSessionRequest(resumeSessionID, workingDir, newMethod, resumeMethod
 func (b *Base) wireTurnActive() {
 	b.publishTurnActive = func(active bool, seq uint64) {
 		b.Mu.Lock()
-		steerable := active && b.steersLocked()
+		steerable := active && b.hooks.SteersByOwnRoute
 		b.Mu.Unlock()
 		providerkit.PublishTurnStateTo(b.sink, agentapi.TurnState{Active: active, Steerable: steerable}, seq)
 	}
-}
-
-// steersLocked reports whether the agent supports steering through an advertised method or a provider-owned route.
-// SupportsSteering and each published turn's steerable flag use this same result.
-// The Steer control and input queue therefore cannot disagree.
-// The caller holds b.Mu.
-func (b *Base) steersLocked() bool {
-	return b.steerMethod != "" || b.hooks.SteersByOwnRoute
 }
 
 // notePromptActive publishes the turn state from promptActive, the single source.
@@ -1438,61 +1415,11 @@ func (b *Base) notePromptActive() {
 	b.publishTurnActive(active, seq)
 }
 
-// SupportsSteering reports whether the agent supports an advertised steer method or a provider-owned route through Hooks.SteersByOwnRoute.
-// An ACP server advertises the method in its initialize response.
-// A provider that uses that method can therefore answer only after the handshake.
+// SupportsSteering reports whether this provider implements a steering route.
 func (b *Base) SupportsSteering() bool {
 	b.Mu.Lock()
 	defer b.Mu.Unlock()
-	return b.steersLocked()
-}
-
-// SteerAdvertised sends input through the native method that the agent advertised.
-func (b *Base) SteerAdvertised(content string, attachments []*leapmuxv1.Attachment) error {
-	_, err := b.SteerAdvertisedResult(content, attachments)
-	return err
-}
-
-// SteerAdvertisedResult sends input and returns the native result after the same admission checks.
-func (b *Base) SteerAdvertisedResult(content string, attachments []*leapmuxv1.Attachment) (json.RawMessage, error) {
-	if b.inputAdmissionClosed() {
-		return nil, errors.New("agent is stopped")
-	}
-	b.sessionMu.RLock()
-	defer b.sessionMu.RUnlock()
-	b.Mu.Lock()
-	method, active, sessionID, stopped := b.steerMethod, b.promptActive, b.sessionID, b.inputAdmissionClosedLocked()
-	b.Mu.Unlock()
-	if stopped {
-		return nil, errors.New("agent is stopped")
-	}
-	if method == "" {
-		return nil, agentapi.ErrSteeringUnsupported
-	}
-	if !active {
-		return nil, agentapi.ErrNoActiveTurn
-	}
-	params, err := json.Marshal(map[string]interface{}{
-		"sessionId": sessionID,
-		"prompt":    BuildPromptBlocks(content, agentapi.ClassifyAttachments(attachments)),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("marshal ACP steer params: %w", err)
-	}
-	result, err := b.SendRequest(method, params, b.APITimeout())
-	if err != nil {
-		if providerkit.HasJSONRPCErrorCode(err, -32600, -32602) {
-			return nil, agentapi.ErrNoActiveTurn
-		}
-		return nil, providerkit.ClassifyJSONRPCDeliveryError(method, err)
-	}
-	b.Mu.Lock()
-	stillActive := b.promptActive
-	b.Mu.Unlock()
-	if !stillActive {
-		return nil, agentapi.ErrNoActiveTurn
-	}
-	return result, nil
+	return b.hooks.SteersByOwnRoute
 }
 
 // Stop performs these operations:
@@ -1689,18 +1616,6 @@ func (b *Base) clearActivePrompt() {
 	b.notePromptActive()
 }
 
-func (b *Base) clearActivePromptForSession(sessionID string) bool {
-	b.Mu.Lock()
-	if b.sessionID != sessionID || b.agentTurnQueued || b.agentTurnActive {
-		b.Mu.Unlock()
-		return false
-	}
-	b.resetTurnStateLocked()
-	b.Mu.Unlock()
-	b.notePromptActive()
-	return true
-}
-
 // resetTurnStateLocked clears every field that belongs to one turn.
 // The caller must hold b.Mu.
 // This method defines the complete set once, so a session swap and turn end cannot clear different subsets.
@@ -1715,13 +1630,11 @@ func (b *Base) clearActivePromptForSession(sessionID string) bool {
 // handleToolCallUpdate reads it without checking promptActive, and the prompt response runs on a separate goroutine.
 // Otherwise a tool update after the turn's end would report an interruption for as long as the tab stays idle.
 func (b *Base) resetTurnStateLocked() {
-	b.pendingFollowUp = nil
 	b.promptActive = false
 	b.promptOutputDrained = false
 	b.agentTurnActive = false
 	b.agentTurnQueued = false
 	b.queuedAgentTurnEnd = nil
-	b.steerRunID = ""
 	b.interruptRequested = false
 }
 
@@ -1752,7 +1665,7 @@ func (b *Base) persistPromptResponseTo(writer agentapi.TranscriptServices, conte
 			content.Completion = b.turnEndCompletion(content.Original)
 		}
 	}
-	if err := writer.PersistTurnEnd(agentapi.WithToolUseCount(content, numToolUses), agentapi.SpanInfo{}); err != nil && !agentapi.OutputRetained(err) {
+	if err := writer.PersistTurnEnd(agentapi.WithToolUseCount(content, numToolUses), agentapi.SpanInfo{}); agentapi.OutputFailed(err) {
 		slog.Error("persist ACP prompt result", "agent_id", b.AgentID(), "error", err)
 	}
 	if resetSpans {
@@ -1797,8 +1710,7 @@ type ToolOutputObservation struct {
 }
 
 // ToolCallUpdateEnvelope is the parsed shape of an ACP session/notification
-// tool_call_update. Meta carries provider-specific payloads like Goose's
-// tool-request notifications.
+// tool_call_update. Meta carries provider-specific payloads on each update.
 type ToolCallUpdateEnvelope struct {
 	ToolCallID string          `json:"toolCallId"`
 	Status     string          `json:"status"`
@@ -1819,7 +1731,7 @@ const (
 	// Detectors with descriptive fields use this mode for spawn, tool-request, and progress observations.
 	ModeUpsert acpObservationMode = iota
 	// ModeCloseOnly skips the upsert and closes an existing row without creating one.
-	// Closing-update detectors that run for every tool_call, such as Goose and Cursor, use this mode.
+	// Closing-update detectors that run for every tool_call, use this mode.
 	// A plain tool's final update therefore cannot create an incorrect subagent row.
 	ModeCloseOnly
 )
@@ -1863,7 +1775,6 @@ type SubagentObservation struct {
 	//
 	// The prompt waits under RowKey until the child exists.
 	// Some providers report the prompt before the child identity.
-	// Goose identifies its child from the first forwarded tool request.
 	// Closing an unlinked row removes its prompt.
 	Prompt string
 	// CloseRow gives the row its final Status after the upsert when true.
@@ -1889,13 +1800,11 @@ type SubagentObservation struct {
 	Mode acpObservationMode
 	// RenameFrom, when set, renames the existing row from RenameFrom to RowKey before the close.
 	// Use it when a provider opens a row under one key and learns the stable child ID only in the final update.
-	// OpenCode opens under toolCallId and learns the session ID in that final update.
 	// One row then represents the entire lifecycle.
 	// Creating a second RowKey row and separately closing RenameFrom would split one task across two keys.
 	// If that separate close never occurs, the spawn row also remains open.
 	RenameFrom string
 	// A non-nil ChildTranscriptPayload persists in the child transcript through PersistChildMessage.
-	// Goose uses it for tool requests.
 	// A non-nil ChildUpdate is a session update the base feeds through the child
 	// conversation after this observation applies, so the child assembles it as
 	// it assembles any update. ChildUpdateFlush persists what the update
@@ -1949,7 +1858,7 @@ func decodeACPToolCallUpdate(fields map[string]json.RawMessage) (ToolCallUpdateE
 // Shared code reads one field instead of inferring a spawn from populated registry fields.
 //
 // The preceding inference treated an upsert of a Running row as a spawn, which asks a different question.
-// Goose's subagent_tool_request updates an existing running subagent and upserts its running row.
+// A progress update can upsert an existing running row.
 // That inference incorrectly classified the update as a spawn and removed the enclosing tool call's span.
 //
 // Keep the RowKey guard.
@@ -2021,7 +1930,26 @@ func (b *Base) handleUsageUpdate(update json.RawMessage) {
 		slog.Warn("acp usage update unmarshal failed", "provider", b.ProviderName(), "agent_id", b.AgentID(), "error", err)
 		return
 	}
+	published := ContextUsage{Used: usage.Used, Size: usage.Size}
+	if usage.Cost.Currency == "USD" {
+		published.CostUSD = usage.Cost.Amount
+	}
+	b.PublishContextUsage(published)
+}
 
+// ContextUsage is the context usage that an ACP usage_update states: the
+// tokens that the context holds, the size of the context window, and the
+// session's total cost in US dollars.
+type ContextUsage struct {
+	Used    int64
+	Size    int64
+	CostUSD float64
+}
+
+// PublishContextUsage publishes the context usage that a usage_update states.
+// A provider calls it for usage that it reads beside the ACP stream. A cost of
+// zero or less states no cost.
+func (b *Base) PublishContextUsage(usage ContextUsage) {
 	// ACP reports one used-token total and no breakdown, so it lands on Input and
 	// the other three counts stay zero.
 	contextUsage := providerkit.ContextUsageMap(providerkit.ContextTokenCounts{Input: usage.Used})
@@ -2029,8 +1957,8 @@ func (b *Base) handleUsageUpdate(update json.RawMessage) {
 	info := map[string]interface{}{
 		contracts.SessionInfoKeyContextUsage: contextUsage,
 	}
-	if usage.Cost.Amount > 0 && usage.Cost.Currency == "USD" {
-		info[contracts.SessionInfoKeyTotalCostUsd] = usage.Cost.Amount
+	if usage.CostUSD > 0 {
+		info[contracts.SessionInfoKeyTotalCostUsd] = usage.CostUSD
 	}
 	b.sink.BroadcastSessionInfo(info)
 }
@@ -2040,8 +1968,7 @@ type SessionConfig struct {
 	NewMethod    string // e.g. "session/new"
 	ResumeMethod string // e.g. "session/load" or "session/resume"
 	// ForkRequiresLoad loads the source session via ResumeMethod in the fresh
-	// ACP process before invoking session/fork (required by providers such as
-	// Junie that only fork a session already loaded in the current process).
+	// ACP process before invoking session/fork.
 	ForkRequiresLoad bool
 }
 
@@ -2062,6 +1989,35 @@ type SessionResult struct {
 	Raw            json.RawMessage // full session response for provider-specific parsing
 }
 
+// initializeACP starts reading the process output and sends initialize. It
+// records what the response advertises: the steer method of the provider,
+// session/close and session/fork. A failure stops the process.
+func (b *Base) initializeACP(stdout, stderr io.ReadCloser, initParams json.RawMessage, timeout time.Duration) (json.RawMessage, error) {
+	b.DrainStderr(stderr)
+
+	// Install the progress-reset decorator once for every ACP provider.
+	b.sink = agentapi.NewModelProgressResetSink(b.sink)
+	b.beginSessionUpdates()
+
+	scanner := b.NewOutputScanner(stdout)
+	go b.ReadOutputLoop(scanner, b.handleOutput)
+
+	initResp, err := b.SendRequest(MethodInitialize, initParams, timeout)
+	if err != nil {
+		b.stopAndWait()
+		return nil, b.FormatStartupError("initialize", err)
+	}
+	if b.hooks.InitializeResponse != nil {
+		b.hooks.InitializeResponse(initResp)
+	}
+	closesSessions, forksSessions, _ := readSessionCapabilities(initResp)
+	b.Mu.Lock()
+	b.closesSessions = closesSessions
+	b.forksSessions = forksSessions
+	b.Mu.Unlock()
+	return initResp, nil
+}
+
 // startACPHandshake performs the shared ACP startup steps:
 //   - Drain stderr.
 //   - Prepare the scanner.
@@ -2075,37 +2031,17 @@ func (b *Base) startACPHandshake(
 	initParams json.RawMessage,
 	sessionCfg SessionConfig,
 ) (*SessionResult, error) {
-	b.DrainStderr(stderr)
-
-	// Install the progress-reset decorator once for every ACP provider.
-	b.sink = agentapi.NewModelProgressResetSink(b.sink)
-	b.beginSessionUpdates()
-
-	scanner := b.NewOutputScanner(stdout)
-	go b.ReadOutputLoop(scanner, b.handleOutput)
-
-	cleanup := b.stopAndWait
-
-	timeout := opts.EffectiveStartupTimeout()
-
-	// 1. Send "initialize" request.
-	initResp, err := b.SendRequest(MethodInitialize, initParams, timeout)
+	initResp, err := b.initializeACP(stdout, stderr, initParams, opts.EffectiveStartupTimeout())
 	if err != nil {
-		cleanup()
-		return nil, b.FormatStartupError("initialize", err)
+		return nil, err
 	}
-	// Write under the lock. The note at the session-ID write below gives the
-	// reason.
-	steerMethod := ""
-	if b.hooks.AdvertisedSteerMethod != nil {
-		steerMethod = b.hooks.AdvertisedSteerMethod(initResp)
-	}
-	if b.hooks.InitializeResponse != nil {
-		b.hooks.InitializeResponse(initResp)
-	}
-	closesSessions, forksSessions, additional := readSessionCapabilities(initResp)
+	cleanup := b.stopAndWait
+	timeout := opts.EffectiveStartupTimeout()
+	_, forksSessions, additional := readSessionCapabilities(initResp)
 	if len(opts.AdditionalDirs) > 0 {
-		if opts.Session.IsFork() {
+		// session/fork takes no directories. A provider's own fork opens the new
+		// session with the resume method, which takes them.
+		if opts.Session.IsFork() && b.hooks.ForkSession == nil {
 			cleanup()
 			return nil, errors.New("ACP forks do not support additional directories")
 		}
@@ -2117,11 +2053,6 @@ func (b *Base) startACPHandshake(
 			b.additionalDirs = slices.Clone(opts.AdditionalDirs)
 		}
 	}
-	b.Mu.Lock()
-	b.steerMethod = steerMethod
-	b.closesSessions = closesSessions
-	b.forksSessions = forksSessions
-	b.Mu.Unlock()
 
 	if err := opts.ValidateSessionSource(); err != nil {
 		cleanup()
@@ -2136,6 +2067,18 @@ func (b *Base) startACPHandshake(
 	)
 	forkID := opts.Session.ForkID()
 	resumeID := opts.Session.ResumeID()
+	if forkID != "" && b.hooks.ForkSession != nil {
+		forkedID, err := b.hooks.ForkSession(opts)
+		if err == nil && forkedID == forkID {
+			err = fmt.Errorf("the fork has the id of its source session %q", forkID)
+		}
+		if err != nil {
+			cleanup()
+			return nil, b.FormatStartupError("fork the session", err)
+		}
+		// The fork is a stored session of its own now, so the base opens it as one.
+		forkID, resumeID = "", forkedID
+	}
 	if forkID != "" {
 		if !forksSessions {
 			cleanup()
@@ -2165,7 +2108,6 @@ func (b *Base) startACPHandshake(
 		// This goroutine wakes afterwards and cannot itself distinguish a live line from replayed history.
 		//
 		// session/resume sends no replay, so every update before its reply is live output.
-		// OpenCode and Kilo forward output from each session client, and that output can arrive during this interval.
 		if resumeID != "" && sessionMethod == MethodSessionLoad {
 			observeReply = func(json.RawMessage, error) { b.markSessionReplayCutoff() }
 		}
@@ -2211,35 +2153,15 @@ func (b *Base) startACPHandshake(
 	return session, nil
 }
 
-func ParseAdvertisedMethod(initializeResponse []byte, namespace, expectedMethod string) string {
-	var response struct {
-		AgentCapabilities struct {
-			Meta map[string]json.RawMessage `json:"_meta"`
-		} `json:"agentCapabilities"`
-	}
-	if json.Unmarshal(initializeResponse, &response) != nil {
-		return ""
-	}
-	var capability struct {
-		SessionSteer struct {
-			Method string `json:"method"`
-		} `json:"sessionSteer"`
-	}
-	if json.Unmarshal(response.AgentCapabilities.Meta[namespace], &capability) == nil && capability.SessionSteer.Method == expectedMethod {
-		return expectedMethod
-	}
-	return ""
-}
-
 // StartSpec configures Start for one ACP provider.
 // Start runs the fixed launch and handshake sequence that every ACP agent shares.
 // The specification supplies only the differences between providers.
 type StartSpec[T any] struct {
 	AdditionalDirsInArgs bool
 	Registration         agentapi.Registration // launch and option metadata of the provider
-	ProviderName         string                // process/log name, e.g. "cursor"
-	BaseArgs             []string              // args after the binary, e.g. {"acp"}; a provider whose args depend on the launch options builds them at the call site (see reasonix.Start)
-	RCMarkerEnvKey       string                // provider rc marker stripped + re-added on a login shell (e.g. "KILO_CLIENT"); "" if none
+	ProviderName         string                // process/log name, e.g. "grok"
+	BaseArgs             []string              // args after the binary, e.g. {"acp"}; a provider whose args depend on the launch options builds them at the call site
+	RCMarkerEnvKey       string                // provider rc marker stripped + re-added on a login shell; "" if none
 	ObserveEnvironment   *shellwrap.ObservationRequest
 	PinnedEnv            []string                                         // "KEY=value" assignments that REPLACE any inherited value and any value that the user's profile exports (see PinEnv and shellwrap.WrapSpec.SetEnv); nil for none
 	SessionConfig        SessionConfig                                    // zero value -> acpDefaultSessionConfig
@@ -2327,19 +2249,58 @@ func ProbeCatalog[T any](ctx context.Context, opts agentapi.Options, spec StartS
 }
 
 func startACP[T any](ctx context.Context, opts agentapi.Options, sink agentapi.ProviderServices, spec StartSpec[T]) (_ *T, _ *Base, _ *SessionResult, _ context.CancelFunc, retErr error) {
+	launched, err := launchACP(ctx, opts, sink, spec, nil)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	// Start returns no Agent on error, so the caller receives no handle
+	// through which to call Stop. Cancelling the context stops the process.
+	defer func() {
+		if retErr != nil {
+			launched.cancel()
+		}
+	}()
+
+	sessionCfg := spec.SessionConfig
+	if sessionCfg.NewMethod == "" {
+		sessionCfg = acpDefaultSessionConfig
+	}
+	handshake, err := launched.base.startACPHandshake(launched.stdout, launched.stderr, opts, launched.initParams, sessionCfg)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	return launched.agent, launched.base, handshake, launched.cancel, nil
+}
+
+// acpLaunch is an ACP process that runs, with the hooks of its provider
+// applied, before any handshake.
+type acpLaunch[T any] struct {
+	agent          *T
+	base           *Base
+	stdout, stderr io.ReadCloser
+	initParams     json.RawMessage
+	// cancel stops the process. The caller calls it when a later step fails.
+	cancel context.CancelFunc
+}
+
+// launchACP starts the process of spec with the hooks of the provider applied.
+// baseEnv is the environment that the process starts from, or nil for the
+// Worker's own. The caller runs the handshake.
+func launchACP[T any](ctx context.Context, opts agentapi.Options, sink agentapi.ProviderServices, spec StartSpec[T], baseEnv []string) (*acpLaunch[T], error) {
 	ctx, cancel := context.WithCancel(ctx)
 
 	launchSpec, err := providerkit.ResolveLaunch(ctx, opts, spec.Registration)
 	if err != nil {
 		cancel()
-		return nil, nil, nil, nil, err
+		return nil, err
 	}
 	wrap := shellwrap.WrapSpec{
-		Shell:      opts.Shell,
-		LoginShell: opts.LoginShell,
-		Launch:     launchSpec,
-		BaseArgs:   spec.BaseArgs,
-		WorkingDir: opts.WorkingDir,
+		Shell:       opts.Shell,
+		LoginShell:  opts.LoginShell,
+		Launch:      launchSpec,
+		BaseArgs:    spec.BaseArgs,
+		WorkingDir:  opts.WorkingDir,
+		Environment: baseEnv,
 		// The login shell runs the profile after the worker supplies cmd.Env.
 		// An export in that profile can replace a value specified only in cmd.Env.
 		// The shell wrapper therefore sets the specified values again after the profile runs.
@@ -2351,7 +2312,7 @@ func startACP[T any](ctx context.Context, opts agentapi.Options, sink agentapi.P
 	prepared, err := launch.Wrap(ctx, wrap)
 	if err != nil {
 		cancel()
-		return nil, nil, nil, nil, err
+		return nil, err
 	}
 	cmd := prepared.Cmd
 
@@ -2376,9 +2337,8 @@ func startACP[T any](ctx context.Context, opts agentapi.Options, sink agentapi.P
 
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, err
 	}
-	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
 	a := spec.NewAgent()
 	b := spec.Base(a)
@@ -2407,36 +2367,22 @@ func startACP[T any](ctx context.Context, opts agentapi.Options, sink agentapi.P
 	}
 	// Initialize the secondary fallback from the provider's static groups after applyHooks sets the mode channel.
 	// The provider registers those same groups, so it declares the fallback list once.
-	// A provider without static groups, such as Reasonix, has no fallback and keeps nil here.
+	// A provider without static groups has no fallback and keeps nil here.
 	b.secondaryFallback = SecondaryFallbackFrom(spec.Registration.OptionGroups, b.hooks.ModeChannel)
 
 	initParams, err := acpStandardInitParams(&b.hooks)
 	if err != nil {
 		cancel()
-		return nil, nil, nil, nil, errors.Join(err, pipes.Close())
+		return nil, errors.Join(err, pipes.Close())
 	}
 	if err := b.StartCmd(); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, err
 	}
-	// The process now runs.
-	// Every later startup failure must stop it because Start returns no Agent on error.
-	// The caller therefore receives no handle through which to call Stop.
-	// Cancelling the context stops its child process.
-	defer func() {
-		if retErr != nil {
-			cancel()
-		}
-	}()
-
-	sessionCfg := spec.SessionConfig
-	if sessionCfg.NewMethod == "" {
-		sessionCfg = acpDefaultSessionConfig
-	}
-	handshake, err := b.startACPHandshake(stdout, stderrPipe, opts, initParams, sessionCfg)
-	if err != nil {
-		return nil, nil, nil, nil, err
-	}
-	return a, b, handshake, cancel, nil
+	// The process now runs. Every later startup failure must stop it, through
+	// cancel.
+	return &acpLaunch[T]{
+		agent: a, base: b, stdout: pipes.Stdout(), stderr: pipes.Stderr(), initParams: initParams, cancel: cancel,
+	}, nil
 }
 
 // OptionGroups returns one ACP provider's configuration groups in this order:
@@ -2709,7 +2655,7 @@ type ConfigOptionValue struct {
 //
 // Keep the first entry for each final normalized ID.
 // acpHandshakeModelInfos combines two channels and removes duplicate raw IDs before this step.
-// A normalizer can still map distinct raw IDs to one final ID, such as Cursor's "default" -> "auto".
+// A normalizer can still map distinct raw IDs to one final ID.
 // Removing duplicates here prevents repeated final models from that conversion and from repeated IDs in one native channel.
 func buildACPModels(models []ModelInfo, currentModelID string, normalize func(string) string) []*agentapi.ModelInfo {
 	if normalize != nil {
@@ -2754,7 +2700,6 @@ const (
 	acpConfigOptionCategoryModel = "model"
 	acpConfigOptionCategoryMode  = "mode"
 	// acpConfigOptionCategoryThoughtLevel identifies a reasoning-effort channel.
-	// Examples include OpenCode and Kilo's effort and Goose's thinking_effort.
 	// Its options sort from strongest to weakest.
 	acpConfigOptionCategoryThoughtLevel = "thought_level"
 )
@@ -2819,7 +2764,6 @@ func acpConfigOptionValuesKey(o ConfigOption) string {
 // acpConfigOptionByCategory finds a selectable option through either the known channel ID or its standard category in one scan.
 // The category supports servers with opaque IDs.
 // The known ID takes precedence because a category can identify more than one setting.
-// Junie assigns category: "mode" to Brave Mode beside the real mode selector.
 // Selecting by category alone would lose the session mode.
 //
 // The ID is the protocol's own identifier.
@@ -2881,7 +2825,7 @@ func acpModelInfosFromConfigOption(option ConfigOption) ([]ModelInfo, string) {
 // acpHandshakeModelInfos returns the available models and current model ID from a session handshake.
 // Servers report models through one or both of these channels:
 //   - The SessionModelState models field.
-//   - A model selector in configOptions, which OpenCode and Kilo use exclusively.
+//   - A model selector in configOptions.
 //
 // Combine both channels, keep models-field entries first, and remove duplicate model IDs.
 // Providers with split catalogs or a partial channel list therefore expose every model.
@@ -2906,7 +2850,6 @@ func acpHandshakeModelInfos(handshake *SessionResult) ([]ModelInfo, string) {
 // Use it to combine SessionModelState models with the configOptions model selector at handshake and runtime.
 // A config_option_update therefore cannot remove models reported only through SessionModelState.
 // When primary is empty, return secondary unchanged.
-// OpenCode and Kilo normally use that case because they do not use the models field.
 func mergeModelInfos(primary, secondary []ModelInfo) []ModelInfo {
 	if len(primary) == 0 {
 		return secondary
@@ -3063,16 +3006,8 @@ func (b *Base) applyStartupPermissionMode(requested string, defaulted bool) erro
 // For an unmapped provider, applyOptionGroupsLocked exposes that option as a mutable group instead.
 // Runtime and ClearContext use the same distinction, so every path interprets the option consistently.
 // These ACP providers track permission mode:
-//   - Cursor.
-//   - Dirac.
-//   - fast-agent.
-//   - Gemini.
-//   - Goose.
+//   - Devin.
 //   - Grok Build.
-//   - Junie.
-//   - Kiro.
-//   - Qwen Code.
-//   - Reasonix.
 func (b *Base) applyHandshakeMode(handshake *SessionResult, defaultMode string) {
 	modes := buildACPModes(handshake.Modes, handshake.CurrentModeID, nil)
 	OrderModesPreferredFirst(modes, b.hooks.PreferredFirstMode)
@@ -3112,20 +3047,11 @@ func (b *Base) applySecondaryStartup(handshake *SessionResult, opts agentapi.Opt
 }
 
 // ApplyPermissionModeStartup configures permission mode after the handshake for these providers:
-//   - Cursor.
-//   - Dirac.
-//   - fast-agent.
-//   - Gemini.
-//   - Goose.
+//   - Devin.
 //   - Grok Build.
-//   - Junie.
-//   - Kiro.
-//   - Qwen Code.
-//   - Reasonix.
 //
 // It reads the handshake mode channel and applies the requested permission mode.
-// Cursor supplies its normalized model ID.
-// trySetStartupModel uses effectiveSetModel, which automatically selects Cursor's native conversion through setCursorModel.
+// trySetStartupModel uses effectiveSetModel, which selects the provider's ModelSetter when the provider supplies one.
 // See applySecondaryStartup for the shared order that writes the requested model after the secondary setting.
 func (b *Base) ApplyPermissionModeStartup(handshake *SessionResult, opts agentapi.Options, defaultMode, requestedModel string) error {
 	return b.applySecondaryStartup(handshake, opts, requestedModel, func() error {
@@ -3143,7 +3069,7 @@ func (b *Base) ApplyPermissionModeStartup(handshake *SessionResult, opts agentap
 	})
 }
 
-// ApplyPrimaryAgentStartup configures the available primary agents and requested persisted selection for OpenCode and Kilo after the handshake.
+// ApplyPrimaryAgentStartup configures the available primary agents and requested persisted selection after the handshake.
 // It differs from ApplyPermissionModeStartup only in that secondary-channel configuration.
 // Read the fallback from b.secondaryFallback, which Start sets from the provider's static groups before the handshake.
 // Each provider therefore declares its primary-agent fallback once.
@@ -3157,7 +3083,7 @@ func (b *Base) ApplyPrimaryAgentStartup(handshake *SessionResult, opts agentapi.
 // Every ACP provider uses the same model-channel handling.
 // The resolved mode channel controls the configOptions mode selector:
 //   - ModeChannelPermissionMode applies permission mode.
-//   - ModeChannelPrimaryAgent applies the primary agent for OpenCode and Kilo.
+//   - ModeChannelPrimaryAgent applies the primary agent.
 //
 // Expose each unmapped option as a mutable group.
 // Update every channel under one lock, so a concurrent settings read cannot observe an incomplete update.
@@ -3227,7 +3153,7 @@ func (b *Base) handleACPConfigOptionUpdate(update json.RawMessage) {
 		b.sink.BroadcastStatusActive(sessionID)
 	}
 	// A provider can derive goal actions from the session's mode list.
-	// Reasonix sets goals through its goal mode, so a new mode list can add or remove a goal action.
+	// When a provider sets goals through a mode, a new mode list can add or remove a goal action.
 	// The live agent supplies that capability, and only an explicit publication broadcasts it.
 	// Without this publication, the goal card would retain the actions from the first reported list.
 	if secondaryListChanged {
@@ -3368,7 +3294,7 @@ func (b *Base) syncConfigOptionSelectLocked(
 // `mode` select of a configOptions payload, returning the new mode value, whether
 // it changed, and whether the available-mode list changed. The caller must hold
 // b.Mu. Used by ACP providers whose configOptions `mode` maps to the permission
-// mode (Cursor, Goose, Grok Build, Kiro, Qwen Code, Reasonix).
+// mode (Grok Build and Devin).
 func (b *Base) syncConfigOptionModeLocked(options []ConfigOption) (string, bool, bool) {
 	return b.syncConfigOptionSelectLocked(options, nil, b.hooks.PreferredFirstMode, &b.availableModes, &b.permissionMode)
 }
@@ -3377,7 +3303,7 @@ func (b *Base) syncConfigOptionModeLocked(options []ConfigOption) (string, bool,
 // availablePrimaryAgents from the `mode` select of a configOptions payload,
 // returning the new value, whether it changed, and whether the available list
 // changed. The caller must hold b.Mu. Used by ACP providers whose configOptions
-// `mode` maps to the primary agent (OpenCode, Kilo), so a server-initiated runtime
+// `mode` maps to the primary agent, so a server-initiated runtime
 // primary-agent switch is reflected -- the mirror of syncConfigOptionModeLocked for
 // the permission-mode providers.
 func (b *Base) syncConfigOptionPrimaryAgentLocked(options []ConfigOption) (string, bool, bool) {
@@ -3820,7 +3746,7 @@ func (b *Base) reapplyOptions(stored map[string]string) {
 // Like trySetStartupModel, it logs and skips a rejected value without stopping an otherwise valid session.
 // A stored effort is a choice, and an absent one states nothing, so the server's own configuration decides that effort.
 func (b *Base) applyStartupOptions(opts agentapi.Options) {
-	// A daemon can use a reasoning-effort ID other than effort, such as Goose's thinking_effort or a custom thought_level category.
+	// A daemon can use a reasoning-effort ID other than effort, such as Devin's thought_level category.
 	// resolveProviderDefaults and EffortEnvOverride store the operator's environment override under the known effort ID.
 	// Resolve the native channel ID once so the loop maps that override onto the actual channel.
 	// This matches the model and mode ID fallback and restores the default regardless of the daemon's ID.
@@ -4037,7 +3963,7 @@ func (b *Base) handleACPOutput(line *providerkit.ParsedLine) {
 		if !line.HasID() {
 			b.RefuseUnsupportedRequest(line)
 		}
-		if err := b.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agentapi.MessageContent{Original: line.Raw}, agentapi.SpanInfo{}); err != nil {
+		if err := b.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agentapi.MessageContent{Original: line.Raw}, agentapi.SpanInfo{}); agentapi.OutputFailed(err) {
 			slog.Error("acp persist notification", "agent_id", b.AgentID(), "method", line.Method, "error", err)
 		}
 	}
@@ -4048,7 +3974,7 @@ func (b *Base) handleACPOutput(line *providerkit.ParsedLine) {
 func (b *Base) PublishTurnActive() agentapi.TurnState {
 	b.Mu.Lock()
 	active := b.promptActive
-	steerable := active && b.steersLocked()
+	steerable := active && b.hooks.SteersByOwnRoute
 	b.Mu.Unlock()
 	b.notePromptActive()
 	return agentapi.TurnState{Active: active, Steerable: steerable}

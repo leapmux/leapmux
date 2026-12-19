@@ -52,7 +52,7 @@ function toolMessage(id: string, seq: bigint, side: 'request' | 'result', extra:
     id,
     seq,
     spanId: 'span',
-    agentProvider: AgentProvider.KILO,
+    agentProvider: AgentProvider.GROK_BUILD,
     source: MessageSource.AGENT,
     content: new TextEncoder().encode(JSON.stringify(content)),
     contentCompression: ContentCompression.NONE,

@@ -105,7 +105,7 @@ describe('rowDomIdentity', () => {
     expect(rowDomIdentity('task-1')).toBe('task-1')
   })
 
-  it('replaces each control character in a Cursor tool call id', () => {
+  it('replaces each control character in a tool call id', () => {
     expect(rowDomIdentity('call_CTRL\n_ID\t205')).toBe('call_CTRL\uFFFD_ID\uFFFD205')
     expect(rowDomIdentity('del\u007F')).toBe('del\uFFFD')
     expect(rowDomIdentity('c1\u0085')).toBe('c1\uFFFD')
@@ -230,7 +230,7 @@ describe('BackgroundTaskList', () => {
   describe('the label falls back to a CLEANED row key', () => {
     const labelOf = (container: HTMLElement) => titles(container)[0]?.textContent
 
-    // Cursor's native toolCallId can contain a newline. The display label must remove it.
+    // A native toolCallId can contain a newline. The display label must remove it.
     it('folds a newline the provider put in the key', () => {
       const { container } = renderList({
         tasks: [

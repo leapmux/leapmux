@@ -58,11 +58,16 @@ func (r *acpOpenRows) opened(rowKey string) {
 	r.keys[rowKey] = struct{}{}
 }
 
-// closed forgets a row that has a final status now.
-func (r *acpOpenRows) closed(rowKey string) {
+// closed forgets a row that has a final status now, and reports whether it was
+// the last open row.
+func (r *acpOpenRows) closed(rowKey string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if _, open := r.keys[rowKey]; !open {
+		return false
+	}
 	delete(r.keys, rowKey)
+	return len(r.keys) == 0
 }
 
 // renamed moves a row that the registry re-keyed.
@@ -76,6 +81,13 @@ func (r *acpOpenRows) renamed(from, to string) {
 	r.keys[to] = struct{}{}
 }
 
+// any reports whether a row is open.
+func (r *acpOpenRows) any() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.keys) > 0
+}
+
 // takeAll returns and forgets every open row.
 func (r *acpOpenRows) takeAll() []string {
 	r.mu.Lock()
@@ -86,6 +98,16 @@ func (r *acpOpenRows) takeAll() []string {
 	}
 	r.keys = nil
 	return keys
+}
+
+// closeOpenRow forgets a row that has a final status now. When it was the last
+// open row, no background work of the agent runs any more, and the
+// BackgroundTasksEnded hook runs. A row that takeAll already took is not open,
+// so a context clear does not run the hook.
+func (b *Base) closeOpenRow(rowKey string) {
+	if b.openRows.closed(rowKey) && b.hooks.BackgroundTasksEnded != nil {
+		b.hooks.BackgroundTasksEnded()
+	}
 }
 
 // ServesSession reports whether sessionID is a session whose traffic this agent
@@ -106,8 +128,8 @@ func (b *Base) ServesSession(sessionID string) bool {
 //
 // A control request is a chronology boundary, as a tool call is. The agent
 // waits on the answer, and a segment that no update ends stays in the buffer
-// until the turn ends, which is after the answer. Reasonix streams the plan of
-// Plan mode as the answer and then asks to leave Plan mode with a permission
+// until the turn ends, which is after the answer. An agent can stream the plan of
+// Plan mode as the answer and then ask to leave Plan mode with a permission
 // request that no tool call precedes. Without the store, the reader must
 // approve or reject a plan that no row shows.
 func (b *Base) storeTextBeforeControlRequest(sessionID string) {
@@ -315,7 +337,11 @@ func (b *Base) retireSession(sessionID string) {
 // sendSessionClose sends session/close for sessionID without waiting for the
 // answer. A failure is logged: the session is already out of LeapMux's view.
 func (b *Base) sendSessionClose(sessionID string) {
-	params, err := json.Marshal(map[string]any{"sessionId": sessionID})
+	fields := map[string]any{"sessionId": sessionID}
+	if len(b.hooks.CloseSessionMeta) > 0 {
+		fields["_meta"] = b.hooks.CloseSessionMeta
+	}
+	params, err := json.Marshal(fields)
 	if err != nil {
 		slog.Warn("acp marshal session/close", "provider", b.ProviderName(), "agent_id", b.AgentID(), "error", err)
 		return

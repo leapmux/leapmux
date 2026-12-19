@@ -86,8 +86,6 @@ func TestIsTestSupport(t *testing.T) {
 		"github.com/stretchr/testify/assert":                           true,
 		thisModule + "internal/util/testutil":                          true,
 		thisModule + "internal/worker/agent/agenttest":                 true,
-		thisModule + "internal/worker/agent/providers/amp/amptest":     true,
-		thisModule + "internal/worker/agent/providers/cline/clinetest": true,
 		thisModule + "internal/worker/agent/providers/zcode/zcodetest": true,
 		thisModule + "internal/hub/store/storetest":                    true,
 		thisModule + "internal/worker/agent":                           false,

@@ -1216,7 +1216,7 @@ func (a *Agent) queueChildRowClose(childID string, status bgtask.Status) {
 }
 
 func (a *Agent) flushBackgroundTaskWrites(queue *agent.OutputQueue) {
-	if err := queue.Flush(); err != nil && !errors.Is(err, agent.ErrOutputInFlight) {
+	if err := queue.Flush(); agent.OutputFailed(err) {
 		slog.Warn("antigravity background task update remains queued", "agent_id", a.AgentID(), "error", err)
 	}
 }

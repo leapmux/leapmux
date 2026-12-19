@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/agentenv"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -61,8 +60,7 @@ func scrubSandboxData(env []string) []string {
 // process needs in one place: strips inherited agent-harness identity
 // vars (see agentenv.IdentityScrubKeys) so a worker launched from inside
 // another agent's session doesn't spawn a nested one, strips the data
-// variables of an inherited sandbox (see sandboxDataEnvScrubs), strips an
-// inherited provider-helper variable, PINS the `LEAPMUX_WORKER=1`
+// variables of an inherited sandbox (see sandboxDataEnvScrubs), pins the `LEAPMUX_WORKER=1`
 // marker (downstream CLI/agent code keys off it to detect "running
 // inside a LeapMux worker") and git's optional-lock setting, sets LEAPMUX_DIR
 // to the LeapMux directory of `opts.WorkingDir` (see
@@ -100,10 +98,6 @@ func FinalizeAgentEnv(env []string, opts agent.Options) []string {
 	// reads the sandbox marker that the identity scrub removes.
 	env = scrubSandboxData(env)
 	env = envutil.FilterEnv(env, agentenv.IdentityScrubKeys...)
-	// The provider-helper variable is LeapMux's own (see agent.HelperFunc). An
-	// inherited copy points at ANOTHER agent's helper, so it never passes. A
-	// provider whose CLI starts a helper adds its own value after this call.
-	env = envutil.FilterEnv(env, contracts.EnvAgentHelper)
 	// PinEnv, not append: every caller hands us an inherited environment, and a
 	// worker launched from a LeapMux terminal or agent already carries both of
 	// these -- so appending would layer a second entry rather than replace the

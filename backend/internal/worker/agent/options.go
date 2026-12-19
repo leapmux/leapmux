@@ -448,7 +448,7 @@ func OptionGroupSetEqualExact(a, b []*leapmuxv1.AvailableOptionGroup) bool {
 // server re-sending the same options in a different display order is not a meaningful change, so
 // it must not be reported as a list change (which would fire a redundant status broadcast +
 // catalog write). The effort/thought_level axis is already canonicalized strongest-first by
-// buildOptionGroup, so this only changes the result for other selects (e.g. Reasonix tool_approval).
+// buildOptionGroup, so this only changes the result for other selects.
 // The stored slice still keeps the latest order (apply assigns g.groups = groups), so a genuine
 // reorder rides along on the next real change. Clone-then-sort by id, then proto.Equal compares
 // every other field (current/default value, label, mutability, order) exactly.

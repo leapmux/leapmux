@@ -6,7 +6,6 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // Native notification classification selects the reducer for both live and recovered records.
@@ -18,16 +17,30 @@ func (run *openCodeRun) persistNativeRecord(content agent.MessageContent) error 
 	return run.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{})
 }
 
-// recoverOpenCodeAssistantOutput keeps native content order across text and tools.
-func recoverOpenCodeAssistantOutput(messageID string, snapshot *openCodeAssistantSnapshot, text *openCodeTextStreams, tools *openCodeToolStreams) error {
+// openCodeRetainedOutput records the first write that the output queue
+// retains, so a sequence of writes goes on after it. The queue retries a
+// retained write at a later flush, so only a real failure stops the sequence.
+type openCodeRetainedOutput struct{ first error }
+
+// failure returns err when it is a real failure. It records a retained write
+// and returns nil.
+func (r *openCodeRetainedOutput) failure(err error) error {
+	if !agent.OutputRetained(err) {
+		return err
+	}
+	if r.first == nil {
+		r.first = err
+	}
+	return nil
+}
+
+// recoverOpenCodeAssistantOutput keeps native content order across text and
+// tools. It returns the first retained write after it recovers every part.
+func recoverOpenCodeAssistantOutput(messageID string, snapshot *openCodeAssistantSnapshot, attempt openCodeAttempt, text *openCodeTextStreams, tools *openCodeToolStreams) error {
 	if snapshot == nil || snapshot.Content == nil {
 		return errors.New("the recovered OpenCode assistant requires a decoded content array")
 	}
-	completion, failed, err := openCodeSnapshotCompletion(snapshot)
-	if err != nil {
-		return err
-	}
-	retried := providerkit.RawPresent(snapshot.Retry)
+	var retained openCodeRetainedOutput
 	ordinals := make(map[string]int)
 	for _, raw := range *snapshot.Content {
 		var part openCodeRecoveredPart
@@ -38,14 +51,15 @@ func recoverOpenCodeAssistantOutput(messageID string, snapshot *openCodeAssistan
 		case "text", "reasoning":
 			ordinal := ordinals[part.Type]
 			ordinals[part.Type]++
-			if err := text.recoverPart(messageID, ordinal, part, snapshot, completion, failed, retried); err != nil {
+			_, err := text.recoverPart(messageID, ordinal, part, snapshot, attempt)
+			if err := retained.failure(err); err != nil {
 				return err
 			}
 		case "tool":
-			if err := tools.recoverPart(messageID, raw); err != nil {
+			if err := retained.failure(tools.recoverPart(messageID, raw)); err != nil {
 				return err
 			}
 		}
 	}
-	return nil
+	return retained.first
 }

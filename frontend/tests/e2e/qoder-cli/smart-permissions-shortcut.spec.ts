@@ -8,11 +8,10 @@ import { watchNativeControls } from '../helpers/nativeControlWatch'
 import { exerciseNativePermissionDecision } from '../helpers/nativePermission'
 import { currentNativeAgent } from '../helpers/nativeScenario'
 import { nativeToolResult } from '../helpers/nativeToolResult'
-import { bashToolCall } from '../helpers/providerToolCalls'
 import { quotePosixShellArgument } from '../helpers/shellArguments'
 import { applyPermissionPreset, chooseSettingsOption, expectNoControlBanner, expectPermissionShortcuts, expectSettingsOptionChosen, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { qoderTest } from '../qoder-fixtures'
-import { qoderAutoReviewRule } from './autoReview'
+import { qoderAutoReviewRule, qoderReviewedBashCall } from './autoReview'
 import { expectQoderModeChip } from './scenarios'
 
 qoderTest.describe('Qoder CLI settings', () => {
@@ -28,7 +27,8 @@ qoderTest.describe('Qoder CLI settings', () => {
   })
 })
 
-// A failed native reviewer must leave protected calls for manual approval.
+// A failed native reviewer must leave protected calls for manual approval. Each write states `risk: true`, because
+// Qoder 1.1.111 runs a plain write in Auto mode with no review (qoderReviewedBashCall).
 for (const decision of ['allow', 'deny'] as const) {
   qoderTest(`uses manual ${decision} in Auto mode before and after reload`, async ({ native }) => {
     const ruleName = 'qoder-auto-review'
@@ -54,7 +54,7 @@ for (const decision of ['allow', 'deny'] as const) {
         const file = join(agent.workingDir, fileName)
         expect(existsSync(file)).toBe(false)
         const content = native.modelScript.prompt(`QODER_AUTO_${decision}_${Number(reload)}`)
-        const call = bashToolCall(native.provider, `qoder-auto-${decision}-${Number(reload)}`, `printf %s ${quotePosixShellArgument(content)} > ${quotePosixShellArgument(file)}`)
+        const call = qoderReviewedBashCall(`qoder-auto-${decision}-${Number(reload)}`, `printf %s ${quotePosixShellArgument(content)} > ${quotePosixShellArgument(file)}`)
         await exerciseNativePermissionDecision(native, {
           toolCall: call,
           decision,
@@ -110,7 +110,7 @@ qoderTest('uses the native Smart reviewer before and after reload', async ({ nat
     const file = join(agent.workingDir, `smart-review-${Number(reload)}.txt`)
     expect(existsSync(file)).toBe(false)
     const content = native.modelScript.prompt(`QODER_SMART_${Number(reload)}_42`)
-    const call = bashToolCall(native.provider, `qoder-smart-${Number(reload)}`, `printf %s ${quotePosixShellArgument(content)} > ${quotePosixShellArgument(file)}`)
+    const call = qoderReviewedBashCall(`qoder-smart-${Number(reload)}`, `printf %s ${quotePosixShellArgument(content)} > ${quotePosixShellArgument(file)}`)
     const { resultRequest } = await runReviewedNativeToolTurn(native, ruleName, {
       toolCalls: [call],
       prompt: 'Run the scripted write under Smart permissions.',

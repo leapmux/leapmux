@@ -199,6 +199,9 @@ function classifyAttentionTab(
   const kind = tab.attentionKind
   if (kind === undefined || kind === TabAttentionKind.UNSPECIFIED)
     return null
+  // Tier 1 above lists a request that waits. After that, only the badge of the tab states that it asked.
+  if (kind === TabAttentionKind.INPUT)
+    return null
   const timestamp = Number(tab.attentionOccurredAtMs ?? 0n)
 
   // Tier 2: error / startup failure / terminal exit (includes children & native subagents).

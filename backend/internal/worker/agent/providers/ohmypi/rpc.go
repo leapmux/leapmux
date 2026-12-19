@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strconv"
 	"time"
 
@@ -85,6 +86,19 @@ func (a *Agent) beginCommand(command string, payload map[string]any) (func(time.
 	}, nil
 }
 
+// The command owns its ID and type even when the payload has matching keys.
+func encodeCommand(id, command string, payload map[string]any) ([]byte, error) {
+	envelope := make(map[string]any, len(payload))
+	maps.Copy(envelope, payload)
+	envelope["id"] = id
+	envelope["type"] = command
+	data, err := json.Marshal(envelope)
+	if err != nil {
+		return nil, fmt.Errorf("encode omp %s: %w", command, err)
+	}
+	return append(data, '\n'), nil
+}
+
 // beginCommandFrame writes one command and returns the waiter for its WHOLE
 // response frame, success or refusal alike. A caller that persists omp's answer
 // takes the frame omp sent rather than a copy rebuilt from its data. Call the
@@ -94,19 +108,10 @@ func (a *Agent) beginCommand(command string, payload map[string]any) (func(time.
 // cannot arrive to an id nobody waits for.
 func (a *Agent) beginCommandFrame(command string, payload map[string]any) (func(time.Duration) (json.RawMessage, error), error) {
 	id := "leapmux-" + strconv.FormatInt(a.nextReqID.Add(1), 10)
-
-	envelope := make(map[string]any, len(payload)+2)
-	for key, value := range payload {
-		envelope[key] = value
-	}
-	envelope["id"] = id
-	envelope["type"] = command
-
-	data, err := json.Marshal(envelope)
+	data, err := encodeCommand(id, command, payload)
 	if err != nil {
-		return nil, fmt.Errorf("encode omp %s: %w", command, err)
+		return nil, err
 	}
-	data = append(data, '\n')
 
 	ch, release, err := a.Register(id)
 	if err != nil {

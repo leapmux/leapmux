@@ -232,16 +232,7 @@ func (sink *agentOutputSink) prepareCatalog(request catalogRequest, row db.Agent
 		prepared.marshaled = marshaled
 	}
 	if prepared.status != nil {
-		optChanged := &leapmuxv1.AgentOptionGroupsChanged{
-			OptionGroups: prepared.status.GetOptionGroups(),
-		}
-		if sink.h.agents != nil {
-			optChanged.PermissionPresets = sink.h.agents.Registry().PermissionPresets(row.AgentProvider)
-		}
-		if row.PendingPermissionPreset.Valid {
-			p := leapmuxv1.PermissionPresetKind(row.PendingPermissionPreset.Int64)
-			optChanged.PendingPermissionPreset = &p
-		}
+		optChanged := newAgentOptionGroupsChanged(sink.h.agents, &row, prepared.status.GetOptionGroups())
 		prepared.event = &leapmuxv1.AgentEvent{
 			AgentId: sink.agentID,
 			Event:   &leapmuxv1.AgentEvent_OptionGroupsChanged{OptionGroupsChanged: optChanged},

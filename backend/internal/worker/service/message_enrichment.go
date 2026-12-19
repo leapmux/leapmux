@@ -210,8 +210,8 @@ func (s *agentOutputSink) EnrichMessage(change agent.MessageEnrichment) (bool, e
 }
 
 // prepareTodoEventForEnrichment derives a to-do event from new rendering data.
-// Cursor's cursor/update_todos frame carries the merge flag after the tool row arrives.
-// Its rawInput.todos field lacks that flag, so the later frame enriches the original row.
+// A provider can state how an update applies (a merge or a snapshot) in a later frame,
+// which then enriches the original row.
 // A separate transcript row would draw a second to-do card for the same update.
 //
 // Compare the new resolved content with the prior resolved content before the CAS.

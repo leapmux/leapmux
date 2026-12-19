@@ -1277,7 +1277,7 @@ func TestWire_SweepsTheAgentDirectoriesOfEndedWorkers(t *testing.T) {
 		parent += "-" + strconv.Itoa(os.Getuid())
 	}
 	dataDir := t.TempDir()
-	stale := filepath.Join(accountpaths.RuntimeDirForDataDir(dataDir), parent, "amp-1-1")
+	stale := filepath.Join(accountpaths.RuntimeDirForDataDir(dataDir), parent, "hermes-1-1")
 	require.NoError(t, atomicfile.MkdirAllPrivate(stale))
 	require.NoError(t, os.WriteFile(filepath.Join(stale, "owner.lock"), nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(stale, "helper.json"), []byte(`{"secret":"s"}`), 0o600))

@@ -449,7 +449,7 @@ func (a *Agent) captureChildViewWarningLocked(id string, state *sessionState, re
 		current := a.currentSessionState(id, state) && state.childViewPrefix == childViewPrefixFailed && state.projection == projection
 		a.stateMu.Unlock()
 		if current {
-			if _, err := captured.PersistWorkerNotification(); err != nil {
+			if _, err := captured.PersistWorkerNotification(); agent.OutputFailed(err) {
 				slog.Warn("persist the Muse child view warning", "error", err)
 			}
 		}
@@ -471,7 +471,7 @@ func persistUnprojectedViewFrames(writer agent.ProviderServices, id string, fram
 	for _, raw := range frames {
 		digest := sha256.Sum256(raw)
 		content := agent.MessageContent{Original: slices.Clone(raw), Supplemental: slices.Clone(supplement), AgentSessionID: id, IdempotencyKey: "muse:unprojected-view:" + hex.EncodeToString(digest[:])}
-		if err := writer.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{}); err != nil {
+		if err := writer.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{}); agent.OutputFailed(err) {
 			slog.Warn("retain unprojected Muse view evidence", "session", id, "error", err)
 		}
 	}

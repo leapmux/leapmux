@@ -31,14 +31,14 @@ Choose whichever method fits your workflow — all three install the same bundle
 
 {{< tab name="LeapMux CLI" selected=true >}}
 
-The CLI bundles the seven LeapMux skills for offline installation. The `auto` target includes `~/.agents/skills` and detects existing harness directories. For Claude it installs into the `skills` subdirectory of an absolute `CLAUDE_CONFIG_DIR` or the default `~/.claude`. Antigravity's user directory is `~/.gemini/config/skills`. For a remote request, the selected Worker resolves its own directories.
+The CLI bundles the seven LeapMux skills for offline installation. The `auto` target includes `~/.agents/skills` and detects existing harness directories. For Claude it installs into the `skills` subdirectory of an absolute `CLAUDE_CONFIG_DIR` or the default `~/.claude`. Antigravity's user directory is `~/.gemini/config/skills`. Hermes's user directory is `skills` in an absolute `HERMES_HOME` or in the default `~/.hermes`. For another Hermes profile, pass `--target dir:<path>`. For a remote request, the selected Worker resolves its own directories.
 
 ```sh
 # Install the bundled skills into the detected user directories
 leapmux skill install --all
 
-# Select the shared and Gemini CLI directories explicitly
-leapmux skill install --all --target agents --target gemini
+# Select the shared and Antigravity CLI directories explicitly
+leapmux skill install --all --target agents --target antigravity
 
 # Install specific skills into the current repository (.agents/skills, plus .claude/skills if present)
 leapmux skill install leapmux leapmux-delegate --scope project

@@ -327,11 +327,11 @@ func (s *watchSession) resolveAgents(agents []*leapmuxv1.WatchAgentEntry) resolv
 			windowTailSeq:   a.GetWindowTailSeq(),
 			replayPageLimit: a.GetReplayPageLimit(),
 		}
-		outEntries = append(outEntries, watchEntry{
-			id:               id,
-			includeReplyText: a.GetIncludeReplyText(),
-			replay:           replay,
-		})
+		entry := watchEntry{id: id, includeReplyText: a.GetIncludeReplyText(), replay: replay}
+		if row.ParentAgentID.Valid {
+			entry.rootID = s.svc.rootAgentIDFor(bgCtx(), id)
+		}
+		outEntries = append(outEntries, entry)
 		outReqs = append(outReqs, a)
 		outRows = append(outRows, row)
 	}

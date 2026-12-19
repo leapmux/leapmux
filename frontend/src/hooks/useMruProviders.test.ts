@@ -4,7 +4,7 @@ import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 const CC = AgentProvider.CLAUDE_CODE
 const CODEX = AgentProvider.CODEX
 const OPENCODE = AgentProvider.OPENCODE
-const CURSOR = AgentProvider.CURSOR
+const GROK_BUILD = AgentProvider.GROK_BUILD
 
 // Mutable state the mock reads from
 let mockStored: AgentProvider[] = []
@@ -70,10 +70,10 @@ describe('useMruProviders stabilization', () => {
     const h = setup([CC, CODEX])
     expect(h.get()).toEqual([CC, CODEX])
 
-    // CC becomes unavailable, Cursor enters
-    mockStored = [CODEX, CURSOR]
-    h.setAvailable([CODEX, CURSOR])
-    expect(h.get()).toEqual([CURSOR, CODEX])
+    // CC becomes unavailable, Grok enters
+    mockStored = [CODEX, GROK_BUILD]
+    h.setAvailable([CODEX, GROK_BUILD])
+    expect(h.get()).toEqual([GROK_BUILD, CODEX])
   })
 
   it('handles complete replacement of both providers', () => {
@@ -82,9 +82,9 @@ describe('useMruProviders stabilization', () => {
     expect(h.get()).toEqual([CC, CODEX])
 
     // Both replaced
-    mockStored = [OPENCODE, CURSOR]
-    h.setAvailable([OPENCODE, CURSOR])
-    expect(h.get()).toEqual([OPENCODE, CURSOR])
+    mockStored = [OPENCODE, GROK_BUILD]
+    h.setAvailable([OPENCODE, GROK_BUILD])
+    expect(h.get()).toEqual([OPENCODE, GROK_BUILD])
   })
 
   it('respects maxCount', () => {

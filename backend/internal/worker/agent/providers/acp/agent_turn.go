@@ -2,10 +2,8 @@ package acp
 
 import (
 	"encoding/json"
-	"fmt"
 	"log/slog"
 
-	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
@@ -30,8 +28,7 @@ func (b *Base) PrepareSteer() {
 // An agent starts a turn only when the one before it ended. The end of a
 // prompt that LeapMux sent reaches the base on its own goroutine, after the
 // reader delivered the response, so the frame that starts the agent turn can
-// arrive first -- Qwen Code even starts the first round of a goal before it
-// answers the prompt that set the goal. The agent turn is then QUEUED: the end
+// arrive first. The agent turn is then queued: the end
 // of the prompt hands the busy state to it, with no idle state between the two.
 //
 // The output that the agent streams while its turn waits belongs to the agent
@@ -136,7 +133,7 @@ func (b *Base) openAgentTurnTranscriptLocked(sessionID, turnID string, preceding
 // it already started. Such a turn cannot be refused, so BeginAgentTurn queues it
 // behind a running prompt. An agent that asks first can wait, and the refusal
 // keeps the two turns apart: an agent that aborts its running turn for a new
-// prompt (Qwen Code) would otherwise start the admitted turn, lose it to the
+// prompt would otherwise start the admitted turn, lose it to the
 // worker's next prompt, and leave the base to count that prompt's output as the
 // agent turn's. The check and the record share one critical section, so a
 // prompt cannot start between them.
@@ -163,11 +160,8 @@ func (b *Base) endPromptOutput(turn acpTurnSnapshot) {
 // and reports nothing, because no live counter opened for it.
 //
 // The base cannot tell a replay from content, so it keeps the text. A dropped
-// segment would lose content that an idle agent sends: Reasonix sends the
-// warning of a background job as text, and OpenCode and Kilo forward the
-// output of each client of a session. A kept replay is a visible copy. A
-// provider can consume it at its hook, as Gemini does, or avoid it with a
-// resume that sends no replay.
+// segment would lose output from a second client of the same session.
+// A provider can consume replay at its hook or resume without replay.
 func (b *Base) persistUnownedText(turn acpTurnSnapshot) {
 	b.main().persistBufferedText(turn, agent.MessageCompletionComplete)
 }
@@ -271,8 +265,7 @@ func (b *Base) endAgentTurn(end acpAgentTurnEnd) {
 
 // EndAgentTurnWithoutRow ends the turn that BeginAgentTurn recorded, for work
 // of the agent's own that is no conversation turn and keeps no record of its
-// end: Kiro compacts its context through a request, and the request's
-// response is the only end. The turn state goes idle, so the worker's queue
+// end. The turn state goes idle, so the worker's queue
 // releases the next message, but no turn-end row joins the transcript. The
 // text and the tool calls that the work left open are stored as a turn end
 // stores them.
@@ -348,179 +341,33 @@ func (b *Base) storeWorkOutput(turn acpTurnSnapshot, sessionID string, stopped b
 	b.sink.ReportProgress(agent.ResetModelProgress())
 }
 
-// takeQueuedAgentTurn hands the busy state of the turn that just ended to the
-// agent turn queued behind it, and reports whether one was. The fields of the
-// ended turn go, as they go at any turn end, and promptActive stays, so no
-// idle state is published between the two turns. end is the queued turn's
-// own end record when it arrived before this.
-func (b *Base) takeQueuedAgentTurn(sessionID string) (end *acpAgentTurnEnd, queued bool) {
-	b.Mu.Lock()
-	defer b.Mu.Unlock()
-	if !b.agentTurnQueued || b.sessionID != sessionID {
-		return nil, false
-	}
-	end = b.queuedAgentTurnEnd
-	b.agentTurnQueued = false
-	b.queuedAgentTurnEnd = nil
-	b.agentTurnActive = true
-	b.promptOutputDrained = false
-	b.steerRunID = ""
-	b.interruptRequested = false
-	return end, true
-}
-
-// endTurn reports the turn of sessionID as over. An agent turn queued behind
-// it takes the busy state over instead. Otherwise input that the provider
-// accepted for the turn and never read becomes the next prompt at once, and the
-// turn state stays active across the two, so no message that the worker queued
-// in the meantime can start a turn between them. The caller has persisted the
-// turn-end row.
-//
-// The next prompt goes out on its own goroutine. A provider ends an agent turn
-// on the reader goroutine (EndAgentTurn), and the send waits for its stdin
-// write. An agent that blocks on its own stdout reads no stdin until that
-// reader drains it, so a send on the reader would stop both sides. The
-// providerkit frame queue for a reader-side write is no option either: it drops
-// a frame when the queue is full, and this frame is the reader's own message.
+// endTurn hands the busy state to a queued native turn without publishing
+// idle between the two turns. Its end frame can arrive before the prompt
+// response. Process that frame after releasing Mu.
 func (b *Base) endTurn(sessionID string) {
 	b.Mu.Lock()
-	current := b.sessionID == sessionID
-	b.Mu.Unlock()
-	if !current {
-		return
-	}
-	if b.handoffQueuedAgentTurn(sessionID) {
-		return
-	}
-	if b.schedulePendingFollowUp(sessionID) {
-		return
-	}
-	stopped := b.acpInterruptRequested() || b.IsStopped()
-	if b.hooks.FollowUpPrompt != nil {
-		content, attachments, ok := b.hooks.FollowUpPrompt(sessionID, stopped)
-		if ok && !stopped {
-			batch := newACPFollowUpPrompt(sessionID, content, attachments)
-			b.Mu.Lock()
-			if b.sessionID != sessionID || b.StoppedLocked() {
-				b.Mu.Unlock()
-				return
-			}
-			if b.pendingFollowUp != nil {
-				b.Mu.Unlock()
-				panic("ACP selected another follow-up batch while retained input exists")
-			}
-			b.pendingFollowUp = batch
-			b.Mu.Unlock()
-			b.schedulePendingFollowUp(sessionID)
-			return
-		}
-	}
-	if !b.clearActivePromptForSession(sessionID) {
-		b.handoffQueuedAgentTurn(sessionID)
-	}
-}
-
-// sendFollowUpPrompt starts the next prompt that endTurn took from the
-// provider. The turn state stays active until the prompt starts, so no queued
-// message can overtake it. A prompt that cannot start ends the turn, and the
-// reader learns that the message never reached the agent.
-func (b *Base) sendFollowUpPrompt(sessionID, content string, attachments []*leapmuxv1.Attachment) {
-	err := b.continueWithPrompt(sessionID, content, attachments)
-	if err != nil {
-		b.reportFollowUpFailure(sessionID, err)
-	}
-}
-
-func (b *Base) reportFollowUpFailure(sessionID string, err error) {
-	b.sessionMu.RLock()
-	defer b.sessionMu.RUnlock()
-	b.Mu.Lock()
-	current := b.sessionID == sessionID
-	b.Mu.Unlock()
-	if !current {
-		return
-	}
-	slog.Error("acp follow-up prompt failed", "provider", b.ProviderName(), "agent_id", b.AgentID(), "error", err)
-	b.sink.PersistLeapMuxNotification(map[string]any{
-		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
-		contracts.NotificationFieldError: fmt.Sprintf("the message sent during the turn could not start a new turn: %v", err),
-	})
-	if !b.clearActivePromptForSession(sessionID) {
-		b.handoffQueuedAgentTurn(sessionID)
-	}
-}
-
-// continueWithPrompt starts the next prompt of sessionID with content and its
-// attachments, while the turn state stays active. The fields of the turn that
-// ended go, as they go at any turn end, because they describe that turn alone.
-func (b *Base) continueWithPrompt(sessionID, content string, attachments []*leapmuxv1.Attachment) error {
-	return b.continueWithPromptForBatch(sessionID, content, attachments, nil, nil)
-}
-
-func (b *Base) continueWithPromptForBatch(sessionID, content string, attachments []*leapmuxv1.Attachment, batch *acpFollowUpPrompt, releaseOperation func()) error {
-	if releaseOperation == nil {
-		var operationErr error
-		releaseOperation, operationErr = b.rootCallbacks.acquire()
-		if operationErr != nil {
-			return operationErr
-		}
-	}
-	transferred := false
-	defer func() {
-		if !transferred {
-			releaseOperation()
-		}
-	}()
-	b.sessionMu.Lock()
-	defer b.sessionMu.Unlock()
-	b.turnMu.Lock()
-	b.Mu.Lock()
-	if b.sessionID != sessionID || b.StoppedLocked() {
+	if b.sessionID != sessionID {
 		b.Mu.Unlock()
-		b.turnMu.Unlock()
-		return fmt.Errorf("the session of the turn is no longer active")
+		return
 	}
-	if batch != nil {
-		if b.pendingFollowUp != batch {
-			b.Mu.Unlock()
-			b.turnMu.Unlock()
-			return nil
+	if b.agentTurnQueued {
+		end := b.queuedAgentTurnEnd
+		b.agentTurnQueued = false
+		b.queuedAgentTurnEnd = nil
+		b.agentTurnActive = true
+		b.promptOutputDrained = false
+		b.interruptRequested = false
+		b.Mu.Unlock()
+		if end != nil {
+			b.endAgentTurn(*end)
 		}
-		if b.agentTurnQueued || b.agentTurnActive {
-			batch.scheduled = false
-			b.Mu.Unlock()
-			b.turnMu.Unlock()
-			return errNativeTurnPrecedesFollowUp
-		}
-		b.pendingFollowUp = nil
+		return
 	}
-	b.steerRunID = ""
-	b.interruptRequested = false
-	b.agentTurnActive = false
-	b.promptOutputDrained = false
+	if b.agentTurnActive {
+		b.Mu.Unlock()
+		return
+	}
+	b.resetTurnStateLocked()
 	b.Mu.Unlock()
-	// The turn that ended drained its output, so what the buffer holds now came
-	// after that turn and before this prompt.
-	turn := b.takeUnownedOutputLocked()
-	b.preparePriorTextLocked(&turn)
-	target := b.openRootTranscriptLocked(sessionID, false, nil, agent.NativeInputReceipt{})
-	b.rootTarget, b.promptTarget = target, target
-	b.turnMu.Unlock()
-	b.persistUnownedText(turn)
-	err := target.prepare()
-	if err == nil {
-		if b.hooks.PromptPrepared != nil {
-			b.hooks.PromptPrepared()
-		}
-		_, err = b.sendOwnedPromptDetachedLocked(sessionID, target, content, attachments, releaseOperation)
-	}
-	if err != nil {
-		// Release the transcript here and keep the turn active until
-		// reportFollowUpFailure submits the notice. Idle lets the input
-		// queue attempt another prompt.
-		b.finishUnsentPromptTranscript()
-		return err
-	}
-	transferred = true
-	return nil
+	b.notePromptActive()
 }

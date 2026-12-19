@@ -603,7 +603,7 @@ func (a *Agent) persistCodexRetryNotice(content agent.MessageContent) {
 	if len(content.Original) == 0 {
 		return
 	}
-	if _, err := a.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX, content); err != nil {
+	if _, err := a.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX, content); agent.OutputFailed(err) {
 		slog.Error("Cannot persist the Codex retry notice", "agent_id", a.AgentID(), "error", err)
 	}
 }

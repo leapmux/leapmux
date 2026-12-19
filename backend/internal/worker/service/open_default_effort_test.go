@@ -57,9 +57,9 @@ func TestOpenAgentAppliesSafePermissionDefaultsToNewSessions(t *testing.T) {
 			want:     map[string]string{agent.OptionIDPermissionMode: contracts.ClaudeModeAuto},
 		},
 		{
-			name:     "goose smart approve",
-			provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE,
-			want:     map[string]string{agent.OptionIDPermissionMode: contracts.GooseModeSmartApprove},
+			name:     "devin code",
+			provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
+			want:     map[string]string{agent.OptionIDPermissionMode: contracts.DevinDefaultMode},
 		},
 		{
 			name:     "copilot assisted",
@@ -83,11 +83,11 @@ func TestOpenAgentAppliesSafePermissionDefaultsToNewSessions(t *testing.T) {
 // A resumed session receives no safe default: it keeps whatever it had, and falls back to
 // the PROVIDER's own default for an axis it never stored.
 //
-// The assertions are exact values rather than "not the safe value". Goose's provider
+// The assertions are exact values rather than "not the safe value". Devin's provider
 // default and its safe default are the same mode, so a NotEqual could not tell "the safe
 // default was skipped" from "the safe default was applied", and it passed on the very
-// value this change exists to avoid -- Goose's earlier fallback was `auto`, which is the
-// mode Goose's own BYPASS preset selects.
+// value this change exists to avoid -- Devin's earlier fallback was `auto`, which is the
+// mode Devin's own BYPASS preset selects.
 //
 // resolveLaunchOptions' own decision (a resumed request marks NO id) is asserted in
 // options_test.go. What reaches the provider here is the launch funnel's re-derivation
@@ -105,7 +105,7 @@ func TestOpenAgentDoesNotApplySafePermissionDefaultsToResumedSessions(t *testing
 		wantDefaulted bool
 	}{
 		{"claude falls back to default", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, agent.OptionIDPermissionMode, contracts.ClaudeModeDefault, false},
-		{"goose falls back to smart approve, never its bypass mode", leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE, agent.OptionIDPermissionMode, contracts.GooseModeSmartApprove, true},
+		{"devin falls back to code, never its bypass mode", leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN, agent.OptionIDPermissionMode, contracts.DevinDefaultMode, true},
 		{"copilot falls back to manual, never its assisted default", leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT, agent.OptionIDPermissionMode, contracts.CopilotPermissionModeManual, false},
 	}
 	for _, tc := range cases {

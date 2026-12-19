@@ -34,23 +34,16 @@ type storedKeyCase struct {
 // resolution before the Worker did.
 func storedKeyCases(t *testing.T) map[string]storedKeyCase {
 	t.Helper()
-	allow := permissionDecisionOf(contracts.ControlAnswerOptionAllow, "")
-	gemini := `{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"call-1","title":"Run"},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}`
-	cline := `{"version":"v1","event":"approval.requested","sessionId":"s1","payload":{"approvalId":"approval_1","sessionId":"s1","agentId":"agent_1","toolCallId":"call_1","toolName":"editor","inputJson":"{}"}}`
+	grok := `{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"call-1","title":"Run"},"options":[{"optionId":"once","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}`
 	opencode := `{"type":"permission.asked","data":{"id":"per_1","sessionID":"ses_1","action":"shell","resources":["ls"]},"request":{"tool_name":"shell"}}`
 	deepseek := `{"type":"waterfall","event":"approval/request","eventId":"ev-1","agentId":"native-root","request":{"callId":"call","toolName":"bash","tool_name":"bash","tool_use_id":"call"}}`
 	muse := `{"jsonrpc":"2.0","method":"approval/request","params":{"sessionId":"session","approvalId":"approval","currentRequirementId":{"approvalId":"approval","sourceIndex":0},"availableChoices":[{"choiceId":"allow","label":"Allow once","decision":"approved","scope":"once"},{"choiceId":"deny","label":"Deny once","decision":"denied","scope":"once"}]}}`
 	antigravity := `{"cascadeId":"cascade","name":"antigravity_interaction","request":{"input":{"permission":{"resource":{"action":"command","target":"echo"},"actionDescription":"Run echo"}},"tool_name":"run_command","tool_use_id":"call"},"requestedInteraction":{"permission":{"resource":{"action":"command","target":"echo"},"actionDescription":"Run echo"}},"stepIndex":0,"toolCall":{"id":"call","name":"run_command","argumentsJson":""},"trajectoryId":"trajectory"}`
-	codewhale := `{"event":{"event":"approval.required","item_id":null,"kind":"approval.required","payload":{"approval_id":"ap1","description":"Execute a shell command in the workspace.","id":"ap1","intent_summary":null,"tool_call_id":"call_1","tool_name":"bash"},"schema_version":1,"seq":2,"thread_id":"thr_1","timestamp":"2026-09-23T18:18:36.078701+00:00","turn_id":"turn_1"},"request":{"tool_name":"bash","tool_use_id":"call_1","input":{}},"request_id":"approval:ap1","type":"control_request"}`
 	zcode := `{"type":"control_request","request_id":"req-1","id":7,"method":"interaction/requestPermission","request":{"tool_name":"Bash","input":{"command":"rm -rf build"}},"params":{"requestId":"req-1","sessionId":"sess-1","toolCallId":"call-1","toolName":"Bash","riskLevel":"high","reason":"runs a command","input":{"command":"rm -rf build"},"options":[{"optionId":"allow_once","kind":"allow","name":"Allow once","response":{"decision":"allow","scope":"once"}},{"optionId":"deny","kind":"deny","name":"Deny","response":{"decision":"deny"}}]}}`
 	return map[string]storedKeyCase{
-		"gemini": {
-			provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI, key: "jsonrpc:7", payload: gemini, otherKey: "jsonrpc:8",
-			unkeyed: withoutJSONMember(t, gemini, "id"), decision: permissionDecisionOf("once", ""),
-		},
-		"cline": {
-			provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE, key: "approval_1", payload: cline, otherKey: "approval_2",
-			unkeyed: withoutJSONMember(t, cline, "payload", "approvalId"), decision: allow,
+		"grok": {
+			provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD, key: "jsonrpc:7", payload: grok, otherKey: "jsonrpc:8",
+			unkeyed: withoutJSONMember(t, grok, "id"), decision: permissionDecisionOf("once", ""),
 		},
 		"opencode": {
 			provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, key: "opencode:permission:ses_1:per_1", payload: opencode,
@@ -77,10 +70,6 @@ func storedKeyCases(t *testing.T) map[string]storedKeyCase {
 			provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI, key: "antigravity:cascade:trajectory:0", payload: antigravity,
 			otherKey: "antigravity:other:trajectory:0", unkeyed: withoutJSONMember(t, antigravity, "trajectoryId"),
 			decision: permissionDecisionOf("allow", ""),
-		},
-		"codewhale": {
-			provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE, key: "approval:ap1", payload: codewhale, otherKey: "approval:other",
-			unkeyed: withoutJSONMember(t, codewhale, "request_id"), decision: allow,
 		},
 		"zcode": {
 			provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE, key: "req-1", payload: zcode, otherKey: "req-OTHER",
@@ -253,7 +242,7 @@ func TestAnswerControl_ReadsTheKeyOfAStoredRequestInItsOwnSession(t *testing.T) 
 	require.NoError(t, err)
 	// The three providers that ask the question.
 	for _, provider := range []leapmuxv1.AgentProvider{
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES,
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT,
 	} {

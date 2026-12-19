@@ -43,7 +43,7 @@ func (a *Agent) reportOMPSteer(steer agent.SteerResolution) {
 }
 
 func (a *Agent) reportOMPSteerTo(sink agent.ProviderServices, steer agent.SteerResolution) {
-	if err := agent.RetainSteerResolution(sink, steer); !agent.OutputRetained(err) {
+	if err := agent.RetainSteerResolution(sink, steer); agent.OutputFailed(err) {
 		slog.Error("record the Oh My Pi steer outcome", "agent_id", a.AgentID(), "input_id", steer.InputID, "error", err)
 	}
 }

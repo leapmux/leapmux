@@ -122,6 +122,30 @@ func TestAgentInputQueueRPCsReturnAuthoritativeSnapshots(t *testing.T) {
 	assert.Equal(t, "input-1", listed.GetSnapshot().GetItems()[0].GetId())
 }
 
+// A caller that waits for a reply reads the activity here, because the published activity still says
+// "working" during the settle window after a turn.
+func TestAgentInputQueueResponseStatesTheExactActivity(t *testing.T) {
+	t.Parallel()
+
+	svc, dispatcher := setupInputQueueRPCService(t)
+	svc.Output.processRunning = func(string) bool { return true }
+	settles := holdSettles(t, svc.Output)
+	activity := func() leapmuxv1.AgentActivityState {
+		t.Helper()
+		w := newTestWriter()
+		dispatch(dispatcher, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure, &leapmuxv1.ListAgentInputQueueRequest{AgentId: "agent-1"}, w)
+		return decodeQueueResponse(t, w, &leapmuxv1.ListAgentInputQueueResponse{}).GetActivityState()
+	}
+
+	svc.Output.setTurnActive("agent-1", "agent-1", true)
+	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING, activity())
+	svc.Output.setTurnActive("agent-1", "agent-1", false)
+	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING, svc.Output.AgentActivityPublished("agent-1", "agent-1"),
+		"the published activity waits for the settle window")
+	assert.Equal(t, leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, activity())
+	settles.close()
+}
+
 // The snapshot carries the pause in its reason alone, so a queue that never
 // paused, and one that resumed, both answer UNSPECIFIED rather than the reason
 // of a pause they are not in.
@@ -227,7 +251,7 @@ func TestChildInputAdmissionKeepsSupportedMessagesAndControlFeedback(t *testing.
 		provider leapmuxv1.AgentProvider
 		kind     leapmuxv1.AgentInputKind
 	}{
-		{"supported_child_message", leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE},
+		{"supported_child_message", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE},
 		{"readonly_child_control_feedback", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -293,7 +317,7 @@ func TestAgentInfoPublishesEffectivePreemptionCapability(t *testing.T) {
 	for _, agentID := range []string{"steerable", "interrupt-only", "cold"} {
 		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 			ID: agentID, WorkingDir: workingDir,
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
 		}))
 	}
 	for _, agentID := range []string{"steerable", "interrupt-only"} {
@@ -301,11 +325,11 @@ func TestAgentInfoPublishesEffectivePreemptionCapability(t *testing.T) {
 		if agentID == "steerable" {
 			_, err = svc.Agents.StartAgentWith(ctx, agent.Options{
 				AgentID: agentID, WorkingDir: workingDir,
-			}, newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR), claudetest.StartEcho)
+			}, newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD), claudetest.StartEcho)
 		} else {
 			_, err = svc.Agents.StartAgentWith(ctx, agent.Options{
 				AgentID: agentID, WorkingDir: workingDir,
-			}, newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR), agenttest.NonSteerable(claudetest.StartSilent))
+			}, newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD), agenttest.NonSteerable(claudetest.StartSilent))
 		}
 		require.NoError(t, err)
 		t.Cleanup(func() { svc.Agents.StopAndWaitAgent(agentID) })
@@ -364,16 +388,16 @@ func TestLiveStatusChangePublishesPreemptionCapability(t *testing.T) {
 	for _, agentID := range []string{preemptAgentID, coldAgentID} {
 		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 			ID: agentID, WorkingDir: workingDir,
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
 		}))
 	}
-	preemptSink := newTestRootOutputSink(t, svc.Output, preemptAgentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR)
+	preemptSink := newTestRootOutputSink(t, svc.Output, preemptAgentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD)
 	_, err := svc.Agents.StartAgentWith(ctx, agent.Options{
 		AgentID: preemptAgentID, WorkingDir: workingDir,
 	}, preemptSink, agenttest.NonSteerable(claudetest.StartSilent))
 	require.NoError(t, err)
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(preemptAgentID) })
-	coldSink := newTestRootOutputSink(t, svc.Output, coldAgentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR)
+	coldSink := newTestRootOutputSink(t, svc.Output, coldAgentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD)
 
 	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	before := len(rec.snapshot())
@@ -411,11 +435,11 @@ func TestPreemptQueuedAgentInputRPC(t *testing.T) {
 	workingDir := t.TempDir()
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: workingDir,
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
 	}))
 	_, err := svc.Agents.StartAgentWith(ctx, agent.Options{
 		AgentID: "agent-1", WorkingDir: workingDir,
-	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR), agenttest.NonSteerable(claudetest.StartSilent))
+	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD), agenttest.NonSteerable(claudetest.StartSilent))
 	require.NoError(t, err)
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent("agent-1") })
 
@@ -452,11 +476,11 @@ func TestPreemptQueuedAgentInputRPCRefusesAPausedQueue(t *testing.T) {
 	workingDir := t.TempDir()
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: workingDir,
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
 	}))
 	_, err := svc.Agents.StartAgentWith(ctx, agent.Options{
 		AgentID: "agent-1", WorkingDir: workingDir,
-	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR), agenttest.NonSteerable(claudetest.StartSilent))
+	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD), agenttest.NonSteerable(claudetest.StartSilent))
 	require.NoError(t, err)
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent("agent-1") })
 
@@ -501,7 +525,7 @@ func TestAdvanceAgentInputQueueRPCResumesAndPreemptsAtomically(t *testing.T) {
 	workingDir := t.TempDir()
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: workingDir,
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
 	}))
 	var interrupts atomic.Int32
 	start := func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
@@ -513,7 +537,7 @@ func TestAdvanceAgentInputQueueRPCResumesAndPreemptsAtomically(t *testing.T) {
 	}
 	_, err := svc.Agents.StartAgentWith(ctx, agent.Options{
 		AgentID: "agent-1", WorkingDir: workingDir,
-	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR), start)
+	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD), start)
 	require.NoError(t, err)
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent("agent-1") })
 
@@ -1073,7 +1097,7 @@ func TestQueuedClearDropsTheClearedSession(t *testing.T) {
 	const agentID = "agent-1"
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: agentID, WorkingDir: t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
 	}))
 	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{
 		AgentSessionID: "cleared-thread",
@@ -1324,6 +1348,25 @@ func TestClassifyQueueSteerErrorPreservesUncertainDelivery(t *testing.T) {
 
 	err := classifyQueueSteerError(fmt.Errorf("steer timed out: %w", agent.ErrDeliveryUncertain))
 	assert.Equal(t, inputqueue.DispatchUncertain, dispatchOutcomeOf(t, err))
+}
+
+// A provider's refusal of one steer reaches the reader with its reason. A
+// refused child operation states that the provider cannot do it.
+func TestClassifyQueueSteerErrorKeepsTheReasonOfARefusal(t *testing.T) {
+	t.Parallel()
+
+	refusal := fmt.Errorf("%w: a steer to the probe needs text, so this input goes in the next turn", agent.ErrSteeringUnsupported)
+	err := classifyQueueSteerError(refusal)
+	require.ErrorIs(t, err, inputqueue.ErrSteeringUnsupported)
+	assert.EqualError(t, err, refusal.Error())
+
+	err = classifyQueueSteerError(agent.ErrSteeringUnsupported)
+	require.ErrorIs(t, err, inputqueue.ErrSteeringUnsupported)
+	assert.EqualError(t, err, "the agent cannot take this steer")
+
+	err = classifyQueueSteerError(fmt.Errorf("steer the child: %w", agent.ErrChildOperationUnsupported))
+	require.ErrorIs(t, err, inputqueue.ErrSteeringUnsupported)
+	assert.EqualError(t, err, "the agent cannot take this steer: steer the child: agent provider does not support this subagent operation")
 }
 
 func TestClassifyQueueDeliveryErrorPreservesTheBusyTurnKind(t *testing.T) {
@@ -2304,7 +2347,7 @@ func TestResolveControlInputStatesAStoreFaultAsItsPauseReason(t *testing.T) {
 		delivery.PauseReason)
 }
 
-// newRequeueFixture creates a Codewhale agent and the output sink through which
+// newRequeueFixture creates a ZCode agent and the output sink through which
 // its provider hands an input back. The queue is not paused, because no steer
 // goes through a pause: a test that steers starts an active turn, which holds
 // each queued message until the test steers it.
@@ -2313,9 +2356,9 @@ func newRequeueFixture(t *testing.T) (*Service, agent.ProviderServices) {
 	svc, _, _ := setupTestService(t)
 	require.NoError(t, svc.Queries.CreateAgent(context.Background(), db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
 	}))
-	return svc, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE)
+	return svc, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE)
 }
 
 type echoSinkAgent struct{ agenttest.IdleAgent }
@@ -2849,7 +2892,7 @@ func TestAgentInputQueueBackgroundWorkNonSteerablePreempt(t *testing.T) {
 	workingDir := t.TempDir()
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: workingDir,
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
 	}))
 	var interrupts atomic.Int32
 	start := func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
@@ -2859,7 +2902,7 @@ func TestAgentInputQueueBackgroundWorkNonSteerablePreempt(t *testing.T) {
 		}
 		return countingNonSteerableAgent{Agent: inner, interrupts: &interrupts}, nil
 	}
-	rootSink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR)
+	rootSink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD)
 	_, err := svc.Agents.StartAgentWith(ctx, agent.Options{
 		AgentID: "agent-1", WorkingDir: workingDir,
 	}, rootSink, start)

@@ -32,6 +32,16 @@ func TestSetPreservesUnrelatedBytesAndLastKeySemantics(t *testing.T) {
 	}
 }
 
+func TestSetOwnsTheResultWhenTheValueComesFromTheSameObject(t *testing.T) {
+	t.Parallel()
+	const prefix = `{"a":0,"b":`
+	data := []byte(prefix + `"longer"}`)
+	result, err := Set(data, data[len(prefix):len(data)-1], "a")
+	require.NoError(t, err)
+	clear(data)
+	assert.Equal(t, `{"a":"longer","b":"longer"}`, string(result))
+}
+
 func TestAppendPreservesArrayBytes(t *testing.T) {
 	for _, tc := range []struct{ input, expected string }{
 		{` [ ] `, ` [ false] `},

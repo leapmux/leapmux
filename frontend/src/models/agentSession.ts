@@ -35,6 +35,13 @@ export interface RateLimitInfo {
   overageStatus?: string // "allowed" etc.
   overageResetsAt?: number // Unix timestamp (seconds)
   isUsingOverage?: boolean
+  /**
+   * A spend limit in money, such as a monthly budget: what the window spent, what it may spend, and the ISO 4217
+   * currency of both. The card shows the amounts only when all three are present.
+   */
+  amountUsed?: number
+  amountLimit?: number
+  amountCurrency?: string
 }
 
 export interface RateLimitUpdate {

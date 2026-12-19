@@ -109,7 +109,7 @@ export type NotificationEntry
     | { kind: 'compaction', phase: CompactionPhase, micro?: boolean, detail?: CompactionDetails, outcome?: CompactionOutcome, error?: string }
     | { kind: 'hook', outcome: HookOutcome, event?: string, name?: string, exitCode?: number, detail?: string }
     | { kind: 'context-cleared' }
-    /** A transient progress notice: Goose's `status_message`, Reasonix's phase changes. */
+    /** A transient progress notice. */
     | { kind: 'status', text: string }
     | AutoReviewEntry
 
@@ -137,15 +137,18 @@ export function hasCompactionEnd(entries: readonly NotificationEntry[]): boolean
   return entries.some(entry => entry.kind === 'compaction' && entry.phase === 'end' && !entry.micro)
 }
 
-/** How an automatic review of one permission request ended. */
-export type AutoReviewOutcome = 'approved' | 'denied' | 'timed-out' | 'aborted' | 'unknown'
+/**
+ * How an automatic review of one permission request ended. `escalated` states that the
+ * reviewer handed the request to the reader.
+ */
+export type AutoReviewOutcome = 'approved' | 'denied' | 'timed-out' | 'aborted' | 'escalated' | 'unknown'
 
 /** The risk that an automatic reviewer assigned to an action. */
 export type AutoReviewRisk = 'low' | 'medium' | 'high' | 'critical'
 
 /**
  * An automatic reviewer decided a permission request that would otherwise ask the
- * reader.
+ * reader, or handed that request to the reader.
  *
  * `action` is a one-line summary of what the agent asked to do. `approvable` states
  * that the reader can approve the denied action. The provider decides it,

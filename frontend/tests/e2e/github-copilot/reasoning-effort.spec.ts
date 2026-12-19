@@ -19,7 +19,7 @@ copilotTest('keeps Plan mode and low effort after a turn and reload', async ({ n
 copilotTest('keeps the chosen effort after a model switch and a reload', async ({ native }) => {
   await exerciseModelSwitchKeepsOption(native, {
     prepare: async () => {
-      await chooseSettingsOption(native.page, `model-${MOCK_MODELS.gooseReasoning}`)
+      await chooseSettingsOption(native.page, `model-${MOCK_MODELS.copilotReasoning}`)
       await waitForSettingsIdle(native.page)
     },
     kept: { groupId: 'effort', value: 'high' },
@@ -54,12 +54,12 @@ copilotTest('applies Auto live and keeps it through a model switch and a reload'
     .toMatchObject({ model: MOCK_MODELS.openai, reasoning_effort: 'medium' })
 
   // gpt-5.4 offers Low and High, and Auto. Auto stays selected and runs the default of gpt-5.4.
-  await chooseNativeModel(native, MOCK_MODELS.gooseReasoning)
+  await chooseNativeModel(native, MOCK_MODELS.copilotReasoning)
   await waitForNativeOptionApplied(native, 'effort', 'auto')
   await expectSettingsOptionChosen(native.page, 'effort-auto')
   expect((await sendNativeAnswer(native, 'Reply once at Auto after the model switch.', 'Auto followed the model switch.')).body)
     .toMatchObject({
-      model: MOCK_MODELS.gooseReasoning,
+      model: MOCK_MODELS.copilotReasoning,
       reasoning: { effort: 'high' },
     })
 
@@ -81,20 +81,20 @@ const UNSET_EFFORT = {
 // stores none, and Copilot reports no level for a session with no override: the effort shows "Configured".
 copilotTest('hides the effort for a model without levels and stops stating the cleared tier', async ({ native }) => {
   await waitForNativeSettingsHydrated(native.page)
-  await chooseNativeModel(native, MOCK_MODELS.gooseReasoning)
+  await chooseNativeModel(native, MOCK_MODELS.copilotReasoning)
   await chooseEffort(native, 'low')
   expect((await sendNativeAnswer(native, 'Reply once at Low before the trip.', 'Low answered before the trip.')).body)
     .toMatchObject({
-      model: MOCK_MODELS.gooseReasoning,
+      model: MOCK_MODELS.copilotReasoning,
       reasoning: { effort: 'low' },
     })
-  await expectEffortHiddenForModel(native, { model: MOCK_MODELS.goose, effortGroupId: 'effort' })
-  await chooseNativeModel(native, MOCK_MODELS.gooseReasoning)
+  await expectEffortHiddenForModel(native, { model: MOCK_MODELS.copilotPlain, effortGroupId: 'effort' })
+  await chooseNativeModel(native, MOCK_MODELS.copilotReasoning)
   await waitForUnsetEffort(native, '')
   await expectUnsetEffortChip(native.page)
   expect((await sendNativeAnswer(native, 'Reply once after the model round trip.', 'The round trip answered.')).body)
     .toMatchObject({
-      model: MOCK_MODELS.gooseReasoning,
+      model: MOCK_MODELS.copilotReasoning,
       reasoning: { effort: 'high' },
     })
 })

@@ -13,7 +13,7 @@ import { withPrivateNativeWorkspace } from './privateNativeWorkspace'
 import { newProviderWorkingDir } from './providerWorkingDir'
 import { createTestDirectory } from './runDirectory'
 import { createServerOutput } from './serverOutput'
-import { loginViaToken, openWorkspace } from './ui'
+import { loginViaToken, openWorkspace, useQueuedSendByDefault } from './ui'
 import { withTestWorkspace } from './workspace'
 
 const events = vi.hoisted(() => [] as string[])
@@ -30,6 +30,7 @@ vi.mock('./runDirectory', async importOriginal => ({
 }))
 vi.mock('./ui', () => ({
   loginViaToken: vi.fn(async () => { events.push('login') }),
+  useQueuedSendByDefault: vi.fn(async () => { events.push('queue default') }),
   openWorkspace: vi.fn(async (_page: Page, workspaceId: string) => { events.push(`show ${workspaceId}`) }),
 }))
 vi.mock('./providerWorkingDir', () => ({
@@ -52,7 +53,7 @@ const suite = {
   workerId: 'suite-worker',
   agentEnv: { HOME: '/suite/home' },
 }
-const providerAgent = { provider: AgentProvider.DIRAC, prefix: 'native' }
+const providerAgent = { provider: AgentProvider.HERMES, prefix: 'native' }
 let runDirectory: string
 
 /** The agent that the Worker reports for the selected tab. */
@@ -95,6 +96,7 @@ beforeEach(() => {
   })
   vi.mocked(loginViaToken).mockClear()
   vi.mocked(openWorkspace).mockClear()
+  vi.mocked(useQueuedSendByDefault).mockClear()
   vi.mocked(newProviderWorkingDir).mockClear()
   vi.mocked(withTestWorkspace).mockClear()
   const scratch = resolve(process.cwd(), '../.tmp')
@@ -126,6 +128,7 @@ describe('withPrivateNativeWorkspace', () => {
       'working directory unit-private-wd-',
       'open in private-workspace at /private/unit-private-wd-',
       'login',
+      'queue default',
       'show private-workspace',
       'current agent',
       'use',
@@ -146,6 +149,7 @@ describe('withPrivateNativeWorkspace', () => {
       expect.any(Function),
     )
     expect(loginViaToken).toHaveBeenCalledWith(page, 'suite-token')
+    expect(useQueuedSendByDefault).toHaveBeenCalledWith(page, expect.objectContaining({ workerId: 'private-worker' }))
     expect(run.openAgent).toHaveBeenCalledWith(expect.objectContaining({ workerId: 'private-worker' }), 'private-workspace', '/private/unit-private-wd-')
     expect(use).toHaveBeenCalledExactlyOnceWith({
       workspaceId: 'private-workspace',

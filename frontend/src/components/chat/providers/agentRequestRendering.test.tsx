@@ -1,11 +1,9 @@
 import { fireEvent, render } from '@solidjs/testing-library'
 import { describe, expect, it } from 'vitest'
-import { MIMO_ACTOR_ACTION, MIMO_TOOL } from '~/generated/contracts/mimo-protocol'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { renderMessageContent, renderPendingMessageContent } from '~/test-support/messageContentRenderer'
 import { testMessageSources } from '~/test-support/messageRenderSources'
-import { openingFrame, toolFrame } from '~/test-support/mimoFixtures'
 import { openCodeToolPart } from './opencode/toolResults.fixtures'
 import { providerFor } from './registry'
 import { input } from './testUtils'
@@ -15,16 +13,9 @@ describe.each([
   AgentProvider.CLAUDE_CODE,
   AgentProvider.ZCODE,
   AgentProvider.OPENCODE,
-  AgentProvider.KILO,
-  AgentProvider.MIMO_CODE,
 ])('shared agent request (%s)', (provider) => {
   function launch() {
     const args = { description: 'Inspect project structure', subagent_type: 'explore', prompt: '**Instruction**\n\n1. Read the entry points.' }
-    // MiMo's `actor` tool states the launch as one operation, and `run` waits for the
-    // subagent's report.
-    const mimoArgs = {
-      operation: { action: MIMO_ACTOR_ACTION.Run, ...args },
-    }
     const nativeArgs = { description: args.description, agent: 'explore', prompt: args.prompt }
     const request = provider === AgentProvider.OPENCODE
       ? openCodeToolPart('call', 'subagent', nativeArgs, { status: 'running' })
@@ -52,16 +43,14 @@ describe.each([
                 input: args,
               },
             }
-          : provider === AgentProvider.MIMO_CODE
-            ? openingFrame(MIMO_TOOL.Actor, mimoArgs, 'call')
-            : {
-                sessionUpdate: 'tool_call',
-                toolCallId: 'call',
-                title: 'task',
-                kind: 'think',
-                status: 'pending',
-                rawInput: args,
-              }
+          : {
+              sessionUpdate: 'tool_call',
+              toolCallId: 'call',
+              title: 'task',
+              kind: 'think',
+              status: 'pending',
+              rawInput: args,
+            }
     // Each dialect states the SAME completion: the call ended and it reported "Done".
     // The Agent Client Protocol frame carries that word in its content blocks, and it
     // has to carry it -- a completed call states a result (invariant I2), so a frame
@@ -91,19 +80,17 @@ describe.each([
                 result: { success: true, content: 'Done' },
               },
             }
-          : provider === AgentProvider.MIMO_CODE
-            ? toolFrame(MIMO_TOOL.Actor, { input: mimoArgs, output: 'Done' }, 'call')
-            : {
-                sessionUpdate: 'tool_call_update',
-                toolCallId: 'call',
-                status: 'completed',
-                content: [
-                  {
-                    type: 'content',
-                    content: { type: 'text', text: 'Done' },
-                  },
-                ],
-              }
+          : {
+              sessionUpdate: 'tool_call_update',
+              toolCallId: 'call',
+              status: 'completed',
+              content: [
+                {
+                  type: 'content',
+                  content: { type: 'text', text: 'Done' },
+                },
+              ],
+            }
     const sources = testMessageSources({
       current: () => input(request, null, provider),
       role: () => 'request',

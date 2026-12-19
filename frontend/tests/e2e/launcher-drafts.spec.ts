@@ -22,7 +22,7 @@ import { openLocalDraft } from './helpers/localDraft'
 import { withExtraClients } from './helpers/multiClient'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
-import { activeWorkspaceId, appMenuTrigger, archiveWorkspaceViaUI, clickWorkspaceMenuItem, createEmptyWorkspaceViaUI, expandSidebarSection, loginViaToken, logoutViaUI, openWorkspace, PLATFORM_MOD, primaryDirectoryPath, queuePauseButton, selectScratchFolder, sendMessage, sidebarSectionHeader, submitLoginForm, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
+import { activeWorkspaceId, appMenuTrigger, archiveWorkspaceViaUI, clickWorkspaceMenuItem, createEmptyWorkspaceViaUI, loginViaToken, logoutViaUI, openWorkspace, PLATFORM_MOD, primaryDirectoryPath, queuePauseButton, selectScratchFolder, sendMessage, submitLoginForm, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
 
 const executeLayoutPath = procedureOf(LayoutService.method.executeLayoutCommands)
@@ -149,7 +149,6 @@ test('preserves text while a peer archives and unarchives an empty workspace', a
     await archiveWorkspaceViaUI(peer, workspaceId)
     await expect(send).toBeDisabled()
     await expect(prompt).toHaveText('Keep text through archive')
-    await expandSidebarSection(sidebarSectionHeader(peer, 'workspaces_archived'))
     await clickWorkspaceMenuItem(peer, workspaceId, 'Unarchive')
     await expect(send).toBeEnabled()
     await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'true')
@@ -595,11 +594,11 @@ test('persists pre-launch Model, Effort, and Mode selections onto the spawned li
   await launcher.getByTestId('launcher-model-picker-trigger').click()
   await expect(page.getByRole('menu', { name: 'Agent and model' })).toBeVisible()
   const claudeModels = page.locator(`[role="menuitemradio"][data-testid^="launcher-model-option-${AgentProvider.CLAUDE_CODE}-"]`)
-  if (!await claudeModels.first().isVisible()) {
-    const toggle = page.getByTestId(`launcher-provider-toggle-${AgentProvider.CLAUDE_CODE}`)
-    if (await toggle.isVisible())
-      await toggle.click()
-  }
+  // The menu can open before the Worker supplies the Claude catalog.
+  const toggle = page.getByTestId(`launcher-provider-toggle-${AgentProvider.CLAUDE_CODE}`)
+  await expect(claudeModels.first().or(toggle).first()).toBeVisible()
+  if (!await claudeModels.first().isVisible() && await toggle.getAttribute('aria-expanded') === 'false')
+    await toggle.click()
   await expect(claudeModels.first()).toBeVisible()
   const modelCount = await claudeModels.count()
   let targetModel = claudeModels.first()

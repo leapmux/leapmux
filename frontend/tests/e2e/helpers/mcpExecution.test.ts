@@ -13,7 +13,8 @@ import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { fakeLocator } from '~/test-support/fakeLocator'
 import { unitWorkingDir } from '~/test-support/unitWorkingDir'
 import { exerciseMcpEcho, invokeNativeMcpTool, nativeMcpAnswer, withNativeMcpFormAgent } from './mcpExecution'
-import { MCP_FORM_SERVER_NAME } from './mcpFormServer'
+import { MCP_FORM_SERVER_NAME, MCP_SECRET_FORM_MESSAGE } from './mcpFormServer'
+import * as toolCalls from './providerToolCalls'
 
 /** The turns, the browser steps, and the files of one test, in order. */
 const run = vi.hoisted(() => ({
@@ -22,6 +23,7 @@ const run = vi.hoisted(() => ({
   resultText: '',
   scratch: '',
   configurationAtOpen: null as string | null,
+  optionValuesAtOpen: null as Record<string, string> | null,
   configurationPath: '',
 }))
 
@@ -58,17 +60,24 @@ vi.mock('./ui', () => ({
     }),
   }),
   openWorkspace: async (_page: unknown, workspaceId: string) => { run.events.push(`open workspace ${workspaceId}`) },
+  tabById: (_page: unknown, tabId: string) => ({
+    click: async () => { run.events.push(`select tab ${tabId}`) },
+  }),
   applyPermissionPreset: async (_page: unknown, preset: string) => { run.events.push(`preset ${preset}`) },
 }))
 vi.mock('./api', () => ({
-  openAgentViaAPI: async (_server: unknown, workspaceId: string, _workingDir: string, options: { agentProvider: AgentProvider }) => {
+  openAgentViaAPI: async (_server: unknown, workspaceId: string, _workingDir: string, options: { agentProvider: AgentProvider, optionValues: Record<string, string> }) => {
     run.events.push(`open agent ${AgentProvider[options.agentProvider]} in ${workspaceId}`)
     run.configurationAtOpen = readFileSync(run.configurationPath, 'utf8')
+    run.optionValuesAtOpen = options.optionValues
     return 'agent'
   },
 }))
 vi.mock('../agentSettings', () => ({
-  agentOpenOptions: (agentProvider: AgentProvider) => ({ agentProvider }),
+  agentOpenOptions: (agentProvider: AgentProvider, overrides: { optionValues?: Record<string, string> } = {}) => ({
+    agentProvider,
+    optionValues: { ...overrides.optionValues },
+  }),
 }))
 vi.mock('./nativeScenario', async importOriginal => ({
   ...await importOriginal<typeof import('./nativeScenario')>(),
@@ -112,6 +121,7 @@ beforeEach(() => {
   run.events = []
   run.resultText = ''
   run.configurationAtOpen = null
+  run.optionValuesAtOpen = null
   run.configurationPath = join(run.scratch, 'native', 'mcp.json')
 })
 afterEach(() => rmSync(run.scratch, { recursive: true, force: true }))
@@ -158,7 +168,8 @@ describe('invokeNativeMcpTool', () => {
   })
 
   it('refuses a provider whose builder changes the call ID, before a turn', async () => {
-    await expect(invokeNativeMcpTool(context(AgentProvider.DROID), {
+    using builder = vi.spyOn(toolCalls, 'mcpToolCall').mockReturnValueOnce({ id: 'call_call-1', name: 'echo', arguments: {} })
+    await expect(invokeNativeMcpTool(context(AgentProvider.DEVIN), {
       server: 'echo_probe',
       tool: 'echo',
       callId: 'call-1',
@@ -166,6 +177,7 @@ describe('invokeNativeMcpTool', () => {
     }))
       .rejects
       .toThrow('has the ID call_call-1, not call-1')
+    expect(builder).toHaveBeenCalledOnce()
     expect(run.turns).toEqual([])
   })
 })
@@ -288,10 +300,74 @@ describe('withNativeMcpFormAgent', () => {
     expect(run.events).toEqual([
       'open agent CLAUDE_CODE in workspace',
       'open workspace workspace',
+      'select tab agent',
       'preset bypass',
       'use',
     ])
     expect(readFileSync(run.configurationPath, 'utf8')).toBe('{"kept":true}')
+    expect(run.optionValuesAtOpen, 'the agent opens on the pinned settings alone').toEqual({})
+  })
+
+  it('opens the agent with the open overrides of the caller', async () => {
+    await withNativeMcpFormAgent(context(), {
+      directoryPrefix: 'form-agent-',
+      configurationPath: run.configurationPath,
+      configuration: () => ({}),
+      overrides: {
+        optionValues: { workspaceTrust: 'agent' },
+      },
+    }, async () => {
+      run.events.push('use')
+    })
+    expect(run.optionValuesAtOpen).toEqual({ workspaceTrust: 'agent' })
+    expect(run.events).toEqual([
+      'open agent CLAUDE_CODE in workspace',
+      'open workspace workspace',
+      'select tab agent',
+      'preset bypass',
+      'use',
+    ])
+  })
+
+  it.each([
+    { input: undefined, asksByResult: false },
+    { input: 'request' as const, asksByResult: false },
+    { input: 'result' as const, asksByResult: true },
+  ])('writes a server whose input is $input', async ({ input, asksByResult }) => {
+    let script = ''
+    await withNativeMcpFormAgent(context(), {
+      directoryPrefix: 'form-agent-',
+      configurationPath: run.configurationPath,
+      configuration: server => ({ server: server.name }),
+      ...(input
+        ? { input }
+        : {}),
+    }, async ({ server }) => {
+      script = readFileSync(server.script, 'utf8')
+    })
+    expect(script).toContain(`const asksByResult = ${asksByResult};`)
+  })
+
+  it.each([
+    { secret: undefined, asks: 'Choose the probe settings.' },
+    {
+      secret: { value: 'sk-e2e-form-agent', marker: 'write-only' as const },
+      asks: MCP_SECRET_FORM_MESSAGE,
+    },
+  ])('writes a server that asks for $asks', async ({ secret, asks }) => {
+    let script = ''
+    await withNativeMcpFormAgent(context(), {
+      directoryPrefix: 'form-agent-',
+      configurationPath: run.configurationPath,
+      configuration: server => ({ server: server.name }),
+      ...(secret
+        ? { secret }
+        : {}),
+    }, async ({ server }) => {
+      script = readFileSync(server.script, 'utf8')
+    })
+    expect(script).toContain(asks)
+    expect(script.includes('sk-e2e-form-agent')).toBe(secret !== undefined)
   })
 
   it('restores the configuration when the use fails', async () => {
@@ -332,11 +408,11 @@ describe('withNativeMcpFormAgent', () => {
     writeFileSync(run.configurationPath, 'original')
     const workingDir = vi.fn(() => unitWorkingDir(run.scratch))
     const use = vi.fn()
-    await expect(withNativeMcpFormAgent(context(AgentProvider.CLAUDE_CODE, { provider: AgentProvider.CLINE, prefix: 'cline-e2e', workingDir }), {
+    await expect(withNativeMcpFormAgent(context(AgentProvider.CLAUDE_CODE, { provider: AgentProvider.GROK_BUILD, prefix: 'grok-e2e', workingDir }), {
       directoryPrefix: 'form-agent-',
       configurationPath: run.configurationPath,
       configuration: () => ({}),
-    }, use)).rejects.toThrow(`not by the rule of provider ${AgentProvider.CLINE}`)
+    }, use)).rejects.toThrow(`not by the rule of provider ${AgentProvider.GROK_BUILD}`)
     expect(workingDir).not.toHaveBeenCalled()
     expect(use).not.toHaveBeenCalled()
     expect(run.events).toEqual([])

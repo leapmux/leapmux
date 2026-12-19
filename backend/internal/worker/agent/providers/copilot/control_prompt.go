@@ -174,9 +174,15 @@ func copilotPermissionPrompt(eventType string, fields map[string]json.RawMessage
 	// express one can express the other. The project scope outlives the
 	// session: the runtime stores it against the working directory's own
 	// location key.
-	if copilotSessionApproval(readCopilotPermissionRequest(request)) != nil {
-		options = append(options,
-			&leapmuxv1.PermissionOption{OptionId: copilotControlOptionSession, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ALWAYS, Name: "Allow for this session"},
+	session := &leapmuxv1.PermissionOption{OptionId: copilotControlOptionSession, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ALWAYS, Name: "Allow for this session"}
+	read := readCopilotPermissionRequest(fields)
+	switch {
+	case read.Paths != nil:
+		permission.Title = copilotPathQuestionTitle(read.Paths)
+		permission.InputJson = string(fields["promptRequest"])
+		options = append(options, session)
+	case copilotSessionApproval(read) != nil:
+		options = append(options, session,
 			&leapmuxv1.PermissionOption{OptionId: copilotControlOptionProject, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ALWAYS, Name: "Allow for this project"},
 		)
 	}
@@ -184,6 +190,19 @@ func copilotPermissionPrompt(eventType string, fields map[string]json.RawMessage
 		OptionId: copilotControlOptionReject, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Reject",
 	})
 	return permission
+}
+
+// copilotPathQuestionTitle states which access a path question asks for. The question about the
+// operation follows it, so the title must not look like that one.
+func copilotPathQuestionTitle(paths []string) string {
+	switch len(paths) {
+	case 0:
+		return "Allow access outside the workspace"
+	case 1:
+		return "Allow access to " + paths[0]
+	default:
+		return "Allow access to these paths: " + strings.Join(paths, ", ")
+	}
 }
 
 // AnswerControlRequest builds Copilot's answer in the neutral envelope, which

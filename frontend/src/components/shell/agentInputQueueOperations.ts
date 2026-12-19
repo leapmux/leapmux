@@ -65,7 +65,7 @@ export function createAgentInputQueueOperations(deps: {
   store: ReturnType<typeof createAgentInputQueueStore>
   /** The Worker records each accepted input under its input ID in the transcript. */
   chatStore: Pick<ReturnType<typeof createChatStore>, 'subscribeStoredUserMessages'>
-  /** This browser tab's identity. The edit commands claim the edit lock with it. */
+  /** This browser tab's identity. The edit commands claim the edit lock with it, so it must survive a reload. */
   clientId: () => string
   /** The agent that the composer writes to, or null when no agent tab is focused. */
   focusedAgentId: () => string | null

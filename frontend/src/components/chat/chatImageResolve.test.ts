@@ -8,7 +8,7 @@ import { classifyMessage, toClassificationInput } from './messageClassifier'
 import { resolveMessageForRendering } from './providers/registry'
 import './providers/claude/plugin'
 import './providers/opencode/plugin'
-import './providers/cursor/plugin'
+import './providers/zcode/plugin'
 import '~/components/chat/providers'
 
 const { messageToolResultImages, resolveChatImage } = await import('./chatImageResolve')
@@ -79,8 +79,8 @@ describe('messageToolResultImages over a resolved payload', () => {
     sessionUpdate: 'tool_call_update',
     toolCallId: 'c1',
     status: 'completed',
-    kind: 'read',
-    rawInput: { filePath: '/p/shot.png' },
+    kind: 'execute',
+    rawInput: { command: 'screenshot' },
     content: [
       {
         type: 'content',
@@ -89,9 +89,9 @@ describe('messageToolResultImages over a resolved payload', () => {
     ],
   }
 
-  function openCodeMessage(content: unknown): AgentChatMessage {
+  function acpMessage(content: unknown): AgentChatMessage {
     return makeMessage({
-      agentProvider: AgentProvider.KILO,
+      agentProvider: AgentProvider.GROK_BUILD,
       spanId: 'c1',
       content: rawContent(content),
     })
@@ -101,7 +101,7 @@ describe('messageToolResultImages over a resolved payload', () => {
     // The two messages state ONE call. `unwrapACPResult` is the single reader of the
     // native envelope, so the row and its pictures cannot depend on which form the
     // daemon sent.
-    const wrapped = messageToolResultImages(openCodeMessage({
+    const wrapped = messageToolResultImages(acpMessage({
       id: 'n1',
       role: 'result',
       seq: 3,
@@ -110,17 +110,17 @@ describe('messageToolResultImages over a resolved payload', () => {
     // The picture itself, before the two readings are compared: two readings that
     // each lost it agree on an empty list, and the comparison alone pins nothing.
     expect(wrapped.map(source => source.data)).toEqual([PNG])
-    expect(wrapped).toEqual(messageToolResultImages(openCodeMessage(inner)))
+    expect(wrapped).toEqual(messageToolResultImages(acpMessage(inner)))
   })
 
   it('reads a wrapped result into the row the transcript classified', () => {
-    const message = openCodeMessage({
+    const message = acpMessage({
       id: 'n1',
       role: 'result',
       seq: 3,
       content: inner,
     })
-    const resolved = resolveMessageForRendering(parseMessageContent(message), AgentProvider.KILO)
+    const resolved = resolveMessageForRendering(parseMessageContent(message), AgentProvider.GROK_BUILD)
     // The transcript classifies the RESOLVED payload, which is the row the reader
     // clicked. The resolver must reach the same one.
     expect(classifyMessage(toClassificationInput(resolved, message)).kind).toBe('tool_use')
@@ -139,23 +139,26 @@ describe('messageToolResultImages', () => {
 })
 
 describe('resolveChatImage', () => {
-  it('uses newer supplemental images found while it loads the paired request', async () => {
+  it('uses supplemental images found while it loads the paired request', async () => {
+    const uri = 'zcode-artifact://session/picture'
     const original = {
-      sessionUpdate: 'tool_call_update',
-      toolCallId: 'image-call',
-      status: 'completed',
-      content: [
-        {
-          type: 'content',
-          content: { type: 'image', mimeType: 'image/png', data: 'old-image' },
+      type: 'tool.updated',
+      payload: {
+        kind: 'result',
+        toolCallId: 'image-call',
+        result: {
+          success: true,
+          content: 'The picture is attached.',
+          display: { kind: 'mcp_tool', serverName: 'probe', toolName: 'picture' },
         },
-      ],
+      },
     }
     const message = makeMessage({
       id: 'image-result',
       seq: 7n,
       spanId: 'image-call',
-      agentProvider: AgentProvider.CURSOR,
+      spanType: 'mcp__probe__picture',
+      agentProvider: AgentProvider.ZCODE,
       content: rawContent(original),
     })
     const updated = makeMessage({
@@ -163,21 +166,37 @@ describe('resolveChatImage', () => {
       supplementalRevision: 1n,
       supplementalContent: rawContent({
         provider: {
-          sessionUpdate: original.sessionUpdate,
-          toolCallId: original.toolCallId,
-          status: original.status,
-          rawOutput: {
-            content: [
-              {
-                type: 'tool-result',
-                toolCallId: 'image-call',
-                toolName: 'mcp_probe_image',
-                experimental_content: [
-                  { type: 'image', mimeType: 'image/png', data: PNG },
+          type: original.type,
+          payload: { kind: 'result', toolCallId: 'image-call' },
+          nativeTool: {
+            id: 'part',
+            sessionId: 'session',
+            messageId: 'message',
+            data: {
+              type: 'tool',
+              callID: 'image-call',
+              tool: 'mcp__probe__picture',
+              state: {
+                status: 'completed',
+                input: {},
+                metadata: {
+                  modelContentLayout: [
+                    { type: 'attachment', attachmentIndex: 0 },
+                  ],
+                },
+                attachments: [
+                  {
+                    type: 'file',
+                    sessionID: 'session',
+                    messageID: 'message',
+                    mime: 'image/png',
+                    url: uri,
+                  },
                 ],
               },
-            ],
+            },
           },
+          outputFiles: { [uri]: `data:image/png;base64,${PNG}` },
         },
       }),
     })
@@ -188,7 +207,7 @@ describe('resolveChatImage', () => {
     const result = await resolveChatImage(ref, context)
     expect(result).toEqual({
       status: 'ready',
-      source: { data: PNG, mimeType: 'image/png' },
+      source: { url: `data:image/png;base64,${PNG}`, mimeType: 'image/png' },
     })
     expect(message.supplementalRevision).toBe(0n)
   })

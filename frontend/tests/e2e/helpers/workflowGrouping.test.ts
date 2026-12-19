@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import type { Locator, Page } from '@playwright/test'
+import type { Locator } from '@playwright/test'
 import type { MockModelRequestRecord, MockModelScenarioStatus } from './mockModelScript'
 import type { ModelScript } from './modelScriptFixture'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
@@ -11,7 +11,6 @@ import { WORKFLOW_TOOL_NAMES } from './providerToolCalls'
 import {
   exerciseUngroupedNativeChildren,
   expectNoWorkflowToolOffered,
-  expectOpaqueNativeWorkflowResult,
   expectRowsInWorkflowGroup,
   ungroupedChildTaskProblem,
   workflowGroupHeadingElement,
@@ -165,39 +164,6 @@ describe('expectRowsInWorkflowGroup', () => {
   })
 })
 
-describe('expectOpaqueNativeWorkflowResult', () => {
-  function context(): ManagedNativeScenarioContext {
-    return {
-      provider: AgentProvider.CODEWHALE,
-      providerAgent: { provider: AgentProvider.CODEWHALE, prefix: 'native-e2e' },
-      workspaceId: 'workflow-boundary',
-      leapmuxServer: { hubUrl: 'http://unused.invalid', adminToken: 'unused', workerId: 'unused' },
-      get page(): Page {
-        throw new Error('The assignment boundary must run before browser access.')
-      },
-      get modelScript(): ModelScript {
-        throw new Error('The assignment boundary must run before model access.')
-      },
-    }
-  }
-
-  it.each([
-    { ruleNames: [] },
-    {
-      ruleNames: ['same', 'same'],
-    },
-  ])('requires distinct native assignment rules before browser access: $ruleNames', async ({ ruleNames }) => {
-    await expect(expectOpaqueNativeWorkflowResult(context(), { ruleNames, heading: 'Workflow' })).rejects.toThrow('one or more distinct assignment rules')
-  })
-
-  it('accepts one assignment rule and goes on to the browser', async () => {
-    await expect(expectOpaqueNativeWorkflowResult(context(), {
-      ruleNames: ['one'],
-      heading: 'Workflow',
-    })).rejects.toThrow('before browser access')
-  })
-})
-
 describe('expectNoWorkflowToolOffered', () => {
   /** A model script whose recorded requests are `requests`. */
   function script(requests: MockModelRequestRecord[]): Pick<ModelScript, 'status'> {
@@ -235,26 +201,32 @@ describe('expectNoWorkflowToolOffered', () => {
     await expectNoWorkflowToolOffered(script([
       request(['Workflow'], undefined),
       request(['Agent', 'Read'], 0),
-    ]))
+    ]), AgentProvider.GITHUB_COPILOT)
   })
 
   it.each(WORKFLOW_TOOL_NAMES)('refuses a parent request that offers %s', async (tool) => {
     await expect(expectNoWorkflowToolOffered(script([
       request(['Agent', tool], 0),
-    ]))).rejects.toThrow('the parent request offers no workflow tool')
+    ]), AgentProvider.GITHUB_COPILOT)).rejects.toThrow('the parent request offers no workflow tool')
+  })
+
+  it('refuses a workflow tool from a provider that gives it no tool of another kind', async () => {
+    await expect(expectNoWorkflowToolOffered(script([
+      request(['Execute', 'Task'], 0),
+    ]), AgentProvider.GITHUB_COPILOT)).rejects.toThrow('the parent request offers no workflow tool')
   })
 
   it('reads the first ordered request, not a later one', async () => {
     await expectNoWorkflowToolOffered(script([
       request(['Agent'], 0),
       request(['Workflow'], 1),
-    ]))
+    ]), AgentProvider.GITHUB_COPILOT)
   })
 
   it('refuses a scenario without an ordered request', async () => {
     await expect(expectNoWorkflowToolOffered(script([
       request(['Agent']),
-    ]))).rejects.toThrow('no parent model request')
+    ]), AgentProvider.GITHUB_COPILOT)).rejects.toThrow('no parent model request')
   })
 })
 
@@ -365,7 +337,7 @@ describe('exerciseUngroupedNativeChildren', () => {
         groupLabel: '',
       },
     ]
-    const context = Object.assign({} as ManagedNativeScenarioContext, { provider: AgentProvider.KILO })
+    const context = Object.assign({} as ManagedNativeScenarioContext, { provider: AgentProvider.OPENCODE })
     const openChild = async (slot: UngroupedChildSlot): Promise<RunningNativeChild> => {
       log.push(`open ${slot.index} ${slot.allowExistingRows}`)
       const row: FakeRow = {

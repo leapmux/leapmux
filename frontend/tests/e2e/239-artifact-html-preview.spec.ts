@@ -468,9 +468,7 @@ test('runs the published artifact through the same preview and disposes it when 
 
   await reader.getByRole('radio', { name: 'Source', exact: true }).click()
   await expect(reader.locator('pre')).toHaveText(interactiveSource)
-  const closingWorkerReady = page.waitForEvent('worker', worker => packedWorkerURL(worker.url()))
   await reader.getByRole('radio', { name: 'Preview', exact: true }).click()
-  const closingWorker = await closingWorkerReady
   await reader.getByRole('button', { name: 'Run preview' }).click()
   await expect(preview.getByText('Isolated script is ready')).toBeVisible()
   const selectedTab = selectedTabRow(page, artifactTitle)
@@ -479,8 +477,12 @@ test('runs the published artifact through the same preview and disposes it when 
     throw new Error('The selected artifact tab has no ID.')
   const tab = tabById(page, tabId)
   await tab.hover()
+  // Each run of the preview replaces its worker, so take the one that runs now.
+  const [closingWorker, ...otherWorkers] = page.workers().filter(worker => packedWorkerURL(worker.url()))
+  expect(closingWorker, 'the open preview runs in a worker').toBeDefined()
+  expect(otherWorkers, 'each replaced worker is closed').toEqual([])
   await Promise.all([
-    closingWorker.waitForEvent('close'),
+    closingWorker!.waitForEvent('close'),
     tab.getByTestId('tab-close').click(),
   ])
   await expect(tab).toHaveCount(0)

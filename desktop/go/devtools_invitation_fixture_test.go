@@ -102,7 +102,7 @@ func TestNativeSetupInvitationSharesTheCLIAccount(t *testing.T) {
 						strings.HasPrefix(k, "GOOSE_") || strings.HasPrefix(k, "ZCODE_") || strings.HasPrefix(k, "CODEWHALE_") ||
 						strings.HasPrefix(k, "DEEPSEEK_") || strings.HasPrefix(k, "KIMI_") || strings.HasPrefix(k, "QWEN_") ||
 						strings.HasPrefix(k, "GROK_") || strings.HasPrefix(k, "KIRO_") || strings.HasPrefix(k, "AMP_") ||
-						strings.HasPrefix(k, "CLINE_") || strings.HasPrefix(k, "REASONIX_") || strings.HasPrefix(k, "COPILOT_") {
+						strings.HasPrefix(k, "CLINE_") || strings.HasPrefix(k, "COPILOT_") {
 						continue
 					}
 					cleanEnv = append(cleanEnv, kv)

@@ -60,16 +60,7 @@ export interface NativeResumeResult extends NativeResumeTexts {
  * It polls for the release file and does not watch its directory, for the reason
  * that {@link RELEASE_POLL_MS} states: a sandbox can refuse a watch.
  *
- * The spaces keep each path in a short whitespace-separated word. Dirac 0.5.17
- * splits a command at whitespace and refuses it when one word that holds a `/`
- * is longer than 255 bytes (ExecuteCommandTool.validateCommands), and one word
- * with two absolute paths is longer than that.
- *
- * The held command cannot be a one-segment `createToolOutputControl`
- * (`./toolOutputControl.ts`), although both poll the same way. The control
- * passes its script as one base64 word, which can hold a `/` and is longer than
- * 255 bytes, so Dirac refuses it. The control also runs a file whose path the
- * command shows, while the interrupt scenario finds the tool row by the started
+ * The interrupt scenario finds the tool row by the started
  * file path that this command shows.
  */
 export function heldToolScript(paths: { startedFile: string, releaseFile: string }): string {
@@ -87,16 +78,6 @@ export function heldToolScript(paths: { startedFile: string, releaseFile: string
   ].join(' ')
 }
 
-/**
- * When the native runtime ends a turn that the reader interrupted during a held model request.
- *
- * - `while-held`: the runtime cancels the request and ends the turn at once.
- * - `after-answer`: the runtime does not cancel a request that is in flight. It stops its
- *   loop at once, but it ends the turn only when the held answer arrives, and it then
- *   drops that answer. Letta Code 0.34.2 works this way.
- */
-export type HeldModelTurnEnd = 'while-held' | 'after-answer'
-
 /** The options that both kinds of interrupted turn take. */
 interface InterruptTurnCommonOptions extends LifecyclePreparation {
   prompt?: string
@@ -111,21 +92,10 @@ interface InterruptedModelTurnOptions extends InterruptTurnCommonOptions {
   kind?: 'model'
   expectedToolUses?: never
   reasoning?: never
-  /**
-   * Where the turn holds: before its response (the default), or after the
-   * first streamed text chunk. Goose 1.53.0 ends a turn on `session/cancel` only
-   * after the response stream starts. A request that still waits for its response
-   * headers runs on, and the session refuses the next prompt.
-   */
-  holdModelTurn?: 'before-response' | 'after-first-chunk'
-  /** When the runtime ends the interrupted turn. The default is `while-held`. */
-  heldModelTurnEnd?: HeldModelTurnEnd
 }
 
 /**
  * Interrupt a running native tool.
- * A tool turn holds the tool and not the model response, so the two model options do not apply, and the type refuses
- * them.
  */
 interface InterruptedToolTurnOptions extends InterruptTurnCommonOptions {
   kind: 'tool'
@@ -133,8 +103,6 @@ interface InterruptedToolTurnOptions extends InterruptTurnCommonOptions {
   expectedToolUses?: number
   /** Complete this reasoning before the native tool starts. */
   reasoning?: string
-  holdModelTurn?: never
-  heldModelTurnEnd?: never
 }
 
 /** How `exerciseInterruptTurn` holds the turn that it interrupts. */
@@ -156,15 +124,7 @@ export async function exerciseInterruptTurn(
   context: ManagedNativeScenarioContext,
   options: InterruptTurnOptions = {},
 ): Promise<void> {
-  // The type refuses these combinations. The checks stay for a caller that builds its options as a wider type,
-  // because the tool branch would otherwise ignore the model options with no message. The checks read one view
-  // that is not a union, because the union narrows each comparison of `kind` to a branch that cannot hold it.
-  const requested: { kind?: string, holdModelTurn?: unknown, heldModelTurnEnd?: unknown, reasoning?: unknown } = options
-  if (requested.heldModelTurnEnd !== undefined && requested.kind === 'tool')
-    throw new Error('A held model turn end applies to an interrupted model request, not to an interrupted tool.')
-  if (requested.holdModelTurn !== undefined && requested.kind === 'tool')
-    throw new Error('A held model turn position applies to an interrupted model request, not to an interrupted tool.')
-  if (requested.reasoning !== undefined && requested.kind !== 'tool')
+  if (options.reasoning !== undefined && options.kind !== 'tool')
     throw new Error('Completed reasoning before a held tool requires a tool turn.')
   const toolTotals = interruptedToolTotals(options.expectedToolUses ?? 1)
   await options.prepare?.()
@@ -187,20 +147,6 @@ export async function exerciseInterruptTurn(
       toolCalls: [
         bashToolCall(context.provider, 'held-native-tool', `${quotePosixShellArgument(process.execPath)} -e ${quotePosixShellArgument(script)}`),
       ],
-    }
-  }
-  else if (options.holdModelTurn === 'after-first-chunk') {
-    const text = `NEVERCOMPLETED${marker}`
-    held = {
-      ...nativeTextStep(context, text),
-      text,
-      stream: {
-        chunkChars: 16,
-        delayMs: 0,
-        gates: [
-          { afterChunk: 1, name: gate },
-        ],
-      },
     }
   }
   else {
@@ -233,12 +179,6 @@ export async function exerciseInterruptTurn(
     await expect(interrupt).toBeVisible()
     await interrupt.click()
     await waitForAgentIdle(context.page)
-    const answerArrivesAfterStop = options.kind !== 'tool' && options.heldModelTurnEnd === 'after-answer'
-    // The runtime stopped while the request still waits. `releaseGate` fails when no
-    // request waits, so a runtime that cancels the request fails here and states that
-    // the option no longer applies.
-    if (answerArrivesAfterStop)
-      await context.modelScript.releaseGate(gate)
     const divider = context.page.locator('[data-testid="result-divider"]:visible').last()
     if (options.divider)
       await expect(divider).toHaveText(options.divider)
@@ -258,10 +198,6 @@ export async function exerciseInterruptTurn(
         throw new Error(`The interrupted native command ${toolPid} still exists: ${JSON.stringify({ command, parent })}`, { cause: error })
       }
     }
-    // The divider states that the runtime ended the turn, so it read the late answer
-    // already. That answer belongs to a cancelled turn, and no row may draw it.
-    if (answerArrivesAfterStop)
-      await expect(messageContents(context.page).filter({ hasText: `NEVERCOMPLETED${marker}` })).toHaveCount(0)
     // The divider states that the turn ended, so the button goes with the turn, and nothing is left to press.
     await expect(interrupt).toHaveCount(0)
     // A stop always pauses the queue, so the next prompt waits until the queue resumes.
@@ -371,6 +307,30 @@ function ownedProcesses(rows: readonly ProcessRow[], toolPid: number) {
   return resolveNativeProcessOwnership(rows, toolPid, getGlobalState().binaryPath)
 }
 
+/** Close the tab of an agent that works, and confirm the question about its running work. */
+export async function closeBusyAgentTab(context: ManagedNativeScenarioContext, agentId: string): Promise<void> {
+  const { page, leapmuxServer: server } = context
+  const inspection = await inspectLastTabCloseViaAPI(server.hubUrl, server.adminToken, server.workerId, TabType.AGENT, agentId)
+  await tabById(page, agentId).getByTestId('tab-close').click()
+  const dialog = inspection.shouldPrompt
+    ? page.getByRole('dialog').filter({
+        has: page.getByRole('heading', { name: 'Close last tab', exact: true }),
+      })
+    : page.getByTestId('busy-tab-close-dialog')
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close anyway', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
+  // What the user sees: the tab leaves the tab bar. Unscoped, so a hidden copy of the tab fails the check too.
+  await expect(tabById(page, agentId), 'the closed agent leaves the tab bar').toHaveCount(0)
+}
+
+/** Wait until the Worker recorded the completed close. ListAgents omits a row only then. */
+export async function waitForAgentClosed(context: ManagedNativeScenarioContext, agentId: string): Promise<void> {
+  await retryUntilPass(async () => {
+    expect(await nativeAgentById(context, agentId), 'the Worker lists the closed agent no more').toBeNull()
+  })
+}
+
 /** Verify Worker-confirmed close and cleanup of a real native tool and its provider ancestors. */
 export async function exerciseCloseAgent(
   context: ManagedNativeScenarioContext,
@@ -405,25 +365,10 @@ export async function exerciseCloseAgent(
     const owned = ownership.ownedPids
     expect(owned).toContain(toolPid)
     await options.nativeOwnership?.({ rows, toolPid, ownership })
-    const server = context.leapmuxServer
-    const inspection = await inspectLastTabCloseViaAPI(server.hubUrl, server.adminToken, server.workerId, TabType.AGENT, agent.id)
-    await tabById(context.page, agent.id).getByTestId('tab-close').click()
-    const dialog = inspection.shouldPrompt
-      ? context.page.getByRole('dialog').filter({
-          has: context.page.getByRole('heading', { name: 'Close last tab', exact: true }),
-        })
-      : context.page.getByTestId('busy-tab-close-dialog')
-    await expect(dialog).toBeVisible()
-    await dialog.getByRole('button', { name: 'Close anyway', exact: true }).click()
-    await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
-    // What the user sees: the tab leaves the tab bar. Unscoped, so a hidden copy of the tab fails the check too.
-    await expect(tabById(context.page, agent.id), 'the closed agent leaves the tab bar').toHaveCount(0)
+    await closeBusyAgentTab(context, agent.id)
     await expect.poll(() => owned.filter(isAlive)).toEqual([])
     expect(isAlive(ownership.workerPid)).toBe(true)
-    // ListAgents omits a row only after the Worker records its completed close.
-    await retryUntilPass(async () => {
-      expect(await nativeAgentById(context, agent.id), 'the Worker lists the closed agent no more').toBeNull()
-    })
+    await waitForAgentClosed(context, agent.id)
   }
   finally {
     if (toolPid > 0 && isAlive(toolPid))
@@ -499,7 +444,7 @@ export async function exerciseSessionResume(
   expect(await countChatBubbles(context.page, 'user', texts.originalPrompt, userSequence)).toBe(1)
   // The reopened transcript draws exactly the answer bubbles the live one drew
   // before the close: an answer tool can leave the answer in several stored row
-  // kinds (Dirac's `respond` request, result and text rows), and rows that render
+  // kinds, and rows that render
   // no bubble keep the page count its own number, not the row count.
   expect(await countChatBubbles(context.page, 'agent', texts.originalAnswer, userSequence)).toBe(originalAnswerBubbles)
   const resumedRequest = await sendNativeAnswer(context, texts.resumedPrompt, texts.resumedAnswer)

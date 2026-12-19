@@ -76,7 +76,7 @@ Run these three commands first to narrow down the failing layer:
 | Login cookies do not persist behind TLS proxy | `leapmux admin settings get public_url` | [Login cookies do not persist behind a proxy](/docs/reference/troubleshooting/workers-and-network/#login-cookies-do-not-persist-behind-a-proxy) |
 | Agent provider missing from picker / `"No agents available"` | `leapmux agent providers` | [Agent provider missing from picker](/docs/reference/troubleshooting/agents-and-terminals/#agent-provider-missing-from-picker) |
 | ZCode missing or reports not configured | Check `zcode` on `PATH` and `~/.zcode/v2/config.json` | [ZCode missing from picker](/docs/reference/troubleshooting/agents-and-terminals/#zcode-missing-from-picker) |
-| Agent fails to start or Cline rejects `providers.json` | Run the provider CLI directly on the Worker | [Agent fails to start](/docs/reference/troubleshooting/agents-and-terminals/#agent-fails-to-start) |
+| Agent fails to start | Run the provider CLI directly on the Worker | [Agent fails to start](/docs/reference/troubleshooting/agents-and-terminals/#agent-fails-to-start) |
 | Changing a setting restarts the agent | Wait for restart to complete | [Setting change restarts the agent](/docs/reference/troubleshooting/agents-and-terminals/#setting-change-restarts-the-agent) |
 | `leapmux` inside a tab says `no hub selected` | `env \| grep LEAPMUX_CONTROL` | [CLI inside a tab cannot find the Hub](/docs/reference/troubleshooting/agents-and-terminals/#cli-inside-a-tab-cannot-find-the-hub) |
 | Terminal stops accepting input and offers restart | Press **Enter** in the terminal | [Terminal exited and offers a restart](/docs/reference/troubleshooting/agents-and-terminals/#terminal-exited-and-offers-a-restart) |

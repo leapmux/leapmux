@@ -18,8 +18,7 @@ import (
 //
 // A preset sets the axes that its provider needs, and nothing more. Claude Code
 // switches one permission mode. Codex switches the approval policy and the
-// permission profile together. Cursor switches a launch option that is not the
-// permission mode at all. So no key is guaranteed.
+// permission profile together. So no key is guaranteed.
 type PermissionPresets map[leapmuxv1.PermissionPresetKind]map[string]string
 
 // PermissionPresetMatches reports whether every option of a nonempty preset has its required value.

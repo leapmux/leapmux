@@ -659,7 +659,7 @@ func TestNativeCopilotBackgroundTasksChangedPromotesSyncChildAndReusesSubagent(t
 	t.Parallel()
 
 	h := newCopilotTaskHarness(t, copilotTaskScript{
-		list: `{"tasks":[{"type":"agent","id":"worker-task","toolCallId":"task-1"}]}`,
+		list: `{"tasks":[{"type":"agent","id":"worker-task","toolCallId":"task-1","executionMode":"background"}]}`,
 	})
 	a, sink := h.agent, h.sink
 
@@ -738,10 +738,30 @@ func (s *lockCheckChildSink) SetTurnState(state agent.TurnState, seq uint64) {
 	s.ProviderServices.SetTurnState(state, seq)
 }
 
+// The task list also holds the subagents that the parent waits for, and Copilot 1.0.125 keeps each one
+// as an idle task after it finished. Such a subagent ends with its one turn.
+func TestNativeCopilotBackgroundTasksChangedKeepsASyncChild(t *testing.T) {
+	t.Parallel()
+	h := newCopilotTaskHarness(t, copilotTaskScript{
+		list: `{"tasks":[{"type":"agent","id":"agent-1","toolCallId":"task-1","status":"running","executionMode":"sync"}]}`,
+	})
+	a, sink := h.agent, h.sink
+	_, child := startCopilotSubagent(t, a, sink, "sync")
+	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventSessionBackgroundTasksChanged, map[string]any{}))
+	require.Eventually(t, a.backgroundWork.Idle, offReaderWait, time.Millisecond)
+	assert.Equal(t, "sync", child.LastSettingsRefresh().Options[copilotOptionExecutionMode])
+
+	a.HandleOutput(nativeCopilotEvent(t, "agent-1", contracts.CopilotEventSubagentCompleted, map[string]any{"toolCallId": "task-1"}))
+	row, ok := copilotBackgroundRow(t, sink, "agent-1")
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusSucceeded, row.Status)
+	assert.NotContains(t, a.children, "agent-1")
+}
+
 func TestNativeCopilotBackgroundTasksChangedReleasesOutputMuBeforeSinkCalls(t *testing.T) {
 	t.Parallel()
 	h := newCopilotTaskHarness(t, copilotTaskScript{
-		list: `{"tasks":[{"type":"agent","id":"worker-task","toolCallId":"task-1"}]}`,
+		list: `{"tasks":[{"type":"agent","id":"worker-task","toolCallId":"task-1","executionMode":"background"}]}`,
 	})
 	a, sink := h.agent, h.sink
 	startCopilotSubagent(t, a, sink, "sync")
@@ -786,7 +806,7 @@ func (s *orderedTurnStateSink) SetTurnState(state agent.TurnState, seq uint64) {
 func TestNativeCopilotBackgroundPromotionTurnSeqPrecedesConcurrentFinish(t *testing.T) {
 	t.Parallel()
 	h := newCopilotTaskHarness(t, copilotTaskScript{
-		list: `{"tasks":[{"type":"agent","id":"worker-task","toolCallId":"task-1"}]}`,
+		list: `{"tasks":[{"type":"agent","id":"worker-task","toolCallId":"task-1","executionMode":"background"}]}`,
 	})
 	a, sink := h.agent, h.sink
 	_, childSink := startCopilotSubagent(t, a, sink, "sync")

@@ -356,7 +356,7 @@ describe('LauncherModelPicker', () => {
     const catalogs = [
       ...makeCatalogs(),
       create(AvailableAgentProviderSchema, {
-        provider: AgentProvider.AMP,
+        provider: AgentProvider.PI,
         supportsCatalogRefresh: false,
         optionGroups: [],
       }),
@@ -374,7 +374,7 @@ describe('LauncherModelPicker', () => {
     ))
 
     fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
-    expect(screen.queryByTestId(`launcher-provider-refresh-${AgentProvider.AMP}`)).toBeNull()
+    expect(screen.queryByTestId(`launcher-provider-refresh-${AgentProvider.PI}`)).toBeNull()
     expect(screen.getByTestId(`launcher-provider-refresh-${AgentProvider.CLAUDE_CODE}`)).toBeInTheDocument()
   })
 

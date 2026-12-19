@@ -211,24 +211,24 @@ describe('raiseWaitingControl', () => {
   })
 
   it('raises a permission for a command that writes a marked file in the working directory', () => {
-    expect(raiseWaitingControl(AgentProvider.GOOSE, 'permission', '/work/agent', 'abc123')).toEqual({
-      toolCall: bashToolCall(AgentProvider.GOOSE, WAITING_CONTROL_CALL_ID, 'printf WAITINGCONTROL > waiting-control-abc123.txt'),
+    expect(raiseWaitingControl(AgentProvider.CLAUDE_CODE, 'permission', '/work/agent', 'abc123')).toEqual({
+      toolCall: bashToolCall(AgentProvider.CLAUDE_CODE, WAITING_CONTROL_CALL_ID, 'printf WAITINGCONTROL > waiting-control-abc123.txt'),
       bannerText: 'waiting-control-abc123.txt',
       guardedFile: join('/work/agent', 'waiting-control-abc123.txt'),
     })
   })
 
   it.each(['', 'relative/agent'])('refuses a permission in the working directory %j, which is not absolute', (workingDir) => {
-    expect(() => raiseWaitingControl(AgentProvider.GOOSE, 'permission', workingDir, 'abc123')).toThrow('absolute working directory')
+    expect(() => raiseWaitingControl(AgentProvider.CLAUDE_CODE, 'permission', workingDir, 'abc123')).toThrow('absolute working directory')
   })
 
   it.each(['', 'a b', 'a/b', 'a;rm'])('refuses the marker %j, which a command or a file name cannot hold as it is', (marker) => {
-    expect(() => raiseWaitingControl(AgentProvider.GOOSE, 'question', '/work/agent', marker)).toThrow('marker of word characters')
+    expect(() => raiseWaitingControl(AgentProvider.CLAUDE_CODE, 'question', '/work/agent', marker)).toThrow('marker of word characters')
   })
 })
 
 describe('waitingControlSteps', () => {
-  const control = raiseWaitingControl(AgentProvider.CODEWHALE, 'question', '', 'abc123')
+  const control = raiseWaitingControl(AgentProvider.ZCODE, 'question', '', 'abc123')
 
   it('raises the control in one step', () => {
     expect(waitingControlSteps(control)).toEqual([
@@ -310,8 +310,8 @@ describe('exerciseControlInterrupt', () => {
 
   it('waits for the raising call, and ends the turn after it', async () => {
     const { script, queued } = fakeScript(1)
-    await exerciseControlInterrupt(context(script, AgentProvider.CODEWHALE), { control: 'question' })
-    const control = raiseWaitingControl(AgentProvider.CODEWHALE, 'question', '', 'abc123')
+    await exerciseControlInterrupt(context(script, AgentProvider.ZCODE), { control: 'question' })
+    const control = raiseWaitingControl(AgentProvider.ZCODE, 'question', '', 'abc123')
     expect(queued).toEqual(waitingControlSteps(control))
     expect(flow.events).toContain('steps:2')
     expect(flow.turnEnded).toHaveBeenCalledExactlyOnceWith(script, 2)
@@ -319,12 +319,12 @@ describe('exerciseControlInterrupt', () => {
 
   it('raises a permission whose banner states the file of its command, and passes while the file stays absent', async () => {
     const { script, queued } = fakeScript(1)
-    await exerciseControlInterrupt(context(script, AgentProvider.GOOSE), { control: 'permission' })
+    await exerciseControlInterrupt(context(script, AgentProvider.CLAUDE_CODE), { control: 'permission' })
     const marker = runMarker()
     expect(queued).toEqual([
       {
         toolCalls: [
-          bashToolCall(AgentProvider.GOOSE, WAITING_CONTROL_CALL_ID, `printf WAITINGCONTROL > waiting-control-${marker}.txt`),
+          bashToolCall(AgentProvider.CLAUDE_CODE, WAITING_CONTROL_CALL_ID, `printf WAITINGCONTROL > waiting-control-${marker}.txt`),
         ],
       },
     ])
@@ -336,7 +336,7 @@ describe('exerciseControlInterrupt', () => {
     flow.turnEnded.mockImplementation(async () => {
       writeFileSync(join(flow.workingDir, `waiting-control-${runMarker()}.txt`), 'WAITINGCONTROL')
     })
-    await expect(exerciseControlInterrupt(context(script, AgentProvider.GOOSE), { control: 'permission' })).rejects.toThrow('the withdrawn permission never ran its command')
+    await expect(exerciseControlInterrupt(context(script, AgentProvider.CLAUDE_CODE), { control: 'permission' })).rejects.toThrow('the withdrawn permission never ran its command')
   })
 
   it('fails before the interrupt while the Worker reports no wait on the control', async () => {

@@ -1,7 +1,7 @@
 import { opencodeTest } from '../opencode-fixtures'
 import { exerciseFailedOpenCodeCompactionNotice, exerciseOpenCodeCompactionNotice } from './compactionScenario'
 
-// The daemon event supplies the completed boundary that the ACP stream omits.
+// The native session.compaction.ended event supplies the completed boundary.
 opencodeTest('stores one native completed compaction event and preserves its divider after reload', async ({ native }) => {
   await exerciseOpenCodeCompactionNotice(native)
 })

@@ -3,7 +3,9 @@ import { For } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { ALL_PROVIDERS } from '~/generated/contracts/providers'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import grokBuildMark from '../../../../icons/agents/grok-build.svg?raw'
 import { AgentProviderIcon, agentProviderLabel } from './AgentProviderIcon'
+import { ExternalAppIcon } from './ExternalAppIcons'
 
 // The fallback for a provider with no mark of its own is lucide's Bot icon, and
 // lucide stamps its name on the root element.
@@ -29,6 +31,44 @@ describe('AgentProviderIcon', () => {
       expect(width).toBe(height)
     },
   )
+
+  it('renders the monochrome Devin symbol without overriding the theme color', () => {
+    const { container } = render(() => <AgentProviderIcon provider={AgentProvider.DEVIN} size={16} />)
+    const svg = container.querySelector('svg')!
+    expect(svg).toHaveAttribute('fill', 'currentColor')
+    const paths = svg.querySelectorAll('path')
+    expect(paths).toHaveLength(1)
+    expect(paths[0]).not.toHaveAttribute('fill')
+  })
+
+  it('renders the Hermes silhouette and both detail paths in the theme color', () => {
+    const { container } = render(() => <AgentProviderIcon provider={AgentProvider.HERMES} size={16} />)
+    const svg = container.querySelector('svg')!
+    expect(svg).toHaveAttribute('fill', 'currentColor')
+    const paths = svg.querySelectorAll('path')
+    expect(paths).toHaveLength(3)
+    for (const path of paths)
+      expect(path).toHaveAttribute('fill-rule', 'evenodd')
+    expect(paths[2]).toHaveAttribute('clip-rule', 'evenodd')
+  })
+
+  it('uses the same Cursor cube as the site for both Grok Build icons', () => {
+    const mark = new DOMParser().parseFromString(grokBuildMark, 'image/svg+xml').documentElement
+    const { container } = render(() => (
+      <>
+        <AgentProviderIcon provider={AgentProvider.GROK_BUILD} size={20} />
+        <ExternalAppIcon id="grok-build" size={16} />
+      </>
+    ))
+
+    const icons = container.querySelectorAll('svg')
+    expect(icons).toHaveLength(2)
+    for (const icon of icons) {
+      expect(icon).toHaveAttribute('viewBox', mark.getAttribute('viewBox'))
+      expect(icon.querySelector('path')).toHaveAttribute('d', mark.querySelector('path')!.getAttribute('d'))
+      expect(icon).toHaveAttribute('fill', 'var(--lm-icon-monochrome)')
+    }
+  })
 
   it('renders a different mark for each provider', () => {
     // Each case above proves only that a provider draws SOME mark. A copied `Match`
@@ -89,10 +129,7 @@ describe('AgentProviderIcon', () => {
     // copy inside a hidden subtree would paint nothing at all.
     const gradientProviders = [
       AgentProvider.CODEX,
-      AgentProvider.CODEWHALE,
-      AgentProvider.QWEN_CODE,
       AgentProvider.OH_MY_PI,
-      AgentProvider.CODEBUDDY,
       AgentProvider.MUSE_CODE,
     ]
     const { container } = render(() => (
@@ -115,18 +152,11 @@ describe('AgentProviderIcon', () => {
 
 describe('agentProviderLabel', () => {
   it.each([
-    [AgentProvider.CODEWHALE, 'Codewhale'],
-    [AgentProvider.KIMI_CODE, 'Kimi Code'],
-    [AgentProvider.MIMO_CODE, 'MiMo Code'],
-    [AgentProvider.QWEN_CODE, 'Qwen Code'],
     [AgentProvider.OH_MY_PI, 'Oh My Pi'],
     [AgentProvider.GROK_BUILD, 'Grok Build'],
-    [AgentProvider.KIRO, 'Kiro'],
-    [AgentProvider.AMP, 'Amp'],
-    [AgentProvider.CLINE, 'Cline'],
     [AgentProvider.COMMAND_CODE, 'Command Code'],
     [AgentProvider.DEEPSEEK_HARNESS, 'DeepSeek Harness'],
-    [AgentProvider.GEMINI_CLI, 'Gemini CLI'],
+    [AgentProvider.HERMES, 'Hermes'],
   ])('labels provider %i as %s', (provider, label) => {
     expect(agentProviderLabel(provider)).toBe(label)
   })

@@ -165,7 +165,6 @@ test.describe('Turn End Sound Preferences', () => {
   })
 
   test('should play sound when a turn ends on a tab that is not visible', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
-    void authenticatedWorkspace
     await armTurnEndSound(page, leapmuxServer.adminUserId, 'ding-dong')
     await waitForWorkspaceReady(page)
 
@@ -174,10 +173,18 @@ test.describe('Turn End Sound Preferences', () => {
     await expectAgentTabCount(page, 2)
 
     await tabs.first().click()
-    await sendToolUsingTurn(page, modelScript)
-    // Hide the working agent before the turn ends — NOTIFY must still ring.
-    await tabs.nth(1).click()
-    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
+    const gate = 'finish-hidden-agent'
+    try {
+      const boundary = await sendToolUsingTurn(page, modelScript, { answerGate: gate })
+      expect(boundary.agentId).toBe(authenticatedWorkspace.agentId)
+      await tabs.nth(1).click()
+      await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
+      await modelScript.releaseGate(gate)
+      await waitForIdleSoundReceipt(page, boundary)
+    }
+    finally {
+      await modelScript.releaseGateIfHeld(gate)
+    }
 
     await expectDoorbellCount(page, 1)
     await expect(tabs.first().locator('[data-testid="tab-notification"]')).toBeVisible()

@@ -11,7 +11,7 @@ const NAME_ONLY_NOTICE = 'Copilot sent only the file name of'
 // Copilot gives a PDF to a model on the Responses API as an `input_file` part, and to a model on the Messages API as a
 // `document` block. The mock serves this model on the Responses API.
 copilotTest('gives a PDF to a model on the Responses API as a file', async ({ native }) => {
-  await chooseSettingsOption(native.page, `model-${MOCK_MODELS.gooseReasoning}`)
+  await chooseSettingsOption(native.page, `model-${MOCK_MODELS.copilotReasoning}`)
   await exerciseAttachmentDelivery(native, 'pdf', 'copilot-doc.pdf', { protocol: 'openai-responses' })
   await expect(messageContents(native.page).filter({ hasText: NAME_ONLY_NOTICE })).toHaveCount(0)
 })

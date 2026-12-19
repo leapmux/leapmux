@@ -115,7 +115,7 @@ func (a *Agent) bindReplyInput(stream *sessionStream, requestID string) {
 	} else if provedTurn {
 		err = sink.BindNativeInputTurn(receipt, turn.id)
 	}
-	if !agent.OutputRetained(err) {
+	if agent.OutputFailed(err) {
 		slog.Warn("Store the DeepSeek Harness input binding", "agent_id", a.AgentID(), "error", err)
 	}
 	if !provedTurn || !agent.OutputRetained(err) {
@@ -236,7 +236,7 @@ func (a *Agent) bindReplyControl(sink agent.ProviderServices, binding agent.Nati
 	if binding.RequestID == "" || sink == nil {
 		return
 	}
-	if err := sink.SetNativeControlInputs(binding); !agent.OutputRetained(err) {
+	if err := sink.SetNativeControlInputs(binding); agent.OutputFailed(err) {
 		slog.Warn("Store the DeepSeek Harness control's input ownership", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -266,7 +266,7 @@ func (a *Agent) retireReplyInput(sink agent.ProviderServices, receipt agent.Nati
 	if sink == nil {
 		return
 	}
-	if err := sink.RetireNativeInputTurn(receipt, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED); !agent.OutputRetained(err) {
+	if err := sink.RetireNativeInputTurn(receipt, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED); agent.OutputFailed(err) {
 		slog.Warn("Store the DeepSeek Harness reply outcome", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -298,7 +298,7 @@ func (a *Agent) retireUnfinishedReplies() {
 		if submission.steer.AttemptID == "" {
 			a.retireReplyInput(submission.sink, submission.receipt)
 		} else if submission.sink != nil {
-			if err := a.reportSteerResolution(submission.sink, submission.steer, agent.SteerOutcomeUncertain, agent.NativeInputReceipt{}); !agent.OutputRetained(err) {
+			if err := a.reportSteerResolution(submission.sink, submission.steer, agent.SteerOutcomeUncertain, agent.NativeInputReceipt{}); agent.OutputFailed(err) {
 				slog.Warn("Store the DeepSeek Harness steer outcome", "agent_id", a.AgentID(), "error", err)
 			}
 		}

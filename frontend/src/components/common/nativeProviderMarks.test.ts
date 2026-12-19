@@ -1,4 +1,3 @@
-import { sha256 } from '@noble/hashes/sha2.js'
 import { describe, expect, it } from 'vitest'
 import { pngBase64 } from '~/test-support/pngFixture'
 import museCode from '../../../../icons/agents/muse-code.svg?raw'
@@ -29,18 +28,6 @@ describe('NATIVE_PROVIDER_MARKS', () => {
     const contents = Object.values(NATIVE_PROVIDER_MARKS).map(mark => JSON.stringify(mark.elements))
     expect(new Set(contents).size).toBe(contents.length)
   })
-
-  it('preserves the complete original Gemini PNG without remote resources', () => {
-    const source = NATIVE_PROVIDER_MARKS.geminiCli.elements.find(element => element.type === 'image')?.attributes.href
-    expect(source).toBeDefined()
-    const bytes = Uint8Array.from(atob(source!.slice('data:image/png;base64,'.length)), character => character.charCodeAt(0))
-    expect(bytes).toHaveLength(46_696)
-    expect(Array.from(bytes.slice(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10])
-    expect(Array.from(bytes.slice(-8))).toEqual([73, 69, 78, 68, 174, 66, 96, 130])
-    // The source project's PNG supplied this digest before the SVG wrapper existed.
-    const digest = Array.from(sha256(bytes), byte => byte.toString(16).padStart(2, '0')).join('')
-    expect(digest).toBe('351e9f5b1bf863d738cd7be4ed040a625a1419450ae7fc490143e4042b7c2438')
-  })
 })
 
 // The reasons that `readNativeProviderMark` gives for a refusal, each a substring of its error.
@@ -55,6 +42,14 @@ const BAD_IMAGE = 'image requires canonical base64, a PNG header, and positive d
 const PNG_HREF = `data:image/png;base64,${pngBase64(24, 24)}`
 
 describe('readNativeProviderMark', () => {
+  it('skips only consecutive complete comments before the SVG', () => {
+    const svg = '<svg viewBox="0 0 24 24"><path d="M0 0"/></svg>'
+    expect(readNativeProviderMark(`  <!-- source -->\n<!-- license --> ${svg}`)).toEqual(readNativeProviderMark(svg))
+    expect(() => readNativeProviderMark(`<!-- source -->unexpected<!-- license -->${svg}`)).toThrow(NO_ROOT)
+    expect(() => readNativeProviderMark(`<!-- unfinished ${svg}`)).toThrow(NO_ROOT)
+    expect(() => readNativeProviderMark('<!-- source -->'.repeat(1000))).toThrow(NO_ROOT)
+  })
+
   it('preserves the Muse source geometry and gradient paint', () => {
     const mark = readNativeProviderMark(museCode)
     expect(mark.viewBox).toBe('0 0 100 100')
@@ -147,10 +142,8 @@ describe('readNativeProviderMark', () => {
   })
 
   it.each(['missing padding', 'extra padding', 'noncanonical unused bits'] as const)('rejects %s in embedded native PNG base64', (kind) => {
-    const href = NATIVE_PROVIDER_MARKS.geminiCli.elements.find(element => element.type === 'image')?.attributes.href
-    expect(href).toBeDefined()
     const prefix = 'data:image/png;base64,'
-    const payload = href!.slice(prefix.length)
+    const payload = 'Zg=='
     expect(payload.endsWith('==')).toBe(true)
     const invalid = kind === 'missing padding'
       ? payload.replace(/=+$/, '')

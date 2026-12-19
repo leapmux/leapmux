@@ -33,7 +33,7 @@ vi.mock('./workerTabs', () => ({
 }))
 
 const server = { hubUrl: 'http://hub.test', adminToken: 'session', workerId: 'worker' }
-const fastAgent = { provider: AgentProvider.FAST_AGENT, prefix: 'fastagent-e2e' }
+const qoder = { provider: AgentProvider.QODER, prefix: 'qoder-e2e' }
 const pi = { provider: AgentProvider.PI, prefix: 'pi-e2e' }
 
 beforeEach(() => {
@@ -138,10 +138,10 @@ describe('workspace fixture lifetime', () => {
   it('opens the agent in the working directory that the caller creates, and makes no private one', async () => {
     const workingDir = vi.fn(() => unitWorkingDir('/repository/checkout'))
     const use = vi.fn(async () => {})
-    await withAgentWorkspace(server, { provider: AgentProvider.KIRO, prefix: 'kiro', workingDir }, use)
-    expect(workingDir).toHaveBeenCalledExactlyOnceWith('kiro-wd-')
+    await withAgentWorkspace(server, { provider: AgentProvider.DEVIN, prefix: 'devin', workingDir }, use)
+    expect(workingDir).toHaveBeenCalledExactlyOnceWith('devin-wd-')
     expect(createTestDirectory).not.toHaveBeenCalled()
-    expect(openAgentViaAPI).toHaveBeenCalledWith(server, 'workspace', '/repository/checkout', expect.objectContaining({ agentProvider: AgentProvider.KIRO }))
+    expect(openAgentViaAPI).toHaveBeenCalledWith(server, 'workspace', '/repository/checkout', expect.objectContaining({ agentProvider: AgentProvider.DEVIN }))
     expect(use).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'workspace', workingDir: '/repository/checkout' })
   })
 
@@ -151,8 +151,8 @@ describe('workspace fixture lifetime', () => {
     const error = new Error('no checkout')
     const use = vi.fn()
     await expect(withAgentWorkspace(server, {
-      provider: AgentProvider.KIRO,
-      prefix: 'kiro',
+      provider: AgentProvider.DEVIN,
+      prefix: 'devin',
       workingDir: () => {
         expect(createWorkspaceViaAPI).toHaveBeenCalledOnce()
         throw error
@@ -208,7 +208,7 @@ describe('the merge rule of an agent open request', () => {
   it('refuses a model given as an option value before it creates a workspace', async () => {
     const use = vi.fn()
     await expect(withAgentWorkspace(server, {
-      ...fastAgent,
+      ...qoder,
       openOptions: {
         optionValues: { model: 'another-model' },
       },
@@ -219,24 +219,24 @@ describe('the merge rule of an agent open request', () => {
   })
 
   it('opens one more agent with the model of the test as the selected model', async () => {
-    await openProviderAgent(server, 'workspace', fastAgent, { model: 'another-model' })
-    expect(openRequest()).toEqual({ agentProvider: AgentProvider.FAST_AGENT, model: 'another-model', optionValues: {} })
+    await openProviderAgent(server, 'workspace', qoder, { model: 'another-model' })
+    expect(openRequest()).toEqual({ agentProvider: AgentProvider.QODER, model: 'another-model', optionValues: {} })
   })
 
   it('opens one more agent with the pinned model when the test selects another option', async () => {
-    await openProviderAgent(server, 'workspace', fastAgent, {
+    await openProviderAgent(server, 'workspace', qoder, {
       optionValues: { mode: 'plan' },
     })
     expect(openRequest()).toEqual({
-      agentProvider: AgentProvider.FAST_AGENT,
-      model: AGENT_E2E_SETTINGS[AgentProvider.FAST_AGENT].model,
+      agentProvider: AgentProvider.QODER,
+      model: AGENT_E2E_SETTINGS[AgentProvider.QODER].model,
       optionValues: { mode: 'plan' },
     })
   })
 
   it('refuses a model given as an option value before it creates or prepares a directory', async () => {
     const prepare = vi.fn()
-    await expect(openProviderAgent(server, 'workspace', fastAgent, {
+    await expect(openProviderAgent(server, 'workspace', qoder, {
       optionValues: { model: 'another-model' },
       prepare,
     })).rejects.toThrow('give the model as `model`')
@@ -255,14 +255,14 @@ describe('openProviderAgent', () => {
 
   it('makes the directory through the maker of the provider, with the default prefix of the provider', async () => {
     const workingDir = vi.fn(() => unitWorkingDir('/repository/checkout'))
-    expect((await openProviderAgent(server, 'workspace', { provider: AgentProvider.KIRO, prefix: 'kiro-e2e', workingDir })).workingDir).toBe('/repository/checkout')
-    expect(workingDir).toHaveBeenCalledExactlyOnceWith('kiro-e2e-wd-')
+    expect((await openProviderAgent(server, 'workspace', { provider: AgentProvider.DEVIN, prefix: 'devin-e2e', workingDir })).workingDir).toBe('/repository/checkout')
+    expect(workingDir).toHaveBeenCalledExactlyOnceWith('devin-e2e-wd-')
     expect(createTestDirectory).not.toHaveBeenCalled()
   })
 
   it('gives the stated directory prefix to the maker of the provider', async () => {
     const workingDir = vi.fn(() => unitWorkingDir('/repository/checkout'))
-    await openProviderAgent(server, 'workspace', { provider: AgentProvider.KIRO, prefix: 'kiro-e2e', workingDir }, { directoryPrefix: 'native-code-' })
+    await openProviderAgent(server, 'workspace', { provider: AgentProvider.DEVIN, prefix: 'devin-e2e', workingDir }, { directoryPrefix: 'native-code-' })
     expect(workingDir).toHaveBeenCalledExactlyOnceWith('native-code-')
   })
 

@@ -279,6 +279,7 @@ func TestDialogDecisionOf_AcceptsTheActionsOfEachVariant(t *testing.T) {
 	confirm := leapmuxv1.DialogVariant_DIALOG_VARIANT_CONFIRM
 	input := leapmuxv1.DialogVariant_DIALOG_VARIANT_INPUT
 	editor := leapmuxv1.DialogVariant_DIALOG_VARIANT_EDITOR
+	secret := leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET
 	for name, tc := range map[string]struct {
 		variant  leapmuxv1.DialogVariant
 		decision *leapmuxv1.ControlDecision
@@ -291,6 +292,9 @@ func TestDialogDecisionOf_AcceptsTheActionsOfEachVariant(t *testing.T) {
 		"an input dismissed":       {input, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_CANCEL, "")},
 		"an editor's value":        {editor, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_SUBMIT, "a\nb")},
 		"an editor dismissed":      {editor, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_CANCEL, "")},
+		"a secret":                 {secret, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_SUBMIT, "hunter2 ")},
+		"an empty secret":          {secret, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_SUBMIT, "")},
+		"a secret dismissed":       {secret, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_CANCEL, "")},
 		"a dialog of no variant":   {leapmuxv1.DialogVariant_DIALOG_VARIANT_UNSPECIFIED, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_CANCEL, "")},
 		"a confirm of no variant":  {leapmuxv1.DialogVariant_DIALOG_VARIANT_UNSPECIFIED, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_CONFIRM, "")},
 		"a value with white space": {editor, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_SUBMIT, "  ")},
@@ -313,6 +317,9 @@ func TestDialogDecisionOf_RefusesADecisionThatDoesNotFitTheDialog(t *testing.T) 
 		"a value of no variant":       dialogAnswerInput(leapmuxv1.DialogVariant_DIALOG_VARIANT_UNSPECIFIED, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_SUBMIT, "")),
 		"a value with a confirmation": dialogAnswerInput(confirm, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_CONFIRM, "yes")),
 		"a value with a dismissal":    dialogAnswerInput(editor, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_CANCEL, "draft")),
+		"a confirmation of a secret":  dialogAnswerInput(leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_CONFIRM, "")),
+		"a secret of two lines":       dialogAnswerInput(leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_SUBMIT, "a\nb")),
+		"a secret with a return":      dialogAnswerInput(leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_SUBMIT, "a\r")),
 		"no action":                   dialogAnswerInput(editor, dialogDecision(leapmuxv1.DialogAction_DIALOG_ACTION_UNSPECIFIED, "")),
 		"an unknown action":           dialogAnswerInput(editor, dialogDecision(leapmuxv1.DialogAction(99), "")),
 		"another kind of decision": dialogAnswerInput(confirm, &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Permission{

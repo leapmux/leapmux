@@ -62,11 +62,6 @@ describe('printfMarkerCommand', () => {
     expect(execFileSync('/bin/sh', ['-c', command], { encoding: 'utf8' })).toBe(output)
   })
 
-  it('holds no syntax that Gemini CLI refuses as command substitution', () => {
-    const command = printfMarkerCommand('SHELL0123456789abcdef', 42)
-    expect(command).not.toMatch(/\$\(|`|[<>]\(/)
-  })
-
   it.runIf(hasPosixShell)('keeps its output on the stream that the caller redirects to', () => {
     const result = spawnSync('/bin/sh', ['-c', `${printfMarkerCommand('SHELLERR', 77)} >&2; exit 7`], { encoding: 'utf8' })
     expect(result.status).toBe(7)

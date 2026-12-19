@@ -270,7 +270,7 @@ describe('protoToAgentTabFields child capabilities', () => {
     const child = create(AgentInfoSchema, {
       id: 'c1',
       parentAgentId: 'root-1',
-      agentProvider: AgentProvider.QWEN_CODE,
+      agentProvider: AgentProvider.GROK_BUILD,
       acceptsMessages: false,
       acceptsInterrupt: true,
     })

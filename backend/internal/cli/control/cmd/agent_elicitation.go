@@ -20,9 +20,28 @@ type fieldRuleView struct {
 	// Hidden reports a field that the form never shows. Its default is sent
 	// while the field is active.
 	Hidden bool `json:"hidden,omitempty"`
+	// Secret reports a field whose value is a secret, such as a password.
+	// `agent answer` asks for it at the terminal, and no --field takes it.
+	Secret bool `json:"secret,omitempty"`
+	// Multiline reports a text that can hold line breaks.
+	Multiline bool `json:"multiline,omitempty"`
+	// Placeholder is the hint that the form shows while the field is empty.
+	Placeholder string `json:"placeholder,omitempty"`
+	// Pictures are the pictures that the form shows beside the field. The
+	// view states each without its bytes.
+	Pictures []fieldPictureView `json:"pictures,omitempty"`
 	// Conditions must all hold, for the answers to earlier fields, for the
 	// form to ask the field. An inactive field is neither sent nor required.
 	Conditions []fieldConditionView `json:"conditions,omitempty"`
+}
+
+// fieldPictureView is one picture of a field: its type, its alternative text
+// and its size in pixels.
+type fieldPictureView struct {
+	MIMEType string `json:"mime_type"`
+	Alt      string `json:"alt,omitempty"`
+	Width    uint32 `json:"width"`
+	Height   uint32 `json:"height"`
 }
 
 type fieldConditionView struct {
@@ -55,7 +74,15 @@ func parseConditionScalar(raw []byte) (any, bool) {
 func fieldRuleViewsOf(rules []*leapmuxv1.ElicitationFieldRule) []fieldRuleView {
 	views := make([]fieldRuleView, 0, len(rules))
 	for _, rule := range rules {
-		view := fieldRuleView{Key: rule.GetKey(), Hidden: rule.GetHidden()}
+		view := fieldRuleView{
+			Key: rule.GetKey(), Hidden: rule.GetHidden(), Secret: rule.GetSecret(),
+			Multiline: rule.GetMultiline(), Placeholder: rule.GetPlaceholder(),
+		}
+		for _, picture := range rule.GetPictures() {
+			view.Pictures = append(view.Pictures, fieldPictureView{
+				MIMEType: picture.GetMimeType(), Alt: picture.GetAlt(), Width: picture.GetWidth(), Height: picture.GetHeight(),
+			})
+		}
 		for _, condition := range rule.GetConditions() {
 			comparison := enumToken(condition.GetComparison())
 			if comparison == "" {
@@ -75,9 +102,10 @@ func fieldRuleViewsOf(rules []*leapmuxv1.ElicitationFieldRule) []fieldRuleView {
 
 // elicitationAccept accepts an MCP elicitation. A form sends its content: the
 // defaults of the schema, with the fields over them, and every required
-// field must have a value. A form in any other mode, such as a URL to visit,
-// sends no content, as the browser does.
-func elicitationAccept(e *leapmuxv1.ElicitationPrompt, assignments []string, acceptChoice string) (*leapmuxv1.ControlDecision, error) {
+// field must have a value. askSecret reads each secret field that the form asks,
+// or nil leaves the secret fields empty. A form in any other mode, such as a URL
+// to visit, sends no content, as the browser does.
+func elicitationAccept(e *leapmuxv1.ElicitationPrompt, assignments []string, acceptChoice string, askSecret func(label string) (string, error)) (*leapmuxv1.ControlDecision, error) {
 	decision := &leapmuxv1.ElicitationDecision{Action: leapmuxv1.ElicitationAction_ELICITATION_ACTION_ACCEPT, AcceptChoiceKey: acceptChoice}
 	if e.GetMode() != "" && e.GetMode() != elicitationModeForm {
 		if len(assignments) > 0 {
@@ -85,7 +113,7 @@ func elicitationAccept(e *leapmuxv1.ElicitationPrompt, assignments []string, acc
 		}
 		return decisionOf(decision), nil
 	}
-	content, err := elicitationContent(e.GetSchemaJson(), fieldRuleViewsOf(e.GetFieldRules()), assignments)
+	content, err := elicitationContent(e.GetSchemaJson(), fieldRuleViewsOf(e.GetFieldRules()), assignments, askSecret)
 	if err != nil {
 		return nil, err
 	}
@@ -99,9 +127,11 @@ const elicitationModeForm = "form"
 
 // elicitationField is one property of an MCP elicitation schema.
 type elicitationField struct {
-	Name        string
-	Type        string
-	Required    bool
+	Name     string
+	Type     string
+	Required bool
+	// Description is the property's description, which is Markdown, as plain
+	// text (markdownPlainText), else its title, which is plain text already.
 	Description string
 	// Enum lists the values that the field accepts, or nil for any value.
 	Enum []string
@@ -112,6 +142,10 @@ type elicitationField struct {
 	// Hidden reports a field that the form never shows. Its default is still
 	// sent while the field is active.
 	Hidden bool
+	// Secret reports a field whose value is a secret.
+	Secret bool
+	// Pictures counts the pictures that the form shows beside the field.
+	Pictures int
 	// Conditions must all hold for the form to ask the field.
 	Conditions []fieldConditionView
 }
@@ -148,7 +182,7 @@ func elicitationFields(schema json.RawMessage, rules []fieldRuleView) []elicitat
 			} `json:"items"`
 		}
 		_ = json.Unmarshal(properties[name], &property)
-		description := property.Description
+		description := markdownPlainText(property.Description)
 		if property.Title != "" && description == "" {
 			description = property.Title
 		}
@@ -165,6 +199,8 @@ func elicitationFields(schema json.RawMessage, rules []fieldRuleView) []elicitat
 			Default:     defaultVal,
 			ItemType:    property.Items.Type,
 			Hidden:      ruleOf[name].Hidden,
+			Secret:      ruleOf[name].Secret,
+			Pictures:    len(ruleOf[name].Pictures),
 			Conditions:  ruleOf[name].Conditions,
 		}
 		if property.Type == "array" {
@@ -173,6 +209,25 @@ func elicitationFields(schema json.RawMessage, rules []fieldRuleView) []elicitat
 		fields = append(fields, field)
 	}
 	return fields
+}
+
+// schemaStatesFieldDescription reports whether a property of the schema
+// states a description.
+func schemaStatesFieldDescription(schema json.RawMessage) bool {
+	var parsed struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	if len(schema) == 0 || json.Unmarshal(schema, &parsed) != nil {
+		return false
+	}
+	for _, property := range parsed.Properties {
+		if property.Description != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // hasNonNullDefault reports whether raw carries a non-null JSON Schema default.
@@ -263,7 +318,7 @@ func orderedObject(raw json.RawMessage) ([]string, map[string]json.RawMessage) {
 // An active field sends its assignment, or else its default. Each
 // assignment is "<name>=<value>", converted to the field's type, and an
 // array field takes one assignment for each of its values.
-func elicitationContent(schemaJSON string, rules []fieldRuleView, assignments []string) (string, error) {
+func elicitationContent(schemaJSON string, rules []fieldRuleView, assignments []string, askSecret func(label string) (string, error)) (string, error) {
 	fields := elicitationFields(json.RawMessage(schemaJSON), rules)
 	byName := map[string]elicitationField{}
 	for _, field := range fields {
@@ -278,6 +333,10 @@ func elicitationContent(schemaJSON string, rules []fieldRuleView, assignments []
 		field, ok := byName[name]
 		if ok && field.Hidden {
 			return "", cli.Usagef("the form keeps field %q hidden and sends its default", name)
+		}
+		if ok && field.Secret {
+			return "", cli.Usagef("field %q is a secret, which no argument takes", name).
+				WithHint(`leave it out, and type it at the prompt of "leapmux agent answer"`)
 		}
 		if !ok {
 			var names []string
@@ -304,12 +363,22 @@ func elicitationContent(schemaJSON string, rules []fieldRuleView, assignments []
 	}
 	content := map[string]any{}
 	var missing []string
+	missingSecret := false
 	for _, field := range fields {
 		if !conditionsHold(field.Conditions, content) {
 			if _, given := values[field.Name]; given {
 				return "", cli.Usagef("the form asks field %q only %s", field.Name, conditionText(field.Conditions))
 			}
 			continue
+		}
+		if field.Secret && askSecret != nil {
+			secret, err := askSecret(field.Name)
+			if err != nil {
+				return "", err
+			}
+			if secret != "" {
+				values[field.Name] = secret
+			}
 		}
 		switch value, given := values[field.Name]; {
 		case given:
@@ -318,11 +387,16 @@ func elicitationContent(schemaJSON string, rules []fieldRuleView, assignments []
 			content[field.Name] = field.Default
 		case field.Required:
 			missing = append(missing, field.Name)
+			missingSecret = missingSecret || field.Secret
 		}
 	}
 	if len(missing) > 0 {
-		return "", cli.Usagef("the form requires %s", strings.Join(missing, ", ")).
+		refusal := cli.Usagef("the form requires %s", strings.Join(missing, ", ")).
 			WithHint(`fill each with "leapmux agent answer <agent> <request> --field <name>=<value>"`)
+		if missingSecret {
+			refusal = refusal.WithHint(`type each secret at the prompt of "leapmux agent answer <agent> <request>"`)
+		}
+		return "", refusal
 	}
 	encoded, err := json.Marshal(content)
 	if err != nil {

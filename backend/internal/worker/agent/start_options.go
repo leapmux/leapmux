@@ -155,6 +155,10 @@ type Options struct {
 	// Session specifies whether this launch starts fresh, resumes an existing
 	// native session, or forks conversation history from one.
 	Session SessionInit
+	// ForkSourceAgentID identifies the source tab whose transcript the Worker copied.
+	ForkSourceAgentID string
+	// ForkHeldSession asks that tab to fork the native session it holds.
+	ForkHeldSession func(ctx context.Context, sessionID string) (forkedID string, held bool, err error)
 	// Options is the COMPLETE resolved option set keyed by option-group id
 	// (model, effort, permissionMode, primaryAgent, and every provider option).
 	// It is the single source of truth -- there are no shadow scalar fields. Read

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { constants, copyFileSync, existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { constants, copyFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
@@ -66,6 +66,16 @@ export function setupWorkerFixtureEnvironment(runRoot: string, dataDir: string, 
     ...base,
     CLAUDE_CONFIG_DIR: join(home, '.claude'),
   })
+  // Without a startup file, interactive zsh runs its first-use wizard
+  // and consumes the commands that the terminal test sends to the shell.
+  // The setup specs manage .zshrc themselves. Preserve edits on restart.
+  try {
+    writeFileSync(join(env.ZDOTDIR!, '.zshenv'), '', { flag: 'wx', mode: 0o600 })
+  }
+  catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST')
+      throw err
+  }
   if (base.CLAUDE_CONFIG_DIR) {
     const source = join(base.CLAUDE_CONFIG_DIR, 'settings.json')
     const copy = join(env.CLAUDE_CONFIG_DIR!, 'settings.json')

@@ -75,8 +75,7 @@ function acpPlanRow(update: Record<string, unknown>): ChatRow | null {
  * A row reads its OWN frame. A FINISHED row also reads the span's request, because
  * the update that closes a call often omits the fields that the request stated: the
  * kind, the title, the arguments and the locations. An unfinished row reads its own
- * frame alone. A request row is that frame, and an update row (a Goose subagent
- * request) states its whole call in its own frame.
+ * frame alone.
  */
 function acpToolCallSpanRow(tool: Record<string, unknown>, own: ParsedMessageContent, span: ToolSpanContext, callAdapter: ACPToolCallAdapter | undefined): ToolCallRow {
   // The role reads the OWN frame, not the merged call: the request merges the kind and

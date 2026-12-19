@@ -248,12 +248,18 @@ message WorkerIdentityState {
   string name = 1;
 }
 
+// The ordinals are the severity order, most severe first: the Worker keeps the
+// more severe kind until the reader acknowledges the tab.
 enum TabAttentionKind {
   TAB_ATTENTION_KIND_UNSPECIFIED = 0;
   TAB_ATTENTION_KIND_ERROR = 1;
   TAB_ATTENTION_KIND_EXIT = 2;
   TAB_ATTENTION_KIND_COMPLETED = 3;
   TAB_ATTENTION_KIND_ACTIVITY = 4;
+  // The agent asked the reader for an answer. This kind ranks last, because the
+  // pending request itself (AgentControlsState) states the need while it waits,
+  // and after that every other event says more.
+  TAB_ATTENTION_KIND_INPUT = 5;
 }
 
 message TabAttentionState {
@@ -333,6 +339,8 @@ message AgentStateLevel {
   bool workspace_archived = 45;
   // Compact active option values (keyed by option group id, excluding empty values).
   map<string, string> option_values = 46;
+  // See AgentInfo.supports_stored_secrets.
+  bool supports_stored_secrets = 47;
 }
 
 message AgentStateRemoved {

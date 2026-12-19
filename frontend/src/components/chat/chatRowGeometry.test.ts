@@ -36,7 +36,6 @@ const BAND_BY_KIND: Record<MessageCategory['kind'], MessageBandKind | undefined>
   unknown: undefined,
   unsupported_provider: undefined,
   user_content: undefined,
-  user_text: undefined,
 }
 
 /** The scoped-layout term each kind contributes, under diffView 'split' + expanded thoughts. */
@@ -55,7 +54,6 @@ const SCOPED_KEY_BY_KIND: Record<MessageCategory['kind'], string> = {
   unknown: '',
   unsupported_provider: '',
   user_content: '',
-  user_text: '',
 }
 
 describe('chatRowGeometry', () => {
@@ -102,7 +100,7 @@ describe('chatRowGeometry', () => {
 
       diff.mockClear()
       think.mockClear()
-      kindScopedLayoutKey('user_text', diff, think)
+      kindScopedLayoutKey('user_content', diff, think)
       expect(diff).not.toHaveBeenCalled()
       expect(think).not.toHaveBeenCalled()
     })

@@ -59,7 +59,7 @@ export function writeMcpEchoServer(directory: string, options: { receiptLog?: st
 /**
  * Read the script of the MCP server `server` from the JSON configuration at `configPath`, for a close proof that finds
  * the process of that script among the processes that the agent owns. `serversKey` gives the object that holds the
- * servers: `servers` for Codewhale, and `mcpServers` for Pi.
+ * servers under mcpServers for Pi.
  */
 export function configuredMcpScript(configPath: string, serversKey: 'servers' | 'mcpServers', server: string): string {
   const config: unknown = JSON.parse(readFileSync(configPath, 'utf8'))

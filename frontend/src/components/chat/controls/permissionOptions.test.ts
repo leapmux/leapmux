@@ -12,9 +12,9 @@ function option(optionId: string, kind: string, name = optionId): PermissionOpti
   return { optionId, kind, name }
 }
 
-// Goose's exact wire shape: four options whose ids, kinds and names are all the
+// The full ACP option set: four options whose ids, kinds and names are all the
 // same snake_case token, emitted allow-first.
-const GOOSE_OPTIONS: PermissionOption[] = [
+const ALL_OPTIONS: PermissionOption[] = [
   option('allow_always', 'allow_always'),
   option('allow_once', 'allow_once'),
   option('reject_once', 'reject_once'),
@@ -23,7 +23,7 @@ const GOOSE_OPTIONS: PermissionOption[] = [
 
 describe('layoutPermissionOptions', () => {
   it('maps the canonical kinds to a negative-first pair plus a Once / Always scope group', () => {
-    const layout = layoutPermissionOptions(GOOSE_OPTIONS)
+    const layout = layoutPermissionOptions(ALL_OPTIONS)
 
     expect(layout.positive?.optionId).toBe('allow_once')
     expect(layout.negative?.optionId).toBe('reject_once')
@@ -35,7 +35,7 @@ describe('layoutPermissionOptions', () => {
   })
 
   it('keeps a once-only payload answerable with no scope group', () => {
-    // Kilo's skill-shell prompts and Copilot's factory tool calls offer no
+    // Copilot's factory tool calls offer no
     // always scope: there is no duration to choose, so Allow is just Allow.
     const layout = layoutPermissionOptions([
       option('once', 'allow_once', 'Allow'),
@@ -49,7 +49,7 @@ describe('layoutPermissionOptions', () => {
   })
 
   it('grows the scope group with the agent\'s scopes', () => {
-    // OpenCode/Kilo/Cursor/Copilot offer one always scope; no reject_always.
+    // OpenCode and Copilot offer one always scope; no reject_always.
     const layout = layoutPermissionOptions([
       option('once', 'allow_once', 'Allow once'),
       option('always', 'allow_always', 'Always allow'),
@@ -62,26 +62,26 @@ describe('layoutPermissionOptions', () => {
   })
 
   it('turns one allow-once facing two or more always scopes into a wider scope group', () => {
-    // Reasonix offers session AND project scopes beside the once option.
+    // An agent can offer session AND project scopes beside the once option.
     const layout = layoutPermissionOptions([
-      option('reasonix_write_once', 'allow_once', 'Allow once'),
-      option('reasonix_write_session', 'allow_always', 'Allow these directories for this session'),
-      option('reasonix_write_project', 'allow_always', 'Add to project allow_write'),
-      option('reasonix_write_deny', 'reject_once', 'Reject'),
+      option('write_once', 'allow_once', 'Allow once'),
+      option('write_session', 'allow_always', 'Allow these directories for this session'),
+      option('write_project', 'allow_always', 'Add to project allow_write'),
+      option('write_deny', 'reject_once', 'Reject'),
     ])
 
     expect(layout.allowScope?.map(o => o.optionId)).toEqual([
-      'reasonix_write_once',
-      'reasonix_write_session',
-      'reasonix_write_project',
+      'write_once',
+      'write_session',
+      'write_project',
     ])
-    expect(layout.positive?.optionId).toBe('reasonix_write_once')
-    expect(layout.negative?.optionId).toBe('reasonix_write_deny')
+    expect(layout.positive?.optionId).toBe('write_once')
+    expect(layout.negative?.optionId).toBe('write_deny')
     expect(layout.additional).toEqual([])
   })
 
   it('keeps an all-allow_once payload out of the scope vocabulary', () => {
-    // Cursor routes ask-question answers as plain allow_once options: those are
+    // An agent can route ask-question answers as plain allow_once options: those are
     // alternative ANSWERS, not durations, so no scope group is drawn and the
     // extras beyond the first stay individual buttons.
     const layout = layoutPermissionOptions([
@@ -136,7 +136,7 @@ describe('layoutPermissionOptions', () => {
 
   it('keeps a reject_always answerable when no scope group is drawn', () => {
     // Without an allow scope there is no remembering scope to upgrade Deny, so
-    // goose's reject_always stays an extra button instead of vanishing.
+    // a reject_always option stays an extra button instead of vanishing.
     const layout = layoutPermissionOptions([
       option('allow_once', 'allow_once'),
       option('reject_once', 'reject_once'),
@@ -204,7 +204,7 @@ describe('layoutPermissionOptions', () => {
 
 describe('resolvePermissionOption', () => {
   it('sends the once options while Once is selected and the always options otherwise', () => {
-    const layout = layoutPermissionOptions(GOOSE_OPTIONS)
+    const layout = layoutPermissionOptions(ALL_OPTIONS)
 
     expect(resolvePermissionOption(layout, 'allow')?.optionId).toBe('allow_once')
     expect(resolvePermissionOption(layout, 'allow', 'allow_always')?.optionId).toBe('allow_always')
@@ -223,24 +223,23 @@ describe('resolvePermissionOption', () => {
     ])
 
     // No reject_always exists, so a remembering scope keeps reject_once -- an
-    // unknown optionId is parsed as cancel (goose) or reject (OpenCode), and
-    // the user asked to reject, not to cancel.
+    // unrecognized optionId could cancel the request.
     expect(resolvePermissionOption(layout, 'reject', 'always')?.optionId).toBe('reject')
   })
 
   it('sends the selected scope pill, falling back to the first when none is stored', () => {
     const layout = layoutPermissionOptions([
-      option('reasonix_write_once', 'allow_once', 'Allow once'),
-      option('reasonix_write_session', 'allow_always', 'Allow these directories for this session'),
-      option('reasonix_write_project', 'allow_always', 'Add to project allow_write'),
-      option('reasonix_write_deny', 'reject_once', 'Reject'),
+      option('write_once', 'allow_once', 'Allow once'),
+      option('write_session', 'allow_always', 'Allow these directories for this session'),
+      option('write_project', 'allow_always', 'Add to project allow_write'),
+      option('write_deny', 'reject_once', 'Reject'),
     ])
 
-    expect(resolvePermissionOption(layout, 'allow')?.optionId).toBe('reasonix_write_once')
-    expect(resolvePermissionOption(layout, 'allow', 'reasonix_write_project')?.optionId).toBe('reasonix_write_project')
+    expect(resolvePermissionOption(layout, 'allow')?.optionId).toBe('write_once')
+    expect(resolvePermissionOption(layout, 'allow', 'write_project')?.optionId).toBe('write_project')
     // A stored id the payload no longer offers clamps to the first scope.
-    expect(resolvePermissionOption(layout, 'allow', 'gone')?.optionId).toBe('reasonix_write_once')
-    expect(resolvePermissionOption(layout, 'reject', 'reasonix_write_project')?.optionId).toBe('reasonix_write_deny')
+    expect(resolvePermissionOption(layout, 'allow', 'gone')?.optionId).toBe('write_once')
+    expect(resolvePermissionOption(layout, 'reject', 'write_project')?.optionId).toBe('write_deny')
   })
 
   it('upgrades Deny to the reject_always of the scope that the selected pill states', () => {
@@ -502,7 +501,7 @@ describe('resolvePermissionOption', () => {
 
 describe('decisionLabel', () => {
   it('carries the polarity alone while a scope group states the duration', () => {
-    const layout = layoutPermissionOptions(GOOSE_OPTIONS)
+    const layout = layoutPermissionOptions(ALL_OPTIONS)
 
     expect(decisionLabel(layout, 'allow')).toBe('Allow')
     expect(decisionLabel(layout, 'reject')).toBe('Deny')
@@ -639,7 +638,7 @@ describe('allowScopeLabel', () => {
   })
 
   it('reads no scope keyword out of the call text after the first colon', () => {
-    // Qwen Code puts the rule of the call into the name. A rule that holds a
+    // The option name can include the rule of the call. A rule that holds a
     // scope word must not relabel the grant: this one covers every project of
     // the user.
     expect(allowScopeLabel(option('proceed_always_user', 'allow_always', 'Always Allow for user: yarn workspace web build'))).toBe('Always')
@@ -653,7 +652,7 @@ describe('allowScopeLabel', () => {
 
   it('falls back to Always for a name that states no duration', () => {
     expect(allowScopeLabel(option('always', 'allow_always', 'Always allow'))).toBe('Always')
-    // Goose sets each option's name to its kind: no duration, still Always.
+    // A name that repeats the option kind carries no duration.
     expect(allowScopeLabel(option('allow_always', 'allow_always'))).toBe('Always')
   })
 
@@ -689,7 +688,7 @@ describe('allowScopePillOptions', () => {
     ])
   })
 
-  it('labels Qwen Code\'s project and user grants apart, whatever the rule says', () => {
+  it('distinguishes project and user grants, whatever the rule says', () => {
     expect(allowScopePillOptions([
       option('proceed_once', 'allow_once', 'Allow once'),
       option('proceed_always_project', 'allow_always', 'Always Allow in project: yarn workspace web build'),

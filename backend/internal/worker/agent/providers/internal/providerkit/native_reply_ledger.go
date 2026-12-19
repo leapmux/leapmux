@@ -21,14 +21,15 @@ type NativeReplyServices interface {
 // NativeReplyEntry holds the correlated receipts, items, and steer boundaries
 // of one tracked native turn.
 type NativeReplyEntry struct {
-	wireTurnID string
-	receipt    agent.NativeInputReceipt
-	started    bool
-	unproved   bool
-	outcome    leapmuxv1.AgentInputTurnOutcome
-	keys       map[string]bool
-	items      []agent.NativeReplyItem
-	steers     []agent.NativeReplyBoundary
+	wireTurnID    string
+	receipt       agent.NativeInputReceipt
+	started       bool
+	unproved      bool
+	outcome       leapmuxv1.AgentInputTurnOutcome
+	keys          map[string]bool
+	items         []agent.NativeReplyItem
+	steers        []agent.NativeReplyBoundary
+	pendingSteers int
 }
 
 // TurnID returns the durable turn ID for this entry.
@@ -237,6 +238,23 @@ func (l *NativeReplyLedger) RecordSteerBoundary(wireTurnID string, receipt agent
 	return true
 }
 
+// ReserveSteerBoundary records the output position before the native request.
+// Resolve it under the same serialization as Finish, even if the request fails.
+// A turn that ends first waits for the receipt before publishing its inputs.
+func (l *NativeReplyLedger) ReserveSteerBoundary(wireTurnID string, receipt agent.NativeInputReceipt, sink NativeReplyServices) func(bool) {
+	reply := l.Register(wireTurnID)
+	reply.pendingSteers++
+	ordinal := nativeReplyInputOrdinal + int64(len(reply.items))
+	return func(accepted bool) {
+		reply.pendingSteers--
+		if accepted {
+			reply.receipt.SessionID = receipt.SessionID
+			reply.steers = append(reply.steers, agent.NativeReplyBoundary{InputID: receipt.InputID, AfterOrdinal: ordinal})
+		}
+		l.publish(reply, sink)
+	}
+}
+
 // RecordItem records one persisted reply item for wireTurnID, or marks the turn
 // unproved when err indicates that the output was not retained.
 func (l *NativeReplyLedger) RecordItem(wireTurnID, key string, err error) {
@@ -285,12 +303,15 @@ func (l *NativeReplyLedger) RetireInput(sink NativeReplyServices, receipt agent.
 	if sink == nil {
 		return
 	}
-	if err := sink.RetireNativeInputTurn(receipt, outcome); !agent.OutputRetained(err) {
+	if err := sink.RetireNativeInputTurn(receipt, outcome); agent.OutputFailed(err) {
 		slog.Error("record the native reply outcome", "provider", l.Provider, "agent_id", l.AgentID, "error", err)
 	}
 }
 
 func (l *NativeReplyLedger) publish(reply *NativeReplyEntry, sink NativeReplyServices) {
+	if reply.pendingSteers > 0 {
+		return
+	}
 	receipt, outcome := reply.receipt, reply.outcome
 	if outcome == leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED ||
 		receipt.InputID == "" && (l.starts > 0 || len(reply.steers) == 0) {

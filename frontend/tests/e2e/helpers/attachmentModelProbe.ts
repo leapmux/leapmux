@@ -7,13 +7,10 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { expect } from '@playwright/test'
-import { ATTACHMENT_MEDIA_AUDIO_MIME, ATTACHMENT_MEDIA_DOCUMENT_MIME } from '../../../src/generated/contracts/attachment-media'
+import { ATTACHMENT_MEDIA_AUDIO_MIME } from '../../../src/generated/contracts/attachment-media'
 import { isObject, pickObject } from '../../../src/lib/jsonPick'
-import { AMP_ACTOR_PATH_PREFIX } from './ampSurface'
 import { attachmentPills, expectAttachmentOutcome, PDF_PAGE_MARKER, sendWithAttachment } from './attachments'
-import { CURSOR_RUN_PATH } from './cursorSurface'
 import { jsonStringValues } from './jsonStringValues'
-import { kiroCurrentUserInput } from './kiroSurface'
 import { stepRequest } from './mockModelScript'
 import { requestRows, rowContent } from './modelRequestBody'
 import { sendNativeAnswer } from './nativeConversation'
@@ -55,19 +52,6 @@ export function nativeUserStrings(body: unknown): string[] {
   }
   if (typeof body.input === 'string')
     parts.push(body.input)
-  const kiroUser = kiroCurrentUserInput(body)
-  if (kiroUser) {
-    for (const field of [
-      'content',
-      'images',
-      'attachments',
-      'documents',
-      'documentAttachments',
-    ]) {
-      if (kiroUser[field] !== undefined)
-        parts.push(kiroUser[field])
-    }
-  }
   if (body.prompt !== undefined)
     parts.push(body.prompt)
   if (body.attachments !== undefined)
@@ -110,19 +94,6 @@ const PDF_MEDIA_TYPE = 'application/pdf'
 /** An image media type whose encoded bytes the image proof can identify by their signature. */
 export type ImageMediaType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'
 
-/** Kiro states a file type as a short format word. This maps each word that a proof reads to its media type. */
-const KIRO_FORMAT_MEDIA_TYPES: ReadonlyMap<unknown, string> = new Map([
-  ['pdf', PDF_MEDIA_TYPE],
-  ['doc', ATTACHMENT_MEDIA_DOCUMENT_MIME.Doc],
-  ['docx', ATTACHMENT_MEDIA_DOCUMENT_MIME.Docx],
-  ['xls', ATTACHMENT_MEDIA_DOCUMENT_MIME.Xls],
-  ['xlsx', ATTACHMENT_MEDIA_DOCUMENT_MIME.Xlsx],
-  ['png', 'image/png'],
-  ['jpeg', 'image/jpeg'],
-  ['gif', 'image/gif'],
-  ['webp', 'image/webp'],
-])
-
 /** Return a declared media type, or undefined when the field holds no string. */
 function mediaTypeOf(value: unknown): string | undefined {
   return typeof value === 'string'
@@ -142,7 +113,6 @@ const INSTRUCTION_ROLES: ReadonlySet<unknown> = new Set(['system', 'developer'])
  * environment as a system row after the current user row.
  * A user row directly after a tool can contain synthetic tool output. Reject that ambiguous row here.
  * A provider that ends a turn through a tool must validate its next user input before applying this reader.
- * Dirac's attachmentInput.ts supplies that validation without changing the original receipt.
  */
 function currentUserTurn(rows: unknown): Array<[number, Record<string, unknown>]> {
   if (!Array.isArray(rows))
@@ -171,33 +141,8 @@ function currentUserTextParts(request: MockModelRequestRecord): string[] {
   return attachmentRequestReader(request).textParts(request)
 }
 
-function cursorCurrentUserTextParts({ body }: MockModelRequestRecord): string[] {
-  if (!isObject(body))
-    return []
-  const text = typeof body.prompt === 'string'
-    ? [body.prompt]
-    : []
-  for (const attachment of Array.isArray(body.attachments)
-    ? body.attachments
-    : []) {
-    if (isObject(attachment) && attachment.kind === 'file' && typeof attachment.data === 'string')
-      text.push(attachment.data)
-  }
-  return text
-}
-
-function kiroCurrentUserTextParts({ body }: MockModelRequestRecord): string[] {
-  if (!isObject(body))
-    return []
-  const input = kiroCurrentUserInput(body)
-  const results = pickObject(input, 'userInputMessageContext')?.toolResults
-  return Array.isArray(results) && results.length > 0
-    ? []
-    : nativeTextBlocks(input?.content)
-}
-
 function modelCurrentUserTextParts({ protocol, body }: MockModelRequestRecord): string[] {
-  if (!isObject(body) || protocol === 'aws-event-stream')
+  if (!isObject(body))
     return []
   const rows = requestRows(protocol, body)
   if (protocol === 'openai-responses' && typeof rows === 'string')
@@ -251,17 +196,16 @@ function dataURIPart(location: string, field: string, value: unknown): TypedFile
 
 /**
  * Read the source of an Anthropic-shaped content block. Only a base64 source carries the bytes.
- * Anthropic spells the media type field `media_type`. Amp's own block spells it `mediaType`.
  */
-function anthropicSourcePart(location: string, value: unknown, mediaTypeField: 'media_type' | 'mediaType'): TypedFilePart {
+function anthropicSourcePart(location: string, value: unknown): TypedFilePart {
   if (!isObject(value))
     return { location, defect: 'has no source' }
   if (value.type !== 'base64')
     return { location, defect: `has a source of type ${String(value.type)}, not base64 bytes` }
-  const mediaType = value[mediaTypeField]
+  const mediaType = value.media_type
   return {
     location,
-    declaredType: `${mediaTypeField}=${String(mediaType)}`,
+    declaredType: `media_type=${String(mediaType)}`,
     mediaType: mediaTypeOf(mediaType),
     data: value.data,
   }
@@ -309,7 +253,7 @@ function currentTurnContentParts(
 function anthropicFileParts(body: unknown): TypedFilePart[] {
   return currentTurnContentParts(body, 'messages', 'content', (block, location) =>
     block.type === 'document'
-      ? anthropicSourcePart(location, block.source, 'media_type')
+      ? anthropicSourcePart(location, block.source)
       : undefined, holdsAnthropicToolResult)
 }
 
@@ -330,7 +274,7 @@ const CHAT_AUDIO_MIME_ALIASES = new Map<string, readonly [string, ...string[]]>(
   ],
   [
     'flac',
-    [ATTACHMENT_MEDIA_AUDIO_MIME.Flac, ATTACHMENT_MEDIA_AUDIO_MIME.XFlac],
+    [ATTACHMENT_MEDIA_AUDIO_MIME.Flac],
   ],
   [
     'm4a',
@@ -384,34 +328,6 @@ function responsesFileParts(body: unknown): TypedFilePart[] {
     part.type === 'input_file'
       ? dataURIPart(location, 'file_data', part.file_data)
       : undefined)
-}
-
-/** Read the entries of one file list of Kiro's current user input message. */
-function kiroFileParts(user: Record<string, unknown> | undefined, field: 'documents' | 'images'): TypedFilePart[] {
-  const entries = user?.[field]
-  if (!Array.isArray(entries))
-    return []
-  return entries.map((entry: unknown, position) => {
-    const fields: Record<string, unknown> = isObject(entry)
-      ? entry
-      : {}
-    return {
-      location: `conversationState.currentMessage.userInputMessage.${field}[${position}]`,
-      declaredType: `format=${String(fields.format)}`,
-      mediaType: KIRO_FORMAT_MEDIA_TYPES.get(fields.format),
-      data: pickObject(fields, 'source')?.bytes,
-    }
-  })
-}
-
-/**
- * Kiro's service request: a document of the current user input message.
- *
- * Kiro states the current turn as `currentMessage` and keeps every earlier turn
- * in `history`, so a document in `history` stays out.
- */
-function kiroDocumentParts(body: unknown): TypedFilePart[] {
-  return kiroFileParts(kiroCurrentUserInput(body), 'documents')
 }
 
 /** Read a Google `inlineData` part. */
@@ -625,21 +541,7 @@ function holdsGoogleFunctionResponse(content: unknown[]): boolean {
 function anthropicImageParts(body: unknown): TypedFilePart[] {
   return currentTurnContentParts(body, 'messages', 'content', (block, location) =>
     block.type === 'image'
-      ? anthropicSourcePart(location, block.source, 'media_type')
-      : undefined, holdsAnthropicToolResult)
-}
-
-/**
- * Amp's thread message: an `image` block in Amp's own shape in a user message.
- *
- * The mock records the content that Amp appends to its thread, unchanged. Amp's block
- * spells the media type `mediaType` and adds `sourcePath`, unlike an Anthropic block
- * (see `providers/amp/attachments.go` in the backend). A message that holds a tool result stays out.
- */
-function ampImageParts(body: unknown): TypedFilePart[] {
-  return currentTurnContentParts(body, 'messages', 'content', (block, location) =>
-    block.type === 'image'
-      ? anthropicSourcePart(location, block.source, 'mediaType')
+      ? anthropicSourcePart(location, block.source)
       : undefined, holdsAnthropicToolResult)
 }
 
@@ -657,48 +559,6 @@ function responsesImageParts(body: unknown): TypedFilePart[] {
     part.type === 'input_image'
       ? dataURIPart(location, 'image_url', part.image_url)
       : undefined)
-}
-
-/**
- * Cursor's Run request: an image of the user's selected context.
- *
- * The mock keeps Cursor's protobuf request and records a projection of it
- * (see `cursorAttachmentPayloads`). Each entry of kind `image` comes from the
- * image field of the context that Cursor sends with the current prompt, with
- * its raw bytes in base64 and the media type field that Cursor declares.
- */
-function cursorImageParts(body: unknown): TypedFilePart[] {
-  const attachments = isObject(body)
-    ? body.attachments
-    : undefined
-  if (!Array.isArray(attachments))
-    return []
-  const parts: TypedFilePart[] = []
-  attachments.forEach((attachment: unknown, position) => {
-    if (isObject(attachment) && attachment.kind === 'image') {
-      parts.push({
-        location: `attachments[${position}]`,
-        declaredType: `mimeType=${String(attachment.mimeType)}`,
-        mediaType: mediaTypeOf(attachment.mimeType),
-        data: attachment.data,
-      })
-    }
-  })
-  return parts
-}
-
-/**
- * Kiro's service request: an image of the current user input message.
- *
- * Kiro returns a tool's image in the `images` of the message that carries the
- * tool results, so the images of such a message stay out.
- */
-function kiroImageParts(body: unknown): TypedFilePart[] {
-  const user = kiroCurrentUserInput(body)
-  const toolResults = pickObject(user, 'userInputMessageContext')?.toolResults
-  if (Array.isArray(toolResults) && toolResults.length > 0)
-    return []
-  return kiroFileParts(user, 'images')
 }
 
 /** Select the typed image parts of the current user turn, by the request's own protocol and route. */
@@ -721,34 +581,11 @@ const PROTOCOL_ATTACHMENT_READERS = {
     fileParts: responsesFileParts,
     imageParts: responsesImageParts,
   },
-  'aws-event-stream': { textParts: kiroCurrentUserTextParts, fileParts: kiroDocumentParts, imageParts: kiroImageParts },
   'google-generative-language': { textParts: modelCurrentUserTextParts, fileParts: googleInlineParts, imageParts: googleInlineParts },
 } satisfies Record<MockModelProtocol, AttachmentRequestReader>
 
-/** Native service routes retain the generic readers for the parts that they do not replace. */
-const ROUTE_ATTACHMENT_READERS: readonly {
-  matches: (request: MockModelRequestRecord) => boolean
-  resolve: (request: MockModelRequestRecord, protocol: AttachmentRequestReader) => AttachmentRequestReader
-}[] = [
-  {
-    matches: request => request.path === CURSOR_RUN_PATH,
-    resolve: (request, protocol) => ({
-      ...protocol,
-      textParts: cursorCurrentUserTextParts,
-      imageParts: request.protocol === 'openai-responses'
-        ? cursorImageParts
-        : protocol.imageParts,
-    }),
-  },
-  {
-    matches: request => request.protocol === 'anthropic-messages' && request.path === AMP_ACTOR_PATH_PREFIX,
-    resolve: (_request, protocol) => ({ ...protocol, imageParts: ampImageParts }),
-  },
-]
-
 function attachmentRequestReader(request: MockModelRequestRecord): AttachmentRequestReader {
-  const protocol = PROTOCOL_ATTACHMENT_READERS[request.protocol]
-  return ROUTE_ATTACHMENT_READERS.find(route => route.matches(request))?.resolve(request, protocol) ?? protocol
+  return PROTOCOL_ATTACHMENT_READERS[request.protocol]
 }
 
 /** Decode an image data URI and return the RGBA pixel at the center of each quadrant, in reading order. */

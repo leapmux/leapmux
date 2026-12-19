@@ -292,8 +292,7 @@ export async function expectResumedAnswerUnmerged(
  * Prove the transcript after the turn that continues a reopened LeapMux session:
  * - The resumed answer is separate from the original answer, on the page and in the Worker rows.
  * - The page shows one original prompt bubble and the original-answer bubbles the live transcript
- *   drew before the close: an answer tool can leave its marker in several row kinds (Dirac's
- *   `respond` keeps it in the request row, the result row, and the answer text row), and a stored
+ *   drew before the close: an answer tool can leave its marker in several row kinds, and a stored
  *   row can also render no bubble, so the page count is its own number. A caller that states no
  *   count takes one, the number every single-bubble provider draws.
  * - The Worker keeps the original count of rows that hold the original answer, so the resume stored no replayed answer.

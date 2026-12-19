@@ -114,6 +114,7 @@ func TestUpdatePermissionModeBroadcastsConcurrentConfirmation(t *testing.T) {
 	changes := agentOptionGroupChanges(writer, id)[before:]
 	require.Len(t, changes, 1)
 	assert.Equal(t, "plan", optionids.CurrentValue(changes[0].GetOptionGroups(), agent.OptionIDPermissionMode))
+	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, changes[0].GetAgentProvider())
 }
 
 // TestPersistSettingsRefresh_SkipsWhenUnchanged verifies that a refresh
@@ -488,7 +489,7 @@ func TestPersistSettingsRefresh_PreservesEffortWhenUnreported(t *testing.T) {
 
 // An empty model means "unreported": it must leave the stored model intact, even
 // when another field (the extras) changes and forces a write. The ACP primary-agent
-// providers (OpenCode/Kilo) can leave their in-memory model "" when the server
+// providers (OpenCode) can leave their in-memory model "" when the server
 // advertises no current model, so a primary-agent-only config_option_update passes
 // an empty model here; without the keep-stored rule that would clobber the stored
 // model to "".
@@ -783,7 +784,7 @@ func effortLevels(groups []*leapmuxv1.AvailableOptionGroup) []string {
 // A model switch writes the requested values before the provider applies them.
 // Its confirmation matches those values, but the new model's ladder adds Max.
 // The refresh must persist and broadcast that catalog.
-// Otherwise a provider with no model effort subgroups, such as Factory Droid, leaves the browser on the previous ladder.
+// Otherwise a provider with no model effort subgroups, leaves the browser on the previous ladder.
 func TestPersistSettingsRefresh_BroadcastsTheCatalogOfALiveModelSwitch(t *testing.T) {
 	t.Parallel()
 

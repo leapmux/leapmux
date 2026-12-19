@@ -20,12 +20,19 @@ zcodeTest('session-goal-verification: renders both goal check verdicts and ends 
   // scenario, so two calls would answer the first check with the second rule and
   // end the goal after one iteration. Inside one call the declaration order
   // holds, so the not-passed verdict answers the first check.
+  //
+  // The first check waits behind a gate. Without it, both iterations can end
+  // before `setGoal` sees the goal active, and the card then shows done only.
+  const firstCheck = 'zcode-goal-first-check'
   await modelScript.rule(
-    zcodeVerifierRule('zcode-goal-verifier-not-passed', NOT_PASSED_VERDICT, { once: true }),
+    zcodeVerifierRule('zcode-goal-verifier-not-passed', NOT_PASSED_VERDICT, { once: true, gate: firstCheck }),
     zcodeVerifierRule('zcode-goal-verifier-passed', PASSED_VERDICT, { once: true }),
   )
 
-  await setGoal(page, scriptedObjective(modelScript, 'Run the goal loop until its verification passes.'))
+  await setGoal(page, scriptedObjective(modelScript, 'Run the goal loop until its verification passes.'), async () => {
+    await modelScript.waitForGate(firstCheck)
+  })
+  await modelScript.releaseGate(firstCheck)
 
   // Each check draws one row with its verdict. The row is the goal check's own
   // frame, so the wording states the iteration, the verdict and its reason.

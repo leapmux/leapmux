@@ -20,27 +20,17 @@ import (
 //   - Claude Code.
 //   - GitHub Copilot.
 //   - Pi.
-//   - Reasonix.
-//   - Codewhale.
-//   - Kimi Code.
-//   - MiMo Code.
-//   - Qwen Code.
 //   - Grok Build.
-//   - Kiro, which runs its goal as a workflow and reports the workflow.
 //   - Oh My Pi, which reports its goal and accepts native goal commands.
-//
-// These providers change their goal through a delivered message:
-//   - Claude Code.
-//   - Goose.
-//   - Kilo.
-// Cursor and OpenCode have no goal.
+//   - Devin.
+//   - Hermes.
+//   - OpenCode, whose goal plugin reports each change of its goal.
 //
 // Each CLI permits at most one goal per agent:
 //
 //   - Codex keys thread_goals by thread_id.
 //   - ZCode keys its target by sessionID.
 //   - Claude Code holds a single activeGoal.
-//   - MiMo Code keys its goals by session ID.
 //
 // Nothing here is a list.
 
@@ -63,10 +53,6 @@ const (
 	//   - Codex's usageLimited.
 	//   - Codex's budgetLimited.
 	//   - ZCode's notSatisfied and failed.
-	//   - Reasonix's blocked and stopped.
-	//   - MiMo Code's impossible verdict.
-	//   - MiMo Code's limit on re-entry.
-	//   - A failed MiMo Code judge.
 	GoalStatusBlocked = GoalStatus(leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_BLOCKED)
 	GoalStatusDone    = GoalStatus(leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_DONE)
 	// GoalStatusUnknown retains a valid native state that LeapMux cannot interpret.
@@ -163,7 +149,6 @@ type GoalUpdate struct {
 // A status without an objective becomes no goal and drops its counters.
 // An empty objective can come from these inputs:
 //   - ZCode reports one while its status remains present.
-//   - Reasonix reports one while its state machine starts.
 //   - StripUnreadable removes an objective that contains only control characters.
 //
 // Without this rule, the card could show live controls for an unreadable goal that the user did not set.
@@ -239,7 +224,6 @@ type GoalCapable interface {
 
 // GoalOutcome states the input that the caller must enqueue after a goal action.
 // A provider that completes the action through a separate command returns the zero value.
-// Kimi Code's Set returns its objective because its native goal command starts no turn.
 // A provider that uses a user message returns that command in QueuedInput.
 // That message changes the goal only after the durable input queue delivers it.
 type GoalOutcome struct {
@@ -259,36 +243,18 @@ type GoalOutcome struct {
 //     stops the current turn. They perform all four actions at once.
 //   - GitHub Copilot invokes its native autopilot command as a side-band RPC.
 //     Its Clear has no command: it disposes the session and opens it again.
-//   - Codewhale writes the goal through its REST route. Set starts a turn.
-//     The runtime has no Pause and no Resume.
-//   - Kimi Code writes the goal through its session profile. Creating a goal
-//     starts no turn, so a set also returns the objective as QueuedInput.
 //   - Claude Code returns its user-message command as QueuedInput.
 //     GoalTextCommander builds and observes the text after queued delivery.
-//   - Goose uses the same user-message route through GoalTextCommander.
-//   - Kilo returns its user-message command as QueuedInput, and reports the
-//     goal itself through its daemon's native session metadata, so it needs no
-//     delivery observer.
-//   - Qwen Code uses qwen/control/session/goal/control.
-//     The command takes effect at once, including during a goal round.
-//     Its goal report states the command's result.
 //   - Grok Build sends its user-message command to its native prompt queue immediately.
 //     Its goal loop occupies one turn and reads a queued prompt before the next round.
 //     Its goal report states the command's result, so QueuedInput stays empty.
+//   - Devin has a request for each action but Pause. Set and Resume start a
+//     turn, and Pause stops the current turn, which pauses the goal.
 //   - Pi writes the command of its goal extension to the process directly.
-//   - Reasonix sets its mode and submits the objective under one session lock.
-//     Normal mode clears its goal.
-//     Its advertised vendor requests pause and resume the retained goal.
-//     Resume starts a continuation prompt after the native request succeeds.
-//   - MiMo Code has a goal command on its HTTP command route. A set starts a
-//     turn whose prompt is the objective. MiMo has no Pause and no Resume.
-//   - Kiro returns its goal-setting user-message command as QueuedInput.
-//     The goal runs as a workflow. These commands require the reported workflow run ID:
-//   - Clear.
-//   - Pause.
-//   - Resume.
 //   - Oh My Pi sends create, pause, resume, and drop through its goal RPC.
 //     Its native controller starts continuation after create and resume.
+//   - OpenCode runs its `/goal` command through its session command route.
+//     Set and Resume start a turn. Pause leaves a running turn running.
 //
 // The browser reads SupportedGoalActions to disable controls that the running provider cannot perform.
 // The method belongs to the same interface as the operation to keep both decisions together.

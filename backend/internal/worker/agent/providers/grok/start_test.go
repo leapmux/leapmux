@@ -202,7 +202,7 @@ func TestStartGrokStatesTheApprovalModeInTheSession(t *testing.T) {
 func TestStartGrokReadsTheHandshake(t *testing.T) {
 	a, _, _ := startFakeGrok(t, agent.Options{})
 
-	assert.Len(t, a.SupportedGoalActions(), 4, "the initialize response states the goal command before any update")
+	assert.Len(t, a.SupportedGoalActions(), 3, "the initialize response states the goal command before any update")
 	windows := map[string]int64{}
 	for _, model := range a.AvailableModelsForTest() {
 		windows[model.Id] = model.ContextWindow

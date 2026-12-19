@@ -318,7 +318,7 @@ describe('a call whose frame states no kind', () => {
   })
 })
 
-// Cursor's `switch_mode` is the one Agent Client Protocol kind the shared tables
+// `switch_mode` is the one Agent Client Protocol kind that the shared tables
 // state no tool word for. Its answer is the sentence the switch wrote, drawn as the
 // prose the kind reads.
 describe('the protocol mode switch', () => {
@@ -354,13 +354,13 @@ describe('the protocol mode switch', () => {
 })
 
 // An adapter that set images ITSELF keeps them, because it read a provider record
-// the protocol frame does not carry. Cursor's `cursor/generate_image` frame states
-// the path the image was written to and holds no content block at all, so the
+// the protocol frame does not carry. An agent's own image frame can state the
+// path the image was written to and hold no content block at all, so the
 // shared collector would answer nothing for that row and must not erase the
 // adapter's answer.
 //
-// The adapter states the `image` kind, exactly as Cursor's own does. A picture arrives
-// on the call for a kind whose result is TYPED; the generic trio carries none of its
+// The adapter states the `image` kind, as a provider with its own image frame does.
+// A picture arrives on the call for a kind whose result is TYPED; the generic trio carries none of its
 // own (invariant I6), because its pictures arrive in the content blocks of its result.
 describe('the images one tool call carries', () => {
   const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='

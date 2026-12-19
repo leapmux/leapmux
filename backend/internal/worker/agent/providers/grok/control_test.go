@@ -71,6 +71,40 @@ func TestGrokPlanApprovalStoresThePlan(t *testing.T) {
 	require.Equal(t, 1, sink.PublishedControlCount(), "the plan approval still reaches the reader")
 }
 
+// The stored plan leaves out the front matter of Grok Build 2.0's plan file,
+// so its title is the plan's heading.
+func TestGrokPlanApprovalStoresThePlanWithoutItsFrontMatter(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+
+	a.HandleOutput(frame(t, map[string]any{
+		"id": 4, "method": contracts.GrokMethodExitPlanMode,
+		"params": map[string]any{
+			"sessionId": grokTestSession, "toolCallId": "call_plan",
+			"planContent": "---\nname: Ship plan\noverview: \"\"\ntodos: []\nisProject: false\n---\n\n# Ship the release\n\n1. Tag it.",
+		},
+	}))
+
+	require.Equal(t, 1, sink.PlanUpdateCount())
+	update := sink.LastPlanUpdate()
+	assert.Equal(t, "Ship the release", update.Title)
+	plan, err := msgcodec.Decompress(update.Content, update.Compression)
+	require.NoError(t, err)
+	assert.Equal(t, "# Ship the release\n\n1. Tag it.", string(plan))
+}
+
+// A plan file that holds only front matter states no plan.
+func TestGrokPlanApprovalWithOnlyFrontMatterStoresNothing(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+	a.HandleOutput(frame(t, map[string]any{
+		"id": 4, "method": contracts.GrokMethodExitPlanMode,
+		"params": map[string]any{"sessionId": grokTestSession, "toolCallId": "call_plan", "planContent": "---\nname: x\n---\n\n"},
+	}))
+	assert.Zero(t, sink.PlanUpdateCount())
+	assert.Equal(t, 1, sink.PublishedControlCount())
+}
+
 // A plan that is empty, or that holds only whitespace, states no plan. Stored,
 // it would replace the plan of an earlier approval with a blank one, and a
 // clear-context approval would hand the new session nothing to implement.
@@ -750,4 +784,31 @@ func TestBypassPresetApprovesPendingAndLaterTools(t *testing.T) {
 	a.HandleOutput(tool(12))
 	syncPeer(t, a)
 	assert.Contains(t, agenttest.JSONRPCResultsByID(t, rawLines(requests())), "12", "a later request is answered at once")
+}
+
+// A control that a turn of Grok's own raises belongs to that turn, which Grok
+// identifies by its prompt id. A control of a prompt that LeapMux sent leaves
+// the turn to the base, which knows the prompt.
+func TestGrokControlOfAnAgentTurnBelongsToThatTurn(t *testing.T) {
+	t.Parallel()
+	a, _, _ := newGrokAgent(t, agent.Options{}, nil)
+	line := providerkit.ParseLine(frame(t, map[string]any{
+		"jsonrpc": "2.0", "id": 7, "method": contracts.GrokMethodAskUserQuestion,
+		"params": map[string]any{"sessionId": grokTestSession},
+	}))
+
+	res, err := a.grokControlOwner(grokTestSession, line, true)
+	require.NoError(t, err)
+	assert.Empty(t, res.TurnID, "no turn of Grok's own runs")
+
+	a.HandleOutput(queueChanged(t, grokTestSession, "remote-turn-1"))
+	require.True(t, a.AgentTurnActive())
+	res, err = a.grokControlOwner(grokTestSession, line, true)
+	require.NoError(t, err)
+	assert.Equal(t, "remote-turn-1", res.TurnID)
+	assert.Empty(t, res.InputIDs)
+
+	res, err = a.grokControlOwner(grokTestSession, line, false)
+	require.NoError(t, err)
+	assert.Empty(t, res.TurnID, "a control that needs no turn states none")
 }

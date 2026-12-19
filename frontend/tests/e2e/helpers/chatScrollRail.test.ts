@@ -11,9 +11,13 @@ import {
   seedOverflowingConversation,
   THUMB,
 } from './chatScrollRail'
+import { settleFrames } from './frames'
 import { sendScriptedTurn } from './scriptedTurn'
 import { chatScrollContainer, visibleOnly, waitForAgentStarted } from './ui'
 
+vi.mock('./frames', () => ({
+  settleFrames: vi.fn(),
+}))
 vi.mock('./scriptedTurn', () => ({
   sendScriptedTurn: vi.fn(async () => 0),
 }))
@@ -142,6 +146,7 @@ describe('scrollToMiddleAwayFromMarks', () => {
     // Thumb centre is 152. Mark centre at 151.5 -> dist 0.5 <= 2 -> throws with distance.
     await expect(scrollToMiddleAwayFromMarks(makePage(150))).rejects.toThrow(/0\.5px/)
     expect(wheel).toHaveBeenCalled()
+    expect(vi.mocked(settleFrames).mock.invocationCallOrder.at(-1)).toBeGreaterThan(wheel.mock.invocationCallOrder.at(-1)!)
 
     // Mark centre at 81.5 -> dist 70.5 > 2 -> succeeds.
     await expect(scrollToMiddleAwayFromMarks(makePage(80))).resolves.toBeUndefined()

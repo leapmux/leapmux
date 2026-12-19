@@ -12,16 +12,18 @@ const THINKING_VALUE = { auto: 'auto', off: 'false', on: 'true' } as const
 const THINKING_STATE = { [THINKING_VALUE.auto]: 'auto', [THINKING_VALUE.off]: 'off', [THINKING_VALUE.on]: 'on' } as const
 
 /**
- * Require Qoder 1.1.86's native request fields for the declared thinking-capable model.
- * Off disables thinking explicitly. On selects adaptive thinking. Auto keeps the model's adaptive default.
+ * Require Qoder 1.1.111's native request fields for the declared thinking-capable model.
+ * Off states the effort `none`. On selects adaptive thinking. Auto keeps the model's adaptive default.
  * The agent holds no effort, and the Qoder settings prefer none for this model, so it runs its default Medium effort.
+ * Qoder 1.1.111 writes no `enable_thinking` to an OpenAI chat-completions provider. Its request builder states
+ * disabled thinking as `reasoning_effort: none`, and adaptive thinking through the effort alone.
  */
 function expectNativeThinkingAtModelDefaultEffort(request: MockModelRequestRecord, thinking: 'auto' | 'off' | 'on'): void {
-  if (thinking === 'off') {
-    expect(request.body).toMatchObject({ enable_thinking: false, reasoning_effort: 'none' })
-    return
-  }
-  expect(request.body).toMatchObject({ reasoning_effort: 'medium' })
+  expect(request.body).toMatchObject({
+    reasoning_effort: thinking === 'off'
+      ? 'none'
+      : 'medium',
+  })
   expect(request.body).not.toHaveProperty('enable_thinking')
 }
 
@@ -45,7 +47,8 @@ qoderTest.describe('Qoder CLI extended thinking', () => {
     })
   })
 
-  // Qoder turns thinking back on for an explicit effort, so Off must hold while the user changes the effort.
+  // Off sends the effort none, which Qoder 1.1.78 needed because it turned thinking back on for any other explicit
+  // effort. Off must hold while the user changes the effort.
   qoderTest('keeps thinking Off when the effort changes, and sends the effort again when thinking returns', async ({ native }) => {
     const { page } = native
     const effortChip = page.locator('[data-testid="composer-effort-trigger"]:visible')
@@ -58,7 +61,8 @@ qoderTest.describe('Qoder CLI extended thinking', () => {
     await expectSettingsOptionChosen(page, `${THINKING}-${THINKING_VALUE.off}`)
     await expect(effortChip).toContainText('Low')
     const off = await sendNativeAnswer(native, 'Reply once with thinking off at effort Low.', 'Thinking stayed off at effort Low.')
-    expect(off.body).toMatchObject({ enable_thinking: false, reasoning_effort: 'none' })
+    expect(off.body).toMatchObject({ reasoning_effort: 'none' })
+    expect(off.body).not.toHaveProperty('enable_thinking')
 
     await chooseSettingsOption(page, `${THINKING}-${THINKING_VALUE.on}`)
     await waitForSettingsIdle(page)

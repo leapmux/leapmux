@@ -95,7 +95,7 @@ describe('rowModelCache', () => {
       kind: 'execute',
       title: 'Run checks',
       rawInput: { command: 'bun test' },
-    }), AgentProvider.KILO)
+    }), AgentProvider.GROK_BUILD)
     const result = resolveMessageForRendering(parsed({
       sessionUpdate: 'tool_call_update',
       toolCallId: 'call',
@@ -106,7 +106,7 @@ describe('rowModelCache', () => {
           content: { type: 'text', text: 'passed' },
         },
       ],
-    }), AgentProvider.KILO)
+    }), AgentProvider.GROK_BUILD)
     let requestVisible = false
     const context = {
       renderCache: createMessageRenderCacheStore().forRow('result-revision'),
@@ -118,13 +118,13 @@ describe('rowModelCache', () => {
       spanType: 'execute',
     } as unknown as RowExtractionContext
 
-    const first = extractedRow(cachedChatRow(context, AgentProvider.KILO, result, { kind: 'tool_use' }, undefined))
+    const first = extractedRow(cachedChatRow(context, AgentProvider.GROK_BUILD, result, { kind: 'tool_use' }, undefined))
     expect(first?.kind === 'tool'
       ? first.hasRequestRow
       : undefined).toBe(false)
 
     requestVisible = true
-    const second = extractedRow(cachedChatRow(context, AgentProvider.KILO, result, { kind: 'tool_use' }, undefined))
+    const second = extractedRow(cachedChatRow(context, AgentProvider.GROK_BUILD, result, { kind: 'tool_use' }, undefined))
     expect(second?.kind === 'tool'
       ? second.hasRequestRow
       : undefined).toBe(true)
@@ -136,27 +136,27 @@ describe('rowModelCache', () => {
   describe('a row that reads a settings label', () => {
     afterEach(() => clearSettingsLabelCache())
 
-    /** A saved approval of a Droid plan that switched the permission mode to `auto-medium`. */
-    function droidPlanApproval() {
-      return prepareMessage(makeControlResponseMessage(AgentProvider.DROID, { approved: true }, undefined, {
+    /** A saved approval of a Devin plan that switched the permission mode to `accept-edits`. */
+    function devinPlanApproval() {
+      return prepareMessage(makeControlResponseMessage(AgentProvider.DEVIN, { approved: true }, undefined, {
         prompt: create(ControlPromptSchema, {
           kind: { case: 'plan', value: {} },
         }),
         decision: create(ControlDecisionSchema, {
           kind: {
             case: 'plan',
-            value: { approve: true, permissionMode: 'auto-medium' },
+            value: { approve: true, permissionMode: 'accept-edits' },
           },
         }),
       }))
     }
 
-    function droidModeLabels(): void {
-      updateSettingsLabelCache(AgentProvider.DROID, [
+    function devinModeLabels(): void {
+      updateSettingsLabelCache(AgentProvider.DEVIN, [
         create(AvailableOptionGroupSchema, {
           id: 'permissionMode',
           options: [
-            { id: 'auto-medium', name: 'Auto (Medium)' },
+            { id: 'accept-edits', name: 'Accept Edits' },
           ],
         }),
       ])
@@ -170,29 +170,29 @@ describe('rowModelCache', () => {
     }
 
     function cachedApproval() {
-      const prepared = droidPlanApproval()
+      const prepared = devinPlanApproval()
       const context = {
         renderCache: createMessageRenderCacheStore().forRow('approval-revision'),
       }
-      return () => cachedChatRow(context, AgentProvider.DROID, prepared.resolved, prepared.category, undefined)
+      return () => cachedChatRow(context, AgentProvider.DEVIN, prepared.resolved, prepared.category, undefined)
     }
 
     it('extracts the row again when the label that it read arrives', () => {
       const read = cachedApproval()
-      expect(answerText(read())).toBe('Approve (auto-medium)')
-      droidModeLabels()
-      expect(answerText(read())).toBe('Approve (Auto (Medium))')
+      expect(answerText(read())).toBe('Approve (accept-edits)')
+      devinModeLabels()
+      expect(answerText(read())).toBe('Approve (Accept Edits)')
     })
 
     it('keeps the row object while the labels that it read are unchanged', () => {
       const read = cachedApproval()
       const first = read()
       expect(read()).toBe(first)
-      updateSettingsLabelCache(AgentProvider.DROID, [
+      updateSettingsLabelCache(AgentProvider.DEVIN, [
         create(AvailableOptionGroupSchema, {
           id: 'model',
           options: [
-            { id: 'droid-model', name: 'Droid Model' },
+            { id: 'devin-model', name: 'Devin Model' },
           ],
         }),
       ])
@@ -205,9 +205,9 @@ describe('rowModelCache', () => {
       createRoot((dispose) => {
         const read = cachedApproval()
         const text = createMemo(() => answerText(read()))
-        expect(text()).toBe('Approve (auto-medium)')
-        droidModeLabels()
-        expect(text()).toBe('Approve (Auto (Medium))')
+        expect(text()).toBe('Approve (accept-edits)')
+        devinModeLabels()
+        expect(text()).toBe('Approve (Accept Edits)')
         dispose()
       })
     })

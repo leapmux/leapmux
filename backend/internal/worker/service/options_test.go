@@ -94,15 +94,15 @@ func TestResolveNewAgentDefaultsAppliesOnlyToFreshSessions(t *testing.T) {
 	assert.Empty(t, explicit.DefaultedIDs)
 }
 
-// A resumed session must never fall back to a mode that IS the provider's bypass. Goose
+// A resumed session must never fall back to a mode that IS the provider's bypass. Devin
 // declares auto as its bypass preset, so the resumed fallback has to be smart_approve.
-func TestResolveLaunchOptionsResumedGooseDoesNotFallBackToBypass(t *testing.T) {
+func TestResolveLaunchOptionsResumedDevinDoesNotFallBackToBypass(t *testing.T) {
 	t.Parallel()
 
-	goose := leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE
-	resumed := resolveLaunchOptions(testRegistry, OptionMap{}, goose, true)
-	assert.Equal(t, contracts.GooseModeSmartApprove, resumed.Options[agent.OptionIDPermissionMode])
-	assert.NotEqual(t, contracts.GooseModeAuto, resumed.Options[agent.OptionIDPermissionMode])
+	devin := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
+	resumed := resolveLaunchOptions(testRegistry, OptionMap{}, devin, true)
+	assert.Equal(t, contracts.DevinDefaultMode, resumed.Options[agent.OptionIDPermissionMode])
+	assert.NotEqual(t, contracts.DevinModeBypass, resumed.Options[agent.OptionIDPermissionMode])
 	assert.Empty(t, resumed.DefaultedIDs, "a resumed session receives no safe default")
 }
 

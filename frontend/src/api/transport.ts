@@ -306,8 +306,8 @@ export const transport = createConnectTransport({
  * `keepalive` requests share a 64 KiB budget across ALL in-flight ones, and a
  * request over it fails outright — so a caller must fall back rather than
  * discover this during unload, where the current page cannot retry. The layout
- * sync engine persists unacknowledged commands in browser storage for the next
- * load.
+ * runtime saves oversized batches in account-scoped session storage for
+ * a reload in the same browser tab.
  */
 export const MAX_KEEPALIVE_BODY_BYTES = 60 * 1024
 

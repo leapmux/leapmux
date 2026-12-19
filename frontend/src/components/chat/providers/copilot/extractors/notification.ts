@@ -357,6 +357,13 @@ export function describeCopilotNotification(parsed: unknown): string | null {
         ? `Auto could not switch the model: ${message}`
         : 'Auto could not switch the model'
     }
+    // The host withdrew the model that the reader chose, so the next turn runs its default.
+    case COPILOT_EVENT.SessionModelDeselected: {
+      const model = pickString(data, 'previousModel')
+      return model
+        ? `${model} is no longer available. Copilot uses its default model now.`
+        : 'The chosen model is no longer available. Copilot uses its default model now.'
+    }
     // A prompt the reader scheduled with /every or /after. It runs later and owns no
     // other surface, so the transcript is where it is recorded.
     case COPILOT_EVENT.SessionScheduleCreated:

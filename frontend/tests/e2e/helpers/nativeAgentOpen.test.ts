@@ -41,6 +41,9 @@ vi.mock('./ui', async importOriginal => ({
     expect(count).toBe(1 + buttons.stage)
   },
   openWorkspace: async (_page: unknown, workspaceId: string) => { opened.events.push(`workspace ${workspaceId}`) },
+  tabById: (_page: unknown, tabId: string) => ({
+    click: async () => { opened.events.push(`click tab ${tabId}`) },
+  }),
 }))
 vi.mock('./nativeScenario', async importOriginal => ({
   ...await importOriginal<typeof import('./nativeScenario')>(),
@@ -90,7 +93,7 @@ vi.mock('./retryUntilPass', () => ({
 beforeEach(() => {
   buttons.stage = 0
   buttons.ids = ['original', 'from-menu', 'from-button']
-  buttons.providers = [AgentProvider.CURSOR, AgentProvider.CURSOR, AgentProvider.CURSOR]
+  buttons.providers = [AgentProvider.DEVIN, AgentProvider.DEVIN, AgentProvider.DEVIN]
   buttons.counts = []
   buttons.button = undefined
   buttons.visible = true
@@ -106,13 +109,13 @@ beforeEach(() => {
 })
 
 /** A provider with no rule for its working directory. */
-const cursor: ProviderAgent = { provider: AgentProvider.CURSOR, prefix: 'cursor-e2e' }
+const devin: ProviderAgent = { provider: AgentProvider.DEVIN, prefix: 'devin-e2e' }
 
-/** The scenario context of a Cursor agent that opens by the rule of `providerAgent`. */
-function contextOf(providerAgent: ProviderAgent = cursor): ManagedNativeScenarioContext {
+/** The scenario context of a Devin agent that opens by the rule of `providerAgent`. */
+function contextOf(providerAgent: ProviderAgent = devin): ManagedNativeScenarioContext {
   return {
     page: {} as Page,
-    provider: AgentProvider.CURSOR,
+    provider: AgentProvider.DEVIN,
     providerAgent,
     workspaceId: 'workspace-1',
     leapmuxServer: { hubUrl: 'http://hub', adminToken: 'token', workerId: 'worker-1' },
@@ -128,7 +131,7 @@ function repositoryAgent() {
     return unitWorkingDir(`/run/${prefix}repository/repo`)
   })
   return {
-    agent: { provider: AgentProvider.CURSOR, prefix: 'cursor-e2e', workingDir } satisfies ProviderAgent,
+    agent: { provider: AgentProvider.DEVIN, prefix: 'devin-e2e', workingDir } satisfies ProviderAgent,
     workingDir,
   }
 }
@@ -136,11 +139,12 @@ function repositoryAgent() {
 describe('openNativeAgent', () => {
   it('opens the agent in a fresh directory, shows the workspace, and returns the agent and the directory', async () => {
     expect(await openNativeAgent(context, { directoryPrefix: 'native-code-execution-' })).toEqual({ agentId: 'agent-1', workingDir: '/run/native-code-execution-directory' })
-    expect(opened.open).toHaveBeenCalledWith(expect.objectContaining({ hubUrl: 'http://hub', adminToken: 'token', workerId: 'worker-1' }), 'workspace-1', '/run/native-code-execution-directory', agentOpenOptions(AgentProvider.CURSOR))
+    expect(opened.open).toHaveBeenCalledWith(expect.objectContaining({ hubUrl: 'http://hub', adminToken: 'token', workerId: 'worker-1' }), 'workspace-1', '/run/native-code-execution-directory', agentOpenOptions(AgentProvider.DEVIN))
     expect(opened.events).toEqual([
       'directory native-code-execution-',
       'open /run/native-code-execution-directory',
       'workspace workspace-1',
+      'click tab agent-1',
       'selected tab',
     ])
   })
@@ -153,6 +157,7 @@ describe('openNativeAgent', () => {
       'repository native-code-execution-',
       'open /run/native-code-execution-repository/repo',
       'workspace workspace-1',
+      'click tab agent-1',
       'selected tab',
     ])
   })
@@ -165,7 +170,7 @@ describe('openNativeAgent', () => {
 
   it('refuses the agent of another provider before it creates a directory or opens an agent', async () => {
     const { agent, workingDir } = repositoryAgent()
-    await expect(openNativeAgent(contextOf({ ...agent, provider: AgentProvider.CLINE }))).rejects.toThrow(`A native agent of provider ${AgentProvider.CURSOR} opens by its own rule, not by the rule of provider ${AgentProvider.CLINE}.`)
+    await expect(openNativeAgent(contextOf({ ...agent, provider: AgentProvider.GROK_BUILD }))).rejects.toThrow(`A native agent of provider ${AgentProvider.DEVIN} opens by its own rule, not by the rule of provider ${AgentProvider.GROK_BUILD}.`)
     expect(workingDir).not.toHaveBeenCalled()
     expect(opened.events).toEqual([])
     expect(opened.open).not.toHaveBeenCalled()
@@ -193,7 +198,12 @@ describe('openNativeAgent', () => {
       workingDir: unitWorkingDir('/run/existing'),
     })).toEqual({ agentId: 'agent-1', workingDir: '/run/existing' })
     expect(workingDir).not.toHaveBeenCalled()
-    expect(opened.events).toEqual(['open /run/existing', 'workspace workspace-1', 'selected tab'])
+    expect(opened.events).toEqual([
+      'open /run/existing',
+      'workspace workspace-1',
+      'click tab agent-1',
+      'selected tab',
+    ])
   })
 
   it('refuses an existing directory and a prefix together, before it opens an agent', async () => {
@@ -213,7 +223,7 @@ describe('openNativeAgent', () => {
 
 describe('requireOwnProviderAgent', () => {
   it('accepts the agent of the provider of the context', () => {
-    expect(requireOwnProviderAgent(context)).toBe(cursor)
+    expect(requireOwnProviderAgent(context)).toBe(devin)
   })
 
   it('refuses the agent of another provider', () => {
@@ -222,7 +232,7 @@ describe('requireOwnProviderAgent', () => {
 
   it('refuses a context that states no agent, as a context built by hand can', () => {
     const handBuilt = { ...context, providerAgent: undefined } as unknown as ManagedNativeScenarioContext
-    expect(() => requireOwnProviderAgent(handBuilt)).toThrow(`A native agent of provider ${AgentProvider.CURSOR} opens by its own rule, and the scenario context states no rule.`)
+    expect(() => requireOwnProviderAgent(handBuilt)).toThrow(`A native agent of provider ${AgentProvider.DEVIN} opens by its own rule, and the scenario context states no rule.`)
   })
 })
 
@@ -241,7 +251,7 @@ describe('newNativeWorkingDir', () => {
 
   it('refuses the agent of another provider before it creates a directory', () => {
     const { agent, workingDir } = repositoryAgent()
-    expect(() => newNativeWorkingDir(contextOf({ ...agent, provider: AgentProvider.KIRO }), 'native-')).toThrow(`not by the rule of provider ${AgentProvider.KIRO}`)
+    expect(() => newNativeWorkingDir(contextOf({ ...agent, provider: AgentProvider.PI }), 'native-')).toThrow(`not by the rule of provider ${AgentProvider.PI}`)
     expect(workingDir).not.toHaveBeenCalled()
     expect(opened.events).toEqual([])
   })
@@ -287,14 +297,14 @@ describe('exerciseProviderAgentButtons', () => {
   })
 
   it('rejects a selected agent from another provider', async () => {
-    buttons.providers[1] = AgentProvider.CLINE
+    buttons.providers[1] = AgentProvider.GROK_BUILD
     await expect(exerciseProviderAgentButtons(buttonContext())).rejects.toThrow('the selected Worker agent uses the requested provider')
     expect(buttons.stage).toBe(1)
   })
 
   it('refuses the wrong provider rule before opening the menu', async () => {
     const native = buttonContext()
-    native.providerAgent = { provider: AgentProvider.CLINE, prefix: 'wrong-provider' }
+    native.providerAgent = { provider: AgentProvider.GROK_BUILD, prefix: 'wrong-provider' }
     await expect(exerciseProviderAgentButtons(native)).rejects.toThrow('not by the rule of provider')
     expect(buttons.stage).toBe(0)
     expect(buttons.counts).toEqual([])

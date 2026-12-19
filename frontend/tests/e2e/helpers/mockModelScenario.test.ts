@@ -1,7 +1,6 @@
 import type { MockModelScenarioInput } from './mockModelScenario'
 import type { MockModelScenarioStatus, MockModelStep } from './mockModelScript'
 import type { MockModelServer } from './mockModelServer'
-import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MOCK_MODEL_IDS } from './mockAgentEnvironment'
@@ -251,42 +250,6 @@ describe('HOUSEKEEPING_RULES', () => {
       expect(await scenario.status()).toMatchObject({
         nextStep: 1,
         ruleMatches: { 'title-grok': 1 },
-      })
-    })
-  })
-
-  // Kiro classifies the intent of a prompt before a turn in a spec mode, with the
-  // prompt and its marker in the request.
-  it('answers Kiro\'s intent classification without consuming a step', async () => {
-    const server = await startServer()
-    await withScenario(server, [
-      { text: 'Primary answer' },
-    ], async (scenario) => {
-      const kiroTurn = (agentMode: string) => fetch(`${server.url}/`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-amz-json-1.0', 'x-amz-target': 'KiroRuntimeService.GenerateAssistantResponse' },
-        body: JSON.stringify({
-          conversationState: {
-            conversationId: 's',
-            history: [],
-            currentMessage: {
-              userInputMessage: {
-                content: scenario.prompt('Build a to-do app.'),
-              },
-            },
-          },
-          agentMode,
-        }),
-      })
-      const classification = await kiroTurn('intent-classification')
-      expect(classification.status).toBe(200)
-      expect(Buffer.from(await classification.arrayBuffer()).toString('utf8')).toContain('specGeneration')
-      const turn = await kiroTurn('spec')
-      expect(turn.status).toBe(200)
-      expect(Buffer.from(await turn.arrayBuffer()).toString('utf8')).toContain('Primary answer')
-      expect(await scenario.status()).toMatchObject({
-        nextStep: 1,
-        ruleMatches: { 'intent-kiro': 1 },
       })
     })
   })

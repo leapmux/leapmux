@@ -81,6 +81,18 @@ func agentStatesLive(rec *privateEventRecorder, agentID string) []*leapmuxv1.Age
 	return out
 }
 
+// agentStatesSince returns the states of agentID among the events that the recorder received
+// after the first mark ones.
+func agentStatesSince(rec *privateEventRecorder, agentID string, mark int) []*leapmuxv1.AgentStateLevel {
+	var out []*leapmuxv1.AgentStateLevel
+	for _, evt := range rec.snapshot()[mark:] {
+		if st := evt.GetStateUpdate().GetAgentState(); st != nil && st.GetAgentId() == agentID {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
 func listAgentByID(t *testing.T, d testRPCDispatcher, agentID string) *leapmuxv1.AgentInfo {
 	t.Helper()
 	w := newTestWriter()
@@ -468,6 +480,13 @@ func TestStartupPrompt_CloseTabAndShutdownUnblockWaitingPrompt(t *testing.T) {
 		var openStarts atomic.Int32
 		openConfirmErr := make(chan error, 1)
 		coldConfirmErr := make(chan error, 1)
+		// The launch of the open agent waits for openProceed, so the test can hold the
+		// publish of its prompt broadcast before the confirmer sets the prompt.
+		openEntered := make(chan struct{})
+		openProceedCh := make(chan struct{})
+		openProceed := sync.OnceFunc(func() { close(openProceedCh) })
+		defer openProceed()
+		var openEnteredOnce sync.Once
 
 		coldAgentID := "cold-prompt-agent"
 		require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
@@ -483,10 +502,16 @@ func TestStartupPrompt_CloseTabAndShutdownUnblockWaitingPrompt(t *testing.T) {
 				return nil, err
 			}
 			openStarts.Add(1)
+			openEnteredOnce.Do(func() { close(openEntered) })
+			<-openProceedCh
 			_, err := opts.ConfirmStartupPrompt(ctx, testStartupPrompt())
 			openConfirmErr <- err
 			return nil, err
 		}
+
+		// The recorder subscribes before the open, so every broadcast of the open agent reaches
+		// it as a live event, and the test sees when its prompt broadcast landed.
+		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 
 		// 1. OpenAgent parked in ConfirmStartupPrompt.
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
@@ -497,7 +522,29 @@ func TestStartupPrompt_CloseTabAndShutdownUnblockWaitingPrompt(t *testing.T) {
 		var openResp leapmuxv1.OpenAgentResponse
 		require.NoError(t, proto.Unmarshal(openW.responses[0].GetPayload(), &openResp))
 		openAgentID := openResp.GetAgent().GetId()
-		_ = waitForPendingPrompt(t, svc, openAgentID)
+		// The confirmer sets the prompt in the registry, which waitForPendingPrompt reads, and
+		// only then publishes the prompt broadcast, so under load that broadcast lands after
+		// waitForPendingPrompt returns. The held publish lock makes it land there in every run.
+		// The lock covers one of the stripes that every publish shares, so the test releases it
+		// before any other agent publishes.
+		<-openEntered
+		releasePromptPublish := sync.OnceFunc(svc.PrivateEvents.LockEntityPublish(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, openAgentID))
+		defer releasePromptPublish()
+		openProceed()
+		openPrompt := waitForPendingPrompt(t, svc, openAgentID)
+		releasePromptPublish()
+		// The prompt broadcast is the open agent's own STARTING. The check at the end counts
+		// only the states after promptMark, which the test takes once that broadcast reached the
+		// recorder, so a STARTING there comes from the waiter or the shutdown.
+		require.Eventually(t, func() bool {
+			for _, st := range agentStatesLive(rec, openAgentID) {
+				if st.GetStartupPrompt().GetPromptId() == openPrompt.GetPromptId() {
+					return true
+				}
+			}
+			return false
+		}, 10*time.Second, 10*time.Millisecond, "the prompt broadcast of the open agent reaches the recorder")
+		promptMark := len(rec.snapshot())
 
 		// 2. Another ensureAgentRunning caller waiting in awaitInFlight behind openAgentID.
 		waiterErrCh := make(chan error, 1)
@@ -514,7 +561,6 @@ func TestStartupPrompt_CloseTabAndShutdownUnblockWaitingPrompt(t *testing.T) {
 		// Give the waiter goroutine a moment to enter awaitInFlight, then shut down.
 		// Even if it enters slightly before or after Shutdown sets shuttingDown,
 		// it must return errWorkerShuttingDown and never start a second process.
-		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 		shutdownDone := make(chan struct{})
 		go func() {
 			defer close(shutdownDone)
@@ -539,9 +585,9 @@ func TestStartupPrompt_CloseTabAndShutdownUnblockWaitingPrompt(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, row.StartupError, "shutdown must not persist STARTUP_FAILED for %s", id)
 		}
-		for _, st := range agentStatesLive(rec, openAgentID) {
+		for _, st := range agentStatesSince(rec, openAgentID, promptMark) {
 			assert.NotEqual(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, st.GetStatus(),
-				"woken awaitInFlight waiter must not broadcast a spurious STARTING during shutdown")
+				"neither the woken awaitInFlight waiter nor the shutdown may broadcast another STARTING")
 		}
 	})
 }

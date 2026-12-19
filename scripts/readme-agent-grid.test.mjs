@@ -48,8 +48,4 @@ describe('the agent grid of the README', () => {
     for (const { icon } of readmeAgents())
       expect(() => readFileSync(resolve(ROOT, icon)), icon).not.toThrow()
   })
-
-  it('starts with the three agents that hold the first places by decision', () => {
-    expect(providers.slice(0, 3).map(provider => provider.id)).toEqual(['claude-code', 'codex', 'antigravity-cli'])
-  })
 })

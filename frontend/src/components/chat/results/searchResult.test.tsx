@@ -39,7 +39,7 @@ describe('search result display', () => {
     expect(container.textContent).toContain('The only match details')
   })
 
-  // A grep that counted MATCHES and no files states the count on its own. Cursor
+  // A grep that counted MATCHES and no files states the count on its own. An agent
   // reports `totalMatches` with no file total, so this row read "No matches found"
   // for a search that found nine.
   it('states a grep match count that came with no file count', () => {

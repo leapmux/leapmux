@@ -422,7 +422,7 @@ func (a *Agent) openClaudeTaskChild(ev *claudeTaskEnvelope, known claudeKnownTas
 			// running transcript rather than prepended as the opening instruction.
 		default:
 			if !ev.PromptIsNotice {
-				if err := a.sink.PersistChildPrompt(childID, ev.Prompt); err != nil {
+				if err := a.sink.PersistChildPrompt(childID, ev.Prompt); agent.OutputFailed(err) {
 					// task_started supplies this path's spawn prompt.
 					// PersistChildPrompt records it as the child's opening instruction when that instruction is still absent.
 					// A failure can lose the opening message but must not discard the transcript.

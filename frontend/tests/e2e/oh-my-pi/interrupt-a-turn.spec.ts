@@ -26,7 +26,7 @@ ohMyPiTest.describe('Oh My Pi interrupt', () => {
     await exerciseInterruptedPartialAnswer(native)
   })
 
-  // Oh My Pi's ask tool sends a series of native dialogs, which the Worker joins into one question request.
+  // Oh My Pi's ask tool asks its whole form in one native dialog, which the Worker reads as one question request.
   ohMyPiTest('withdraws a waiting question and takes the next prompt', async ({ native }) => {
     await exerciseControlInterrupt(native, { control: 'question' })
   })

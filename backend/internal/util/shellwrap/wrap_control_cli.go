@@ -30,12 +30,16 @@ import "github.com/leapmux/leapmux/internal/util/shellquote"
 
 // posixReprependControlCLI returns the step for bash, zsh, sh, ash, dash and
 // ksh. posixLaunchEnvironment runs it inside the block that protects the
-// builtins from profile functions, and prefix is the prefix of that block
-// (see posixBuiltinPrefix).
-func posixReprependControlCLI(prefix, cliVar string) string {
+// builtins from profile functions, and it calls each builtin with the prefix of
+// that block (see posixBuiltinPrefix). The assignment to PATH clears the command
+// hash table of the shell, so the step keeps the entries of the profile (see
+// posixCommandHash).
+func posixReprependControlCLI(shell, cliVar string) string {
 	if cliVar == "" {
 		return ""
 	}
+	prefix := posixBuiltinPrefix(shell)
+	hash := posixCommandHash(shell)
 	return `case "${PATH+set}:${` + cliVar + `-}" in
 set:/*)
 	__lm_cli_dir="${` + cliVar + `%/*}"
@@ -44,7 +48,7 @@ set:/*)
 	*:*) ;;
 	*)
 		if { (PATH="$PATH"); } 2>/dev/null; then
-			__lm_cli_path=":$PATH:"
+			` + hash.save + `__lm_cli_path=":$PATH:"
 			while ` + prefix + `:; do
 				case "$__lm_cli_path" in
 				*:"$__lm_cli_dir":*) __lm_cli_path="${__lm_cli_path%%:"$__lm_cli_dir":*}:${__lm_cli_path#*:"$__lm_cli_dir":}";;
@@ -55,7 +59,7 @@ set:/*)
 			:) PATH="$__lm_cli_dir";;
 			*) __lm_cli_path="${__lm_cli_path#:}"; PATH="$__lm_cli_dir:${__lm_cli_path%:}";;
 			esac
-		fi;;
+			` + hash.restore + `fi;;
 	esac
 	` + prefix + `unset __lm_cli_dir __lm_cli_path;;
 esac

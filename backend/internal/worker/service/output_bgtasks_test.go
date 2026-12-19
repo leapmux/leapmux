@@ -105,6 +105,40 @@ func setupBgTaskTestWithService(t *testing.T) (*Service, agent.ProviderServices,
 	return svc, sink, "agent-1", listRows
 }
 
+// A row whose end arrives only with the next user prompt keeps that mark in
+// storage, also through an update that leaves it unset, and the input queue
+// holds no input behind it. An ordinary working row beside it still holds.
+func TestBackgroundTaskEndReportedOnlyWithNextPromptReachesStorageAndTheQueue(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, sink, ownerID, listRows := setupBgTaskTestWithService(t)
+	require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{
+		RowKey: "teammate", Kind: bgtask.KindShell, Title: "Teammate", Status: bgtask.StatusRunning,
+		EndReportedOnlyWithNextPrompt: true,
+	}))
+	require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{
+		RowKey: "teammate", Kind: bgtask.KindShell, Title: "Teammate, renamed", Status: bgtask.StatusRunning,
+	}))
+	rows := listRows()
+	require.Len(t, rows, 1)
+	assert.Equal(t, int64(1), rows[0].EndReportedOnlyWithNextPrompt)
+	items, err := svc.Output.LoadBackgroundTasks(ctx, ownerID)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.True(t, items[0].EndReportedOnlyWithNextPrompt)
+
+	snapshot, err := svc.InputQueue.Snapshot(ctx, ownerID)
+	require.NoError(t, err)
+	assert.False(t, snapshot.ActiveBackgroundWork, "the next prompt brings the end of the row, so the row must not hold it")
+
+	require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{
+		RowKey: "shell", Kind: bgtask.KindShell, Title: "Ordinary shell", Status: bgtask.StatusRunning,
+	}))
+	snapshot, err = svc.InputQueue.Snapshot(ctx, ownerID)
+	require.NoError(t, err)
+	assert.True(t, snapshot.ActiveBackgroundWork)
+}
+
 // displayedRowKeys returns the row keys of the capped display list -- what the
 // sidebar shows and what a client receives -- in cache order.
 func displayedRowKeys(t *testing.T, svc *Service, ownerID string) []string {
@@ -859,7 +893,7 @@ func TestBgTask_RenameOnColdCacheRekeysDBRow(t *testing.T) {
 
 // TestBgTask_RenameSanitizesOldKey verifies the rename sanitizes oldKey the same
 // way UpsertBackgroundTask sanitizes the row key it opens. A spawn row opened
-// under a control-char-carrying toolCallId (Cursor toolCallIds embed newlines)
+// under a control-char-carrying toolCallId (one that embeds a newline)
 // is stored SANITIZED; the raw toolCallId a provider passes as RenameFrom must
 // be sanitized too, or the WHERE row_key = oldKey clause never matches and the
 // rename silently no-ops, leaking the spawn row Running.
@@ -1081,8 +1115,8 @@ func TestBgTask_CleanupDropsCache(t *testing.T) {
 // layer stores a provider's row key exactly as the provider wrote it, and that
 // every later primitive addresses the row by that same string.
 //
-// The key that carries an embedded newline is Cursor's observed toolCallId
-// shape. The layer used to STRIP it, which is what made the rule
+// The key that carries an embedded newline is a toolCallId shape that a
+// provider was observed to send. The layer used to STRIP it, which is what made the rule
 // non-injective: see TestUpsertBackgroundTaskRefusesToMergeTwoKeys below.
 // Readability is answered at the reader instead (rowTitle in
 // BackgroundTaskList.tsx), so the identity can stay verbatim.

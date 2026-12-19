@@ -241,8 +241,6 @@ func TestACP_FinalStatusMap(t *testing.T) {
 // That mismatch disabled subagent detection for these providers while every direct structure test passed:
 //   - OpenCode.
 //   - Kilo.
-//   - Reasonix.
-//   - Cursor.
 //
 // Each provider's decode test also runs its detector on a payload decoded through this same path.
 func TestACPEnvelopesDecodeTheWireFieldNames(t *testing.T) {
@@ -326,7 +324,7 @@ func TestACP_ApplySubagentObservation_CloseOnlyModeSkipsUpsert(t *testing.T) {
 }
 
 // TestACP_ApplySubagentObservation_UpsertModeWithCloseDoesBoth verifies that ModeUpsert with CloseRow upserts the row before closing it.
-// This default mode permits descriptive fields on a final observation, such as a Cursor background task's activity line.
+// This default mode permits descriptive fields on a final observation, such as a background task's activity line.
 func TestACP_ApplySubagentObservation_UpsertModeWithCloseDoesBoth(t *testing.T) {
 	sink := &agenttest.Sink{}
 	b := &Base{sink: agent.NewProviderServices(sink)}
@@ -483,10 +481,6 @@ func TestACP_ObservationIsSpawn(t *testing.T) {
 		RowKey: "call-1", Spawns: true,
 	}))
 }
-
-// TestACP_OnlyTheSpawnDetectorsClaimASpawn exercises the shell case through the actual Cursor hook.
-// The background-shell branch never identifies a spawn.
-// A row's kind no longer determines this result, so a directly constructed observation cannot represent that case.
 
 // A spawn owns no span and reserves no color, but the base still records its span type for the closing update.
 // An ordinary tool call keeps its span.

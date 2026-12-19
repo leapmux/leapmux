@@ -166,8 +166,8 @@ function fakeContext(): ManagedNativeScenarioContext {
   return {
     page,
     modelScript,
-    provider: AgentProvider.KILO,
-    providerAgent: { provider: AgentProvider.KILO, prefix: 'native-e2e' },
+    provider: AgentProvider.GROK_BUILD,
+    providerAgent: { provider: AgentProvider.GROK_BUILD, prefix: 'native-e2e' },
     workspaceId: 'unsupported-route',
     leapmuxServer: { hubUrl: 'http://unused.invalid', adminToken: 'unused', workerId: 'unused' },
   }
@@ -189,8 +189,8 @@ function runningChild(): RunningNativeChild {
 
 function context(): ManagedNativeScenarioContext {
   return {
-    provider: AgentProvider.CURSOR,
-    providerAgent: { provider: AgentProvider.CURSOR, prefix: 'native-e2e' },
+    provider: AgentProvider.DEVIN,
+    providerAgent: { provider: AgentProvider.DEVIN, prefix: 'native-e2e' },
     workspaceId: 'cleanup-boundary',
     leapmuxServer: { hubUrl: 'http://unused.invalid', adminToken: 'unused', workerId: 'unused' },
     get page(): Page {

@@ -279,7 +279,7 @@ func AnswerBaseControlRequest(input agent.ControlAnswerInput, rejectReason Rejec
 //
 //   - An option of the prompt is selected as it is: the protocol reads
 //     nothing else. A provider that offers an option of its own rewrites the
-//     selection in its resolution, as Kiro does for a consent scope.
+//     selection in its resolution.
 //   - CancelOptionID answers with the `cancelled` outcome.
 //   - A refusal's feedback rides in the provider's own field through
 //     rejectReason, or else follows the answer as a message.

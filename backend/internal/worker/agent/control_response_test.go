@@ -56,7 +56,7 @@ func TestDecodeControlBehavior(t *testing.T) {
 	assert.Equal(t, "not this way", message)
 
 	// The contracts.ControlAnswerMessageRejectedByUser placeholder is collapsed to "" -- a bare rejection carries
-	// no reason, so both the Codex feedback path and the Cursor transform treat it as empty.
+	// no reason, so the Codex feedback path and every plan transform treat it as empty.
 	_, _, message, ok = DecodeControlBehavior([]byte(
 		`{"response":{"request_id":"req-2","response":{"behavior":"deny","message":"Rejected by user."}}}`))
 	assert.True(t, ok)

@@ -382,7 +382,7 @@ function acpToolResult(id: string, seq: bigint, spanId: string): AgentChatMessag
     })),
     contentCompression: ContentCompression.NONE,
     seq,
-    agentProvider: AgentProvider.KILO,
+    agentProvider: AgentProvider.GROK_BUILD,
     spanId,
     spanType: 'edit',
   })

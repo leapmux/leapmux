@@ -272,12 +272,21 @@ describe('FileViewer diff mode', () => {
     // The split layout has no saved position, so the viewer scrolls to its first change.
     expect(scrolledTo).toHaveLength(1)
 
+    // Another position in the split layout, so that the viewer can restore 480 only from its own record.
+    scrollTop = 120
     setMode('unified-diff')
     await waitFor(() => {
       expect(diffTypeOf(scroller)).toBe('single')
     })
     await new Promise(resolve => requestAnimationFrame(resolve))
     expect(scroller.scrollTop).toBe(480)
+
+    setMode('split-diff')
+    await waitFor(() => {
+      expect(diffTypeOf(scroller)).toBe('split')
+    })
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    expect(scroller.scrollTop).toBe(120)
   })
 
   // The tile passes each prop of the viewer through a getter over the whole tab

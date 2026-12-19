@@ -49,13 +49,15 @@ func (a *Agent) acceptNativeEvent(ctx context.Context, raw json.RawMessage) erro
 	if event.Durable != nil && event.Durable.Seq <= run.lastSeq {
 		return nil
 	}
-	if err := a.dispatchRunEventLocked(ctx, run, event); err != nil {
+	// The output queue finishes a held write later, so the event is done.
+	err = a.dispatchRunEventLocked(ctx, run, event)
+	if agent.OutputFailed(err) {
 		return err
 	}
 	if event.Durable != nil {
 		run.lastSeq = event.Durable.Seq
 	}
-	return nil
+	return err
 }
 
 func (a *Agent) controlOwner(run *openCodeRun) openCodeControlOwner {
@@ -113,22 +115,37 @@ func (a *Agent) dispatchRunEventLocked(ctx context.Context, run *openCodeRun, ev
 	if event.Type == contracts.OpenCodeNativeEventStepFirstToken || event.Type == contracts.OpenCodeNativeEventStepEnded || event.Type == contracts.OpenCodeNativeEventExecutionSucceeded {
 		run.retryResolution.Resolve(run.sink)
 	}
-	if accepted, err := run.text.observe(event); accepted {
+	// An observer that passes the event on can still hold a write, as the text
+	// flush at a content boundary does. The event goes on to the next step, and
+	// the result reports the first held write.
+	var retained openCodeRetainedOutput
+	for _, observe := range []func(openCodeEvent) (bool, error){run.text.observe, run.tools.observe, run.observeInbox} {
+		accepted, err := observe(event)
+		if err := retained.failure(err); err != nil {
+			return err
+		}
+		if accepted {
+			return retained.first
+		}
+	}
+	if err := retained.failure(a.applyRunEventLocked(ctx, run, event)); err != nil {
 		return err
 	}
-	if accepted, err := run.tools.observe(event); accepted {
-		return err
-	}
-	if accepted, err := run.observeInbox(event); accepted {
-		return err
-	}
+	return retained.first
+}
+
+// applyRunEventLocked applies an event that no output observer took.
+func (a *Agent) applyRunEventLocked(ctx context.Context, run *openCodeRun, event openCodeEvent) error {
 	switch event.Type {
+	case openCodeGoalChangedEvent:
+		return a.observeGoalLocked(run, event)
 	case contracts.OpenCodeNativeEventRetryScheduled:
-		if err := run.persistNativeRecord(agent.MessageContent{Original: event.Raw, AgentSessionID: run.id, IdempotencyKey: "event:" + event.ID}); err != nil {
+		var retained openCodeRetainedOutput
+		if err := retained.failure(run.persistNativeRecord(agent.MessageContent{Original: event.Raw, AgentSessionID: run.id, IdempotencyKey: "event:" + event.ID})); err != nil {
 			return err
 		}
 		run.retryResolution.NoteRetry()
-		return nil
+		return retained.first
 	case contracts.OpenCodeNativeEventStepStarted:
 		var data struct {
 			MessageID string            `json:"assistantMessageID"`
@@ -261,24 +278,33 @@ func (a *Agent) finishRunExecutionEventLocked(ctx context.Context, run *openCode
 	return a.finishRunExecutionLocked(run, id, event.Raw, completion)
 }
 
+// finishRunExecutionLocked ends one execution of the run. The output queue can hold a
+// row of the execution after its write failed, and it writes that row and every later
+// one in order when the store recovers. So a held row does not stop the end of the
+// execution: the turn end follows it in the queue, and the turn state ends now. Only a
+// failed write stops it. The result reports the first held row.
 func (a *Agent) finishRunExecutionLocked(run *openCodeRun, id string, raw []byte, completion agent.MessageCompletion) error {
+	var retained openCodeRetainedOutput
 	if run.ended[id] {
-		if err := run.sink.OutputQueue().Flush(); err != nil {
+		if err := retained.failure(run.sink.OutputQueue().Flush()); err != nil {
 			return err
 		}
-		return run.closeNativeBackgroundTask(completion)
+		if err := retained.failure(run.closeNativeBackgroundTask(completion)); err != nil {
+			return err
+		}
+		return retained.first
 	}
-	if err := run.text.finish(completion); err != nil {
+	if err := retained.failure(run.text.finish(completion)); err != nil {
 		return err
 	}
 	if completion == agent.MessageCompletionInterrupted {
-		if err := run.tools.finish(completion); err != nil {
+		if err := retained.failure(run.tools.finish(completion)); err != nil {
 			return err
 		}
 	}
 	count := run.tools.count - run.lastToolCount
 	content := agent.WithToolUseCount(agent.MessageContent{Original: raw, AgentSessionID: run.id, IdempotencyKey: "completion:" + id, Completion: completion}, count)
-	if err := run.sink.PersistTurnEnd(content, agent.SpanInfo{}); err != nil {
+	if err := retained.failure(run.sink.PersistTurnEnd(content, agent.SpanInfo{})); err != nil {
 		return err
 	}
 	if completion == agent.MessageCompletionInterrupted {
@@ -289,7 +315,17 @@ func (a *Agent) finishRunExecutionLocked(run *openCodeRun, id string, raw []byte
 	run.stepModels = nil
 	run.lastToolCount = run.tools.count
 	run.setNativeActivity(false, false)
-	return run.closeNativeBackgroundTask(completion)
+	a.Mu.Lock()
+	root := a.root
+	a.Mu.Unlock()
+	if run == root {
+		// A turn uses the plan, so the usage can have changed.
+		a.requestUsageRefresh()
+	}
+	if err := retained.failure(run.closeNativeBackgroundTask(completion)); err != nil {
+		return err
+	}
+	return retained.first
 }
 
 func (run *openCodeRun) closeNativeBackgroundTask(completion agent.MessageCompletion) error {
@@ -316,19 +352,28 @@ func (a *Agent) retireRunLocked(run *openCodeRun, completion agent.MessageComple
 	}
 	delete(a.runs, run.id)
 	a.Mu.Unlock()
-	var result error
+	// agent.OutputRetained reports a joined error as held when any part of it
+	// is held. So the real failures are joined apart from the first held
+	// write, and the result reports a held write only when no step failed.
+	var retained openCodeRetainedOutput
+	var failures error
 	for _, child := range children {
-		result = errors.Join(result, a.retireRunLocked(child, completion))
+		failures = errors.Join(failures, retained.failure(a.retireRunLocked(child, completion)))
 	}
 	run.cancel()
 	a.controls.retireOwner(run.id)
-	result = errors.Join(result, run.text.finish(completion), run.tools.finish(completion), run.retirePendingInputReplies(), run.closeNativeBackgroundTask(completion))
+	for _, err := range []error{run.text.finish(completion), run.tools.finish(completion), run.retirePendingInputReplies(), run.closeNativeBackgroundTask(completion)} {
+		failures = errors.Join(failures, retained.failure(err))
+	}
 	providerkit.ResetSpansAndProgress(run.sink)
 	run.finishPendingSteers()
 	if run.childLease != nil && run.childLease.Cleanup != nil {
 		run.childLease.Cleanup()
 	}
-	return result
+	if failures != nil {
+		return failures
+	}
+	return retained.first
 }
 func (a *Agent) refreshNativeCatalogLocked(ctx context.Context) error {
 	catalog, err := loadOpenCodeCatalog(ctx, a.rpc)
@@ -358,7 +403,9 @@ func (a *Agent) finishNativeOutputs(completion agent.MessageCompletion) error {
 	if root == nil {
 		return nil
 	}
-	if err := a.retireRunLocked(root, completion); err != nil {
+	// The output queue finishes a held write later, so only a real failure
+	// leaves the transcript unfinished.
+	if err := a.retireRunLocked(root, completion); agent.OutputFailed(err) {
 		return fmt.Errorf("finish native OpenCode output: %w", err)
 	}
 	return nil

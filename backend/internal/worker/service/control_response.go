@@ -221,9 +221,40 @@ type workerAnswer struct {
 	observedRequest *controlResponseRequestMetadata
 	// nativeContent retains the submitted bytes for the record. Delivery uses content.
 	nativeContent []byte
+	// Only delivery uses the live answer to a secret prompt. The record always
+	// uses content, which redactWorkerAnswer builds from the redacted decision.
+	secretDelivery []byte
 	// originClientID identifies the submitting client for active-in-RAM PENDING tracking.
 	originClientID string
 }
+
+// redactWorkerAnswer prepares chosen for a prompt that asks for a secret. The
+// provider builds its answer a second time, from the decision with a placeholder for
+// each secret (agent.RedactControlDecision), and the Worker stores that answer. So no
+// service code needs to know where a provider puts a secret.
+//
+// Every failure refuses the answer, because the Worker must not store the secret.
+func redactWorkerAnswer(plugin agent.Provider, meta controlResponseRequestMetadata, input agent.ControlAnswerInput, answer agent.ControlAnswer, chosen *workerAnswer) error {
+	decision, err := agent.RedactControlDecision(input.Prompt, input.Decision)
+	if err != nil {
+		return err
+	}
+	input.Decision = decision
+	redacted, err := plugin.AnswerControlRequest(input)
+	if err != nil {
+		return fmt.Errorf("build the answer without its secret: %w", err)
+	}
+	if len(redacted.Content) == 0 || redacted.FollowUp != answer.FollowUp || !proto.Equal(redacted.PlanApproval, answer.PlanApproval) {
+		return errSecretOutsideTheAnswer
+	}
+	chosen.secretDelivery = answer.Content
+	chosen.content = redacted.Content
+	chosen.decision = deliveredControlDecision(plugin, meta, input, redacted)
+	return nil
+}
+
+// errSecretOutsideTheAnswer refuses an answer that cannot be stored safely.
+var errSecretOutsideTheAnswer = errors.New("LeapMux cannot send this secret without storing it")
 
 // encodeControlDecision is the form in which the answer row stores decision:
 // the protobuf binary form, or nil for no decision, which the row stores as
@@ -309,6 +340,17 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		}
 		submitted = chosen.nativeContent
 	}
+	resolved := plan.resolution.Content
+	if chosen.secretDelivery != nil {
+		live := resolveControlResponsePlan(plugin, meta, chosen.secretDelivery, chosen.planApproval).resolution
+		if live.FollowUp != plan.resolution.FollowUp || chosen.nativeContent != nil {
+			return errSecretOutsideTheAnswer
+		}
+		if live.Withhold {
+			return live.Refusal()
+		}
+		plan.resolution.Content = live.Content
+	}
 	if followUp != (agent.ControlFollowUp{}) {
 		if plan.resolution.FollowUp != (agent.ControlFollowUp{}) {
 			return errors.New("the answer and its resolution both state a follow-up")
@@ -357,7 +399,7 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		DeliveryID: candidateDeliveryID,
 		AgentID:    agentID, RequestID: requestID, ClaimToken: claimToken,
 		RequestPayload: plan.requestMeta.Payload, ResponseContent: submitted,
-		ResolvedContent: plan.resolution.Content, FollowUp: plan.resolution.FollowUp.Text,
+		ResolvedContent: resolved, FollowUp: plan.resolution.FollowUp.Text,
 		FollowUpKind: plan.resolution.FollowUp.Kind, NonBlocking: plan.requestMeta.NonBlocking,
 		PlanApprovalSettings: plan.settingsJSON,
 		SourceSeq:            plan.requestMeta.SourceSeq,

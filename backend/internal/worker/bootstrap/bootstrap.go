@@ -275,7 +275,7 @@ func Wire(p Params) *Wiring {
 	// Each agent that keeps private files gets a directory of its own. The
 	// sweep of the directories that ended workers left starts here, in the
 	// background, for every provider that states them. It ends what their
-	// agents left running, such as an orphaned Cline hub. A new directory waits
+	// agents left running. A new directory waits
 	// for the sweep of its parent, so no agent starts beside those leftovers.
 	// The call fails only for a wiring mistake that NewRegistry already refuses.
 	if err := agents.PrepareAgentDirs(p.Ctx, p.DataDir); err != nil {

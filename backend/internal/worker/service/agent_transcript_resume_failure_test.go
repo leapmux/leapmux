@@ -33,8 +33,8 @@ func TestQueuedInputDoesNotRelaunchARefusedNativeResume(t *testing.T) {
 	t.Cleanup(func() { drainAllInFlight(svc) })
 	ctx := testutil.DeadlineContext(t)
 
-	const sessionID = "native-gemini-session"
-	refusal := errors.New(`session/load: could not resume session "native-gemini-session": ` +
+	const sessionID = "native-grok-session"
+	refusal := errors.New(`session/load: could not resume session "native-grok-session": ` +
 		`json-rpc error -32603: Internal error (send /clear to start a fresh session)`)
 	var launchMu sync.Mutex
 	var launchedResumeIDs []string
@@ -66,7 +66,7 @@ func TestQueuedInputDoesNotRelaunchARefusedNativeResume(t *testing.T) {
 		return append([]string(nil), launchedResumeIDs...)
 	}
 
-	agentID := openTranscriptResumeAgent(t, dispatcher, t.TempDir(), sessionID, leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI)
+	agentID := openTranscriptResumeAgent(t, dispatcher, t.TempDir(), sessionID, leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD)
 	select {
 	case <-openLaunched:
 	case <-ctx.Done():
@@ -109,9 +109,9 @@ func TestFailedNativeResumeRetainsTheCopiedWorkerTranscript(t *testing.T) {
 	t.Parallel()
 	svc, dispatcher := transcriptResumeService(t)
 	workingDir := t.TempDir()
-	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI
-	const sourceID = "closed-gemini-source"
-	const sessionID = "native-gemini-session"
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD
+	const sourceID = "closed-grok-source"
+	const sessionID = "native-grok-session"
 	const nativeError = "No previous sessions found for this project."
 	seedTranscriptSource(t, svc, sourceID, workingDir, sessionID, provider, false)
 	contents := []struct {
@@ -120,7 +120,7 @@ func TestFailedNativeResumeRetainsTheCopiedWorkerTranscript(t *testing.T) {
 		key    string
 	}{
 		{leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, `{"content":"Keep the stored Worker prompt."}`, "native-user:1"},
-		{leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, `{"sessionId":"native-gemini-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The stored Worker answer remains."}}}`, "native-answer:1"},
+		{leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, `{"sessionId":"native-grok-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The stored Worker answer remains."}}}`, "native-answer:1"},
 		{leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, `{"jsonrpc":"2.0","id":7,"result":{"stopReason":"end_turn"}}`, "native-turn:1"},
 	}
 	for index, content := range contents {
@@ -179,7 +179,7 @@ func TestFailedNativeResumeRetainsTheCopiedWorkerTranscript(t *testing.T) {
 
 // refusedResumeSessionID is the native session whose resume the provider
 // refuses in openRefusedNativeResume.
-const refusedResumeSessionID = "native-gemini-session"
+const refusedResumeSessionID = "native-grok-session"
 
 // resumeLaunches records the resume session ID of each launch of one agent. The
 // first launch is the open path, which the provider refuses. Each later launch
@@ -225,9 +225,9 @@ func (l *resumeLaunches) ids() []string {
 func openRefusedNativeResume(t *testing.T) (*Service, testRPCDispatcher, string, []db.Message, *resumeLaunches) {
 	t.Helper()
 	svc, dispatcher := transcriptResumeService(t)
-	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD
 	workingDir := t.TempDir()
-	const sourceID = "closed-gemini-source"
+	const sourceID = "closed-grok-source"
 	seedTranscriptSource(t, svc, sourceID, workingDir, refusedResumeSessionID, provider, false)
 	for index, content := range []struct {
 		source leapmuxv1.MessageSource
@@ -235,7 +235,7 @@ func openRefusedNativeResume(t *testing.T) (*Service, testRPCDispatcher, string,
 		key    string
 	}{
 		{leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, `{"content":"Keep the stored Worker prompt."}`, "native-user:1"},
-		{leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, `{"sessionId":"native-gemini-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The stored Worker answer remains."}}}`, "native-answer:1"},
+		{leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, `{"sessionId":"native-grok-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The stored Worker answer remains."}}}`, "native-answer:1"},
 	} {
 		_, err := svc.Queries.CreateMessage(t.Context(), db.CreateMessageParams{
 			ID: sourceID + content.key, AgentID: sourceID, AgentSessionID: refusedResumeSessionID,
@@ -370,7 +370,7 @@ func TestAutomaticPathsStillRefuseAnAgentWhoseNativeResumeWasRefused(t *testing.
 		enqueueAndSettle(t, svc, agentID, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, "hello"))
 	assert.Equal(t, errAgentStartupFailed.Error(),
 		enqueueAndSettle(t, svc, agentID, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT, "/compact"))
-	assert.Error(t, svc.handleControlRequestMessage(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI,
+	assert.Error(t, svc.handleControlRequestMessage(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
 		`{"jsonrpc":"2.0","id":1,"method":"session/list","params":{}}`, func(data []byte) error { return svc.Agents.SendRawInput(agentID, agent.RawInput{Data: data}) }),
 		"a control request reached an agent whose startup failed")
 	assert.Equal(t, outcomeSkipped, svc.AgentResumer().resumeOne(t.Context(), agentID))
@@ -414,7 +414,7 @@ func TestARecoveringClearIsAStartupThatACloseCancels(t *testing.T) {
 	require.True(t, tracked, "the recovering clear holds no startup claim")
 	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING.String(), status.String())
 	assert.Empty(t, startupError)
-	assert.Equal(t, agentStartupLabel("Restarting", leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI), startupMessage)
+	assert.Equal(t, agentStartupLabel("Restarting", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD), startupMessage)
 
 	closeTabThroughRPC(t, svc, dispatcher, &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: agentID})
 	assert.ErrorIs(t, launchCtx.Err(), context.Canceled, "the close did not reach the launch of the recovering clear")
@@ -479,7 +479,7 @@ func TestAFailedClearKeepsTheAgentFailed(t *testing.T) {
 	t.Parallel()
 
 	svc, _, agentID, copied, launches := openRefusedNativeResume(t)
-	const quota = "gemini: quota exceeded"
+	const quota = "grok: quota exceeded"
 	launches.answerWith(func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
 		return nil, errors.New(quota)
 	})

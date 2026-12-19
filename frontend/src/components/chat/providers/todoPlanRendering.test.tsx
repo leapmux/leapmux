@@ -144,9 +144,9 @@ function renderCodexTurnPlan(parsed: Record<string, unknown>, context?: MessageC
   return render(() => result)
 }
 
-function renderKiloPlan(toolUse: Record<string, unknown>, context?: MessageContentRenderContext) {
+function renderGrokPlan(toolUse: Record<string, unknown>, context?: MessageContentRenderContext) {
   const category: MessageCategory = { kind: 'tool_use' }
-  const result = renderMessageContent(toolUse, context, category, AgentProvider.KILO)
+  const result = renderMessageContent(toolUse, context, category, AgentProvider.GROK_BUILD)
   return render(() => result)
 }
 
@@ -472,9 +472,9 @@ describe('claude classifies Task* tool_result messages', () => {
   })
 })
 
-describe('kilo plan renders via the shared TodoListBody', () => {
+describe('grok plan renders via the shared TodoListBody', () => {
   it('renders the entries as todos', () => {
-    const { container } = renderKiloPlan({
+    const { container } = renderGrokPlan({
       sessionUpdate: 'plan',
       entries: [
         { rowKey: 'opencode entry one', content: 'opencode entry one', status: 'pending' },
@@ -487,7 +487,7 @@ describe('kilo plan renders via the shared TodoListBody', () => {
   })
 
   it('renders the cleared placeholder for an empty entries list', () => {
-    const { container } = renderKiloPlan({
+    const { container } = renderGrokPlan({
       sessionUpdate: 'plan',
       entries: [],
     })

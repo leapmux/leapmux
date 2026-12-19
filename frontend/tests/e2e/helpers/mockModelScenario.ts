@@ -39,17 +39,6 @@ const GROK_TITLE_REQUEST = '^You are tasked with generating the session title\\b
 const GROK_TITLE_TOOL = 'session_title'
 
 /**
- * Kiro's intent classification.
- *
- * Kiro classifies intent before a turn in one of its spec modes.
- * The request's agentMode identifies that classification call.
- * The response supplies confidence values for spec generation and task execution.
- * A failed classification uses a local guess but still consumes a model response.
- * Keep that housekeeping request separate from the test's ordered content steps.
- */
-const KIRO_INTENT_CLASSIFICATION = '"agentMode":"intent-classification"'
-
-/**
  * The turns a provider runs for itself.
  *
  * A provider requests a session title at a time that the test does not control.
@@ -126,14 +115,6 @@ export const HOUSEKEEPING_RULES: readonly MockModelRule[] = [
           arguments: { [GROK_TITLE_TOOL]: MOCK_SESSION_TITLE },
         },
       ],
-    },
-  },
-  {
-    name: 'intent-kiro',
-    priority: 'high',
-    when: { protocol: 'aws-event-stream', body: KIRO_INTENT_CLASSIFICATION },
-    respond: {
-      text: JSON.stringify({ specGeneration: 0.9, taskExecution: 0.1 }),
     },
   },
 ]

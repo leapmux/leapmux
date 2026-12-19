@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFi
 import { delimiter, join } from 'node:path'
 import process from 'node:process'
 import { expect } from '@playwright/test'
+import { ALL_PROVIDERS, PROVIDER_DISPLAY_ORDER, PROVIDER_EXECUTABLES } from '../../src/generated/contracts/providers'
 import { WS_CHANNEL_ROUTE } from '../../src/generated/contracts/wire'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
@@ -134,20 +135,11 @@ test.describe('Branch context menu', () => {
     const createExecutable = (directory: string, name: string) =>
       writeFileSync(join(directory, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
     createExecutable(initialBin, 'codex')
-    const refreshedCommands = [
-      'codex',
-      'claude',
-      'cursor-agent',
-      'opencode',
-      'kilo',
-      'goose',
-      'reasonix',
-      'codewhale',
-      'qwen',
-      'amp',
-      'cline',
-      'gemini',
-    ]
+    // The missing script override below keeps ZCode unavailable even if the host
+    // has the desktop bundle. It also takes precedence over a launcher on PATH.
+    const refreshedCommands = ALL_PROVIDERS
+      .filter(provider => provider !== AgentProvider.UNSPECIFIED && provider !== AgentProvider.ZCODE)
+      .map(provider => PROVIDER_EXECUTABLES[provider][0]!)
     for (const command of refreshedCommands)
       createExecutable(refreshedBin, command)
     const setProfilePath = (path: string) => writeFileSync(profile, `export PATH=${quotePosixShellArgument(path)}\n`)
@@ -184,7 +176,7 @@ test.describe('Branch context menu', () => {
       const options = page.locator('[data-testid="launcher-model-picker-menu"]:visible [role="menuitemradio"][data-testid^="agent-provider-option-"]')
       // Switching Workers closes the folder popover, discards the unconfirmed path
       // from the previous Worker, and defaults to the new Worker's home directory.
-      const newWorkerHome = realpathSync(agentEnv.HOME!)
+      const newWorkerHome = realpathSync(worker.setupEnv?.HOME ?? agentEnv.HOME!)
       await expect(candidate).toBeHidden()
       await expectPrimaryDirectory(dialog, newWorkerHome)
       await dialog.getByTestId('choose-primary').click()
@@ -233,7 +225,19 @@ test.describe('Branch context menu', () => {
       })
       await openBranchMenu(page, branch)
       await expect(icons).toHaveCount(refreshedCommands.length)
-      await expect.poll(rowSizes).toEqual([10, 2])
+      const expectedIcons = PROVIDER_DISPLAY_ORDER.filter(provider => provider !== AgentProvider.ZCODE)
+        .map(provider => `menu-new-agent-${provider}`)
+      expect(await icons.evaluateAll(buttons => buttons.map(button => button.getAttribute('data-testid')))).toEqual(expectedIcons)
+      // The two detail paths alone leave Hermes almost invisible at menu size.
+      for (const provider of [AgentProvider.HERMES, AgentProvider.DEVIN]) {
+        const icon = page.locator(`menu[popover]:visible [data-testid="menu-new-agent-${provider}"] svg`)
+        const coverage = await icon.evaluate((svg: SVGSVGElement) => {
+          const { width, height } = svg.getBBox()
+          return Math.min(width, height) / svg.viewBox.baseVal.width
+        })
+        expect(coverage).toBeGreaterThan(0.5)
+      }
+      await expect.poll(rowSizes).toEqual([10, refreshedCommands.length - 10])
 
       await page.keyboard.press('Escape')
       await page.setViewportSize({ width: 260, height: 720 })

@@ -14,13 +14,16 @@ import { retryUntilPass } from '../helpers/retryUntilPass'
 import { quotePosixShellArgument } from '../helpers/shellArguments'
 import { expectSteerAccepted, queuedInputRow, steerButton } from '../helpers/steer'
 import { HELD_CHILD_TASK, openHeldChildTab } from '../helpers/subagentRegistry'
+import { expectToastRecorded } from '../helpers/toast'
 import { writeToolImage } from '../helpers/toolImages'
 import { createToolOutputControl } from '../helpers/toolOutputControl'
-import { applyPermissionPreset, chooseSettingsOption, openWorkspace, tabById, waitForAgentIdle, waitForControlBanner } from '../helpers/ui'
+import { applyPermissionPreset, assistantBubbles, chooseSettingsOption, openWorkspace, tabById, waitForAgentIdle, waitForControlBanner } from '../helpers/ui'
 import { openProviderAgent } from '../helpers/workspace'
+import { grokChildTurn } from './childScenario'
 import { GROK_AGENT, nativeContext } from './scenarios'
+import { GROK_UNPROVED_STEER_REPLY } from './unprovedSteer'
 
-grokTest('returns the exact reply to an interjection in the agent-initiated parent turn', async ({ native }) => {
+grokTest('delivers an interjection to the agent-initiated parent turn and leaves its reply unproved', async ({ native }) => {
   const { page, modelScript, leapmuxServer } = native
   const { id: agentId, workingDir } = await currentNativeAgent(native)
   await applyPermissionPreset(page, 'bypass')
@@ -78,7 +81,7 @@ grokTest('returns the exact reply to an interjection in the agent-initiated pare
   await withCleanup(async () => {
     const child = await openHeldChildTab(native, {
       background: true,
-      childTurn: { user: HELD_CHILD_TASK },
+      childTurn: grokChildTurn(HELD_CHILD_TASK),
       heldAnswer: { text: childReport },
       rootTurnsAfterSpawn: [
         { text: 'The background count started.' },
@@ -121,11 +124,8 @@ grokTest('returns the exact reply to an interjection in the agent-initiated pare
     ])
     await waitForAgentIdle(page)
     expect(readFileSync(output, 'utf8')).toBe(proof)
-    expect(await runCLI(cli, steer.concat(wait))).toMatchObject({
-      input_id: steerId,
-      turn_outcome: 'completed',
-      replies: [answer],
-    })
+    await expect(assistantBubbles(page).filter({ hasText: answer })).toHaveCount(1)
+    expect(await runCLI(cli, steer.concat(wait))).toMatchObject({ input_id: steerId, ...GROK_UNPROVED_STEER_REPLY })
   }, () => finishCleanup([
     modelScript.releaseGateIfHeld(gate),
     ...(releaseChild
@@ -136,98 +136,140 @@ grokTest('returns the exact reply to an interjection in the agent-initiated pare
   ]))
 })
 
-for (const attachmentOnly of [false, true]) {
-  const title = attachmentOnly
-    ? 'returns the exact reply to an image-only interjection'
-    : 'returns the exact reply to an interjection with text and an image'
-  grokTest(title, async ({ native }) => {
-    const { leapmuxServer, modelScript, page } = native
-    const { id: agentId, workingDir } = await currentNativeAgent(native)
-    const fileName = writeToolImage(workingDir, 'grok-interjection-boundary')
-    const path = join(workingDir, fileName)
-    const cli = await mintCLITokenForAdmin(leapmuxServer)
-    const guidance = 'Include the label from this image.'
-    const hold = 'hold-grok-lead-for-image'
-    const reply = 'The attached image label is ready.'
-    const steerText: string[] = []
-    if (!attachmentOnly)
-      steerText.push(modelScript.prompt(guidance))
-    const steer = [
+grokTest('delivers an interjection with text and an image and leaves its reply unproved', async ({ native }) => {
+  const { leapmuxServer, modelScript, page } = native
+  const { id: agentId, workingDir } = await currentNativeAgent(native)
+  const fileName = writeToolImage(workingDir, 'grok-interjection-boundary')
+  const path = join(workingDir, fileName)
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const guidance = 'Include the label from this image.'
+  const hold = 'hold-grok-lead-for-image'
+  const reply = 'The attached image label is ready.'
+  const steer = [
+    'agent',
+    'send',
+    agentId,
+    modelScript.prompt(guidance),
+    '--attach',
+    path,
+    '--request-id',
+    'image-interjection',
+  ]
+  const plainSteer = [
+    'agent',
+    'send',
+    agentId,
+    modelScript.prompt(guidance),
+    '--request-id',
+    'text-interjection-with-same-caption',
+  ]
+  const enqueue = async (args: string[]) => {
+    const { input_id: inputId } = await runCLI(cli, args) as { input_id: string }
+    const row = page.getByTestId(`queued-input-${inputId}`)
+    await steerButton(row).click()
+    await expectSteerAccepted(page, row)
+    return inputId
+  }
+  const wait = ['--wait', '--all', '--timeout', '20s']
+
+  await withCleanup(async () => {
+    const start = await modelScript.queue({
+      text: 'The original image report is pending.',
+      stream: {
+        chunkChars: 12,
+        delayMs: 0,
+        gates: [
+          { afterChunk: 1, name: hold },
+        ],
+      },
+    }, nativeTextStep(native, reply))
+    await runCLI(cli, [
       'agent',
       'send',
       agentId,
-      ...steerText,
-      '--attach',
-      path,
-      '--request-id',
-      'image-interjection',
-    ]
-    const plainSteer = [
+      modelScript.prompt('Prepare an image report.'),
+    ])
+    await modelScript.waitForGate(hold)
+    const steerId = await enqueue(steer)
+    const plainId = await enqueue(plainSteer)
+    await modelScript.releaseGate(hold)
+    await modelScript.waitForSteps(start + 2)
+    const request = await modelScript.requestAt(start + 1)
+    expect(nativeScenarioModelContextText(native, request).split(guidance)).toHaveLength(3)
+    await expectNativeImagePart(request, readFileSync(path), async () => {
+      throw new Error('The Grok interjection must preserve the PNG bytes.')
+    })
+    await waitForAgentIdle(page)
+    await expect(assistantBubbles(page).filter({ hasText: reply })).toHaveCount(1)
+    expect(plainId).not.toBe(steerId)
+    for (const [inputId, args] of [
+      [steerId, steer],
+      [plainId, plainSteer],
+    ] as const)
+      expect(await runCLI(cli, args.concat(wait))).toMatchObject({ input_id: inputId, ...GROK_UNPROVED_STEER_REPLY })
+  }, async () => { await modelScript.releaseGateIfHeld(hold) })
+})
+
+// Grok Build 2.0.15 refuses an interjection without text ("empty interjection"), so LeapMux refuses to steer an image
+// alone as an unsupported steer. The input then waits in the queue, and it runs as a prompt of its own after the
+// running turn.
+grokTest('refuses to steer an image-only input and sends it as the next turn', async ({ native }) => {
+  const { leapmuxServer, modelScript, page } = native
+  const { id: agentId, workingDir } = await currentNativeAgent(native)
+  const fileName = writeToolImage(workingDir, 'grok-image-only-steer')
+  const path = join(workingDir, fileName)
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const hold = 'hold-grok-lead-for-image-only'
+  const first = 'The original image report is ready.'
+  const reply = 'The image turn read the picture.'
+  const send = [
+    'agent',
+    'send',
+    agentId,
+    '--attach',
+    path,
+    '--request-id',
+    'image-only-input',
+  ]
+  await withCleanup(async () => {
+    const start = await modelScript.queue({
+      text: first,
+      stream: {
+        chunkChars: 12,
+        delayMs: 0,
+        gates: [
+          { afterChunk: 1, name: hold },
+        ],
+      },
+    }, nativeTextStep(native, reply))
+    await runCLI(cli, [
       'agent',
       'send',
       agentId,
-      ...steerText,
-      '--request-id',
-      'text-interjection-with-same-caption',
-    ]
-    const enqueue = async (args: string[]) => {
-      const { input_id: inputId } = await runCLI(cli, args) as { input_id: string }
-      const row = page.getByTestId(`queued-input-${inputId}`)
-      await steerButton(row).click()
-      await expectSteerAccepted(page, row)
-      return inputId
-    }
-    const wait = ['--wait', '--all', '--timeout', '20s']
+      modelScript.prompt('Prepare an image report.'),
+    ])
+    await modelScript.waitForGate(hold)
+    const { input_id: inputId } = await runCLI(cli, send) as { input_id: string }
+    const row = page.getByTestId(`queued-input-${inputId}`)
+    await steerButton(row).click()
+    // The refusal states Grok's reason.
+    await expectToastRecorded(page, 'a steer to Grok Build needs text, so this input goes in the next turn')
+    await expect(row).toBeVisible()
+    await modelScript.releaseGate(hold)
+    await modelScript.waitForSteps(start + 2)
+    await expectNativeImagePart(await modelScript.requestAt(start + 1), readFileSync(path), async () => {
+      throw new Error('The Grok prompt must preserve the PNG bytes.')
+    })
+    await waitForAgentIdle(page)
+    expect(await runCLI(cli, send.concat('--wait', '--all', '--timeout', '20s'))).toMatchObject({
+      input_id: inputId,
+      turn_outcome: 'completed',
+      replies: [reply],
+    })
+  }, async () => { await modelScript.releaseGateIfHeld(hold) })
+})
 
-    await withCleanup(async () => {
-      const start = await modelScript.queue({
-        text: 'The original image report is pending.',
-        stream: {
-          chunkChars: 12,
-          delayMs: 0,
-          gates: [
-            { afterChunk: 1, name: hold },
-          ],
-        },
-      }, nativeTextStep(native, reply))
-      await runCLI(cli, [
-        'agent',
-        'send',
-        agentId,
-        modelScript.prompt('Prepare an image report.'),
-      ])
-      await modelScript.waitForGate(hold)
-      const steerId = await enqueue(steer)
-      const plainId = attachmentOnly
-        ? undefined
-        : await enqueue(plainSteer)
-      await modelScript.releaseGate(hold)
-      await modelScript.waitForSteps(start + 2)
-      const request = await modelScript.requestAt(start + 1)
-      if (!attachmentOnly)
-        expect(nativeScenarioModelContextText(native, request).split(guidance)).toHaveLength(3)
-      await expectNativeImagePart(request, readFileSync(path), async () => {
-        throw new Error('The Grok interjection must preserve the PNG bytes.')
-      })
-      await waitForAgentIdle(page)
-      expect(await runCLI(cli, steer.concat(wait))).toMatchObject({
-        input_id: steerId,
-        turn_outcome: 'completed',
-        replies: [reply],
-      })
-      if (plainId !== undefined) {
-        expect(plainId).not.toBe(steerId)
-        expect(await runCLI(cli, plainSteer.concat(wait))).toMatchObject({
-          input_id: plainId,
-          turn_outcome: 'completed',
-          replies: [reply],
-        })
-      }
-    }, async () => { await modelScript.releaseGateIfHeld(hold) })
-  })
-}
-
-grokTest('returns the exact reply to a native interjection', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
+grokTest('delivers a native interjection and leaves its reply unproved', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
   const workspaceId = authenticatedEmptyWorkspace.workspaceId
   const { agentId } = await openProviderAgent(leapmuxServer, workspaceId, GROK_AGENT, {
     optionValues: { approvalMode: 'always-approve' },
@@ -284,15 +326,12 @@ grokTest('returns the exact reply to a native interjection', async ({ page, auth
     const original = await runCLI(cli, lead.concat(wait)) as { replies: string[] }
     expect(original).toMatchObject({ input_id: leadID, turn_outcome: 'completed' })
     expect(original.replies.join(' ')).toContain(before)
-    expect(await runCLI(cli, steer.concat(wait))).toMatchObject({
-      input_id: steerID,
-      turn_outcome: 'completed',
-      replies: [reply],
-    })
+    await expect(assistantBubbles(page).filter({ hasText: reply })).toHaveCount(1)
+    expect(await runCLI(cli, steer.concat(wait))).toMatchObject({ input_id: steerID, ...GROK_UNPROVED_STEER_REPLY })
   }, async () => { await modelScript.releaseGateIfHeld(hold) })
 })
 
-grokTest('keeps the replies to two identical interjections through a permission', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
+grokTest('keeps two identical interjections apart through a permission and leaves their replies unproved', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
   const workspaceId = authenticatedEmptyWorkspace.workspaceId
   const { agentId, workingDir } = await openProviderAgent(leapmuxServer, workspaceId, GROK_AGENT, {
     optionValues: { approvalMode: 'ask' },
@@ -373,17 +412,13 @@ grokTest('keeps the replies to two identical interjections through a permission'
     await modelScript.waitForSteps(start + 3)
     await waitForAgentIdle(page)
     expect(readFileSync(output, 'utf8')).toBe('approved')
-    for (const [index, steer] of steers.entries()) {
-      expect(await runCLI(cli, steer.concat(wait))).toMatchObject({
-        input_id: ids[index],
-        turn_outcome: 'completed',
-        replies: [reply],
-      })
-    }
+    await expect(assistantBubbles(page).filter({ hasText: reply })).toHaveCount(1)
+    for (const [index, steer] of steers.entries())
+      expect(await runCLI(cli, steer.concat(wait))).toMatchObject({ input_id: ids[index], ...GROK_UNPROVED_STEER_REPLY })
   }, async () => { await modelScript.releaseGateIfHeld(hold) })
 })
 
-grokTest('returns the reply to an interjection that Grok reads after a native tool', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
+grokTest('delivers an interjection that Grok reads after a native tool and leaves its reply unproved', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
   const workspaceId = authenticatedEmptyWorkspace.workspaceId
   const { agentId, workingDir } = await openProviderAgent(leapmuxServer, workspaceId, GROK_AGENT, {
     optionValues: { approvalMode: 'always-approve' },
@@ -431,11 +466,8 @@ grokTest('returns the reply to an interjection that Grok reads after a native to
     await modelScript.waitForSteps(start + 2)
     expect(nativeScenarioModelContextText(context, await modelScript.requestAt(start + 1))).toContain(guidance)
     await waitForAgentIdle(page)
-    expect(await runCLI(cli, steer.concat('--wait', '--all', '--timeout', '20s'))).toMatchObject({
-      input_id: steerId,
-      turn_outcome: 'completed',
-      replies: [reply],
-    })
+    await expect(assistantBubbles(page).filter({ hasText: reply })).toHaveCount(1)
+    expect(await runCLI(cli, steer.concat('--wait', '--all', '--timeout', '20s'))).toMatchObject({ input_id: steerId, ...GROK_UNPROVED_STEER_REPLY })
   }, async () => {
     await tool.releaseFirstOutput()
     await tool.releaseFinalOutput()

@@ -1596,6 +1596,25 @@ func TestDispatchWorkerCloseWaitsForTheOutcomeEvent(t *testing.T) {
 		assert.JSONEq(t, confirmedJSON, reported(t, r))
 	})
 
+	t.Run("an in-flight callback can deliver the outcome as the stream ends", func(t *testing.T) {
+		requests := make(chan *leapmuxv1.CloseTabRequest, 1)
+		call := func(_ string, in, _ proto.Message) error {
+			requests <- in.(*leapmuxv1.CloseTabRequest)
+			return nil
+		}
+		source := func(_ context.Context, onEvent func(*leapmuxv1.WorkerPrivateEvent)) error {
+			// UnregisterStream stops new deliveries without joining the callback
+			// that already took this event from the channel.
+			feed := &closeOutcomeFeed{}
+			feed.report(<-requests, outcome)
+			go onEvent(feed.finished[0])
+			return nil
+		}
+		got := await(t, dispatch(t, call, closeOutcomeWatch{source: source, clock: testutil.NewQuartzMock(t)}))
+		require.NoError(t, got.err)
+		assert.True(t, proto.Equal(outcome, got.outcome))
+	})
+
 	t.Run("the watch subscribes again when the stream ends", func(t *testing.T) {
 		ctx := testutil.DeadlineContext(t)
 		clock := testutil.NewQuartzMock(t)

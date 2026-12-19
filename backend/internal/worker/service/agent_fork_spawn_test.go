@@ -125,7 +125,7 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 	// 1. Local agent tab caller without InitialMessage stamps spawned_by_agent_id.
 	respNoMsg := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, tabCaller(spawnerID), &leapmuxv1.OpenAgentRequest{
 		WorkingDir:    workingDir,
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 		Title:         "Worker A",
 	}))
 	workerAID := respNoMsg.GetAgent().GetId()
@@ -139,7 +139,7 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 	// 2. Local agent tab caller WITH InitialMessage stamps both spawned_by_agent_id and queue sender.
 	respWithMsg := decodeOpenAgentResponse(t, openAgentAs(t, dispatcher, tabCaller(spawnerID), &leapmuxv1.OpenAgentRequest{
 		WorkingDir:       workingDir,
-		AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC,
+		AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 		Title:            "Worker B",
 		InitialMessage:   proto.String("Investigate failure"),
 		InitialMessageId: proto.String("init-msg-1"),
@@ -163,7 +163,7 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 		relayedCaller("remote-agent-9", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX),
 		&leapmuxv1.OpenAgentRequest{
 			WorkingDir:    workingDir,
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 			Title:         "Relayed Worker",
 		}))
 	assert.Equal(t, "remote-agent-9", relayedResp.GetAgent().GetSpawnedByAgentId())
@@ -173,7 +173,7 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 		channel.NewCaller(svc.RegisteredBy(), authscope.UnscopedGrant()),
 		&leapmuxv1.OpenAgentRequest{
 			WorkingDir:    workingDir,
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 			Title:         "Browser Agent",
 		}))
 	assert.Empty(t, browserResp.GetAgent().GetSpawnedByAgentId())
@@ -183,7 +183,7 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 		tabCaller("terminal-1"),
 		&leapmuxv1.OpenAgentRequest{
 			WorkingDir:    workingDir,
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 			Title:         "Terminal Spawned Agent",
 		}))
 	assert.Empty(t, termResp.GetAgent().GetSpawnedByAgentId())
@@ -192,7 +192,7 @@ func TestOpenAgentSpawnedByAgentLineage(t *testing.T) {
 func TestOpenAgentForkSourceClonesTranscriptTodosAndChildren(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
 	reg := registryWithPlugin(t, provider, forkCapabilityPlugin{
 		Provider:     testRegistry.Plugin(provider),
 		supportsFork: true,
@@ -418,7 +418,7 @@ func TestOpenAgentForkSourceClonesTranscriptTodosAndChildren(t *testing.T) {
 func TestOpenAgentForkSourceRejectsInvalidAndBusyStates(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	forkableProvider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC
+	forkableProvider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
 	unsupportedProvider := leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
 	reg := registryWithForkSupport(t, map[leapmuxv1.AgentProvider]bool{
 		forkableProvider:    true,
@@ -607,7 +607,7 @@ func TestOpenAgentForkSourceRejectsInvalidAndBusyStates(t *testing.T) {
 func TestAgentSupportsForkStaticAndDynamicCapability(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	staticTrue := leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC
+	staticTrue := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
 	staticFalse := leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
 	reg := registryWithForkSupport(t, map[leapmuxv1.AgentProvider]bool{
 		staticTrue:  true,
@@ -686,10 +686,10 @@ func TestRestoreAgentCreationForFork(t *testing.T) {
 				ID:                tabID,
 				WorkingDir:        targetDir,
 				Title:             "Restored Fork",
-				AgentProvider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC,
+				AgentProvider:     leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 				Resumed:           1,
 				ForkedFromAgentID: "orig-agent",
-				Options:           marshalOptions(OptionMap{contracts.DiracConfigYolo: "true"}),
+				Options:           marshalOptions(OptionMap{contracts.DevinConfigThoughtLevel: "high"}),
 			}))
 			if confirmed {
 				require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{
@@ -756,7 +756,7 @@ func TestRestoreAgentCreationForFork(t *testing.T) {
 			select {
 			case opts := <-capturedCh:
 				assert.Equal(t, agent.PermissionPresetBypass, opts.RequiredPermissionPreset.GetKind())
-				assert.Equal(t, "true", opts.Get(contracts.DiracConfigYolo))
+				assert.Equal(t, "high", opts.Get(contracts.DevinConfigThoughtLevel))
 				if confirmed {
 					assert.Equal(t, agent.ResumeSession("confirmed-fork-session"), opts.Session)
 				} else {
@@ -783,7 +783,7 @@ func TestRelaunchForStartupSettingsChange_ForkSessionHandling(t *testing.T) {
 			svc, _, _ := setupTestService(t)
 			t.Cleanup(func() { drainAllInFlight(svc) })
 
-			provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC
+			provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
 			workingDir := t.TempDir()
 			sourceDir := t.TempDir()
 			const agentID = "fork-relaunch-agent"
@@ -833,7 +833,7 @@ func TestRelaunchForStartupSettingsChange_ForkSessionHandling(t *testing.T) {
 		svc, _, _ := setupTestService(t)
 		t.Cleanup(func() { drainAllInFlight(svc) })
 
-		provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC
+		provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
 		workingDir := t.TempDir()
 		sourceDir := t.TempDir()
 		const agentID = "fork-relaunch-stale-fallback"
@@ -885,7 +885,7 @@ func TestOpenAgentForkSourceReadsSnapshotUnderTranscriptMutex(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
-			provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC
+			provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
 			reg := registryWithPlugin(t, provider, forkCapabilityPlugin{
 				Provider:     testRegistry.Plugin(provider),
 				supportsFork: true,
@@ -1120,7 +1120,7 @@ func TestListAgents_SpawnedByAgentIds(t *testing.T) {
 	ctx := t.Context()
 	svc, d, _ := setupTestService(t)
 	workingDir := t.TempDir()
-	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
 
 	createRoot := func(id, spawnedBy string) {
 		t.Helper()

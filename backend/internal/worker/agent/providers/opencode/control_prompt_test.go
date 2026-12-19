@@ -18,11 +18,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
 
-// These cases read and answer the control requests of OpenCode's native
-// protocol (opencodeProvider). family_control_prompt_test.go states the
-// promises of the family's Agent Client Protocol transport, which Kilo
-// speaks.
-
 // nativeShellPermission is a stored `permission.asked` event of a shell call,
 // as the native control registry publishes it.
 const nativeShellPermission = `{"type":"permission.asked","data":{"id":"per_1","sessionID":"ses_1","action":"shell",

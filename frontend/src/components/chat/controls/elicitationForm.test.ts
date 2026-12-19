@@ -99,6 +99,61 @@ describe('elicitation form', () => {
     expect(form.read({ [key('color')]: '"unknown"' }).error).toBeTruthy()
   })
 
+  // A boolean whose schema titles its two values keeps the titles, such as the yes and the no label of a swipe
+  // card, and a boolean without them reads Yes and No.
+  it('keeps the titles that a boolean schema gives its values', () => {
+    const form = createElicitationForm({
+      type: 'object',
+      properties: {
+        ship: {
+          type: 'boolean',
+          oneOf: [
+            { const: true, title: 'Ship it' },
+            { const: false, title: 'Hold' },
+          ],
+        },
+        plain: { type: 'boolean' },
+      },
+    })
+    expect(form.fields[0]?.options).toEqual([
+      { value: 'true', label: 'Ship it' },
+      { value: 'false', label: 'Hold' },
+    ])
+    expect(form.fields[1]?.options).toEqual([
+      { value: 'true', label: 'Yes' },
+      { value: 'false', label: 'No' },
+    ])
+    expect(form.read({ [key('ship')]: 'false' })).toEqual({
+      content: { ship: false },
+    })
+    expect(form.read({})).toEqual({ content: {} })
+  })
+
+  // A rule states that a text holds line breaks and the hint that the field shows while it is empty. The text keeps
+  // its line breaks in the content.
+  it('reads the multiline and placeholder rules of a field', () => {
+    const form = createElicitationForm({
+      type: 'object',
+      properties: {
+        notes: { type: 'string', default: 'First line\nSecond line' },
+        name: { type: 'string' },
+      },
+    }, [
+      { key: 'notes', multiline: true },
+      { key: 'name', placeholder: 'A short name' },
+    ])
+    expect(form.fields.map(field => [field.key, field.multiline, field.placeholder])).toEqual([
+      ['notes', true, ''],
+      ['name', false, 'A short name'],
+    ])
+    expect(form.read({ [key('notes')]: 'One\nTwo' })).toEqual({
+      content: { notes: 'One\nTwo' },
+    })
+    expect(form.read({})).toEqual({
+      content: { notes: 'First line\nSecond line' },
+    })
+  })
+
   it('validates nested schemas through JSON fields', () => {
     const form = createElicitationForm({
       type: 'object',

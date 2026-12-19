@@ -708,6 +708,9 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		{leapmuxv1connect.WorkerAgentServiceRenameAgentProcedure, &leapmuxv1.RenameAgentRequest{AgentId: agentID, Title: "after"}},
 		{leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)}},
 		{leapmuxv1connect.WorkerAgentServiceInterruptAgentProcedure, &leapmuxv1.InterruptAgentRequest{AgentId: agentID}},
+		{leapmuxv1connect.WorkerAgentServiceRemoveAgentSecretProcedure, &leapmuxv1.RemoveAgentSecretRequest{
+			AgentId: agentID, Secret: &leapmuxv1.AgentStoredSecret{Name: "API_KEY", Scope: leapmuxv1.AgentSecretScope_AGENT_SECRET_SCOPE_GLOBAL},
+		}},
 		{leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
 			AgentId: agentID, InputId: "input-1", Text: "hi",
 			Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
@@ -1105,7 +1108,7 @@ func TestArchiveWatchUsesPrivateStateWithoutFullWatch(t *testing.T) {
 		return len(states) > 0
 	}, "archival must reach private-state subscribers without a WatchEvents FULL watcher")
 	assert.True(t, states[len(states)-1].GetWorkspaceArchived())
-	assert.False(t, svc.Watchers.agents.hasWatcher(id))
+	assert.False(t, svc.Watchers.agents.hasEntity(id))
 }
 
 func TestWorkspaceArchive_TerminalClosedBroadcastUsesLiveExitCode(t *testing.T) {

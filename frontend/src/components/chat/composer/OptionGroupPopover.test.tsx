@@ -167,7 +167,7 @@ describe('OptionGroupPopover', () => {
   })
 
   it('labels any group whose level nobody chose with the observed level, whatever its id', () => {
-    // An ACP provider's effort axis can use its own id, such as Goose's thinking_effort.
+    // An ACP provider's effort axis can use its own id, such as Devin's thought_level.
     const thinking = group({
       id: 'thinking_effort',
       label: 'Thinking',
@@ -563,7 +563,7 @@ describe('OptionGroupPopover', () => {
     expect(screen.getByTestId('model-sonnet')).toBeInTheDocument()
   })
 
-  // Kilo offers about 400 models. Each row reads the current value to mark itself selected, so a resolution per read
+  // A catalog can offer hundreds of models. Each row reads the current value to mark itself selected, so a resolution per read
   // scanned the whole catalog once for each row: a stall of seconds on each status push.
   it('resolves the current value once per change, not once per option row', async () => {
     const options = Array.from({ length: 400 }, (_, index) => ({ id: `model-${index}`, name: `Model ${index}` }))

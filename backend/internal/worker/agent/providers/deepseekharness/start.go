@@ -173,7 +173,7 @@ func connectDeepSeekHarness(ctx context.Context, opts agent.Options, sink agent.
 		return nil, nil, nil, nil, fail("authenticate", err)
 	}
 	var nativeCatalog nativeModelCatalog
-	if err := a.rpc.call(startup, "session/modelCatalog", nil, &nativeCatalog); err != nil {
+	if err := a.rpc.call(startup, "models/catalog", nil, &nativeCatalog); err != nil {
 		startupCancel()
 		return nil, nil, nil, nil, fail("model catalog", err)
 	}

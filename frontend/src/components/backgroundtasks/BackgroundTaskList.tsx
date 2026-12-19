@@ -53,8 +53,8 @@ const LOAD_FAILED_MESSAGE = 'Could not load background tasks from the worker'
  *
  * The key itself is the registry identity and stays exact everywhere it is
  * looked up; this attribute only lets a reader (a test, devtools) name the row
- * in the DOM. A native key can carry control characters (a Cursor tool call
- * id embeds newlines), and an attribute holding them breaks every selector and
+ * in the DOM. A native key can carry control characters (a tool call
+ * id can embed newlines), and an attribute holding them breaks every selector and
  * snapshot that touches it, so each control character renders as U+FFFD. The
  * attribute is never a lookup key: nothing in the app reads it back.
  */
@@ -69,7 +69,7 @@ export function rowDomIdentity(key: string): string {
   return clean
 }
 
-// Cursor keys can contain newlines, so the browser cleans display text without changing the key.
+// A native key can contain newlines, so the browser cleans display text without changing the key.
 // The Worker already cleans titles. cleanName preserves that cleaned value.
 function rowTitle(item: BackgroundTaskDisplayItem): string {
   // Optional descriptions skip the cleaner when absent.

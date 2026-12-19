@@ -20,11 +20,11 @@ describe('AgentProviderSelector', () => {
     expect(sortAgentProvidersByName([
       AgentProvider.CODEX,
       AgentProvider.CLAUDE_CODE,
-      AgentProvider.CURSOR,
+      AgentProvider.GROK_BUILD,
     ])).toEqual([
       AgentProvider.CLAUDE_CODE,
       AgentProvider.CODEX,
-      AgentProvider.CURSOR,
+      AgentProvider.GROK_BUILD,
     ])
   })
 

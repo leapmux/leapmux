@@ -22,12 +22,15 @@ import { ZCODE_AGENT } from './scenarios'
 zcodeTest('rejects a native ZCode plan and delivers approval-shaped feedback as feedback', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.setViewportSize({ width: 780, height: 1000 })
   const { agentId } = await openProviderAgent(leapmuxServer, authenticatedEmptyWorkspace.workspaceId, ZCODE_AGENT, {
     directoryPrefix: 'zcode-feedback-',
     optionValues: { [OPTION_ID_PERMISSION_MODE]: 'plan' },
   })
   await openWorkspace(page, authenticatedEmptyWorkspace.workspaceId)
+  // Narrow the window only after the workspace opens. When the window narrows to 780 pixels, the app collapses both
+  // sidebars into their rails and keeps that state across a reload, so the reload in `openWorkspace` would find no
+  // workspace row to click.
+  await page.setViewportSize({ width: 780, height: 1000 })
   await expectSettingsChip(page, 'Plan')
   // Script the plan request and the reply to its feedback as separate turns.
   // Approval-shaped feedback must remain feedback.

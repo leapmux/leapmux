@@ -12,11 +12,8 @@ import { googleFunctionDeclarations } from './googleModelContent'
  * protocol is one edit here.
  */
 
-/** The protocols that state their conversation in a generic body. The AWS event stream of Kiro does not. */
-export type GenericModelProtocol = Exclude<MockModelProtocol, 'aws-event-stream'>
-
 /** The body field that holds the conversation rows of each generic protocol. */
-const ROWS_FIELD: Readonly<Record<GenericModelProtocol, string>> = {
+const ROWS_FIELD: Readonly<Record<MockModelProtocol, string>> = {
   'openai-chat-completions': 'messages',
   'openai-responses': 'input',
   'anthropic-messages': 'messages',
@@ -29,13 +26,13 @@ const ROWS_FIELD: Readonly<Record<GenericModelProtocol, string>> = {
  * whose service states no generic rows.
  */
 export function requestRows(protocol: MockModelProtocol, body: unknown): unknown {
-  if (protocol === 'aws-event-stream' || !isObject(body))
+  if (!isObject(body))
     return undefined
   return body[ROWS_FIELD[protocol]]
 }
 
 /** The content of one conversation row, unchanged: `parts` for Google, and `content` for each other protocol. */
-export function rowContent(protocol: GenericModelProtocol, row: Record<string, unknown>): unknown {
+export function rowContent(protocol: MockModelProtocol, row: Record<string, unknown>): unknown {
   return protocol === 'google-generative-language'
     ? row.parts
     : row.content
@@ -49,7 +46,7 @@ export function rowContent(protocol: GenericModelProtocol, row: Record<string, u
  *   its environment in a `system` row after the prompt.
  * - Google: none, because it keeps its system instructions outside the rows.
  */
-const SYSTEM_ROW_ROLES: Readonly<Record<GenericModelProtocol, ReadonlySet<unknown>>> = {
+const SYSTEM_ROW_ROLES: Readonly<Record<MockModelProtocol, ReadonlySet<unknown>>> = {
   'openai-chat-completions': new Set(['system', 'developer']),
   'openai-responses': new Set(['system', 'developer']),
   'anthropic-messages': new Set(['system']),
@@ -57,7 +54,7 @@ const SYSTEM_ROW_ROLES: Readonly<Record<GenericModelProtocol, ReadonlySet<unknow
 }
 
 /** Whether one conversation row carries system instructions, by the roles that {@link SYSTEM_ROW_ROLES} states. */
-export function isSystemRow(protocol: GenericModelProtocol, row: Record<string, unknown>): boolean {
+export function isSystemRow(protocol: MockModelProtocol, row: Record<string, unknown>): boolean {
   return SYSTEM_ROW_ROLES[protocol].has(row.role)
 }
 
@@ -89,7 +86,6 @@ export function requestSystemFields(protocol: MockModelProtocol, body: unknown):
         ? [body.systemInstruction.parts]
         : []
     case 'openai-chat-completions':
-    case 'aws-event-stream':
       return []
   }
 }
@@ -115,7 +111,7 @@ export function toolDescriptor(entry: Record<string, unknown>): Record<string, u
  * array. An entry that is not an object fails, because no protocol states one.
  */
 export function requestToolDescriptors(protocol: MockModelProtocol, body: unknown): Record<string, unknown>[] | undefined {
-  if (protocol === 'aws-event-stream' || !isObject(body) || !Array.isArray(body.tools))
+  if (!isObject(body) || !Array.isArray(body.tools))
     return undefined
   if (protocol === 'google-generative-language')
     return googleFunctionDeclarations(body.tools)

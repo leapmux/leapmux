@@ -57,7 +57,7 @@ type StoredSessionQuery struct {
 	// Limit caps the returned records. Zero means DefaultStoredSessionLimit.
 	Limit int
 	// Shell and LoginShell select the shell environment for a provider that lists sessions through
-	// its own CLI. Amp stores threads on its server and requires amp threads list. The CLI uses the
+	// its own CLI. The CLI uses the
 	// same PATH and login environment as the agent, so it reads the same account. Empty values
 	// select the platform defaults.
 	Shell      string
@@ -135,8 +135,7 @@ func (q StoredSessionQuery) EffectiveLimit() int {
 }
 
 // XDGDataHome follows the xdg-basedir package. It reads XDG_DATA_HOME and defaults to
-// ~/.local/share on every platform, including macOS. OpenCode and Kilo use this convention. MiMo
-// Code and Goose use it also. The native macOS Application Support location would find no
+// ~/.local/share on every platform, including macOS. OpenCode uses this convention. The native macOS Application Support location would find no
 // sessions.
 func (q StoredSessionQuery) XDGDataHome() string {
 	if dir := strings.TrimSpace(q.Env("XDG_DATA_HOME")); dir != "" {

@@ -332,7 +332,7 @@ func TestDecodeZCodeSubagentLifecycleTransition(t *testing.T) {
 	assert.Equal(t, "Inspect.", transition.prompt)
 	assert.Equal(t, bgtask.StatusSucceeded, transition.status)
 	assert.True(t, transition.final)
-	assert.Equal(t, "Final report", transition.report.Text)
+	assert.Equal(t, "Final report", transition.report)
 	assert.Equal(t, zcodeFinalReportID("spawn-1"), transition.reportID)
 	assert.Equal(t, "zcode-final:spawn-1", zcodeFinalReportID("spawn-1"))
 	assert.Equal(t, "zcode-final:spawn-1#2", agent.ScopeSubagentReportID(zcodeFinalReportID("spawn-1"), 1))
@@ -939,6 +939,24 @@ func TestZCodeBackgroundSubagentEndsAfterItsReport(t *testing.T) {
 	assert.Equal(t, bgtask.StatusSucceeded, row.Status)
 	assert.Len(t, sink.ChildAgentIDs(), 1, "one subagent has one transcript")
 	require.Len(t, sink.LeapMuxNotifications(), 1, "the parent reads the report of its background run")
+}
+
+// A report in the subagent's own tab carries no label, on every path. The final
+// lifecycle event of a background run reports to the parent too, and that copy
+// names the subagent. A report of a running subagent stays in its tab.
+func TestZCodeSubagentLifecycleReportLabelsOnlyTheParentCopy(t *testing.T) {
+	t.Parallel()
+	a, sink, _, _ := newZCodeLifecycleChild(t)
+	a.HandleOutput(zcodeEventLine(t, 5, contracts.ZCodeEventSessionUpdated,
+		`{"agentId":"agent_1","agentType":"general-purpose","background":true,"parentToolCallId":"spawn-1","status":"running","message":"Half of the files are counted."}`))
+	a.HandleOutput(zcodeEventLine(t, 6, contracts.ZCodeEventSessionUpdated, zcodeBackgroundSubagentTask("completed")))
+	a.HandleOutput(zcodeEventLine(t, 7, contracts.ZCodeEventSessionUpdated, zcodeBackgroundLifecycleEnd))
+
+	childIDs := sink.ChildAgentIDs()
+	require.Len(t, childIDs, 1)
+	assert.Equal(t, [][2]string{{"", "Half of the files are counted."}, {"", "There are 42 files."}},
+		zcodeSubagentReports(sink.Child(childIDs[0])))
+	assert.Equal(t, [][2]string{{"file census", "There are 42 files."}}, zcodeSubagentReports(&sink.Sink))
 }
 
 // The end in the other order ends the transcript once too.

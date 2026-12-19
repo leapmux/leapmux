@@ -12,7 +12,7 @@ const metaKey = "_meta"
 //
 // A runtime of the Agent Client Protocol family reads its own fields of a
 // reply from `_meta`: Grok Build reads the reason of a refused permission as
-// `_meta.followup_message`, and Kiro reads it as `_meta.kiro.rejectionReason`.
+// `_meta.followup_message`.
 //
 // Each level keeps every other key that it holds. A level that is absent, or
 // that holds a value other than a map[string]any, becomes a new object, so a

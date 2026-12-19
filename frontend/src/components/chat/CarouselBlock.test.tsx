@@ -753,4 +753,31 @@ describe('CarouselBlock', () => {
       dispose()
     }
   })
+
+  it('keeps the current slide when the context changes and stores no slide', () => {
+    // A context without `getBlockUiState`, as of a preview, holds no slide. A new context object is then no request for slide 0.
+    const [context, setContext] = createSignal<MarkdownRenderContext>({
+      rowOffscreen: () => false,
+    })
+    const view = render(() => (
+      <CarouselBlock
+        slides={[
+          htmlSlide('<p>S0</p>'),
+          htmlSlide('<p>S1</p>'),
+          htmlSlide('<p>S2</p>'),
+        ]}
+        open={false}
+        blockKey="c:no-store"
+        context={context()}
+      />
+    ))
+    fireEvent.keyDown(view.getByRole('button', { name: 'Expand slides' }), { key: 'End' })
+    expect(view.container.textContent).toContain('3 / 3')
+    for (let change = 1; change <= 2; change++) {
+      setContext({
+        rowOffscreen: () => false,
+      })
+      expect(view.container.textContent, `after context change ${change}`).toContain('3 / 3')
+    }
+  })
 })

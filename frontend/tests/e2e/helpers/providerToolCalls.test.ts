@@ -1,8 +1,8 @@
 import type { MockModelToolCall } from './mockModelScript'
 import type { AntigravitySwarmArguments, QuestionRequest, TodoStatus } from './providerToolCalls'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import process from 'node:process'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
@@ -10,8 +10,6 @@ import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import {
-  AMP_SHELL_WAIT_LIMIT_MS,
-  ampShellCommandStatusToolCall,
   ANTIGRAVITY_BACKGROUND_TASK_ID_CAPTURE,
   antigravityFinishToolCall,
   antigravityManageTaskToolCall,
@@ -23,28 +21,12 @@ import {
   backgroundBashToolCall,
   bashToolCall,
   blockGoalToolCall,
+  catalogWorkflowToolNames,
   claudeSkillToolCall,
   claudeSubagentHandbackToolCall,
   claudeTaskCreateToolCall,
   claudeTaskUpdateToolCall,
-  clineRunTeammateTaskToolCall,
-  clineSpawnTeammateToolCall,
-  codebuddyFindToolsToolCall,
-  codebuddyFindWorkflowToolCall,
-  codebuddyReplToolCall,
-  codebuddyTaskCreateToolCall,
-  codebuddyTaskOutputToolCall,
-  codebuddyTaskStopToolCall,
-  codebuddyTaskUpdateToolCall,
-  codebuddyTeammateToolCall,
-  codebuddyWaitForMcpServersToolCall,
-  codebuddyWorkflowToolCall,
   codeExecutionToolCall,
-  codewhaleBashAliasToolCall,
-  codewhaleEditToolCall,
-  codewhaleReadMediaToolCall,
-  codewhaleToolSearchToolCall,
-  codewhaleWorkflowToolCall,
   codexEscalatedCommandToolCall,
   codexExecToolCall,
   codexWaitAgentToolCall,
@@ -55,67 +37,31 @@ import {
   copilotApplyPatchToolCall,
   copilotAsyncBashToolCall,
   createGoalToolCall,
-  cursorCreatePlanToolCall,
-  cursorGenerateImageToolCall,
-  cursorMergeTodosToolCall,
-  cursorWebFetchPermissionToolCall,
   DEEPSEEK_HARNESS_GOAL_ID_CAPTURE,
   deepseekHarnessEscalatedBashToolCall,
   deepseekHarnessGetGoalToolCall,
   deepseekHarnessReadImageToolCall,
   deepseekHarnessRunCodeToolCall,
   deepseekHarnessUpdateGoalToolCall,
-  diracCondenseToolCall,
-  diracEditAnchorCapture,
-  diracRespondToolCall,
-  diracResumeSubagentToolCall,
-  droidExecuteToolCall,
-  droidScriptToolCall,
-  droidToolCallId,
-  droidToolSearchToolCall,
   editToolCall,
   enterPlanModeToolCall,
   exitPlanModeFromFileToolCall,
   exitPlanModeToolCall,
-  fastAgentHumanInputToolCall,
-  fastAgentNativeBashToolCall,
-  geminiCompleteTaskToolCall,
-  geminiTodoSnapshotToolCall,
-  goosePermissionJudgmentToolCall,
-  gooseReadImageToolCall,
-  grokWorkflowToolCall,
+  grokBackgroundExecuteToolCall,
   hasToolFor,
-  junieSubagentSubmitToolCall,
-  junieSubmitPlanToolCall,
-  kimiAgentSwarmToolCall,
-  kimiReadMediaFileToolCall,
-  kimiSkillToolCall,
-  kiroCompleteTodosToolCall,
-  kiroSwitchToExecutionToolCall,
-  lettaMcpCatalogArguments,
-  lettaMcpCatalogToolCall,
-  lettaMcpCliToolCall,
-  lettaTaskCreateToolCall,
-  lettaTaskListToolCall,
-  lettaTaskUpdateToolCall,
-  lettaViewImageToolCall,
+  hermesDelegateToolCall,
   mcpToolCall,
-  mimoActorCancelToolCall,
-  mimoInteractiveBashToolCall,
-  mimoTaskToolCall,
-  mimoWorkflowToolCall,
   museSubmitResultToolCall,
   ohMyPiAskFormToolCall,
   ohMyPiTodoToolCall,
   ohMyPiYieldToolCall,
+  opencodeRequestSecretToolCall,
   piCodemodeToolCall,
   piEditorProbeToolCall,
   piMcpResourceToolCall,
   piTodoToolCall,
   piWorkflowToolCall,
-  qwenWorkflowToolCall,
   readToolCall,
-  reasonixViewImageToolCall,
   spawnSubagentBatchToolCall,
   spawnSubagentToolCall,
   updateTodosToolCall,
@@ -127,6 +73,7 @@ import {
   zcodeGetWorkflowRunToolCall,
   zcodeNodeImageToolCall,
   zcodeReadRangeToolCall,
+  zcodeWaitForMcpServersToolCall,
   zcodeWorkflowSkillToolCall,
 } from './providerToolCalls'
 import { quotePosixShellArgument } from './shellArguments'
@@ -194,7 +141,7 @@ describe('native Codex code-mode result metadata', () => {
 })
 
 describe('native added-file patch encoding', () => {
-  it.each([AgentProvider.CODEX, AgentProvider.AMP])('does not add a blank line for a final LF in provider %s', async (provider) => {
+  it.each([AgentProvider.CODEX])('does not add a blank line for a final LF in provider %s', async (provider) => {
     const call = writeToolCall(provider, 'native-add', { path: 'exact.txt', content: 'computed42\n' })
     let actualPatch: unknown
     if (provider === AgentProvider.CODEX) {
@@ -225,38 +172,6 @@ describe('native added-file patch encoding', () => {
   })
 })
 
-describe('native Fast Agent label schema', () => {
-  it.each([
-    '',
-    'a'.repeat(33),
-    'invalid label!',
-    '_first',
-    'last_',
-    '한글',
-  ])('rejects a label that the native subagent refuses: %j', (description) => {
-    expect(() => spawnSubagentToolCall(AgentProvider.FAST_AGENT, 'native-child', { description, prompt: 'Actual child task.' })).toThrow('The native Fast Agent label must contain 1 to 32 ASCII characters. It must start and end with a letter or digit.')
-  })
-  it.each([
-    'a',
-    'a'.repeat(32),
-    'native-child_1',
-    ' native child ',
-  ])('preserves valid native label bytes: %j', (description) => {
-    expect(spawnSubagentToolCall(AgentProvider.FAST_AGENT, 'native-child', { description, prompt: 'Actual child task.' }).arguments)
-      .toEqual({ message: 'Actual child task.', label: description })
-  })
-})
-
-describe('Goose file reading through its native shell', () => {
-  it.each(['/private/note.txt', '/private/path $(touch marker); \'quoted\'/note.txt'])('uses the actual read operation for %j', (path) => {
-    expect(readToolCall(AgentProvider.GOOSE, 'native-goose-read', path)).toEqual({
-      id: 'native-goose-read',
-      name: 'shell',
-      arguments: { command: `cat -- ${quotePosixShellArgument(path)}` },
-    })
-  })
-})
-
 describe('zcodeReadRangeToolCall', () => {
   it.each([
     { offset: 0, limit: 1 },
@@ -284,356 +199,22 @@ describe('zcodeReadRangeToolCall', () => {
   })
 })
 
-describe('lettaMcpCatalogArguments', () => {
-  it('uses the exact native registered catalog operation and agent identity', () => {
-    expect(lettaMcpCatalogArguments('agent-native', 'echo_probe')).toEqual([
-      'mcp',
-      'tools',
-      'echo_probe',
-      '--full',
-      '--agent',
-      'agent-native',
-    ])
-  })
-  it.each([
-    '',
-    ' ',
-    'agent native',
-    'agent\n',
-    '$(touch unexpected)',
-    '한글',
-  ])('rejects an invalid native agent ID: %j', (agentId) => {
-    expect(() => lettaMcpCatalogArguments(agentId, 'echo_probe')).toThrow('valid agent and server IDs')
-  })
-  it.each([
-    '',
-    ' ',
-    'echo probe',
-    'echo\n',
-    'echo;touch unexpected',
-    '한글',
-  ])('rejects an invalid native server ID: %j', (server) => {
-    expect(() => lettaMcpCatalogArguments('agent-native', server)).toThrow('valid agent and server IDs')
-  })
-  it('preserves underscores and long valid native identifiers', () => {
-    const agent = `agent_${'a'.repeat(50_000)}`
-    const server = `server_${'_'.repeat(50_000)}`
-    expect(lettaMcpCatalogArguments(agent, server)).toEqual([
-      'mcp',
-      'tools',
-      server,
-      '--full',
-      '--agent',
-      agent,
-    ])
-  })
-})
-
-describe('lettaMcpCatalogToolCall', () => {
-  // The command runs through /bin/sh, which no Windows host offers; the quoting it asserts
-  // is POSIX shell quoting.
-  it.runIf(process.platform !== 'win32')('passes exact quoted capture and native argv through the actual Bash command', () => {
-    const scratch = resolve(process.cwd(), '../.tmp')
-    mkdirSync(scratch, { recursive: true })
-    const directory = mkdtempSync(join(scratch, 'letta-catalog-argv-'))
-    try {
-      const recorder = join(directory, 'capture "한글" $(touch forbidden).cjs')
-      writeFileSync(recorder, 'process.stdout.write(JSON.stringify(process.argv.slice(2)))')
-      const executable = join(directory, 'native "한글";`echo forbidden`')
-      const options = {
-        executable,
-        nodeExecutable: process.execPath,
-        captureScriptPath: recorder,
-        receiptId: 'actual-receipt',
-        agentId: 'agent-native',
-        server: 'echo_probe',
-      }
-      const call = lettaMcpCatalogToolCall('catalog-native', options)
-      expect(call.name).toBe('Bash')
-      expect(call.id).toBe('catalog-native')
-      const command = call.arguments?.command
-      if (typeof command !== 'string')
-        throw new TypeError('The native Letta catalog call contains no shell command.')
-      const args = JSON.parse(execFileSync('/bin/sh', ['-c', command], { cwd: directory, encoding: 'utf8' }))
-      expect(args).toEqual([
-        'actual-receipt',
-        'catalog-native',
-        executable,
-        'mcp',
-        'tools',
-        'echo_probe',
-        '--full',
-        '--agent',
-        'agent-native',
-      ])
-      expect(readdirSync(directory)).toEqual(['capture "한글" $(touch forbidden).cjs'])
-    }
-    finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
-  })
-  it.each([
-    { executable: 'letta' },
-    { nodeExecutable: 'node' },
-    { captureScriptPath: 'capture.cjs' },
-    { receiptId: '' },
-    { receiptId: 'receipt:invalid' },
-  ])('rejects an invalid capture identity or relative native path: %j', (overrides) => {
-    const options = {
-      executable: resolve('letta'),
-      nodeExecutable: process.execPath,
-      captureScriptPath: resolve('capture.cjs'),
-      receiptId: 'receipt-native',
-      agentId: 'agent-native',
-      server: 'echo_probe',
-      ...overrides,
-    }
-    expect(() => lettaMcpCatalogToolCall('catalog-native', options)).toThrow('valid identities and absolute executable paths')
-  })
-  it.each([
-    '',
-    'catalog:invalid',
-    'catalog\n',
-    '$(touch unexpected)',
-  ])('rejects an invalid native call ID: %j', (callId) => {
-    expect(() => lettaMcpCatalogToolCall(callId, {
-      executable: resolve('letta'),
-      nodeExecutable: process.execPath,
-      captureScriptPath: resolve('capture.cjs'),
-      receiptId: 'receipt-native',
-      agentId: 'agent-native',
-      server: 'echo_probe',
-    })).toThrow('valid identities and absolute executable paths')
-  })
-})
-
-describe('lettaMcpCliToolCall', () => {
-  it.each([
-    {
-      label: 'empty',
-      input: { value: '' },
-    },
-    {
-      label: 'zero',
-      input: { value: 0 },
-    },
-    {
-      label: 'false',
-      input: { value: false },
-    },
-    {
-      label: 'Unicode',
-      input: { value: '한글 "quoted" \\ path' },
-    },
-    {
-      label: 'shell substitution',
-      input: { value: '$(touch BAD_SHELL_EXPANSION) `touch BAD_BACKTICK_EXPANSION` \' " 한글\\' },
-    },
-    // The command runs through sh, which no Windows host offers; the quoting it asserts is POSIX shell quoting.
-  ].filter(() => process.platform !== 'win32'))('passes the $label payload as unchanged native arguments', ({ input }) => {
-    const scratch = resolve(process.cwd(), '../.tmp')
-    mkdirSync(scratch, { recursive: true })
-    const directory = mkdtempSync(join(scratch, 'letta-mcp-argv-'))
-    try {
-      const recorder = join(directory, 'arguments.cjs')
-      writeFileSync(recorder, 'process.stdout.write(JSON.stringify(process.argv.slice(2)))')
-      const call = lettaMcpCliToolCall('native-mcp', 'agent-native', 'mcp__echo_probe__echo', input)
-      const command = call.arguments?.command
-      if (typeof command !== 'string')
-        throw new TypeError('The native Letta MCP builder returned no Bash command.')
-      const script = `letta() { node ${quotePosixShellArgument(recorder)} "$@"; }\n${command}`
-      const output = execFileSync('sh', ['-c', script], { cwd: directory, encoding: 'utf8' })
-      expect(JSON.parse(output)).toEqual([
-        'mcp',
-        'call',
-        'mcp__echo_probe__echo',
-        '--agent',
-        'agent-native',
-        '--args',
-        JSON.stringify(input),
-      ])
-      expect(readdirSync(directory)).toEqual(['arguments.cjs'])
-    }
-    finally {
-      rmSync(directory, { recursive: true, force: true })
-    }
-  })
-
-  it.each([
-    '',
-    ' ',
-    'agent native',
-    'agent-native ',
-    '$(unsafe)',
-  ])('rejects an invalid native agent ID: %j', (agentId) => {
-    expect(() => lettaMcpCliToolCall('native-mcp', agentId, 'mcp__echo_probe__echo', {})).toThrow('valid agent ID')
-  })
-  it.each([
-    '',
-    'echo',
-    'mcp__server',
-    'mcp__server__tool;unsafe',
-    'mcp__a__',
-    'mcp____tool',
-    'mcp_____',
-  ])('rejects an invalid native MCP tool ID: %j', (toolId) => {
-    expect(() => lettaMcpCliToolCall('native-mcp', 'agent-native', toolId, {})).toThrow('server and tool')
-  })
-
-  it.each(['a', '_', '__', 'a_b', 'a__b', '-'])('preserves underscores and separators inside the native server and tool: %j', (part) => {
-    for (const other of ['a', '_', '__', 'a_b', 'a__b', '-']) {
-      expect(() => lettaMcpCliToolCall('native-mcp', 'agent-native', `mcp__${part}__${other}`, {})).not.toThrow()
-    }
-  })
-
-  it('accepts a long valid native identifier without ambiguous matching', () => {
-    const toolId = `mcp__${'_'.repeat(50_000)}`
-    const call = lettaMcpCliToolCall('native-mcp', `agent-${'a'.repeat(50_000)}`, toolId, {})
-    expect(call.arguments?.command).toContain(toolId)
-  })
-
-  it('rejects a long native identifier with an invalid final character', () => {
-    expect(() => lettaMcpCliToolCall('native-mcp', 'agent-native', `mcp__${'_'.repeat(50_000)}!`, {})).toThrow('server and tool')
-  })
-})
-
-describe('goosePermissionJudgmentToolCall', () => {
-  it.each([
-    { ids: [] },
-    {
-      ids: ['actual-read'],
-    },
-    {
-      ids: ['실제 요청', 'quoted"request', ''],
-    },
-  ])('preserves the native read-only IDs without sharing the input array: $ids', ({ ids }) => {
-    const result = goosePermissionJudgmentToolCall('native-judge', ids)
-    expect(result).toEqual({
-      id: 'native-judge',
-      name: 'platform__tool_by_tool_permission',
-      arguments: { read_only_request_ids: ids },
-    })
-    expect(result.arguments?.read_only_request_ids).not.toBe(ids)
-  })
-})
-
-describe('codebuddyFindToolsToolCall', () => {
-  it('preserves exact deferred names without sharing the caller array', () => {
-    const names = ['REPL', 'Workflow']
-    const call = codebuddyFindToolsToolCall('native-search', names)
-    expect(call).toEqual({
-      id: 'native-search',
-      name: 'ToolSearch',
-      arguments: { tool_names: names },
-    })
-    expect(call.arguments?.tool_names).not.toBe(names)
-  })
-
-  it.each([
-    { names: [] },
-    {
-      names: [''],
-    },
-  ])('refuses missing deferred tool names: %j', ({ names }) => {
-    expect(() => codebuddyFindToolsToolCall('native-search', names)).toThrow('exact tool names')
-  })
-})
-
-describe('droidToolSearchToolCall', () => {
-  it('keeps exact selection text and the native call ID with an optional maximum', () => {
-    expect(droidToolSearchToolCall('search', 'select:Read,Execute', 100)).toEqual({
-      id: droidToolCallId('search'),
-      name: 'ToolSearch',
-      arguments: { query: 'select:Read,Execute', max_results: 100 },
-    })
-    expect(droidToolSearchToolCall(droidToolCallId('search'), 'select:Read').arguments).toEqual({ query: 'select:Read' })
-  })
-
-  it.each([
-    0,
-    -1,
-    1.5,
-    Number.NaN,
-    Number.POSITIVE_INFINITY,
-    Number.MAX_SAFE_INTEGER + 1,
-  ])('rejects an invalid native result maximum: %s', (maxResults) => {
-    expect(() => droidToolSearchToolCall('search', 'execute', maxResults)).toThrow('positive safe result maximum')
-  })
-})
-
-describe('droidScriptToolCall', () => {
-  it('keeps raw source and native directives with the exact native call ID', () => {
-    const script = '// @script: {"await":true}\nreturn "출력" + (40 + 2);\n'
-    expect(droidScriptToolCall('native-script', script)).toEqual({
-      id: droidToolCallId('native-script'),
-      name: 'Script',
-      arguments: { script },
-    })
-    expect(droidScriptToolCall(droidToolCallId('native-script'), script).arguments).toEqual({ script })
-  })
-
-  it('accepts the exact UTF-8 size limit and rejects a multibyte overflow', () => {
-    const script = 'x'.repeat(512 * 1024)
-    expect(droidScriptToolCall('limit', script).arguments?.script).toBe(script)
-    expect(() => droidScriptToolCall('limit', `${script}한`)).toThrow('512 KiB')
-  })
-
-  it.each(['', ' ', '\n'])('rejects empty source: %j', (source) => {
-    expect(() => droidScriptToolCall('script', source)).toThrow('nonempty source')
-  })
-
-  it.each([
-    null,
-    undefined,
-    0,
-    -1,
-    Number.NaN,
-    Number.POSITIVE_INFINITY,
-    {},
-    [],
-  ])('rejects a non-string source: %j', (source) => {
-    expect(() => Reflect.apply(droidScriptToolCall, undefined, ['script', source])).toThrow('nonempty source')
-  })
-})
-
-describe('codebuddyReplToolCall', () => {
-  it('keeps the direct native code source without a deferred wrapper', () => {
-    expect(codebuddyReplToolCall('native-repl', '\nreturn 40 + 2;\n')).toEqual({
-      id: 'native-repl',
-      name: 'REPL',
-      arguments: { code: '\nreturn 40 + 2;\n' },
-    })
-  })
-})
-
 describe('codeExecutionToolCall', () => {
   it.each([
     { provider: AgentProvider.CODEX, name: 'exec', field: 'input' },
     { provider: AgentProvider.PI, name: 'codemode', field: 'code' },
     { provider: AgentProvider.COMMAND_CODE, name: 'codemode', field: 'code' },
-    { provider: AgentProvider.CODEWHALE, name: 'execute_tools', field: 'code' },
-    { provider: AgentProvider.CODEBUDDY, name: 'DeferExecuteTool', field: 'deferred' },
-    { provider: AgentProvider.MIMO_CODE, name: 'exec', field: 'code' },
     { provider: AgentProvider.OH_MY_PI, name: 'eval', field: 'code' },
     { provider: AgentProvider.ZCODE, name: 'mcp__node_repl__js', field: 'code' },
-    { provider: AgentProvider.QWEN_CODE, name: 'exec', field: 'source' },
-    { provider: AgentProvider.GOOSE, name: 'execute_javascript', field: 'code' },
     { provider: AgentProvider.OPENCODE, name: 'execute', field: 'code' },
-    { provider: AgentProvider.KILO, name: 'execute', field: 'code' },
-    { provider: AgentProvider.DROID, name: 'Script', field: 'script' },
-    { provider: AgentProvider.LETTA, name: 'Workflow', field: 'script' },
     { provider: AgentProvider.CLAUDE_CODE, name: 'Workflow', field: 'script' },
     { provider: AgentProvider.QODER, name: 'Workflow', field: 'script' },
     { provider: AgentProvider.ANTIGRAVITY_CLI, name: 'run_workflow', field: 'Script' },
-    { provider: AgentProvider.AMP, name: 'code_exec', field: 'code' },
-    { provider: AgentProvider.DIRAC, name: 'execute_command', field: 'script' },
-    { provider: AgentProvider.REASONIX, name: 'run_script', field: 'script' },
+    { provider: AgentProvider.DEVIN, name: 'scripted_tools', field: 'script' },
   ])('preserves native source text for $provider', ({ provider, name, field }) => {
     const source = 'const value = "출력";\nreturn value;'
     const call = codeExecutionToolCall(provider, 'native-code', source)
-    expect(call.id).toBe(provider === AgentProvider.DROID
-      ? droidToolCallId('native-code')
-      : 'native-code')
+    expect(call.id).toBe('native-code')
     expect(call.name).toBe(name)
     if (field === 'deferred') {
       expect(call.arguments).toEqual({
@@ -650,41 +231,6 @@ describe('codeExecutionToolCall', () => {
 
   it('refuses a provider without an audited native executor', () => {
     expect(() => codeExecutionToolCall(AgentProvider.GITHUB_COPILOT, 'native-code', '')).toThrow('no audited native code executor')
-  })
-
-  it('selects the native Node script path without constructing a shell command', () => {
-    expect(codeExecutionToolCall(AgentProvider.DIRAC, 'native-script', 'console.log(40 + 2);')).toEqual({
-      id: 'native-script',
-      name: 'execute_command',
-      arguments: { script: 'console.log(40 + 2);', language: 'node' },
-    })
-  })
-})
-
-describe('native Droid Execute arguments', () => {
-  it('supplies all required current native command fields with conservative risk', () => {
-    const call = bashToolCall(AgentProvider.DROID, 'required-command', 'printf "native output"')
-    expect(call.arguments).toEqual({ command: 'printf "native output"', summary: 'Run the scripted command', riskLevel: 'medium' })
-  })
-
-  it.each(['low', 'medium', 'high'] as const)('retains an explicitly selected native risk %s', (riskLevel) => {
-    const command = '\n  printf "출력"\n'
-    expect(droidExecuteToolCall('explicit', { command, summary: 'Print the native output', riskLevel }))
-      .toEqual({
-        id: droidToolCallId('explicit'),
-        name: 'Execute',
-        arguments: { command, summary: 'Print the native output', riskLevel },
-      })
-  })
-
-  it.each([
-    { id: '', command: 'echo value', summary: 'Print a value' },
-    { id: 'call', command: ' ', summary: 'Print a value' },
-    { id: 'call', command: 'echo value', summary: '' },
-  ])('rejects a missing required native field %j', ({ id, command, summary }) => {
-    expect(() => droidExecuteToolCall(id, { command, summary, riskLevel: 'low' })).toThrow(id === ''
-      ? 'nonempty ID'
-      : 'requires an ID')
   })
 })
 
@@ -749,26 +295,6 @@ describe('claudeSubagentHandbackToolCall', () => {
   })
 })
 
-describe('codewhaleToolSearchToolCall', () => {
-  it.each(['image_probe show', '', 'a"quote\n$literal'])('preserves the native discovery query: %s', (query) => {
-    expect(codewhaleToolSearchToolCall('native-discovery', query)).toEqual({
-      id: 'native-discovery',
-      name: 'tool_search',
-      arguments: { query },
-    })
-  })
-})
-
-describe('codewhaleReadMediaToolCall', () => {
-  it.each(['/work/shot.png', '', '/work/a space/quote".png'])('preserves the native media path: %s', (path) => {
-    expect(codewhaleReadMediaToolCall('native-media', path)).toEqual({
-      id: 'native-media',
-      name: 'read_media',
-      arguments: { path },
-    })
-  })
-})
-
 describe('the Copilot edit and write builders', () => {
   it('sends an edit as one Update File hunk through the freeform apply_patch tool', () => {
     expect(editToolCall(AgentProvider.GITHUB_COPILOT, 'copilot-edit', { path: '/work/a.txt', before: 'OLD', after: 'NEW' })).toEqual({
@@ -785,23 +311,18 @@ describe('the Copilot edit and write builders', () => {
       input: '*** Begin Patch\n*** Add File: /work/b.txt\n+first\n+second\n*** End Patch',
     })
   })
-
-  it('sends the same patch text as the Codex and Amp builders', () => {
-    const edit = { path: '/work/a.txt', before: 'OLD', after: 'NEW' }
-    const amp = editToolCall(AgentProvider.AMP, 'amp-edit', edit)
-    expect(editToolCall(AgentProvider.GITHUB_COPILOT, 'copilot-edit', edit).input).toBe(amp.arguments?.patchText)
-  })
 })
 
 describe('WORKFLOW_TOOL_NAMES', () => {
   it('holds each workflow tool name of the table once, in order', () => {
     expect(WORKFLOW_TOOL_NAMES).toEqual([
-      'AgentSwarm',
       'CreateWorkflow',
+      'Execute',
       'SubagentWorkflow',
       'Workflow',
+      'delegate_task',
       'run_workflow',
-      'team_run_task',
+      'scripted_tools',
       'workflow',
     ])
   })
@@ -824,32 +345,19 @@ describe('WORKFLOW_TOOL_NAMES', () => {
       call: zcodeCreateWorkflowToolCall('w', 'probe', 'return 1'),
     },
     {
-      provider: AgentProvider.MIMO_CODE,
-      call: mimoWorkflowToolCall('w', 'return 1'),
-    },
-    {
-      provider: AgentProvider.KIMI_CODE,
-      call: kimiAgentSwarmToolCall('w', 'Probe', 'Reply {{item}}.', ['A']),
-    },
-    {
-      provider: AgentProvider.QWEN_CODE,
-      call: qwenWorkflowToolCall('w', 'return 1'),
-    },
-    {
-      provider: AgentProvider.CODEWHALE,
-      call: codewhaleWorkflowToolCall('w', 'Goal', 'Prompt'),
-    },
-    {
       provider: AgentProvider.GROK_BUILD,
-      call: grokWorkflowToolCall('w', 'return 1'),
-    },
-    {
-      provider: AgentProvider.CLINE,
-      call: clineRunTeammateTaskToolCall('w', 'researcher', 'Find the bug.'),
+      call: grokBackgroundExecuteToolCall('w', 'return 1'),
     },
     {
       provider: AgentProvider.DEEPSEEK_HARNESS,
       call: codeExecutionToolCall(AgentProvider.DEEPSEEK_HARNESS, 'w', 'return 1'),
+    },
+    {
+      provider: AgentProvider.HERMES,
+      call: hermesDelegateToolCall('w', [
+        { description: 'First work', prompt: 'Find the bug.' },
+        { description: 'Second work', prompt: 'Fix the bug.' },
+      ]),
     },
     {
       provider: AgentProvider.ANTIGRAVITY_CLI,
@@ -860,16 +368,9 @@ describe('WORKFLOW_TOOL_NAMES', () => {
     expect(WORKFLOW_TOOL_NAMES).toContain(call.name)
   })
 
-  it('lists the tool that the CodeBuddy wrapper runs', () => {
-    expect(workflowToolNames(AgentProvider.CODEBUDDY)).toContain(codebuddyWorkflowToolCall('w', 'return 1').arguments?.toolName)
-  })
-
   it.each([
     AgentProvider.GITHUB_COPILOT,
-    AgentProvider.GOOSE,
     AgentProvider.OPENCODE,
-    AgentProvider.KILO,
-    AgentProvider.REASONIX,
   ])('states no workflow tool for %s, whose grouping spec proves none', (provider) => {
     expect(hasToolFor(provider, 'workflowTools')).toBe(false)
     expect(workflowToolNames(provider)).toEqual([])
@@ -899,66 +400,6 @@ describe('piWorkflowToolCall', () => {
 
   it('preserves an empty script for native metadata validation', () => {
     expect(piWorkflowToolCall('empty-workflow', '').arguments).toEqual({ script: '' })
-  })
-})
-
-describe('cursor execution tool calls', () => {
-  it('requests an actual local child without adding mock metadata to the native Task arguments', () => {
-    const call = spawnSubagentToolCall(AgentProvider.CURSOR, 'native-task', {
-      description: 'Actual local child',
-      prompt: 'Run the native child.',
-      nativeExecution: { modelId: 'mock-grok' },
-    })
-    expect(call).toEqual({
-      id: 'native-task',
-      name: 'task',
-      arguments: { description: 'Actual local child', prompt: 'Run the native child.', report: '' },
-      nativeExecution: { modelId: 'mock-grok' },
-    })
-  })
-  it('builds source-backed shell and file operations for the native Run surface', () => {
-    expect(bashToolCall(AgentProvider.CURSOR, 'shell', 'printf actual')).toEqual({
-      id: 'shell',
-      name: 'shell',
-      arguments: { command: 'printf actual' },
-    })
-    expect(readToolCall(AgentProvider.CURSOR, 'read', '/project/a.txt')).toEqual({
-      id: 'read',
-      name: 'read',
-      arguments: { path: '/project/a.txt' },
-    })
-    expect(writeToolCall(AgentProvider.CURSOR, 'write', { path: '/project/a.txt', content: '' })).toEqual({
-      id: 'write',
-      name: 'write',
-      arguments: { path: '/project/a.txt', content: '' },
-    })
-    expect(editToolCall(AgentProvider.CURSOR, 'edit', { path: '/project/a.txt', before: 'old', after: '' })).toEqual({
-      id: 'edit',
-      name: 'edit',
-      arguments: { path: '/project/a.txt', before: 'old', after: '' },
-    })
-  })
-
-  it('keeps a task completion gate outside the native task arguments', () => {
-    const call = spawnSubagentToolCall(AgentProvider.CURSOR, 'task', {
-      description: 'Hold the child',
-      prompt: 'Do the child work.',
-      report: 'Child complete.',
-      completionGate: 'child-completion',
-    })
-    expect(call).toMatchObject({ completionGate: 'child-completion' })
-    expect(call.arguments).toEqual({ description: 'Hold the child', prompt: 'Do the child work.', report: 'Child complete.' })
-  })
-
-  it('keeps native child progress in service metadata instead of TaskArgs', () => {
-    const call = spawnSubagentToolCall(AgentProvider.CURSOR, 'task-progress', {
-      description: 'Actual child delta',
-      prompt: 'Do the child work.',
-      report: 'Child complete.',
-      taskProgress: 'CHILD_NATIVE_PROGRESS',
-    })
-    expect(call).toMatchObject({ taskProgress: 'CHILD_NATIVE_PROGRESS' })
-    expect(call.arguments).toEqual({ description: 'Actual child delta', prompt: 'Do the child work.', report: 'Child complete.' })
   })
 })
 
@@ -1065,27 +506,6 @@ describe('codexWaitAgentToolCall', () => {
 })
 
 describe('image-read tool calls', () => {
-  it('uses Kimi Code ReadMediaFile for an image path', () => {
-    expect(kimiReadMediaFileToolCall('kimi-image', '/work/shot.png')).toEqual({
-      id: 'kimi-image',
-      name: 'ReadMediaFile',
-      arguments: { path: '/work/shot.png' },
-    })
-  })
-
-  it('uses Goose and Reasonix native image tool schemas', () => {
-    expect(gooseReadImageToolCall('goose-image', '/work/shot.png')).toEqual({
-      id: 'goose-image',
-      name: 'read_image',
-      arguments: { source: '/work/shot.png' },
-    })
-    expect(reasonixViewImageToolCall('reasonix-image', '/work/shot.png')).toEqual({
-      id: 'reasonix-image',
-      name: 'view_image',
-      arguments: { path: '/work/shot.png' },
-    })
-  })
-
   it('uses the installed ZCode Node schema and escapes image labels', () => {
     const label = 'image "); nodeRepl.write("forged'
     expect(zcodeNodeImageToolCall('zcode-image', 'AQID', label)).toEqual({
@@ -1141,55 +561,6 @@ describe('image-read tool calls', () => {
   })
 })
 
-describe('Cursor interactive tool calls', () => {
-  it('builds a question with stable native question and option ids', () => {
-    expect(askUserQuestionToolCall(AgentProvider.CURSOR, 'cursor-q', [
-      {
-        header: 'Color',
-        question: 'Which color?',
-        options: [
-          { label: 'Blue', description: 'Use blue.' },
-          { label: 'Green', description: 'Use green.' },
-        ],
-      },
-    ])).toEqual({
-      id: 'cursor-q',
-      name: 'askQuestion',
-      arguments: {
-        title: 'Color',
-        questions: [
-          {
-            id: 'question-1',
-            prompt: 'Which color?',
-            allowMultiple: false,
-            options: [
-              { id: 'option-1-1', label: 'Blue' },
-              { id: 'option-1-2', label: 'Green' },
-            ],
-          },
-        ],
-      },
-    })
-  })
-
-  it('refuses a question call with no questions', () => {
-    expect(() => askUserQuestionToolCall(AgentProvider.CURSOR, 'cursor-q', [])).toThrow('at least one question')
-  })
-
-  it('builds native plan and web-fetch approval queries', () => {
-    expect(cursorCreatePlanToolCall('plan-1', 'Review', 'Review the change.', '# Plan')).toEqual({
-      id: 'plan-1',
-      name: 'createPlan',
-      arguments: { name: 'Review', overview: 'Review the change.', plan: '# Plan' },
-    })
-    expect(cursorWebFetchPermissionToolCall('fetch-1', 'https://example.invalid/probe')).toEqual({
-      id: 'fetch-1',
-      name: 'webFetch',
-      arguments: { url: 'https://example.invalid/probe' },
-    })
-  })
-})
-
 describe('Copilot native tool calls', () => {
   it('builds the installed exit_plan_mode request', () => {
     expect(exitPlanModeToolCall(AgentProvider.GITHUB_COPILOT, 'copilot-plan', 'Review the change.')).toEqual({
@@ -1212,144 +583,12 @@ describe('Copilot native tool calls', () => {
   })
 })
 
-describe('Amp MCP tool calls', () => {
-  it('uses the installed MCP tool name and input', () => {
-    expect(mcpToolCall(AgentProvider.AMP, 'amp-echo', {
-      server: 'echo_probe',
-      tool: 'echo',
-      input: { value: 'amp' },
-    })).toEqual({
-      id: 'amp-echo',
-      name: 'mcp__echo_probe__echo',
-      arguments: { value: 'amp' },
-    })
-  })
-})
-
-describe('kimiAgentSwarmToolCall', () => {
-  it('uses the native swarm schema for item prompts', () => {
-    expect(kimiAgentSwarmToolCall('swarm', 'Review modules', 'Review {{item}}.', ['module-a'])).toEqual({
-      id: 'swarm',
-      name: 'AgentSwarm',
-      arguments: {
-        description: 'Review modules',
-        subagent_type: 'coder',
-        prompt_template: 'Review {{item}}.',
-        items: ['module-a'],
-      },
-    })
-  })
-})
-
-describe('qwenWorkflowToolCall', () => {
-  it('uses the native inline workflow schema', () => {
-    expect(qwenWorkflowToolCall('run', 'return 1')).toEqual({
+describe('grokBackgroundExecuteToolCall', () => {
+  it('starts the cell in the background', () => {
+    expect(grokBackgroundExecuteToolCall('run', 'await host.agent("Go.").wait()')).toEqual({
       id: 'run',
-      name: 'workflow',
-      arguments: { script: 'return 1' },
-    })
-  })
-})
-
-describe('codewhaleWorkflowToolCall', () => {
-  it('uses a structured read-only plan with one child', () => {
-    expect(codewhaleWorkflowToolCall('run', 'Probe the workflow', 'Reply with PONG.')).toEqual({
-      id: 'run',
-      name: 'workflow',
-      arguments: {
-        action: 'run',
-        plan: {
-          goal: 'Probe the workflow',
-          risk: 'read_only',
-          phases: [],
-          children: [
-            {
-              label: 'Probe child',
-              prompt: 'Reply with PONG.',
-              type: 'explore',
-              file_scope: [],
-            },
-          ],
-          gates: [],
-        },
-      },
-    })
-  })
-
-  it('preserves two distinct native read-only assignments', () => {
-    const children = [
-      { label: 'First child', prompt: 'Read the first item.' },
-      { label: 'Second child', prompt: 'Read the second item.' },
-    ]
-    const call = codewhaleWorkflowToolCall('run-two', 'Read both items.', 'Unused default.', children)
-    expect(call.arguments).toHaveProperty('plan.children', children.map(child => ({ ...child, type: 'explore', file_scope: [] })))
-    expect(call.arguments).toHaveProperty('plan.risk', 'read_only')
-    expect(children).toEqual([
-      { label: 'First child', prompt: 'Read the first item.' },
-      { label: 'Second child', prompt: 'Read the second item.' },
-    ])
-  })
-
-  it('rejects empty native children', () => {
-    expect(() => codewhaleWorkflowToolCall('run', 'Read.', 'Unused.', [])).toThrow('nonempty child assignment')
-  })
-
-  it.each([null, false, {}, 'child'])('rejects a malformed native children collection %j', (children) => {
-    expect(() => Reflect.apply(codewhaleWorkflowToolCall, undefined, ['run', 'Read.', 'Unused.', children])).toThrow('children must be an array')
-  })
-
-  it.each([
-    {
-      children: [null],
-    },
-    {
-      children: ['child'],
-    },
-    {
-      children: [
-        { label: 7, prompt: 'Read.' },
-      ],
-    },
-    {
-      children: [
-        { label: 'Child', prompt: 7 },
-      ],
-    },
-  ])('rejects a malformed native child $children', ({ children }) => {
-    expect(() => Reflect.apply(codewhaleWorkflowToolCall, undefined, ['run', 'Read.', 'Unused.', children])).toThrow('nonempty child assignment')
-  })
-
-  it.each(['', ' ', '\n\t'])('rejects an empty native assignment %j', (prompt) => {
-    expect(() => codewhaleWorkflowToolCall('run', 'Read.', prompt)).toThrow('nonempty child assignment')
-    expect(() => codewhaleWorkflowToolCall('run', 'Read.', 'Unused.', [
-      { label: 'Child', prompt },
-    ])).toThrow('nonempty child assignment')
-  })
-})
-
-describe('grokWorkflowToolCall', () => {
-  it('uses a tagged Rhai script source', () => {
-    expect(grokWorkflowToolCall('run', 'let meta = #{};')).toEqual({
-      id: 'run',
-      name: 'workflow',
-      arguments: {
-        source: { type: 'script', script: 'let meta = #{};' },
-      },
-    })
-  })
-})
-
-describe('Cline teammate tool calls', () => {
-  it('spawns and runs one teammate with the native schemas', () => {
-    expect(clineSpawnTeammateToolCall('spawn', 'reviewer', 'Review the file.')).toEqual({
-      id: 'spawn',
-      name: 'team_spawn_teammate',
-      arguments: { agentId: 'reviewer', rolePrompt: 'Review the file.' },
-    })
-    expect(clineRunTeammateTaskToolCall('run', 'reviewer', 'Find the issue.')).toEqual({
-      id: 'run',
-      name: 'team_run_task',
-      arguments: { agentId: 'reviewer', task: 'Find the issue.', runMode: 'async' },
+      name: 'Execute',
+      arguments: { code: 'await host.agent("Go.").wait()', background: true },
     })
   })
 })
@@ -1362,6 +601,19 @@ describe('Cline teammate tool calls', () => {
  */
 const PROVIDERS = (Object.values(AgentProvider) as unknown[])
   .filter((value): value is AgentProvider => typeof value === 'number' && value !== AgentProvider.UNSPECIFIED)
+
+describe('catalogWorkflowToolNames', () => {
+  it('keeps a provider\'s own workflow tool', () => {
+    expect(catalogWorkflowToolNames(AgentProvider.GROK_BUILD)).toContain('Execute')
+  })
+
+  it.each(PROVIDERS)('reads the catalog names of provider %s', (provider) => {
+    const names = catalogWorkflowToolNames(provider)
+    expect(names.length).toBeGreaterThan(0)
+    for (const name of workflowToolNames(provider))
+      expect(names).toContain(name)
+  })
+})
 
 /** Each status that the to-do sidebar draws. */
 const ALL_TODO_STATUSES: readonly TodoStatus[] = [
@@ -1405,10 +657,7 @@ const OPERATIONS = [
   },
   {
     operation: 'exitPlanModeFromFile',
-    call: (p: AgentProvider) => exitPlanModeFromFileToolCall(p, 'call-1', [
-      { label: 'A', description: 'The first' },
-      { label: 'B', description: 'The second' },
-    ]),
+    call: (p: AgentProvider) => exitPlanModeFromFileToolCall(p, 'call-1'),
   },
   {
     operation: 'askUserQuestion',
@@ -1472,7 +721,7 @@ const OPERATIONS = [
 
 describe('TOOL_VOCABULARY', () => {
   it('answers for every provider the proto enum declares', () => {
-    expect(PROVIDERS).toHaveLength(31)
+    expect(PROVIDERS).toHaveLength(15)
     for (const provider of PROVIDERS)
       expect(() => hasToolFor(provider, 'bash'), `provider ${provider}`).not.toThrow()
   })
@@ -1508,19 +757,6 @@ describe('hasToolFor', () => {
 })
 
 describe('bashToolCall', () => {
-  it('carries the native id and a nonempty tool name for every provider', () => {
-    for (const provider of PROVIDERS.filter(p => hasToolFor(p, 'bash'))) {
-      const call = bashToolCall(provider, 'call-42', 'echo hi')
-      expect(call.id, `provider ${provider}`).toBe(provider === AgentProvider.DROID
-        ? droidToolCallId('call-42')
-        : 'call-42')
-      expect(call.name.length, `provider ${provider}`).toBeGreaterThan(0)
-      // Exactly one payload form. A call with neither says nothing, and a call
-      // with both leaves the protocol to pick, which differs per protocol.
-      expect(call.arguments === undefined, `provider ${provider}`).toBe(call.input !== undefined)
-    }
-  })
-
   it('puts the command in the arguments where the provider takes JSON', () => {
     expect(bashToolCall(AgentProvider.CLAUDE_CODE, 'call-1', 'echo hi').arguments)
       .toMatchObject({ command: 'echo hi' })
@@ -1550,60 +786,7 @@ describe('backgroundBashToolCall', () => {
   })
 })
 
-describe('codewhaleBashAliasToolCall', () => {
-  it('keeps the current capitalized handler and canonical command arguments', () => {
-    expect(codewhaleBashAliasToolCall('alias-call', 'printf current')).toEqual({
-      id: 'alias-call',
-      name: 'Bash',
-      arguments: { command: 'printf current' },
-    })
-  })
-})
-
-describe('backgroundBashToolCall for Codewhale', () => {
-  it('uses the current bash foreground timeout to retain a running job', () => {
-    expect(backgroundBashToolCall(AgentProvider.CODEWHALE, 'call-1', 'sleep 60')).toEqual({
-      id: 'call-1',
-      name: 'bash',
-      arguments: { command: 'sleep 60', timeout: 1 },
-    })
-  })
-})
-
 describe('spawnSubagentToolCall', () => {
-  // `run` blocks until the child reports, so the parent's next scripted step reads
-  // the report rather than a later notification turn.
-  it('starts the native Reasonix explorer through its capability proxy', () => {
-    expect(spawnSubagentToolCall(AgentProvider.REASONIX, 'explore-call', {
-      description: 'Inspect the exact child task',
-      prompt: 'Read the exact child task.',
-    })).toEqual({
-      id: 'explore-call',
-      name: 'use_capability',
-      arguments: {
-        action: 'call',
-        capability_id: 'tool:explore',
-        arguments: { task: 'Read the exact child task.' },
-      },
-    })
-  })
-
-  it('runs a MiMo Code subagent and waits for its report', () => {
-    const call = spawnSubagentToolCall(AgentProvider.MIMO_CODE, 'call-1', { description: 'Probe it', prompt: 'Go.' })
-    expect(call).toEqual({
-      id: 'call-1',
-      name: 'actor',
-      arguments: {
-        operation: {
-          action: 'run',
-          subagent_type: 'general',
-          description: 'Probe it',
-          prompt: 'Go.',
-        },
-      },
-    })
-  })
-
   it('names the collaboration namespace for Codex', () => {
     // A call that omits it comes back as `unsupported call: spawn_agent` in the
     // tool OUTPUT, so the turn continues and the registry simply stays empty.
@@ -1612,7 +795,7 @@ describe('spawnSubagentToolCall', () => {
     expect(call.namespace).toBe('collaboration')
   })
 
-  it('reduces a description to an identifier for the three tools that take a name', () => {
+  it('reduces a description to an identifier for the tools that take a name', () => {
     const request = { description: 'Probe the Subagent Path!', prompt: 'Go.' }
     expect(spawnSubagentToolCall(AgentProvider.CODEX, 'call-1', request).arguments)
       .toMatchObject({ task_name: 'probe_the_subagent_path' })
@@ -1623,22 +806,6 @@ describe('spawnSubagentToolCall', () => {
     // Copilot's call states its mode either way, and runs a child in the foreground by default.
     expect(spawnSubagentToolCall(AgentProvider.GITHUB_COPILOT, 'call-1', request).arguments).toMatchObject({ mode: 'sync' })
     expect(spawnSubagentToolCall(AgentProvider.GITHUB_COPILOT, 'call-1', { ...request, background: true }).arguments).toMatchObject({ mode: 'background' })
-    expect(spawnSubagentToolCall(AgentProvider.CODEWHALE, 'call-1', request).arguments)
-      .toMatchObject({ name: 'probe_the_subagent_path' })
-  })
-
-  it('starts a Codewhale child through the one agent tool', () => {
-    // `agent` holds every subagent action. A call without `action: start` asks
-    // for a roster or a status, and no child runs.
-    const call = spawnSubagentToolCall(AgentProvider.CODEWHALE, 'call-1', { description: 'Probe it', prompt: 'Go.' })
-    expect(call.name).toBe('agent')
-    expect(call.arguments).toEqual({
-      action: 'start',
-      name: 'probe_it',
-      type: 'explore',
-      prompt: 'Go.',
-      detached: false,
-    })
   })
 
   it('falls back to a usable name when the description reduces to nothing', () => {
@@ -1684,6 +851,7 @@ describe('askUserQuestionToolCall', () => {
     expect(html).toContain('Fast &amp; small')
     expect(html).toContain('<pre>first\nsecond</pre>')
   })
+
   it('uses the native Deepseek model field for multiple selection', () => {
     const call = askUserQuestionToolCall(AgentProvider.DEEPSEEK_HARNESS, 'question', [
       {
@@ -1702,36 +870,6 @@ describe('askUserQuestionToolCall', () => {
       ],
     })
     expect(JSON.stringify(call.arguments)).not.toContain('multiSelect')
-  })
-  it('uses the native Reasonix ask tool and preserves each question and selection mode', () => {
-    const questions = [
-      {
-        header: 'Database',
-        question: 'Which database?',
-        options: [
-          { label: 'Postgres', description: 'Use Postgres.' },
-          { label: 'SQLite', description: 'Use SQLite.' },
-        ],
-        multiSelect: false,
-      },
-    ]
-    expect(askUserQuestionToolCall(AgentProvider.REASONIX, 'reasonix-ask', questions)).toEqual({
-      id: 'reasonix-ask',
-      name: 'ask',
-      arguments: { questions },
-    })
-  })
-
-  it.each([0, 4])('rejects %i Reasonix questions before starting a native turn', (count) => {
-    const question = {
-      header: 'Choice',
-      question: 'Which?',
-      options: [
-        { label: 'A', description: 'First' },
-        { label: 'B', description: 'Second' },
-      ],
-    }
-    expect(() => askUserQuestionToolCall(AgentProvider.REASONIX, 'invalid-ask', Array.from<typeof question>({ length: count }).fill(question))).toThrow('one to three questions')
   })
 
   it('states multiSelect rather than omitting it, which Claude\'s schema requires', () => {
@@ -1763,91 +901,6 @@ describe('askUserQuestionToolCall', () => {
     ]
     const call = askUserQuestionToolCall(AgentProvider.CLAUDE_CODE, 'call-1', questions)
     expect(call.arguments?.questions).toEqual([questions[0]])
-  })
-
-  // MiMo's schema spells a multi-select question `multiple` and takes no option
-  // field beyond the label and the description.
-  it('spells the MiMo Code question in MiMo\'s own fields', () => {
-    const questions = [
-      {
-        question: 'Which?',
-        header: 'Choice',
-        multiSelect: true,
-        options: [
-          { label: 'A', description: 'The first', preview: '```\nA\n```' },
-        ],
-      },
-    ]
-    const call = askUserQuestionToolCall(AgentProvider.MIMO_CODE, 'call-1', questions)
-    expect(call.name).toBe('question')
-    expect(call.arguments?.questions).toEqual([
-      {
-        question: 'Which?',
-        header: 'Choice',
-        options: [
-          { label: 'A', description: 'The first' },
-        ],
-        multiple: true,
-      },
-    ])
-    const single = [
-      {
-        question: 'Which?',
-        header: 'Choice',
-        options: [
-          { label: 'A', description: 'The first' },
-        ],
-      },
-    ]
-    expect(askUserQuestionToolCall(AgentProvider.MIMO_CODE, 'call-1', single).arguments?.questions)
-      .toMatchObject([
-        { multiple: false },
-      ])
-  })
-  it('gives each Codewhale question its own id and the runtime\'s field names', () => {
-    // The answer repeats the question's id, so two questions must never share
-    // one. An option's preview is not in the runtime's schema, so it stays out.
-    const questions = [
-      {
-        question: 'Which?',
-        header: 'Choice',
-        options: [
-          { label: 'A', description: 'The first', preview: 'x' },
-        ],
-      },
-      {
-        question: 'Which size?',
-        header: 'Choice',
-        multiSelect: true,
-        options: [
-          { label: 'S', description: 'Small' },
-        ],
-      },
-    ]
-    const call = askUserQuestionToolCall(AgentProvider.CODEWHALE, 'call-1', questions)
-    expect(call.name).toBe('request_user_input')
-    expect(call.arguments?.questions).toEqual([
-      {
-        id: 'question_1',
-        header: 'Choice',
-        question: 'Which?',
-        options: [
-          { label: 'A', description: 'The first' },
-        ],
-        allow_free_text: false,
-        multi_select: false,
-      },
-      {
-        id: 'question_2',
-        header: 'Choice',
-        question: 'Which size?',
-        options: [
-          { label: 'S', description: 'Small' },
-        ],
-        allow_free_text: false,
-        multi_select: true,
-      },
-    ])
   })
   it('uses Codex question ids and omits fields outside its native schema', () => {
     const call = askUserQuestionToolCall(AgentProvider.CODEX, 'codex-question', [
@@ -1905,117 +958,6 @@ describe('askUserQuestionToolCall', () => {
   })
 })
 
-describe('mimoInteractiveBashToolCall', () => {
-  it('is the shell call with the interactive flag set', () => {
-    const interactive = mimoInteractiveBashToolCall('call-1', 'read -p "Name? " n')
-    const plain = bashToolCall(AgentProvider.MIMO_CODE, 'call-1', 'read -p "Name? " n')
-    expect(interactive.name).toBe(plain.name)
-    expect(interactive.arguments).toMatchObject({ command: 'read -p "Name? " n', interactive: true })
-    expect(plain.arguments).not.toHaveProperty('interactive')
-  })
-})
-
-describe('mimoTaskToolCall', () => {
-  it('carries one operation of the to-do tool', () => {
-    expect(mimoTaskToolCall('call-1', { action: 'create', summary: 'Write the parser' })).toEqual({
-      id: 'call-1',
-      name: 'task',
-      arguments: {
-        operation: { action: 'create', summary: 'Write the parser' },
-      },
-    })
-    expect(mimoTaskToolCall('call-2', { action: 'done', id: 'T1' }).arguments).toEqual({
-      operation: { action: 'done', id: 'T1' },
-    })
-  })
-})
-
-describe('mimoActorCancelToolCall', () => {
-  it('selects one native actor without changing its opaque identity', () => {
-    expect(mimoActorCancelToolCall('cancel-1', 'general-7')).toEqual({
-      id: 'cancel-1',
-      name: 'actor',
-      arguments: {
-        operation: { action: 'cancel', actor_id: 'general-7' },
-      },
-    })
-    expect(mimoActorCancelToolCall('cancel-2', ' actor-8 ').arguments)
-      .toEqual({
-        operation: { action: 'cancel', actor_id: ' actor-8 ' },
-      })
-  })
-
-  it.each(['', ' ', '\n\t'])('rejects an empty actor ID %j', (actorId) => {
-    expect(() => mimoActorCancelToolCall('cancel-empty', actorId))
-      .toThrow('A MiMo actor cancellation requires an actor ID.')
-  })
-})
-
-describe('codebuddyTeammateToolCall', () => {
-  it('uses the native Agent builder and adds the teammate identity', () => {
-    expect(codebuddyTeammateToolCall('mate-call', { teammateName: 'native-mate', description: 'Native teammate task', prompt: 'Perform the actual child task.' })).toEqual({
-      id: 'mate-call',
-      name: 'Agent',
-      arguments: {
-        description: 'Native teammate task',
-        prompt: 'Perform the actual child task.',
-        subagent_type: 'general-purpose',
-        run_in_background: true,
-        name: 'native-mate',
-      },
-    })
-  })
-
-  it.each(['', ' '])('refuses an empty native teammate name: %j', (teammateName) => {
-    expect(() => codebuddyTeammateToolCall('mate-call', { teammateName, description: 'Native teammate task', prompt: 'Actual child task.' })).toThrow('nonempty name')
-  })
-})
-
-describe('native CodeBuddy background task calls', () => {
-  it('reads a native task without requesting a blocking wait', () => {
-    expect(codebuddyTaskOutputToolCall('output-call', 'agent-native')).toEqual({
-      id: 'output-call',
-      name: 'TaskOutput',
-      arguments: { task_id: 'agent-native', block: false },
-    })
-    expect(codebuddyTaskStopToolCall('stop-call', 'agent-native')).toEqual({
-      id: 'stop-call',
-      name: 'TaskStop',
-      arguments: { task_id: 'agent-native' },
-    })
-  })
-
-  it.each([
-    ['', 'agent-native'],
-    ['call', ''],
-    [' ', 'agent-native'],
-    ['call', ' '],
-  ])('refuses an empty task identity: %j', (id, taskId) => {
-    expect(() => codebuddyTaskOutputToolCall(id!, taskId!)).toThrow('requires a call ID and a task ID')
-    expect(() => codebuddyTaskStopToolCall(id!, taskId!)).toThrow('requires a call ID and a task ID')
-  })
-})
-
-describe('fastAgentNativeBashToolCall', () => {
-  it('keeps the exact command and uses the native local shell', () => {
-    const command = 'printf \'native %s\\n\' computed'
-    expect(fastAgentNativeBashToolCall('native-call', command)).toEqual({
-      id: 'native-call',
-      name: 'bash',
-      arguments: { command },
-    })
-  })
-
-  it.each([
-    ['', 'pwd'],
-    ['call', ''],
-    [' ', 'pwd'],
-    ['call', ' '],
-  ])('refuses an empty call ID or command: %j', (id, command) => {
-    expect(() => fastAgentNativeBashToolCall(id!, command!)).toThrow('requires a call ID and a command')
-  })
-})
-
 describe('mcpToolCall', () => {
   // Each agent gives a Model Context Protocol tool a name of its own, built from the
   // server and the tool.
@@ -2059,56 +1001,18 @@ describe('mcpToolCall', () => {
       namespace: 'mcp__form_probe',
       arguments: { text: 'hi' },
     })
-    expect(mcpToolCall(AgentProvider.CURSOR, 'cursor-call', request)).toEqual({
-      id: 'cursor-call',
-      name: 'cursorMcp',
-      arguments: {
-        server: 'form_probe',
-        tool: 'echo',
-        input: { text: 'hi' },
-      },
-    })
-    expect(mcpToolCall(AgentProvider.CODEBUDDY, 'codebuddy-call', request)).toEqual({
-      id: 'codebuddy-call',
-      name: 'mcp__form_probe__echo',
-      arguments: { text: 'hi' },
-    })
     expect(mcpToolCall(AgentProvider.GROK_BUILD, 'call-1', request)).toEqual({
       id: 'call-1',
-      name: 'use_tool',
+      name: 'CallMcpTool',
       arguments: {
-        tool_name: 'form_probe__echo',
-        tool_input: { text: 'hi' },
+        server: 'form_probe',
+        toolName: 'echo',
+        arguments: { text: 'hi' },
       },
     })
     expect(mcpToolCall(AgentProvider.PI, 'call-2', request)).toEqual({
       id: 'call-2',
       name: 'mcp__form_probe__echo',
-      arguments: { text: 'hi' },
-    })
-    expect(mcpToolCall(AgentProvider.FAST_AGENT, 'call-3', request)).toEqual({
-      id: 'call-3',
-      name: 'form_probe__echo',
-      arguments: { text: 'hi' },
-    })
-    expect(mcpToolCall(AgentProvider.GOOSE, 'goose-call', request)).toEqual({
-      id: 'goose-call',
-      name: 'form_probe__echo',
-      arguments: { text: 'hi' },
-    })
-    expect(mcpToolCall(AgentProvider.CODEWHALE, 'codewhale-call', request)).toEqual({
-      id: 'codewhale-call',
-      name: 'mcp_form_probe_echo',
-      arguments: { text: 'hi' },
-    })
-    expect(mcpToolCall(AgentProvider.QWEN_CODE, 'qwen-call', request)).toEqual({
-      id: 'qwen-call',
-      name: 'mcp__form_probe__echo',
-      arguments: { text: 'hi' },
-    })
-    expect(mcpToolCall(AgentProvider.KILO, 'family-call', request)).toEqual({
-      id: 'family-call',
-      name: 'form_probe_echo',
       arguments: { text: 'hi' },
     })
     expect(mcpToolCall(AgentProvider.OPENCODE, 'native-call', request)).toEqual({
@@ -2119,61 +1023,17 @@ describe('mcpToolCall', () => {
   })
 })
 
-describe('codebuddyWaitForMcpServersToolCall', () => {
-  it('waits for the project server before the model calls its tool', () => {
-    expect(codebuddyWaitForMcpServersToolCall('wait-call', ['form_probe']))
-      .toEqual({
-        id: 'wait-call',
-        name: 'WaitForMcpServers',
-        arguments: {
-          servers: ['form_probe'],
-        },
-      })
-  })
-})
-
-describe('CodeBuddy Workflow tool calls', () => {
-  it('discovers and executes the deferred Workflow tool', () => {
-    expect(codebuddyFindWorkflowToolCall('find')).toEqual({
-      id: 'find',
-      name: 'ToolSearch',
-      arguments: {
-        tool_names: ['Workflow'],
-      },
-    })
-    expect(codebuddyWorkflowToolCall('run', 'return 1')).toEqual({
-      id: 'run',
-      name: 'DeferExecuteTool',
-      arguments: {
-        toolName: 'Workflow',
-        params: { script: 'return 1' },
-      },
+describe('opencodeRequestSecretToolCall', () => {
+  it('asks for one named environment secret with its reason', () => {
+    expect(opencodeRequestSecretToolCall('secret-call', 'LEAPMUX_E2E_KEY', 'The probe needs a key.')).toEqual({
+      id: 'secret-call',
+      name: 'request_secret',
+      arguments: { name: 'LEAPMUX_E2E_KEY', reason: 'The probe needs a key.' },
     })
   })
-})
 
-describe('CodeBuddy task tool calls', () => {
-  it('uses the native TaskCreate and TaskUpdate schemas', () => {
-    expect(codebuddyTaskCreateToolCall('create', 'Inspect', 'Inspect the repository.')).toEqual({
-      id: 'create',
-      name: 'TaskCreate',
-      arguments: { subject: 'Inspect', description: 'Inspect the repository.' },
-    })
-    expect(codebuddyTaskUpdateToolCall('update', '1', 'completed')).toEqual({
-      id: 'update',
-      name: 'TaskUpdate',
-      arguments: { taskId: '1', status: 'completed' },
-    })
-  })
-})
-
-describe('blockGoalToolCall', () => {
-  it('ends the Codewhale goal loop through the runtime\'s own goal tool', () => {
-    expect(blockGoalToolCall(AgentProvider.CODEWHALE, 'call-1', 'Stops here.')).toEqual({
-      id: 'call-1',
-      name: 'update_goal',
-      arguments: { status: 'blocked', blocker: 'Stops here.' },
-    })
+  it.each(['', 'leapmux_key', '1KEY', 'KEY-NAME'])('refuses the name %j, which the tool does not take', (name) => {
+    expect(() => opencodeRequestSecretToolCall('secret-call', name, 'reason')).toThrow('uppercase POSIX name')
   })
 })
 
@@ -2198,21 +1058,7 @@ describe('piTodoToolCall', () => {
 })
 
 describe('updateTodosToolCall', () => {
-  it('writes the whole Codewhale list with the runtime\'s field names', () => {
-    const call = updateTodosToolCall(AgentProvider.CODEWHALE, 'call-1', [
-      { step: 'First', status: 'completed' },
-      { step: 'Second', status: 'in_progress' },
-    ])
-    expect(call.name).toBe('todo_write')
-    expect(call.arguments).toEqual({
-      todos: [
-        { content: 'First', status: 'completed' },
-        { content: 'Second', status: 'in_progress' },
-      ],
-    })
-  })
-
-  // Claude Code and Reasonix send the whole list as `todos` with
+  // Claude Code sends the whole list as `todos` with
   // `content`, `status` and `activeForm`. ZCode sends `content`, `status`
   // and `priority`, without `activeForm`.
   it('writes the Claude list as TodoWrite todos', () => {
@@ -2231,26 +1077,18 @@ describe('updateTodosToolCall', () => {
     })
   })
 
-  it('writes the ZCode and Reasonix lists in their own tool names', () => {
+  it('writes the ZCode list in its own tool name', () => {
     expect(updateTodosToolCall(AgentProvider.ZCODE, 'call-1', [
       { step: 'One', status: 'pending' },
     ]).name).toBe('TodoWrite')
-    expect(updateTodosToolCall(AgentProvider.REASONIX, 'call-1', [
-      { step: 'One', status: 'pending' },
-    ]).name).toBe('todo_write')
   })
 
-  it('writes the Goose checklist and the Copilot SQL snapshot', () => {
+  it('writes the Copilot SQL snapshot', () => {
     const steps = [
       { step: 'First', status: 'completed' as const },
       { step: 'Second', status: 'pending' as const },
       { step: 'Third', status: 'in_progress' as const },
     ]
-    expect(updateTodosToolCall(AgentProvider.GOOSE, 'call-1', steps)).toEqual({
-      id: 'call-1',
-      name: 'todo__todo_write',
-      arguments: { content: '- [x] First\n- [ ] Second\n- [ ] Third' },
-    })
     expect(updateTodosToolCall(AgentProvider.GITHUB_COPILOT, 'call-1', steps)).toEqual({
       id: 'call-1',
       name: 'sql',
@@ -2302,47 +1140,6 @@ describe('updateTodosToolCall', () => {
     }
   })
 
-  // Kilo requires a priority for each item. Cursor folds the
-  // neutral statuses onto its own enum words.
-  it('writes the Kilo list with priorities, and the Cursor list with enum statuses', () => {
-    for (const provider of [AgentProvider.KILO]) {
-      expect(updateTodosToolCall(provider, 'call-1', [
-        { step: 'One', status: 'pending' },
-      ])).toEqual({
-        id: 'call-1',
-        name: 'todowrite',
-        arguments: {
-          todos: [
-            {
-              content: 'One',
-              status: 'pending',
-              priority: 'medium',
-              activeForm: 'One',
-            },
-          ],
-        },
-      })
-    }
-    expect(updateTodosToolCall(AgentProvider.CURSOR, 'call-1', [
-      { step: 'First', status: 'completed' },
-      { step: 'Second', status: 'in_progress' },
-      { step: 'Third', status: 'pending' },
-      { step: 'Fourth', status: 'cancelled' },
-    ])).toEqual({
-      id: 'call-1',
-      name: 'updateTodos',
-      arguments: {
-        todos: [
-          { id: '1', content: 'First', status: 'TODO_STATUS_COMPLETED' },
-          { id: '2', content: 'Second', status: 'TODO_STATUS_IN_PROGRESS' },
-          { id: '3', content: 'Third', status: 'TODO_STATUS_PENDING' },
-          { id: '4', content: 'Fourth', status: 'TODO_STATUS_CANCELLED' },
-        ],
-        merge: false,
-      },
-    })
-  })
-
   // The ZCode 3.14.4 TodoWrite parses each call with a schema that REQUIRES a priority and states no activeForm.
   it('states the priority that ZCode requires, and no activeForm', () => {
     expect(updateTodosToolCall(AgentProvider.ZCODE, 'call-1', [
@@ -2353,23 +1150,6 @@ describe('updateTodosToolCall', () => {
           { content: 'One', status: 'in_progress', priority: 'medium' },
         ],
       })
-  })
-
-  it('writes Gemini\'s checklist through the shared vocabulary, with all of its statuses', () => {
-    const todos = [
-      { description: 'A', status: 'cancelled' as const },
-      { description: 'B', status: 'blocked' as const },
-    ]
-    expect(geminiTodoSnapshotToolCall('call-1', todos)).toEqual(updateTodosToolCall(AgentProvider.GEMINI_CLI, 'call-1', [
-      { step: 'A', status: 'cancelled' },
-      { step: 'B', status: 'blocked' },
-    ]))
-    expect(geminiTodoSnapshotToolCall('call-1', todos).arguments).toEqual({
-      todos: [
-        { description: 'A', status: 'cancelled' },
-        { description: 'B', status: 'blocked' },
-      ],
-    })
   })
 })
 
@@ -2389,7 +1169,7 @@ describe('copilotAsyncBashToolCall', () => {
  */
 const TODO_STATUSES_BY_PROVIDER: ReadonlyMap<AgentProvider, readonly TodoStatus[]> = new Map([
   [
-    AgentProvider.CODEWHALE,
+    AgentProvider.GROK_BUILD,
     [
       'pending',
       'in_progress',
@@ -2407,25 +1187,7 @@ const TODO_STATUSES_BY_PROVIDER: ReadonlyMap<AgentProvider, readonly TodoStatus[
     ],
   ],
   [
-    AgentProvider.CURSOR,
-    [
-      'pending',
-      'in_progress',
-      'completed',
-      'cancelled',
-    ],
-  ],
-  [
     AgentProvider.OPENCODE,
-    [
-      'pending',
-      'in_progress',
-      'completed',
-      'cancelled',
-    ],
-  ],
-  [
-    AgentProvider.KILO,
     [
       'pending',
       'in_progress',
@@ -2444,16 +1206,6 @@ const TODO_STATUSES_BY_PROVIDER: ReadonlyMap<AgentProvider, readonly TodoStatus[
     ],
   ],
   [
-    AgentProvider.GEMINI_CLI,
-    [
-      'pending',
-      'in_progress',
-      'completed',
-      'cancelled',
-      'blocked',
-    ],
-  ],
-  [
     AgentProvider.MUSE_CODE,
     [
       'pending',
@@ -2462,7 +1214,6 @@ const TODO_STATUSES_BY_PROVIDER: ReadonlyMap<AgentProvider, readonly TodoStatus[
       'cancelled',
     ],
   ],
-  [AgentProvider.KIRO, ALL_TODO_STATUSES],
   [AgentProvider.OH_MY_PI, ALL_TODO_STATUSES],
 ])
 
@@ -2483,162 +1234,6 @@ describe('updateTodosToolCall statuses', () => {
   }
 })
 
-describe('cursorMergeTodosToolCall', () => {
-  it('merges the items by their IDs into the list, with Cursor\'s own status words', () => {
-    expect(cursorMergeTodosToolCall('merge-1', [
-      { id: '2', content: 'Second', status: 'completed' },
-      { id: '9', content: 'New', status: 'cancelled' },
-    ])).toEqual({
-      id: 'merge-1',
-      name: 'updateTodos',
-      arguments: {
-        todos: [
-          { id: '2', content: 'Second', status: 'TODO_STATUS_COMPLETED' },
-          { id: '9', content: 'New', status: 'TODO_STATUS_CANCELLED' },
-        ],
-        merge: true,
-      },
-    })
-  })
-
-  it('refuses an empty merge, an item with no ID, and a status that Cursor lacks', () => {
-    expect(() => cursorMergeTodosToolCall('merge-1', [])).toThrow('at least one item')
-    expect(() => cursorMergeTodosToolCall('merge-1', [
-      { id: '', content: 'x', status: 'pending' },
-    ])).toThrow('nonempty ID')
-    expect(() => cursorMergeTodosToolCall('merge-1', [
-      { id: '1', content: 'x', status: 'blocked' },
-    ])).toThrow('accepts no status blocked')
-  })
-})
-
-describe('editToolCall', () => {
-  it('carries both sides of the hunk for every provider that offers an edit tool', () => {
-    for (const provider of PROVIDERS.filter(p => hasToolFor(p, 'edit'))) {
-      const call = editToolCall(provider, 'call-1', { path: '/tmp/a.txt', before: 'ALPHA', after: 'BETA' })
-      let payload = call.input ?? JSON.stringify(call.arguments)
-      // Dirac's edit identifies the old line by an ANCHOR§CONTENT coordinate the
-      // step captures out of the request, so its old text rides the capture
-      // source rather than the call arguments.
-      if (provider === AgentProvider.DIRAC)
-        payload += JSON.stringify(diracEditAnchorCapture('ALPHA'))
-      expect(payload, `provider ${provider} keeps the old text`).toContain('ALPHA')
-      expect(payload, `provider ${provider} keeps the new text`).toContain('BETA')
-      expect(payload, `provider ${provider} keeps the path`).toContain('/tmp/a.txt')
-    }
-  })
-})
-
-// Kimi Code's tool schemas set `additionalProperties: false`, so an extra field
-// fails the call and a renamed one fails it too. These cases pin the shapes
-// that the schemas in its model requests state.
-describe('kimi code vocabulary', () => {
-  const kimi = AgentProvider.KIMI_CODE
-
-  it('calls a registered MCP tool with its native qualified name', () => {
-    expect(mcpToolCall(kimi, 'kimi-mcp', {
-      server: 'echo_probe',
-      tool: 'echo',
-      input: { value: 'kimi' },
-    })).toEqual({
-      id: 'kimi-mcp',
-      name: 'mcp__echo_probe__echo',
-      arguments: { value: 'kimi' },
-    })
-  })
-
-  it('offers no plan-carrying exit, because its exit call raises the plan file', () => {
-    expect(hasToolFor(kimi, 'exitPlanMode')).toBe(false)
-    expect(exitPlanModeFromFileToolCall(kimi, 'call-1', [
-      { label: 'Option A', description: 'Simple' },
-      { label: 'Option B', description: 'Robust' },
-    ])).toEqual({
-      id: 'call-1',
-      name: 'ExitPlanMode',
-      arguments: {
-        options: [
-          { label: 'Option A', description: 'Simple' },
-          { label: 'Option B', description: 'Robust' },
-        ],
-      },
-    })
-  })
-
-  it('offers the plan-file exit only for providers with native file approval', () => {
-    expect(PROVIDERS.filter(p => hasToolFor(p, 'exitPlanModeFromFile'))).toEqual([kimi, AgentProvider.QODER, AgentProvider.GEMINI_CLI])
-  })
-
-  it('writes the question in snake case and drops the preview the schema refuses', () => {
-    const call = askUserQuestionToolCall(kimi, 'call-1', [
-      {
-        question: 'Which?',
-        header: 'Choice',
-        options: [
-          { label: 'A', description: 'The first', preview: '```\nA\n```' },
-          { label: 'B', description: 'The second' },
-        ],
-      },
-    ])
-    expect(call.arguments).toEqual({
-      questions: [
-        {
-          question: 'Which?',
-          header: 'Choice',
-          options: [
-            { label: 'A', description: 'The first' },
-            { label: 'B', description: 'The second' },
-          ],
-          multi_select: false,
-        },
-      ],
-    })
-  })
-
-  it('maps a completed step onto its done status', () => {
-    expect(updateTodosToolCall(kimi, 'call-1', [
-      { step: 'First', status: 'completed' },
-      { step: 'Second', status: 'in_progress' },
-      { step: 'Third', status: 'pending' },
-    ]).arguments).toEqual({
-      todos: [
-        { title: 'First', status: 'done' },
-        { title: 'Second', status: 'in_progress' },
-        { title: 'Third', status: 'pending' },
-      ],
-    })
-  })
-
-  it('states a description for a background command, which the schema then requires', () => {
-    expect(backgroundBashToolCall(kimi, 'call-1', 'sleep 60').arguments)
-      .toMatchObject({
-        command: 'sleep 60',
-        run_in_background: true,
-        description: expect.any(String),
-      })
-    expect(bashToolCall(kimi, 'call-1', 'echo hi').arguments).toEqual({ command: 'echo hi' })
-  })
-
-  it('creates a goal and marks it complete through the goal tools', () => {
-    expect(createGoalToolCall(kimi, 'call-1', 'Ship the feature.')).toEqual({
-      id: 'call-1',
-      name: 'CreateGoal',
-      arguments: { objective: 'Ship the feature.' },
-    })
-    expect(completeGoalToolCall(kimi, 'call-2')).toEqual({
-      id: 'call-2',
-      name: 'UpdateGoal',
-      arguments: { status: 'complete' },
-    })
-  })
-
-  it('addresses a file by path in the edit, write, and read tools', () => {
-    expect(editToolCall(kimi, 'call-1', { path: '/tmp/a.txt', before: 'a', after: 'b' }).arguments)
-      .toEqual({ path: '/tmp/a.txt', old_string: 'a', new_string: 'b' })
-    expect(writeToolCall(kimi, 'call-1', { path: '/tmp/a.txt', content: 'x' }).arguments).toEqual({ path: '/tmp/a.txt', content: 'x' })
-    expect(readToolCall(kimi, 'call-1', '/tmp/a.txt').arguments).toEqual({ path: '/tmp/a.txt' })
-  })
-})
-
 describe('qoder cli vocabulary', () => {
   it('passes a native Workflow script without changing its source', () => {
     const script = 'export const meta = { name: "probe", description: "Run one child." };'
@@ -2652,7 +1247,7 @@ describe('qoder cli vocabulary', () => {
   it('reads the plan file on ExitPlanMode without a plan argument', () => {
     const qoder = AgentProvider.QODER
     expect(hasToolFor(qoder, 'exitPlanMode')).toBe(false)
-    expect(exitPlanModeFromFileToolCall(qoder, 'exit-qoder', [])).toEqual({
+    expect(exitPlanModeFromFileToolCall(qoder, 'exit-qoder')).toEqual({
       id: 'exit-qoder',
       name: 'ExitPlanMode',
       arguments: {},
@@ -2674,67 +1269,70 @@ describe('spawnSubagentToolCall background flag', () => {
   const request = { description: 'Probe the subagent path', prompt: 'Reply with PONG.' }
 
   it.each([
-    [AgentProvider.CODEWHALE, 'detached', false],
-    [AgentProvider.GROK_BUILD, 'background', false],
-    [AgentProvider.QWEN_CODE, 'run_in_background', false],
-    [AgentProvider.KIMI_CODE, 'run_in_background', false],
-    [AgentProvider.CODEBUDDY, 'run_in_background', false],
-    [AgentProvider.ZCODE, 'run_in_background', false],
+    [AgentProvider.GROK_BUILD, 'run_in_background', false],
     [AgentProvider.COMMAND_CODE, 'run_in_background', false],
+    [AgentProvider.QODER, 'run_in_background', false],
     // The existing specs of these providers rely on the native default: a child in the background.
     [AgentProvider.CLAUDE_CODE, 'run_in_background', true],
-    [AgentProvider.PI, 'run_in_background', true],
     [AgentProvider.DEEPSEEK_HARNESS, 'run_in_background', true],
+    [AgentProvider.PI, 'run_in_background', true],
   ])('states the flag %s both ways for provider %s, with %s when the request omits it', (provider, flag, fallback) => {
     expect(spawnSubagentToolCall(provider, 'call-1', request).arguments).toMatchObject({ [flag]: fallback })
     expect(spawnSubagentToolCall(provider, 'call-1', { ...request, background: true }).arguments).toMatchObject({ [flag]: true })
     expect(spawnSubagentToolCall(provider, 'call-1', { ...request, background: false }).arguments).toMatchObject({ [flag]: false })
   })
 
-  it('runs a MiMo Code child through spawn for the background and through run otherwise', () => {
-    const action = (background?: boolean) => (spawnSubagentToolCall(AgentProvider.MIMO_CODE, 'call-1', {
-      ...request,
-      ...(background === undefined
-        ? {}
-        : { background }),
-    }).arguments?.operation as { action: string }).action
-    expect([
-      action(),
-      action(false),
-      action(true),
-    ]).toEqual(['run', 'run', 'spawn'])
-  })
-
-  it('refuses a foreground Letta Code child, because Letta runs each child in the background', () => {
-    expect(() => spawnSubagentToolCall(AgentProvider.LETTA, 'call-1', { ...request, background: false })).toThrow('always runs a child in the background')
+  it('refuses a foreground ZCode child, because ZCode 4.2.0 runs each child in the background', () => {
+    expect(() => spawnSubagentToolCall(AgentProvider.ZCODE, 'call-1', { ...request, background: false })).toThrow('always runs a child in the background')
     for (const background of [undefined, true]) {
-      const call = spawnSubagentToolCall(AgentProvider.LETTA, 'call-1', {
+      const call = spawnSubagentToolCall(AgentProvider.ZCODE, 'call-1', {
         ...request,
         ...(background === undefined
           ? {}
           : { background }),
       })
-      expect(call.arguments).toEqual({
-        description: request.description,
-        prompt: request.prompt,
-        fork_context: false,
+      expect(call).toEqual({
+        id: 'call-1',
+        name: 'Agent',
+        arguments: {
+          description: request.description,
+          prompt: request.prompt,
+          subagent_type: 'general-purpose',
+        },
       })
     }
   })
 
-  it.each([
-    [AgentProvider.OH_MY_PI, 'async.enabled setting of its profile decides'],
-    [AgentProvider.CURSOR, 'carries no background choice'],
-  ])('refuses either background choice for provider %s, whose spawn call carries none', (provider, reason) => {
+  it('refuses either background choice for Oh My Pi, whose spawn call carries none', () => {
     for (const background of [true, false])
-      expect(() => spawnSubagentToolCall(provider, 'call-1', { ...request, background })).toThrow(reason)
-    expect(() => spawnSubagentToolCall(provider, 'call-1', request)).not.toThrow()
+      expect(() => spawnSubagentToolCall(AgentProvider.OH_MY_PI, 'call-1', { ...request, background })).toThrow('omp runs each child of the bundled task agent in the background')
+    expect(() => spawnSubagentToolCall(AgentProvider.OH_MY_PI, 'call-1', request)).not.toThrow()
+  })
+})
+
+describe('zcodeWaitForMcpServersToolCall', () => {
+  it('waits for the stated servers through the native tool of ZCode', () => {
+    expect(zcodeWaitForMcpServersToolCall('wait-1', ['node_repl', 'docs'])).toEqual({
+      id: 'wait-1',
+      name: 'WaitForMcpServers',
+      arguments: {
+        servers: ['node_repl', 'docs'],
+      },
+    })
   })
 
-  it('leaves the flag to a provider that takes none', () => {
-    const call = spawnSubagentToolCall(AgentProvider.KIRO, 'call-1', { description: 'd', prompt: 'p', background: true })
-    expect(call.arguments).not.toHaveProperty('background')
-    expect(call.arguments).not.toHaveProperty('run_in_background')
+  it('copies the server list, so a later change of the caller list leaves the call alone', () => {
+    const servers = ['node_repl']
+    const call = zcodeWaitForMcpServersToolCall('wait-1', servers)
+    servers.push('docs')
+    expect(call.arguments).toEqual({
+      servers: ['node_repl'],
+    })
+  })
+
+  it('refuses an empty list and a blank server name', () => {
+    expect(() => zcodeWaitForMcpServersToolCall('wait-1', [])).toThrow('needs the name of each server')
+    expect(() => zcodeWaitForMcpServersToolCall('wait-1', ['node_repl', ' '])).toThrow('needs the name of each server')
   })
 })
 
@@ -2743,8 +1341,8 @@ describe('spawnSubagentBatchToolCall', () => {
   const second = { description: 'List the files', prompt: 'List.' }
 
   it('starts several children in one call only where the native spawn tool takes a list', () => {
-    expect(PROVIDERS.filter(provider => hasToolFor(provider, 'spawnSubagentBatch'))).toEqual(expect.arrayContaining([AgentProvider.OH_MY_PI, AgentProvider.DIRAC]))
-    expect(PROVIDERS.filter(provider => hasToolFor(provider, 'spawnSubagentBatch'))).toHaveLength(2)
+    const supported = PROVIDERS.filter(provider => hasToolFor(provider, 'spawnSubagentBatch'))
+    expect(new Set(supported)).toEqual(new Set([AgentProvider.OH_MY_PI, AgentProvider.HERMES]))
   })
 
   it('puts each Oh My Pi child in one task call, with the descriptions as the context of the batch', () => {
@@ -2787,365 +1385,156 @@ describe('spawnSubagentBatchToolCall', () => {
     ])).toThrow('carries no background choice')
   })
 
-  it('puts each Dirac child in one asynchronous subagents create call', () => {
-    expect(spawnSubagentBatchToolCall(AgentProvider.DIRAC, 'call-1', [first, second])).toEqual({
-      id: 'call-1',
-      name: 'subagents',
-      arguments: {
-        operation: 'create',
-        assignments: [
-          { type: 'default', task_header: 'Count the files', task_description: 'Count.' },
-          { type: 'default', task_header: 'List the files', task_description: 'List.' },
-        ],
-      },
-    })
-    expect(spawnSubagentToolCall(AgentProvider.DIRAC, 'call-1', first)).toEqual(spawnSubagentBatchToolCall(AgentProvider.DIRAC, 'call-1', [first]))
-    expect(() => spawnSubagentBatchToolCall(AgentProvider.DIRAC, 'call-1', [])).toThrow('at least one subagent')
-  })
-
-  it('accepts sixteen Dirac assignments and refuses a larger batch', () => {
-    const requests = Array.from({ length: 16 }, (_, index) => ({ description: `Child ${index}`, prompt: `Inspect ${index}.` }))
-    const call = spawnSubagentBatchToolCall(AgentProvider.DIRAC, 'native-batch', requests)
-    expect(call.arguments?.assignments).toHaveLength(16)
-    expect(() => spawnSubagentBatchToolCall(AgentProvider.DIRAC, 'native-large-batch', [...requests, first])).toThrow('sixteen')
-  })
-
-  it('refuses a synchronous Dirac assignment and invalid native headers', () => {
-    expect(() => spawnSubagentToolCall(AgentProvider.DIRAC, 'native-sync', { ...first, background: false })).toThrow('asynchronous')
-    for (const description of [
-      '',
-      '  ',
-      'one two three four five six',
-      'x'.repeat(81),
-    ]) {
-      expect(() => spawnSubagentToolCall(AgentProvider.DIRAC, 'native-header', { ...first, description })).toThrow('header')
-    }
-  })
-
   it('refuses a provider whose spawn tool starts one child for each call', () => {
     expect(() => spawnSubagentBatchToolCall(AgentProvider.CLAUDE_CODE, 'call-1', [first, second])).toThrow('has no subagent batch spawn builder')
   })
 })
 
-describe('Droid Task tool call', () => {
-  it('states a valid child type and both native await choices', () => {
-    const request = { description: 'Inspect the parser', prompt: 'Count the files.' }
-    expect(spawnSubagentToolCall(AgentProvider.DROID, 'droid-task', request)).toEqual({
-      id: droidToolCallId('droid-task'),
-      name: 'Task',
-      arguments: {
-        subagent_type: 'explorer',
-        description: 'Inspect the parser',
-        prompt: 'Count the files.',
-        await: true,
-      },
-    })
-    expect(spawnSubagentToolCall(AgentProvider.DROID, 'droid-task-bg', { ...request, background: true })).toEqual({
-      id: droidToolCallId('droid-task-bg'),
-      name: 'Task',
-      arguments: {
-        subagent_type: 'explorer',
-        description: 'Inspect the parser',
-        prompt: 'Count the files.',
-        await: false,
-      },
-    })
-  })
-})
-
-describe('the Droid native call identity', () => {
-  const originalId = 'shell-79bf521f8c664bea9b0e0467a2b6bba4-0'
-  const builders: { operation: string, build: (id: string) => MockModelToolCall }[] = [
-    {
-      operation: 'Execute',
-      build: id => bashToolCall(AgentProvider.DROID, id, 'printf SHELL42'),
-    },
-    {
-      operation: 'Edit',
-      build: id => editToolCall(AgentProvider.DROID, id, { path: '/private/file.txt', before: 'OLD42', after: 'NEW42' }),
-    },
-    {
-      operation: 'Create',
-      build: id => writeToolCall(AgentProvider.DROID, id, { path: '/private/file.txt', content: 'NEW42\n' }),
-    },
-    {
-      operation: 'Read',
-      build: id => readToolCall(AgentProvider.DROID, id, '/private/file.txt'),
-    },
-    {
-      operation: 'ExitSpecMode',
-      build: id => exitPlanModeToolCall(AgentProvider.DROID, id, 'Run the actual plan.'),
-    },
-    {
-      operation: 'AskUser',
-      build: id => askUserQuestionToolCall(AgentProvider.DROID, id, [
-        {
-          question: 'Select a color.',
-          header: 'Color',
-          options: [
-            { label: 'Red', description: 'Use red.' },
-          ],
-        },
-      ]),
-    },
-    {
-      operation: 'Task',
-      build: id => spawnSubagentToolCall(AgentProvider.DROID, id, { description: 'Native child', prompt: 'Return CHILD42.' }),
-    },
-    {
-      operation: 'TodoWrite',
-      build: id => updateTodosToolCall(AgentProvider.DROID, id, [
-        { step: 'Read the native file.', status: 'pending' },
-      ]),
-    },
-    {
-      operation: 'MCP',
-      build: id => mcpToolCall(AgentProvider.DROID, id, { server: 'form_probe', tool: 'ask', input: {} }),
-    },
-    {
-      operation: 'ToolSearch',
-      build: id => droidToolSearchToolCall(id, 'form_probe ask'),
-    },
-  ]
-  it.each(builders)('derives one stable ID and preserves the native $operation ID', ({ build }) => {
-    expect(build(originalId).id).toBe(droidToolCallId(originalId))
-    expect(build(droidToolCallId(originalId)).id).toBe(droidToolCallId(originalId))
-  })
-  it.each(builders)('refuses an absent identity before the native $operation call', ({ build }) => {
-    expect(() => build('')).toThrow('nonempty ID')
-  })
-  it('keeps long call IDs distinct when their first 24 characters are equal', () => {
-    const first = bashToolCall(AgentProvider.DROID, originalId, 'printf FIRST42')
-    const second = bashToolCall(AgentProvider.DROID, `${originalId}-second`, 'printf SECOND42')
-    expect(first.id).not.toBe(second.id)
-    expect(first.id.startsWith('call_')).toBe(true)
-    expect(second.id.startsWith('call_')).toBe(true)
-    expect(first.arguments?.command).toBe('printf FIRST42')
-    expect(second.arguments?.command).toBe('printf SECOND42')
-  })
-})
-
-describe('Droid file tool calls', () => {
-  it('uses the installed Read and Edit argument names', () => {
-    const path = '/work/droid-note.txt'
-    expect(readToolCall(AgentProvider.DROID, 'read-note', path)).toEqual({
-      id: droidToolCallId('read-note'),
-      name: 'Read',
-      arguments: { file_path: path },
-    })
-    expect(editToolCall(AgentProvider.DROID, 'edit-note', { path, before: 'before', after: 'after' })).toEqual({
-      id: droidToolCallId('edit-note'),
-      name: 'Edit',
-      arguments: { file_path: path, old_str: 'before', new_str: 'after' },
-    })
-  })
-})
-
-describe('Droid MCP tool call', () => {
-  it('uses the native three-underscore server and tool name', () => {
-    expect(droidToolSearchToolCall('search-1', 'form_probe ask')).toEqual({
-      id: droidToolCallId('search-1'),
-      name: 'ToolSearch',
-      arguments: { query: 'form_probe ask' },
-    })
-    expect(mcpToolCall(AgentProvider.DROID, 'form-1', { server: 'form_probe', tool: 'ask', input: {} })).toEqual({
-      id: droidToolCallId('form-1'),
-      name: 'form_probe___ask',
-      arguments: {},
-    })
-  })
-})
-
-describe('Cursor GenerateImage tool call', () => {
-  it('keeps the native image path and bytes in its scripted result', () => {
-    expect(cursorGenerateImageToolCall('image-1', 'A teal square', '/work/square.png', 'iVBORw0KGgo')).toEqual({
-      id: 'image-1',
-      name: 'generateImage',
-      arguments: { description: 'A teal square', filePath: '/work/square.png', imageData: 'iVBORw0KGgo' },
-    })
-  })
-})
-
-describe('the Kiro tool vocabulary', () => {
-  const kiro = AgentProvider.KIRO
-
-  it('uses Kiro\'s own file tools and their argument names', () => {
-    expect(editToolCall(kiro, 'c', { path: '/w/a', before: 'A', after: 'B' })).toEqual({
-      id: 'c',
-      name: 'str_replace',
-      arguments: { path: '/w/a', oldStr: 'A', newStr: 'B' },
-    })
-    expect(writeToolCall(kiro, 'c', { path: '/w/a', content: 'x' })).toEqual({
-      id: 'c',
-      name: 'fs_write',
-      arguments: { path: '/w/a', text: 'x' },
-    })
-    expect(readToolCall(kiro, 'c', '/w/a')).toEqual({
-      id: 'c',
-      name: 'read_file',
-      arguments: { path: '/w/a' },
-    })
-  })
-
-  it('asks exactly one question, with titled options', () => {
-    const question = {
-      question: 'Which DB?',
-      header: 'DB',
-      options: [
-        { label: 'Postgres', description: 'pg' },
-      ],
-    }
-    expect(askUserQuestionToolCall(kiro, 'c', [question]).arguments).toEqual({
-      question: 'Which DB?',
-      options: [
-        { title: 'Postgres', description: 'pg' },
-      ],
-      reason: 'general-question',
-    })
-    expect(() => askUserQuestionToolCall(kiro, 'c', [question, question])).toThrow('exactly one question')
-    expect(() => askUserQuestionToolCall(kiro, 'c', [])).toThrow('exactly one question')
-  })
-
-  it('refuses a multi-select question, which Kiro\'s user_input cannot ask', () => {
-    const question = {
-      question: 'Which DBs?',
-      header: 'DB',
-      options: [
-        { label: 'Postgres', description: 'pg' },
-      ],
-      multiSelect: true,
-    }
-    expect(() => askUserQuestionToolCall(kiro, 'c', [question])).toThrow('multi-select')
-    expect(askUserQuestionToolCall(kiro, 'c', [
-      { ...question, multiSelect: false },
-    ]).name).toBe('user_input')
-  })
-
-  it('calls a Model Context Protocol tool by the name that Kiro gives it', () => {
-    expect(mcpToolCall(kiro, 'kiro-mcp', { server: 'probe', tool: 'ask', input: {} })).toEqual({ id: 'kiro-mcp', name: 'mcp_probe_ask', arguments: {} })
-    expect(mcpToolCall(kiro, 'c', {
-      server: 'form_probe',
-      tool: 'echo',
-      input: { text: 'hi' },
-    }).arguments).toEqual({ text: 'hi' })
-  })
-
-  it('offers no background command, which no Kiro spec runs', () => {
-    expect(hasToolFor(kiro, 'backgroundBash')).toBe(false)
-  })
-
-  it('invokes a bundled agent with the description as its reason', () => {
-    expect(spawnSubagentToolCall(kiro, 'c', { description: 'Find the file', prompt: 'Look.' }).arguments).toEqual({ name: 'context-gatherer', prompt: 'Look.', explanation: 'Find the file' })
-  })
-
-  it('creates the to-do list from the steps, and completes tasks by their ids', () => {
-    expect(updateTodosToolCall(kiro, 'c', [
-      { step: 'One', status: 'pending' },
-    ]).arguments).toMatchObject({
-      command: 'create',
-      tasks: [
-        { task_description: 'One' },
-      ],
-    })
-    expect(kiroCompleteTodosToolCall('c', ['1', '2']).arguments).toMatchObject({
-      command: 'complete',
-      completed_task_ids: ['1', '2'],
-    })
-  })
-
-  it('leaves the plan mode through its own switch, which is no plan approval', () => {
-    expect(hasToolFor(kiro, 'exitPlanMode')).toBe(false)
-    expect(kiroSwitchToExecutionToolCall('c', '1. Do it')).toEqual({
-      id: 'c',
-      name: 'switch_to_execution',
-      arguments: { plan: '1. Do it' },
-    })
-  })
-
-  it('completes a goal step through send_message', () => {
-    expect(completeGoalToolCall(kiro, 'c')).toEqual({
-      id: 'c',
-      name: 'send_message',
-      arguments: { message: 'The goal is verified.', severity: 'success' },
-    })
-  })
-
-  it('blocks a goal through an error that a step sends', () => {
-    expect(blockGoalToolCall(kiro, 'c', 'The repository is read-only.')).toEqual({
-      id: 'c',
-      name: 'send_message',
-      arguments: { message: 'The repository is read-only.', severity: 'error' },
-    })
-  })
-})
-
 describe('the Grok Build tool vocabulary', () => {
-  // Grok reads its plan from the file the model wrote in plan mode, and its
-  // `exit_plan_mode` schema declares no argument at all.
-  it('sends no plan text with exit_plan_mode', () => {
-    expect(exitPlanModeToolCall(AgentProvider.GROK_BUILD, 'call-1', 'The plan.').arguments).toEqual({})
+  // Grok Build 2.0 offers the model its daemon route's tools. Plan mode offers
+  // `CreatePlan`, which carries the plan that the approval shows.
+  it('carries the plan in CreatePlan and enters plan mode through SwitchMode', () => {
+    expect(exitPlanModeToolCall(AgentProvider.GROK_BUILD, 'call-1', '# The plan')).toEqual({
+      id: 'call-1',
+      name: 'CreatePlan',
+      arguments: { plan: '# The plan' },
+    })
+    expect(() => exitPlanModeToolCall(AgentProvider.GROK_BUILD, 'call-3', ' \n')).toThrow('nonempty plan')
+    expect(enterPlanModeToolCall(AgentProvider.GROK_BUILD, 'call-2')).toMatchObject({
+      name: 'SwitchMode',
+      arguments: { target_mode_id: 'plan' },
+    })
   })
 
-  it('spells the multi-select flag the way its schema does', () => {
+  it('repeats the text of each question and option as its id', () => {
     const call = askUserQuestionToolCall(AgentProvider.GROK_BUILD, 'call-1', [
       {
         question: 'Which?',
         header: 'Choice',
         options: [
           { label: 'A', description: 'a' },
+          { label: 'B', description: 'b' },
         ],
         multiSelect: true,
       },
+      {
+        question: 'Single?',
+        header: 'One',
+        options: [
+          { label: 'C', description: 'c' },
+          { label: 'D', description: 'd' },
+        ],
+      },
     ])
-    expect(call.arguments).toEqual({
-      questions: [
-        {
-          question: 'Which?',
-          options: [
-            { label: 'A', description: 'a' },
-          ],
-          multi_select: true,
-        },
-      ],
+    expect(call).toEqual({
+      id: 'call-1',
+      name: 'AskQuestion',
+      arguments: {
+        questions: [
+          {
+            id: 'Which?',
+            prompt: 'Which?',
+            options: [
+              { id: 'A', label: 'A' },
+              { id: 'B', label: 'B' },
+            ],
+            allow_multiple: true,
+          },
+          {
+            id: 'Single?',
+            prompt: 'Single?',
+            options: [
+              { id: 'C', label: 'C' },
+              { id: 'D', label: 'D' },
+            ],
+            allow_multiple: false,
+          },
+        ],
+      },
     })
   })
 
   it('replaces the whole to-do list, so the scripted steps are the list', () => {
     const call = updateTodosToolCall(AgentProvider.GROK_BUILD, 'call-1', [
       { step: 'First', status: 'pending' },
-      { step: 'Second', status: 'completed' },
+      { step: 'Second', status: 'cancelled' },
     ])
-    expect(call.arguments).toEqual({
-      merge: false,
-      todos: [
-        { id: '1', content: 'First', status: 'pending' },
-        { id: '2', content: 'Second', status: 'completed' },
-      ],
+    expect(call).toEqual({
+      id: 'call-1',
+      name: 'TodoWrite',
+      arguments: {
+        merge: false,
+        todos: [
+          { id: '1', content: 'First', status: 'pending' },
+          { id: '2', content: 'Second', status: 'cancelled' },
+        ],
+      },
+    })
+    expect(() => updateTodosToolCall(AgentProvider.GROK_BUILD, 'call-2', [
+      { step: 'Blocked', status: 'blocked' },
+    ])).toThrow('accepts no status blocked')
+  })
+
+  it('runs a shell command in the foreground, or in the background at once', () => {
+    expect(bashToolCall(AgentProvider.GROK_BUILD, 'call-1', 'ls')).toEqual({
+      id: 'call-1',
+      name: 'Shell',
+      arguments: { command: 'ls', description: 'Run the scripted command' },
+    })
+    expect(backgroundBashToolCall(AgentProvider.GROK_BUILD, 'call-2', 'sleep 9')).toEqual({
+      id: 'call-2',
+      name: 'Shell',
+      arguments: { command: 'sleep 9', description: 'Run the scripted command in the background', block_until_ms: 0 },
     })
   })
 
-  it('states the description its shell tool requires', () => {
-    expect(bashToolCall(AgentProvider.GROK_BUILD, 'call-1', 'ls').arguments).toEqual({ command: 'ls', description: 'Run the scripted command' })
-    expect(backgroundBashToolCall(AgentProvider.GROK_BUILD, 'call-1', 'sleep 9').arguments).toMatchObject({ background: true })
-  })
-})
-
-describe('the Qwen Code tool vocabulary', () => {
-  it('uses its own file tools with an absolute path argument', () => {
-    expect(readToolCall(AgentProvider.QWEN_CODE, 'call-1', '/p/a.txt')).toMatchObject({
-      name: 'read_file',
-      arguments: { file_path: '/p/a.txt' },
+  it('edits, writes and reads a file through its absolute path', () => {
+    expect(editToolCall(AgentProvider.GROK_BUILD, 'e', { path: '/p/a.txt', before: 'x', after: 'y' })).toEqual({
+      id: 'e',
+      name: 'StrReplace',
+      arguments: { path: '/p/a.txt', old_string: 'x', new_string: 'y' },
     })
-    expect(editToolCall(AgentProvider.QWEN_CODE, 'call-1', { path: '/p/a.txt', before: 'a', after: 'b' })).toMatchObject({
-      name: 'edit',
-      arguments: { file_path: '/p/a.txt', old_string: 'a', new_string: 'b' },
+    expect(writeToolCall(AgentProvider.GROK_BUILD, 'w', { path: '/p/a.txt', content: 'text' })).toEqual({
+      id: 'w',
+      name: 'Write',
+      arguments: { path: '/p/a.txt', contents: 'text' },
     })
-    expect(writeToolCall(AgentProvider.QWEN_CODE, 'call-1', { path: '/p/a.txt', content: 'x' })).toMatchObject({ name: 'write_file' })
+    expect(readToolCall(AgentProvider.GROK_BUILD, 'r', '/p/a.txt')).toEqual({
+      id: 'r',
+      name: 'Read',
+      arguments: { path: '/p/a.txt' },
+    })
   })
 
-  it('carries the plan in exit_plan_mode and backgrounds a command with its own flag', () => {
-    expect(exitPlanModeToolCall(AgentProvider.QWEN_CODE, 'call-1', 'The plan.').arguments).toEqual({ plan: 'The plan.' })
-    expect(backgroundBashToolCall(AgentProvider.QWEN_CODE, 'call-1', 'sleep 9').arguments).toMatchObject({ is_background: true })
+  it('starts a general-purpose Task subagent', () => {
+    expect(spawnSubagentToolCall(AgentProvider.GROK_BUILD, 'call-1', { description: 'Probe', prompt: 'Reply.' })).toEqual({
+      id: 'call-1',
+      name: 'Task',
+      arguments: {
+        description: 'Probe',
+        prompt: 'Reply.',
+        subagent_type: 'generalPurpose',
+        run_in_background: false,
+      },
+    })
+  })
+
+  it('creates and completes a goal, and runs JavaScript through Execute', () => {
+    expect(createGoalToolCall(AgentProvider.GROK_BUILD, 'g', 'Ship it')).toEqual({
+      id: 'g',
+      name: 'CreateGoal',
+      arguments: { objective: 'Ship it' },
+    })
+    expect(completeGoalToolCall(AgentProvider.GROK_BUILD, 'd')).toEqual({
+      id: 'd',
+      name: 'UpdateGoal',
+      arguments: { status: 'complete' },
+    })
+    expect(codeExecutionToolCall(AgentProvider.GROK_BUILD, 'x', '6 * 7')).toEqual({
+      id: 'x',
+      name: 'Execute',
+      arguments: { code: '6 * 7' },
+    })
   })
 })
 
@@ -3238,8 +1627,8 @@ describe('the Oh My Pi tool vocabulary', () => {
 
   it('spawns a subagent through a task batch, whose task name becomes the subagent\'s id', () => {
     // The omp specs find the registry row by this id (see HELD_CHILD_NAME in
-    // ./subagentRegistry.ts). omp takes no background flag in the call: its
-    // `async.enabled` setting decides, and the E2E profile turns it off.
+    // ./subagentRegistry.ts). omp takes no background flag in the call: it runs
+    // each child of the bundled task agent in the background.
     expect(spawnSubagentToolCall(omp, 'call-1', { description: 'Run the fruit task', prompt: 'List three fruits.' })).toEqual({
       id: 'call-1',
       name: 'task',
@@ -3257,13 +1646,14 @@ describe('the Oh My Pi tool vocabulary', () => {
     })
   })
 
-  it('backgrounds a command through the async flag of bash', () => {
-    expect(backgroundBashToolCall(omp, 'call-1', 'sleep 60')).toEqual({
+  it('offers no background command, because bash has no async flag', () => {
+    expect(hasToolFor(omp, 'backgroundBash')).toBe(false)
+    expect(() => backgroundBashToolCall(omp, 'call-1', 'sleep 60')).toThrow('has no background shell builder')
+    expect(bashToolCall(omp, 'call-1', 'sleep 60')).toEqual({
       id: 'call-1',
       name: 'bash',
-      arguments: { command: 'sleep 60', async: true },
+      arguments: { command: 'sleep 60' },
     })
-    expect(bashToolCall(omp, 'call-1', 'sleep 60').arguments).not.toHaveProperty('async')
   })
 
   it('changes the status of one task by its verbatim text', () => {
@@ -3319,163 +1709,6 @@ describe('the Oh My Pi tool vocabulary', () => {
   })
 })
 
-describe('the Cline tool vocabulary', () => {
-  const cline = AgentProvider.CLINE
-
-  it('uses the SDK MCP server and tool separator', () => {
-    expect(mcpToolCall(cline, 'cline-mcp', {
-      server: 'echo_probe',
-      tool: 'echo',
-      input: { value: 'cline' },
-    })).toEqual({
-      id: 'cline-mcp',
-      name: 'echo_probe__echo',
-      arguments: { value: 'cline' },
-    })
-  })
-
-  it('uses Cline\'s own tools and their argument names', () => {
-    expect(bashToolCall(cline, 'c', 'echo hi')).toEqual({
-      id: 'c',
-      name: 'run_commands',
-      arguments: {
-        commands: ['echo hi'],
-      },
-    })
-    expect(editToolCall(cline, 'c', { path: '/w/a', before: 'A', after: 'B' })).toEqual({
-      id: 'c',
-      name: 'editor',
-      arguments: { path: '/w/a', old_text: 'A', new_text: 'B' },
-    })
-    // A write is the same editor call with no old text, which creates the file.
-    expect(writeToolCall(cline, 'c', { path: '/w/a', content: 'x' })).toEqual({
-      id: 'c',
-      name: 'editor',
-      arguments: { path: '/w/a', new_text: 'x' },
-    })
-    expect(readToolCall(cline, 'c', '/w/a')).toEqual({
-      id: 'c',
-      name: 'read_files',
-      arguments: {
-        files: [
-          { path: '/w/a' },
-        ],
-      },
-    })
-  })
-
-  it('leaves plan mode through the plan tool, which carries no plan', () => {
-    expect(hasToolFor(cline, 'enterPlanMode')).toBe(false)
-    expect(exitPlanModeToolCall(cline, 'c', 'The plan.')).toEqual({ id: 'c', name: 'switch_to_act_mode', arguments: {} })
-  })
-
-  it('asks exactly one question with 2 to 5 bare options', () => {
-    const option = (label: string) => ({ label, description: `The ${label}` })
-    const question = {
-      question: 'Which DB?',
-      header: 'DB',
-      options: [
-        option('Postgres'),
-        option('SQLite'),
-      ],
-    }
-    expect(askUserQuestionToolCall(cline, 'c', [question]).arguments).toEqual({
-      question: 'Which DB?',
-      options: ['Postgres', 'SQLite'],
-    })
-    expect(() => askUserQuestionToolCall(cline, 'c', [question, question])).toThrow('exactly one question')
-    expect(() => askUserQuestionToolCall(cline, 'c', [])).toThrow('exactly one question')
-    expect(() => askUserQuestionToolCall(cline, 'c', [
-      { ...question, multiSelect: true },
-    ])).toThrow('no multi-select')
-    expect(() => askUserQuestionToolCall(cline, 'c', [
-      {
-        ...question,
-        options: [
-          option('Postgres'),
-        ],
-      },
-    ])).toThrow('2 to 5 options')
-    expect(() => askUserQuestionToolCall(cline, 'c', [
-      {
-        ...question,
-        options: ['A', 'B', 'C', 'D', 'E', 'F'].map(option),
-      },
-    ])).toThrow('2 to 5 options')
-  })
-
-  it('leads the subagent task with its description, which titles the registry row', () => {
-    const call = spawnSubagentToolCall(cline, 'c', { description: 'Probe the subagent path', prompt: 'Reply with PONG.', background: true })
-    expect(call.name).toBe('spawn_agent')
-    expect(call.arguments).toEqual({
-      systemPrompt: expect.any(String),
-      task: 'Probe the subagent path\n\nReply with PONG.',
-    })
-  })
-})
-
-// The Amp specs alone script these shapes, and CI runs no E2E, so these cases are
-// the check that runs on every change.
-describe('the Amp tool vocabulary', () => {
-  const amp = AgentProvider.AMP
-
-  it('runs a command through shell_command with Amp\'s largest wait, and backgrounds it with a one-second wait', () => {
-    expect(AMP_SHELL_WAIT_LIMIT_MS).toBe(60_000)
-    expect(bashToolCall(amp, 'c', 'ls')).toEqual({
-      id: 'c',
-      name: 'shell_command',
-      arguments: { command: 'ls', timeout_ms: 60_000 },
-    })
-    expect(backgroundBashToolCall(amp, 'c', 'sleep 60')).toEqual({
-      id: 'c',
-      name: 'shell_command',
-      arguments: { command: 'sleep 60', timeout_ms: 1_000 },
-    })
-  })
-
-  it('edits and writes through one apply_patch text, and reads by path', () => {
-    expect(editToolCall(amp, 'c', { path: '/w/a.ts', before: 'old', after: 'new' })).toEqual({
-      id: 'c',
-      name: 'apply_patch',
-      arguments: { patchText: '*** Begin Patch\n*** Update File: /w/a.ts\n@@\n-old\n+new\n*** End Patch' },
-    })
-    expect(writeToolCall(amp, 'c', { path: '/w/b.ts', content: 'x\ny' })).toEqual({
-      id: 'c',
-      name: 'apply_patch',
-      arguments: { patchText: '*** Begin Patch\n*** Add File: /w/b.ts\n+x\n+y\n*** End Patch' },
-    })
-    expect(readToolCall(amp, 'c', '/w/a.ts')).toEqual({
-      id: 'c',
-      name: 'Read',
-      arguments: { path: '/w/a.ts' },
-    })
-  })
-
-  it('spawns a subagent through Task, which Amp runs on its server', () => {
-    expect(spawnSubagentToolCall(amp, 'c', { description: 'Probe it', prompt: 'Go.', background: true }))
-      .toEqual({
-        id: 'c',
-        name: 'Task',
-        arguments: { description: 'Probe it', prompt: 'Go.' },
-      })
-  })
-
-  it('offers no plan mode, question, to-do, or goal tool', () => {
-    for (const operation of [
-      'enterPlanMode',
-      'exitPlanMode',
-      'exitPlanModeFromFile',
-      'askUserQuestion',
-      'updateTodos',
-      'createGoal',
-      'completeGoal',
-      'blockGoal',
-    ] as const)
-      expect(hasToolFor(amp, operation), operation).toBe(false)
-    expect(hasToolFor(amp, 'mcpTool')).toBe(true)
-  })
-})
-
 /**
  * The patch text of an apply_patch call: Amp states it as an argument, and Codex
  * states it as the JSON string literal that its `exec` source passes.
@@ -3492,509 +1725,98 @@ function patchTextOf(call: MockModelToolCall): string {
   return JSON.parse(literal) as string
 }
 
-describe('the Junie tool vocabulary', () => {
-  const junie = AgentProvider.JUNIE
+describe('the Devin tool vocabulary', () => {
+  const devin = AgentProvider.DEVIN
 
-  it('runs a command through bash and reads through open_entire_file', () => {
-    expect(bashToolCall(junie, 'c', 'ls')).toEqual({
+  it('moves a command to the background with a timeout of zero', () => {
+    expect(bashToolCall(devin, 'c', 'ls').arguments).toEqual({ command: 'ls' })
+    expect(backgroundBashToolCall(devin, 'c', 'ls')).toEqual({
       id: 'c',
-      name: 'bash',
-      arguments: { command: 'ls' },
-    })
-    expect(readToolCall(junie, 'c', '/w/a.ts')).toEqual({
-      id: 'c',
-      name: 'open_entire_file',
-      arguments: { path: '/w/a.ts' },
-    })
-    expect(writeToolCall(junie, 'c', { path: '/w/b.ts', content: 'x' })).toEqual({
-      id: 'c',
-      name: 'create',
-      arguments: { filename: '/w/b.ts', content: 'x' },
+      name: 'exec',
+      arguments: { command: 'ls', timeout: 0 },
     })
   })
 
-  it('edits through search_replace with the search and replace blocks', () => {
-    expect(editToolCall(junie, 'c', { path: '/w/a.ts', before: 'old', after: 'new' })).toEqual({
+  it('starts a subagent in the foreground unless the caller asks for the background', () => {
+    const request = { description: 'Find it', prompt: 'Look for the marker.' }
+    expect(spawnSubagentToolCall(devin, 'c', request)).toEqual({
       id: 'c',
-      name: 'search_replace',
-      arguments: { file_path: '/w/a.ts', search: 'old', replace: 'new' },
-    })
-  })
-
-  it('names every ask_user question and spawns a subagent by task', () => {
-    expect(askUserQuestionToolCall(junie, 'c', [
-      {
-        question: 'Which?',
-        header: 'Pick',
-        options: [
-          { label: 'A', description: 'The first' },
-        ],
+      name: 'run_subagent',
+      arguments: {
+        title: 'Find it',
+        task: 'Look for the marker.',
+        profile: 'subagent_general',
+        is_background: false,
       },
-    ]))
-      .toEqual({
-        id: 'c',
-        name: 'ask_user',
-        arguments: {
-          questions: [
-            {
-              name: 'Pick',
-              question: 'Which?',
-              options: [
-                { title: 'A', description: 'The first' },
-              ],
-              allowMultiple: false,
-            },
-          ],
-        },
-      })
-    expect(spawnSubagentToolCall(junie, 'c', { description: 'Probe it', prompt: 'Go.' })).toEqual({
-      id: 'c',
-      name: 'spawn_subagent',
-      arguments: { agent: 'junie-cli-docs', name: 'Probe it', task: 'Go.' },
     })
-    expect(spawnSubagentToolCall(junie, 'custom', {
-      description: 'Read the test file',
-      prompt: 'Read note.txt.',
-      agentType: 'leapmux-e2e-child',
+    expect(spawnSubagentToolCall(devin, 'c', { ...request, background: true }).arguments).toHaveProperty('is_background', true)
+  })
+
+  it('states each question with its selection kind', () => {
+    const question = {
+      question: 'Which color?',
+      header: 'Color',
+      options: [
+        { label: 'Blue', description: 'Use blue.' },
+        { label: 'Green', description: 'Use green.' },
+      ],
+    }
+    expect(askUserQuestionToolCall(devin, 'c', [
+      question,
+      { ...question, multiSelect: true },
+    ]).arguments).toEqual({
+      questions: [
+        { ...question, multi_select: false },
+        { ...question, multi_select: true },
+      ],
+    })
+  })
+
+  it('asks to leave the plan mode with no argument, because the plan is in a file', () => {
+    expect(exitPlanModeFromFileToolCall(devin, 'c')).toEqual({ id: 'c', name: 'exit_plan_mode', arguments: {} })
+    expect(() => exitPlanModeToolCall(devin, 'c', '# Plan')).toThrow('has no')
+  })
+
+  it('calls the tool of an MCP server through one native tool', () => {
+    expect(mcpToolCall(devin, 'c', {
+      server: 'echo_probe',
+      tool: 'echo',
+      input: { value: 0 },
     })).toEqual({
-      id: 'custom',
-      name: 'spawn_subagent',
-      arguments: { agent: 'leapmux-e2e-child', name: 'Read the test file', task: 'Read note.txt.' },
-    })
-  })
-
-  it('submits a plan through the installed submit tool', () => {
-    expect(junieSubmitPlanToolCall(
-      'p',
-      'probe-plan',
-      [
-        { name: 'Requirements', content: 'Inspect the repository.' },
-      ],
-      [
-        { name: 'Inspect the repository', description: 'Read the relevant files.' },
-      ],
-    )).toEqual({
-      id: 'p',
-      name: 'submit',
+      id: 'c',
+      name: 'mcp_call_tool',
       arguments: {
-        name: 'probe-plan',
-        proposal: [
-          { name: 'Requirements', content: 'Inspect the repository.' },
-        ],
-        delivery_plan: [
-          { name: 'Inspect the repository', description: 'Read the relevant files.' },
-        ],
+        server_name: 'echo_probe',
+        tool_name: 'echo',
+        arguments: { value: 0 },
       },
     })
   })
 
-  it('submits the bundled documentation child answer with solution_summary', () => {
-    expect(junieSubagentSubmitToolCall('child', 'Junie keeps sessions in its home.')).toEqual({
-      id: 'child',
-      name: 'submit',
-      arguments: { solution_summary: 'Junie keeps sessions in its home.' },
-    })
-  })
-
-  it('uses the native MCP server and tool spelling', () => {
-    expect(mcpToolCall(junie, 'form-call', { server: 'form_probe', tool: 'ask', input: {} })).toEqual({
-      id: 'form-call',
-      name: 'mcp_form_probe_ask',
-      arguments: {},
-    })
-  })
-})
-
-describe('the Dirac tool vocabulary', () => {
-  const dirac = AgentProvider.DIRAC
-
-  it('addresses one native tasklet for explicit resumption', () => {
-    expect(diracResumeSubagentToolCall('resume-call', 'Witten', 'Inspect the follow-up.')).toEqual({
-      id: 'resume-call',
-      name: 'subagents',
-      arguments: { operation: 'resume', tasklet_id: 'Witten', message: 'Inspect the follow-up.' },
-    })
-    expect(diracResumeSubagentToolCall('resume-call', 'Witten').arguments).not.toHaveProperty('message')
-    expect(() => diracResumeSubagentToolCall('', 'Witten')).toThrow('requires a call ID, a tasklet ID and nonempty provided text')
-    expect(() => diracResumeSubagentToolCall('resume-call', ' ')).toThrow('requires a call ID, a tasklet ID and nonempty provided text')
-    expect(() => diracResumeSubagentToolCall('resume-call', 'Witten', '')).toThrow('requires a call ID, a tasklet ID and nonempty provided text')
-  })
-
-  it('returns the native compaction context through condense', () => {
-    expect(diracCondenseToolCall('summary-1', 'Keep the branch state.')).toEqual({
-      id: 'summary-1',
-      name: 'condense',
-      arguments: { context: 'Keep the branch state.' },
-    })
-  })
-
-  it('sends the schema fields alone, never the rawInput tool stamp', () => {
-    // Dirac stamps `tool` into the rawInput it REPORTS; the model that sends it
-    // gets "Unsupported response parameter: tool".
-    expect(bashToolCall(dirac, 'c', 'ls')).toEqual({
-      id: 'c',
-      name: 'execute_command',
-      arguments: {
-        commands: ['ls'],
-      },
-    })
-    expect(readToolCall(dirac, 'c', '/w/a.ts')).toEqual({
-      id: 'c',
-      name: 'read_file',
-      arguments: {
-        paths: ['/w/a.ts'],
-        include_anchors: true,
-      },
-    })
-    expect(writeToolCall(dirac, 'c', { path: '/w/b.ts', content: 'x' })).toEqual({
-      id: 'c',
-      name: 'write_to_file',
-      arguments: { path: '/w/b.ts', content: 'x' },
-    })
-  })
-
-  it('edits through edit_file by ANCHOR§CONTENT coordinate', () => {
-    expect(editToolCall(dirac, 'c', { path: '/w/a.ts', before: 'old', after: 'new' })).toEqual({
-      id: 'c',
-      name: 'edit_file',
-      arguments: {
-        files: [
-          {
-            path: '/w/a.ts',
-            edits: [
-              {
-                edit_type: 'replace',
-                anchor: '{{editAnchor}}',
-                end_anchor: '{{editAnchor}}',
-                text: 'new',
-              },
-            ],
-          },
-        ],
-      },
-    })
-    expect(diracEditAnchorCapture('old')).toEqual({ editAnchor: '([A-Z][a-zA-Z]*§old)' })
-  })
-
-  it('ends a turn through respond without the rawInput tool stamp', () => {
-    expect(diracRespondToolCall('c', 'complete', 'Done.')).toEqual({
-      id: 'c',
-      name: 'respond',
-      arguments: { operation: 'complete', text: 'Done.' },
-    })
-  })
-
-  it('spawns a child with the native subagents assignment array', () => {
-    expect(spawnSubagentToolCall(dirac, 'c', { description: 'Count files', prompt: 'Count the files.' })).toEqual({
-      id: 'c',
-      name: 'subagents',
-      arguments: {
-        operation: 'create',
-        assignments: [
-          { type: 'default', task_header: 'Count files', task_description: 'Count the files.' },
-        ],
-      },
-    })
+  it('refuses a blocked goal without a reason', () => {
+    expect(blockGoalToolCall(devin, 'c', 'No access.').arguments).toEqual({ status: 'blocked', summary: 'No access.' })
+    expect(() => blockGoalToolCall(devin, 'c', ' ')).toThrow('Devin update_goal')
   })
 })
 
 describe('editToolCall patch text', () => {
-  it.each([AgentProvider.AMP, AgentProvider.CODEX])('marks each line of a multi-line hunk for provider %s', (provider) => {
+  it.each([AgentProvider.CODEX])('marks each line of a multi-line hunk for provider %s', (provider) => {
     const call = editToolCall(provider, 'c', { path: 'a.ts', before: 'one\ntwo', after: 'three\nfour' })
     expect(patchTextOf(call)).toBe('*** Begin Patch\n*** Update File: a.ts\n@@\n-one\n-two\n+three\n+four\n*** End Patch')
   })
 
-  it.each([AgentProvider.AMP, AgentProvider.CODEX])('marks the one empty line of an empty side for provider %s', (provider) => {
+  it.each([AgentProvider.CODEX])('marks the one empty line of an empty side for provider %s', (provider) => {
     const call = editToolCall(provider, 'c', { path: 'a.ts', before: 'gone', after: '' })
     expect(patchTextOf(call)).toBe('*** Begin Patch\n*** Update File: a.ts\n@@\n-gone\n+\n*** End Patch')
   })
 
-  it.each([AgentProvider.AMP, AgentProvider.CODEX])('writes the same added-file patch for provider %s', (provider) => {
+  it.each([AgentProvider.CODEX])('writes the same added-file patch for provider %s', (provider) => {
     const call = writeToolCall(provider, 'c', { path: 'b.ts', content: 'x\ny' })
     expect(patchTextOf(call)).toBe('*** Begin Patch\n*** Add File: b.ts\n+x\n+y\n*** End Patch')
   })
 })
 
-// The MiMo Code specs alone script these shapes. Every input field is snake_case.
-describe('the MiMo Code tool vocabulary', () => {
-  const mimo = AgentProvider.MIMO_CODE
-
-  it('addresses a file by file_path, and states the description that its shell tool requires', () => {
-    expect(bashToolCall(mimo, 'c', 'ls')).toEqual({
-      id: 'c',
-      name: 'bash',
-      arguments: { command: 'ls', description: 'Run the scripted command' },
-    })
-    expect(editToolCall(mimo, 'c', { path: 'a.ts', before: 'a', after: 'b' })).toEqual({
-      id: 'c',
-      name: 'edit',
-      arguments: { file_path: 'a.ts', old_string: 'a', new_string: 'b' },
-    })
-    expect(writeToolCall(mimo, 'c', { path: 'a.ts', content: 'x' })).toEqual({
-      id: 'c',
-      name: 'write',
-      arguments: { file_path: 'a.ts', content: 'x' },
-    })
-    expect(readToolCall(mimo, 'c', 'a.ts')).toEqual({
-      id: 'c',
-      name: 'read',
-      arguments: { file_path: 'a.ts' },
-    })
-  })
-
-  it('leaves plan mode through plan_exit, which carries no plan', () => {
-    expect(exitPlanModeToolCall(mimo, 'c', 'The plan.')).toEqual({ id: 'c', name: 'plan_exit', arguments: {} })
-    expect(hasToolFor(mimo, 'enterPlanMode')).toBe(false)
-  })
-
-  it('offers no whole-list to-do update, because its task tool acts on one item', () => {
-    expect(hasToolFor(mimo, 'updateTodos')).toBe(false)
-  })
-
-  it('calls a deferred MCP tool through the native dispatcher', () => {
-    expect(mcpToolCall(mimo, 'ask-1', { server: 'form_probe', tool: 'ask', input: {} }))
-      .toEqual({
-        id: 'ask-1',
-        name: 'mcp_tool_use',
-        arguments: { name: 'form_probe_ask', arguments: {} },
-      })
-    expect(mcpToolCall(mimo, 'echo-1', {
-      server: 'probe.one',
-      tool: 'echo/출력',
-      input: { count: 0, enabled: false, text: '' },
-    })).toEqual({
-      id: 'echo-1',
-      name: 'mcp_tool_use',
-      arguments: {
-        name: 'probe_one_echo___',
-        arguments: { count: 0, enabled: false, text: '' },
-      },
-    })
-  })
-})
-
-describe('mimoWorkflowToolCall', () => {
-  it('runs the script through the workflow tool', () => {
-    expect(mimoWorkflowToolCall('c', 'await agent("Go.")')).toEqual({
-      id: 'c',
-      name: 'workflow',
-      arguments: { operation: 'run', script: 'await agent("Go.")' },
-    })
-  })
-})
-
-describe('the Codewhale tool vocabulary', () => {
-  const codewhale = AgentProvider.CODEWHALE
-
-  it('addresses a file by path, and edits through a list of replacements', () => {
-    expect(bashToolCall(codewhale, 'c', 'ls')).toEqual({
-      id: 'c',
-      name: 'bash',
-      arguments: { command: 'ls' },
-    })
-    expect(editToolCall(codewhale, 'c', { path: 'a.ts', before: 'a', after: 'b' })).toEqual({
-      id: 'c',
-      name: 'edit',
-      arguments: {
-        path: 'a.ts',
-        edits: [
-          { oldText: 'a', newText: 'b' },
-        ],
-      },
-    })
-    expect(writeToolCall(codewhale, 'c', { path: 'a.ts', content: 'x' })).toEqual({
-      id: 'c',
-      name: 'write',
-      arguments: { path: 'a.ts', content: 'x' },
-    })
-    expect(readToolCall(codewhale, 'c', 'a.ts')).toEqual({
-      id: 'c',
-      name: 'read',
-      arguments: { path: 'a.ts' },
-    })
-  })
-
-  it('offers no plan-mode tool and no goal creation, which are thread settings', () => {
-    for (const operation of [
-      'enterPlanMode',
-      'exitPlanMode',
-      'createGoal',
-      'completeGoal',
-    ] as const)
-      expect(hasToolFor(codewhale, operation), operation).toBe(false)
-  })
-})
-
-describe('the Fast Agent tool vocabulary', () => {
-  const fastAgent = AgentProvider.FAST_AGENT
-
-  it('builds the native human-input schema without adding an ACP question route', () => {
-    const answers = ['first', 'second']
-    const call = fastAgentHumanInputToolCall('native-input', 'Choose one answer.', answers)
-    answers.push('later')
-    expect(call).toEqual({
-      id: 'native-input',
-      name: '__human_input',
-      arguments: {
-        message: 'Choose one answer.',
-        schema: {
-          type: 'object',
-          properties: {
-            answer: {
-              type: 'string',
-              enum: ['first', 'second'],
-            },
-          },
-          required: ['answer'],
-        },
-      },
-    })
-    expect(hasToolFor(fastAgent, 'askUserQuestion')).toBe(false)
-  })
-
-  it('preserves a valid empty message and empty string choice', () => {
-    expect(fastAgentHumanInputToolCall('native-empty', '', ['']).arguments).toMatchObject({
-      message: '',
-      schema: {
-        properties: {
-          answer: {
-            enum: [''],
-          },
-        },
-      },
-    })
-  })
-
-  it('refuses a human-input schema without an answer choice', () => {
-    expect(() => fastAgentHumanInputToolCall('native-input', 'Choose.', [])).toThrow('answer choice')
-  })
-
-  it('runs a command through execute, and reads and writes through the text-file tools', () => {
-    // The live `-x` runtime answers `bash` with "Tool 'bash' is not available.
-    // Available tools: attach_media, edit_file, execute, read_text_file,
-    // write_text_file." -- so the names below are the whole contract.
-    expect(bashToolCall(fastAgent, 'c', 'ls')).toEqual({
-      id: 'c',
-      name: 'execute',
-      arguments: { command: 'ls' },
-    })
-    expect(readToolCall(fastAgent, 'c', '/w/a.ts')).toEqual({
-      id: 'c',
-      name: 'read_text_file',
-      arguments: { path: '/w/a.ts' },
-    })
-    expect(writeToolCall(fastAgent, 'c', { path: '/w/b.ts', content: 'x\ny' })).toEqual({
-      id: 'c',
-      name: 'write_text_file',
-      arguments: { path: '/w/b.ts', content: 'x\ny' },
-    })
-  })
-
-  it('edits through edit_file with the old and new text', () => {
-    expect(editToolCall(fastAgent, 'c', { path: '/w/a.ts', before: 'old', after: 'new' })).toEqual({
-      id: 'c',
-      name: 'edit_file',
-      arguments: { path: '/w/a.ts', old_string: 'old', new_string: 'new' },
-    })
-  })
-
-  it('spawns a child with the native message argument', () => {
-    expect(spawnSubagentToolCall(fastAgent, 'c', { description: 'Count files', prompt: 'Count the files.' })).toEqual({
-      id: 'c',
-      name: 'subagent',
-      arguments: { message: 'Count the files.', label: 'Count files' },
-    })
-  })
-
-  it('offers no background shell, plan-mode, question, to-do, or goal tool', () => {
-    // `execute`'s schema is command/args/env/cwd with additionalProperties
-    // false, and no separate background tool is offered.
-    for (const operation of [
-      'backgroundBash',
-      'enterPlanMode',
-      'exitPlanMode',
-      'exitPlanModeFromFile',
-      'askUserQuestion',
-      'updateTodos',
-      'createGoal',
-      'completeGoal',
-      'blockGoal',
-    ] as const)
-      expect(hasToolFor(fastAgent, operation), operation).toBe(false)
-    expect(hasToolFor(fastAgent, 'mcpTool')).toBe(true)
-  })
-})
-
-describe('the Letta Code task vocabulary', () => {
-  it('opens an image with the native ViewImage tool', () => {
-    expect(lettaViewImageToolCall('image-1', '/work/shot.png')).toEqual({
-      id: 'image-1',
-      name: 'ViewImage',
-      arguments: { path: '/work/shot.png' },
-    })
-  })
-
-  it('offers no one-call whole-list update for its TaskCreate and TaskUpdate tools', () => {
-    expect(hasToolFor(AgentProvider.LETTA, 'updateTodos')).toBe(false)
-  })
-
-  it('uses the installed TaskCreate, TaskUpdate, and TaskList argument fields', () => {
-    expect(lettaTaskCreateToolCall('create-1', 'Inspect', 'Read the files.')).toEqual({
-      id: 'create-1',
-      name: 'TaskCreate',
-      arguments: { subject: 'Inspect', description: 'Read the files.' },
-    })
-    expect(lettaTaskUpdateToolCall('update-1', 'task_1', 'completed')).toEqual({
-      id: 'update-1',
-      name: 'TaskUpdate',
-      arguments: { taskId: 'task_1', status: 'completed' },
-    })
-    expect(lettaTaskListToolCall('list-1')).toEqual({
-      id: 'list-1',
-      name: 'TaskList',
-      arguments: {},
-    })
-  })
-})
-
-describe('new native executor and child completion calls', () => {
-  it('keeps every native Gemini task status and copies the checklist input', () => {
-    const todos: Parameters<typeof geminiTodoSnapshotToolCall>[1] = [
-      { description: ' Pending task.\n실제 내용 🧪 ', status: 'pending' },
-      { description: 'Current task.', status: 'in_progress' },
-      { description: 'Finished task.', status: 'completed' },
-      { description: 'Removed task.', status: 'cancelled' },
-      { description: 'Blocked task.', status: 'blocked' },
-    ]
-    const call = geminiTodoSnapshotToolCall('native-checklist', todos)
-    expect(call.name).toBe('write_todos')
-    expect(call.arguments).toEqual({ todos })
-    expect(call.arguments?.todos).not.toBe(todos)
-    expect(geminiTodoSnapshotToolCall('empty-checklist', [])).toEqual({
-      id: 'empty-checklist',
-      name: 'write_todos',
-      arguments: { todos: [] },
-    })
-  })
-
-  it('provides the installed Gemini Replace instruction and preserves the exact replacement text', () => {
-    const path = '/work/file with spaces.ts'
-    const before = '\uFEFFold text\r\n실제 내용 🧪'
-    const after = 'new text\r\n실제 결과 🧪'
-    const call = editToolCall(AgentProvider.GEMINI_CLI, 'native-replace', { path, before, after })
-    expect(call).toEqual({
-      id: 'native-replace',
-      name: 'replace',
-      arguments: {
-        file_path: path,
-        old_string: before,
-        new_string: after,
-        instruction: 'Apply the requested replacement exactly.',
-      },
-    })
-    expect(call.arguments).not.toHaveProperty('expected_replacements')
-  })
-
+describe('DeepSeek Harness tool calls', () => {
   it('keeps the native Deepseek image path without shell conversion', () => {
     const path = '/work/a file/실제 그림 🧪.png'
     expect(deepseekHarnessReadImageToolCall('native-image', path)).toEqual({
@@ -4048,90 +1870,6 @@ describe('new native executor and child completion calls', () => {
     expect(() => deepseekHarnessRunCodeToolCall(id, 'return 42')).toThrow('nonempty call ID and source')
   })
 
-  it('preserves Gemini child response bytes and an explicit empty result', () => {
-    const response = '  Native response.\n실제 내용 🧪  '
-    expect(geminiCompleteTaskToolCall('native-complete', response)).toEqual({
-      id: 'native-complete',
-      name: 'complete_task',
-      arguments: {
-        result: { response },
-      },
-    })
-    expect(geminiCompleteTaskToolCall('native-empty', '').arguments).toEqual({
-      result: { response: '' },
-    })
-  })
-})
-
-describe('ampShellCommandStatusToolCall', () => {
-  it('reads a backgrounded command by its PID, with an optional wait', () => {
-    expect(ampShellCommandStatusToolCall('status-1', 4242)).toEqual({
-      id: 'status-1',
-      name: 'shell_command_status',
-      arguments: { pid: 4242 },
-    })
-    expect(ampShellCommandStatusToolCall('status-2', 4242, 0).arguments).toEqual({ pid: 4242, timeout_ms: 0 })
-    expect(ampShellCommandStatusToolCall('status-3', 4242, AMP_SHELL_WAIT_LIMIT_MS).arguments).toEqual({ pid: 4242, timeout_ms: 60_000 })
-  })
-
-  it.each([0, -1, 1.5, Number.NaN])('refuses the PID %s', (pid) => {
-    expect(() => ampShellCommandStatusToolCall('status-1', pid)).toThrow('positive PID')
-  })
-
-  it.each([-1, 60_001, 2.5])('refuses the wait %s, which Amp states no wait for', (timeoutMs) => {
-    expect(() => ampShellCommandStatusToolCall('status-1', 4242, timeoutMs)).toThrow('from 0 to 60000')
-  })
-})
-
-describe('goal tool calls', () => {
-  it('ends a Codex goal through update_goal inside exec, and states no reason', () => {
-    const complete = completeGoalToolCall(AgentProvider.CODEX, 'goal-1')
-    expect(complete).toMatchObject({ id: 'goal-1', name: 'exec' })
-    expect(complete.input).toBe('const result = await tools.update_goal({"status":"complete"})\ntext(JSON.stringify(result))')
-    const blocked = blockGoalToolCall(AgentProvider.CODEX, 'goal-2', 'The reason stays out.')
-    expect(blocked.input).toBe('const result = await tools.update_goal({"status":"blocked"})\ntext(JSON.stringify(result))')
-  })
-
-  it('completes a Copilot goal through task_complete, and offers no blocked goal', () => {
-    expect(completeGoalToolCall(AgentProvider.GITHUB_COPILOT, 'goal-1')).toEqual({
-      id: 'goal-1',
-      name: 'task_complete',
-      arguments: { summary: 'The scripted goal is complete.' },
-    })
-    expect(hasToolFor(AgentProvider.GITHUB_COPILOT, 'blockGoal')).toBe(false)
-  })
-
-  it.each([
-    [AgentProvider.PI, 'Pi update_goal'],
-    [AgentProvider.REASONIX, 'Reasonix update_goal'],
-  ])('ends a goal of provider %s through update_goal, with the reason of a blocked goal', (provider, tool) => {
-    expect(completeGoalToolCall(provider, 'goal-1')).toEqual({
-      id: 'goal-1',
-      name: 'update_goal',
-      arguments: { status: 'complete' },
-    })
-    expect(blockGoalToolCall(provider, 'goal-2', 'The repository is read-only.')).toEqual({
-      id: 'goal-2',
-      name: 'update_goal',
-      arguments: { status: 'blocked', reason: 'The repository is read-only.' },
-    })
-    expect(() => blockGoalToolCall(provider, 'goal-3', '  ')).toThrow(`${tool} call requires a nonempty reason`)
-  })
-
-  it('starts a Pi goal through create_goal', () => {
-    expect(createGoalToolCall(AgentProvider.PI, 'goal-1', 'Ship the feature.')).toEqual({
-      id: 'goal-1',
-      name: 'create_goal',
-      arguments: { objective: 'Ship the feature.' },
-    })
-  })
-
-  // A separate verification request ends the goal of each of these providers, and no model tool does.
-  it.each([AgentProvider.CLAUDE_CODE, AgentProvider.ZCODE])('offers no goal-ending tool for provider %s', (provider) => {
-    expect(hasToolFor(provider, 'completeGoal')).toBe(false)
-    expect(hasToolFor(provider, 'blockGoal')).toBe(false)
-  })
-
   it('ends a DeepSeek Harness goal through update_goal with its goal ID and revision', () => {
     expect(deepseekHarnessGetGoalToolCall('get-1')).toEqual({ id: 'get-1', name: 'get_goal', arguments: {} })
     expect(deepseekHarnessUpdateGoalToolCall('update-1', { goalId: '{{goalId}}', revision: 1 }, { action: 'complete' }))
@@ -4182,7 +1920,54 @@ describe('goal tool calls', () => {
   })
 })
 
-describe('askUserQuestionToolCall free text', () => {
+describe('goal tool calls', () => {
+  it('ends a Codex goal through update_goal inside exec, and states no reason', () => {
+    const complete = completeGoalToolCall(AgentProvider.CODEX, 'goal-1')
+    expect(complete).toMatchObject({ id: 'goal-1', name: 'exec' })
+    expect(complete.input).toBe('const result = await tools.update_goal({"status":"complete"})\ntext(JSON.stringify(result))')
+    const blocked = blockGoalToolCall(AgentProvider.CODEX, 'goal-2', 'The reason stays out.')
+    expect(blocked.input).toBe('const result = await tools.update_goal({"status":"blocked"})\ntext(JSON.stringify(result))')
+  })
+
+  it('completes a Copilot goal through task_complete, and offers no blocked goal', () => {
+    expect(completeGoalToolCall(AgentProvider.GITHUB_COPILOT, 'goal-1')).toEqual({
+      id: 'goal-1',
+      name: 'task_complete',
+      arguments: { summary: 'The scripted goal is complete.' },
+    })
+    expect(hasToolFor(AgentProvider.GITHUB_COPILOT, 'blockGoal')).toBe(false)
+  })
+
+  it('ends a Pi goal through update_goal, with the reason of a blocked goal', () => {
+    expect(completeGoalToolCall(AgentProvider.PI, 'goal-1')).toEqual({
+      id: 'goal-1',
+      name: 'update_goal',
+      arguments: { status: 'complete' },
+    })
+    expect(blockGoalToolCall(AgentProvider.PI, 'goal-2', 'The repository is read-only.')).toEqual({
+      id: 'goal-2',
+      name: 'update_goal',
+      arguments: { status: 'blocked', reason: 'The repository is read-only.' },
+    })
+    expect(() => blockGoalToolCall(AgentProvider.PI, 'goal-3', '  ')).toThrow('Pi update_goal call requires a nonempty reason')
+  })
+
+  it('starts a Pi goal through create_goal', () => {
+    expect(createGoalToolCall(AgentProvider.PI, 'goal-1', 'Ship the feature.')).toEqual({
+      id: 'goal-1',
+      name: 'create_goal',
+      arguments: { objective: 'Ship the feature.' },
+    })
+  })
+
+  // A separate verification request ends the goal of each of these providers, and no model tool does.
+  it.each([AgentProvider.CLAUDE_CODE, AgentProvider.ZCODE])('offers no goal-ending tool for provider %s', (provider) => {
+    expect(hasToolFor(provider, 'completeGoal')).toBe(false)
+    expect(hasToolFor(provider, 'blockGoal')).toBe(false)
+  })
+})
+
+describe('askUserQuestionToolCall defaults', () => {
   const question = {
     question: 'Which color?',
     header: 'Color',
@@ -4192,54 +1977,16 @@ describe('askUserQuestionToolCall free text', () => {
     ],
   }
 
-  it('states that a Codewhale question invites a typed answer', () => {
-    const questions = askUserQuestionToolCall(AgentProvider.CODEWHALE, 'call-1', [
-      { ...question, freeText: true },
-      question,
-    ]).arguments?.questions as Record<string, unknown>[]
-    expect(questions.map(entry => entry.allow_free_text)).toEqual([true, false])
-  })
-
   it.each([
     AgentProvider.CLAUDE_CODE,
     AgentProvider.ZCODE,
     AgentProvider.QODER,
-    AgentProvider.DEEPSEEK_HARNESS,
-    AgentProvider.QWEN_CODE,
-  ])('keeps the free-text field out of the native question of provider %s, whose schema has none', (provider) => {
+  ])('sets the native single-selection default for provider %s', (provider) => {
     const questions = askUserQuestionToolCall(provider, 'call-1', [
-      { ...question, freeText: true },
+      question,
     ]).arguments?.questions as Record<string, unknown>[]
-    expect(questions[0]).not.toHaveProperty('freeText')
+    expect(questions[0]?.multiSelect).toBe(false)
     expect(questions[0]).toMatchObject({ question: 'Which color?', header: 'Color' })
-  })
-
-  it('states the real header and option descriptions of a Letta question, and no preview', () => {
-    expect(askUserQuestionToolCall(AgentProvider.LETTA, 'call-1', [
-      {
-        ...question,
-        options: [
-          { label: 'Red', description: 'Use red.', preview: '```\nred\n```' },
-          { label: 'Blue', description: 'Use blue.' },
-        ],
-      },
-    ])).toEqual({
-      id: 'call-1',
-      name: 'AskUserQuestion',
-      arguments: {
-        questions: [
-          {
-            question: 'Which color?',
-            header: 'Color',
-            options: [
-              { label: 'Red', description: 'Use red.' },
-              { label: 'Blue', description: 'Use blue.' },
-            ],
-            multiSelect: false,
-          },
-        ],
-      },
-    })
   })
 })
 
@@ -4260,8 +2007,6 @@ describe('the Task family tool calls', () => {
 
   it.each([
     ['Claude Code', claudeTaskCreateToolCall, claudeTaskUpdateToolCall],
-    ['CodeBuddy Code', codebuddyTaskCreateToolCall, codebuddyTaskUpdateToolCall],
-    ['Letta Code', lettaTaskCreateToolCall, lettaTaskUpdateToolCall],
     ['Command Code', commandCodeTaskCreateToolCall, commandCodeTaskUpdateToolCall],
   ] as const)('refuses a %s task with no subject or description, and an update with no task ID', (_provider, create, update) => {
     expect(() => create('create', ' ', 'Inspect the repository.')).toThrow('nonempty subject and description')
@@ -4531,17 +2276,10 @@ describe('native question shape limits', () => {
     ],
   }
 
-  it.each([AgentProvider.CODEX, AgentProvider.DIRAC])('refuses multiple selection instead of dropping it for %s', (provider) => {
+  it.each([AgentProvider.CODEX])('refuses multiple selection instead of dropping it for %s', (provider) => {
     expect(() => askUserQuestionToolCall(provider, 'multiple', [
       { ...question, multiSelect: true },
     ])).toThrow('single-choice')
-  })
-
-  it('refuses multiple Dirac questions instead of discarding their option sets', () => {
-    expect(() => askUserQuestionToolCall(AgentProvider.DIRAC, 'pages', [
-      question,
-      { ...question, question: 'Choose another color.' },
-    ])).toThrow('one question')
   })
 })
 
@@ -4561,13 +2299,6 @@ describe('codexWaitCellToolCall', () => {
     ['wait', '  '],
   ])('rejects an absent call or cell identity: %j', (id, cellId) => {
     expect(() => codexWaitCellToolCall(id!, cellId!)).toThrow('requires a call ID and cell ID')
-  })
-})
-
-describe('enterPlanModeToolCall for Kimi Code', () => {
-  it('refuses the removed tool for entering Plan mode', () => {
-    expect(() => enterPlanModeToolCall(AgentProvider.KIMI_CODE, 'unsupported-enter'))
-      .toThrow(`AgentProvider ${AgentProvider.KIMI_CODE} has no enter plan mode builder in this table`)
   })
 })
 
@@ -4688,34 +2419,6 @@ describe('writeAntigravityPlan', () => {
   })
 })
 
-describe('codewhaleEditToolCall', () => {
-  it('preserves both current edit forms and owns the array entries', () => {
-    const edits = [
-      { oldText: 'one', newText: 'ONE' },
-    ]
-    const call = codewhaleEditToolCall('current-edit', {
-      path: 'a.ts',
-      edits,
-      oldText: 'two',
-      newText: '',
-    })
-    edits[0]!.newText = 'changed later'
-    expect(call.name).toBe('edit')
-    expect(call.arguments).toEqual({
-      path: 'a.ts',
-      edits: [
-        { oldText: 'one', newText: 'ONE' },
-      ],
-      oldText: 'two',
-      newText: '',
-    })
-    const encoded = JSON.stringify([
-      { oldText: 'one', newText: 'ONE' },
-    ])
-    expect(codewhaleEditToolCall('encoded-edit', { path: 'a.ts', edits: encoded }).arguments).toEqual({ path: 'a.ts', edits: encoded })
-  })
-})
-
 describe('OpenCode native tool builders', () => {
   it('uses native shell and file argument names', () => {
     expect(bashToolCall(AgentProvider.OPENCODE, 'shell', 'pwd')).toMatchObject({
@@ -4767,14 +2470,35 @@ describe('ohMyPiAskFormToolCall', () => {
   })
 })
 
-describe('kimiSkillToolCall', () => {
-  it('keeps the native skill and argument string', () => {
-    expect(kimiSkillToolCall('skill-1', 'review', 'staged changes')).toEqual({
-      id: 'skill-1',
-      name: 'Skill',
-      arguments: { skill: 'review', args: 'staged changes' },
+describe('the native calls of Hermes', () => {
+  it('gives each child its description and its prompt as one goal', () => {
+    expect(hermesDelegateToolCall('batch', [
+      { description: 'First work', prompt: 'Find the bug.' },
+      { description: 'Second work', prompt: 'Fix the bug.', background: true },
+    ])).toEqual({
+      id: 'batch',
+      name: 'delegate_task',
+      arguments: {
+        tasks: [
+          { goal: 'First work: Find the bug.' },
+          { goal: 'Second work: Fix the bug.' },
+        ],
+      },
     })
-    expect(kimiSkillToolCall('skill-2', 'review').arguments).toEqual({ skill: 'review' })
-    expect(kimiSkillToolCall('skill-3', 'review', '').arguments).toEqual({ skill: 'review', args: '' })
+  })
+
+  it('refuses a child in the foreground, which Hermes does not have', () => {
+    expect(() => hermesDelegateToolCall('child', [
+      { description: 'Work', prompt: 'Find the bug.', background: false },
+    ])).toThrow('in the background')
+  })
+
+  it('starts a background command through the same tool as a foreground one', () => {
+    expect(bashToolCall(AgentProvider.HERMES, 'run', 'ls')).toEqual({
+      id: 'run',
+      name: 'terminal',
+      arguments: { command: 'ls' },
+    })
+    expect(backgroundBashToolCall(AgentProvider.HERMES, 'run', 'ls').arguments).toEqual({ command: 'ls', background: true })
   })
 })

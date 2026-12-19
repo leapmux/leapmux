@@ -141,6 +141,7 @@ vi.mock('./ui', () => ({
   assistantBubbles: () => rows(() => picker.assistantRows),
   userBubbles: () => rows(() => picker.userRows),
   loginViaToken: async () => { picker.events.push('login') },
+  useQueuedSendByDefault: async () => { picker.events.push('queue-default') },
   openWorkspace: async () => { picker.events.push('open-workspace') },
   sendMessage: async (_page: Page, text: string) => {
     const prompt = text.slice(PROMPT_MARK.length)
@@ -355,6 +356,7 @@ describe('openResumeSubject', () => {
       'open:Keeper',
       'open:Subject',
       'login',
+      'queue-default',
       'open-workspace',
       'click:[data-testid="tab"][data-tab-type="agent"]',
     ])
@@ -398,6 +400,7 @@ describe('resumePickerScenario', () => {
       'open:Keeper',
       'open:Subject',
       'login',
+      'queue-default',
       'open-workspace',
       'click:[data-testid="tab"][data-tab-type="agent"]',
       'queue:1',
@@ -472,8 +475,7 @@ describe('resumePickerScenario', () => {
       expect(picker.queued).toHaveLength(1)
       expect(picker.sent).toHaveLength(1)
     })
-    const options = { beforeResumedPrompt, resumedBodyHoldsOriginalAnswer: true }
-    await run(options)
+    await run({ beforeResumedPrompt })
     expect(beforeResumedPrompt).toHaveBeenCalledTimes(1)
     const position = picker.events.indexOf('before-resumed-prompt')
     expect(position).toBeGreaterThan(picker.events.indexOf(`reopened:${STORED_SESSION}:${KEEPER_ID},${SUBJECT_ID}`))
@@ -511,7 +513,7 @@ describe('resumePickerScenario', () => {
 
   it('does not run the resumed provider assertion when the original answer is absent from the request body', async () => {
     const providerAssertion = vi.fn()
-    // A request body that never repeats the original answer fails the default proof before the provider assertion.
+    // A request body that never repeats the original answer fails the proof before the provider assertion.
     picker.historyInBody = false
     await expect(run({ onResumedRequest: providerAssertion })).rejects.toMatchObject({
       matcherResult: {
@@ -521,13 +523,6 @@ describe('resumePickerScenario', () => {
     })
     expect(picker.events).toContain('request-at:1')
     expect(providerAssertion).not.toHaveBeenCalled()
-  })
-
-  it('accepts a request body without the original answer when the provider keeps its history on a service', async () => {
-    const seen = vi.fn()
-    picker.historyInBody = false
-    await run({ resumedBodyHoldsOriginalAnswer: false, onResumedRequest: seen })
-    expect(seen).toHaveBeenCalledOnce()
   })
 
   it('reads the conversation turns of the resumed request through the generic reader by default', async () => {

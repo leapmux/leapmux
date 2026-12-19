@@ -30,7 +30,7 @@ func defaultExternalAppSpecs() []ExternalAppSpec {
 		darwinSpec("vscode", "Visual Studio Code", "code"),
 		darwinSpec("vscode-insiders", "Visual Studio Code - Insiders", "code-insiders"),
 		darwinSpec("vscodium", "VSCodium", "codium"),
-		darwinSpec("cursor", "Cursor", "cursor"),
+		darwinSpec("grok-build", "Grok Build", "grok-build"),
 		darwinSpec("windsurf", "Windsurf", "windsurf"),
 
 		// Standalone
@@ -68,7 +68,7 @@ func defaultExternalAppSpecs() []ExternalAppSpec {
 // darwinSpec constructs the standard macOS detection chain: the .app bundle
 // first, then the PATH command.
 //
-// A constructor rather than seven hand-written rows, because the ORDER is the
+// A constructor rather than hand-written rows, because the ORDER is the
 // whole fix and nothing else enforces it. The comment at the top of this file
 // states the rule, and a comment is what the previous shape relied on: a new
 // row written the other way round compiles, detects the editor, and reopens

@@ -69,7 +69,7 @@ func (a *Agent) takeIdentifiedPiSteer(inputID string) (agent.SteerResolution, bo
 }
 
 func (a *Agent) retainPiSteerResolution(resolution agent.SteerResolution) {
-	if err := agent.RetainSteerResolution(a.orderedSink(), resolution); !agent.OutputRetained(err) {
+	if err := agent.RetainSteerResolution(a.orderedSink(), resolution); agent.OutputFailed(err) {
 		slog.Error("record Pi steer resolution", "agent_id", a.AgentID(), "input_id", resolution.InputID, "error", err)
 	}
 }

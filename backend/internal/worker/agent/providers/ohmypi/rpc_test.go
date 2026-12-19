@@ -19,13 +19,23 @@ func TestSendCommandReturnsTheData(t *testing.T) {
 	r.respond(func(command recordedCommand) *rigReply {
 		return &rigReply{Data: json.RawMessage(`{"levels":["off","high"]}`)}
 	})
-	data, err := r.agent.sendCommand("get_available_thinking_levels", map[string]any{"extra": 1}, 10*time.Second)
+	payload := map[string]any{"extra": 1, "id": "foreign", "type": "unrelated"}
+	data, err := r.agent.sendCommand("get_available_thinking_levels", payload, 10*time.Second)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"levels":["off","high"]}`, string(data))
 
 	command := r.commandsOfType("get_available_thinking_levels")[0]
 	assert.Equal(t, "leapmux-1", command.ID, "the worker's ids cannot collide with omp's own")
 	assert.Equal(t, float64(1), command.Payload["extra"])
+	assert.Equal(t, map[string]any{"extra": 1, "id": "foreign", "type": "unrelated"}, payload)
+}
+
+func TestCommandEncodingFailureDoesNotWriteAPartialLine(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	_, err := r.agent.beginCommandFrame(CommandSetModel, map[string]any{"model": make(chan int)})
+	require.ErrorContains(t, err, "encode omp "+CommandSetModel)
+	assert.Empty(t, r.commandsOfType(CommandSetModel))
 }
 
 func TestSendCommandReturnsOmpsRefusal(t *testing.T) {

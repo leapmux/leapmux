@@ -1,8 +1,9 @@
 import type { BrowserContext, Page } from '@playwright/test'
+import type { SuiteServerLogRecord } from './helpers/suiteServerLog'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { withCleanup } from './helpers/cleanup'
-import { markSuiteServerLog, readSuiteServerLog } from './helpers/suiteServerLog'
+import { markSuiteServerLog, readSuiteServerLog, suiteServerLogRecords } from './helpers/suiteServerLog'
 import { gotoWorkspace } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
@@ -24,28 +25,8 @@ const RELAY_CLOSED_CHANNEL = 'channel closed (relay disconnected)'
 const WORKER_CLOSED_CHANNEL = 'channel closed'
 const UNOWNED_CHANNEL_WARNING = 'channel relay: worker sent message for an unowned channel'
 
-interface ServerLogRecord {
-  msg?: unknown
-  channel_id?: unknown
-}
-
-/** Parse every JSON line of a log segment. A line that is not JSON is skipped. */
-function logRecords(segment: string): ServerLogRecord[] {
-  return segment.split('\n').flatMap((line) => {
-    if (!line.startsWith('{'))
-      return []
-    try {
-      const record = JSON.parse(line) as ServerLogRecord
-      return [record]
-    }
-    catch {
-      return []
-    }
-  })
-}
-
 /** List the IDs of the channels that the records of `msg` give. */
-function channelIdsLogged(records: ServerLogRecord[], msg: string): string[] {
+function channelIdsLogged(records: SuiteServerLogRecord[], msg: string): string[] {
   return records.flatMap(record => record.msg === msg && typeof record.channel_id === 'string'
     ? [record.channel_id]
     : [])
@@ -61,7 +42,8 @@ async function openWatchingPage(context: BrowserContext, adminToken: string, wor
   const page = await context.newPage()
   await page.addInitScript((targetAgentId) => {
     const state: RelayPageState = { caughtUp: false, pendingRPCs: 0 }
-    Object.assign(window, { __relayPageState: state })
+    // The page fixture enables these events, and this page belongs to a context of its own.
+    Object.assign(window, { __relayPageState: state, __LEAPMUX_DEV__: true })
     window.addEventListener('leapmux:watch-events-catch-up-complete', (event) => {
       if ((event as CustomEvent<{ agentId: string }>).detail.agentId === targetAgentId)
         state.caughtUp = true
@@ -98,11 +80,11 @@ test.describe('relay disconnect', () => {
       // logs its own close of each one, and a late frame would follow that close.
       let closedIds: string[] = []
       await expect.poll(() => {
-        closedIds = channelIdsLogged(logRecords(readSuiteServerLog(serverLogPath, mark)), RELAY_CLOSED_CHANNEL)
+        closedIds = channelIdsLogged(suiteServerLogRecords(readSuiteServerLog(serverLogPath, mark)), RELAY_CLOSED_CHANNEL)
         return closedIds.length
       }, 'the hub closes the channels of the relay').toBeGreaterThan(0)
       await expect.poll(() => {
-        const workerClosed = new Set(channelIdsLogged(logRecords(readSuiteServerLog(serverLogPath, mark)), WORKER_CLOSED_CHANNEL))
+        const workerClosed = new Set(channelIdsLogged(suiteServerLogRecords(readSuiteServerLog(serverLogPath, mark)), WORKER_CLOSED_CHANNEL))
         return closedIds.filter(id => !workerClosed.has(id))
       }, 'the worker closes every channel that the hub closed').toEqual([])
 
@@ -113,7 +95,7 @@ test.describe('relay disconnect', () => {
       // that the worker sent while it closed the old channels.
       await openWatchingPage(context, adminToken, workspaceId, agentId)
 
-      const warnings = channelIdsLogged(logRecords(readSuiteServerLog(serverLogPath, mark)), UNOWNED_CHANNEL_WARNING)
+      const warnings = channelIdsLogged(suiteServerLogRecords(readSuiteServerLog(serverLogPath, mark)), UNOWNED_CHANNEL_WARNING)
       expect(warnings.filter(id => closedIds.includes(id)), 'no frame reaches the hub after it closed the channel').toEqual([])
     }, () => context.close())
   })

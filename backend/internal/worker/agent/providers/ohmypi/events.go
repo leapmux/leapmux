@@ -272,7 +272,7 @@ func (a *Agent) refuseHostCall(frameType string, raw []byte) {
 
 // persistConversationNotification stores a native notice on its conversation.
 func (a *Agent) persistConversationNotification(c *conversation, raw []byte) {
-	if _, err := c.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); err != nil {
+	if _, err := c.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}); agent.OutputFailed(err) {
 		slog.Error("omp persist notification", "agent_id", a.AgentID(), "error", err)
 	}
 }

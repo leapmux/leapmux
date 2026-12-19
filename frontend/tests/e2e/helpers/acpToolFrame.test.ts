@@ -40,7 +40,7 @@ describe('requireAcpToolSupplement', () => {
       ...original,
       rawOutput: { output: 'native' },
     }
-    expect(requireAcpToolSupplement(original, supplement, 'Goose terminal')).toBe(supplement)
+    expect(requireAcpToolSupplement(original, supplement, 'ACP terminal')).toBe(supplement)
   })
 
   it.each([
@@ -58,12 +58,12 @@ describe('requireAcpToolSupplement', () => {
       supplemental: { sessionUpdate: 'tool_call_update', toolCallId: 'call-1' },
     },
   ])('refuses $label with the label of the read', ({ supplemental }) => {
-    expect(() => requireAcpToolSupplement(original, supplemental, 'Goose terminal'))
-      .toThrow('The native Goose terminal record belongs to another result.')
+    expect(() => requireAcpToolSupplement(original, supplemental, 'ACP terminal'))
+      .toThrow('The native ACP terminal record belongs to another result.')
   })
 
   it('refuses a numeric identity, which the Worker refuses also', () => {
     const numeric = { ...original, [ACP_SUPPLEMENT_IDENTITY.ToolCallID]: 5 }
-    expect(() => requireAcpToolSupplement(numeric, { ...numeric }, 'Reasonix output')).toThrow('belongs to another result')
+    expect(() => requireAcpToolSupplement(numeric, { ...numeric }, 'ACP output')).toThrow('belongs to another result')
   })
 })

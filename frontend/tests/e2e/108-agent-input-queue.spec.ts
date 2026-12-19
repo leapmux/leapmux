@@ -176,6 +176,19 @@ test.describe('agent input queue', () => {
       // waitForEditorDraft reads this account's draft rows. Queue edits use the editor-draft: prefix.
       const adminUserId = await getUserId(separateHubWorker.hubUrl, separateHubWorker.adminToken)
       await waitForEditorDraft(page, adminUserId, 'unsaved queue edit')
+      // A same-origin popup inherits the opener's session storage.
+      const copied = page.waitForEvent('popup')
+      await page.evaluate(() => {
+        window.open(window.location.href, '_blank')
+      })
+      const duplicate = await copied
+      try {
+        await expect(queuedInputRow(duplicate, 'edited first').getByRole('button', { name: 'Take Over' })).toBeVisible()
+        await expect(editor).toHaveText('unsaved queue edit')
+      }
+      finally {
+        await duplicate.close()
+      }
       await page.reload()
       await expect(editor).toHaveText('unsaved queue edit')
       await expect(attachmentPills(page)).toContainText('queued-input.txt')
@@ -192,8 +205,7 @@ test.describe('agent input queue', () => {
 
       const second = queuedInputRow(page, 'queued second')
       await second.getByRole('button', { name: 'Move Up' }).click()
-      const previews = inputQueue(page).locator('div').filter({ hasText: /^(edited first|queued second)$/ })
-      await expect(previews.first()).toHaveText('queued second')
+      await expect(inputQueue(page).getByTestId(/^queue-preview-/)).toHaveText(['queued second', 'edited first'])
 
       // The first Delete click requests confirmation. The second click removes the input.
       // Select each row by its own test ID and wait for its removal before selecting the next row.

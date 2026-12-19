@@ -8,7 +8,7 @@ describe('sameChatRowItems', () => {
     hasSpanLines: false,
     heightKey: 'k1',
     seq: 1n,
-    kind: 'user_text',
+    kind: 'user_content',
   }
 
   it('is true for arrays equal on the geometry fields', () => {

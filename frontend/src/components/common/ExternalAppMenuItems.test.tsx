@@ -30,9 +30,7 @@ function renderList(apps: ExternalApp[], overrides: {
 /**
  * Every row's label, in render order. The refresh action is dropped.
  *
- * Reads the label SPAN that `DropdownMenuCheckableItem` marks with its own
- * `-label` test id, rather than the row's text: a brand mark carries its own
- * `<title>`, so the row's textContent reads "CursorCursor".
+ * Read the label alone because an SVG title can repeat the application name.
  */
 function labels(): string[] {
   return Array.from(
@@ -48,22 +46,20 @@ function checkedIds(): string[] {
 }
 
 describe('ExternalAppMenuItems', () => {
-  // The file manager is a different KIND of target from an editor. Sorting it
-  // in among them by name would file "Finder" between "Cursor" and "Visual
-  // Studio Code", where nothing tells the reader why it is there.
+  // Alphabetical order alone would put Finder between CLion and Grok Build.
   it('puts the file manager first, ahead of every editor', () => {
     renderList([
-      editorApp('cursor', 'Cursor'),
+      editorApp('clion', 'CLion'),
       fileManagerApp(),
-      editorApp('vscode', 'Visual Studio Code'),
+      editorApp('grok-build', 'Grok Build'),
     ])
 
-    expect(labels()).toEqual(['Finder', 'Cursor', 'Visual Studio Code'])
+    expect(labels()).toEqual(['Finder', 'CLion', 'Grok Build'])
   })
 
   it('separates the two groups with one rule', () => {
     const { container } = renderList([
-      editorApp('cursor', 'Cursor'),
+      editorApp('grok-build', 'Grok Build'),
       fileManagerApp(),
     ])
 
@@ -74,11 +70,11 @@ describe('ExternalAppMenuItems', () => {
   // A rule above an empty list reads as a menu that lost an item.
   it('draws no group rule when there is no file manager', () => {
     const { container } = renderList([
-      editorApp('cursor', 'Cursor'),
+      editorApp('grok-build', 'Grok Build'),
     ])
 
     expect(container.querySelectorAll('hr')).toHaveLength(1)
-    expect(labels()).toEqual(['Cursor'])
+    expect(labels()).toEqual(['Grok Build'])
   })
 
   it('draws no group rule when there is no editor', () => {
@@ -117,7 +113,7 @@ describe('ExternalAppMenuItems', () => {
     renderList(
       [
         editorApp('zed', 'Zed'),
-        editorApp('cursor', 'Cursor'),
+        editorApp('grok-build', 'Grok Build'),
       ],
       { preferredId: 'zed' },
     )

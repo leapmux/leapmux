@@ -62,7 +62,7 @@ describe('claudeLifecycleAnswer', () => {
     expect(JSON.stringify(body)).toBe(original)
   })
 
-  it.each(['openai-responses', 'openai-chat-completions', 'aws-event-stream'] satisfies MockModelProtocol[])('does not interpret native child messages in %s', (protocol) => {
+  it.each(['openai-responses', 'openai-chat-completions'] satisfies MockModelProtocol[])('does not interpret native child messages in %s', (protocol) => {
     expect(claudeLifecycleAnswer(context(deliveredBody('Actual report.'), protocol))).toBeUndefined()
   })
 
@@ -129,7 +129,7 @@ describe('prepareClaudeMessageStep', () => {
   it('retains root steps and steps from every other model protocol', () => {
     const step = { text: 'Actual report.' }
     expect(prepareClaudeMessageStep('anthropic-messages', { tools: [] }, step, 'response')).toBe(step)
-    for (const protocol of ['openai-responses', 'openai-chat-completions', 'aws-event-stream'] satisfies MockModelProtocol[])
+    for (const protocol of ['openai-responses', 'openai-chat-completions'] satisfies MockModelProtocol[])
       expect(prepareClaudeMessageStep(protocol, catalog, step, 'response')).toBe(step)
   })
 })

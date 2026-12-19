@@ -86,35 +86,35 @@ describe('wireTokenIndex', () => {
 
   it('guards the namespace of a method when the namespace is distinctive', () => {
     const index = wireTokenIndex([
-      name('_kiro/userInput', 'kiro-protocol methods'),
-      name('_kiro/mcp/elicitation', 'kiro-protocol methods'),
+      name('_sample/userInput', 'sample-protocol methods'),
+      name('_sample/mcp/elicitation', 'sample-protocol methods'),
     ])
     expect(index.prefixes).toEqual([
       {
-        prefix: '_kiro/',
-        sources: ['kiro-protocol methods'],
+        prefix: '_sample/',
+        sources: ['sample-protocol methods'],
       },
     ])
-    expect(wireTokenSources(index, '_kiro/steer')).toEqual(['kiro-protocol methods'])
-    expect(wireTokenSources(index, '_kiro/')).toEqual(['kiro-protocol methods'])
+    expect(wireTokenSources(index, '_sample/steer')).toEqual(['sample-protocol methods'])
+    expect(wireTokenSources(index, '_sample/')).toEqual(['sample-protocol methods'])
   })
 
   it('guards a method whose namespace is an ordinary word by its whole name only', () => {
     const index = wireTokenIndex([
-      name('cursor/ask_question', 'cursor-protocol methods'),
+      name('window/ask_question', 'sample-protocol methods'),
     ])
     expect(index.prefixes).toEqual([])
-    expect(wireTokenSources(index, 'cursor/ask_question')).toEqual(['cursor-protocol methods'])
-    expect(wireTokenSources(index, 'cursor/pointer')).toEqual([])
+    expect(wireTokenSources(index, 'window/ask_question')).toEqual(['sample-protocol methods'])
+    expect(wireTokenSources(index, 'window/pointer')).toEqual([])
   })
 
   it('states every table that owns a literal, once each', () => {
     const index = wireTokenIndex([
       name('turn.completed', 'zcode-protocol events'),
-      name('turn.completed', 'codewhale-protocol events'),
+      name('turn.completed', 'second-protocol events'),
       name('turn.completed', 'zcode-protocol events'),
     ])
-    expect(wireTokenSources(index, 'turn.completed')).toEqual(['zcode-protocol events', 'codewhale-protocol events'])
+    expect(wireTokenSources(index, 'turn.completed')).toEqual(['zcode-protocol events', 'second-protocol events'])
   })
 
   it('states the owners of a name and of a prefix that both match', () => {
@@ -134,7 +134,7 @@ describe('PROVIDER_WIRE_TOKENS', () => {
     ['session.task_complete', 'copilot-protocol events'],
     ['session.event', 'copilot-protocol methods'],
     ['assistant.fusion_step', 'copilot-protocol eventPrefixes'],
-    ['question.asked', 'opencode-protocol events'],
+    ['permission.asked', 'opencode-native-protocol events'],
     ['session.created', 'zcode-protocol events'],
     ['interaction/requestUserInput', 'zcode-protocol methods'],
     ['plan_approval', 'zcode-protocol interactions'],
@@ -145,20 +145,7 @@ describe('PROVIDER_WIRE_TOKENS', () => {
     ['turn/plan/updated', 'codex-protocol methods'],
     ['_x.ai/session_notification', 'grok-protocol methods'],
     ['turn_completed', 'grok-protocol notifications'],
-    ['_kiro/userInput', 'kiro-protocol methods'],
-    ['turn_end', 'kiro-protocol metaKinds'],
-    ['_qwencode/end_turn', 'qwen-protocol methods'],
-    ['cursor/create_plan', 'cursor-protocol methods'],
-    ['event.config.warning', 'kimi-protocol events'],
-    ['turns.failed', 'kimi-protocol frames'],
-    ['message.part.updated', 'mimo-protocol events'],
-    ['subagent_transcript_header', 'codewhale-protocol transcriptKinds'],
-    ['user_input', 'codewhale-protocol replyFrames'],
-    ['tool_executor.askQuestion', 'cline-protocol capabilities'],
-    ['run_completed', 'cline-protocol teamRunEvents'],
-    ['leapmux_amp_permission', 'amp-protocol permissionRequestTypes'],
-    ['error_during_execution', 'amp-protocol resultSubtypes'],
-    ['leapmux_ask_answer', 'ohmypi-protocol askTypes'],
+    ['host_tool_call', 'ohmypi-protocol events'],
     ['setStatus', 'ohmypi-protocol extensionMethods'],
     ['agent_end', 'pi-protocol events'],
     ['text_delta', 'pi-protocol assistantEvents'],

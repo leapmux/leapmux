@@ -7,6 +7,8 @@ export interface CopilotSurfaceOptions {
   defaultModelId: string
   reasoningModelId: string
   messagesModelId: string
+  /** The body that `GET /models` returns. */
+  catalog: () => Record<string, unknown>
 }
 
 /** Preserve the native CAPI capability fields in the shared model catalog. */
@@ -104,6 +106,14 @@ export function handleCopilotHttp(request: IncomingMessage, response: ServerResp
       name: 'LeapMux E2E',
       type: 'User',
       site_admin: false,
+    })
+    return true
+  }
+  // Copilot CLI 1.0.125 reads its catalog here instead of at `/models`. A response can also hold `auto`, the
+  // routing tiers of automatic model selection. Without it, Copilot keeps the models and offers no tier.
+  if (request.method === 'GET' && url.pathname === '/meta') {
+    writeMockJSON(response, 200, {
+      models: options.catalog(),
     })
     return true
   }

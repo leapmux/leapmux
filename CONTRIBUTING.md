@@ -258,8 +258,9 @@ LeapMux is **pre-release**. Do not add backward-compatibility shims, upgrade pat
 
 - **Database schemas:** Edit `00001_initial.sql` in place across all three dialects (SQLite, PostgreSQL, MySQL). Never add a second migration file.
 - **Public interfaces:** Change a public interface whenever a better design requires it.
-- **Protobuf numbering:** Renumber, regroup, replace, or remove fields freely with **no `reserved` declarations and no numbering holes**. Delete a field and shift every later field down by one. `backend/internal/protonumbering` fails any hole or `reserved` declaration in any `leapmux` message or enum.
-  - Renumbering an enum stored in a database column is a data change: update column `CHECK` constraints to a contiguous `BETWEEN 1 AND <last>` with no carve-outs. `enum_column_numbering_test.go` asserts the exact range and contiguity.
+- **Protobuf numbering:** Renumber, regroup, replace, or remove fields freely with **no `reserved` declarations and no numbering holes**. Delete a field and shift every later field down by one. `backend/internal/protonumbering` checks every `leapmux` message and enum.
+  - Keep the assigned numbers of `AgentProvider` when the roster changes. Only this enum permits gaps. Its Worker columns use `CHECK ... IN (...)` with every assigned number except zero.
+  - When renumbering other stored enums, update the column `CHECK` constraints to a contiguous `BETWEEN 1 AND <last>`. `enum_column_numbering_test.go` checks each range or list.
   - Deliberate exception (not a hole): a header starting at `1` (sometimes `1, 2`) followed by a single payload `oneof` starting at `10`, as used in `frame.proto`, `worker.proto`, and `worker_private.proto`.
 
 ### Cross-Language Contracts
@@ -466,7 +467,7 @@ Why: otherwise Go and three SQL dialects each maintain separate string lists, an
 
 Follow these five rules:
 
-1. **`CHECK` the range starting at `1`.** Proto3 fixes `UNSPECIFIED` at `0` and an unset Go field is `0`, so starting at `1` rejects forgotten writes. Two documented exceptions exist: `agents.goal_status` (`0` means "no goal") and `control_response_payloads.follow_up_kind` (`0` means "no follow-up input", tied by a `CHECK` to an empty `follow_up`).
+1. **`CHECK` the range starting at `1`.** For `AgentProvider`, list the assigned numbers explicitly. Proto3 fixes `UNSPECIFIED` at `0` and an unset Go field is `0`, so starting at `1` rejects forgotten writes. Two documented exceptions exist: `agents.goal_status` (`0` means "no goal") and `control_response_payloads.follow_up_kind` (`0` means "no follow-up input", tied by a `CHECK` to an empty `follow_up`).
 2. **Admit less than the enum declares** when a value is derived or owned by another table (for example, `AGENT_GOAL_STATUS_DORMANT` and the two `ControlResponseState` values representing a request without an answer row). Document the reason at the column.
 3. **Bind the ordinal as a query parameter** from the Go constant so renumbering propagates automatically. Write a numeric literal only where a bound parameter cannot work: in schema definitions or SQLite partial-index predicates (SQLite matches those syntactically, making a bound `?` ineligible for the index). Pin every such literal in `enum_column_numbering_test.go` (`hub/store` and `worker/db`) and cite the guard in a schema comment.
 4. **Define a Go domain type over the proto enum** (`type Status leapmuxv1.BackgroundTaskStatus`) — not an `iota`, not a type alias — so ordinals stay unified, conversions are casts, and the domain type keeps its own methods.
@@ -478,25 +479,24 @@ Each backend provider lives in its own Go package under `backend/internal/worker
 
 **Protocol families:**
 
-- **Native protocols (20):** `claude`, `codex`, `copilot`, `pi`, `zcode`, `codewhale`, `kimi`, `mimo`, `ohmypi`, `amp`, `cline`, `codebuddy`, `commandcode`, `deepseekharness`, `droid`, `letta`, `qoder`, `muse`, `antigravity`, `opencode`.
-- **ACP on shared `providers/acp` (`acp.Start`) (11):** `cursor`, `kilo`, `goose`, `reasonix`, `qwen`, `grok`, `kiro`, `dirac`, `fastagent`, `gemini`, `junie`.
+- **Native protocols (13):** `claude`, `codex`, `copilot`, `pi`, `zcode`, `ohmypi`, `commandcode`, `deepseekharness`, `qoder`, `muse`, `antigravity`, `opencode`, `hermes`.
+- **ACP on shared `providers/acp` (`acp.Start`) (2):** `grok`, `devin`.
 
 Protocol decisions to preserve:
 
-- `opencode` drives OpenCode v2's native HTTP server and reads SSE; `kilo` stays on ACP plus the shared OpenCode v1 family base.
+- `opencode` drives OpenCode v2's native HTTP server and reads SSE.
 - `copilot` is **not** ACP (`providers/copilot/connection_test.go` and `session_lifecycle_test.go` assert no `--acp` argument).
-- `mimo` drives MiMo's native HTTP server instead of ACP because MiMo's ACP adapter mixes subagent output into parent streams and hides errors.
 - `ohmypi` shares no code with `pi` (divergent RPC events, commands, and session files).
-- `amp` shares no code with `claude` (similar JSON look, separate protocol).
-- `cline` drives Cline's hub WebSocket protocol instead of ACP because only the hub supports questions, plan approval, steering, session listing, images, and reasoning effort.
 - `muse` speaks native Muse Session Protocol (MSP) via `muse serve` for controls absent from Muse's ACP adapter.
 - `antigravity` hosts its language server via `agy acp` and speaks the LS protocol because ACP emits nothing between prompts and `agy --hub` ignores approval config.
+- `devin` runs `devin acp` and also reads Devin's session database, read-only, because ACP omits the pictures of tool results, the text of most tool results, and the path of a long output.
+- `hermes` speaks `hermes-gateway-v1`, the WebSocket protocol of the user's own Hermes gateway, instead of `hermes acp`, which drops the subagent events, the goals, the compaction status, the rate limits, and the questions. One gateway serves every Hermes client of the user, so the provider finds or starts it through `hermes gateway attach --start`, and it never stops, restarts, or reconfigures it.
 
 **Strict provider boundary:** Anything that depends on one provider's wire format or message shapes **must** live in that provider's package — never in package `agent`, `providers/internal/providerkit`, a shared `default*` helper, or a `switch` on provider.
 
 - **Backend:** Add a method to `Provider` in `backend/internal/worker/agent/provider.go` (for example, `IsSelfDisplayingControlTool`), implement it in each provider package, and dispatch through `Manager.Registry().Plugin(provider)`. `providers.Registrations()` lists every provider explicitly; `bootstrap` builds the single `Registry` from it.
-- **Compiler & test enforcement:** Providers import `agent` (so `agent` cannot import providers), and only `providers/**` can import `providers/internal/*`. `providers/imports_test.go` allows only three inter-provider edges: ACP providers importing `acp`, `kilo` building on `opencode`, and `opencode`/`kilo`/`zcode`/`mimo` reading `opencode/opencodestore`. `TestShippedBinaryLinksNoTestSupport` (`cmd/leapmux`) ensures test-support packages (`agenttest`, `acptest`, `claudetest`, …) never link into the shipped binary.
-- **Conformance testing:** Test each provider in its own package using shared suites from `agent/agenttest`, `acp/acptest`, and `opencode/opencodetest`. `providers/conformance_coverage_test.go` declares the required suites per provider.
+- **Compiler & test enforcement:** Providers import `agent` (so `agent` cannot import providers), and only `providers/**` can import `providers/internal/*`. `providers/imports_test.go` allows Grok, Devin and OpenCode to import the shared ACP package. OpenCode uses its static option groups. OpenCode and ZCode share a test fixture for session queries. `TestShippedBinaryLinksNoTestSupport` (`cmd/leapmux`) ensures test-support packages (`agenttest`, `acptest`, `claudetest`, …) never link into the shipped binary.
+- **Conformance testing:** Test each provider in its own package using shared suites from `agent/agenttest` and `acp/acptest`. `providers/conformance_coverage_test.go` declares the required suites per provider.
 - **Frontend:** Add provider capabilities to `ProviderPlugin` (`frontend/src/components/chat/providers/capabilities.ts`: `transcript`, `session`, or `configuration`) and implement them per plugin. Permission presets live in Go's `Registration` (`PermissionPresets`) and arrive via `AgentInfo.permission_presets`. `registry.ts` only registers and looks up plugins. Neutral shapes (`{content}`, `{controlResponse}`) may share a `default*` helper; provider-specific parsing stays in its plugin.
 
 ### Backend Provider Package Roles

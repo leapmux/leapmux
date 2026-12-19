@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/agentenv"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -239,7 +238,7 @@ func TestFinalizeAgentEnvScrubsTheSessionOfEachHarness(t *testing.T) {
 		"DeepSeek Harness": {"DSH_SHELL", "DSH_SESSION_ID"},
 		"Gemini CLI":       {"GEMINI_CLI_IN_SHELL", "GEMINI_CLI_NESTED_SESSION"},
 		"Muse Code":        {"MUSE_SESSION_ID", "MUSE_THREAD_ID", "MUSE_TOOL_USE_ID"},
-		"Antigravity":      {"ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN"},
+		"Antigravity":      {"ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_SERVER_CSRF_TOKEN"},
 		"Cline": {
 			"CLINE_ACTIVE",
 			"CLINE_RUN_AS_HUB_DAEMON", "CLINE_NO_INTERACTIVE", "CLINE_WRAPPER_PATH",
@@ -262,22 +261,6 @@ func TestFinalizeAgentEnvScrubsTheSessionOfEachHarness(t *testing.T) {
 			assert.Contains(t, out, "PATH=/usr/bin")
 		})
 	}
-}
-
-// TestFinalizeAgentEnv_StripsAnInheritedHelperVariable pins that the
-// provider-helper variable never passes from the worker's own environment into
-// an agent. An inherited value points at another agent's helper spec: a worker
-// started from a shell of an Amp agent carries that agent's value, and a CLI of
-// this worker that inherited it would run the OTHER agent's helper.
-func TestFinalizeAgentEnv_StripsAnInheritedHelperVariable(t *testing.T) {
-	t.Parallel()
-
-	out := FinalizeAgentEnv([]string{
-		"PATH=/usr/bin",
-		contracts.EnvAgentHelper + "=/elsewhere/helper.json",
-	}, agent.Options{})
-	assert.False(t, envutil.HasKey(out, contracts.EnvAgentHelper))
-	assert.Contains(t, out, "PATH=/usr/bin")
 }
 
 // The agent gets the LeapMux directory of its working directory: the one at the

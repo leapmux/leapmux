@@ -349,19 +349,19 @@ describe('exerciseQuestionAnswer', () => {
 
   it('reads the reply through the reader of the call when the caller gives one', async () => {
     const { script } = fakeScript(0, {
-      1: toolResultRequest(1, 'droid-question', 'unused'),
+      1: toolResultRequest(1, 'native-question', 'unused'),
     })
     const readToolResult = vi.fn(async () => ({ text: 'The context reader must not run.' }))
     const readResult = vi.fn(async (_request: MockModelRequestRecord, callId: string) => `The call reader read ${callId}.`)
     const turn = await exerciseQuestionAnswer(context(script, { readToolResult }), {
       questions: [COLOR],
       reply: async () => {},
-      callId: 'droid-question',
+      callId: 'native-question',
       readResult,
     })
     expect(readToolResult).not.toHaveBeenCalled()
-    expect(readResult).toHaveBeenCalledWith(turn.request, 'droid-question')
-    expect(turn.result).toBe('The call reader read droid-question.')
+    expect(readResult).toHaveBeenCalledWith(turn.request, 'native-question')
+    expect(turn.result).toBe('The call reader read native-question.')
   })
 
   it('answers through the text step of a provider that answers with a tool', async () => {

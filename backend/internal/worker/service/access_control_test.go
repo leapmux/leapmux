@@ -180,6 +180,12 @@ var agentHandlerCases = []agentHandlerCase{
 	{leapmuxv1connect.WorkerAgentServiceInterruptAgentProcedure, func(id string) proto.Message {
 		return &leapmuxv1.InterruptAgentRequest{AgentId: id}
 	}},
+	{leapmuxv1connect.WorkerAgentServiceListAgentSecretsProcedure, func(id string) proto.Message {
+		return &leapmuxv1.ListAgentSecretsRequest{AgentId: id}
+	}},
+	{leapmuxv1connect.WorkerAgentServiceRemoveAgentSecretProcedure, func(id string) proto.Message {
+		return &leapmuxv1.RemoveAgentSecretRequest{AgentId: id, Secret: &leapmuxv1.AgentStoredSecret{Name: "API_KEY", Scope: leapmuxv1.AgentSecretScope_AGENT_SECRET_SCOPE_GLOBAL}}
+	}},
 }
 
 // terminalHandlerCases lists the terminal-ID-scoped handlers.

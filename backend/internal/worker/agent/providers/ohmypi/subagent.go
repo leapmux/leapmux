@@ -707,7 +707,7 @@ func (a *Agent) endChildRun(c *conversation, raw []byte) {
 	}
 	content := agentEndContent(raw, usageSnapshot{}, providerkit.TurnDurationMillis(startedAt, endedAt))
 	content.Completion = env.turnEndCompletion(false)
-	if err := c.sink.PersistTurnEnd(agent.WithToolUseCount(content, toolUses), agent.SpanInfo{}); err != nil {
+	if err := c.sink.PersistTurnEnd(agent.WithToolUseCount(content, toolUses), agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Warn("omp persist subagent agent_end", "agent_id", a.AgentID(), "child_agent_id", c.childID, "error", err)
 	}
 	if interrupted {
@@ -728,7 +728,7 @@ func (a *Agent) persistChildPrompt(c *conversation, content json.RawMessage) {
 	if ownerSink == nil {
 		ownerSink = a.sink
 	}
-	if err := ownerSink.PersistChildPrompt(c.childID, text); err != nil {
+	if err := ownerSink.PersistChildPrompt(c.childID, text); agent.OutputFailed(err) {
 		slog.Warn("omp persist subagent prompt", "agent_id", a.AgentID(), "child_agent_id", c.childID, "error", err)
 	}
 }

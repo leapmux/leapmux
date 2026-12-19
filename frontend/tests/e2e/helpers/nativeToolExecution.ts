@@ -280,15 +280,6 @@ const SHELL_ROW_EXCEPTIONS: Readonly<Partial<Record<AgentProvider, Readonly<Part
   },
 }
 
-/**
- * The providers that run one tool call of a model answer, each with the evidence. The shell scenario gives each of
- * their commands a model answer of its own, still in one turn; every other provider gets both commands in one answer.
- */
-const ONE_SHELL_CALL_PER_ANSWER: ReadonlyMap<AgentProvider, string> = new Map([
-  [AgentProvider.JUNIE, 'Junie 26.9.22 runs the first tool call of a model answer only: its next request replays that '
-  + 'call alone in the assistant message and holds no result for the second call.'],
-])
-
 /** One shell command of a scenario, as its rows must show it. */
 export interface ShellRowCommand {
   /** The text that the command prints. No scripted prompt or answer holds it. */
@@ -452,8 +443,7 @@ function runWithGatedOutputs<T>(gated: readonly GatedOutput[], run: () => Promis
 
 /**
  * Run a successful and a failed shell command through the provider's native shell tool, both in ONE model answer, and
- * prove the native results and the rows. A provider of {@link ONE_SHELL_CALL_PER_ANSWER} gets one answer for each
- * command, in the same turn.
+ * prove the native results and the rows.
  *
  * - The output of each command reaches the next model request, and the successful command wrote its file in the literal
  *   private directory, whose name holds shell metacharacters.
@@ -504,16 +494,8 @@ export async function exerciseShellToolExecution(
     command: gates[index]?.hold(command.command) ?? command.command,
   }))
   const calls = commands.map(command => bashToolCall(context.provider, command.callId, command.command))
-  const callPerAnswer = ONE_SHELL_CALL_PER_ANSWER.has(context.provider)
-  const steps: MockModelStep[] = callPerAnswer
-    ? calls.map(call => ({
-        toolCalls: [call],
-      }))
-    : [
-        { toolCalls: calls },
-      ]
   const answer = 'The native shell scenario ended.'
-  const stepIndex = await context.modelScript.queue(...steps, nativeTextStep(context, answer))
+  const stepIndex = await context.modelScript.queue({ toolCalls: calls }, nativeTextStep(context, answer))
   const outputObserver = typeof options.outputGate === 'function'
     ? options.outputGate
     : undefined
@@ -532,12 +514,11 @@ export async function exerciseShellToolExecution(
   })
   await runWithGatedOutputs(gated, async () => {
     await sendMessage(context.page, context.modelScript.prompt('Run the native shell scenario.'))
-    await waitForNativeToolSteps(context, stepIndex + steps.length + 1)
+    await waitForNativeToolSteps(context, stepIndex + 2)
   })
   const rowCommands: ShellRowCommand[] = []
-  for (const [index, command] of commands.entries()) {
-    // The request after a tool step holds the results of that step.
-    const request = await context.modelScript.requestAt(stepIndex + (callPerAnswer ? index : 0) + 1)
+  const request = await context.modelScript.requestAt(stepIndex + 1)
+  for (const command of commands) {
     const evidence: ShellResultEvidence = options.readResult
       ? await options.readResult(request, command)
       : { kind: 'output' as const, outcome: await nativeToolOutcome(context, request, command.callId) }
@@ -757,7 +738,7 @@ export async function exerciseNativeFileEdit(context: NativeScenarioContext, opt
 /**
  * Create a missing file through the provider's native write tool, and require the stored bytes and the file name in
  * the transcript. `stored` states the bytes that the provider stores for `content`: the same text by default, a
- * string for exact other bytes (Amp appends a final newline), or a pattern for a provider whose exact bytes the suite
+ * string for exact other bytes, or a pattern for a provider whose exact bytes the suite
  * has not pinned. Give a pattern anchored at both ends, so it states the whole file.
  */
 export async function exerciseNativeFileWrite(

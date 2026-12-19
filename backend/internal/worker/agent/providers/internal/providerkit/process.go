@@ -38,7 +38,7 @@ const ProcessStopGraceTimerTag = "process-stop-grace"
 
 // Process contains the shared lifecycle state and methods.
 // claude.Agent embeds it directly.
-// opencode.Agent and cursor.Agent use the Agent Client Protocol (ACP).
+// opencode.Agent and goose.Agent use the Agent Client Protocol (ACP).
 // Those agents and codex.Agent embed it through JSONRPCProcess, which adds JSON-RPC transport.
 type Process struct {
 	agentID      string

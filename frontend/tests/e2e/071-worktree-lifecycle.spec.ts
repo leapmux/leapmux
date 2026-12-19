@@ -358,7 +358,7 @@ test.describe('Worktree Lifecycle', () => {
     await expect(closeDialog).toBeVisible()
 
     // Dialog should show the branch name
-    await expect(closeDialog.getByText('cancel-branch', { exact: true })).toBeVisible()
+    await expect(closeDialog.getByTestId('working-tree-name')).toHaveText('cancel-branch')
 
     // Dirty worktrees require force confirmation before arming deletion.
     const forceDeleteBtn = closeDialog.getByRole('button', { name: 'Force delete worktree' })
@@ -575,7 +575,7 @@ test.describe('Worktree Lifecycle', () => {
     await expect(page.getByRole('heading', { name: 'Close Last Tab' })).toBeVisible()
 
     // Dialog should show the branch name
-    await expect(page.getByRole('dialog').getByText('keep-branch', { exact: true })).toBeVisible()
+    await expect(page.getByRole('dialog').getByTestId('working-tree-name')).toHaveText('keep-branch')
 
     // Click "Close anyway"
     await page.getByRole('dialog').getByRole('button', { name: 'Close anyway', exact: true }).click()

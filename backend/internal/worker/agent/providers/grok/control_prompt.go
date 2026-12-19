@@ -57,10 +57,10 @@ func (grokProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmux
 	case contracts.GrokMethodMcpElicit:
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Elicitation{Elicitation: grokElicitation(params)}}
 	case contracts.GrokMethodExitPlanMode:
-		// Grok sends the plan's Markdown, or null for an empty plan. The prompt
-		// then states no plan text, as the plan file holds none either.
+		// Grok sends the plan file, or null for an empty plan. The prompt then
+		// states no plan text, as the plan file holds none either.
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Plan{Plan: &leapmuxv1.PlanPrompt{
-			Text: providerkit.ObjectString(params, "planContent"),
+			Text: grokPlanBody(providerkit.ObjectString(params, "planContent")),
 		}}}
 	case contracts.GrokMethodFolderTrust:
 		// resolveGrokFolderTrust sends Grok the decision alone, so a typed
@@ -72,6 +72,31 @@ func (grokProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmux
 	default:
 		return acp.ReadBaseControlRequest(input)
 	}
+}
+
+// grokPlanBody returns the plan of the plan file that Grok sends for approval.
+//
+// Grok Build 2.0 saves the plan of `CreatePlan` as a file that opens with a
+// YAML front matter of plan metadata (its name, overview and to-dos), and it
+// sends the whole file. The reader reviews the plan, so the front matter goes:
+// the lines from a first line of `---` through the next line of `---`, and the
+// blank lines after them. A file whose first `---` closes no front matter is
+// kept whole.
+func grokPlanBody(content string) string {
+	rest, found := strings.CutPrefix(content, "---\n")
+	if !found {
+		rest, found = strings.CutPrefix(content, "---\r\n")
+	}
+	if !found {
+		return content
+	}
+	for line := range strings.SplitAfterSeq(rest, "\n") {
+		rest = rest[len(line):]
+		if strings.TrimRight(line, "\r\n") == "---" {
+			return strings.TrimLeft(rest, "\r\n")
+		}
+	}
+	return content
 }
 
 // grokElicitation reads the MCP form or URL that `_x.ai/mcp/elicit` asks for.

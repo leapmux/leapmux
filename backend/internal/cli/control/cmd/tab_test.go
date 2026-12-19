@@ -1562,6 +1562,11 @@ func TestTabAttentionReasonAndTierOrdering(t *testing.T) {
 	assert.Equal(t, "", tabAttentionReason(tabDetail{State: "idle"}, nil, &leapmuxv1.TabAttentionState{
 		AttentionSeq: 2, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_UNSPECIFIED,
 	}))
+	inputAttention := &leapmuxv1.TabAttentionState{
+		AttentionSeq: 2, AckSeq: 1, Kind: leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT,
+	}
+	assert.Equal(t, "request", tabAttentionReason(tabDetail{State: "idle"}, []string{"req-1"}, inputAttention))
+	assert.Equal(t, "", tabAttentionReason(tabDetail{State: "idle"}, nil, inputAttention), "an answered request needs no attention")
 
 	// Acked persisted state (attention_seq <= ack_seq) suppresses exited and
 	// startup-failed fallback reasons, while live pending requests still win.

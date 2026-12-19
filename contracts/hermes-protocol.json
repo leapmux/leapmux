@@ -1,0 +1,235 @@
+{
+  "_readme": "Hermes owns these gateway event, tool and status words (protocol hermes-gateway-v1). The Worker stores the parameter object of a gateway event as a transcript row, and the browser plugin reads the same object. CommandOutput is the result type of a slash command that printed text. A row of a subagent holds one stored message of the child session instead, because the gateway sends no live events for a child; the supplement states which part of that message the row shows. LeapMux chose the supplement fields, the option identifiers and the permission mode values: Hermes states its per-session YOLO setting as a boolean. turnCauses are display kinds of a turn that no client typed. toolWrappers holds the tool through which the model calls a tool that its request did not list; only a stored message shows the wrapper. approvalChoices are the words of approval.respond.",
+  "events": {
+    "ToolStart": "tool.start",
+    "ToolComplete": "tool.complete",
+    "MessageStart": "message.start",
+    "MessageComplete": "message.complete",
+    "StatusUpdate": "status.update",
+    "WaitLine": "thinking.delta",
+    "SessionUpdated": "session.updated",
+    "SubagentComplete": "subagent.complete",
+    "CommandOutput": "exec",
+    "ReviewSummary": "review.summary",
+    "PluginCard": "plugin.card",
+    "NoticeShown": "notification.show",
+    "BackgroundAnswer": "background.complete",
+    "SideAnswer": "btw.complete",
+    "OutputRisk": "tool.output_risk",
+    "AdvisorAnswer": "moa.reference",
+    "FreeTierChallenge": "free_tier.challenge",
+    "BillingVerification": "billing.step_up.verification",
+    "ConnectionRequest": "connection.request"
+  },
+  "statusKinds": {
+    "Compacted": "compacted",
+    "Lifecycle": "lifecycle"
+  },
+  "sessionOperations": {
+    "Compress": "compress"
+  },
+  "turnOutcomes": {
+    "Completed": "completed",
+    "Cancelled": "cancelled",
+    "Failed": "failed"
+  },
+  "turnCauses": {
+    "DelegationComplete": "async_delegation_complete",
+    "ProcessComplete": "process_complete",
+    "Hidden": "hidden"
+  },
+  "tools": {
+    "Terminal": "terminal",
+    "ProcessManage": "process_manage",
+    "ReadFile": "read_file",
+    "WriteFile": "write_file",
+    "Patch": "patch",
+    "SearchFiles": "search_files",
+    "WebSearch": "web_search",
+    "WebExtract": "web_extract",
+    "BrowserExec": "browser_exec",
+    "ExecuteCode": "execute_code",
+    "TodoList": "todo_list",
+    "DelegateTask": "delegate_task",
+    "Clarify": "clarify",
+    "VisionAnalyze": "vision_analyze",
+    "ImageGenerate": "image_generate",
+    "SkillsList": "skills_list",
+    "SkillView": "skill_view",
+    "SkillManage": "skill_manage",
+    "Memory": "memory",
+    "SessionSearch": "session_search",
+    "CronjobManage": "cronjob_manage",
+    "ToolSearch": "tool_search",
+    "ToolDescribe": "tool_describe"
+  },
+  "toolWrappers": {
+    "ToolCall": "tool_call"
+  },
+  "supplement": {
+    "ToolCallIndex": "toolCallIndex"
+  },
+  "approvalChoices": {
+    "Once": "once",
+    "Session": "session",
+    "Always": "always",
+    "Deny": "deny"
+  },
+  "permissionModes": {
+    "Ask": "ask",
+    "Yolo": "yolo"
+  },
+  "options": {
+    "FastMode": "fastMode"
+  },
+  "_unread": {
+    "tools": {
+      "ProcessManage": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "ReadFile": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "WriteFile": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "Patch": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "SearchFiles": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "WebSearch": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "WebExtract": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "BrowserExec": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "ExecuteCode": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "TodoList": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "Clarify": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "VisionAnalyze": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "ImageGenerate": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "SkillsList": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "SkillView": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "SkillManage": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "Memory": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "SessionSearch": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "CronjobManage": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "ToolSearch": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      },
+      "ToolDescribe": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
+      }
+    },
+    "turnCauses": {
+      "DelegationComplete": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the turn start whole, and only the browser words its cause."
+      },
+      "ProcessComplete": {
+        "sides": [
+          "go"
+        ],
+        "why": "The Worker stores the turn start whole, and only the browser words its cause."
+      },
+      "Hidden": {
+        "sides": [
+          "ts"
+        ],
+        "why": "The Worker stores no row for a hidden cause, so the browser never sees one."
+      }
+    }
+  }
+}

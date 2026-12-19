@@ -477,7 +477,7 @@ export async function exercisePDFPathQueue(context: Context, options: PDFScenari
     expect((await currentNativeAgent(context)).queuedInputDispatch).toBe(QueuedInputDispatch.PREEMPT)
     await expect(channel.callWorker(server.workerId, WorkerAgentInputService.method.steerQueuedAgentInput, { agentId: agent.id, inputId: item.id }))
       .rejects
-      .toMatchObject({ source: 'rpc', code: Code.FailedPrecondition, message: 'agent provider does not support steering' })
+      .toMatchObject({ source: 'rpc', code: Code.FailedPrecondition, message: 'the agent cannot take this steer' })
     expect((await queue()).items[0]?.id).toBe(item.id)
     const held = await modelScript.status()
     expect(held.nextStep).toBe(start + 1)

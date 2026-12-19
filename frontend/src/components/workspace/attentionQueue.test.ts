@@ -159,22 +159,34 @@ describe('buildAttentionQueue', () => {
     ])
   })
 
-  it('never renders a Tier 1 client-local input fallback when controlStore has no live request', () => {
+  it('lists an agent that asked for input only while its request waits', () => {
     const ws = makeWorkspace('ws-1', 'Ops')
-    const ghostInputAgent = makeAgent({
-      id: 'a-ghost-input',
-      attentionEvent: { kind: 'input', at: 120 },
-    })
-
-    const items = buildAttentionQueue({
+    const tabs = [
+      makeAgent({
+        id: 'a-local-input',
+        attentionEvent: { kind: 'input', at: 120 },
+      }),
+      makeAgent({
+        id: 'a-worker-input',
+        attentionSeq: 1n,
+        attentionKind: TabAttentionKind.INPUT,
+        attentionOccurredAtMs: 120n,
+      }),
+    ]
+    const queue = (requests: ControlRequest[]) => buildAttentionQueue({
       workspaces: [ws],
       isWorkspaceArchived: () => false,
-      getTabsForWorkspace: () => [ghostInputAgent],
-      getControlRequests: () => [],
+      getTabsForWorkspace: () => tabs,
+      getControlRequests: agentId => requests.filter(request => request.agentId === agentId),
       repoGitStore,
     })
 
-    expect(items).toEqual([])
+    expect(queue([])).toEqual([])
+    expect(queue([
+      makeControlRequest({ requestId: 'r1', agentId: 'a-worker-input' }),
+    ]).map(item => [item.tab.id, item.tier])).toEqual([
+      ['a-worker-input', 'action'],
+    ])
   })
 
   it('hides items where attentionSeq <= Math.max(ackSeq, localPendingAckSeq) and reveals newer attentionSeq', () => {

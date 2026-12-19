@@ -17,7 +17,8 @@ import { PI_AGENT } from './scenarios'
  * Pi asks before it clears a goal, so the goal card stays until the approval.
  */
 async function approvePiGoalClear(page: Page): Promise<void> {
-  await expect(controlBanner(page)).toContainText('Clear Goal?')
+  // The title is the text of pi-goal-x's own confirm dialog, which LeapMux shows unchanged.
+  await expect(controlBanner(page)).toContainText('Clear goal?')
   await answerControl(page, 'allow')
 }
 

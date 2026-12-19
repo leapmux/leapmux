@@ -756,6 +756,20 @@ func TestZCodeSteersResolveInNativeDrainOrder(t *testing.T) {
 	}, sink.SteerResolutions())
 }
 
+func TestZCodeSteerDrainCombinesQueueAndCommandIDsOnce(t *testing.T) {
+	t.Parallel()
+	a, sink, stdin := newZCodeSteerAgent(t)
+	first := steerZCode(t, a, stdin, 1, 1)
+	second := steerZCode(t, a, stdin, 2, 2)
+	pending := zcodePendingInputID(second)
+	a.HandleOutput(zcodeSteerDrainedLine(t, 3, []string{first, second}, []string{"", pending, pending}))
+	assert.Equal(t, []agent.SteerResolution{
+		zcodeTestSteerEcho(2, second, "turn_1"),
+		zcodeTestSteerEcho(1, first, "turn_1"),
+	}, sink.SteerResolutions())
+	assert.Zero(t, zcodePendingSteerCount(a))
+}
+
 func TestZCodeSteerDrainWithAConflictingTurnLeavesTheReplyUnproved(t *testing.T) {
 	t.Parallel()
 	a, sink, stdin := newZCodeSteerAgent(t)

@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import type { MockModelRule, MockModelToolCall } from './mockModelScript'
 import type { ModelScript } from './modelScriptFixture'
-import type { NativeGoalPauseTiming } from './nativeGoalLifecycle'
+import type { NativeGoalAfterSelfPause, NativeGoalPauseTiming } from './nativeGoalLifecycle'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { create } from '@bufbuild/protobuf'
@@ -124,7 +124,6 @@ vi.mock('@playwright/test', async (importOriginal) => {
 
 const SESSION_TITLE_SYSTEM = 'You are tasked with generating the session title. The user is asking almost always software engineering related questions on their codebase.'
 const GROK_ROUND_SYSTEM = 'You are Grok released by xAI. You are an interactive CLI tool that helps users with software engineering tasks.'
-const QWEN_ROUND_SYSTEM = 'You are Qwen Code, a CLI agent operating through an ACP host developed by Alibaba Group, specializing in software engineering tasks.'
 
 /** How the simulated native agent behaves. Each field states one fact of a probed provider. */
 interface AgentProfile {
@@ -134,6 +133,8 @@ interface AgentProfile {
   /** Whether the agent asks for a session title before its first round, as Grok does. */
   titleFirst: boolean
   pause: NativeGoalPauseTiming
+  /** What the test does with the goal that paused itself: clear it, or keep it when the agent cannot clear a goal. */
+  afterSelfPause: NativeGoalAfterSelfPause
   /** A pause at once reports the pause but keeps its model request. No probed provider does this. */
   keepsRequestOnPause?: true
 }
@@ -147,13 +148,16 @@ interface RoundReceipt {
 /**
  * Act as a native agent with a goal against the actual mock model server.
  *
- * - A pause at once cancels the running model request, as Qwen Code does.
+ * - A pause at once cancels the running model request.
  * - A pause after the round waits for the round, as Grok Build does.
  * - A resumed round that the model answers with text only ends in a pause of the
- *   agent's own, as the Qwen no-progress rule and the Grok evaluator do.
+ *   agent's own, as a no-progress rule can do. Grok Build 2.0 pauses a goal
+ *   after three such rounds in a row; one round stands for them here.
  */
 class SimulatedGoalAgent {
   readonly receipts: RoundReceipt[] = []
+  /** Each goal action that the browser took, in order. */
+  readonly actions: string[] = []
   private objective = ''
   private pausePending = false
   private inflight: AbortController | undefined
@@ -173,6 +177,7 @@ class SimulatedGoalAgent {
   }
 
   async act(action: string): Promise<void> {
+    this.actions.push(action)
     if (action === 'pause') {
       if (this.profile.pause === 'at-once') {
         if (!this.profile.keepsRequestOnPause) {
@@ -379,6 +384,7 @@ function startGoal(serverURL: string, script: ModelScript, profile: AgentProfile
     },
     {
       pauseTiming: profile.pause,
+      afterSelfPause: profile.afterSelfPause,
       pausedProof: async () => {},
     },
   )
@@ -391,17 +397,19 @@ function startGoal(serverURL: string, script: ModelScript, profile: AgentProfile
   }
 }
 
-const QWEN: AgentProfile = {
-  provider: AgentProvider.QWEN_CODE,
-  system: QWEN_ROUND_SYSTEM,
+const IMMEDIATE_PAUSE: AgentProfile = {
+  provider: AgentProvider.GROK_BUILD,
+  system: GROK_ROUND_SYSTEM,
   titleFirst: false,
   pause: 'at-once',
+  afterSelfPause: 'clear',
 }
 const GROK: AgentProfile = {
   provider: AgentProvider.GROK_BUILD,
   system: GROK_ROUND_SYSTEM,
   titleFirst: true,
   pause: 'after-the-round',
+  afterSelfPause: 'keep',
 }
 
 describe('exerciseNativeGoalPauseAndResume', () => {
@@ -416,7 +424,7 @@ describe('exerciseNativeGoalPauseAndResume', () => {
 
   it('proves that a pause at once cancels the held round and releases no gate', async () => {
     await withGoalScenario(async (serverURL, script) => {
-      const run = startGoal(serverURL, script, QWEN)
+      const run = startGoal(serverURL, script, IMMEDIATE_PAUSE)
       await run.helper
       await run.agent.settle()
       // The pause ended the model request, so the gate holds nothing to release.
@@ -424,13 +432,16 @@ describe('exerciseNativeGoalPauseAndResume', () => {
       expect(run.agent.receipts[0]).toEqual({ kind: 'round', outcome: 'cancelled' })
       expect(existsSync(join(browser.workingDir, 'native-goal-progress.txt'))).toBe(false)
       expect((await run.script.status()).pendingGates).toEqual([])
+      // The resumed goal paused itself, and the default end clears it.
+      expect(run.agent.actions).toEqual(['pause', 'resume', 'clear'])
+      expect(browser.goal).toBe('none')
     })
   })
 
   it('fails when a pause at once leaves the round request held', async () => {
     await withGoalScenario(async (serverURL, script) => {
       browser.pollTimeoutMs = 300
-      const run = startGoal(serverURL, script, { ...QWEN, keepsRequestOnPause: true })
+      const run = startGoal(serverURL, script, { ...IMMEDIATE_PAUSE, keepsRequestOnPause: true })
       await expect(run.helper).rejects.toThrow('The fake poll never accepted its value')
       // The helper's cleanup released the held request, so the agent finishes its round.
       await run.agent.settle()
@@ -463,6 +474,9 @@ describe('exerciseNativeGoalPauseAndResume', () => {
       expect(followUp).toEqual({ kind: 'round', outcome: 'answered' })
       expect(existsSync(join(browser.workingDir, 'native-goal-progress.txt'))).toBe(true)
       expect(run.releaseGate).toHaveBeenCalledOnce()
+      // The resumed goal paused itself, and the goal stays: Grok Build 2.0 cannot clear one.
+      expect(run.agent.actions).toEqual(['pause', 'resume'])
+      expect(browser.goal).toBe('paused')
       expect(run.rules.map(rule => rule.name)).toEqual([
         expect.stringMatching(/^native-goal-first-NATIVEGOAL[0-9a-f]{32}$/),
         expect.stringMatching(/^native-goal-following-NATIVEGOAL[0-9a-f]{32}$/),

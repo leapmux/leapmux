@@ -470,7 +470,7 @@ func (a *Agent) reportStreamFailure(err error) {
 	a.flushPendingErrors(err.Error())
 	a.persistAgentError(err.Error())
 	if wasActive && !a.IsDiscardingOutput() {
-		if persistErr := a.sink.PersistTurnEnd(agent.TurnEndWithoutFrame(a.Process.ProcessExitCompletion()), agent.SpanInfo{}); persistErr != nil && !agent.OutputRetained(persistErr) {
+		if persistErr := a.sink.PersistTurnEnd(agent.TurnEndWithoutFrame(a.Process.ProcessExitCompletion()), agent.SpanInfo{}); agent.OutputFailed(persistErr) {
 			slog.Warn("DeepSeek Harness persist stream-failure turn end", "agent_id", a.AgentID(), "error", persistErr)
 		}
 	}

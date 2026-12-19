@@ -113,6 +113,24 @@ async function newSharedPage(context: BrowserContext): Promise<Page> {
   return page
 }
 
+// An isolated test skips resetSharedPage. Unload the previous app at
+// teardown so it cannot acknowledge a new tab or compete for presence.
+async function releaseSharedPage(state: SharedPageState): Promise<void> {
+  const { page } = state
+  for (const other of state.context.pages()) {
+    if (other !== page)
+      await other.close()
+  }
+  for (const event of PAGE_EVENTS_WITH_TEST_LISTENERS)
+    await page.removeAllListeners(event, { behavior: 'wait' })
+  await Promise.all([
+    page.unrouteAll({ behavior: 'wait' }),
+    state.context.unrouteAll({ behavior: 'wait' }),
+  ])
+  if (!page.isClosed())
+    await page.goto('about:blank')
+}
+
 async function resetSharedPage(
   state: SharedPageState,
   options: {
@@ -127,17 +145,6 @@ async function resetSharedPage(
   if (state.page.isClosed())
     state.page = await newSharedPage(state.context)
   const page = state.page
-  for (const other of state.context.pages()) {
-    if (other !== page)
-      await other.close()
-  }
-  for (const event of PAGE_EVENTS_WITH_TEST_LISTENERS)
-    await page.removeAllListeners(event, { behavior: 'wait' })
-  await Promise.all([
-    page.unrouteAll({ behavior: 'wait' }),
-    state.context.unrouteAll({ behavior: 'wait' }),
-  ])
-  await page.goto('about:blank')
   await state.context.setOffline(false)
   await state.context.setExtraHTTPHeaders({})
   await state.context.setGeolocation(null)
@@ -325,7 +332,12 @@ export const test = base.extend<
       hasTouch,
       isMobile,
     })
-    await use({ context: shared.context, page })
+    try {
+      await use({ context: shared.context, page })
+    }
+    finally {
+      await releaseSharedPage(shared)
+    }
   },
 
   context: async ({ activePageState }, use) => {

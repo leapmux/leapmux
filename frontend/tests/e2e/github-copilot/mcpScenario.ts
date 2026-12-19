@@ -23,7 +23,7 @@ import { COPILOT_AGENT, nativeContext } from './scenarios'
  * - Open an agent that loads it, and prove that the model offers the tool of the server.
  * - Answer the form through the browser after a reload.
  *
- * Copilot reads `<COPILOT_HOME>/mcp-config.json` when the agent starts, so the file exists before the agent opens.
+ * Copilot reads `<COPILOT_HOME>/mcp-config.json`, so the file exists before the agent opens.
  * The file returns to its exact earlier bytes after the test.
  */
 export async function exerciseCopilotMcpForm(fixtures: NativeContextFixtures): Promise<void> {
@@ -32,11 +32,9 @@ export async function exerciseCopilotMcpForm(fixtures: NativeContextFixtures): P
     receiptLog = join(directory, 'form-mcp-receipt.json')
     return writeMcpFormServer(directory, 'form-server.mjs', { receiptLog })
   }, async (context, server) => {
-    // Copilot loads the registered MCP servers as the session opens. Wait for the
-    // server's own tools/list receipt, so the turn below proves that the model
-    // offers a tool the server listed rather than won a race against the load.
-    await waitForMcpToolListed(receiptLog, 'ask')
+    // Copilot starts the registered MCP servers with the first turn, and it waits for them before it asks the model.
     const catalog = await sendNativeAnswer(context, 'Confirm the MCP server is available.', 'The Copilot MCP server is ready.')
+    await waitForMcpToolListed(receiptLog, 'ask')
     expect(nativeModelToolNames(catalog)).toContain(mcpToolCall(context.provider, 'catalog', { server: server.name, tool: 'ask', input: {} }).name)
     await exerciseMcpProbeFormRoundTrip(context, { callId: 'copilot-form', reloadBeforeSubmit: true })
   })

@@ -16,5 +16,10 @@ ohMyPiTest('keeps the actual native background task row through completion and r
       ],
     },
     rowTexts: [HELD_CHILD_NAME, HELD_CHILD_TASK],
+    // omp 19.6.0 runs each child of the bundled task agent as a background job, so the `task` call returns at once
+    // and the root answers before the child ends. The child's completion notice then runs the root's last turn.
+    rootTurnsBeforeFinish: [
+      { text: 'The parent waits for the background child.' },
+    ],
   })
 })

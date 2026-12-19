@@ -219,7 +219,7 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 		result := request.Params
 		if request.Method == "status.get" {
 			send([]byte(" {\"jsonrpc\":\"2.0\",\"method\":\"probe.notification\", \"params\":{\"counter\":9007199254740993}} "))
-			protocol := 3
+			protocol := copilotNativeProtocolVersion
 			if value := os.Getenv("LEAPMUX_TEST_COPILOT_PROTOCOL"); value != "" {
 				protocol, err = strconv.Atoi(value)
 				require.NoError(t, err)
@@ -240,21 +240,21 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 				continue
 			}
 			var params struct {
-				SessionID       string          `json:"sessionId"`
-				Model           string          `json:"model"`
-				ReasoningEffort string          `json:"reasoningEffort"`
-				FeatureFlags    map[string]bool `json:"featureFlags"`
+				SessionID   string                   `json:"sessionId"`
+				Model       string                   `json:"model"`
+				Inference   copilotInferenceOptions  `json:"inference"`
+				Experiments copilotExperimentOptions `json:"experiments"`
 			}
 			require.NoError(t, json.Unmarshal(request.Params, &params))
 			require.NotEmpty(t, params.SessionID)
 			openedSessions++
-			sessionID, model, effort = params.SessionID, params.Model, params.ReasoningEffort
+			sessionID, model, effort = params.SessionID, params.Model, params.Inference.ReasoningEffort
 			// LEAPMUX_TEST_COPILOT_RESUMED_EFFORT is the override that a resumed session's
 			// journal restores when the resume states no effort.
 			if resumed := os.Getenv("LEAPMUX_TEST_COPILOT_RESUMED_EFFORT"); request.Method == "session.resume" && effort == "" {
 				effort = resumed
 			}
-			approvalFlag = params.FeatureFlags["AUTO_APPROVAL"]
+			approvalFlag = params.Experiments.Flags["AUTO_APPROVAL"]
 			mode, permissionMode = "interactive", initialPermissionMode
 			if replacement := os.Getenv("LEAPMUX_TEST_COPILOT_SESSION_RETURN_ID"); replacement != "" {
 				params.SessionID = replacement

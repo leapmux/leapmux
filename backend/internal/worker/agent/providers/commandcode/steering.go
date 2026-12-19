@@ -223,7 +223,7 @@ func (a *Agent) deliverCommandCodeSteers(turnID string, count int) {
 		return
 	}
 	a.flushPendingRunError()
-	if err := a.persistCommandCodeGeneration(agent.MessageCompletionComplete, true); err != nil {
+	if err := a.persistCommandCodeGeneration(agent.MessageCompletionComplete, true); agent.OutputFailed(err) {
 		slog.Error("retain Command Code output before a steer", "agent_id", a.AgentID(), "error", err)
 	}
 	for _, pending := range a.pendingSteers[:count] {
@@ -249,7 +249,7 @@ func (a *Agent) reportCommandCodeSteer(resolution agent.SteerResolution) {
 	if a.sink == nil {
 		return
 	}
-	if err := agent.RetainSteerResolution(a.sink, resolution); !agent.OutputRetained(err) {
+	if err := agent.RetainSteerResolution(a.sink, resolution); agent.OutputFailed(err) {
 		slog.Error("record the Command Code steer resolution", "agent_id", a.AgentID(), "input_id", resolution.InputID, "error", err)
 	}
 }

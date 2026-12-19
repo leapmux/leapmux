@@ -265,13 +265,13 @@ function agent(fields: Partial<Pick<AgentInfo, 'id' | 'status' | 'agentProvider'
   return create(AgentInfoSchema, {
     id: 'reopened',
     status: AgentStatus.ACTIVE,
-    agentProvider: AgentProvider.GEMINI_CLI,
+    agentProvider: AgentProvider.HERMES,
     agentSessionId: 'stored-session',
     ...fields,
   })
 }
 
-const stored = { agentProvider: AgentProvider.GEMINI_CLI, agentSessionId: 'stored-session' }
+const stored = { agentProvider: AgentProvider.HERMES, agentSessionId: 'stored-session' }
 
 /** Return each queued value once, then repeat the last value. */
 function sequence<T>(values: readonly T[]): () => T {
@@ -983,7 +983,7 @@ describe('reopenFromSessionPicker', () => {
     expect(await hiddenLauncher.count()).toBe(1)
     expect(await hiddenLauncher.isVisible()).toBe(false)
     await reopenFromSessionPicker(pickerPage, {
-      provider: AgentProvider.GEMINI_CLI,
+      provider: AgentProvider.HERMES,
       workingDir: unitWorkingDir('/project'),
       sessionId: 'stored',
     })
@@ -991,7 +991,7 @@ describe('reopenFromSessionPicker', () => {
       'launcher',
       'worker',
       'click:launcher-model-picker-trigger',
-      `click:agent-provider-option-${AgentProvider.GEMINI_CLI}`,
+      `click:agent-provider-option-${AgentProvider.HERMES}`,
       'working-dir:/project',
       'enabled:session-select-menu-trigger',
       'menu:session-select-menu',
@@ -1011,7 +1011,7 @@ describe('reopenFromSessionPicker', () => {
     ]
     // The row count fails: the two pinned rows and two sessions, where the sole-session list holds one session.
     await expect(reopenFromSessionPicker(pickerPage, {
-      provider: AgentProvider.GEMINI_CLI,
+      provider: AgentProvider.HERMES,
       workingDir: unitWorkingDir('/project'),
       sessionId: 'stored',
       list: 'sole-session',

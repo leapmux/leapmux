@@ -84,7 +84,7 @@ func (a *Agent) handleEvent(line *providerkit.ParsedLine, state *sessionState) {
 			}
 			if update.Status == agent.GoalStatusUnknown {
 				// Preserve unknown status bytes as a message. A notification thread can hide an unreadable member.
-				if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw, AgentSessionID: event.SessionID}, agent.SpanInfo{}); err != nil {
+				if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw, AgentSessionID: event.SessionID}, agent.SpanInfo{}); agent.OutputFailed(err) {
 					slog.Warn("persist an unknown Muse goal status", "error", err)
 				}
 			}
@@ -103,7 +103,7 @@ func (a *Agent) handleEvent(line *providerkit.ParsedLine, state *sessionState) {
 		}
 	case contracts.MuseMethodTodoListChanged, contracts.MuseMethodSessionModelRouteUnserved:
 		_, err := state.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: line.Raw})
-		if err != nil {
+		if agent.OutputFailed(err) {
 			slog.Warn("persist a Muse notification", "error", err)
 		}
 	case methodViewGap:
@@ -115,7 +115,21 @@ func (a *Agent) handleEvent(line *providerkit.ParsedLine, state *sessionState) {
 	case methodSessionNameChanged:
 		// LeapMux owns the title.
 	case methodSessionPermissionProfileChanged:
-		// LeapMux uses :ask-me and exposes no native profile axis.
+		// The permission mode of LeapMux selects the profile (musePermissionWire). A
+		// profile that another client commits shows in the mode until the next change.
+		if !root {
+			return
+		}
+		var changed struct {
+			ProfileID *string `json:"profileId"`
+		}
+		if json.Unmarshal(line.Params, &changed) != nil || changed.ProfileID == nil {
+			return
+		}
+		a.stateMu.Lock()
+		a.profileID = *changed.ProfileID
+		a.stateMu.Unlock()
+		state.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
 	case methodSessionViewHealthChanged:
 		slog.Warn("Muse reported a view health change", "session", event.SessionID)
 	case methodTurnRetracted:
@@ -146,7 +160,7 @@ func (a *Agent) handleEvent(line *providerkit.ParsedLine, state *sessionState) {
 			return
 		}
 		err := state.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: line.Raw, AgentSessionID: event.SessionID}, agent.SpanInfo{})
-		if err != nil {
+		if agent.OutputFailed(err) {
 			slog.Warn("persist an unknown Muse notification", "error", err)
 		}
 	}
@@ -161,7 +175,7 @@ func (a *Agent) holdRetryNotice(line *providerkit.ParsedLine, state *sessionStat
 	if turnID == "" || turnID != state.turnID {
 		a.stateMu.Unlock()
 		// A recovered notice stays visible, but later output cannot prove that its earlier turn retried successfully.
-		if _, err := write.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT); err != nil {
+		if _, err := write.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT); agent.OutputFailed(err) {
 			slog.Error("persist a recovered Muse retry notice", "error", err)
 		}
 		return
@@ -199,7 +213,9 @@ func (a *Agent) flushRetryNotices(state *sessionState) bool {
 	a.stateMu.Unlock()
 	for index, notice := range notices {
 		if _, err := notice.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT); err != nil {
-			slog.Error("persist a Muse retry notice", "error", err)
+			if agent.OutputFailed(err) {
+				slog.Error("persist a Muse retry notice", "error", err)
+			}
 			if !agent.OutputRetained(err) {
 				a.stateMu.Lock()
 				state.retryNotices = append(notices[index:], state.retryNotices...)

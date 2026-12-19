@@ -35,6 +35,8 @@ type Agent struct {
 	shellReaders    map[openCodeShellKey]*openCodeShellReader
 	shellsClosed    bool
 	shellWorkers    sync.WaitGroup
+	// usageRefresh asks the usage loop for a read (rate_limits.go).
+	usageRefresh chan struct{}
 }
 
 type openCodeRun struct {
@@ -266,7 +268,7 @@ func (a *Agent) InterruptChild(key string, _ agent.StopContext) error {
 	return a.interruptRun(run)
 }
 func (a *Agent) HandleOutput(raw []byte) {
-	if err := a.acceptNativeEvent(a.Context(), raw); err != nil {
+	if err := a.acceptNativeEvent(a.Context(), raw); agent.OutputFailed(err) {
 		slog.Error("OpenCode could not process an event", "agent_id", a.AgentID(), "error", err)
 	}
 }

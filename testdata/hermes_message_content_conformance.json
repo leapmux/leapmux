@@ -1,0 +1,449 @@
+{
+  "_readme": "Hermes message resolution cases for Go and TypeScript. One stored assistant message can hold several tool calls, and each call is one row with the whole message. The supplement gives the index of the call that the row shows. Any other supplement leaves the message unchanged.",
+  "cases": [
+    {
+      "name": "a stored message with two calls shows the first one",
+      "original": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      },
+      "supplemental": {
+        "toolCallIndex": 0
+      },
+      "expected": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ],
+        "toolCallIndex": 0
+      }
+    },
+    {
+      "name": "a stored message with two calls shows the second one",
+      "original": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      },
+      "supplemental": {
+        "toolCallIndex": 1
+      },
+      "expected": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ],
+        "toolCallIndex": 1
+      }
+    },
+    {
+      "name": "a live event needs no supplement",
+      "original": {
+        "type": "tool.start",
+        "session_id": "local-1",
+        "payload": {
+          "tool_id": "c1",
+          "name": "terminal",
+          "args": {
+            "command": "ls"
+          }
+        }
+      },
+      "supplemental": null,
+      "expected": {
+        "type": "tool.start",
+        "session_id": "local-1",
+        "payload": {
+          "tool_id": "c1",
+          "name": "terminal",
+          "args": {
+            "command": "ls"
+          }
+        }
+      }
+    },
+    {
+      "name": "a supplement without an index changes nothing",
+      "original": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      },
+      "supplemental": {
+        "other": 1
+      },
+      "expected": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a null index changes nothing",
+      "original": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      },
+      "supplemental": {
+        "toolCallIndex": null
+      },
+      "expected": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a negative index changes nothing",
+      "original": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      },
+      "supplemental": {
+        "toolCallIndex": -1
+      },
+      "expected": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a fraction is no index",
+      "original": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      },
+      "supplemental": {
+        "toolCallIndex": 0.5
+      },
+      "expected": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a text is no index",
+      "original": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      },
+      "supplemental": {
+        "toolCallIndex": "1"
+      },
+      "expected": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a supplement that is no object changes nothing",
+      "original": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      },
+      "supplemental": [
+        1
+      ],
+      "expected": {
+        "row_id": 12,
+        "role": "assistant",
+        "content": "Two calls.",
+        "tool_calls": [
+          {
+            "id": "c1",
+            "type": "function",
+            "function": {
+              "name": "terminal",
+              "arguments": "{\"command\":\"ls\"}"
+            }
+          },
+          {
+            "id": "c2",
+            "type": "function",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"a\"}"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

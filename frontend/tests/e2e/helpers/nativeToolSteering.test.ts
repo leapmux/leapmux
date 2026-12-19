@@ -143,7 +143,7 @@ vi.mock('./api', () => ({
         }
       }
       harness.events.push(`worker:${method.name}`)
-      throw harness.steerFailure ?? Object.assign(new Error('agent provider does not support steering'), { source: 'rpc', code: 9 })
+      throw harness.steerFailure ?? Object.assign(new Error('the agent cannot take this steer'), { source: 'rpc', code: 9 })
     },
   }),
 }))
@@ -418,6 +418,24 @@ describe('exerciseSteerBeforeTool', () => {
       'banner holds:printf provider-steer-ready',
       'answer:allow',
     ])
+    expect(harness.events.at(-1)).toBe('[data-testid="result-divider"]:visible count:2')
+  })
+
+  it('queues the turns after the steered answer and waits for each of them', async () => {
+    const { script, queued } = fakeScript(2, stepIndex => bodyRequest(stepIndex, steering))
+    const request = await exerciseSteerBeforeTool(context(script), {
+      resultDividers: 2,
+      turnsAfterSteer: [
+        { text: 'The background command finished.' },
+      ],
+    })
+    expect(queued).toHaveLength(3)
+    expect(queued[1]).toEqual({ text: 'The turn ended with STEEREDWORD.' })
+    expect(queued[2]).toEqual({ text: 'The background command finished.' })
+    expect(harness.events).toContain('steps:5')
+    expect(harness.events).not.toContain('steps:4')
+    // The steered request stays the one after the tool step, not the last request.
+    expect(request).toEqual(bodyRequest(3, steering))
     expect(harness.events.at(-1)).toBe('[data-testid="result-divider"]:visible count:2')
   })
 

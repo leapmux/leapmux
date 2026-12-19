@@ -1,11 +1,14 @@
 import type { Component } from 'solid-js'
-import type { ActionsProps, ContentProps } from './types'
+import type { ElicitationField } from './elicitationForm'
+import type { ActionsProps, ContentProps, ControlAnswerState } from './types'
 import type { ElicitationRequest } from '~/components/chat/model/controlPrompt'
 import type { McpElicitationAction } from '~/generated/contracts/mcp-elicitation'
 import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from 'solid-js'
 import { isPillOptions } from '~/components/common/pillOptions'
+import { SecretInput } from '~/components/common/SecretInput'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { MCP_ELICITATION_ACTION, MCP_ELICITATION_MODE } from '~/generated/contracts/mcp-elicitation'
+import { themeStore } from '~/lib/themeStore'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import * as styles from '../ControlRequestBanner.css'
 import { MarkdownText } from '../MarkdownText'
@@ -15,13 +18,38 @@ import { ControlJson } from './ControlJson'
 import { controlResponseErrorMessage, ReportedControlResponseError } from './controlResponseError'
 import { createElicitationForm, ELICITATION_ACCEPT_CHOICE, elicitationAcceptChoiceKey, elicitationFieldKey, elicitationURL } from './elicitationForm'
 import { PermissionRequestContent } from './PermissionRequestContent'
+import { prepareSvgPicture, svgDataUrl, svgFigureColors } from './svgFigureTokens'
 import { createControlChoice } from './types'
+
+/** Read each field from its own store. A saved choice must never supply a secret. */
+function formValues(state: ControlAnswerState, fields: ElicitationField[]): Record<string, string> {
+  const values: Record<string, string> = {}
+  for (const field of fields) {
+    const key = elicitationFieldKey(field.key)
+    const source = field.type === 'secret'
+      ? state.secrets()
+      : state.choices()
+    const value = source[key]
+    if (value !== undefined)
+      values[key] = value
+  }
+  return values
+}
+
+/** Writes the value of one field: a secret to the secrets, which no storage holds. */
+function setFieldValue(state: ControlAnswerState, field: ElicitationField, value: string) {
+  const update = (previous: Record<string, string>) => ({ ...previous, [elicitationFieldKey(field.key)]: value })
+  if (field.type === 'secret')
+    state.setSecrets(update)
+  else
+    state.setChoices(update)
+}
 
 export const ElicitationContent: Component<ContentProps & { elicitation: ElicitationRequest }> = (props) => {
   const form = createMemo(() => createElicitationForm(props.elicitation.schema, props.elicitation.fieldRules))
-  const values = () => props.answerState.choices()
+  const values = createMemo(() => formValues(props.answerState, form().fields))
   const validation = createMemo(() => form().read(values()))
-  const setValue = (key: string, value: string) => props.answerState.setChoices(previous => ({ ...previous, [elicitationFieldKey(key)]: value }))
+  const setValue = (field: ElicitationField, value: string) => setFieldValue(props.answerState, field, value)
   const description = () => (
     <>
       <Show when={props.elicitation.server}><div>{props.elicitation.server}</div></Show>
@@ -86,6 +114,35 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
                         <div>{label}</div>
                       </Show>
                       <Show when={field.description}><MarkdownText text={field.description} /></Show>
+                      <For each={field.pictures}>
+                        {(picture) => {
+                          if (picture.kind === 'raster') {
+                            return (
+                              <img
+                                class={styles.elicitationPicture}
+                                src={picture.src}
+                                alt={picture.alt}
+                                width={picture.width}
+                                height={picture.height}
+                                data-testid={`elicitation-picture-${field.key}`}
+                              />
+                            )
+                          }
+                          // An <img> draws an SVG in its secure static mode: no script, no load, no link. The form
+                          // never puts the markup of a picture into the page. It draws the figure tokens in the
+                          // colours of the theme that shows, and draws the picture again when the theme changes.
+                          const src = createMemo(() => svgDataUrl(prepareSvgPicture(picture.markup, svgFigureColors(themeStore.resolvedVariant()))))
+                          return (
+                            <img
+                              class={styles.elicitationVectorPicture}
+                              src={src()}
+                              alt={picture.alt}
+                              data-vector="true"
+                              data-testid={`elicitation-picture-${field.key}`}
+                            />
+                          )
+                        }}
+                      </For>
                       <Switch>
                         <Match when={field.type === 'select'}>
                           <SelectMenu
@@ -95,7 +152,7 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
                             emptyLabel="No options"
                             disabled={props.optionsDisabled}
                             data-testid={`elicitation-select-${field.key}`}
-                            onChange={value => setValue(field.key, value)}
+                            onChange={value => setValue(field, value)}
                           />
                         </Match>
                         <Match when={field.type === 'multiple'}>
@@ -113,7 +170,7 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
                                             option.value,
                                           ]
                                         : selected().filter(value => value !== option.value)
-                                      setValue(field.key, JSON.stringify(next.map(value => JSON.parse(value))))
+                                      setValue(field, JSON.stringify(next.map(value => JSON.parse(value))))
                                     }}
                                   />
                                   {option.label}
@@ -121,6 +178,25 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
                               )}
                             </For>
                           </div>
+                        </Match>
+                        <Match when={field.type === 'secret'}>
+                          <SecretInput
+                            id={id}
+                            ariaLabel={label}
+                            value={value()}
+                            placeholder={field.placeholder || undefined}
+                            disabled={props.optionsDisabled}
+                            onInput={value => setValue(field, value)}
+                            testId={`elicitation-secret-${field.key}`}
+                          />
+                        </Match>
+                        <Match when={field.type === 'text' && field.multiline}>
+                          <textarea
+                            id={id}
+                            value={value()}
+                            placeholder={field.placeholder || undefined}
+                            onInput={event => setValue(field, event.currentTarget.value)}
+                          />
                         </Match>
                         <Match when={field.type === 'text' || field.type === 'number'}>
                           <input
@@ -130,11 +206,12 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
                               ? 'decimal'
                               : undefined}
                             value={value()}
-                            onInput={event => setValue(field.key, event.currentTarget.value)}
+                            placeholder={field.placeholder || undefined}
+                            onInput={event => setValue(field, event.currentTarget.value)}
                           />
                         </Match>
                         <Match when={field.type === 'json'}>
-                          <textarea id={id} value={value()} spellcheck={false} onInput={event => setValue(field.key, event.currentTarget.value)} />
+                          <textarea id={id} value={value()} spellcheck={false} onInput={event => setValue(field, event.currentTarget.value)} />
                         </Match>
                       </Switch>
                     </div>
@@ -157,7 +234,7 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
 
 export const ElicitationActions: Component<ActionsProps & { elicitation: ElicitationRequest }> = (props) => {
   const form = createMemo(() => createElicitationForm(props.elicitation.schema, props.elicitation.fieldRules))
-  const answer = createMemo(() => form().read(props.answerState.choices()))
+  const answer = createMemo(() => form().read(formValues(props.answerState, form().fields)))
   const canAccept = () => props.elicitation.mode === MCP_ELICITATION_MODE.Form
     ? !!answer().content
     : props.elicitation.mode === MCP_ELICITATION_MODE.URL && !!elicitationURL(props.elicitation.url)

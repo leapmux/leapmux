@@ -319,3 +319,85 @@ describe('ControlRequestActions', () => {
     ])
   })
 })
+
+describe('a secret dialog', () => {
+  const secretDialog: DialogPrompt = {
+    title: 'Sudo password',
+    message: 'Hermes runs this command with sudo: sudo ls',
+    placeholder: 'Password',
+    variant: 'secret',
+  }
+
+  it('states its title and its message, and draws no hint and no editor', () => {
+    const { container, getByText, queryByText } = renderContent(secretDialog)
+    expect(getByText('Sudo password')).toBeVisible()
+    expect(getByText('Hermes runs this command with sudo: sudo ls')).toBeVisible()
+    expect(queryByText('hint: Password')).toBeNull()
+    expect(container.querySelector('textarea')).toBeNull()
+  })
+
+  it('masks the secret until the reader shows it', () => {
+    const { getByTestId, queryByTestId } = renderActions(secretDialog)
+    expect(queryByTestId('dialog-input')).toBeNull()
+    const input = getByTestId('dialog-secret') as HTMLInputElement
+    expect(input.type).toBe('password')
+    expect(input.placeholder).toBe('Password')
+    expect(input.autocomplete).toBe('off')
+    expect(input).toHaveAccessibleName('Sudo password')
+    const reveal = getByTestId('dialog-secret-reveal')
+    expect(reveal).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(reveal)
+    expect(input.type).toBe('text')
+    expect(reveal).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(reveal)
+    expect(input.type).toBe('password')
+  })
+
+  it('sends the secret by the button and by Enter, and keeps it out of the durable choices', async () => {
+    const answerState = createControlAnswerState()
+    const { getByTestId, onDecide } = renderActions(secretDialog, answerState)
+    const input = getByTestId('dialog-secret') as HTMLInputElement
+    fireEvent.input(input, {
+      target: { value: 'hunter2 ' },
+    })
+    expect(answerState.choices()).toEqual({})
+    expect(answerState.secrets()).toEqual({ 'dialog-text': 'hunter2 ' })
+    fireEvent.click(getByTestId('control-allow-btn'))
+    await vi.waitFor(() => expect(onDecide).toHaveBeenCalledOnce())
+    fireEvent.input(input, {
+      target: { value: 'by enter' },
+    })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await vi.waitFor(() => expect(onDecide).toHaveBeenCalledTimes(2))
+    expect(sent(onDecide)).toEqual([
+      { action: DialogAction.SUBMIT, value: 'hunter2 ' },
+      { action: DialogAction.SUBMIT, value: 'by enter' },
+    ])
+  })
+
+  it('sends an empty secret as an empty value, and Cancel as a dismissal', async () => {
+    const { getByTestId, onDecide } = renderActions(secretDialog)
+    expect(getByTestId('control-allow-btn')).toHaveTextContent('Send')
+    expect(getByTestId('control-deny-btn')).toHaveTextContent('Cancel')
+    fireEvent.click(getByTestId('control-allow-btn'))
+    await vi.waitFor(() => expect(onDecide).toHaveBeenCalledOnce())
+    fireEvent.click(getByTestId('control-deny-btn'))
+    await vi.waitFor(() => expect(onDecide).toHaveBeenCalledTimes(2))
+    expect(sent(onDecide)).toEqual([
+      { action: DialogAction.SUBMIT, value: '' },
+      { action: DialogAction.CANCEL, value: '' },
+    ])
+  })
+
+  // The secret stays in the answer state, so a remount of the actions keeps it.
+  it('keeps the typed secret across a remount', () => {
+    const answerState = createControlAnswerState()
+    const first = renderActions(secretDialog, answerState)
+    fireEvent.input(first.getByTestId('dialog-secret'), {
+      target: { value: 'hunter2' },
+    })
+    first.unmount()
+    const second = renderActions(secretDialog, answerState)
+    expect((second.getByTestId('dialog-secret') as HTMLInputElement).value).toBe('hunter2')
+  })
+})

@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
@@ -127,13 +126,11 @@ func TestGrokAgentTurnAfterALeapMuxPromptWaitsForItsEnd(t *testing.T) {
 	// processed the response of LeapMux's prompt.
 	a.HandleOutput(queueChanged(t, grokTestSession, "subagent-completed-bg-1"))
 	assert.False(t, a.AgentTurnActive(), "the agent turn waits for the prompt's end")
-	promptID, turnID, _ := a.grokSteerScope(grokTestSession)
+	promptID, agentInitiated := a.grokActivePrompt(grokTestSession)
 	assert.Equal(t, "subagent-completed-bg-1", promptID)
-	assert.Equal(t, promptID, turnID)
-	controlTurn, _ := a.grokSteerControlOwner(grokTestSession, nil)
-	assert.Equal(t, promptID, controlTurn)
-	foreignTurn, _ := a.grokSteerControlOwner("other-session", nil)
-	assert.Empty(t, foreignTurn)
+	assert.True(t, agentInitiated, "a control of the waiting turn belongs to it")
+	foreignPrompt, _ := a.grokActivePrompt("other-session")
+	assert.Empty(t, foreignPrompt)
 
 	a.FinishPromptRequestForTest(grokTestSession, json.RawMessage(`{"stopReason":"end_turn"}`), nil)
 	assert.True(t, a.AgentTurnActive(), "the prompt's end hands the busy state over")
@@ -142,8 +139,8 @@ func TestGrokAgentTurnAfterALeapMuxPromptWaitsForItsEnd(t *testing.T) {
 	a.HandleOutput(turnCompleted(t, "subagent-completed-bg-1"))
 	assert.False(t, a.PromptActive())
 	assert.Len(t, turnEnds(sink.Messages()), 2)
-	controlTurn, _ = a.grokSteerControlOwner(grokTestSession, nil)
-	assert.Empty(t, controlTurn, "an ended agent turn cannot own another control")
+	_, agentInitiated = a.grokActivePrompt(grokTestSession)
+	assert.False(t, agentInitiated, "an ended agent turn cannot own another control")
 }
 
 func TestGrokAdjustPromptParamsStatesAFreshID(t *testing.T) {
@@ -198,6 +195,67 @@ func TestGrokQueueChangeOfAnotherSessionOrNoPromptOpensNothing(t *testing.T) {
 	assert.False(t, a.PromptActive())
 }
 
+// promptUpdate encodes one session update whose notification metadata states
+// the prompt that produced it, as Grok Build 2.0 states it.
+func promptUpdate(t *testing.T, promptID string, update map[string]any) []byte {
+	t.Helper()
+	return frame(t, map[string]any{"method": "session/update", "params": map[string]any{
+		"sessionId": grokTestSession,
+		"update":    update,
+		"_meta":     map[string]any{grokPromptIDKey: promptID, "turnStartMs": 1797494461648},
+	}})
+}
+
+// Grok Build 2.0 reports the turn that a finished background task starts as
+// `remote-turn-<id>` in the queue, and as `task-completed-<call>#<id>` on the
+// turn's content and its turn_completed.
+func TestGrokAgentTurnEndsUnderThePromptIDOfItsContent(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+	a.HandleOutput(queueChanged(t, grokTestSession, "remote-turn-a7eb4f20"))
+	require.True(t, a.AgentTurnActive())
+
+	a.HandleOutput(promptUpdate(t, "task-completed-call-bg#a7eb4f20", map[string]any{
+		"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Background finished."},
+	}))
+	end := turnCompleted(t, "task-completed-call-bg#a7eb4f20")
+	a.HandleOutput(end)
+
+	assert.False(t, a.PromptActive(), "the turn_completed of the turn's own content ends it")
+	ends := turnEnds(sink.Messages())
+	require.Len(t, ends, 1)
+	assert.JSONEq(t, string(end), string(ends[0].Content))
+}
+
+// The content of the agent turn names the turn. A turn_completed of any other
+// prompt leaves it open, and the next agent turn learns its own name.
+func TestGrokAgentTurnNameDoesNotOutliveItsTurn(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+	a.HandleOutput(queueChanged(t, grokTestSession, "remote-turn-1"))
+	a.HandleOutput(promptUpdate(t, "task-completed-call-1#1", map[string]any{
+		"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "First."},
+	}))
+	a.HandleOutput(promptUpdate(t, "task-completed-call-9#9", map[string]any{
+		"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Late."},
+	}))
+	a.HandleOutput(turnCompleted(t, "task-completed-call-9#9"))
+	assert.True(t, a.PromptActive(), "only the first prompt id of the turn's content names it")
+
+	a.HandleOutput(turnCompleted(t, "task-completed-call-1#1"))
+	require.False(t, a.PromptActive())
+
+	a.HandleOutput(queueChanged(t, grokTestSession, "remote-turn-2"))
+	a.HandleOutput(turnCompleted(t, "task-completed-call-1#1"))
+	assert.True(t, a.PromptActive(), "the name of the earlier turn does not end the next one")
+	a.HandleOutput(promptUpdate(t, "task-completed-call-2#2", map[string]any{
+		"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Second."},
+	}))
+	a.HandleOutput(turnCompleted(t, "task-completed-call-2#2"))
+	assert.False(t, a.PromptActive())
+	assert.Len(t, turnEnds(sink.Messages()), 2)
+}
+
 func TestGrokTurnCompletedOfAnotherPromptLeavesTheAgentTurnOpen(t *testing.T) {
 	t.Parallel()
 	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
@@ -211,36 +269,91 @@ func TestGrokTurnCompletedOfAnotherPromptLeavesTheAgentTurnOpen(t *testing.T) {
 	assert.False(t, a.PromptActive())
 }
 
-func TestGrokResponseCompletedBroadcastsTheUsage(t *testing.T) {
+// commandsUpdate encodes the available-commands update that Grok Build 2.0
+// sends after each model request, with the context in use in the metadata of
+// the notification. A negative tokens leaves the metadata out.
+func commandsUpdate(t *testing.T, sessionID string, tokens int64) []byte {
+	t.Helper()
+	params := map[string]any{
+		"sessionId": sessionID,
+		"update":    map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{}},
+	}
+	if tokens >= 0 {
+		params["_meta"] = map[string]any{"totalTokens": tokens}
+	}
+	return frame(t, map[string]any{"method": "session/update", "params": params})
+}
+
+// inputOnlyUsage is the context usage of one total that states no breakdown.
+func inputOnlyUsage(tokens int64) map[string]any {
+	return map[string]any{
+		contracts.ContextUsageFieldInputTokens:              tokens,
+		contracts.ContextUsageFieldOutputTokens:             int64(0),
+		contracts.ContextUsageFieldCacheReadInputTokens:     int64(0),
+		contracts.ContextUsageFieldCacheCreationInputTokens: int64(0),
+	}
+}
+
+func TestGrokReportsTheContextInUseFromTheNotificationMetadata(t *testing.T) {
 	t.Parallel()
 	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
-	a.HandleOutput(notification(t, grokTestSession, map[string]any{
-		"sessionUpdate": "response_completed",
-		"usage": map[string]any{
-			"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 30, "cache_creation_input_tokens": 5,
-		},
-	}))
+	a.HandleOutput(commandsUpdate(t, grokTestSession, 5020))
+	a.HandleOutput(commandsUpdate(t, grokTestSession, 12040))
 
 	usage, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyContextUsage)
 	require.True(t, ok)
-	assert.Equal(t, map[string]any{
-		contracts.ContextUsageFieldInputTokens:              int64(100),
-		contracts.ContextUsageFieldOutputTokens:             int64(20),
-		contracts.ContextUsageFieldCacheReadInputTokens:     int64(30),
-		contracts.ContextUsageFieldCacheCreationInputTokens: int64(5),
-	}, usage)
+	assert.Equal(t, inputOnlyUsage(12040), usage, "the latest request states the context in use")
 }
 
-func TestGrokResponseCompletedOfAChildSessionIsNotTheParentsUsage(t *testing.T) {
+func TestGrokReportsAnEmptyContext(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+	a.HandleOutput(commandsUpdate(t, grokTestSession, 0))
+
+	usage, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyContextUsage)
+	require.True(t, ok, "a zero total is a reading, not an absent one")
+	assert.Equal(t, inputOnlyUsage(0), usage)
+}
+
+func TestGrokIgnoresAnUpdateWithoutAContextReading(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+	a.HandleOutput(commandsUpdate(t, grokTestSession, -1))
+	a.HandleOutput(frame(t, map[string]any{"method": "session/update", "params": map[string]any{
+		"sessionId": grokTestSession,
+		"update":    map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []any{}},
+		"_meta":     map[string]any{"totalTokens": "many"},
+	}}))
+
+	assert.Zero(t, sink.SessionInfoCount())
+}
+
+// Grok Build 2.0 sends `response_completed` with every count at zero. The
+// counts state no request, so they must not replace the context in use.
+func TestGrokResponseCompletedLeavesTheContextInUse(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+	a.HandleOutput(commandsUpdate(t, grokTestSession, 12040))
+	a.HandleOutput(notification(t, grokTestSession, map[string]any{
+		"sessionUpdate": "response_completed",
+		"usage": map[string]any{
+			"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+		},
+	}))
+
+	assert.Equal(t, 1, sink.SessionInfoCount())
+	usage, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyContextUsage)
+	require.True(t, ok)
+	assert.Equal(t, inputOnlyUsage(12040), usage)
+}
+
+func TestGrokContextInUseOfAChildSessionIsNotTheParents(t *testing.T) {
 	t.Parallel()
 	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
 	// A row routes the child session, so the agent serves it, and only the
-	// main-session rule keeps its usage off the parent.
+	// main-session rule keeps its context off the parent.
 	a.AttachChildSession(acp.ChildSessionTarget{RootSessionID: a.CurrentSessionID(), SessionID: "child-session", RowKey: "call_spawn"})
-	a.HandleOutput(notification(t, "child-session", map[string]any{
-		"sessionUpdate": "response_completed", "usage": map[string]any{"input_tokens": 999},
-	}))
-	a.HandleOutput(notification(t, grokTestSession, map[string]any{"sessionUpdate": "response_completed"}))
+	a.HandleOutput(commandsUpdate(t, "child-session", 999))
 
 	assert.Zero(t, sink.SessionInfoCount())
 }
@@ -317,35 +430,13 @@ func TestGrokReportsARetryInProgressOnly(t *testing.T) {
 func TestGrokTurnCompletedWithNoPromptIDEndsTheAgentTurn(t *testing.T) {
 	t.Parallel()
 	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
-	receipts := &grokSteerRetirementSink{ControlSink: sink}
-	a.SetSinkForTest(agent.NewProviderServices(receipts))
 	a.HandleOutput(queueChanged(t, grokTestSession, "goal-1"))
 	require.True(t, a.AgentTurnActive())
-	a.steerReplies.active = &grokSteerReply{
-		sessionID: grokTestSession, promptID: "goal-1", turnID: "goal-1",
-		inputs: []grokSteerAdmission{{id: "the-steer"}},
-	}
 
 	a.HandleOutput(notification(t, grokTestSession, map[string]any{"sessionUpdate": "turn_completed", "stop_reason": "end_turn"}))
-	a.steerReplies.jobs.Wait()
 
 	assert.False(t, a.PromptActive())
 	assert.Len(t, turnEnds(sink.Messages()), 1)
-	assert.Nil(t, a.steerReplies.active)
-	assert.Equal(t, agent.NativeInputReceipt{SessionID: grokTestSession, InputID: "the-steer"}, receipts.retired)
-	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, receipts.outcome)
-}
-
-type grokSteerRetirementSink struct {
-	*agenttest.ControlSink
-	retired agent.NativeInputReceipt
-	outcome leapmuxv1.AgentInputTurnOutcome
-}
-
-func (s *grokSteerRetirementSink) RetireNativeInputTurn(receipt agent.NativeInputReceipt, outcome leapmuxv1.AgentInputTurnOutcome) error {
-	s.retired = receipt
-	s.outcome = outcome
-	return nil
 }
 
 // A turn_completed with no agent turn open writes no turn-end row.

@@ -434,10 +434,11 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     const destination = view.getAgentTab(agentEvent.agentId)
     if (destination && destination.workerId !== streamWorkerId)
       return undefined
+    // The replay of a subagent also carries the state of its root that the sidebar of the subagent tab shows.
     if (agentEvent.agentId !== origin) {
       const kind = agentEvent.event.case
       if (replayRootFor(origin, streamWorkerId) !== requested.rootAgentId
-        || kind !== 'backgroundTasksChanged'
+        || (kind !== 'backgroundTasksChanged' && kind !== 'todosChanged')
         || requested.rootAgentId === undefined || agentEvent.agentId !== requested.rootAgentId) {
         return undefined
       }

@@ -302,9 +302,13 @@ test.describe('Quote and Mention', () => {
         workspaceId,
         '--tile',
         sourceTile!.node_id,
-        '--focus',
+        '--no-focus',
       ])
 
+      // A CLI reveal can reach the browser before the tab placement.
+      // Select the file after the tab appears so the quote has a visible source.
+      const fileTab = page.getByRole('tab', { name: 'example.ts', exact: true })
+      await fileTab.click()
       const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
       await expect(viewer.locator('diffs-container [data-line-num="1"]', { hasText: excerpt })).toBeVisible()
       await viewer.evaluate((element) => {
@@ -333,7 +337,6 @@ test.describe('Quote and Mention', () => {
       await tabById(page, recent).click()
       await expect(editor).toBeEditable()
       await editor.fill('Draft on the other checkout')
-      const fileTab = page.getByRole('tab', { name: 'example.ts', exact: true })
       await fileTab.click()
       await page.getByTestId('file-actions-trigger').click()
       const mention = page.getByTestId('file-actions-mention-button')

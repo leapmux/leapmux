@@ -921,7 +921,7 @@ describe('native file read, edit, and write scenarios', () => {
     })
     const context = {
       page,
-      provider: AgentProvider.CLINE,
+      provider: AgentProvider.ZCODE,
       modelScript: guardedBrowserHandle<NativeScenarioContext['modelScript']>({
         prompt: text => text,
         queue: async (...steps: MockModelStep[]) => {
@@ -951,7 +951,7 @@ describe('native file read, edit, and write scenarios', () => {
         numberedLine: (line, text) => `${line} | ${text}`,
       })
       expect(readFileSync(join(directory, 'notes.txt'), 'utf8')).toBe('unit-read-1\nunit-read-2\nunit-read-3\n')
-      expect(calls.read).toHaveBeenCalledExactlyOnceWith(AgentProvider.CLINE, 'read-notes', join(directory, 'notes.txt'))
+      expect(calls.read).toHaveBeenCalledExactlyOnceWith(AgentProvider.ZCODE, 'read-notes', join(directory, 'notes.txt'))
       expect(queued[0]?.[0]).toEqual({
         toolCalls: [
           { id: 'read-notes', name: 'unit-read' },
@@ -977,7 +977,7 @@ describe('native file read, edit, and write scenarios', () => {
       const path = join(directory, 'parity.ts')
       const { context, log } = fileTurn(() => writeFileSync(path, `${PARITY_AFTER}\n`))
       await exerciseNativeFileEdit(context, { directory })
-      expect(calls.edit).toHaveBeenCalledExactlyOnceWith(AgentProvider.CLINE, 'parity-edit', { path, before: PARITY_BEFORE, after: PARITY_AFTER })
+      expect(calls.edit).toHaveBeenCalledExactlyOnceWith(AgentProvider.ZCODE, 'parity-edit', { path, before: PARITY_BEFORE, after: PARITY_AFTER })
       expect(log.at(-1)).toContain('to.be.visible')
     })
 
@@ -995,7 +995,7 @@ describe('native file read, edit, and write scenarios', () => {
       const { context } = fileTurn(() => writeFileSync(path(), 'unit was here\n'))
       calls.chat.mockResolvedValue('Wrote note.txt')
       await exerciseNativeFileWrite(context, { directory, content: 'unit was here\n' })
-      expect(calls.write).toHaveBeenCalledExactlyOnceWith(AgentProvider.CLINE, 'write-call', {
+      expect(calls.write).toHaveBeenCalledExactlyOnceWith(AgentProvider.ZCODE, 'write-call', {
         path: path(),
         content: 'unit was here\n',
       })
@@ -1387,15 +1387,15 @@ describe('nativeFileReadResult', () => {
 describe('nativeFileEditSequence', () => {
   it.runIf(existsSync('/bin/sh'))('seeds the exact bytes without expanding shell characters in the filename', () => {
     const fileName = 'literal $(touch command-expanded-marker) \'quote\';.txt'
-    const sequence = nativeFileEditSequence(AgentProvider.CODEBUDDY, { workingDir: directory, fileName })
+    const sequence = nativeFileEditSequence(AgentProvider.QODER, { workingDir: directory, fileName })
     const command: unknown = calls.shell.mock.calls[0]?.[2]
     if (typeof command !== 'string')
       throw new TypeError('The native file seed supplied no shell command.')
     execFileSync('/bin/sh', ['-c', command], { cwd: directory })
     expect(readFileSync(sequence.filePath, 'utf8')).toBe('const parityBefore = 1\n')
     expect(existsSync(join(directory, 'command-expanded-marker'))).toBe(false)
-    expect(calls.read).toHaveBeenCalledWith(AgentProvider.CODEBUDDY, 'read-file', sequence.filePath)
-    expect(calls.edit).toHaveBeenCalledWith(AgentProvider.CODEBUDDY, 'edit-file', {
+    expect(calls.read).toHaveBeenCalledWith(AgentProvider.QODER, 'read-file', sequence.filePath)
+    expect(calls.edit).toHaveBeenCalledWith(AgentProvider.QODER, 'edit-file', {
       path: sequence.filePath,
       before: 'const parityBefore = 1',
       after: 'const parityAfter = 2',
@@ -1425,7 +1425,7 @@ describe('nativeFileWriteSequence', () => {
 describe('native file sequence paths', () => {
   it.runIf(existsSync('/bin/sh'))('preserves the original basename inside a literal private directory', () => {
     const workingDir = createNativeToolDirectory(directory)
-    const sequence = nativeFileEditSequence(AgentProvider.CODEBUDDY, { workingDir, fileName: 'parity.ts' })
+    const sequence = nativeFileEditSequence(AgentProvider.QODER, { workingDir, fileName: 'parity.ts' })
     const command: unknown = calls.shell.mock.calls[0]?.[2]
     if (typeof command !== 'string')
       throw new TypeError('The native file seed supplied no shell command.')
@@ -1434,10 +1434,10 @@ describe('native file sequence paths', () => {
     expect(sequence.filePath).toBe(join(workingDir, 'parity.ts'))
     expect(readFileSync(sequence.filePath, 'utf8')).toBe('const parityBefore = 1\n')
     expect(command).toContain(quotePosixShellArgument(sequence.filePath))
-    expect(calls.read).toHaveBeenCalledWith(AgentProvider.CODEBUDDY, 'read-file', sequence.filePath)
-    expect(calls.edit).toHaveBeenCalledWith(AgentProvider.CODEBUDDY, 'edit-file', { path: sequence.filePath, before: 'const parityBefore = 1', after: 'const parityAfter = 2' })
-    const writeSequence = nativeFileWriteSequence(AgentProvider.CODEBUDDY, { workingDir, fileName: 'written.txt' })
-    expect(calls.write).toHaveBeenCalledWith(AgentProvider.CODEBUDDY, 'write-file', { path: writeSequence.filePath, content: 'written-42\n' })
+    expect(calls.read).toHaveBeenCalledWith(AgentProvider.QODER, 'read-file', sequence.filePath)
+    expect(calls.edit).toHaveBeenCalledWith(AgentProvider.QODER, 'edit-file', { path: sequence.filePath, before: 'const parityBefore = 1', after: 'const parityAfter = 2' })
+    const writeSequence = nativeFileWriteSequence(AgentProvider.QODER, { workingDir, fileName: 'written.txt' })
+    expect(calls.write).toHaveBeenCalledWith(AgentProvider.QODER, 'write-file', { path: writeSequence.filePath, content: 'written-42\n' })
     expect(existsSync(writeSequence.filePath)).toBe(false)
     expect(existsSync(join(directory, 'command-expanded-marker'))).toBe(false)
   })
@@ -1445,7 +1445,7 @@ describe('native file sequence paths', () => {
   it('rejects relative directories and filename traversal before a tool is built', () => {
     for (const build of [nativeFileEditSequence, nativeFileWriteSequence]) {
       for (const workingDir of ['', '.', 'relative/path'])
-        expect(() => build(AgentProvider.CODEBUDDY, { workingDir, fileName: 'file.txt' })).toThrow('absolute private working directory')
+        expect(() => build(AgentProvider.QODER, { workingDir, fileName: 'file.txt' })).toThrow('absolute private working directory')
       for (const fileName of [
         '',
         '.',
@@ -1455,7 +1455,7 @@ describe('native file sequence paths', () => {
         'nested\\file',
         '\0',
       ])
-        expect(() => build(AgentProvider.CODEBUDDY, { workingDir: directory, fileName })).toThrow('one filename component')
+        expect(() => build(AgentProvider.QODER, { workingDir: directory, fileName })).toThrow('one filename component')
     }
     for (const call of [
       calls.shell,
@@ -1471,7 +1471,7 @@ describe('exerciseShellToolExecution', () => {
   const stop = new Error('The unit scenario stops after it queues the commands.')
 
   /** Run the scenario until it sends its prompt, and return the shell commands of the one step that it queued. */
-  async function queuedCommands(options: Parameters<typeof exerciseShellToolExecution>[1], provider = AgentProvider.MIMO_CODE): Promise<{ commands: string[], steps: MockModelStep[][] }> {
+  async function queuedCommands(options: Parameters<typeof exerciseShellToolExecution>[1], provider = AgentProvider.ZCODE): Promise<{ commands: string[], steps: MockModelStep[][] }> {
     const status: MockModelScenarioStatus = {
       complete: false,
       nextStep: 0,
@@ -1530,21 +1530,6 @@ describe('exerciseShellToolExecution', () => {
     expect(steps[0]?.[0]?.toolCalls?.map(call => call.id)).toEqual([
       expect.stringMatching(/^shell-[0-9a-f]{32}-0$/),
       expect.stringMatching(/^shell-[0-9a-f]{32}-1$/),
-    ])
-  })
-
-  it('gives each command a model answer of its own for a provider that runs one call of an answer', async () => {
-    const { commands, steps } = await queuedCommands({}, AgentProvider.JUNIE)
-    expect(commands).toHaveLength(2)
-    expect(steps).toHaveLength(1)
-    expect(steps[0]).toHaveLength(3)
-    expect(steps[0]?.slice(0, 2).map(step => step.toolCalls?.map(call => call.id))).toEqual([
-      [
-        expect.stringMatching(/-0$/),
-      ],
-      [
-        expect.stringMatching(/-1$/),
-      ],
     ])
   })
 
@@ -1698,11 +1683,7 @@ describe('exerciseShellToolExecution', () => {
   })
 
   it.runIf(existsSync('/bin/sh'))('reads both results from the one request after the shared answer', async () => {
-    expect((await runScenario({})).requested).toEqual([1, 1])
-  })
-
-  it.runIf(existsSync('/bin/sh'))('reads each result from the request after its own answer for a provider that runs one call of an answer', async () => {
-    expect((await runScenario({}, { provider: AgentProvider.JUNIE })).requested).toEqual([1, 2])
+    expect((await runScenario({})).requested).toEqual([1])
   })
 
   it.runIf(existsSync('/bin/sh'))('runs both commands and proves the rows of both after the answer', async () => {
@@ -1842,8 +1823,8 @@ describe('expectShellToolRows', () => {
     expect(log.some(entry => entry.includes('tool-output-file-paths'))).toBe(false)
   })
 
-  it('requires the output-row rail for Factory Droid', async () => {
-    const log = await checks(AgentProvider.DROID)
+  it('requires the output-row rail for Pi', async () => {
+    const log = await checks(AgentProvider.PI)
     expect(log).toContain('to.be.visible page >> [data-span-columns]:not([data-span-columns="0"]):visible[hasText=SHELL1a42].first')
   })
 
@@ -1931,7 +1912,7 @@ describe('expectShellToolRows', () => {
   it('expands the row and preserves an exact native record without a missing marker', async () => {
     const record = 'Command: printf MARK%s 77 >&2; exit 7\nStdout: (empty)\nStderr: (empty)\nExit Code: 7\nSignal: (none)'
     const { page, log } = expandablePage(true, record)
-    await expectShellToolRows({ page, provider: AgentProvider.CODEBUDDY }, [
+    await expectShellToolRows({ page, provider: AgentProvider.QODER }, [
       {
         ...commands[1],
         printedPrefix: 'MARK',
@@ -1946,7 +1927,7 @@ describe('expectShellToolRows', () => {
   it('fails when the displayed native record loses any contents', async () => {
     const record = 'Command: printf SHELLERR1a%s 77 >&2; exit 7\nStdout: (empty)\nStderr: (empty)\nExit Code: 7\nSignal: (none)'
     const { page } = expandablePage(false, record.replace('\nSignal: (none)', ''))
-    await expect(expectShellToolRows({ page, provider: AgentProvider.CODEBUDDY }, [
+    await expect(expectShellToolRows({ page, provider: AgentProvider.QODER }, [
       { ...commands[1], output: record, exactOutput: record },
     ]))
       .rejects
@@ -1955,14 +1936,14 @@ describe('expectShellToolRows', () => {
 
   it('checks native notice fragments on one result without refusing another preserved record', async () => {
     const { page } = expandablePage(false, 'actual output')
-    await expectShellToolRows({ page, provider: AgentProvider.CODEBUDDY }, [
+    await expectShellToolRows({ page, provider: AgentProvider.QODER }, [
       {
         ...commands[0],
         absentRowText: ['Stdout:', 'Stderr:'],
       },
     ])
     const wrong = expandablePage(false, 'Stdout: actual output')
-    await expect(expectShellToolRows({ page: wrong.page, provider: AgentProvider.CODEBUDDY }, [
+    await expect(expectShellToolRows({ page: wrong.page, provider: AgentProvider.QODER }, [
       {
         ...commands[0],
         absentRowText: ['Stdout:'],

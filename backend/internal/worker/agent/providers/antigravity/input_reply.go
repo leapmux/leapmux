@@ -86,7 +86,7 @@ func (a *Agent) finishInputReplies(state *cascadeState, nativeIdle bool, complet
 			outcome = leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED
 		}
 		for _, reply := range settlement.receipts {
-			if err := state.sink.RetireNativeInputTurn(reply.receipt, outcome); !agent.OutputRetained(err) {
+			if err := state.sink.RetireNativeInputTurn(reply.receipt, outcome); agent.OutputFailed(err) {
 				slog.Warn("Antigravity could not retire the input reply", "agent_id", a.AgentID(), "error", err)
 			}
 		}

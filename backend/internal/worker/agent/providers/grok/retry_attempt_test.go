@@ -7,6 +7,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,12 +29,12 @@ func TestGrokRetryDiscardsAndFolds(t *testing.T) {
 	a.SetPromptActiveForTest(true)
 	*a.HooksForTest() = a.configure(agent.Options{})
 
-	a.HandleOutput(streamChunk(t, "PARTIAL ", 100))
-	a.HandleOutput(streamChunk(t, "attempt ", 100))
-	a.HandleOutput(streamChunk(t, "one text", 100))
+	a.HandleOutput(chunk(t, "PARTIAL "))
+	a.HandleOutput(chunk(t, "attempt "))
+	a.HandleOutput(chunk(t, "one text"))
 	a.HandleOutput(retryFrame(t, 1, "reqwest error stream: stream ended before a finish reason"))
-	a.HandleOutput(streamChunk(t, "FULL an", 200))
-	a.HandleOutput(streamChunk(t, "swer #3", 200))
+	a.HandleOutput(chunk(t, "FULL an"))
+	a.HandleOutput(chunk(t, "swer #3"))
 	a.FinishPromptRequestForTest(grokTestSession, json.RawMessage(`{"stopReason":"end_turn"}`), nil)
 
 	texts := assembledTexts(t, sink)
@@ -55,10 +56,10 @@ func TestGrokRetryRoundsFoldIntoOneRow(t *testing.T) {
 
 	*a.HooksForTest() = a.configure(agent.Options{})
 	for attempt := 1; attempt <= 3; attempt++ {
-		a.HandleOutput(streamChunk(t, "PARTIAL ", int64(100*attempt)))
+		a.HandleOutput(chunk(t, "PARTIAL "))
 		a.HandleOutput(retryFrame(t, attempt, "API error (status 503 Service Unavailable): stub overloaded"))
 	}
-	a.HandleOutput(streamChunk(t, "FULL answer #3", 400))
+	a.HandleOutput(chunk(t, "FULL answer #3"))
 	a.FinishPromptRequestForTest(grokTestSession, json.RawMessage(`{"stopReason":"end_turn"}`), nil)
 
 	texts := assembledTexts(t, sink)
@@ -80,57 +81,44 @@ func TestGrokRetryIgnoresOtherStates(t *testing.T) {
 	assert.Empty(t, sink.Notifications())
 }
 
-// streamChunk builds one agent_message_chunk whose metadata names the model
-// request that produced it, as Grok's live wire does.
-func streamChunk(t *testing.T, text string, streamStart int64) []byte {
-	t.Helper()
-	return frame(t, map[string]any{
-		"method": "session/update",
-		"params": map[string]any{
-			"sessionId": grokTestSession,
-			"_meta":     map[string]any{"streamStartMs": streamStart},
-			"update":    map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}},
-		},
-	})
+// A thought chunk or a tool call of the retried request resolves the retry
+// row as a message chunk does: each is the retried request's first content.
+func TestGrokRetryResolvesAtTheFirstThoughtOrToolCall(t *testing.T) {
+	t.Parallel()
+	for name, content := range map[string]map[string]any{
+		"thought":   {"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "Thinking."}},
+		"tool call": {"sessionUpdate": "tool_call", "toolCallId": "call-after-retry", "title": "run_terminal_command"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+			a.SetPromptActiveForTest(true)
+			a.HandleOutput(retryFrame(t, 1, "API error (status 503 Service Unavailable): stub overloaded"))
+			require.Empty(t, sink.Notifications(), "the retry waits for the retried request")
+
+			a.HandleOutput(sessionUpdate(t, grokTestSession, content))
+
+			require.Len(t, sink.Notifications(), 1)
+			assert.Equal(t, contracts.NotificationTypeApiRetryResolved, sink.Notifications()[0][contracts.NotificationFieldType])
+		})
+	}
 }
 
-// Grok can flush the partial text of the failed attempt only after it sent its
-// retry_state frame. The first chunk of the retried request names a new stream,
-// and the text that the failed attempt left buffered is dropped there.
-func TestGrokRetryFlushAfterTheFrameIsDropped(t *testing.T) {
+// A chunk of a child session is not the retried request of the main session.
+func TestGrokRetryIgnoresTheContentOfAChildSession(t *testing.T) {
 	t.Parallel()
 	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
 	a.SetPromptActiveForTest(true)
-	*a.HooksForTest() = a.configure(agent.Options{})
+	a.AttachChildSession(acp.ChildSessionTarget{RootSessionID: a.CurrentSessionID(), SessionID: "child-session", RowKey: "call_spawn"})
+	a.HandleOutput(retryFrame(t, 1, "API error (status 503 Service Unavailable): stub overloaded"))
 
-	a.HandleOutput(retryFrame(t, 1, "reqwest error stream: stream ended before a finish reason"))
-	a.HandleOutput(streamChunk(t, "PARTIAL ", 1792238623174))
-	a.HandleOutput(streamChunk(t, "FULL answer", 1792238625328))
-	a.FinishPromptRequestForTest(grokTestSession, json.RawMessage(`{"stopReason":"end_turn"}`), nil)
+	a.HandleOutput(sessionUpdate(t, "child-session", map[string]any{
+		"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Child text."},
+	}))
+	assert.Empty(t, sink.Notifications())
 
-	texts := assembledTexts(t, sink)
-	require.Len(t, texts, 1, "the failed attempt's flushed text is dropped at the new stream")
-	assert.Equal(t, "FULL answer", texts[0])
-	require.NotEmpty(t, sink.Notifications(), "the retried attempt's first content resolves the retry")
-	assert.Equal(t, contracts.NotificationTypeApiRetryResolved, sink.Notifications()[0][contracts.NotificationFieldType])
-}
-
-// A chunk that carries no stream metadata joins no boundary, so the discard of
-// the retry frame itself keeps serving that wire.
-func TestGrokStreamBoundaryNeedsMetadata(t *testing.T) {
-	t.Parallel()
-	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
-	a.SetPromptActiveForTest(true)
-	*a.HooksForTest() = a.configure(agent.Options{})
-
-	a.HandleOutput(streamChunk(t, "one ", 1792238623174))
-	a.HandleOutput(chunk(t, "two"))
-	a.FinishPromptRequestForTest(grokTestSession, json.RawMessage(`{"stopReason":"end_turn"}`), nil)
-
-	// The chunk without metadata claims no new stream, so the turn keeps both.
-	texts := assembledTexts(t, sink)
-	require.Len(t, texts, 1)
-	assert.Equal(t, "one two", texts[0])
+	a.HandleOutput(chunk(t, "Root text."))
+	assert.Len(t, sink.Notifications(), 1)
 }
 
 // chunk builds one agent_message_chunk session update of the main session.

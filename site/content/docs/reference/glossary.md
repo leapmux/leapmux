@@ -131,7 +131,7 @@ A specific capability an app may request, such as `file:read` or `terminal:write
 
 ### Permission mode
 
-A per-agent setting that controls when the agent asks for approval before acting — such as Claude Code Auto Mode, Goose Smart Approve, or a provider's bypass mode. Change it from the composer's mode chip or **[+]** menu, which also offers **Smart permissions** and **Bypass permissions** shortcuts where supported. See [Coding Agents](/docs/using/coding-agents/).
+A per-agent setting that controls when the agent asks for approval before acting — such as Claude Code Auto Mode, Muse Auto-review, or a provider's bypass mode. Change it from the composer's mode chip or **[+]** menu, which also offers **Smart permissions** and **Bypass permissions** shortcuts where supported. See [Coding Agents](/docs/using/coding-agents/).
 
 ### Place
 

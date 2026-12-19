@@ -443,10 +443,6 @@ func (d *skillWorkerDispatcher) targetDir(target, skillName string) string {
 		dir = ".claude"
 	case "codex":
 		dir = ".codex"
-	case "cursor":
-		dir = ".cursor"
-	case "gemini":
-		dir = ".gemini"
 	}
 	return "/home/dev/" + dir + "/skills/" + skillName + "/SKILL.md"
 }

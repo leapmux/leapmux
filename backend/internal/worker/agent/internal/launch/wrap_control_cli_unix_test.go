@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -94,6 +95,16 @@ func decoyProfiles(decoyDir string) shellProfiles {
 	}
 }
 
+func TestBashJobControlNoiseMatchesOnlyTheSetpgidLine(t *testing.T) {
+	t.Parallel()
+	stderr := "bash: child setpgid (39021 to 39021): Operation not permitted\n" +
+		"bash: no job control in this shell\n" +
+		"/bin/bash: child setpgid (7 to 5): No such process\n" +
+		"the program says child setpgid (1 to 1): here\n"
+	assert.Equal(t, "bash: no job control in this shell\nthe program says child setpgid (1 to 1): here\n",
+		bashJobControlNoise.ReplaceAllString(stderr, ""))
+}
+
 // runWithControlCLI runs spec with the control context of cli applied after
 // Wrap, as providerkit.FinalizeAgentEnv applies it to an agent, and returns
 // what the program printed after the delimiter.
@@ -101,6 +112,13 @@ func runWithControlCLI(t *testing.T, spec shellwrap.WrapSpec, cli string, env ..
 	t.Helper()
 	return runWrappedWithControlCLI(t, spec, cli, env...).program
 }
+
+// bashJobControlNoise matches the line that bash prints when a child fails to join
+// its process group. macOS /bin/bash 3.2 turns job control on in an interactive shell
+// even without a terminal, so it calls setpgid around each child, and on a loaded
+// machine that call can fail. Whether the line appears depends on scheduling, not on
+// the launch, so the output of a launch leaves it out, and two launches compare equal.
+var bashJobControlNoise = regexp.MustCompile(`(?m)^[^\n:]+: child setpgid \(\d+ to \d+\): [^\n]*\n`)
 
 // wrappedOutput is what a wrapped launch printed.
 type wrappedOutput struct {
@@ -127,7 +145,7 @@ func runWrappedWithControlCLI(t *testing.T, spec shellwrap.WrapSpec, cli string,
 	require.NoError(t, err, "output: %q\nstderr: %q", output, stderr.String())
 	preamble, program, found := strings.Cut(string(output), delimiter+"\n")
 	require.True(t, found, "the wrapper prints its delimiter: %q\nstderr: %q", output, stderr.String())
-	return wrappedOutput{preamble: preamble, program: program, stderr: stderr.String()}
+	return wrappedOutput{preamble: preamble, program: program, stderr: bashJobControlNoise.ReplaceAllString(stderr.String(), "")}
 }
 
 // pathReportSpec is a launch of the test binary that reports its PATH (see

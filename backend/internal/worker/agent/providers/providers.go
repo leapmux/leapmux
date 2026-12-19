@@ -9,36 +9,20 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/amp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/antigravity"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/cline"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/codebuddy"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/codewhale"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/codex"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/commandcode"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/copilot"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/cursor"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/deepseekharness"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/dirac"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/droid"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/fastagent"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/gemini"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/goose"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/devin"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/grok"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/junie"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/kilo"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/kimi"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/kiro"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/letta"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/mimo"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/hermes"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/muse"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/ohmypi"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/opencode"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/pi"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/qoder"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/qwen"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/reasonix"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/zcode"
 )
 
@@ -49,33 +33,17 @@ func Registrations() []agent.Registration {
 	return []agent.Registration{
 		claude.Registration(),
 		codex.Registration(),
-		cursor.Registration(),
 		copilot.Registration(),
-		kilo.Registration(),
 		opencode.Registration(),
-		goose.Registration(),
 		pi.Registration(),
-		reasonix.Registration(),
 		zcode.Registration(),
-		codewhale.Registration(),
-		kimi.Registration(),
-		mimo.Registration(),
-		qwen.Registration(),
+		devin.Registration(),
+		hermes.Registration(),
 		ohmypi.Registration(),
 		grok.Registration(),
-		kiro.Registration(),
-		amp.Registration(),
-		cline.Registration(),
-		codebuddy.Registration(),
-		junie.Registration(),
-		letta.Registration(),
-		dirac.Registration(),
 		qoder.Registration(),
-		droid.Registration(),
-		fastagent.Registration(),
 		commandcode.Registration(),
 		deepseekharness.Registration(),
-		gemini.Registration(),
 		muse.Registration(),
 		antigravity.Registration(),
 	}

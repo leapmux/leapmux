@@ -7,8 +7,8 @@ const fastModel = 'gpt-5.5'
 export const OH_MY_PI_FAST_MODEL_ID = `${MOCK_PROVIDER_IDS.ohMyPi}/${fastModel}`
 
 /** Prepare a private native OpenAI-family model whose requests support service_tier. */
-export async function prepareFastModeOhMyPi(runDirectory: string, mockModelUrl: string): Promise<PrivateWorkerSetup<undefined>> {
-  const environment = await createMockAgentEnvironment(runDirectory, mockModelUrl)
+export function prepareFastModeOhMyPi(runDirectory: string, mockModelUrl: string): PrivateWorkerSetup<undefined> {
+  const environment = createMockAgentEnvironment(runDirectory, mockModelUrl)
   const origin = new URL(mockModelUrl).origin
   const nativeEnv = createOhMyPiEnvironment({
     homeDir: environment.homeDir,

@@ -8,25 +8,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/todoevents"
 )
 
-func (p FamilyProvider) ExtractTodoEvent(spanType string, content []byte, pairedToolUse func() []byte) (todoevents.Event, bool) {
-	if event, ok := p.Provider.ExtractTodoEvent(spanType, content, pairedToolUse); ok {
-		return event, true
-	}
-	var result struct {
-		SessionUpdate string `json:"sessionUpdate"`
-		Status        string `json:"status"`
-		RawOutput     struct {
-			Metadata struct {
-				Todos json.RawMessage `json:"todos"`
-			} `json:"metadata"`
-		} `json:"rawOutput"`
-	}
-	if json.Unmarshal(content, &result) != nil || (result.SessionUpdate != contracts.ACPUpdateToolCallUpdate && result.SessionUpdate != contracts.ACPUpdateToolCall) || result.Status != "completed" {
-		return todoevents.Event{}, false
-	}
-	return openCodeTodoSnapshot(result.RawOutput.Metadata.Todos)
-}
-
 // ExtractTodoEvent reads successful native tool results, including recovered parts.
 func (opencodeProvider) ExtractTodoEvent(spanType string, content []byte, _ func() []byte) (todoevents.Event, bool) {
 	var frame struct {

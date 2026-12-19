@@ -141,8 +141,10 @@ func TestRefreshProviderOptionCatalog_ProbesPersistsAndUpdatesListAvailableProvi
 func TestRefreshProviderOptionCatalog_StaticAndStubAndErrorPaths(t *testing.T) {
 	t.Parallel()
 
-	const staticProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP
+	const staticProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_PI
 	staticReg, ok := testRegistry.Registration(staticProvider)
+	staticReg.ProbeCatalog = nil
+	staticReg.StaticCatalogOnly = true
 	require.True(t, ok)
 
 	const stubProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX

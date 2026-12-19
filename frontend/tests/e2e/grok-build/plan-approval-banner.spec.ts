@@ -16,7 +16,8 @@ import { GROK_AGENT } from './scenarios'
 const PROVIDER = AgentProvider.GROK_BUILD
 
 grokTest.describe('Grok Build control requests', () => {
-  // Grok's plan approval is a request of its own. Approve takes the shared plan
+  // Grok's plan approval is a request of its own, which plan mode's CreatePlan
+  // raises with the plan that the call carries. Approve takes the shared plan
   // surface, and Grok leaves plan mode itself, which the chip then follows.
   grokTest('approves a plan and leaves plan mode', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
     await openProviderAgent(leapmuxServer, authenticatedEmptyWorkspace.workspaceId, GROK_AGENT, {
@@ -28,7 +29,7 @@ grokTest.describe('Grok Build control requests', () => {
     const start = await modelScript.queue(
       {
         toolCalls: [
-          exitPlanModeToolCall(PROVIDER, 'grok-plan', ''),
+          exitPlanModeToolCall(PROVIDER, 'grok-plan', '# Approved plan\n\n- Ship the change.\n'),
         ],
       },
       { text: 'Plan approved; starting.' },
@@ -36,20 +37,23 @@ grokTest.describe('Grok Build control requests', () => {
     await sendMessage(page, modelScript.prompt('Finish planning and ask for approval.'))
     await modelScript.waitForSteps(start + 1)
     const banner = controlBanner(page)
-    await expect(banner).toContainText('Plan Ready for Review')
+    // The request carries its plan, so the banner shows it. Grok sends the
+    // plan file, whose front matter of plan metadata LeapMux leaves out.
+    await expect(banner).toContainText('Proposed Plan')
+    await expect(banner).toContainText('Ship the change.')
+    await expect(banner).not.toContainText('isProject')
     await answerPlanReview(page, 'approve')
     await expect(banner).toHaveCount(0)
     await modelScript.waitForSteps(start + 2)
     await waitForAgentIdle(page)
     await expect(assistantBubbles(page).filter({ hasText: 'Plan approved; starting.' })).toBeVisible()
-    await expectSettingsChip(page, 'Default')
+    await expectSettingsChip(page, 'Agent')
   })
 
   // Reject answers Grok's plan approval with the outcome `cancelled`. Grok gives the
   // refusal to the model as the tool's result, and the turn goes on, so the model
-  // answers once more in the same turn (tool_calls.rs, PlanApprovalOutcome::Cancelled).
-  // The mock writes no plan file, so Grok's text is its no-plan refusal. Grok stays in
-  // plan mode and sends no mode change.
+  // answers once more in the same turn. Grok stays in plan mode and sends no mode
+  // change.
   grokTest('rejects a plan, returns the refusal to the model, and stays in plan mode', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
     await openProviderAgent(leapmuxServer, authenticatedEmptyWorkspace.workspaceId, GROK_AGENT, {
       optionValues: { [OPTION_ID_PERMISSION_MODE]: 'plan' },
@@ -62,7 +66,7 @@ grokTest.describe('Grok Build control requests', () => {
       const start = await modelScript.queue(
         {
           toolCalls: [
-            exitPlanModeToolCall(PROVIDER, 'grok-rejected-plan', ''),
+            exitPlanModeToolCall(PROVIDER, 'grok-rejected-plan', '# Rejected plan\n\n- Revise the change.\n'),
           ],
         },
         { text: 'Still planning after the rejection.' },
@@ -70,13 +74,14 @@ grokTest.describe('Grok Build control requests', () => {
       await sendMessage(page, modelScript.prompt('Finish planning and ask for approval.'))
       await modelScript.waitForSteps(start + 1)
       const banner = controlBanner(page)
-      await expect(banner).toContainText('Plan Ready for Review')
+      await expect(banner).toContainText('Proposed Plan')
+      await expect(banner).toContainText('Revise the change.')
       const observed = await waitForOneNativeControl(watch)
       await answerPlanReview(page, 'reject')
 
       await expect(banner).toHaveCount(0)
       const continuation = await modelScript.requestAt(start + 1)
-      expect(JSON.stringify(continuation.body)).toContain('The user does not want to exit plan mode. Continue planning and ask the user what they would like to do.')
+      expect(JSON.stringify(continuation.body)).toContain('The user wants to revise the plan. Ask the user what changes they would like to make.')
       await waitForAgentIdle(page)
       await expect(assistantBubbles(page).filter({ hasText: 'Still planning after the rejection.' })).toBeVisible()
       await expect(savedControlAnswer(page)).toHaveText('Reject')

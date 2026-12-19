@@ -551,7 +551,10 @@ func TestQoderTaskUpdatedClosesActiveRows(t *testing.T) {
 	assert.Empty(t, sink.PersistedNotifications())
 }
 
-func TestQoderBackgroundTasksChangedClosesFinalAndDroppedTasks(t *testing.T) {
+// The list closes background shells: bash-1 by the final status that the list states, and bash-2 by its drop. It
+// changes no row of a task child, also for a status that it states, because task_updated and task_notification
+// close a child.
+func TestQoderBackgroundTasksChangedClosesShellsOnly(t *testing.T) {
 	t.Parallel()
 	sink := &agenttest.Sink{}
 	a := newOfflineAgent(t, sink)
@@ -562,12 +565,6 @@ func TestQoderBackgroundTasksChangedClosesFinalAndDroppedTasks(t *testing.T) {
 
 	a.HandleOutput([]byte(`{"type":"system","subtype":"background_tasks_changed","session_id":"session-1","tasks":[{"task_id":"task-1","status":"completed"},{"task_id":"task-2","status":"running"},{"task_id":"bash-1","status":"failed"}]}`))
 
-	row1, ok := sink.BackgroundTask("spawn-1")
-	require.True(t, ok)
-	assert.Equal(t, bgtask.StatusSucceeded, row1.Status)
-	row2, ok := sink.BackgroundTask("spawn-2")
-	require.True(t, ok)
-	assert.Equal(t, bgtask.StatusRunning, row2.Status)
 	bash1, ok := sink.BackgroundTask("bash-1")
 	require.True(t, ok)
 	assert.Equal(t, bgtask.StatusFailed, bash1.Status)
@@ -575,13 +572,160 @@ func TestQoderBackgroundTasksChangedClosesFinalAndDroppedTasks(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, bgtask.StatusEndedWithUnknownOutcome, bash2.Status)
 
-	// Empty active list closes remaining active tracked tasks.
-	a.HandleOutput([]byte(`{"type":"system","subtype":"background_tasks_changed","session_id":"session-1","tasks":[]}`))
-	row2, ok = sink.BackgroundTask("spawn-2")
-	require.True(t, ok)
-	assert.Equal(t, bgtask.StatusEndedWithUnknownOutcome, row2.Status)
+	// An empty list drops both children.
+	a.HandleOutput([]byte(qoderChildDropped))
+	for _, rowKey := range []string{"spawn-1", "spawn-2"} {
+		row, ok := sink.BackgroundTask(rowKey)
+		require.True(t, ok, rowKey)
+		assert.Equal(t, bgtask.StatusRunning, row.Status, rowKey)
+	}
 	assert.Empty(t, sink.Messages())
 	assert.Empty(t, sink.PersistedNotifications())
+}
+
+// Qoder 1.1.111 runs an Agent call that states no run_in_background in the background, and lists the child in
+// background_tasks_changed. When the child ends, Qoder first sends a list without it, and only then reports its
+// status through task_updated, which carries the task ID alone, and task_notification.
+const (
+	qoderChildListed  = `{"type":"system","subtype":"background_tasks_changed","session_id":"session-1","tasks":[{"task_id":"task-1","task_type":"local_agent","description":"Ask for one word"}]}`
+	qoderChildDropped = `{"type":"system","subtype":"background_tasks_changed","session_id":"session-1","tasks":[]}`
+)
+
+// recordQoderCloses records each status that closes the row rowKey, so a test can prove that no other status showed.
+func recordQoderCloses(sink *agenttest.Sink, rowKey string) func() []bgtask.Status {
+	var closes []bgtask.Status
+	sink.OnCloseBackgroundTask = func(key string, status bgtask.Status) {
+		if key == rowKey {
+			closes = append(closes, status)
+		}
+	}
+	return func() []bgtask.Status { return closes }
+}
+
+func TestQoderDroppedChildTakesItsReportedStatus(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		final  string
+		status bgtask.Status
+	}{
+		{name: "task_updated completed", final: `{"type":"system","subtype":"task_updated","session_id":"session-1","task_id":"task-1","patch":{"status":"completed","end_time":1}}`, status: bgtask.StatusSucceeded},
+		{name: "task_updated failed", final: `{"type":"system","subtype":"task_updated","session_id":"session-1","task_id":"task-1","patch":{"status":"failed","end_time":1}}`, status: bgtask.StatusFailed},
+		{name: "task_updated killed", final: `{"type":"system","subtype":"task_updated","session_id":"session-1","task_id":"task-1","patch":{"status":"killed","end_time":1}}`, status: bgtask.StatusStopped},
+		{name: "task_notification with the spawn tool_use_id alone", final: `{"type":"system","subtype":"task_notification","session_id":"session-1","tool_use_id":"spawn-1","status":"completed"}`, status: bgtask.StatusSucceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sink := &agenttest.Sink{}
+			closes := recordQoderCloses(sink, "spawn-1")
+			a := newOfflineAgent(t, sink)
+			a.HandleOutput([]byte(qoderChildStarted))
+			a.HandleOutput([]byte(qoderChildListed))
+			a.HandleOutput([]byte(qoderChildDropped))
+			row, ok := sink.BackgroundTask("spawn-1")
+			require.True(t, ok)
+			assert.Equal(t, bgtask.StatusRunning, row.Status, "the drop states no outcome")
+			a.mu.Lock()
+			assert.Equal(t, map[string]string{"spawn-1": "task-1"}, a.childTaskIDs, "the dropped child still takes stop_task")
+			a.mu.Unlock()
+
+			a.HandleOutput([]byte(tc.final))
+			row, ok = sink.BackgroundTask("spawn-1")
+			require.True(t, ok)
+			assert.Equal(t, tc.status, row.Status)
+
+			// The task_notification that follows, and a later list, keep the reported status.
+			a.HandleOutput([]byte(qoderChildFinished))
+			a.HandleOutput([]byte(qoderChildDropped))
+			row, ok = sink.BackgroundTask("spawn-1")
+			require.True(t, ok)
+			assert.Equal(t, tc.status, row.Status)
+			assert.Equal(t, []bgtask.Status{tc.status}, closes(), "the row never shows an unknown outcome")
+			a.mu.Lock()
+			assert.Empty(t, a.childTaskIDs)
+			a.mu.Unlock()
+			assert.Empty(t, sink.Messages())
+			assert.Empty(t, sink.PersistedNotifications())
+		})
+	}
+}
+
+// A dropped child without a final status stays running, also after a status that is not final and after the status
+// of another task, until the exit of the process closes it.
+func TestQoderDroppedChildStaysRunningUntilTheProcessExits(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	closes := recordQoderCloses(sink, "spawn-1")
+	a := newOfflineAgent(t, sink)
+	a.HandleOutput([]byte(qoderChildStarted))
+	a.HandleOutput([]byte(qoderChildListed))
+	a.HandleOutput([]byte(qoderChildDropped))
+	a.HandleOutput([]byte(`{"type":"system","subtype":"task_updated","session_id":"session-1","task_id":"task-1","patch":{"status":"running"}}`))
+	a.HandleOutput([]byte(`{"type":"system","subtype":"task_updated","session_id":"session-1","task_id":"task-other","patch":{"status":"completed"}}`))
+	row, ok := sink.BackgroundTask("spawn-1")
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusRunning, row.Status)
+	assert.Empty(t, closes())
+
+	a.finishStream()
+	exitStatus := agent.IncompleteTaskStatus(a.ProcessExitCompletion())
+	row, ok = sink.BackgroundTask("spawn-1")
+	require.True(t, ok)
+	assert.Equal(t, exitStatus, row.Status)
+	assert.Equal(t, []bgtask.Status{exitStatus}, closes())
+}
+
+// A background shell that the list drops closes with an unknown outcome, and then takes the final status that Qoder
+// reports after the drop.
+func TestQoderBackgroundShellTakesTheStatusThatFollowsItsDropFromTheList(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newOfflineAgent(t, sink)
+	a.HandleOutput([]byte(`{"type":"system","subtype":"task_started","session_id":"session-1","task_id":"bash-1","tool_use_id":"bash-call-1","task_type":"local_bash","description":"Build project"}`))
+	a.HandleOutput([]byte(`{"type":"system","subtype":"background_tasks_changed","session_id":"session-1","tasks":[{"task_id":"bash-1","task_type":"local_bash","description":"Build project"}]}`))
+	a.HandleOutput([]byte(qoderChildDropped))
+	row, ok := sink.BackgroundTask("bash-1")
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusEndedWithUnknownOutcome, row.Status)
+
+	a.HandleOutput([]byte(`{"type":"system","subtype":"task_updated","session_id":"session-1","task_id":"bash-1","patch":{"status":"failed","end_time":1}}`))
+	row, ok = sink.BackgroundTask("bash-1")
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusFailed, row.Status)
+
+	// A first concrete outcome stays: a later status for the same task changes nothing.
+	a.HandleOutput([]byte(`{"type":"system","subtype":"task_notification","session_id":"session-1","task_id":"bash-1","status":"completed"}`))
+	row, ok = sink.BackgroundTask("bash-1")
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusFailed, row.Status)
+	a.mu.Lock()
+	assert.Empty(t, a.droppedShells)
+	a.mu.Unlock()
+	assert.Empty(t, sink.Messages())
+}
+
+// A dropped shell keeps its unknown outcome when no final status follows, and the exit of the process releases it.
+func TestQoderDroppedShellWithoutAFinalStatusKeepsItsUnknownOutcome(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newOfflineAgent(t, sink)
+	a.HandleOutput([]byte(`{"type":"system","subtype":"task_started","session_id":"session-1","task_id":"bash-1","task_type":"local_bash","description":"Build project"}`))
+	a.HandleOutput([]byte(qoderChildDropped))
+	a.HandleOutput([]byte(`{"type":"system","subtype":"task_updated","session_id":"session-1","task_id":"bash-1","patch":{"status":"running"}}`))
+	row, ok := sink.BackgroundTask("bash-1")
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusEndedWithUnknownOutcome, row.Status)
+	a.mu.Lock()
+	assert.Equal(t, map[string]string{"bash-1": "bash-1"}, a.droppedShells, "a later final status may still state the outcome")
+	a.mu.Unlock()
+
+	a.finishStream()
+	a.mu.Lock()
+	assert.Empty(t, a.droppedShells)
+	a.mu.Unlock()
+	row, ok = sink.BackgroundTask("bash-1")
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusEndedWithUnknownOutcome, row.Status)
 }
 
 func TestQoderToollessTaskNotificationResolvesTrackedTasks(t *testing.T) {
@@ -765,20 +909,19 @@ func TestQoderWorkflowReplayCompletionRetryAndFallback(t *testing.T) {
 	})
 }
 
-func TestQoderBackgroundTasksChangedLeavesForegroundChildrenRunning(t *testing.T) {
+func TestQoderBackgroundTasksChangedLeavesChildrenRunning(t *testing.T) {
 	t.Parallel()
 	sink := &agenttest.Sink{}
 	a := newOfflineAgent(t, sink)
 
 	// Start a foreground local_agent, a foreground in_process_teammate, and a
-	// background local_agent (marked via run_in_background on Agent tool_use).
+	// background local_agent (run_in_background on its Agent tool_use).
 	a.HandleOutput([]byte(qoderChildStarted))
 	a.HandleOutput([]byte(`{"type":"system","subtype":"task_started","session_id":"session-1","task_id":"mate-1","task_type":"in_process_teammate","description":"Reviewer","prompt":"Review the patch."}`))
 	a.HandleOutput([]byte(`{"type":"assistant","session_id":"session-1","message":{"role":"assistant","content":[{"type":"tool_use","id":"spawn-bg","name":"Agent","input":{"description":"Background child","prompt":"Work in background.","run_in_background":true}}]}}`))
 	a.HandleOutput([]byte(`{"type":"system","subtype":"task_started","session_id":"session-1","task_id":"task-bg","tool_use_id":"spawn-bg","task_type":"local_agent","description":"Background child","prompt":"Work in background."}`))
 
-	// An empty background_tasks_changed list omits all three tasks.
-	// Only the background child may close as unknown outcome; foreground children stay running.
+	// An empty background_tasks_changed list omits all three tasks, and each stays running until its final status.
 	a.HandleOutput([]byte(`{"type":"system","subtype":"background_tasks_changed","session_id":"session-1","tasks":[]}`))
 
 	fgAgent, ok := sink.BackgroundTask("spawn-1")
@@ -791,7 +934,7 @@ func TestQoderBackgroundTasksChangedLeavesForegroundChildrenRunning(t *testing.T
 
 	bgAgent, ok := sink.BackgroundTask("spawn-bg")
 	require.True(t, ok)
-	assert.Equal(t, bgtask.StatusEndedWithUnknownOutcome, bgAgent.Status, "background local_agent must close when omitted from background_tasks_changed")
+	assert.Equal(t, bgtask.StatusRunning, bgAgent.Status, "background local_agent must stay running when omitted from background_tasks_changed")
 }
 
 func TestQoderWorkflowReplayNonIncompleteArchiveErrorClosesWorkflow(t *testing.T) {

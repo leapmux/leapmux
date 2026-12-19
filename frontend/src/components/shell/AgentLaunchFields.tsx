@@ -618,8 +618,11 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
               syncPrompt()
           }}
           onMarkdownChange={(markdown) => {
-            if (!props.editorDisabled && markdown !== form.prompt)
-              edit({ prompt: markdown })
+            // Match the editor's synchronous read and send. The delayed
+            // serializer includes a final newline even for a single line.
+            const prompt = markdown.trim()
+            if (!props.editorDisabled && prompt !== form.prompt)
+              edit({ prompt })
           }}
           onSend={handleEditorSend}
           actions={{

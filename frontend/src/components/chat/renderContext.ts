@@ -23,7 +23,6 @@ import type { ToolProgressEntry } from '~/stores/chatToolProgress'
 export interface MarkdownRenderContext {
   artifact?: ArtifactInlineContext | undefined
   sourceViewInParent?: boolean
-  artifactPart?: number | undefined
   artifactBlocks?: boolean | undefined
   /** Opt-in: emit `data-md-line-start`/`data-md-line-end` and `anchors` line map for file previews. */
   sourceLines?: boolean | undefined

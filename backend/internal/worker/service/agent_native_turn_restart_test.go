@@ -87,7 +87,7 @@ func prepareNativeRestartAgent(t *testing.T) (*Service, *nativeRestartProbeAgent
 	mode := map[string]string{agent.OptionIDPermissionMode: "plan"}
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: id, WorkingDir: workingDir,
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEBUDDY,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		Options:       marshalOptions(mode), Resumed: 1,
 	}))
 	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{
@@ -95,9 +95,9 @@ func prepareNativeRestartAgent(t *testing.T) (*Service, *nativeRestartProbeAgent
 	}))
 	old := newNativeRestartProbeAgent(id)
 	_, err := svc.Agents.StartAgentWith(ctx, agent.Options{
-		AgentID: id, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEBUDDY,
+		AgentID: id, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		WorkingDir: workingDir, Options: mode, Session: agent.ResumeSession("native-session-1"),
-	}, newTestRootOutputSink(t, svc.Output, id, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEBUDDY),
+	}, newTestRootOutputSink(t, svc.Output, id, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE),
 		func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return old, nil })
 	require.NoError(t, err)
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(id) })
@@ -213,7 +213,7 @@ func TestNativeTurnRestartChecksOwnershipAfterLifecycleWait(t *testing.T) {
 			case "later active":
 				sink.SetTurnState(agent.TurnState{Active: true}, 3)
 			case "process replacement":
-				newTestRootOutputSink(t, svc.Output, id, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEBUDDY)
+				newTestRootOutputSink(t, svc.Output, id, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 				svc.Output.NoteAgentProcessStarted(id)
 			case "session change":
 				sink.UpdateSessionID("native-session-2")

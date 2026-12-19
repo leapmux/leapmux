@@ -9,7 +9,6 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -32,6 +31,11 @@ type turnState struct {
 	// agentTurn is the prompt id of the turn that GROK started, while it runs
 	// or waits for the end of LeapMux's prompt before it.
 	agentTurn string
+	// agentTurnContent is the prompt id that the content of the agent turn
+	// states, when it differs from agentTurn. Grok Build 2.0 names the turn
+	// that a finished background task starts `remote-turn-<id>` in the queue,
+	// and `task-completed-<call>#<id>` on its content and its turn_completed.
+	agentTurnContent string
 }
 
 // grokPromptIDKey is the `_meta` key of a prompt's id, which Grok takes from
@@ -63,8 +67,6 @@ func (a *Agent) handleQueueChanged(params json.RawMessage) {
 	var queue struct {
 		SessionID       string `json:"sessionId"`
 		RunningPromptID string `json:"runningPromptId"`
-		RunningText     string `json:"runningText"`
-		RunningKind     string `json:"runningKind"`
 	}
 	if err := json.Unmarshal(params, &queue); err != nil {
 		slog.Warn("grok queue notification unmarshal failed", "agent_id", a.AgentID(), "error", err)
@@ -74,9 +76,6 @@ func (a *Agent) handleQueueChanged(params json.RawMessage) {
 		return
 	}
 	if !a.IsCurrentSession(queue.SessionID) {
-		if rowKey := a.childRowForSession(queue.SessionID); rowKey != "" {
-			a.observeGrokChildPrompt(queue.SessionID, rowKey, queue.RunningPromptID)
-		}
 		return
 	}
 	a.stateMu.Lock()
@@ -91,18 +90,16 @@ func (a *Agent) handleQueueChanged(params json.RawMessage) {
 	a.stateMu.Unlock()
 	if own {
 		// A prompt of LeapMux's. Its own response ends the turn.
-		a.acceptGrokSteerSuccessor(queue.SessionID, queue.RunningPromptID, queue.RunningText, false)
 		return
 	}
 	// Begin outside the lock: it publishes the turn state, which broadcasts.
 	if !a.BeginAgentTurn() {
-		a.acceptGrokSteerSuccessor(queue.SessionID, queue.RunningPromptID, queue.RunningText, false)
 		return
 	}
 	a.stateMu.Lock()
 	a.turns.agentTurn = queue.RunningPromptID
+	a.turns.agentTurnContent = ""
 	a.stateMu.Unlock()
-	a.acceptGrokSteerSuccessor(queue.SessionID, queue.RunningPromptID, queue.RunningText, queue.RunningKind == "prompt")
 }
 
 // handleTurnCompleted reads the end of a turn. In the main session it ends a
@@ -122,19 +119,16 @@ func (a *Agent) handleTurnCompleted(notification grokNotification, raw []byte, m
 		if rowKey := a.childRowForSession(notification.SessionID); rowKey != "" {
 			a.clearPermissionChecks(notification.SessionID)
 			a.FinishChildTurn(rowKey)
-			a.finishGrokChildSteers(notification.SessionID, completed.PromptID, grokSteerTurnOutcome(completed.StopReason))
 		}
 		return
-	}
-	outcome := grokSteerTurnOutcome(completed.StopReason)
-	if completed.PromptID != "" {
-		a.finishGrokSteerReply(notification.SessionID, completed.PromptID, outcome)
 	}
 	a.stateMu.Lock()
 	delete(a.turns.own, completed.PromptID)
 	agentTurn := a.turns.agentTurn
-	if agentTurn != "" && (completed.PromptID == "" || completed.PromptID == agentTurn) {
+	if agentTurn != "" && (completed.PromptID == "" || completed.PromptID == agentTurn ||
+		completed.PromptID == a.turns.agentTurnContent) {
 		a.turns.agentTurn = ""
+		a.turns.agentTurnContent = ""
 	} else {
 		agentTurn = ""
 	}
@@ -142,13 +136,12 @@ func (a *Agent) handleTurnCompleted(notification grokNotification, raw []byte, m
 	if agentTurn == "" {
 		return
 	}
-	if completed.PromptID == "" {
-		a.finishGrokSteerReply(notification.SessionID, agentTurn, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED)
-	}
 	// The agent's own frame is the turn-end row. The browser plugin reads its
 	// stop reason into the divider, as it reads the prompt response of a turn
 	// LeapMux started.
 	a.EndAgentTurn(json.RawMessage(raw))
+	// A trusted repository that waited for the turn loads now.
+	a.reopenTrustedSession()
 }
 
 func grokTurnEndCompletion(frame json.RawMessage) agent.MessageCompletion {
@@ -172,37 +165,62 @@ func grokTurnEndCompletion(frame json.RawMessage) agent.MessageCompletion {
 	}
 }
 
-func grokSteerTurnOutcome(reason string) leapmuxv1.AgentInputTurnOutcome {
-	if outcome := acp.StopReasonOutcome(reason); outcome != leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED {
-		return outcome
+// grokActivePrompt reports the prompt that runs in sessionID, the current
+// session, and whether it is a turn of Grok's own.
+func (a *Agent) grokActivePrompt(sessionID string) (promptID string, agentInitiated bool) {
+	if sessionID == "" || !a.IsCurrentSession(sessionID) {
+		return "", false
 	}
-	if reason == "error" {
-		return leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_FAILED
-	}
-	return leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	promptID = a.turns.running
+	return promptID, promptID != "" && promptID == a.turns.agentTurn
 }
 
-// handleResponseCompleted broadcasts the token counts of one model call. The
-// input, the cached input and the output of the LAST call are the context that
-// the conversation fills now, so the browser derives the fill from them.
-func (a *Agent) handleResponseCompleted(update json.RawMessage) {
-	var completed struct {
-		Usage *struct {
-			InputTokens              int64 `json:"input_tokens"`
-			OutputTokens             int64 `json:"output_tokens"`
-			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-		} `json:"usage"`
-	}
-	if json.Unmarshal(update, &completed) != nil || completed.Usage == nil {
+// readNotificationMetadata reads the metadata of one session update of the
+// main session: the context in use (reportContextInUse) and the prompt that
+// produced the update (nameAgentTurn).
+func (a *Agent) readNotificationMetadata(_ string, metadata map[string]json.RawMessage) {
+	a.reportContextInUse(metadata)
+	a.nameAgentTurn(metadata)
+}
+
+// nameAgentTurn records the prompt id that the content of a running agent turn
+// states, when it differs from the id that the queue reported (see
+// turnState.agentTurnContent). The updates of one session arrive in order, and
+// every update of the prompt before the agent turn precedes the queue change
+// that started it, so the first prompt id after that change is the agent
+// turn's own.
+func (a *Agent) nameAgentTurn(metadata map[string]json.RawMessage) {
+	promptID, _ := providerkit.RawString(metadata[grokPromptIDKey])
+	if promptID == "" {
 		return
 	}
-	usage := providerkit.ContextUsageMap(providerkit.ContextTokenCounts{
-		Input:      completed.Usage.InputTokens,
-		CacheWrite: completed.Usage.CacheCreationInputTokens,
-		CacheRead:  completed.Usage.CacheReadInputTokens,
-		Output:     completed.Usage.OutputTokens,
-	})
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	if a.turns.agentTurn != "" && a.turns.agentTurnContent == "" && promptID != a.turns.agentTurn {
+		a.turns.agentTurnContent = promptID
+	}
+}
+
+// grokContextTokensMeta names the field of a session update's notification
+// metadata that states how many tokens the conversation fills after the
+// latest model request. Grok's own TUI reads it as the context in use.
+const grokContextTokensMeta = "totalTokens"
+
+// reportContextInUse broadcasts the context that the conversation fills.
+//
+// Grok Build 2.0 states it after each model request, in the metadata of the
+// available-commands update that follows the request. The per-request counts
+// of its `response_completed` notification are all zero, so that notification
+// states nothing about the context. The total has no breakdown, as an ACP
+// `usage_update` has none, so it lands on the input count.
+func (a *Agent) reportContextInUse(metadata map[string]json.RawMessage) {
+	tokens, present := providerkit.RawInt64(metadata[grokContextTokensMeta])
+	if !present || tokens < 0 {
+		return
+	}
+	usage := providerkit.ContextUsageMap(providerkit.ContextTokenCounts{Input: tokens})
 	a.Sink().BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyContextUsage: usage})
 }
 
@@ -219,7 +237,7 @@ func (a *Agent) reportCompaction(updateType string, update json.RawMessage, raw 
 		contracts.GrokNotificationAutoCompactCancelled:
 		a.FlushBufferedOutput(agent.MessageCompletionComplete)
 		sessionID := a.CurrentSessionID()
-		if _, err := a.Sink().PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw, AgentSessionID: sessionID}); err != nil {
+		if _, err := a.Sink().PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw, AgentSessionID: sessionID}); agent.OutputFailed(err) {
 			slog.Error("grok persist compaction frame", "agent_id", a.AgentID(), "error", err)
 		}
 		providerkit.EndCompaction(a.Sink())
@@ -244,66 +262,17 @@ func (a *Agent) reportRetry(update json.RawMessage, raw []byte) {
 	}
 	a.DiscardBufferedOutput()
 	sessionID := a.CurrentSessionID()
-	if _, err := a.Sink().PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw, AgentSessionID: sessionID}); err != nil {
+	if _, err := a.Sink().PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw, AgentSessionID: sessionID}); agent.OutputFailed(err) {
 		slog.Error("grok persist retry frame", "agent_id", a.AgentID(), "error", err)
 	}
 	a.retryResolution.NoteRetry()
 }
 
-// grokStreamStartMeta names the field of a chunk's notification metadata that
-// states the start time of the model request that produced it. Every request
-// of a turn has its own value, and a retry starts a new request.
-const grokStreamStartMeta = "streamStartMs"
-
-// observeNotificationMetadata splits the buffered text at a model request
-// boundary. Grok can flush the partial text of a failed attempt only after it
-// sent its retry_state frame, so the discard that the frame itself runs can
-// meet an empty buffer while the partial text still arrives: the first chunk
-// of the NEXT request closes that window, and its stream start differs from
-// the last chunk's. What happens to the text the previous request left
-// buffered follows the model's own view of it:
-//
-//   - A retry still pending states that the previous request FAILED and the
-//     retried request sees none of its text, so the buffer is dropped and the
-//     retry row resolves at this genuine output.
-//   - No pending retry states that the previous request COMPLETED and its
-//     text joined the history the new request reads, so the buffer becomes a
-//     row of its own before the new request's text starts one.
-//
-// Only a message chunk names a stream: an available-commands update repeats
-// the field with no request behind it, and it must not split any text.
-func (a *Agent) observeNotificationMetadata(updateType string, metadata map[string]json.RawMessage) {
-	if updateType != contracts.ACPUpdateAgentMessageChunk && updateType != contracts.ACPUpdateAgentThoughtChunk {
-		return
-	}
-	stream, present := providerkit.RawInt64(metadata[grokStreamStartMeta])
-	if !present {
-		// Grok stamps every chunk of the main session with its request's
-		// stream start; a chunk without one joins no boundary.
-		return
-	}
-	a.stateMu.Lock()
-	previous := a.chunkStreamStart
-	a.chunkStreamStart = stream
-	a.stateMu.Unlock()
-	// The first chunk of a turn names the turn's first stream: no earlier
-	// request exists whose buffered text this boundary could close.
-	if previous == 0 || previous == stream {
-		return
-	}
-	if a.retryResolution.Pending() {
-		a.DiscardBufferedOutput()
-		a.retryResolution.Resolve(a.Sink())
-		return
-	}
-	a.FlushBufferedOutput(agent.MessageCompletionComplete)
-}
-
 // observeRetryContent resolves a pending retry row at the first genuine model
-// output that states no stream of its own: a tool call, which cannot be the
-// failed attempt's trailing text. A chunk resolves at its stream boundary
-// instead (see observeNotificationMetadata), because the failed attempt's
-// delayed text flush is also a chunk. It claims no update.
+// output after the retry frame: a message or thought chunk, or a tool call.
+// Grok Build 2.0 sends the text of a failed attempt before its retry frame,
+// whose discard drops it, so every content after the frame is the retried
+// request's. It claims no update.
 func (a *Agent) observeRetryContent(sessionID string, _ agent.ProviderServices, update json.RawMessage) bool {
 	if !a.IsCurrentSession(sessionID) {
 		return false
@@ -314,7 +283,8 @@ func (a *Agent) observeRetryContent(sessionID string, _ agent.ProviderServices, 
 	if json.Unmarshal(update, &header) != nil {
 		return false
 	}
-	if header.SessionUpdate == contracts.ACPUpdateToolCall {
+	switch header.SessionUpdate {
+	case contracts.ACPUpdateAgentMessageChunk, contracts.ACPUpdateAgentThoughtChunk, contracts.ACPUpdateToolCall:
 		a.retryResolution.Resolve(a.Sink())
 	}
 	return false

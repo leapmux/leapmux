@@ -210,9 +210,9 @@ leapmux skill diff --all --scope project
 
 ### `leapmux skill install`
 
-Install bundled LeapMux SKILL.md playbooks (plus companion references and Codex metadata) into standard coding-agent skill directories so agents (Claude Code, Codex, OpenCode, Gemini CLI, Antigravity, Cursor, and others) can invoke them directly.
+Install bundled LeapMux SKILL.md playbooks (plus companion references and Codex metadata) into standard coding-agent skill directories so agents (Claude Code, Codex, OpenCode, Antigravity, Hermes, and others) can invoke them directly.
 
-For a user install, `--target` auto always includes ~/.agents/skills. It detects Claude's configuration directory (an absolute CLAUDE_CONFIG_DIR or ~/.claude) and installs under its skills subdirectory. It also detects existing Codex, Cursor, Gemini and Antigravity skill directories. Antigravity uses ~/.gemini/config/skills. Pass `--target` auto|agents|claude|codex|cursor|gemini|antigravity|dir:&lt;path&gt; or `--scope` project to target another location. A custom dir:&lt;path&gt; applies only to local installation. Pass `--worker` &lt;worker&gt; to enable and sync skills on a remote Worker over E2EE (with optional `--auto-sync` to keep them updated on Worker startup).
+For a user install, `--target` auto always includes ~/.agents/skills. It detects Claude's configuration directory (an absolute CLAUDE_CONFIG_DIR or ~/.claude) and installs under its skills subdirectory. It also detects existing Codex, Antigravity and Hermes skill directories. Antigravity uses ~/.gemini/config/skills. Hermes uses the skills subdirectory of an absolute HERMES_HOME or ~/.hermes. Pass `--target` auto|agents|claude|codex|antigravity|hermes|dir:&lt;path&gt; or `--scope` project to target another location. A custom dir:&lt;path&gt; applies only to local installation. Pass `--worker` &lt;worker&gt; to enable and sync skills on a remote Worker over E2EE (with optional `--auto-sync` to keep them updated on Worker startup).
 
 On standalone SSH, use `--dry-run` to preview. To write on a remote machine, select a persistently registered Worker.
 

@@ -466,8 +466,8 @@ describe('useChatVirtualizer geometry', () => {
 
   it('records the last commit for drift attribution -- first measure vs re-measure', () => {
     createRoot((dispose) => {
-      const a: ChatRowItem = { id: 'a', hasSpanLines: false, kind: 'user_text' }
-      const b: ChatRowItem = { id: 'b', hasSpanLines: false, kind: 'user_text' }
+      const a: ChatRowItem = { id: 'a', hasSpanLines: false, kind: 'user_content' }
+      const b: ChatRowItem = { id: 'b', hasSpanLines: false, kind: 'user_content' }
       const { virt, setList, cache } = setup([], { measured: false })
       expect(cache.lastMeasurement()).toBeUndefined()
 
@@ -476,7 +476,7 @@ describe('useChatVirtualizer geometry', () => {
       expect(cache.commit(a, 40, undefined, 'premeasure')).toBe('moved')
       expect(cache.lastMeasurement()).toMatchObject({
         id: 'a',
-        kind: 'user_text',
+        kind: 'user_content',
         source: 'premeasure',
         previousHeight: undefined,
         newHeight: 40,
@@ -494,7 +494,7 @@ describe('useChatVirtualizer geometry', () => {
       const reMeasure = cache.lastMeasurement()
       expect(reMeasure).toMatchObject({
         id: 'a',
-        kind: 'user_text',
+        kind: 'user_content',
         source: 'visible',
         previousHeight: 40,
         newHeight: 55,

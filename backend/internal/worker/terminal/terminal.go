@@ -17,7 +17,6 @@ import (
 	pty "github.com/aymanbagabas/go-pty"
 	"github.com/coder/quartz"
 
-	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/terminput"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
@@ -515,12 +514,9 @@ type Options struct {
 // drop it (see controlenv.Apply). LEAPMUX_CONTROL_CLI still gives the exact
 // executable.
 func spawnEnv(environ []string, workingDir string, extraEnv []string) []string {
-	// The provider-helper variable points at one agent's helper spec (see
-	// agent.HelperFunc). A terminal that inherited it would run a plain
-	// `leapmux` as that agent's helper, so the spawn never passes it on.
-	// Strip any inherited initial-command bootstrap variables too so a Worker
+	// Strip any inherited initial-command bootstrap variables so a Worker
 	// started inside another terminal cannot pass stale handoff paths down.
-	cleaned := envutil.StripByPrefix(envutil.FilterEnv(environ, contracts.EnvAgentHelper), initialCommandEnvPrefix)
+	cleaned := envutil.StripByPrefix(environ, initialCommandEnvPrefix)
 	cleaned = envutil.StripByPrefix(cleaned, cshInitialCommandEnvPrefix)
 	env := envutil.ScrubAppImageEnvSlice(envutil.PinEnv(cleaned,
 		"TERM=xterm-256color",

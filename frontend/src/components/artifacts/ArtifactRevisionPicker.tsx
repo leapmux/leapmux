@@ -117,28 +117,31 @@ export function ArtifactRevisionPicker(props: {
   const [head, setHead] = createSignal<ArtifactRevisionView>()
   const [loadingBase, setLoadingBase] = createSignal(false)
 
-  const targetKind = (): ArtifactKind => {
+  // A transcript update can replace the promotion object without changing
+  // the catalog. Keep the open menu and its selection through that update.
+  const catalogWorkerId = createMemo(() => props.workerId)
+  const targetKind = createMemo((): ArtifactKind => {
     const target = props.target
     if (target.kind === 'base')
       return target.revision.kind
     if (target.kind === 'select-base')
       return target.artifactKind
     return target.candidate.kind
-  }
+  })
 
-  const excludedArtifactId = (): string => {
+  const excludedArtifactId = createMemo((): string => {
     const target = props.target
     if (target.kind === 'base')
       return target.address.ref?.artifactId ?? ''
     if (target.kind === 'candidate')
       return target.candidate.ref.artifactId
     return ''
-  }
+  })
 
-  const preferredSourcePath = (): string | undefined =>
-    props.target.kind === 'select-base'
-      ? props.target.preferredSourcePath
-      : undefined
+  const requireMessageOrigin = createMemo(() => props.target.kind === 'base')
+  const preferredSourcePath = createMemo(() => props.target.kind === 'select-base'
+    ? props.target.preferredSourcePath
+    : undefined)
 
   const controller = new AbortController()
   let baseRequest: AbortController | undefined
@@ -169,7 +172,7 @@ export function ArtifactRevisionPicker(props: {
       setLoadingChoices(true)
     setError('')
     try {
-      const response = await workerArtifact.listArtifacts(props.workerId, {
+      const response = await workerArtifact.listArtifacts(catalogWorkerId(), {
         kinds: [
           targetKind(),
         ],
@@ -212,7 +215,7 @@ export function ArtifactRevisionPicker(props: {
   }
 
   createEffect(() => {
-    void props.workerId
+    void catalogWorkerId()
     void targetKind()
     setLoadedItems([])
     setSearchedItems([])
@@ -221,7 +224,7 @@ export function ArtifactRevisionPicker(props: {
   })
 
   createEffect(() => {
-    void props.workerId
+    void catalogWorkerId()
     void targetKind()
     const q = debouncedQuery()
     void loadPage('', false, q)
@@ -229,7 +232,6 @@ export function ArtifactRevisionPicker(props: {
 
   const choices = createMemo<PickerChoice[]>(() => {
     const exclude = excludedArtifactId()
-    const requireMessageOrigin = props.target.kind === 'base'
     const preferred = preferredSourcePath()
     const list: PickerChoice[] = []
     for (const summary of items()) {
@@ -238,7 +240,7 @@ export function ArtifactRevisionPicker(props: {
         continue
       if (exclude && parsed.artifactId === exclude)
         continue
-      if (requireMessageOrigin && !parsed.messageId)
+      if (requireMessageOrigin() && !parsed.messageId)
         continue
       list.push(parsed)
     }

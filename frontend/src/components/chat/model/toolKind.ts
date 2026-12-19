@@ -3,7 +3,7 @@
  *
  * A CLOSED set, because four separate tables read the kind -- the icon, the
  * label, the title renderer and the input summary -- and a plain `string` let
- * them disagree. Reasonix reports `move` for a file rename, and three of the
+ * them disagree. An agent reported `move` for a file rename, and three of the
  * four tables had no entry for it: the row drew the generic wrench and repeated
  * its input as raw JSON. Each table is an exhaustive switch, so a new kind
  * is a compile error in every table that must learn it.

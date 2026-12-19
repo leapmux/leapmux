@@ -39,7 +39,7 @@ func (a *Agent) observeCommandCodeReplyStart(turnID string) {
 			previous.MarkUnproved()
 		}
 		a.flushPendingRunError()
-		if err := a.persistCommandCodeGeneration(agent.MessageCompletionInterrupted, true); err != nil {
+		if err := a.persistCommandCodeGeneration(agent.MessageCompletionInterrupted, true); agent.OutputFailed(err) {
 			slog.Warn("retain interrupted Command Code output before a new turn", "agent_id", a.AgentID(), "error", err)
 		}
 		// A scope that the queue refused must never move to the new turn.
@@ -79,7 +79,7 @@ func (a *Agent) persistCommandCodeReplyText(raw []byte, seq uint64) {
 	}
 	a.flushPendingRunError()
 	err := a.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{})
-	if err != nil {
+	if agent.OutputFailed(err) {
 		slog.Warn("persist a Command Code reply", "agent_id", a.AgentID(), "error", err)
 	}
 	reply.RecordItem(content.IdempotencyKey, err)

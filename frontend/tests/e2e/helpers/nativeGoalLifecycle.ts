@@ -20,6 +20,15 @@ import { applyPermissionPreset } from './ui'
  */
 export type NativeGoalPauseTiming = 'at-once' | 'after-the-round'
 
+/**
+ * What the test does with the goal after the resumed rounds, which answer with text only, end in a pause of the
+ * provider's own.
+ *
+ * - `clear`: the test clears the goal through the goal card.
+ * - `keep`: the provider has no way to clear a goal, as Grok Build 2.0 has none. The test keeps the paused goal.
+ */
+export type NativeGoalAfterSelfPause = 'clear' | 'keep'
+
 /** The goal of one pause scenario, as the support rules need it. */
 export interface NativeGoalScenario {
   /** Text that each request of this goal holds: the objective quotes it. */
@@ -36,6 +45,8 @@ export async function exerciseNativeGoalPauseAndResume(
   context: ManagedNativeScenarioContext,
   options: {
     pauseTiming: NativeGoalPauseTiming
+    /** What the test does with the goal that paused itself after the resume. The default is `clear`. */
+    afterSelfPause?: NativeGoalAfterSelfPause
     /** Rules for the model calls of the provider's own goal machinery, such as a planner. They precede the round rules. */
     supportRules?: (scenario: NativeGoalScenario) => MockModelRule[]
     pausedProof: () => Promise<void>
@@ -100,8 +111,10 @@ export async function exerciseNativeGoalPauseAndResume(
       expect(existsSync(progressFile), 'the pause cancelled the running round before its tool call').toBe(false)
     }
     await expectGoalStatus(context.page, 'paused')
-    await clearGoal(context.page)
-    await expectEmptyGoalCard(context.page)
+    if ((options.afterSelfPause ?? 'clear') === 'clear') {
+      await clearGoal(context.page)
+      await expectEmptyGoalCard(context.page)
+    }
   }, async () => {
     await context.modelScript.releaseGateIfHeld(gate)
   })

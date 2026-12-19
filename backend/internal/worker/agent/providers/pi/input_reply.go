@@ -225,7 +225,7 @@ func (a *Agent) retirePiReplyRun(run *piReplyRun) {
 }
 
 func (a *Agent) retirePiReply(receipt agent.NativeInputReceipt, outcome leapmuxv1.AgentInputTurnOutcome) {
-	if err := a.orderedSink().RetireNativeInputTurn(receipt, outcome); !agent.OutputRetained(err) {
+	if err := a.orderedSink().RetireNativeInputTurn(receipt, outcome); agent.OutputFailed(err) {
 		slog.Warn("Store the Pi reply outcome", "agent_id", a.AgentID(), "error", err)
 	}
 }

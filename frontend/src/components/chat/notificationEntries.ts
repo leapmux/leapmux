@@ -58,6 +58,7 @@ const AUTO_REVIEW_TITLES: Record<AutoReviewOutcome, string> = {
   'denied': 'Auto-review denied',
   'timed-out': 'Auto-review timed out',
   'aborted': 'Auto-review stopped',
+  'escalated': 'Auto-review asked for your approval',
   'unknown': 'Auto-review finished',
 }
 // Claude Code reports no microcompaction metadata.

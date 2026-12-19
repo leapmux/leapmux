@@ -9,6 +9,7 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { pluralize } from '~/lib/plural'
 import * as styles from '../ControlRequestBanner.css'
+import { MarkdownText } from '../MarkdownText'
 import { CollapsibleList } from './CollapsibleList'
 import { actionButtonClass, ControlActionRow } from './ControlActionRow'
 import { typedWithOptions } from './controlDecision'
@@ -214,6 +215,8 @@ export const AskUserQuestionContent: Component<{
   optionsDisabled?: boolean
   questions: readonly ControlQuestion[]
   preservesSelectionNotes: boolean
+  /** Text that the request states for all of its questions together. */
+  message?: string | undefined
 }> = (props) => {
   const questions = () => props.questions
   const currentPage = () => props.answerState.currentPage()
@@ -222,6 +225,13 @@ export const AskUserQuestionContent: Component<{
   return (
     <>
       <div class={styles.controlBannerTitle}>Agent Question</div>
+      <Show when={props.message}>
+        {message => (
+          <div data-testid="control-question-message">
+            <MarkdownText text={message()} />
+          </div>
+        )}
+      </Show>
       <Show when={questions().length > 1}>
         <div class={styles.questionPageHeader}>
           Question
@@ -247,7 +257,9 @@ export const AskUserQuestionContent: Component<{
             <div class={styles.questionGroup} data-testid="control-question-group">
               <Show when={q().context}>
                 {context => (
-                  <div class={styles.questionContext} data-testid="control-question-context">{context()}</div>
+                  <div class={styles.questionContext} data-testid="control-question-context">
+                    <MarkdownText text={context()} />
+                  </div>
                 )}
               </Show>
               <div class={styles.questionLabel}>{q().question}</div>

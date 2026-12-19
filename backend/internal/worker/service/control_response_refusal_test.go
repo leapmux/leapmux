@@ -65,32 +65,29 @@ func TestDeliverControlAnswerStatesTheReasonOfARefusal(t *testing.T) {
 	}
 }
 
-// The reason travels from the provider that refuses. Factory Droid refuses an
-// option that its request did not offer, and the response states that option.
+// Hermes refuses a choice absent from its approval. Preserve its reason.
 func TestDeliverControlAnswerStatesTheReasonOfAProviderRefusal(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DROID,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES,
 	}))
 	createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
-		AgentID: "agent-1", RequestID: "droid-perm-1", ClaimToken: "claim",
-		Payload: []byte(`{"type":"permission_request","requestId":"droid-perm-1","rpcId":"rpc-1",` +
-			`"toolUse":{"type":"tool_use","id":"1","name":"Edit","input":{}},"confirmationType":"edit",` +
-			`"options":["proceed_once","cancel"]}`),
+		AgentID: "agent-1", RequestID: "hermes:prompt:p1", ClaimToken: "claim",
+		Payload: []byte(`{"kind":"approval","prompt_id":"p1","command":"pwd","choices":["once","deny"]}`),
 	})
 	row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
 	require.NoError(t, err)
 	sends := 0
 	svc.sendControlResponseFn = func(string, agent.RawInput) error { sends++; return nil }
 
-	state, errText, err := svc.deliverControlAnswer(row, "droid-perm-1", workerAnswer{
+	state, errText, err := svc.deliverControlAnswer(row, "hermes:prompt:p1", workerAnswer{
 		claimToken: "claim",
-		content:    []byte(`{"response":{"request_id":"droid-perm-1","response":{"behavior":"allow","selectedOption":"proceed_always"}}}`),
+		content:    []byte(`{"response":{"request_id":"hermes:prompt:p1","response":{"choice":"always"}}}`),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "Factory Droid did not offer proceed_always", errText)
+	assert.Equal(t, "Hermes did not offer always", errText)
 	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY, state)
 	assert.Zero(t, sends)
 }

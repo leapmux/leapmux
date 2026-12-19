@@ -9,7 +9,7 @@ import { currentNativeAgent } from './nativeScenario'
 import { withNativeWorker } from './nativeWorker'
 import { newProviderWorkingDir } from './providerWorkingDir'
 import { createTestDirectory, isFileNameComponent } from './runDirectory'
-import { loginViaToken, openWorkspace } from './ui'
+import { loginViaToken, openWorkspace, useQueuedSendByDefault } from './ui'
 import { withTestWorkspace } from './workspace'
 
 /** The suite server that a private Worker registers with. */
@@ -109,6 +109,8 @@ export async function withPrivateNativeWorkspace<Server extends PrivateWorkerHub
       const workingDir = newProviderWorkingDir(options.providerAgent, `${options.prefix}-wd-`)
       const agentId = await options.openAgent(server, workspace.workspaceId, workingDir)
       await loginViaToken(page, server.adminToken)
+      // As every other workspace fixture, so that a send during a running turn waits in the queue.
+      await useQueuedSendByDefault(page, server)
       await openWorkspace(page, workspace.workspaceId)
       const agent = await currentNativeAgent({ page, leapmuxServer: server })
       if (agent.id !== agentId)

@@ -211,8 +211,6 @@ export const HELD_CHILD_REPORT = 'Counted to one hundred.'
  *
  * - Codex shows the `task_name` of its spawn call.
  * - Oh My Pi shows its subagent ID, which is the task `name` of its `task` call.
- * - Codewhale shows the session `name` of its `agent` start call, which has no
- *   description field.
  */
 export const HELD_CHILD_NAME = 'count_to_one_hundred'
 
@@ -359,6 +357,11 @@ export async function openHeldChildTab(context: HeldChildContext, test: HeldChil
 export interface HeldChildRowCase extends Pick<HeldChildCase, 'rowTitle' | 'heldAnswer'> {
   /** The texts that the running row must hold. The default is the row title: `rowTitle`, or {@link HELD_CHILD_TITLE}. */
   rowTexts?: readonly string[]
+  /**
+   * The root's turns that run before the child finishes. A background spawn returns at once, so the root answers
+   * before the child ends, and the child's completion notice then runs the root's last turn.
+   */
+  rootTurnsBeforeFinish?: MockModelStep[]
 }
 
 /**
@@ -377,6 +380,7 @@ export async function exerciseHeldChildRow(context: HeldChildContext, options: H
       : { heldAnswer: options.heldAnswer }),
     childTurn: { user: HELD_CHILD_TASK },
     rootTurnsAfterSpawn: [
+      ...options.rootTurnsBeforeFinish ?? [],
       { text: 'The actual native child completed.' },
     ],
   })

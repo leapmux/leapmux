@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import type { ModelScript } from './modelScriptFixture'
 import { expect } from '@playwright/test'
+import { settleFrames } from './frames'
 import { sendScriptedTurn } from './scriptedTurn'
 import { chatScrollContainer, visibleOnly, waitForAgentStarted } from './ui'
 
@@ -86,7 +87,9 @@ export async function scrollToMiddleAwayFromMarks(page: Page): Promise<void> {
     for (let i = 0; i < steps; i++)
       await page.mouse.wheel(0, stepDelta)
 
-    // Wait for the rail to be lit and thumb to settle at the new scroll position.
+    // Chromium acknowledges the wheel before applying its last scroll step.
+    // Wait for the rail to paint that step before measuring the thumb.
+    await settleFrames(page)
     const thumb = visibleOnly(page.locator(THUMB))
     await expect(thumb).toBeVisible()
     const thumbBox = await thumb.boundingBox()

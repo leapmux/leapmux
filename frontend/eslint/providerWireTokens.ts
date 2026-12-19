@@ -62,8 +62,8 @@ function addSource(map: Map<string, string[]>, key: string, source: string): voi
  *   distinctive word without its final separator. Copilot's `model.` family fails
  *   that test. Shared code can spell a key such as `model.row`, so that family stays
  *   open.
- * - A method that holds a `/` opens with its namespace, as `_kiro/` opens
- *   `_kiro/userInput`. The namespace becomes a prefix under the same test, so a
+ * - A method that holds a `/` opens with its namespace, as `_sample/` opens
+ *   `_sample/userInput`. The namespace becomes a prefix under the same test, so a
  *   method of that namespace that no contract holds yet is a token too.
  */
 export function wireTokenIndex(kinds: readonly ProviderFrameKind[]): WireTokenIndex {

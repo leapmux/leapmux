@@ -92,6 +92,15 @@ describe('files.preferredExternalApp binding', () => {
     expect(fake.setPreferredExternalAppId).not.toHaveBeenCalled()
   })
 
+  it('accepts Grok Build and rejects the retired editor ID', async () => {
+    const { fake, binding } = bindPreferredApp()
+
+    await expect(Promise.resolve(binding.set('cursor'))).rejects.toThrow(/cursor/)
+    expect(fake.setPreferredExternalAppId).not.toHaveBeenCalled()
+    await binding.set('grok-build')
+    expect(fake.setPreferredExternalAppId).toHaveBeenCalledWith('grok-build')
+  })
+
   it('stores an id the contract lists', () => {
     const { fake, binding } = bindPreferredApp()
 

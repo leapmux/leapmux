@@ -56,7 +56,7 @@ func (a *Agent) observeChild(raw []byte, event nativeEvent) {
 			slog.Warn("open a Command Code child transcript", "error", err)
 			return
 		}
-		if err := a.sink.PersistChildPrompt(id, input.Prompt); err != nil {
+		if err := a.sink.PersistChildPrompt(id, input.Prompt); agent.OutputFailed(err) {
 			slog.Warn("persist the Command Code child prompt", "error", err)
 		}
 		state = &childState{rowKey: rowKey, childID: id, label: input.Description, background: event.Background}
@@ -79,7 +79,7 @@ func (a *Agent) observeChild(raw []byte, event nativeEvent) {
 		return
 	}
 	if event.Type == contracts.CommandCodeEventSubagentProgress {
-		if err := a.sink.PersistChildMessage(state.childID, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, raw, agent.SpanInfo{}); err != nil {
+		if err := a.sink.PersistChildMessage(state.childID, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, raw, agent.SpanInfo{}); agent.OutputFailed(err) {
 			slog.Warn("persist Command Code child activity", "error", err)
 		}
 		return
@@ -141,7 +141,7 @@ func (a *Agent) finishChildTool(event nativeEvent, opening openTool) {
 			return
 		}
 		write := agent.ChildSubagentReportWrite{RowKey: key, Write: agent.SubagentReportWrite{ReportID: "result:" + input.AgentID, Report: agent.SubagentReport{Text: text, Status: bgtask.StatusWire(status)}}}
-		if _, err := a.sink.PersistChildSubagentReport(write); err != nil {
+		if _, err := a.sink.PersistChildSubagentReport(write); agent.OutputFailed(err) {
 			slog.Warn("persist a Command Code background child report", "error", err)
 		}
 		return
@@ -202,7 +202,7 @@ func (a *Agent) finishChildTool(event nativeEvent, opening openTool) {
 	}
 	if text != "" {
 		write := agent.ChildSubagentReportWrite{RowKey: rowKey, Write: agent.SubagentReportWrite{ReportID: "result:" + event.ToolCallID, Report: agent.SubagentReport{Label: state.label, Text: text, Status: bgtask.StatusWire(status)}}}
-		if _, err := a.sink.PersistChildSubagentReport(write); err != nil {
+		if _, err := a.sink.PersistChildSubagentReport(write); agent.OutputFailed(err) {
 			slog.Warn("persist a Command Code child report", "error", err)
 		}
 	}

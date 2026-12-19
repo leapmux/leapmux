@@ -1,9 +1,9 @@
 import { expect } from '@playwright/test'
 import { deepseekHarnessTest } from '../deepseek-harness-fixtures'
-import { nativeModelInstructionText } from '../helpers/nativeScenario'
 import { nativeToolResult } from '../helpers/nativeToolResult'
 import { exitPlanModeToolCall } from '../helpers/providerToolCalls'
 import { answerPlanReview, assistantBubbles, chooseSettingsOption, controlBanner, expectSettingsChip, sendMessage, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
+import { expectDeepseekHarnessPlanMode } from './planModeInstruction'
 
 for (const approval of [true, false]) {
   deepseekHarnessTest(`routes native plan ${approval ? 'approval' : 'rejection'} and retains the selected native mode`, async ({ native, page, modelScript }) => {
@@ -32,10 +32,7 @@ for (const approval of [true, false]) {
     // The read fails when the plan decision reached no following model request.
     const next = await modelScript.requestAt(start + 1)
     expect(nativeToolResult(next, callId)).toContain(approval ? 'Plan approved' : 'The user chose to keep planning')
-    if (approval)
-      expect(nativeModelInstructionText(next)).not.toContain('You are in plan mode.')
-    else
-      expect(nativeModelInstructionText(next)).toContain('You are in plan mode.')
+    expectDeepseekHarnessPlanMode(next, !approval)
     await expectSettingsChip(page, approval ? 'Act' : 'Plan')
     await expect(assistantBubbles(page).filter({ hasText: 'The native plan review completed.' }).first()).toBeVisible()
     await page.reload()

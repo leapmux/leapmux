@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test'
-import type { BackgroundTaskItem } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import type { AgentProvider, BackgroundTaskItem } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import type { ModelScript } from './modelScriptFixture'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
 import type { NativeSidebarContext } from './nativeSidebarSnapshot'
@@ -9,8 +9,8 @@ import { BackgroundTaskKind, BackgroundTaskStatus } from '../../../src/generated
 import { withCleanup } from './cleanup'
 import { nativeModelToolNames } from './nativeScenario'
 import { readNativeSidebarSnapshot } from './nativeSidebarSnapshot'
-import { WORKFLOW_TOOL_NAMES } from './providerToolCalls'
-import { backgroundTaskRows, expandBackgroundTasksSection, expectRowBecomesFinal } from './subagentRegistry'
+import { catalogWorkflowToolNames } from './providerToolCalls'
+import { backgroundTaskRows, expandBackgroundTasksSection } from './subagentRegistry'
 
 /** Find the group heading before a row, past other rows in that group. */
 export function workflowGroupHeadingElement(row: Element): Element | null {
@@ -76,52 +76,16 @@ export async function expectNoNativeWorkflowGroups(context: NativeSidebarContext
 }
 
 /**
- * Prove real native assignments inside one opaque workflow row, without separate child rows, before and after a reload.
- * `ruleNames` states the rule of each assignment. Each rule must answer exactly one request.
- */
-export async function expectOpaqueNativeWorkflowResult(
-  context: ManagedNativeScenarioContext,
-  options: { ruleNames: readonly string[], heading: string | RegExp },
-): Promise<void> {
-  if (options.ruleNames.length === 0 || new Set(options.ruleNames).size !== options.ruleNames.length)
-    throw new Error('The native workflow proof requires one or more distinct assignment rules.')
-  await expandBackgroundTasksSection(context.page)
-  const workflow = backgroundTaskRows(context.page, { kind: 'workflow' }).first()
-  await expectRowBecomesFinal(context.page, workflow)
-  await expect(workflow).toHaveAttribute('data-status', 'succeeded')
-  const status = await context.modelScript.status()
-  for (const rule of options.ruleNames) {
-    expect(status.ruleMatches[rule]).toBe(1)
-    expect(status.requests.filter(request => request.rule === rule)).toHaveLength(1)
-  }
-  const proveRegistry = async () => {
-    const snapshot = await readNativeSidebarSnapshot(context)
-    expect(snapshot.backgroundTasks.filter(task => task.kind === BackgroundTaskKind.WORKFLOW)).toHaveLength(1)
-    expect(snapshot.backgroundTasks.filter(task => task.kind === BackgroundTaskKind.SUBAGENT)).toEqual([])
-    await expect(backgroundTaskRows(context.page)).toHaveCount(1)
-    await expect(backgroundTaskRows(context.page, { kind: 'subagent' })).toHaveCount(0)
-    if (typeof options.heading === 'string')
-      await expect.poll(() => workflowGroupHeading(workflow)).toBe(options.heading)
-    else
-      await expect.poll(() => workflowGroupHeading(workflow)).toMatch(options.heading)
-  }
-  await proveRegistry()
-  await context.page.reload()
-  await expandBackgroundTasksSection(context.page)
-  await expect(workflow).toHaveAttribute('data-status', 'succeeded')
-  await proveRegistry()
-}
-
-/**
- * Require that the first ordered request of the scenario offers no workflow tool of any provider
- * (`WORKFLOW_TOOL_NAMES` of `./providerToolCalls.ts`).
+ * Require that the first ordered request of the scenario offers no workflow tool of any provider, as the catalog of
+ * `provider` reads them (`catalogWorkflowToolNames` of `./providerToolCalls.ts`).
  * In a scenario that starts by spawning a child, that request is the spawn request of the parent.
  */
-export async function expectNoWorkflowToolOffered(modelScript: Pick<ModelScript, 'status'>): Promise<void> {
+export async function expectNoWorkflowToolOffered(modelScript: Pick<ModelScript, 'status'>, provider: AgentProvider): Promise<void> {
   const parentRequest = (await modelScript.status()).requests.find(record => record.stepIndex !== undefined)
   if (!parentRequest)
     throw new Error('The native child sequence contains no parent model request.')
-  const offered = nativeModelToolNames(parentRequest).filter(name => WORKFLOW_TOOL_NAMES.includes(name))
+  const workflowTools = catalogWorkflowToolNames(provider)
+  const offered = nativeModelToolNames(parentRequest).filter(name => workflowTools.includes(name))
   expect(offered, 'the parent request offers no workflow tool').toEqual([])
 }
 
@@ -216,7 +180,7 @@ export interface UngroupedChildSlot {
  * - After both finish: {@link expectUngroupedChildRows} for the two child agents, before and after a reload.
  *
  * `catalogProof` also requires that the parent's spawn request offers no workflow tool. Leave it out for a provider
- * whose request holds no readable tool catalog, such as the protobuf request of Cursor.
+ * whose request holds no readable tool catalog.
  */
 export async function exerciseUngroupedNativeChildren(
   context: ManagedNativeScenarioContext,
@@ -234,7 +198,7 @@ export async function exerciseUngroupedNativeChildren(
     await expectNoNativeWorkflowGroups(context, first.parentId)
   }, second.finish)
   if (options.catalogProof)
-    await expectNoWorkflowToolOffered(context.modelScript)
+    await expectNoWorkflowToolOffered(context.modelScript, context.provider)
   await expectUngroupedChildRows(context, {
     childAgentIds: [first.childId, second.childId],
     parentId: first.parentId,

@@ -68,6 +68,29 @@ describe('GridSizePopover manual entry', () => {
     expect(onSelect).toHaveBeenCalledWith(8, 5)
   })
 
+  it('keeps manual input and focus when the opening toggle arrives after the first keystroke', async () => {
+    const { setOpen } = setup()
+    const menu = screen.getByTestId('grid-size-popover')
+    setOpen(false)
+    // Deliver the opening toggle as a later task, as a browser does.
+    const deferToggle = (event: Event) => event.stopImmediatePropagation()
+    menu.addEventListener('toggle', deferToggle, { capture: true, once: true })
+    setOpen(true)
+    const rows = screen.getByTestId('grid-size-rows-input') as HTMLInputElement
+    rows.focus()
+    fireEvent.input(rows, {
+      target: { value: '8' },
+    })
+    menu.dispatchEvent(new Event('toggle'))
+    await Promise.resolve()
+
+    expect(rows.value).toBe('8')
+    expect(rows).toHaveFocus()
+    setOpen(false)
+    setOpen(true)
+    expect(rows.value).toBe('')
+  })
+
   it('stays open while the user fills in the manual pair', () => {
     // The popover is a panel, not a menu, so a click inside it does not dismiss
     // it -- which is what makes the two fields usable at all. The guarantee used

@@ -470,8 +470,11 @@ export function createDraftTabStore() {
         ? { kind: 'crdt', tab }
         : { kind: 'draft', draft }
     }
-    return active
-      ? { kind: 'crdt', tab: active }
+    if (active)
+      return { kind: 'crdt', tab: active }
+    // The last tab left the tile, and it was the selected one. Show a draft that stays there, not a new empty one.
+    return tabs.length === 0
+      ? stripForTile(tileId, tabs).at(-1)
       : undefined
   }
   function openDraft(seed: DraftSeed, tabs: readonly Tab[] = [], activeId?: string, select = true): DraftTab {

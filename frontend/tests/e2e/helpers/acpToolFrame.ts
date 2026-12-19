@@ -1,8 +1,7 @@
 /**
  * Reads of an Agent Client Protocol (ACP) tool frame that every ACP provider's
  * proofs share. The Worker's `providers/acp` base serves the whole family, so
- * these reads are not one provider's wire format. A provider's own fields, such
- * as Goose's `_meta.goose` or Junie's receipt, stay in that provider's directory.
+ * these reads are not one provider's wire format. Each provider reads its own fields.
  */
 import type { ACPToolSupplement } from '../../../src/components/chat/providers/acp/toolSupplement'
 import { acpToolSupplement } from '../../../src/components/chat/providers/acp/toolSupplement'

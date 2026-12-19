@@ -69,10 +69,10 @@ func approvalModeFor(id string) (approvalModeSpec, bool) {
 }
 
 // grokSessionModes lists Grok's session modes, in the order Grok's own mode
-// cycle takes them.
+// cycle takes them, under the names that Grok Build 2.0 reports for them.
 func grokSessionModes() []*leapmuxv1.AvailableOption {
 	return []*leapmuxv1.AvailableOption{
-		{Id: contracts.GrokModeDefault, Name: "Default", Description: "Plan and act, asking as the approval mode states"},
+		{Id: contracts.GrokModeDefault, Name: "Agent", Description: "Plan and act, asking as the approval mode states"},
 		{Id: contracts.GrokModePlan, Name: "Plan", Description: "Explore and write a plan; file edits are refused except the plan file"},
 		{Id: contracts.GrokModeAsk, Name: "Ask", Description: "Answer questions without changing files"},
 	}

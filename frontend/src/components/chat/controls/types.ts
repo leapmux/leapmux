@@ -61,6 +61,14 @@ export interface ControlAnswerState {
   setSwitches: Setter<Record<string, boolean>>
   choices: Accessor<Record<string, string>>
   setChoices: Setter<Record<string, string>>
+  /**
+   * The secrets that the reader typed, such as a password, by the id of the field
+   * that holds each. They live in memory alone: {@link ControlAnswerSeed} has no
+   * such field, so `controlResponseHandling` stores no secret, and a reload
+   * forgets it.
+   */
+  secrets: Accessor<Record<string, string>>
+  setSecrets: Setter<Record<string, string>>
   /** Whether the active request's persisted answer is ready to use. */
   ready: Accessor<boolean>
   setReady: Setter<boolean>
@@ -91,6 +99,7 @@ export function createControlAnswerState(seed: ControlAnswerSeed = {}): ControlA
   const [currentPage, setCurrentPage] = createSignal(seed.currentPage ?? 0)
   const [switches, setSwitches] = createSignal(seed.switches ?? {})
   const [choices, setChoices] = createSignal(seed.choices ?? {})
+  const [secrets, setSecrets] = createSignal<Record<string, string>>({})
   const [ready, setReady] = createSignal(true)
   const [responsePending, setResponsePending] = createSignal(false)
   const [responseError, setResponseError] = createSignal('')
@@ -105,6 +114,8 @@ export function createControlAnswerState(seed: ControlAnswerSeed = {}): ControlA
     setSwitches,
     choices,
     setChoices,
+    secrets,
+    setSecrets,
     ready,
     setReady,
     responsePending,
@@ -150,6 +161,22 @@ export function createControlChoice(state: () => ControlAnswerState, id: string,
   return {
     choice: () => answer.choices()[id] ?? fallback,
     setChoice: (value: string) => answer.setChoices(prev => ({ ...prev, [id]: value })),
+  }
+}
+
+/**
+ * The secret sibling of {@link createControlChoice}: binds ONE secret field of a
+ * control to the answer record, by the field's own id. The record keeps it in
+ * memory alone, so a remount keeps what the reader typed, and storage never holds
+ * it.
+ */
+export function createControlSecret(state: () => ControlAnswerState, id: string) {
+  const answer = state()
+  return {
+    secret: () => answer.secrets()[id] ?? '',
+    setSecret: (value: string) => {
+      answer.setSecrets(prev => ({ ...prev, [id]: value }))
+    },
   }
 }
 

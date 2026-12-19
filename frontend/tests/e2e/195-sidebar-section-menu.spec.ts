@@ -1,17 +1,17 @@
-import type { APIResponse, Locator, Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import type { ListSectionsResponse } from '../../src/generated/proto/leapmux/v1/section_pb'
 import { randomUUID } from 'node:crypto'
 import { renameSync } from 'node:fs'
 import { expect } from '@playwright/test'
 import { deferred } from '~/test-support/async'
 import { frontendRoot } from '~/test-support/sourceTree'
-import { WS_USER_EVENTS_ROUTE } from '../../src/generated/contracts/wire'
 import { test } from './fixtures'
 import { callHub, deleteWorkspaceViaAPI, listWorkspacesViaAPI, openAgentViaAPI } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { activeWorkspaceId, activeWorkspaceRow, archiveWorkspaceViaUI, branchGroupRow, clickRowMenuItem, clickWorkspaceMenuItem, expandWorkspaceRow, fillWorkspaceTitle, openRowMenu, sidebarSectionHeader, submitNewWorkspaceDialog, visibleLauncher, waitForWorker, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { createUserEventsHold } from './helpers/userEventsHold'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 import { createGitRepo } from './helpers/worktree'
 
@@ -144,17 +144,7 @@ test.describe('sidebar section menu', () => {
         ? await mintCLITokenForAdmin(leapmuxServer)
         : undefined
       const releaseReceipt = deferred<void>()
-      let holdProjection = false
-      const held: Array<() => void> = []
-      await page.routeWebSocket(url => url.pathname === WS_USER_EVENTS_ROUTE, (client) => {
-        const hub = client.connectToServer()
-        hub.onMessage((message) => {
-          if (holdProjection)
-            held.push(() => client.send(message))
-          else
-            client.send(message)
-        })
-      })
+      const userEvents = await createUserEventsHold(page)
       if (delay === 'receipt') {
         await page.route('**/leapmux.v1.WorkspaceService/CreateWorkspace', async (route) => {
           const response = await route.fetch()
@@ -179,7 +169,8 @@ test.describe('sidebar section menu', () => {
         const dialog = page.getByRole('dialog', { name: 'New workspace' })
         await dialog.getByLabel('Pin this checkout').check()
         await fillWorkspaceTitle(page, title)
-        holdProjection = delay === 'projection'
+        if (delay === 'projection')
+          userEvents.hold()
         await dialog.getByRole('button', { name: 'Create', exact: true }).click()
         const id = await retryUntilPass(async () => {
           const rows = await matching()
@@ -199,9 +190,7 @@ test.describe('sidebar section menu', () => {
         }
         await expect(workspaceRow(page, other.workspaceId)).toHaveAttribute('data-active', 'true')
         releaseReceipt.resolve()
-        holdProjection = false
-        for (const deliver of held.splice(0))
-          deliver()
+        userEvents.release()
         await expect(dialog).toBeHidden()
 
         const contents = () => callHub<{
@@ -224,9 +213,7 @@ test.describe('sidebar section menu', () => {
       }
       finally {
         releaseReceipt.resolve()
-        holdProjection = false
-        for (const deliver of held)
-          deliver()
+        userEvents.release()
         for (const row of await matching())
           await deleteWorkspaceViaAPI(hubUrl, cookie, row.id)
       }
@@ -386,39 +373,19 @@ test('retries and reveals a workspace created from a collapsed filtered section'
   const title = `Published section ${randomUUID()}`
   const query = 'different-workspace'
   let sectionId: string | undefined
-  let staleList: APIResponse | undefined
-  let serveStaleList = false
-  let holdProjection = false
+  let staleList: Record<string, unknown> | undefined
   const { promise: sectionsReleased, resolve: releaseSections } = deferred<void>()
   let holdSections = false
-  const pendingProjection: Array<() => void> = []
-  const releaseProjection = () => {
-    holdProjection = false
-    for (const deliver of pendingProjection.splice(0))
-      deliver()
-  }
   const requests: Uint8Array[] = []
   const moves: string[] = []
   const listRoute = '**/leapmux.v1.WorkspaceService/ListWorkspaces'
   const sectionRoute = '**/leapmux.v1.SectionService/ListSections'
-  await page.routeWebSocket(url => url.pathname === WS_USER_EVENTS_ROUTE, (client) => {
-    const hub = client.connectToServer()
-    hub.onMessage((message) => {
-      if (holdProjection)
-        pendingProjection.push(() => client.send(message))
-      else
-        client.send(message)
-    })
-  })
+  const userEvents = await createUserEventsHold(page)
   await page.route(listRoute, async (route) => {
-    if (serveStaleList && staleList) {
-      serveStaleList = false
-      await route.fulfill({ response: staleList })
-    }
-    else if (!requests.length) {
-      const response = await route.fetch()
-      staleList = response
-      await route.fulfill({ response })
+    if (staleList) {
+      const json = staleList
+      staleList = undefined
+      await route.fulfill({ json })
     }
     else {
       await route.continue()
@@ -463,7 +430,8 @@ test('retries and reveals a workspace created from a collapsed filtered section'
     await expect(custom).toHaveAttribute('data-closed', '')
     await clickRowMenuItem(null, trigger, popover.getByRole('menuitem', { name: /^New Workspace…/ }))
     await fillWorkspaceTitle(page, title)
-    holdProjection = true
+    const listBeforeCreation = await callHub<Record<string, unknown>>(hubUrl, 'WorkspaceService/ListWorkspaces', {}, { cookie, operation: 'read the workspace list before the creation' })
+    userEvents.hold()
     const dialog = page.getByRole('dialog', { name: 'New workspace' })
     await dialog.locator('form').evaluate((form: HTMLFormElement) => {
       form.requestSubmit()
@@ -472,8 +440,7 @@ test('retries and reveals a workspace created from a collapsed filtered section'
     const retry = dialog.getByRole('button', { name: 'Retry same creation' })
     await expect(retry).toBeVisible()
     expect(requests).toHaveLength(1)
-    expect(staleList).toBeDefined()
-    serveStaleList = true
+    staleList = listBeforeCreation
     await Promise.all([
       page.waitForResponse(response => response.url().endsWith('/leapmux.v1.WorkspaceService/ListWorkspaces')),
       page.waitForResponse(response => response.url().endsWith('/leapmux.v1.SectionService/ListSections')),
@@ -498,7 +465,7 @@ test('retries and reveals a workspace created from a collapsed filtered section'
     // Releasing UserEvents delivers the authoritative LayoutDelta + WorkspacesDelta
     // + SectionsDelta atomically, so the workspace reveals immediately without waiting
     // on the held ListSections RPC.
-    releaseProjection()
+    userEvents.release()
     await expect(visibleLauncher(page)).toBeVisible()
     const notice = page.getByRole('status').filter({ hasText: 'The section filter hides the new workspace.' })
     await expect(notice).toBeVisible()
@@ -522,7 +489,7 @@ test('retries and reveals a workspace created from a collapsed filtered section'
     await expect(activeWorkspaceRow(page)).toContainText(title)
     await expect(page.getByTestId('tab')).toHaveCount(0)
   }, async () => {
-    releaseProjection()
+    userEvents.release()
     releaseSections()
     for (const row of (await listWorkspacesViaAPI(hubUrl, cookie)).filter(row => row.title === title))
       await deleteWorkspaceViaAPI(hubUrl, cookie, row.id)

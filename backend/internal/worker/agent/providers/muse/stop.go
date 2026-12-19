@@ -41,8 +41,28 @@ func (a *Agent) Interrupt(stop agent.StopContext) error {
 		}
 		return nil
 	}
-	_, err := a.command(methodTurnInterrupt, map[string]any{"sessionId": id, "turnId": turn}, a.APITimeout(), nil)
+	_, err := a.command(methodTurnInterrupt, map[string]any{"sessionId": id, "turnId": turn}, a.APITimeout(), func(raw json.RawMessage, err error) {
+		if err == nil {
+			a.admitInterrupt(state, turn, raw)
+		}
+	})
 	return err
+}
+
+// admitInterrupt records the turn whose interrupt Muse admitted. The observer runs before the
+// later native events, so the text item that the interrupt cuts finds the record.
+func (a *Agent) admitInterrupt(state *sessionState, turn string, raw json.RawMessage) {
+	var reply struct {
+		TurnID string `json:"turnId"`
+	}
+	if json.Unmarshal(raw, &reply) != nil || reply.TurnID != turn {
+		return
+	}
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	if state.turnID == turn {
+		state.interruptedTurnID = turn
+	}
 }
 
 func (a *Agent) SendRawInput(input agent.RawInput) error {
@@ -87,7 +107,13 @@ func (a *Agent) SendRawInput(input agent.RawInput) error {
 			nativeID = identity.UserInputID
 		}
 		a.stateMu.Lock()
-		state := a.sessions[identity.SessionID]
+		sessionID := identity.SessionID
+		state := a.sessions[sessionID]
+		if state != nil {
+			// The answer to the approval of a child decides it on the plane of the parent,
+			// while the child holds its control.
+			sessionID, state = a.approvalOwnerLocked(sessionID, state, approvalFrame{ApprovalID: identity.ApprovalID, SessionID: sessionID})
+		}
 		a.stateMu.Unlock()
 		if err := a.awaitControlPublication(state, nativeID, key); err != nil {
 			return err
@@ -99,7 +125,7 @@ func (a *Agent) SendRawInput(input agent.RawInput) error {
 		if state != nil {
 			control = state.controls[nativeID]
 		}
-		current := a.currentSessionState(identity.SessionID, state) && control.key == key && control.published && !control.responding
+		current := a.currentSessionState(sessionID, state) && control.key == key && control.published && !control.responding
 		if current {
 			control.responding = true
 			state.controls[nativeID] = control
@@ -112,7 +138,7 @@ func (a *Agent) SendRawInput(input agent.RawInput) error {
 		if err != nil {
 			err = providerkit.ClassifyJSONRPCDeliveryError("Muse control answer", err)
 		}
-		a.finishControlDecision(state, identity.SessionID, nativeID, control, err, false)
+		a.finishControlDecision(state, sessionID, nativeID, control, err, false)
 		return err
 	default:
 		return fmt.Errorf("the Muse raw input method %q is unsupported", message.Method)

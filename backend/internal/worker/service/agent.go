@@ -93,6 +93,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceReconcileAgentMessagesProcedure, svc.reconcileAgentMessages)
 	registerAgentInputQueueHandlers(d, svc)
 	registerAgentSearchHandlers(d, svc)
+	registerAgentSecretHandlers(d, svc)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, dispatchTracked,
 		svc.handleOpenAgent)
 
@@ -1490,6 +1491,24 @@ func (svc *Service) resolveChildRegistryRow(agentID string, sender channel.Respo
 	return row, nil
 }
 
+// replayCurrent sends a snapshot of state that live events also replace whole, and sends it again
+// while the state differs from what it sent last.
+//
+// The live events of the same state reach the subscriber from another goroutine. One can therefore
+// overtake a snapshot between its read and its send, and the older snapshot would then stay on the
+// client. The last read follows the last send, so the subscriber always ends with the current state.
+func replayCurrent[T proto.Message](sink *replaySink, load func() (T, error), send func(T)) error {
+	snapshot, err := load()
+	for err == nil && sink.alive() {
+		send(snapshot)
+		sent := snapshot
+		if snapshot, err = load(); err == nil && proto.Equal(sent, snapshot) {
+			return nil
+		}
+	}
+	return err
+}
+
 // replayAgentCatchUp sends messages, task snapshots, session information,
 // option groups and the input queue to a new subscriber. The tail reads at
 // CatchUpStart and CatchUpComplete let the client discard missing messages
@@ -1569,25 +1588,33 @@ func (svc *Service) replayAgentCatchUp(
 	if !sink.alive() {
 		return
 	}
-	if todoItems, todoErr := svc.Output.LoadTodos(bgCtx(), agentID); todoErr != nil {
-		slog.Warn("failed to load agent_todos for replay", "agent_id", agentID, "error", todoErr)
-	} else {
-		broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{
-			AgentId: agentID,
-			Event:   &leapmuxv1.AgentEvent_TodosChanged{TodosChanged: todoevents.SnapshotToProto(todoItems)},
-		})
+	// The sidebar of a subagent tab shows the to-dos and the background tasks of its root, so the
+	// replay carries both under the ID of the root. classRootState then carries their changes.
+	todoOwners := []string{agentID}
+	if rootID != agentID {
+		todoOwners = append(todoOwners, rootID)
 	}
-
-	if !sink.alive() {
-		return
+	for _, ownerID := range todoOwners {
+		if err := replayCurrent(sink, func() (*leapmuxv1.AgentTodoSnapshot, error) {
+			items, err := svc.Output.LoadTodos(bgCtx(), ownerID)
+			return todoevents.SnapshotToProto(items), err
+		}, func(snapshot *leapmuxv1.AgentTodoSnapshot) {
+			broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{
+				AgentId: ownerID, Event: &leapmuxv1.AgentEvent_TodosChanged{TodosChanged: snapshot},
+			})
+		}); err != nil {
+			slog.Warn("failed to load agent_todos for replay", "agent_id", agentID, "owner_agent_id", ownerID, "error", err)
+		}
 	}
-	if bgItems, bgErr := svc.Output.LoadBackgroundTasks(bgCtx(), rootID); bgErr != nil {
-		slog.Warn("failed to load agent_background_tasks for replay", "agent_id", agentID, "error", bgErr)
-	} else {
+	if err := replayCurrent(sink, func() (*leapmuxv1.AgentBackgroundTaskSnapshot, error) {
+		items, err := svc.Output.LoadBackgroundTasks(bgCtx(), rootID)
+		return bgtask.SnapshotToProto(items), err
+	}, func(snapshot *leapmuxv1.AgentBackgroundTaskSnapshot) {
 		broadcastReplayAgentEvent(sink, agentID, &leapmuxv1.AgentEvent{
-			AgentId: rootID,
-			Event:   &leapmuxv1.AgentEvent_BackgroundTasksChanged{BackgroundTasksChanged: bgtask.SnapshotToProto(bgItems)},
+			AgentId: rootID, Event: &leapmuxv1.AgentEvent_BackgroundTasksChanged{BackgroundTasksChanged: snapshot},
 		})
+	}); err != nil {
+		slog.Warn("failed to load agent_background_tasks for replay", "agent_id", agentID, "error", err)
 	}
 
 	if !sink.alive() {
@@ -1795,13 +1822,14 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 		OptionGroups:      svc.optionGroupsForAgent(a),
 		PermissionPresets: svc.Agents.Registry().PermissionPresets(a.AgentProvider),
 
-		StartupError:        derived.startupError,
-		StartupMessage:      derived.startupMessage,
-		StartupPrompt:       derived.startupPrompt,
-		QueuedInputDispatch: svc.queuedInputDispatch(a, isRunning),
-		SpawnedByAgentId:    a.SpawnedByAgentID,
-		ForkedFromAgentId:   a.ForkedFromAgentID,
-		SupportsFork:        svc.agentSupportsFork(a),
+		StartupError:          derived.startupError,
+		StartupMessage:        derived.startupMessage,
+		StartupPrompt:         derived.startupPrompt,
+		QueuedInputDispatch:   svc.queuedInputDispatch(a, isRunning),
+		SpawnedByAgentId:      a.SpawnedByAgentID,
+		ForkedFromAgentId:     a.ForkedFromAgentID,
+		SupportsFork:          svc.agentSupportsFork(a),
+		SupportsStoredSecrets: svc.agentStoresSecrets(a),
 	}
 
 	if a.PendingPermissionPreset.Valid {
@@ -2423,11 +2451,8 @@ func buildAgentFailedStatus(dbAgent *db.Agent, errMsg string, gitStatus *leapmux
 	return sc
 }
 
-// buildAgentActiveStatus builds an ACTIVE AgentStatusChange including the
-// provider-reported model / option-group catalogs. The catalogs are
-// deliberately only attached on ACTIVE so a STARTING or FAILED broadcast
-// does not overwrite the frontend's last-known catalog with an empty
-// slice.
+// buildAgentActiveStatus captures the live catalog for the ACTIVE broadcast.
+// A starting or failed agent must not replace the client's catalog with an empty one.
 func (svc *Service) buildAgentActiveStatus(dbAgent *db.Agent, gitStatus *leapmuxv1.GitRepoStatus) *leapmuxv1.AgentStatusChange {
 	sc := baseAgentStatusChange(dbAgent, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, gitStatus)
 	sc.OptionGroups = svc.optionGroupsForAgent(dbAgent)
@@ -2452,15 +2477,26 @@ func agentStartupLabel(verb string, provider leapmuxv1.AgentProvider) string {
 	return verb + " " + agentlabels.DisplayName(provider) + "…"
 }
 
-func (svc *Service) agentOptionGroupsEvent(dbAgent *db.Agent, groups []*leapmuxv1.AvailableOptionGroup) *leapmuxv1.AgentEvent {
-	changed := &leapmuxv1.AgentOptionGroupsChanged{
-		OptionGroups:      groups,
-		PermissionPresets: svc.Agents.Registry().PermissionPresets(dbAgent.AgentProvider),
+// newAgentOptionGroupsChanged builds the event that states the option groups of an agent, with the
+// rest of what a client needs to show them: the provider, its permission presets, and the preset
+// that the agent still waits to apply. agents is nil in a test that runs no agent manager.
+func newAgentOptionGroupsChanged(agents *agent.Manager, dbAgent *db.Agent, groups []*leapmuxv1.AvailableOptionGroup) *leapmuxv1.AgentOptionGroupsChanged {
+	out := &leapmuxv1.AgentOptionGroupsChanged{
+		OptionGroups:  groups,
+		AgentProvider: dbAgent.AgentProvider,
+	}
+	if agents != nil {
+		out.PermissionPresets = agents.Registry().PermissionPresets(dbAgent.AgentProvider)
 	}
 	if dbAgent.PendingPermissionPreset.Valid {
 		preset := leapmuxv1.PermissionPresetKind(dbAgent.PendingPermissionPreset.Int64)
-		changed.PendingPermissionPreset = &preset
+		out.PendingPermissionPreset = &preset
 	}
+	return out
+}
+
+func (svc *Service) agentOptionGroupsEvent(dbAgent *db.Agent, groups []*leapmuxv1.AvailableOptionGroup) *leapmuxv1.AgentEvent {
+	changed := newAgentOptionGroupsChanged(svc.Agents, dbAgent, groups)
 	return &leapmuxv1.AgentEvent{
 		AgentId: dbAgent.ID,
 		Event:   &leapmuxv1.AgentEvent_OptionGroupsChanged{OptionGroupsChanged: changed},
@@ -2620,6 +2656,9 @@ func (svc *Service) broadcastAgentFailed(dbAgent *db.Agent, errMsg string, gitSt
 // may not report ACTIVE now (see agentMayReportActive). Each caller validated
 // the row before it got here, and a close can still land between that check
 // and this broadcast. The close then owns what the client sees next.
+//
+// Publish the live catalog with the ACTIVE transition. A client can
+// finish replay while the provider is still starting.
 func (svc *Service) broadcastAgentActive(dbAgent *db.Agent, gitStatus *leapmuxv1.GitRepoStatus) {
 	// A settings edit can land between the launch and this broadcast.
 	// Use the row from the close check for the selections when available.
@@ -2918,8 +2957,7 @@ func optionGroupChangeEntry(oldID, newID string, valueLabel func(string) string,
 // acceptExposedOptions filters `incoming` to the axes the provider actually exposes, so a key it
 // can't apply never persists a phantom AND emits a misleading settings_changed notification for a
 // change the agent's UpdateSettings silently ignores. The CLI can send an arbitrary `agent set
-// --set key=value` (or a `--permission-mode` against a primary-agent provider, or `--effort`
-// against Cursor, which bakes effort into the model id) -- all foreign axes that must be dropped
+// --set key=value` (or a `--permission-mode` against a primary-agent provider) -- all foreign axes that must be dropped
 // rather than stored.
 //
 // An axis is valid when it is one of the provider's KNOWN ids (the static allowlist: model, the
@@ -3049,8 +3087,7 @@ func (svc *Service) sanitizeIncomingOptions(dbAgent *db.Agent, oldOptions, incom
 	clearEffortUnsupportedByModel(svc.Agents.Registry(), provider, newOptions, catalog, oldModel, newModel, accepted[agent.OptionIDEffort])
 
 	// Stamp the provider's default permission mode only when it actually has one.
-	// Providers with no permission-mode axis (OpenCode/Kilo primary-agent, Reasonix
-	// model-only) return "" here, and writing an empty key would surface it in the RPC
+	// Providers with no permission-mode axis (OpenCode primary-agent) return "" here, and writing an empty key would surface it in the RPC
 	// response as a confirmed value even though marshalOptions drops it from the row.
 	if newOptions[agent.OptionIDPermissionMode] == "" {
 		if def := svc.Agents.Registry().PermissionModeOrDefault(provider, ""); def != "" {
@@ -3968,8 +4005,7 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 	svc.Output.ResetSpanTracker(agentID)
 
 	// Forget the cleared session before the launch, because the launch never
-	// resumes it. A provider can state its new session only after the launch:
-	// Amp states a new thread on the init line of the thread's first message.
+	// resumes it. A provider can state its new session only after the launch.
 	// If the row kept the cleared session until then, the agent would report
 	// it, and a cold start in that window would resume it and bring back the
 	// context that the user cleared. The write also comes before NewRootSink,

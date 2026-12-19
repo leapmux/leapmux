@@ -182,7 +182,11 @@ func (a *Agent) grokControlOwner(sessionID string, line *providerkit.ParsedLine,
 		if effective == "" {
 			effective = a.CurrentSessionID()
 		}
-		res.TurnID, res.InputIDs = a.grokSteerControlOwner(effective, line)
+		// A turn of Grok's own owns its controls under its prompt id. The base
+		// knows the turn of a prompt that LeapMux sent.
+		if promptID, agentInitiated := a.grokActivePrompt(effective); agentInitiated {
+			res.TurnID = promptID
+		}
 	}
 	return res, nil
 }
@@ -237,6 +241,9 @@ func (a *Agent) observeControlRequest(sessionID string, line *providerkit.Parsed
 	a.stateMu.Lock()
 	a.controls.remember(params.key(), identity.Key)
 	a.stateMu.Unlock()
+	if line.Method == contracts.GrokMethodFolderTrust {
+		a.rememberTrustRequest(identity.Key, sessionID)
+	}
 }
 
 // handleInteractionResolved retires the card of a request that Grok resolved in
@@ -265,16 +272,21 @@ func (a *Agent) handleInteractionResolved(sessionID string, update json.RawMessa
 	}
 }
 
-// storePlan records the plan that a plan approval carries, so LeapMux gives the
-// plan its title and can show it again. Grok sends `null` for an empty plan. A
+// storePlan records the plan that a plan approval carries, without the front
+// matter of its plan file (grokPlanBody), so LeapMux gives the plan its title
+// and can show it again. Grok sends `null` for an empty plan. A
 // plan that holds only whitespace states no plan either: stored, it would
 // replace the plan of an earlier approval with a blank one.
 func (a *Agent) storePlan(request grokRequestParams) {
-	if request.PlanContent == nil || strings.TrimSpace(*request.PlanContent) == "" {
+	if request.PlanContent == nil {
 		return
 	}
-	compressed, compression := msgcodec.Compress([]byte(*request.PlanContent))
-	a.Sink().UpdatePlan(compressed, compression, providerkit.ExtractPlanTitle(*request.PlanContent))
+	plan := grokPlanBody(*request.PlanContent)
+	if strings.TrimSpace(plan) == "" {
+		return
+	}
+	compressed, compression := msgcodec.Compress([]byte(plan))
+	a.Sink().UpdatePlan(compressed, compression, providerkit.ExtractPlanTitle(plan))
 }
 
 // handlePendingInteraction reads one `pending_interaction` notice. In auto

@@ -15,21 +15,19 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-// The Worker publishes two kinds of control request for omp:
+// The Worker publishes each extension_ui_request dialog as omp sent it:
 //
-//   - The question bridge's request (contracts.OhMyPiAskRequest), which
-//     carries the choice fields of a whole `ask` form. One
-//     leapmux_ask_answer answers it, and the bridge answers omp's dialog
-//     chain from it (ask.go).
-//   - An extension_ui_request dialog, published as omp sent it:
-//     - A tool approval is a `select` titled "Allow tool: <name>", whose
-//       further lines state the call's details, and whose options hold
-//       Approve and Deny. It offers no "always" answer.
-//     - Any other `select` is a question, answered with one of its options.
-//     - A `confirm`, an `input` and an `editor` are dialogs.
+//   - A tool approval is a `select` titled "Allow tool: <name>", whose
+//     further lines state the call's details, and whose options hold Approve
+//     and Deny. It offers no "always" answer.
+//   - Any other `select` is a question, answered with one of its options.
+//   - A `form` holds the HTML form of an `ask` call. A form of choice fields
+//     is a list of questions, and any other form is the form of an
+//     elicitation (ask.go). Each is answered with the form's data.
+//   - A `confirm`, an `input` and an `editor` are dialogs.
 //
 // omp reads one extension_ui_response for each dialog: a value, a
-// confirmation, or a cancellation.
+// confirmation, the form data, or a cancellation.
 
 // The detail line of an approval title that states the command of a `bash`
 // call, and the section that omp's extension wrapper appends below the
@@ -75,10 +73,10 @@ func (p ompControlPayload) isExtensionUIRequest() bool {
 	return p.text("type") == contracts.OhMyPiEventExtensionUIRequest
 }
 
-// isAskRequest reports whether the request is the question bridge's request
-// for a whole `ask` call.
-func (p ompControlPayload) isAskRequest() bool {
-	return p.text(contracts.OhMyPiAskEnvelopeType) == contracts.OhMyPiAskTypeRequest
+// isFormRequest reports whether the request is a `form` dialog: the whole
+// HTML form of an `ask` call.
+func (p ompControlPayload) isFormRequest() bool {
+	return p.isExtensionUIRequest() && p.method() == contracts.OhMyPiDialogMethodForm
 }
 
 // isApprovalWithOptions reports whether the select request is omp's tool
@@ -112,14 +110,35 @@ func rawText(raw json.RawMessage) string {
 	return value
 }
 
-// ReadControlRequest reads omp's control requests: the bridge's questions, a
-// select as a question, a tool approval as a permission, and a confirm, an
-// input or an editor as a dialog. Any other request reads as the generic
-// permission.
+// ReadControlRequest reads omp's control requests:
+//
+//   - A form of choice fields reads as questions, and any other form as the
+//     form of an elicitation. Either states the instruction of its `ask` call
+//     as its message.
+//   - A select reads as a question, and a tool approval as a permission.
+//   - A confirm, an input or an editor reads as a dialog.
+//
+// A form that the Worker cannot read as omp reads it, and a form that asks
+// nothing, read as an unrecognized request. Any other request reads as the
+// generic permission.
 func (ompProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmuxv1.ControlPrompt {
 	payload := readOmpControlPayload(input.Payload)
-	if payload.isAskRequest() {
-		return questionPrompt(askQuestions(payload[contracts.OhMyPiAskEnvelopeQuestions]))
+	if payload.isFormRequest() {
+		form, err := readAskForm(askFormRequestOf(payload, len(input.Payload)))
+		if err != nil || form.empty() {
+			return agent.UnrecognizedControlPrompt()
+		}
+		instruction := askInstruction(input, payload.text("html"))
+		if questions, ok := form.choiceQuestions(); ok {
+			prompt := questionPrompt(controlQuestions(questions))
+			prompt.GetQuestion().Message = instruction
+			return prompt
+		}
+		return &leapmuxv1.ControlPrompt{
+			Kind: &leapmuxv1.ControlPrompt_Elicitation{Elicitation: askElicitationPrompt(form, instruction)},
+			// The form takes every answer through its own fields.
+			EditorPurpose: leapmuxv1.ControlEditorPurpose_CONTROL_EDITOR_PURPOSE_NONE,
+		}
 	}
 	if payload.isExtensionUIRequest() && payload.method() == contracts.OhMyPiDialogMethodSelect {
 		options := payload.stringOptions()
@@ -152,6 +171,23 @@ func (ompProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmuxv
 	return prompt
 }
 
+// askInstruction is the instruction of the `ask` call that asks the form of
+// markup: the `i` argument of the call's start frame, which is the request's
+// source (dialogSource). It is "" when the source is no start frame of an `ask`
+// call that asks this form, or when the call states no instruction.
+func askInstruction(input agent.ControlRequestInput, markup string) string {
+	frame := providerkit.ReadSourceObject(input)
+	if frame == nil || rawText(frame["type"]) != contracts.OhMyPiEventToolExecutionStart ||
+		rawText(frame[contracts.OhMyPiFrameFieldToolName]) != contracts.OhMyPiToolAsk {
+		return ""
+	}
+	args := providerkit.RawFields(frame[contracts.OhMyPiFrameFieldArgs])
+	if rawText(args[contracts.OhMyPiAskArgumentHTML]) != markup {
+		return ""
+	}
+	return strings.TrimFunc(rawText(args[contracts.OhMyPiAskArgumentInstruction]), askHTMLSpace)
+}
+
 // questionPrompt is the prompt of questions whose typed answer the
 // composer's text gives. A question whose allow_custom_text is false takes
 // its options alone, and a client offers no text for it
@@ -163,112 +199,50 @@ func questionPrompt(questions []*leapmuxv1.ControlQuestion) *leapmuxv1.ControlPr
 	}
 }
 
-// askQuestions reads the questions of the bridge's request, in the record
-// shape that the bridge writes (contracts.OhMyPiAskQuestion): `{id,
-// question, context?, header?, options: [{label, value?, markup?}], multi?,
-// allowEmpty, allowCustomText, initialSelections?}`.
+// controlQuestions states the questions of a form as neutral questions.
 //
-// A record that is no object or states no question is dropped. A flag reads
-// only from a JSON boolean: a multiple choice and an empty answer need
-// `true`, and allowCustomText is stated only when the record states it. See
-// askOptions and askInitialSelections.
-func askQuestions(raw json.RawMessage) []*leapmuxv1.ControlQuestion {
-	records, _ := providerkit.RawArray(raw)
-	questions := make([]*leapmuxv1.ControlQuestion, 0, len(records))
-	for _, rawRecord := range records {
-		record := providerkit.RawFields(rawRecord)
-		text := rawText(record[contracts.OhMyPiAskQuestionQuestion])
-		if record == nil || text == "" {
-			continue
+// Each option answers by its Value, which differs from the label that it
+// shows, and shows its DisplayLabel when the form states one. A preview that
+// is all white space states none.
+//
+// A field that the form checks no option of states no selection, so the
+// question stays unanswered until the reader answers it. Otherwise the
+// question starts from the options that the form checks, and from the first
+// one alone when it is not multiple-choice. A disabled option is not one the
+// reader can choose, so a form that checks only disabled options starts from
+// an empty selection, which answers a question that permits an empty answer.
+func controlQuestions(questions []askQuestion) []*leapmuxv1.ControlQuestion {
+	out := make([]*leapmuxv1.ControlQuestion, 0, len(questions))
+	for _, question := range questions {
+		options := make([]*leapmuxv1.QuestionOption, 0, len(question.Options))
+		for _, option := range question.Options {
+			neutral := &leapmuxv1.QuestionOption{
+				Value:       proto.String(option.Value),
+				Label:       cmp.Or(option.DisplayLabel, option.Label),
+				Description: option.Description,
+			}
+			if agent.TrimJavaScriptSpace(option.Preview) != "" {
+				neutral.Preview = option.Preview
+			}
+			options = append(options, neutral)
 		}
-		options := askOptions(record)
-		multi := providerkit.RawBool(record[contracts.OhMyPiAskQuestionMulti])
-		questions = append(questions, &leapmuxv1.ControlQuestion{
-			Id:                rawText(record[contracts.OhMyPiAskQuestionID]),
-			Header:            rawText(record[contracts.OhMyPiAskQuestionHeader]),
-			Question:          text,
-			Context:           rawText(record[contracts.OhMyPiAskQuestionContext]),
+		var initial *leapmuxv1.QuestionSelections
+		if len(question.InitialSelections) > 0 {
+			initial = &leapmuxv1.QuestionSelections{Values: question.initialValues()}
+		}
+		out = append(out, &leapmuxv1.ControlQuestion{
+			Id:                question.ID,
+			Header:            question.Header,
+			Question:          question.Question,
+			Context:           question.Context.markdown(),
 			Options:           options,
-			MultiSelect:       multi,
-			AllowEmpty:        providerkit.RawBool(record[contracts.OhMyPiAskQuestionAllowEmpty]),
-			AllowCustomText:   providerkit.RawOptionalBool(record[contracts.OhMyPiAskQuestionAllowCustomText]),
-			InitialSelections: askInitialSelections(record, options, multi),
+			MultiSelect:       question.Multi,
+			AllowEmpty:        question.AllowEmpty,
+			AllowCustomText:   proto.Bool(question.AllowCustomText),
+			InitialSelections: initial,
 		})
 	}
-	return questions
-}
-
-// askOptions reads the options of one question record. An option that is no
-// object or states no label is dropped.
-//
-// DisplayLabel, Description, and Preview carry the structured presentation
-// extracted from the HTML form label. An answer selects the option by the
-// value that the bridge matches (askOptionValue): the record's value, or the
-// record's own label when the value is absent or empty. The prompt states that
-// value when the record states one, or when it differs from the label that the
-// option shows. A preview that is all white space states none.
-func askOptions(record map[string]json.RawMessage) []*leapmuxv1.QuestionOption {
-	elements, _ := providerkit.RawArray(record[contracts.OhMyPiAskQuestionOptions])
-	options := make([]*leapmuxv1.QuestionOption, 0, len(elements))
-	for _, element := range elements {
-		fields := providerkit.RawFields(element)
-		label := rawText(fields[contracts.OhMyPiAskOptionLabel])
-		if label == "" {
-			continue
-		}
-		native := contracts.OhMyPiAskOption{Label: label, Value: rawText(fields[contracts.OhMyPiAskOptionValue])}
-		displayLabel := rawText(fields[contracts.OhMyPiAskOptionDisplayLabel])
-		if displayLabel == "" {
-			displayLabel = label
-		}
-		option := &leapmuxv1.QuestionOption{
-			Label:       displayLabel,
-			Description: rawText(fields[contracts.OhMyPiAskOptionDescription]),
-		}
-		if value := askOptionValue(native); native.Value != "" || value != displayLabel {
-			option.Value = proto.String(value)
-		}
-		if preview := rawText(fields[contracts.OhMyPiAskOptionPreview]); agent.TrimJavaScriptSpace(preview) != "" {
-			option.Preview = preview
-		}
-		options = append(options, option)
-	}
-	return options
-}
-
-// askInitialSelections reads the options that the form selects before the
-// user answers: each string of the record's initialSelections that an option
-// offers as its value, once, and the first one alone for a question that is
-// not multiple-choice. The bridge also lists a disabled option that the form
-// selects, and no option offers it.
-//
-// A record that states no list states no selection, so the question stays
-// unanswered until the user answers it. A list with no value that an option
-// offers is an empty selection, which answers a question that permits an
-// empty answer.
-func askInitialSelections(record map[string]json.RawMessage, options []*leapmuxv1.QuestionOption, multi bool) *leapmuxv1.QuestionSelections {
-	elements, ok := providerkit.RawArray(record[contracts.OhMyPiAskQuestionInitialSelections])
-	if !ok {
-		return nil
-	}
-	offered := make(map[string]bool, len(options))
-	for _, option := range options {
-		offered[agent.QuestionOptionValue(option)] = true
-	}
-	selected := make(map[string]bool, len(elements))
-	values := make([]string, 0, len(elements))
-	for _, element := range elements {
-		value, isText := providerkit.RawString(element)
-		if !isText || !offered[value] || selected[value] {
-			continue
-		}
-		selected[value] = true
-		values = append(values, value)
-	}
-	if !multi && len(values) > 1 {
-		values = values[:1]
-	}
-	return &leapmuxv1.QuestionSelections{Values: values}
+	return out
 }
 
 // selectQuestionOptions reads the options of a select, with the description
@@ -309,7 +283,7 @@ func approvalOptions() []*leapmuxv1.PermissionOption {
 // safety checks below them.
 //
 // The Worker points the request at the start frame of the call when exactly
-// one call of the tool runs (approvalSource). The frame's arguments are
+// one call of the tool runs (approvalCall). The frame's arguments are
 // then the call's input, and its command wins over the title's, which omp
 // shortens.
 func approvalPrompt(payload ompControlPayload, input agent.ControlRequestInput) *leapmuxv1.PermissionPrompt {
@@ -386,25 +360,30 @@ func dialogPrompt(payload ompControlPayload) *leapmuxv1.DialogPrompt {
 	if !ok {
 		return nil
 	}
+	variant := shape.variant
+	// An extension masks an input that asks for a secret, such as a password.
+	if variant == leapmuxv1.DialogVariant_DIALOG_VARIANT_INPUT && providerkit.RawBool(payload["secret"]) {
+		variant = leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET
+	}
 	return &leapmuxv1.DialogPrompt{
 		Title:       cmp.Or(payload.text("title"), shape.defaultTitle),
 		Message:     payload.text("message"),
 		Placeholder: payload.text("placeholder"),
 		Prefill:     payload.text("prefill"),
-		Variant:     shape.variant,
+		Variant:     variant,
 		TimeoutMs:   providerkit.DialogTimeoutMillis(payload["timeout"]),
 	}
 }
 
-// AnswerControlRequest builds omp's answer for one decision: the bridge's
-// leapmux_ask_answer for an `ask` call, or an extension_ui_response for a
-// dialog.
+// AnswerControlRequest builds omp's answer for one decision: the
+// extension_ui_response that carries a value, a confirmation, the data of a
+// form, or a cancellation.
 func (ompProvider) AnswerControlRequest(input agent.ControlAnswerInput) (agent.ControlAnswer, error) {
 	payload := readOmpControlPayload(input.Request.Payload)
 	switch input.Prompt.GetKind().(type) {
 	case *leapmuxv1.ControlPrompt_Question:
-		if payload.isAskRequest() {
-			return askRequestAnswer(input)
+		if payload.isFormRequest() {
+			return formAnswer(input, askFormRequestOf(payload, len(input.Request.Payload)))
 		}
 		return selectQuestionAnswer(input)
 	case *leapmuxv1.ControlPrompt_Permission:
@@ -414,6 +393,11 @@ func (ompProvider) AnswerControlRequest(input agent.ControlAnswerInput) (agent.C
 		return genericAnswer(input)
 	case *leapmuxv1.ControlPrompt_Dialog:
 		return dialogAnswer(input)
+	case *leapmuxv1.ControlPrompt_Elicitation:
+		if payload.isFormRequest() {
+			return elicitationFormAnswer(input, askFormRequestOf(payload, len(input.Request.Payload)))
+		}
+		return agent.ControlAnswer{}, agent.InvalidControlDecision("Oh My Pi states an elicitation for a form alone")
 	default:
 		return agent.ControlAnswer{}, agent.InvalidControlDecision("Oh My Pi states no %T prompt", input.Prompt.GetKind())
 	}
@@ -441,47 +425,29 @@ func cancelResponse(requestID string) (agent.ControlAnswer, error) {
 	return dialogResponse(requestID, contracts.OhMyPiDialogResponseCancelled, true)
 }
 
-// askRequestAnswer answers the bridge's request with one answer for each
-// question, the ones that the user left empty included, because the bridge
-// matches each answer to its question by id. An answer states the values of
-// the chosen options in `selected` and the typed text in `custom`, and
-// leaves out an empty half. A multiple choice states both halves: the user
-// chose those options and that text, and the bridge answers omp's toggles,
-// then its "Other" and the input that follows it, with them (newAskPlan).
-//
-// A refusal cancels omp's first dialog. The `ask` tool then ends omp's run,
+// formAnswer answers a form with its data, which askFormData builds from the
+// decision. A refusal cancels the form. The `ask` tool then ends omp's run,
 // and the cancellation carries no reason, so the decision's feedback goes
 // nowhere.
-func askRequestAnswer(input agent.ControlAnswerInput) (agent.ControlAnswer, error) {
-	decision, questions, err := agent.QuestionDecisionOf(input)
+func formAnswer(input agent.ControlAnswerInput, request askFormRequest) (agent.ControlAnswer, error) {
+	decision, _, err := agent.QuestionDecisionOf(input)
 	if err != nil {
 		return agent.ControlAnswer{}, err
 	}
 	if decision.GetCancelled() {
 		return cancelResponse(input.RequestID)
 	}
-	answers := make([]contracts.OhMyPiAskQuestionAnswer, 0, len(questions))
-	for i, question := range questions {
-		answer := agent.QuestionAnswerAt(decision, i)
-		values := agent.QuestionAnswerValues(question, answer)
-		// QuestionAnswerValues states the selected labels first, then the
-		// typed text as one more value.
-		selected := len(answer.GetSelected())
-		entry := contracts.OhMyPiAskQuestionAnswer{ID: question.GetId(), Selected: values[:selected]}
-		if typed := values[selected:]; len(typed) > 0 {
-			entry.Custom = typed[0]
-		}
-		answers = append(answers, entry)
-	}
-	content, err := json.Marshal(contracts.OhMyPiAskAnswer{
-		Type:    contracts.OhMyPiAskTypeAnswer,
-		ID:      input.RequestID,
-		Answers: answers,
-	})
+	// ReadControlRequest read the prompt from the same form, so this succeeds
+	// for a form of choice fields.
+	questions, err := readAskChoiceQuestions(request)
 	if err != nil {
-		return agent.ControlAnswer{}, fmt.Errorf("encode the Oh My Pi question answer: %w", err)
+		return agent.ControlAnswer{}, fmt.Errorf("read the Oh My Pi form: %w", err)
 	}
-	return agent.ControlAnswer{Content: content}, nil
+	data, err := askFormData(questions, decision)
+	if err != nil {
+		return agent.ControlAnswer{}, err
+	}
+	return dialogResponse(input.RequestID, contracts.OhMyPiDialogResponseData, data)
 }
 
 // selectQuestionAnswer answers a select with its one value: the chosen

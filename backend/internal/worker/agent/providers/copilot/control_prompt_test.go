@@ -573,3 +573,57 @@ func TestCopilotResolveControlResponse_AURLElicitationAcceptsWithoutContent(t *t
 	assert.True(t, ok)
 	assert.Equal(t, map[string]any{"action": "accept", "content": json.RawMessage(`{"a":1}`)}, native)
 }
+
+// Copilot 1.0.125 asks two questions for a command that reaches a path outside the workspace: one
+// for the path, and one for the command. Both carry the same permissionRequest.
+func TestCopilotReadControlRequest_APathQuestionDiffersFromTheCommandQuestion(t *testing.T) {
+	t.Parallel()
+	request := map[string]any{
+		"kind": "shell", "intention": "Run the probe", "fullCommandText": "/opt/node -e 1", "canOfferSessionApproval": true,
+		"commands": []any{map[string]any{"identifier": "/opt/node"}},
+	}
+	frame := func(prompt any) []byte {
+		return copilotStoredFrame(t, contracts.CopilotEventPermissionRequested, map[string]any{
+			"requestId": "native-1", "permissionRequest": request, "promptRequest": prompt,
+		})
+	}
+	optionIDs := func(prompt *leapmuxv1.PermissionPrompt) []string {
+		ids := make([]string, 0, len(prompt.GetOptions()))
+		for _, option := range prompt.GetOptions() {
+			ids = append(ids, option.GetOptionId())
+		}
+		return ids
+	}
+
+	path := frame(map[string]any{"kind": "path", "accessKind": "shell", "paths": []any{"/opt/node"}})
+	prompt := agenttest.ControlPromptOf(copilotPlugin(t), path).GetPermission()
+	assert.Equal(t, "Allow access to /opt/node", prompt.GetTitle())
+	assert.Equal(t, "/opt/node -e 1", prompt.GetCommand())
+	assert.JSONEq(t, `{"kind":"path","accessKind":"shell","paths":["/opt/node"]}`, prompt.GetInputJson())
+	assert.Equal(t, []string{"once", "session", "reject"}, optionIDs(prompt), "the runtime takes no project rule for a path")
+	// The runtime remembers the paths itself, so the answer carries no rule.
+	assert.Equal(t, map[string]any{"kind": "approve-for-session"}, copilotResolveDecision(t, path, agenttest.PermissionDecision("session", "")))
+	assert.Equal(t, map[string]any{"kind": "approve-once"}, copilotResolveDecision(t, path, agenttest.PermissionDecision("once", "")))
+
+	for _, test := range []struct {
+		name   string
+		prompt any
+		want   []string
+	}{
+		{"the runtime offers no session rule", map[string]any{"kind": "commands", "canOfferSessionApproval": false}, []string{"once", "reject"}},
+		{"the runtime offers a session rule", map[string]any{"kind": "commands", "canOfferSessionApproval": true}, []string{"once", "session", "project", "reject"}},
+		{"the prompt states no offer", map[string]any{"kind": "commands"}, []string{"once", "session", "project", "reject"}},
+		{"the prompt is absent", nil, []string{"once", "session", "project", "reject"}},
+	} {
+		prompt := agenttest.ControlPromptOf(copilotPlugin(t), frame(test.prompt)).GetPermission()
+		assert.Equal(t, "Run the probe", prompt.GetTitle(), test.name)
+		assert.Equal(t, test.want, optionIDs(prompt), test.name)
+	}
+}
+
+func TestCopilotPathQuestionTitle(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "Allow access outside the workspace", copilotPathQuestionTitle(nil))
+	assert.Equal(t, "Allow access to /a", copilotPathQuestionTitle([]string{"/a"}))
+	assert.Equal(t, "Allow access to these paths: /a, /b", copilotPathQuestionTitle([]string{"/a", "/b"}))
+}

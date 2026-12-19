@@ -15,7 +15,10 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-const copilotNativeProtocolVersion = 3
+// copilotNativeProtocolVersion is the contract that the runtime and this provider must share.
+// Protocol 4 groups the session options that protocol 3 kept flat (see copilotSessionConfig),
+// and the runtime reads no flat alias.
+const copilotNativeProtocolVersion = 4
 
 // copilotConnection owns native RPC framing and the Copilot process.
 type copilotConnection struct {

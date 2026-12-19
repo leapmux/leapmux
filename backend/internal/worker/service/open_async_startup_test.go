@@ -1315,12 +1315,9 @@ func TestBuildAgentStatusChange(t *testing.T) {
 		assert.Empty(t, sc.GetStartupError())
 	})
 
-	t.Run("ACTIVE attaches available models and option groups", func(t *testing.T) {
+	t.Run("ACTIVE states no startup detail", func(t *testing.T) {
 		sc := svc.buildAgentActiveStatus(dbAgent, nil)
 		assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, sc.GetStatus())
-		// Catalogs are populated from the Agent Manager, which is empty in
-		// this test — but the important invariant is that ACTIVE is the
-		// only status that even looks at the Manager for catalogs.
 		assert.Empty(t, sc.GetStartupError())
 		assert.Empty(t, sc.GetStartupMessage())
 	})

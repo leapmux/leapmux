@@ -2,12 +2,9 @@ import type { MessageCategory } from '~/components/chat/messageClassifier'
 import type { ChatRow } from '~/components/chat/model/row'
 import type { ChatRowExtraction } from '~/components/chat/rowExtraction'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { MIMO_STATUS_TYPE, MIMO_TOOL } from '~/generated/contracts/mimo-protocol'
 import { MESSAGE_METADATA_FIELD } from '~/generated/contracts/worker-vocab'
 import { MessageSource, AgentProvider as Provider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { copilotToolStart } from '~/test-support/copilotFixtures'
-import { kimiConversationToolRecord, kimiConversationTurnRecord } from '~/test-support/kimiFixtures'
-import { compactionFrame, errorFrame, openingFrame, statusFrame, toolFrame } from '~/test-support/mimoFixtures'
 
 /**
  * One provider frame, with the row kind BOTH layers must answer for it.
@@ -77,7 +74,6 @@ export const ROW_KIND_FOR_CATEGORY: Record<MessageCategory['kind'], DrawnRowKind
   assistant_text: 'assistant-text',
   assistant_thinking: 'assistant-thinking',
   assistant_plan: 'assistant-plan',
-  user_text: 'user',
   user_content: 'user',
   plan_execution: 'plan-execution',
   result_divider: 'divider',
@@ -124,8 +120,8 @@ export function drawnRowKind(category: MessageCategory['kind'], extraction: Chat
  * The frames the invariant runs over.
  *
  * Every entry is a shape captured from a runtime or transcribed from the plugin's
- * own classification tests or tool fixtures -- the Cursor and Goose entries come from
- * sessions against the installed binaries. A shape invented for the test would prove
+ * own classification tests or tool fixtures -- the Goose entries come from
+ * sessions against the installed binary. A shape invented for the test would prove
  * only that two readers agree about a frame no provider sends.
  */
 export const ROW_KIND_CASES: RowKindCase[] = [
@@ -234,45 +230,77 @@ export const ROW_KIND_CASES: RowKindCase[] = [
     category: 'result_divider',
   },
   {
-    provider: Provider.GEMINI_CLI,
-    name: 'native child prompt',
+    provider: Provider.HERMES,
+    name: 'live tool call',
     payload: {
-      id: 'native-user',
-      type: 'user',
-      content: [
-        { text: 'Read the native source.' },
-      ],
+      type: 'tool.start',
+      session_id: 'local-1',
+      payload: {
+        tool_id: 'c1',
+        name: 'terminal',
+        args: { command: 'ls' },
+      },
     },
-    category: 'user_text',
+    category: 'tool_use',
+    spanType: 'terminal',
+    spanId: 'c1',
   },
   {
-    provider: Provider.GEMINI_CLI,
-    name: 'native child answer',
+    provider: Provider.HERMES,
+    name: 'live tool result',
     payload: {
-      id: 'native-model',
-      type: 'gemini',
-      content: [
-        { text: 'Private reasoning', thought: true },
-        { text: 'The native answer.' },
-      ],
+      type: 'tool.complete',
+      session_id: 'local-1',
+      payload: {
+        tool_id: 'c1',
+        name: 'terminal',
+        args: { command: 'ls' },
+        result: '{"output":"a.txt","exit_code":0,"error":null}',
+        is_error: false,
+      },
     },
-    category: 'assistant_text',
+    category: 'tool_result',
+    spanType: 'terminal',
+    spanId: 'c1',
   },
   {
-    provider: Provider.GEMINI_CLI,
-    name: 'native function response without visible text',
+    provider: Provider.HERMES,
+    name: 'stored tool call of a subagent',
     payload: {
-      id: 'native-response',
-      type: 'user',
-      content: [
+      row_id: 3,
+      role: 'assistant',
+      content: '',
+      tool_calls: [
         {
-          functionResponse: {
-            response: { output: 'Native tool output.' },
-          },
+          id: 'c1',
+          function: { name: 'terminal', arguments: '{"command":"ls"}' },
         },
       ],
+      toolCallIndex: 0,
     },
-    category: 'hidden',
+    category: 'tool_use',
+    spanType: 'terminal',
+    spanId: 'c1',
+  },
+  {
+    provider: Provider.HERMES,
+    name: 'turn end',
+    payload: {
+      type: 'message.complete',
+      session_id: 'local-1',
+      payload: { outcome: 'completed', text: 'Done.' },
+    },
+    category: 'result_divider',
+  },
+  {
+    provider: Provider.HERMES,
+    name: 'turn that a background command started',
+    payload: {
+      type: 'message.start',
+      session_id: 'local-1',
+      payload: { display_kind: 'process_complete', display_text: 'Background Process Finished: make' },
+    },
+    category: 'notification',
   },
   // --- Claude Code -------------------------------------------------------
   {
@@ -417,155 +445,6 @@ export const ROW_KIND_CASES: RowKindCase[] = [
     category: 'result_divider',
   },
 
-  // --- Cursor (captured from a live `cursor-agent acp` session) ----------
-  {
-    provider: Provider.CURSOR,
-    name: 'tool call',
-    payload: {
-      sessionUpdate: 'tool_call',
-      toolCallId: 'call-1',
-      title: 'Update TODOs',
-      kind: 'other',
-      status: 'pending',
-      rawInput: { _toolName: 'updateTodos' },
-    },
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.CURSOR,
-    name: 'completed tool call',
-    payload: { sessionUpdate: 'tool_call_update', toolCallId: 'call-1', status: 'completed' },
-    category: 'tool_use',
-  },
-
-  // --- Goose (captured from a live `goose acp` session) ------------------
-  {
-    provider: Provider.GOOSE,
-    name: 'read_image call',
-    payload: {
-      sessionUpdate: 'tool_call',
-      toolCallId: 'call_948e',
-      title: 'read image · /repo/dot.png',
-      rawInput: { source: '/repo/dot.png' },
-      _meta: {
-        goose: {
-          toolCall: { toolName: 'read_image', extensionName: 'developer' },
-        },
-      },
-    },
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.GOOSE,
-    name: 'session info update',
-    payload: { sessionUpdate: 'session_info_update', title: 'dot.png image size', updatedAt: '2026-09-16T07:06:19+00:00' },
-    category: 'hidden',
-  },
-
-  // --- Reasonix (transcribed from `reasonix/toolResults.fixtures.ts`) -----
-  {
-    provider: Provider.REASONIX,
-    name: 'first tool call',
-    payload: {
-      sessionUpdate: 'tool_call',
-      toolCallId: 'rx-1',
-      status: 'pending',
-      title: 'read_file',
-      kind: 'read',
-      rawInput: { path: '/p/a.ts' },
-    },
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.REASONIX,
-    name: 'completed tool call',
-    payload: {
-      sessionUpdate: 'tool_call_update',
-      toolCallId: 'rx-1',
-      status: 'completed',
-      content: [
-        {
-          type: 'content',
-          content: { type: 'text', text: 'one\ntwo\n' },
-        },
-      ],
-    },
-    category: 'tool_use',
-  },
-
-  // --- Dirac (transcribed from the `dirac --acp` probe `conv2.log`) -------
-  {
-    provider: Provider.DIRAC,
-    name: 'respond complete call',
-    payload: {
-      sessionUpdate: 'tool_call',
-      toolCallId: '1790338601902-2',
-      name: 'respond',
-      title: 'Task Completed',
-      kind: 'other',
-      status: 'pending',
-      rawInput: { tool: 'respond', operation: 'complete', text: 'MOCK-ARITHMETIC-ANSWER 4' },
-      _meta: { 'dev.dirac/seq': 13 },
-    },
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.DIRAC,
-    name: 'usage update',
-    payload: { sessionUpdate: 'usage_update', used: 52, size: 200000 },
-    category: 'hidden',
-  },
-
-  // --- Junie (transcribed from the `junie --acp=true` probe `acp-prompt.log`) ---
-  {
-    provider: Provider.JUNIE,
-    name: 'bash call',
-    payload: {
-      sessionUpdate: 'tool_call',
-      toolCallId: '74d03a40-c505-4103-9d59-9f925c31ea39',
-      title: 'ls',
-      kind: 'execute',
-      status: 'in_progress',
-      content: [],
-      locations: [],
-      rawInput: { command: 'ls', cwd: '/work' },
-    },
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.JUNIE,
-    name: 'session info update',
-    payload: { sessionUpdate: 'session_info_update', title: 'Greeting task' },
-    category: 'hidden',
-  },
-
-  // --- Fast Agent (transcribed from the `fast-agent acp` probe `acp-wire.log`) ---
-  {
-    provider: Provider.FAST_AGENT,
-    name: 'read_text_file call',
-    payload: {
-      sessionUpdate: 'tool_call',
-      toolCallId: 'e35b43a0ac184985b1bdc88e2b59f63a',
-      title: 'environment/read_text_file',
-      kind: 'read',
-      status: 'pending',
-      content: [],
-      rawInput: { path: '/path/to/file' },
-    },
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.FAST_AGENT,
-    name: 'available commands update',
-    payload: {
-      sessionUpdate: 'available_commands_update',
-      availableCommands: [
-        { name: 'status', description: 'Show status' },
-      ],
-    },
-    category: 'hidden',
-  },
-
   // --- Grok Build (captured from a live `grok agent stdio` session) -----
   {
     provider: Provider.GROK_BUILD,
@@ -607,86 +486,6 @@ export const ROW_KIND_CASES: RowKindCase[] = [
     category: 'result_divider',
   },
 
-  // --- Kiro (captured from a v3 `kiro-cli-chat acp` session) --------------
-  {
-    provider: Provider.KIRO,
-    name: 'first tool call, identified by its title',
-    payload: {
-      sessionUpdate: 'tool_call',
-      toolCallId: 't_read',
-      title: 'Read File',
-      kind: 'read',
-      status: 'pending',
-      rawInput: { path: '/w/hello.txt', offset: null, limit: null },
-      locations: [
-        { path: '/w/hello.txt' },
-      ],
-      _meta: {
-        kiro: { toolOrigin: 'default' },
-      },
-    },
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.KIRO,
-    name: 'end of a turn Kiro started',
-    payload: {
-      sessionUpdate: 'session_info_update',
-      _meta: {
-        kiro: {
-          turnEnd: { stopReason: 'end_turn' },
-          kind: 'turn_end',
-          stopReason: 'end_turn',
-          messageId: 'm-turn-end',
-        },
-      },
-    },
-    category: 'result_divider',
-  },
-  {
-    provider: Provider.KIRO,
-    name: 'context usage update',
-    payload: {
-      sessionUpdate: 'session_info_update',
-      _meta: {
-        kiro: {
-          contextUsage: { usagePercentage: 0.8 },
-          kind: 'context_usage',
-          usagePercentage: 0.8,
-        },
-      },
-    },
-    category: 'hidden',
-  },
-
-  // --- Qwen Code (captured from a live `qwen --acp` session) -------------
-  {
-    provider: Provider.QWEN_CODE,
-    name: 'tool call, named in _meta',
-    payload: {
-      sessionUpdate: 'tool_call',
-      toolCallId: 'call_e4a50b50ee',
-      status: 'pending',
-      title: 'Shell',
-      content: [],
-      locations: [],
-      kind: 'execute',
-      rawInput: {},
-      _meta: { toolName: 'run_shell_command', provenance: 'builtin', phase: 'preparing' },
-    },
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.QWEN_CODE,
-    name: 'end of a turn Qwen started',
-    payload: {
-      jsonrpc: '2.0',
-      method: '_qwencode/end_turn',
-      params: { sessionId: 's', reason: 'end_turn', source: 'goal' },
-    },
-    category: 'result_divider',
-  },
-
   // --- OpenCode and Kilo -------------------------------------------------
   {
     provider: Provider.OPENCODE,
@@ -703,19 +502,6 @@ export const ROW_KIND_CASES: RowKindCase[] = [
       },
     },
     spanId: 'stored-opencode-span',
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.KILO,
-    name: 'semantic search call',
-    payload: {
-      sessionUpdate: 'tool_call',
-      toolCallId: 'kilo-1',
-      kind: 'other',
-      title: 'semantic_search',
-      status: 'pending',
-      rawInput: { query: 'the parser' },
-    },
     category: 'tool_use',
   },
 
@@ -856,202 +642,6 @@ export const ROW_KIND_CASES: RowKindCase[] = [
     category: 'result_divider',
   },
 
-  // --- Amp ---------------------------------------------------------------
-  //
-  // Amp's own lines, from probes of the real CLI, as the worker cuts one assistant
-  // message into one row for each block.
-  {
-    provider: Provider.AMP,
-    name: 'assistant text',
-    payload: {
-      type: 'assistant',
-      message: {
-        type: 'message',
-        role: 'assistant',
-        content: [
-          { type: 'text', text: 'done' },
-        ],
-        stop_reason: 'end_turn',
-        usage: { input_tokens: 0, output_tokens: 7 },
-      },
-      parent_tool_use_id: null,
-      session_id: 'T-01a0d1c3-e51a-756b-9279-34c1cd441c35',
-    },
-    category: 'assistant_text',
-  },
-  {
-    provider: Provider.AMP,
-    name: 'thinking',
-    payload: {
-      type: 'assistant',
-      message: {
-        type: 'message',
-        role: 'assistant',
-        content: [
-          { type: 'thinking', thinking: '**Planning shell ls execution**' },
-        ],
-        stop_reason: null,
-      },
-      parent_tool_use_id: null,
-      session_id: 'T-01a0d1c3-e51a-756b-9279-34c1cd441c35',
-    },
-    category: 'assistant_thinking',
-  },
-  {
-    provider: Provider.AMP,
-    name: 'tool call',
-    payload: {
-      type: 'assistant',
-      message: {
-        type: 'message',
-        role: 'assistant',
-        content: [
-          {
-            type: 'tool_use',
-            id: 'TU-034UC14fL0WVIuQhmDl0qN',
-            name: 'shell_command',
-            input: { command: 'ls', workdir: '/work' },
-          },
-        ],
-        stop_reason: 'tool_use',
-      },
-      parent_tool_use_id: null,
-      session_id: 'T-01a0d1c3-e51a-756b-9279-34c1cd441c35',
-    },
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.AMP,
-    name: 'tool result',
-    payload: {
-      type: 'user',
-      message: {
-        role: 'user',
-        content: [
-          {
-            type: 'tool_result',
-            tool_use_id: 'TU-034UC14fL0WVIuQhmDl0qN',
-            content: '{"output":"README.md\\n","exitCode":0}',
-            is_error: false,
-          },
-        ],
-      },
-      parent_tool_use_id: null,
-      session_id: 'T-01a0d1c3-e51a-756b-9279-34c1cd441c35',
-    },
-    category: 'tool_result',
-    spanType: 'shell_command',
-  },
-  {
-    provider: Provider.AMP,
-    name: 'turn end',
-    payload: {
-      type: 'result',
-      subtype: 'success',
-      is_error: false,
-      num_turns: 4,
-      result: 'pong',
-      session_id: 'T-01a0d1c3-e51a-756b-9279-34c1cd441c35',
-    },
-    category: 'result_divider',
-  },
-
-  // --- Cline -------------------------------------------------------------
-  //
-  // Cline's own hub event envelopes, from probes of the real daemon, as the worker
-  // persists them.
-  {
-    provider: Provider.CLINE,
-    name: 'assistant text',
-    payload: {
-      version: 'v1',
-      event: 'assistant.finished',
-      sessionId: '1790258346189_zqp76',
-      payload: { text: 'Hello from the mock model.' },
-    },
-    category: 'assistant_text',
-  },
-  {
-    provider: Provider.CLINE,
-    name: 'reasoning',
-    payload: {
-      version: 'v1',
-      event: 'reasoning.finished',
-      sessionId: '1790258346189_zqp76',
-      payload: { reasoning: 'The user says hello. I answer briefly.' },
-    },
-    category: 'assistant_thinking',
-  },
-  {
-    provider: Provider.CLINE,
-    name: 'tool call',
-    payload: {
-      version: 'v1',
-      event: 'tool.started',
-      sessionId: '1790258346189_zqp76',
-      payload: {
-        toolCallId: 'call_bash_1',
-        toolName: 'run_commands',
-        input: {
-          commands: ['echo probe-bash'],
-        },
-      },
-    },
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.CLINE,
-    name: 'tool result',
-    payload: {
-      version: 'v1',
-      event: 'tool.finished',
-      sessionId: '1790258346189_zqp76',
-      payload: {
-        toolCallId: 'call_bash_1',
-        toolName: 'run_commands',
-        output: [
-          { query: 'echo probe-bash', result: 'probe-bash\n', success: true },
-        ],
-      },
-    },
-    category: 'tool_result',
-    spanType: 'run_commands',
-  },
-  {
-    provider: Provider.CLINE,
-    name: 'turn end',
-    payload: {
-      version: 'v1',
-      event: 'run.completed',
-      sessionId: '1790258346189_zqp76',
-      payload: {
-        reason: 'completed',
-        result: { text: 'Hello from the mock model.', iterations: 1 },
-      },
-    },
-    category: 'result_divider',
-  },
-  {
-    provider: Provider.CLINE,
-    name: 'compaction notice',
-    payload: {
-      version: 'v1',
-      event: 'session.notice',
-      sessionId: '1790258346189_zqp76',
-      payload: {
-        message: 'auto-compacted',
-        noticeType: 'status',
-        metadata: {
-          kind: 'auto_compaction',
-          phase: 'completed',
-          tokensBefore: 90000,
-          tokensAfter: 12000,
-        },
-      },
-    },
-    category: 'notification',
-  },
-
   // --- Copilot -----------------------------------------------------------
   {
     provider: Provider.GITHUB_COPILOT,
@@ -1076,186 +666,6 @@ export const ROW_KIND_CASES: RowKindCase[] = [
       },
     },
     category: 'tool_use',
-  },
-
-  // --- Codewhale ---------------------------------------------------------
-  {
-    provider: Provider.CODEWHALE,
-    name: 'reply',
-    payload: {
-      event: 'item.completed',
-      payload: {
-        item: { kind: 'agent_message', status: 'completed', detail: 'Hello there.' },
-      },
-    },
-    category: 'assistant_text',
-  },
-  {
-    provider: Provider.CODEWHALE,
-    name: 'reasoning',
-    payload: {
-      event: 'item.completed',
-      payload: {
-        item: { kind: 'agent_reasoning', status: 'completed', detail: 'Thinking.' },
-      },
-    },
-    category: 'assistant_thinking',
-  },
-  {
-    provider: Provider.CODEWHALE,
-    name: 'tool started',
-    payload: {
-      event: 'item.started',
-      payload: {
-        item: {
-          kind: 'tool_call',
-          metadata: { tool_use_id: 'w1', tool_name: 'bash' },
-        },
-        tool: {
-          id: 'w1',
-          name: 'bash',
-          input: { command: 'ls' },
-        },
-      },
-    },
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.CODEWHALE,
-    name: 'tool finished',
-    payload: {
-      event: 'item.completed',
-      payload: {
-        item: {
-          kind: 'tool_call',
-          detail: 'a.ts',
-          metadata: { tool_use_id: 'w1', tool_name: 'bash', exit_code: 0 },
-        },
-      },
-    },
-    category: 'tool_result',
-  },
-  {
-    provider: Provider.CODEWHALE,
-    name: 'status',
-    payload: {
-      event: 'item.completed',
-      payload: {
-        item: { kind: 'status', status: 'completed', detail: 'Checkpoint saved' },
-      },
-    },
-    category: 'notification',
-  },
-  {
-    provider: Provider.CODEWHALE,
-    name: 'turn end',
-    payload: {
-      event: 'turn.completed',
-      payload: {
-        turn: { status: 'completed' },
-      },
-    },
-    category: 'result_divider',
-  },
-
-  // --- Kimi Code ---------------------------------------------------------
-  // The Worker retains public tool items and completed turn headers.
-  {
-    provider: Provider.KIMI_CODE,
-    name: 'tool call started',
-    payload: kimiConversationToolRecord('request', {
-      name: 'Bash',
-      input: { command: 'echo hi-from-bash', description: 'Echo a greeting' },
-      display: {
-        kind: 'command',
-        command: 'echo hi-from-bash',
-        cwd: '/work',
-        description: 'Echo a greeting',
-        language: 'bash',
-      },
-    }),
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.KIMI_CODE,
-    name: 'tool result',
-    payload: kimiConversationToolRecord('result', {
-      name: 'Bash',
-      input: { command: 'echo hi-from-bash', description: 'Echo a greeting' },
-      status: 'ended',
-      outcome: 'completed',
-      output: 'hi-from-bash\n',
-    }),
-    spanType: 'Bash',
-    category: 'tool_result',
-  },
-  {
-    provider: Provider.KIMI_CODE,
-    name: 'turn end',
-    payload: kimiConversationTurnRecord({ status: 'ended', outcome: 'completed', duration_ms: 32 }),
-    category: 'result_divider',
-  },
-
-  // --- MiMo Code ---------------------------------------------------------
-  //
-  // Built by the same helpers every MiMo test uses. The shapes come from the probe of
-  // the installed 0.1.14 server.
-  {
-    provider: Provider.MIMO_CODE,
-    name: 'running tool',
-    payload: openingFrame(MIMO_TOOL.Bash, { command: 'ls' }),
-    category: 'tool_use',
-    spanType: MIMO_TOOL.Bash,
-  },
-  {
-    provider: Provider.MIMO_CODE,
-    name: 'finished tool',
-    payload: toolFrame(MIMO_TOOL.Bash, {
-      input: { command: 'ls' },
-      output: 'a.ts\n',
-      metadata: { output: 'a.ts\n', exit: 0 },
-    }),
-    category: 'tool_result',
-    spanType: MIMO_TOOL.Bash,
-  },
-  {
-    provider: Provider.MIMO_CODE,
-    name: 'busy status',
-    payload: statusFrame(MIMO_STATUS_TYPE.Busy),
-    category: 'unknown',
-  },
-  {
-    provider: Provider.MIMO_CODE,
-    name: 'retry',
-    payload: statusFrame(MIMO_STATUS_TYPE.Retry, { attempt: 1, message: 'Provider is overloaded', next: 0 }),
-    category: 'notification',
-  },
-  {
-    provider: Provider.MIMO_CODE,
-    name: 'compaction',
-    payload: compactionFrame(true),
-    category: 'notification',
-  },
-  {
-    provider: Provider.MIMO_CODE,
-    name: 'turn end',
-    payload: statusFrame(MIMO_STATUS_TYPE.Idle),
-    category: 'result_divider',
-  },
-  {
-    // The worker states the turn's tool count beside a turn end and nowhere else, so
-    // the same event is a divider here and a notification in the next case.
-    provider: Provider.MIMO_CODE,
-    name: 'failed turn',
-    payload: errorFrame('APIError', 'Provider returned 500'),
-    messageMetadata: { [MESSAGE_METADATA_FIELD.ToolUses]: 0 },
-    category: 'result_divider',
-  },
-  {
-    provider: Provider.MIMO_CODE,
-    name: 'error outside a turn',
-    payload: errorFrame('APIError', 'Provider returned 500'),
-    category: 'notification',
   },
 
   // --- Muse Code ---------------------------------------------------------
@@ -1498,82 +908,6 @@ export const ROW_KIND_CASES: RowKindCase[] = [
     category: 'control_response',
   },
 
-  // --- CodeBuddy Code -----------------------------------------------------
-  {
-    provider: Provider.CODEBUDDY,
-    name: 'assistant text',
-    payload: {
-      type: 'assistant',
-      message: {
-        role: 'assistant',
-        content: [
-          { type: 'text', text: 'Done.' },
-        ],
-      },
-    },
-    category: 'assistant_text',
-  },
-  {
-    provider: Provider.CODEBUDDY,
-    name: 'assistant thinking',
-    payload: {
-      type: 'assistant',
-      message: {
-        role: 'assistant',
-        content: [
-          { type: 'thinking', thinking: 'Consider...', signature: 'sig' },
-        ],
-      },
-    },
-    category: 'assistant_thinking',
-  },
-  {
-    provider: Provider.CODEBUDDY,
-    name: 'tool use',
-    payload: {
-      type: 'assistant',
-      message: {
-        role: 'assistant',
-        content: [
-          {
-            type: 'tool_use',
-            id: 'toolu_cb1',
-            name: 'Read',
-            input: { file_path: '/repo/a.ts' },
-          },
-        ],
-      },
-    },
-    category: 'tool_use',
-    spanType: 'Read',
-  },
-  {
-    provider: Provider.CODEBUDDY,
-    name: 'tool result',
-    payload: {
-      type: 'user',
-      message: {
-        role: 'user',
-        content: [
-          { type: 'tool_result', content: 'file contents', tool_use_id: 'toolu_cb1' },
-        ],
-      },
-    },
-    category: 'tool_result',
-    spanType: 'Read',
-  },
-  {
-    provider: Provider.CODEBUDDY,
-    name: 'turn end',
-    payload: {
-      type: 'result',
-      subtype: 'success',
-      result: 'Done',
-      num_turns: 1,
-    },
-    category: 'result_divider',
-  },
-
   // --- Qoder CLI ----------------------------------------------------------
   {
     provider: Provider.QODER,
@@ -1669,123 +1003,54 @@ export const ROW_KIND_CASES: RowKindCase[] = [
     },
     category: 'unsupported_provider',
   },
-  // --- Letta Code --------------------------------------------------------
-  // The worker assembles streamed text and reasoning into the shared envelope,
-  // and it stores each tool delta flat, with its message_type at the top level
-  // exactly as the wire sent it. A wrapped `{kind, payload}` frame is the wire
-  // envelope, never a stored row.
+
+  // --- Devin (captured from `devin acp` 3000.17.20) ---------------------
   {
-    provider: Provider.LETTA,
-    name: 'assembled reasoning',
+    provider: Provider.DEVIN,
+    name: 'shell call, identified in _meta',
     payload: {
-      type: 'assembled_message',
-      kind: 'reasoning',
-      text: 'The user says hello.',
-      completion: 'complete',
-    },
-    category: 'assistant_thinking',
-  },
-  {
-    provider: Provider.LETTA,
-    name: 'tool call of the stored delta',
-    payload: {
-      message_type: 'client_tool_start',
-      tool_call_id: 'call_1',
-      tool_name: 'Bash',
-      tool_input: { command: 'echo hi' },
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call_3',
+      title: 'Ran touch',
+      kind: 'execute',
+      rawInput: { command: 'touch child.txt' },
+      _meta: { 'cognition.ai/inferenceToolName': 'exec' },
     },
     category: 'tool_use',
   },
   {
-    provider: Provider.LETTA,
-    name: 'tool result of the stored delta',
+    provider: Provider.DEVIN,
+    name: 'end of a turn Devin started',
     payload: {
-      message_type: 'tool_return_message',
-      tool_call_id: 'call_1',
-      tool_name: 'Bash',
-      tool_return: 'hi\n',
-    },
-    category: 'tool_result',
-  },
-  // The shapes the worker really persists. The wire discriminator of a
-  // protocol_v2 message is `type`, never `kind`, and the turn end is FLAT: its
-  // fields sit at the top level beside that `type`.
-  {
-    provider: Provider.LETTA,
-    name: 'turn end of the live frame',
-    payload: {
-      type: 'turn_finished',
-      turn_id: 'batch-direct-1',
-      stop_reason: 'end_turn',
-      run_id: 'local-run-1',
-    },
-    category: 'result_divider',
-  },
-  {
-    provider: Provider.LETTA,
-    name: 'assembled assistant text',
-    payload: {
-      type: 'assembled_message',
-      kind: 'text',
-      text: '6912',
-      completion: 'complete',
-    },
-    category: 'assistant_text',
-  },
-  {
-    provider: Provider.LETTA,
-    name: 'user row LeapMux writes',
-    payload: { content: 'What is 1234 + 5678? Reply with just the number.' },
-    category: 'user_content',
-  },
-
-  // --- Factory Droid -----------------------------------------------------
-  {
-    provider: Provider.DROID,
-    name: 'assistant text',
-    payload: {
-      type: 'assembled_message',
-      kind: 'text',
-      text: 'Hello from the mock model.',
-      completion: 'complete',
-    },
-    category: 'assistant_text',
-  },
-  {
-    provider: Provider.DROID,
-    name: 'tool call',
-    payload: {
-      type: 'tool_call',
-      toolUse: {
-        type: 'tool_use',
-        id: 'call_1',
-        name: 'Execute',
-        input: { command: 'echo hi' },
+      jsonrpc: '2.0',
+      method: '_cognition.ai/agent_stopped',
+      params: {
+        cause: 'complete',
+        stats: { toolCalls: 2 },
+        sessionId: 's',
       },
     },
-    category: 'tool_use',
-  },
-  {
-    provider: Provider.DROID,
-    name: 'tool result',
-    payload: {
-      type: 'tool_result',
-      toolUseId: 'call_1',
-      content: 'hi\n',
-      isError: false,
-    },
-    category: 'tool_result',
-  },
-  {
-    provider: Provider.DROID,
-    name: 'turn end',
-    payload: { type: 'agent_turn_completed', reason: 'completed', turnId: 't1' },
     category: 'result_divider',
   },
   {
-    provider: Provider.DROID,
-    name: 'working state bookkeeping',
-    payload: { type: 'droid_working_state_changed', newState: 'idle' },
-    category: 'unknown',
+    provider: Provider.DEVIN,
+    name: 'retry of a model request',
+    payload: {
+      jsonrpc: '2.0',
+      method: '_cognition.ai/connection_retry',
+      params: {
+        attempt: 1,
+        maxAttempts: 3,
+        isStreamRetry: false,
+        sessionId: 's',
+      },
+    },
+    category: 'notification',
+  },
+  {
+    provider: Provider.DEVIN,
+    name: 'session info update',
+    payload: { sessionUpdate: 'session_info_update', title: 'go' },
+    category: 'hidden',
   },
 ]

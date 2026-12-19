@@ -179,6 +179,10 @@ export const PREFIX_FILE_SCROLL = 'fileScroll:'
 export const PREFIX_DIRECTORY_TREE = 'directoryTree:'
 
 /** Singleton sessionStorage keys (exact-match in the key registry). */
+/** The identity of one browser tab that survives a reload. See browserTabIdentity. */
+export const KEY_BROWSER_TAB_ID = 'browser-tab-id'
+/** Layout edits that exceed the keepalive budget when the page unloads. */
+export const KEY_LAYOUT_RELOAD = 'layout-reload'
 /** A private revision link waiting for the current browser tab to sign in. */
 export const KEY_ARTIFACT_CONTINUATION = 'artifact-continuation'
 
@@ -632,18 +636,26 @@ interface SessionKeySpec extends KeySpec {
  * restart" can keep it alive across sessions — capping retention limits the key
  * set without depending on tab-close cleanup.
  *
- * Only per-tab state lives here: CRDT client identity, transient auth drafts,
- * per-tab file scroll positions, and the in-session directory listing cache.
+ * Only per-tab state lives here: the browser tab identity, transient auth drafts,
+ * pending layout edits, file scroll positions, and the directory listing cache.
  * Durable UI state (sidebar layout, workspace/worker/directory tree expansion,
  * tab selection and focus) lives in `LOCAL_KEY_SPECS` (IndexedDB). Without
  * registration the on-load sweep wipes unregistered session keys.
  *
  * Authenticated UI state is account-scoped. A tab outlives a sign-out, so a
- * second account must not inherit its tab pointers, layout or CRDT identity.
+ * second account must not inherit its tab pointers or layout.
  * A revision link starts before the account is known. The app verifies
  * authority before using that private continuation.
  */
 export const SESSION_KEY_SPECS = {
+  // `device`: it identifies the browser tab itself, whichever account signs in there.
+  [KEY_BROWSER_TAB_ID]: { match: 'exact', scope: 'device', ttlMs: 30 * DAY_MS },
+  [KEY_LAYOUT_RELOAD]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 10 * MINUTE_MS,
+    fixedExpiration: true,
+  },
   [KEY_ARTIFACT_CONTINUATION]: {
     match: 'exact',
     scope: 'device',

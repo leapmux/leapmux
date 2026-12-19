@@ -3,7 +3,7 @@ import { isObject } from '~/lib/jsonPick'
 
 // The shared builder for the question list a tool call asked.
 //
-// Four providers -- Cursor, the OpenCode family, ZCode and Pi -- send the same
+// Three providers -- the OpenCode family, ZCode and Pi -- send the same
 // structure under different key spellings: a list of question records, each with a
 // list of option records. The control flow over that structure is identical, and the
 // two invariants inside it are what this module keeps in ONE place:

@@ -48,7 +48,7 @@ describe('SshAuthDialog', () => {
     expect(input.getAttribute('autocomplete')).toBe('off')
 
     // Reveal button uses Tooltip (no DOM title attribute).
-    const revealBtn = screen.getByTestId('ssh-auth-toggle-visibility')
+    const revealBtn = screen.getByTestId('ssh-auth-secret-input-reveal')
     expect(revealBtn.getAttribute('title')).toBeNull()
     fireEvent.click(revealBtn)
     expect(input.type).toBe('text')

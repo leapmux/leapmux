@@ -1,4 +1,4 @@
-import type { ElicitationRequest, PermissionOption, PlanChoice, ControlPrompt as PromptModel } from './model/controlPrompt'
+import type { DialogPrompt, ElicitationRequest, PermissionOption, PlanChoice, ControlPrompt as PromptModel } from './model/controlPrompt'
 import type { ControlResponseSummary } from './model/controlResponse'
 import type { ControlQuestion } from './model/question'
 import type {
@@ -35,6 +35,9 @@ import { KIND_REJECT_ONCE } from './model/controlPrompt'
  *     and its typed text, or the titles of the questions that it dismissed.
  *   - A form reads each field with its title.
  *   - A dialog reads its confirmation or its value.
+ *   - A secret, in a dialog or in a field of a form, reads that the user sent one.
+ *     The Worker stores a placeholder in its place, so the row has no secret to
+ *     show.
  *
  * Feedback, the reason that a refusal states, replaces the words of the choice:
  * it says more. The Worker leaves out feedback that the runtime did not receive,
@@ -75,7 +78,7 @@ export function controlDecisionSummary(
         : null
     case 'dialog':
       return prompt.kind === 'dialog'
-        ? dialogSummary(kind.value)
+        ? dialogSummary(prompt.dialog, kind.value)
         : null
     default:
       return null
@@ -102,6 +105,7 @@ const CONTROL_ANSWER_WORDS = {
   confirmDialog: 'Approved',
   refuseDialog: 'Rejected',
   emptyValue: 'Empty answer',
+  secretSent: 'Secret sent',
 } as const
 
 function label(text: string): ControlResponseSummary {
@@ -122,7 +126,7 @@ function feedbackOrLabel(feedback: string, words: string): ControlResponseSummar
  *
  * An option names nothing when it carries no name, or carries its own id as its
  * name: LeapMux's own allow and deny (`agent.AllowDenyOptions` in Go) carry none,
- * and Goose and Oh My Pi name each option by its id. A one-time allow then reads
+ * and Oh My Pi identifies each option by its id. A one-time allow then reads
  * Allow, and a one-time refusal reads Deny, or Cancel when it also ends the agent's
  * turn, as their buttons do. A remembered one reads the label of its kind.
  */
@@ -277,21 +281,31 @@ function elicitationSummary(request: ElicitationRequest, decision: ElicitationDe
   const lines: string[] = [CONTROL_ANSWER_WORDS.approveForm]
   const content = formContent(decision.contentJson)
   if (content) {
-    const fields = new Map(createElicitationForm(request.schema).fields.map(field => [field.key, field]))
+    const fields = new Map(createElicitationForm(request.schema, request.fieldRules).fields.map(field => [field.key, field]))
     for (const [key, value] of Object.entries(content)) {
       const field = fields.get(key)
-      const option = field?.options.find(candidate => candidate.value === JSON.stringify(value))
-      const text = option?.label ?? (typeof value === 'string'
-        ? value
-        : prettifyJson(value).trimEnd())
+      const labelOf = (item: unknown) => field?.options.find(candidate => candidate.value === JSON.stringify(item))?.label
+      const option = labelOf(value)
+      // A list of options reads as their labels, in the order of the answer.
+      const listed = Array.isArray(value) && field && field.options.length > 0 && value.every(item => labelOf(item) !== undefined)
+        ? value.map(item => labelOf(item)).join(', ')
+        : undefined
+      const text = field?.type === 'secret' && value !== ''
+        ? CONTROL_ANSWER_WORDS.secretSent
+        : option ?? listed ?? (typeof value === 'string'
+          ? value
+          : prettifyJson(value).trimEnd())
       lines.push(`${field?.label || key}: ${text}`)
     }
   }
   return label(lines.join('\n'))
 }
 
-/** A dialog's confirmation, its refusal, its cancellation, or the value it sent, exactly. */
-function dialogSummary(decision: DialogDecision): ControlResponseSummary | null {
+/**
+ * A dialog's confirmation, its refusal, its cancellation, or the value it sent,
+ * exactly. A secret dialog states that it sent a secret, and never the value.
+ */
+function dialogSummary(dialog: DialogPrompt, decision: DialogDecision): ControlResponseSummary | null {
   switch (decision.action) {
     case DialogAction.CONFIRM:
       return label(CONTROL_ANSWER_WORDS.confirmDialog)
@@ -300,8 +314,10 @@ function dialogSummary(decision: DialogDecision): ControlResponseSummary | null 
     case DialogAction.CANCEL:
       return label(CONTROL_ANSWER_WORDS.cancelled)
     case DialogAction.SUBMIT:
-      return label(decision.value === ''
-        ? CONTROL_ANSWER_WORDS.emptyValue
+      if (decision.value === '')
+        return label(CONTROL_ANSWER_WORDS.emptyValue)
+      return label(dialog.variant === 'secret'
+        ? CONTROL_ANSWER_WORDS.secretSent
         : decision.value)
     default:
       return null

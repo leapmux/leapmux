@@ -2004,7 +2004,7 @@ describe('ChatView', () => {
       })),
       contentCompression: ContentCompression.NONE,
       seq: 2n,
-      agentProvider: AgentProvider.KILO,
+      agentProvider: AgentProvider.GROK_BUILD,
       spanId,
       spanType: 'edit',
       agentSessionId,
@@ -2020,7 +2020,7 @@ describe('ChatView', () => {
       })),
       contentCompression: ContentCompression.NONE,
       seq: 73n,
-      agentProvider: AgentProvider.KILO,
+      agentProvider: AgentProvider.GROK_BUILD,
       spanId,
       spanType: 'edit',
       agentSessionId,
@@ -6643,6 +6643,48 @@ describe('chat view virtualized with stubbed deps', () => {
 
       api.noteReaderInput()
       await waitFor(() => expect(advance).toHaveBeenCalledWith(12n))
+    })
+
+    // A read of a prop during the disposal can run the owner of the view again, which disposes the
+    // view inside its own disposal. Solid then throws, and the rest of the page stops updating.
+    it('sends the pending report when the view goes away, and reads no timeline prop while it does', async () => {
+      const advance = vi.fn(async () => {})
+      const timelineReads = vi.fn()
+      let api!: ChatScrollApi
+      const timeline = buildTimeline({
+        maxSeq: 5n,
+        readPosition: {
+          get: vi.fn(async () => ({ seq: 0n, readAtMs: undefined })),
+          advance,
+          enabled: true,
+          now: () => t0,
+        },
+      })
+      const props = {
+        messages: [
+          message('m1', 1),
+          message('m2', 2),
+        ],
+        get timeline() {
+          timelineReads()
+          return timeline
+        },
+        onScrollApiReady: (ready: ChatScrollApi) => { api = ready },
+      }
+      const { unmount } = render(() => <ChatView {...props} />)
+      admitRows()
+      await Promise.resolve()
+      await Promise.resolve()
+
+      // The first input reports at once. The second one waits for the interval.
+      api.noteReaderInput()
+      api.noteReaderInput()
+      await waitFor(() => expect(advance).toHaveBeenCalledTimes(1))
+
+      timelineReads.mockClear()
+      unmount()
+      expect(advance).toHaveBeenCalledTimes(2)
+      expect(timelineReads).not.toHaveBeenCalled()
     })
 
     it('runs no visit and sends no report when readPosition.enabled is false', async () => {

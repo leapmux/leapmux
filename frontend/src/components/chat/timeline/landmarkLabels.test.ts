@@ -227,7 +227,7 @@ describe('messageLabelText', () => {
       id: 'm1',
       source: MessageSource.AGENT,
       seq: 5n,
-      agentProvider: AgentProvider.KILO,
+      agentProvider: AgentProvider.GROK_BUILD,
       contentCompression: ContentCompression.NONE,
       supplementalContentCompression: ContentCompression.NONE,
       content: new TextEncoder().encode(JSON.stringify(frame)),
@@ -1003,15 +1003,15 @@ describe('warmLandmarkLabels', () => {
 })
 
 describe('warmLandmarkLabels of a label that reads a settings label', () => {
-  function droidPlanApproval(): AgentChatMessage {
-    const message = makeControlResponseMessage(AgentProvider.DROID, { approved: true }, undefined, {
+  function devinPlanApproval(): AgentChatMessage {
+    const message = makeControlResponseMessage(AgentProvider.DEVIN, { approved: true }, undefined, {
       prompt: create(ControlPromptSchema, {
         kind: { case: 'plan', value: {} },
       }),
       decision: create(ControlDecisionSchema, {
         kind: {
           case: 'plan',
-          value: { approve: true, permissionMode: 'auto-medium' },
+          value: { approve: true, permissionMode: 'accept-edits' },
         },
       }),
     })
@@ -1019,19 +1019,19 @@ describe('warmLandmarkLabels of a label that reads a settings label', () => {
     return message
   }
 
-  function droidModeLabels(): void {
-    updateSettingsLabelCache(AgentProvider.DROID, [
+  function devinModeLabels(): void {
+    updateSettingsLabelCache(AgentProvider.DEVIN, [
       create(AvailableOptionGroupSchema, {
         id: 'permissionMode',
         options: [
-          { id: 'auto-medium', name: 'Auto (Medium)' },
+          { id: 'accept-edits', name: 'Accept Edits' },
         ],
       }),
     ])
   }
 
   it('resolves the row again when the settings label that it read arrives', async () => {
-    const approval = droidPlanApproval()
+    const approval = devinPlanApproval()
     const sources = sourcesOf({
       peek: seq => seq === 5n
         ? resolvedOf(approval)
@@ -1040,19 +1040,19 @@ describe('warmLandmarkLabels of a label that reads a settings label', () => {
     await cache.warm('a1', [
       req(5n, LandmarkKind.CONTROL_RESPONSE),
     ], sources)
-    expect(cache.get('a1', 5n)).toBe('Approve (auto-medium)')
+    expect(cache.get('a1', 5n)).toBe('Approve (accept-edits)')
 
-    droidModeLabels()
+    devinModeLabels()
     // The cached label shows the mode by its raw value: it returns undefined until a warm.
     expect(cache.get('a1', 5n)).toBeUndefined()
     await cache.warm('a1', [
       req(5n, LandmarkKind.CONTROL_RESPONSE),
     ], sources)
-    expect(cache.get('a1', 5n)).toBe('Approve (Auto (Medium))')
+    expect(cache.get('a1', 5n)).toBe('Approve (Accept Edits)')
   })
 
   it('keeps the cached label while the settings labels that it read are unchanged', async () => {
-    const approval = droidPlanApproval()
+    const approval = devinPlanApproval()
     await cache.warm('a1', [
       req(5n, LandmarkKind.CONTROL_RESPONSE),
     ], sourcesOf({
@@ -1060,19 +1060,19 @@ describe('warmLandmarkLabels of a label that reads a settings label', () => {
         ? resolvedOf(approval)
         : undefined,
     }))
-    updateSettingsLabelCache(AgentProvider.DROID, [
+    updateSettingsLabelCache(AgentProvider.DEVIN, [
       create(AvailableOptionGroupSchema, {
         id: 'model',
         options: [
-          { id: 'droid-model', name: 'Droid Model' },
+          { id: 'devin-model', name: 'Devin Model' },
         ],
       }),
     ])
-    expect(cache.get('a1', 5n)).toBe('Approve (auto-medium)')
+    expect(cache.get('a1', 5n)).toBe('Approve (accept-edits)')
   })
 
   it('re-resolves in a computation when a settings label that it read arrives', () => {
-    const approval = droidPlanApproval()
+    const approval = devinPlanApproval()
     const sources = sourcesOf({
       peek: seq => seq === 5n
         ? resolvedOf(approval)
@@ -1089,10 +1089,10 @@ describe('warmLandmarkLabels of a label that reads a settings label', () => {
       createComputed(() => {
         label = cache.get('a1', 5n)
       })
-      expect(label).toBe('Approve (auto-medium)')
+      expect(label).toBe('Approve (accept-edits)')
 
-      droidModeLabels()
-      expect(label).toBe('Approve (Auto (Medium))')
+      devinModeLabels()
+      expect(label).toBe('Approve (Accept Edits)')
       dispose()
     })
   })
@@ -1100,7 +1100,7 @@ describe('warmLandmarkLabels of a label that reads a settings label', () => {
   it('fetches an out-of-window label again when the settings label that it read arrives', async () => {
     const fetchMessages = vi.fn(async () => ({
       messages: [
-        droidPlanApproval(),
+        devinPlanApproval(),
       ],
       servedLookups: 1,
     }))
@@ -1108,21 +1108,21 @@ describe('warmLandmarkLabels of a label that reads a settings label', () => {
     await cache.warm('a1', [
       req(5n, LandmarkKind.CONTROL_RESPONSE),
     ], sources)
-    expect(cache.get('a1', 5n)).toBe('Approve (auto-medium)')
+    expect(cache.get('a1', 5n)).toBe('Approve (accept-edits)')
 
-    droidModeLabels()
+    devinModeLabels()
     expect(cache.get('a1', 5n)).toBeUndefined()
     await cache.warm('a1', [
       req(5n, LandmarkKind.CONTROL_RESPONSE),
     ], sources)
-    expect(cache.get('a1', 5n)).toBe('Approve (Auto (Medium))')
+    expect(cache.get('a1', 5n)).toBe('Approve (Accept Edits)')
     expect(fetchMessages).toHaveBeenCalledTimes(2)
   })
 
   it('warms an out-of-window label again in a computation when the settings label arrives', async () => {
     const fetchMessages = vi.fn(async () => ({
       messages: [
-        droidPlanApproval(),
+        devinPlanApproval(),
       ],
       servedLookups: 1,
     }))
@@ -1140,9 +1140,9 @@ describe('warmLandmarkLabels of a label that reads a settings label', () => {
       return dispose
     })
     try {
-      await vi.waitFor(() => expect(label).toBe('Approve (auto-medium)'))
-      droidModeLabels()
-      await vi.waitFor(() => expect(label).toBe('Approve (Auto (Medium))'))
+      await vi.waitFor(() => expect(label).toBe('Approve (accept-edits)'))
+      devinModeLabels()
+      await vi.waitFor(() => expect(label).toBe('Approve (Accept Edits)'))
     }
     finally {
       dispose()

@@ -146,6 +146,36 @@ func TestToolTranscriptKeepsAPendingResultTheRowRefused(t *testing.T) {
 	assert.Equal(t, int64(1), passes.Load())
 }
 
+// A model can think for minutes after a tool call, and no message of the transcript then starts a read. A source whose
+// store is quick gets one read behind the row. Any other source waits for the next message, as before.
+func TestToolTranscriptReadsAfterTheRowForAQuickStore(t *testing.T) {
+	t.Parallel()
+	for name, quick := range map[string]bool{"quick store": true, "slow store": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sink := &agenttest.Sink{}
+			var reads atomic.Int64
+			transcript, source := newTestToolTranscript(t, agent.NewProviderServices(sink), func(pending map[string]agent.MessageContent, final bool) map[string][]byte {
+				assert.False(t, final, "no turn ended")
+				assert.Contains(t, pending, "call")
+				reads.Add(1)
+				return map[string][]byte{"call": []byte(`{"recovered":true}`)}
+			})
+			source.readsAfterClose = quick
+			persistToolResult(t, transcript, "call")
+			transcript.WaitForSupplementsForTest()
+			if !quick {
+				assert.Zero(t, reads.Load())
+				assert.Empty(t, sink.Messages()[0].SupplementalContent)
+				return
+			}
+			assert.Equal(t, int64(1), reads.Load())
+			assert.JSONEq(t, `{"recovered":true}`, string(sink.Messages()[0].SupplementalContent))
+			assert.Empty(t, transcript.PendingSpanIDsForTest())
+		})
+	}
+}
+
 // CleanupChildAgent is part of the same interface, and the wrapper is the only holder
 // of the child transcript. Without the override the map kept every dead child and each
 // turn end re-ran that child's whole pass.
@@ -573,9 +603,13 @@ type testToolSource struct {
 	initialHook func([]byte) []byte
 	observeHook func(agent.MessageContent)
 	finishHook  func()
+	// readsAfterClose is the answer of ReadsAfterClose.
+	readsAfterClose bool
 }
 
 func (t *testToolSource) ProviderName() string { return "Test" }
+
+func (t *testToolSource) ReadsAfterClose() bool { return t.readsAfterClose }
 
 func (source *testToolSource) InitialSupplement(_ context.Context, _ string, original []byte, _ agent.SpanInfo) ([]byte, error) {
 	if source.initialHook == nil {
@@ -929,12 +963,119 @@ func TestCapturedToolTranscriptEnrichmentObserverCanFinishTheSameTurn(t *testing
 	case <-time.After(30 * time.Second):
 		t.Fatal("the nested divider did not finish after the observer returned")
 	}
-	assert.NoError(t, callbackErr)
+	// The turn end runs at once, or the queue retains it behind the trigger write that
+	// is still in flight (TestToolTranscriptRetainedTurnEndStillReadsTheRowsOfItsTurn).
+	assert.True(t, agent.OutputRetained(callbackErr), "the queue owns the turn end: %v", callbackErr)
 	transcript.WaitForSupplementsForTest()
 	rows := sink.Messages()
 	require.Len(t, rows, 3)
 	assert.JSONEq(t, `{"interim":true,"final":true}`, string(rows[0].SupplementalContent))
 	assert.Empty(t, transcript.PendingSpanIDsForTest())
+}
+
+// heldTriggerSink holds the write of the trigger row after it stores the row, until
+// the test releases it. The output queue keeps the write in flight meanwhile, as a busy
+// database keeps it.
+type heldTriggerSink struct {
+	*agenttest.Sink
+	held    chan struct{}
+	release chan struct{}
+}
+
+func (sink *heldTriggerSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
+	err := sink.Sink.PersistMessage(source, content, span)
+	if string(content.Original) == `{"trigger":true}` {
+		close(sink.held)
+		<-sink.release
+	}
+	return err
+}
+
+// An enrichment observer ends the turn while another write of the output queue is still
+// in flight, so the queue retains the boundary and runs it after that write. The interim
+// pass settles the tool row before the queue runs the boundary. The final pass of the
+// boundary still reads the row, as it does when the observer ends the turn at once. Each
+// boundary that the queue runs behaves the same: a turn end, FinalizePending, and a
+// retirement.
+func TestToolTranscriptRetainedTurnEndStillReadsTheRowsOfItsTurn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// end runs the boundary from the enrichment observer and checks its immediate result.
+		end  func(transcript *Transcript) error
+		rows int
+	}{
+		{name: "turn end", rows: 3, end: func(transcript *Transcript) error {
+			err := transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
+			if err == nil || !agent.OutputRetained(err) {
+				return fmt.Errorf("the in-flight trigger write did not retain the turn end: %v", err)
+			}
+			return nil
+		}},
+		{name: "FinalizePending", rows: 2, end: func(transcript *Transcript) error {
+			if err := transcript.FinalizePending(); !errors.Is(err, agent.ErrOutputInFlight) {
+				return fmt.Errorf("the in-flight trigger write did not retain the final enrichment: %v", err)
+			}
+			return nil
+		}},
+		{name: "retirement", rows: 2, end: func(transcript *Transcript) error {
+			transcript.startRetirement()
+			return nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sink := &heldTriggerSink{Sink: &agenttest.Sink{}, held: make(chan struct{}), release: make(chan struct{})}
+			writer := &reentrantToolWriter{ProviderServices: agent.NewProviderServices(sink)}
+			transcript, _ := newTestToolTranscript(t, writer, func(pending map[string]agent.MessageContent, final bool) map[string][]byte {
+				result := make(map[string][]byte, len(pending))
+				for id := range pending {
+					if final {
+						result[id] = []byte(`{"final":true}`)
+					} else {
+						result[id] = []byte(`{"interim":true}`)
+					}
+				}
+				return result
+			})
+			ended := make(chan error, 1)
+			writer.enrichHook = func() { ended <- tc.end(transcript) }
+			require.NoError(t, transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+				agent.MessageContent{Original: []byte(`{"toolCallId":"call"}`)}, agent.SpanInfo{SpanID: "call", Closing: true}))
+			triggered := make(chan error, 1)
+			go func() {
+				triggered <- transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+					agent.MessageContent{Original: []byte(`{"trigger":true}`)}, agent.SpanInfo{})
+			}()
+			<-sink.held
+			select {
+			case err := <-ended:
+				require.NoError(t, err)
+			case <-time.After(blockedReaderWait):
+				t.Fatal("the enrichment observer never ended the turn")
+			}
+			// The interim pass settles the row before the queue runs the boundary.
+			transcript.WaitForSupplementsForTest()
+			assert.JSONEq(t, `{"interim":true}`, string(sink.Messages()[0].SupplementalContent))
+			assert.Len(t, sink.Messages(), 2, "the queue has not run the boundary yet")
+
+			close(sink.release)
+			select {
+			case err := <-triggered:
+				require.NoError(t, err)
+			case <-time.After(blockedReaderWait):
+				t.Fatal("the queue never ran the retained boundary")
+			}
+			require.NoError(t, transcript.queue.WaitForAdmittedWrites(testutil.WallClockContext(t)))
+			rows := sink.Messages()
+			require.Len(t, rows, tc.rows)
+			assert.JSONEq(t, `{"interim":true,"final":true}`, string(rows[0].SupplementalContent))
+			transcript.mu.Lock()
+			assert.Empty(t, transcript.pending)
+			assert.Empty(t, transcript.admissions, "the boundary released its admission")
+			transcript.mu.Unlock()
+		})
+	}
 }
 
 type observationEnrichmentWriter struct {

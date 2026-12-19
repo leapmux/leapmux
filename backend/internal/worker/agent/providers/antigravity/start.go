@@ -14,6 +14,7 @@ import (
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
@@ -106,6 +107,11 @@ func connectAntigravity(ctx context.Context, opts agent.Options, sink agent.Prov
 		cancel()
 		return nil, autoCapability{}, nil, err
 	}
+	secret, err := providerkit.NewServerSecret()
+	if err != nil {
+		cancel()
+		return nil, autoCapability{}, nil, err
+	}
 	if opts.AgentDirs == nil {
 		cancel()
 		return nil, autoCapability{}, nil, fmt.Errorf("antigravity requires the Worker's private agent directories")
@@ -121,8 +127,12 @@ func connectAntigravity(ctx context.Context, opts agent.Options, sink agent.Prov
 	for _, dir := range opts.AdditionalDirs {
 		baseArgs = append(baseArgs, "--add-dir", dir)
 	}
+	// agy 1.6 authenticates every local RPC, including discovery and streams.
+	// Pin the private server token after the shell profile and on direct launch.
+	pin := "ANTIGRAVITY_SERVER_CSRF_TOKEN=" + secret
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
-		Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec,
+		SetEnv: []string{pin},
+		Shell:  opts.Shell, LoginShell: opts.LoginShell, Launch: spec,
 		BaseArgs: baseArgs, WorkingDir: opts.WorkingDir,
 	})
 	if err != nil {
@@ -130,7 +140,7 @@ func connectAntigravity(ctx context.Context, opts agent.Options, sink agent.Prov
 		cancel()
 		return nil, autoCapability{}, nil, err
 	}
-	prepared.Cmd.Env = providerkit.FinalizeAgentEnv(prepared.Cmd.Environ(), opts)
+	prepared.Cmd.Env = envutil.PinEnv(providerkit.FinalizeAgentEnv(prepared.Cmd.Environ(), opts), pin)
 
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
@@ -183,7 +193,7 @@ func connectAntigravity(ctx context.Context, opts agent.Options, sink agent.Prov
 	if err := a.bootstrapBackend(ctx); err != nil {
 		return nil, autoCapability{}, nil, fail("session", err)
 	}
-	if err := a.discoverLSPort(ctx, opts.EffectiveStartupTimeout()); err != nil {
+	if err := a.discoverLSPort(ctx, opts.EffectiveStartupTimeout(), secret); err != nil {
 		return nil, autoCapability{}, nil, fail("language server", err)
 	}
 	capability, catalogErr := a.probeAutoAndLoadCatalog(ctx)

@@ -73,3 +73,49 @@ func TestFileOwnerIsTheUserOfThisProcess(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, os.Getuid(), owner)
 }
+
+func TestSharedReturnsOnePrivateDirectory(t *testing.T) {
+	t.Parallel()
+	base := newBase(t)
+	first := startDirs(t, Config{Specs: []Spec{testSpec}, Bases: []string{base}})
+	path, err := first.Shared(testSpec)
+	require.NoError(t, err)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.True(t, info.IsDir())
+	assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+	require.NoError(t, os.WriteFile(filepath.Join(path, "kept"), nil, 0o600))
+
+	// The path survives the next start of the Worker and its sweep.
+	second := startDirs(t, Config{Specs: []Spec{testSpec}, Bases: []string{base}})
+	again, err := second.Shared(testSpec)
+	require.NoError(t, err)
+	assert.Equal(t, path, again)
+	assert.FileExists(t, filepath.Join(path, "kept"))
+	assert.NotEqual(t, path, newDir(t, second, testSpec).Path())
+}
+
+func TestSharedTakesTheNextBaseWhenTheDirectoryIsALink(t *testing.T) {
+	t.Parallel()
+	bad, good := newBase(t), newBase(t)
+	require.NoError(t, os.MkdirAll(parentOf(bad), 0o700))
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(parentOf(bad), testSpec.Prefix+sharedSuffix)))
+	dirs := startDirs(t, Config{Specs: []Spec{testSpec}, Bases: []string{bad, good}})
+	path, err := dirs.Shared(testSpec)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(parentOf(good), testSpec.Prefix+sharedSuffix), path)
+
+	dirs = startDirs(t, Config{Specs: []Spec{testSpec}, Bases: []string{bad}})
+	_, err = dirs.Shared(testSpec)
+	assert.ErrorContains(t, err, "no base can hold a shared agent directory")
+}
+
+func TestSharedRefusesWhatTheWorkerDidNotPrepare(t *testing.T) {
+	t.Parallel()
+	dirs := startDirs(t, Config{Specs: []Spec{testSpec}, Bases: []string{newBase(t)}})
+	_, err := dirs.Shared(Spec{Prefix: "other"})
+	require.ErrorContains(t, err, `"other"`)
+	var absent *Dirs
+	_, err = absent.Shared(testSpec)
+	assert.ErrorIs(t, err, errNotPrepared)
+}

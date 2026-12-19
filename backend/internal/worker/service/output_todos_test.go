@@ -133,38 +133,27 @@ func TestOutputTodos_TodoWriteSnapshotPersists(t *testing.T) {
 	assert.Equal(t, leapmuxv1.TodoStatus(todoevents.StatusInProgress), rows[1].Status)
 }
 
-func TestOutputTodos_OpenCodeFamilyNativeResults(t *testing.T) {
+func TestOutputTodos_OpenCodeNativeResults(t *testing.T) {
 	t.Parallel()
-	for _, provider := range []leapmuxv1.AgentProvider{leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO} {
-		t.Run(provider.String(), func(t *testing.T) {
-			t.Parallel()
-			sink, _, listRows := setupTodoTestForProvider(t, provider)
-			persist := func(status string, todos any) {
-				t.Helper()
-				body := marshalJSON(t, map[string]any{
-					"sessionUpdate": "tool_call_update", "toolCallId": "todos", "status": status,
-					"rawOutput": map[string]any{"metadata": map[string]any{"todos": todos}},
-				})
-				if provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE {
-					body = marshalJSON(t, map[string]any{"type": contracts.OpenCodeNativePartTypeTool, "name": contracts.OpenCodeNativeToolTodoWrite, "state": map[string]any{"status": status, "metadata": map[string]any{"todos": todos}}})
-				}
-				require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: body}, agent.SpanInfo{SpanID: "todos", SpanType: "other"}))
-			}
-			todos := []map[string]string{{"content": "Inspect sample", "status": "in_progress"}, {"content": "Cancelled task", "status": "cancelled"}}
-			persist("pending", todos)
-			assert.Empty(t, listRows())
-			persist("completed", todos)
-			rows := listRows()
-			require.Len(t, rows, 2)
-			assert.Equal(t, "Inspect sample", rows[0].Content)
-			assert.Equal(t, leapmuxv1.TodoStatus(todoevents.StatusInProgress), rows[0].Status)
-			assert.Equal(t, leapmuxv1.TodoStatus(todoevents.StatusDeleted), rows[1].Status)
-			persist("failed", []any{})
-			assert.Len(t, listRows(), 2)
-			persist("completed", []any{})
-			assert.Empty(t, listRows())
-		})
+	sink, _, listRows := setupTodoTestForProvider(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE)
+	persist := func(status string, todos any) {
+		t.Helper()
+		body := marshalJSON(t, map[string]any{"type": contracts.OpenCodeNativePartTypeTool, "name": contracts.OpenCodeNativeToolTodoWrite, "state": map[string]any{"status": status, "metadata": map[string]any{"todos": todos}}})
+		require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: body}, agent.SpanInfo{SpanID: "todos", SpanType: "other"}))
 	}
+	todos := []map[string]string{{"content": "Inspect sample", "status": "in_progress"}, {"content": "Cancelled task", "status": "cancelled"}}
+	persist("pending", todos)
+	assert.Empty(t, listRows())
+	persist("completed", todos)
+	rows := listRows()
+	require.Len(t, rows, 2)
+	assert.Equal(t, "Inspect sample", rows[0].Content)
+	assert.Equal(t, leapmuxv1.TodoStatus(todoevents.StatusInProgress), rows[0].Status)
+	assert.Equal(t, leapmuxv1.TodoStatus(todoevents.StatusDeleted), rows[1].Status)
+	persist("failed", []any{})
+	assert.Len(t, listRows(), 2)
+	persist("completed", []any{})
+	assert.Empty(t, listRows())
 }
 
 func TestOutputTodos_ZCodeStreamedInputReachesTheProjection(t *testing.T) {
@@ -236,37 +225,6 @@ func TestOutputTodos_ZCodeToolUpdatedSnapshotPersists(t *testing.T) {
 	assert.Len(t, rows, 2)
 }
 
-// MiMo keeps its to-do items per session, and a subagent's calls reach the
-// subagent's own transcript, so a call can change an item that this transcript
-// never saw created. The tool row must still land, and the item joins the list.
-func TestOutputTodos_MiMoChangeOfAnUnseenTaskKeepsTheRow(t *testing.T) {
-	t.Parallel()
-	sink, _, listRows := setupTodoTestForProvider(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE)
-	done := `{"type":"message.part.updated","properties":{"part":{"id":"p1","type":"tool","tool":"task","callID":"c1",` +
-		`"state":{"status":"completed","input":{"operation":{"action":"done","id":"T7"}},"output":"done → done","metadata":{"id":"T7","status":"done"}}}}}`
-	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
-		agent.MessageContent{Original: []byte(done)}, agent.SpanInfo{SpanID: "c1", SpanType: "task", Closing: true}))
-
-	rows := listRows()
-	require.Len(t, rows, 1)
-	assert.Equal(t, "T7", rows[0].TaskID)
-	assert.Equal(t, leapmuxv1.TodoStatus_TODO_STATUS_COMPLETED, rows[0].Status)
-
-	list := `{"type":"message.part.updated","properties":{"part":{"id":"p2","type":"tool","tool":"task","callID":"c2",` +
-		`"state":{"status":"completed","input":{"operation":{"action":"list"}},"output":"T7 done — Ship the release","metadata":{"count":1,"ids":["T7"]}}}}}`
-	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
-		agent.MessageContent{Original: []byte(list)}, agent.SpanInfo{SpanID: "c2", SpanType: "task", Closing: true}))
-	rows = listRows()
-	require.Len(t, rows, 1)
-	assert.Equal(t, "Ship the release", rows[0].Content, "a later list states the item's text")
-}
-
-// One provider's to-do shape must never populate another provider's list. The dispatch
-// through the plugin is the whole mechanism, and this is what proves it: before it, a
-// shared extractor tried every shape on every message, so the reader was decided by the
-// message body rather than by the agent that produced it. ZCode makes that reachable --
-// it gives its tool the same name Claude Code does, `TodoWrite` -- and this pins the
-// ownership: each shape feeds its own provider's list and no other.
 func TestOutputTodos_OneProvidersShapeNeverFeedsAnother(t *testing.T) {
 	t.Parallel()
 
@@ -280,24 +238,20 @@ func TestOutputTodos_OneProvidersShapeNeverFeedsAnother(t *testing.T) {
 			  "input":{"todos":[{"content":"A","status":"pending"}]}}]}}`},
 		"codex plan": {leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, "",
 			`{"method":"turn/plan/updated","params":{"plan":[{"step":"A","status":"pending"}]}}`},
-		"acp plan": {leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO, "",
+		"acp plan": {leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD, "",
 			`{"sessionUpdate":"plan","entries":[{"content":"A","status":"pending"}]}`},
 		"opencode native todos": {leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, "todowrite", `{"type":"session.tool.success","data":{"name":"todowrite","metadata":{"todos":[{"content":"A","status":"pending"}]}}}`},
 		"zcode tool.updated": {leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE, "TodoWrite",
 			`{"type":"tool.updated","payload":{"kind":"scheduled","toolCallId":"c1","toolName":"TodoWrite",
 			  "input":{"todos":[{"content":"A","status":"pending"}]}}}`},
-		"mimo task": {leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE, "task",
-			`{"type":"message.part.updated","properties":{"part":{"id":"p1","type":"tool","tool":"task","callID":"c1",
-			  "state":{"status":"completed","input":{"operation":{"action":"create","summary":"A"}},"metadata":{"id":"T1","status":"open"}}}}}`},
 	}
 	readers := []leapmuxv1.AgentProvider{
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE,
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE,
 	}
 
 	for name, shape := range shapes {
@@ -728,7 +682,7 @@ func TestOutputTodos_CodexPlanSnapshotPopulates(t *testing.T) {
 func TestOutputTodos_AcpPlanSnapshotPopulates(t *testing.T) {
 	t.Parallel()
 
-	sink, _, listRows := setupTodoTestForProvider(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO)
+	sink, _, listRows := setupTodoTestForProvider(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD)
 	body := marshalJSON(t, map[string]any{
 		"sessionUpdate": "plan",
 		"entries": []any{
@@ -744,100 +698,43 @@ func TestOutputTodos_AcpPlanSnapshotPopulates(t *testing.T) {
 	assert.Equal(t, leapmuxv1.TodoStatus(todoevents.StatusCompleted), rows[1].Status)
 }
 
-// closingToolCallRow persists the row that CLOSES one ACP tool call (Cursor's,
-// Gemini's) and returns the bytes the enrichment must state back as the original
-// content.
+// Complete the row with a later ACP protocol supplement. Until then the
+// original carries no plan and cannot change the list.
 func closingToolCallRow(t *testing.T, sink agent.ProviderServices, toolCallID string) []byte {
 	t.Helper()
-	original := marshalJSON(t, map[string]any{
-		"sessionUpdate": "tool_call_update", "toolCallId": toolCallID, "status": "completed",
-	})
+	original := marshalJSON(t, map[string]any{"toolCallId": toolCallID})
 	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 		agent.MessageContent{Original: original}, agent.SpanInfo{SpanID: toolCallID, Closing: true}))
 	return original
 }
 
-// cursorTodoSupplement is what the Cursor worker stores for one cursor/update_todos
-// frame: the method beside its params under the contract's own key, and the identity
-// of the row it belongs to. A supplement that identifies no row reaches none, on either
-// side of the language boundary.
-func cursorTodoSupplement(t *testing.T, toolCallID, params string) []byte {
+func planSupplement(t *testing.T, toolCallID string, todos []map[string]string) []byte {
 	t.Helper()
 	return marshalJSON(t, map[string]any{
-		contracts.ACPSupplementIdentitySessionUpdate: "tool_call_update",
-		contracts.ACPSupplementIdentityToolCallID:    toolCallID,
-		contracts.ACPSupplementIdentityStatus:        "completed",
-		contracts.CursorSupplementExtension: map[string]any{
-			"method": contracts.CursorMethodUpdateTodos,
-			"params": json.RawMessage(params),
-		},
+		contracts.ACPSupplementIdentityToolCallID: toolCallID,
+		contracts.ACPSupplementProtocol:           map[string]any{"sessionUpdate": "plan", "entries": todos},
 	})
 }
 
-// Cursor's to-do list reaches the row as a SUPPLEMENT, one frame after the tool call
-// it describes, because the `merge` flag travels on that frame alone. Nothing else
-// applies a to-do event at an enrichment, so without this path the list stays empty.
-func TestOutputTodos_CursorExtensionFrameFeedsTheStore(t *testing.T) {
+func TestOutputTodos_EnrichedPlanFeedsTheStore(t *testing.T) {
 	t.Parallel()
 
-	sink, _, listRows := setupTodoTestForProvider(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR)
-	original := closingToolCallRow(t, sink, "call-1")
-	replace := `{"toolCallId":"call-1","todos":[` +
-		`{"id":"1","content":"one","status":"in_progress"},` +
-		`{"id":"2","content":"two","status":"pending"}],"merge":false}`
-	written, err := sink.EnrichMessage(agent.MessageEnrichment{
-		SpanID: "call-1", OriginalContent: original, SupplementalContent: cursorTodoSupplement(t, "call-1", replace),
-	})
-	require.NoError(t, err)
-	require.True(t, written)
-
-	rows := listRows()
-	require.Len(t, rows, 2)
-	assert.Equal(t, "one", rows[0].Content)
-	assert.Equal(t, leapmuxv1.TodoStatus(todoevents.StatusInProgress), rows[0].Status)
-	assert.Equal(t, leapmuxv1.TodoStatus(todoevents.StatusPending), rows[1].Status)
-}
-
-// geminiTodoSupplement is what the Gemini tool transcript stores beside one
-// completed write_todos row: the identity of the row, and the native session
-// record under the contract's own key in rawOutput.
-func geminiTodoSupplement(t *testing.T, toolCallID string, todos []map[string]string) []byte {
-	t.Helper()
-	return marshalJSON(t, map[string]any{
-		contracts.ACPSupplementIdentitySessionUpdate: "tool_call_update",
-		contracts.ACPSupplementIdentityToolCallID:    toolCallID,
-		contracts.ACPSupplementIdentityStatus:        "completed",
-		contracts.ACPSupplementRawOutput: map[string]any{contracts.GeminiSupplementStoredToolRecord: map[string]any{
-			"id": toolCallID, "name": contracts.GeminiToolTodoWrite, "status": "success",
-			"args":          map[string]any{"todos": todos},
-			"resultDisplay": map[string]any{"todos": todos},
-		}},
-	})
-}
-
-// Gemini CLI states a to-do list only in its session record, and the record
-// reaches the completed row as a supplement, after the row is stored. The list
-// must reach the store through that enrichment, replace an earlier list, and
-// clear it when the record states an empty list.
-func TestOutputTodos_GeminiStoredRecordFeedsTheStore(t *testing.T) {
-	t.Parallel()
-
-	sink, _, listRows := setupTodoTestForProvider(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI)
+	sink, _, listRows := setupTodoTestForProvider(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD)
 	enrich := func(toolCallID string, todos []map[string]string) {
 		t.Helper()
 		original := closingToolCallRow(t, sink, toolCallID)
 		written, err := sink.EnrichMessage(agent.MessageEnrichment{
-			SpanID: toolCallID, OriginalContent: original, SupplementalContent: geminiTodoSupplement(t, toolCallID, todos),
+			SpanID: toolCallID, OriginalContent: original, SupplementalContent: planSupplement(t, toolCallID, todos),
 		})
 		require.NoError(t, err)
 		require.True(t, written)
 	}
 
 	enrich("write_todos__c1", []map[string]string{
-		{"description": "pending task", "status": "pending"},
-		{"description": "active task", "status": "in_progress"},
-		{"description": "blocked task", "status": "blocked"},
-		{"description": "cancelled task", "status": "cancelled"},
+		{"content": "pending task", "status": "pending"},
+		{"content": "active task", "status": "in_progress"},
+		{"content": "blocked task", "status": "blocked"},
+		{"content": "cancelled task", "status": "cancelled"},
 	})
 	rows := listRows()
 	require.Len(t, rows, 4)
@@ -849,7 +746,7 @@ func TestOutputTodos_GeminiStoredRecordFeedsTheStore(t *testing.T) {
 		leapmuxv1.TodoStatus(todoevents.StatusDeleted),
 	}, []leapmuxv1.TodoStatus{rows[0].Status, rows[1].Status, rows[2].Status, rows[3].Status})
 
-	enrich("write_todos__c2", []map[string]string{{"description": "replacement task", "status": "completed"}})
+	enrich("write_todos__c2", []map[string]string{{"content": "replacement task", "status": "completed"}})
 	rows = listRows()
 	require.Len(t, rows, 1, "the second snapshot replaces the first")
 	assert.Equal(t, "replacement task", rows[0].Content)
@@ -859,91 +756,52 @@ func TestOutputTodos_GeminiStoredRecordFeedsTheStore(t *testing.T) {
 	assert.Empty(t, listRows(), "an empty snapshot clears the list")
 }
 
-// A merge frame states the rows that CHANGED. Reading it as a snapshot would delete
-// every row it stayed silent about, which is every row after the first update.
-func TestOutputTodos_CursorMergeFrameLeavesTheRowsItOmits(t *testing.T) {
-	t.Parallel()
-
-	sink, _, listRows := setupTodoTestForProvider(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR)
-	first := closingToolCallRow(t, sink, "call-1")
-	replace := `{"toolCallId":"call-1","todos":[` +
-		`{"id":"1","content":"one","status":"in_progress"},` +
-		`{"id":"2","content":"two","status":"pending"},` +
-		`{"id":"3","content":"three","status":"pending"}],"merge":false}`
-	written, err := sink.EnrichMessage(agent.MessageEnrichment{
-		SpanID: "call-1", OriginalContent: first, SupplementalContent: cursorTodoSupplement(t, "call-1", replace),
-	})
-	require.NoError(t, err)
-	require.True(t, written)
-
-	second := closingToolCallRow(t, sink, "call-2")
-	merge := `{"toolCallId":"call-2","todos":[` +
-		`{"id":"1","content":"one","status":"completed"},` +
-		`{"id":"2","content":"two","status":"in_progress"}],"merge":true}`
-	written, err = sink.EnrichMessage(agent.MessageEnrichment{
-		SpanID: "call-2", OriginalContent: second, SupplementalContent: cursorTodoSupplement(t, "call-2", merge),
-	})
-	require.NoError(t, err)
-	require.True(t, written)
-
-	rows := listRows()
-	require.Len(t, rows, 3, "the row the merge frame omitted stays")
-	assert.Equal(t, leapmuxv1.TodoStatus(todoevents.StatusCompleted), rows[0].Status)
-	assert.Equal(t, leapmuxv1.TodoStatus(todoevents.StatusInProgress), rows[1].Status)
-	assert.Equal(t, "three", rows[2].Content)
-	assert.Equal(t, leapmuxv1.TodoStatus(todoevents.StatusPending), rows[2].Status)
-}
-
-// The SECOND enrichment of one row must not replay the frame the FIRST one carried.
+// The SECOND enrichment of one row must not replay the list the FIRST one carried.
 //
 // A supplement survives the next enrichment -- tooltranscript.MergeSupplements replaces only the
-// keys that collide -- so the cursor/update_todos frame EnrichToolSpan wrote is still
-// on the row when the turn-end store pass enriches it again with the tool record.
-// Guarding on the ORIGINAL content alone found nothing both times, so the second pass
-// re-applied the first frame's merge:false snapshot: every row the later merge frames
-// added was deleted and every status they changed was reverted.
-func TestOutputTodos_EnrichmentNeverReplaysTheFrameTheSupplementAlreadyCarried(t *testing.T) {
+// keys that collide -- so the stored record is still on the row when a later pass
+// enriches it again with another key. Guarding on the ORIGINAL content alone finds
+// nothing both times, so the second pass would apply the first list again and delete
+// every row that a newer list added.
+func TestOutputTodos_EnrichmentNeverReplaysTheListTheSupplementAlreadyCarried(t *testing.T) {
 	t.Parallel()
 
-	sink, _, listRows := setupTodoTestForProvider(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR)
+	sink, _, listRows := setupTodoTestForProvider(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD)
 	first := closingToolCallRow(t, sink, "call-1")
-	snapshot := `{"toolCallId":"call-1","todos":[` +
-		`{"id":"1","content":"one","status":"in_progress"},` +
-		`{"id":"2","content":"two","status":"pending"}],"merge":false}`
+	firstSupplement := planSupplement(t, "call-1", []map[string]string{{"content": "one", "status": "in_progress"}})
 	written, err := sink.EnrichMessage(agent.MessageEnrichment{
-		SpanID: "call-1", OriginalContent: first, SupplementalContent: cursorTodoSupplement(t, "call-1", snapshot),
+		SpanID: "call-1", OriginalContent: first, SupplementalContent: firstSupplement,
 	})
 	require.NoError(t, err)
 	require.True(t, written)
 
 	second := closingToolCallRow(t, sink, "call-2")
-	merge := `{"toolCallId":"call-2","todos":[` +
-		`{"id":"3","content":"three","status":"pending"}],"merge":true}`
 	written, err = sink.EnrichMessage(agent.MessageEnrichment{
-		SpanID: "call-2", OriginalContent: second, SupplementalContent: cursorTodoSupplement(t, "call-2", merge),
+		SpanID: "call-2", OriginalContent: second,
+		SupplementalContent: planSupplement(t, "call-2", []map[string]string{
+			{"content": "one", "status": "completed"},
+			{"content": "two", "status": "pending"},
+		}),
 	})
 	require.NoError(t, err)
 	require.True(t, written)
-	require.Len(t, listRows(), 3, "the merge frame added its row")
+	require.Len(t, listRows(), 2, "the second list replaced the first")
 
-	// The store pass enriches call-1 a SECOND time. Its supplement still carries the
-	// snapshot -- tooltranscript.MergeSupplements keeps a key nothing collides with -- and the
-	// tool record is the extra key beside it.
-	combined := marshalJSON(t, map[string]any{
-		contracts.CursorSupplementExtension: map[string]any{
-			"method": contracts.CursorMethodUpdateTodos,
-			"params": json.RawMessage(snapshot),
-		},
-		"rawOutput": map[string]any{"content": []any{}},
-	})
-	_, err = sink.EnrichMessage(agent.MessageEnrichment{
-		SpanID: "call-1", OriginalContent: first, SupplementalContent: combined, PreviousRevision: 1,
+	// A later pass enriches call-1 a SECOND time. Its supplement still carries the
+	// record of the first list, and an extra key beside it.
+	var combined map[string]any
+	require.NoError(t, json.Unmarshal(firstSupplement, &combined))
+	combined["extraRecord"] = map[string]any{"note": "a key that nothing collides with"}
+	written, err = sink.EnrichMessage(agent.MessageEnrichment{
+		SpanID: "call-1", OriginalContent: first, SupplementalContent: marshalJSON(t, combined), PreviousRevision: 1,
 	})
 	require.NoError(t, err)
+	require.True(t, written, "the second enrichment must reach the row, or the test proves nothing")
 
 	rows := listRows()
-	require.Len(t, rows, 3, "the re-enrichment must not delete the row the merge frame added")
-	assert.Equal(t, "three", rows[2].Content)
+	require.Len(t, rows, 2, "the re-enrichment must not restore the older list")
+	assert.Equal(t, leapmuxv1.TodoStatus(todoevents.StatusCompleted), rows[0].Status)
+	assert.Equal(t, "two", rows[1].Content)
 }
 
 // An enrichment may only introduce an event the original content does not yield. A
@@ -1861,18 +1719,18 @@ func TestOutputTodos_AllMutationPathsPublishAgentStateLevel(t *testing.T) {
 		const agentID = "agent-todo-enrich"
 		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 			ID: agentID, WorkingDir: t.TempDir(),
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD,
 		}))
 		rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 
-		sink, err := svc.Output.NewRootSink(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR)
+		sink, err := svc.Output.NewRootSink(agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD)
 		require.NoError(t, err)
 		original := closingToolCallRow(t, sink, "call-priv-1")
-		replace := `{"toolCallId":"call-priv-1","todos":[` +
-			`{"id":"1","content":"one","status":"completed"},` +
-			`{"id":"2","content":"two","status":"pending"}],"merge":false}`
 		written, err := sink.EnrichMessage(agent.MessageEnrichment{
-			SpanID: "call-priv-1", OriginalContent: original, SupplementalContent: cursorTodoSupplement(t, "call-priv-1", replace),
+			SpanID: "call-priv-1", OriginalContent: original, SupplementalContent: planSupplement(t, "call-priv-1", []map[string]string{
+				{"content": "one", "status": "completed"},
+				{"content": "two", "status": "pending"},
+			}),
 		})
 		require.NoError(t, err)
 		require.True(t, written)

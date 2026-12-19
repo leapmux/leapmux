@@ -160,7 +160,7 @@ func ensureModelGroup(groups []*leapmuxv1.AvailableOptionGroup, currentModel str
 // Providers WITHOUT model-dependent groups -- the ACP permission-mode / primary-agent
 // providers, whose effort/reasoning axes are server-driven config options living only in the
 // cache, which the server reports again after a model switch even where their option list
-// depends on the model (Qwen Code, Grok Build, Kiro) -- always keep serving the cache across a
+// depends on the model (Grok Build) -- always keep serving the cache across a
 // model edit (the caller overlays the new model as current); falling through to their
 // degenerate static fallback would silently drop those option groups from the popover until
 // relaunch. An unknown requested model (currentModel == "") is also trusted as-is for
@@ -243,7 +243,7 @@ func (r *Registry) fallbackOptionGroups(provider leapmuxv1.AgentProvider, curren
 // The cached model group is the first source of the new model's groups. It is the catalog of the
 // last live run: it lists the models that the CLI reported, and each model option carries its own
 // sub_groups. The static seed is only a fallback for a catalog that states no per-model groups,
-// or does not list the new model. The seed can differ from the live list, and Pi and Cline seed a
+// or does not list the new model. The seed can differ from the live list, and Pi seeds a
 // single placeholder model. A rebuild from the seed alone replaces the live model list with the
 // seed, and it cannot describe a live model at all.
 //

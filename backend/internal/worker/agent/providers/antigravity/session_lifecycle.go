@@ -467,7 +467,7 @@ func (a *Agent) finishCascades(states []*cascadeState, completion agent.MessageC
 		a.retireAllInteractions(state)
 		a.closeBackgroundTasks(state, status)
 		if state.parent != nil {
-			if err := a.finishCascadeOutput(state, completion); err != nil {
+			if err := a.finishCascadeOutput(state, completion); agent.OutputFailed(err) {
 				slog.Error("antigravity finish child output", "agent_id", a.AgentID(), "error", err)
 			}
 			a.closeChildRow(state, status)
@@ -480,7 +480,7 @@ func (a *Agent) finishCascades(states []*cascadeState, completion agent.MessageC
 		}
 	}
 	if root != nil {
-		if err := a.finishCascadeOutput(root, completion); err != nil {
+		if err := a.finishCascadeOutput(root, completion); agent.OutputFailed(err) {
 			slog.Error("antigravity finish root output", "agent_id", a.AgentID(), "error", err)
 		}
 	}
@@ -529,7 +529,7 @@ func (a *Agent) interruptCascade(state *cascadeState, stop agent.StopContext, ca
 			return nil
 		}
 		if !a.IsDiscardingOutput() {
-			if err := a.flushOpenSteps(state, agent.MessageCompletionInterrupted, true); err != nil {
+			if err := a.flushOpenSteps(state, agent.MessageCompletionInterrupted, true); agent.OutputFailed(err) {
 				slog.Error("antigravity flush idle interrupted steps", "agent_id", a.AgentID(), "error", err)
 			}
 		}

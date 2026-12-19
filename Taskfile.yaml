@@ -346,6 +346,7 @@ tasks:
       - frontend/package.json
       - frontend/bun.lock
       - contracts/**/*
+      - frontend/tests/e2e/feature-matrix/checklist.json
       - scripts/generate-contracts.mjs
       - scripts/validate-json.mjs
       - scripts/sync-generated.mjs
@@ -819,6 +820,7 @@ tasks:
       - frontend/scripts/workerEntryBackImportGuard.ts
       - frontend/tsconfig.json
       - frontend/.env*
+      - icons/agents/*.svg
       - frontend/src/**/*
       - exclude: frontend/src/**/*.test.*
       - exclude: frontend/src/**/*.testkit.*

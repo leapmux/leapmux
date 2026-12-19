@@ -123,7 +123,7 @@ const (
 )
 
 // RefusalUnofferedOption states that a provider did not offer an option, in the
-// provider's own display name: "Factory Droid did not offer proceed_always".
+// provider's own display name: "Devin did not offer allow_always".
 func RefusalUnofferedOption(provider leapmuxv1.AgentProvider, option string) string {
 	return agentlabels.DisplayName(provider) + " did not offer " + option
 }
@@ -262,8 +262,7 @@ func DecodeControlInnerResponse(content []byte) json.RawMessage {
 // message. ok is false only when the bytes don't parse as JSON. The message is the user's typed
 // rejection reason, with the contracts.ControlAnswerMessageRejectedByUser sentinel (an auto-filled placeholder,
 // not a real reason) collapsed to "". The SINGLE home for the sentinel rule, shared by the Codex
-// feedback path, the Cursor create-plan transform, and the shared control-response request-id
-// default (ProviderDefaults.ControlResponseRequestID), so a sentinel change lands in exactly one place.
+// feedback path and the shared control-response request-id default (ProviderDefaults.ControlResponseRequestID), so a sentinel change lands in exactly one place.
 func DecodeControlBehavior(content []byte) (requestID, behavior, message string, ok bool) {
 	var cr ControlBehaviorEnvelope
 	if err := json.Unmarshal(content, &cr); err != nil {

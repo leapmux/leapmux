@@ -519,7 +519,7 @@ func (h *testEventsChannelHub) CloseChannel(_ context.Context, req *leapmuxv1.Cl
 // Worker in hub mode, and that a PermissionDenied refusal on one stream leaves
 // sibling streams undisturbed on the same channel.
 func TestSharedWorkerChannels_MultiplexesStreamsAndIsolatesRefusal(t *testing.T) {
-	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 
 	worker := newEventsWorker(agentLevelRow("ag-1", statusActive, idle))
@@ -640,7 +640,7 @@ func TestSharedWorkerChannels_AcquireAndRelease(t *testing.T) {
 	})
 
 	t.Run("leader context cancellation does not poison concurrent waiter", func(t *testing.T) {
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		_, client := startTestEventsChannelHub(t, func(*channel.Dispatcher) {})
 		realCh, err := client.OpenE2EEChannel(ctx, ctx, "worker-A")
 		require.NoError(t, err)
@@ -696,7 +696,7 @@ func TestSharedWorkerChannels_AcquireAndRelease(t *testing.T) {
 	})
 
 	t.Run("canceled caller context closes newly opened channel", func(t *testing.T) {
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		_, client := startTestEventsChannelHub(t, func(*channel.Dispatcher) {})
 		callerCtx, cancelCaller := context.WithCancel(ctx)
 		var openedCh *tunnel.Channel
@@ -727,7 +727,7 @@ func TestSharedWorkerChannels_AcquireAndRelease(t *testing.T) {
 	})
 
 	t.Run("dead cached channel detaches without old release interfering with replacement", func(t *testing.T) {
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		hub, client := startTestEventsChannelHub(t, func(*channel.Dispatcher) {})
 		p := newSharedWorkerChannels(client)
 

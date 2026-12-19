@@ -140,7 +140,7 @@ func TestResolveProviderDefaults_DoesNotMutateInput(t *testing.T) {
 
 // TestResolveProviderDefaults_StampsNoEffort verifies that no provider gets an effort
 // that nobody chose: neither one that manages a model-dependent effort catalog (Codex,
-// Claude Code), nor an ACP provider whose server owns its effort (Cursor). The agent's
+// Claude Code), nor an ACP provider whose server owns its effort (Devin). The agent's
 // CLI then runs the level of its own configuration. The operator's default effort does
 // not apply here either, because it belongs to a new agent only (resolveLaunchOptions).
 // An explicit Auto stays, because it is a choice.
@@ -150,11 +150,11 @@ func TestResolveProviderDefaults_StampsNoEffort(t *testing.T) {
 	for _, provider := range []leapmuxv1.AgentProvider{
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 	} {
 		out := resolveProviderDefaults(testRegistry, map[string]string{}, provider)
 		assert.Emptyf(t, out[agent.OptionIDEffort], "%v gets no effort that nobody chose", provider)
-		assert.NotEmptyf(t, out[agent.OptionIDModel], "%v still gets the model default", provider)
+		assert.Equalf(t, testRegistry.DefaultModel(provider), out[agent.OptionIDModel], "%v still gets the model default", provider)
 	}
 
 	explicit := resolveProviderDefaults(testRegistry, map[string]string{agent.OptionIDEffort: agent.EffortAuto}, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
@@ -163,23 +163,23 @@ func TestResolveProviderDefaults_StampsNoEffort(t *testing.T) {
 
 // TestResolveLaunchOptions_FillsTheOperatorEffortDefault verifies that a new agent takes the
 // operator's default effort (LEAPMUX_*_DEFAULT_EFFORT) for any provider that registers one:
-// one that manages its effort (Codex), and an ACP provider (Kilo), for which
+// one that manages its effort (Codex), and an ACP provider (Grok Build), for which
 // applyStartupOptions writes it to the server's "effort" config option. A resumed session
 // takes it too, and an explicit effort, Auto included, wins over it. Without the variable, a
 // new agent gets no effort.
 func TestResolveLaunchOptions_FillsTheOperatorEffortDefault(t *testing.T) {
-	kilo := leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO
+	grok := leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD
 	codex := leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
-	t.Setenv("LEAPMUX_KILO_DEFAULT_EFFORT", "")
-	assert.Empty(t, resolveLaunchOptions(testRegistry, OptionMap{}, kilo, false).Options[agent.OptionIDEffort],
+	t.Setenv("LEAPMUX_GROK_DEFAULT_EFFORT", "")
+	assert.Empty(t, resolveLaunchOptions(testRegistry, OptionMap{}, grok, false).Options[agent.OptionIDEffort],
 		"no override -> no effort (the server picks its own)")
 
-	t.Setenv("LEAPMUX_KILO_DEFAULT_EFFORT", "high")
+	t.Setenv("LEAPMUX_GROK_DEFAULT_EFFORT", "high")
 	t.Setenv("LEAPMUX_CODEX_DEFAULT_EFFORT", "low")
 	for _, test := range []struct {
 		provider leapmuxv1.AgentProvider
 		want     string
-	}{{kilo, "high"}, {codex, "low"}} {
+	}{{grok, "high"}, {codex, "low"}} {
 		for _, resumed := range []bool{false, true} {
 			got := resolveLaunchOptions(testRegistry, OptionMap{}, test.provider, resumed).Options
 			assert.Equalf(t, test.want, got[agent.OptionIDEffort], "%v (resumed=%v) takes the operator default", test.provider, resumed)

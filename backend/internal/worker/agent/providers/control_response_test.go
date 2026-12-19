@@ -82,17 +82,6 @@ func TestControlResponsePreservesNativeAnswerBytes(t *testing.T) {
 	}
 	cases := []nativeAnswerCase{
 		jsonRPCCase("codex questions", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, `{"id":7,"method":"item/tool/requestUserInput","params":{"questions":[{"id":"task","header":"Task"}]}}`, " {\"id\":7,\"result\":{\"answers\":{\"task\":{\"answers\":[\"Inspect\"]}}},\"unknown\":9007199254740993}\n"),
-		jsonRPCCase("cursor questions", leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR, `{"id":7,"method":"cursor/ask_question","params":{"questions":[{"id":"color","prompt":"Choose","options":[{"id":"red","label":"Red"}]}]}}`, `{"id":7,"result":{"outcome":{"outcome":"answered","answers":[{"questionId":"color","selectedOptionIds":["red"]}]}}}`),
-		// An OpenCode question states no JSON-RPC id, so the answer keeps the key
-		// that it addresses.
-		{"kilo questions", leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO, `{"type":"question.asked","properties":{"id":"que_1","questions":[{"header":"Task"}]}}`, "opencode-question:que_1",
-			`{"id":"opencode-question:que_1","result":{"answers":[["Inspect"]]}}`, `{"id":"opencode-question:que_1","result":{"answers":[["Inspect"]]}}`},
-		// MiMo sends each answer to its own HTTP route, so the answer keeps the shape
-		// that AnswerControlRequest wrote, and the persisted row shows that shape.
-		{"mimo questions", leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE, `{"type":"question.asked","properties":{"id":"que_1","questions":[{"header":"Task"}]},"request":{"tool_name":"question"}}`, "mimo-question:que_1",
-			`{"jsonrpc":"2.0","id":"mimo-question:que_1","result":{"answers":[["Inspect"]]}}`, `{"jsonrpc":"2.0","id":"mimo-question:que_1","result":{"answers":[["Inspect"]]}}`},
-		{"mimo permission option", leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE, `{"type":"permission.asked","properties":{"id":"per_1","permission":"bash"},"request":{"tool_name":"bash"}}`, "mimo-permission:per_1",
-			`{"jsonrpc":"2.0","id":"mimo-permission:per_1","result":{"outcome":{"outcome":"selected","optionId":"always"}}}`, `{"jsonrpc":"2.0","id":"mimo-permission:per_1","result":{"outcome":{"outcome":"selected","optionId":"always"}}}`},
 	}
 	// GitHub Copilot publishes no JSON-RPC request, so the Worker refuses such a
 	// stored request before Copilot reads it (agent.StoredControlRequestAgrees).

@@ -39,7 +39,6 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
     <ArtifactOccurrence
       context={props.context?.artifact}
       candidate={seg().artifact}
-      part={props.context?.artifactPart}
       measure={props.context?.premeasureMode}
       displayHeld={isDisplayHeld(props.context)}
     >
@@ -50,7 +49,6 @@ export function MarkdownSegmentList(props: MarkdownSegmentListProps): JSX.Elemen
     <ArtifactOccurrence
       context={props.context?.artifact}
       candidate={seg().artifact}
-      part={props.context?.artifactPart}
       measure={props.context?.premeasureMode}
       displayHeld={isDisplayHeld(props.context)}
       renderHost={artifactActions => (

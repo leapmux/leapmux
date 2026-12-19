@@ -43,9 +43,8 @@ const (
 	TargetAgents      Target = "agents"
 	TargetClaude      Target = "claude"
 	TargetCodex       Target = "codex"
-	TargetCursor      Target = "cursor"
-	TargetGemini      Target = "gemini"
 	TargetAntigravity Target = "antigravity"
+	TargetHermes      Target = "hermes"
 )
 
 type targetSpec struct {
@@ -59,9 +58,9 @@ var targetSpecs = []targetSpec{
 	{target: TargetAgents, relDirs: []string{".agents", "skills"}, alwaysDetect: true},
 	{target: TargetClaude, relDirs: []string{".claude", "skills"}, probeParent: true},
 	{target: TargetCodex, relDirs: []string{".codex", "skills"}},
-	{target: TargetCursor, relDirs: []string{".cursor", "skills"}},
-	{target: TargetGemini, relDirs: []string{".gemini", "skills"}},
 	{target: TargetAntigravity, relDirs: []string{".gemini", "config", "skills"}},
+	// Hermes reads ~/.agents/skills only when its configuration lists it.
+	{target: TargetHermes, relDirs: []string{".hermes", "skills"}},
 }
 
 func (s targetSpec) probePath(targetDir string) string {
@@ -84,8 +83,7 @@ func StandardTargets() []Target {
 // under baseDir in display order. TargetAgents is always included first.
 // TargetClaude is included whenever <baseDir>/.claude exists as a directory,
 // because Claude Code reads ~/.claude/skills rather than ~/.agents/skills.
-// TargetCodex, TargetCursor, and TargetGemini are included when their
-// respective <baseDir>/.<name>/skills directory already exists so existing
+// Every other target is included when its own skill directory already exists so existing
 // installs stay in sync without creating unused dot-directories on fresh
 // machines.
 func DetectInstalledTargets(baseDir string) []Target {
@@ -498,7 +496,7 @@ func parseFrontmatter(raw []byte) (frontmatter, error) {
 }
 
 // NormalizeTarget validates a standard target token ("agents", "claude",
-// "codex", "cursor", "gemini").
+// "codex", "antigravity", "hermes").
 func NormalizeTarget(raw string) (Target, error) {
 	t := Target(strings.ToLower(strings.TrimSpace(raw)))
 	spec, ok := lookupTargetSpec(t)
@@ -537,6 +535,18 @@ func UserTargetDir(baseDir string, target Target, getenv func(string) string) (s
 			return filepath.Join(cfg, "skills"), nil
 		}
 	}
+	if target == TargetHermes {
+		if home := strings.TrimSpace(getenv("HERMES_HOME")); home != "" {
+			if !filepath.IsAbs(home) {
+				return "", errors.New("HERMES_HOME must specify an absolute directory")
+			}
+			return filepath.Join(home, "skills"), nil
+		}
+		// Hermes's default home is elsewhere on Windows.
+		if local := strings.TrimSpace(getenv("LOCALAPPDATA")); runtime.GOOS == "windows" && local != "" {
+			return filepath.Join(local, "hermes", "skills"), nil
+		}
+	}
 	return standardTargetDir(baseDir, target)
 }
 
@@ -560,8 +570,8 @@ func IsCustomTarget(raw string) bool {
 }
 
 // ResolveLocalTargetDir resolves a local target ("agents", "claude", "codex",
-// "cursor", "gemini", or "dir:<path>") relative to baseDir for standard targets
-// or CWD/home for "dir:<path>". It returns the resolved directory path and a
+// "antigravity", "hermes", or "dir:<path>") relative to baseDir for standard
+// targets or CWD/home for "dir:<path>". It returns the resolved directory path and a
 // normalized display label.
 func ResolveLocalTargetDir(baseDir, raw string) (dir string, label string, err error) {
 	return resolveLocalTargetDir(baseDir, raw, os.Getenv)

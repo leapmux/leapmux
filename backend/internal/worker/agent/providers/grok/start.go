@@ -2,13 +2,9 @@ package grok
 
 import (
 	"context"
-	"path/filepath"
-	"runtime"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/envprobe"
-	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -23,34 +19,42 @@ var (
 // its live model and option groups without requesting interactive folder trust
 // or applying startup mode mutations.
 func ProbeCatalog(ctx context.Context, opts agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
-	return acp.ProbeCatalog(ctx, opts, acp.StartSpec[Agent]{
-		Registration: Registration(),
+	return acp.ProbeCatalog(ctx, opts, grokStartSpec(Registration(), func(a *Agent, _ agent.ProviderServices) acp.Hooks {
+		a.stateMu.Lock()
+		a.approval.current = initialApprovalMode("")
+		a.stateMu.Unlock()
+		return acp.Hooks{
+			ModeChannel:         acp.ModeChannelPermissionMode,
+			EffortConfigID:      contracts.GrokConfigReasoningEffort,
+			DisableHostTerminal: true,
+			InitializeMeta: map[string]any{
+				"clientType":       grokClientIdentifier,
+				"clientIdentifier": grokClientIdentifier,
+			},
+			SessionParams:     a.adjustSessionParams,
+			ModelDecorator:    decorateModel,
+			LocalOptionGroups: a.localOptionGroups,
+		}
+	}), contracts.GrokModeDefault)
+}
+
+// grokStartSpec is the launch that every Grok process shares: the stdio agent
+// on its own, with the pinned features, under the hooks of configure.
+//
+// `--no-leader` keeps the process to itself. Without it, a user config.toml
+// that sets `[cli] use_leader = true` attaches this process to a shared leader
+// process that other clients also reach. The sessions then share the state of
+// that process, and it ignores the flags that this process states.
+func grokStartSpec(registration agent.Registration, configure func(*Agent, agent.ProviderServices) acp.Hooks) acp.StartSpec[Agent] {
+	return acp.StartSpec[Agent]{
+		Registration: registration,
 		ProviderName: "grok",
 		BaseArgs:     []string{"agent", "--no-leader", "stdio"},
 		PinnedEnv:    []string{grokDisableAutoUpdaterEnv, grokActiveAgentMessagesEnv},
-		ObserveEnvironment: &shellwrap.ObservationRequest{
-			PathVariables: grokStoreProfile.PathVariables,
-		},
-		NewAgent: func() *Agent { return &Agent{} },
-		Base:     func(a *Agent) *acp.Base { return &a.Base },
-		Configure: func(a *Agent, _ agent.ProviderServices) acp.Hooks {
-			a.stateMu.Lock()
-			a.approval.current = initialApprovalMode("")
-			a.stateMu.Unlock()
-			return acp.Hooks{
-				ModeChannel:         acp.ModeChannelPermissionMode,
-				EffortConfigID:      contracts.GrokConfigReasoningEffort,
-				DisableHostTerminal: true,
-				InitializeMeta: map[string]any{
-					"clientType":       grokClientIdentifier,
-					"clientIdentifier": grokClientIdentifier,
-				},
-				SessionParams:     a.adjustSessionParams,
-				ModelDecorator:    decorateModel,
-				LocalOptionGroups: a.localOptionGroups,
-			}
-		},
-	}, contracts.GrokModeDefault)
+		NewAgent:     func() *Agent { return &Agent{} },
+		Base:         func(a *Agent) *acp.Base { return &a.Base },
+		Configure:    configure,
+	}
 }
 
 // grokFolderTrustCapability is the client capability that makes Grok ASK
@@ -72,35 +76,17 @@ const grokDisableAutoUpdaterEnv = "GROK_DISABLE_AUTOUPDATER=1"
 // Pin it before initialization so each advertised child send has native support.
 const grokActiveAgentMessagesEnv = "GROK_ACTIVE_AGENT_MESSAGES=1"
 
-var grokStoreProfile = envprobe.Request{
-	PathVariables: map[string]string{"GROK_HOME": "", "HOME": "", "USERPROFILE": ""},
-}
-
-// Start starts a Grok Build ACP agent process and performs the handshake.
-//
-// `--no-leader` keeps the process to itself. Without it, a user config.toml
-// that sets `[cli] use_leader = true` attaches this process to a shared leader
-// process that other clients also reach. The sessions then share the state of
-// that process, and it ignores the flags that this process states.
+// Start starts a Grok Build ACP agent process (grokStartSpec) and performs the
+// handshake.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
-	return acp.Start(ctx, opts, sink, acp.StartSpec[Agent]{
-		Registration: Registration(),
-		ProviderName: "grok",
-		BaseArgs:     []string{"agent", "--no-leader", "stdio"},
-		PinnedEnv:    []string{grokDisableAutoUpdaterEnv, grokActiveAgentMessagesEnv},
-		ObserveEnvironment: &shellwrap.ObservationRequest{
-			PathVariables: grokStoreProfile.PathVariables,
-		},
-		SessionConfig: acp.SessionConfig{NewMethod: acp.MethodSessionNew, ResumeMethod: acp.MethodSessionResume},
-		NewAgent:      func() *Agent { return &Agent{} },
-		Base:          func(a *Agent) *acp.Base { return &a.Base },
-		Configure: func(a *Agent, _ agent.ProviderServices) acp.Hooks {
-			return a.configure(opts)
-		},
-		AfterHandshake: func(a *Agent, handshake *acp.SessionResult, opts agent.Options) error {
-			return a.ApplyPermissionModeStartup(handshake, opts, contracts.GrokModeDefault, opts.Model())
-		},
+	spec := grokStartSpec(Registration(), func(a *Agent, _ agent.ProviderServices) acp.Hooks {
+		return a.configure(opts)
 	})
+	spec.SessionConfig = acp.SessionConfig{NewMethod: acp.MethodSessionNew, ResumeMethod: acp.MethodSessionResume}
+	spec.AfterHandshake = func(a *Agent, handshake *acp.SessionResult, opts agent.Options) error {
+		return a.ApplyPermissionModeStartup(handshake, opts, contracts.GrokModeDefault, opts.Model())
+	}
+	return acp.Start(ctx, opts, sink, spec)
 }
 
 // configure returns the hooks of one agent. The approval mode must be known
@@ -110,8 +96,6 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 	a.stateMu.Lock()
 	a.approval.current = initialApprovalMode(opts.Get(contracts.GrokOptionApprovalMode))
 	a.stateMu.Unlock()
-	a.steerReplies.home = grokHome(agent.StoredSessionQuery{HomeDir: opts.HomeDir})
-	a.steerReplies.workingDir = opts.WorkingDir
 	bypass := Registration().PermissionPresets[agent.PermissionPresetBypass]
 	return acp.Hooks{
 		// A dismissed question lets Grok resume its model loop.
@@ -143,20 +127,14 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 		ClientCapabilityMeta: map[string]any{
 			grokFolderTrustCapability: map[string]any{"interactive": true},
 		},
-		InitializeResponse: func(response []byte) {
-			a.useGrokStoreProfile()
-			a.seedAvailableCommands(response)
-		},
-		SessionParams:     a.adjustSessionParams,
-		PromptParams:      a.adjustPromptParams,
-		ModelDecorator:    decorateModel,
-		LocalOptionGroups: a.localOptionGroups,
-		ApplyLocalOption:  a.applyLocalOption,
-		ExtraMethod:       a.handleExtraMethod,
-		ControlRequestObserver: func(sessionID string, line *providerkit.ParsedLine) {
-			a.observeControlRequest(sessionID, line)
-			a.observeGrokSteerControl(sessionID)
-		},
+		InitializeResponse:     a.seedAvailableCommands,
+		SessionParams:          a.adjustSessionParams,
+		PromptParams:           a.adjustPromptParams,
+		ModelDecorator:         decorateModel,
+		LocalOptionGroups:      a.localOptionGroups,
+		ApplyLocalOption:       a.applyLocalOption,
+		ExtraMethod:            a.handleExtraMethod,
+		ControlRequestObserver: a.observeControlRequest,
 		ControlRequestSpanID: acp.ToolCallIDSpanForMethods(
 			contracts.GrokMethodAskUserQuestion,
 			contracts.GrokMethodExitPlanMode,
@@ -180,52 +158,25 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 			if stopped {
 				a.clearPermissionChecks(a.CurrentSessionID())
 			}
-			a.finishLingeringPromptSteer()
 			a.retryResolution.Reset()
-			a.stateMu.Lock()
-			a.chunkStreamStart = 0
-			a.stateMu.Unlock()
 			// Every prompt end clears a live compaction: a native end frame
 			// usually arrived first, and a stop or a failure never gets one.
 			providerkit.EndCompaction(a.Sink())
+			// A trusted repository that waited for the turn loads now.
+			a.reopenTrustedSession()
 			return acp.PromptEnding{}
 		},
 		TurnEndCompletion: grokTurnEndCompletion,
 		// The first genuine model output after a retry resolves its row. The
 		// handler claims no update.
 		SessionUpdateHandler: a.observeRetryContent,
-		// The first chunk of a new model request drops the text that the
-		// previous request left buffered, which a retry discarded (see
-		// observeNotificationMetadata).
-		SessionNotificationMetadata: a.observeNotificationMetadata,
-		UpdateMessageID:             a.grokUpdateMessageID,
-		AssistantTextKey:            a.grokAssistantTextKey,
-		CaptureReplyReconciliation:  a.captureGrokSteerReconciliation,
+		// The metadata states the context in use after each model request,
+		// and the prompt that produced each update (see
+		// readNotificationMetadata).
+		SessionNotificationMetadata: a.readNotificationMetadata,
 		ClearProviderState:          a.clearProviderState,
-		BeforeWaitCleanup:           a.finishGrokSteerJobs,
-	}
-}
-
-func (a *Agent) useGrokStoreProfile() {
-	snapshot, ok := grokStoreProfile.DecodeObservation(a.PreambleMetaValue(envprobe.ObservationKey))
-	if !ok {
-		return
-	}
-	home := snapshot.Paths["GROK_HOME"]
-	if home == "" {
-		homeVariable := "HOME"
-		if runtime.GOOS == "windows" {
-			homeVariable = "USERPROFILE"
-		}
-		if base := snapshot.Paths[homeVariable]; base != "" {
-			home = filepath.Join(base, ".grok")
-		}
-	}
-	if home != "" {
-		a.steerReplies.home = home
-	}
-	if snapshot.WorkingDir != "" {
-		a.steerReplies.workingDir = snapshot.WorkingDir
+		// A trusted repository that waited for the background tasks loads now.
+		BackgroundTasksEnded: a.reopenTrustedSession,
 	}
 }
 
@@ -233,10 +184,11 @@ func (a *Agent) useGrokStoreProfile() {
 // clear replaces the session. The approval mode belongs to the process and
 // stays.
 func (a *Agent) clearProviderState() {
-	a.abandonGrokSteerReplies()
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	a.children.reset()
 	a.controls = controlIndex{}
 	a.turns = turnState{}
+	// The new session reads the trusted configuration as it opens.
+	a.trust = trustState{}
 }

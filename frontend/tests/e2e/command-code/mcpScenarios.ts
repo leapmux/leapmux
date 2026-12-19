@@ -1,14 +1,21 @@
+import type { McpSecretForm } from '../helpers/mcpFormServer'
 import type { McpProbeServer } from '../helpers/mcpProbeServer'
 import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import type { ProviderWorkingDir } from '../helpers/providerWorkingDir'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { expect } from '@playwright/test'
 import { isObject } from '../../../src/lib/jsonPick'
 import { withCleanup } from '../helpers/cleanup'
+import { invokeNativeMcpTool } from '../helpers/mcpExecution'
+import { writeMcpFormServer } from '../helpers/mcpFormServer'
+import { nativeMcpRefusal, readMcpServerReceipt } from '../helpers/mcpServerReceipt'
 import { withNativeConfigurationFile } from '../helpers/nativeConfigurationFile'
 import { assertPrivateNativePath } from '../helpers/nativePrivatePath'
+import { newProviderWorkingDir } from '../helpers/providerWorkingDir'
 import { getGlobalState } from '../helpers/server'
 import { openWorkspace } from '../helpers/ui'
+import { expectMcpSecretFormAsked, expectUnsupportedMcpInput } from '../helpers/unsupportedMcpInput'
 import { closeNativeAgentAndWait } from '../helpers/workerTabs'
 import { openProviderAgent } from '../helpers/workspace'
 import { COMMAND_CODE_AGENT } from './scenarios'
@@ -57,5 +64,43 @@ export async function withCommandCodeMcp(context: ManagedNativeScenarioContext, 
         return
       await closeNativeAgentAndWait(context, agentID)
     })
+  })
+}
+
+/**
+ * Prove that Command Code refuses the input request of an MCP server without a browser form:
+ *
+ * - Its MCP client declares no form input.
+ * - It answers the request with JSON-RPC -32601, so no form appears.
+ * - The model reads the refusal in the tool result.
+ *
+ * With `secret`, the server asks for the secret form, and the proof also requires that form.
+ */
+export async function exerciseCommandCodeMcpInputRefusal(context: ManagedNativeScenarioContext, options: { callId: string, secret?: McpSecretForm }): Promise<void> {
+  const workingDir = newProviderWorkingDir(COMMAND_CODE_AGENT)
+  const receiptLog = join(workingDir, 'form-receipt.json')
+  const server = writeMcpFormServer(workingDir, 'form-server.mjs', {
+    receiptLog,
+    ...(options.secret
+      ? { secret: options.secret }
+      : {}),
+  })
+  await withCommandCodeMcp(context, { server, workingDir }, async () => {
+    await expectUnsupportedMcpInput(context, {
+      receiptLog,
+      callId: options.callId,
+      additionalTestIds: ['control-banner'],
+      invoke: () => invokeNativeMcpTool(context, {
+        server: server.name,
+        tool: 'ask',
+        callId: options.callId,
+        input: {},
+      }),
+    })
+    const receipt = readMcpServerReceipt(receiptLog)
+    expect(receipt.initializeCapabilities, 'the native MCP client declares no form input').not.toHaveProperty('elicitation')
+    expect(nativeMcpRefusal(receipt).reply.error).toEqual({ code: -32601, message: 'Method not found: elicitation/create' })
+    if (options.secret)
+      expectMcpSecretFormAsked(receipt)
   })
 }

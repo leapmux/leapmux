@@ -71,6 +71,57 @@ func TestOutputQueueOwnerReadinessSurvivesAnActiveCallback(t *testing.T) {
 	assert.False(t, queue.HasPending())
 }
 
+// A flush that retries a held write, which fails again, reports that the queue still
+// holds the write. A caller that reads the result with OutputFailed then never treats
+// the write as lost, and a caller that reads it with OutputRetained continues.
+func TestOutputQueueReportsAFailedHeldWriteAsRetained(t *testing.T) {
+	t.Parallel()
+	var queue OutputQueue
+	failures := 2
+	queue.Append(OutputWrite{Label: "held", Run: func() error {
+		if failures > 0 {
+			failures--
+			return assert.AnError
+		}
+		return nil
+	}})
+	for attempt := range 2 {
+		err := queue.Flush()
+		require.ErrorIs(t, err, assert.AnError, "attempt %d keeps the store failure", attempt)
+		assert.True(t, OutputRetained(err), "attempt %d: the queue holds the write: %v", attempt, err)
+		assert.False(t, OutputFailed(err), "attempt %d: no write is lost: %v", attempt, err)
+		assert.True(t, queue.HasPending())
+	}
+	require.NoError(t, queue.Flush())
+	assert.False(t, queue.HasPending())
+}
+
+type retractingTranscript struct{ TranscriptServices }
+
+func (retractingTranscript) RetractMessagesByIdempotencyKey(MessageContent, []string) error {
+	return nil
+}
+
+// A write that a held write keeps waiting reports the failure of that held write once,
+// not wrapped twice.
+func TestOrderedTranscriptReportsAFailedHeldWriteOnce(t *testing.T) {
+	t.Parallel()
+	queue := &OutputQueue{}
+	fail := true
+	queue.Append(OutputWrite{Label: "held", Run: func() error {
+		if fail {
+			return assert.AnError
+		}
+		return nil
+	}})
+	err := OrderedTranscript(queue, retractingTranscript{}).RetractMessagesByIdempotencyKey(MessageContent{}, []string{"key"})
+	require.ErrorIs(t, err, assert.AnError)
+	assert.True(t, OutputRetained(err))
+	assert.Equal(t, "output remains queued: held: "+assert.AnError.Error(), err.Error())
+	fail = false
+	require.NoError(t, queue.Flush())
+}
+
 func TestOutputQueueKeepsTheFailedWriteBeforeLaterWritesAndEffects(t *testing.T) {
 	t.Parallel()
 	var queue OutputQueue

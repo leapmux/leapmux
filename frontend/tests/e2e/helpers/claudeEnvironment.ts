@@ -40,6 +40,7 @@ export function createClaudeEnvironment(options: ClaudeEnvironmentOptions): Reco
     ANTHROPIC_API_KEY: options.modelKey,
     ANTHROPIC_BASE_URL: options.modelURL,
     CLAUDE_CONFIG_DIR: configDir,
+    DISABLE_AUTOUPDATER: '1',
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_TELEMETRY: '1',
   }

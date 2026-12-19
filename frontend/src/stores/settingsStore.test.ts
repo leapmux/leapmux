@@ -1,7 +1,9 @@
 import type { SettingsStorePorts } from './settingsStore'
 import type { SettingDescriptor, SettingValue } from '~/generated/proto/leapmux/v1/settings_pb'
+import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { SettingDescriptorSchema } from '~/generated/proto/leapmux/v1/settings_pb'
 import { deferred } from '~/test-support/async'
 import { createSettingsStore } from './settingsStore'
 
@@ -16,14 +18,7 @@ function value(key: string, effectiveJson: string): SettingValue {
 }
 
 function descriptor(key: string): SettingDescriptor {
-  return {
-    key,
-    category: 'general',
-    title: key,
-    summary: '',
-    order: 10,
-    fields: [],
-  } as unknown as SettingDescriptor
+  return create(SettingDescriptorSchema, { key, category: 'general', title: key })
 }
 
 /** A store with controllable ports, built inside a reactive root. */
@@ -67,6 +62,87 @@ describe('createSettingsStore load', () => {
       expect(store.state.loaded).toBe(true)
       expect(store.state.error).toBeNull()
       expect(store.values().get('smtp')?.effectiveJson).toBe('{"port":587}')
+    })
+  })
+
+  it('keeps the catalogue on screen when a later reply repeats it, and takes the new values', async () => {
+    const replies = [
+      {
+        descriptors: [
+          descriptor('smtp'),
+          descriptor('captcha'),
+        ],
+        values: [
+          value('smtp', '{"port":587}'),
+        ],
+      },
+      {
+        descriptors: [
+          descriptor('smtp'),
+          descriptor('captcha'),
+        ],
+        values: [
+          value('smtp', '{"port":25}'),
+        ],
+      },
+    ]
+    await withStore({
+      list: async () => replies.shift()!,
+    }, async (store) => {
+      await store.load()
+      const shown = store.state.descriptors
+      await store.load()
+      expect(store.state.descriptors).toBe(shown)
+      expect(store.values().get('smtp')?.effectiveJson).toBe('{"port":25}')
+    })
+  })
+
+  it.each([
+    [
+      'a changed descriptor',
+      [
+        create(SettingDescriptorSchema, { key: 'smtp', category: 'general', title: 'Mail server' }),
+        descriptor('captcha'),
+      ],
+    ],
+    [
+      'a new descriptor',
+      [
+        descriptor('smtp'),
+        descriptor('captcha'),
+        descriptor('signup'),
+      ],
+    ],
+    [
+      'a removed descriptor',
+      [
+        descriptor('smtp'),
+      ],
+    ],
+    [
+      'another order',
+      [
+        descriptor('captcha'),
+        descriptor('smtp'),
+      ],
+    ],
+  ])('takes the new catalogue for %s', async (_change, next) => {
+    const replies = [
+      [
+        descriptor('smtp'),
+        descriptor('captcha'),
+      ],
+      next,
+    ]
+    await withStore({
+      list: async () => ({
+        descriptors: replies.shift()!,
+        values: [],
+      }),
+    }, async (store) => {
+      await store.load()
+      await store.load()
+      expect(store.state.descriptors).toEqual(next)
     })
   })
 

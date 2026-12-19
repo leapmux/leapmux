@@ -29,10 +29,10 @@ func steerTestText(name string) agent.ClassifiedAttachment {
 
 func TestTextOnlySteer(t *testing.T) {
 	t.Parallel()
-	assert.NoError(t, TextOnlySteer("Kiro", nil))
-	err := TextOnlySteer("Kiro", []agent.ClassifiedAttachment{steerTestText("probe.txt")})
+	assert.NoError(t, TextOnlySteer("Hermes", nil))
+	err := TextOnlySteer("Hermes", []agent.ClassifiedAttachment{steerTestText("probe.txt")})
 	assert.ErrorIs(t, err, agent.ErrSteeringUnsupported)
-	assert.Contains(t, err.Error(), "Kiro cannot steer with")
+	assert.Contains(t, err.Error(), "Hermes cannot steer with")
 	assert.Contains(t, err.Error(), `"probe.txt"`)
 }
 

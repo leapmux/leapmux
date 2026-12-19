@@ -284,7 +284,7 @@ List the pending control requests of agents: permission prompts, plans to approv
 
 Each request prints with its handle. "agent approve", "agent deny" and "agent answer" take the agent and the handle, or a unique prefix of the handle. A request that the agent replaces gets a new handle, so an answer never reaches a request that you did not read.
 
-The text form prints each request in full, with the numbers that `--option` takes. `--json` prints each prompt as data.
+The text form prints each request in full, with the numbers that `--option` takes. It shows the Markdown of a request as plain text: the message and the context of a question, and the message, the description and the field descriptions of a form. A table shows in columns, and a code block or a Mermaid diagram as its source between fences. `--json` prints each prompt as data. It keeps the Markdown, and message_mime_type, context_mime_type, description_mime_type and field_description_mime_type state "text/markdown" beside the Markdown that they name.
 
 _Aliases: `req`._
 
@@ -411,8 +411,9 @@ Answer a pending request with any answer that it offers. "agent requests" number
 - A question: `--option` chooses an option, and `--text` (or a text argument) gives a typed answer. Use `--text` when omitting [request] so the typed text is never parsed as a request handle. A multiple-choice question takes both: the answer then holds the chosen options and the text. With several questions, write each value as "&lt;question&gt;:&lt;value&gt;", such as `--option` 2:1 or `--text` "1:Use the cache". A question that no `--option` answers keeps the options that the agent selected for it, which "agent requests" shows as its default. With no value at all, the command sends those defaults, which must answer every question that needs an answer.
 - A permission prompt: `--option` chooses any option, such as an approval for the session. `--message` gives the reason of a refusing option.
 - A plan: `--option` chooses one of its choices. `--message` gives what to change, and `--permission-mode` and `--clear-context` apply to an approval.
-- An MCP elicitation: `--field` fills the form, once for each field, or once for each value of a list field. A field that "agent requests" lists with a condition takes a value only when the condition holds, and a field that it does not list keeps its default. `--option` chooses an accept choice.
+- An MCP elicitation: `--field` fills the form, once for each field, or once for each value of a list field. A field that "agent requests" lists with a condition takes a value only when the condition holds, and a field that it does not list keeps its default. `--option` chooses an accept choice. The command asks for each secret field at a terminal prompt, and no `--field` takes it.
 - An input or editor dialog: `--text` or a text argument.
+- A secret dialog, such as a sudo password: the command asks for the secret at a terminal prompt that does not echo it. No argument takes it, because a shell history and a process listing keep each argument.
 
 An agent cannot answer its own requests.
 
@@ -1255,6 +1256,62 @@ _Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-argu
 
 ```sh
 leapmux agent recover 87a19d5f
+```
+
+### `leapmux agent secrets`
+
+List and remove the secrets that an agent's runtime stores for its shell commands.
+
+#### `leapmux agent secrets list`
+
+List the secrets that the runtime of a running agent stores and gives the agent's shell commands, by name and scope. The values stay in the runtime.
+
+The scope states where the runtime keeps a secret:
+
+- project: for the project of the agent's working directory.
+- global: for every project.
+
+The agent must run. -q prints the name of each secret.
+
+_Aliases: `ls`._
+
+```text
+leapmux agent secrets list [agent] [flags]
+```
+
+_Common: `[agent]`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux agent secrets list 87a19d5f
+```
+
+#### `leapmux agent secrets remove`
+
+Remove one secret that the runtime of a running agent stores. The agent's later shell commands, and those of every agent that shares the store, no longer receive it.
+
+A name that the runtime stores in both scopes needs `--scope`.
+
+_Aliases: `rm` · Mutates state._
+
+```text
+leapmux agent secrets remove <agent> <name> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<name>` | the name of the secret, as `agent secrets list` prints it |
+
+| Flag | Description |
+|---|---|
+| `--scope string` | the scope of the secret: project or global |
+
+_Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux agent secrets remove 87a19d5f PROBE_API_KEY
+
+# Remove the global secret of a name that both scopes hold.
+leapmux agent secrets remove 87a19d5f PROBE_API_KEY --scope global
 ```
 
 ### `leapmux agent search`

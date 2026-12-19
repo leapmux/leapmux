@@ -35,7 +35,7 @@ func (a *Agent) bindObservedInputTurn(receipt agent.NativeInputReceipt, turnID s
 	if receipt.SessionID == "" || receipt.InputID == "" || turnID == "" {
 		return
 	}
-	if err := a.sink.BindNativeInputTurn(receipt, turnID); !agent.OutputRetained(err) {
+	if err := a.sink.BindNativeInputTurn(receipt, turnID); agent.OutputFailed(err) {
 		slog.Error("zcode record input turn binding", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -44,7 +44,7 @@ func (a *Agent) retireObservedInput(receipt agent.NativeInputReceipt, outcome le
 	if receipt.SessionID == "" || receipt.InputID == "" {
 		return
 	}
-	if err := a.sink.RetireNativeInputTurn(receipt, outcome); !agent.OutputRetained(err) {
+	if err := a.sink.RetireNativeInputTurn(receipt, outcome); agent.OutputFailed(err) {
 		slog.Error("zcode record input retirement", "agent_id", a.AgentID(), "error", err)
 	}
 }

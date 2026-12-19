@@ -19,9 +19,16 @@ let probeOpen = false
 let probeSelected = false
 let probeDeleted = false
 
+/**
+ * One frame of the agent state stream. agy states `fullyIdle` on an idle frame once no background work can start a
+ * wakeup turn, and LeapMux holds the agent busy after an idle frame without it. This peer runs no background work, so
+ * each of its idle frames is fully idle, as agy 1.5.32 states an idle cascade.
+ */
 function nativeStatusFrame(status) {
   const body = Buffer.from(JSON.stringify({
-    update: { status },
+    update: status === 'CASCADE_RUN_STATUS_IDLE'
+      ? { status, fullyIdle: true }
+      : { status },
   }))
   const header = Buffer.alloc(5)
   header.writeUInt32BE(body.length, 1)
@@ -29,6 +36,11 @@ function nativeStatusFrame(status) {
 }
 
 const server = createServer(async (request, response) => {
+  const token = process.env.ANTIGRAVITY_SERVER_CSRF_TOKEN
+  if (!token || request.headers['x-antigravity-csrf-token'] !== token) {
+    response.writeHead(401).end()
+    return
+  }
   const method = request.url?.split('/').at(-1)
   const chunks = []
   for await (const chunk of request)

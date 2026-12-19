@@ -3,10 +3,13 @@ package acp
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -99,6 +102,57 @@ func TestACPFSWireReadWritePreservesExactContentAndIDs(t *testing.T) {
 	}
 }
 
+// An agent reads a part of a file by its first line, counted from 1, and by a number of lines.
+func TestACPFSReadStopsAtTheLastRequestedLine(t *testing.T) {
+	t.Parallel()
+	source := io.MultiReader(strings.NewReader(strings.Repeat("x", 100000)+"\none\r\n"), iotest.ErrReader(assert.AnError))
+	first, limit := uint32(2), uint32(1)
+	text, err := selectLines(source, &first, &limit)
+	require.NoError(t, err)
+	assert.Equal(t, "one\r\n", text)
+}
+
+func TestACPFSReadReturnsTheRequestedLines(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "lines.txt")
+	require.NoError(t, os.WriteFile(path, []byte("one\ntwo\r\nthree\nfour"), 0o600))
+	empty := filepath.Join(t.TempDir(), "empty.txt")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+
+	for _, tc := range []struct {
+		name, path, params, content string
+	}{
+		{name: "the whole file", path: path, params: ``, content: "one\ntwo\r\nthree\nfour"},
+		{name: "from a line", path: path, params: `,"line":3`, content: "three\nfour"},
+		{name: "a range", path: path, params: `,"line":2,"limit":2`, content: "two\r\nthree\n"},
+		{name: "the first lines", path: path, params: `,"limit":1`, content: "one\n"},
+		{name: "a limit past the end", path: path, params: `,"line":4,"limit":100`, content: "four"},
+		{name: "no line", path: path, params: `,"line":2,"limit":0`, content: ""},
+		{name: "line zero", path: path, params: `,"line":0,"limit":1`, content: "one\n"},
+		{name: "null arguments", path: path, params: `,"line":null,"limit":null`, content: "one\ntwo\r\nthree\nfour"},
+		{name: "the first line of an empty file", path: empty, params: `,"line":1,"limit":5`, content: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := requestACPFSWireResponse(t, acpMethodFSReadTextFile, `1`, json.RawMessage(
+				`{"sessionId":"session-1","path":`+strconv.Quote(tc.path)+tc.params+`}`))
+			require.Nil(t, response.Error)
+			var result struct {
+				Content string `json:"content"`
+			}
+			require.NoError(t, json.Unmarshal(response.Result, &result))
+			assert.Equal(t, tc.content, result.Content)
+		})
+	}
+
+	t.Run("a line past the end", func(t *testing.T) {
+		response := requestACPFSWireResponse(t, acpMethodFSReadTextFile, `1`, json.RawMessage(
+			`{"sessionId":"session-1","path":`+strconv.Quote(path)+`,"line":5}`))
+		require.NotNil(t, response.Error)
+		assert.Equal(t, -32602, response.Error.Code)
+		assert.Equal(t, "Invalid params: line 5 is past the end of the file, which has 4 lines", response.Error.Message)
+	})
+}
+
 func TestACPFSWireRejectsInvalidParameters(t *testing.T) {
 	t.Parallel()
 	for _, method := range []string{acpMethodFSReadTextFile, acpMethodFSWriteTextFile} {
@@ -148,7 +202,7 @@ func TestACPFSWirePreservesUnrelatedFilesystemErrors(t *testing.T) {
 			path := t.TempDir()
 			var operationErr error
 			if method == acpMethodFSReadTextFile {
-				_, operationErr = fsReadTextFile(path)
+				_, operationErr = fsReadTextFile(path, nil, nil)
 			} else {
 				operationErr = fsWriteTextFile(path, "not written")
 			}
@@ -249,19 +303,19 @@ func TestFSReadWriteTextFile(t *testing.T) {
 	path := filepath.Join(dir, "note.txt")
 	require.NoError(t, os.WriteFile(path, []byte("before\n"), 0o644))
 
-	content, err := fsReadTextFile(path)
+	content, err := fsReadTextFile(path, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "before\n", content)
 
 	require.NoError(t, fsWriteTextFile(path, "after\n"))
-	written, err := fsReadTextFile(path)
+	written, err := fsReadTextFile(path, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "after\n", written)
 
-	_, err = fsReadTextFile(filepath.Join(dir, "missing.txt"))
+	_, err = fsReadTextFile(filepath.Join(dir, "missing.txt"), nil, nil)
 	assert.Error(t, err)
 	assert.Error(t, fsWriteTextFile("", "x"))
-	_, err = fsReadTextFile("")
+	_, err = fsReadTextFile("", nil, nil)
 	assert.Error(t, err)
 }
 

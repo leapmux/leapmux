@@ -564,8 +564,58 @@ describe('createSyncEngine', () => {
     engine.dispose()
   })
 
-  it('dispatches keepalive unload batch even while a normal batch is in flight', async () => {
-    const dispatches: Array<{ unload: boolean, cmds: CounterCmd[] }> = []
+  describe('a reply that acknowledges its command before the pushed state shows it', () => {
+    const counterEngine = (applyCommittedValue = false) => createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: '' },
+      reducer: reduceCounter,
+      send: async entries => entries.map(entry => ({ kind: 'committed' as const, value: undefined, ackedClientSeq: entry.clientSeq })),
+      ...(applyCommittedValue
+        ? {
+            applyCommittedValue: (state: CounterState, cmd: CounterCmd) => reduceCounter(state, cmd),
+          }
+        : {}),
+    })
+
+    it('keeps the change on screen until a push includes it', async () => {
+      const engine = counterEngine()
+      const base = engine.ackedClientSeq()
+      const seq = engine.enqueue({ type: 'add', delta: 5 })
+      await vi.advanceTimersByTimeAsync(16)
+      expect(engine.ackedClientSeq()).toBe(seq)
+      expect(engine.speculative().value).toBe(5)
+
+      // A push from before the command, such as the change of another client.
+      engine.applyAuthoritative({ value: 100, label: '' }, base)
+      expect(engine.speculative().value).toBe(105)
+
+      engine.applyAuthoritative({ value: 105, label: '' }, seq)
+      expect(engine.speculative().value).toBe(105)
+      expect(engine.pendingCount()).toBe(0)
+      engine.dispose()
+    })
+
+    it('releases a waiter for the command at the reply', async () => {
+      const engine = counterEngine()
+      const released = engine.flushThrough(engine.enqueue({ type: 'add', delta: 5 }))
+      await vi.advanceTimersByTimeAsync(16)
+      await expect(released).resolves.toBeUndefined()
+      engine.dispose()
+    })
+
+    it('drops the command at the reply when the engine writes the committed value itself', async () => {
+      const engine = counterEngine(true)
+      engine.enqueue({ type: 'add', delta: 5 })
+      await vi.advanceTimersByTimeAsync(16)
+      expect(engine.speculative().value).toBe(5)
+      expect(engine.pendingCount()).toBe(0)
+      engine.dispose()
+    })
+  })
+
+  // The browser cancels an ordinary request of a page that goes away.
+  it('sends the commands in flight again, then the queued ones, when the page goes away', async () => {
+    const dispatches: Array<{ unload: boolean, cmds: CounterCmd[], keys: string[] }> = []
     let resolveFirst!: (outcomes: SyncDispatchOutcome[]) => void
     const engine = createSyncEngine<CounterState, CounterCmd>({
       lane: 'layout',
@@ -575,6 +625,7 @@ describe('createSyncEngine', () => {
         dispatches.push({
           unload: opts.unload,
           cmds: entries.map(e => e.cmd),
+          keys: entries.map(e => e.idempotencyKey),
         })
         if (dispatches.length === 1) {
           return new Promise<SyncDispatchOutcome[]>((resolve) => {
@@ -593,12 +644,46 @@ describe('createSyncEngine', () => {
     engine.flushNow({ unload: true })
     await Promise.resolve()
 
-    expect(dispatches.some(d => d.unload && d.cmds.some(c => c.type === 'add' && c.delta === 2))).toBe(true)
+    expect(dispatches).toHaveLength(2)
+    expect(dispatches[1]).toMatchObject({
+      unload: true,
+      cmds: [
+        { type: 'add', delta: 1 },
+        { type: 'add', delta: 2 },
+      ],
+    })
+    // The same key, so the Hub runs the command once when both requests arrive.
+    expect(dispatches[1]!.keys[0]).toBe(dispatches[0]!.keys[0])
 
     resolveFirst([
       { kind: 'committed', value: undefined },
     ])
     await Promise.resolve()
+    engine.dispose()
+  })
+
+  it('does not repeat a request that already outlives the page', async () => {
+    const dispatches: CounterCmd[][] = []
+    const engine = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: '' },
+      reducer: reduceCounter,
+      send: (entries) => {
+        dispatches.push(entries.map(e => e.cmd))
+        return new Promise<SyncDispatchOutcome[]>(() => {})
+      },
+    })
+
+    engine.enqueue({ type: 'add', delta: 1 })
+    engine.flushNow({ unload: true })
+    engine.flushNow({ unload: true })
+    await Promise.resolve()
+
+    expect(dispatches).toEqual([
+      [
+        { type: 'add', delta: 1 },
+      ],
+    ])
     engine.dispose()
   })
 

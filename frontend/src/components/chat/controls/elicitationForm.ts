@@ -1,5 +1,5 @@
 import type { Schema } from '@cfworker/json-schema'
-import type { ElicitationFieldRule, ElicitationRequest } from '../model/controlPrompt'
+import type { ElicitationFieldRule, ElicitationPicture, ElicitationRequest } from '../model/controlPrompt'
 import { Validator } from '@cfworker/json-schema'
 import { isObject, pickString } from '~/lib/jsonPick'
 
@@ -12,11 +12,17 @@ export interface ElicitationField {
   key: string
   label: string
   description: string
-  type: 'text' | 'number' | 'select' | 'multiple' | 'json'
+  type: 'text' | 'secret' | 'number' | 'select' | 'multiple' | 'json'
   options: ElicitationOption[]
   initial: string
   hasDefault: boolean
   required: boolean
+  /** The text can hold line breaks, so the form shows a text area. */
+  multiline: boolean
+  /** The hint that the field shows while it is empty, or ''. */
+  placeholder: string
+  /** The pictures that the field shows beside its question. */
+  pictures: ElicitationPicture[]
 }
 
 export interface ElicitationForm {
@@ -51,26 +57,29 @@ function enumOptions(schema: Record<string, unknown>): ElicitationOption[] {
   return []
 }
 
-function fieldFor(key: string, schema: unknown, required: boolean): ElicitationField {
+function fieldFor(key: string, schema: unknown, required: boolean, rule: ElicitationFieldRule | undefined): ElicitationField {
   const definition = isObject(schema)
     ? schema
     : {}
   const multiple = definition.type === 'array' && isObject(definition.items)
   let options = enumOptions(multiple ? definition.items as Record<string, unknown> : definition)
-  if (definition.type === 'boolean') {
+  // A boolean keeps the titles that its schema gives its two values.
+  if (definition.type === 'boolean' && options.length === 0) {
     options = [
       { value: 'true', label: 'Yes' },
       { value: 'false', label: 'No' },
     ]
   }
-  const type = options.length > 0
-    ? multiple ? 'multiple' : 'select'
-    : definition.type === 'string'
-      ? 'text'
-      : definition.type === 'number' || definition.type === 'integer'
-        ? 'number'
-        : 'json'
-  const initial = definition.default === undefined
+  const type = rule?.secret
+    ? 'secret'
+    : options.length > 0
+      ? multiple ? 'multiple' : 'select'
+      : definition.type === 'string'
+        ? 'text'
+        : definition.type === 'number' || definition.type === 'integer'
+          ? 'number'
+          : 'json'
+  const initial = type === 'secret' || definition.default === undefined
     ? ''
     : type === 'text'
       ? String(definition.default)
@@ -84,10 +93,17 @@ function fieldFor(key: string, schema: unknown, required: boolean): ElicitationF
     initial,
     hasDefault: Object.hasOwn(definition, 'default'),
     required,
+    multiline: rule?.multiline === true,
+    placeholder: rule?.placeholder ?? '',
+    pictures: rule?.pictures ?? [],
   }
 }
 
-/** Keep form state in the existing durable control-answer record. */
+/**
+ * The key of one field in the control-answer record. The value of a secret field
+ * stays in the record's secrets, which no storage holds, and the value of every
+ * other field in its durable choices.
+ */
 export function elicitationFieldKey(key: string): string {
   return `elicitation:${JSON.stringify(key)}`
 }
@@ -103,12 +119,12 @@ export function createElicitationForm(schema: unknown, fieldRules: readonly Elic
   const required = definition && Array.isArray(definition.required)
     ? definition.required
     : []
-  const fields = properties
-    ? Object.entries(properties).map(([key, value]) => fieldFor(key, value, required.includes(key)))
-    : [
-        fieldFor('', {}, true),
-      ]
   const rules = new Map(fieldRules.map(rule => [rule.key, rule]))
+  const fields = properties
+    ? Object.entries(properties).map(([key, value]) => fieldFor(key, value, required.includes(key), rules.get(key)))
+    : [
+        fieldFor('', {}, true, undefined),
+      ]
   let validator: Validator | undefined
   let schemaError: string | undefined
   try {
@@ -197,7 +213,7 @@ function readFields(fields: readonly ElicitationField[], rules: ReadonlyMap<stri
     if (value === '' && (field.type !== 'text' || (!Object.hasOwn(values, key) && !field.hasDefault)))
       continue
     try {
-      const parsed: unknown = field.type === 'text'
+      const parsed: unknown = field.type === 'text' || field.type === 'secret'
         ? value
         : JSON.parse(value, (_key, value: unknown) => {
             if (typeof value === 'number' && (!Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value))))

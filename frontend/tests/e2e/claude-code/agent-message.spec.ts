@@ -107,7 +107,7 @@ claudeTest.describe('a message between agents', () => {
     // other agent's words.
     await tabById(page, recipient).click()
     await waitForAgentStarted(page)
-    await expect(visibleOnly(page.getByTestId(`queued-input-sender-${item.id}`))).toHaveText(SENDER_LABEL)
+    await expect(visibleOnly(page.getByTestId(`queue-sender-${item.id}`))).toHaveText(SENDER_LABEL)
     await expect(visibleOnly(page.getByTestId(`queued-input-${item.id}`)).getByRole('button', { name: 'An agent wrote this message, so it cannot be edited; delete it and send your own' })).toBeDisabled()
 
     // The recipient's model request carries the message as the sender wrote

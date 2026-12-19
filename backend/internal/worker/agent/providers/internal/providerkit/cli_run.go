@@ -24,7 +24,7 @@ import (
 type CLIRun struct {
 	// Locator finds the CLI.
 	Locator launch.Locator
-	// Label identifies the CLI in an error message, for example "Cline".
+	// Label identifies the CLI in an error message, for example "Hermes".
 	Label string
 	// Shell and LoginShell are the shell the worker launches agents through.
 	// An empty Shell selects the platform's default shell.

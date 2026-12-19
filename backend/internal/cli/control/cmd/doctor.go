@@ -36,7 +36,7 @@ const doctorCheckTimeout = 5 * time.Second
 // Test seam for deterministic OpenSSH concurrency tests.
 var detectDoctorOpenSSH = sshworker.DetectSSH
 
-func newDoctorCommand() *cobra.Command {
+func newDoctorCommand(workerTimeout time.Duration) *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:              "doctor",
 		Short:            "Check local daemons, Hub connectivity, auth, pins, and online Workers",
@@ -50,7 +50,9 @@ func newDoctorCommand() *cobra.Command {
 			{Command: "leapmux doctor"},
 			{Comment: "Inspect diagnostics as JSON.", Command: "leapmux doctor --json"},
 		},
-		Run: runDoctor,
+		Run: func(inv *cli.Invocation) (any, error) {
+			return runDoctor(inv, workerTimeout)
+		},
 	})
 }
 
@@ -192,7 +194,7 @@ func (r doctorReport) RenderText(w io.Writer) error {
 	return nil
 }
 
-func runDoctor(inv *cli.Invocation) (any, error) {
+func runDoctor(inv *cli.Invocation, workerTimeout time.Duration) (any, error) {
 	report := doctorReport{
 		CLIVersion: version.Format(),
 		Healthy:    true,
@@ -308,7 +310,7 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		workersRes = checkDoctorWorkers(inv.Context, c)
+		workersRes = checkDoctorWorkers(inv.Context, c, workerTimeout)
 		sshHostsCheck, sshReports = checkDoctorSshHosts(inv.Context, c, workersRes)
 	}()
 	wg.Wait()
@@ -633,8 +635,8 @@ type doctorWorkersResult struct {
 	listedWorkers []*leapmuxv1.Worker
 }
 
-func checkDoctorWorkers(ctx context.Context, c control.Peer) doctorWorkersResult {
-	workerCtx, cancel := context.WithTimeout(ctx, doctorCheckTimeout)
+func checkDoctorWorkers(ctx context.Context, c control.Peer, timeout time.Duration) doctorWorkersResult {
+	workerCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	workers, err := listAllWorkers(workerCtx, c)
 	if err != nil {

@@ -34,10 +34,6 @@ describe('requestRows', () => {
   it.each([undefined, null, 'body', [], 0])('returns undefined for a body that is not an object: %j', (body) => {
     expect(requestRows('openai-chat-completions', body)).toBeUndefined()
   })
-
-  it('returns undefined for the AWS event stream, whose service states no generic rows', () => {
-    expect(requestRows('aws-event-stream', { messages: rows })).toBeUndefined()
-  })
 })
 
 describe('rowContent', () => {
@@ -121,7 +117,6 @@ describe('requestSystemFields', () => {
       expected: [parts],
     },
     { protocol: 'openai-chat-completions', expected: [] },
-    { protocol: 'aws-event-stream', expected: [] },
   ] as const)('reads only the system field of $protocol, unchanged', ({ protocol, expected }) => {
     const fields = requestSystemFields(protocol, body)
     expect(fields).toEqual(expected)
@@ -236,14 +231,6 @@ describe('requestToolDescriptors', () => {
 
   it('returns an empty list for an empty catalog, which a strict reader then refuses', () => {
     expect(requestToolDescriptors('openai-responses', { tools: [] })).toEqual([])
-  })
-
-  it('returns undefined for the AWS event stream', () => {
-    expect(requestToolDescriptors('aws-event-stream', {
-      tools: [
-        { name: 'service_tool' },
-      ],
-    })).toBeUndefined()
   })
 
   it.each([null, 'tool', [], 0])('refuses a catalog entry that is not an object: %j', (entry) => {

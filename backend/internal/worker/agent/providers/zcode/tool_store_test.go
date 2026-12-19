@@ -303,7 +303,7 @@ func TestZCodeToolStoreKeepsItsHandleWhenAStatFails(t *testing.T) {
 // The cached handle holds one connection with no lifetime, so it stays open on the
 // unlinked inode and answers every later read from the deleted file. A path
 // comparison cannot see that, because ZCode's database path never changes within
-// one agent. Cursor and Reasonix already compared by inode; see sessionstore.Moved.
+// one agent. See sessionstore.Moved.
 //
 // Windows cannot stage this, and it also cannot reach the defect. SQLite opens every
 // file with FILE_SHARE_READ|FILE_SHARE_WRITE and never FILE_SHARE_DELETE, so the open

@@ -79,7 +79,10 @@ var (
 	ErrUncertainConfirmation = errors.New("retrying delivery-uncertain input requires confirmation")
 	ErrTurnEnded             = errors.New("active turn ended before steering")
 	ErrSteeringState         = errors.New("queue state does not permit steering")
-	ErrSteeringUnsupported   = errors.New("agent provider does not support steering")
+	// ErrSteeringUnsupported is the agent's own sentinel, so a provider's
+	// refusal of one steer, which wraps it with its reason, keeps that reason
+	// through the queue to the reader.
+	ErrSteeringUnsupported = agent.ErrSteeringUnsupported
 	// ErrScheduled refuses to steer or preempt an input whose scheduled
 	// instant has not arrived. It must not reuse ErrTurnEnded: the turn still
 	// runs.

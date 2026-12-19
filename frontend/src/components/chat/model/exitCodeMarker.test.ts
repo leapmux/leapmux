@@ -30,15 +30,9 @@ describe('splitExitCodeMarker', () => {
     expect(splitExitCodeMarker('Exit code 2')).toEqual({ output: '', exitCode: 2 })
   })
 
-  // Goose sends the marker as its own content block, so joining leaves a blank line
-  // where it was. Keeping it would put an empty first line above every failure.
   it('consumes the blank line a separate marker block leaves behind', () => {
-    expect(splitExitCodeMarker('exit code: 1\n\nls: no such file'))
+    expect(splitExitCodeMarker('Exit code 1\n\nls: no such file'))
       .toEqual({ output: 'ls: no such file', exitCode: 1 })
-  })
-
-  it('reads the colon spelling Goose emits', () => {
-    expect(splitExitCodeMarker('exit code: 2\nboom')).toEqual({ output: 'boom', exitCode: 2 })
   })
 
   // The same words inside a command's own output belong to that command.
@@ -51,6 +45,7 @@ describe('splitExitCodeMarker', () => {
     'Exit code\nx',
     'Exit code abc\nx',
     'Exit codes 1\nx',
+    'exit code: 2\nboom',
     'exit code 1\nx',
     'Exit code: 1\nx',
     ' Exit code 1\nx',

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -14,52 +13,54 @@ import (
 )
 
 // Grok changes its session goal only through the `/goal` prompt command, and it
-// reports every change of the goal on `goal_updated`:
+// reports every change of the goal on `goal_updated`. Grok Build 2.0.15 reads
+// the command this way:
 //
-//	goal  "<objective> [--budget <tokens>] | status | pause | resume | clear"
+//	goal  "<objective> | status | pause | resume"
+//
+// `/goal <objective>` runs Grok's goal skill as a model turn, and the skill
+// asks the model to call `CreateGoal` with the objective. Grok creates no goal
+// without that call. Grok answers the other words itself. It answers
+// `/goal clear` that clearing a goal is not supported, and keeps the goal.
 //
 // The report is the source of truth for the card, so LeapMux does not observe
 // the command it sends. A text route that observed would state a goal before
 // Grok accepted it, and a refused command would leave that goal on the card.
 //
 // The command goes to Grok's own prompt queue at once (sendGoalCommand), not
-// to the worker's queue. Grok runs the whole goal loop inside one turn: the
-// planner, each implementer round and each evaluation. The worker's queue
-// waits for an idle agent, so a command in it reached Grok only after the goal
-// stopped by itself, and Grok then answered "Goal is already paused." Grok
-// queues a prompt that arrives during a turn, and its goal loop yields to that
-// prompt before the next round.
+// to the worker's queue. Grok runs each goal round as a turn of its own and
+// starts the next round as soon as one ends, so the agent is never idle while
+// the goal runs. The worker's queue waits for an idle agent, so a command in it
+// would never reach a running goal. Grok queues a prompt that arrives during a
+// turn, and it runs that prompt before the next round.
 const (
 	grokGoalCommand           = "/goal"
 	grokGoalAdvertisedCommand = "goal"
 )
 
-// grokGoalRoute is Grok's user-message goal vocabulary. `status` is a query:
-// Grok answers it with a host message, and reads an objective with that one
-// word as the query.
+// grokGoalRoute is Grok's user-message goal vocabulary. Grok has no verb that
+// clears a goal. `status` and `clear` are words that Grok answers with a host
+// message and that change no goal, so the route reads them as queries: an
+// objective of that one word would reach Grok as the word.
 var grokGoalRoute = providerkit.GoalTextRoute{
 	Provider:   "grok",
 	Command:    grokGoalCommand,
-	ClearArgs:  []string{"clear"},
 	PauseArgs:  []string{"pause"},
 	ResumeArgs: []string{"resume"},
-	QueryArgs:  []string{"status"},
+	QueryArgs:  []string{"status", "clear"},
 }
-
-// grokGoalBudgetSuffix matches the trailing budget flag that Grok splits off an
-// objective: `--budget` as its own word, then a final all-digit word.
-var grokGoalBudgetSuffix = regexp.MustCompile(`\s--budget\s+\d+$`)
 
 var _ agent.GoalWriter = (*Agent)(nil)
 
-// SupportedGoalActions reports the four verbs, and only while Grok advertises
-// the command. `[goal] enabled = false` removes it, and the browser then draws
-// no goal control rather than one that does nothing.
+// SupportedGoalActions reports Set, Pause and Resume, and only while Grok
+// advertises the command. `[goal] enabled = false` removes it, and the browser
+// then draws no goal control rather than one that does nothing. Grok cannot
+// clear a goal, so Clear is never offered.
 func (a *Agent) SupportedGoalActions() []agent.GoalAction {
 	if !a.HasAvailableCommand(grokGoalAdvertisedCommand) {
 		return nil
 	}
-	return []agent.GoalAction{agent.GoalActionSet, agent.GoalActionClear, agent.GoalActionPause, agent.GoalActionResume}
+	return []agent.GoalAction{agent.GoalActionSet, agent.GoalActionPause, agent.GoalActionResume}
 }
 
 // PerformGoalAction builds the prompt that changes Grok's goal and sends it to
@@ -68,16 +69,6 @@ func (a *Agent) SupportedGoalActions() []agent.GoalAction {
 func (a *Agent) PerformGoalAction(action agent.GoalAction, objective string) (agent.GoalOutcome, error) {
 	if !a.HasAvailableCommand(grokGoalAdvertisedCommand) {
 		return agent.GoalOutcome{}, agent.ErrGoalControlUnsupported
-	}
-	if action == agent.GoalActionSet {
-		// Grok takes a trailing `--budget <tokens>` off the objective as a cap.
-		// The goal card has no budget field, so an objective that ends that way
-		// is text the user wrote, and Grok would store a shorter objective.
-		folded := strings.Join(strings.Fields(objective), " ")
-		if grokGoalBudgetSuffix.MatchString(folded) {
-			return agent.GoalOutcome{}, fmt.Errorf("%w: grok %s reads the trailing %q as a token budget",
-				agent.ErrGoalObjectiveIsCommand, grokGoalCommand, folded[grokGoalBudgetSuffix.FindStringIndex(folded)[0]+1:])
-		}
 	}
 	command, err := grokGoalRoute.CommandText(action, objective)
 	if err != nil {
@@ -142,7 +133,26 @@ type grokGoalUpdate struct {
 	ElapsedMs    *int64 `json:"elapsed_ms"`
 	WorkerRounds *int32 `json:"total_worker_rounds"`
 	PauseMessage string `json:"pause_message"`
+	// autoPausedAfter is the number of rounds without a tool call after which
+	// Grok paused the goal by itself, as `_x.ai/agent_host/goal` states it.
+	// goal_updated reports that pause as `user_paused`, the word of the
+	// reader's own pause. Zero states no such pause.
+	autoPausedAfter int
 }
+
+// grokAgentHostGoal is the part of `_x.ai/agent_host/goal` that LeapMux
+// reads: the run of the goal that just ended. Grok Build 2.0 sends it beside
+// each goal_updated, for its own TUI. An auto-pause states `autoPausedAfter`,
+// and a pause by the reader does not.
+type grokAgentHostGoal struct {
+	Ended *struct {
+		End             string `json:"end"`
+		AutoPausedAfter int    `json:"autoPausedAfter"`
+	} `json:"ended"`
+}
+
+// grokGoalRunPaused is the `end` of a goal run that a pause ended.
+const grokGoalRunPaused = "paused"
 
 // Grok's goal status words.
 const (
@@ -177,10 +187,16 @@ func grokGoalStatus(wire string) agent.GoalStatus {
 }
 
 // grokGoalStatusDetail keeps what the neutral status loses: the reason for a
-// pause or a block. A plain `active`, `user_paused` or `complete` needs no word.
+// pause or a block. A plain `active`, `user_paused` or `complete` needs no word,
+// but a `user_paused` that Grok's own auto-pause caused states its reason.
 func grokGoalStatusDetail(update grokGoalUpdate) string {
 	switch update.Status {
-	case grokGoalStatusActive, grokGoalStatusUserPaused, grokGoalStatusComplete:
+	case grokGoalStatusUserPaused:
+		if update.autoPausedAfter > 0 {
+			return fmt.Sprintf("auto-paused after %d rounds in a row without a tool call", update.autoPausedAfter)
+		}
+		return ""
+	case grokGoalStatusActive, grokGoalStatusComplete:
 		return ""
 	}
 	word := strings.ReplaceAll(update.Status, "_", " ")
@@ -199,10 +215,50 @@ func (a *Agent) handleGoalUpdated(raw json.RawMessage) {
 		return
 	}
 	if update.Status == grokGoalStatusCleared || update.GoalID == "" {
+		a.rememberGoal(nil)
 		a.Sink().ClearGoal(false)
 		return
 	}
-	status := grokGoalStatus(update.Status)
+	a.rememberGoal(&update)
+	a.upsertGoal(update)
+}
+
+// handleAgentHostGoal adds the reason of an auto-pause to the paused goal of
+// the main session. goal_updated reported that pause just before, as the
+// `user_paused` of the reader's own pause.
+func (a *Agent) handleAgentHostGoal(sessionID string, params json.RawMessage) {
+	if !a.IsCurrentSession(sessionID) {
+		return
+	}
+	var notice grokAgentHostGoal
+	if err := json.Unmarshal(params, &notice); err != nil {
+		slog.Warn("grok agent_host/goal unreadable", "agent_id", a.AgentID(), "error", err)
+		return
+	}
+	if notice.Ended == nil || notice.Ended.End != grokGoalRunPaused || notice.Ended.AutoPausedAfter <= 0 {
+		return
+	}
+	a.stateMu.Lock()
+	if a.goal == nil || a.goal.Status != grokGoalStatusUserPaused {
+		a.stateMu.Unlock()
+		return
+	}
+	update := *a.goal
+	update.autoPausedAfter = notice.Ended.AutoPausedAfter
+	a.goal = &update
+	a.stateMu.Unlock()
+	a.upsertGoal(update)
+}
+
+// rememberGoal records the goal that goal_updated reported, or nil for none.
+func (a *Agent) rememberGoal(update *grokGoalUpdate) {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	a.goal = update
+}
+
+// upsertGoal shows one goal report on the card.
+func (a *Agent) upsertGoal(update grokGoalUpdate) {
 	var seconds *int64
 	if update.ElapsedMs != nil {
 		value := *update.ElapsedMs / 1000
@@ -211,7 +267,7 @@ func (a *Agent) handleGoalUpdated(raw json.RawMessage) {
 	a.Sink().UpsertGoal(agent.GoalUpdate{
 		NativeID:        update.GoalID,
 		Objective:       update.Objective,
-		Status:          status,
+		Status:          grokGoalStatus(update.Status),
 		StatusDetail:    grokGoalStatusDetail(update),
 		TokensUsed:      update.TokensUsed,
 		TokenBudget:     update.TokenBudget,

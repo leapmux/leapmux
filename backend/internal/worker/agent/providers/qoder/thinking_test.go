@@ -24,9 +24,11 @@ func qoderOptionGroup(groups []*leapmuxv1.AvailableOptionGroup, id string) *leap
 
 // On --resume, Qoder CLI 1.1.101 keeps the stored reasoning settings of the
 // session, its thinking state included, unless the launch states an effort, so
-// a resumed launch always states one. Qoder turns thinking back on for an
-// explicit effort, so Off sends `none`. `--thinking enabled` needs a token
-// budget, so On sends `adaptive`. Auto sends no thinking flag.
+// a resumed launch always states one. Qoder CLI 1.1.78 turned thinking back on
+// for an explicit effort, and Qoder CLI 1.1.111 keeps a stated
+// `--thinking disabled`. The effort `none` states Off in both, so Off sends
+// `none`. `--thinking enabled` needs a token budget, so On sends `adaptive`.
+// Auto sends no thinking flag.
 func TestQoderReasoningArgs(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

@@ -564,7 +564,6 @@ func (a *Agent) handleSubagentFinished(update json.RawMessage) {
 	a.stateMu.Unlock()
 	if wasLinked {
 		a.clearPermissionChecks(child.childSession)
-		a.abandonGrokChildSteers(child.childSession)
 	}
 	reportID := finished.SubagentID
 
@@ -687,8 +686,6 @@ func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (ag
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	preGroup, preBaseline := a.prepareGrokChildJournal(target.childSession)
-
 	var receipt agent.NativeInputReceipt
 	err = a.WithSessionID(func(sessionID string) error {
 		_, child, found := a.ownedChild(sessionID, childKey)
@@ -702,9 +699,7 @@ func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (ag
 		if err != nil {
 			return fmt.Errorf("encode the Grok subagent message: %w", err)
 		}
-		submission := a.admitGrokChildSteerWithJournal(child, sink, content, preGroup, preBaseline)
 		var resultErr error
-		var tracked bool
 		_, err = a.SendRequestObserved(grokSubagentMessageMethod, params, a.APITimeout(), func(raw json.RawMessage, replyErr error) {
 			if replyErr != nil {
 				return
@@ -713,23 +708,18 @@ func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (ag
 			resultErr = err
 			if err == nil {
 				receipt = agent.NativeInputReceipt{SessionID: child.childSession, InputID: nativeID}
-				tracked = a.settleGrokChildSubmission(submission, nativeID)
 			}
 		})
 		if err != nil {
-			a.settleGrokChildSubmission(submission, "")
 			if providerkit.HasJSONRPCErrorCode(err, -32601) {
 				return agent.ErrChildOperationUnsupported
 			}
 			return providerkit.ClassifyJSONRPCDeliveryError("send the message to the Grok subagent", err)
 		}
 		if resultErr != nil {
-			a.settleGrokChildSubmission(submission, "")
 			return resultErr
 		}
-		if !tracked {
-			a.retireGrokSteerFrom(sink, receipt)
-		}
+		a.retireUnprovedGrokSteer(sink, receipt)
 		return nil
 	})
 	if err != nil {
@@ -882,7 +872,6 @@ func (a *Agent) InterruptChild(childKey string, stop agent.StopContext) error {
 	}
 	if closedChildSession != "" {
 		a.clearPermissionChecks(closedChildSession)
-		a.abandonGrokChildSteers(closedChildSession)
 	}
 	if closeRowKey != "" {
 		a.ApplySubagentObservationForSessionOffReader(closeSessionID, &acp.SubagentObservation{

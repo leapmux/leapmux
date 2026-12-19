@@ -251,14 +251,14 @@ func TestACPPermissionRequestOfAGeminiWriteChangesNoRow(t *testing.T) {
 	assert.Empty(t, messages[0].SupplementalContent, "the request row takes no supplement")
 }
 
-// Reasonix 1.38.7 opens a call with its input. It identifies the permission
-// request by an approval id (`gate-1`) that is no tool call id of the agent. A
-// probe captured these frames from the installed CLI against a local mock of
-// the model. No open call matches that id, so the request changes no row.
-func TestACPPermissionRequestOfAReasonixCallChangesNoRow(t *testing.T) {
+// An agent can identify a permission request by an approval id (`gate-1`) that
+// is no tool call id of the agent. A probe captured these frames from an
+// installed CLI against a local mock of the model. No open call matches that
+// id, so the request changes no row.
+func TestACPPermissionRequestWithAForeignApprovalIDChangesNoRow(t *testing.T) {
 	t.Parallel()
-	const opening = `{"sessionUpdate":"tool_call","toolCallId":"call_reasonix","title":"write_file","kind":"edit","status":"pending","rawInput":{"path":"/w/declined-probe.txt","content":"declined-probe-content"},"locations":[{"path":"/w/declined-probe.txt"}]}`
-	const ask = `{"toolCallId":"gate-1","title":"write_file /w/declined-probe.txt","kind":"edit","status":"pending","rawInput":{"path":"/w/declined-probe.txt","content":"declined-probe-content"},"locations":[{"path":"/w/declined-probe.txt"}],"_meta":{"reasonix.io":{"approvalId":"1","fresh":false,"subject":"/w/declined-probe.txt","tool":"write_file"}}}`
+	const opening = `{"sessionUpdate":"tool_call","toolCallId":"call_write","title":"write_file","kind":"edit","status":"pending","rawInput":{"path":"/w/declined-probe.txt","content":"declined-probe-content"},"locations":[{"path":"/w/declined-probe.txt"}]}`
+	const ask = `{"toolCallId":"gate-1","title":"write_file /w/declined-probe.txt","kind":"edit","status":"pending","rawInput":{"path":"/w/declined-probe.txt","content":"declined-probe-content"},"locations":[{"path":"/w/declined-probe.txt"}],"_meta":{"vendor.example":{"approvalId":"1","fresh":false,"subject":"/w/declined-probe.txt","tool":"write_file"}}}`
 	b, sink := newACPTurnBase(t, &agenttest.Stdin{})
 	b.HandleOutput(acpNotificationLine(t, "session-1", opening))
 	b.HandleOutput(acpPermissionLine(t, 1, "session-1", ask))
@@ -388,4 +388,59 @@ func jsonString(t *testing.T, s string) string {
 	encoded, err := json.Marshal(s)
 	require.NoError(t, err)
 	return string(encoded)
+}
+
+// Devin 3000.17 announces each call twice: a preview while the model ends the
+// call, and then the validated call. Both frames are `tool_call` with one id, and
+// the second one can state another title and another input.
+const (
+	devinRepeatedCallPreview   = `{"sessionUpdate":"tool_call","toolCallId":"call_4","title":"Searching for BETA","kind":"search","rawInput":{"pattern":"BETA","path":"/w"}}`
+	devinRepeatedCallValidated = `{"sessionUpdate":"tool_call","toolCallId":"call_4","title":"Search for 'BETA'","kind":"search","rawInput":{"query":"BETA","path":"/w"}}`
+	devinRepeatedCallMatches   = `{"sessionUpdate":"tool_call_update","toolCallId":"call_4","status":"in_progress","content":[{"type":"content","content":{"type":"text","text":"a.txt"}}]}`
+	devinRepeatedCallCompleted = `{"sessionUpdate":"tool_call_update","toolCallId":"call_4","status":"completed"}`
+)
+
+func TestACPRepeatedToolCallRevisesItsRequestRow(t *testing.T) {
+	t.Parallel()
+	b, sink := newACPTurnBase(t, &agenttest.Stdin{})
+	for _, update := range []string{devinRepeatedCallPreview, devinRepeatedCallValidated, devinRepeatedCallMatches, devinRepeatedCallCompleted} {
+		b.HandleOutput(acpNotificationLine(t, "session-1", update))
+	}
+
+	messages := sink.Messages()
+	require.Len(t, messages, 2, "the two announcements draw one request row, and the end draws the closing row")
+	assert.JSONEq(t, devinRepeatedCallPreview, string(messages[0].Content), "the request row keeps the first frame of the agent")
+	request := resolvedRow(t, messages[0])
+	assert.JSONEq(t, `"Search for 'BETA'"`, string(request[contracts.ACPSupplementRequestTitle]), "the second frame revises the title")
+	assert.JSONEq(t, `{"pattern":"BETA","query":"BETA","path":"/w"}`, string(request[contracts.ACPSupplementRequestRawInput]), "the second frame adds its input")
+	assert.True(t, messages[1].Closing)
+	assert.JSONEq(t, `[{"type":"content","content":{"type":"text","text":"a.txt"}}]`, string(resolvedRow(t, messages[1])["content"]), "the closing row keeps the last content")
+}
+
+// A call that an update opened first has no request row yet, so the frame that
+// announces it opens the row.
+func TestACPToolCallAfterAnEarlyUpdateOpensItsRequestRow(t *testing.T) {
+	t.Parallel()
+	b, sink := newACPTurnBase(t, &agenttest.Stdin{})
+	b.HandleOutput(acpNotificationLine(t, "session-1", `{"sessionUpdate":"tool_call_update","toolCallId":"call_4","title":"Searching"}`))
+	require.Empty(t, sink.Messages())
+	b.HandleOutput(acpNotificationLine(t, "session-1", devinRepeatedCallValidated))
+
+	messages := sink.Messages()
+	require.Len(t, messages, 1)
+	assert.False(t, messages[0].Closing)
+	assert.JSONEq(t, devinRepeatedCallValidated, string(messages[0].Content))
+}
+
+// An id that the agent reuses after the call ended opens a new request row.
+func TestACPToolCallThatReusesAnEndedIDOpensANewRequestRow(t *testing.T) {
+	t.Parallel()
+	b, sink := newACPTurnBase(t, &agenttest.Stdin{})
+	for _, update := range []string{devinRepeatedCallPreview, devinRepeatedCallCompleted, devinRepeatedCallValidated} {
+		b.HandleOutput(acpNotificationLine(t, "session-1", update))
+	}
+
+	messages := sink.Messages()
+	require.Len(t, messages, 3)
+	assert.Equal(t, []bool{false, true, false}, []bool{messages[0].Closing, messages[1].Closing, messages[2].Closing})
 }

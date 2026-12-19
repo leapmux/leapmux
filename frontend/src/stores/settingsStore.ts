@@ -1,5 +1,7 @@
 import type { SettingDescriptor, SettingValue } from '~/generated/proto/leapmux/v1/settings_pb'
-import { createStore } from 'solid-js/store'
+import { equals } from '@bufbuild/protobuf'
+import { createStore, unwrap } from 'solid-js/store'
+import { SettingDescriptorSchema } from '~/generated/proto/leapmux/v1/settings_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { createKeyedQueue } from '~/lib/keyedQueue'
 import { createKeyedSeq } from '~/lib/keyedSeq'
@@ -55,6 +57,12 @@ export interface SettingsStorePorts {
   enabled: () => boolean
   guardMessage: string
   loadErrorFallback: string
+}
+
+/** Whether two catalogues state the same settings in the same order. */
+function sameDescriptors(left: readonly SettingDescriptor[], right: readonly SettingDescriptor[]): boolean {
+  return left.length === right.length
+    && left.every((descriptor, index) => equals(SettingDescriptorSchema, descriptor, right[index]!))
 }
 
 function emptySettingsState(): SettingsStoreState {
@@ -154,7 +162,13 @@ export function createSettingsStore(ports: SettingsStorePorts): SettingsStore {
         }
         setState({
           error: null,
-          descriptors: resp.descriptors,
+          // Keep the catalogue on screen when the reply repeats it. The rows are built from this
+          // array, so a new one mounts every editor again: a half-typed value and the result line
+          // of a write disappear. The Hub announces each write to the page that made it, and the
+          // page then loads the settings again.
+          ...(sameDescriptors(unwrap(state.descriptors), resp.descriptors)
+            ? {}
+            : { descriptors: resp.descriptors }),
           values,
         })
       }

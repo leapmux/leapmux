@@ -254,11 +254,13 @@ func qoderConfigRoot(opts agent.Options) string {
 // thinking. Nobody chose that level, and LeapMux stores nothing for it (D7), but
 // after a resume it is the model's default, not the configured preference.
 //
-// Qoder turns thinking back on for any explicit effort other than `none`, so
-// thinking Off sends `--thinking disabled` with the effort `none`. The selected
-// effort stays in the options and applies again when thinking returns to Auto
-// or On. On sends `--thinking adaptive`, because `--thinking enabled` also
-// needs a fixed token budget. Auto sends no `--thinking` flag, so Qoder
+// Qoder CLI 1.1.78 turned thinking back on for any explicit effort other than
+// `none`. Qoder CLI 1.1.111 keeps thinking off at a launch that states
+// `--thinking disabled` with another effort, and the effort `none` states Off in
+// both, so thinking Off sends `--thinking disabled` with the effort `none`. The
+// selected effort stays in the options and applies again when thinking returns
+// to Auto or On. On sends `--thinking adaptive`, because `--thinking enabled`
+// also needs a fixed token budget. Auto sends no `--thinking` flag, so Qoder
 // decides.
 func qoderReasoningArgs(effort, thinking string, resume bool) []string {
 	level := effort

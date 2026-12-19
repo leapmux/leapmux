@@ -1013,7 +1013,8 @@ func (m *Manager) finishSteerLocked(c *coordinator, ctx context.Context, prepare
 			return Snapshot{}, steerFailed, steerDrainNone, storeErr
 		}
 		m.enqueueSnapshotLocked(c, snapshot)
-		return snapshot, steerFailed, steerDrainIfIdle, ErrSteeringUnsupported
+		// The refusal keeps the provider's reason, which the reader reads.
+		return snapshot, steerFailed, steerDrainIfIdle, err
 	}
 	turnEnded := errors.Is(err, ErrTurnEnded)
 	if err != nil && !turnEnded {
@@ -1206,7 +1207,7 @@ type PreemptResult struct {
 // the next ordinary dispatch.
 //
 // Preempt is the steer of a provider that cannot inject into a running turn
-// (Cursor): it INTERRUPTS the turn instead, and the message follows the
+// (Kilo): it INTERRUPTS the turn instead, and the message follows the
 // moment the cancelled turn reports its end. Nothing is delivered here -- the
 // item stays queued, and the drain that the provider's turn-end publish
 // triggers is what sends it. That drain is also why the item is only

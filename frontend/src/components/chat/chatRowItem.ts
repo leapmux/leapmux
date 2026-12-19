@@ -27,7 +27,7 @@ export interface ChatRowItem {
    */
   heightKey?: string
   /**
-   * The message's rendering kind (category.kind: 'user_text', 'tool_result', ...). Two
+   * The message's rendering kind (category.kind: 'user_content', 'tool_result', ...). Two
    * adjacent band rows share one border (see `gapAfter`), and the diagnostic of a height
    * commit records it. Reuses the entry's EXISTING classification (ChatView passes
    * `category.kind`), never re-classifying.

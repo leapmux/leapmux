@@ -583,11 +583,11 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
         agentMessage({
           turn: { id: 't1', status: 'interrupted' },
         }, { agentProvider: AgentProvider.CODEX }),
-        agentMessage({ stopReason: 'cancelled' }, { agentProvider: AgentProvider.CURSOR }),
+        agentMessage({ stopReason: 'cancelled' }, { agentProvider: AgentProvider.GROK_BUILD }),
         agentMessage({
           role: 'result',
           content: { stopReason: 'cancelled' },
-        }, { agentProvider: AgentProvider.CURSOR }),
+        }, { agentProvider: AgentProvider.GROK_BUILD }),
         agentMessage({
           method: 'session.event',
           params: {
@@ -597,8 +597,6 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
             },
           },
         }, { agentProvider: AgentProvider.GITHUB_COPILOT }),
-        agentMessage({ type: 'agent_turn_completed', reason: 'cancelled' }, { agentProvider: AgentProvider.DROID }),
-        agentMessage({ type: 'agent_turn_completed', reason: 'process_exit' }, { agentProvider: AgentProvider.DROID }),
         agentMessage({
           type: 'agent_end',
           messages: [
@@ -683,11 +681,11 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
       const req = {
         requestId: 'r1',
         agentId: 'a1',
-        agentProvider: AgentProvider.REASONIX,
+        agentProvider: AgentProvider.DEVIN,
         payload: new TextEncoder().encode(JSON.stringify({ method: 'x' })),
       } as unknown as AgentControlRequest
       s.controlStore.reconcileAgentControls('a1', [req])
-      expect(s.controlStore.getRequests('a1')[0]?.agentProvider).toBe(AgentProvider.REASONIX)
+      expect(s.controlStore.getRequests('a1')[0]?.agentProvider).toBe(AgentProvider.DEVIN)
       expect(running(s.chatStore)).toHaveLength(2)
       expect(s.chatStore.getToolProgress('a1', span('toolu_A'))?.elapsedSeconds).toBe(30)
       expect(s.agentSessionStore.getProgress('a1').thinkingTokens).toBe(500)
@@ -772,7 +770,7 @@ describe('dropFinishedToolProgress', () => {
             content: [],
           },
         },
-        { spanId: 'toolu_A', agentProvider: AgentProvider.KILO },
+        { spanId: 'toolu_A', agentProvider: AgentProvider.GROK_BUILD },
       )
       const parsed = parseMessageContent(msg)
       expect(parsed.parentObject).not.toHaveProperty('sessionUpdate')

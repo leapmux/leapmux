@@ -181,10 +181,10 @@ describe('AgentLaunchFields worker providers', () => {
     await waitFor(() => expect(providerPicker()).toHaveTextContent('Codex'))
     expect(workerAgent.listAvailableProviders).toHaveBeenLastCalledWith('w-2', {}, expect.anything())
 
-    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([AgentProvider.CURSOR]))
+    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([AgentProvider.GROK_BUILD]))
     fireEvent.click(providerPicker())
     fireEvent.click(screen.getByRole('button', { name: 'Refresh available providers' }))
-    await waitFor(() => expect(providerPicker()).toHaveTextContent('Cursor'))
+    await waitFor(() => expect(providerPicker()).toHaveTextContent('Grok Build'))
     expect(workerAgent.listAvailableProviders).toHaveBeenLastCalledWith('w-2', {}, expect.anything())
   })
 })
@@ -448,6 +448,26 @@ describe('AgentLaunchFields startup options', () => {
       agentProvider: AgentProvider.CLAUDE_CODE,
       options: expect.objectContaining({ model: 'claude-opus-4-6', effort: 'high' }),
     }))
+  })
+
+  it('keeps the draft identical to the prompt that a send reads after Markdown serialization', async () => {
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    let write: ((markdown: string) => void) | undefined
+    render(withPreferences(() => (
+      <AgentLaunchFields
+        launch={launch}
+        writePromptRef={(fn) => { write = fn }}
+        onCreate={submitCreation}
+        repoGitStore={createRepoGitStore()}
+      />
+    )))
+    await waitFor(() => expect(write).toBeDefined())
+    write!('Recover this draft')
+    expect(launch.form.prompt).toBe('Recover this draft')
+    write!('First paragraph\n\nSecond paragraph')
+    expect(launch.form.prompt).toBe('First paragraph\n\nSecond paragraph')
+    write!('')
+    expect(launch.form.prompt).toBe('')
   })
 
   it('preserves typed prompt text in the editor when a foreground launch fails', async () => {

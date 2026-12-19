@@ -354,7 +354,7 @@ func (a *Agent) finalizeZCodeToolsWhenIdle() {
 	if a.toolTranscript == nil || !a.canFinalizeZCodeTools() {
 		return
 	}
-	if err := a.toolTranscript.FinalizePending(); err != nil && !errors.Is(err, agent.ErrOutputInFlight) {
+	if err := a.toolTranscript.FinalizePending(); agent.OutputFailed(err) {
 		slog.Warn("zcode final tool enrichment failed", "agent_id", a.AgentID(), "error", err)
 	}
 }

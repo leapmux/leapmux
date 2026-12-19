@@ -29,11 +29,8 @@ const (
 )
 
 func main() {
-	// The solo worker this sidecar runs can start this executable again as a
-	// provider helper, with no argument (see worker.RunAgentHelper). The check
-	// comes before run sets up logging: the helper's stderr reaches the
-	// provider's CLI as a message, and a log line must not.
-	if code, handled := worker.RunAgentHelper(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
+	// Dispatch askpass and environment probes before logging starts.
+	if code, handled := worker.RunAgentHelper(os.Args[1:], os.Stdout, os.Stderr); handled {
 		os.Exit(code)
 	}
 	os.Exit(run())

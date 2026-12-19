@@ -133,6 +133,7 @@ function contractScratchDirectory(prefix) {
 
 /** Build one buf descriptor for the suite. The descriptor and ROOT stay unchanged. */
 const DESCRIPTOR = bufDescriptor(ROOT)
+const { providerGroups } = JSON.parse(readFileSync(join(ROOT, 'frontend/tests/e2e/feature-matrix/checklist.json'), 'utf8'))
 
 /**
  * The gofmt of the Go toolchain that builds the backend. `go env GOROOT` finds it
@@ -910,15 +911,37 @@ describe('emitters', () => {
     expect(go).toContain('EventsRejectionRetryMultiplier  = 2')
   })
 
+  function emittedProviders(ts, list) {
+    const declaration = `export const ${list}: readonly AgentProvider[] = [\n`
+    expect(ts).toContain(declaration)
+    const entries = ts.split(declaration)[1].split('\n]')[0]
+    return entries.split('\n').map(line => line.trim().replace(/^AgentProvider\.(\w+),$/, 'AGENT_PROVIDER_$1'))
+  }
+
+  it('follows the website groups for the provider icons and rejects an incomplete or repeated list', () => {
+    const p = readContract('providers')
+    const agentEnum = enumValues(DESCRIPTOR, 'leapmux/v1/agent.proto', 'AgentProvider')
+    const groups = providerGroups.toReversed()
+    const ts = emitTsProviders(p, agentEnum, groups)
+    const keys = emittedProviders(ts, 'PROVIDER_DISPLAY_ORDER')
+    expect(keys.map(key => p.providers[key].displayName)).toEqual(groups.flat().map(provider => provider.label))
+    const [, ...rest] = groups.flat()
+    const unknown = [
+      { label: 'Unknown' },
+    ]
+    const duplicate = [rest[0]]
+    expectContractError(() => emitTsProviders(p, agentEnum, [rest]), 'missing')
+    expectContractError(() => emitTsProviders(p, agentEnum, [duplicate, rest]), 'duplicate')
+    expectContractError(() => emitTsProviders(p, agentEnum, [unknown, rest]), 'Unknown')
+  })
+
   it('emits the session refused-control table and the TS provider list', () => {
     const v = readContract('validate')
     expect(emitGoValidate(v)).toContain('var SessionRefusedControl = &unicode.RangeTable{')
     const p = readContract('providers')
     const agentEnum = enumValues(DESCRIPTOR, 'leapmux/v1/agent.proto', 'AgentProvider')
-    const ts = emitTsProviders(p, agentEnum)
-    expect(ts).toContain('export const ALL_PROVIDERS: readonly AgentProvider[] = [')
-    // Keep Protocol Buffer order to match AllProviders in Go.
-    expect(ts.indexOf('AgentProvider.CLAUDE_CODE')).toBeLessThan(ts.indexOf('AgentProvider.CODEX'))
+    const ts = emitTsProviders(p, agentEnum, providerGroups)
+    expect(emittedProviders(ts, 'ALL_PROVIDERS')).toEqual(agentEnum.filter(key => key !== 'AGENT_PROVIDER_UNSPECIFIED'))
     // The browser does not parse provider strings. The command-line interface
     // and admin remote procedure calls use the Go table. Do not emit an unused
     // TypeScript parse table.
@@ -1670,31 +1693,6 @@ describe('muse native to-do vocabulary', () => {
   })
 })
 
-describe('qwen registry namespace', () => {
-  const spec = PROVIDER_PROTOCOLS.find(spec => spec.name === 'qwen-protocol')
-
-  it('emits the shared registry prefix for both readers', () => {
-    const contract = readContract('qwen-protocol')
-    expect(contract.registryKeys).toEqual({ Prefix: 'qwen-registry-v1:' })
-    expect(checkProviderProtocol(spec, contract, readContract)).toEqual({})
-    expect(emitGoProviderProtocol(spec, contract)).toMatch(/QwenRegistryKeyPrefix\s+=\s+"qwen-registry-v1:"/)
-    const ts = emitTsProviderProtocol(spec, contract)
-    expect(ts).toContain('export const QWEN_REGISTRY_KEY = {')
-    expect(ts).toContain('export type QwenRegistryKey = typeof QWEN_REGISTRY_KEY[keyof typeof QWEN_REGISTRY_KEY]')
-    expect(ts).not.toContain('export type undefined')
-    expect(ts).toContain('Prefix: "qwen-registry-v1:"')
-  })
-
-  it('requires the registry namespace in the contract and schema', () => {
-    const contract = readContract('qwen-protocol')
-    const validate = buildAjv().compile(readContract('qwen-protocol.schema'))
-    expect(validate(contract)).toBe(true)
-    delete contract.registryKeys
-    expect(validate(contract)).toBe(false)
-    expectContractError(() => checkProviderProtocol(spec, contract, readContract), 'registryKeys is missing or empty')
-  })
-})
-
 describe('muse native question selection vocabulary', () => {
   const spec = PROVIDER_PROTOCOLS.find(spec => spec.name === 'muse-protocol')
   const selectionModes = { Single: 'single', Multiple: 'multiple' }
@@ -2181,7 +2179,6 @@ describe('generate', () => {
     expect(Object.keys(files).sort()).toEqual([
       'backend/generated/contracts/acp-protocol.go',
       'backend/generated/contracts/agent-input.go',
-      'backend/generated/contracts/amp-protocol.go',
       'backend/generated/contracts/antigravity-protocol.go',
       'backend/generated/contracts/artifact-kinds.go',
       'backend/generated/contracts/artifacts.go',
@@ -2195,44 +2192,29 @@ describe('generate', () => {
       'backend/generated/contracts/captcha.go',
       'backend/generated/contracts/chat-history.go',
       'backend/generated/contracts/claude-protocol.go',
-      'backend/generated/contracts/cline-protocol.go',
-      'backend/generated/contracts/codebuddy-protocol.go',
-      'backend/generated/contracts/codewhale-protocol.go',
       'backend/generated/contracts/codex-protocol.go',
       'backend/generated/contracts/commandcode-protocol.go',
       'backend/generated/contracts/control-answer.go',
       'backend/generated/contracts/copilot-protocol.go',
-      'backend/generated/contracts/cursor-protocol.go',
       'backend/generated/contracts/deepseek-harness-protocol.go',
       'backend/generated/contracts/design-tokens.go',
       'backend/generated/contracts/desktop.go',
-      'backend/generated/contracts/dirac-protocol.go',
-      'backend/generated/contracts/droid-protocol.go',
+      'backend/generated/contracts/devin-protocol.go',
       'backend/generated/contracts/external-apps.go',
-      'backend/generated/contracts/fastagent-protocol.go',
       'backend/generated/contracts/file-read.go',
-      'backend/generated/contracts/gemini-protocol.go',
       'backend/generated/contracts/generation-trace.go',
-      'backend/generated/contracts/goose-protocol.go',
       'backend/generated/contracts/grok-protocol.go',
       'backend/generated/contracts/headers.go',
-      'backend/generated/contracts/junie-protocol.go',
-      'backend/generated/contracts/kimi-protocol.go',
-      'backend/generated/contracts/kiro-protocol.go',
-      'backend/generated/contracts/letta-protocol.go',
+      'backend/generated/contracts/hermes-protocol.go',
       'backend/generated/contracts/listen.go',
       'backend/generated/contracts/mcp-elicitation.go',
-      'backend/generated/contracts/mimo-protocol.go',
       'backend/generated/contracts/muse-protocol.go',
       'backend/generated/contracts/ohmypi-protocol.go',
       'backend/generated/contracts/opencode-native-protocol.go',
-      'backend/generated/contracts/opencode-protocol.go',
       'backend/generated/contracts/pagination.go',
       'backend/generated/contracts/pi-protocol.go',
       'backend/generated/contracts/providers.go',
       'backend/generated/contracts/qoder-protocol.go',
-      'backend/generated/contracts/qwen-protocol.go',
-      'backend/generated/contracts/reasonix-protocol.go',
       'backend/generated/contracts/retry.go',
       'backend/generated/contracts/scopes.go',
       'backend/generated/contracts/session-info.go',
@@ -2252,7 +2234,6 @@ describe('generate', () => {
       'desktop/rust/src/generated/contracts.rs',
       'frontend/src/generated/contracts/acp-protocol.ts',
       'frontend/src/generated/contracts/agent-input.ts',
-      'frontend/src/generated/contracts/amp-protocol.ts',
       'frontend/src/generated/contracts/antigravity-protocol.ts',
       'frontend/src/generated/contracts/artifact-kinds.ts',
       'frontend/src/generated/contracts/artifacts.ts',
@@ -2266,45 +2247,30 @@ describe('generate', () => {
       'frontend/src/generated/contracts/captcha.ts',
       'frontend/src/generated/contracts/chat-history.ts',
       'frontend/src/generated/contracts/claude-protocol.ts',
-      'frontend/src/generated/contracts/cline-protocol.ts',
-      'frontend/src/generated/contracts/codebuddy-protocol.ts',
-      'frontend/src/generated/contracts/codewhale-protocol.ts',
       'frontend/src/generated/contracts/codex-protocol.ts',
       'frontend/src/generated/contracts/commandcode-protocol.ts',
       'frontend/src/generated/contracts/control-answer.ts',
       'frontend/src/generated/contracts/copilot-protocol.ts',
-      'frontend/src/generated/contracts/cursor-protocol.ts',
       'frontend/src/generated/contracts/deepseek-harness-protocol.ts',
       'frontend/src/generated/contracts/design-tokens.ts',
       'frontend/src/generated/contracts/desktop.ts',
-      'frontend/src/generated/contracts/dirac-protocol.ts',
-      'frontend/src/generated/contracts/droid-protocol.ts',
+      'frontend/src/generated/contracts/devin-protocol.ts',
       'frontend/src/generated/contracts/external-apps.ts',
-      'frontend/src/generated/contracts/fastagent-protocol.ts',
       'frontend/src/generated/contracts/file-read.ts',
-      'frontend/src/generated/contracts/gemini-protocol.ts',
       'frontend/src/generated/contracts/generation-trace.ts',
-      'frontend/src/generated/contracts/goose-protocol.ts',
       'frontend/src/generated/contracts/grok-protocol.ts',
       'frontend/src/generated/contracts/headers.ts',
-      'frontend/src/generated/contracts/junie-protocol.ts',
-      'frontend/src/generated/contracts/kimi-protocol.ts',
-      'frontend/src/generated/contracts/kiro-protocol.ts',
-      'frontend/src/generated/contracts/letta-protocol.ts',
+      'frontend/src/generated/contracts/hermes-protocol.ts',
       'frontend/src/generated/contracts/listen.ts',
       'frontend/src/generated/contracts/mcp-elicitation.ts',
-      'frontend/src/generated/contracts/mimo-protocol.ts',
       'frontend/src/generated/contracts/muse-protocol.ts',
       'frontend/src/generated/contracts/ohmypi-protocol.ts',
       'frontend/src/generated/contracts/opencode-native-protocol.ts',
-      'frontend/src/generated/contracts/opencode-protocol.ts',
       'frontend/src/generated/contracts/pagination.ts',
       'frontend/src/generated/contracts/pi-protocol.ts',
       'frontend/src/generated/contracts/provider-frame-kinds.ts',
       'frontend/src/generated/contracts/providers.ts',
       'frontend/src/generated/contracts/qoder-protocol.ts',
-      'frontend/src/generated/contracts/qwen-protocol.ts',
-      'frontend/src/generated/contracts/reasonix-protocol.ts',
       'frontend/src/generated/contracts/retry.ts',
       'frontend/src/generated/contracts/scopes.ts',
       'frontend/src/generated/contracts/session-info.ts',
@@ -2421,13 +2387,11 @@ describe('generate', () => {
     const files = generate(join(ROOT, 'contracts'), DESCRIPTOR)
     const types = {
       'deepseek-harness-protocol': 'DeepseekHarnessSupplement',
-      'gemini-protocol': 'GeminiSupplement',
       'acp-protocol': 'ACPSupplementField',
       'codex-protocol': 'CodexSupplementField',
-      'cursor-protocol': 'CursorSupplementField',
       'pi-protocol': 'PiSupplementField',
       'ohmypi-protocol': 'OhMyPiSupplementField',
-      'junie-protocol': 'JunieSupplementField',
+      'devin-protocol': 'DevinSupplementField',
     }
     for (const [domain, type] of Object.entries(types)) {
       const output = files[`frontend/src/generated/contracts/${domain}.ts`]
@@ -2454,12 +2418,6 @@ describe('generate', () => {
     expect(files['backend/generated/contracts/copilot-protocol.go'])
       .not
       .toContain('vendor owns\n// the values')
-
-    // The contract now supplies the Goose fallback mode to Go and TypeScript.
-    expect(files['backend/generated/contracts/goose-protocol.go'])
-      .toContain('GooseDefaultMode = GooseModeSmartApprove')
-    expect(files['frontend/src/generated/contracts/goose-protocol.ts'])
-      .toContain('export const GOOSE_DEFAULT_MODE = GOOSE_MODE.SmartApprove')
 
     // Claude modes were the last manual permission vocabulary in both languages.
     // The plugin and worker now read this table.
@@ -2533,7 +2491,6 @@ describe('generate', () => {
     expect(kinds).toContain('{ literal: "session.idle", match: "name", source: "copilot-protocol events" },')
     expect(kinds).toContain('{ literal: "session.canvas.", match: "prefix", source: "copilot-protocol eventPrefixes" },')
     expect(kinds).toContain('{ literal: "compact_boundary", match: "name", source: "claude-protocol systemSubtypes" },')
-    expect(kinds).toContain('{ literal: "question.asked", match: "name", source: "opencode-protocol events" },')
     // A tool name is not a frame kind, so the Copilot tool table stays out.
     expect(kinds).not.toContain('source: "copilot-protocol tools"')
   })
@@ -2901,9 +2858,6 @@ describe('emitted structs', () => {
     const browser = 'reaches this struct and the browser\'s reader in ONE change.'
     const codex = struct(files['backend/generated/contracts/codex-protocol.go'], 'CodexToolSupplement')
     expect(codex).toContain(browser)
-    const droid = struct(files['backend/generated/contracts/droid-protocol.go'], 'DroidAskUserResult')
-    expect(droid).toContain('// reaches this struct.')
-    expect(droid).not.toContain('browser')
   })
 
   it('carries omitempty only where the contract asks for it', () => {
@@ -2915,22 +2869,12 @@ describe('emitted structs', () => {
   })
 
   it('omits complete-output storage structs after their provider readers are removed', () => {
-    for (const name of ['claude', 'codebuddy', 'copilot']) {
+    for (const name of ['claude', 'copilot']) {
       const go = files[`backend/generated/contracts/${name}-protocol.go`]
       const ts = files[`frontend/src/generated/contracts/${name}-protocol.ts`]
       expect(go).not.toMatch(/type \w*(?:OutputFile|CompleteOutput)\w* struct/u)
       expect(ts).not.toMatch(/export const \w+_(?:SUPPLEMENT|OUTPUT_FILE)\b/u)
     }
-  })
-
-  it('generates Junie path metadata without complete text fields', () => {
-    const go = files['backend/generated/contracts/junie-protocol.go']
-    const ts = files['frontend/src/generated/contracts/junie-protocol.ts']
-    expect(go).toMatch(/JunieOutputFilePathFieldPath\s+=\s+"path"/u)
-    expect(ts).toContain('export const JUNIE_OUTPUT_FILE_PATH')
-    expect(go).not.toContain('JunieOutputFileNativeOutput')
-    expect(go).not.toContain('JunieOutputFileOutput')
-    expect(ts).not.toContain('nativeOutput')
   })
 
   it('generates the exact DeepSeek image receipt keys for both languages', () => {
@@ -3148,8 +3092,8 @@ describe('checkProviders', () => {
 
   it('emits the executables of each provider for Go and TypeScript, in the order of the contract', () => {
     const agentEnum = enumValues(DESCRIPTOR, 'leapmux/v1/agent.proto', 'AgentProvider')
-    expect(emitGoProviders(PROVIDERS, agentEnum)).toContain('leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX:            {"codex", "codex-x86_64-pc-windows-msvc"},')
-    expect(emitTsProviders(PROVIDERS, agentEnum)).toContain('[AgentProvider.COMMAND_CODE]: ["command-code", "commandcode", "cmdc"],')
+    expect(emitGoProviders(PROVIDERS, agentEnum)).toMatch(/leapmuxv1\.AgentProvider_AGENT_PROVIDER_CODEX:\s+\{"codex", "codex-x86_64-pc-windows-msvc"\},/)
+    expect(emitTsProviders(PROVIDERS, agentEnum, providerGroups)).toContain('[AgentProvider.COMMAND_CODE]: ["command-code", "commandcode", "cmdc"],')
   })
 
   it('rejects a proto enum value with no entry', () => {
@@ -4199,7 +4143,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     devEndpoint: 'A_X',
     binaryHash: 'B_Y',
     devFrontend: 'C_Z',
-    agentHelper: 'E_V',
     sshAskpassHelper: 'F_U',
     sshConfig: 'G_T',
   })
@@ -4582,19 +4525,15 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expect(emitRsDesktop(d)).not.toContain('SECURE_SESSION_COOKIE_NAME')
   })
 
-  it('emits the agent helper and SSH askpass helper env vars to Go and Rust', () => {
-    // The worker sets these for internal helpers (Amp permission hooks and
-    // OpenSSH SSH_ASKPASS), and the Rust shell removes inherited copies from
+  it('emits the SSH askpass helper variables to Go and Rust', () => {
+    // The Worker sets these for SSH askpass, and Rust removes inherited copies from
     // the sidecar. A one-sided change lets an inherited env var turn the
     // sidecar into a helper.
     const d = readContract('desktop')
-    expect(d.envVars.agentHelper).toBe('LEAPMUX_AGENT_HELPER')
     expect(d.envVars.sshAskpassHelper).toBe('LEAPMUX_SSH_ASKPASS_HELPER')
     expect(d.envVars.sshConfig).toBe('LEAPMUX_SSH_CONFIG')
-    expect(emitGoDesktop(d)).toContain('EnvAgentHelper      = "LEAPMUX_AGENT_HELPER"')
     expect(emitGoDesktop(d)).toContain('EnvSshAskpassHelper = "LEAPMUX_SSH_ASKPASS_HELPER"')
     expect(emitGoDesktop(d)).toContain('EnvSshConfig        = "LEAPMUX_SSH_CONFIG"')
-    expect(emitRsDesktop(d)).toContain('pub const ENV_AGENT_HELPER: &str = "LEAPMUX_AGENT_HELPER"')
     expect(emitRsDesktop(d)).toContain('pub const ENV_SSH_ASKPASS_HELPER: &str = "LEAPMUX_SSH_ASKPASS_HELPER"')
     expect(emitRsDesktop(d)).toContain('pub const ENV_SSH_CONFIG: &str = "LEAPMUX_SSH_CONFIG"')
   })
@@ -4698,12 +4637,12 @@ describe('checkWorkerVocab / checkDesktop', () => {
 
 describe('enumValues', () => {
   it('reads the current provider enum from a buf descriptor', () => {
-    // The real descriptor supplies provider metadata coverage, including Cursor.
+    // The real descriptor supplies provider metadata coverage.
     const set = DESCRIPTOR
     const names = enumValues(set, 'leapmux/v1/agent.proto', 'AgentProvider')
     expect(names).toContain('AGENT_PROVIDER_CLAUDE_CODE')
     expect(names.filter(n => n.includes('RESERVED'))).toEqual([])
-    expect(names).toContain('AGENT_PROVIDER_CURSOR')
+    expect(names).toContain('AGENT_PROVIDER_GITHUB_COPILOT')
     expect(names).toContain('AGENT_PROVIDER_UNSPECIFIED')
   })
 

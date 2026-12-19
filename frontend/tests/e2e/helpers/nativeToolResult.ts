@@ -1,6 +1,5 @@
 import type { MockModelRequestRecord } from './mockModelScript'
 import { isObject } from '../../../src/lib/jsonPick'
-import { kiroCurrentUserInput } from './kiroSurface'
 import { requestRows } from './modelRequestBody'
 
 function objectItems(value: unknown): Record<string, unknown>[] {
@@ -48,16 +47,6 @@ const RESULT_LOCATIONS: Readonly<Record<MockModelRequestRecord['protocol'], Resu
       .filter(block => block.type === 'tool_result' && block.tool_use_id === callId),
     content: 'content',
   },
-  // Kiro's service carries the results of a turn in the context of its current user input.
-  'aws-event-stream': {
-    entries: (request, callId) => {
-      const context = kiroCurrentUserInput(request.body)?.userInputMessageContext
-      return objectItems(isObject(context)
-        ? context.toolResults
-        : undefined).filter(result => result.toolUseId === callId)
-    },
-    content: 'content',
-  },
 }
 
 function recordedRequest(request: MockModelRequestRecord | undefined, callId: string): MockModelRequestRecord {
@@ -75,7 +64,7 @@ function onlyEntry(request: MockModelRequestRecord, callId: string, options?: Na
 
 /**
  * Read the one native result entry for a tool call: the whole entry, so a provider reader can also read a field
- * beside the content, such as Kiro's `status`.
+ * beside the content, such as Anthropic's is_error flag.
  */
 export function nativeToolResultEntry(request: MockModelRequestRecord | undefined, callId: string, options?: NativeToolResultOptions): Record<string, unknown> {
   return onlyEntry(recordedRequest(request, callId), callId, options)
@@ -153,24 +142,11 @@ const CALL_LOCATIONS: Readonly<Record<MockModelRequestRecord['protocol'], (reque
     .flatMap(message => objectItems(message.content))
     .filter(block => block.type === 'tool_use')
     .map(block => ({ id: block.id, name: block.name, value: block.input })),
-  // Kiro's service keeps the tool uses of earlier turns in the conversation history.
-  'aws-event-stream': (request) => {
-    const state = isObject(request.body)
-      ? request.body.conversationState
-      : undefined
-    return objectItems(isObject(state)
-      ? state.history
-      : undefined)
-      .map(entry => entry.assistantResponseMessage)
-      .filter(isObject)
-      .flatMap(message => objectItems(message.toolUses))
-      .map(use => ({ id: use.toolUseId, name: use.name, value: use.input }))
-  },
 }
 
 /**
  * Read the one tool call of a request that `matches` selects: a native call ID, or a test of the native ID for a
- * provider that rewrites the ID, such as Droid. `label` gives the call in a failure message. No match, more than one
+ * provider that rewrites the ID. `label` gives the call in a failure message. No match, more than one
  * match, a call with no name, and arguments that are not valid JSON each throw.
  */
 export function nativeToolCallArguments(

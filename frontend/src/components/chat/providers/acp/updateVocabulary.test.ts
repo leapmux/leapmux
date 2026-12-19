@@ -5,7 +5,7 @@ import { input } from '../testUtils'
 import { ACP_SESSION_UPDATE } from './updateVocabulary'
 // Side-effect import: the ACP family registers through one shared builder, so any
 // one of its providers exercises the shared classifier.
-import '../goose/plugin'
+import '../devin/plugin'
 
 /*
  * Every session update the Agent Client Protocol family sends must reach a row the
@@ -16,8 +16,8 @@ import '../goose/plugin'
  * dispatches on them. The sweep walks that table and fails for an update that
  * reaches `unknown`, which is the raw-JSON bubble.
  *
- * Five providers share this classifier (Goose, OpenCode, Kilo, Cursor, Reasonix), so
- * an update this sweep misses draws raw JSON on all five at once.
+ * Every ACP provider shares this classifier, so an update this sweep misses draws
+ * raw JSON on all of them at once.
  */
 
 /**
@@ -53,7 +53,7 @@ const PAYLOAD: Record<string, Record<string, unknown>> = {
 }
 
 function classify(sessionUpdate: string): string {
-  const plugin = providerFor(AgentProvider.GOOSE)!
+  const plugin = providerFor(AgentProvider.DEVIN)!
   return plugin?.transcript.classify(input({ sessionUpdate, ...PAYLOAD[sessionUpdate] })).kind
 }
 

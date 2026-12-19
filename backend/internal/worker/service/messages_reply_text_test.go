@@ -130,44 +130,28 @@ func TestListAgentMessagesReadsTheReplyTextOnRequest(t *testing.T) {
 	}
 }
 
-// TestListAgentMessagesReadsTheReplyTextThroughTheSupplementAndTheSession
-// covers the two inputs beside the content: the rendering supplement, which
-// selects the part of a fast-agent archive row, and the row's session, which
-// the archive must belong to.
-func TestListAgentMessagesReadsTheReplyTextThroughTheSupplementAndTheSession(t *testing.T) {
+func TestListAgentMessagesReadsTheReplyTextThroughTheSupplement(t *testing.T) {
 	t.Parallel()
-
-	ctx := t.Context()
 	svc, d, _ := setupTestService(t)
-	const agentID = "fastagent-agent"
-	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		ID: agentID, WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_FAST_AGENT,
+	const agentID = "zcode-agent"
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID: agentID, WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
 	}))
-	archive := func(field, channel string) []byte {
-		meta := `{"format":"fast-agent/history-element/v1","captureId":"cap-1","sessionId":"fa-session","actor":"researcher",` +
-			`"historyFile":"history_researcher.json","messageIndex":1,"role":"assistant","field":"` + field + `","index":0`
-		if channel != "" {
-			meta += `,"channel":"` + channel + `"`
-		}
-		supplement, err := agent.EncodeMessageSupplement(agent.MessageContent{Supplemental: []byte(`{"fast-agent/root-archive":` + meta + `}}`)})
-		require.NoError(t, err)
-		return supplement
-	}
-	block := []byte(`{"type":"text","text":"The research is done."}`)
-	storeReplyTextRows(t, svc, agentID, []replyTextRow{
-		{id: "content", source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content: block, supplement: archive("content", ""), agentSessionID: "fa-session"},
-		{id: "reasoning", source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content: block, supplement: archive("channels", "reasoning"), agentSessionID: "fa-session"},
-		{id: "foreign", source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content: block, supplement: archive("content", ""), agentSessionID: "other-session"},
-		{id: "bare", source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content: block, agentSessionID: "fa-session"},
+	supplement, err := agent.EncodeMessageSupplement(agent.MessageContent{
+		Supplemental: []byte(`{"zcodeResponseText":{"acceptedPrefix":"Already stored. "}}`),
 	})
-
+	require.NoError(t, err)
+	block := []byte(`{"type":"session.updated","payload":{"content":"Already stored. Newly recovered.","stopReason":"stop"}}`)
+	storeReplyTextRows(t, svc, agentID, []replyTextRow{
+		{id: "content", source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content: block, supplement: supplement, agentSessionID: "session"},
+		{id: "bare", source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content: block, agentSessionID: "session"},
+	})
 	replies := listReplyTexts(t, d, agentID, true)
-	require.Len(t, replies, 4)
+	require.Len(t, replies, 2)
 	require.NotNil(t, replies["content"])
-	assert.Equal(t, "The research is done.", *replies["content"])
-	assert.Nil(t, replies["reasoning"], "the supplement selects the reasoning channel")
-	assert.Nil(t, replies["foreign"], "the archive belongs to another session")
-	assert.Nil(t, replies["bare"], "a text block with no archive supplement is an ACP frame")
+	require.NotNil(t, replies["bare"])
+	assert.Equal(t, "Newly recovered.", *replies["content"])
+	assert.Equal(t, "Already stored. Newly recovered.", *replies["bare"])
 }
 
 func TestGetAgentMessagesIncludesReplyTextOnRequest(t *testing.T) {
@@ -410,17 +394,17 @@ func TestReplyTextOfMessage_CompressedSupplementAndCorruptPayloads(t *testing.T)
 
 	svc, _, _ := setupTestService(t)
 	supplement, err := agent.EncodeMessageSupplement(agent.MessageContent{
-		Supplemental: []byte(`{"fast-agent/root-archive":{"format":"fast-agent/history-element/v1","captureId":"cap-1","sessionId":"fa-1","actor":"researcher","historyFile":"history_researcher.json","messageIndex":1,"role":"assistant","field":"content","index":0}}`),
+		Supplemental: []byte(`{"zcodeResponseText":{"acceptedPrefix":"Before. "}}`),
 	})
 	require.NoError(t, err)
 	compSupp, compSuppMode := msgcodec.Compress(supplement)
 
 	got := svc.replyTextOfMessage(&leapmuxv1.AgentChatMessage{
-		Id:                             "live-fa-valid",
-		AgentProvider:                  leapmuxv1.AgentProvider_AGENT_PROVIDER_FAST_AGENT,
-		AgentSessionId:                 "fa-1",
+		Id:                             "live-zcode-valid",
+		AgentProvider:                  leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		AgentSessionId:                 "session-1",
 		Source:                         leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
-		Content:                        []byte(`{"type":"text","text":"Compressed supplement reply."}`),
+		Content:                        []byte(`{"type":"session.updated","payload":{"content":"Before. Compressed supplement reply.","stopReason":"stop"}}`),
 		ContentCompression:             leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
 		SupplementalContent:            compSupp,
 		SupplementalContentCompression: compSuppMode,
@@ -429,9 +413,9 @@ func TestReplyTextOfMessage_CompressedSupplementAndCorruptPayloads(t *testing.T)
 	assert.Equal(t, "Compressed supplement reply.", *got)
 
 	assert.Nil(t, svc.replyTextOfMessage(&leapmuxv1.AgentChatMessage{
-		Id:                             "live-fa-corrupt-supp",
-		AgentProvider:                  leapmuxv1.AgentProvider_AGENT_PROVIDER_FAST_AGENT,
-		AgentSessionId:                 "fa-1",
+		Id:                             "live-zcode-corrupt-supp",
+		AgentProvider:                  leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		AgentSessionId:                 "session-1",
 		Source:                         leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 		Content:                        []byte(`{"type":"text","text":"Unreachable."}`),
 		ContentCompression:             leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,

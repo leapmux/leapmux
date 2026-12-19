@@ -1124,6 +1124,33 @@ describe('BrowserViewport', () => {
   })
 
   describe('the element picker', () => {
+    it('keeps the same touch choice when the stream republishes the active picker', async () => {
+      const [state, publish] = createSignal({ activation: 'active', enabled: true })
+      const { draw, viewport, inputs } = renderViewport({
+        get picking() {
+          return state().activation !== ''
+        },
+        get pickerActivationId() {
+          return state().activation
+        },
+        get inputEnabled() {
+          return state().enabled
+        },
+      })
+      draw(frame(1n))
+      await flush()
+      tap(viewport, 320, 400)
+      const button = screen.getByTestId('browser-use-element')
+      publish(current => ({ ...current }))
+      await flush()
+      expect(screen.getByTestId('browser-use-element')).toBe(button)
+      fireEvent.click(button)
+      expect(mouseActions(inputs).slice(-2)).toEqual([
+        [BrowserMouseAction.DOWN, 640, 400],
+        [BrowserMouseAction.UP, 640, 400],
+      ])
+    })
+
     it('drops a touch choice when a new picker activation replaces it', async () => {
       const [activationId, setActivationId] = createSignal('activation-1')
       const { draw, viewport, inputs } = renderViewport({

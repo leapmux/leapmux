@@ -194,7 +194,7 @@ In Chat, your sent pick renders as a compact card showing the element's role, na
 
 Sending a pick associates the recipient with the Browser tab for default targeting. If you opened the tab yourself or clicked **Take control**, return to the Browser tab and click **Hand back** when you want the agent to act. The pick includes the tab and page IDs so the agent can find the element even when another page is active.
 
-The agent receives your note, a fenced `leapmux-browser-pick` block, and the crop as an image when the agent accepts images. A pick that you steer into ZCode, CodeBuddy, Kiro, or Dirac brings its crop as a file path instead, because these agents take only text in a running turn (see [Coding Agents — Queue controls](/docs/using/coding-agents/#queue-controls)). The block holds the page URL, the element, its ref, a locator, the source location, the element's box and styles, the recent console errors, and its HTML. An agent also reads unread picks with `leapmux browser picks`.
+The agent receives your note, a fenced `leapmux-browser-pick` block, and the crop as an image when the agent accepts images. A pick that you steer into ZCode or Hermes brings its crop as a file path instead, because these agents take only text in a running turn (see [Coding Agents — Queue controls](/docs/using/coding-agents/#queue-controls)). The block holds the page URL, the element, its ref, a locator, the source location, the element's box and styles, the recent console errors, and its HTML. An agent also reads unread picks with `leapmux browser picks`.
 
 ### Source locations
 

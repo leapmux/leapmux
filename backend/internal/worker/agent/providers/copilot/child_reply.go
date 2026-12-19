@@ -313,7 +313,7 @@ func (a *Agent) observeChildUserMessage(child *copilotNativeChild, fields copilo
 		err = a.reportChildSteer(child, matched.steer, agent.SteerOutcomeEchoed, receipt)
 	} else {
 		err = child.sink.BindNativeInputTurn(receipt, turn.interactionID)
-		if !agent.OutputRetained(err) {
+		if agent.OutputFailed(err) {
 			slog.Error("Bind Copilot child input to native turn", "agent_id", a.AgentID(), "child_agent_id", child.workerAgentID, "error", err)
 		}
 	}
@@ -377,7 +377,7 @@ func (a *Agent) bindChildReplyControl(child *copilotNativeChild, raw []byte, eve
 		control.InputIDs = append(control.InputIDs, input.InputID)
 	}
 	slices.Sort(control.InputIDs)
-	if err := child.sink.SetNativeControlInputs(control); !agent.OutputRetained(err) {
+	if err := child.sink.SetNativeControlInputs(control); agent.OutputFailed(err) {
 		slog.Error("Bind Copilot child control to native input", "agent_id", a.AgentID(), "child_agent_id", child.workerAgentID, "error", err)
 	}
 }
@@ -457,7 +457,7 @@ func (a *Agent) retireChildInput(child *copilotNativeChild, receipt agent.Native
 	if receipt.SessionID == "" || receipt.InputID == "" {
 		return
 	}
-	if err := child.sink.RetireNativeInputTurn(receipt, outcome); !agent.OutputRetained(err) {
+	if err := child.sink.RetireNativeInputTurn(receipt, outcome); agent.OutputFailed(err) {
 		slog.Error("Record Copilot child reply outcome", "agent_id", a.AgentID(), "child_agent_id", child.workerAgentID, "error", err)
 	}
 }

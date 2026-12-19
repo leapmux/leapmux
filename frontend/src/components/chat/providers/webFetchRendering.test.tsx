@@ -31,9 +31,9 @@ function makeResult(toolUseResult: Record<string, unknown> | undefined, content:
   }
 }
 
-function renderKiloUpdate(toolUse: Record<string, unknown>, context?: MessageContentRenderContext) {
+function renderGrokUpdate(toolUse: Record<string, unknown>, context?: MessageContentRenderContext) {
   const category: MessageCategory = { kind: 'tool_use' }
-  const result = renderMessageContent(toolUse, context, category, AgentProvider.KILO)
+  const result = renderMessageContent(toolUse, context, category, AgentProvider.GROK_BUILD)
   return render(() => result)
 }
 
@@ -64,9 +64,9 @@ describe('claude WebFetch tool_result rendering', () => {
   })
 })
 
-describe('kilo fetch tool_call_update rendering', () => {
+describe('grok fetch tool_call_update rendering', () => {
   it('renders the shared WebFetchResultBody when rawOutput carries code', async () => {
-    const { container } = renderKiloUpdate({
+    const { container } = renderGrokUpdate({
       sessionUpdate: 'tool_call_update',
       kind: 'fetch',
       status: 'completed',
@@ -88,7 +88,7 @@ describe('kilo fetch tool_call_update rendering', () => {
   })
 
   it('falls back to the generic text branch when no recognizable HTTP shape', async () => {
-    const { container } = renderKiloUpdate({
+    const { container } = renderGrokUpdate({
       sessionUpdate: 'tool_call_update',
       kind: 'fetch',
       status: 'completed',

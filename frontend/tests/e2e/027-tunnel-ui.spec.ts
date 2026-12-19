@@ -53,10 +53,11 @@ async function openWorkerMenu(page: Page) {
   const workersSection = sidebarSectionHeader(page, 'workers')
   await expandSidebarSection(workersSection)
 
-  await expect(workersSection.getByTestId('worker-name').filter({ hasText: 'Local' })).toBeVisible()
-
-  const menuButton = workersSection.locator('[aria-expanded]').first()
-  await menuButton.click()
+  const row = workersSection.getByTestId('worker-row').filter({ hasText: 'Local' })
+  await expect(row).toBeVisible()
+  // The row takes the pointer until the hover shows its menu button.
+  await row.hover()
+  await row.getByRole('button').click()
   return workersSection
 }
 

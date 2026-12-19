@@ -7,14 +7,11 @@ import { create } from '@bufbuild/protobuf'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { MIMO_TOOL, MIMO_TOOL_STATUS } from '~/generated/contracts/mimo-protocol'
 import { AgentChatMessageSchema, AgentProvider, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { _resetTokenCache } from '~/lib/tokenCache'
 import { copilotToolComplete } from '~/test-support/copilotFixtures'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
-import { kimiConversationToolRecord } from '~/test-support/kimiFixtures'
 import { testMessageSources } from '~/test-support/messageRenderSources'
-import { toolFrame } from '~/test-support/mimoFixtures'
 import { providerToolMeta } from '~/test-support/toolCallFixture'
 import { MessageBubble } from '../MessageBubble'
 import { commandInputCollapsed, toolInputSummary } from '../toolStyles.css'
@@ -218,9 +215,9 @@ function renderCodexMessageBubble(item: Record<string, unknown>, host?: MessageB
   ))
 }
 
-function renderKiloUpdate(toolUse: Record<string, unknown>, context?: MessageContentRenderContext) {
+function renderGrokUpdate(toolUse: Record<string, unknown>, context?: MessageContentRenderContext) {
   const category: MessageCategory = { kind: 'tool_use' }
-  const result = renderMessageContent(toolUse, context, category, AgentProvider.KILO)
+  const result = renderMessageContent(toolUse, context, category, AgentProvider.GROK_BUILD)
   return render(() => result)
 }
 
@@ -248,16 +245,16 @@ async function settleCommandOverflowMeasure(): Promise<void> {
   await Promise.resolve()
 }
 
-/** One Kilo execute request, reactively, through the plugin the app renders with. */
+/** One Grok execute request, reactively, through the plugin the app renders with. */
 /**
- * Render one Kilo execute row through the dispatcher, the way a mounted row does.
+ * Render one Grok execute row through the dispatcher, the way a mounted row does.
  *
  * The arguments arrive as a PROPS object rather than a thunk. A case that drives
  * them from a signal gives a getter, which is how Solid hands a reactive value to
  * a function -- and the overflow guard below does exactly that: it changes the
  * command while the row is expanded, and the row must re-measure.
  */
-function renderKiloUpdateCommand(props: { rawInput: Record<string, unknown> }) {
+function renderGrokUpdateCommand(props: { rawInput: Record<string, unknown> }) {
   const args = () => props.rawInput
   const category = { kind: 'tool_use' } as MessageCategory
   const parsed = () => input({
@@ -272,7 +269,7 @@ function renderKiloUpdateCommand(props: { rawInput: Record<string, unknown> }) {
     <>
       {renderMessageContent(parsed(), {
         sources: testMessageSources({ current: parsed }),
-      }, category, AgentProvider.KILO)}
+      }, category, AgentProvider.GROK_BUILD)}
     </>
   ))
 }
@@ -300,8 +297,8 @@ describe('canonical command status label across providers', () => {
     expect(container.textContent ?? '').toContain('Error (exit 5)')
   })
 
-  it('renders "Error (exit 5)" for a Kilo execute with exit 5', () => {
-    const { container } = renderKiloUpdate({
+  it('renders "Error (exit 5)" for a Grok execute with exit 5', () => {
+    const { container } = renderGrokUpdate({
       sessionUpdate: 'tool_call_update',
       kind: 'execute',
       status: 'completed',
@@ -320,8 +317,8 @@ describe('canonical command status label across providers', () => {
     expect(container.textContent ?? '').toContain('Error (exit 5)')
   })
 
-  it('shows a Terminal badge for a Kilo execute with terminal content block', () => {
-    const { container } = renderKiloUpdate({
+  it('shows a Terminal badge for a Grok execute with terminal content block', () => {
+    const { container } = renderGrokUpdate({
       sessionUpdate: 'tool_call_update',
       kind: 'execute',
       status: 'completed',
@@ -346,7 +343,7 @@ describe('canonical command status label across providers', () => {
     const output = Array.from({ length: 8 }, (_, i) => `output line ${i + 1}`).join('\n')
     const [expanded, setExpanded] = createSignal(false)
 
-    const { container } = renderKiloUpdate({
+    const { container } = renderGrokUpdate({
       sessionUpdate: 'tool_call_update',
       kind: 'execute',
       status: 'completed',
@@ -726,7 +723,7 @@ describe('command summary syntax highlighting selection stability', () => {
     const dims = mockCollapsedCommandOverflow()
     try {
       const [command, setCommand] = createSignal('echo short but visually wrapped')
-      const { container } = renderKiloUpdateCommand({
+      const { container } = renderGrokUpdateCommand({
         get rawInput() {
           return {
             command: command(),
@@ -1174,27 +1171,6 @@ describe('retained command completion', () => {
       }),
       spanType: 'bash',
     },
-    // The Worker closes the running native item with the output observed before interruption.
-    {
-      provider: AgentProvider.KIMI_CODE,
-      result: kimiConversationToolRecord('result', {
-        item_id: 'call',
-        name: 'Bash',
-        input: { command },
-        output,
-      }),
-      spanType: 'Bash',
-    },
-    // MiMo's cut command is its last running update, which states the output so far.
-    {
-      provider: AgentProvider.MIMO_CODE,
-      result: toolFrame(MIMO_TOOL.Bash, {
-        status: MIMO_TOOL_STATUS.Running,
-        input: { command },
-        metadata: { output },
-      }, 'call'),
-      spanType: MIMO_TOOL.Bash,
-    },
     {
       provider: AgentProvider.OPENCODE,
       result: openCodeToolPart('call', 'shell', { command }, {
@@ -1204,13 +1180,9 @@ describe('retained command completion', () => {
       spanType: 'shell',
     },
     ...[
-      AgentProvider.KILO,
-      AgentProvider.GOOSE,
-      AgentProvider.REASONIX,
-      AgentProvider.CURSOR,
       AgentProvider.GROK_BUILD,
-      AgentProvider.KIRO,
-      AgentProvider.QWEN_CODE,
+      AgentProvider.DEVIN,
+      AgentProvider.GROK_BUILD,
     ].map(provider => ({
       provider,
       result: {
@@ -1276,29 +1248,6 @@ describe('canonical failure word across the two routes', () => {
       spanType: 'bash',
     },
     {
-      provider: AgentProvider.KIMI_CODE,
-      result: kimiConversationToolRecord('result', {
-        item_id: 'call',
-        name: 'Bash',
-        input: { command },
-        status: 'ended',
-        outcome: 'failed',
-        error: `${output}\nCommand failed with exit code: 1.`,
-      }),
-      spanType: 'Bash',
-    },
-    // A MiMo turn that fails while a command runs ends the command with its last
-    // running update, and the completion column states the failure.
-    {
-      provider: AgentProvider.MIMO_CODE,
-      result: toolFrame(MIMO_TOOL.Bash, {
-        status: MIMO_TOOL_STATUS.Running,
-        input: { command },
-        metadata: { output },
-      }, 'call'),
-      spanType: MIMO_TOOL.Bash,
-    },
-    {
       provider: AgentProvider.OPENCODE,
       result: openCodeToolPart('call', 'shell', { command }, {
         status: 'error',
@@ -1310,10 +1259,8 @@ describe('canonical failure word across the two routes', () => {
       spanType: 'shell',
     },
     ...[
-      AgentProvider.KILO,
-      AgentProvider.GOOSE,
-      AgentProvider.REASONIX,
-      AgentProvider.CURSOR,
+      AgentProvider.GROK_BUILD,
+      AgentProvider.DEVIN,
     ].map(provider => ({
       provider,
       result: {
@@ -1454,15 +1401,6 @@ describe('retained file completion', () => {
           result: { success: false, content: 'partial file output' },
         },
       },
-    },
-    {
-      provider: AgentProvider.KIMI_CODE,
-      result: kimiConversationToolRecord('result', {
-        item_id: 'read',
-        name: 'Read',
-        input: { path: '/a.ts' },
-        output: 'partial file output',
-      }),
     },
     {
       provider: AgentProvider.OH_MY_PI,

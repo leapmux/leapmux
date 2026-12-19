@@ -1,18 +1,21 @@
 package acp
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // The ACP host supplies fs/read_text_file and fs/write_text_file.
-// The agent edits the files that the host reads. Dirac's edit_file requires
-// both negotiated filesystem capabilities. LeapMux has no editor buffers,
+// The agent edits the files that the host reads. LeapMux has no editor buffers,
 // so these handlers read and write the working tree directly.
 // The same agent can run arbitrary commands through terminal/create.
 // A provider whose agent must use its own filesystem withholds the capability
@@ -21,6 +24,9 @@ import (
 type acpFSReadTextFileParams struct {
 	SessionID string `json:"sessionId"`
 	Path      string `json:"path"`
+	// Line is the first line to read, counted from 1. Limit is the number of lines to read.
+	Line  *uint32 `json:"line,omitempty"`
+	Limit *uint32 `json:"limit,omitempty"`
 }
 
 type acpFSWriteTextFileParams struct {
@@ -33,7 +39,7 @@ type acpFSWriteTextFileParams struct {
 // Both methods detach their replies from the goroutine that drains stdout.
 // A child that does not read stdin must not block that goroutine.
 //
-// Fast Agent opens a filesystem tool call without rawInput and never revises it.
+// An agent can open a filesystem tool call without rawInput and never revise it.
 // The host request supplies the path and, for a write, the content.
 // The supplement carries these arguments as a later input revision.
 // The renderer can then display the file and its change.
@@ -49,7 +55,7 @@ func (b *Base) handleFSMethod(line *providerkit.ParsedLine) {
 			b.SendErrorResponseDetached(line.ID, -32602, "invalid fs/read_text_file params: "+err.Error(), "fs error")
 			return
 		}
-		content, err := fsReadTextFile(p.Path)
+		content, err := fsReadTextFile(p.Path, p.Line, p.Limit)
 		if err != nil {
 			b.sendFSError(line, p.Path, err)
 			return
@@ -74,7 +80,10 @@ func (b *Base) handleFSMethod(line *providerkit.ParsedLine) {
 // sendFSError preserves the standard ACP error that the native filesystem service recognizes.
 func (b *Base) sendFSError(line *providerkit.ParsedLine, path string, err error) {
 	code, message := -32603, line.Method+": "+err.Error()
+	var pastEnd *linePastEndError
 	switch {
+	case errors.As(err, &pastEnd):
+		code, message = -32602, "Invalid params: "+err.Error()
 	case errors.Is(err, errFSPathRequired):
 		code, message = -32602, "Invalid params: a path is required"
 	case errors.Is(err, os.ErrNotExist):
@@ -97,15 +106,70 @@ func (b *Base) noteFSRequestInput(args map[string]any) {
 var errFSPathRequired = errors.New("a path is required")
 
 // fsReadTextFile returns the file's text.
-func fsReadTextFile(path string) (string, error) {
+func fsReadTextFile(path string, line, limit *uint32) (string, error) {
 	if path == "" {
 		return "", errFSPathRequired
 	}
-	content, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
-	return string(content), nil
+	defer func() { _ = file.Close() }()
+	return selectLines(file, line, limit)
+}
+
+// linePastEndError reports a read that starts behind the last line of a file.
+type linePastEndError struct{ line, count uint32 }
+
+func (e *linePastEndError) Error() string {
+	return fmt.Sprintf("line %d is past the end of the file, which has %d lines", e.line, e.count)
+}
+
+// selectLines preserves line endings. Discard skipped lines in chunks, so
+// even one very long line before the requested range needs no extra storage.
+func selectLines(source io.Reader, line, limit *uint32) (string, error) {
+	reader := bufio.NewReader(source)
+	first := uint32(1)
+	if line != nil {
+		first = max(first, *line)
+	}
+	for n := uint32(1); n < first; n++ {
+		for {
+			_, err := reader.ReadSlice('\n')
+			if errors.Is(err, bufio.ErrBufferFull) {
+				continue
+			}
+			if err == nil {
+				_, err = reader.Peek(1)
+			}
+			if errors.Is(err, io.EOF) {
+				return "", &linePastEndError{line: first, count: n}
+			}
+			if err != nil {
+				return "", err
+			}
+			break
+		}
+	}
+	var content strings.Builder
+	if limit == nil {
+		_, err := reader.WriteTo(&content)
+		if err != nil {
+			return "", err
+		}
+		return content.String(), nil
+	}
+	for range *limit {
+		text, err := reader.ReadString('\n')
+		content.WriteString(text)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	return content.String(), nil
 }
 
 // fsWriteTextFile replaces the file's text.

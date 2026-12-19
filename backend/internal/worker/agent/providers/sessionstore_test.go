@@ -14,8 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/amp/amptest"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/cline/clinetest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/grok/groktest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/muse/musetest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/zcode/zcodetest"
 	"github.com/stretchr/testify/assert"
@@ -28,14 +27,13 @@ type sessionRuntimeConstructor func(*testing.T, string, string, string) agenttes
 
 // Each provider's test package owns the native peer protocol.
 var nativeSessionRuntimeFixtures = map[leapmuxv1.AgentProvider]sessionRuntimeConstructor{
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE: musetest.NewSessionRuntimeFixture,
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP:       amptest.NewSessionRuntimeFixture,
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE:     clinetest.NewSessionRuntimeFixture,
-	leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE:     zcodetest.NewSessionRuntimeFixture,
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE:  musetest.NewSessionRuntimeFixture,
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE:      zcodetest.NewSessionRuntimeFixture,
+	leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD: groktest.NewSessionRuntimeFixture,
 }
 
 func TestNativeSessionStorePeer(t *testing.T) {
-	for _, run := range []func() bool{amptest.RunSessionStorePeer, clinetest.RunSessionStorePeer, zcodetest.RunSessionStorePeer, musetest.RunSessionStorePeer} {
+	for _, run := range []func() bool{zcodetest.RunSessionStorePeer, musetest.RunSessionStorePeer, groktest.RunSessionStorePeer} {
 		if run() {
 			return
 		}
@@ -88,11 +86,11 @@ func TestEveryNativeSessionCommandReaderHasAControlledRuntimeFixture(t *testing.
 		launches := make(map[string]bool)
 		testutil.ForEachPackageSourceFile(t, dir, func(_ *token.FileSet, file *ast.File) {
 			aliases := make(map[string]string)
-			for _, pkg := range []string{"providerkit", "launch"} {
-				location := "github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
-				if pkg == "providerkit" {
-					location = "github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
-				}
+			for pkg, location := range map[string]string{
+				"providerkit": "github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit",
+				"launch":      "github.com/leapmux/leapmux/internal/worker/agent/internal/launch",
+				"acp":         "github.com/leapmux/leapmux/internal/worker/agent/providers/acp",
+			} {
 				if alias, ok := testutil.ImportedAs(file, location); ok {
 					aliases[alias] = pkg
 				}
@@ -114,7 +112,10 @@ func TestEveryNativeSessionCommandReaderHasAControlledRuntimeFixture(t *testing.
 					case *ast.SelectorExpr:
 						if object, ok := target.X.(*ast.Ident); ok && aliases[object.Name] != "" {
 							pkg := aliases[object.Name]
-							if pkg == "providerkit" && target.Sel.Name == "RunCLI" || pkg == "launch" && target.Sel.Name == "Wrap" {
+							// acp.ListSessions starts the agent's ACP process for its
+							// session/list.
+							if pkg == "providerkit" && target.Sel.Name == "RunCLI" || pkg == "launch" && target.Sel.Name == "Wrap" ||
+								pkg == "acp" && target.Sel.Name == "ListSessions" {
 								launches[name] = true
 							}
 						} else {

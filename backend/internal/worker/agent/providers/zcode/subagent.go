@@ -489,6 +489,34 @@ func (i *zcodeChildIndex) lookupExistingSpawn(childSessionID, taskID string) (sp
 	return "", false, false
 }
 
+// notifiedSpawn resolves the spawn whose subagent a task notification reports,
+// by the task ID of the notification, which ZCode sets to the agent ID. It
+// finds an active spawn and an ended one, with the identity that the spawn
+// keeps in either state. An agent ID that names more than one active spawn
+// resolves nothing.
+func (i *zcodeChildIndex) notifiedSpawn(taskID string) (spanID string, identity zcodeSpawnIdentity, ok bool) {
+	if taskID == "" {
+		return "", zcodeSpawnIdentity{}, false
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	active := i.taskSpawns[taskID]
+	if active == "" {
+		if spans := i.agentSpawns[taskID]; len(spans) == 1 {
+			active = spans[0]
+		}
+	}
+	if record := i.spawns[active]; record != nil {
+		return active, record.zcodeSpawnIdentity, true
+	}
+	for _, ended := range []string{i.endedByTask[taskID], i.endedByAgent[taskID]} {
+		if record, found := i.ended[ended]; ended != "" && found {
+			return ended, record.zcodeSpawnIdentity, true
+		}
+	}
+	return "", zcodeSpawnIdentity{}, false
+}
+
 // activeSpawns returns a deterministic snapshot of all currently open spawns.
 func (i *zcodeChildIndex) activeSpawns() []zcodeActiveSpawn {
 	i.mu.Lock()
@@ -776,7 +804,7 @@ type zcodeSubagentLifecycleTransition struct {
 	final          bool
 	resumed        bool
 	reportID       string
-	report         agent.SubagentReport
+	report         string
 	failure        string
 }
 
@@ -826,7 +854,7 @@ func decodeZCodeSubagentLifecycleTransition(event zcodeEventEnvelope) (zcodeSuba
 		final:          final,
 		resumed:        payload.Resumed,
 		reportID:       reportID,
-		report:         agent.SubagentReport{Text: report},
+		report:         report,
 		failure:        strings.TrimSpace(payload.Error),
 	}, true
 }
@@ -844,7 +872,7 @@ func (a *Agent) handleZCodeSubagentLifecycle(event zcodeEventEnvelope) {
 	if !a.tryReviveEndedSpawn(transition.rowKey, !transition.final || transition.resumed, "") {
 		return
 	}
-	if transition.final && transition.report.Text != "" {
+	if transition.final && transition.report != "" {
 		transition.reportID = zcodeFinalReportID(transition.rowKey)
 	}
 	priorRegistryKey := a.zcodeSubagentRegistryKey(transition.rowKey)
@@ -873,22 +901,15 @@ func (a *Agent) handleZCodeSubagentLifecycle(event zcodeEventEnvelope) {
 	}
 	a.children.rememberLifecycle(transition.rowKey)
 	a.upsertZCodeSubagent(transition.rowKey, childID, childTitle)
-	transition.report.Label = childTitle
-	if transition.report.Text != "" {
-		registryKey := a.zcodeSubagentRegistryKey(transition.rowKey)
-		providerkit.PersistChildSubagentReport(a.sink, agent.ChildSubagentReportWrite{
-			RowKey: registryKey,
-			Write: agent.SubagentReportWrite{
-				ReportID: transition.reportID,
-				Report:   transition.report,
-			},
-		})
+	if transition.report != "" {
+		report := zcodeSubagentReport{
+			registryKey: a.zcodeSubagentRegistryKey(transition.rowKey),
+			reportID:    transition.reportID,
+			text:        transition.report,
+		}
+		report.persistInChild(a.sink)
 		if transition.final && a.children.isBackground(transition.rowKey) {
-			providerkit.PersistSubagentReport(a.sink, agent.SubagentReportWrite{
-				ReportID: transition.reportID,
-				RowKey:   registryKey,
-				Report:   transition.report,
-			})
+			report.persistInParent(a.sink, childTitle)
 		}
 	}
 	if transition.final {
@@ -980,7 +1001,7 @@ func (a *Agent) persistZCodeChildText(childID, text string, completion agent.Mes
 		slog.Warn("zcode subagent text marshal failed", "agent_id", a.AgentID(), "child_agent_id", childID, "error", err)
 		return
 	}
-	if err := a.sink.PersistChildMessage(childID, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, raw, agent.SpanInfo{}); err != nil {
+	if err := a.sink.PersistChildMessage(childID, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, raw, agent.SpanInfo{}); agent.OutputFailed(err) {
 		slog.Warn("zcode subagent text persist failed", "agent_id", a.AgentID(), "child_agent_id", childID, "error", err)
 	}
 }
@@ -1089,7 +1110,7 @@ func (a *Agent) ensureZCodeSubagentTranscript(rowKey, spawnSpanID, fallbackTitle
 	// The spawn prompt is the child transcript's first message, and it can only be
 	// written once the transcript exists.
 	if prompt := a.toolCallPrompts.Take(rowKey); prompt != "" {
-		if err := a.sink.PersistChildPrompt(childID, prompt); err != nil {
+		if err := a.sink.PersistChildPrompt(childID, prompt); agent.OutputFailed(err) {
 			slog.Warn("zcode subagent persist prompt failed", "agent_id", a.AgentID(), "child", childID, "error", err)
 		}
 	}
@@ -1203,7 +1224,7 @@ func (a *Agent) openZCodeToolCallInto(sink providerkit.ToolSpanServices, event z
 	if err != nil {
 		slog.Warn("Encode supplemental ZCode tool input", "agent_id", a.AgentID(), "error", err)
 	}
-	if err := providerkit.OpenToolSpan(sink, agent.MessageContent{Original: content, Supplemental: supplemental, Metadata: metadata}, payload.spanID(), toolName, spawns); err != nil {
+	if err := providerkit.OpenToolSpan(sink, agent.MessageContent{Original: content, Supplemental: supplemental, Metadata: metadata}, payload.spanID(), toolName, spawns); agent.OutputFailed(err) {
 		slog.Error("zcode persist tool scheduled", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -1295,7 +1316,7 @@ func (a *Agent) closeZCodeToolCallInto(sink providerkit.ToolLifecycleServices, e
 			SpanType: toolName,
 			Closing:  true,
 		})
-		if err != nil {
+		if agent.OutputFailed(err) {
 			slog.Error("zcode persist tool result", "agent_id", a.AgentID(), "error", err)
 		}
 		retained = agent.OutputRetained(err)
@@ -1567,12 +1588,47 @@ func (a *Agent) persistZCodeSubagentReport(payload zcodeToolUpdated) {
 	if zcodeSubagentLaunchedInBackground(payload) {
 		return
 	}
-	providerkit.PersistChildSubagentReport(a.sink, agent.ChildSubagentReportWrite{
-		RowKey: a.zcodeSubagentRegistryKey(payload.spanID()),
+	zcodeSubagentReport{
+		registryKey: a.zcodeSubagentRegistryKey(payload.spanID()),
+		reportID:    zcodeFinalReportID(payload.spanID()),
+		text:        result.Content,
+	}.persistInChild(a.sink)
+}
+
+// zcodeSubagentReport is one report of a subagent run. Each path that writes a
+// report from a lifecycle event or a foreground Agent result uses the row's
+// revival count. Background notifications identify their own turns. Each report
+// follows one rule for its label:
+//
+//   - The copy in the subagent's own tab carries no label. The tab is that
+//     subagent's, so its title would only repeat itself.
+//   - The copy in the parent transcript names the subagent by its title,
+//     because the parent can hold the reports of several subagents.
+type zcodeSubagentReport struct {
+	// registryKey identifies the row of the subagent, which leads to its tab.
+	registryKey string
+	// reportID keeps one report once across replays.
+	reportID string
+	text     string
+}
+
+// persistInChild writes the copy in the subagent's own tab.
+func (r zcodeSubagentReport) persistInChild(sink agent.SessionServices) {
+	providerkit.PersistChildSubagentReport(sink, agent.ChildSubagentReportWrite{
+		RowKey: r.registryKey,
 		Write: agent.SubagentReportWrite{
-			ReportID: zcodeFinalReportID(payload.spanID()),
-			Report:   agent.SubagentReport{Text: result.Content},
+			ReportID: r.reportID,
+			Report:   agent.SubagentReport{Text: r.text},
 		},
+	})
+}
+
+// persistInParent writes the copy in the parent transcript, which title labels.
+func (r zcodeSubagentReport) persistInParent(sink agent.SessionServices, title string) {
+	providerkit.PersistSubagentReport(sink, agent.SubagentReportWrite{
+		ReportID: r.reportID,
+		RowKey:   r.registryKey,
+		Report:   agent.SubagentReport{Label: title, Text: r.text},
 	})
 }
 

@@ -18,7 +18,7 @@ import (
 var museOptedOutMethods = []string{
 	methodSessionStatusChanged, methodSessionStarted, methodSessionClosed, methodSkillChanged,
 	methodAccountChanged, methodAccountLoginCompleted, methodMcpOAuthLoginCompleted,
-	methodSessionBranchChanged, methodSessionNameChanged, methodSessionPermissionProfileChanged, methodTurnForegroundCompleted,
+	methodSessionBranchChanged, methodSessionNameChanged, methodTurnForegroundCompleted,
 	methodTurnModelAttemptStarted,
 }
 

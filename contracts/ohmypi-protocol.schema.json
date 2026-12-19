@@ -19,11 +19,6 @@
     "dialogResponse",
     "approvalDialog",
     "frameFields",
-    "askQuestion",
-    "askOption",
-    "askTypes",
-    "askEnvelope",
-    "askAnswer",
     "supplement",
     "customTypes",
     "commands",
@@ -179,21 +174,6 @@
       "$ref": "#/$defs/table"
     },
     "frameFields": {
-      "$ref": "#/$defs/table"
-    },
-    "askQuestion": {
-      "$ref": "#/$defs/table"
-    },
-    "askOption": {
-      "$ref": "#/$defs/table"
-    },
-    "askTypes": {
-      "$ref": "#/$defs/table"
-    },
-    "askEnvelope": {
-      "$ref": "#/$defs/table"
-    },
-    "askAnswer": {
       "$ref": "#/$defs/table"
     },
     "supplement": {

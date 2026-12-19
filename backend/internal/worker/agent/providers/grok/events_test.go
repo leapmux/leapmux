@@ -23,6 +23,11 @@ func TestGrokConsumesItsOwnNotificationsSilently(t *testing.T) {
 	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
 	for _, method := range []string{
 		"_x.ai/mcp/servers", "_x.ai/mcp/server_status", "_x.ai/session/update", "_x.ai/session/load",
+		// Grok Build 2.0 reports its goal to its own TUI here, beside the
+		// goal_updated notification that LeapMux reads, and announces the end
+		// of a closed session. A goal notice adds to the card only the reason
+		// of an auto-pause, and it never reaches the transcript.
+		"_x.ai/agent_host/goal", "_x.ai/agent_host/session_ended",
 	} {
 		line := parsedLine(t, frame(t, map[string]any{"method": method, "params": map[string]any{"sessionId": grokTestSession}}))
 		assert.True(t, a.handleExtraMethod(line), method)
@@ -87,9 +92,7 @@ func TestGrokIgnoresTheNotificationsOfARetiredSession(t *testing.T) {
 	a.HandleOutput(notification(t, grokTestSession, map[string]any{
 		"sessionUpdate": "workflow_updated", "run_id": "run-late", "name": "deep-research", "status": "active",
 	}))
-	a.HandleOutput(notification(t, grokTestSession, map[string]any{
-		"sessionUpdate": "response_completed", "usage": map[string]any{"input_tokens": 10, "output_tokens": 2},
-	}))
+	a.HandleOutput(commandsUpdate(t, grokTestSession, 12))
 
 	assert.Empty(t, sink.BackgroundTasks())
 	assert.Equal(t, sessionInfos, sink.SessionInfoCount())

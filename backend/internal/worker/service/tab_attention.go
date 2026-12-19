@@ -30,7 +30,8 @@ func isValidAttentionKind(kind leapmuxv1.TabAttentionKind) bool {
 	case leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR,
 		leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT,
 		leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED,
-		leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ACTIVITY:
+		leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ACTIVITY,
+		leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT:
 		return true
 	default:
 		return false

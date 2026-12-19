@@ -212,7 +212,7 @@ export function valueValidForGroup(optionGroups: AvailableOptionGroup[] | undefi
  * the settled value until the agent reports the level that it runs.
  *
  * The MODEL group falls back to its first option:
- * a dynamic-model ACP provider (Copilot/OpenCode/Goose) can report a model list before
+ * a provider with a dynamic catalog can report a model list before
  * any current/default model resolves, and unlike effort/thought tiers (sorted
  * strongest-first, where guessing options[0] would preselect the most aggressive tier)
  * the model list has no dangerous first entry -- it is the catalog's most-preferred model,

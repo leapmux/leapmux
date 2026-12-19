@@ -17,9 +17,10 @@ import { assistantBubbles, sendMessage } from './ui'
  *
  * ANCHORED on purpose. The row test id is `queued-input-<id>`, and an
  * unanchored pattern also matches a longer id that merely contains the words.
- * Exclude the nested sender and preview because both share the row prefix.
+ * The sender and preview use the shorter `queue-` prefix. Only rows
+ * carry the full prefix followed by a nonempty input ID.
  */
-export const QUEUED_INPUT_ROW_TESTID = /^queued-input-(?!(?:sender|preview)-).+/u
+export const QUEUED_INPUT_ROW_TESTID = /^queued-input-.+/u
 
 /** The Steer button of one queued-input row. */
 export const STEER_BUTTON_NAME = 'Steer'
@@ -58,6 +59,9 @@ export async function expectSteerAccepted(page: Page, row: Locator): Promise<voi
 
 /**
  * Queue `input.message` during a running turn and steer it into that turn.
+ *
+ * The queue also holds a message while background work runs after the turn ended. The steer then sends the message at
+ * once, as a turn of its own.
  *
  * Accept either a removed row or a row that awaits the provider's echo.
  */

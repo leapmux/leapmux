@@ -25,6 +25,9 @@ const DEFAULT_CHILD_ANSWER = 'CHILD_LIVE_DONE'
 /** The parent's spawn call ID. A provider rule that answers for the spawn, such as a permission judge, uses this ID. */
 export const LIVE_CHILD_SPAWN_CALL_ID = 'spawn-live-child'
 
+/** The description that the spawn call gives the child. A provider that names the reporting child shows it. */
+export const LIVE_CHILD_DESCRIPTION = 'Answer the live child task'
+
 /** The call ID of the native Read that the helper scripts for the child. */
 export const LIVE_CHILD_READ_CALL_ID = 'live-child-read'
 
@@ -65,7 +68,7 @@ export interface LiveChildSpec {
   childResponse?: Omit<MockModelStep, 'gate'>
   /**
    * Require the text of the final response in the child tab after the release. The default is true.
-   * Pass false for a provider whose child sends no text of its own, such as Goose and ZCode.
+   * Pass false for a provider whose child sends no text of its own, such as ZCode.
    */
   finalAnswerInChildTab?: boolean
   holdParentAnswer?: boolean
@@ -189,7 +192,7 @@ export async function exerciseLiveChildTranscript(context: LiveChildContext, spe
       {
         toolCalls: [
           spawnSubagentToolCall(context.provider, LIVE_CHILD_SPAWN_CALL_ID, {
-            description: 'Answer the live child task',
+            description: LIVE_CHILD_DESCRIPTION,
             prompt: modelScript.prompt(spec.childTask),
             ...(spec.background === undefined
               ? {}

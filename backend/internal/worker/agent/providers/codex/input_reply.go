@@ -188,7 +188,7 @@ func (a *Agent) retireCodexInputReplies(threadID string) {
 }
 
 func (a *Agent) retireCodexNativeReply(receipt agent.NativeInputReceipt, outcome leapmuxv1.AgentInputTurnOutcome) {
-	if err := a.sink.RetireNativeInputTurn(receipt, outcome); !agent.OutputRetained(err) {
+	if err := a.sink.RetireNativeInputTurn(receipt, outcome); agent.OutputFailed(err) {
 		slog.Warn("retain the Codex native input outcome", "error", err)
 	}
 }

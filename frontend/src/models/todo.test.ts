@@ -36,7 +36,7 @@ describe('TodoItem', () => {
     })
 
     // A CANCELLED task reports the same end state the tombstone carries: the row
-    // stays visible and stops being work. Cursor and OpenCode both send the word,
+    // stays visible and stops being work. OpenCode sends the word,
     // and the worker's own parser reads it onto StatusDeleted, so the row and the
     // sidebar agree. Without this it fell through to `pending` -- the state that
     // claims the least, which is the wrong claim for a task nobody will do.

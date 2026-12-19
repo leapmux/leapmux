@@ -94,13 +94,17 @@ func approveDecision(prompt *leapmuxv1.ControlPrompt, settings planSettings) (*l
 	case *leapmuxv1.ControlPrompt_Plan:
 		return decisionOf(&leapmuxv1.PlanDecision{Approve: true, PermissionMode: settings.permissionMode, ClearContext: settings.clearContext}), nil
 	case *leapmuxv1.ControlPrompt_Dialog:
+		if kind.Dialog.GetVariant() == leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET {
+			return nil, cli.Usagef("the dialog asks for a secret").
+				WithHint(`type it at the prompt of "leapmux agent answer <agent> <request>"`)
+		}
 		if variant := kind.Dialog.GetVariant(); variant != leapmuxv1.DialogVariant_DIALOG_VARIANT_CONFIRM && variant != leapmuxv1.DialogVariant_DIALOG_VARIANT_UNSPECIFIED {
 			return nil, cli.Usagef("the dialog asks for text").
 				WithHint(`give it with "leapmux agent answer <agent> <request> <text>"`)
 		}
 		return decisionOf(&leapmuxv1.DialogDecision{Action: leapmuxv1.DialogAction_DIALOG_ACTION_CONFIRM}), nil
 	case *leapmuxv1.ControlPrompt_Elicitation:
-		return elicitationAccept(kind.Elicitation, nil, "")
+		return elicitationAccept(kind.Elicitation, nil, "", nil)
 	case *leapmuxv1.ControlPrompt_Question:
 		return nil, cli.Usagef("a question takes an answer, not an approval").
 			WithHint(`answer it with "leapmux agent answer <agent> <request> --option <n>" or a text`)
@@ -157,6 +161,9 @@ type answerSpec struct {
 	fields   []string
 	message  string
 	settings planSettings
+	// askSecret reads a secret that the prompt asks for, at the terminal. label
+	// states what the secret is.
+	askSecret func(label string) (string, error)
 }
 
 // answersEveryQuestion reports whether answers holds a value for each
@@ -185,6 +192,9 @@ func answersEveryQuestion(questions []*leapmuxv1.ControlQuestion, answers []*lea
 //   - An MCP elicitation: the accept of the form that --field fills, with
 //     the accept choice that --option gives.
 //   - An input or editor dialog: the text.
+//   - A secret dialog: the secret that askSecret reads. No argument of the
+//     command takes it, because a shell history and a process listing hold each
+//     argument.
 func answerDecision(prompt *leapmuxv1.ControlPrompt, spec answerSpec) (*leapmuxv1.ControlDecision, error) {
 	if err := refusePlanSettings(prompt, spec.settings); err != nil {
 		return nil, err
@@ -242,11 +252,11 @@ func answerDecision(prompt *leapmuxv1.ControlPrompt, spec answerSpec) (*leapmuxv
 		if err := refuseTexts(spec, kind); err != nil {
 			return nil, err
 		}
-		if len(spec.fields) == 0 && len(spec.options) == 0 {
-			// An accept with the defaults alone is what `agent approve` sends, so
-			// an empty `agent answer` never accepts a form by accident.
-			return nil, cli.Usagef("fill the form with --field, or choose an accept choice with --option").
-				WithHint(`accept the defaults with "leapmux agent approve <agent> <request>"`)
+		empty := len(spec.fields) == 0 && len(spec.options) == 0
+		var prompted bool
+		if empty && spec.askSecret != nil {
+			ask := spec.askSecret
+			spec.askSecret = func(label string) (string, error) { prompted = true; return ask(label) }
 		}
 		key := ""
 		if len(spec.options) > 0 {
@@ -256,7 +266,12 @@ func answerDecision(prompt *leapmuxv1.ControlPrompt, spec answerSpec) (*leapmuxv
 			}
 			key = p.Elicitation.GetAcceptChoices()[n-1].GetKey()
 		}
-		return elicitationAccept(p.Elicitation, spec.fields, key)
+		decision, err := elicitationAccept(p.Elicitation, spec.fields, key, spec.askSecret)
+		if empty && !prompted {
+			return nil, cli.Usagef("fill the form with --field, or choose an accept choice with --option").
+				WithHint(`accept the defaults with "leapmux agent approve <agent> <request>"`)
+		}
+		return decision, err
 	case *leapmuxv1.ControlPrompt_Dialog:
 		if variant := p.Dialog.GetVariant(); variant == leapmuxv1.DialogVariant_DIALOG_VARIANT_CONFIRM || variant == leapmuxv1.DialogVariant_DIALOG_VARIANT_UNSPECIFIED {
 			return nil, cli.Usagef("a confirm dialog takes no text").
@@ -265,12 +280,34 @@ func answerDecision(prompt *leapmuxv1.ControlPrompt, spec answerSpec) (*leapmuxv
 		if len(spec.options) > 0 {
 			return nil, cli.Usagef("a dialog offers no options")
 		}
+		if p.Dialog.GetVariant() == leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET {
+			return secretDialogDecision(p.Dialog, spec)
+		}
 		if len(spec.texts) != 1 {
 			return nil, cli.Usagef("give the dialog's text as one argument")
 		}
 		return decisionOf(&leapmuxv1.DialogDecision{Action: leapmuxv1.DialogAction_DIALOG_ACTION_SUBMIT, Value: spec.texts[0]}), nil
 	}
 	return nil, cli.Usagef("a %s request takes no answer", kind)
+}
+
+// secretDialogDecision submits the secret that the user types at the prompt.
+func secretDialogDecision(dialog *leapmuxv1.DialogPrompt, spec answerSpec) (*leapmuxv1.ControlDecision, error) {
+	if len(spec.texts) > 0 {
+		return nil, cli.Usagef("the dialog asks for a secret, which no argument takes").
+			WithHint(`run "leapmux agent answer <agent> <request>" with no text, and type the secret at its prompt`)
+	}
+	if spec.askSecret == nil {
+		return nil, cli.Usagef("the dialog asks for a secret, and this command cannot prompt for one")
+	}
+	secret, err := spec.askSecret(dialog.GetTitle())
+	if err != nil {
+		return nil, err
+	}
+	if strings.ContainsAny(secret, "\r\n") {
+		return nil, cli.Usagef("a secret is one line")
+	}
+	return decisionOf(&leapmuxv1.DialogDecision{Action: leapmuxv1.DialogAction_DIALOG_ACTION_SUBMIT, Value: secret}), nil
 }
 
 // refuseTexts refuses positional texts on a prompt that takes none.

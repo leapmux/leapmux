@@ -170,7 +170,10 @@ export function formatRateLimitMessage(info: RateLimitInfo): string {
   const parts: string[] = []
   if (status && status !== RATE_LIMIT_STATUS.Allowed && status !== RATE_LIMIT_STATUS.AllowedWarning)
     parts.push('reached')
-  if (typeof utilization === 'number')
+  const amount = rateLimitAmountText(info)
+  if (amount !== undefined)
+    parts.push(amount)
+  else if (typeof utilization === 'number')
     parts.push(`${Math.round(utilization * 100)}% used`)
   if (isUsingOverage)
     parts.push('overage')
@@ -193,7 +196,26 @@ export function formatResetTimestamp(unixSec: number): string {
   return `Resets at ${formatLocalDateTime(new Date(unixSec * 1000))}`
 }
 
-/** Build the status, utilization, overage, and calendar reset parts. */
+/**
+ * The spend of a window in money, such as `$12.40 of $50.00 spent`, or undefined for a window that does not state its
+ * amounts and their currency. A unit that is not a well-formed currency code, such as `credits`, stays after each number.
+ */
+export function rateLimitAmountText(info: RateLimitInfo): string | undefined {
+  const { amountUsed, amountLimit, amountCurrency } = info
+  if (typeof amountUsed !== 'number' || typeof amountLimit !== 'number' || !amountCurrency)
+    return undefined
+  let format: (value: number) => string
+  try {
+    const formatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: amountCurrency })
+    format = value => formatter.format(value)
+  }
+  catch {
+    format = value => `${value} ${amountCurrency}`
+  }
+  return `${format(amountUsed)} of ${format(amountLimit)} spent`
+}
+
+/** Build the status, utilization or spend, overage, and calendar reset parts. */
 export function rateLimitSummaryParts(info: RateLimitInfo): string[] {
   const status = info.status
   const exceeded = !!status && status !== RATE_LIMIT_STATUS.Allowed && status !== RATE_LIMIT_STATUS.AllowedWarning
@@ -204,8 +226,12 @@ export function rateLimitSummaryParts(info: RateLimitInfo): string[] {
   if (label)
     parts.push(label)
 
-  // Utilization is redundant when the limit is exceeded.
-  if (typeof info.utilization === 'number' && !exceeded)
+  // A spend window states its amounts, which say more than its used share. Otherwise the utilization is redundant
+  // when the limit is exceeded.
+  const amount = rateLimitAmountText(info)
+  if (amount !== undefined)
+    parts.push(amount)
+  else if (typeof info.utilization === 'number' && !exceeded)
     parts.push(`${Math.round(info.utilization * 100)}% used`)
 
   // Overage indicator

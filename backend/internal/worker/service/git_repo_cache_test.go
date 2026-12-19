@@ -16,6 +16,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/gitutil"
 )
 
 func TestGitRepoCache_DedupesDebouncesAndPublishesOnlyOnChange(t *testing.T) {
@@ -507,4 +508,33 @@ func TestGitRepoCache_RepublishesColdAgentWhenToplevelResolves(t *testing.T) {
 		defer mu.Unlock()
 		return len(toplevels) >= 2 && toplevels[len(toplevels)-1] == "/cold-repo"
 	}, 2*time.Second, 5*time.Millisecond, "resolving a cold dir must republish affected agents with GitToplevel")
+}
+
+// A new tab states its directory before the Worker creates the worktree there. A probe that runs
+// between the two finds no repository, and the creation must correct that answer.
+func TestExecuteGitModeProbesANewWorktreeAgain(t *testing.T) {
+	t.Parallel()
+
+	clk := quartz.NewMock(t)
+	svc, _, _ := setupTestService(t)
+	defer drainAllInFlight(svc)
+	svc.GitRepos.Stop()
+	svc.GitRepos = newGitRepoCache(clk, gitRepoCacheDebounce, gitutil.BatchGetGitStatus, nil)
+	defer svc.GitRepos.Stop()
+
+	plan, err := svc.validateGitMode(t.Context(), initRepo(t), createWorktreeSetup("probed-early", ""))
+	require.NoError(t, err)
+	svc.GitRepos.TriggerColdDir(plan.WorktreePath)
+	clk.Advance(gitRepoCacheDebounce).MustWait(t.Context())
+	require.False(t, svc.GitRepos.NeedsProbe(plan.WorktreePath), "the early probe must cache its answer")
+	require.Empty(t, svc.GitRepos.ToplevelForDir(plan.WorktreePath))
+
+	result, err := svc.executeGitMode(t.Context(), plan)
+	require.NoError(t, err)
+	clk.Advance(gitRepoCacheDebounce).MustWait(t.Context())
+
+	assert.NotEmpty(t, svc.GitRepos.ToplevelForDir(result.WorkingDir))
+	repos := svc.GitRepos.Snapshot()
+	require.Len(t, repos, 1)
+	assert.Equal(t, "probed-early", repos[0].GetStatus().GetBranch())
 }

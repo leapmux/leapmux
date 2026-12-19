@@ -358,6 +358,9 @@ message AgentOptionGroupsChanged {
   repeated AvailableOptionGroup option_groups = 1;
   repeated PermissionPreset permission_presets = 2;
   optional PermissionPresetKind pending_permission_preset = 3;
+  // The provider that defines these group and option IDs. The event can arrive before the client
+  // learns the provider of the tab in another stream, and the display names are stored per provider.
+  AgentProvider agent_provider = 4;
 }
 
 // AgentMessagesRetracted reports stored transcript rows the Worker deleted

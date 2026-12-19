@@ -887,11 +887,11 @@ describe('AgentInputQueue a message from another agent', () => {
         ? 'Fix flaky spec'
         : undefined),
     })
-    const sender = screen.getByTestId('queued-input-sender-agent')
+    const sender = screen.getByTestId('queue-sender-agent')
     expect(sender).toHaveTextContent('Message from Fix flaky spec (Claude Code)')
     expect(sender.querySelector('svg')).not.toBeNull()
     expect(screen.getByTestId('queued-input-agent')).toHaveTextContent('Message from Fix flaky spec (Claude Code) · Queued')
-    expect(screen.queryByTestId('queued-input-sender-user')).toBeNull()
+    expect(screen.queryByTestId('queue-sender-user')).toBeNull()
     expect(screen.getByTestId('queued-input-user')).toHaveTextContent('Message · Queued')
   })
 
@@ -901,7 +901,7 @@ describe('AgentInputQueue a message from another agent', () => {
         fromAgent('agent'),
       ],
     })
-    expect(screen.getByTestId('queued-input-sender-agent')).toHaveTextContent('Message from sender-tab (Claude Code)')
+    expect(screen.getByTestId('queue-sender-agent')).toHaveTextContent('Message from sender-tab (Claude Code)')
   })
 
   it('offers no edit, and states the reason that the Worker gives', async () => {
@@ -1371,6 +1371,20 @@ describe('AgentInputQueue message preview tooltip', () => {
     vi.restoreAllMocks()
   })
 
+  // The E2E helpers find the rows through the `queued-input-` prefix.
+  it('gives the row prefix to the rows alone', () => {
+    renderQueue({
+      items: [
+        item('first', { text: 'First' }),
+        item('second', { text: 'Second' }),
+      ],
+    })
+    expect(screen.getAllByTestId(/^queued-input-/).map(element => element.getAttribute('data-testid'))).toEqual([
+      'queued-input-first',
+      'queued-input-second',
+    ])
+  })
+
   it('shows a truncated Markdown tooltip when a queued message is clipped or spans multiple lines', async () => {
     const longSingleLine = `**${'x'.repeat(240)}**`
     renderQueue({
@@ -1382,12 +1396,12 @@ describe('AgentInputQueue message preview tooltip', () => {
       ],
     })
 
-    const shortLabel = screen.getByTestId('queued-input-preview-short')
+    const shortLabel = screen.getByTestId('queue-preview-short')
     stubFitting(shortLabel)
     expect(hoverForTooltip(shortLabel)).toBeNull()
     unhoverTooltip(shortLabel)
 
-    const longLabel = screen.getByTestId('queued-input-preview-long')
+    const longLabel = screen.getByTestId('queue-preview-long')
     expect(longLabel.querySelector('strong')?.textContent).toBe(`${'x'.repeat(198)}…`)
     stubClipped(longLabel)
     const longTooltip = hoverForTooltip(longLabel)
@@ -1396,7 +1410,7 @@ describe('AgentInputQueue message preview tooltip', () => {
     expect(longTooltip?.querySelector('strong')?.textContent).toBe(`${'x'.repeat(198)}…`)
     unhoverTooltip(longLabel)
 
-    const multiLabel = screen.getByTestId('queued-input-preview-multi')
+    const multiLabel = screen.getByTestId('queue-preview-multi')
     expect(multiLabel.textContent).toBe('First line')
     expect(multiLabel.querySelector('code')?.textContent).toBe('line')
     stubFitting(multiLabel)
@@ -1408,7 +1422,7 @@ describe('AgentInputQueue message preview tooltip', () => {
     expect(multiTooltip?.querySelector('li')?.textContent).toBe('Third item')
     unhoverTooltip(multiLabel)
 
-    const attLabel = screen.getByTestId('queued-input-preview-att')
+    const attLabel = screen.getByTestId('queue-preview-att')
     expect(attLabel.textContent).toBe('(attachments only)')
     stubFitting(attLabel)
     expect(hoverForTooltip(attLabel)).toBeNull()

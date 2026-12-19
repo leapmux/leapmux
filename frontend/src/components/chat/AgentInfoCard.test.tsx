@@ -8,9 +8,9 @@ import { formatAgentSessionIdForDisplay, useAgentInfoCard } from './AgentInfoCar
 
 // Side-effect imports: register the Claude and Pi plugins so the session-id
 // display/copy logic can resolve `sessionIdIsFilePath` through the registry.
-// The Kiro plugin states a provider that reserves no context headroom.
+// The Devin plugin states a provider that reserves no context headroom.
+import './providers/devin/plugin'
 import './providers/claude/plugin'
-import './providers/kiro/plugin'
 import './providers/pi/plugin'
 
 function InfoCardContent(props: { agent?: AgentInfo, agentSessionInfo?: AgentSessionInfo, branchName?: string, gitView?: RepoGitView, homeDir?: string, workerName?: string }) {
@@ -294,10 +294,35 @@ describe('agent info card rate-limit rows', () => {
         status: 'allowed',
       },
     }
-    const { container } = render(() => <InfoCardWithInfo agent={agent(AgentProvider.KIRO, 's')} agentSessionInfo={{ rateLimits }} />)
+    const { container } = render(() => <InfoCardWithInfo agent={agent(AgentProvider.DEVIN, 's')} agentSessionInfo={{ rateLimits }} />)
     expect(container).toHaveTextContent('Native Probe Plan — Credits')
     expect(container).toHaveTextContent('Allowed, 26% used, resets on 2026-11-25')
     expect(container).not.toHaveTextContent('resets in')
+  })
+
+  it('shows a spend window as spent of limit beside its countdown', () => {
+    const { container } = render(() => (
+      <InfoCardWithInfo
+        agent={agent(AgentProvider.OPENCODE, 's')}
+        agentSessionInfo={{
+          rateLimits: {
+            'opencode-budget/rule_all': {
+              rateLimitType: 'monthly_budget',
+              label: 'Monthly Budget',
+              status: 'allowed_warning',
+              utilization: 0.9,
+              resetsAt: future(86_400 * 3),
+              amountUsed: 45,
+              amountLimit: 50,
+              amountCurrency: 'USD',
+            },
+          },
+        }}
+      />
+    ))
+    expect(container).toHaveTextContent('Monthly Budget')
+    expect(container).toHaveTextContent('Warning, $45.00 of $50.00 spent, resets in')
+    expect(container).not.toHaveTextContent('90% used')
   })
 
   it('renders a warning tier with label, utilization, and countdown', () => {
@@ -520,7 +545,7 @@ describe('agent info card context row', () => {
   it('states no headroom in the row of a token count for a provider that reserves none', () => {
     render(() => (
       <InfoCardContent
-        agent={agent(AgentProvider.KIRO, 'sid')}
+        agent={agent(AgentProvider.DEVIN, 'sid')}
         agentSessionInfo={{
           contextUsage: { ...usage, inputTokens: 50_000, contextWindow: 200_000 },
         }}
@@ -535,7 +560,7 @@ describe('agent info card context row', () => {
     // the counts alone rather than a 0% that no reading gave.
     render(() => (
       <InfoCardContent
-        agent={agent(AgentProvider.KIRO, 'sid')}
+        agent={agent(AgentProvider.DEVIN, 'sid')}
         agentSessionInfo={{
           contextUsage: {
             inputTokens: 0,
@@ -552,7 +577,7 @@ describe('agent info card context row', () => {
   it('states a stated zero percentage as an empty context', () => {
     render(() => (
       <InfoCardContent
-        agent={agent(AgentProvider.KIRO, 'sid')}
+        agent={agent(AgentProvider.DEVIN, 'sid')}
         agentSessionInfo={{
           contextUsage: {
             inputTokens: 0,
@@ -588,7 +613,7 @@ describe('agent info card context row', () => {
   it('states the percentage with no headroom for a provider that reserves none', () => {
     render(() => (
       <InfoCardContent
-        agent={agent(AgentProvider.KIRO, 'sid')}
+        agent={agent(AgentProvider.DEVIN, 'sid')}
         agentSessionInfo={{
           contextUsage: {
             inputTokens: 0,

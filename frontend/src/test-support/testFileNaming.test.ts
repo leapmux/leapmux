@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { afterLineIndent } from '~/lib/regexp'
 import { collectE2EFiles, e2eRoot } from '~/test-support/e2eFiles'
 import { collectFiles, frontendRoot, posixRelative } from '~/test-support/sourceTree'
 import { isAllowedE2ESpecPath, isPlaywrightSpec, isUnitTest, providerSpecDependencies, siblingModulePath } from '~/test-support/testFileNaming'
-import { DOM_SHARED_TEST_FILES, NODE_TEST_FILES, TIMEZONE_TEST_FILES } from '../../vitest.node'
+import { DOM_SHARED_TEST_FILES, NODE_SHARED_TEST_FILES, NODE_TEST_FILES, TIMEZONE_TEST_FILES } from '../../vitest.node'
 
 // Repo layout guard: the file EXTENSION decides which runner collects a test,
 // everywhere in the repo. `.spec.ts` is Playwright, `.test.ts` is vitest.
@@ -159,6 +160,21 @@ describe('test file naming', () => {
       'A file in both lists runs twice, once in a thread outside the pinned timezone.',
     ).toEqual([])
     expect(TIMEZONE_TEST_FILES.length).toBeGreaterThan(0)
+  })
+
+  /**
+   * The shared projects run many files in one module graph (`isolate: false`), so a
+   * module mock of one file replaces the module for each file that the same worker runs
+   * after it. The later file then fails, and only for some worker assignments.
+   */
+  it('keeps each file that mocks a module out of the projects that share one module graph', () => {
+    const moduleMock = afterLineIndent(/(?:await )?vi\.(?:mock|doMock|resetModules)\(/)
+    const mocking = NODE_SHARED_TEST_FILES.concat(DOM_SHARED_TEST_FILES)
+      .filter(entry => moduleMock.test(readFileSync(join(frontendRoot, entry), 'utf8')))
+    expect(
+      mocking,
+      'Move a node test to `NODE_ISOLATED_TEST_FILES`. Delete the entry of a DOM test, so that the isolated `dom` project runs it.',
+    ).toEqual([])
   })
 
   it('finds the files it judges, so no case above passes vacuously', () => {

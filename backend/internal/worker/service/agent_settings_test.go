@@ -350,12 +350,12 @@ func TestUpdateAgentSettings_BroadcastsGenericExtraSettingChanges(t *testing.T) 
 	assert.Equal(t, "fast", change["new_label"])
 }
 
-// TestUpdateAgentSettings_CursorModelSwitchOmitsEffortChange reproduces the spurious
-// "effort (auto)" notification: switching the model on a Cursor agent (an ACP provider
+// TestUpdateAgentSettings_DevinModelSwitchOmitsEffortChange reproduces the spurious
+// "effort (auto)" notification: switching the model on a Devin agent (an ACP provider
 // whose effort the Worker does not manage) must NOT write an effort and therefore must not
 // surface an effort change. Only providers with a model-dependent effort catalog
 // (Registry.ManagesEffort) ever clear an effort on a model switch.
-func TestUpdateAgentSettings_CursorModelSwitchOmitsEffortChange(t *testing.T) {
+func TestUpdateAgentSettings_DevinModelSwitchOmitsEffortChange(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -364,7 +364,7 @@ func TestUpdateAgentSettings_CursorModelSwitchOmitsEffortChange(t *testing.T) {
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID:            "agent-1",
 		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 		Options:       `{"model":"auto"}`,
 	}))
 
@@ -384,14 +384,14 @@ func TestUpdateAgentSettings_CursorModelSwitchOmitsEffortChange(t *testing.T) {
 	_, hasModel := changes[agent.OptionIDModel]
 	assert.True(t, hasModel, "the model change must be reported")
 	_, hasEffort := changes[agent.OptionIDEffort]
-	assert.False(t, hasEffort, "a Cursor model switch must NOT surface a spurious effort change")
+	assert.False(t, hasEffort, "a Devin model switch must NOT surface a spurious effort change")
 
 	// The persisted options must also stay effort-free.
 	dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 	require.NoError(t, err)
-	opts := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR)
+	opts := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN)
 	_, persistedEffort := opts[agent.OptionIDEffort]
-	assert.False(t, persistedEffort, "no inert effort key should be persisted for Cursor")
+	assert.False(t, persistedEffort, "no inert effort key should be persisted for Devin")
 }
 
 // TestUpdateAgentSettings_ModelSwitchEffortBySupport is the regression guard for [A10]:
@@ -956,8 +956,8 @@ func TestUpdateAgentSettings_DropsForeignSecondaryAxis(t *testing.T) {
 
 // TestUpdateAgentSettings_DropsForeignNonSecondaryAxes verifies the generalized strip:
 // any axis a provider doesn't expose -- not just the secondary permission-mode/
-// primary-agent axis -- is dropped. A `--effort` against Cursor (which bakes effort
-// into the model id and has no effort axis) and a `--set session_mode=plan` against Claude
+// primary-agent axis -- is dropped. A `--effort` against Devin (whose reasoning axis
+// is thought_level, so it has no effort axis) and a `--set session_mode=plan` against Claude
 // (a Copilot-only axis) must both be stripped rather than persisting a phantom and
 // emitting a misleading settings_changed notification.
 func TestUpdateAgentSettings_DropsForeignNonSecondaryAxes(t *testing.T) {
@@ -968,7 +968,7 @@ func TestUpdateAgentSettings_DropsForeignNonSecondaryAxes(t *testing.T) {
 		provider leapmuxv1.AgentProvider
 		foreign  string
 	}{
-		{"effort against Cursor", leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR, agent.OptionIDEffort},
+		{"effort against Devin", leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN, agent.OptionIDEffort},
 		{"session_mode against Claude", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, contracts.CopilotOptionSessionMode},
 	}
 	for _, tc := range cases {
@@ -1071,7 +1071,7 @@ func TestUpdateAgentSettings_OfflineResponseIsUnresolved(t *testing.T) {
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID:            "agent-1",
 		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 		Options:       marshalOptions(map[string]string{agent.OptionIDModel: "auto"}),
 	}))
 
@@ -1130,6 +1130,9 @@ func TestApplySettingsViaRestartBroadcastsConfirmedCatalog(t *testing.T) {
 	// catalog so the lifecycle event alone cannot satisfy this test.
 	changes := agentOptionGroupChanges(w, agentID)
 	require.NotEmpty(t, changes)
+	for _, change := range changes {
+		assert.Equal(t, provider, change.GetAgentProvider())
+	}
 	last := changes[len(changes)-1].GetOptionGroups()
 	assert.Equal(t, "beta", optionids.CurrentValue(last, agent.OptionIDModel))
 	assert.Equal(t, "low", optionids.CurrentValue(last, agent.OptionIDEffort))
@@ -1392,9 +1395,9 @@ func TestPersistConfirmedAgentSettings_PersistsAvailableOptionGroups(t *testing.
 	svc, _, _ := setupTestService(t)
 
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		ID:            "agent-goose",
+		ID:            "agent-devin",
 		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 		Options:       marshalOptions(map[string]string{agent.OptionIDModel: "auto"}),
 	}))
 
@@ -1411,15 +1414,15 @@ func TestPersistConfirmedAgentSettings_PersistsAvailableOptionGroups(t *testing.
 			{Id: "high", Name: "High"},
 		}},
 	}
-	svc.Agents.PreloadCache("agent-goose", groups)
+	svc.Agents.PreloadCache("agent-devin", groups)
 
 	// Persist confirmed settings — should also persist the option-group catalog.
 	_, err := svc.persistConfirmedAgentSettings(
-		"agent-goose",
-		leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE,
+		"agent-devin",
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 		map[string]string{agent.OptionIDModel: "auto"}, // stored (current row)
 		confirmedOptions(testRegistry,
-			leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE,
+			leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 			map[string]string{agent.OptionIDModel: "auto"}, // requested
 			map[string]string{agent.OptionIDModel: "auto"}, // confirmed
 		), // final
@@ -1427,7 +1430,7 @@ func TestPersistConfirmedAgentSettings_PersistsAvailableOptionGroups(t *testing.
 	require.NoError(t, err)
 
 	// Verify the option groups were persisted to DB.
-	dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-goose")
+	dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-devin")
 	require.NoError(t, err)
 	assert.NotEqual(t, "[]", dbAgent.OptionGroups, "option_groups should be populated")
 
@@ -1512,7 +1515,7 @@ func TestSetAgentOptionGroupsIfUnchanged_KeepsConcurrentCatalog(t *testing.T) {
 
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: "agent-cas", WorkingDir: t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 		Options:       marshalOptions(map[string]string{agent.OptionIDModel: "auto"}),
 	}))
 
@@ -1737,28 +1740,28 @@ func TestMarshalOptionGroups_ErrorsRatherThanTruncating(t *testing.T) {
 	assert.Contains(t, s, agent.OptionIDModel)
 }
 
-func TestUpdateAgentSettings_BroadcastsGoosePermissionModeLabels(t *testing.T) {
+func TestUpdateAgentSettings_BroadcastsDevinPermissionModeLabels(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	svc, d, w := setupTestService(t)
 
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		ID:            "agent-goose",
+		ID:            "agent-devin",
 		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
 		Options: marshalOptions(map[string]string{
-			agent.OptionIDModel:          "auto",
-			agent.OptionIDPermissionMode: "auto",
+			agent.OptionIDModel:          "smart",
+			agent.OptionIDPermissionMode: "smart",
 		}),
 	}))
 
-	registerAgentWatch(svc, w.channelID, "agent-goose", w)
+	registerAgentWatch(svc, w.channelID, "agent-devin", w)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
-		AgentId: "agent-goose",
+		AgentId: "agent-devin",
 		Settings: &leapmuxv1.AgentSettings{
-			Options: map[string]string{agent.OptionIDPermissionMode: "approve"},
+			Options: map[string]string{agent.OptionIDPermissionMode: "accept-edits"},
 		},
 	}, w)
 
@@ -1791,10 +1794,10 @@ func TestUpdateAgentSettings_BroadcastsGoosePermissionModeLabels(t *testing.T) {
 	require.True(t, ok)
 	change, ok := changes["permissionMode"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "auto", change["old"])
-	assert.Equal(t, "approve", change["new"])
-	assert.Equal(t, "Auto", change["old_label"])
-	assert.Equal(t, "Approve", change["new_label"])
+	assert.Equal(t, "smart", change["old"])
+	assert.Equal(t, "accept-edits", change["new"])
+	assert.Equal(t, "Smart", change["old_label"])
+	assert.Equal(t, "Code", change["new_label"])
 }
 
 // TestNotifyPermissionModeChanged_ResolvesLabels verifies the SERVER-initiated mode
@@ -1808,16 +1811,16 @@ func TestNotifyPermissionModeChanged_ResolvesLabels(t *testing.T) {
 	svc, _, w := setupTestService(t)
 
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		ID:            "agent-goose",
+		ID:            "agent-devin",
 		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE,
-		Options:       marshalOptions(map[string]string{agent.OptionIDModel: "auto", agent.OptionIDPermissionMode: "auto"}),
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN,
+		Options:       marshalOptions(map[string]string{agent.OptionIDModel: "smart", agent.OptionIDPermissionMode: "smart"}),
 	}))
 
-	registerAgentWatch(svc, w.channelID, "agent-goose", w)
+	registerAgentWatch(svc, w.channelID, "agent-devin", w)
 
-	sink := newTestRootOutputSink(t, svc.Output, "agent-goose", leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE)
-	sink.NotifyPermissionModeChanged("auto", "approve")
+	sink := newTestRootOutputSink(t, svc.Output, "agent-devin", leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN)
+	sink.NotifyPermissionModeChanged("smart", "accept-edits")
 
 	require.Empty(t, w.errors)
 	require.NotEmpty(t, w.streams)
@@ -1825,10 +1828,10 @@ func TestNotifyPermissionModeChanged_ResolvesLabels(t *testing.T) {
 	changes := lastSettingsChangedChanges(t, w)
 	change, ok := changes["permissionMode"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "auto", change["old"])
-	assert.Equal(t, "approve", change["new"])
-	assert.Equal(t, "Auto", change["old_label"], "labels are resolved at the emit site, not left to the frontend cache")
-	assert.Equal(t, "Approve", change["new_label"])
+	assert.Equal(t, "smart", change["old"])
+	assert.Equal(t, "accept-edits", change["new"])
+	assert.Equal(t, "Smart", change["old_label"], "labels are resolved at the emit site, not left to the frontend cache")
+	assert.Equal(t, "Code", change["new_label"])
 	assert.Equal(t, "Mode", change["label"])
 }
 
@@ -1920,7 +1923,7 @@ func TestSendAgentRawMessage_SetPermissionModeIgnoredForNonClaudeProvider(t *tes
 func TestConfirmedOptions(t *testing.T) {
 	t.Parallel()
 
-	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN
 
 	// nil confirmed -> base unchanged (offline edit / failed restart).
 	got := confirmedOptions(testRegistry, provider, map[string]string{agent.OptionIDModel: "auto"}, nil)

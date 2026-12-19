@@ -5,18 +5,17 @@
 import { expectCompactionNoticeAfterReload, expectNoLiveCompaction } from '../helpers/compaction'
 import { exerciseNativeCompaction } from '../helpers/manualCompaction'
 import { museTest } from '../muse-fixtures'
-import { MUSE_COMPACTION_REPORTED_INPUT_TOKENS, museCompactionSummaryStep, museSummarizerMatcher } from './compactionScenario.muse'
+import { museCompactionSummaryStep, museSummarizerMatcher } from './compactionScenario.muse'
 
 museTest('manual-compaction: replaces the older context with the native summary', async ({ native }) => {
-  // The seed responses report usage above the soft threshold and below the
-  // hard threshold. Manual compaction runs without an earlier automatic summary.
+  // The seed responses report the default usage, which stays below the soft threshold.
+  // Manual compaction runs without an earlier automatic summary (compactionScenario.muse.ts).
   await exerciseNativeCompaction(native, {
     summary: {
       route: 'rule',
       when: museSummarizerMatcher,
       respond: museCompactionSummaryStep(),
     },
-    reportedInputTokens: MUSE_COMPACTION_REPORTED_INPUT_TOKENS,
   })
   await expectCompactionNoticeAfterReload(native.page)
   await expectNoLiveCompaction(native.page)

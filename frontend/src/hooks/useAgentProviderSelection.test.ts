@@ -5,7 +5,7 @@ import { flush } from '~/test-support/async'
 
 const CC = AgentProvider.CLAUDE_CODE
 const CODEX = AgentProvider.CODEX
-const CURSOR = AgentProvider.CURSOR
+const GROK_BUILD = AgentProvider.GROK_BUILD
 
 // Mutable state the mocked mruAgentProviders backing store reads from.
 // `useMruProviders` itself is real -- we want to exercise the real
@@ -29,7 +29,7 @@ describe('useAgentProviderSelection', () => {
   it('seeds agentProvider from the most-recently-used available provider', () => {
     mockStored = [CODEX, CC]
     createRoot((dispose) => {
-      const sel = useAgentProviderSelection(() => [CC, CODEX, CURSOR])
+      const sel = useAgentProviderSelection(() => [CC, CODEX, GROK_BUILD])
       // CODEX is first in MRU and is in the available list.
       expect(sel.agentProvider()).toBe(CODEX)
       expect(sel.noProviders()).toBe(false)
@@ -40,8 +40,8 @@ describe('useAgentProviderSelection', () => {
   it('seeds from the first available provider when MRU is empty', () => {
     mockStored = []
     createRoot((dispose) => {
-      const sel = useAgentProviderSelection(() => [CURSOR, CC])
-      expect(sel.agentProvider()).toBe(CURSOR)
+      const sel = useAgentProviderSelection(() => [GROK_BUILD, CC])
+      expect(sel.agentProvider()).toBe(GROK_BUILD)
       dispose()
     })
   })
@@ -81,7 +81,7 @@ describe('useAgentProviderSelection', () => {
         // Worker stops offering CLAUDE_CODE. Hook must re-seed to a
         // still-available choice instead of holding a stale value the
         // submit path would later send to the worker.
-        setAvailable([CODEX, CURSOR])
+        setAvailable([CODEX, GROK_BUILD])
         await flush()
         expect(sel.agentProvider()).toBe(CODEX)
         dispose()
@@ -112,18 +112,18 @@ describe('useAgentProviderSelection', () => {
     mockStored = [CC, CODEX]
     await new Promise<void>((resolve) => {
       createRoot(async (dispose) => {
-        const [available, setAvailable] = createSignal<AgentProvider[]>([CC, CODEX, CURSOR])
+        const [available, setAvailable] = createSignal<AgentProvider[]>([CC, CODEX, GROK_BUILD])
         const sel = useAgentProviderSelection(available)
         expect(sel.agentProvider()).toBe(CC)
 
-        sel.setAgentProvider(CURSOR)
-        expect(sel.agentProvider()).toBe(CURSOR)
+        sel.setAgentProvider(GROK_BUILD)
+        expect(sel.agentProvider()).toBe(GROK_BUILD)
 
-        // Availability changes but CURSOR is still in the list -- hook
+        // Availability changes but GROK_BUILD is still in the list -- hook
         // must not stomp the user's explicit pick.
-        setAvailable([CC, CURSOR])
+        setAvailable([CC, GROK_BUILD])
         await flush()
-        expect(sel.agentProvider()).toBe(CURSOR)
+        expect(sel.agentProvider()).toBe(GROK_BUILD)
         dispose()
         resolve()
       })
@@ -157,7 +157,7 @@ describe('useAgentProviderSelection', () => {
     mockStored = []
     createRoot((dispose) => {
       const a = [CC, CODEX]
-      const b = [CC, CURSOR]
+      const b = [CC, GROK_BUILD]
       const [source, setSource] = createSignal<AgentProvider[]>(a)
       const sel = useAgentProviderSelection(source)
       const first = sel.available()
@@ -168,7 +168,7 @@ describe('useAgentProviderSelection', () => {
       setSource(b)
       const third = sel.available()
       expect(third).not.toBe(first)
-      expect(third).toEqual([CC, CURSOR])
+      expect(third).toEqual([CC, GROK_BUILD])
       dispose()
     })
   })

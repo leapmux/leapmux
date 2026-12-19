@@ -4,7 +4,7 @@ import type { MockModelError, MockModelRequestRecord, MockModelRule, MockModelSt
 import type { ModelScript } from './modelScriptFixture'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
-import { CLAUDE_SUMMARIZER_PATTERN, compactionSummaryText, exerciseFailedNativeCompaction, exerciseNativeCompaction, MANUAL_COMPACTION_MARKER, MANUAL_COMPACTION_SUMMARY, OLDER_CONTEXT_MARKER } from './manualCompaction'
+import { CLAUDE_SUMMARIZER_PATTERN, COMPACTION_SEED_TURNS, compactionSummaryText, exerciseFailedNativeCompaction, exerciseNativeCompaction, MANUAL_COMPACTION_MARKER, MANUAL_COMPACTION_SUMMARY, OLDER_CONTEXT_MARKER } from './manualCompaction'
 import { matchesRequest } from './mockModelScript'
 
 /** A simulated native agent: what it sent, what the transcript shows, and how it compacts. */
@@ -340,6 +340,17 @@ describe('exerciseNativeCompaction', () => {
     const queue = vi.spyOn(script, 'queue')
     await exerciseNativeCompaction(context(script), { ...queued, reportedInputTokens: 6000 })
     expect(queue.mock.calls.slice(0, 3).map(([step]) => step?.usage?.inputTokens)).toEqual([6000, 6500, 7000])
+  })
+
+  it('adds the filler to the answer of the last seed turn alone', async () => {
+    const { script } = simulatedAgent()
+    const queue = vi.spyOn(script, 'queue')
+    await exerciseNativeCompaction(context(script), { ...queued, lastAnswerFiller: 'FILLER' })
+    const answers = queue.mock.calls.slice(0, COMPACTION_SEED_TURNS.length).map(([step]) => step?.text)
+    expect(answers).toEqual([
+      ...COMPACTION_SEED_TURNS.slice(0, -1).map(turn => turn.answer),
+      `${COMPACTION_SEED_TURNS.at(-1)!.answer}\n\nFILLER`,
+    ])
   })
 
   it('answers through the native text step of the provider', async () => {

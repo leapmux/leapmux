@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { setupFixtureEnvironment } from './setupFixture'
+import { setupFixtureEnvironment, setupWorkerFixtureEnvironment } from './setupFixture'
 
 describe('setupFixtureEnvironment', () => {
   let root: string
@@ -46,6 +46,24 @@ describe('setupFixtureEnvironment', () => {
     }
     finally {
       rmSync(other, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('setupWorkerFixtureEnvironment', () => {
+  it('prevents the zsh first-run wizard and preserves the startup file on restart', () => {
+    const root = mkdtempSync(join(tmpdir(), 'setup-zsh-'))
+    try {
+      const data = join(root, 'worker')
+      const worker = setupWorkerFixtureEnvironment(root, data, {})
+      const profile = join(worker.ZDOTDIR!, '.zshenv')
+      expect(readFileSync(profile, 'utf8')).toBe('')
+      writeFileSync(profile, 'export WORKER_MARKER=1\n')
+      const restarted = setupWorkerFixtureEnvironment(root, data, {})
+      expect(readFileSync(join(restarted.ZDOTDIR!, '.zshenv'), 'utf8')).toBe('export WORKER_MARKER=1\n')
+    }
+    finally {
+      rmSync(root, { recursive: true, force: true })
     }
   })
 })

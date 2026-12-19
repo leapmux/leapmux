@@ -366,7 +366,7 @@ func (a *Agent) endManualCompaction(state *cascadeState, outcome providerkit.Com
 
 func persistCascadeNotification(state *cascadeState, fields map[string]string) {
 	raw, _ := json.Marshal(fields)
-	if _, err := state.sink.PersistWorkerNotification(agent.MessageContent{Original: raw, AgentSessionID: state.id}); !agent.OutputRetained(err) {
+	if _, err := state.sink.PersistWorkerNotification(agent.MessageContent{Original: raw, AgentSessionID: state.id}); agent.OutputFailed(err) {
 		slog.Warn("Antigravity could not retain a cascade notification", "cascade_id", state.id, "error", err)
 	}
 }
@@ -501,7 +501,7 @@ func (a *Agent) noteModelRetry(state *cascadeState, request *modelRequestStatus)
 	if err != nil {
 		return
 	}
-	if _, err := state.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw, AgentSessionID: state.id}); err != nil {
+	if _, err := state.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw, AgentSessionID: state.id}); agent.OutputFailed(err) {
 		slog.Error("antigravity persist model retry", "agent_id", a.AgentID(), "error", err)
 	}
 }
@@ -831,7 +831,7 @@ func (a *Agent) fatalCascade(state *cascadeState, streamErr error) {
 		}
 		a.retireAllInteractions(state)
 		a.closeBackgroundTasks(state, bgtask.StatusFailed)
-		if err := a.finishCascadeOutput(state, agent.MessageCompletionError); err != nil {
+		if err := a.finishCascadeOutput(state, agent.MessageCompletionError); agent.OutputFailed(err) {
 			slog.Error("antigravity finish failed stream", "agent_id", a.AgentID(), "error", err)
 		}
 		go a.stop(state, false)
@@ -846,7 +846,7 @@ func (a *Agent) fatalCascade(state *cascadeState, streamErr error) {
 		}
 		a.retireAllInteractions(state)
 		a.closeBackgroundTasks(state, bgtask.StatusEndedWithUnknownOutcome)
-		if err := a.finishCascadeOutput(state, agent.MessageCompletionError); err != nil {
+		if err := a.finishCascadeOutput(state, agent.MessageCompletionError); agent.OutputFailed(err) {
 			slog.Error("antigravity finish failed child stream", "agent_id", a.AgentID(), "error", err)
 		}
 		a.closeChildRow(state, bgtask.StatusFailed)

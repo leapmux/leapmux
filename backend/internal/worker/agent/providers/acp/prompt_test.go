@@ -70,19 +70,6 @@ func TestPromptPreparedRunsAfterAdmissionBeforeRequestPreparation(t *testing.T) 
 	assert.Equal(t, []string{"shared", "request"}, events)
 }
 
-func TestPromptPreparedRunsForAContinuation(t *testing.T) {
-	t.Parallel()
-	var output bytes.Buffer
-	b, _ := newACPTurnBase(t, agenttest.NopStdin(&output))
-	b.promptActive = true
-	var prepared int
-	b.hooks.PromptPrepared = func() { prepared++ }
-	require.NoError(t, b.continueWithPrompt("session-1", "continue", nil))
-	assert.Equal(t, 1, prepared)
-	require.Error(t, b.continueWithPrompt("other-session", "stale", nil))
-	assert.Equal(t, 1, prepared)
-}
-
 func TestACPPromptPreservesTheCompleteNativeResultWrapper(t *testing.T) {
 	t.Parallel()
 	var output bytes.Buffer
@@ -283,7 +270,7 @@ func TestACPFinishOwnedPromptRequestSerializesPromptEndedWithStoppedAndOwnership
 
 // The conversation that a resumed session replays before its session/load reply
 // is history the Worker already stores as its own transcript rows, so the base
-// drops it. Goose, Reasonix, Fast Agent and Dirac all replay inside the load
+// drops it. Goose, Fast Agent and Dirac all replay inside the load
 // handler, before the reply; persisting their replay drew every stored row a
 // second time beside the copy the Worker restored.
 func TestResumeReplayBeforeTheLoadReplyIsDropped(t *testing.T) {

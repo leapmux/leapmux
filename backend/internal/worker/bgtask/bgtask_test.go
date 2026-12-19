@@ -312,13 +312,13 @@ func TestValidateRowKey(t *testing.T) {
 	})
 
 	// The characters the OLD rule stripped are accepted now. Stripping them
-	// was the collision: at least one provider (Cursor) ships toolCallIds with
-	// an embedded newline, so refusing them would drop that provider's rows,
+	// was the collision: a provider can ship toolCallIds with an
+	// embedded newline, so refusing them would drop that provider's rows,
 	// and rewriting them merged distinct keys. They are cleaned where the key
 	// is READ instead -- rowTitle in BackgroundTaskList.tsx.
 	t.Run("accepts what a reader cannot see, because a key is not prose", func(t *testing.T) {
 		for _, key := range []string{
-			"call-abc\nfc-def", // the observed Cursor shape
+			"call-abc\nfc-def", // an observed toolCallId shape
 			"ke\ty\r\x00",      // tab, carriage return, NUL
 			"a\x7fb",           // DEL
 			"a\u009bb",         // a C1 control
@@ -435,6 +435,19 @@ func TestUpsertCleanEmptiedTitleKeepsTheStoredOne(t *testing.T) {
 	merged := Upsert{Title: "  \x00\u200b\ufeff  ", TitleIsCommand: true}.Clean().ToItem().PreservingBlanksFrom(existing)
 	assert.Equal(t, "Ship the parser", merged.Title)
 	assert.False(t, merged.TitleIsCommand, "the stored pair is restored whole")
+}
+
+// The flag states how the provider reports a row, which no later update of the
+// same row changes, so an update that leaves it unset keeps it. An upsert
+// carries it into the item that the registry stores.
+func TestEndReportedOnlyWithNextPromptSurvivesAnUpdateThatLeavesItUnset(t *testing.T) {
+	t.Parallel()
+	marked := Upsert{RowKey: "teammate", Title: "Teammate", Status: StatusRunning, EndReportedOnlyWithNextPrompt: true}.ToItem()
+	require.True(t, marked.EndReportedOnlyWithNextPrompt)
+	merged := Upsert{RowKey: "teammate", Title: "Teammate, renamed", Status: StatusRunning}.ToItem().PreservingBlanksFrom(marked)
+	assert.True(t, merged.EndReportedOnlyWithNextPrompt)
+	ordinary := Upsert{RowKey: "shell", Status: StatusRunning}.ToItem().PreservingBlanksFrom(Item{RowKey: "shell"})
+	assert.False(t, ordinary.EndReportedOnlyWithNextPrompt, "a row is ordinary unless its provider marks it")
 }
 
 // A blank group LABEL is a blank like every other descriptive field: a partial

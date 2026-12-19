@@ -635,7 +635,6 @@ describe('pi is the only provider with a resume rule of its own', () => {
     AgentProvider.CODEX,
     AgentProvider.ZCODE,
     AgentProvider.OPENCODE,
-    AgentProvider.CURSOR,
   ])('%s takes the shared token rule by saying nothing', (id) => {
     expect(providerFor(id)?.session?.validateResumeHandle).toBeUndefined()
   })

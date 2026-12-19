@@ -90,18 +90,18 @@ describe('resolveNativeProcessOwnership', () => {
 })
 
 describe('native process ownership across E2E shards', () => {
-  it('excludes another shard with the same installed Kiro relay and engine paths', () => {
+  it('excludes another shard with the same installed agent and helper paths', () => {
     const worker = '/project/.tmp/shard-1/leapmux'
     const otherWorker = '/project/.tmp/shard-2/leapmux'
     const rows = [
       { pid: 10, ppid: 1, command: `${worker} dev` },
       { pid: 20, ppid: 10, command: '/bin/zsh provider-wrapper' },
-      { pid: 21, ppid: 20, command: '/installed/kiro-cli-chat acp' },
-      { pid: 22, ppid: 21, command: '/installed/kiro-cli/engine' },
+      { pid: 21, ppid: 20, command: '/installed/devin acp' },
+      { pid: 22, ppid: 21, command: '/installed/helper' },
       { pid: 30, ppid: 22, command: '/installed/node own-held-tool' },
       { pid: 40, ppid: 1, command: `${otherWorker} dev` },
-      { pid: 50, ppid: 40, command: '/installed/kiro-cli-chat acp' },
-      { pid: 60, ppid: 50, command: '/installed/kiro-cli/engine' },
+      { pid: 50, ppid: 40, command: '/installed/devin acp' },
+      { pid: 60, ppid: 50, command: '/installed/helper' },
       { pid: 70, ppid: 60, command: '/installed/node other-held-tool' },
     ]
     expect(resolveNativeProcessOwnership(rows, 30, worker)).toEqual({

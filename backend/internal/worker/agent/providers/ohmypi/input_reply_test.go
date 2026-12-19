@@ -350,7 +350,7 @@ func TestOMPRetiredControlsWrapErrControlRequestNotPending(t *testing.T) {
 	r := newRig(t)
 	err := r.agent.SendRawInput(agent.RawInput{Data: []byte(`{"type":"extension_ui_response","id":"missing","value":"Approve"}`)})
 	require.ErrorIs(t, err, agent.ErrControlRequestNotPending)
-	err = r.agent.SendRawInput(agent.RawInput{Data: []byte(`{"type":"leapmux_ask_answer","id":"missing-ask","answers":[]}`)})
+	err = r.agent.SendRawInput(agent.RawInput{Data: []byte(`{"type":"extension_ui_response","id":"missing-form","data":{"langs":["go"]}}`)})
 	require.ErrorIs(t, err, agent.ErrControlRequestNotPending)
 }
 

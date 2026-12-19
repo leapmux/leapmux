@@ -80,7 +80,9 @@ func nativeImageReferences(content []byte) (map[string]nativeImageReference, err
 	return images, nil
 }
 
-// recoverResultImages uses the native API's Session-log authorization before it reads bytes.
+// recoverResultImages reads the bytes of each image that a stored tool result refers to.
+// `session/attachment` takes the whole reference and verifies it against the stored bytes; it does not
+// check that the Session refers to the image (`SessionAttachmentRequest` of dsh 0.3.0).
 func (a *Agent) recoverResultImages(ctx context.Context, sessionID string, original []byte) ([]byte, error) {
 	return recoverResultImages(ctx, a.rpc, sessionID, original)
 }
@@ -102,7 +104,7 @@ func recoverResultImages(ctx context.Context, rpc remoteRPC, sessionID string, o
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		raw, err := rpc.value(ctx, "session/attachment", map[string]any{"request": map[string]string{"sessionId": sessionID, "attachmentId": id}})
+		raw, err := rpc.value(ctx, "session/attachment", map[string]any{"request": map[string]any{"sessionId": sessionID, "attachment": expected}})
 		if err != nil {
 			return nil, err
 		}

@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -10,7 +11,7 @@ import { mcpToolCall, piMcpResourceToolCall, readToolCall } from '../helpers/pro
 import { newProviderWorkingDir } from '../helpers/providerWorkingDir'
 import { getGlobalState } from '../helpers/server'
 import { expectDecodedImageInBubble, expectMcpToolImage, expectPngInRequest, expectToolRowImage, runToolImageTurn, writeToolImage } from '../helpers/toolImages'
-import { chatScrollContainer, openWorkspace, toolCallRow } from '../helpers/ui'
+import { openWorkspace, toolCallRow } from '../helpers/ui'
 import { piTest } from '../pi-fixtures'
 import { writePiMcpConfiguration } from './mcpConfiguration'
 import { readPiMcpResult } from './mcpResult'
@@ -52,7 +53,32 @@ piTest('shows one decoded native MCP image and resource image after reload', asy
     ]
     const imageData = readFileSync(join(directory, imageName)).toString('base64')
     const resourceResult = toolCallRow(page, 'native-pi-resource-image')
-    const images = chatScrollContainer(page).locator('button[aria-label="Open image"]:visible img:visible')
+    // The chat draws the picture of a row only while the row is in view, and it keeps a box of the same size for a
+    // row out of view. The two turns are taller than the view, so one count over the whole chat cannot see both
+    // pictures. Each row comes into view before the check of its own pictures: the result row of each call shows
+    // one, and its request row shows none.
+    const results = [
+      {
+        id: 'native-pi-mcp-image',
+        expectDecoded: () => expectMcpToolImage(page, imageName, 'native-pi-mcp-image'),
+      },
+      {
+        id: 'native-pi-resource-image',
+        expectDecoded: () => expectDecodedImageInBubble(resourceResult),
+      },
+    ]
+    const pictures = (row: Locator) => row.locator('button[aria-label="Open image"]:visible img:visible')
+    const expectOneDecodedImageInEachResult = async () => {
+      for (const { id, expectDecoded } of results) {
+        const row = toolCallRow(page, id)
+        await row.scrollIntoViewIfNeeded()
+        await expect(pictures(row)).toHaveCount(1)
+        await expectDecoded()
+        const request = toolCallRow(page, id, 'request')
+        await request.scrollIntoViewIfNeeded()
+        await expect(pictures(request)).toHaveCount(0)
+      }
+    }
     for (const call of calls) {
       await runNativeToolTurn(context, {
         toolCalls: [call],
@@ -82,11 +108,9 @@ piTest('shows one decoded native MCP image and resource image after reload', asy
         await expectDecodedImageInBubble(resourceResult)
       }
     }
-    await expect(images).toHaveCount(2)
+    await expectOneDecodedImageInEachResult()
     await page.reload()
     await openWorkspace(page, context.workspaceId)
-    await expect(images).toHaveCount(2)
-    await expectMcpToolImage(page, imageName, 'native-pi-mcp-image')
-    await expectDecodedImageInBubble(resourceResult)
+    await expectOneDecodedImageInEachResult()
   })
 })

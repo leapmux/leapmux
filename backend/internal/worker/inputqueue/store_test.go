@@ -2838,6 +2838,19 @@ func insertBackgroundTaskRow(t *testing.T, database *sql.DB, ownerID, rowKey str
 	require.NoError(t, err)
 }
 
+// markEndReportedOnlyWithNextPrompt marks one background row as a row whose
+// provider reports its end only with the next user prompt.
+func markEndReportedOnlyWithNextPrompt(t *testing.T, database *sql.DB, ownerID, rowKey string) {
+	t.Helper()
+	result, err := database.ExecContext(t.Context(), `
+		UPDATE agent_background_tasks SET end_reported_only_with_next_prompt = 1
+		WHERE owner_agent_id = ? AND row_key = ?`, ownerID, rowKey)
+	require.NoError(t, err)
+	rows, err := result.RowsAffected()
+	require.NoError(t, err)
+	require.Equal(t, int64(1), rows)
+}
+
 func createChildAgentRow(t *testing.T, database *sql.DB, id, parentID string) {
 	t.Helper()
 	_, err := database.ExecContext(t.Context(), `
@@ -2982,6 +2995,92 @@ func TestStoreBackgroundWorkScopesChildToDescendantsOnly(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, prepared, "running grandchild must hold child-a dispatch")
 		assert.True(t, snap.ActiveBackgroundWork)
+	})
+}
+
+func TestStoreBackgroundWorkDoesNotHoldBehindARowWhoseEndArrivesWithTheNextPrompt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	enqueue := func(t *testing.T, store *Store, agentID string) {
+		t.Helper()
+		_, err := store.Enqueue(ctx, NewItem{
+			ID: "in-" + agentID, AgentID: agentID,
+			Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "bring the end of the teammate",
+		})
+		require.NoError(t, err)
+	}
+
+	t.Run("root", func(t *testing.T) {
+		t.Parallel()
+		for _, status := range []bgtask.Status{bgtask.StatusPending, bgtask.StatusRunning} {
+			t.Run(status.String(), func(t *testing.T) {
+				t.Parallel()
+				database, store := newStoreFixture(t)
+				insertBackgroundTaskRow(t, database, "agent-1", "teammate", 1,
+					leapmuxv1.BackgroundTaskKind_BACKGROUND_TASK_KIND_SUBAGENT, bgtask.RoleTaskOutcome, "", "", status)
+				markEndReportedOnlyWithNextPrompt(t, database, "agent-1", "teammate")
+				enqueue(t, store, "agent-1")
+
+				prepared, snap, err := store.PrepareDispatch(ctx, "agent-1", false)
+				require.NoError(t, err)
+				require.NotNil(t, prepared, "the queued prompt brings the end of the row, so the row must not hold it")
+				assert.False(t, snap.ActiveBackgroundWork)
+			})
+		}
+	})
+
+	t.Run("an ordinary working row beside it still holds the root", func(t *testing.T) {
+		t.Parallel()
+		database, store := newStoreFixture(t)
+		insertBackgroundTaskRow(t, database, "agent-1", "teammate", 1,
+			leapmuxv1.BackgroundTaskKind_BACKGROUND_TASK_KIND_SUBAGENT, bgtask.RoleTaskOutcome, "", "", bgtask.StatusRunning)
+		markEndReportedOnlyWithNextPrompt(t, database, "agent-1", "teammate")
+		insertBackgroundTaskRow(t, database, "agent-1", "shell", 2,
+			leapmuxv1.BackgroundTaskKind_BACKGROUND_TASK_KIND_SHELL, bgtask.RoleTaskOutcome, "", "", bgtask.StatusRunning)
+		enqueue(t, store, "agent-1")
+
+		prepared, snap, err := store.PrepareDispatch(ctx, "agent-1", false)
+		require.NoError(t, err)
+		assert.Nil(t, prepared, "an ordinary working row must keep holding automatic dispatch")
+		assert.True(t, snap.ActiveBackgroundWork)
+	})
+
+	t.Run("child descendants", func(t *testing.T) {
+		t.Parallel()
+		for _, ordinary := range []bool{false, true} {
+			t.Run(fmt.Sprintf("ordinary grandchild row %t", ordinary), func(t *testing.T) {
+				t.Parallel()
+				database, store := newStoreFixture(t)
+				createChildAgentRow(t, database, "child-a", "agent-1")
+				createChildAgentRow(t, database, "grandchild", "child-a")
+				insertBackgroundTaskRow(t, database, "agent-1", "grand-row", 1,
+					leapmuxv1.BackgroundTaskKind_BACKGROUND_TASK_KIND_SUBAGENT, bgtask.RoleChildTask, "grandchild", "child-a", bgtask.StatusRunning)
+				if !ordinary {
+					markEndReportedOnlyWithNextPrompt(t, database, "agent-1", "grand-row")
+				}
+				enqueue(t, store, "child-a")
+
+				prepared, snap, err := store.PrepareDispatch(ctx, "child-a", false)
+				require.NoError(t, err)
+				assert.Equal(t, ordinary, prepared == nil, "only an ordinary working descendant holds the child")
+				assert.Equal(t, ordinary, snap.ActiveBackgroundWork)
+			})
+		}
+	})
+
+	t.Run("recovery", func(t *testing.T) {
+		t.Parallel()
+		database, store := newStoreFixture(t)
+		insertBackgroundTaskRow(t, database, "agent-1", "teammate", 1,
+			leapmuxv1.BackgroundTaskKind_BACKGROUND_TASK_KIND_SUBAGENT, bgtask.RoleTaskOutcome, "", "", bgtask.StatusRunning)
+		markEndReportedOnlyWithNextPrompt(t, database, "agent-1", "teammate")
+		enqueue(t, store, "agent-1")
+
+		snapshots, err := NewStore(database, nil).Recover(ctx, nil)
+		require.NoError(t, err)
+		require.Len(t, snapshots, 1)
+		assert.False(t, snapshots[0].Paused, "a row that never held the queue cannot pause it at recovery")
+		assert.False(t, snapshots[0].ActiveBackgroundWork)
 	})
 }
 
@@ -3739,25 +3838,10 @@ func TestStoreBackgroundWorkQueriesUseCoveringIndexes(t *testing.T) {
 		return strings.Join(details, "\n")
 	}
 
-	rootPlan := explain(`
-		SELECT EXISTS (
-			SELECT 1 FROM agent_background_tasks
-			WHERE owner_agent_id = ? AND status IN (?, ?)
-		)`, "agent-1", bgtask.StatusPending, bgtask.StatusRunning)
+	rootPlan := explain(rootBackgroundWorkQuery, "agent-1", bgtask.StatusPending, bgtask.StatusRunning)
 	assert.Contains(t, rootPlan, "COVERING INDEX idx_agent_background_tasks_owner_status")
 
-	childPlan := explain(`
-		WITH RECURSIVE descendants(child_agent_id, status) AS (
-			SELECT child_agent_id, status
-			FROM agent_background_tasks
-			WHERE parent_agent_id = ?
-			UNION
-			SELECT b.child_agent_id, b.status
-			FROM agent_background_tasks b
-			JOIN descendants d ON d.child_agent_id <> '' AND b.parent_agent_id = d.child_agent_id
-		)
-		SELECT EXISTS (SELECT 1 FROM descendants WHERE status IN (?, ?))`,
-		"child-1", bgtask.StatusPending, bgtask.StatusRunning)
+	childPlan := explain(childBackgroundWorkQuery, "child-1", bgtask.StatusPending, bgtask.StatusRunning)
 	assert.Contains(t, childPlan, "COVERING INDEX idx_agent_background_tasks_parent_child_status")
 }
 
