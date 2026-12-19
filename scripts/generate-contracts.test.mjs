@@ -133,6 +133,7 @@ function contractScratchDirectory(prefix) {
 
 /** Build one buf descriptor for the suite. The descriptor and ROOT stay unchanged. */
 const DESCRIPTOR = bufDescriptor(ROOT)
+const { providerGroups } = JSON.parse(readFileSync(join(ROOT, 'frontend/tests/e2e/feature-matrix/checklist.json'), 'utf8'))
 
 /**
  * The gofmt of the Go toolchain that builds the backend. `go env GOROOT` finds it
@@ -910,15 +911,37 @@ describe('emitters', () => {
     expect(go).toContain('EventsRejectionRetryMultiplier  = 2')
   })
 
+  function emittedProviders(ts, list) {
+    const declaration = `export const ${list}: readonly AgentProvider[] = [\n`
+    expect(ts).toContain(declaration)
+    const entries = ts.split(declaration)[1].split('\n]')[0]
+    return entries.split('\n').map(line => line.trim().replace(/^AgentProvider\.(\w+),$/, 'AGENT_PROVIDER_$1'))
+  }
+
+  it('follows the website groups for the provider icons and rejects an incomplete or repeated list', () => {
+    const p = readContract('providers')
+    const agentEnum = enumValues(DESCRIPTOR, 'leapmux/v1/agent.proto', 'AgentProvider')
+    const groups = providerGroups.toReversed()
+    const ts = emitTsProviders(p, agentEnum, groups)
+    const keys = emittedProviders(ts, 'PROVIDER_DISPLAY_ORDER')
+    expect(keys.map(key => p.providers[key].displayName)).toEqual(groups.flat().map(provider => provider.label))
+    const [, ...rest] = groups.flat()
+    const unknown = [
+      { label: 'Unknown' },
+    ]
+    const duplicate = [rest[0]]
+    expectContractError(() => emitTsProviders(p, agentEnum, [rest]), 'missing')
+    expectContractError(() => emitTsProviders(p, agentEnum, [duplicate, rest]), 'duplicate')
+    expectContractError(() => emitTsProviders(p, agentEnum, [unknown, rest]), 'Unknown')
+  })
+
   it('emits the session refused-control table and the TS provider list', () => {
     const v = readContract('validate')
     expect(emitGoValidate(v)).toContain('var SessionRefusedControl = &unicode.RangeTable{')
     const p = readContract('providers')
     const agentEnum = enumValues(DESCRIPTOR, 'leapmux/v1/agent.proto', 'AgentProvider')
-    const ts = emitTsProviders(p, agentEnum)
-    expect(ts).toContain('export const ALL_PROVIDERS: readonly AgentProvider[] = [')
-    // Keep Protocol Buffer order to match AllProviders in Go.
-    expect(ts.indexOf('AgentProvider.CLAUDE_CODE')).toBeLessThan(ts.indexOf('AgentProvider.CODEX'))
+    const ts = emitTsProviders(p, agentEnum, providerGroups)
+    expect(emittedProviders(ts, 'ALL_PROVIDERS')).toEqual(agentEnum.filter(key => key !== 'AGENT_PROVIDER_UNSPECIFIED'))
     // The browser does not parse provider strings. The command-line interface
     // and admin remote procedure calls use the Go table. Do not emit an unused
     // TypeScript parse table.
@@ -3070,7 +3093,7 @@ describe('checkProviders', () => {
   it('emits the executables of each provider for Go and TypeScript, in the order of the contract', () => {
     const agentEnum = enumValues(DESCRIPTOR, 'leapmux/v1/agent.proto', 'AgentProvider')
     expect(emitGoProviders(PROVIDERS, agentEnum)).toMatch(/leapmuxv1\.AgentProvider_AGENT_PROVIDER_CODEX:\s+\{"codex", "codex-x86_64-pc-windows-msvc"\},/)
-    expect(emitTsProviders(PROVIDERS, agentEnum)).toContain('[AgentProvider.COMMAND_CODE]: ["command-code", "commandcode", "cmdc"],')
+    expect(emitTsProviders(PROVIDERS, agentEnum, providerGroups)).toContain('[AgentProvider.COMMAND_CODE]: ["command-code", "commandcode", "cmdc"],')
   })
 
   it('rejects a proto enum value with no entry', () => {

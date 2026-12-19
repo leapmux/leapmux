@@ -2,12 +2,13 @@ import type { Component } from 'solid-js'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
 import Globe from 'lucide-solid/icons/globe'
-import { For, Show } from 'solid-js'
+import { createMemo, For, Show } from 'solid-js'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
+import { PROVIDER_DISPLAY_ORDER } from '~/generated/contracts/providers'
 import { getShortcutHintsText } from '~/lib/shortcuts/display'
 import { menuSectionHeader } from '~/styles/shared.css'
 import * as styles from './NewTabMenuItems.css'
@@ -123,6 +124,10 @@ export function resolveBrowserMenuInfo(
  * caller resolves all of these for the worker it means.
  */
 export const NewTabMenuItems: Component<NewTabMenuItemsProps> = (props) => {
+  const providers = createMemo(() => {
+    const available = new Set(props.availableProviders)
+    return PROVIDER_DISPLAY_ORDER.filter(provider => available.has(provider))
+  })
   const disabled = () => Boolean(props.disabledReason)
   // The block's own reason first: an unreachable Worker answers nothing about
   // its browser either.
@@ -144,13 +149,11 @@ export const NewTabMenuItems: Component<NewTabMenuItemsProps> = (props) => {
   return (
     <>
       <li class={menuSectionHeader}>Agents</li>
-      <Show when={props.availableProviders?.length}>
+      <Show when={providers().length}>
         <li class={styles.providerIconsRow}>
-          <For each={props.availableProviders}>
+          <For each={providers()}>
             {/* `ariaLabel`, because the button holds a glyph and no text.
-                Without it a screen reader announces an unnamed button, and a
-                `getByRole('button', { name })` lookup cannot address it -- which
-                is why the tests here reach these four by test id alone.
+                Without it a screen reader announces an unnamed button.
 
                 The label is its own STRING and never `true`. `text` becomes the
                 blocked REASON once the worker goes offline, and `ariaLabel`

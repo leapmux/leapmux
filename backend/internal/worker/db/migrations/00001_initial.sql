@@ -68,10 +68,11 @@ CREATE TABLE agents (
     -- reads the provider from agents. The one copy elsewhere is
     -- agent_input_queue_items.sender_provider, which records the provider of
     -- an agent that sent a message. A virtual child stores its parent's provider.
-    -- An unset provider is 0 and fails the CHECK.
+    -- TestAgentProviderColumnChecksMatchProto checks the list of assigned
+    -- numbers. The CHECK rejects 0 and every unassigned number.
     -- CreateAgent binds the column rather than relying on the default.
     agent_provider   INTEGER NOT NULL DEFAULT 1
-        CHECK (typeof(agent_provider) = 'integer') CHECK (agent_provider BETWEEN 1 AND 15),
+        CHECK (typeof(agent_provider) = 'integer') CHECK (agent_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
     -- Subagent linkage. parent_agent_id is set ONLY for virtual child agents
     -- (subagent transcripts fed by the parent provider's process; they never
     -- own a process). spawn_span_id is the tool_use span in the PARENT
@@ -432,12 +433,12 @@ CREATE TABLE agent_input_queue_items (
     -- provider is an AgentProvider ordinal, NULL exactly when the tab id is
     -- empty. The provider is a copy, kept because the sender's row can be
     -- purged while the message waits, and the row of a sender on a sibling
-    -- Worker is never here. TestEnumColumnChecksMatchTheirProtoRanges pins the
-    -- sender_provider range.
+    -- Worker is never here. TestAgentProviderColumnChecksMatchProto checks the
+    -- sender_provider list.
     sender_tab_id   TEXT NOT NULL DEFAULT '',
     sender_provider INTEGER
         CHECK (sender_provider IS NULL OR typeof(sender_provider) = 'integer')
-        CHECK (sender_provider BETWEEN 1 AND 15),
+        CHECK (sender_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
     text            TEXT NOT NULL DEFAULT '',
     target_mode     TEXT NOT NULL DEFAULT '',
     prepare_context INTEGER NOT NULL DEFAULT 0 CHECK (prepare_context IN (0, 1)),
@@ -1254,11 +1255,11 @@ CREATE UNIQUE INDEX idx_ssh_hosts_worker
 -- Latest observed live option-group catalog per AgentProvider, used to populate
 -- pre-launch Model, Effort, and Mode controls in ListAvailableProviders before
 -- an agent starts.
--- TestEnumColumnChecksMatchTheirProtoRanges pins the agent_provider range.
+-- TestAgentProviderColumnChecksMatchProto checks the agent_provider list.
 CREATE TABLE provider_option_catalogs (
     agent_provider INTEGER PRIMARY KEY NOT NULL
         CHECK (typeof(agent_provider) = 'integer')
-        CHECK (agent_provider BETWEEN 1 AND 15),
+        CHECK (agent_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
     option_groups  TEXT NOT NULL DEFAULT '[]'
         CHECK (json_valid(option_groups) AND json_type(option_groups) = 'array'),
     updated_at     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))

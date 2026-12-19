@@ -3,9 +3,11 @@ import type { NewTabMenuItemsProps } from './NewTabMenuItems'
 import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PROVIDER_DISPLAY_NAME } from '~/generated/contracts/providers'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
+import { providerGroups } from '../../../tests/e2e/feature-matrix/checklist.json'
 import { NewTabMenuItems, resolveBrowserMenuInfo } from './NewTabMenuItems'
 
 // The hints read a module singleton that only `activateBindings` fills, so the
@@ -185,6 +187,21 @@ describe('NewTabMenuItems', () => {
   })
 
   describe('the provider glyph row', () => {
+    it('shows the available providers in website order across groups', () => {
+      const availableProviders = [
+        AgentProvider.QODER,
+        AgentProvider.OPENCODE,
+        AgentProvider.ANTIGRAVITY_CLI,
+        AgentProvider.CODEX,
+      ]
+      const labels = availableProviders.map(provider => PROVIDER_DISPLAY_NAME[provider])
+      renderItems({ availableProviders })
+      const buttons = screen.getAllByTestId(/^menu-new-agent-\d+$/)
+      expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(
+        providerGroups.flat().filter(({ label }) => labels.includes(label)).map(({ label }) => `New ${label} agent`),
+      )
+    })
+
     it('renders one button per provider', () => {
       renderItems()
       expect(screen.getByTestId(`menu-new-agent-${AgentProvider.CLAUDE_CODE}`)).toBeInTheDocument()

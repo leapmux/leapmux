@@ -258,8 +258,9 @@ LeapMux is **pre-release**. Do not add backward-compatibility shims, upgrade pat
 
 - **Database schemas:** Edit `00001_initial.sql` in place across all three dialects (SQLite, PostgreSQL, MySQL). Never add a second migration file.
 - **Public interfaces:** Change a public interface whenever a better design requires it.
-- **Protobuf numbering:** Renumber, regroup, replace, or remove fields freely with **no `reserved` declarations and no numbering holes**. Delete a field and shift every later field down by one. `backend/internal/protonumbering` fails any hole or `reserved` declaration in any `leapmux` message or enum.
-  - Renumbering an enum stored in a database column is a data change: update column `CHECK` constraints to a contiguous `BETWEEN 1 AND <last>` with no carve-outs. `enum_column_numbering_test.go` asserts the exact range and contiguity.
+- **Protobuf numbering:** Renumber, regroup, replace, or remove fields freely with **no `reserved` declarations and no numbering holes**. Delete a field and shift every later field down by one. `backend/internal/protonumbering` checks every `leapmux` message and enum.
+  - Keep the assigned numbers of `AgentProvider` when the roster changes. Only this enum permits gaps. Its Worker columns use `CHECK ... IN (...)` with every assigned number except zero.
+  - When renumbering other stored enums, update the column `CHECK` constraints to a contiguous `BETWEEN 1 AND <last>`. `enum_column_numbering_test.go` checks each range or list.
   - Deliberate exception (not a hole): a header starting at `1` (sometimes `1, 2`) followed by a single payload `oneof` starting at `10`, as used in `frame.proto`, `worker.proto`, and `worker_private.proto`.
 
 ### Cross-Language Contracts
@@ -466,7 +467,7 @@ Why: otherwise Go and three SQL dialects each maintain separate string lists, an
 
 Follow these five rules:
 
-1. **`CHECK` the range starting at `1`.** Proto3 fixes `UNSPECIFIED` at `0` and an unset Go field is `0`, so starting at `1` rejects forgotten writes. Two documented exceptions exist: `agents.goal_status` (`0` means "no goal") and `control_response_payloads.follow_up_kind` (`0` means "no follow-up input", tied by a `CHECK` to an empty `follow_up`).
+1. **`CHECK` the range starting at `1`.** For `AgentProvider`, list the assigned numbers explicitly. Proto3 fixes `UNSPECIFIED` at `0` and an unset Go field is `0`, so starting at `1` rejects forgotten writes. Two documented exceptions exist: `agents.goal_status` (`0` means "no goal") and `control_response_payloads.follow_up_kind` (`0` means "no follow-up input", tied by a `CHECK` to an empty `follow_up`).
 2. **Admit less than the enum declares** when a value is derived or owned by another table (for example, `AGENT_GOAL_STATUS_DORMANT` and the two `ControlResponseState` values representing a request without an answer row). Document the reason at the column.
 3. **Bind the ordinal as a query parameter** from the Go constant so renumbering propagates automatically. Write a numeric literal only where a bound parameter cannot work: in schema definitions or SQLite partial-index predicates (SQLite matches those syntactically, making a bound `?` ineligible for the index). Pin every such literal in `enum_column_numbering_test.go` (`hub/store` and `worker/db`) and cite the guard in a schema comment.
 4. **Define a Go domain type over the proto enum** (`type Status leapmuxv1.BackgroundTaskStatus`) — not an `iota`, not a type alias — so ordinals stay unified, conversions are casts, and the domain type keeps its own methods.

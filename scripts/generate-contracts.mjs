@@ -1647,7 +1647,19 @@ ${all}
 `
 }
 
-export function emitTsProviders(p, agentEnumValues) {
+const providerMatrix = 'frontend/tests/e2e/feature-matrix/checklist.json'
+
+export function emitTsProviders(p, agentEnumValues, providerGroups) {
+  // Only the ordered enum values belong in the browser bundle.
+  const remaining = new Map(Object.entries(p.providers).map(([name, meta]) => [meta.displayName, name]))
+  const displayOrder = providerGroups.flat().map(({ label }) => {
+    const name = remaining.get(label)
+    mustBe(name !== undefined, providerMatrix, `unknown or duplicate provider: ${label}`)
+    remaining.delete(label)
+    return `  ${AgentProviderKey(name)},`
+  }).join('\n')
+  mustBe(remaining.size === 0, providerMatrix, `missing providers: ${Array.from(remaining.keys()).join(', ')}`)
+
   const display = Object.entries(p.providers)
     .map(([name, m]) => `  [${AgentProviderKey(name)}]: ${jsonString(m.displayName)},`)
     .join('\n')
@@ -1695,6 +1707,11 @@ ${executables}
 /** Every non-UNSPECIFIED provider in proto order (the Go twin is contracts.AllProviders). */
 export const ALL_PROVIDERS: readonly AgentProvider[] = [
 ${all}
+]
+
+/** New-tab menus follow the website's providerGroups in ${providerMatrix}. */
+export const PROVIDER_DISPLAY_ORDER: readonly AgentProvider[] = [
+${displayOrder}
 ]
 `
 }
@@ -7456,12 +7473,13 @@ const DOMAINS = [
   {
     name: 'providers',
     requiresDescriptor: true,
-    emit(out, read, descriptorSet) {
+    emit(out, read, descriptorSet, root) {
       const agentEnumValues = enumValues(descriptorSet, 'leapmux/v1/agent.proto', 'AgentProvider')
       const p = read('providers')
       checkProviders(p, agentEnumValues)
       out['backend/generated/contracts/providers.go'] = emitGoProviders(p, agentEnumValues)
-      out['frontend/src/generated/contracts/providers.ts'] = emitTsProviders(p, agentEnumValues)
+      const { providerGroups } = JSON.parse(readFileSync(posix.join(root, providerMatrix), 'utf8'))
+      out['frontend/src/generated/contracts/providers.ts'] = emitTsProviders(p, agentEnumValues, providerGroups)
     },
   },
   {
@@ -7559,7 +7577,7 @@ const DOMAINS = [
  * build FileDescriptorSet) is required by the enum-keyed domains for their
  * cross-checks.
  */
-export function generate(contractsDir, descriptorSet = null) {
+export function generate(contractsDir, descriptorSet = null, root = posix.join(import.meta.dirname, '..')) {
   const protocolNames = new Set()
   for (const spec of PROVIDER_PROTOCOLS) {
     mustBe(!protocolNames.has(spec.name), `${spec.name}.json`, 'repeated provider protocol registration')
@@ -7587,7 +7605,7 @@ export function generate(contractsDir, descriptorSet = null) {
     if (domain.requiresDescriptor) {
       mustBe(descriptorSet != null, `${domain.name}.json`, 'requires a buf descriptor (run via task generate-contracts)')
     }
-    domain.emit(out, read, descriptorSet)
+    domain.emit(out, read, descriptorSet, root)
   }
   // The loop above checked each protocol, so each `frameKind` it states is valid.
   out['frontend/src/generated/contracts/provider-frame-kinds.ts'] = emitTsProviderFrameKinds(
@@ -7630,7 +7648,7 @@ if (import.meta.main) {
     const descriptorSet = DOMAINS.some(d => d.requiresDescriptor && has(d.name))
       ? bufDescriptor(root)
       : null
-    files = generate(contractsDir, descriptorSet)
+    files = generate(contractsDir, descriptorSet, root)
   }
   catch (err) {
     if (err instanceof ContractError) {

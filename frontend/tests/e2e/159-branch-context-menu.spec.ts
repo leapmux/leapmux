@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFi
 import { delimiter, join } from 'node:path'
 import process from 'node:process'
 import { expect } from '@playwright/test'
-import { ALL_PROVIDERS, PROVIDER_EXECUTABLES } from '../../src/generated/contracts/providers'
+import { ALL_PROVIDERS, PROVIDER_DISPLAY_ORDER, PROVIDER_EXECUTABLES } from '../../src/generated/contracts/providers'
 import { WS_CHANNEL_ROUTE } from '../../src/generated/contracts/wire'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
@@ -225,6 +225,18 @@ test.describe('Branch context menu', () => {
       })
       await openBranchMenu(page, branch)
       await expect(icons).toHaveCount(refreshedCommands.length)
+      const expectedIcons = PROVIDER_DISPLAY_ORDER.filter(provider => provider !== AgentProvider.ZCODE)
+        .map(provider => `menu-new-agent-${provider}`)
+      expect(await icons.evaluateAll(buttons => buttons.map(button => button.getAttribute('data-testid')))).toEqual(expectedIcons)
+      // The two detail paths alone leave Hermes almost invisible at menu size.
+      for (const provider of [AgentProvider.HERMES, AgentProvider.DEVIN]) {
+        const icon = page.locator(`menu[popover]:visible [data-testid="menu-new-agent-${provider}"] svg`)
+        const coverage = await icon.evaluate((svg: SVGSVGElement) => {
+          const { width, height } = svg.getBBox()
+          return Math.min(width, height) / svg.viewBox.baseVal.width
+        })
+        expect(coverage).toBeGreaterThan(0.5)
+      }
       await expect.poll(rowSizes).toEqual([10, refreshedCommands.length - 10])
 
       await page.keyboard.press('Escape')

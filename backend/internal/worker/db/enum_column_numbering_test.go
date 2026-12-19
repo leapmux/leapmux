@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -45,7 +46,21 @@ func (c integerEnumColumn) accepts(ordinal int64) bool {
 	return slices.Contains(c.admitted, ordinal)
 }
 
+// The Worker accepts exactly the assigned provider numbers, excluding
+// UNSPECIFIED. The number of providers is not the largest assigned value.
+func providerOrdinals() []int64 {
+	var values []int64
+	for number := range leapmuxv1.AgentProvider_name {
+		if number != 0 {
+			values = append(values, int64(number))
+		}
+	}
+	slices.Sort(values)
+	return values
+}
+
 func integerEnumColumns() []integerEnumColumn {
+	providers := providerOrdinals()
 	return []integerEnumColumn{
 		{"tab_creations.state", "UPDATE tab_creations SET state = ?", "SELECT typeof(state), state FROM tab_creations", 1, 6, nil, false},
 		{"tab_creations.tab_type", "UPDATE tab_creations SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_creations", 1, int64(leapmuxv1.TabType_TAB_TYPE_BROWSER), nil, false},
@@ -61,8 +76,8 @@ func integerEnumColumns() []integerEnumColumn {
 			int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
 		{"tab_creations.cancel_action", "UPDATE tab_creations SET cancel_action = ?1, cancel_mode = CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END", "SELECT typeof(cancel_action), cancel_action FROM tab_creations", 1, 2, nil, true},
 		{"tab_creations.cancel_mode", "UPDATE tab_creations SET cancel_mode = ?1, cancel_action = CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END", "SELECT typeof(cancel_mode), cancel_mode FROM tab_creations", 1, 3, nil, true},
-		{"agents.agent_provider", "UPDATE agents SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM agents", 1, int64(len(leapmuxv1.AgentProvider_name) - 1), nil, false},
-		{"provider_option_catalogs.agent_provider", "UPDATE provider_option_catalogs SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM provider_option_catalogs", 1, int64(len(leapmuxv1.AgentProvider_name) - 1), nil, false},
+		{"agents.agent_provider", "UPDATE agents SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM agents", 1, slices.Max(providers), providers, false},
+		{"provider_option_catalogs.agent_provider", "UPDATE provider_option_catalogs SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM provider_option_catalogs", 1, slices.Max(providers), providers, false},
 		{"agents.goal_status", "UPDATE agents SET goal_status = ?", "SELECT typeof(goal_status), goal_status FROM agents", 0, 5, nil, false},
 		{"agents.pending_permission_preset", "UPDATE agents SET pending_permission_preset = ?", "SELECT typeof(pending_permission_preset), pending_permission_preset FROM agents", 1, int64(len(leapmuxv1.PermissionPresetKind_name) - 1), nil, true},
 		{"messages.content_compression", "UPDATE messages SET content_compression = ?", "SELECT typeof(content_compression), content_compression FROM messages", 1, 2, nil, false},
@@ -74,7 +89,7 @@ func integerEnumColumns() []integerEnumColumn {
 		{"agent_input_queue_items.kind", fmt.Sprintf("UPDATE agent_input_queue_items SET kind = ?1, sender_tab_id = CASE WHEN ?1 = %[1]d THEN 'enum-sender' ELSE '' END, sender_provider = CASE WHEN ?1 = %[1]d THEN %[2]d ELSE NULL END", agentMessageOrdinal, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE), "SELECT typeof(kind), kind FROM agent_input_queue_items", 1, agentMessageOrdinal, nil, false},
 		// A provider needs a sender tab and the agent-message kind beside it,
 		// and NULL needs neither, so the update writes all three from ?1.
-		{"agent_input_queue_items.sender_provider", fmt.Sprintf("UPDATE agent_input_queue_items SET sender_provider = ?1, sender_tab_id = CASE WHEN ?1 IS NULL THEN '' ELSE 'enum-sender' END, kind = CASE WHEN ?1 IS NULL THEN 1 ELSE %d END", agentMessageOrdinal), "SELECT typeof(sender_provider), sender_provider FROM agent_input_queue_items", 1, int64(len(leapmuxv1.AgentProvider_name) - 1), nil, true},
+		{"agent_input_queue_items.sender_provider", fmt.Sprintf("UPDATE agent_input_queue_items SET sender_provider = ?1, sender_tab_id = CASE WHEN ?1 IS NULL THEN '' ELSE 'enum-sender' END, kind = CASE WHEN ?1 IS NULL THEN 1 ELSE %d END", agentMessageOrdinal), "SELECT typeof(sender_provider), sender_provider FROM agent_input_queue_items", 1, slices.Max(providers), providers, true},
 		{"agent_input_queue_items.state", "UPDATE agent_input_queue_items SET state = ?", "SELECT typeof(state), state FROM agent_input_queue_items", 1, 5, nil, false},
 		{"control_deliveries.state", "UPDATE control_deliveries SET state = ?", "SELECT typeof(state), state FROM control_deliveries", 1, 4, nil, false},
 		{"control_deliveries.kind", "UPDATE control_deliveries SET kind = ? WHERE id = 'enum-unattached'", "SELECT typeof(kind), kind FROM control_deliveries WHERE id = 'enum-unattached'", 1, 2, nil, false},
@@ -449,12 +464,6 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AgentInputKind_name),
 		},
 		{
-			column:       "agent_input_queue_items.sender_provider",
-			check:        "CHECK (sender_provider BETWEEN 1 AND 15)",
-			lastAccepted: int32(leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS),
-			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AgentProvider_name),
-		},
-		{
 			column:       "control_response_payloads.follow_up_kind",
 			check:        "CHECK (follow_up_kind IN (0, 6, 7))",
 			lastAccepted: int32(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER),
@@ -556,15 +565,6 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ContentCompression_name),
 		},
 		{
-			// agents stores the provider of each agent: a message and a control
-			// answer report the provider of their agent. The sender_provider
-			// entry above is the one copy, of the agent that sent a message.
-			column:       "agents.agent_provider",
-			check:        "CHECK (agent_provider BETWEEN 1 AND 15)",
-			lastAccepted: int32(leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS),
-			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AgentProvider_name),
-		},
-		{
 			column:       "ssh_hosts.binary_source",
 			check:        "CHECK (binary_source BETWEEN 1 AND 4)",
 			lastAccepted: int32(leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING),
@@ -609,14 +609,6 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 				assert.Equal(t, 1, strings.Count(snapshot, c.check))
 				declarations = before + after
 			}
-			if c.column == "agents.agent_provider" {
-				before, catalog, found := strings.Cut(sql, "CREATE TABLE provider_option_catalogs (")
-				require.True(t, found)
-				catalog, after, found := strings.Cut(catalog, "\n);")
-				require.True(t, found)
-				assert.Equal(t, 1, strings.Count(catalog, c.check))
-				declarations = before + after
-			}
 			assert.Equalf(t, 1, strings.Count(declarations, c.check),
 				"exactly one column must carry %q, and it is %s", c.check, c.column)
 			if c.narrower != "" {
@@ -647,19 +639,26 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 	}
 }
 
-// AgentProvider is CONTIGUOUS, and the CHECK above states a plain range
-// because of it. The project leaves no `reserved` and no hole, so a removed
-// provider is deleted and every provider past it moves down one. That is a data
-// change, not a rename -- the column stores the ordinal -- and this test is
-// what makes a hole visible if one ever reappears, because the range assertion
-// above reads the ceiling alone and would not notice a missing middle.
-func TestAgentProviderOrdinalsAreContiguous(t *testing.T) {
+// Check each table separately because two columns share the same name.
+// TestEnumColumnsRejectFractionalOrdinals also tries every gap in SQLite.
+func TestAgentProviderColumnChecksMatchProto(t *testing.T) {
 	t.Parallel()
-
-	for ordinal := int32(1); ordinal <= int32(leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS); ordinal++ {
-		_, declared := leapmuxv1.AgentProvider_name[ordinal]
-		assert.Truef(t, declared,
-			"AgentProvider %d is a hole; the agents.agent_provider CHECK states a plain range, so either close it by renumbering or narrow it", ordinal)
+	var numbers []string
+	for _, number := range providerOrdinals() {
+		numbers = append(numbers, strconv.FormatInt(number, 10))
+	}
+	sql := statementsOfMigration(t)
+	for table, column := range map[string]string{
+		"agents":                   "agent_provider",
+		"agent_input_queue_items":  "sender_provider",
+		"provider_option_catalogs": "agent_provider",
+	} {
+		_, after, found := strings.Cut(sql, "CREATE TABLE "+table+" (")
+		require.True(t, found, table)
+		body, _, found := strings.Cut(after, "\n);")
+		require.True(t, found, table)
+		check := "CHECK (" + column + " IN (" + strings.Join(numbers, ", ") + "))"
+		assert.Equal(t, 1, strings.Count(body, check), "%s.%s must match %s", table, column, check)
 	}
 }
 
@@ -804,10 +803,7 @@ func TestAgentProviderColumnRefusesUnspecified(t *testing.T) {
 		"CHECK constraint failed", "a root agent must state its provider")
 	assert.ErrorContains(t, createChild("child-no-provider", "root", unspecified),
 		"CHECK constraint failed", "a child agent must carry the parent's provider")
-	// One past the last declared provider. The CHECK states a plain range now,
-	// so its ceiling is the only thing standing between an unset enum and a row
-	// nobody can read back.
-	beyondLast := leapmuxv1.AgentProvider(int32(leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS) + 1)
+	beyondLast := leapmuxv1.AgentProvider(lastDeclaredOrdinal(t, leapmuxv1.AgentProvider_name) + 1)
 	assert.ErrorContains(t, createAgent("beyond-last-ordinal", beyondLast),
 		"CHECK constraint failed", "an ordinal past the last declared provider is refused")
 }

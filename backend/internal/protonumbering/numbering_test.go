@@ -24,15 +24,15 @@ import (
 // precedes it, as frame.proto, worker_private.proto, and worker.proto do on purpose.
 const payloadOneofStart = 10
 
-// TestProtoNumberingHasNoHoleAndNoReservation checks every message and enum in
+// TestProtoNumberingFollowsProjectRules checks every message and enum in
 // the leapmux packages against the numbering rule of CONTRIBUTING.md.
 //
 //   - No `reserved` range or name.
-//   - Enum values run contiguously from 0.
+//   - AgentProvider keeps its assigned numbers. Other enums start at 0 and have no gaps.
 //   - Message fields run contiguously from 1, oneof fields included, or as a
 //     contiguous header from 1 followed by ONE payload oneof that runs
 //     contiguously from 10.
-func TestProtoNumberingHasNoHoleAndNoReservation(t *testing.T) {
+func TestProtoNumberingFollowsProjectRules(t *testing.T) {
 	var checked int
 	protoregistry.GlobalFiles.RangeFilesByPackage("leapmux.v1", func(file protoreflect.FileDescriptor) bool {
 		checked += checkFile(t, file)
@@ -87,6 +87,34 @@ func checkEnum(t *testing.T, enum protoreflect.EnumDescriptor) {
 	name := string(enum.FullName())
 	assert.Zerof(t, enum.ReservedRanges().Len(), "%s reserves a value number; renumber the later values instead", name)
 	assert.Zerof(t, enum.ReservedNames().Len(), "%s reserves a value name; delete it instead", name)
+	if enum.FullName() == "leapmux.v1.AgentProvider" {
+		// The Worker stores these numbers. Changing a number can silently
+		// assign an existing agent to a different provider.
+		got := make(map[string]int32, enum.Values().Len())
+		for i := range enum.Values().Len() {
+			value := enum.Values().Get(i)
+			got[string(value.Name())] = int32(value.Number())
+		}
+		assert.Equal(t, map[string]int32{
+			"AGENT_PROVIDER_UNSPECIFIED":      0,
+			"AGENT_PROVIDER_CLAUDE_CODE":      1,
+			"AGENT_PROVIDER_CODEX":            2,
+			"AGENT_PROVIDER_GITHUB_COPILOT":   4,
+			"AGENT_PROVIDER_OPENCODE":         6,
+			"AGENT_PROVIDER_PI":               8,
+			"AGENT_PROVIDER_ZCODE":            10,
+			"AGENT_PROVIDER_DEVIN":            13,
+			"AGENT_PROVIDER_HERMES":           14,
+			"AGENT_PROVIDER_OH_MY_PI":         15,
+			"AGENT_PROVIDER_GROK_BUILD":       16,
+			"AGENT_PROVIDER_QODER":            24,
+			"AGENT_PROVIDER_COMMAND_CODE":     27,
+			"AGENT_PROVIDER_DEEPSEEK_HARNESS": 28,
+			"AGENT_PROVIDER_MUSE_CODE":        30,
+			"AGENT_PROVIDER_ANTIGRAVITY_CLI":  31,
+		}, got)
+		return
+	}
 	numbers := make([]int, 0, enum.Values().Len())
 	for i := range enum.Values().Len() {
 		numbers = append(numbers, int(enum.Values().Get(i).Number()))

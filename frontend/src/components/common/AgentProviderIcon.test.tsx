@@ -32,6 +32,26 @@ describe('AgentProviderIcon', () => {
     },
   )
 
+  it('renders the monochrome Devin symbol without overriding the theme color', () => {
+    const { container } = render(() => <AgentProviderIcon provider={AgentProvider.DEVIN} size={16} />)
+    const svg = container.querySelector('svg')!
+    expect(svg).toHaveAttribute('fill', 'currentColor')
+    const paths = svg.querySelectorAll('path')
+    expect(paths).toHaveLength(1)
+    expect(paths[0]).not.toHaveAttribute('fill')
+  })
+
+  it('renders the Hermes silhouette and both detail paths in the theme color', () => {
+    const { container } = render(() => <AgentProviderIcon provider={AgentProvider.HERMES} size={16} />)
+    const svg = container.querySelector('svg')!
+    expect(svg).toHaveAttribute('fill', 'currentColor')
+    const paths = svg.querySelectorAll('path')
+    expect(paths).toHaveLength(3)
+    for (const path of paths)
+      expect(path).toHaveAttribute('fill-rule', 'evenodd')
+    expect(paths[2]).toHaveAttribute('clip-rule', 'evenodd')
+  })
+
   it('uses the same Cursor cube as the site for both Grok Build icons', () => {
     const mark = new DOMParser().parseFromString(grokBuildMark, 'image/svg+xml').documentElement
     const { container } = render(() => (

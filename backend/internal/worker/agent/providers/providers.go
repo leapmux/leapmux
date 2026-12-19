@@ -37,15 +37,15 @@ func Registrations() []agent.Registration {
 		opencode.Registration(),
 		pi.Registration(),
 		zcode.Registration(),
+		devin.Registration(),
+		hermes.Registration(),
 		ohmypi.Registration(),
 		grok.Registration(),
 		qoder.Registration(),
 		commandcode.Registration(),
+		deepseekharness.Registration(),
 		muse.Registration(),
 		antigravity.Registration(),
-		devin.Registration(),
-		hermes.Registration(),
-		deepseekharness.Registration(),
 	}
 }
 

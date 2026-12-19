@@ -265,15 +265,19 @@ export function readNativeProviderMark(source: string): NativeProviderMark {
   }
 }
 
+// The standalone SVGs use a dark fill for the README. In the app they follow the theme.
+function monochromeMark(source: string): NativeProviderMark {
+  return {
+    ...readNativeProviderMark(source),
+    fill: 'currentColor',
+  }
+}
+
 export const NATIVE_PROVIDER_MARKS = {
   antigravityCli: readNativeProviderMark(antigravityCli),
   commandCode: readNativeProviderMark(commandCode),
-  devin: readNativeProviderMark(devin),
-  // The file states one dark fill for the README. In the app the mark follows the theme.
+  devin: monochromeMark(devin),
   deepseekHarness: readNativeProviderMark(deepseekHarness),
-  hermes: {
-    ...readNativeProviderMark(hermes),
-    fill: 'currentColor',
-  },
+  hermes: monochromeMark(hermes),
   museCode: readNativeProviderMark(museCode),
 } satisfies Record<string, NativeProviderMark>

@@ -285,6 +285,22 @@ describe('task build cache', () => {
     expect(run(dir, 'build-frontend')).toEqual(['build-frontend'])
   })
 
+  it('rebuilds the frontend when only a provider icon changes', () => {
+    const dir = fixture()
+    const icon = 'icons/agents/hermes.svg'
+    write(dir, icon, '<svg/>')
+    run(dir, 'build-frontend')
+    write(dir, icon, '<svg><path d="M0 0h1"/></svg>')
+    expect(run(dir, 'build-frontend')).toEqual(['build-frontend'])
+  })
+
+  it('regenerates the provider display order when the website matrix changes', () => {
+    const dir = fixture()
+    run(dir, 'build-frontend')
+    write(dir, 'frontend/tests/e2e/feature-matrix/checklist.json', '{"changed":true}')
+    expect(run(dir, 'build-frontend')).toEqual(['generate-contracts'])
+  })
+
   it('repairs upstream outputs without rebuilding a consumer of identical bytes', () => {
     const dir = fixture()
     run(dir, 'build-frontend')
