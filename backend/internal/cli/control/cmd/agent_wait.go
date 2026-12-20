@@ -212,27 +212,13 @@ func isContextCancelError(ctx context.Context, err error) bool {
 		connect.CodeOf(err) == connect.CodeCanceled
 }
 
-// agentWaitContext cancels an event wait and any reads it starts. The cause
-// distinguishes this deadline from cancellation of the parent command.
-func agentWaitContext(ctx context.Context, clock quartz.Clock, timeout time.Duration, timerTag string) (context.Context, func()) {
-	if timeout <= 0 {
-		return ctx, func() {}
-	}
-	ctx, cancel := context.WithCancelCause(ctx)
-	timer := clock.AfterFunc(timeout, func() { cancel(errAgentWaitExpired) }, timerTag)
-	return ctx, func() {
-		timer.Stop()
-		cancel(nil)
-	}
-}
-
 // awaitAgents reads events until the condition holds, the timeout passes, or
 // the condition can no longer hold. Once an agent reaches the condition, a
 // later event cannot undo it. An idle report must also survive a queue probe,
 // which checks for due inputs and an active turn. A queue revision can allow
 // the wait to finish even when published activity stays the same.
 func awaitAgents(ctx context.Context, clock quartz.Clock, events <-chan activityEvent, queueBlocksWait queueWaitProbe, spec agentWaitSpec) (agentWaitResult, agentWaitOutcome, error) {
-	ctx, stop := agentWaitContext(ctx, clock, spec.timeout, agentWaitTimerTag)
+	ctx, stop := withClockTimeoutCause(ctx, clock, spec.timeout, agentWaitTimerTag, errAgentWaitExpired)
 	defer stop()
 	rows := make([]agentWaitRow, len(spec.agentIDs))
 	index := make(map[string]int, len(spec.agentIDs))

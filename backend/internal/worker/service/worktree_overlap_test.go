@@ -47,7 +47,8 @@ func TestDevelopmentComparisonSelectors(t *testing.T) {
 	requireOK(t, writer)
 	require.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), &res))
 	require.Len(t, res.Checkouts, 1)
-	require.Equal(t, pathutil.Canonicalize(path), res.Checkouts[0].Path)
+	want := pathutil.Canonicalize(path)
+	require.True(t, pathutil.SamePath(want, res.Checkouts[0].Path), "expected %q, got %q", want, res.Checkouts[0].Path)
 	require.Equal(t, "topic", res.Checkouts[0].Branch)
 	require.Empty(t, res.Checkouts[0].Error)
 	preview := newTestWriter()
@@ -57,8 +58,7 @@ func TestDevelopmentComparisonSelectors(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(preview.responses[0].GetPayload(), &candidate))
 	require.NotEmpty(t, candidate.Id)
 	require.Len(t, candidate.Checkouts, 1)
-	require.Equal(t, pathutil.Canonicalize(path), candidate.Checkouts[0].Path)
-
+	require.True(t, pathutil.SamePath(want, candidate.Checkouts[0].Path), "expected %q, got %q", want, candidate.Checkouts[0].Path)
 }
 
 func TestDevelopmentComparisonKeepsExcludedCountsAfterFiltering(t *testing.T) {

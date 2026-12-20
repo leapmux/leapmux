@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -258,7 +259,7 @@ func captureTestInvocation(t *testing.T, use string, flags func(*pflag.FlagSet),
 }
 
 func TestRetryCommandBuilders_IncludeAllSchemaWorkspaceAndTerminalWaitFlags(t *testing.T) {
-	t.Run("agent send includes output-schema, schema-retries, and POSIX quoting", func(t *testing.T) {
+	t.Run("agent send includes output-schema, schema-retries, and native shell quoting", func(t *testing.T) {
 		inv := captureTestInvocation(t, "send <agent> [text]", func(fs *pflag.FlagSet) {
 			fs.StringArray("attach", nil, "")
 			fs.String("at", "", "")
@@ -270,10 +271,11 @@ func TestRetryCommandBuilders_IncludeAllSchemaWorkspaceAndTerminalWaitFlags(t *t
 		}, "ag-1", "--output-schema", "my schema.json", "--schema-retries", "4", "--timeout", "30s", "--", "-leading dash 'quote'")
 
 		got := buildAgentSendRetryCmd(inv, "ag-1", "-leading dash 'quote'", true, "req-1")
-		assert.Equal(t,
-			`leapmux agent send ag-1 --timeout 30s --output-schema 'my schema.json' --schema-retries 4 --wait --request-id req-1 -- '-leading dash '\''quote'\'''`,
-			got,
-		)
+		quoted := `'-leading dash '\''quote'\'''`
+		if runtime.GOOS == "windows" {
+			quoted = `'-leading dash ''quote'''`
+		}
+		assert.Equal(t, "leapmux agent send ag-1 --timeout 30s --output-schema 'my schema.json' --schema-retries 4 --wait --request-id req-1 -- "+quoted, got)
 	})
 
 	t.Run("agent open and fork include frozen placement, schema-retries, fresh, and prompt", func(t *testing.T) {

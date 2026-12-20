@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -134,19 +135,56 @@ func TestVerifyLogAvailability(t *testing.T) {
 	}
 }
 
-func TestVerifyWaitDeadline(t *testing.T) {
+func TestVerifyWorkerTimeoutIsIndependentOfViewer(t *testing.T) {
 	run := verifyTestRun(verifyTestSource)
+	deadlines := make(chan time.Time, 1)
 	startVerifyTestIPC(t, verifyTestRPC{
 		inspect: verifyRunInspection(run, "current"),
 		verify: func(ctx context.Context, in *pb.VerifyIntegrationRequest) (*pb.VerifyIntegrationResponse, codes.Code) {
 			if in.Action != "status" {
 				return nil, codes.Unimplemented
 			}
+			deadline, _ := ctx.Deadline()
+			deadlines <- deadline
+			return nil, codes.DeadlineExceeded
+		},
+	})
+	out := runControl(t, "wt", "status", verifyTestRunID, "--follow", "--timeout", "1m")
+	require.Equal(t, cli.ExitUnavailable, out.Code, out.Stdout)
+	// The Worker keeps its RPC budget even when the viewer stops earlier.
+	deadline := receive(t, testutil.DeadlineContext(t), deadlines)
+	require.True(t, deadline.After(time.Now().Add(time.Minute)), "viewer timeout reached the Worker: %s", deadline)
+}
+
+// Expire the viewer only after the Worker starts the request under test.
+func expireVerificationWait(t *testing.T, entered <-chan struct{}, args ...string) cliOutcome {
+	t.Helper()
+	clock := testutil.NewQuartzMock(t)
+	previous := verificationWaitClock
+	verificationWaitClock = clock
+	t.Cleanup(func() { verificationWaitClock = previous })
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, append([]string{"wt", "status", verifyTestRunID, "--follow", "--timeout", "1m", "--json"}, args...)...)
+	receive(t, ctx, entered)
+	clock.Advance(time.Minute).MustWait(ctx)
+	return finishLiveRun(t, ctx, run)
+}
+
+func TestVerifyWaitDeadline(t *testing.T) {
+	run := verifyTestRun(verifyTestSource)
+	entered := make(chan struct{}, 1)
+	startVerifyTestIPC(t, verifyTestRPC{
+		inspect: verifyRunInspection(run, "current"),
+		verify: func(ctx context.Context, in *pb.VerifyIntegrationRequest) (*pb.VerifyIntegrationResponse, codes.Code) {
+			if in.Action != "status" {
+				return nil, codes.Unimplemented
+			}
+			entered <- struct{}{}
 			<-ctx.Done()
 			return nil, codes.DeadlineExceeded
 		},
 	})
-	out := runControl(t, "wt", "status", verifyTestRunID, "--follow", "--timeout", "100ms")
+	out := expireVerificationWait(t, entered)
 	require.Equal(t, cli.ExitWaitEnded, out.Code, out.Stderr)
 	require.Equal(t, cli.CodeTimeout, out.Failure(t).Code)
 	out = runControl(t, "wt", "status", verifyTestRunID, "--timeout", "0s")

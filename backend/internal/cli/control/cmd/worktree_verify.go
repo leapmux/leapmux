@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -860,6 +861,9 @@ func targetResult(v *pb.VerifyIntegrationResponse) *pb.TargetResult {
 
 var errVerificationWaitDeadline = errors.New("verification viewer wait expired")
 
+// Serial IPC tests advance the viewer clock while a Worker request is pending.
+var verificationWaitClock quartz.Clock
+
 func (i integrations) verificationWaitError(id string, err error) error {
 	if err == nil {
 		return nil
@@ -893,7 +897,7 @@ func runIntegrationStatus(inv *cli.Invocation) (_ any, returnedErr error) {
 	defer i.close()
 	id := inv.Arg("id")
 	if timeout > 0 {
-		ctx, cancel := context.WithTimeoutCause(i.s.ctx, timeout, errVerificationWaitDeadline)
+		ctx, cancel := withClockTimeoutCause(i.s.ctx, verificationWaitClock, timeout, "verification.wait", errVerificationWaitDeadline)
 		defer cancel()
 		i.s.ctx = ctx
 	}

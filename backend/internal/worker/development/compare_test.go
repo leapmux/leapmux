@@ -33,6 +33,8 @@ func gitTest(t *testing.T, dir string, args ...string) string {
 func worktrees(t *testing.T) (string, string, string) {
 	t.Helper()
 	root := testutil.NewGitRepo(t)
+	// Raw working snapshots compare the fixture's exact bytes across checkouts.
+	gitTest(t, root, "config", "core.autocrlf", "false")
 	parent, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	a, b := filepath.Join(parent, "a"), filepath.Join(parent, "b")
@@ -519,6 +521,43 @@ func TestWorktreeOverlapIgnoresUnusedMergePolicy(t *testing.T) {
 	req.CheckMerge = true
 	_, err = m.CompareWorktrees(t.Context(), channel.Caller{}, req, 1<<20)
 	require.ErrorContains(t, err, "merge.default")
+}
+
+func TestWorktreeAutoCRLF(t *testing.T) {
+	root, a, _ := worktrees(t)
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	gitTest(t, root, "config", "--global", "core.autocrlf", "true")
+	gitTest(t, root, "config", "--unset", "core.autocrlf")
+	file := filepath.Join(a, "shared")
+	require.NoError(t, os.Remove(file))
+	gitTest(t, a, "checkout", "--", "shared")
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "\r\n")
+	require.Empty(t, gitTest(t, a, "status", "--porcelain"))
+
+	inputs := &pb.WorktreeInputs{Dir: root, Base: "main", Selectors: []string{a}}
+	read := func(dir string) *pb.CheckoutChanges {
+		t.Helper()
+		res, err := compare(t.Context(), dir, &pb.CompareWorktreesRequest{Inputs: inputs}, verificationBudget, false)
+		require.NoError(t, err)
+		require.Len(t, res.Checkouts, 1)
+		require.Empty(t, res.Checkouts[0].Error)
+		return res.Checkouts[0]
+	}
+	require.Empty(t, read(t.TempDir()).Unstaged)
+	inputs.Working = true
+	dir := t.TempDir()
+	tree := read(dir).Tree
+	require.Equal(t, string(data), gitTest(t, dir, "show", tree+":shared"))
+
+	inputs.Working = false
+	gitTest(t, root, "config", "core.autocrlf", "false")
+	require.Equal(t, []string{"shared"}, read(t.TempDir()).Unstaged)
+	gitTest(t, root, "config", "core.autocrlf", "input")
+	require.Empty(t, read(t.TempDir()).Unstaged)
+	require.NoError(t, os.WriteFile(file, []byte("changed\r\n"), 0600))
+	require.Equal(t, []string{"shared"}, read(t.TempDir()).Unstaged)
 }
 
 func TestWorktreeCapturePolicy(t *testing.T) {

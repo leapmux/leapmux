@@ -23,6 +23,7 @@ import { WorkerAgentInputService, WorkerAgentService } from '~/generated/proto/l
 import { WorkerArtifactService } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
 import { ChannelService } from '~/generated/proto/leapmux/v1/channel_pb'
+import { WorkerDevelopmentService } from '~/generated/proto/leapmux/v1/development_pb'
 import { WorkerFileService } from '~/generated/proto/leapmux/v1/file_pb'
 import { WorkerGitService } from '~/generated/proto/leapmux/v1/git_pb'
 import { SshHostService } from '~/generated/proto/leapmux/v1/ssh_pb'
@@ -435,6 +436,9 @@ export const workerAgentInput = createWorkerServiceClient(WorkerAgentInputServic
  * client carries the unary methods.
  */
 export const workerBrowser = createWorkerServiceClient(WorkerBrowserService)
+
+/** Run commands, transfer files, and compare or verify worktrees on a Worker. */
+export const workerDevelopment = createWorkerServiceClient(WorkerDevelopmentService)
 
 /**
  * The worker's file system.

@@ -449,8 +449,7 @@ func TestVerifyLogDeadlinePreservesVerdict(t *testing.T) {
 			}
 		},
 	})
-	out := runControl(t, "wt", "status", verifyTestRunID, "--follow", "--timeout", "350ms", "--logs")
-	require.Len(t, pageEntered, 1, "the wait expired during log paging")
+	out := expireVerificationWait(t, pageEntered, "--logs")
 	require.Equal(t, cli.ExitFailure, out.Code, out.Stderr)
 	data := out.envelope(t).Data
 	require.Equal(t, "failed", data["outcome"])

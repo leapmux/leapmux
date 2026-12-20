@@ -51,6 +51,17 @@ describe('CLI E2E command coverage', () => {
       .toEqual(['setup result', 'setup status'])
   })
 
+  it('counts binary CLI calls and ignores unrelated helpers', () => {
+    const commands = new Set(['file put', 'worker exec', 'file get'])
+    const source = `
+      await runCLIBinary(cli, ['file', 'put', ...flags, '-', path], input)
+      await runCLIBinary(cli, ['worker', 'exec', worker], input)
+      await unrelatedHelper(cli, ['file', 'get'], input)
+    `
+    const found = extractCoveredCommandsFromSource(source, 'binary.spec.ts', commands)
+    expect([...found].sort()).toEqual(['file put', 'worker exec'])
+  })
+
   it('puts the command path of a prefixing runner before its arguments', () => {
     const known = new Set([
       'browser get value',

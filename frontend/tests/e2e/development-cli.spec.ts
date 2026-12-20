@@ -58,6 +58,7 @@ test('verifies reviewed bytes on a second Worker while the source moves', async 
   const dir = realpathSync(createTestDirectory('integration-'))
   const repo = join(dir, 'repo')
   initGitRepo(repo)
+  git(repo, ['config', 'core.autocrlf', 'false'])
   commitFile(repo, 'shared', 'one\ntwo\nthree\n', 'base')
   const a = addWorktree(repo, dir, 'api', 'api')
   const b = addWorktree(repo, dir, 'cli', 'cli')
@@ -75,7 +76,7 @@ test('verifies reviewed bytes on a second Worker while the source moves', async 
     'branch:cli',
   ]
   const overlap = await runCLI(cli, [
-    'wt',
+    'worktree',
     'overlap',
     ...inputs,
     '--check-merge',
@@ -83,14 +84,14 @@ test('verifies reviewed bytes on a second Worker while the source moves', async 
   expect(overlap.paths.shared).toHaveLength(2)
   expect(overlap.merges[0]?.state).toBe('clean')
   const snapshot = await runCLI(cli, [
-    'wt',
+    'worktree',
     'preview',
     ...inputs,
     '--working',
   ]) as { id: string, candidate: string }
   expect(snapshot.id).toBeTruthy()
   const inspect = async () => await runCLI(cli, [
-    'wt',
+    'worktree',
     'status',
     snapshot.id,
     ...source,
@@ -152,6 +153,41 @@ test('verifies reviewed bytes on a second Worker while the source moves', async 
   })
   expect(git(repo, ['status', '--porcelain'])).toBe('')
   expect(readFileSync(join(b, 'shared'), 'utf8')).toBe('edited after capture')
+})
+
+test('cancels a detached verification and forgets the run after cleanup', async ({ leapmuxServer }) => {
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const repo = realpathSync(createTestDirectory('cancel-verification-'))
+  initGitRepo(repo)
+  commitFile(repo, 'tracked', 'candidate', 'base')
+  const source = ['--worker', leapmuxServer.workerId]
+  const run = await runCLI(cli, [
+    'worktree',
+    'verify',
+    ...source,
+    '--dir',
+    repo,
+    '--base',
+    'main',
+    'branch:main',
+    '--detach',
+    '--',
+    process.execPath,
+    '-e',
+    'require("node:fs").watch(".")',
+  ]) as { run_id: string }
+  const args = [run.run_id, ...source]
+  const status = () => runCLI(cli, ['worktree', 'status', ...args])
+  await expect(status()).resolves.toMatchObject({ outcome: 'running' })
+  await expect(runCLI(cli, ['worktree', 'forget', ...args])).rejects.toMatchObject({ code: 'conflict' })
+  await expect(runCLI(cli, ['worktree', 'cancel', ...args])).resolves.toMatchObject({ outcome: 'cancellation_acknowledged' })
+  await expect.poll(status).toMatchObject({
+    results: {
+      [leapmuxServer.workerId]: { state: 'cancelled', cleanup: 'complete' },
+    },
+  })
+  await expect(runCLI(cli, ['worktree', 'forget', ...args])).resolves.toEqual({ forgotten: run.run_id })
+  await expect(status()).rejects.toMatchObject({ code: 'not_found' })
 })
 
 test('reuses the run when only one Worker launches the command', async ({ leapmuxServer }) => {

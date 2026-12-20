@@ -157,26 +157,6 @@ func checkpointDispatch(opts eventsOptions) string {
 	return layoutCheckpointScope
 }
 
-// withClockTimeout returns a context canceled after d on clock. Using
-// clock.AfterFunc instead of context.WithTimeout lets tests drive replay
-// timeouts deterministically with quartz.Mock.
-func withClockTimeout(parent context.Context, clock quartz.Clock, d time.Duration, tag string) (context.Context, context.CancelFunc) {
-	if d <= 0 {
-		return parent, func() {}
-	}
-	if clock == nil {
-		clock = quartz.NewReal()
-	}
-	ctx, cancel := context.WithCancelCause(parent)
-	timer := clock.AfterFunc(d, func() {
-		cancel(context.DeadlineExceeded)
-	}, tag)
-	return ctx, func() {
-		timer.Stop(tag)
-		cancel(nil)
-	}
-}
-
 // eventsOptionsOf reads the flags of `events`, before anything is sent.
 func eventsOptionsOf(inv *cli.Invocation) (eventsOptions, error) {
 	kinds, err := inv.Command.Flags().GetStringSlice("kind")

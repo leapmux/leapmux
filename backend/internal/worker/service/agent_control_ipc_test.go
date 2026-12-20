@@ -861,11 +861,19 @@ func TestEnsureAgentRunning_BackgroundStartDoesNotWaitForAnotherStartup(t *testi
 	require.NotNil(t, openHandle)
 	t.Cleanup(func() { svc.AgentStartup.finishEntry(openHandle) })
 
-	require.Error(t, svc.ensureAgentRunning("agent-1", resumeIfConversation, backgroundStart))
+	// Leave the startup pending and its clock frozen. The development
+	// manager also uses this clock, so a pending timer alone proves nothing.
+	ctx := testutil.DeadlineContext(t)
+	errCh := make(chan error, 1)
+	go func() { errCh <- svc.ensureAgentRunning("agent-1", resumeIfConversation, backgroundStart) }()
+	select {
+	case err := <-errCh:
+		require.ErrorContains(t, err, "already has a startup in progress")
+	case <-ctx.Done():
+		svc.AgentStartup.cancelAndClear("agent-1", keepWorktreeOnClose)
+		t.Fatal("the resume sweep waited for the pending startup")
+	}
 	assert.Empty(t, rec.ids())
-
-	_, running := clock.Peek()
-	assert.False(t, running, "the sweep must not wait on a startup that is already doing its work")
 }
 
 // TestEnsureAgentRunning_RefusesWhenACloseEndedTheStartupItWaitedFor pins the

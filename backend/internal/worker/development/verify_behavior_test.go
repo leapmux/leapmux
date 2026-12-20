@@ -273,8 +273,8 @@ func TestIntegrationPackPagesAndBadSecondTarget(t *testing.T) {
 
 func TestIntegrationTargetClockSkew(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.DeadlineContext(t)
 	m, caller, snapshot := verificationFixture(t)
+	ctx := testutil.WallClockContext(t)
 	export, err := m.InspectIntegration(ctx, caller, &pb.InspectIntegrationRequest{Id: snapshot.Id, ExportPack: true}, verificationBudget)
 	require.NoError(t, err)
 	require.True(t, export.Eof)
@@ -285,6 +285,7 @@ func TestIntegrationTargetClockSkew(t *testing.T) {
 	launchAt := time.Unix(run.Expires, 0).Add(-launchWindow)
 	for _, delta := range []time.Duration{-skew - time.Second, -skew, skew} {
 		t.Run(delta.String(), func(t *testing.T) {
+			ctx := testutil.WallClockContext(t)
 			clock := testutil.NewQuartzMock(t)
 			clock.Set(launchAt.Add(delta)).MustWait(ctx)
 			target := New(t.TempDir(), t.TempDir(), clock)

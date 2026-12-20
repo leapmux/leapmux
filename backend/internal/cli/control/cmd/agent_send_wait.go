@@ -670,7 +670,7 @@ func (e *replyEvaluator) fetchPartialReplies(parentCtx context.Context) []string
 // is the agent's published state when the wait began.
 func awaitReply(parentCtx context.Context, clock quartz.Clock, events <-chan activityEvent, evaluator *replyEvaluator, state leapmuxv1.AgentActivityState) (agentReplyResult, replyWaitOutcome, error) {
 	spec := evaluator.spec
-	waitCtx, stop := agentWaitContext(parentCtx, clock, spec.timeout, replyWaitTimerTag)
+	waitCtx, stop := withClockTimeoutCause(parentCtx, clock, spec.timeout, replyWaitTimerTag, errAgentWaitExpired)
 	defer stop()
 	result := func(v replyVerdict) agentReplyResult {
 		replies := v.replies

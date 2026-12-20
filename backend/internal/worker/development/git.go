@@ -318,6 +318,20 @@ func parseStagedIndexDelta(data string) (string, error) {
 	return delta.String(), nil
 }
 
+// Read the Worker's Git settings only for queries that cannot run filters.
+// The isolated index must never load commands from the Worker's configuration.
+func (g gitSpace) sourceQuery(ctx context.Context, path string, args ...string) ([]byte, error) {
+	cmd := g.command(ctx, append([]string{"-C", path}, args...)...)
+	keys := []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"}
+	cmd.Env = envutil.FilterEnv(cmd.Env, keys...)
+	for _, key := range keys {
+		if value, ok := os.LookupEnv(key); ok {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+	}
+	return cmd.Output()
+}
+
 func (g gitSpace) capture(ctx context.Context, entry gitutil.WorktreeEntry, common string, include map[string]int, committed bool) (capturedCheckout, error) {
 	path := entry.Path
 	var captured capturedCheckout
@@ -369,24 +383,14 @@ func (g gitSpace) capture(ctx context.Context, entry gitutil.WorktreeEntry, comm
 			return captured, errors.New("unresolved, sparse or assume-unchanged index")
 		}
 	}
-	// ls-files does not run clean filters. Let it read the Worker's
-	// exclusion rules without inheriting repository routing overrides.
-	cmd := g.command(ctx, "-C", path, "ls-files", "--others", "--exclude-standard", "-z")
-	cmd.Env = envutil.FilterEnv(cmd.Env, "GIT_CONFIG_GLOBAL", "HOME", "XDG_CONFIG_HOME", "USERPROFILE")
-	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME"} {
-		if value, ok := os.LookupEnv(key); ok {
-			cmd.Env = append(cmd.Env, key+"="+value)
-		}
-	}
-	raw, err := cmd.Output()
-	others := string(raw)
+	raw, err := g.sourceQuery(ctx, path, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return captured, err
 	}
-	if !utf8.ValidString(others) {
+	if !utf8.Valid(raw) {
 		return captured, errors.New("untracked path is not UTF-8")
 	}
-	untracked := gitutil.SplitNUL([]byte(others))
+	untracked := gitutil.SplitNUL(raw)
 	stagedDiff, err := read("diff", "--cached", "--ita-invisible-in-index", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--raw", "--no-abbrev", "-z", head, "--")
 	if err != nil {
 		return captured, err
@@ -420,8 +424,24 @@ func (g gitSpace) capture(ctx context.Context, entry gitutil.WorktreeEntry, comm
 	if err != nil {
 		return captured, err
 	}
+	// A clean CRLF checkout can differ from the index by every line.
+	// Apply Git's conversion for comparison, but capture --working bytes as is.
+	autoCRLF := "false"
+	if g.normalizeText {
+		value, err := g.sourceQuery(ctx, path, "config", "--type=bool-or-str", "--default=false", "--get", "core.autocrlf")
+		if err != nil {
+			return captured, fmt.Errorf("read core.autocrlf: %w", err)
+		}
+		autoCRLF = strings.TrimSuffix(string(value), "\n")
+	}
 	update := func(args ...string) error {
-		_, err := g.git(ctx, nil, append([]string{"-C", path, "-c", "core.fileMode=" + fileMode, "--git-dir=" + filepath.Join(g.dir, ".git"), "--work-tree=" + path, "add"}, args...)...)
+		command := []string{
+			"-C", path,
+			"-c", "core.fileMode=" + fileMode,
+			"-c", "core.autocrlf=" + autoCRLF,
+			"--git-dir=" + filepath.Join(g.dir, ".git"), "--work-tree=" + path, "add",
+		}
+		_, err := g.git(ctx, nil, append(command, args...)...)
 		return err
 	}
 	if err = update("-u"); err != nil {

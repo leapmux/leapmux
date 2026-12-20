@@ -31,6 +31,7 @@ interface RunnerCall {
  */
 const RUNNER_CALLS: ReadonlyMap<string, RunnerCall> = new Map(Object.entries({
   runCLI: { argIndex: 1, commandPrefix: [] },
+  runCLIBinary: { argIndex: 1, commandPrefix: [] },
   runDevtoolsCLI: { argIndex: 1, commandPrefix: [] },
   runCLIText: { argIndex: 1, commandPrefix: [] },
   runCLILocal: { argIndex: 0, commandPrefix: [] },
