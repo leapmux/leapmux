@@ -19,7 +19,7 @@ import { ChannelError } from '~/lib/channelError'
 import { WORKER_STREAM_RECONNECT_BACKOFF } from '~/lib/workerPrivateEvents'
 import { getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
-import { deferred, flush } from '~/test-support/async'
+import { deferred, flush, settle } from '~/test-support/async'
 import { installBrowserCanvasStubs } from '~/test-support/browserCanvas'
 import { fakeStreamChannel } from '~/test-support/channelStreamFake'
 
@@ -521,6 +521,56 @@ describe('BrowserPane', () => {
     await flush()
     await flush()
     expect(channel.streams).toHaveLength(1)
+  })
+
+  it.each(['before release', 'after release'])('discards a touch target when the page navigates %s', async (when) => {
+    const answer = deferred<unknown>()
+    inspectAnswers.set('textInputAt', answer.promise)
+    await openedPane({ controller: BrowserController.USER })
+    const stream = channel.last()
+    stream.message(frameEvent(1n))
+    const viewport = screen.getByTestId('browser-viewport')
+    await waitFor(() => expect(viewport).toHaveAttribute('data-frame-seq', '1'))
+    const finger = {
+      pointerType: 'touch',
+      pointerId: 7,
+      clientX: 320,
+      clientY: 400,
+    }
+    fireEvent.pointerDown(viewport, finger)
+    expect(rpc.inspectBrowser).toHaveBeenCalledWith('w-1', {
+      target: { tabId: 'b1', pageId: 'p1' },
+      query: {
+        case: 'textInputAt',
+        value: { x: 640, y: 400 },
+      },
+    })
+    const field = {
+      result: { case: 'textInputAt', value: true },
+    }
+    const beforeRelease = when === 'before release'
+    if (beforeRelease) {
+      answer.resolve(field)
+      await settle()
+    }
+    else {
+      fireEvent.pointerUp(viewport, finger)
+    }
+    stream.message(stateEvent({
+      controller: BrowserController.USER,
+      pages: [
+        { pageId: 'p1', url: 'http://localhost:5173/other', title: 'Other' },
+      ],
+    }))
+    if (beforeRelease)
+      fireEvent.pointerUp(viewport, finger)
+    else
+      answer.resolve(field)
+    await settle()
+    expect(screen.getByTestId('browser-keyboard')).not.toHaveFocus()
+    expect(screen.queryByTestId('browser-show-keyboard')).toBeNull()
+    if (beforeRelease)
+      expect(rpc.sendBrowserInput).not.toHaveBeenCalled()
   })
 
   it('sends the user\'s input to SendBrowserInput for its tab, numbered under one viewer', async () => {

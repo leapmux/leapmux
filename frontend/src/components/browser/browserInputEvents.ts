@@ -368,6 +368,8 @@ export function createTouchGestures(opts: TouchGestureOptions) {
 const KEY_CODE_IME_PROCESS = 229
 
 export interface TextInputOptions {
+  /** The viewport receives hardware keys after a touch on ordinary content. */
+  viewport: HTMLElement
   push: (event: BrowserInputEvent) => void
   /**
    * The copy chord (Cmd+C on macOS, Ctrl+C elsewhere). The pane reads the
@@ -386,7 +388,7 @@ export interface TextInputOptions {
 }
 
 /**
- * Translate the keyboard of a hidden `<textarea>` that holds the pane's focus.
+ * Forward keys from the viewport and text from its hidden textarea.
  *
  * The textarea exists so that an input method and a paste have a target; the
  * text that it collects goes to the page and never stays in it.
@@ -428,7 +430,13 @@ export function attachTextInput(textarea: HTMLTextAreaElement, opts: TextInputOp
     : e.ctrlKey) && !e.altKey && !e.shiftKey
   const imeTook = (e: KeyboardEvent) => e.isComposing || e.keyCode === KEY_CODE_IME_PROCESS || e.key === 'Process'
 
+  // The touch action button handles its own keys.
+  const keyTarget = opts.viewport
+  const targetsPage = (e: Event) => e.target === textarea || e.target === keyTarget
+
   const onKeyDown = (e: KeyboardEvent) => {
+    if (!targetsPage(e))
+      return
     if (imeTook(e) || e.key === 'Dead')
       return
     const lower = e.key.toLowerCase()
@@ -451,6 +459,8 @@ export function attachTextInput(textarea: HTMLTextAreaElement, opts: TextInputOp
   }
 
   const onKeyUp = (e: KeyboardEvent) => {
+    if (!targetsPage(e))
+      return
     if (imeTook(e) || e.key === 'Dead' || !forwardedKeys.delete(keyId(e)))
       return
     opts.push(keyInput(BrowserKeyAction.UP, e))
@@ -503,6 +513,8 @@ export function attachTextInput(textarea: HTMLTextAreaElement, opts: TextInputOp
   }
 
   const onPaste = (e: ClipboardEvent) => {
+    if (!targetsPage(e))
+      return
     e.preventDefault()
     clear()
     const text = e.clipboardData?.getData('text/plain') ?? ''
@@ -516,30 +528,24 @@ export function attachTextInput(textarea: HTMLTextAreaElement, opts: TextInputOp
     clear()
   }
 
-  const onBlur = () => {
-    composing = false
-    forwardedKeys.clear()
-    clear()
-  }
-
   opts.resetRef?.(reset)
-  textarea.addEventListener('keydown', onKeyDown)
-  textarea.addEventListener('keyup', onKeyUp)
+  keyTarget.addEventListener('keydown', onKeyDown)
+  keyTarget.addEventListener('keyup', onKeyUp)
   textarea.addEventListener('compositionstart', onCompositionStart)
   textarea.addEventListener('compositionupdate', onCompositionUpdate)
   textarea.addEventListener('compositionend', onCompositionEnd)
   textarea.addEventListener('input', onInput)
-  textarea.addEventListener('paste', onPaste)
-  textarea.addEventListener('blur', onBlur)
+  keyTarget.addEventListener('paste', onPaste)
+  keyTarget.addEventListener('blur', reset, true)
   return () => {
     opts.resetRef?.(undefined)
-    textarea.removeEventListener('keydown', onKeyDown)
-    textarea.removeEventListener('keyup', onKeyUp)
+    keyTarget.removeEventListener('keydown', onKeyDown)
+    keyTarget.removeEventListener('keyup', onKeyUp)
     textarea.removeEventListener('compositionstart', onCompositionStart)
     textarea.removeEventListener('compositionupdate', onCompositionUpdate)
     textarea.removeEventListener('compositionend', onCompositionEnd)
     textarea.removeEventListener('input', onInput)
-    textarea.removeEventListener('paste', onPaste)
-    textarea.removeEventListener('blur', onBlur)
+    keyTarget.removeEventListener('paste', onPaste)
+    keyTarget.removeEventListener('blur', reset, true)
   }
 }

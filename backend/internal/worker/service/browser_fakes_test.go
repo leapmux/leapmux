@@ -397,6 +397,10 @@ func (s *fakeBrowserSession) Wait(context.Context, *leapmuxv1.WaitForBrowserRequ
 	return &leapmuxv1.WaitForBrowserResponse{Met: true, Target: &leapmuxv1.BrowserTargetInfo{TabId: s.key.TabID}}, nil
 }
 
+func (s *fakeBrowserSession) TextInputAt(_ context.Context, pageID string, _ *leapmuxv1.BrowserPoint) (bool, *leapmuxv1.BrowserTargetInfo, error) {
+	return false, targetInfo(s, pageID), nil
+}
+
 func (s *fakeBrowserSession) Snapshot(_ context.Context, pageID string, _ *leapmuxv1.BrowserSnapshotQuery) (*leapmuxv1.BrowserSnapshotResult, *leapmuxv1.BrowserTargetInfo, error) {
 	return &leapmuxv1.BrowserSnapshotResult{Text: "- page \"Fake page\"\n"}, targetInfo(s, pageID), nil
 }

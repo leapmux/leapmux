@@ -1541,3 +1541,56 @@ func TestFileChooserReportsItsRealFramesOrigin(t *testing.T) {
 		})
 	}
 }
+
+func TestTextInputAt(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePagesOnPort(t, func(port string) map[string]string {
+		return map[string]string{
+			"/": `<style>body { margin:0 } body > * { display:block; box-sizing:border-box; width:200px; height:30px; margin:0 }</style>
+				<input id="text" value="text">
+				<input type="password">
+				<textarea></textarea>
+				<div contenteditable><span>editable</span></div>
+				<label for="text"><span>label</span></label>
+				<button>Save</button>
+				<input readonly>
+				<input disabled>
+				<input type="checkbox">
+				<input type="date">
+				<input inputmode="none">
+				<div contenteditable inputmode="none"><span>no keyboard</span></div>
+				<div><input style="width:100%;height:100%"><div style="position:relative;top:-30px;height:30px">overlay</div></div>
+				<div id="shadow"></div>
+				<iframe style="border:0" src="http://localhost:` + port + `/child"></iframe>
+				<script>
+					document.getElementById('shadow').attachShadow({mode:'open'}).innerHTML = '<input type="email">';
+					window.onload = () => document.title = 'ready';
+				</script>`,
+			"/child": `<body style="margin:0"><input style="height:25px" type="number">`,
+		}
+	})
+	s := h.open("tab-touch", srv.URL+"/")
+	waitState(t, s, "the test fields", func(st *leapmuxv1.BrowserState) bool {
+		return activePage(st).GetTitle() == "ready"
+	})
+	for i, tc := range []struct {
+		field string
+		want  bool
+	}{
+		{"text", true}, {"password", true}, {"textarea", true}, {"editable", true}, {"label", true},
+		{"button", false}, {"readonly", false}, {"disabled", false}, {"checkbox", false}, {"date", false},
+		{"inputmode none", false}, {"editable inputmode none", false}, {"overlay", false},
+		{"shadow", true}, {"iframe", true}, {"background", false},
+	} {
+		got, target, err := s.TextInputAt(t.Context(), "", &leapmuxv1.BrowserPoint{X: 10, Y: float64(i*30 + 15)})
+		require.NoError(t, err, tc.field)
+		assert.Equal(t, "p1", target.GetPageId())
+		assert.Equal(t, tc.want, got, tc.field)
+	}
+	for _, at := range []*leapmuxv1.BrowserPoint{{}, {X: 100000}} {
+		got, _, err := s.TextInputAt(t.Context(), "p1", at)
+		require.NoError(t, err)
+		assert.Equal(t, at.GetX() == 0, got)
+	}
+}

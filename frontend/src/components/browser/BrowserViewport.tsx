@@ -2,7 +2,7 @@ import type { Component } from 'solid-js'
 import type { FrameMetrics, PaneRect, Point } from './browserGeometry'
 import type { TouchTap } from './browserInputEvents'
 import type { BrowserFrameDelivery, BrowserViewSize } from './browserStream'
-import type { BrowserFrame, BrowserInputEvent } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { BrowserFrame, BrowserInputEvent, BrowserPage } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { BrowserFrameInfo } from '~/stores/browser.store'
 import { createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { BrowserMouseAction } from '~/generated/proto/leapmux/v1/browser_pb'
@@ -24,6 +24,12 @@ export interface BrowserViewportGeometry {
   paneOnScreen: { left: number, top: number }
   drawn: PaneRect | null
   metrics: FrameMetrics | undefined
+}
+
+interface TouchKeyboardCheck {
+  page: Point
+  acceptsText?: boolean
+  tap?: TouchTap
 }
 
 export interface BrowserViewportProps {
@@ -58,6 +64,8 @@ export interface BrowserViewportProps {
   onFrameDone?: ((frame: BrowserFrameInfo, painted: boolean) => void) | undefined
   /** The viewport's size changed; the screencast follows it. */
   onViewSize: (view: BrowserViewSize) => void
+  page: Pick<BrowserPage, 'pageId' | 'url'> | undefined
+  textInputAt: (pageId: string, point: Point) => Promise<boolean>
   onInput: (event: BrowserInputEvent) => void
   /** A press while an agent controls: the pane points the user at Take control. */
   onPressWhileLocked: () => void
@@ -68,11 +76,11 @@ export interface BrowserViewportProps {
 }
 
 /**
- * How far **Use this element** keeps from the pane's sides and the finger, in
+ * How far a touch action stays from the sides of the pane and the finger, in
  * CSS px: half the button's width, and a fingertip.
  */
-const USE_ELEMENT_HALF_WIDTH_PX = 72
-const USE_ELEMENT_FINGER_PX = 48
+const TAP_ACTION_HALF_WIDTH_PX = 72
+const TAP_ACTION_FINGER_PX = 48
 
 /**
  * The live page of a Browser tab: each screencast frame drawn on a canvas,
@@ -104,9 +112,14 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   let lastAttemptId: number | undefined
   let lastAspectAttr: string | undefined
   let resetTextInput: (() => void) | undefined
-  // The last tap while picking: where Use this element shows, and where its
-  // click goes.
-  const [pickTap, setPickTap] = createSignal<TouchTap>()
+  const [tapAction, setTapAction] = createSignal<{ tap: TouchTap, kind: 'pick' | 'keyboard' }>()
+  let keyboardCheck: TouchKeyboardCheck | undefined
+
+  const cancelTouchKeyboard = () => {
+    keyboardCheck = undefined
+    if (untrack(tapAction)?.kind === 'keyboard')
+      setTapAction(undefined)
+  }
   let pickerHover: { pointerId: number, activationId: string } | undefined
   const clickCount = createClickCounter()
   // Keep the pointer and its last page point for each forwarded press. A
@@ -131,6 +144,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
   }
 
   const resetPaint = () => {
+    cancelTouchKeyboard()
     drawn = null
     metrics = undefined
     syncFrameAttributes()
@@ -163,6 +177,8 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       resetPaint()
       return false
     }
+    if (lastFrame?.pageId !== frame.pageId)
+      cancelTouchKeyboard()
     drawn = rectangle
     metrics = frame
     syncFrameAttributes(frame.seq, rectangle.width / rectangle.height)
@@ -206,6 +222,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     if (!delivery.isCurrent())
       return
     if (delivery.attemptId !== lastAttemptId) {
+      cancelTouchKeyboard()
       lastAttemptId = delivery.attemptId
       generation++
       // The new attempt can paint while an old decode is still pending.
@@ -265,7 +282,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     : undefined)
   createEffect(on(activePicker, () => {
     pickerHover = undefined
-    setPickTap(undefined)
+    setTapAction(undefined)
   }, { defer: true }))
 
   const panePoint = (e: { clientX: number, clientY: number }, refreshOrigin = false): Point => {
@@ -285,6 +302,47 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     ? paneToPage(point, drawn, metrics, 'clamp')
     : null
 
+  const focusKeyboard = () => {
+    resetTextInput?.()
+    textarea.focus({ preventScroll: true })
+  }
+
+  // Start the hit test while the finger is down. Safari needs focus to
+  // move during a user gesture. If the answer arrives after the tap on
+  // Apple devices, offer a fresh gesture without clicking the page again.
+  const checkKeyboard = (page: Point) => {
+    if (!lastFrame || props.page?.pageId !== lastFrame.pageId)
+      return
+    const check: TouchKeyboardCheck = { page }
+    keyboardCheck = check
+    void props.textInputAt(lastFrame.pageId, page).then((acceptsText) => {
+      if (disposed || keyboardCheck !== check)
+        return
+      check.acceptsText = acceptsText
+      if (!acceptsText || !check.tap || document.activeElement !== container)
+        return
+      if (isMac())
+        setTapAction({ tap: check.tap, kind: 'keyboard' })
+      else
+        focusKeyboard()
+    }).catch(err => log.debug('Could not check the touch target', { err }))
+  }
+
+  const focusForTap = (tap: TouchTap) => {
+    // The click uses the release point. Only reuse a hit test of the
+    // same CSS pixel, even if the gesture stayed within the tap tolerance.
+    const start = keyboardCheck?.page
+    if (!start || Math.round(start.x) !== Math.round(tap.page.x) || Math.round(start.y) !== Math.round(tap.page.y))
+      checkKeyboard(tap.page)
+    if (keyboardCheck?.acceptsText) {
+      focusKeyboard()
+      return
+    }
+    container.focus({ preventScroll: true })
+    if (keyboardCheck)
+      keyboardCheck.tap = tap
+  }
+
   const touch = createTouchGestures({
     push: event => props.onInput(event),
     toPage,
@@ -293,38 +351,48 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       : 1,
     onTap: (tap) => {
       if (!props.picking) {
-        // Safari opens its keyboard only when focus moves during the tap.
-        resetTextInput?.()
-        textarea.focus({ preventScroll: true })
+        focusForTap(tap)
         return false
       }
       // The latest hover now belongs to the touch choice. A delayed leave
       // from an earlier mouse hover must keep that choice visible.
       pickerHover = undefined
       props.onInput(hoverInput(tap.page))
-      setPickTap(tap)
+      setTapAction({ tap, kind: 'pick' })
       return true
     },
   })
 
-  /** Use this element: the click that the picker turns into the pick. */
-  const usePickedElement = () => {
-    const tap = pickTap()
-    if (!tap || !props.inputEnabled)
+  // Navigation can happen after the hit test answers but before the
+  // finger lifts. Never apply the old gesture to the next document.
+  const pageId = createMemo(() => props.page?.pageId)
+  const pageUrl = createMemo(() => props.page?.url)
+  createRenderEffect(on([pageId, pageUrl], () => {
+    touch.reset()
+    cancelTouchKeyboard()
+  }, { defer: true }))
+
+  const runTapAction = () => {
+    const action = tapAction()
+    if (!action || !props.inputEnabled)
       return
-    setPickTap(undefined)
-    for (const event of clickInputs(tap.page))
+    setTapAction(undefined)
+    if (action.kind === 'keyboard') {
+      focusKeyboard()
+      return
+    }
+    for (const event of clickInputs(action.tap.page))
       props.onInput(event)
   }
 
-  /** Where Use this element shows: above the finger, or below it at the top edge, inside the pane. */
-  const useElementPlace = (tap: TouchTap) => {
-    const above = tap.pane.y >= USE_ELEMENT_FINGER_PX * 2
+  /** Keep the action inside the pane, above the finger if there is room. */
+  const tapActionPlace = (tap: TouchTap) => {
+    const above = tap.pane.y >= TAP_ACTION_FINGER_PX * 2
     return {
-      left: `${clamp(tap.pane.x, USE_ELEMENT_HALF_WIDTH_PX, Math.max(USE_ELEMENT_HALF_WIDTH_PX, paneSize.width - USE_ELEMENT_HALF_WIDTH_PX))}px`,
+      left: `${clamp(tap.pane.x, TAP_ACTION_HALF_WIDTH_PX, Math.max(TAP_ACTION_HALF_WIDTH_PX, paneSize.width - TAP_ACTION_HALF_WIDTH_PX))}px`,
       top: `${above
-        ? tap.pane.y - USE_ELEMENT_FINGER_PX
-        : tap.pane.y + USE_ELEMENT_FINGER_PX}px`,
+        ? tap.pane.y - TAP_ACTION_FINGER_PX
+        : tap.pane.y + TAP_ACTION_FINGER_PX}px`,
     }
   }
 
@@ -333,8 +401,12 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       props.onPressWhileLocked()
       return
     }
+    cancelTouchKeyboard()
     const at = panePoint(e, true)
     if (e.pointerType === 'touch') {
+      const page = toPage(at)
+      if (page && !props.picking)
+        checkKeyboard(page)
       touch.down({
         pointerId: e.pointerId,
         ...at,
@@ -342,8 +414,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       return
     }
     container.setPointerCapture?.(e.pointerId)
-    resetTextInput?.()
-    textarea.focus({ preventScroll: true })
+    focusKeyboard()
     const point = toPage(at)
     if (!point)
       return
@@ -445,6 +516,13 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     if (!props.active || !props.inputEnabled) {
       pressed.clear()
       touch.reset()
+      cancelTouchKeyboard()
+      textarea?.blur()
+    }
+    else if (props.picking) {
+      cancelTouchKeyboard()
+      if (document.activeElement === textarea)
+        container.focus({ preventScroll: true })
     }
   })
 
@@ -480,6 +558,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     // Not passive: a wheel over the page scrolls the page, never the host.
     container.addEventListener('wheel', onWheel, { passive: false })
     const detachText = attachTextInput(textarea, {
+      viewport: container,
       push: (event) => {
         if (props.inputEnabled)
           props.onInput(event)
@@ -511,8 +590,13 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
     <div
       ref={container}
       class={styles.viewport}
+      tabIndex={-1}
       data-browser-viewport=""
       data-testid="browser-viewport"
+      onFocusOut={(e) => {
+        if (!(e.relatedTarget instanceof Node && container.contains(e.relatedTarget)))
+          cancelTouchKeyboard()
+      }}
       onPointerEnter={invalidatePaneOrigin}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -520,8 +604,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
       onLostPointerCapture={onPointerCancel}
-      // The pane decides where focus goes -- the keyboard sink or Take
-      // control -- so a press must not move it, nor start a host selection.
+      // Keep the focus that the pane chose and prevent host selection.
       onMouseDown={e => e.preventDefault()}
       onContextMenu={(e) => {
         if (props.inputEnabled)
@@ -542,19 +625,23 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
           : -1}
         data-testid="browser-keyboard"
       />
-      <Show when={pickTap()}>
-        {tap => (
+      <Show when={tapAction()}>
+        {action => (
           <button
             type="button"
-            class={`small ${styles.useElement}`}
-            style={useElementPlace(tap())}
-            data-testid="browser-use-element"
+            class={`small ${styles.tapAction}`}
+            style={tapActionPlace(action().tap)}
+            data-testid={action().kind === 'pick'
+              ? 'browser-use-element'
+              : 'browser-show-keyboard'}
             // The press belongs to this button, not to the page under it.
             onPointerDown={e => e.stopPropagation()}
             onPointerUp={e => e.stopPropagation()}
-            onClick={usePickedElement}
+            onClick={runTapAction}
           >
-            Use this element
+            {action().kind === 'pick'
+              ? 'Use this element'
+              : 'Show Keyboard'}
           </button>
         )}
       </Show>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 
@@ -401,4 +402,63 @@ func readFieldName(field leapmuxv1.BrowserReadField) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// Chromium can hit a text node or a native input's internal editor. Check
+// the control that would take the tap, including a label's associated field.
+// Date and time controls use pickers. Only text entry needs a soft keyboard.
+const textInputAtFn = `function() {
+	` + elementDisabledJS + `
+	let e = this.nodeType === 1 ? this : this.parentElement;
+	if (!e) return false;
+	const host = e.getRootNode().host;
+	if (host instanceof HTMLInputElement || host instanceof HTMLTextAreaElement) e = host;
+	if (!e.closest('a[href], button, input, textarea, select')) {
+		e = e.closest('label')?.control || e;
+	}
+	if (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement) {
+		if (e.readOnly) return false;
+		if (e instanceof HTMLInputElement &&
+			!['text', 'search', 'tel', 'url', 'email', 'password', 'number'].includes(e.type)) return false;
+	} else {
+		if (!e.isContentEditable) return false;
+		while (e.parentElement?.isContentEditable) e = e.parentElement;
+	}
+	return e.inputMode !== 'none' && !isDisabled(e);
+}`
+
+// TextInputAt checks the target in LeapMux's isolated world without reading
+// a field value or changing focus. A viewer can ask before a tap completes.
+func (s *Session) TextInputAt(ctx context.Context, pageID string, at *leapmuxv1.BrowserPoint) (bool, *leapmuxv1.BrowserTargetInfo, error) {
+	valid := func(v float64) bool { return v >= 0 && v <= math.MaxInt32 }
+	if at == nil || !valid(at.GetX()) || !valid(at.GetY()) {
+		return false, nil, &ArgumentError{Message: "the touch needs valid page coordinates"}
+	}
+	if err := s.EnsureOpen(ctx); err != nil {
+		return false, nil, err
+	}
+	p, err := s.page(pageID)
+	if err != nil {
+		return false, nil, err
+	}
+	target := s.targetInfo(p)
+	sessionID, hit, err := p.pointerTarget(ctx, point{at.GetX(), at.GetY()}, true)
+	if hitOutsidePage(err) {
+		return false, target, nil
+	}
+	if err != nil {
+		return false, target, err
+	}
+	contextID, err := p.elementContext(ctx, sessionID, hit.FrameID, false)
+	if err != nil {
+		return false, target, err
+	}
+	el, err := p.resolveIn(ctx, sessionID, hit.BackendNodeID, contextID)
+	if err != nil {
+		return false, target, err
+	}
+	defer el.release(ctx)
+	var acceptsText bool
+	err = el.callOn(ctx, textInputAtFn, &acceptsText)
+	return acceptsText, target, err
 }

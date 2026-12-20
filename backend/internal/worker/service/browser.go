@@ -389,6 +389,11 @@ func (svc *Service) handleInspectBrowser(ctx context.Context, caller channel.Cal
 	var err error
 	var target *leapmuxv1.BrowserTargetInfo
 	switch q := req.GetQuery().(type) {
+	case *leapmuxv1.InspectBrowserRequest_TextInputAt:
+		var acceptsText bool
+		if acceptsText, target, err = call.session.TextInputAt(ctx, pageID, q.TextInputAt); err == nil {
+			resp.Result = &leapmuxv1.InspectBrowserResponse_TextInputAt{TextInputAt: acceptsText}
+		}
 	case *leapmuxv1.InspectBrowserRequest_Snapshot:
 		var r *leapmuxv1.BrowserSnapshotResult
 		if r, target, err = call.session.Snapshot(ctx, pageID, q.Snapshot); err == nil {

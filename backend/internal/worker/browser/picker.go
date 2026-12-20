@@ -375,69 +375,18 @@ func (p *Page) stopInspecting() {
 	}
 }
 
-// maxPickerIframeDepth caps recursive OOPIF descent in pickerPointer.
-const maxPickerIframeDepth = 8
-
 // pickerPointer clears the highlight of the frame that the pointer left: a
 // session highlights the node under the pointer in its own frames only.
 func (p *Page) pickerPointer(ctx context.Context, viewerID string, pt point) {
 	p.s.mu.Lock()
 	picker := p.pickerForPageLocked()
-	var childByFrame map[cdp.FrameID]string
-	var hasChildIframe map[string]bool
-	if picker != nil {
-		for sessionID, child := range p.children {
-			if child.kind != "iframe" {
-				continue
-			}
-			if childByFrame == nil {
-				childByFrame = make(map[cdp.FrameID]string)
-				hasChildIframe = make(map[string]bool)
-			}
-			childByFrame[cdp.FrameID(child.targetID)] = sessionID
-			hasChildIframe[child.parentSessionID] = true
-		}
-	}
 	p.s.mu.Unlock()
 	if picker == nil {
 		return
 	}
-	target := p.sessionID
-	curPoint := pt
-	var visited map[string]bool
-	for depth := 0; depth < maxPickerIframeDepth && hasChildIframe[target]; depth++ {
-		hit, err := p.nodeAtViewportPoint(ctx, target, int64(math.Round(curPoint.x)), int64(math.Round(curPoint.y)))
-		if err != nil {
-			break
-		}
-		var desc cdpdom.DescribeNodeResult
-		if err := p.callOn(ctx, target, cdpdom.CommandDescribeNode, &cdpdom.DescribeNodeParams{BackendNodeID: hit.BackendNodeID}, &desc); err != nil || desc.Node == nil || desc.Node.FrameID == "" {
-			break
-		}
-		childSession := childByFrame[desc.Node.FrameID]
-		if childSession == "" {
-			break
-		}
-		if visited == nil {
-			visited = map[string]bool{p.sessionID: true}
-		}
-		if visited[childSession] {
-			break
-		}
-		visited[childSession] = true
-		parentSession := target
-		target = childSession
-		if !hasChildIframe[target] {
-			// Leaf OOPIF (including 1-level OOPIFs): skip readIframePlacement
-			// so 1-level OOPIF hover incurs zero extra round trips.
-			break
-		}
-		placement, err := p.readIframePlacement(ctx, parentSession, desc.Node.FrameID)
-		if err != nil {
-			break
-		}
-		curPoint = placement.fromParent(curPoint)
-	}
+	// Even if the hit test fails, clear the old highlight when we know
+	// that the pointer reached a different session.
+	target, _, _ := p.pointerTarget(ctx, pt, false)
 	picker.overlayMu.Lock()
 	defer picker.overlayMu.Unlock()
 	p.s.mu.Lock()

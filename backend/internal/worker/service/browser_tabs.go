@@ -64,6 +64,7 @@ type browserLifecycle interface {
 // pages, logs, picks, and wait conditions.
 type browserInspector interface {
 	Wait(ctx context.Context, req *leapmuxv1.WaitForBrowserRequest) (*leapmuxv1.WaitForBrowserResponse, error)
+	TextInputAt(ctx context.Context, pageID string, at *leapmuxv1.BrowserPoint) (bool, *leapmuxv1.BrowserTargetInfo, error)
 	Snapshot(ctx context.Context, pageID string, q *leapmuxv1.BrowserSnapshotQuery) (*leapmuxv1.BrowserSnapshotResult, *leapmuxv1.BrowserTargetInfo, error)
 	Find(ctx context.Context, pageID string, q *leapmuxv1.BrowserFindQuery) (*leapmuxv1.BrowserFindResult, *leapmuxv1.BrowserTargetInfo, error)
 	Screenshot(ctx context.Context, pageID string, q *leapmuxv1.BrowserScreenshotQuery, actor browser.Actor) (*leapmuxv1.BrowserScreenshotResult, *leapmuxv1.BrowserTargetInfo, error)

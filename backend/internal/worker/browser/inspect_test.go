@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -578,4 +579,35 @@ func TestSessionNetworkGetPropagatesContextCancellationOnBodies(t *testing.T) {
 			require.ErrorIs(t, err, context.Canceled)
 		})
 	}
+}
+
+func TestTextInputAtRejectsInvalidCoordinatesBeforeOpening(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-invalid-touch", "")
+	for _, at := range []*leapmuxv1.BrowserPoint{nil, {X: -1}, {Y: math.NaN()}, {X: math.Inf(1)}, {Y: math.MaxFloat64}} {
+		_, _, err := s.TextInputAt(t.Context(), "", at)
+		var argErr *ArgumentError
+		require.ErrorAs(t, err, &argErr)
+	}
+	assert.Empty(t, f.server.callLog("Target.createTarget"))
+}
+
+func TestTextInputAtReleasesTheNodeWhenInspectionFails(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-touch-failure", "")
+	f.open(s)
+	scriptActionTarget(f, &actionTarget{functions: map[string][]any{
+		textInputAtFn: {errors.New("the field disappeared")},
+	}})
+
+	got, target, err := s.TextInputAt(t.Context(), "p1", &leapmuxv1.BrowserPoint{X: 12, Y: 30})
+	require.ErrorContains(t, err, "the field disappeared")
+	assert.False(t, got)
+	assert.Equal(t, "p1", target.GetPageId())
+	releases := f.server.callLog("Runtime.releaseObject")
+	require.Len(t, releases, 1)
+	assert.JSONEq(t, `{"objectId":"node-77"}`, string(releases[0].params))
+	assert.Zero(t, f.server.called("DOM.focus"))
 }

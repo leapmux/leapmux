@@ -71,7 +71,7 @@ While an agent controls the tab, **Back**, **Forward**, **Reload**, the address 
 While you control the tab, the page takes your input:
 
 - **Pointer:** Click, scroll, and drag as in any browser. On a touch screen, a tap clicks and a one-finger swipe scrolls. The page has no pinch zoom.
-- **Keyboard:** Typed keys go to the page. An input method (IME) works for composed text, such as Chinese, Japanese, or Korean.
+- **Keyboard:** Typed keys go to the page. On a touch screen, tap a text field to open the keyboard. If **Show Keyboard** appears, tap it to open the keyboard. An input method (IME) works for composed text, such as Chinese, Japanese, or Korean.
 - **Clipboard:** `⌘C` / `Ctrl+C` copies the page's selection to your clipboard. A paste inserts your clipboard's text into the page.
 - **Drop-down lists:** A `<select>` list opens as a menu over the page.
 - **JavaScript dialogs:** An `alert`, a `confirm`, a `prompt`, or a leave-page prompt opens as a dialog in the tab.

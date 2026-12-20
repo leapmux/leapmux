@@ -211,10 +211,9 @@ export const keyboardSink = style({
 })
 
 /**
- * **Use this element**: the touch picker's button at the tapped element. Its
- * center sits at the place that the viewport computes.
+ * The viewport positions the pick or keyboard action near the tapped element.
  */
-export const useElement = style({
+export const tapAction = style({
   position: 'absolute',
   zIndex: 1,
   transform: 'translate(-50%, -50%)',

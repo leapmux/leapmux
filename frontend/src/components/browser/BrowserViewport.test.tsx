@@ -10,6 +10,7 @@ import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, mergeProps } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BrowserFrameSchema, BrowserKeyAction, BrowserMouseAction } from '~/generated/proto/leapmux/v1/browser_pb'
+import * as platform from '~/lib/shortcuts/platform'
 import { deferred, flush, settle } from '~/test-support/async'
 import { installBrowserCanvasStubs } from '~/test-support/browserCanvas'
 import { CDP_MODIFIER } from './browserInputEvents'
@@ -63,6 +64,8 @@ function deliver(frame: BrowserFrame, attemptId = 1): BrowserFrameDelivery {
   }
 }
 
+const testPage = { pageId: 'p1', url: 'https://example.com/' }
+
 function renderViewport(overrides: Partial<BrowserViewportProps> = {}) {
   let draw: ((delivery: BrowserFrameDelivery) => void) | undefined
   const inputs: BrowserInputEvent[] = []
@@ -77,6 +80,8 @@ function renderViewport(overrides: Partial<BrowserViewportProps> = {}) {
     onFrameDone: vi.fn<(frame: BrowserFrameInfo, painted: boolean) => void>(),
     onViewSize: vi.fn(),
     onInput: event => inputs.push(event),
+    page: testPage,
+    textInputAt: vi.fn().mockResolvedValue(false),
     onPressWhileLocked: vi.fn(),
     onCopy: vi.fn(),
   }
@@ -362,6 +367,8 @@ describe('BrowserViewport', () => {
         onFrameDone={() => {}}
         onViewSize={() => {}}
         onInput={() => {}}
+        page={testPage}
+        textInputAt={vi.fn().mockResolvedValue(false)}
         onPressWhileLocked={() => {}}
         onCopy={() => {}}
       />
@@ -556,6 +563,8 @@ describe('BrowserViewport', () => {
         onFrameDone={onFrameDone}
         onViewSize={() => {}}
         onInput={() => {}}
+        page={testPage}
+        textInputAt={vi.fn().mockResolvedValue(false)}
         onPressWhileLocked={() => {}}
         onCopy={() => {}}
       />
@@ -773,14 +782,17 @@ describe('BrowserViewport', () => {
       expect(props.onPressWhileLocked).toHaveBeenCalledOnce()
     })
 
-    it('turns a one-finger swipe into wheel input that scrolls with the finger', async () => {
-      const { viewport, inputs } = await paintedViewport()
+    it('scrolls without opening the keyboard when a swipe starts over a field', async () => {
+      const { viewport, inputs } = await paintedViewport({
+        textInputAt: async () => true,
+      })
       fireEvent.pointerDown(viewport, {
         pointerType: 'touch',
         pointerId: 7,
         clientX: 320,
         clientY: 500,
       })
+      await flush()
       for (const clientY of [460, 420, 380]) {
         fireEvent.pointerMove(viewport, {
           pointerType: 'touch',
@@ -804,36 +816,35 @@ describe('BrowserViewport', () => {
       expect(screen.getByTestId('browser-keyboard')).not.toHaveFocus()
     })
 
-    it('turns a tap into a click', async () => {
+    const finger = {
+      pointerType: 'touch',
+      pointerId: 7,
+      clientX: 320,
+      clientY: 400,
+    }
+
+    it('clicks ordinary content without opening the keyboard and still forwards hardware keys', async () => {
       const { viewport, inputs } = await paintedViewport()
-      fireEvent.pointerDown(viewport, {
-        pointerType: 'touch',
-        pointerId: 7,
-        clientX: 320,
-        clientY: 400,
-      })
-      fireEvent.pointerUp(viewport, {
-        pointerType: 'touch',
-        pointerId: 7,
-        clientX: 320,
-        clientY: 400,
-      })
+      fireEvent.pointerDown(viewport, finger)
+      fireEvent.pointerUp(viewport, finger)
+      await flush()
       expect(inputs.map(event => event.event.case === 'mouse' && event.event.value.action))
         .toEqual([BrowserMouseAction.MOVE, BrowserMouseAction.DOWN, BrowserMouseAction.UP])
+      expect(viewport).toHaveFocus()
+      fireEvent.keyDown(viewport, { key: 'ArrowDown' })
+      fireEvent.keyUp(viewport, { key: 'ArrowDown' })
+      expect(inputs.slice(3).map(event => event.event.case)).toEqual(['key', 'key'])
     })
 
-    it('focuses the keyboard during a valid touch tap and sends its text after the click', async () => {
-      const { viewport, inputs } = await paintedViewport()
-      const sink = screen.getByTestId('browser-keyboard') as HTMLTextAreaElement
-      const tap = {
-        pointerType: 'touch',
-        pointerId: 7,
-        clientX: 320,
-        clientY: 400,
-      }
-      fireEvent.pointerDown(viewport, tap)
+    it('focuses the keyboard during a tap on a text field and sends its text after the click', async () => {
+      const textInputAt = vi.fn().mockResolvedValue(true)
+      const { viewport, inputs } = await paintedViewport({ textInputAt })
+      const sink = screen.getByTestId('browser-keyboard')
+      fireEvent.pointerDown(viewport, finger)
+      await flush()
+      expect(textInputAt).toHaveBeenCalledWith('p1', { x: 640, y: 400 })
       expect(sink).not.toHaveFocus()
-      fireEvent.pointerUp(viewport, tap)
+      fireEvent.pointerUp(viewport, finger)
       expect(sink).toHaveFocus()
       fireEvent.input(document.activeElement!, {
         target: { value: 'hello' },
@@ -849,10 +860,151 @@ describe('BrowserViewport', () => {
       expect(inputs.at(-1)?.event.value).toBe('hello')
     })
 
+    it('keeps a field tap through a state update for the same page', async () => {
+      const [page, publish] = createSignal(testPage)
+      const textInputAt = vi.fn().mockResolvedValue(true)
+      const { viewport, inputs } = await paintedViewport({
+        get page() {
+          return page()
+        },
+        textInputAt,
+      })
+      fireEvent.pointerDown(viewport, finger)
+      await flush()
+      publish({ ...testPage })
+      fireEvent.pointerUp(viewport, finger)
+      expect(screen.getByTestId('browser-keyboard')).toHaveFocus()
+      expect(textInputAt).toHaveBeenCalledOnce()
+      expect(mouseEvents(inputs)).toHaveLength(3)
+    })
+
+    it('clears Show Keyboard when the active page changes at the same URL', async () => {
+      vi.spyOn(platform, 'isMac').mockReturnValue(true)
+      const [page, publish] = createSignal(testPage)
+      const { viewport } = await paintedViewport({
+        get page() {
+          return page()
+        },
+        textInputAt: async () => true,
+      })
+      fireEvent.pointerDown(viewport, finger)
+      fireEvent.pointerUp(viewport, finger)
+      await flush()
+      expect(screen.getByTestId('browser-show-keyboard')).toBeVisible()
+      publish({ ...testPage, pageId: 'p2' })
+      expect(screen.queryByTestId('browser-show-keyboard')).toBeNull()
+      expect(viewport).toHaveFocus()
+    })
+
+    it('does not click or open the keyboard for a cancelled field tap', async () => {
+      const { viewport, inputs } = await paintedViewport({
+        textInputAt: async () => true,
+      })
+      fireEvent.pointerDown(viewport, finger)
+      fireEvent.pointerCancel(viewport, finger)
+      await flush()
+      fireEvent.pointerUp(viewport, finger)
+      expect(inputs).toHaveLength(0)
+      expect(screen.getByTestId('browser-keyboard')).not.toHaveFocus()
+      expect(screen.queryByTestId('browser-show-keyboard')).toBeNull()
+    })
+
+    it('uses a late answer for a fast tap without delaying the click', async () => {
+      vi.spyOn(platform, 'isMac').mockReturnValue(false)
+      const result = deferred<boolean>()
+      const { viewport, inputs } = await paintedViewport({
+        textInputAt: () => result.promise,
+      })
+      fireEvent.pointerDown(viewport, finger)
+      fireEvent.pointerUp(viewport, finger)
+      expect(inputs).toHaveLength(3)
+      expect(viewport).toHaveFocus()
+      result.resolve(true)
+      await flush()
+      expect(screen.getByTestId('browser-keyboard')).toHaveFocus()
+    })
+
+    it('offers a fresh keyboard gesture on Apple devices when the answer arrives late', async () => {
+      vi.spyOn(platform, 'isMac').mockReturnValue(true)
+      const { viewport, inputs } = await paintedViewport({
+        textInputAt: async () => true,
+      })
+      fireEvent.pointerDown(viewport, finger)
+      fireEvent.pointerUp(viewport, finger)
+      await flush()
+      expect(viewport).toHaveFocus()
+      const button = screen.getByRole('button', { name: 'Show Keyboard' })
+      expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(true)
+      fireEvent.click(button)
+      expect(screen.getByTestId('browser-keyboard')).toHaveFocus()
+      expect(inputs).toHaveLength(3)
+      expect(button).not.toBeInTheDocument()
+    })
+
+    it('checks the release point when a finger leaves a field within the tap tolerance', async () => {
+      const textInputAt = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+      const { viewport } = await paintedViewport({ textInputAt })
+      fireEvent.pointerDown(viewport, finger)
+      await flush()
+      fireEvent.pointerUp(viewport, { ...finger, clientX: 323 })
+      expect(viewport).toHaveFocus()
+      await flush()
+      expect(textInputAt).toHaveBeenLastCalledWith('p1', { x: 646, y: 400 })
+      expect(viewport).toHaveFocus()
+    })
+
+    it('ignores an older answer after a second tap even if the second check fails', async () => {
+      const first = deferred<boolean>()
+      const textInputAt = vi.fn().mockReturnValueOnce(first.promise).mockRejectedValueOnce(new Error('offline'))
+      const { viewport, inputs } = await paintedViewport({ textInputAt })
+      for (const clientX of [320, 160]) {
+        fireEvent.pointerDown(viewport, { ...finger, clientX })
+        fireEvent.pointerUp(viewport, { ...finger, clientX })
+      }
+      first.resolve(true)
+      await flush()
+      expect(inputs).toHaveLength(6)
+      expect(viewport).toHaveFocus()
+      expect(screen.queryByTestId('browser-show-keyboard')).toBeNull()
+    })
+
+    it('leaves focus alone after moving away and back before the answer', async () => {
+      const { viewport } = await paintedViewport({
+        textInputAt: async () => true,
+      })
+      fireEvent.pointerDown(viewport, finger)
+      fireEvent.pointerUp(viewport, finger)
+      viewport.blur()
+      viewport.focus()
+      await flush()
+      expect(viewport).toHaveFocus()
+      expect(screen.queryByTestId('browser-show-keyboard')).toBeNull()
+    })
+
+    it('discards an answer when control changes before it arrives', async () => {
+      const [enabled, setEnabled] = createSignal(true)
+      const { viewport } = await paintedViewport({
+        textInputAt: async () => true,
+        get inputEnabled() {
+          return enabled()
+        },
+      })
+      fireEvent.pointerDown(viewport, finger)
+      fireEvent.pointerUp(viewport, finger)
+      setEnabled(false)
+      setEnabled(true)
+      await flush()
+      expect(screen.getByTestId('browser-keyboard')).not.toHaveFocus()
+      expect(screen.queryByTestId('browser-show-keyboard')).toBeNull()
+    })
+
     it('uses the touch start when the release reports no coordinates', async () => {
-      const { viewport, inputs } = await paintedViewport()
+      const { viewport, inputs } = await paintedViewport({
+        textInputAt: async () => true,
+      })
       const touch = { pointerType: 'touch', pointerId: 7 }
       fireEvent.pointerDown(viewport, { ...touch, clientX: 320, clientY: 400 })
+      await flush()
       fireEvent.pointerUp(viewport, { ...touch, clientX: 0, clientY: 0 })
 
       expect(screen.getByTestId('browser-keyboard')).toHaveFocus()
@@ -1110,6 +1262,7 @@ describe('BrowserViewport', () => {
         clientY: 400,
       })
       expect(props.onPressWhileLocked).toHaveBeenCalledOnce()
+      expect(props.textInputAt).not.toHaveBeenCalled()
       expect(inputs).toEqual([])
     })
 
@@ -1197,6 +1350,8 @@ describe('BrowserViewport', () => {
           onFrameDone={vi.fn()}
           onViewSize={vi.fn()}
           onInput={event => inputs.push(event)}
+          page={testPage}
+          textInputAt={vi.fn().mockResolvedValue(false)}
           onPressWhileLocked={vi.fn()}
           onCopy={vi.fn()}
         />

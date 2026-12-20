@@ -703,6 +703,59 @@ func hitOutsidePage(err error) bool {
 	return errors.Is(err, errHitOutsideViewport) || cdpErrorIs(err, "No node found at given location")
 }
 
+const maxPointerIframeDepth = 8
+
+// pointerTarget follows out-of-process iframes to the session under the
+// pointer. The picker needs only the session, so it skips the final iframe
+// transform and hit test. A touch needs the node in that session too.
+func (p *Page) pointerTarget(ctx context.Context, pt point, needNode bool) (string, cdpdom.GetNodeForLocationResult, error) {
+	p.s.mu.Lock()
+	var childByFrame map[cdp.FrameID]string
+	var hasChildIframe map[string]bool
+	for sessionID, child := range p.children {
+		if child.kind != "iframe" {
+			continue
+		}
+		if childByFrame == nil {
+			childByFrame = make(map[cdp.FrameID]string)
+			hasChildIframe = make(map[string]bool)
+		}
+		childByFrame[cdp.FrameID(child.targetID)] = sessionID
+		hasChildIframe[child.parentSessionID] = true
+	}
+	p.s.mu.Unlock()
+	target := p.sessionID
+	visited := map[string]bool{target: true}
+	for {
+		if !needNode && (!hasChildIframe[target] || len(visited) > maxPointerIframeDepth) {
+			return target, cdpdom.GetNodeForLocationResult{}, nil
+		}
+		hit, err := p.nodeAtViewportPoint(ctx, target, int64(math.Round(pt.x)), int64(math.Round(pt.y)))
+		if err != nil || !hasChildIframe[target] || len(visited) > maxPointerIframeDepth {
+			return target, hit, err
+		}
+		var desc cdpdom.DescribeNodeResult
+		err = p.callOn(ctx, target, cdpdom.CommandDescribeNode, &cdpdom.DescribeNodeParams{BackendNodeID: hit.BackendNodeID}, &desc)
+		if err != nil || desc.Node == nil {
+			return target, hit, err
+		}
+		child := childByFrame[desc.Node.FrameID]
+		if child == "" || visited[child] {
+			return target, hit, nil
+		}
+		if !needNode && !hasChildIframe[child] {
+			return child, cdpdom.GetNodeForLocationResult{}, nil
+		}
+		placement, err := p.readIframePlacement(ctx, target, desc.Node.FrameID)
+		if err != nil {
+			return child, cdpdom.GetNodeForLocationResult{}, err
+		}
+		pt = placement.fromParent(pt)
+		target = child
+		visited[child] = true
+	}
+}
+
 // nodeAtViewportPoint converts the point used by Input.dispatchMouseEvent
 // into document coordinates for DOM.getNodeForLocation.
 func (p *Page) nodeAtViewportPoint(ctx context.Context, sessionID string, x, y int64) (cdpdom.GetNodeForLocationResult, error) {

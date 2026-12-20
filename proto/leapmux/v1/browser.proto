@@ -398,6 +398,8 @@ message InspectBrowserRequest {
     BrowserActivityQuery activity = 10;
     BrowserDownloadsQuery downloads = 11;
     BrowserRecordingsQuery recordings = 12;
+    // Hit-test a touch in page viewport CSS pixels without moving focus.
+    BrowserPoint text_input_at = 13;
   }
 }
 
@@ -415,6 +417,8 @@ message InspectBrowserResponse {
     BrowserActivityResult activity = 10;
     BrowserDownloadsResult downloads = 11;
     BrowserRecordingsResult recordings = 12;
+    // Whether the target accepts text from the soft keyboard.
+    bool text_input_at = 13;
   }
 }
 

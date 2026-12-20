@@ -23,6 +23,45 @@ test.describe('a Browser tab on a touch screen', () => {
     viewport: { width: PHONE_WIDTH, height: 844 },
   })
 
+  test('opens the keyboard only for a text field and dismisses it on a button tap', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
+    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabId = await openBrowserPageViaUI(page, testPages.url('form.html'))
+    const pane = browserPane(page, tabId)
+    const viewport = pane.getByTestId('browser-viewport')
+    const keyboard = pane.getByTestId('browser-keyboard')
+    const showKeyboard = pane.getByRole('button', { name: 'Show Keyboard' })
+    const tap = async (selector: string) => touchTap(page, screenBoxCenter(await pageElementBoxOnScreen(page, cli, tabId, selector)))
+
+    // Even a brief focus before the Worker replies can open the keyboard.
+    const focusCount = await keyboard.evaluateHandle((el) => {
+      let count = 0
+      el.addEventListener('focus', () => count++)
+      return () => count
+    })
+    await tap('css=h1')
+    await expect(viewport).toBeFocused()
+    await expect(showKeyboard).toHaveCount(0)
+    expect(await focusCount.evaluate(read => read())).toBe(0)
+
+    await tap('css=#email')
+    // A fast tap can finish before the Worker answers. On Apple devices
+    // the keyboard then needs another user gesture.
+    await expect(keyboard.and(page.locator(':focus')).or(showKeyboard)).toHaveCount(1)
+    if (await showKeyboard.isVisible())
+      await showKeyboard.tap()
+    await expect(keyboard).toBeFocused()
+    await page.keyboard.insertText('test@example.com')
+    await expect.poll(() => browserEval<string>(cli, tabId, 'document.getElementById("email").value')).toBe('test@example.com')
+
+    await tap('css=button[type="submit"]')
+    await expect.poll(() => browserElementText(cli, tabId, 'region', 'Status')).toBe('Saved')
+    await expect(viewport).toBeFocused()
+    await expect(showKeyboard).toHaveCount(0)
+    expect(await focusCount.evaluate(read => read())).toBe(1)
+    await focusCount.dispose()
+  })
+
   test('clicks on a tap, scrolls on a swipe, fits its toolbar, and picks with a finger', async ({ page, authenticatedWorkspace, leapmuxServer, testPages }) => {
     void authenticatedWorkspace
     const cli = await mintCLITokenForAdmin(leapmuxServer)

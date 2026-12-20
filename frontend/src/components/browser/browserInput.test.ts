@@ -1044,10 +1044,13 @@ describe('createTouchGestures', () => {
 describe('attachTextInput', () => {
   function setupText(mac = false) {
     const textarea = document.createElement('textarea')
-    document.body.appendChild(textarea)
+    const viewport = document.createElement('div')
+    viewport.appendChild(textarea)
+    document.body.appendChild(viewport)
     const pushed: BrowserInputEvent[] = []
     const onCopy = vi.fn()
     const detach = attachTextInput(textarea, {
+      viewport,
       push: event => pushed.push(event),
       onCopy,
       isMac: () => mac,
@@ -1069,7 +1072,7 @@ describe('attachTextInput', () => {
       typeInto,
       cleanup: () => {
         detach()
-        textarea.remove()
+        viewport.remove()
       },
     }
   }

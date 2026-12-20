@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js'
 import type { BrowserAgentDirectory } from './BrowserBindMenu'
 import type { BrowserHandoffRequest } from './BrowserControlBanner'
-import type { PaneRect } from './browserGeometry'
+import type { PaneRect, Point } from './browserGeometry'
 import type { BrowserInputQueue } from './browserInputQueue'
 import type { BrowserFrameDelivery, BrowserStreamHandle, BrowserViewSize } from './browserStream'
 import type { BrowserAction } from './BrowserToolbar'
@@ -508,6 +508,17 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
       open({ url: page.url, loopbackAddress: page.loopbackAddress })
   }
 
+  const textInputAt = async (pageId: string, point: Point) => {
+    const current = stream
+    if (!current)
+      return false
+    const response = await workerBrowser.inspectBrowser(props.workerId, {
+      target: { tabId: props.tabId, pageId },
+      query: { case: 'textInputAt', value: point },
+    })
+    return stream === current && response.result.case === 'textInputAt' && response.result.value
+  }
+
   /**
    * Copy the page's selection to the user's clipboard. The read is a round
    * trip, after which a browser may refuse the write for want of a fresh user
@@ -794,6 +805,8 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
           }}
           onViewSize={onViewSize}
           onInput={event => input?.push(event)}
+          page={activePage()}
+          textInputAt={textInputAt}
           onPressWhileLocked={() => takeControlButton?.focus()}
           onCopy={() => void copySelection()}
           geometryRef={(read) => {
