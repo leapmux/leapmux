@@ -102,7 +102,10 @@ describe('createAgentRestart', () => {
       })
     }
     else {
-      rpc.restartAgent.mockRejectedValueOnce(new ChannelError('rpc', 'lost', { code: Code.Unavailable, reason: RpcErrorReason.AGENT_RESTART_STALE }))
+      rpc.restartAgent.mockImplementationOnce(async (_worker, _request, options) => {
+        options.assertBeforeSend(channel.signal)
+        throw new ChannelError('rpc', 'lost', { code: Code.Unavailable, reason: RpcErrorReason.AGENT_RESTART_STALE })
+      })
     }
     await review.submit()
     expect(rpc.restartAgent).toHaveBeenCalledOnce()
@@ -252,9 +255,36 @@ describe('createAgentRestart', () => {
     expect(f.tabs()[1]!.agentProvider).toBeUndefined()
   })
 
+  it.each(['login', 'process'] as const)('keeps the Worker diagnostic after a confirmed %s storage failure', async (kind) => {
+    const f = restartFixture()
+    const r = f.open(kind)
+    r.chooseScope('worker')
+    await waitFor(() => expect(r.canSubmit()).toBe(true))
+    const mutation = kind === 'process'
+      ? rpc.restartAgent
+      : rpc.recoverAgentInputProcess
+    const diagnostic = 'The agent started but its queue could not resume.'
+    mutation.mockImplementationOnce(async (_worker, _request, options) => {
+      options.assertBeforeSend(channel.signal)
+      throw new ChannelError('rpc', diagnostic, { code: Code.Internal, reason: RpcErrorReason.AGENT_RESTART_FAILED })
+    })
+    await r.submit()
+    expect(r.results()[0]).toMatchObject({
+      status: 'failed',
+      message: expect.stringContaining(diagnostic),
+    })
+    expect(r.results()[1]?.status).toBe(kind === 'process'
+      ? 'restarted'
+      : 'recovered')
+    expect(mutation).toHaveBeenCalledTimes(kind === 'process'
+      ? 3
+      : 2)
+  })
+
   it.each([
     'missing',
     'disconnect',
+    'internal',
     'failed',
     'stale',
     'refused',
@@ -265,7 +295,10 @@ describe('createAgentRestart', () => {
     r.chooseScope('all')
     await waitFor(() => expect(r.canSubmit()).toBe(true))
     const reply = deferred<unknown>()
-    rpc.restartAgent.mockReturnValueOnce(reply.promise)
+    rpc.restartAgent.mockImplementationOnce(async (_worker, _request, options) => {
+      options.assertBeforeSend(channel.signal)
+      return reply.promise
+    })
     const pending = r.submit()
     expect(f.restart.review()).toBeUndefined()
     expect(f.action()!.disabled).toBe(true)
@@ -286,6 +319,8 @@ describe('createAgentRestart', () => {
         break
       case 'disconnect': reply.reject(new ChannelError('transport', 'lost'))
         break
+      case 'internal': reply.reject(new ChannelError('rpc', 'unknown', { code: Code.Internal }))
+        break
       case 'failed': reply.reject(refusal(RpcErrorReason.AGENT_RESTART_FAILED))
         break
       case 'stale': reply.reject(refusal(RpcErrorReason.AGENT_RESTART_STALE))
@@ -294,7 +329,7 @@ describe('createAgentRestart', () => {
         break
     }
     await pending
-    const uncertain = kind === 'missing' || kind === 'disconnect'
+    const uncertain = kind === 'missing' || kind === 'disconnect' || kind === 'internal'
     expect(r.results()[0]!.status).toBe(uncertain
       ? 'unconfirmed'
       : kind === 'stale' || kind === 'challenge'
@@ -325,7 +360,10 @@ describe('createAgentRestart', () => {
     const mutation = kind === 'process'
       ? rpc.restartAgent
       : rpc.recoverAgentInputProcess
-    mutation.mockRejectedValueOnce(refusal(RpcErrorReason.AGENT_LOGIN_REQUIRED))
+    mutation.mockImplementationOnce(async (_worker, _request, options) => {
+      options.assertBeforeSend(channel.signal)
+      throw refusal(RpcErrorReason.AGENT_LOGIN_REQUIRED)
+    })
     await r.submit()
     expect(r.results()[0]!.status).toBe('failed')
     expect(r.results()[0]!.message).toContain('Sign in on Worker a')
@@ -350,6 +388,163 @@ describe('createAgentRestart', () => {
     })
     expect(rpc.showInfoToast.mock.calls.at(-1)![0]).toMatch(/Tab 4 \(4\).*child missing.*next message/)
     expect(rpc.restartAgent).toHaveBeenCalledOnce()
+  })
+
+  it('continues a manual batch after channel setup fails before the send hook', async () => {
+    const f = restartFixture()
+    const review = f.open()
+    review.chooseScope('worker')
+    await waitFor(() => expect(review.canSubmit()).toBe(true))
+    rpc.restartAgent.mockRejectedValueOnce(new ChannelError('transport', 'channel setup failed'))
+
+    await review.submit()
+
+    expect(review.results().map(row => row.status)).toEqual(['refused', 'restarted', 'restarted'])
+    expect(rpc.restartAgent.mock.calls.map(([, request]) => request.agentId)).toEqual(['0', '1', '2'])
+  })
+
+  it.each([
+    ['refused', 'Could not reach the Worker. No restart request was sent.'],
+    ['unconfirmed', 'Check Tab 0 on Worker a before trying again.'],
+    ['failed', 'The Worker refused this request.'],
+  ] as const)('reports a new %s result when the visible startup error is from the previous launch', async (status, message) => {
+    const f = restartFixture()
+    f.patch('0', { agentStatus: AgentStatus.STARTUP_FAILED, startupError: 'The previous launch failed.' })
+    const review = f.open()
+    await waitFor(() => expect(review.canSubmit()).toBe(true))
+    rpc.restartAgent.mockImplementationOnce(async (_worker, _request, options) => {
+      if (status !== 'refused')
+        options.assertBeforeSend(channel.signal)
+      throw status === 'failed'
+        ? refusal(RpcErrorReason.AGENT_RESTART_FAILED)
+        : new ChannelError('transport', 'The connection closed.')
+    })
+
+    await review.submit()
+
+    expect(review.results().map(row => row.status)).toEqual([status])
+    expect(rpc.showWarnToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(message))
+  })
+
+  it.each(['unchanged error text', 'updated error text'])('uses the visible banner for a completed replacement failure with %s', async (mode) => {
+    const f = restartFixture()
+    const previousError = 'The provider could not start.'
+    f.patch('0', { agentStatus: AgentStatus.STARTUP_FAILED, startupError: previousError })
+    const review = f.open()
+    await waitFor(() => expect(review.canSubmit()).toBe(true))
+    rpc.restartAgent.mockImplementationOnce(async (_worker, _request, options) => {
+      options.assertBeforeSend(channel.signal)
+      if (mode === 'unchanged error text')
+        f.patch('0', { agentStatus: AgentStatus.STARTING, startupError: undefined })
+      f.patch('0', {
+        agentStatus: AgentStatus.STARTUP_FAILED,
+        startupError: mode === 'unchanged error text'
+          ? previousError
+          : 'The replacement could not start.',
+      })
+      throw refusal(RpcErrorReason.AGENT_RESTART_FAILED)
+    })
+
+    await review.submit()
+
+    expect(review.results().map(row => row.status)).toEqual(['failed'])
+    expect(rpc.showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it('keeps restart feedback while the focused reader is away from the live history', async () => {
+    const f = restartFixture()
+    f.setHistoryWindowed(true)
+    const review = f.open()
+    await waitFor(() => expect(review.canSubmit()).toBe(true))
+    const finish = deferred<void>()
+    rpc.restartAgent.mockImplementationOnce(async (_worker, _request, options) => {
+      options.assertBeforeSend(channel.signal)
+      await finish.promise
+      throw refusal(RpcErrorReason.AGENT_RESTART_FAILED)
+    })
+
+    const pending = review.submit()
+    const progress = rpc.showInfoToast.mock.results[0]!.value
+    f.patch('0', { agentStatus: AgentStatus.STARTING })
+    expect(progress).not.toHaveBeenCalled()
+    f.patch('0', { agentStatus: AgentStatus.STARTUP_FAILED })
+    finish.resolve()
+    await pending
+
+    expect(rpc.showWarnToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Could not restart Tab 0.'))
+    expect(f.historyWindowed()).toBe(true)
+  })
+
+  it('gives a focused startup prompt precedence even with older history open', async () => {
+    const f = restartFixture()
+    f.setHistoryWindowed(true)
+    const review = f.open()
+    await waitFor(() => expect(review.canSubmit()).toBe(true))
+    const finish = deferred<unknown>()
+    rpc.restartAgent.mockReturnValueOnce(finish.promise)
+    const pending = review.submit()
+    const dismiss = rpc.showInfoToast.mock.results[0]!.value
+
+    f.patch('0', {
+      agentStatus: AgentStatus.STARTING,
+      startupPrompt: create(AgentStartupPromptSchema, { promptId: 'instructions' }),
+    })
+    expect(dismiss).toHaveBeenCalledOnce()
+    expect(rpc.showInfoToast).toHaveBeenCalledOnce()
+
+    f.account.abort()
+    finish.resolve(success())
+    await pending
+  })
+
+  it.each(['new review', 'account end'])('dismisses an existing restart warning on %s', async (event) => {
+    const f = restartFixture()
+    const review = f.open()
+    await waitFor(() => expect(review.canSubmit()).toBe(true))
+    const dismiss = vi.fn()
+    rpc.showWarnToast.mockReturnValueOnce(dismiss)
+    rpc.restartAgent.mockImplementationOnce(async (_worker, _request, options) => {
+      options.assertBeforeSend(channel.signal)
+      throw new ChannelError('transport', 'lost reply')
+    })
+    await review.submit()
+    expect(rpc.showWarnToast).toHaveBeenCalledOnce()
+    expect(dismiss).not.toHaveBeenCalled()
+
+    if (event === 'new review')
+      f.open()
+    else
+      f.account.abort()
+    expect(dismiss).toHaveBeenCalledOnce()
+  })
+
+  it.each(['new review', 'account end'])('dismisses the replaced login proposal warning on %s', async (event) => {
+    const f = restartFixture()
+    const dismiss = vi.fn()
+    rpc.showWarnToast.mockReturnValueOnce(dismiss)
+    rpc.listAgentInputRecoveries.mockResolvedValueOnce({
+      targets: [
+        {
+          agentId: '0',
+          recovery: {
+            ...recoveryFor('0'),
+            processInstanceId: 'replacement-instance',
+          },
+        },
+      ],
+    })
+    f.open('login')
+    await waitFor(() => {
+      expect(rpc.showWarnToast).toHaveBeenCalledExactlyOnceWith('The login issue changed. Check the current queue.')
+      expect(f.restart.review()).toBeUndefined()
+    })
+    expect(dismiss).not.toHaveBeenCalled()
+
+    if (event === 'new review')
+      f.open()
+    else
+      f.account.abort()
+    expect(dismiss).toHaveBeenCalledOnce()
   })
 
   it('drops a superseded prompt action and keeps focus on the selected tab', async () => {
@@ -395,7 +590,13 @@ describe('createAgentRestart', () => {
     expect(rpc.reviewHermesGatewayRestart).toHaveBeenCalledTimes(6)
   })
 
-  it.each(['busy', 'lost', 'expire', 'owner'])('handles %s during a dismissed gateway batch', async (mode) => {
+  it.each([
+    'busy',
+    'access refused',
+    'lost',
+    'expire',
+    'owner',
+  ])('handles %s during a dismissed gateway batch', async (mode) => {
     const f = restartFixture(AgentProvider.HERMES)
     const r = f.open('gateway')
     r.chooseScope('all')
@@ -407,6 +608,8 @@ describe('createAgentRestart', () => {
       await finish.promise
       if (mode === 'lost')
         throw new Error('lost')
+      if (mode === 'access refused')
+        throw new ChannelError('rpc', 'private refusal diagnostic', { code: Code.PermissionDenied })
       return {
         outcome: mode === 'busy'
           ? GatewayRestartOutcome.BUSY
@@ -423,7 +626,9 @@ describe('createAgentRestart', () => {
       f.setOwner(false)
     finish.resolve()
     await pending
-    expect(rpc.restartHermesGateway.mock.calls.map(([id]) => id)).toEqual(mode === 'busy'
+    if (mode === 'access refused')
+      expect(r.results()[0]?.message).toBe('Only the connected Worker owner can restart the gateway.')
+    expect(rpc.restartHermesGateway.mock.calls.map(([id]) => id)).toEqual(mode === 'busy' || mode === 'access refused'
       ? ['a', 'c']
       : ['a'])
     expect(r.results().map(row => row.status)).toEqual([
@@ -431,8 +636,10 @@ describe('createAgentRestart', () => {
         ? 'unconfirmed'
         : mode === 'busy'
           ? 'busy'
-          : 'ready',
-      mode === 'busy'
+          : mode === 'access refused'
+            ? 'refused'
+            : 'ready',
+      mode === 'busy' || mode === 'access refused'
         ? 'ready'
         : 'not attempted',
     ])

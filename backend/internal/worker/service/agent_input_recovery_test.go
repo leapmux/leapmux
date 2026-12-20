@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 )
@@ -227,9 +228,9 @@ func newInputRecoveryService(t *testing.T, prepareFor func(launch int) func(call
 
 // newInputRecoveryFixture is newInputRecoveryService that also returns the
 // dispatcher, for a test that drives the service through its RPCs.
-func newInputRecoveryFixture(t *testing.T, prepareFor func(launch int) func(call int) error) (*Service, *testServiceDispatcher, *recoveryStarts) {
+func newInputRecoveryFixture(t *testing.T, prepareFor func(launch int) func(call int) error, options ...setupOption) (*Service, *testServiceDispatcher, *recoveryStarts) {
 	t.Helper()
-	svc, dispatcher, _ := setupTestService(t)
+	svc, dispatcher, _ := setupTestService(t, options...)
 	// Recovery tests exercise the production exit cleanup as well as launch.
 	svc.Agents.SetOnExit(svc.HandleAgentProcessExit)
 	t.Cleanup(func() {
@@ -696,4 +697,37 @@ func TestInputRecoveryReplyReason(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, snapshot.Items, 1)
 	assert.Equal(t, "held", snapshot.Items[0].ID)
+}
+
+func TestInputRecoveryQueueSettlementStoreFault(t *testing.T) {
+	t.Parallel()
+	var installFault func() error
+	svc, d, starts := newInputRecoveryFixture(t, func(launch int) func(int) error {
+		if launch == 1 {
+			return staleFirstInputPreparation(launch)
+		}
+		return func(int) error { return installFault() }
+	})
+	const id = "login-queue-fault"
+	seedRecoveryAgent(t, svc, id, "thread")
+	enqueueRecoveryInput(t, svc, id, "held")
+	recoveryQueuedItem(t, svc, id, "held")
+	proposal := svc.inputProcessRecovery(id)
+	require.NotNil(t, proposal)
+	installFault = func() error {
+		_, err := svc.DB.ExecContext(t.Context(), `CREATE TRIGGER fail_login_queue_release
+BEFORE UPDATE OF pause_owner ON agent_input_queue_state
+WHEN NEW.agent_id = 'login-queue-fault'
+BEGIN SELECT RAISE(ABORT, 'private queue settlement diagnostic'); END`)
+		return err
+	}
+	w := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerAgentInputServiceRecoverAgentInputProcessProcedure,
+		&leapmuxv1.RecoverAgentInputProcessRequest{AgentId: id, Recovery: proposal}, w)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.Internal, w.errors[0].code)
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_AGENT_RESTART_FAILED, w.errors[0].reason)
+	assert.NotContains(t, w.errors[0].message, "private queue settlement diagnostic")
+	assert.Equal(t, []string{"", "thread"}, starts.launches())
+	assert.True(t, svc.Agents.AgentAlive(id))
 }

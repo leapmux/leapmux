@@ -8,7 +8,7 @@ import type { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import type { AgentRestartAction, AgentTab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { clone, equals } from '@bufbuild/protobuf'
-import { batch, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, onCleanup } from 'solid-js'
 import { workerAgent } from '~/api/workerRpc'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
@@ -16,6 +16,7 @@ import { AgentProvider, AgentRestartConfirmationSchema, AgentStatus } from '~/ge
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ordinaryTabRecord } from '~/lib/layout/tabHierarchy'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
+import { optionalProp } from '~/lib/optionalProp'
 import { inputRecoveryTargetKey, sameRecovery, validRecovery } from '~/models/agentInputRecovery'
 import { isSubagentTab } from '~/stores/tab.helpers'
 import { isAgentTab } from '~/stores/tab.types'
@@ -32,6 +33,7 @@ interface Dependencies {
   owned: (workerId: string, userId: string) => boolean
   blocked: (tab: AgentTab) => boolean
   focused: () => string | undefined
+  startupBannerVisible: (id: string) => boolean
   reveal: (tab: AgentTab) => void
   workerName: (id: string) => string
   workspaceName: (id: string) => string
@@ -73,6 +75,7 @@ export interface RestartResult {
   pausedChildIds?: readonly string[]
   identityPending?: boolean
   reviewAgain?: boolean
+  observedStartupFailure?: { error: string | undefined }
 }
 
 interface Discovery {
@@ -134,6 +137,10 @@ export function createAgentRestart(deps: Dependencies) {
   const clearNotice = () => {
     notice?.()
     notice = undefined
+  }
+  const showWarningNotice = (...args: Parameters<typeof showWarnToast>) => {
+    clearNotice()
+    notice = showWarnToast(...args)
   }
   const currentAccount = (signal: AbortSignal) => !signal.aborted && !!deps.account().userId && deps.account().signal === signal
   const owner = (workerId: string) => {
@@ -232,24 +239,35 @@ export function createAgentRestart(deps: Dependencies) {
     begin({ kind: 'process', origin, provider })
   }
 
-  function requestLoginRecovery(id: string, proposal: AgentInputProcessRecovery) {
-    if (busy() || !validRecovery(proposal) || !sameRecovery(deps.queues.get(id)?.processRecovery, proposal))
-      return
+  function captureLoginRecovery(id: string) {
+    const signal = deps.account().signal
     const tab = deps.view.getAgentTab(id)
     const origin = tab && currentRestartPlacement(tab)
-    if (!origin || !available(origin, proposal.agentProvider, 'login'))
+    if (!origin || !currentAccount(signal))
       return
-    try {
-      begin({
-        kind: 'login',
-        origin,
-        provider: proposal.agentProvider,
-        proposal: deps.recovery.captureTarget(id, proposal),
-      })
+
+    return (proposal: AgentInputProcessRecovery) => {
+      if (!currentAccount(signal) || busy() || !validRecovery(proposal)
+        || !sameRecovery(deps.queues.get(id)?.processRecovery, proposal)
+        || !available(origin, proposal.agentProvider, 'login')) {
+        return
+      }
+      try {
+        begin({
+          kind: 'login',
+          origin,
+          provider: proposal.agentProvider,
+          proposal: deps.recovery.captureTarget(id, proposal),
+        })
+      }
+      catch (error) {
+        showWarningNotice('Could not open login recovery', error)
+      }
     }
-    catch (error) {
-      showWarnToast('Could not open login recovery', error)
-    }
+  }
+
+  function requestLoginRecovery(id: string, proposal: AgentInputProcessRecovery) {
+    captureLoginRecovery(id)?.(proposal)
   }
 
   function requestGatewayRestart(workerId: string, origin?: Placement) {
@@ -580,8 +598,7 @@ export function createAgentRestart(deps: Dependencies) {
           if (readSignal.aborted)
             return
           if (listing.originChanged) {
-            cancel()
-            showWarnToast('The login issue changed. Check the current queue.')
+            cancelWithWarning('The login issue changed. Check the current queue.')
             return
           }
           if (listing.failures.length)
@@ -616,10 +633,8 @@ export function createAgentRestart(deps: Dependencies) {
       }
       else {
         void discoverAgents().catch(() => {
-          if (!readSignal.aborted) {
-            cancel()
-            showWarnToast('Could not check the affected tabs.')
-          }
+          if (!readSignal.aborted)
+            cancelWithWarning('Could not check the affected tabs.')
         })
       }
     }
@@ -642,6 +657,14 @@ export function createAgentRestart(deps: Dependencies) {
       reads.abort()
       setReview(undefined)
       restoreFocus()
+    }
+
+    function cancelWithWarning(message: string) {
+      if (review() !== model)
+        return
+      cancel()
+      if (!review() && live())
+        showWarningNotice(message)
     }
 
     function recheck(): void {
@@ -683,20 +706,39 @@ export function createAgentRestart(deps: Dependencies) {
         }
       }
       let localRefusal = false
-      const assertBeforeSend = () => {
+      let sendAccepted = false
+      let priorFailure: RestartResult['observedStartupFailure']
+      let sawStarting = false
+      let disposeStatusObserver: (() => void) | undefined
+      const assertCurrent = () => {
         const current = deps.view.getAgentTab(agentId)
         if (!live() || !valid(placement) || (hydrated && (!current?.supportsAgentRestart || current.agentProvider !== provider))) {
           localRefusal = true
           throw new Error('The tab changed.')
         }
+        return current
       }
       try {
-        assertBeforeSend()
+        assertCurrent()
         const reply = await workerAgent.restartAgent(workerId, { agentId, approval: snapshot }, {
           waitWhileConnected: true,
           retryUnavailable: false,
           signal,
-          assertBeforeSend,
+          assertBeforeSend() {
+            const current = assertCurrent()
+            if (!sendAccepted && current?.agentStatus === AgentStatus.STARTUP_FAILED) {
+              priorFailure = { error: current.startupError }
+              // A retry can fail with the same error after publishing STARTING.
+              disposeStatusObserver = createRoot((dispose) => {
+                createComputed(() => {
+                  if (deps.view.getAgentTab(agentId)?.agentStatus === AgentStatus.STARTING)
+                    sawStarting = true
+                })
+                return dispose
+              })
+            }
+            sendAccepted = true
+          },
         })
         if (reply.result.case === 'confirmationRequired') {
           const challenge = reply.result.value
@@ -733,6 +775,8 @@ export function createAgentRestart(deps: Dependencies) {
       catch (error) {
         if (localRefusal)
           return changed(target)
+        if (!sendAccepted)
+          return { target, status: 'refused', message: 'Could not reach the Worker. No restart request was sent.' }
         const status = replacementFailure(error)
         if (status === 'skipped')
           return changed(target, true)
@@ -740,13 +784,22 @@ export function createAgentRestart(deps: Dependencies) {
           return { target, status: 'failed', message: await deps.recovery.reconcileLogin(placement, guard) }
         if (status === 'unconfirmed')
           return uncertain(target)
+        const current = deps.view.getAgentTab(agentId)
+        const observedStartupFailure = status === 'failed' && current?.agentStatus === AgentStatus.STARTUP_FAILED
+          && valid(placement, false) && (!priorFailure || sawStarting || current.startupError !== priorFailure.error)
+          ? { error: current.startupError }
+          : undefined
         return {
           target,
           status,
           message: error instanceof Error
             ? error.message
             : 'Check the startup error and the queue.',
+          ...optionalProp('observedStartupFailure', observedStartupFailure),
         }
+      }
+      finally {
+        disposeStatusObserver?.()
       }
     }
 
@@ -845,8 +898,13 @@ export function createAgentRestart(deps: Dependencies) {
           },
         })
       }
-      else if (!origin || deps.focused() !== origin.agentId || deps.view.getAgentTab(origin.agentId)?.agentStatus !== AgentStatus.STARTUP_FAILED) {
-        showWarnToast(first.status === 'unconfirmed'
+      else {
+        const current = origin && deps.view.getAgentTab(origin.agentId)
+        if (first.observedStartupFailure && current?.agentStatus === AgentStatus.STARTUP_FAILED
+          && current.startupError === first.observedStartupFailure.error && deps.startupBannerVisible(current.id)) {
+          return
+        }
+        notice = showWarnToast(first.status === 'unconfirmed'
           ? first.message
           : `Could not restart ${title}. ${first.message}`)
       }
@@ -916,11 +974,11 @@ export function createAgentRestart(deps: Dependencies) {
     const target = step.target
     const tab = target.kind !== 'gateway' && deps.view.getAgentTab(target.placement.agentId)
     const starting = tab && tab.agentStatus === AgentStatus.STARTING
-    if (starting && deps.focused() === tab.id)
-      return
     const promptId = starting && tab.workerId === target.placement.workerId && deps.online(tab.workerId)
       ? tab.startupPrompt?.promptId
       : undefined
+    if (starting && (deps.startupBannerVisible(tab.id) || (promptId && deps.focused() === tab.id && deps.writable(tab.workspaceId))))
+      return
     return { step, promptId }
   }, undefined, {
     equals: (a, b) => a?.step === b?.step && a?.promptId === b?.promptId,
@@ -957,6 +1015,7 @@ export function createAgentRestart(deps: Dependencies) {
     review,
     actionFor,
     requestLoginRecovery,
+    captureLoginRecovery,
     requestGatewayRestart,
     reset,
   }

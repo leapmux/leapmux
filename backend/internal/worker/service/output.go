@@ -2366,45 +2366,56 @@ func (s *agentOutputSink) bindChildSessionLocked(sessionID string) (bool, error)
 }
 
 func (s *agentOutputSink) UpdatePermissionMode(mode string) {
-	dbAgent, fetchErr := s.h.queries.GetAgentByID(bgCtx(), s.agentID)
-	oldMode := ""
-	if fetchErr == nil {
-		oldMode = parseOptions(dbAgent.Options)[agent.OptionIDPermissionMode]
-		// Merge ONLY the permission-mode key via compare-and-swap, not a full-map blob
-		// write built on this snapshot: UpdatePermissionMode holds no lifecycle lock and
-		// runs on the agent's output/reader goroutine, so a concurrent writer (an RPC
-		// UpdateAgentSettings landing effort, or a PersistSettingsRefresh) could otherwise
-		// have its change clobbered when our full-map write replays the stale snapshot --
-		// the exact race casPersistOptions exists to prevent.
-		settled, err := s.casPersistOptions(dbAgent.Options, map[string]string{agent.OptionIDPermissionMode: mode})
-		settled.report(s.agentID)
-		if err != nil {
-			slog.Warn("failed to persist permission mode", "agent_id", s.agentID, "error", err)
-		} else {
-			// A concurrent settings refresh can confirm the same mode first.
-			// Even when this comparison writes nothing, publish the confirmed options.
-			dbAgent.Options = settled.options
-		}
+	source := nativeSessionSource{sink: s, publisher: s.turnPublisherSink()}
+	release := source.lock()
+	source.session = s.currentMessageSessionFact()
+	source.publisherSession = source.publisher.currentMessageSessionFact()
+	current := source.currentPermissionPublisherLocked()
+	release()
+	if !current {
+		return
 	}
 
-	// Broadcast updated option groups on FULL WatchEvents, record semantic ACTIVE
-	// status, and publish updated AgentStateLevel on PrivateEvents.
-	if fetchErr == nil {
-		sc := s.buildStatusChange(dbAgent, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, dbAgent.AgentSessionID)
-		optChanged := newAgentOptionGroupsChanged(s.h.agents, &dbAgent, sc.GetOptionGroups())
-		s.enqueueProviderStatus(&leapmuxv1.AgentEvent{
-			AgentId: s.agentID,
-			Event:   &leapmuxv1.AgentEvent_OptionGroupsChanged{OptionGroupsChanged: optChanged},
-		}, semanticevents.AgentFactInput{
-			Status: &semanticevents.AgentStatusFact{Status: sc.GetStatus()},
-		})
-		s.h.watcher.DrainAgentEvents(s.agentID)
-		if s.h.onAgentStateChanged != nil {
-			s.h.onAgentStateChanged(s.agentID)
-		}
+	dbAgent, err := s.h.queries.GetAgentByID(bgCtx(), s.agentID)
+	if err != nil {
+		slog.Warn("failed to read the agent for a permission mode update", "agent_id", s.agentID, "error", err)
+		return
+	}
+	oldMode := parseOptions(dbAgent.Options)[agent.OptionIDPermissionMode]
+	release = source.lock()
+	if !source.currentPermissionPublisherLocked() {
+		release()
+		return
+	}
+	// Merge only the permission mode. A concurrent settings write can confirm
+	// this mode first, so even a no-op comparison returns the confirmed options.
+	settled, err := s.casPersistOptions(dbAgent.Options, map[string]string{agent.OptionIDPermissionMode: mode})
+	release()
+	settled.report(s.agentID)
+	if err != nil {
+		slog.Warn("failed to persist permission mode", "agent_id", s.agentID, "error", err)
+	} else {
+		dbAgent.Options = settled.options
 	}
 
-	// Broadcast settings_changed notification for the chat view.
+	sc := s.buildStatusChange(dbAgent, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, dbAgent.AgentSessionID)
+	optChanged := newAgentOptionGroupsChanged(s.h.agents, &dbAgent, sc.GetOptionGroups())
+	release = source.lock()
+	if !source.currentPermissionPublisherLocked() {
+		release()
+		return
+	}
+	s.enqueueProviderStatus(&leapmuxv1.AgentEvent{
+		AgentId: s.agentID,
+		Event:   &leapmuxv1.AgentEvent_OptionGroupsChanged{OptionGroupsChanged: optChanged},
+	}, semanticevents.AgentFactInput{
+		Status: &semanticevents.AgentStatusFact{Status: sc.GetStatus()},
+	})
+	release()
+	s.h.watcher.DrainAgentEvents(s.agentID)
+	if s.h.onAgentStateChanged != nil {
+		s.h.onAgentStateChanged(s.agentID)
+	}
 	s.NotifyPermissionModeChanged(oldMode, mode)
 }
 

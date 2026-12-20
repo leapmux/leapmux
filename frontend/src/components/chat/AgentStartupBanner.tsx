@@ -49,7 +49,7 @@ export const AgentStartupBanner: Component<AgentStartupBannerProps> = (props) =>
         <div
           class={props.containerClass}
           data-testid="agent-startup-error"
-          style={{ color: 'var(--danger)' }}
+          style={{ color: 'var(--danger-text)' }}
         >
           <StartupErrorBody
             title={`${props.providerLabel ?? 'Agent'} failed to start`}

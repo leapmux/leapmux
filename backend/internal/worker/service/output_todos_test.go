@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -1746,13 +1748,73 @@ func TestOutputTodosRestartRejection(t *testing.T) {
 	svc, _, _ := setupTestService(t, withRegistry(registryWithPlugin(t, providerID, plugin)))
 	const id = "retired"
 	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{ID: id, WorkingDir: t.TempDir(), AgentProvider: providerID}))
-	sink := newTestRootOutputSink(t, svc.Output, id, providerID)
-	plugin.reenter = func() { newTestRootOutputSink(t, svc.Output, id, providerID) }
-	plugin.armed.Store(true)
-	written, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"method":"session/todoListChanged","params":{}}`)})
+	root := newTestRootOutputSink(t, svc.Output, id, providerID)
+	content := agent.MessageContent{Original: []byte(`{"method":"session/todoListChanged","params":{}}`)}
+	reject := func(sink agent.ProviderServices, exercise func(agent.ProviderServices)) {
+		t.Helper()
+		decision := agent.NewResumeOutput("old", "old", nil, nil)
+		_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{AgentID: id, WorkingDir: t.TempDir(), ResumeOutput: decision},
+			sink, func(_ context.Context, _ agent.Options, restricted agent.ProviderServices) (agent.Agent, error) {
+				decision.Reject(assert.AnError)
+				exercise(restricted)
+				return nil, assert.AnError
+			})
+		require.ErrorIs(t, err, assert.AnError)
+	}
+	denyNotification := func(candidate agent.ProviderServices) {
+		written, err := candidate.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content)
+		assert.ErrorIs(t, err, agent.ErrResumeUnverified)
+		assert.False(t, written)
+	}
+	reject(root, denyNotification)
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: id})
 	require.NoError(t, err)
-	require.True(t, written)
-	todos, err := svc.Output.LoadTodos(t.Context(), id)
+	assert.Empty(t, rows)
+	// Seed a real cache and observe private to-do summaries across the old writer's insert.
+	_, err = svc.Output.LoadTodos(t.Context(), id)
+	require.NoError(t, err)
+	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
+	extracting, resume := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(resume) })
+	defer unblock()
+	plugin.reenter = func() { close(extracting); <-resume }
+	plugin.armed.Store(true)
+	type result struct {
+		written bool
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		written, err := root.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content)
+		done <- result{written, err}
+	}()
+	testutil.Receive(t, extracting, "to-do extraction from an inserted notice")
+	replacement := newTestRootOutputSink(t, svc.Output, id, providerID)
+	reject(replacement, denyNotification)
+	unblock()
+	saved := testutil.Receive(t, done, "historical notification write")
+	require.NoError(t, saved.err)
+	assert.True(t, saved.written)
+	rows, err = svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: id})
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
+	todos, err := svc.Queries.ListAgentTodosNewestFirst(t.Context(), db.ListAgentTodosNewestFirstParams{AgentID: id, Limit: 10})
 	require.NoError(t, err)
 	assert.Empty(t, todos)
+	counts, _ := svc.Output.CachedTodoCounts(id)
+	assert.Zero(t, counts.total)
+	// The checkpoint follows any side effect published by the held notification.
+	const checkpoint = "to-do replay checkpoint"
+	svc.PrivateEvents.PublishAgentState(svc.RegisteredBy(), &leapmuxv1.AgentStateLevel{AgentId: checkpoint}, "", 0)
+	for {
+		evt := testutil.Receive(t, rec.ch, "private-state checkpoint after historical output")
+		if evt.GetStateUpdate().GetAgentState().GetAgentId() == checkpoint {
+			break
+		}
+	}
+	for _, evt := range rec.snapshot() {
+		if state := evt.GetStateUpdate().GetAgentState(); state.GetAgentId() == id {
+			assert.Zero(t, state.GetTodoTotal())
+		}
+	}
 }

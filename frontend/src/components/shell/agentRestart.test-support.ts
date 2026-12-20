@@ -75,6 +75,7 @@ export function restartFixture(provider = AgentProvider.CODEX, label?: string) {
     const [writable, setWritable] = createSignal(true)
     const [blocked, setBlocked] = createSignal(false)
     const [focused, setFocused] = createSignal('0')
+    const [historyWindowed, setHistoryWindowed] = createSignal(false)
     const [pendingMove, setPendingMove] = createSignal(false)
     const account = new AbortController()
     const view = {
@@ -115,6 +116,7 @@ export function restartFixture(provider = AgentProvider.CODEX, label?: string) {
       recovery,
       workerName,
       focused,
+      startupBannerVisible: (id: string) => focused() === id && !historyWindowed(),
       reveal,
       layoutState: () => ({
         tabs: Object.fromEntries(records().map(r => [
@@ -160,6 +162,8 @@ export function restartFixture(provider = AgentProvider.CODEX, label?: string) {
       setBlocked,
       setWritable,
       setFocused,
+      historyWindowed,
+      setHistoryWindowed,
       setPendingMove,
     }
   })

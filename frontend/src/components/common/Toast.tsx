@@ -9,7 +9,7 @@ type ToastType = 'danger' | 'success'
 /** Show a warning toast and log the error at warn level. */
 export function showWarnToast(message: string, err?: unknown) {
   log.warn(message, err)
-  renderToast(formatErrorMessage(err, message), 'danger')
+  return renderToast(formatErrorMessage(err, message), 'danger')
 }
 
 /**

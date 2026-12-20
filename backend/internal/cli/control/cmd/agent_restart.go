@@ -6,12 +6,14 @@ import (
 	"slices"
 	"strings"
 
+	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 )
 
@@ -173,7 +175,11 @@ func restartOneAgent(s *session, target tabTarget, provider leapmuxv1.AgentProvi
 		err := callInnerRPC(s.ctx, s.c, target.WorkerID, leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure, request, &reply, untimedIPCLane)
 		if err != nil {
 			var rpc *codedRPCError
-			if !errors.As(err, &rpc) || rpc.Code == stageRPCFailed || rpc.Code == stageUnmarshalFailed {
+			// Connect can report a lost IPC reply as Unavailable after dispatch.
+			// The IPC stage also covers failure to reach the socket.
+			_, ipc := s.c.(*control.WorkerIPCClient)
+			if !errors.As(err, &rpc) || rpc.Code == stageRPCFailed || rpc.Code == stageUnmarshalFailed ||
+				ipc && rpc.Code == stageChannelOpenFailed && connect.CodeOf(rpc.Cause) == connect.CodeUnavailable {
 				return agentResult{}, cli.FromError(err).WithHint("the restart outcome for %s is unknown", target.ID)
 			}
 			return agentResult{}, err

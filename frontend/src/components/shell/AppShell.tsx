@@ -2705,6 +2705,7 @@ export const AppShell: Component = () => {
       : `${tabDisplayLabel(tab)} moved to the top level.`)
     return true
   }
+  const startupBannerVisibleRef = createImperativeRef<(id: string) => boolean>()
   const restart = createAgentRestart({
     account: auth.workerTrustScope,
     view: tabView,
@@ -2719,6 +2720,7 @@ export const AppShell: Component = () => {
         || state.advanceInFlight() || state.pauseInFlight()
     },
     focused: () => activeTab()?.id,
+    startupBannerVisible: id => startupBannerVisibleRef()?.(id) === true,
     reveal: revealTab,
     workerName: workerInfoStore.getName,
     workspaceName: id => workspaceStore.state.workspaces.find(ws => ws.id === id)?.title ?? id,
@@ -2945,6 +2947,7 @@ export const AppShell: Component = () => {
       ? openBrowserPageInSystemBrowser
       : undefined,
   })
+  startupBannerVisibleRef.set(tileRenderer.startupBannerVisible)
   isFocusedChatOutlineOpenRef = tileRenderer.isFocusedChatOutlineOpen
 
   useChatAutoFocus(() => tileRenderer.focusedAgentId())

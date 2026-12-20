@@ -1,6 +1,36 @@
-import { describe, expect, it } from 'vitest'
+import type { RegisteredWorkerOptions } from './nativeWorker'
+import { existsSync } from 'node:fs'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 import { deferred } from '../../../src/test-support/async'
-import { fixtureService, gatewayController, hasIsolatedGatewaySuite } from './hermesGatewayFixture'
+import { fixtureService, gatewayController, hasIsolatedGatewaySuite, withHermesGatewayFixture } from './hermesGatewayFixture'
+
+const fixture = vi.hoisted(() => ({
+  spawn: vi.fn(),
+  directory: vi.fn(),
+  deregister: vi.fn(),
+}))
+vi.mock('./nativeWorker', () => ({
+  spawnRegisteredWorker: fixture.spawn,
+  withNativeWorker: vi.fn(),
+}))
+vi.mock('./runDirectory', () => ({ createTestDirectory: fixture.directory }))
+vi.mock('./server', () => ({
+  getGlobalState: () => ({
+    setupEnv: { HOME: '/isolated' },
+  }),
+  hubSpawnEnv: () => ({}),
+}))
+vi.mock('./setupFixture', () => ({
+  verifyFixtureRoots: async () => {},
+}))
+vi.mock('./api', () => ({
+  getTestChannel: async () => ({
+    callWorker: async () => ({ providers: [] }),
+  }),
+  deregisterWorkerViaAPI: fixture.deregister,
+}))
 
 describe('isolated Hermes gateway fixture', () => {
   it('requires only the suite marker even for empty private variables', () => {
@@ -38,5 +68,61 @@ describe('isolated Hermes gateway fixture', () => {
       await pending
     }
     await expect(send(first.env.LEAPMUX_E2E_HERMES_GATEWAY_TOKEN, 'review')).rejects.toThrow()
+  })
+
+  it.each([false, true])('releases the listener and removes data after a failed launch (registered: %s)', async (registered) => {
+    const dataDir = resolve('../.tmp', `hermes-test-failed-launch-${registered}`)
+    await mkdir(dataDir, { recursive: true })
+    fixture.directory.mockReturnValue(dataDir)
+    fixture.deregister.mockReset()
+    const failure = new Error('The Worker stopped before it came online.')
+    const server = {
+      hubUrl: 'http://isolated.invalid',
+      boundHubUrl: '',
+      adminToken: '',
+      adminUserId: '',
+      workerId: 'suite',
+      newuserToken: '',
+      dataDir: '',
+      serverLogPath: '',
+      mockModelUrl: '',
+      piAgentDir: '',
+      agentEnv: {},
+      baselineHubSettings: [],
+    }
+    let endpoint: string | undefined
+    fixture.spawn.mockImplementation(async (_hub, options: RegisteredWorkerOptions) => {
+      endpoint = options.env?.LEAPMUX_E2E_HERMES_GATEWAY_URL
+      if (registered) {
+        await writeFile(join(dataDir, 'credentials.json'), JSON.stringify({
+          hub_url: server.hubUrl,
+          worker_id: 'private-failed-worker',
+        }))
+      }
+      throw failure
+    })
+    vi.stubEnv('LEAPMUX_E2E_HERMES_FIXTURE', '1')
+    try {
+      const use = vi.fn()
+      await expect(withHermesGatewayFixture(server, [
+        {
+          name: 'Private Worker',
+          service: fixtureService(),
+          disconnect: true,
+        },
+      ], use)).rejects.toThrow(failure)
+      expect(use).not.toHaveBeenCalled()
+      expect(existsSync(dataDir)).toBe(false)
+      if (registered)
+        expect(fixture.deregister).toHaveBeenCalledExactlyOnceWith(server.hubUrl, server.adminToken, 'private-failed-worker')
+      else
+        expect(fixture.deregister).not.toHaveBeenCalled()
+      expect(endpoint).toBeTruthy()
+      await expect(fetch(`${endpoint}/review`)).rejects.toThrow()
+    }
+    finally {
+      vi.unstubAllEnvs()
+      await rm(dataDir, { recursive: true, force: true })
+    }
   })
 })

@@ -14,8 +14,7 @@ import (
 )
 
 func (a *Agent) handleOutput(line *providerkit.ParsedLine) {
-	if line != nil && line.HasID() && a.resumeOutput != nil && !a.resumeOutput.OutputAdmitted() {
-		a.resumeOutput.Reject(agent.ErrResumeUnverified)
+	if line != nil && line.HasID() && a.resumeFrames.RejectIfUnadmitted(agent.ErrResumeUnverified) {
 		return
 	}
 	if a.resumeFrames.Hold(line.Raw, func(raw []byte) { a.dispatchResumeFrame(providerkit.ParseLine(raw)) }) {

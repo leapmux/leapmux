@@ -17,7 +17,6 @@ import (
 
 // Agent owns one native Command Code RPC session and its private output files.
 type Agent struct {
-	resumeOutput *agent.ResumeOutput
 	resumeFrames *providerkit.ResumeFrames
 	providerkit.JSONRPCProcess
 	sink       agent.ProviderServices

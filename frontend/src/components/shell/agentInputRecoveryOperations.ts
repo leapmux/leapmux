@@ -37,11 +37,13 @@ export function applyRecoverySnapshot(store: QueueStore, id: string, reply: Agen
 
 export function replacementFailure(error: unknown) {
   if (error instanceof ChannelError && error.source === 'rpc') {
+    if (error.reason === RpcErrorReason.AGENT_RESTART_FAILED
+      && (error.code === Code.Internal || error.code === Code.FailedPrecondition)) {
+      return 'failed'
+    }
     if (error.code === Code.FailedPrecondition) {
       if (error.reason === RpcErrorReason.AGENT_LOGIN_REQUIRED)
         return 'login'
-      if (error.reason === RpcErrorReason.AGENT_RESTART_FAILED)
-        return 'failed'
       if (error.reason === RpcErrorReason.AGENT_RESTART_STALE)
         return 'skipped'
     }
@@ -235,7 +237,8 @@ export function createAgentInputRecoveryOperations(deps: {
     const recover = async (target: InputRecoveryTarget): Promise<InputRecoveryResult> => {
       const { workerId, agentId, workerName, recovery } = target
       let refused = false
-      const assertBeforeSend = () => {
+      let sendAccepted = false
+      const assertCurrent = () => {
         const snapshot = deps.store.get(agentId)
         const proposal = snapshot?.processRecovery
         const changed = proposal
@@ -247,11 +250,14 @@ export function createAgentInputRecoveryOperations(deps: {
         }
       }
       try {
-        assertBeforeSend()
+        assertCurrent()
         const { snapshot } = await workerAgentInput.recoverAgentInputProcess(workerId, { agentId, recovery }, {
           timeoutMs: workspaceBootstrapTimeoutMs(),
           retryUnavailable: false,
-          assertBeforeSend,
+          assertBeforeSend() {
+            assertCurrent()
+            sendAccepted = true
+          },
           ...(guard && { signal: guard.signal }),
         })
         if (!current(agentId, workerId) || !applyRecoverySnapshot(deps.store, agentId, snapshot))
@@ -268,6 +274,13 @@ export function createAgentInputRecoveryOperations(deps: {
         return { target, status: 'recovered' }
       }
       catch (error) {
+        if (!refused && !sendAccepted) {
+          return {
+            target,
+            status: 'refused',
+            message: 'Could not reach the Worker. No recovery request was sent.',
+          }
+        }
         const status = refused
           ? 'skipped'
           : replacementFailure(error)
@@ -278,9 +291,9 @@ export function createAgentInputRecoveryOperations(deps: {
         return {
           target,
           status,
-          message: status === 'failed'
+          message: formatErrorMessage(error, status === 'failed'
             ? `Check the startup error and the queue on ${workerName}.`
-            : formatErrorMessage(error, 'Recovery could not be confirmed.'),
+            : 'Recovery could not be confirmed.'),
         }
       }
     }

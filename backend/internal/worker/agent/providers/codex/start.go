@@ -279,7 +279,7 @@ func connectCodex(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 
 	// Every setting that the reader reads is set here, before the reader starts. The
 	// reader reads the permission settings to decide a standing approval, so a write
-	// after `go ReadOutputLoop` would race it.
+	// after the reader starts would race it.
 	a := &Agent{
 		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
 		JSONRPCProcess:    providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "codex", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)},
@@ -304,7 +304,7 @@ func connectCodex(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 
 	// Read stdout JSONL in background.
 	scanner := a.NewOutputScanner(stdout)
-	go a.ReadOutputLoop(scanner, a.handleOutput)
+	go a.ReadOutputLoopWithEOF(scanner, a.handleOutput, a.resumeFrames.ReaderExited)
 
 	cleanup := func() {
 		a.Stop()

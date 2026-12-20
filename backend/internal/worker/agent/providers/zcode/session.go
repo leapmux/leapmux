@@ -416,8 +416,8 @@ func (a *Agent) subscribe(timeout time.Duration) error {
 		a.Mu.Lock()
 		a.resumeSnapshot = nil
 		a.Mu.Unlock()
+		// The identity proof already established the native lifetime in the Worker.
 		a.applyCompleteSessionSnapshot(*snap)
-		a.sink.AdoptNativeSession(sessionID)
 		a.reportZCodeGoal(snap.Session.Target, true)
 	}
 	// The receipt's identity applies to ID-less entries too. A session replacement

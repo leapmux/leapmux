@@ -97,6 +97,7 @@ func TestGatewayControlProfileProof(t *testing.T) {
 		"empty":         "",
 		"unsafe":        first + "," + strings.ReplaceAll(second, "ops", `a\nb`),
 		"outside":       first + "," + strings.ReplaceAll(second, "profiles/ops", "other/ops"),
+		"dot-prefixed":  first + "," + strings.ReplaceAll(second, "ops", ".ops"),
 		"ambiguous":     first + "," + strings.ReplaceAll(second, "ops", "default"),
 	} {
 		r, err := readGatewayIdentity([]byte(strings.Replace(gatewayIdentityFixture, first, profiles, 1)), peer, home)
@@ -120,4 +121,22 @@ func TestGatewayControlProfileProof(t *testing.T) {
 	busy, err := readGatewayActivity([]byte(`{"pid":123,"active_agents":1,"ACTIVE_AGENTS":0,"active_work":[]}`), peer)
 	require.NoError(t, err)
 	assert.True(t, busy, "an unrelated property cannot erase busy evidence")
+}
+
+func TestGatewayOptionalIdentityTypes(t *testing.T) {
+	t.Parallel()
+	peer := controlPeer{pid: 123}
+	const home = "/account/.hermes"
+	for _, raw := range []string{
+		strings.Replace(gatewayIdentityFixture, `"launch_supervisor":"systemd"`, `"launch_supervisor":null`, 1),
+		strings.Replace(gatewayIdentityFixture, `"launch_supervisor":"systemd"`, `"launch_supervisor":false`, 1),
+		strings.Replace(gatewayIdentityFixture, `"protocol":1`, `"protocol":1,"sessions_only":null`, 1),
+		strings.Replace(gatewayIdentityFixture, `"protocol":1`, `"protocol":1,"sessions_only":"false"`, 1),
+	} {
+		_, err := readGatewayIdentity([]byte(raw), peer, home)
+		assert.Error(t, err, raw)
+	}
+	legacy := strings.Replace(gatewayIdentityFixture, `"launch_supervisor":"systemd",`, "", 1)
+	_, err := readGatewayIdentity([]byte(legacy), peer, home)
+	require.NoError(t, err)
 }

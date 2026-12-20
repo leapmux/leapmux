@@ -1,9 +1,11 @@
 import type { ServerInfo } from '../fixtures'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { join } from 'node:path'
 import process from 'node:process'
+import { isObject } from '../../../src/lib/jsonPick'
 import { deferred } from '../../../src/test-support/async'
 import { withCleanup } from './cleanup'
 
@@ -102,6 +104,23 @@ export interface GatewayWorker extends FixtureRoute {
   stop?: () => Promise<void>
 }
 
+// A registered Worker can exit before the Hub reports it online. Read only
+// the identity from the private fixture registration to deregister it.
+async function readFixtureWorkerID(dataDir: string, hubUrl: string): Promise<string | undefined> {
+  let record: unknown
+  try {
+    record = JSON.parse(await readFile(join(dataDir, 'credentials.json'), 'utf8'))
+  }
+  catch (error) {
+    if (isObject(error) && error.code === 'ENOENT')
+      return
+    throw error
+  }
+  if (!isObject(record) || record.hub_url !== hubUrl || typeof record.worker_id !== 'string' || !record.worker_id)
+    throw new Error('The isolated Worker registration has an invalid identity.')
+  return record.worker_id
+}
+
 export async function withHermesGatewayFixture(server: ServerInfo, workers: { name: string, service: FixtureService, disconnect?: boolean }[], use: (fleet: GatewayWorker[]) => Promise<void>) {
   if (!hasIsolatedGatewaySuite())
     throw new Error(gatewayCommand)
@@ -142,18 +161,23 @@ export async function withHermesGatewayFixture(server: ServerInfo, workers: { na
     const { createServerOutput } = await import('./serverOutput')
     const { stopProcess } = await import('./process')
     const dataDir = createTestDirectory('hermes-isolated-')
-    const { proc, workerId, setupEnv } = await spawnRegisteredWorker(server, {
-      dataDir,
-      name: spec.name,
-      env: {
-        ...server.agentEnv,
-        ...env,
-      },
-      output: createServerOutput(),
-    })
+    let registered: Awaited<ReturnType<typeof spawnRegisteredWorker>> | undefined
     let stopping: Promise<void> | undefined
-    const stop = () => stopping ??= stopProcess(proc)
+    const stop = async () => {
+      if (registered)
+        await (stopping ??= stopProcess(registered.proc))
+    }
     await withCleanup(async () => {
+      registered = await spawnRegisteredWorker(server, {
+        dataDir,
+        name: spec.name,
+        env: {
+          ...server.agentEnv,
+          ...env,
+        },
+        output: createServerOutput(),
+      })
+      const { setupEnv, workerId } = registered
       if (!setupEnv?.HOME)
         throw new Error('Missing isolated Worker home.')
       await verify(workerId, true)
@@ -161,12 +185,11 @@ export async function withHermesGatewayFixture(server: ServerInfo, workers: { na
       await start()
     }, async () => {
       await stop()
-      try {
-        await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, workerId)
-      }
-      finally {
-        await rm(dataDir, { recursive: true, force: true })
-      }
+      await withCleanup(async () => {
+        const workerId = registered?.workerId ?? await readFixtureWorkerID(dataDir, server.hubUrl)
+        if (workerId)
+          await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, workerId)
+      }, () => rm(dataDir, { recursive: true, force: true }))
     })
   }
   await withCleanup(start, controller.dispose)

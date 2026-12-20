@@ -74,11 +74,31 @@ beforeEach(() => {
 })
 
 describe('createAgentInputRecoveryOperations', () => {
+  it('keeps a transport failure unconfirmed even when it carries a restart reason', async () => {
+    const { actions, store } = fixture()
+    rpc.recoverAgentInputProcess.mockImplementationOnce(async (_worker, _request, options) => {
+      options.assertBeforeSend()
+      throw new ChannelError('transport', 'connection lost', {
+        code: Code.Internal,
+        reason: RpcErrorReason.AGENT_RESTART_FAILED,
+      })
+    })
+    const results = await actions.recoverTargets([
+      candidate('current'),
+    ])
+    expect(results[0]?.status).toBe('unconfirmed')
+    expect(store.get('current')).toBeUndefined()
+    expect(rpc.recoverAgentInputProcess).toHaveBeenCalledOnce()
+  })
+
   it('does not restore a cleared warning from a late sign-in read', async () => {
     const { actions, store } = fixture()
     const reading = deferred<void>()
     const release = deferred<void>()
-    rpc.recoverAgentInputProcess.mockRejectedValue(new ChannelError('rpc', 'login', { code: Code.FailedPrecondition, reason: RpcErrorReason.AGENT_LOGIN_REQUIRED }))
+    rpc.recoverAgentInputProcess.mockImplementationOnce(async (_worker, _request, options) => {
+      options.assertBeforeSend(new AbortController().signal)
+      throw new ChannelError('rpc', 'login', { code: Code.FailedPrecondition, reason: RpcErrorReason.AGENT_LOGIN_REQUIRED })
+    })
     rpc.listAgentInputQueue.mockImplementationOnce(async () => {
       reading.resolve()
       await release.promise
@@ -129,6 +149,23 @@ describe('createAgentInputRecoveryOperations', () => {
       store.apply('current', create(AgentInputQueueSnapshotSchema, { revision: 5n }))
     })
     expect(applyRecoverySnapshot(store, 'current', create(AgentInputQueueSnapshotSchema, { revision: 4n }))).toBe(false)
+  })
+
+  it.each([false, true])('distinguishes channel setup failure from a lost recovery reply after send (%s)', async (sent) => {
+    const { actions, store } = fixture()
+    rpc.recoverAgentInputProcess.mockImplementationOnce(async (_worker, _request, options) => {
+      if (sent)
+        options.assertBeforeSend(new AbortController().signal)
+      throw new ChannelError('transport', 'connection lost')
+    })
+
+    const result = await actions.recoverTargets([
+      candidate('current'),
+    ])
+
+    expect(result[0]?.status).toBe(sent ? 'unconfirmed' : 'refused')
+    expect(store.get('current')).toBeUndefined()
+    expect(rpc.recoverAgentInputProcess).toHaveBeenCalledOnce()
   })
 
   it('rejects a proposal cleared during channel setup', async () => {
@@ -312,7 +349,8 @@ describe('createAgentInputRecoveryOperations', () => {
       tab('second', 'worker-b'),
     ])
     const snapshot = create(AgentInputQueueSnapshotSchema, { revision: 7n })
-    rpc.recoverAgentInputProcess.mockImplementation(async (workerId: string) => {
+    rpc.recoverAgentInputProcess.mockImplementation(async (workerId: string, _request, options) => {
+      options.assertBeforeSend(new AbortController().signal)
       if (workerId === 'worker-b')
         throw new Error('The process changed')
       return { snapshot }

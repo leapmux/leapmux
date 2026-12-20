@@ -1,26 +1,39 @@
 import type { WebSocketRoute } from '@playwright/test'
+import type { RpcMark } from './helpers/timingFixture'
+import { realpath, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { WS_CHANNEL_ROUTE } from '../../src/generated/contracts/wire'
+import { WorkerFileService } from '../../src/generated/proto/leapmux/v1/file_pb'
+import { procedureOf } from '../../src/lib/rpcProcedure'
 import { deferred } from '../../src/test-support/async'
+import { CODEX_AGENT, nativeContext } from './codex/scenarios'
 import { test } from './fixtures'
+import { openAgentViaAPI } from './helpers/api'
+import { CODEX_AUTH_OTHER_ACCOUNT, withCodexAuthEnvironment } from './helpers/codexAuthEnvironment'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { fixtureService, gatewayCommand, hasIsolatedGatewaySuite, withHermesGatewayFixture } from './helpers/hermesGatewayFixture'
-import { gatewayShortcut, prepareGatewayFleet } from './helpers/hermesGatewayUI'
+import { gatewayShortcut, gatewayWorkerRow, prepareGatewayFleet } from './helpers/hermesGatewayUI'
 import { withExtraClients } from './helpers/multiClient'
+import { sendNativeAnswer } from './helpers/nativeConversation'
+import { readNativeInputQueue } from './helpers/nativeInputQueueIdle'
 import { readAllAgentMessages } from './helpers/nativeMessages'
-import { selectedAgentTabId } from './helpers/nativeScenario'
-import { composerRestart, restartDialog } from './helpers/restart'
+import { nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
+import { withNativeWorker } from './helpers/nativeWorker'
+import { composerRestart, observeRestartAttempts, restartDialog } from './helpers/restart'
+import { createTestDirectory } from './helpers/runDirectory'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { clickContextMenuItem, expandWorkspaceRow, openWorkspace, sidebarLeaves, tabById, visibleOnly, waitForSettingsHydrated } from './helpers/ui'
-import { withTestWorkspace } from './helpers/workspace'
+import { installRpcListeners } from './helpers/timingFixture'
+import { expandSidebarSection, expandWorkspaceRow, openAppAs, openPlusMenu, openWorkspace, queuePauseButton, sendMessage, sidebarLeaves, sidebarSectionHeader, tabById, treeRow, visibleOnly, waitForAgentIdle, waitForSettingsHydrated, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { openProviderAgent, withTestWorkspace } from './helpers/workspace'
 
-test('requires an explicit owner decision for the reviewed service', setupFixtureRequired, async ({ page, leapmuxServer, emptyWorkspace }) => {
+test('requires an explicit owner decision for the reviewed service', setupFixtureRequired, async ({ page, leapmuxServer, emptyWorkspace, modelScript }) => {
   test.skip(!hasIsolatedGatewaySuite(), gatewayCommand)
   const service = fixtureService()
   await withHermesGatewayFixture(leapmuxServer, [
     { name: 'Harbor', service },
   ], async ([worker]) => {
-    await prepareGatewayFleet(page, leapmuxServer, emptyWorkspace.workspaceId, [worker!])
+    const open = await prepareGatewayFleet(page, leapmuxServer, emptyWorkspace.workspaceId, [worker!])
     for (const [outcome, reason] of [
       ['BUSY', 'Gateway is busy.'],
       ['UNVERIFIED', 'Could not verify activity.'],
@@ -37,6 +50,7 @@ test('requires an explicit owner decision for the reviewed service', setupFixtur
     await page.clock.install()
     const dialog = await gatewayShortcut(page, worker!)
     await expect(dialog).toContainText('Shared cleanup on Harbor')
+    await expect(dialog.getByText('All profiles are affected. Chats, bots and jobs may stop, even outside LeapMux.')).toBeVisible()
     const primary = dialog.getByRole('button', { name: 'Restart Gateway' })
     await expect(primary).toBeEnabled()
     await expect(dialog.locator('input[type="checkbox"]')).toHaveCount(0)
@@ -76,6 +90,63 @@ test('requires an explicit owner decision for the reviewed service', setupFixtur
     await primary.click()
     await expect(dialog.getByTestId('agent-restart-results')).toContainText('Skipped')
     expect(worker!.restarts).toBe(2)
+    await dialog.getByRole('button', { name: 'Done' }).click()
+    service.restart = 'READY'
+    await gatewayShortcut(page, worker!)
+    await expect(dialog.getByText('All profiles are affected. Chats, bots and jobs may stop, even outside LeapMux.')).toBeVisible()
+    await expect(dialog).not.toContainText('Shared cleanup')
+    await primary.click()
+    await expect(dialog).toContainText('Gateway ready.')
+    await dialog.getByRole('button', { name: 'Done' }).click()
+    expect(worker!.restarts).toBe(3)
+
+    const workspaceId = emptyWorkspace.workspaceId
+    await open(worker!, 'ops')
+    const ordinary = await openAgentViaAPI(leapmuxServer, workspaceId, undefined, { title: 'Ordinary task' })
+    await tabById(page, ordinary).click()
+    const processReview = await composerRestart(page)
+    await processReview.getByRole('radio', { name: /All Workers/ }).click()
+    await expect(processReview).toContainText('1 Claude Code tab')
+    await processReview.getByText('View affected tabs').click()
+    await expect(processReview).not.toContainText('Harbor ops')
+    await expect(processReview.getByText('View affected gateways')).toHaveCount(0)
+    await processReview.getByRole('button', { name: 'Cancel' }).click()
+    const reads = worker!.reviews
+    await withCodexAuthEnvironment({
+      mockModelURL: leapmuxServer.mockModelUrl,
+      homeDir: createTestDirectory('gateway-login-review-'),
+    }, async (auth) => {
+      await withNativeWorker(leapmuxServer, {
+        workerName: 'Codex login fixture',
+        dataDirPrefix: 'gateway-login-review',
+        env: auth.workerEnvironment,
+      }, async ({ server }) => {
+        const context = await nativeContext({
+          page,
+          modelScript,
+          leapmuxServer: server,
+          workspaceId,
+        })
+        const { agentId } = await openProviderAgent(server, workspaceId, CODEX_AGENT, { title: 'Codex login task' })
+        await tabById(page, agentId).click()
+        await sendNativeAnswer(context, 'Save the login conversation.', 'Saved.')
+        auth.login(CODEX_AUTH_OTHER_ACCOUNT)
+        await sendMessage(page, modelScript.prompt('Use the outdated login.'))
+        await expect.poll(() => auth.contentGenerations()).toHaveLength(2)
+        await waitForAgentIdle(page)
+        await sendMessage(page, modelScript.prompt('Queue while signed out.'))
+        await visibleOnly(page.getByTestId('queue-pause-banner')).getByRole('button', { name: 'Recover login' }).click()
+        const login = page.getByTestId('input-recovery-dialog')
+        await login.getByRole('radio', { name: /All Workers/ }).click()
+        await expect(login).toContainText('1 Codex tab')
+        await login.getByText('View affected tabs').click()
+        await expect(login).not.toContainText('Harbor ops')
+        await expect(login.getByText('View affected gateways')).toHaveCount(0)
+        await login.getByRole('button', { name: 'Cancel' }).click()
+      })
+    })
+    expect(worker!.reviews).toBe(reads)
+    expect(worker!.restarts).toBe(3)
   })
 })
 
@@ -95,9 +166,16 @@ test('uses the same owner decision from every Hermes launch point', setupFixture
     const context = {
       leapmuxServer: { ...leapmuxServer, workerId: worker!.workerId },
     }
-    const history = await readAllAgentMessages(context, id)
-    const row = visibleOnly(page.getByRole('menuitem', { name: 'Restart Hermes Gateway…' }))
-    await clickContextMenuItem(current, row)
+    const attempts = await observeRestartAttempts(page)
+    const menu = page.locator('menu:popover-open')
+    const checkAction = async () => {
+      const row = menu.getByRole('menuitem', { name: 'Restart Hermes Gateway…', exact: true })
+      await expect(row).toHaveCount(1)
+      await expect(menu.getByRole('menuitem', { name: 'Restart Agent…', exact: true })).toHaveCount(0)
+      await row.click()
+    }
+    await current.click({ button: 'right' })
+    await checkAction()
     const dialog = await restartDialog(page, true)
     await expect(dialog).toContainText('1 gateway on Studio')
     await expect(dialog.getByRole('radio', { name: /This Tab/ })).toHaveCount(0)
@@ -110,35 +188,68 @@ test('uses the same owner decision from every Hermes launch point', setupFixture
     await expect(dialog).toBeHidden()
     await page.setViewportSize({ width: 1280, height: 900 })
     await withTestWorkspace(leapmuxServer, 'inactive-viewer', async (other) => {
-      await openWorkspace(page, other.workspaceId)
+      // Stay in this document so the RPC listener covers every launch point.
+      await workspaceRowTitle(page, other.workspaceId).click()
+      await expect(workspaceRow(page, other.workspaceId)).toHaveAttribute('data-active', 'true')
       await expandWorkspaceRow(page, workspaceId)
       const leaf = sidebarLeaves(page, workspaceId).and(page.locator(tabIdSelector(id)))
-      await clickContextMenuItem(leaf, row)
+      await leaf.click({ button: 'right' })
+      await checkAction()
       await expect(dialog).toContainText('1 gateway on Studio')
       await dialog.getByRole('button', { name: 'Cancel' }).click()
       await expect(current).toBeHidden()
-      await openWorkspace(page, workspaceId)
+      await workspaceRowTitle(page, workspaceId).click()
+      await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'true')
     })
     await current.click()
     await waitForSettingsHydrated(page, 'permissionMode')
-    await composerRestart(page, true)
+    await queuePauseButton(page).click()
+    await expect(queuePauseButton(page)).toHaveAttribute('aria-label', 'Resume Queue')
+    const unsent = 'Hold this input in the Hermes viewer.'
+    await sendMessage(page, unsent)
+    await expect(page.getByTestId('agent-input-queue')).toContainText(unsent)
+    const queue = await readNativeInputQueue(context.leapmuxServer, id)
+    const viewer = await nativeAgentById(context, id)
+    expect(viewer?.agentSessionId).toBeTruthy()
+    const history = await readAllAgentMessages(context, id)
+    await openPlusMenu(page)
+    await checkAction()
     await dialog.getByRole('button', { name: 'Restart Gateway' }).click()
     await expect(dialog).toContainText('Gateway ready.')
     await dialog.getByRole('button', { name: 'Done' }).click()
     expect(await selectedAgentTabId(page)).toBe(id)
     expect(await readAllAgentMessages(context, id)).toEqual(history)
+    expect((await nativeAgentById(context, id))?.agentSessionId).toBe(viewer!.agentSessionId)
+    expect(await readNativeInputQueue(context.leapmuxServer, id)).toEqual(queue)
+    await expect(current).toBeVisible()
+    expect(await attempts()).toBe(0)
     for (const profile of ['unmatched', 'failed']) {
       const agentId = await open(worker!, profile)
       await tabById(page, agentId).click()
-      if (profile === 'failed')
-        await visibleOnly(page.getByTestId('agent-startup-error')).getByRole('button', { name: 'Restart Hermes Gateway…' }).click()
-      else
-        await composerRestart(page, true)
+      if (profile === 'failed') {
+        const banner = visibleOnly(page.getByTestId('agent-startup-error'))
+        await expect(banner.getByRole('button', { name: 'Restart Agent…', exact: true })).toHaveCount(0)
+        const action = banner.getByRole('button', { name: 'Restart Hermes Gateway…', exact: true })
+        await expect(action).toHaveCount(1)
+        await action.click()
+      }
+      else {
+        await openPlusMenu(page)
+        await checkAction()
+      }
       await expect(dialog).toContainText('Could not match this tab')
       await expect(dialog.getByRole('button', { name: 'Restart Gateway' })).toBeDisabled()
       await dialog.getByRole('button', { name: 'Cancel' }).click()
     }
     expect(worker!.restarts).toBe(1)
+    expect(await attempts()).toBe(0)
+    // Worker and tab inventory is private to the registrant. A different
+    // account cannot reach any of the launch points for these viewers.
+    await openAppAs(page, leapmuxServer.newuserToken)
+    await expect(workspaceRow(page, workspaceId)).toHaveCount(0)
+    await expect(gatewayWorkerRow(page, worker!)).toHaveCount(0)
+    await expect(current).toHaveCount(0)
+    await expect(visibleOnly(page.getByTestId('agent-startup-error'))).toHaveCount(0)
   })
 })
 
@@ -152,56 +263,90 @@ test('restarts each verified gateway once across Worker aliases', setupFixtureRe
     { name: 'Mirror', service: shared },
     { name: 'Atlas', service: atlas },
     { name: 'Laptop', service: laptop },
+    {
+      name: 'Offline',
+      service: fixtureService(),
+      disconnect: true,
+    },
+    {
+      name: 'Tabless',
+      service: fixtureService('REVIEWED_SYSTEMD_PRIVATE'),
+    },
   ], async (workers) => {
     const open = await prepareGatewayFleet(page, leapmuxServer, emptyWorkspace.workspaceId, workers)
-    for (const worker of workers)
-      await open(worker, 'ops')
-    await open(workers[0]!, 'work')
-    await open(workers[2]!, 'unmatched')
-    const dialog = await gatewayShortcut(page, workers[0]!)
-    await dialog.getByRole('radio', { name: /All Workers/ }).click()
-    await expect(dialog).toContainText('3 gateways selected · 9 profiles')
-    await expect(dialog).toContainText(/Shared cleanup on Studio and Atlas/)
-    const details = dialog.getByText('View affected gateways')
-    await details.click()
-    await expect(dialog.getByRole('checkbox')).toHaveCount(3)
-    await expect(dialog).toContainText('Mirror shares this gateway')
-    await expect(dialog).not.toContainText('Atlas unmatched')
-    await dialog.getByRole('checkbox', { name: /Atlas/ }).uncheck()
-    await details.click()
-    await expect(dialog).toContainText('2 gateways selected · 6 profiles')
-    await expect(dialog).toContainText('Shared cleanup on Studio can')
-    await details.click()
-    for (const box of await dialog.getByRole('checkbox').all())
-      await box.uncheck()
-    await expect(dialog.getByRole('button', { name: 'Restart Gateway' })).toBeDisabled()
-    await dialog.getByRole('radio', { name: /This Worker/ }).click()
-    await expect(dialog.locator('details')).toHaveAttribute('open')
-    await dialog.getByRole('radio', { name: /All Workers/ }).click()
-    await dialog.getByRole('checkbox', { name: /Atlas/ }).uncheck()
-    shared.restart = 'BUSY'
-    await dialog.getByRole('button', { name: 'Restart 2 Gateways' }).click()
-    const results = dialog.getByTestId('agent-restart-results')
-    await expect(results).toContainText('Busy')
-    await expect(results).toContainText('Ready')
-    expect(workers.map(w => w.restarts)).toEqual([1, 0, 0, 1])
-    await dialog.getByRole('button', { name: 'Done' }).click()
-    const held = deferred<void>()
-    shared.pending = held.promise
-    shared.restart = 'READY'
-    await page.clock.install()
-    await gatewayShortcut(page, workers[0]!)
-    await dialog.getByRole('radio', { name: /All Workers/ }).click()
-    try {
-      await dialog.getByRole('button', { name: 'Restart 3 Gateways' }).click()
-      await expect.poll(() => workers[0]!.restarts).toBe(2)
-      await page.clock.fastForward(61000)
-    }
-    finally {
-      held.resolve()
-    }
-    await expect(results.getByText('Not attempted')).toHaveCount(2)
-    expect(workers.map(w => w.restarts)).toEqual([2, 0, 0, 1])
+    await withTestWorkspace(leapmuxServer, 'other-gateway-viewers', async (other) => {
+      for (const worker of workers.slice(0, 5))
+        await open(worker, 'ops')
+      const crossWorkspace = await open(workers[0]!, 'work', other.workspaceId)
+      await openWorkspace(page, other.workspaceId)
+      await expect(tabById(page, crossWorkspace)).toBeVisible()
+      await openWorkspace(page, emptyWorkspace.workspaceId)
+      await open(workers[2]!, 'unmatched')
+      await workers[4]!.stop!()
+      await expect(gatewayWorkerRow(page, workers[4]!).locator('[data-status="disconnected"]')).toBeVisible()
+      const offlineReviews = workers[4]!.reviews
+      const tabless = await gatewayShortcut(page, workers[5]!)
+      await expect(tabless.getByRole('button', { name: 'Restart Gateway' })).toBeEnabled()
+      await tabless.getByRole('radio', { name: /All Workers/ }).click()
+      await expect(tabless).toContainText('3 gateways selected · 9 profiles')
+      await expect(tabless).toContainText('Offline is offline and excluded.')
+      await tabless.getByText('View affected gateways').click()
+      await expect(tabless.getByRole('checkbox', { name: /Tabless|Offline/ })).toHaveCount(0)
+      await tabless.getByRole('button', { name: 'Cancel' }).click()
+
+      const dialog = await gatewayShortcut(page, workers[0]!)
+      await dialog.getByRole('radio', { name: /All Workers/ }).click()
+      await expect(dialog).toContainText('3 gateways selected · 9 profiles')
+      await expect(dialog).toContainText(/Shared cleanup on Studio and Atlas/)
+      const details = dialog.getByText('View affected gateways')
+      await details.click()
+      await expect(dialog.getByRole('checkbox')).toHaveCount(3)
+      await expect(dialog).toContainText('Mirror shares this gateway')
+      await expect(dialog).not.toContainText('Atlas unmatched')
+      await expect(dialog.getByRole('checkbox', { name: /Offline|Tabless/ })).toHaveCount(0)
+      await expect(dialog).toContainText('Studio work')
+      for (const name of ['Studio', 'Atlas', 'Laptop']) {
+        await expect(dialog.getByRole('checkbox', {
+          name: new RegExp(name),
+        })).toHaveAccessibleName(/default, ops, work/)
+      }
+      await dialog.getByRole('checkbox', { name: /Atlas/ }).uncheck()
+      await details.click()
+      await expect(dialog).toContainText('2 gateways selected · 6 profiles')
+      await expect(dialog).toContainText('Shared cleanup on Studio can')
+      await details.click()
+      for (const box of await dialog.getByRole('checkbox').all())
+        await box.uncheck()
+      await expect(dialog.getByRole('button', { name: 'Restart Gateway' })).toBeDisabled()
+      await dialog.getByRole('radio', { name: /This Worker/ }).click()
+      await expect(dialog.locator('details')).toHaveAttribute('open')
+      await dialog.getByRole('radio', { name: /All Workers/ }).click()
+      await dialog.getByRole('checkbox', { name: /Atlas/ }).uncheck()
+      shared.restart = 'BUSY'
+      await dialog.getByRole('button', { name: 'Restart 2 Gateways' }).click()
+      const results = dialog.getByTestId('agent-restart-results')
+      await expect(results).toContainText('Busy')
+      await expect(results).toContainText('Ready')
+      expect(workers.map(w => w.restarts)).toEqual([1, 0, 0, 1, 0, 0])
+      await dialog.getByRole('button', { name: 'Done' }).click()
+      const held = deferred<void>()
+      shared.pending = held.promise
+      shared.restart = 'READY'
+      await page.clock.install()
+      await gatewayShortcut(page, workers[0]!)
+      await dialog.getByRole('radio', { name: /All Workers/ }).click()
+      try {
+        await dialog.getByRole('button', { name: 'Restart 3 Gateways' }).click()
+        await expect.poll(() => workers[0]!.restarts).toBe(2)
+        await page.clock.fastForward(61000)
+      }
+      finally {
+        held.resolve()
+      }
+      await expect(results.getByText('Not attempted')).toHaveCount(2)
+      expect(workers.map(w => w.restarts)).toEqual([2, 0, 0, 1, 0, 0])
+      expect(workers[4]!.reviews).toBe(offlineReviews)
+    })
   })
 })
 
@@ -235,6 +380,8 @@ test('requires a fresh review when the representative disconnects', setupFixture
     await dialog.getByText('View affected gateways').click()
     const reads = workers.map(w => w.reviews)
     await first!.stop!()
+    await expect(gatewayWorkerRow(page, first!).locator('[data-status="disconnected"]')).toBeVisible()
+    await expect(gatewayWorkerRow(page, second!).locator('[data-status="connected"]')).toBeVisible()
     await expect(primary).toBeDisabled()
     await expect(dialog).toContainText('Review expired or changed.')
     await page.keyboard.press('Enter')
@@ -242,6 +389,10 @@ test('requires a fresh review when the representative disconnects', setupFixture
     expect(workers.map(w => w.restarts)).toEqual([0, 0, 0])
     await dialog.getByRole('button', { name: 'Check Again' }).click()
     await select()
+    await expect.poll(() => second!.reviews).toBe(reads[workers.indexOf(second!)]! + 1)
+    expect(first!.reviews).toBe(reads[workers.indexOf(first!)])
+    await expect(dialog).toContainText(`Shared cleanup on ${second!.name} can`)
+    expect(workers.map(w => w.restarts)).toEqual([0, 0, 0])
     await primary.click()
     await expect(dialog).toContainText('Gateway ready.')
     expect(first!.restarts).toBe(0)
@@ -266,32 +417,55 @@ test('stops after a lost gateway reply without retrying on reconnect', setupFixt
         route.connectToServer()
       })
       const open = await prepareGatewayFleet(client, leapmuxServer, emptyWorkspace.workspaceId, workers)
-      for (const worker of workers)
-        await open(worker)
-      const dialog = await gatewayShortcut(client, workers[0]!)
+      const [studio, harbor] = workers
+      await open(studio!)
+      const harborViewer = await open(harbor!)
+      const harborDirectory = await realpath(join(harbor!.dataDir, 'views', 'default'))
+      await tabById(client, harborViewer).click()
+      const files = sidebarSectionHeader(client, 'files')
+      await expandSidebarSection(files)
+      const refresh = files.getByTestId('files-refresh')
+      await expect(visibleOnly(client.locator('[data-working-dir]'))).toHaveAttribute('data-working-dir', harborDirectory)
+      await expect(refresh).toBeEnabled()
+      const dialog = await gatewayShortcut(client, studio!)
       await dialog.getByRole('radio', { name: /All Workers/ }).click()
       const held = deferred<void>()
       service.pending = held.promise
       const results = dialog.getByTestId('agent-restart-results')
+      const assertResults = async () => {
+        await expect(results.getByRole('listitem')).toHaveCount(2)
+        await expect(results.getByRole('listitem').filter({ hasText: 'Studio' })).toContainText('Unconfirmed')
+        await expect(results.getByRole('listitem').filter({ hasText: 'Harbor' })).toContainText('Not attempted')
+      }
       let sockets = 0
       try {
         await dialog.getByRole('button', { name: 'Restart 2 Gateways' }).click()
-        await expect.poll(() => workers[0]!.restarts).toBe(1)
+        await expect.poll(() => studio!.restarts).toBe(1)
+        await dialog.getByRole('button', { name: 'Dismiss' }).click()
+        await expect(dialog).toBeHidden()
         sockets = routes.size
         expect(sockets).toBeGreaterThan(0)
         await Promise.all([...routes].map(route => route.close({ code: 1012, reason: 'Discard the held reply' })))
-        await expect(results).toContainText('Unconfirmed')
-        await expect(results).toContainText('Not attempted')
+        await expect(client.getByText(/Batch \d+ · 1 unconfirmed, 1 not attempted/)).toBeVisible()
       }
       finally {
         held.resolve()
       }
-      await dialog.getByRole('button', { name: 'Done' }).click()
       await expect.poll(() => routes.size).toBeGreaterThan(sockets)
-      await gatewayShortcut(client, workers[1]!)
-      await expect(dialog.getByRole('button', { name: 'Restart Gateway' })).toBeEnabled()
-      expect(routes.size).toBeGreaterThan(sockets)
+      const marker = 'gateway-reconnect.txt'
+      await writeFile(join(harborDirectory, marker), 'The Harbor Worker answered a directory read.\n')
+      await expect(visibleOnly(client.locator('[data-working-dir]'))).toHaveAttribute('data-working-dir', harborDirectory)
+      await installRpcListeners(client)
+      await refresh.click()
+      await expect.poll(() => client.evaluate((method) => {
+        const browser = window as Window & { __rpcMarks?: RpcMark[] }
+        return browser.__rpcMarks!.some(mark => mark.type === 'rpc-recv' && mark.method === method && mark.ok === true)
+      }, procedureOf(WorkerFileService.method.listDirectory))).toBe(true)
+      await expect(treeRow(client, marker, { exact: true })).toBeVisible()
+      await client.getByRole('button', { name: 'View Results' }).click()
+      await assertResults()
       expect(workers.map(w => w.restarts)).toEqual([1, 0])
+      await dialog.getByRole('button', { name: 'Done' }).click()
     })
   })
 })

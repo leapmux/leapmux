@@ -372,7 +372,13 @@ func (b *JSONRPCProcess) handleJSONRPCResponse(line *ParsedLine) bool {
 
 // ReadOutputLoop reads framed JSON messages and dispatches requests and events.
 func (b *JSONRPCProcess) ReadOutputLoop(scanner *bufio.Scanner, handle LineHandler) {
-	b.ReadOutput(scanner, b.handleJSONRPCResponse, handle)
+	b.ReadOutputLoopWithEOF(scanner, handle, nil)
+}
+
+// ReadOutputLoopWithEOF runs beforeExit after framing ends and before the
+// process records exit. Matched replies still bypass the conversation handler.
+func (b *JSONRPCProcess) ReadOutputLoopWithEOF(scanner *bufio.Scanner, handle LineHandler, beforeExit func()) {
+	b.ReadOutputWithEOF(scanner, b.handleJSONRPCResponse, handle, beforeExit)
 }
 
 // parseJSONRPCError reads a native protocol error's code, message and data.

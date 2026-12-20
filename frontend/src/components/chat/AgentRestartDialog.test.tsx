@@ -192,6 +192,32 @@ describe('AgentRestartDialog', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('announces the only selected login target when the origin was excluded', async () => {
+    const release = deferred<{ snapshot: ReturnType<typeof create<typeof AgentInputQueueSnapshotSchema>> }>()
+    rpc.recoverAgentInputProcess.mockReturnValueOnce(release.promise)
+    const { review } = mount('login')
+    await waitFor(() => expect(review.check('all').targets).toHaveLength(3))
+    await choose(/All Workers/)
+    await fireEvent.click(within(disclosure()).getByText('View affected tabs'))
+    for (const title of ['Tab 0', 'Tab 1']) {
+      await fireEvent.click(screen.getByRole('checkbox', {
+        name: new RegExp(title),
+      }))
+    }
+
+    await click('Recover login')
+    expect(rpc.recoverAgentInputProcess).toHaveBeenCalledExactlyOnceWith('b', {
+      agentId: '3',
+      recovery: recoveryFor('3'),
+    }, expect.anything())
+    expect(screen.getByText(/Recovering login ·/)).toHaveTextContent('Recovering login · Tab 3')
+
+    release.resolve({
+      snapshot: create(AgentInputQueueSnapshotSchema, { revision: 2n }),
+    })
+    await screen.findByTestId('input-recovery-results')
+  })
+
   it('reports missing recovery replies and independent failures without another approval', async () => {
     const fixture = restartFixture()
     fixture.recovery.recoverTargets = vi.fn(async targets => [

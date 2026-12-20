@@ -2204,6 +2204,7 @@ describe('ChatView', () => {
     const run = vi.fn()
     const [away, setAway] = createSignal(history)
     const [agentStatus, setStatus] = createSignal(AgentStatus.STARTUP_FAILED)
+    let api!: ChatScrollApi
     render(() => (
       <PreferencesProvider>
         <ChatView
@@ -2227,13 +2228,18 @@ describe('ChatView', () => {
           pagination={{
             hasNewerMessages: away(),
           }}
+          onScrollApiReady={(ready) => { api = ready }}
         />
       </PreferencesProvider>
     ))
-    if (history)
+    if (history) {
       expect(screen.queryByText('Viewer unavailable')).toBeNull()
+      expect(api.startupBannerVisible()).toBe(false)
+    }
     setAway(false)
     const banner = screen.getByTestId('agent-startup-error')
+    expect(banner.style.color).toBe('var(--danger-text)')
+    expect(api.startupBannerVisible()).toBe(!history)
     expect(banner).toHaveTextContent('Viewer unavailable')
     fireEvent.click(within(banner).getByRole('button', { name: 'Restart Hermes Gateway…' }))
     expect(run).toHaveBeenCalledOnce()
@@ -2276,6 +2282,7 @@ describe('ChatView', () => {
   })
 
   it('shows the trailing startup banner at the live tail with visible history', () => {
+    let api!: ChatScrollApi
     render(() => (
       <PreferencesProvider>
         <ChatView
@@ -2285,9 +2292,11 @@ describe('ChatView', () => {
 
           agentLifecycle={{ agentStatus: AgentStatus.STARTING, providerLabel: 'Claude Code' }}
           pagination={{ hasNewerMessages: false }}
+          onScrollApiReady={(ready) => { api = ready }}
         />
       </PreferencesProvider>
     ))
+    expect(api.startupBannerVisible()).toBe(true)
     expect(screen.getByTestId('agent-startup-overlay')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-startup-prompt-open')).not.toBeInTheDocument()
   })

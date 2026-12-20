@@ -201,7 +201,7 @@ func connectZCodeSession(ctx context.Context, a *Agent, stdout, stderrPipe io.Re
 	a.DrainStderr(stderrPipe)
 
 	scanner := a.NewOutputScanner(stdout)
-	go a.ReadOutput(scanner, a.interceptResponse, a.handleOutput)
+	go a.ReadOutputWithEOF(scanner, a.interceptResponse, a.handleOutput, a.resumeFrames.ReaderExited)
 
 	cleanup := func() {
 		a.Stop()

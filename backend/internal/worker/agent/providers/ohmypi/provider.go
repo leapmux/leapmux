@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/jsonfield"
@@ -135,13 +134,6 @@ func (ompProvider) ResumeFileIdentity(handle string) (string, bool, error) {
 }
 
 func restartFileIdentity(path string) (string, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", errors.New("the selected session is not a regular file")
-	}
 	lines, _, err := sessionstore.JSONLHead(path, sessionstore.JSONLProbeBytes)
 	if err != nil {
 		return "", err

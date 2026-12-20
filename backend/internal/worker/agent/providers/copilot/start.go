@@ -82,7 +82,7 @@ func openCopilotCatalogSession(ctx context.Context, opts agent.Options, sink age
 	// Adopt the connection BEFORE the reader starts. The reader reaches this agent
 	// through the embedded pointer, so a frame that arrived first would read a nil one.
 	a.copilotConnection = connection
-	connection.startReading(a.handleNativeOutput)
+	connection.startReading(a.handleNativeOutput, a.resumeFrames.ReaderExited)
 	if err := connection.verifyNativeProtocol(opts); err != nil {
 		return nil, nil, err
 	}

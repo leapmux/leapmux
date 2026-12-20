@@ -67,7 +67,7 @@ func (h *OutputHandler) sampleRestartActivity(ctx context.Context, root string) 
 
 // restartActivity runs under transcript ownership. Never wait for a cache
 // or activity lock here. Their holders can need the transcript lock.
-func (h *OutputHandler) restartActivity(o *restartObservation, sample restartActivitySample) error {
+func (h *OutputHandler) restartActivity(o *restartObservation, sample restartActivitySample, queueTurnActive bool, hasOpenSpans func() bool) error {
 	root := o.row.ID
 	cache := sample.cache
 	if !cache.Mu.TryLock() {
@@ -148,10 +148,10 @@ func (h *OutputHandler) restartActivity(o *restartObservation, sample restartAct
 		facts.PromptPending = facts.PromptPending || len(entry.pendingControl) > 0
 		facts.OtherWork = facts.OtherWork || entry.wakeupPending
 	}
-	spans := h.hasOpenRootSpans(root)
+	spans := hasOpenSpans()
 	if !unchanged() {
 		return errRestartActivity
 	}
-	facts.OtherWork = facts.OtherWork || spans
+	facts.OtherWork = facts.OtherWork || spans || queueTurnActive && !facts.TurnActive
 	return nil
 }

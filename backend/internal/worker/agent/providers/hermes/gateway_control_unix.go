@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"unicode/utf8"
@@ -30,7 +31,7 @@ func privateGatewayNode(info os.FileInfo, kind, mask os.FileMode) bool {
 	return ok && int(stat.Uid) == os.Geteuid() && info.Mode().Type() == kind && info.Mode().Perm()&mask == 0
 }
 
-func readPrivateGatewayFile(path string, limit int64) ([]byte, error) {
+func readOwnedGatewayFile(path string, limit int64, forbidden, required os.FileMode) ([]byte, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, agent.ErrGatewayUnsupported
@@ -38,7 +39,7 @@ func readPrivateGatewayFile(path string, limit int64) ([]byte, error) {
 	file := os.NewFile(uintptr(fd), path)
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
-	if err != nil || !privateGatewayNode(info, 0, 0077) {
+	if err != nil || !privateGatewayNode(info, 0, forbidden) || info.Mode().Perm()&required != required {
 		return nil, agent.ErrGatewayUnverified
 	}
 	data, err := io.ReadAll(io.LimitReader(file, limit+1))
@@ -69,14 +70,14 @@ func gatewaySocketPath(home string) (string, error) {
 	} else if !os.IsNotExist(err) {
 		return "", agent.ErrGatewayUnverified
 	}
-	raw, err := readPrivateGatewayFile(filepath.Join(home, "gateway.sock.path"), 4096)
+	raw, err := readOwnedGatewayFile(filepath.Join(home, "gateway.sock.path"), 4096, 0077, 0)
 	if err != nil {
 		return "", err
 	}
 	target := strings.TrimSpace(string(raw))
 	dir := filepath.Dir(target)
 	canonical, err = filepath.EvalSymlinks(target)
-	if err != nil || !filepath.IsAbs(target) || canonical != target || filepath.Base(target) != "control.sock" || filepath.Base(dir) != gatewaySocketDir(home) {
+	if err != nil || !filepath.IsAbs(target) || !matchesGatewaySocketPath(target, canonical) || filepath.Base(target) != "control.sock" || filepath.Base(dir) != gatewaySocketDir(home) {
 		return "", agent.ErrGatewayUnverified
 	}
 	info, err = os.Lstat(dir)
@@ -90,7 +91,22 @@ func gatewaySocketPath(home string) (string, error) {
 	return target, nil
 }
 
+func matchesGatewaySocketPath(target, canonical string) bool {
+	if canonical == target {
+		return true
+	}
+	// macOS installs these aliases above the stock temporary directories.
+	// The private directory and socket must retain their original spelling.
+	return runtime.GOOS == "darwin" && filepath.Clean(target) == target &&
+		(strings.HasPrefix(target, "/tmp/") || strings.HasPrefix(target, "/var/")) &&
+		canonical == "/private"+target
+}
+
 func dialGatewayControl(ctx context.Context, home string) (net.Conn, controlPeer, error) {
+	return dialGatewayControlWithPeer(ctx, home, gatewayPeer)
+}
+
+func dialGatewayControlWithPeer(ctx context.Context, home string, credentials func(int) (controlPeer, error)) (net.Conn, controlPeer, error) {
 	path, err := gatewaySocketPath(home)
 	if err != nil {
 		return nil, controlPeer{}, err
@@ -103,11 +119,23 @@ func dialGatewayControl(ctx context.Context, home string) (net.Conn, controlPeer
 	var peer controlPeer
 	var peerErr error
 	if err == nil {
-		err = raw.Control(func(fd uintptr) { peer, peerErr = gatewayPeer(int(fd)) })
+		err = raw.Control(func(fd uintptr) { peer, peerErr = credentials(int(fd)) })
 	}
 	if err != nil || peerErr != nil || peer.pid < 1 || int(peer.uid) != os.Geteuid() {
 		_ = conn.Close()
 		return nil, controlPeer{}, agent.ErrGatewayUnverified
 	}
 	return conn, peer, nil
+}
+
+// hermesShellQuote matches shlex.quote in the pinned POSIX launcher templates.
+func hermesShellQuote(word string) string {
+	if word != "" && strings.IndexFunc(word, func(r rune) bool {
+		letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+		digit := r >= '0' && r <= '9'
+		return !letter && !digit && !strings.ContainsRune("_@%+=:,./-", r)
+	}) == -1 {
+		return word
+	}
+	return "'" + strings.ReplaceAll(word, "'", "'\"'\"'") + "'"
 }

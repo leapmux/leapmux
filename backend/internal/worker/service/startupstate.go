@@ -856,8 +856,15 @@ func (r *startupCore) retireInterrupted(id string, h *startupEntry, closed, arch
 // that a close already retired must not overwrite the entry of the replacement
 // startup that reclaimed the same id.
 func (r *startupCore) fail(h *startupEntry, startupError string) {
+	r.recordFailure(h, startupError)
+}
+
+// recordFailure retains a diagnostic only while its startup owns the transition.
+// A manual restart can end the status override before the queue settlement
+// completes, so its in-flight entry supplies ownership even after succeed.
+func (r *startupCore) recordFailure(h *startupEntry, startupError string) bool {
 	if h == nil {
-		return
+		return false
 	}
 	id := h.id
 	entry := &startupEntry{id: id, failed: true, startupError: startupError}
@@ -870,12 +877,13 @@ func (r *startupCore) fail(h *startupEntry, startupError string) {
 	}, startupFailedEvictionTag)
 	r.mu.Lock()
 	prev, held := r.entries[id]
-	if held && prev != h {
-		// A close retired h and something else claimed the id. Recording this
-		// failure would evict that claim.
+	if held && prev != h || h.manualRestart && (r.inflight[id] != h || r.closeInProgress[id] > 0 ||
+		h.closeRaced || h.archiveStopped || h.shutdownStopped || r.promptsClosed) {
+		// A canceled manual restart cannot report a failure. A newer claim
+		// owns its own outcome even if this startup still runs.
 		r.mu.Unlock()
 		entry.stopEviction()
-		return
+		return false
 	}
 	if h.creation != nil {
 		message := startupError
@@ -895,6 +903,7 @@ func (r *startupCore) fail(h *startupEntry, startupError string) {
 	// cannot park this goroutine inside r.mu. h is never a failed entry, so
 	// prev carries a timer only when a caller failed the same handle twice.
 	prev.stopEviction()
+	return true
 }
 
 // cancelAndClear triggers the cancel func if one is registered and removes

@@ -237,7 +237,10 @@ describe('callWorker retries an Unavailable reply', () => {
       processInstanceId: 'p',
       outputGeneration: 1n,
     }))
-    callWorkerMock.mockRejectedValueOnce(unavailable()).mockResolvedValue({})
+    callWorkerMock.mockImplementationOnce(async (_worker, _method, _request, options) => {
+      options.assertBeforeSend(new AbortController().signal)
+      throw unavailable()
+    })
     expect(await operations.recoverTargets([target])).toMatchObject([
       { status: 'unconfirmed' },
     ])

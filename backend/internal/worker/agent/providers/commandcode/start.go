@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -112,7 +113,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	stdout, stderr := pipes.Stdout(), pipes.Stderr()
 	a := &Agent{
-		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
+		resumeFrames:   providerkit.NewResumeFrames(opts.ResumeOutput),
 		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "Command Code", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)},
 		runtimeDir:     directory, bridgeSecret: secret, outputDone: make(chan struct{}),
 		workingDir: opts.WorkingDir, homeDir: opts.HomeDir, clock: quartz.NewReal(),
@@ -131,11 +132,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		return nil, err
 	}
 	a.DrainStderr(stderr)
-	go func() {
-		defer close(a.outputDone)
-		a.ReadOutputLoop(a.NewOutputScanner(stdout), a.handleOutput)
-		a.finishStream()
-	}()
+	go a.readOutputLoop(stdout)
 	err = a.initializeSession(opts)
 	if err != nil {
 		a.Stop()
@@ -171,6 +168,13 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	// Worker stored while the agent started.
 	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().ConfirmedOptions())
 	return a, nil
+}
+
+func (a *Agent) readOutputLoop(stdout io.Reader) {
+	defer close(a.outputDone)
+	a.ReadOutputLoopWithEOF(a.NewOutputScanner(stdout), a.handleOutput, a.resumeFrames.ReaderExited)
+	a.resumeFrames.WaitForDrain()
+	a.finishStream()
 }
 
 func launchArgs(opts agent.Options, directory string) ([]string, error) {
@@ -329,9 +333,10 @@ func (a *Agent) initializeSession(opts agent.Options) error {
 	a.Mu.Lock()
 	err = a.adoptStateLocked(state)
 	a.Mu.Unlock()
-	if err == nil {
-		a.resumeFrames.Release()
-		err = a.confirmLaunchEffort(launchEffort(opts), timeout)
+	if err != nil {
+		a.resumeFrames.Discard()
+		return err
 	}
-	return err
+	a.resumeFrames.Release()
+	return a.confirmLaunchEffort(launchEffort(opts), timeout)
 }

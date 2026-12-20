@@ -959,6 +959,12 @@ func (m *Manager) finishPreparedBypassLocked(
 	return finished, err
 }
 
+func (c *coordinator) manualRestartActive() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.manualRestart
+}
+
 // Steer prepares output ordering, delivers one input, and applies the provider's echo policy.
 func (m *Manager) Steer(ctx context.Context, agentID, inputID string) (Snapshot, error) {
 	if !m.beginActivity() {
@@ -966,13 +972,18 @@ func (m *Manager) Steer(ctx context.Context, agentID, inputID string) (Snapshot,
 	}
 	defer m.endActivity()
 	c := m.coordinator(agentID)
-	if m.dispatcher == nil || !m.dispatcher.SupportsSteering(agentID) {
-		return Snapshot{}, ErrSteeringUnsupported
+	if c.manualRestartActive() {
+		return Snapshot{}, ErrPlannedRestart
 	}
+	supported := m.dispatcher != nil && m.dispatcher.SupportsSteering(agentID)
 	c.mu.Lock()
 	if c.manualRestart {
 		c.mu.Unlock()
 		return Snapshot{}, ErrPlannedRestart
+	}
+	if !supported {
+		c.mu.Unlock()
+		return Snapshot{}, ErrSteeringUnsupported
 	}
 	if c.retired || c.forkReaders != 0 {
 		c.mu.Unlock()
@@ -1338,14 +1349,19 @@ func (m *Manager) Preempt(ctx context.Context, agentID, inputID string) (Preempt
 		return PreemptResult{}, ErrManagerStopped
 	}
 	defer m.endActivity()
-	if m.dispatcher == nil || !m.dispatcher.SupportsPreemption(agentID) {
-		return PreemptResult{}, ErrPreemptionUnsupported
-	}
 	c := m.coordinator(agentID)
+	if c.manualRestartActive() {
+		return PreemptResult{}, ErrPlannedRestart
+	}
+	supported := m.dispatcher != nil && m.dispatcher.SupportsPreemption(agentID)
 	c.mu.Lock()
 	if c.manualRestart {
 		c.mu.Unlock()
 		return PreemptResult{}, ErrPlannedRestart
+	}
+	if !supported {
+		c.mu.Unlock()
+		return PreemptResult{}, ErrPreemptionUnsupported
 	}
 	if c.retired || c.forkReaders != 0 {
 		c.mu.Unlock()

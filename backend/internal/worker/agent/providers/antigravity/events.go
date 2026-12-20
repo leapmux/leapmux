@@ -91,7 +91,22 @@ func readExecutorTermination(raw json.RawMessage) (executorTermination, bool) {
 }
 
 type trajectoryPatch struct {
-	StepsUpdate stepsPatch `json:"stepsUpdate"`
+	StepsUpdate  stepsPatch `json:"stepsUpdate"`
+	stepsPresent bool
+}
+
+func (p *trajectoryPatch) UnmarshalJSON(raw []byte) error {
+	var decoded struct {
+		StepsUpdate *stepsPatch `json:"stepsUpdate"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return err
+	}
+	*p = trajectoryPatch{stepsPresent: decoded.StepsUpdate != nil}
+	if p.stepsPresent {
+		p.StepsUpdate = *decoded.StepsUpdate
+	}
+	return nil
 }
 
 type stepsPatch struct {

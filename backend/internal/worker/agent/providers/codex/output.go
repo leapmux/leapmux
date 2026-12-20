@@ -31,9 +31,7 @@ const codexMethodThreadClosed = "thread/closed"
 func handleCodexOutput(a *Agent, line *providerkit.ParsedLine) {
 	// A server call can hold up the resume response. Never authorize it
 	// before the thread is known or make the reader wait for that reply.
-	if a.resumeOutput != nil && line.Method != "" && line.HasID() && !a.resumeOutput.OutputAdmitted() {
-		a.resumeFrames.Discard()
-		a.resumeOutput.Reject(agent.ErrResumeUnverified)
+	if line.Method != "" && line.HasID() && a.resumeFrames.RejectIfUnadmitted(agent.ErrResumeUnverified) {
 		return
 	}
 	if a.resumeFrames.Hold(line.Raw, func(raw []byte) { a.dispatchResumeFrame(providerkit.ParseLine(raw)) }) {

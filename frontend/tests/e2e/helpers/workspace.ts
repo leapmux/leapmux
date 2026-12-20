@@ -194,6 +194,8 @@ export async function showWorkspaceWithAgents(
 
 /** What a test states for one more agent that it opens in an existing workspace. */
 export interface ProviderAgentOpenOptions extends AgentOpenOverrides {
+  additionalDirs?: string[]
+  title?: string
   /**
    * An existing directory that the agent works in: one that the rule of the provider made, or a layout that
    * `deliberateWorkingDir` states. The default is a new directory of the provider.
@@ -224,7 +226,15 @@ export async function openProviderAgent(
   const request = agentOpenOptions(agent.provider, options)
   const workingDir = options.workingDir ?? newProviderWorkingDir(agent, options.directoryPrefix)
   options.prepare?.(workingDir)
-  const agentId = await openAgentViaAPI(server, workspaceId, workingDir, request)
+  const agentId = await openAgentViaAPI(server, workspaceId, workingDir, {
+    ...request,
+    ...(options.additionalDirs === undefined
+      ? {}
+      : { additionalDirs: options.additionalDirs }),
+    ...(options.title === undefined
+      ? {}
+      : { title: options.title }),
+  })
   return { agentId, workingDir }
 }
 

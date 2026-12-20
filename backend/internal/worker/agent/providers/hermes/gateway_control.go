@@ -62,26 +62,26 @@ var gatewayRunID = regexp.MustCompile("^[0-9a-f]{32}$")
 
 func readGatewayIdentity(raw []byte, peer controlPeer, home string) (gatewayInstance, error) {
 	var result struct {
-		PID          int      `json:"pid"`
-		Protocol     int      `json:"protocol"`
-		Kind         string   `json:"kind"`
-		Home         string   `json:"hermes_home"`
-		Supervisor   string   `json:"supervisor"`
-		Launch       string   `json:"launch_supervisor"`
-		Instance     string   `json:"instance_id"`
-		SessionsOnly bool     `json:"sessions_only"`
-		State        string   `json:"state"`
-		Runtime      int      `json:"runtime_protocol"`
-		Epoch        int64    `json:"authority_epoch"`
-		Origin       string   `json:"api_origin"`
-		Capabilities []string `json:"capabilities"`
+		PID          int            `json:"pid"`
+		Protocol     int            `json:"protocol"`
+		Kind         string         `json:"kind"`
+		Home         string         `json:"hermes_home"`
+		Supervisor   string         `json:"supervisor"`
+		Launch       jsontext.Value `json:"launch_supervisor"`
+		Instance     string         `json:"instance_id"`
+		SessionsOnly jsontext.Value `json:"sessions_only"`
+		State        string         `json:"state"`
+		Runtime      int            `json:"runtime_protocol"`
+		Epoch        int64          `json:"authority_epoch"`
+		Origin       string         `json:"api_origin"`
+		Capabilities []string       `json:"capabilities"`
 		Profiles     []struct {
 			ID   string `json:"profile_id"`
 			Home string `json:"home"`
 		} `json:"served_profiles"`
 	}
 	invalid := agent.ErrGatewayUnverified
-	if json.Unmarshal(raw, &result) != nil || result.PID <= 0 || result.PID != peer.pid || result.Protocol != 1 || result.Kind != "hermes-gateway" || result.Runtime != 1 || result.Home != home || result.SessionsOnly || result.State != "ready" || result.Epoch <= 0 || !gatewayRunID.MatchString(result.Instance) || !slices.Contains(result.Capabilities, "session-authority-v1") {
+	if json.Unmarshal(raw, &result) != nil || result.PID <= 0 || result.PID != peer.pid || result.Protocol != 1 || result.Kind != "hermes-gateway" || result.Runtime != 1 || result.Home != home || len(result.SessionsOnly) != 0 && string(result.SessionsOnly) != "false" || result.State != "ready" || result.Epoch <= 0 || !gatewayRunID.MatchString(result.Instance) || !slices.Contains(result.Capabilities, "session-authority-v1") {
 		return gatewayInstance{}, invalid
 	}
 	u, err := url.Parse(result.Origin)
@@ -93,7 +93,11 @@ func readGatewayIdentity(raw []byte, peer controlPeer, home string) (gatewayInst
 	if err != nil || !address.IsLoopback() || portErr != nil || port == 0 {
 		return gatewayInstance{}, invalid
 	}
-	if result.Launch != "" && result.Launch != result.Supervisor {
+	var launch string
+	if len(result.Launch) != 0 && (result.Launch.Kind() != '"' || json.Unmarshal(result.Launch, &launch) != nil) {
+		return gatewayInstance{}, invalid
+	}
+	if launch != "" && launch != result.Supervisor {
 		return gatewayInstance{}, agent.ErrGatewayUnsupported
 	}
 	if result.Supervisor != "systemd" && result.Supervisor != "launchd" {
@@ -108,7 +112,7 @@ func readGatewayIdentity(raw []byte, peer controlPeer, home string) (gatewayInst
 		label := "default"
 		if p.Home != home {
 			label = filepath.Base(p.Home)
-			if filepath.Dir(p.Home) != filepath.Join(home, "profiles") || label == "default" || strings.TrimSpace(label) != label || strings.ContainsAny(label, "/\\") || strings.IndexFunc(label, unicode.IsControl) >= 0 {
+			if filepath.Dir(p.Home) != filepath.Join(home, "profiles") || label == "default" || strings.HasPrefix(label, ".") || strings.TrimSpace(label) != label || strings.ContainsAny(label, "/\\") || strings.IndexFunc(label, unicode.IsControl) >= 0 {
 				return gatewayInstance{}, invalid
 			}
 		}

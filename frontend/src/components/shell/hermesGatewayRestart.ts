@@ -1,7 +1,9 @@
 import type { ReviewHermesGatewayRestartResponse } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { clone } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
 import { workerSystem } from '~/api/workerRpc'
 import { GatewayRestartOutcome as Outcome, ReviewHermesGatewayRestartResponseSchema, GatewayRestartService as Service } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { ChannelError } from '~/lib/channelError'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
 import { REQUEST_CONCURRENCY } from './agentInputRecoveryOperations'
 
@@ -231,9 +233,11 @@ export async function restartGateway(group: GatewayGroup, signal: AbortSignal): 
       }
     }
   }
-  catch {
+  catch (error) {
     if (!sent)
       return { status: 'refused', message: 'The verified Worker is unavailable.' }
+    if (error instanceof ChannelError && error.source === 'rpc' && error.code === Code.PermissionDenied)
+      return { status: 'refused', message: 'Only the connected Worker owner can restart the gateway.' }
   }
   return { status: 'unconfirmed', message: `Check ${workerName}. Restart may still happen.` }
 }

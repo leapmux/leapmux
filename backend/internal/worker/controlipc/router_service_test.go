@@ -320,9 +320,20 @@ func TestRouter_WatchWorkerPrivateEvents_FiltersAndRelay(t *testing.T) {
 	})
 }
 
+type scopedRestartDispatch struct {
+	dispatcher *channel.Dispatcher
+	caller     channel.Caller
+}
+
+func (d *scopedRestartDispatch) DispatchWith(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+	d.caller = caller
+	caller.Scopes = caller.Scopes.Without(leapmuxv1.Scope_SCOPE_AGENT_WRITE)
+	d.dispatcher.DispatchWith(ctx, caller, req, w)
+}
+
 func TestRouterRestartAgent(t *testing.T) {
 	t.Parallel()
-	svc, _, router := newRouterService(t)
+	svc, dispatcher, router := newRouterService(t)
 	_, err := svc.DB.ExecContext(t.Context(), "INSERT INTO agents (id) VALUES ('self')")
 	require.NoError(t, err)
 	payload, err := proto.Marshal(&leapmuxv1.RestartAgentRequest{AgentId: "self"})
@@ -333,4 +344,23 @@ func TestRouterRestartAgent(t *testing.T) {
 	assert.Equal(t, int32(codes.FailedPrecondition), reply.GetError().GetCode())
 	assert.Contains(t, reply.GetError().GetMessage(), "--allow-self")
 	assert.False(t, svc.Agents.HasAgent("self"))
+
+	limited := &scopedRestartDispatch{dispatcher: dispatcher}
+	router.LocalDispatcher = limited
+	for _, inspect := range []bool{false, true} {
+		procedure := leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure
+		var req proto.Message = &leapmuxv1.RestartAgentRequest{AgentId: "self", AllowSelf: true}
+		if inspect {
+			procedure = leapmuxv1connect.WorkerAgentServiceInspectAgentRestartProcedure
+			req = &leapmuxv1.InspectAgentRestartRequest{AgentId: "self"}
+		}
+		payload, err := proto.Marshal(req)
+		require.NoError(t, err)
+		reply, err := router.CallInner(t.Context(), token, "worker."+procedure, payload, "")
+		require.NoError(t, err)
+		assert.True(t, limited.caller.IsLocalIPC())
+		assert.Equal(t, "self", limited.caller.SourceTabID)
+		assert.Equal(t, int32(codes.PermissionDenied), reply.GetError().GetCode())
+		assert.False(t, svc.Agents.HasAgent("self"))
+	}
 }

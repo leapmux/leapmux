@@ -15,8 +15,10 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -181,4 +183,77 @@ func TestGatewayControlPeerSignal(t *testing.T) {
 	require.Error(t, first.signalRestart())
 	require.NoError(t, second.signalRestart())
 	wait()
+}
+
+func TestGatewaySocketPathSystemAlias(t *testing.T) {
+	t.Parallel()
+	root := testutil.ShortTempDir(t, "gateway")
+	canonical, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
+	home := filepath.Join(canonical, ".hermes")
+	require.NoError(t, os.Mkdir(home, 0700))
+	private := filepath.Join(root, gatewaySocketDir(home))
+	require.NoError(t, os.Mkdir(private, 0700))
+	socket := filepath.Join(private, "control.sock")
+	listener, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	require.NoError(t, os.Chmod(socket, 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "gateway.sock.path"), []byte(socket), 0600))
+	conn, peer, err := dialGatewayControl(t.Context(), home)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	assert.Equal(t, os.Getpid(), peer.pid)
+}
+
+func TestGatewayControlRejectsWrongPeerCredentials(t *testing.T) {
+	t.Parallel()
+	for _, mismatch := range []string{"uid", "pid"} {
+		t.Run(mismatch, func(t *testing.T) {
+			t.Parallel()
+			home, err := filepath.EvalSymlinks(testutil.ShortTempDir(t, "gw-peer"))
+			require.NoError(t, err)
+			path := filepath.Join(home, "gateway.sock")
+			listener, err := net.Listen("unix", path)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = listener.Close() })
+			require.NoError(t, os.Chmod(path, 0600))
+			replyDone := make(chan struct{})
+			go func() {
+				defer close(replyDone)
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				if _, err := bufio.NewReader(conn).ReadString('\n'); err != nil {
+					return
+				}
+				identity := strings.ReplaceAll(gatewayIdentityFixture, "/account/.hermes", home)
+				identity = strings.Replace(identity, `"pid":123`, fmt.Sprintf(`"pid":%d`, os.Getpid()), 1)
+				_, _ = fmt.Fprintf(conn, `{"id":1,"protocol":1,"ok":true,"result":%s}`+"\n", identity)
+			}()
+			dial := gatewayControl(func(ctx context.Context, home string) (net.Conn, controlPeer, error) {
+				return dialGatewayControlWithPeer(ctx, home, func(fd int) (controlPeer, error) {
+					peer, err := gatewayPeer(fd)
+					if mismatch == "uid" {
+						peer.uid++
+					} else {
+						peer.pid++
+					}
+					return peer, err
+				})
+			})
+			ctx := testutil.WallClockContext(t)
+			raw, peer, err := dial.query(ctx, home, "identify", time.Second)
+			if mismatch == "uid" {
+				require.ErrorIs(t, err, agent.ErrGatewayUnverified)
+			} else {
+				require.NoError(t, err)
+				_, err := readGatewayIdentity(raw, peer, home)
+				require.ErrorIs(t, err, agent.ErrGatewayUnverified)
+			}
+			testutil.Receive(t, replyDone, "disposable socket response")
+		})
+	}
 }

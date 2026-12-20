@@ -8,14 +8,19 @@ import { formatShortcut } from '~/lib/shortcuts/display'
 import { activateBindings } from '~/lib/shortcuts/keybindings'
 import { sharedTabMenuActions, TabContextMenu } from './TabContextMenu'
 
-/** Records what the mocked DropdownMenu last received for `contextMenuFor`. */
-const captured: { contextMenuFor?: () => HTMLElement | undefined } = {}
+/** Records the menu anchor and transition handler from the DropdownMenu mock. */
+const captured: {
+  contextMenuFor?: () => HTMLElement | undefined
+  onBeforeToggle?: (opening: boolean) => void
+} = {}
 
 // Mock DropdownMenu to render children directly (jsdom lacks the popover API).
 vi.mock('~/components/common/DropdownMenu', () => ({
   DropdownMenu(props: any) {
     // eslint-disable-next-line solid/reactivity -- capturing the accessor itself for the assertion, not reading it
     captured.contextMenuFor = props.contextMenuFor
+    // eslint-disable-next-line solid/reactivity -- keep the event callback to simulate opening the menu
+    captured.onBeforeToggle = props.onBeforeToggle
     return <>{props.children}</>
   },
   DropdownMenuItemContent(props: any) {
@@ -57,6 +62,7 @@ describe('TabContextMenu', () => {
         isClosing={closing()}
       />
     ))
+    captured.onBeforeToggle?.(true)
     const row = () => screen.getByRole('menuitem', { name: 'Restart Hermes Gateway…' })
     expect(screen.getByText('Fork Agent…').nextElementSibling).toBe(row())
     row().click()
@@ -67,6 +73,8 @@ describe('TabContextMenu', () => {
     expect(row()).toBeDisabled()
     expect(run).toHaveBeenCalledOnce()
     setArchived(true)
+    expect(row()).toBeDisabled()
+    captured.onBeforeToggle?.(false)
     expect(screen.queryByRole('menuitem')).toBeNull()
   })
 

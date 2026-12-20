@@ -2,6 +2,7 @@ package controlipc_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,14 +16,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 	"github.com/leapmux/leapmux/internal/worker/controlipc/controlipctest"
+	"github.com/leapmux/leapmux/internal/worker/crossworker"
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/accountpaths"
@@ -754,45 +759,134 @@ func TestFactory_SpawnedSocketEndsTunnelSessionsWhenTheWorkerStops(t *testing.T)
 	requireSessionEnded(t, msg.GetEnded(), endWorkerStopping)
 }
 
-type testResumeAuthority struct{ atomic.Bool }
+type resumeRouteRecorder struct {
+	local, source, relay, hub atomic.Int32
+}
 
-func (a *testResumeAuthority) OutputAdmitted() bool { return a.Load() }
+func (r *resumeRouteRecorder) DescribeCallSource(_ context.Context, tabID string) (*leapmuxv1.CallSource, error) {
+	r.source.Add(1)
+	return &leapmuxv1.CallSource{TabId: tabID}, nil
+}
+
+func (r *resumeRouteRecorder) GetBearer(context.Context, userid.UserID) (string, error) {
+	r.relay.Add(1)
+	return "", errors.New("relay delegation recorder stopped the call")
+}
+
+func (*resumeRouteRecorder) DropBearer(context.Context, userid.UserID, string) error { return nil }
+
+func (r *resumeRouteRecorder) CallHub(_ context.Context, _ userid.UserID, _ string, payload []byte) ([]byte, error) {
+	r.hub.Add(1)
+	return payload, nil
+}
 
 func TestFactory_ResumeAuthority(t *testing.T) {
 	t.Parallel()
-	f := &controlipc.Factory{SocketDir: socketDirectory(t), WorkerID: "worker-A"}
-	for _, admit := range []bool{true, false} {
-		authority := &testResumeAuthority{}
-		envs, cleanup, err := f.AgentSpawning(service.AgentSpawnInfo{UserID: userid.MustNew("user-1"), WorkerID: "worker-A", TabID: "agent-1", ResumeAuthority: authority})
+	const workerMethod = "/leapmux.v1.WorkerAgentService/ListAgents"
+	const hubMethod = "/leapmux.v1.WorkspaceService/LocateTab"
+	const denied = connect.CodePermissionDenied
+	recorder := &resumeRouteRecorder{}
+	dispatcher := channel.NewDispatcher()
+	dispatcher.Handle(workerMethod, channel.Registration{}, func(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+		recorder.local.Add(1)
+		_ = w.SendResponse(channelwire.NewPayloadResponse(req.GetPayload()))
+	})
+	endpoint, err := hubtransport.New("http://127.0.0.1:1")
+	require.NoError(t, err)
+	relay := crossworker.New(t.Context(), endpoint, nil, recorder)
+	t.Cleanup(relay.Close)
+	f := &controlipc.Factory{SocketDir: socketDirectory(t), WorkerID: "worker-A", Dispatcher: dispatcher, CrossWorker: relay, Sources: recorder, HubBridge: recorder}
+	t.Cleanup(func() { _ = f.Close() })
+	user := userid.MustNew("user-1")
+	newDecision := func() *agent.ResumeOutput {
+		var decision *agent.ResumeOutput
+		decision = agent.NewResumeOutput("saved", "saved", func(agent.ResumeProof) error {
+			return decision.CommitIfPending(func() error { return nil })
+		}, nil)
+		return decision
+	}
+	launch := func(tabID string, authority *agent.ResumeOutput) (func(bool), func(), []string) {
+		t.Helper()
+		envs, cleanup, err := f.AgentSpawning(service.AgentSpawnInfo{UserID: user, WorkerID: "worker-A", TabID: tabID, ResumeAuthority: authority})
 		require.NoError(t, err)
 		t.Cleanup(cleanup)
-		var sock, token string
-		for _, e := range envs {
-			if v, ok := strings.CutPrefix(e, "LEAPMUX_CONTROL_SOCK="); ok {
-				sock = v
-			}
-			if v, ok := strings.CutPrefix(e, "LEAPMUX_CONTROL_TOKEN="); ok {
-				token = v
-			}
-		}
-		require.NotEmpty(t, token)
-		client := ipcServiceClient(t, sock, token, unaryTestClient)
-		_, err = client.Whoami(t.Context(), &leapmuxv1.WhoamiRequest{})
-		assert.Error(t, err)
-		authority.Store(admit)
-		reply, err := client.Whoami(t.Context(), &leapmuxv1.WhoamiRequest{})
-		if admit {
-			require.NoError(t, err)
-			assert.Equal(t, "agent-1", reply.GetTabId())
-		} else {
-			assert.Error(t, err)
-		}
-		cleanup()
-		_, err = client.Whoami(t.Context(), &leapmuxv1.WhoamiRequest{})
-		assert.Error(t, err)
+		client := ipcServiceClient(t, envValue(t, envs, "LEAPMUX_CONTROL_SOCK"), envValue(t, envs, "LEAPMUX_CONTROL_TOKEN"), unaryTestClient)
+		return func(admitted bool) {
+				t.Helper()
+				localCalls, sourceCalls, relayCalls, hubCalls := recorder.local.Load(), recorder.source.Load(), recorder.relay.Load(), recorder.hub.Load()
+				// Route only after the minted token passes the per-launch admission check.
+				payload := []byte("body")
+				reply, err := client.Whoami(t.Context(), &leapmuxv1.WhoamiRequest{})
+				if admitted {
+					require.NoError(t, err)
+					assert.Equal(t, "agent-1", reply.GetTabId())
+				} else {
+					require.Equal(t, denied, connect.CodeOf(err))
+				}
+				local, err := client.CallInner(t.Context(), &leapmuxv1.CallInnerRequest{Method: "worker." + workerMethod, Payload: payload})
+				if admitted {
+					require.NoError(t, err)
+					assert.Equal(t, payload, local.GetPayload())
+				} else {
+					require.Equal(t, denied, connect.CodeOf(err))
+				}
+				_, err = client.CallInner(t.Context(), &leapmuxv1.CallInnerRequest{Method: "worker." + workerMethod, TargetWorkerId: "worker-B"})
+				if admitted {
+					require.ErrorContains(t, err, "relay delegation recorder stopped the call")
+				} else {
+					require.Equal(t, denied, connect.CodeOf(err))
+				}
+				hub, err := client.CallInner(t.Context(), &leapmuxv1.CallInnerRequest{Method: "hub." + hubMethod, Payload: payload})
+				if admitted {
+					require.NoError(t, err)
+					assert.Equal(t, payload, hub.GetPayload())
+					localCalls++
+					sourceCalls++
+					relayCalls++
+					hubCalls++
+				} else {
+					require.Equal(t, denied, connect.CodeOf(err))
+				}
+				assert.Equal(t, localCalls, recorder.local.Load())
+				assert.Equal(t, sourceCalls, recorder.source.Load())
+				assert.Equal(t, relayCalls, recorder.relay.Load())
+				assert.Equal(t, hubCalls, recorder.hub.Load())
+			}, func() {
+				cleanup()
+				_, err := client.Whoami(t.Context(), &leapmuxv1.WhoamiRequest{})
+				assert.Error(t, err)
+			}, envs
 	}
-	envs, cleanup, err := f.TerminalSpawning(service.TerminalSpawnInfo{UserID: userid.MustNew("user-1"), WorkerID: "worker-A", TabID: "term"})
+
+	original := newDecision()
+	oldCall, oldCleanup, oldEnv := launch("agent-1", original)
+	oldCall(false)
+	require.NoError(t, original.Confirm(agent.ResumeProof{ExpectedID: "saved", ObservedID: "saved"}))
+	oldCall(true)
+	rejected := newDecision()
+	rejectedCall, _, _ := launch("rejected", rejected)
+	rejected.Reject(assert.AnError)
+	rejectedCall(false)
+
+	oldCleanup()
+	replacement := newDecision()
+	replacementCall, _, replacementEnv := launch("agent-1", replacement)
+	replacementCall(false)
+	require.NoError(t, replacement.Confirm(agent.ResumeProof{ExpectedID: "saved", ObservedID: "saved"}))
+	replacementCall(true)
+	oldClient := ipcServiceClient(t, envValue(t, replacementEnv, "LEAPMUX_CONTROL_SOCK"), envValue(t, oldEnv, "LEAPMUX_CONTROL_TOKEN"), unaryTestClient)
+	_, err = oldClient.CallInner(t.Context(), &leapmuxv1.CallInnerRequest{Method: "worker." + workerMethod})
+	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
+	rejectedCall(false)
+	assert.EqualValues(t, 2, recorder.local.Load())
+
+	envs, cleanup, err := f.TerminalSpawning(service.TerminalSpawnInfo{UserID: user, WorkerID: "worker-A", TabID: "term"})
 	require.NoError(t, err)
 	defer cleanup()
 	assert.Equal(t, "term", dialAndWhoami(t, envs).GetTabId())
+	terminal := ipcServiceClient(t, envValue(t, envs, "LEAPMUX_CONTROL_SOCK"), envValue(t, envs, "LEAPMUX_CONTROL_TOKEN"), unaryTestClient)
+	reply, err := terminal.CallInner(t.Context(), &leapmuxv1.CallInnerRequest{Method: "worker." + workerMethod, Payload: []byte("terminal")})
+	require.NoError(t, err)
+	assert.Equal(t, []byte("terminal"), reply.GetPayload())
+	assert.EqualValues(t, 3, recorder.local.Load())
 }

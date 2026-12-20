@@ -19,6 +19,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/semanticevents"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
@@ -2024,4 +2025,148 @@ func TestControlPublicationRestartRejection(t *testing.T) {
 	after := requireLookupControlRequest(t, t.Context(), svc.Output, id, "question")
 	assert.Equal(t, original.ClaimToken, after.ClaimToken)
 	assert.Equal(t, "original", after.SpanID)
+}
+
+func TestControlPublicationRestartRejectionBeforeRetirement(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"map swap", "same ID adoption", "unchanged lifetime"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t, retentionDatabase(t))
+			row := seedRecoveryAgent(t, svc, "duplicate", "thread")
+			root, err := svc.Output.newRootSink(row.ID, row.AgentProvider, false)
+			require.NoError(t, err)
+			svc.Output.NoteAgentProcessStarted(row.ID)
+			request := agent.ControlRequest{NonBlocking: true, RequestID: "question", Payload: []byte(`{"question":"pending"}`), SpanID: "original"}
+			require.NoError(t, root.PublishControlRequest(request))
+			original := requireLookupControlRequest(t, t.Context(), svc.Output, row.ID, request.RequestID)
+			svc.Output.WaitActivityRefreshes()
+			entered, resume := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer release()
+			var hooked sync.Once
+			svc.Output.beforeRepeatedControlCommit = func() { hooked.Do(func() { close(entered); <-resume }) }
+			done := make(chan error, 1)
+			request.SpanID = "second"
+			go func() { done <- root.PublishControlRequest(request) }()
+			testutil.Receive(t, entered, "repeated control upsert")
+
+			mutex := svc.Output.transcriptMutationMutex(row.ID)
+			switch change {
+			case "map swap":
+				mutex.Lock()
+				unlock := svc.Output.lockRootSinkMutation()
+				// Stop after the production map writes and before retirement.
+				replacement := &agentOutputSink{agentID: row.ID, rootAgentID: row.ID, h: svc.Output}
+				svc.Output.rootSinks.Store(row.ID, replacement)
+				svc.Output.sinksByAgent.Store(row.ID, replacement)
+				unlock()
+				mutex.Unlock()
+				require.True(t, root.ownsControlPublisher())
+				require.False(t, root.registeredCurrent())
+			case "same ID adoption":
+				before := root.currentMessageSessionFact()
+				root.AdoptNativeSession("thread")
+				require.False(t, before.sameLifetime(root.currentMessageSessionFact()))
+			case "unchanged lifetime":
+				mutex.Lock()
+				release()
+				// A separate SQLite writer proves the contended attempt released
+				// its transaction before waiting for the transcript mutex.
+				ctx := testutil.DeadlineContext(t)
+				tx, txErr := svc.DB.BeginTx(ctx, nil)
+				mutex.Unlock()
+				require.NoError(t, txErr)
+				require.NoError(t, tx.Rollback())
+			}
+			release()
+			require.NoError(t, testutil.Receive(t, done, "repeated control publication"))
+			after := requireLookupControlRequest(t, t.Context(), svc.Output, row.ID, request.RequestID)
+			assert.Equal(t, original.ClaimToken, after.ClaimToken)
+			if change == "unchanged lifetime" {
+				assert.Equal(t, "second", after.SpanID)
+			} else {
+				assert.Equal(t, "original", after.SpanID)
+			}
+			if change == "map swap" {
+				mutex.Lock()
+				root.retireRegisteredTree()
+				mutex.Unlock()
+			}
+		})
+	}
+}
+
+func TestControlPublicationRestartRejectionBothStores(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t, retentionDatabase(t))
+	row := seedRecoveryAgent(t, svc, "controls", "thread")
+	old := newTestRootOutputSink(t, svc.Output, row.ID, row.AgentProvider)
+	svc.Output.NoteAgentProcessStarted(row.ID)
+	old.SetTurnState(agent.TurnState{Active: true}, 1)
+	rec := newControlPublicationRecorder(t, svc, row.ID)
+	var candidate agent.ProviderServices
+	pending := agent.NewResumeOutput("thread", "thread", nil, nil)
+	_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{AgentID: row.ID, WorkingDir: row.WorkingDir, ResumeOutput: pending},
+		old, func(_ context.Context, _ agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+			candidate = sink
+			require.ErrorIs(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "blocking", Payload: []byte(`{"id":1}`)}), agent.ErrResumeUnverified)
+			return nil, assert.AnError
+		})
+	require.ErrorIs(t, err, assert.AnError)
+	require.ErrorIs(t, candidate.PublishControlRequest(agent.ControlRequest{
+		RequestID: "durable", NonBlocking: true, Payload: []byte(`{"id":2}`),
+	}), agent.ErrResumeUnverified)
+	requireNoControlRequest(t, t.Context(), svc.Output, row.ID, "blocking")
+	requireNoControlRequest(t, t.Context(), svc.Output, row.ID, "durable")
+	assert.Empty(t, rec.publishedStates())
+	assert.Empty(t, rec.cancellationSnapshot())
+
+	request := agent.ControlRequest{RequestID: "durable", NonBlocking: true, Payload: []byte(`{"id":2}`)}
+	require.NoError(t, old.PublishControlRequest(request))
+	original := requireLookupControlRequest(t, t.Context(), svc.Output, row.ID, request.RequestID)
+	replacement := newTestRootOutputSink(t, svc.Output, row.ID, row.AgentProvider)
+	svc.Output.NoteAgentProcessStarted(row.ID)
+	replacement.SetTurnState(agent.TurnState{Active: true}, 2)
+	svc.Output.WaitActivityRefreshes()
+	const blocking = "new-blocking"
+	reentrant := make(chan error, 1)
+	prior := svc.Output.onControlsChanged
+	var once sync.Once
+	svc.Output.onControlsChanged = func(agentID string) {
+		if prior != nil {
+			prior(agentID)
+		}
+		invoke := false
+		once.Do(func() { invoke = true })
+		if invoke {
+			mutation := svc.Output.transcriptMutationMutex(agentID)
+			mutation.Lock()
+			svc.Output.rootSinkMu.Lock()
+			holder := svc.Output.sinkForAgent(agentID)
+			svc.Output.rootSinkMu.Unlock()
+			mutation.Unlock()
+			reentrant <- holder.PublishControlRequest(agent.ControlRequest{RequestID: blocking, Payload: []byte(`{"id":3}`)})
+		}
+	}
+	// Publishing a new claim for the same durable request exercises the repeated write.
+	observed := make(chan error, 1)
+	go func() {
+		request.InstanceID = "replacement-claim"
+		request.SpanID = "replacement-span"
+		observed <- replacement.PublishControlRequest(request)
+	}()
+	require.NoError(t, testutil.Receive(t, reentrant, "reentrant watcher publication"))
+	require.NoError(t, testutil.Receive(t, observed, "durable watcher publication"))
+
+	old.CancelControlRequestInstance(request.RequestID, original.ClaimToken)
+	after := requireLookupControlRequest(t, t.Context(), svc.Output, row.ID, request.RequestID)
+	assert.Equal(t, "replacement-claim", after.ClaimToken)
+	assert.Equal(t, "replacement-span", after.SpanID)
+	requireLookupControlRequest(t, t.Context(), svc.Output, row.ID, blocking)
+	_, err = svc.Queries.GetControlRequest(t.Context(), db.GetControlRequestParams{AgentID: row.ID, RequestID: blocking})
+	assert.ErrorIs(t, err, sql.ErrNoRows, "the reentrant blocking request belongs to the other store")
+	canceled := rec.cancellationSnapshot()
+	require.Len(t, canceled, 1)
+	assert.Equal(t, original.ClaimToken, canceled[0].ClaimToken)
 }

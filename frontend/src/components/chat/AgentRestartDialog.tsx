@@ -204,15 +204,17 @@ export const AgentRestartDialog: Component<{ review: RestartReview }> = (props) 
     return `${login ? 'Recovered' : 'Restarted'} ${successes} of ${count(n, `${providerName} tab`)}.`
   }
   const progress = () => {
-    const next = selected()[review.completed()]
+    const targets = selected()
+    const completed = review.completed()
     if (gateway) {
+      const next = targets[completed]
       return `Restarting ${next
         ? targetTitle(next)
-        : workerName} · ${Math.min(review.completed() + 1, selected().length)} of ${selected().length}…`
+        : workerName} · ${Math.min(completed + 1, targets.length)} of ${targets.length}…`
     }
-    return `Recovering login · ${selected().length === 1 && origin
-      ? origin.title
-      : `${review.completed()} of ${selected().length} complete`}…`
+    return `Recovering login · ${targets.length === 1
+      ? targetTitle(targets[0]!)
+      : `${completed} of ${targets.length} complete`}…`
   }
   let cancel!: HTMLButtonElement
   let finish!: HTMLButtonElement

@@ -13,12 +13,16 @@ import { restartDialog } from './restart'
 import { touchDown } from './touch'
 import { expandSidebarSection, loginViaToken, openWorkspace, sidebarSectionHeader, visibleOnly } from './ui'
 
+export function gatewayWorkerRow(page: Page, worker: GatewayWorker) {
+  return sidebarSectionHeader(page, 'workers').getByTestId('worker-row').filter({
+    has: page.getByTestId('worker-name').and(page.getByText(worker.name, { exact: true })),
+  })
+}
+
 export async function gatewayShortcut(page: Page, worker: GatewayWorker) {
   const section = sidebarSectionHeader(page, 'workers')
   await expandSidebarSection(section)
-  const row = section.getByTestId('worker-row').filter({
-    has: page.getByTestId('worker-name').filter({ hasText: worker.name }),
-  })
+  const row = gatewayWorkerRow(page, worker)
   const button = row.locator('button[aria-expanded]')
   await expect(row).toBeVisible()
   if (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) {

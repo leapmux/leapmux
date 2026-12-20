@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -30,9 +32,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func manualRestartFixture(t *testing.T) (*Service, *testServiceDispatcher, *recoveryStarts) {
+func manualRestartFixture(t *testing.T, options ...setupOption) (*Service, *testServiceDispatcher, *recoveryStarts) {
 	t.Helper()
-	svc, d, starts := newInputRecoveryFixture(t, nil)
+	svc, d, starts := newInputRecoveryFixture(t, nil, options...)
 	svc.startAgentFn = func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
 		return svc.Agents.StartAgentWith(ctx, opts, sink, func(ctx context.Context, opts agent.Options, destination agent.ProviderServices) (agent.Agent, error) {
 			if opts.ResumeOutput != nil {
@@ -490,17 +492,58 @@ func TestRestartAgentShutdown(t *testing.T) {
 }
 
 func TestRestartAgentCreation(t *testing.T) {
-	t.Parallel()
-	svc, _, starts := manualRestartFixture(t)
-	const id = "uncommitted"
-	seedRecoveryAgent(t, svc, id, "thread")
-	svc.readTabCreationIdentityFn = func(context.Context, db.GetTabCreationParams) (db.TabCreation, error) {
-		return db.TabCreation{TabType: int64(leapmuxv1.TabType_TAB_TYPE_AGENT), State: creationPublished}, nil
+	for _, state := range []int64{creationPending, creationPublished} {
+		t.Run(leapmuxv1.TabCreationState(state).String(), func(t *testing.T) {
+			svc, d, starts := manualRestartFixture(t)
+			const id = "uncommitted"
+			repository := initRepo(t)
+			ctx := t.Context()
+			seedTranscriptSource(t, svc, id, repository, "thread", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, false)
+			row := requireAgentRow(t, svc, id)
+			key := db.GetTabCreationParams{UserID: svc.RegisteredBy().String(), WorkerID: svc.WorkerID, TabID: id}
+			committed, err := svc.readTabCreationIdentity(ctx, key)
+			require.NoError(t, err)
+			require.Equal(t, creationCommitted, committed.State)
+			_, err = svc.DB.ExecContext(ctx, "UPDATE tab_creations SET state = ? WHERE user_id = ? AND worker_id = ? AND tab_id = ?",
+				state, key.UserID, key.WorkerID, id)
+			require.NoError(t, err)
+			var publications, resolutions atomic.Int32
+			svc.PublishTab = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+				publications.Add(1)
+				return nil, assert.AnError
+			}
+			svc.ResolveTabPublication = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
+				resolutions.Add(1)
+				return nil, assert.AnError
+			}
+			ipc := &agentIPCRecorder{}
+			svc.ControlIPC = ipc
+			trace := filepath.Join(t.TempDir(), "git.json")
+			t.Setenv("GIT_TRACE2_EVENT", trace)
+			for _, inspect := range []bool{true, false} {
+				w := newTestWriter()
+				if inspect {
+					dispatch(d, leapmuxv1connect.WorkerAgentServiceInspectAgentRestartProcedure, &leapmuxv1.InspectAgentRestartRequest{AgentId: id}, w)
+				} else {
+					dispatch(d, leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure, &leapmuxv1.RestartAgentRequest{AgentId: id}, w)
+				}
+				require.Len(t, w.errors, 1)
+				assert.Equal(t, codeFailedPrecondition, w.errors[0].code)
+				assert.Contains(t, w.errors[0].message, "no committed creation")
+			}
+			_, err = os.Stat(trace)
+			require.ErrorIs(t, err, os.ErrNotExist)
+			after, err := svc.Queries.GetTabCreation(ctx, key)
+			require.NoError(t, err)
+			assert.Equal(t, state, after.State)
+			assert.Equal(t, row, requireAgentRow(t, svc, id))
+			assert.Zero(t, publications.Load())
+			assert.Zero(t, resolutions.Load())
+			assert.Zero(t, starts.count())
+			assert.Zero(t, ipc.mints)
+			require.ErrorContains(t, svc.awaitAgentCreationCheckpoint(id), "decode tab creation recovery inputs")
+		})
 	}
-	_, err := svc.restartAgent(t.Context(), &leapmuxv1.RestartAgentRequest{AgentId: id})
-	require.ErrorIs(t, err, inputqueue.ErrConflict)
-	assert.Zero(t, starts.count())
-	assert.False(t, requireAgentRow(t, svc, id).RestartResume)
 }
 
 func TestRestartAgentSemanticStatus(t *testing.T) {
@@ -799,8 +842,16 @@ func TestRestartAgentLateActivity(t *testing.T) {
 				result, err := svc.restartAgent(ctx, request)
 				require.GreaterOrEqual(t, store.reads.Load(), int32(3))
 				switch change {
-				case "same ID", "different ID", "cancellation":
+				case "same ID", "cancellation":
 					require.Error(t, err)
+				case "different ID":
+					if !reviewed {
+						require.ErrorIs(t, err, errRestartActivity)
+						break
+					}
+					var refusal *replacementError
+					require.ErrorAs(t, err, &refusal)
+					assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_AGENT_RESTART_STALE, refusal.reason)
 				default:
 					if reviewed {
 						var refusal *replacementError

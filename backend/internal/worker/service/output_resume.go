@@ -56,13 +56,13 @@ func (svc *Service) commitResumeIdentity(ctx context.Context, sink *agentOutputS
 		}
 		tx, err := svc.DB.BeginTx(ctx, nil)
 		if err != nil {
-			return err
+			return restartStoreFailure("the Worker could not save the verified session", err)
 		}
 		defer func() { _ = tx.Rollback() }()
 		q := svc.Queries.WithTx(tx)
 		current, err := q.GetAgentByID(ctx, row.ID)
 		if err != nil {
-			return err
+			return restartStoreFailure("the Worker could not save the verified session", err)
 		}
 		if !sameRestartSession(row, current) || row.ResumeHandle != current.ResumeHandle || current.WorkspaceArchived || current.ClosedAt.Valid || sink.currentMessageSessionFact().id != row.AgentSessionID {
 			return errResumeChanged
@@ -72,18 +72,18 @@ func (svc *Service) commitResumeIdentity(ctx context.Context, sink *agentOutputS
 				return errResumeChanged
 			}
 			if err = sink.storeSessionIdentity(q, proof.ObservedID); err != nil {
-				return err
+				return restartStoreFailure("the Worker could not save the verified session", err)
 			}
 		} else if current.AgentSessionID != proof.ObservedID {
 			return errResumeChanged
 		}
 		if proof.VerifiedHandle != "" && proof.VerifiedHandle != current.ResumeHandle {
 			if err = sink.storeSessionHandle(q, proof.VerifiedHandle); err != nil {
-				return err
+				return restartStoreFailure("the Worker could not save the verified session", err)
 			}
 		}
 		if err = tx.Commit(); err != nil {
-			return err
+			return restartStoreFailure("the Worker could not save the verified session", err)
 		}
 		sink.messageSessionMu.Lock()
 		if current.AgentSessionID == "" {

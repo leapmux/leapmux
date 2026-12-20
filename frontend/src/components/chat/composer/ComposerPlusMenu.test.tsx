@@ -220,6 +220,40 @@ describe('ComposerPlusMenu structure freeze', () => {
     expect(run).not.toHaveBeenCalled()
   })
 
+  it('disables a held restart action when the replacement has the same tab ID and kind', async () => {
+    const [placementChanged, setPlacementChanged] = createSignal(false)
+    const originalRun = vi.fn()
+    const replacementRun = vi.fn()
+    const [restart, setRestart] = createSignal<AgentRestartAction>({
+      agentId: 'a',
+      kind: 'process',
+      label: 'Restart Agent…',
+      get disabled() { return placementChanged() },
+      run: originalRun,
+    })
+    renderLive({
+      groups: () => [],
+      restart,
+    })
+    await fireEvent.click(screen.getByTestId('composer-plus-trigger'))
+    const row = screen.getByText('Restart Agent…')
+    expect(row).toBeEnabled()
+
+    setPlacementChanged(true)
+    setRestart({
+      agentId: 'a',
+      kind: 'process',
+      label: 'Restart Agent…',
+      disabled: false,
+      run: replacementRun,
+    })
+
+    expect(row).toBeDisabled()
+    row.click()
+    expect(originalRun).not.toHaveBeenCalled()
+    expect(replacementRun).not.toHaveBeenCalled()
+  })
+
   it('does not move a row under the pointer when a push lands mid-open', async () => {
     const [groups, setGroups] = createSignal<AvailableOptionGroup[]>([
       group('model', 'Model', 1, ['sonnet']),

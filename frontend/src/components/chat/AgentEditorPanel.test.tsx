@@ -172,6 +172,7 @@ interface RenderPanelOptions {
   onControlAnswer?: AgentEditorPanelProps['onControlAnswer']
   onSettingChange?: AgentEditorPanelProps['onSettingChange']
   restartAction?: AgentEditorPanelProps['restartAction']
+  disabledReason?: string | undefined
   onInterrupt?: AgentEditorPanelProps['onInterrupt']
   agentActivity?: AgentActivityState
   optionGroups?: AgentInfo['optionGroups']
@@ -207,6 +208,9 @@ function renderPanel(options: RenderPanelOptions = {}, wrapper?: ParentComponent
       <AgentEditorPanel
         agentId="a1"
         restartAction={options.restartAction}
+        {...(options.disabledReason !== undefined
+          ? { disabledReason: options.disabledReason }
+          : {})}
         agent={agent({
           workerId,
           agentProvider: options.agentProvider ?? AgentProvider.CLAUDE_CODE,
@@ -1504,10 +1508,14 @@ describe('agent editor panel composer emptiness', () => {
 })
 
 describe('agent editor panel', () => {
-  it('offers the Hermes action from the composer without submitting a draft', async () => {
+  it('offers the Hermes action while input is disabled and preserves the draft and cursor', async () => {
     const run = vi.fn()
     const onSendMessage = vi.fn()
-    renderPanel({
+    const draft = { content: 'Keep drafting after restart.', cursor: 6 }
+    saveDraft('a1', draft.content, draft.cursor)
+    const [disabledReason, setDisabledReason] = createSignal<string>()
+    const { unmount } = renderPanel({
+      get disabledReason() { return disabledReason() },
       agentProvider: AgentProvider.HERMES,
       restartAction: {
         agentId: 'a1',
@@ -1518,10 +1526,20 @@ describe('agent editor panel', () => {
       },
       onSendMessage,
     })
+    await vi.waitFor(() => expect(getEditorRef('a1')?.get()).toBe(draft.content))
+    setDisabledReason('Input is unavailable.')
+    expect(getEditorRef('a1')?.writable()).toBe(false)
+    expect(screen.getByTestId('send-button')).toBeDisabled()
+
     await fireEvent.click(screen.getByTestId('composer-plus-trigger'))
     await fireEvent.click(screen.getByText('Restart Hermes Gateway…'))
     expect(run).toHaveBeenCalledOnce()
     expect(onSendMessage).not.toHaveBeenCalled()
+    expect(getEditorRef('a1')?.get()).toBe(draft.content)
+
+    unmount()
+    await flushStorageWrites()
+    expect(await loadDraft('a1')).toEqual(draft)
   })
 
   it.each([false, true])('requests recovery for an empty unpaused queue without answering a control (blocking control=%s)', async (blockingControl) => {

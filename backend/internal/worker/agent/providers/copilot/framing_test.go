@@ -98,7 +98,7 @@ func TestProfileCommandCopilotFramingAfterAnUnterminatedBanner(t *testing.T) {
 	require.NoError(t, err)
 	defer connection.Stop()
 	frames := make(chan []byte, 2)
-	connection.startReading(func(line *providerkit.ParsedLine) { frames <- line.Raw })
+	connection.startReading(func(line *providerkit.ParsedLine) { frames <- line.Raw }, nil)
 
 	deadline := testutil.WallClockContext(t)
 	select {

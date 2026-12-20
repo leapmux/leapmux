@@ -3,14 +3,16 @@ package hermes
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
+	"maps"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -93,105 +95,226 @@ func stockLaunchAgent(home string) []string {
 	executable := filepath.Join(home, "hermes-agent", ".hermes", "bin", "hermes")
 	stdout, stderr := filepath.Join(home, "logs", "gateway.log"), filepath.Join(home, "logs", "gateway.error.log")
 	command := []string{executable, "--run-module", "hermes_cli.stderr_timestamp", "--error-log", stderr, "--", executable, "gateway", "run", "--external-supervisor"}
-	shell := "exec " + strings.Join(command, " ") + " >> " + stdout + " 2>> " + stderr
-	encoded, _ := json.Marshal(shell)
-	script := "ObjC.import(\"stdlib\"); const status=$.system(" + strings.ReplaceAll(string(encoded), "\\u003e", ">") + "); const signal=status & 127; $.exit(status === -1 ? 1 : signal === 0 ? (status >> 8) & 255 : 128 + signal);"
+	for i, word := range command {
+		command[i] = hermesShellQuote(word)
+	}
+	shell := "exec " + strings.Join(command, " ") + " >> " + hermesShellQuote(stdout) + " 2>> " + hermesShellQuote(stderr)
+	script := "ObjC.import(\"stdlib\"); const status=$.system(" + launchAgentJSONString(shell) + "); const signal=status & 127; $.exit(status === -1 ? 1 : signal === 0 ? (status >> 8) & 255 : 128 + signal);"
 	return []string{"/usr/bin/osascript", "-l", "JavaScript", "-e", script}
 }
 
-// Check the loaded arguments and unsuccessful-exit condition independently
-// of the plist. A PID from launchctl list cannot establish the loaded policy.
-func matchLaunchAgent(text, domain, home string, args []string) (int, bool) {
-	var lines []string
-	for line := range strings.SplitSeq(text, "\n") {
-		lines = append(lines, strings.TrimSpace(line))
+// The pinned template uses json.dumps with ASCII escapes and literal shell
+// redirections. Preserve its encoding before comparing the loaded script.
+func launchAgentJSONString(value string) string {
+	encoded, _ := jsonv2.Marshal(value)
+	var literal strings.Builder
+	for _, r := range string(encoded) {
+		switch {
+		case r < 0x7f:
+			literal.WriteRune(r)
+		case r <= 0xffff:
+			fmt.Fprintf(&literal, "\\u%04x", r)
+		default:
+			high, low := utf16.EncodeRune(r)
+			fmt.Fprintf(&literal, "\\u%04x\\u%04x", high, low)
+		}
 	}
-	if len(lines) == 0 || strings.TrimSpace(text) == "" || !strings.HasSuffix(strings.TrimSpace(text), "\n}") || lines[0] != domain+"/"+launchAgentKey+" = {" || !slices.Equal(args, stockLaunchAgent(home)) {
+	return literal.String()
+}
+
+type launchAgentDefinition struct {
+	Label, Program, WorkingDirectory   string
+	ProgramArguments                   []string
+	EnvironmentVariables               map[string]string
+	KeepAlive                          map[string]*bool
+	LimitLoadToSessionType             []string
+	RunAtLoad                          bool
+	ThrottleInterval, ExitTimeOut      int
+	SoftResourceLimits                 map[string]uint64
+	StandardOutPath, StandardErrorPath string
+}
+
+type loadedLaunchAgent struct {
+	fields map[string]string
+	blocks map[string][]string
+}
+
+// launchctl indents the job's fields by one tab. Nested blocks such as
+// inherited environment cannot supply evidence for the job itself.
+func parseLoadedLaunchAgent(text, target string) (loadedLaunchAgent, bool) {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if len(lines) < 2 || lines[0] != target+" = {" || lines[len(lines)-1] != "}" {
+		return loadedLaunchAgent{}, false
+	}
+	job := loadedLaunchAgent{fields: make(map[string]string), blocks: make(map[string][]string)}
+	for i := 1; i < len(lines)-1; i++ {
+		line := lines[i]
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "\t\t") {
+			return loadedLaunchAgent{}, false
+		}
+		key, value, ok := strings.Cut(strings.TrimPrefix(line, "\t"), " = ")
+		if !ok || key == "" {
+			return loadedLaunchAgent{}, false
+		}
+		if _, exists := job.fields[key]; exists {
+			return loadedLaunchAgent{}, false
+		}
+		if _, exists := job.blocks[key]; exists {
+			return loadedLaunchAgent{}, false
+		}
+		if value != "{" {
+			job.fields[key] = value
+			continue
+		}
+		job.blocks[key] = nil
+		for i++; i < len(lines)-1 && strings.HasPrefix(lines[i], "\t\t"); i++ {
+			job.blocks[key] = append(job.blocks[key], strings.TrimPrefix(lines[i], "\t\t"))
+		}
+		if i >= len(lines)-1 || lines[i] != "\t}" {
+			return loadedLaunchAgent{}, false
+		}
+	}
+	return job, true
+}
+
+func (loaded loadedLaunchAgent) match(domain, home string, job launchAgentDefinition) (int, bool) {
+	fields := loaded.fields
+	if fields["state"] != "running" || fields["path"] != launchAgentPath(home) ||
+		fields["program"] != "/usr/bin/osascript" || !slices.Equal(loaded.blocks["arguments"], job.ProgramArguments) ||
+		!slices.Equal(loaded.blocks["keepalive"], []string{"successful exit = false"}) {
 		return 0, false
 	}
-	// Do not accept a matching field from a second definition or a
-	// conflicting environment when the loaded job cannot be identified.
-	required := map[string]string{
-		"state = ": "running", "path = ": launchAgentPath(home),
-		"program = ": "/usr/bin/osascript", "HERMES_HOME => ": home,
-		"arguments = ": "{", "keepalive = ": "{", "environment = ": "{",
+	domainKind, uid, _ := strings.Cut(domain, "/")
+	if ownerDomain := fields["domain"]; ownerDomain != "" && ownerDomain != domain && !strings.HasPrefix(ownerDomain, domain+" [") ||
+		fields["type"] != "" && fields["type"] != "LaunchAgent" ||
+		fields["uid"] != "" && fields["uid"] != uid ||
+		fields["username"] != "" || fields["group"] != "" || fields["root directory"] != "" ||
+		domainKind != "gui" && domainKind != "user" {
+		return 0, false
 	}
-	for prefix, want := range required {
-		seen := false
-		for _, line := range lines {
-			if value, ok := strings.CutPrefix(line, prefix); ok {
-				if seen || value != want {
-					return 0, false
-				}
-				seen = true
-			}
-		}
-		if !seen {
+	for field, expected := range map[string]string{
+		"working directory": job.WorkingDirectory,
+		"stdout path":       job.StandardOutPath, "stderr path": job.StandardErrorPath,
+	} {
+		if got, exists := fields[field]; exists && got != expected {
 			return 0, false
 		}
 	}
-	sections := map[string][]string{"arguments": args, "keepalive": {"successful exit = false"}}
-	for name, expected := range sections {
-		i := slices.Index(lines, name+" = {")
-		if i < 0 || len(lines) <= i+1+len(expected) || !slices.Equal(lines[i+1:i+1+len(expected)], expected) || lines[i+1+len(expected)] != "}" {
+	env := make(map[string]string)
+	for _, line := range loaded.blocks["environment"] {
+		key, value, ok := strings.Cut(line, " => ")
+		if !ok || key == "" {
 			return 0, false
 		}
-	}
-	pid := 0
-	for _, line := range lines {
-		if value, ok := strings.CutPrefix(line, "pid = "); ok {
-			if pid != 0 {
-				return 0, false
-			}
-			next, err := strconv.Atoi(value)
-			if err != nil || next <= 1 {
-				return 0, false
-			}
-			pid = next
+		if _, exists := env[key]; exists {
+			return 0, false
 		}
+		env[key] = value
 	}
-	return pid, pid > 1
+	if env["HERMES_HOME"] != home || env["HERMES_SUPERVISED_CHILD"] != "1" {
+		return 0, false
+	}
+	// launchd adds XPC_SERVICE_NAME to the job environment.
+	if env["XPC_SERVICE_NAME"] == launchAgentKey {
+		delete(env, "XPC_SERVICE_NAME")
+	}
+	if !maps.Equal(env, job.EnvironmentVariables) {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(fields["pid"])
+	return pid, err == nil && pid > 1
+}
+
+type launchAgentReader struct {
+	plistJSON func(context.Context, []byte) ([]byte, error)
+	printJob  func(context.Context, string) ([]byte, error)
+	parent    func(int, uint32) (int, error)
 }
 
 func readServiceBinding(ctx context.Context, home string, peer controlPeer) (serviceBinding, error) {
+	reader := launchAgentReader{
+		plistJSON: func(ctx context.Context, data []byte) ([]byte, error) {
+			cmd := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", "-")
+			cmd.Stdin = bytes.NewReader(data)
+			return cmd.Output()
+		},
+		printJob: func(ctx context.Context, target string) ([]byte, error) {
+			return exec.CommandContext(ctx, "/bin/launchctl", "print", target).Output()
+		},
+		parent: func(pid int, uid uint32) (int, error) {
+			info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+			if err != nil || int(info.Proc.P_pid) != pid || info.Eproc.Ucred.Uid != uid {
+				return 0, agent.ErrGatewayUnsupported
+			}
+			return int(info.Eproc.Ppid), nil
+		},
+	}
+	return reader.binding(ctx, home, peer)
+}
+
+func (r launchAgentReader) binding(ctx context.Context, home string, peer controlPeer) (serviceBinding, error) {
 	invalid := agent.ErrGatewayUnsupported
-	if strings.ContainsAny(home, " \t\n\r'\"$;&|<>\\`") {
+	// launchctl prints each field and each argument on a separate line.
+	if strings.ContainsRune(home, '\n') {
 		return serviceBinding{}, invalid
 	}
-	data, err := readPrivateGatewayFile(launchAgentPath(home), 512<<10)
+	data, err := readOwnedGatewayFile(launchAgentPath(home), 512<<10, 0022, 0)
 	if err != nil {
 		return serviceBinding{}, invalid
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", "-")
-	cmd.Stdin = bytes.NewReader(data)
-	raw, err := cmd.Output()
-	var job struct {
-		Label, WorkingDirectory string
-		ProgramArguments        []string
-		EnvironmentVariables    map[string]string
-		KeepAlive               map[string]bool
-	}
-	if err != nil || json.Unmarshal(raw, &job) != nil || job.Label != launchAgentKey || job.WorkingDirectory != home || job.EnvironmentVariables["HERMES_HOME"] != home || len(job.KeepAlive) != 1 {
+	raw, err := r.plistJSON(ctx, data)
+	var job launchAgentDefinition
+	if err != nil || jsonv2.Unmarshal(raw, &job, jsonv2.RejectUnknownMembers(true)) != nil ||
+		job.Label != launchAgentKey || job.WorkingDirectory != home ||
+		job.EnvironmentVariables["HERMES_HOME"] != home || job.EnvironmentVariables["HERMES_SUPERVISED_CHILD"] != "1" ||
+		!slices.Equal(job.ProgramArguments, stockLaunchAgent(home)) ||
+		job.Program != "" && job.Program != job.ProgramArguments[0] {
 		return serviceBinding{}, invalid
 	}
-	if success, exists := job.KeepAlive["SuccessfulExit"]; !exists || success {
+	successfulExit := job.KeepAlive["SuccessfulExit"]
+	if len(job.KeepAlive) != 1 || successfulExit == nil || *successfulExit {
 		return serviceBinding{}, invalid
+	}
+	for limit := range job.SoftResourceLimits {
+		if limit != "NumberOfFiles" {
+			return serviceBinding{}, invalid
+		}
 	}
 	owner := ""
 	main := 0
+	var configuration [32]byte
 	for _, kind := range []string{"gui", "user"} {
 		domain := fmt.Sprintf("%s/%d", kind, peer.uid)
-		out, err := exec.CommandContext(ctx, "/bin/launchctl", "print", domain+"/"+launchAgentKey).Output()
+		out, err := r.printJob(ctx, domain+"/"+launchAgentKey)
 		if err != nil {
 			continue
 		}
-		pid, valid := matchLaunchAgent(string(out), domain, home, job.ProgramArguments)
-		if !valid || main != 0 && pid != main {
+		loaded, observed := parseLoadedLaunchAgent(string(out), domain+"/"+launchAgentKey)
+		if !observed {
 			return serviceBinding{}, invalid
 		}
+		identity := serviceBinding{definition: loaded.fields["path"]}
+		config, err := gatewayConfigurationDigest(struct {
+			Plist                                                  launchAgentDefinition
+			Arguments, Environment, KeepAlive                      []string
+			Program, WorkingDirectory, MinimumRuntime, ExitTimeout string
+		}{
+			job, loaded.blocks["arguments"], sortedCopy(loaded.blocks["environment"]), loaded.blocks["keepalive"],
+			loaded.fields["program"], loaded.fields["working directory"], loaded.fields["minimum runtime"], loaded.fields["exit timeout"],
+		})
+		if err != nil {
+			return identity, invalid
+		}
+		identity.configuration = config
+		pid, valid := loaded.match(domain, home, job)
+		if !valid || main != 0 && (pid != main || configuration != config) {
+			return identity, invalid
+		}
 		if main == 0 {
-			main = pid
-			owner = domain
+			main, owner, configuration = pid, domain, config
 		}
 	}
 	if main == 0 {
@@ -200,14 +323,14 @@ func readServiceBinding(ctx context.Context, home string, peer controlPeer) (ser
 	// The installed command is osascript -> stderr_timestamp -> gateway.
 	current := peer.pid
 	for range 2 {
-		info, err := unix.SysctlKinfoProc("kern.proc.pid", current)
-		if err != nil || int(info.Proc.P_pid) != current || info.Eproc.Ucred.Uid != peer.uid {
+		parent, err := r.parent(current, peer.uid)
+		if err != nil || parent <= 1 {
 			return serviceBinding{}, invalid
 		}
-		current = int(info.Eproc.Ppid)
+		current = parent
 	}
 	if current != main {
 		return serviceBinding{}, invalid
 	}
-	return serviceBinding{service: launchAgent, uid: peer.uid, home: home, domain: owner, key: launchAgentKey, definition: launchAgentPath(home), command: strings.Join(job.ProgramArguments, "\x00"), policy: "unsuccessful exit"}, nil
+	return serviceBinding{service: launchAgent, uid: peer.uid, home: home, domain: owner, key: launchAgentKey, definition: launchAgentPath(home), configuration: configuration}, nil
 }

@@ -1898,20 +1898,34 @@ func (a *Agent) startOutputReader(scanner *bufio.Scanner) {
 }
 
 func (a *Agent) readOutputLoop(scanner *bufio.Scanner) {
-	a.ReadOutput(scanner, a.handlePendingControlResponse, a.handleOutput)
+	a.ReadOutputWithEOF(scanner, a.handlePendingControlResponse, a.handleOutput, a.joinResumeOutputAtEOF)
 	a.flushHeldAPIError()
+}
+
+// joinResumeOutputAtEOF lets the sole drainer finish before the reader marks
+// the process exited. Turn effects still observe the launch that received them.
+func (a *Agent) joinResumeOutputAtEOF() {
+	if a.resumeOutput == nil {
+		return
+	}
+	if !a.resumeOutput.OutputAdmitted() {
+		if a.IsStopped() {
+			a.resumeOutput.Reject(context.Canceled)
+		} else {
+			a.resumeOutput.Reject(io.EOF)
+		}
+		if !a.resumeOutput.OutputAdmitted() {
+			a.resumeFrames.Discard()
+		}
+	}
+	<-a.resumeFrames.Done()
 }
 
 // flushHeldAPIError reserves the reader's last position after every stdout frame.
 func (a *Agent) flushHeldAPIError() {
 	a.finalHoldOnce.Do(func() {
+		a.joinResumeOutputAtEOF()
 		if !a.resumeOutput.SettingsReady() {
-			if a.IsStopped() {
-				a.resumeOutput.Reject(context.Canceled)
-			} else {
-				a.resumeOutput.Reject(io.EOF)
-			}
-			a.resumeFrames.Discard()
 			if a.readerFinalReservation != nil {
 				close(a.readerFinalReservation)
 			}

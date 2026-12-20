@@ -141,9 +141,12 @@ vi.mock('~/lib/systemInfo', async (importOriginal) => {
   }
 })
 
-// Mock DropdownMenu to render children directly (jsdom lacks popover API)
-vi.mock('~/components/common/DropdownMenu', async () => {
-  const { createSignal, createContext, createEffect, onCleanup } = await import('solid-js')
+// Most tests inspect menu children directly. The held-row test needs real
+// popover transitions.
+let renderRealStripMenu = false
+vi.mock('~/components/common/DropdownMenu', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/components/common/DropdownMenu')>()
+  const { createSignal, createContext, createEffect, onCleanup, Show } = await import('solid-js')
   const { attachContextMenuGesture } = await import('~/components/common/contextMenuGesture')
   return {
     DropdownMenuOpen: createContext(() => true),
@@ -152,12 +155,18 @@ vi.mock('~/components/common/DropdownMenu', async () => {
       return [anchor, setAnchor]
     },
     DropdownMenu(props: any) {
+      const usesRealPopover = () => renderRealStripMenu && props['data-testid'] === 'tab-bar-tab-menu'
       createEffect(() => {
+        if (usesRealPopover())
+          return
         const row = props.contextMenuFor?.()
         if (row && props.contextMenuKeyboardTarget) {
           onCleanup(attachContextMenuGesture(row, {
             keyboardTarget: props.contextMenuKeyboardTarget,
-            onOpen: () => row.dispatchEvent(new Event('strip-menu-open', { bubbles: true })),
+            onOpen: () => {
+              props.onBeforeToggle?.(true)
+              row.dispatchEvent(new Event('strip-menu-open', { bubbles: true }))
+            },
           }))
         }
       })
@@ -170,12 +179,19 @@ vi.mock('~/components/common/DropdownMenu', async () => {
           })
         : props.trigger
       return (
-        <>
-          {trigger()}
-          {props['data-testid']
-            ? <div data-testid={props['data-testid']}>{props.children}</div>
-            : props.children}
-        </>
+        <Show
+          when={usesRealPopover()}
+          fallback={(
+            <>
+              {trigger()}
+              {props['data-testid']
+                ? <div data-testid={props['data-testid']}>{props.children}</div>
+                : props.children}
+            </>
+          )}
+        >
+          <actual.DropdownMenu {...props} />
+        </Show>
       )
     },
     DropdownMenuItemContent(props: any) {
@@ -316,6 +332,7 @@ beforeEach(() => {
 // into a cascade that hides it. An unconditional afterEach is idempotent when
 // nothing was bound.
 afterEach(() => {
+  renderRealStripMenu = false
   unbindAll()
 })
 
@@ -356,6 +373,51 @@ describe('tabBar archived prop', () => {
     screen.getByText('Restart Hermes Gateway…').click()
     expect(run).toHaveBeenCalledOnce()
     expect(close).not.toHaveBeenCalled()
+  })
+
+  it('requires a fresh strip menu before opening a review for a changed provider', () => {
+    renderRealStripMenu = true
+    const inspect = vi.fn()
+    const tab = {
+      ...makeTab(TabType.AGENT, 'root'),
+      parentTabId: '',
+    }
+    const [provider, setProvider] = createSignal(AgentProvider.CODEX)
+    render(() => (
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          tabs={[tab]}
+          tabItemOps={{
+            restartAction: (clicked) => {
+              const initialProvider = provider()
+              const gateway = initialProvider === AgentProvider.HERMES
+              return {
+                agentId: clicked.id,
+                kind: gateway ? 'gateway' : 'process',
+                label: gateway ? 'Restart Hermes Gateway…' : 'Restart Agent…',
+                get disabled() { return initialProvider !== provider() },
+                run: () => inspect(initialProvider),
+              }
+            },
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    const menu = screen.getByTestId('tab-bar-tab-menu')
+    menu.showPopover()
+    expect(menu.matches(':popover-open')).toBe(true)
+    const held = screen.getByText('Restart Agent…')
+    setProvider(AgentProvider.HERMES)
+    fireEvent.click(held)
+    expect(inspect).not.toHaveBeenCalled()
+    expect(held).toHaveTextContent('Restart Agent…')
+    expect(held).toBeDisabled()
+
+    menu.hidePopover()
+    menu.showPopover()
+    screen.getByText('Restart Hermes Gateway…').click()
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(AgentProvider.HERMES)
   })
 
   it('shows shortcut hints on dialog menu items', () => {

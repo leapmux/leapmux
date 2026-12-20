@@ -210,7 +210,16 @@ func TestHelperCodexConcurrentStartup(t *testing.T) {
 				// first turn/start.
 				send(request.ID, "error", `{"code":-32602,"message":"thread/start stated an effort"}`)
 			} else {
+				withGoals := request.Method == "thread/resume" && os.Getenv("LEAPMUX_TEST_CODEX_RESUME_GOALS") == "true"
+				if withGoals {
+					_, err := fmt.Fprintln(os.Stdout, goalFrame("thread-1", "null", "requested goal", "active", 0, 0, 1))
+					require.NoError(t, err)
+				}
 				send(request.ID, "result", prefix+`"thread":{"id":"thread-1"},"model":"account-model"`+threadEffort+`}`)
+				if withGoals {
+					_, err := fmt.Fprintln(os.Stdout, goalFrame("foreign", "null", "foreign goal", "active", 0, 0, 1))
+					require.NoError(t, err)
+				}
 				send(modelID, "result", catalog)
 			}
 		default:
@@ -230,6 +239,7 @@ func TestRestartThreadIdentity(t *testing.T) {
 		t.Run(id, func(t *testing.T) {
 			// The fake CLI changes PATH.
 			agenttest.InstallFakeCLI(t, agenttest.FakeCLI{Binary: "codex", HelperRun: "TestHelperCodexConcurrentStartup", WantEnv: "LEAPMUX_TEST_CODEX_STARTUP"})
+			t.Setenv("LEAPMUX_TEST_CODEX_RESUME_GOALS", "true")
 			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			var proof *agent.ResumeOutput
@@ -242,10 +252,15 @@ func TestRestartThreadIdentity(t *testing.T) {
 			if id == "other" {
 				require.Error(t, err)
 				assert.Zero(t, sink.SettingsRefreshCount())
+				assert.Empty(t, sink.Goals())
 				return
 			}
 			require.NoError(t, err)
 			assert.True(t, proof.OutputAdmitted())
+			goals := sink.Goals()
+			require.Len(t, goals, 1)
+			assert.Equal(t, "requested goal", goals[0].Objective)
+			assert.True(t, goals[0].Snapshot)
 		})
 	}
 }

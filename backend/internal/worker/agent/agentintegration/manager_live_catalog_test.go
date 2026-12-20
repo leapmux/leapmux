@@ -2,12 +2,15 @@ package agentintegration_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionids"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
@@ -249,25 +252,73 @@ func TestManager_StartupCacheKeepsAnUnknownModelStampWithoutAModelGroup(t *testi
 	assert.Empty(t, model, "a catalog without a model group has no known model stamp")
 }
 
+type deferredCatalogRecorder struct {
+	blockingStub
+	samples atomic.Int32
+}
+
+func (p *deferredCatalogRecorder) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
+	p.samples.Add(1)
+	return p.blockingStub.OptionGroups()
+}
+
 func TestManager_DeferredCatalog(t *testing.T) {
 	t.Parallel()
-	m := agent.NewManager(catalogRegistry(), nil)
-	p := &blockingStub{waitCh: make(chan struct{})}
-	exit := sync.OnceFunc(func() { close(p.waitCh) })
-	t.Cleanup(func() { exit(); m.StopAndWaitAgent("pending") })
-	var decision *agent.ResumeOutput
-	decision = agent.NewResumeOutput("thread", "thread", func(agent.ResumeProof) error { return decision.CommitIfPending(func() error { return nil }) }, nil)
-	decision.OnDeferredSettings(func(map[string]string, []*leapmuxv1.AvailableOptionGroup) error { return nil })
-	decision.AwaitFirstInput()
-	_, err := m.StartAgentWith(t.Context(), agent.Options{ResumeOutput: decision, AgentID: "pending", WorkingDir: t.TempDir()}, agenttest.Nop(), func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return p, nil })
-	require.NoError(t, err)
-	p.groups = []*leapmuxv1.AvailableOptionGroup{{Id: "unverified"}}
-	assert.Empty(t, m.LiveOptionGroups("pending", staticCatalogProvider))
-	saved := []*leapmuxv1.AvailableOptionGroup{{Id: "saved"}}
-	groups, live := m.OptionGroupsForRowWithLive("pending", staticCatalogProvider, "", saved)
-	assert.False(t, live)
-	assert.NotNil(t, optionids.GroupByID(groups, "saved"))
-	require.NoError(t, decision.Confirm(agent.ResumeProof{ObservedID: "thread", ExpectedID: "thread"}))
-	<-decision.Settled()
-	assert.NotNil(t, optionids.GroupByID(m.LiveOptionGroups("pending", staticCatalogProvider), "unverified"))
+	for _, reject := range []bool{true, false} {
+		t.Run(fmt.Sprintf("reject=%t", reject), func(t *testing.T) {
+			t.Parallel()
+			m := agent.NewManager(catalogRegistry(), nil)
+			p := &deferredCatalogRecorder{blockingStub: blockingStub{waitCh: make(chan struct{})}}
+			exit := sync.OnceFunc(func() { close(p.waitCh) })
+			t.Cleanup(func() { exit(); m.StopAndWaitAgent("pending") })
+			var decision *agent.ResumeOutput
+			decision = agent.NewResumeOutput("thread", "thread", func(agent.ResumeProof) error {
+				return decision.CommitIfPending(func() error { return nil })
+			}, nil)
+			settling, settle := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(settle) })
+			defer release()
+			decision.OnDeferredSettings(func(map[string]string, []*leapmuxv1.AvailableOptionGroup) error {
+				close(settling)
+				<-settle
+				return nil
+			})
+			decision.AwaitFirstInput()
+			_, err := m.StartAgentWith(t.Context(), agent.Options{ResumeOutput: decision, AgentID: "pending", WorkingDir: t.TempDir()}, agenttest.Nop(), func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return p, nil })
+			require.NoError(t, err)
+			startupSamples := p.samples.Load()
+			p.groups = []*leapmuxv1.AvailableOptionGroup{{Id: "live"}}
+			saved := []*leapmuxv1.AvailableOptionGroup{{Id: "saved"}}
+			requireSaved := func() {
+				t.Helper()
+				assert.Empty(t, m.LiveOptionGroups("pending", staticCatalogProvider))
+				groups, live := m.OptionGroupsForRowWithLive("pending", staticCatalogProvider, "", saved)
+				assert.False(t, live)
+				assert.NotNil(t, optionids.GroupByID(groups, "saved"))
+				_, _, cached := m.CachedCatalogForTest("pending")
+				assert.False(t, cached)
+				assert.Equal(t, startupSamples, p.samples.Load())
+			}
+			requireSaved()
+			proof := agent.ResumeProof{ObservedID: "thread", ExpectedID: "thread"}
+			if reject {
+				proof.ObservedID = "foreign"
+				require.ErrorIs(t, decision.Confirm(proof), agent.ErrResumeUnverified)
+				requireSaved()
+				select {
+				case <-settling:
+					t.Fatal("the rejected registration started settlement")
+				default:
+				}
+				return
+			}
+			require.NoError(t, decision.Confirm(proof))
+			testutil.Receive(t, settling, "deferred catalog settlement")
+			requireSaved()
+			release()
+			testutil.Receive(t, decision.Settled(), "confirmed catalog")
+			assert.NotNil(t, optionids.GroupByID(m.LiveOptionGroups("pending", staticCatalogProvider), "live"))
+			assert.Greater(t, p.samples.Load(), startupSamples)
+		})
+	}
 }

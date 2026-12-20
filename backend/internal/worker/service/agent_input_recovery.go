@@ -11,6 +11,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -270,8 +271,11 @@ func registerAgentInputRecoveryHandlers(d ownerOnlyRegistrar, svc *Service) {
 // current Worker registration owns. Native queues inherit only that root's
 // proven hosting.
 func (svc *Service) currentHostedAgent(ctx context.Context, agentID string) (bool, error) {
-	owner := svc.RegisteredBy()
-	if owner.IsZero() || svc.WorkerID == "" {
+	return svc.hostedAgentForRegistration(ctx, agentID, svc.RegisteredBy(), svc.WorkerID)
+}
+
+func (svc *Service) hostedAgentForRegistration(ctx context.Context, agentID string, owner userid.UserID, workerID string) (bool, error) {
+	if owner.IsZero() || workerID == "" {
 		return false, nil
 	}
 	rootID, err := svc.Queries.GetRootAgentID(ctx, agentID)
@@ -288,7 +292,7 @@ func (svc *Service) currentHostedAgent(ctx context.Context, agentID string) (boo
 	if err != nil {
 		return false, err
 	}
-	row, err := svc.readTabCreationIdentity(ctx, db.GetTabCreationParams{UserID: owner.String(), WorkerID: svc.WorkerID, TabID: rootID})
+	row, err := svc.readTabCreationIdentity(ctx, db.GetTabCreationParams{UserID: owner.String(), WorkerID: workerID, TabID: rootID})
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -350,7 +354,8 @@ func (svc *Service) replacementPauseReason(id string, err error) leapmuxv1.Agent
 }
 
 func (svc *Service) classifyReplacementFailure(id string, target agent.StopTarget, err error) error {
-	if errors.Is(err, agent.ErrInputProcessRestartRequired) && target.IsCurrent() {
+	var fault *replacementStoreFault
+	if !errors.As(err, &fault) && errors.Is(err, agent.ErrInputProcessRestartRequired) && target.IsCurrent() {
 		if proposal := svc.inputProcessRecovery(id); proposal != nil && proposal.ProcessInstanceId == target.InstanceID() {
 			return &replacementError{leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_AGENT_LOGIN_REQUIRED, err}
 		}
@@ -366,14 +371,18 @@ func (svc *Service) finishPreparedReplacement(id string, target agent.StopTarget
 			return notReadyInput(errors.New("the replacement process exited or changed before preparation completed"))
 		}
 		_, err := svc.readOpenAgentForLaunch(id)
-		return err
+		return restartStoreFailure("the Worker could not read the replacement", err)
 	}
 	if preparation == nil {
 		preparation = verify()
 	}
 	reason := svc.replacementPauseReason(id, preparation)
 	if err := finish(reason); err != nil {
-		preparation = errors.Join(preparation, fmt.Errorf("could not settle the agent input queue: %w", err))
+		message := "the Worker could not settle the agent input queue"
+		if target.IsCurrent() {
+			message = "the agent started but its queue could not resume"
+		}
+		preparation = errors.Join(preparation, &replacementStoreFault{message, err})
 	}
 	if preparation == nil {
 		preparation = verify()

@@ -322,7 +322,7 @@ func launchOhMyPi(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 		return failLaunch(err)
 	}
 	a.DrainStderr(stderrPipe)
-	go a.ReadOutput(a.NewOutputScanner(stdout), a.interceptFrame, a.handleFrame)
+	go a.ReadOutputWithEOF(a.NewOutputScanner(stdout), a.interceptFrame, a.handleFrame, a.resumeFrames.ReaderExited)
 
 	cleanup := func() {
 		a.Stop()

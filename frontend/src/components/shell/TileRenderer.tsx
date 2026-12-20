@@ -2574,6 +2574,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     }
     if (!offered && snapshot.pauseReason === AgentInputQueuePauseReason.UNSPECIFIED)
       return
+    const openRecovery = opts.tab.restart.captureLoginRecovery(agentId)
     chatHandlers.get(agentId)?.api.noteReaderInput()
     state.setAdvanceInFlight(true)
     let updated
@@ -2590,7 +2591,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     if (updated && validRecovery(updated.processRecovery) && sameRecoverySnapshot(agentInputQueueStore.get(agentId), updated)
       && !isActiveWorkspaceArchived() && focusedAgentId() === agentId && !isSubagentReadOnly(agentId)
       && !state.pauseInFlight() && !state.advanceInFlight()) {
-      requestInputRecovery(agentId, updated.processRecovery)
+      openRecovery?.(updated.processRecovery)
     }
   }
 
@@ -2610,6 +2611,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
     renderTileContent,
     focusedAgentId,
     focusedQuakeTab,
+    startupBannerVisible(agentId: string) {
+      scrollApiVersion()
+      const chat = chatHandlers.get(agentId)
+      if (!chat)
+        return false
+      const displayed = getActiveTabForTile(chat.tileId)
+      return displayed?.type === TabType.AGENT && displayed.id === agentId && chat.api.startupBannerVisible()
+    },
     advanceFocusedInputQueue,
     splitFocusedTile(direction: SplitOrientation) {
       const tileId = layoutStore.focusedTileId()

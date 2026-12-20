@@ -645,7 +645,7 @@ describe('launch eligibility', () => {
 
   it('runs background launches with select:false, unique retryKey, skip cross-mode confirm, and clean failure routing', () => withLauncher(async ({ first, drafts, launcher, creation, layout }) => {
     using infoToast = vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
-    using warnToast = vi.spyOn(toast, 'showWarnToast').mockImplementation(() => {})
+    using warnToast = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
     using notifToast = vi.spyOn(toast, 'showWarningNotificationToast').mockImplementation(() => {})
     const tileId = layout.firstLeafIdFor(first)!
     const d = drafts.openDraft({

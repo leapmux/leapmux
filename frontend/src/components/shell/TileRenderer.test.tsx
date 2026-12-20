@@ -34,6 +34,7 @@ import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
+import { setTabParent } from '~/stores/tabOps'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
@@ -350,6 +351,7 @@ function fakeLauncher(drafts: DraftTabStore) {
 }
 
 interface RenderRendererOptions {
+  account?: () => { userId: string, signal: AbortSignal }
   launcher?: Launcher
   onOpenArtifact?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenArtifact']>
   onRevealArtifactOrigin?: NonNullable<Parameters<typeof createTileRenderer>[0]['onRevealArtifactOrigin']>
@@ -416,7 +418,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
     const workerName = (id: string) => id
     const restart = createAgentRestart({
       view: s.view,
-      account: () => ({ userId: 'user', signal }),
+      account: options.account ?? (() => ({ userId: 'user', signal })),
       layoutState: s.harness.bridge.speculativeState,
       renderedTabs: () => Object.values(s.harness.bridge.speculativeState()?.tabs ?? {}),
       writable: () => !options.isActiveWorkspaceArchived?.(),
@@ -427,6 +429,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
       workspaceName: id => id,
       reveal: vi.fn(),
       focused: () => undefined,
+      startupBannerVisible: () => false,
       queues,
       recovery: createAgentInputRecoveryOperations({ view: s.view, store: queues, workerName }),
     })
@@ -1701,7 +1704,8 @@ describe('createTileRenderer recovery dialog', () => {
       ],
     }))
     const finish = deferred<void>()
-    recoverAgentInputProcess.mockReset().mockImplementation(async (workerId: string) => {
+    recoverAgentInputProcess.mockReset().mockImplementation(async (workerId: string, _request, options) => {
+      options.assertBeforeSend(new AbortController().signal)
       await finish.promise
       if (workerId === 'worker-2')
         throw new Error('The second worker disconnected.')
@@ -2374,8 +2378,10 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     if (options.snapshot)
       agentInputQueueStore.apply('a1', options.snapshot)
     const agentComposerActionStates = createAgentComposerActionStateStore()
+    const [account, setAccount] = createSignal({ userId: 'user', signal: new AbortController().signal })
     let renderer!: ReturnType<typeof createTileRenderer>
     renderRenderer(s, tileId, {
+      account,
       agentInputQueueStore,
       agentComposerActionStates,
       ...(options.archived
@@ -2392,6 +2398,7 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
       agentInputQueueStore,
       agentComposerActionStates,
       renderer,
+      setAccount,
     }
   }
 
@@ -2690,6 +2697,50 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     await press
 
     expect(screen.queryByTestId('input-recovery-dialog')).not.toBeInTheDocument()
+  })
+
+  it.each(['placement', 'account'] as const)('keeps a late Advance from opening recovery after %s changes', async (change) => {
+    const pending = deferred<{ snapshot: ReturnType<typeof create<typeof AgentInputQueueSnapshotSchema>> }>()
+    advanceAgentInputQueue.mockReturnValueOnce(pending.promise)
+    const { s, tileId, renderer, setAccount } = setupAdvance({
+      dispatch: QueuedInputDispatch.STEER,
+      snapshot: create(AgentInputQueueSnapshotSchema, {
+        revision: 1n,
+        items: [
+          {
+            id: 'h1',
+            kind: AgentInputKind.USER_MESSAGE,
+            state: AgentInputState.QUEUED,
+            canSteer: true,
+          },
+        ],
+      }),
+    })
+    const parent = s.addAgent('parent', tileId)
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+    const press = renderer.advanceFocusedInputQueue()
+    expect(advanceAgentInputQueue).toHaveBeenCalledExactlyOnceWith('worker-1', { agentId: 'a1' })
+
+    if (change === 'placement') {
+      const tab = s.view.getAgentTab('a1')!
+      expect(await setTabParent(tab, parent.id)).toBe(true)
+      expect(s.view.getAgentTab('a1')?.parentTabId).toBe(parent.id)
+    }
+    else {
+      setAccount({ userId: 'next', signal: new AbortController().signal })
+    }
+    expect(renderer.focusedAgentId()).toBe('a1')
+    pending.resolve({
+      snapshot: create(AgentInputQueueSnapshotSchema, {
+        revision: 2n,
+        pauseReason: AgentInputQueuePauseReason.PROCESS_RECOVERY,
+        processRecovery: recovery(),
+      }),
+    })
+    await press
+
+    expect(screen.queryByTestId('input-recovery-dialog')).not.toBeInTheDocument()
+    expect(listAgentInputRecoveries).not.toHaveBeenCalled()
   })
 
   it('does not open login recovery if the workspace archives or the subagent becomes read-only while advance is in flight', async () => {
@@ -3092,6 +3143,39 @@ describe('StartupPromptDialog', () => {
     })
 
     expect(screen.getByTestId('agent-startup-prompt-dialog')).toBe(dialogBefore)
+  })
+
+  it('counts a startup banner in an unfocused split only while its chat is displayed', async () => {
+    const s = createSetup()
+    const initialTile = s.layoutStore.focusedTileId()!
+    const rightTile = s.layoutStore.splitTile(initialTile, 'horizontal')!
+    const leftTile = s.layoutStore.owner().findHeirTile(rightTile)!
+    s.addAgent('focused-agent', leftTile, 'Focused', 'worker-1')
+    s.addAgent('restarting-agent', rightTile, 'Restarting', 'worker-1')
+    s.addAgent('other-agent', rightTile, 'Other', 'worker-1')
+    s.metadata.patch('restarting-agent', {
+      agentStatus: AgentStatus.STARTING,
+      startupMessage: 'Waiting for the replacement',
+    })
+    s.selection.setActiveById(TabType.AGENT, 'restarting-agent')
+    s.layoutStore.setFocusedTile(leftTile, s.workspaceId)
+    s.selection.setActiveById(TabType.AGENT, 'focused-agent')
+
+    let renderer!: ReturnType<typeof createTileRenderer>
+    renderRenderer(s, leftTile, {
+      extraTileIds: [rightTile],
+      onRenderer: result => renderer = result,
+    })
+
+    expect(renderer.focusedAgentId()).toBe('focused-agent')
+    const banner = await screen.findByText('Waiting for the replacement')
+    const panel = banner.closest('[role="tabpanel"]')!
+    expect(panel.className).not.toMatch(/tilePaneHidden/)
+    expect(renderer.startupBannerVisible('restarting-agent')).toBe(true)
+
+    s.selection.setActiveById(TabType.AGENT, 'other-agent')
+    expect(panel.className).toMatch(/tilePaneHidden/)
+    expect(renderer.startupBannerVisible('restarting-agent')).toBe(false)
   })
 
   it('does not auto-open for an unfocused split tile and opens when clicking Review instructions', async () => {
@@ -3497,6 +3581,7 @@ describe('StartupPromptDialog', () => {
       chatViewState.props!.onScrollApiReady!({
         readHistoryIntent: () => undefined,
         getScrollState: () => undefined,
+        startupBannerVisible: () => false,
         forceScrollToBottom: vi.fn(),
         noteScrollRange: vi.fn(),
         pageScroll: vi.fn(),
@@ -3620,6 +3705,7 @@ describe('StartupPromptDialog', () => {
       chatViewState.props!.onScrollApiReady!({
         readHistoryIntent: () => undefined,
         getScrollState: () => undefined,
+        startupBannerVisible: () => false,
         forceScrollToBottom: vi.fn(),
         noteScrollRange: vi.fn(),
         pageScroll: vi.fn(),
@@ -3652,6 +3738,7 @@ describe('StartupPromptDialog', () => {
       chatViewState.props!.onScrollApiReady!({
         readHistoryIntent: () => undefined,
         getScrollState: () => undefined,
+        startupBannerVisible: () => false,
         forceScrollToBottom: vi.fn(),
         noteScrollRange: vi.fn(),
         pageScroll: vi.fn(),
@@ -3687,6 +3774,7 @@ describe('StartupPromptDialog', () => {
       chatViewState.props!.onScrollApiReady!({
         readHistoryIntent: () => undefined,
         getScrollState: () => undefined,
+        startupBannerVisible: () => false,
         forceScrollToBottom: vi.fn(),
         noteScrollRange: vi.fn(),
         pageScroll: vi.fn(),

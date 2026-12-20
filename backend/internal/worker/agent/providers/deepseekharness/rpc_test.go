@@ -213,7 +213,7 @@ func stringMustJSON(t *testing.T, value any) string {
 
 // serveNativeReplies answers each native RPC method with its result envelope, records each call, and fails the test
 // for a method that results does not list.
-func serveNativeReplies(t *testing.T, a *Agent, results map[string]map[string]any) *nativeCalls {
+func serveNativeReplies(t *testing.T, a *Agent, results map[string]map[string]any, beforeReply ...func(string)) *nativeCalls {
 	t.Helper()
 	calls := &nativeCalls{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -230,6 +230,9 @@ func serveNativeReplies(t *testing.T, a *Agent, results map[string]map[string]an
 		calls.mu.Lock()
 		calls.calls = append(calls.calls, nativeCall{method: method, args: request.Payload.Args})
 		calls.mu.Unlock()
+		for _, emit := range beforeReply {
+			emit(method)
+		}
 		result, ok := results[method]
 		if !ok {
 			t.Errorf("unexpected native method %s", method)

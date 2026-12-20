@@ -397,7 +397,7 @@ func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, r
 
 	// Reuse the already-resolved rootAgentID instead of running the recursive
 	// GetRootAgentID CTE a second time inside agentProcessRunning.
-	live := svc.sampleAgentLiveness(a.ID, func() bool { return svc.agentsHasAgentFor(a, rootAgentID) })
+	live := svc.sampleAgentLiveness(a.ID, func() bool { return svc.agentProcessRunningForRoot(a, rootAgentID) })
 	if live.running && !svc.agentMayReportActive(rootAgentID) {
 		live.running = false
 	}

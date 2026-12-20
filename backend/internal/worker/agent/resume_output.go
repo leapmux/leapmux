@@ -35,6 +35,7 @@ type ResumeOutput struct {
 	settle             func(map[string]string, []*leapmuxv1.AvailableOptionGroup) error
 	continuation       func() error
 	settingsReady      bool
+	settingsDeferred   bool
 }
 
 func NewResumeOutput(handle, confirmedID string, commit func(ResumeProof) error, cancel context.CancelFunc) *ResumeOutput {
@@ -59,6 +60,13 @@ func (r *ResumeOutput) Decision() (admitted, delayed bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.state == resumeAdmitted, r.delayed && r.state == resumePending, r.failure
+}
+
+// SettingsDeferred reports which path owns startup settings settlement.
+func (r *ResumeOutput) SettingsDeferred() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.settingsDeferred
 }
 
 func (r *ResumeOutput) SettingsReady() bool {
@@ -107,7 +115,7 @@ func (r *ResumeOutput) CommitIfPending(store func() error) error {
 		return err
 	}
 	r.state = resumeAdmitted
-	r.settingsReady = r.continuation == nil
+	r.settingsReady = !r.settingsDeferred
 	return nil
 }
 
@@ -178,6 +186,7 @@ func (r *ResumeOutput) deferSettings(options map[string]string, groups []*leapmu
 		if settle == nil {
 			return false, errors.New("no settings handler for the pending session")
 		}
+		r.settingsDeferred = true
 		r.continuation = func() error { return settle(options, groups) }
 		return true, nil
 	}

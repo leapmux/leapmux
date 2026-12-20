@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"io"
 	"log/slog"
 	"sync"
 
@@ -133,6 +134,16 @@ func (b *Base) markSessionReplayCutoff() {
 		b.sessionUpdates.replayCutoff = len(b.sessionUpdates.pending)
 	}
 	b.sessionUpdates.mu.Unlock()
+}
+
+func (b *Base) rejectResumeOnReaderExit() {
+	if b.resumeOutput == nil {
+		return
+	}
+	b.resumeOutput.Reject(io.ErrUnexpectedEOF)
+	if !b.resumeOutput.OutputAdmitted() {
+		b.finishSessionUpdates()
+	}
 }
 
 // finishSessionUpdates replays buffered notifications before live dispatch can overtake them.

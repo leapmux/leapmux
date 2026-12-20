@@ -2006,7 +2006,7 @@ func (b *Base) initializeACP(stdout, stderr io.ReadCloser, initParams json.RawMe
 	b.beginSessionUpdates()
 
 	scanner := b.NewOutputScanner(stdout)
-	go b.ReadOutputLoop(scanner, b.handleOutput)
+	go b.ReadOutputLoopWithEOF(scanner, b.handleOutput, b.rejectResumeOnReaderExit)
 
 	initResp, err := b.SendRequest(MethodInitialize, initParams, timeout)
 	if err != nil {
@@ -3913,7 +3913,7 @@ func (b *Base) handleACPCancelRequest(params json.RawMessage) {
 	b.WithdrawControlRequest(b.sink, identity.Key)
 }
 
-// handleOutput dispatches one parsed output line as the providerkit.LineHandler for ReadOutputLoop.
+// handleOutput dispatches one parsed output line from the native reader.
 func (b *Base) handleOutput(line *providerkit.ParsedLine) {
 	slog.Debug("acp HandleOutput", "provider", b.ProviderName(), "agent_id", b.AgentID(), "method", line.Method, "len", len(line.Raw))
 	b.handleACPOutput(line)
@@ -3931,13 +3931,19 @@ func (b *Base) handleACPOutput(line *providerkit.ParsedLine) {
 	if b.resumeOutput != nil {
 		updates := &b.sessionUpdates
 		updates.mu.Lock()
-		if updates.resuming {
-			if len(updates.pending) >= providerkit.MaxResumeFrames || len(line.Raw) > contracts.MaxMessageSize-updates.resumeBytes || line.HasID() && !b.resumeOutput.OutputAdmitted() {
+		if updates.resuming && !b.resumeOutput.OutputAdmitted() &&
+			(len(updates.pending) >= providerkit.MaxResumeFrames || len(line.Raw) > contracts.MaxMessageSize-updates.resumeBytes || line.HasID()) {
+			updates.mu.Unlock()
+			b.resumeOutput.Reject(agentapi.ErrResumeUnverified)
+			updates.mu.Lock()
+			if !b.resumeOutput.OutputAdmitted() {
 				updates.pending = nil
+				updates.resumeBytes = 0
 				updates.mu.Unlock()
-				b.resumeOutput.Reject(agentapi.ErrResumeUnverified)
 				return
 			}
+		}
+		if updates.resuming {
 			updates.pending = append(updates.pending, bufferedSessionUpdate{raw: slices.Clone(line.Raw), startup: true})
 			updates.resumeBytes += len(line.Raw)
 			updates.mu.Unlock()

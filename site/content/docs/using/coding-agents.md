@@ -68,7 +68,7 @@ Most resumption happens automatically: tabs and transcripts survive Hub restarts
 After changing a CLI, login or MCP configuration, choose **Restart Agent…** to replace the process in its existing tab. Open the tab menu in the strip or workspace sidebar, use the composer **[+]** menu, or use the button in a startup error. A provider-managed subagent shares its parent's process. Choose the root agent instead.
 
 1. Review **This Tab**, the default. The dialog keeps the tab you chose even if another workspace is active.
-2. To restart more agents of the same provider, choose **This Worker** or **All Workers**. Counts include eligible roots across writable workspaces. If some checks fail, manual restart can proceed with the verified subset. Review the exclusions.
+2. To restart more agents of the same provider, choose **This Worker** or **All Workers**. Counts include eligible roots across writable workspaces. You can select healthy roots, including after a CLI or MCP change. If some checks fail, manual restart can proceed with the verified subset. Review the exclusions.
 3. Expand **View affected tabs** to exclude individual tabs. Check the selected count and active work. Restart can interrupt turns, prompts, background work and subagents, including work that starts before shutdown.
 4. Choose **Restart Tab**, the button showing the selected count, or **Stop Work and Restart**. If the provider requests instructions, use **Review instructions**. For a group, use **View Results**.
 
@@ -76,7 +76,7 @@ The tab keeps its placement, directories, settings, draft, transcript and queue.
 
 A saved transcript can remain readable even if the provider cannot resume the session. For example, Claude Code can allocate an ID before it writes the first turn. Fix the login or configuration and choose **Restart Agent…** in the error banner to retry. To deliberately start fresh, send `/clear`. If delivery is paused, check the queue order and choose **Resume** when ready. A manual pause survives restart. Check any child queues listed in the result before resuming them. A provider such as Copilot may be unable to confirm a route to a child.
 
-For a Hermes root, the Worker owner sees **Restart Hermes Gateway…** in those same four places. **This Worker** and **All Workers** affect whole services. There is no individual tab restart. An unattached tab cannot identify the service. Use the Worker shortcut to check it directly. The collapsed **View affected gateways** list shows profiles and allows whole-gateway exclusions. One confirmation covers the selected services and disclosed cleanup. Other clients can lose work. [Check the gateway and its clients](/docs/admin/managing-workers/#restarting-a-hermes-gateway) separately after restart.
+For a Hermes root, the Worker owner sees **Restart Hermes Gateway…** in those same four places. **This Worker** and **All Workers** affect whole services. There is no individual tab restart. A Hermes tab can identify a gateway only when its current instance and profile match those of the verified service. If the tab is unattached or the match fails, the Worker owner can use the Worker shortcut to review the service directly. The collapsed **View affected gateways** list shows profiles and allows whole-gateway exclusions. One confirmation covers the selected services and disclosed cleanup. Other clients can lose work. [Check the gateway and its clients](/docs/admin/managing-workers/#restarting-a-hermes-gateway) separately after restart.
 
 ### Forking sessions
 

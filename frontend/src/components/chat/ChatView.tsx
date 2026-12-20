@@ -143,6 +143,7 @@ export interface ChatScrollApi {
   noteScrollRange: () => void
   readHistoryIntent: () => ViewportHistoryIntent | undefined
   getScrollState: () => ChatScrollState | undefined
+  startupBannerVisible: () => boolean
   forceScrollToBottom: () => void
   pageScroll: (direction: -1 | 1) => void
   step: (target: StepTarget, direction: -1 | 1) => void
@@ -1470,6 +1471,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     props.onScrollApiReady?.({
       noteScrollRange: scroll.noteScrollRange,
       getScrollState: scroll.getScrollState,
+      startupBannerVisible: () => !props.pagination?.hasNewerMessages && scroll.atBottom(),
       readHistoryIntent: scroll.readHistoryIntent,
       forceScrollToBottom: () => {
         timeline.navigator.clearOrigin()

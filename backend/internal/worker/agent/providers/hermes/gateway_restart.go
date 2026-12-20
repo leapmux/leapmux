@@ -2,6 +2,8 @@ package hermes
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -18,11 +20,34 @@ const (
 )
 
 type serviceBinding struct {
-	service                                        leapmuxv1.GatewayRestartService
-	uid                                            uint32
-	domain, key, home, definition, command, policy string
-	sharedCleanup                                  bool
+	service                       leapmuxv1.GatewayRestartService
+	uid                           uint32
+	domain, key, home, definition string
+	sharedCleanup                 bool
+	manager                       string
+	configuration                 [32]byte
 }
+
+func (observed serviceBinding) provesChange(reviewed serviceBinding) bool {
+	return observed.manager != "" && observed.manager != reviewed.manager ||
+		observed.definition != "" && observed.definition != reviewed.definition ||
+		observed.configuration != [32]byte{} && observed.configuration != reviewed.configuration
+}
+
+func gatewayConfigurationDigest(configuration any) ([32]byte, error) {
+	raw, err := json.Marshal(configuration)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(raw), nil
+}
+
+func sortedCopy[T ~string | ~int32](values []T) []T {
+	result := slices.Clone(values)
+	slices.Sort(result)
+	return result
+}
+
 type gatewayInstance struct {
 	peer                   controlPeer
 	id, supervisor, origin string
@@ -56,7 +81,8 @@ func (t gatewayTarget) SameTarget(target agent.GatewayTarget) bool {
 	other, ok := target.(gatewayTarget)
 	return ok && t.binding == other.binding && slices.Equal(t.instance.profiles, other.instance.profiles) &&
 		t.instance.id == other.instance.id && t.instance.epoch == other.instance.epoch &&
-		t.instance.peer == other.instance.peer && t.instance.origin == other.instance.origin
+		t.instance.peer == other.instance.peer && t.instance.origin == other.instance.origin &&
+		t.instance.supervisor == other.instance.supervisor
 }
 
 type signalTarget interface {
@@ -72,7 +98,7 @@ type gatewayOperator struct {
 	open    func(controlPeer) (signalTarget, error)
 }
 
-func (o gatewayOperator) inspectGateway(ctx context.Context, opts agent.Options, requireIdle bool) (gatewayTarget, signalTarget, error) {
+func (o gatewayOperator) inspectGateway(ctx context.Context, opts agent.Options, previous agent.GatewayTarget, requireIdle bool) (gatewayTarget, signalTarget, error) {
 	var empty gatewayTarget
 	if !filepath.IsAbs(opts.HomeDir) {
 		return empty, nil, agent.ErrGatewayUnsupported
@@ -85,11 +111,24 @@ func (o gatewayOperator) inspectGateway(ctx context.Context, opts agent.Options,
 	if err != nil {
 		return empty, nil, err
 	}
+	if reviewed, ok := previous.(gatewayTarget); ok && peer != reviewed.instance.peer {
+		return empty, nil, agent.ErrGatewayStale
+	}
 	instance, err := readGatewayIdentity(raw, peer, home)
 	if err != nil {
 		return empty, nil, err
 	}
 	binding, err := o.service(ctx, home, peer)
+	target := gatewayTarget{binding, instance}
+	if old, ok := previous.(gatewayTarget); ok {
+		// An incomplete observation can still prove that the loaded unit
+		// changed. A failed read alone cannot invalidate the reviewed binding.
+		if !old.SameTarget(gatewayTarget{old.binding, instance}) ||
+			err == nil && !old.SameTarget(target) ||
+			err != nil && binding.provesChange(old.binding) {
+			return empty, nil, agent.ErrGatewayStale
+		}
+	}
 	if err != nil {
 		return empty, nil, err
 	}
@@ -124,9 +163,21 @@ func (o gatewayOperator) inspectGateway(ctx context.Context, opts agent.Options,
 	if err != nil {
 		return empty, nil, err
 	}
-	target := gatewayTarget{binding, instance}
 	if !target.SameTarget(gatewayTarget{binding, final}) {
 		return empty, nil, agent.ErrGatewayStale
+	}
+	if previous != nil {
+		// A reload can change the job at the same PID during the socket checks.
+		loaded, err := o.service(ctx, home, next)
+		if err != nil {
+			if loaded.provesChange(binding) {
+				return empty, nil, agent.ErrGatewayStale
+			}
+			return empty, nil, err
+		}
+		if loaded != binding {
+			return empty, nil, agent.ErrGatewayStale
+		}
 	}
 	if requireIdle && busy {
 		return empty, nil, agent.ErrGatewayBusy
@@ -136,7 +187,7 @@ func (o gatewayOperator) inspectGateway(ctx context.Context, opts agent.Options,
 }
 
 func (o gatewayOperator) Review(ctx context.Context, opts agent.Options) (agent.GatewayReview, error) {
-	target, handle, err := o.inspectGateway(ctx, opts, true)
+	target, handle, err := o.inspectGateway(ctx, opts, nil, true)
 	if err != nil {
 		return agent.GatewayReview{}, err
 	}
@@ -145,7 +196,7 @@ func (o gatewayOperator) Review(ctx context.Context, opts agent.Options) (agent.
 }
 
 func (o gatewayOperator) Restart(ctx context.Context, opts agent.Options, review agent.GatewayReview, admit func() error) error {
-	current, handle, err := o.inspectGateway(ctx, opts, true)
+	current, handle, err := o.inspectGateway(ctx, opts, review.Target, true)
 	if err != nil {
 		return err
 	}
@@ -173,7 +224,7 @@ func (o gatewayOperator) waitForGatewayReplacement(ctx context.Context, opts age
 			}
 		}
 		if exited {
-			current, successor, err := o.inspectGateway(ctx, opts, false)
+			current, successor, err := o.inspectGateway(ctx, opts, nil, false)
 			if err == nil {
 				successor.close()
 				if !current.retainsService(old) {

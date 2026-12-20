@@ -3,22 +3,32 @@ package agent_test
 import (
 	"context"
 	"reflect"
+	"sync"
 	"testing"
-
 	"time"
-
-	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
+	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/leapmux/leapmux/internal/worker/todoevents"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type resumeRecorder struct {
-	calls []string
+	calls           []string
+	capturedMessage agent.MessageContent
+	capturedSpan    agent.SpanInfo
+	steerCount      int
+	steerOutcome    agent.SteerOutcome
+	retired         bool
+	preparedSource  leapmuxv1.MessageSource
+	preparedPayload []byte
+	childID         string
+	retryPayload    []byte
 }
 
 func (r *resumeRecorder) record(method string) { r.calls = append(r.calls, method) }
@@ -26,7 +36,13 @@ func (r *resumeRecorder) record(method string) { r.calls = append(r.calls, metho
 func (r *resumeRecorder) OutputQueue() *agent.OutputQueue { r.record("OutputQueue"); return nil }
 func (r *resumeRecorder) CaptureSteerReport(count int, outcome agent.SteerOutcome) func() error {
 	r.record("CaptureSteerReport")
-	return func() error { return assert.AnError }
+	r.steerCount, r.steerOutcome = count, outcome
+	return func() error {
+		if r.retired {
+			r.record("historical steer")
+		}
+		return assert.AnError
+	}
 }
 func (r *resumeRecorder) CaptureSteerResolution(resolution agent.SteerResolution) func() error {
 	r.record("CaptureSteerResolution")
@@ -57,6 +73,7 @@ func (r *resumeRecorder) PersistWorkerNotification(content agent.MessageContent)
 }
 func (r *resumeRecorder) CaptureMessage(content agent.MessageContent, span agent.SpanInfo) agent.MessageContent {
 	r.record("CaptureMessage")
+	r.capturedMessage, r.capturedSpan = content, span
 	return content
 }
 func (r *resumeRecorder) TranscriptScopeFor(captured agent.CapturedTranscript) (agent.TranscriptScope, error) {
@@ -219,11 +236,19 @@ func (r *resumeRecorder) GoalWriterFor(captured agent.CapturedTranscript) (agent
 }
 func (r *resumeRecorder) CaptureAutoRetry() agent.AutoRetryWriter {
 	r.record("CaptureAutoRetry")
-	return nil
+	return r
 }
 func (r *resumeRecorder) AcquireChildSink(childAgentID string) agent.ChildSinkLease {
 	r.record("AcquireChildSink")
-	return agent.ChildSinkLease{}
+	r.childID = childAgentID
+	return agent.ChildSinkLease{
+		Sink:           agent.NewProviderServices(r),
+		CaptureMessage: r.CaptureMessage,
+		Cleanup: func() bool {
+			r.record("cleanup child")
+			return true
+		},
+	}
 }
 func (r *resumeRecorder) AcquireChildStateSink(childAgentID string) agent.ChildSinkLease {
 	r.record("AcquireChildStateSink")
@@ -307,6 +332,7 @@ func (r *resumeRecorder) ScheduleUsageLimitRetry(resetAt time.Time, sourcePayloa
 }
 func (r *resumeRecorder) ScheduleServerErrorRetry(sourcePayload []byte) {
 	r.record("ScheduleServerErrorRetry")
+	r.retryPayload = sourcePayload
 }
 func (r *resumeRecorder) CancelUsageLimitRetry(match agent.UsageLimitMatch) {
 	r.record("CancelUsageLimitRetry")
@@ -314,64 +340,220 @@ func (r *resumeRecorder) CancelUsageLimitRetry(match agent.UsageLimitMatch) {
 func (r *resumeRecorder) CancelServerErrorRetry() { r.record("CancelServerErrorRetry") }
 func (r *resumeRecorder) PersistPreparedMessage(source leapmuxv1.MessageSource, template agent.MessageContent, span agent.SpanInfo, prepare func() []byte) error {
 	r.record("PersistPreparedMessage")
+	r.preparedSource, r.capturedMessage, r.capturedSpan = source, template, span
+	if prepare != nil {
+		r.preparedPayload = prepare()
+	}
 	return assert.AnError
 }
 
-// Exercise every facet against a private destination. Calls through a
-// rejected candidate must never reach even a read on the original sink.
+// Exercise every facet against a private destination. An effect that rejects
+// one decision cannot hide an unauthorized call to another pending effect.
 func TestResumeServicesCoverage(t *testing.T) {
 	t.Parallel()
+	registry, err := agent.NewRegistry()
+	require.NoError(t, err)
+	manager := agent.NewManager(registry, nil)
+	dir := t.TempDir()
+	start := func(t *testing.T, recorder *resumeRecorder, state string, exercise func(agent.ProviderServices, *agent.ResumeOutput)) {
+		t.Helper()
+		var decision *agent.ResumeOutput
+		decision = agent.NewResumeOutput("session", "session", func(agent.ResumeProof) error {
+			return decision.CommitIfPending(func() error { return nil })
+		}, nil)
+		_, err := manager.StartAgentWith(t.Context(), agent.Options{AgentID: "resume", WorkingDir: dir, ResumeOutput: decision},
+			agent.NewProviderServices(recorder), func(_ context.Context, _ agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+				switch state {
+				case "admitted":
+					require.NoError(t, decision.Confirm(agent.ResumeProof{ExpectedID: "session", ObservedID: "session"}))
+				case "rejected":
+					decision.Reject(assert.AnError)
+				}
+				exercise(sink, decision)
+				return nil, assert.AnError
+			})
+		require.ErrorIs(t, err, assert.AnError)
+	}
+	facets := reflect.TypeFor[agent.ServiceFacets]()
 	for _, state := range []string{"pending", "rejected", "admitted"} {
 		t.Run(state, func(t *testing.T) {
-			t.Parallel()
+			for i := range facets.NumMethod() {
+				method := facets.Method(i)
+				t.Run(method.Name, func(t *testing.T) {
+					recorder := &resumeRecorder{}
+					start(t, recorder, state, func(sink agent.ProviderServices, _ *agent.ResumeOutput) {
+						invoke := reflect.ValueOf(sink).MethodByName(method.Name)
+						args := make([]reflect.Value, invoke.Type().NumIn())
+						for index := range args {
+							args[index] = reflect.Zero(invoke.Type().In(index))
+						}
+						call := func(receiver reflect.Value) []reflect.Value {
+							if receiver.Type().IsVariadic() {
+								return receiver.CallSlice(args)
+							}
+							return receiver.Call(args)
+						}
+						results := call(invoke)
+						if state == "admitted" || method.Name == "OutputQueue" {
+							assert.Equal(t, []string{method.Name}, recorder.calls)
+							baseline := &resumeRecorder{}
+							directResults := call(reflect.ValueOf(baseline).MethodByName(method.Name))
+							for i, want := range directResults {
+								// The separate launch tests call the returned writers.
+								if want.Kind() != reflect.Func && want.Type() != reflect.TypeFor[agent.ChildSinkLease]() &&
+									want.Type() != reflect.TypeFor[agent.AutoRetryWriter]() {
+									assert.Equal(t, want.Interface(), results[i].Interface())
+								}
+							}
+						} else {
+							assert.Empty(t, recorder.calls)
+						}
+					})
+				})
+			}
+			t.Run("prepared message", func(t *testing.T) {
+				recorder := &resumeRecorder{}
+				start(t, recorder, state, func(sink agent.ProviderServices, _ *agent.ResumeOutput) {
+					err := agent.PersistPreparedMessage(sink, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte("{}")}, agent.SpanInfo{}, func() []byte { return []byte("prepared") })
+					if state == "admitted" {
+						assert.ErrorIs(t, err, assert.AnError)
+						assert.Equal(t, []string{"PersistPreparedMessage"}, recorder.calls)
+						assert.Equal(t, []byte("prepared"), recorder.preparedPayload)
+					} else {
+						assert.ErrorIs(t, err, agent.ErrResumeUnverified)
+						assert.Empty(t, recorder.calls)
+					}
+				})
+			})
+		})
+	}
+	t.Run("pending child lease stays inert", func(t *testing.T) {
+		recorder := &resumeRecorder{}
+		start(t, recorder, "pending", func(sink agent.ProviderServices, decision *agent.ResumeOutput) {
+			lease := agent.NewOrderedProviderServices(&agent.OutputQueue{}, sink).AcquireChildSink("unsupported child")
+			require.NotNil(t, lease.Sink)
+			content := agent.MessageContent{Original: []byte(`{"text":"candidate child output"}`)}
+			captured := lease.CaptureMessage(content, agent.SpanInfo{SpanID: "candidate"})
+			require.ErrorIs(t, decision.Confirm(agent.ResumeProof{ExpectedID: "session", ObservedID: "session"}), agent.ErrResumeUnverified)
+			_ = lease.Sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, captured, agent.SpanInfo{})
+			lease.Cleanup()
+			assert.Empty(t, recorder.calls)
+		})
+	})
+	for _, direct := range []bool{false, true} {
+		for _, state := range []string{"pending", "admitted"} {
 			recorder := &resumeRecorder{}
+			start(t, recorder, state, func(sink agent.ProviderServices, decision *agent.ResumeOutput) {
+				queue := &agent.OutputQueue{}
+				sink = agent.NewOrderedProviderServices(queue, sink)
+				if direct {
+					sink = agent.DirectProviderServices(sink)
+				}
+				const count = 3
+				const outcome = agent.SteerOutcomeUncertain
+				got := sink.CaptureSteerReport(count, outcome)
+				if state == "pending" {
+					decision.Reject(assert.AnError)
+					assert.ErrorIs(t, got(), agent.ErrResumeUnverified)
+					assert.Empty(t, recorder.calls)
+					assert.False(t, queue.HasPending())
+					return
+				}
+				content := agent.MessageContent{Original: []byte(`{"message":"kept"}`), AgentSessionID: "session", IdempotencyKey: "receipt"}
+				span := agent.SpanInfo{SpanID: "tool", Opening: true}
+				assert.Equal(t, content, sink.CaptureMessage(content, span))
+				assert.Equal(t, content, recorder.capturedMessage)
+				assert.Equal(t, span, recorder.capturedSpan)
+				assert.Equal(t, count, recorder.steerCount)
+				assert.Equal(t, outcome, recorder.steerOutcome)
+				recorder.retired = true
+				decision.Reject(assert.AnError)
+				assert.ErrorIs(t, got(), assert.AnError)
+				assert.Equal(t, []string{"CaptureSteerReport", "CaptureMessage", "historical steer"}, recorder.calls)
+
+				source := leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT
+				prepared := []byte(`{"text":"prepared"}`)
+				assert.ErrorIs(t, agent.PersistPreparedMessage(sink, source, content, span, func() []byte { return prepared }), assert.AnError)
+				assert.Equal(t, source, recorder.preparedSource)
+				assert.Equal(t, content, recorder.capturedMessage)
+				assert.Equal(t, span, recorder.capturedSpan)
+				assert.Equal(t, prepared, recorder.preparedPayload)
+
+				lease := sink.AcquireChildSink("native-child")
+				require.NotNil(t, lease.Sink)
+				assert.Equal(t, "native-child", recorder.childID)
+				assert.Equal(t, content, lease.CaptureMessage(content, span))
+				assert.True(t, lease.Cleanup())
+				assert.Equal(t, "cleanup child", recorder.calls[len(recorder.calls)-1])
+
+				retry := sink.CaptureAutoRetry()
+				require.NotNil(t, retry)
+				retry.ScheduleServerErrorRetry([]byte("native error"))
+				assert.Equal(t, []byte("native error"), recorder.retryPayload)
+
+				captured := agent.CaptureTranscript(sink, content, span)
+				_, err := sink.PlanWriterFor(captured)
+				assert.ErrorIs(t, err, assert.AnError)
+				_, err = sink.GoalWriterFor(captured)
+				assert.ErrorIs(t, err, assert.AnError)
+				_, err = sink.SessionObservationWriterFor(captured)
+				assert.ErrorIs(t, err, assert.AnError)
+				_, err = sink.PrepareTodoSnapshot(captured, []todoevents.Item{{ID: "todo", Content: "saved", Status: todoevents.StatusPending}})
+				assert.ErrorIs(t, err, assert.AnError)
+			})
+		}
+	}
+}
+
+func TestResumeOutputCannotCommitAfterRegistrationEnds(t *testing.T) {
+	t.Parallel()
+	for _, replace := range []bool{false, true} {
+		name := "manager closes"
+		if replace {
+			name = "registration replaced"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			registry, err := agent.NewRegistry()
 			require.NoError(t, err)
 			manager := agent.NewManager(registry, nil)
+			const id = "resume"
+			t.Cleanup(func() { manager.StopAndWaitAgent(id) })
+			entered, resume := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(resume) })
+			defer unblock()
+			writes := 0
 			var decision *agent.ResumeOutput
-			decision = agent.NewResumeOutput("session", "session", func(agent.ResumeProof) error { return decision.CommitIfPending(func() error { return nil }) }, nil)
-			var services agent.ProviderServices
-			_, err = manager.StartAgentWith(t.Context(), agent.Options{AgentID: "resume", WorkingDir: t.TempDir(), ResumeOutput: decision}, agent.NewProviderServices(recorder), func(_ context.Context, _ agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
-				services = sink
-				if state == "admitted" {
-					require.NoError(t, decision.Confirm(agent.ResumeProof{ExpectedID: "session", ObservedID: "session"}))
-				}
-				if state == "rejected" {
-					decision.Reject(assert.AnError)
-				}
-				facets := reflect.TypeFor[agent.ServiceFacets]()
-				for i := range facets.NumMethod() {
-					method := facets.Method(i)
-					invoke := reflect.ValueOf(services).MethodByName(method.Name)
-					args := make([]reflect.Value, invoke.Type().NumIn())
-					for index := range args {
-						args[index] = reflect.Zero(invoke.Type().In(index))
-					}
-					recorder.calls = nil
-					if invoke.Type().IsVariadic() {
-						invoke.CallSlice(args)
-					} else {
-						invoke.Call(args)
-					}
-					if state == "admitted" || method.Name == "OutputQueue" {
-						assert.Equal(t, []string{method.Name}, recorder.calls)
-					} else {
-						assert.Empty(t, recorder.calls, method.Name)
-					}
-				}
-				recorder.calls = nil
-				err := agent.PersistPreparedMessage(sink, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte("{}")}, agent.SpanInfo{}, func() []byte { t.Fatal("unexpected preparation"); return nil })
-				if state == "admitted" {
-					assert.ErrorIs(t, err, assert.AnError)
-					assert.Equal(t, []string{"PersistPreparedMessage"}, recorder.calls)
-				} else {
-					assert.ErrorIs(t, err, agent.ErrResumeUnverified)
-					assert.Empty(t, recorder.calls)
-				}
-				return nil, assert.AnError
-			})
-			require.Error(t, err)
-			require.NotNil(t, services)
+			decision = agent.NewResumeOutput("thread", "thread", func(agent.ResumeProof) error {
+				close(entered)
+				<-resume
+				return decision.CommitIfPending(func() error { writes++; return nil })
+			}, nil)
+			decision.AwaitFirstInput()
+			decision.OnDeferredSettings(func(map[string]string, []*leapmuxv1.AvailableOptionGroup) error { return nil })
+			opts := agent.Options{AgentID: id, WorkingDir: t.TempDir(), ResumeOutput: decision}
+			start := func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+				return agenttest.NewRunningAgent(id), nil
+			}
+			_, err = manager.StartAgentWith(t.Context(), opts, agenttest.Nop(), start)
+			require.NoError(t, err)
+			result := make(chan error, 1)
+			go func() { result <- decision.Confirm(agent.ResumeProof{ExpectedID: "thread", ObservedID: "thread"}) }()
+			testutil.Receive(t, entered, "proof before commit")
+			if replace {
+				require.True(t, manager.StopAndWaitAgent(id))
+				opts.ResumeOutput = nil
+				_, err = manager.StartAgentWith(t.Context(), opts, agenttest.Nop(), start)
+				require.NoError(t, err)
+			} else {
+				assert.Empty(t, manager.StopAll(time.Second))
+			}
+			testutil.Receive(t, decision.Settled(), "retired decision settles")
+			unblock()
+			require.ErrorIs(t, testutil.Receive(t, result, "late identity proof"), agent.ErrResumeUnverified)
+			assert.False(t, decision.OutputAdmitted())
+			assert.Zero(t, writes)
+			assert.Equal(t, replace, manager.AgentAlive(id))
 		})
 	}
 }

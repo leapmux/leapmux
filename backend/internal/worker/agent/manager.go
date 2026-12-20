@@ -426,14 +426,14 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		}
 	}
 
-	// Every agent start passes here, so this is where the LeapMux directory
-	// of the working directory leaves `git status` (FinalizeAgentEnv gives
-	// the agent its path as LEAPMUX_DIR). Best effort: Git keeps showing the
-	// directory when the exclude file cannot be written, and the agent still
-	// works. The file I/O stays outside m.mu.
-	if err := repopaths.EnsureExcluded(opts.WorkingDir); err != nil {
-		slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.",
-			"agent_id", opts.AgentID, "working_dir", opts.WorkingDir, "error", err)
+	// Keep the launch's LeapMux directory out of `git status`.
+	// If Git cannot write the exclude file, it can still show the directory.
+	// The agent can run either way. The file I/O stays outside m.mu.
+	if !opts.SkipGitExclude {
+		if err := repopaths.EnsureExcluded(opts.WorkingDir); err != nil {
+			slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.",
+				"agent_id", opts.AgentID, "working_dir", opts.WorkingDir, "error", err)
+		}
 	}
 
 	// Throttle the SPAWN, not the agent, and only a background one. start blocks
@@ -480,31 +480,31 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		return nil, err
 	}
 
-	groups := provider.OptionGroups()
-	confirmedOptions := provider.SettingsSnapshot().ConfirmedOptions()
-	if err := opts.CheckRequiredPermissionPreset(confirmedOptions.Get); err != nil {
+	abandon := func(cause error) (map[string]string, error) {
+		if decision != nil {
+			decision.Reject(cause)
+		}
 		provider.Stop()
 		_ = provider.Wait()
 		retainFailedStartBackgroundTasks(opts.AgentID, sink)
-		return nil, err
+		return nil, cause
+	}
+
+	groups := provider.OptionGroups()
+	confirmedOptions := provider.SettingsSnapshot().ConfirmedOptions()
+	if err := opts.CheckRequiredPermissionPreset(confirmedOptions.Get); err != nil {
+		return abandon(err)
 	}
 	deferred := false
 	if decision != nil {
 		deferred, err = decision.deferSettings(confirmedOptions, groups)
 		if err != nil {
-			decision.Reject(err)
-			provider.Stop()
-			_ = provider.Wait()
-			retainFailedStartBackgroundTasks(opts.AgentID, sink)
-			return nil, err
+			return abandon(err)
 		}
 	}
 	if commitPendingPreset != nil && !deferred {
 		if err := commitPendingPreset(ctx); err != nil {
-			provider.Stop()
-			_ = provider.Wait()
-			retainFailedStartBackgroundTasks(opts.AgentID, sink)
-			return nil, err
+			return abandon(err)
 		}
 	}
 
@@ -523,10 +523,7 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		// know nothing about it: stop it here and wait it out, or its exit
 		// handler would run unjoined against a closed database.
 		m.mu.Unlock()
-		provider.Stop()
-		_ = provider.Wait()
-		retainFailedStartBackgroundTasks(opts.AgentID, sink)
-		return nil, ErrManagerClosed
+		return abandon(ErrManagerClosed)
 	}
 	m.agents[opts.AgentID] = entry
 	registered = true
@@ -1327,6 +1324,24 @@ func (m *Manager) HasAgent(agentID string) bool {
 	defer m.mu.RUnlock()
 	_, ok := m.agents[agentID]
 	return ok
+}
+
+// AgentReportsRunning samples one registration for status. Ordinary registrations
+// remain active through cleanup. A failed resume reports its failure during cleanup.
+func (m *Manager) AgentReportsRunning(agentID string) bool {
+	m.mu.RLock()
+	entry := m.agents[agentID]
+	if entry == nil {
+		m.mu.RUnlock()
+		return false
+	}
+	exiting, decision := entry.exiting, entry.resumeOutput
+	m.mu.RUnlock()
+	if !exiting || decision == nil {
+		return true
+	}
+	_, _, failure := decision.Decision()
+	return failure == nil || errors.Is(failure, context.Canceled)
 }
 
 // RunningAgent returns the live provider of an agent, or nil when none runs.

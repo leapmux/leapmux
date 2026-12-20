@@ -30,6 +30,8 @@ const (
 const (
 	piForkScenarioServe      = "serve"
 	piForkScenarioFailBefore = "fail-before-state"
+	piResumeScenarioMismatch = "resume-mismatch"
+	piResumeScenarioMatch    = "resume-match"
 )
 
 type piForkHelperRecord struct {
@@ -77,14 +79,24 @@ func runFakePiFork(scenario, recordDir string, args []string) int {
 		var data any
 		switch cmd.Type {
 		case CommandGetState:
+			nativeID := "forked-pi-session"
+			if scenario == piResumeScenarioMatch || scenario == piResumeScenarioMismatch {
+				write(`{"type":"agent_start"}`)
+				if scenario == piResumeScenarioMismatch {
+					nativeID = "foreign"
+				}
+			}
 			data = map[string]any{
-				"sessionId":   "forked-pi-session",
+				"sessionId":   nativeID,
 				"sessionFile": sessionFile,
 			}
 		case CommandGetAvailableModels:
 			data = map[string]any{"models": []any{}}
 		default:
 			data = map[string]any{}
+		}
+		if scenario == piResumeScenarioMismatch && cmd.Type != CommandGetState {
+			_ = os.WriteFile(filepath.Join(recordDir, "unexpected-refresh"), []byte(cmd.Type), 0o600)
 		}
 		reply, _ := json.Marshal(map[string]any{
 			"type":    "response",
@@ -212,4 +224,42 @@ func TestPiStartForkCleansUpAndRespectsExtraEnv(t *testing.T) {
 		require.Greater(t, len(rec.Args), sessionIdx+1)
 		assert.Equal(t, filepath.Join(customSessionsRoot, manglePiPath(targetDir)), filepath.Dir(rec.Args[sessionIdx+1]))
 	})
+}
+
+func TestRestartFileIdentityAtPiGetState(t *testing.T) {
+	for _, scenario := range []string{piResumeScenarioMatch, piResumeScenarioMismatch} {
+		t.Run(scenario, func(t *testing.T) {
+			record := installFakePiFork(t, scenario)
+			opts := piForkStartOptions(t, t.TempDir(), t.TempDir())
+			const id = "forked-pi-session"
+			file := filepath.Join(opts.WorkingDir, "session.jsonl")
+			require.NoError(t, os.WriteFile(file, []byte(`{"type":"session","id":"`+id+`"}`), 0600))
+			opts.Session = agent.ResumeSession(file)
+			sink := &agenttest.Sink{}
+			proofs := 0
+			opts.ResumeOutput = agent.NewResumeOutput(file, id, func(proof agent.ResumeProof) error {
+				assert.Equal(t, file, proof.VerifiedHandle)
+				assert.Empty(t, sink.TurnActiveCalls)
+				proofs++
+				return opts.ResumeOutput.CommitIfPending(func() error { return nil })
+			}, nil)
+			started, err := Start(t.Context(), opts, agent.NewProviderServices(sink))
+			if started != nil {
+				defer func() { started.Stop(); _ = started.Wait() }()
+			}
+			if scenario == piResumeScenarioMismatch {
+				require.ErrorIs(t, err, agent.ErrResumeUnverified)
+				assert.Empty(t, sink.TurnActiveCalls)
+				assert.Empty(t, sink.SessionIDs())
+				assert.Zero(t, proofs)
+				_, err := os.Stat(filepath.Join(record, "unexpected-refresh"))
+				assert.ErrorIs(t, err, os.ErrNotExist)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, 1, proofs)
+			assert.Equal(t, []bool{true}, sink.TurnActiveCalls)
+			assert.Equal(t, []string{id}, sink.SessionIDs())
+		})
+	}
 }

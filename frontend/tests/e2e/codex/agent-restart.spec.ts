@@ -1,7 +1,11 @@
 import type { NativeStartupLaunch, NativeStartupWrapper } from '../helpers/nativeStartupWrapper'
+import { realpathSync } from 'node:fs'
 import { expect } from '@playwright/test'
-import { AgentInputQueuePauseReason, AgentStatus } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { permissionDecision } from '../../../src/components/chat/controls/controlDecision'
+import { PermissionOptionKind } from '../../../src/generated/proto/leapmux/v1/agent_control_pb'
+import { AgentInputQueuePauseReason, AgentStatus, ControlResponseState, WorkerAgentService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { codexTest } from '../codex-fixtures'
+import { getTestChannel } from '../helpers/api'
 import { withCleanup } from '../helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
@@ -12,9 +16,10 @@ import { withNativeStartupWorker } from '../helpers/nativeStartupWorker'
 import { createNativeStartupWrapper } from '../helpers/nativeStartupWrapper'
 import { isAlive } from '../helpers/processTree'
 import { codexEscalatedCommandToolCall } from '../helpers/providerToolCalls'
-import { composerRestart, inspectRoot, restartDialog } from '../helpers/restart'
-import { expectToastRecorded } from '../helpers/toast'
-import { assistantBubbles, clickContextMenuItem, openWorkspace, queuePauseButton, sendMessage, tabById, visibleOnly, waitForAgentIdle, waitForControlBanner } from '../helpers/ui'
+import { composerRestart, inspectRoot, observeRestartAttempts, restartDialog } from '../helpers/restart'
+import { createTestDirectory } from '../helpers/runDirectory'
+import { clearRecordedToasts, expectToastRecorded } from '../helpers/toast'
+import { assistantBubbles, expectNoControlBanner, openWorkspace, queuePauseButton, sendMessage, tabById, visibleOnly, waitForAgentIdle, waitForControlBanner } from '../helpers/ui'
 import { openProviderAgent } from '../helpers/workspace'
 import { singleCodexPid } from './processIds'
 import { CODEX_AGENT, nativeContext, nativeLaunch } from './scenarios'
@@ -41,7 +46,9 @@ codexTest('keeps the thread through a failed replacement and banner retry', asyn
       leapmuxServer: server,
       workspaceId,
     })
-    const { agentId } = await openProviderAgent(server, workspaceId, CODEX_AGENT, {
+    const additional = realpathSync(createTestDirectory('codex-restart-additional-'))
+    const { agentId, workingDir } = await openProviderAgent(server, workspaceId, CODEX_AGENT, {
+      additionalDirs: [additional],
       optionValues: { effort: 'high' },
     })
     await openWorkspace(page, workspaceId)
@@ -53,6 +60,12 @@ codexTest('keeps the thread through a failed replacement and banner retry', asyn
     await sendNativeAnswer(context, prior, answer)
     const before = await currentNativeAgent(context)
     expect(before.agentSessionId).toBeTruthy()
+    const directories = {
+      workingDir: realpathSync(workingDir),
+      additionalDirs: [additional],
+    }
+    expect(before).toMatchObject(directories)
+    expect(first.launchAttempts()).toBe(1)
     const pid = singleCodexPid(worker.dataDir, first.directory)
     const history = async () => (await readAllAgentMessages(context, agentId)).map(message => message.id)
     const original = await history()
@@ -67,6 +80,7 @@ codexTest('keeps the thread through a failed replacement and banner retry', asyn
     await withRestartLaunch(first.directory, launch, true, async (second) => {
       const dialog = await composerRestart(page)
       expect(isAlive(pid)).toBe(true)
+      expect(second.launchAttempts()).toBe(0)
       await dialog.getByRole('button', { name: 'Restart Tab' }).click()
       const entry = await second.entry
       expect(entry.pid).not.toBe((await first.entry).pid)
@@ -74,6 +88,8 @@ codexTest('keeps the thread through a failed replacement and banner retry', asyn
       await second.release()
       await expect.poll(async () => (await nativeAgentById(context, agentId))?.status).toBe(AgentStatus.STARTUP_FAILED)
       await expect(failure).toBeVisible()
+      expect(await nativeAgentById(context, agentId)).toMatchObject(directories)
+      expect(second.launchAttempts()).toBe(1)
     })
     await page.reload()
     await openWorkspace(page, workspaceId)
@@ -82,7 +98,9 @@ codexTest('keeps the thread through a failed replacement and banner retry', asyn
     expect((await queue()).items.map(item => item.id)).toEqual([retained])
     await withRestartLaunch(first.directory, launch, false, async (third) => {
       await failure.getByRole('button', { name: 'Restart Agent…' }).click()
-      await (await restartDialog(page)).getByRole('button', { name: 'Restart Tab' }).click()
+      const review = await restartDialog(page)
+      expect(third.launchAttempts()).toBe(0)
+      await review.getByRole('button', { name: 'Restart Tab' }).click()
       await third.entry
       await expect(visibleOnly(page.getByTestId('agent-startup-overlay'))).toContainText('Restarting')
       await page.reload()
@@ -96,7 +114,7 @@ codexTest('keeps the thread through a failed replacement and banner retry', asyn
       expectSameNativeSession(before, after, 'startup retry')
       expect(after.workerId).toBe(before.workerId)
       expect(after.title).toBe(before.title)
-      expect(after.additionalDirs).toEqual(before.additionalDirs)
+      expect(after).toMatchObject(directories)
       expect(singleCodexPid(worker.dataDir, first.directory)).not.toBe(pid)
       for (const axis of ['model', 'permissionMode', 'effort'])
         expect(nativeOptionValue(after, axis)).toBe(nativeOptionValue(before, axis))
@@ -114,6 +132,7 @@ codexTest('keeps the thread through a failed replacement and banner retry', asyn
       await openWorkspace(page, workspaceId)
       const later = await sendNativeAnswer(context, 'Read the thread again.', 'Thread read.')
       expect(nativeScenarioModelContextText(context, later)).toContain(queued)
+      expect(third.launchAttempts()).toBe(1)
     })
   })
 })
@@ -151,11 +170,54 @@ codexTest('cancels and confirms a busy restart', async ({ native }) => {
   })
   await sendMessage(page, modelScript.prompt('Request permission.'))
   const banner = await waitForControlBanner(page)
-  await clickContextMenuItem(tabById(page, id), page.getByRole('menuitem', { name: 'Restart Agent…' }))
-  const dialog = await restartDialog(page)
-  await expect(dialog).toContainText('Waiting for an answer')
+  const channel = await getTestChannel(leapmuxServer.hubUrl, leapmuxServer.adminToken)
+  const listRequests = async () => (await channel.callWorker(leapmuxServer.workerId, WorkerAgentService.method.listControlRequests, { agentId: id })).requests
+  const requests = await listRequests()
+  expect(requests).toHaveLength(1)
+  const { requestId, claimToken, prompt } = requests[0]!
+  expect(requestId).toBeTruthy()
+  expect(claimToken).toBeTruthy()
+  expect(prompt?.kind.case).toBe('permission')
+  const allowOnce = prompt?.kind.case === 'permission'
+    ? prompt.kind.value.options.find(option => option.kind === PermissionOptionKind.ALLOW_ONCE)
+    : undefined
+  expect(allowOnce?.optionId).toBeTruthy()
+  const beforePromptRestart = await inspectRoot(leapmuxServer, id)
+  const attempts = await observeRestartAttempts(page)
+  const tab = tabById(page, id).getByRole('tab')
+  const openReview = async () => {
+    await tab.press('Shift+F10')
+    await page.getByRole('menuitem', { name: 'Restart Agent…', exact: true }).click()
+    const dialog = await restartDialog(page)
+    await expect(dialog).toContainText('Waiting for an answer')
+    return dialog
+  }
+  const dialog = await openReview()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(tab).toBeFocused()
+  await expect(banner).toBeVisible()
+  expect(await listRequests()).toEqual(requests)
+  expect((await inspectRoot(leapmuxServer, id)).processInstanceId).toBe(beforePromptRestart.processInstanceId)
+  expect(await attempts()).toBe(0)
+
+  await clearRecordedToasts(page)
+  await openReview()
   await dialog.getByRole('button', { name: 'Stop Work and Restart' }).click()
-  await expect(banner).toBeHidden()
+  await expectToastRecorded(page, /Restarted /)
+  const replacement = await inspectRoot(leapmuxServer, id)
+  expect(replacement.processInstanceId).toBeTruthy()
+  expect(replacement.processInstanceId).not.toBe(beforePromptRestart.processInstanceId)
+  expect(await attempts()).toBe(1)
+  await expectNoControlBanner(page)
+  const staleAnswer = await channel.callWorker(leapmuxServer.workerId, WorkerAgentService.method.answerControl, {
+    agentId: id,
+    requestId,
+    claimToken,
+    decision: permissionDecision(allowOnce!.optionId),
+  })
+  expect(staleAnswer.state).toBe(ControlResponseState.CANCELED)
+  expect(staleAnswer.error).toBe('')
   await sendNativeAnswer(native, 'After the old permission.', 'No earlier prompt.')
   expectSameNativeSession(original, await currentNativeAgent(native), 'interrupting a prompt')
 })

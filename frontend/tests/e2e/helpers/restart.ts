@@ -1,8 +1,11 @@
 import type { Locator, Page } from '@playwright/test'
 import type { AgentServer } from './api'
+import type { RpcMark } from './timingFixture'
 import { expect, test } from '@playwright/test'
 import { WorkerAgentService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { procedureOf } from '../../../src/lib/rpcProcedure'
 import { getTestChannel } from './api'
+import { installRpcListeners } from './timingFixture'
 import { openPlusMenu, visibleOnly } from './ui'
 
 export async function inspectRoot(server: AgentServer, agentId: string) {
@@ -58,4 +61,13 @@ export async function expectRestartThemes(dialog: Locator) {
       contentType: 'image/png',
     })
   }
+}
+
+/** Count every browser restart send, including requests a Worker refuses. */
+export async function observeRestartAttempts(page: Page): Promise<() => Promise<number>> {
+  await installRpcListeners(page)
+  return () => page.evaluate((method) => {
+    const browser = window as Window & { __rpcMarks?: RpcMark[] }
+    return browser.__rpcMarks!.filter(mark => mark.type === 'rpc-send' && mark.method === method).length
+  }, procedureOf(WorkerAgentService.method.restartAgent))
 }

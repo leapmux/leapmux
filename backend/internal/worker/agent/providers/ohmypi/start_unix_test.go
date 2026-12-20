@@ -91,7 +91,8 @@ const (
 	ompScenarioExitBeforeReady = "exit-before-ready"
 	// ompScenarioGoal reports the resumed session's goal before it answers
 	// get_state, and a goal change during the run of a prompt.
-	ompScenarioGoal = "goal"
+	ompScenarioGoal           = "goal"
+	ompScenarioResumeMismatch = "resume-mismatch"
 	// ompScenarioConfigAuto runs omp's own auto when the launch states no level, as
 	// omp does for a user whose configuration sets `defaultThinkingLevel: auto`.
 	ompScenarioConfigAuto = "config-auto"
@@ -160,8 +161,11 @@ func runFakeOmp(scenario, recordDir string, args []string) int {
 		if json.Unmarshal(scanner.Bytes(), &command) != nil || command.ID == "" {
 			continue
 		}
+		if scenario == ompScenarioResumeMismatch && (command.Type == CommandGetSessionStats || command.Type == CommandSetFastMode) {
+			_ = os.WriteFile(filepath.Join(recordDir, "unexpected-refresh"), []byte(command.Type), 0o600)
+		}
 		for _, frame := range fakeOmpReply(scenario, thinking, command.ID, command.Type, command.Enabled) {
-			if i := slices.Index(args, "--resume"); scenario == ompScenarioGoal && i >= 0 && i+1 < len(args) {
+			if i := slices.Index(args, "--resume"); (scenario == ompScenarioGoal || scenario == ompScenarioResumeMismatch) && i >= 0 && i+1 < len(args) {
 				frame = strings.ReplaceAll(frame, fakeOmpSessionFile, args[i+1])
 			}
 			write(frame)
@@ -214,7 +218,10 @@ func fakeOmpReply(scenario string, thinking fakeOmpThinking, id, command string,
 		state := response(`{"model":{"id":"mock-model","provider":"mock"},` +
 			`"thinkingLevel":"` + thinking.level + `","configuredThinkingLevel":"` + thinking.configured + `",` +
 			`"sessionId":"` + fakeOmpSessionID + `","sessionFile":"` + fakeOmpSessionFile + `"}`)
-		if scenario == ompScenarioGoal {
+		if scenario == ompScenarioResumeMismatch {
+			state = strings.Replace(state, `"sessionId":"`+fakeOmpSessionID+`"`, `"sessionId":"foreign"`, 1)
+		}
+		if scenario == ompScenarioGoal || scenario == ompScenarioResumeMismatch {
 			return []string{`{"type":"goal_updated","goal":{"id":"g1","objective":"Ship the release","status":"active","createdAt":1790187118735}}`, state}
 		}
 		return []string{state}
@@ -506,6 +513,28 @@ func TestRestartFileIdentityReleasesNotifications(t *testing.T) {
 	waitFor(t, func() bool { return len(sink.Goals()) == 2 })
 	assert.False(t, sink.Goals()[1].Snapshot)
 	assert.Equal(t, agent.GoalStatusDone, sink.Goals()[1].Status)
+}
+
+func TestRestartFileIdentityAtOmpGetState(t *testing.T) {
+	record := installFakeOmp(t, ompScenarioResumeMismatch)
+	opts := ompStartOptions(t)
+	file := filepath.Join(opts.WorkingDir, "session.jsonl")
+	require.NoError(t, os.WriteFile(file, []byte(`{"type":"session","version":3,"id":"`+fakeOmpSessionID+`"}`), 0600))
+	opts.Session = agent.ResumeSession(file)
+	opts.ResumeOutput = agent.NewResumeOutput(file, fakeOmpSessionID, func(agent.ResumeProof) error {
+		return opts.ResumeOutput.CommitIfPending(func() error { return nil })
+	}, nil)
+	sink := &agenttest.Sink{}
+	started, err := Start(t.Context(), opts, agent.NewProviderServices(sink))
+	if started != nil {
+		defer func() { started.Stop(); _ = started.Wait() }()
+	}
+	require.ErrorIs(t, err, agent.ErrResumeUnverified)
+	assert.Empty(t, sink.Goals())
+	assert.Empty(t, sink.SessionIDs())
+	assert.Zero(t, sink.SettingsRefreshCount())
+	_, err = os.Stat(filepath.Join(record, "unexpected-refresh"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestStartReportsTheResumedGoalAsASnapshot(t *testing.T) {

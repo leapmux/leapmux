@@ -251,22 +251,51 @@ func (svc *Service) handleRestartHermesGateway(ctx context.Context, c channel.Ca
 		reply(gatewayUnsupported)
 		return
 	}
+	inspection, cancelInspection := context.WithCancel(operation)
+	defer cancelInspection()
+	// Admission transfers cancellation authority to the Worker. Serialize
+	// that transition with both caller cancellation callbacks.
+	var admissionMu sync.Mutex
 	admitted := false
-	err := reg.SharedGateway.Restart(operation, svc.baseAgentOptions("", svc.HomeDir, gatewayProvider), receipt.review, func() error {
-		if err := svc.verifyGatewayViewers(operation, receipt); err != nil {
+	cancelBeforeAdmission := func() {
+		admissionMu.Lock()
+		defer admissionMu.Unlock()
+		if !admitted {
+			cancelInspection()
+		}
+	}
+	defer context.AfterFunc(ctx, cancelBeforeAdmission)()
+	defer context.AfterFunc(c.ChannelLifetime.Context(), cancelBeforeAdmission)()
+	if ctx.Err() != nil || !svc.gatewayOwner(c) {
+		reply(gatewayStale)
+		return
+	}
+	err := reg.SharedGateway.Restart(inspection, svc.baseAgentOptions("", svc.HomeDir, gatewayProvider), receipt.review, func() error {
+		if err := svc.verifyGatewayViewers(inspection, receipt); err != nil {
 			return err
 		}
-		if admitted || operation.Err() != nil || ctx.Err() != nil || !svc.gatewayOwner(c) || svc.WorkerID != receipt.worker || !svc.Clock.Now().Before(receipt.expires) {
+		admissionMu.Lock()
+		defer admissionMu.Unlock()
+		svc.ownerChangeMu.Lock()
+		defer svc.ownerChangeMu.Unlock()
+		if admitted || inspection.Err() != nil || ctx.Err() != nil || !svc.gatewayOwner(c) || svc.WorkerID != receipt.worker || !svc.Clock.Now().Before(receipt.expires) {
 			return agent.ErrGatewayStale
 		}
 		admitted = true
 		return nil
 	})
+	admissionMu.Lock()
+	wasAdmitted := admitted
+	admissionMu.Unlock()
+	if !wasAdmitted && (ctx.Err() != nil || c.ChannelLifetime.Err() != nil) {
+		reply(gatewayStale)
+		return
+	}
 	if err != nil {
 		reply(gatewayOutcome(err))
 		return
 	}
-	if !admitted {
+	if !wasAdmitted {
 		reply(gatewayUnverified)
 		return
 	}

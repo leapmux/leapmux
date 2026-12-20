@@ -563,6 +563,16 @@ func TestManagerManualRestartSettlement(t *testing.T) {
 			assert.ErrorIs(t, err, ErrPlannedRestart)
 			_, err = m.Retry(ctx, id, "next", false)
 			assert.ErrorIs(t, err, ErrPlannedRestart)
+			c := m.coordinator(id)
+			advanceWhileHeld := func() {
+				t.Helper()
+				_, err := m.Advance(ctx, id, func(string) bool {
+					t.Error("Advance entered dispatch during the restart hold")
+					return false
+				})
+				require.NoError(t, err)
+			}
+			advanceWhileHeld()
 			m.NotifyDependencyReady(id)
 			if kind == "retired" {
 				require.NoError(t, m.RetireAgent(ctx, id))
@@ -579,6 +589,32 @@ func TestManagerManualRestartSettlement(t *testing.T) {
 				unblock()
 				require.NoError(t, r.WaitForRestartDispatch(ctx))
 			}
+			if kind == "deferred" {
+				testutil.Receive(t, c.dispatches.DoneChan(), "zero dispatches before settlement")
+				_, err := m.Enqueue(ctx, NewItem{ID: "late", AgentID: id, Text: "after the wait", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
+				require.NoError(t, err)
+				before, err := m.Snapshot(ctx, id)
+				require.NoError(t, err)
+				advanceWhileHeld()
+				_, err = m.Steer(ctx, id, "late")
+				assert.ErrorIs(t, err, ErrPlannedRestart)
+				after, err := m.Snapshot(ctx, id)
+				require.NoError(t, err)
+				assert.Equal(t, before, after)
+				select {
+				case <-c.dispatches.DoneChan():
+				default:
+					t.Fatal("a new dispatch entered before the restart guard finished")
+				}
+				assert.Equal(t, []string{"held"}, d.dispatches())
+				d.mu.Lock()
+				d.dispatchStarted, d.dispatchRelease, d.fail = nil, nil, nil
+				d.mu.Unlock()
+				require.NoError(t, r.FinishInputRecovery(ctx, true, 0))
+				testutil.RequireEventually(t, func() bool { return len(d.dispatches()) > 1 }, "eligible dispatch after settlement")
+				return
+			}
+
 			if kind == "new sequence" {
 				_, err = store.RequeuePending(ctx, id, "held")
 				require.NoError(t, err)
@@ -588,6 +624,12 @@ func TestManagerManualRestartSettlement(t *testing.T) {
 				next, _, err := store.PrepareDispatch(ctx, id, false)
 				require.NoError(t, err)
 				require.NotNil(t, next)
+			}
+			if kind == "retired" {
+				coordinator := m.coordinator(id)
+				coordinator.mu.Lock()
+				assert.Nil(t, coordinator.unsentChild)
+				coordinator.mu.Unlock()
 			}
 			require.NoError(t, m.SettleUnsentChild(ctx, id))
 			snapshot, err := m.Snapshot(ctx, id)
@@ -599,6 +641,234 @@ func TestManagerManualRestartSettlement(t *testing.T) {
 			} else {
 				assert.False(t, hasDispatchingItem(snapshot))
 			}
+		})
+	}
+}
+
+func TestManagerManualRestartDuringProviderGap(t *testing.T) {
+	t.Parallel()
+	_, store := newStoreFixture(t)
+	ctx := t.Context()
+	const id = "agent-1"
+	m := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
+	defer m.StopAndWait()
+
+	guard, err := m.BeginManualRestart(ctx, id)
+	require.NoError(t, err)
+	defer func() { _ = guard.FinishInputRecovery(ctx, false, 0) }()
+
+	_, err = m.Steer(ctx, id, "held")
+	assert.ErrorIs(t, err, ErrPlannedRestart)
+	_, err = m.Preempt(ctx, id, "held")
+	assert.ErrorIs(t, err, ErrPlannedRestart)
+}
+
+func TestManagerAdvanceKeepsProcessPauseArrivingAfterAdmission(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	_, store := newStoreFixture(t)
+	d := &recordingDispatcher{steering: true}
+	m := NewManager(store, d, &recordingObserver{})
+	defer m.StopAndWait()
+	const id = "agent-1"
+	_, _, err := store.TurnStarted(ctx, id, true)
+	require.NoError(t, err)
+	_, err = store.Enqueue(ctx, NewItem{AgentID: id, ID: "held", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "steer"})
+	require.NoError(t, err)
+	predicate, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	result := make(chan Snapshot, 1)
+	errs := make(chan error, 1)
+	go func() {
+		snapshot, err := m.Advance(ctx, id, func(string) bool {
+			close(predicate)
+			<-release
+			return false
+		})
+		result <- snapshot
+		errs <- err
+	}()
+	testutil.Receive(t, predicate, "Advance recovery predicate")
+	paused, err := m.Pause(ctx, id, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY)
+	require.NoError(t, err)
+	unblock()
+	require.NoError(t, testutil.Receive(t, errs, "Advance result"))
+	assert.Equal(t, paused, testutil.Receive(t, result, "Advance snapshot"))
+	assert.Empty(t, d.steered)
+	assert.Empty(t, d.dispatches())
+}
+
+func TestManagerRetryLoginAdmissionReadFaultAndPriorDispatch(t *testing.T) {
+	t.Parallel()
+	for _, failRead := range []bool{false, true} {
+		name := "dispatch first"
+		if failRead {
+			name = "read fault"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.DeadlineContext(t)
+			database, store := newStoreFixture(t)
+			started, release := make(chan struct{}), make(chan struct{})
+			d := &recordingDispatcher{dispatchStarted: started, dispatchRelease: release}
+			m := NewManager(store, d, &recordingObserver{})
+			defer m.StopAndWait()
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			const id = "agent-1"
+			_, err := store.Enqueue(ctx, NewItem{ID: "held", AgentID: id, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "retry"})
+			require.NoError(t, err)
+			prepared, _, err := store.PrepareDispatch(ctx, id, false)
+			require.NoError(t, err)
+			require.NotNil(t, prepared)
+			before, err := store.FailDispatch(ctx, id, "held", assert.AnError, true)
+			require.NoError(t, err)
+			if failRead {
+				called := false
+				d.loginRecoveryRequired = func(string) bool { called = true; return false }
+				_, err = database.ExecContext(ctx, "ALTER TABLE agent_input_queue_items RENAME TO unreadable_queue_items")
+				require.NoError(t, err)
+				_, err = m.Retry(ctx, id, "held", true)
+				require.ErrorContains(t, err, "no such table")
+				_, err = database.ExecContext(ctx, "ALTER TABLE unreadable_queue_items RENAME TO agent_input_queue_items")
+				require.NoError(t, err)
+				after, err := m.Snapshot(ctx, id)
+				require.NoError(t, err)
+				assert.Equal(t, before, after)
+				assert.False(t, called)
+				assert.Empty(t, d.dispatches())
+			}
+			result := make(chan error, 1)
+			go func() {
+				_, err := m.Retry(ctx, id, "held", true)
+				result <- err
+			}()
+			testutil.Receive(t, started, "Retry Native dispatch")
+			guard, err := m.BeginManualRestart(ctx, id)
+			require.ErrorIs(t, err, ErrConflict)
+			require.Nil(t, guard)
+			unblock()
+			require.NoError(t, testutil.Receive(t, result, "Retry result"))
+			assert.Equal(t, []string{"held"}, d.dispatches())
+		})
+	}
+}
+
+func TestManagerManualRestartSettlesOnlyProvenEchoAttempt(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"same attempt", "new attempt", "already requeued", "retired", "Worker recovery"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.DeadlineContext(t)
+			database, store := newStoreFixture(t)
+			const id = "agent-1"
+			const input = "held"
+			d := &recordingDispatcher{steering: true}
+			d.policy.RowAtEcho = true
+			d.steerFail = &DeliveryError{Err: ErrChildRestartPending, Outcome: DispatchPending}
+			var restore func()
+			d.onSteer = func(DispatchItem) { restore = rejectRestartFinalization(t, store) }
+			m := NewManager(store, d, &recordingObserver{})
+			defer m.StopAndWait()
+			_, _, err := store.TurnStarted(ctx, id, true)
+			require.NoError(t, err)
+			_, err = store.Enqueue(ctx, NewItem{ID: input, AgentID: id, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "steer once"})
+			require.NoError(t, err)
+			_, err = m.Steer(ctx, id, input)
+			require.ErrorContains(t, err, "restart finalization failed")
+			restore()
+			c := m.coordinator(id)
+			require.NotNil(t, c.unsentChild)
+			assert.Zero(t, c.unsentChild.seq)
+			assert.NotEmpty(t, c.unsentChild.attempt)
+			if mode == "Worker recovery" {
+				m.StopAndWait()
+				recovered := NewManager(NewStore(database, nil), &recordingDispatcher{}, &recordingObserver{})
+				defer recovered.StopAndWait()
+				require.NoError(t, recovered.SettleUnsentChild(ctx, id))
+				require.NoError(t, recovered.RecoverState(ctx, nil))
+				after, err := recovered.Snapshot(ctx, id)
+				require.NoError(t, err)
+				require.Len(t, after.Items, 1)
+				assert.Equal(t, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DELIVERY_UNCERTAIN, after.Items[0].State)
+				return
+			}
+			want := leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED
+			switch mode {
+			case "new attempt":
+				_, err := database.ExecContext(ctx, "UPDATE agent_input_queue_items SET steer_attempt_id = 'different-attempt' WHERE agent_id = ? AND id = ?", id, input)
+				require.NoError(t, err)
+				want = leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING
+			case "already requeued":
+				_, err := store.RequeuePending(ctx, id, input)
+				require.NoError(t, err)
+			case "retired":
+				require.NoError(t, m.RetireAgent(ctx, id))
+				assert.Nil(t, c.unsentChild)
+				want = leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING
+			}
+			before, err := m.Snapshot(ctx, id)
+			require.NoError(t, err)
+			require.NoError(t, m.SettleUnsentChild(ctx, id))
+			assert.Nil(t, c.unsentChild)
+			after, err := m.Snapshot(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, after.Items, 1)
+			assert.Equal(t, input, after.Items[0].ID)
+			assert.Equal(t, want, after.Items[0].State)
+			assert.Equal(t, []string{input}, d.steered)
+			assert.Empty(t, d.dispatches())
+			if mode != "same attempt" {
+				assert.Equal(t, before, after)
+			}
+		})
+	}
+}
+
+type gatedQueueCapability struct {
+	recordingDispatcher
+	probe func() bool
+}
+
+func (d *gatedQueueCapability) SupportsSteering(string) bool   { return d.probe() }
+func (d *gatedQueueCapability) SupportsPreemption(string) bool { return d.probe() }
+
+func TestManagerManualRestartAdmittedDuringCapabilityRead(t *testing.T) {
+	t.Parallel()
+	for _, operation := range []string{"steer", "preempt"} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.DeadlineContext(t)
+			const id = "agent-1"
+			_, store := newStoreFixture(t)
+			probeReached, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			d := &gatedQueueCapability{probe: func() bool { close(probeReached); <-release; return false }}
+			m := NewManager(store, d, &recordingObserver{})
+			defer m.StopAndWait()
+			defer unblock()
+			result := make(chan error, 1)
+			go func() {
+				if operation == "steer" {
+					_, err := m.Steer(ctx, id, "held")
+					result <- err
+				} else {
+					_, err := m.Preempt(ctx, id, "held")
+					result <- err
+				}
+			}()
+			testutil.Receive(t, probeReached, "provider capability read")
+			guard, err := m.BeginManualRestart(ctx, id)
+			require.NoError(t, err)
+			defer func() { _ = guard.FinishInputRecovery(ctx, false, 0) }()
+			before, err := m.Snapshot(ctx, id)
+			require.NoError(t, err)
+			unblock()
+			require.ErrorIs(t, testutil.Receive(t, result, "input operation result"), ErrPlannedRestart)
+			after, err := m.Snapshot(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
 		})
 	}
 }

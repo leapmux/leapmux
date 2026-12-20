@@ -3,18 +3,14 @@ package hermes
 import (
 	"context"
 	"fmt"
-	"os/user"
+	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"golang.org/x/sys/unix"
 )
-
-const systemdKey = "hermes-gateway.service"
 
 func gatewayPeer(fd int) (controlPeer, error) {
 	cred, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
@@ -41,171 +37,81 @@ func (p pidTarget) exited() (bool, error) {
 	return fds[0].Revents&unix.POLLIN != 0, err
 }
 
-type systemdCommand struct {
-	Path                                                   string
-	Args                                                   []string
-	IgnoreFailure                                          bool
-	Started, StartedMonotonic, Finished, FinishedMonotonic uint64
-	PID                                                    uint32
-	Code, Status                                           int32
-}
-type exitPolicy struct{ Codes, Signals []int32 }
-
-var emptyUnitLists = []string{"OnSuccess", "OnFailure", "DropInPaths", "PropagatesStopTo", "BoundBy", "ConsistsOf", "UnsetEnvironment", "PassEnvironment"}
-
-func property[T any](props map[string]dbus.Variant, key string) (T, bool) {
-	var value T
-	v, ok := props[key]
-	if !ok || v.Signature() != dbus.SignatureOf(value) || v.Store(&value) != nil {
-		return value, false
-	}
-	return value, true
-}
-
-func verifySystemd(props map[string]dbus.Variant, home string, peer controlPeer, owner string) (serviceBinding, error) {
-	invalid := agent.ErrGatewayUnsupported
-	fragment := filepath.Join(filepath.Dir(home), ".config/systemd/user", systemdKey)
-	for key, want := range map[string]any{
-		"Id": systemdKey, "MainPID": uint32(peer.pid), "ActiveState": "active",
-		"LoadState": "loaded", "SubState": "running", "FragmentPath": fragment,
-		"NeedDaemonReload": false, "DynamicUser": false, "PAMName": "",
-		"RootDirectory": "", "RootImage": "", "Restart": "always",
-		"WorkingDirectory": home, "SuccessAction": "none", "FailureAction": "none",
-	} {
-		if props[key].Value() != want {
-			return serviceBinding{}, invalid
-		}
-	}
-	username, ok := property[string](props, "User")
-	if !ok {
-		return serviceBinding{}, invalid
-	}
-	if username != "" && username != strconv.Itoa(int(peer.uid)) {
-		account, err := user.Lookup(username)
-		if err != nil || account.Uid != strconv.Itoa(int(peer.uid)) {
-			return serviceBinding{}, invalid
-		}
-	}
-	for _, key := range emptyUnitLists {
-		if entries, ok := property[[]string](props, key); !ok || len(entries) != 0 {
-			return serviceBinding{}, invalid
-		}
-	}
-	files, ok := property[[]struct {
-		File   string
-		Ignore bool
-	}](props, "EnvironmentFiles")
-	if !ok || len(files) != 0 {
-		return serviceBinding{}, invalid
-	}
-	env, ok := property[[]string](props, "Environment")
-	if !ok || !slices.Contains(env, "HERMES_HOME="+home) || !slices.Contains(env, "HERMES_SUPERVISED_CHILD=1") {
-		return serviceBinding{}, invalid
-	}
-	for _, value := range env {
-		if strings.HasPrefix(value, "HERMES_HOME=") && value != "HERMES_HOME="+home ||
-			strings.HasPrefix(value, "HERMES_SUPERVISED_CHILD=") && value != "HERMES_SUPERVISED_CHILD=1" {
-			return serviceBinding{}, invalid
-		}
-	}
-	for key, code := range map[string]int32{"SuccessExitStatus": 75, "RestartForceExitStatus": 75, "RestartPreventExitStatus": 78} {
-		policy, ok := property[exitPolicy](props, key)
-		if !ok || len(policy.Signals) != 0 || !slices.Equal(policy.Codes, []int32{code}) {
-			return serviceBinding{}, invalid
-		}
-	}
-	for _, key := range []string{"ExecCondition", "ExecStartPre", "ExecStartPost"} {
-		if commands, ok := property[[]systemdCommand](props, key); !ok || len(commands) != 0 {
-			return serviceBinding{}, invalid
-		}
-	}
-	var command []string
-	shared := false
-	for _, key := range []string{"ExecStart", "ExecStop", "ExecStopPost"} {
-		commands, ok := property[[]systemdCommand](props, key)
-		if !ok || len(commands) > 1 {
-			return serviceBinding{}, invalid
-		}
-		if len(commands) == 0 && key != "ExecStart" {
-			continue
-		}
-		if len(commands) != 1 {
-			return serviceBinding{}, invalid
-		}
-		cmd := commands[0]
-		root := filepath.Join(home, "hermes-agent")
-		// The installed unit ignores failures only for its two cleanup commands.
-		if cmd.IgnoreFailure != (key != "ExecStart") || !filepath.IsAbs(cmd.Path) || len(cmd.Args) == 0 || cmd.Args[0] != cmd.Path {
-			return serviceBinding{}, invalid
-		}
-		var args []string
-		module := "hermes_cli.main"
-		switch key {
-		case "ExecStart":
-			args = []string{"gateway", "run"}
-		case "ExecStop":
-			module = "gateway.systemd_stop_mark"
-		case "ExecStopPost":
-			module = "gateway.cgroup_cleanup"
-			shared = true
-		}
-		expected := []string{cmd.Path}
-		if cmd.Path == filepath.Join(root, ".hermes/bin/hermes") {
-			if module != "hermes_cli.main" {
-				expected = append(expected, "--run-module", module)
-			}
-		} else if cmd.Path == filepath.Join(root, "venv/bin/python") && !strings.ContainsAny(home, "'\\$") {
-			boot := "import os, sys, runpy; os.environ.pop('PYTHONHOME', None); os.environ.pop('PYTHONPATH', None); os.environ.pop('VIRTUAL_ENV', None); sys.path.insert(0, '" + root + "'); os.environ['HERMES_HOME'] = os.environ.get('HERMES_HOME') or '" + home + "'; import hermes_bootstrap; runpy.run_module('" + module + "', run_name='__main__', alter_sys=True)"
-			expected = append(expected, "-I", "-c", boot)
-		} else {
-			return serviceBinding{}, invalid
-		}
-		if !slices.Equal(cmd.Args, append(expected, args...)) || len(command) > 0 && command[0] != cmd.Path {
-			return serviceBinding{}, invalid
-		}
-		command = append(command, cmd.Args...)
-	}
-	return serviceBinding{service: systemdUser, uid: peer.uid, home: home, domain: owner, key: systemdKey, definition: fragment, command: strings.Join(command, "\x00"), policy: "always/75/78", sharedCleanup: shared}, nil
-}
-
 func readServiceBinding(ctx context.Context, home string, peer controlPeer) (serviceBinding, error) {
-	invalid := agent.ErrGatewayUnsupported
-	conn, err := dbus.Connect(fmt.Sprintf("unix:path=/run/user/%d/bus", peer.uid), dbus.WithContext(ctx))
+	runtimeDir := systemdRuntimeDir(peer.uid)
+	dir, dirErr := os.Lstat(runtimeDir)
+	busInfo, busErr := os.Lstat(filepath.Join(runtimeDir, "bus"))
+	if dirErr != nil || busErr != nil || !privateGatewayNode(dir, os.ModeDir, 0022) || !privateGatewayNode(busInfo, os.ModeSocket, 0) {
+		return serviceBinding{}, agent.ErrGatewayUnsupported
+	}
+	conn, err := dbus.Connect(systemdBusAddress(runtimeDir), dbus.WithContext(ctx))
 	if err != nil {
-		return serviceBinding{}, invalid
+		return serviceBinding{}, agent.ErrGatewayUnsupported
 	}
 	defer func() { _ = conn.Close() }()
-	const service = "org.freedesktop.systemd1"
 	bus := conn.BusObject()
-	getOwner := func() string {
-		var id string
-		if bus.CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, service).Store(&id) != nil {
-			return ""
-		}
-		return id
+	manager := func(owner string) dbus.BusObject {
+		return conn.Object(owner, "/org/freedesktop/systemd1")
 	}
-	owner := getOwner()
-	var uid uint32
-	if !strings.HasPrefix(owner, ":") || bus.CallWithContext(ctx, "org.freedesktop.DBus.GetConnectionUnixUser", 0, owner).Store(&uid) != nil || uid != peer.uid {
-		return serviceBinding{}, invalid
+	reader := systemdReader{
+		busID: func(ctx context.Context) (string, error) {
+			var id string
+			err := bus.CallWithContext(ctx, "org.freedesktop.DBus.GetId", 0).Store(&id)
+			return id, err
+		},
+		owner: func(ctx context.Context) (string, error) {
+			var owner string
+			err := bus.CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, systemdService).Store(&owner)
+			return owner, err
+		},
+		uid: func(ctx context.Context, owner string) (uint32, error) {
+			var uid uint32
+			err := bus.CallWithContext(ctx, "org.freedesktop.DBus.GetConnectionUnixUser", 0, owner).Store(&uid)
+			return uid, err
+		},
+		unit: func(ctx context.Context, owner, key string) (dbus.ObjectPath, error) {
+			var unit dbus.ObjectPath
+			err := manager(owner).CallWithContext(ctx, systemdService+".Manager.GetUnit", 0, key).Store(&unit)
+			return unit, err
+		},
+		unitByPID: func(ctx context.Context, owner string, pid uint32) (dbus.ObjectPath, error) {
+			var unit dbus.ObjectPath
+			err := manager(owner).CallWithContext(ctx, systemdService+".Manager.GetUnitByPID", 0, pid).Store(&unit)
+			return unit, err
+		},
+		properties: func(ctx context.Context, owner string, unit dbus.ObjectPath, iface string) (map[string]dbus.Variant, error) {
+			var values map[string]dbus.Variant
+			err := conn.Object(owner, unit).CallWithContext(ctx, "org.freedesktop.DBus.Properties.GetAll", 0, iface).Store(&values)
+			return values, err
+		},
+		environment: func(ctx context.Context, owner string) ([]string, error) {
+			var value dbus.Variant
+			err := manager(owner).CallWithContext(ctx, "org.freedesktop.DBus.Properties.Get", 0, systemdService+".Manager", "Environment").Store(&value)
+			if err != nil || value.Signature() != dbus.SignatureOf([]string{}) {
+				return nil, agent.ErrGatewayUnsupported
+			}
+			var entries []string
+			err = value.Store(&entries)
+			return entries, err
+		},
+		deployment: readSystemdDeployment,
 	}
-	manager := conn.Object(owner, "/org/freedesktop/systemd1")
-	var unit, byPID dbus.ObjectPath
-	if manager.CallWithContext(ctx, service+".Manager.GetUnit", 0, systemdKey).Store(&unit) != nil || manager.CallWithContext(ctx, service+".Manager.GetUnitByPID", 0, uint32(peer.pid)).Store(&byPID) != nil || unit != byPID {
-		return serviceBinding{}, invalid
+	return reader.binding(ctx, home, peer)
+}
+
+func readSystemdDeployment(home string, pid int) (systemdDeployment, error) {
+	root, err := filepath.EvalSymlinks(filepath.Join(home, "hermes-agent"))
+	if err != nil {
+		return systemdDeployment{}, err
 	}
-	props := map[string]dbus.Variant{}
-	for _, iface := range []string{".Unit", ".Service"} {
-		var values map[string]dbus.Variant
-		if conn.Object(owner, unit).CallWithContext(ctx, "org.freedesktop.DBus.Properties.GetAll", 0, service+iface).Store(&values) != nil {
-			return serviceBinding{}, invalid
-		}
-		for k, v := range values {
-			props[k] = v
-		}
+	executable, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
+	if err != nil || !filepath.IsAbs(executable) || strings.HasSuffix(executable, " (deleted)") {
+		return systemdDeployment{}, agent.ErrGatewayUnsupported
 	}
-	if owner != getOwner() {
-		return serviceBinding{}, agent.ErrGatewayStale
-	}
-	return verifySystemd(props, home, peer, owner)
+	return systemdDeployment{
+		root: root, peerExecutable: executable, resolveExecutable: filepath.EvalSymlinks,
+		readLauncher: func(path string) ([]byte, error) {
+			return readOwnedGatewayFile(path, 64<<10, 0022, 0100)
+		},
+	}, nil
 }

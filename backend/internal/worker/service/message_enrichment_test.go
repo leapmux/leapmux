@@ -16,6 +16,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -735,36 +736,105 @@ func TestUnchangedEnrichment_ChangesNothing(t *testing.T) {
 
 func TestCapturedEnrichmentRestartRejection(t *testing.T) {
 	t.Parallel()
-	svc, _, _ := manualRestartFixture(t)
+	const providerID = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	plugin := &reentrantTranscriptProvider{Provider: testRegistry.Plugin(providerID), stage: "extract"}
+	svc, _, _ := setupTestService(t, withRegistry(registryWithPlugin(t, providerID, plugin)))
 	row := seedRecoveryAgent(t, svc, "enrichment", "native")
 	sink := newTestRootOutputSink(t, svc.Output, row.ID, row.AgentProvider)
 	original := []byte(`{"text":"earlier"}`)
-	content := sink.CaptureMessage(agent.MessageContent{Original: original, Completion: agent.MessageCompletionComplete, IdempotencyKey: "prior"}, agent.SpanInfo{})
-	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{}))
+	span := agent.SpanInfo{SpanID: "tool-result", SpanType: "Read", Closing: true}
+	content := sink.CaptureMessage(agent.MessageContent{Original: original, Completion: agent.MessageCompletionComplete, IdempotencyKey: "prior"}, span)
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span))
 	stored, err := sink.ReadMessageByIdempotencyKey("native", "prior")
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	receipt := agent.NewMessageEnrichmentReceipt()
-	change := agent.MessageEnrichment{Publication: content.Publication, AgentSessionID: "native", Seq: stored.Seq, OriginalContent: original, Completion: agent.MessageCompletionInterrupted, WriteReceipt: receipt}
-	var candidate agent.ProviderServices
+	change := agent.MessageEnrichment{Publication: content.Publication, AgentSessionID: "native", Seq: stored.Seq, SpanID: span.SpanID, OriginalContent: original,
+		Completion: agent.MessageCompletionInterrupted, SupplementalContent: []byte(`{"recovered":true}`), WriteReceipt: receipt}
+	readRows := func() []db.Message {
+		t.Helper()
+		rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: row.ID})
+		require.NoError(t, err)
+		return rows
+	}
+	priorRows := readRows()
+	watch := &testResponseWriter{channelID: "resume-enrichment"}
+	registerAgentWatch(svc, watch.channelID, row.ID, watch)
+	todos, err := svc.Output.LoadTodos(t.Context(), row.ID)
+	require.NoError(t, err)
+	entered, resume := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(resume) })
+	defer unblock()
+	type outcome struct {
+		written bool
+		err     error
+	}
+	rejectedWrite := make(chan outcome, 1)
+	preparing, prepared := make(chan struct{}), make(chan struct{})
+	finishPreparation := sync.OnceFunc(func() { close(prepared) })
+	defer finishPreparation()
+	plugin.reenter = func() {
+		plugin.armed.Store(false)
+		close(preparing)
+		<-prepared
+	}
+	plugin.armed.Store(true)
+	historical := make(chan outcome, 1)
+	go func() {
+		written, err := sink.EnrichMessage(change)
+		historical <- outcome{written, err}
+	}()
+	select {
+	case <-preparing:
+	case result := <-historical:
+		t.Fatalf("enrichment returned before provider preparation: %+v", result)
+	case <-testutil.DeadlineContext(t).Done():
+		t.Fatal("the admitted provider did not prepare the enrichment")
+	}
 	svc.startAgentFn = func(ctx context.Context, opts agent.Options, services agent.ProviderServices) (map[string]string, error) {
 		return svc.Agents.StartAgentWith(ctx, opts, services, func(_ context.Context, _ agent.Options, destination agent.ProviderServices) (agent.Agent, error) {
-			candidate = destination
+			go func() {
+				close(entered)
+				<-resume
+				written, err := destination.EnrichMessage(change)
+				rejectedWrite <- outcome{written, err}
+			}()
+			testutil.Receive(t, entered, "candidate before enrichment")
 			return nil, assert.AnError
 		})
 	}
 	_, err = svc.restartAgent(t.Context(), &leapmuxv1.RestartAgentRequest{AgentId: row.ID})
 	require.Error(t, err)
-	require.NotNil(t, candidate)
-	written, err := candidate.EnrichMessage(change)
-	assert.ErrorIs(t, err, agent.ErrResumeUnverified)
-	assert.False(t, written)
+	unblock()
+	refused := testutil.Receive(t, rejectedWrite, "candidate refusal")
+	assert.ErrorIs(t, refused.err, agent.ErrResumeUnverified)
+	assert.False(t, refused.written)
+	assert.Equal(t, priorRows, readRows())
 	_, _, _, committed := receipt.CommittedEnrichment()
 	assert.False(t, committed)
-	written, err = sink.EnrichMessage(change)
-	require.NoError(t, err)
-	assert.True(t, written)
-	_, revision, _, committed := receipt.CommittedEnrichment()
+	for _, stream := range watch.streamsSnapshot() {
+		if event := decodeWatchAgentEvent(t, stream).GetAgentMessage(); event != nil {
+			assert.NotEqual(t, stored.Seq, event.GetSeq(), "the candidate published an update to the prior row")
+		}
+	}
+	finishPreparation()
+	written := testutil.Receive(t, historical, "historical enrichment")
+	require.NoError(t, written.err)
+	assert.True(t, written.written)
+	_, revision, supplement, committed := receipt.CommittedEnrichment()
+	assert.JSONEq(t, `{"recovered":true}`, string(supplement))
 	assert.True(t, committed)
 	assert.EqualValues(t, 1, revision)
+	afterTodos, err := svc.Output.LoadTodos(t.Context(), row.ID)
+	require.NoError(t, err)
+	assert.Equal(t, todos, afterTodos)
+	var historicalEvents int
+	for _, stream := range watch.streamsSnapshot() {
+		if row := decodeWatchAgentEvent(t, stream).GetAgentMessage(); row != nil && row.GetSeq() == stored.Seq {
+			historicalEvents++
+			assert.True(t, row.GetTranscriptOnly())
+			assert.EqualValues(t, 1, row.GetSupplementalRevision())
+		}
+	}
+	assert.Equal(t, 1, historicalEvents)
 }

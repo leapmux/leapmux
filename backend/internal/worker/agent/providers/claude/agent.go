@@ -675,7 +675,15 @@ func (a *Agent) sendClaudeInput(expected *string, content string, attachments []
 	if a.firstInputPending {
 		return agent.NativeInputReceipt{}, agent.ErrAgentBusy
 	}
-	verify := !a.resumeOutput.SettingsReady()
+	verify := false
+	if a.resumeFrames != nil {
+		select {
+		case <-a.resumeFrames.Done():
+			verify = !a.resumeOutput.SettingsReady()
+		default:
+			verify = true
+		}
+	}
 	if verify {
 		if _, _, err := a.resumeOutput.Decision(); err != nil {
 			return agent.NativeInputReceipt{}, err
@@ -724,8 +732,9 @@ func (a *Agent) sendClaudeInput(expected *string, content string, attachments []
 			a.Mu.Unlock()
 			return agent.NativeInputReceipt{}, err
 		}
-		verified := a.resumeOutput.Settled()
-		for written != nil || verified != nil {
+		drained := a.resumeFrames.Done()
+		expired, canceled := timer.C, a.Context().Done()
+		for written != nil || drained != nil {
 			select {
 			case err := <-written:
 				if err != nil {
@@ -733,17 +742,24 @@ func (a *Agent) sendClaudeInput(expected *string, content string, attachments []
 					return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
 				}
 				written = nil
-			case <-verified:
+			case <-drained:
 				if !a.resumeOutput.SettingsReady() {
 					return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
 				}
-				verified = nil
-			case <-timer.C:
+				drained = nil
+			case <-expired:
 				a.resumeOutput.Reject(agent.ErrResumeUnverified)
-				return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
-			case <-a.Context().Done():
+				if !a.resumeOutput.SettingsReady() {
+					return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
+				}
+				expired = nil
+			case <-canceled:
 				a.resumeOutput.Reject(a.Context().Err())
-				return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
+				if !a.resumeOutput.SettingsReady() {
+					return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
+				}
+				// EOF can end the process after it sent valid first-turn output.
+				canceled = nil
 			}
 		}
 	}

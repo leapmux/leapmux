@@ -281,7 +281,7 @@ func launchPi(ctx context.Context, opts agent.Options, sink agent.ProviderServic
 	a.DrainStderr(stderrPipe)
 
 	scanner := a.NewOutputScanner(stdout)
-	go a.ReadOutput(scanner, a.handlePiResponse, a.handleOutput)
+	go a.ReadOutputWithEOF(scanner, a.handlePiResponse, a.handleOutput, a.resumeFrames.ReaderExited)
 
 	cleanup := func() {
 		a.Stop()

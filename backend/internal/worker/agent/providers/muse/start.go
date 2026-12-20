@@ -50,7 +50,10 @@ func openMuseCatalog(ctx context.Context, opts agent.Options, sink agent.Provide
 		return nil, nil, err
 	}
 	a.connection = c
-	if err = c.initialize(opts, a.handleOutput, func() { a.retireHost(c.ProcessExitCompletion()) }); err != nil {
+	if err = c.initialize(opts, a.handleOutput, a.resumeFrames.ReaderExited, func() {
+		a.resumeFrames.WaitForDrain()
+		a.retireHost(c.ProcessExitCompletion())
+	}); err != nil {
 		return nil, nil, err
 	}
 	resumeID := opts.Session.ResumeID()

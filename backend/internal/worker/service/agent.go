@@ -115,27 +115,39 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			}
 			defer finish()
 			content := r.GetContent()
+			plugin := svc.Agents.Registry().Plugin(dbAgent.AgentProvider)
+			if mode, ok := plugin.PermissionModeFromRawInput(content); ok {
+				if err := svc.sendRawPermissionMode(agentID, mode, content); err != nil {
+					sendFailedPrecondition(sender, err.Error())
+					return
+				}
+				sendProtoResponse(sender, &leapmuxv1.SendAgentRawMessageResponse{})
+				return
+			}
 			isInterrupt := svc.Agents.Registry().IsInterrupt(dbAgent.AgentProvider, content)
 			var stop *agentStopRequest
-			unlock := svc.Agents.LockAgent(agentID)
-			err := svc.checkRestartMutation(agentID)
-			target, _ := svc.Agents.CaptureStopTarget(agentID)
-			unlock()
+			target, err := func() (agent.StopTarget, error) {
+				unlock := svc.Agents.LockAgent(agentID)
+				defer unlock()
+				target, err := svc.admitRestartMutation(agentID)
+				if err != nil || !isInterrupt {
+					return target, err
+				}
+				// Admit the stop mark, queue pause and notice for this registration
+				// before a restart can take ownership of the tab.
+				stop = svc.Output.NoteAgentStopRequested(agentID, agentID)
+				svc.pauseInputQueueForStop(agentID)
+				if notice := plugin.SyntheticInterruptNotice(); notice != "" {
+					svc.enqueueSyntheticUserMessage(agentID, dbAgent.AgentProvider, notice)
+				}
+				return target, nil
+			}()
 			if err != nil {
 				sendFailedPrecondition(sender, err.Error())
 				return
 			}
 			if isInterrupt {
-				// The raw interrupt frame is the fallback stop path, so it opens
-				// the stop exactly as the RPC does, in the same order. This
-				// handler rejected a child above, so the agent is its own root.
-				stop = svc.Output.NoteAgentStopRequested(agentID, agentID)
-				svc.pauseInputQueueForStop(agentID)
-			}
-			if notice := svc.Agents.Registry().Plugin(dbAgent.AgentProvider).SyntheticInterruptNotice(); notice != "" && isInterrupt {
-				// An interrupt notice is not the user's answer to a control request, so it
-				// draws no rail dot.
-				svc.persistSyntheticUserMessage(agentID, dbAgent.AgentProvider, notice)
+				svc.Watchers.DrainAgentEvents(agentID)
 			}
 
 			// A raw message answers no control request, so it states no
@@ -145,15 +157,13 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 					return target.SendRawInput(agent.RawInput{Data: data, Stop: stop.Context()})
 				}
 				if target.InstanceID() == "" {
-					if _, permission := svc.Agents.Registry().Plugin(dbAgent.AgentProvider).PermissionModeFromRawInput(content); permission {
-						return errRestartActivity
-					}
 					unlock := svc.Agents.LockAgent(agentID)
 					defer unlock()
-					if err := svc.checkRestartMutation(agentID); err != nil {
+					var err error
+					target, err = svc.admitRestartMutation(agentID)
+					if err != nil {
 						return err
 					}
-					target, _ = svc.Agents.CaptureStopTarget(agentID)
 				}
 				return target.SendRawInput(agent.RawInput{Data: data})
 			}
@@ -1657,7 +1667,7 @@ func (svc *Service) replayAgentCatchUp(
 	// replay full option_groups / permission_presets / pending_permission_preset
 	// so FULL tabs have the complete settings catalog on subscribe.
 	live := svc.sampleAgentLiveness(agentID, func() bool {
-		return svc.agentsHasAgentFor(&dbAgent, rootID) && svc.agentMayReportActive(rootID)
+		return svc.agentProcessRunningForRoot(&dbAgent, rootID) && svc.agentMayReportActive(rootID)
 	})
 	if !live.running {
 		svc.Agents.PreloadCache(agentID, parseOptionGroups(dbAgent.OptionGroups))
@@ -1741,16 +1751,6 @@ type agentLiveness struct {
 func (svc *Service) sampleAgentLiveness(agentID string, processRuns func() bool) agentLiveness {
 	startup := svc.readAgentStartup(agentID)
 	running := processRuns()
-	// The manager keeps the registration until its exit callback finishes.
-	if running && svc.Output != nil && svc.Agents != nil && !svc.Agents.AgentAlive(agentID) {
-		if root, ok := svc.Output.rootSinks.Load(agentID); ok {
-			if decision := root.(*agentOutputSink).resumeOutput; decision != nil {
-				if _, _, failure := decision.Decision(); failure != nil && !errors.Is(failure, context.Canceled) {
-					running = false
-				}
-			}
-		}
-	}
 	if startup == nil && !running {
 		startup = svc.readAgentStartup(agentID)
 	}
@@ -2021,20 +2021,16 @@ func (svc *Service) rootAgentIDFor(ctx context.Context, agentID string) string {
 }
 
 // agentProcessRunning reports whether the feeding process for agentID is
-// running. A root agent -> HasAgent(id). A child agent -> resolve its root,
-// then HasAgent(root): a child tab shows ACTIVE while the feeding process runs,
+// running. A child tab shows ACTIVE while the feeding process runs,
 // even though the child never owns a process itself. On a transient root-CTE
 // failure, fall back to the immediate parent (parent_agent_id is always set on
 // a child) so a query hiccup does not falsely flip a child tab to INACTIVE.
 func (svc *Service) agentProcessRunning(agentRow *db.Agent) bool {
-	if !agentRow.ParentAgentID.Valid {
-		return svc.Agents.HasAgent(agentRow.ID)
+	var rootID string
+	if agentRow.ParentAgentID.Valid {
+		rootID, _ = svc.Queries.GetRootAgentID(bgCtx(), agentRow.ID)
 	}
-	rootID, err := svc.Queries.GetRootAgentID(bgCtx(), agentRow.ID)
-	if err != nil || rootID == "" {
-		return svc.Agents.HasAgent(agentRow.ParentAgentID.String)
-	}
-	return svc.Agents.HasAgent(rootID)
+	return svc.agentProcessRunningForRoot(agentRow, rootID)
 }
 
 // refreshRunningAgentRows replaces the row of each agent whose process runs with a
@@ -2071,20 +2067,20 @@ func (svc *Service) refreshRunningAgentRows(ctx context.Context, agents []db.Age
 	return nil
 }
 
-// agentsHasAgentFor reports whether the feeding process for agentRow is
+// agentProcessRunningForRoot reports whether the feeding process for agentRow is
 // running, reusing a pre-resolved rootID when agentRow is a child. Call this
 // instead of agentProcessRunning when the caller already resolved the root (a
 // child's recursive root CTE is expensive to run twice). When rootID did not
 // resolve (an error fallback returned the child's own id, or empty), fall back
 // to the immediate parent so a transient failure does not report INACTIVE.
-func (svc *Service) agentsHasAgentFor(agentRow *db.Agent, rootID string) bool {
+func (svc *Service) agentProcessRunningForRoot(agentRow *db.Agent, rootID string) bool {
 	if !agentRow.ParentAgentID.Valid {
-		return svc.Agents.HasAgent(agentRow.ID)
+		return svc.Agents.AgentReportsRunning(agentRow.ID)
 	}
 	if rootID != "" && rootID != agentRow.ID {
-		return svc.Agents.HasAgent(rootID)
+		return svc.Agents.AgentReportsRunning(rootID)
 	}
-	return svc.Agents.HasAgent(agentRow.ParentAgentID.String)
+	return svc.Agents.AgentReportsRunning(agentRow.ParentAgentID.String)
 }
 
 // runAgentStartup is the async body of OpenAgent: it executes the git-mode
@@ -4616,40 +4612,30 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	return nil
 }
 
-// handleControlRequestMessage handles raw provider control input
-// (e.g. Claude control_request JSON or Codex JSON-RPC interrupt).
-// These payloads are forwarded directly to the agent's stdin and are not
-// wrapped in a user message envelope or persisted as chat messages.
-//
-// It returns the native delivery or startup error. A locally stored mode needs no running process.
-// A failed stop delivery withdraws only the attempt that requested it.
-func (svc *Service) handleControlRequestMessage(agentID string, provider leapmuxv1.AgentProvider, content string, deliver func([]byte) error) error {
-	// The provider owns the wire-format parse; the service owns the DB write + forward. Persist an
-	// eager set_permission_mode to the DB so that /clear (which reads the DB) always sees the latest
-	// mode. Some providers (e.g. Claude Code) don't echo the mode back in their control_response, so
-	// relying on the output handler alone would leave the DB stale.
-	mode, isSetMode := svc.Agents.Registry().Plugin(provider).PermissionModeFromRawInput(content)
-	if isSetMode {
-		unlock := svc.Agents.LockAgent(agentID)
-		defer unlock()
-
-		if err := svc.checkRestartMutation(agentID); err != nil {
-			return err
-		}
-		svc.setAgentPermissionMode(agentID, mode)
-
-		if !svc.Agents.HasAgent(agentID) {
-			// The stored mode also applies to a process that still starts.
-			return nil
-		}
-
-		if err := deliver([]byte(content)); err != nil {
-			slog.Error("failed to send control request to agent", "agent_id", agentID, "error", err)
-			return err
-		}
+// sendRawPermissionMode applies a mode to the exact registration admitted for
+// this request. Persist eagerly so /clear sees the new mode even when a provider
+// sends no mode echo. A stopped agent only needs the stored mode.
+func (svc *Service) sendRawPermissionMode(agentID, mode, content string) error {
+	unlock := svc.Agents.LockAgent(agentID)
+	defer unlock()
+	target, err := svc.admitRestartMutation(agentID)
+	if err != nil {
+		return err
+	}
+	svc.setAgentPermissionMode(agentID, mode)
+	if target.InstanceID() == "" {
 		return nil
 	}
+	if err := target.SendRawInput(agent.RawInput{Data: []byte(content)}); err != nil {
+		slog.Error("failed to send control request to agent", "agent_id", agentID, "error", err)
+		return err
+	}
+	return nil
+}
 
+// handleControlRequestMessage starts an agent if needed, then forwards raw input.
+// A failed stop delivery withdraws only the attempt that requested it.
+func (svc *Service) handleControlRequestMessage(agentID string, provider leapmuxv1.AgentProvider, content string, deliver func([]byte) error) error {
 	// If agent is not running, handle special cases locally.
 	if !svc.Agents.HasAgent(agentID) {
 		if svc.Agents.Registry().IsInterrupt(provider, content) {
@@ -4691,9 +4677,9 @@ func (svc *Service) pauseInputQueueForStop(agentID string) {
 	}
 }
 
-// persistSyntheticUserMessage stores the provider's interrupt notice as an unmarked user row.
-// Control responses use finalizeControlResponse and carry their own control-response mark.
-func (svc *Service) persistSyntheticUserMessage(agentID string, provider leapmuxv1.AgentProvider, content string) {
+// enqueueSyntheticUserMessage stores and enqueues the provider's interrupt notice as an unmarked user row.
+// It carries no control-response mark because it answers no control request.
+func (svc *Service) enqueueSyntheticUserMessage(agentID string, provider leapmuxv1.AgentProvider, content string) {
 	content = strings.TrimSpace(content)
 	if content == "" {
 		return
@@ -4704,7 +4690,7 @@ func (svc *Service) persistSyntheticUserMessage(agentID string, provider leapmux
 		slog.Warn("synthetic user message: marshal failed", "agent_id", agentID, "error", err)
 		return
 	}
-	if err := svc.Output.persistAndBroadcast(agentID, provider, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, agent.MessageContent{Original: innerJSON}, agent.SpanInfo{}, nil); err != nil {
+	if err := svc.Output.persistAndEnqueue(agentID, provider, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, agent.MessageContent{Original: innerJSON}, agent.SpanInfo{}, nil); err != nil {
 		slog.Error("synthetic user message: failed to persist message", "agent_id", agentID, "error", err)
 	}
 }

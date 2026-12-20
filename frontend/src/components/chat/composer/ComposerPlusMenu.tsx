@@ -161,7 +161,7 @@ interface MenuStructure {
    */
   branchActions?: BranchMenuActions
   agentInfo?: () => JSX.Element
-  restart?: Pick<AgentRestartAction, 'agentId' | 'kind' | 'label'>
+  restart?: AgentRestartAction
   openStoredSecrets?: () => void
 }
 
@@ -270,18 +270,17 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
       next.agentInfo = props.agentInfo
     if (props.onOpenStoredSecrets !== undefined)
       next.openStoredSecrets = props.onOpenStoredSecrets
-    if (props.restartAction) {
-      const { agentId, kind, label } = props.restartAction
-      next.restart = { agentId, kind, label }
-    }
+    if (props.restartAction)
+      next.restart = props.restartAction
     return next
   })
 
   const liveRestart = () => {
     const held = structure().restart
     const action = props.restartAction
-    return action && held?.agentId === action.agentId && held.kind === action.kind && !action.disabled
-      ? action
+    return action && held?.agentId === action.agentId && held.kind === action.kind
+      && !held.disabled && !action.disabled
+      ? held
       : undefined
   }
   const groupIds = () => structure().groupIds

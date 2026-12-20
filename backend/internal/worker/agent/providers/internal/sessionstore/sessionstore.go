@@ -237,11 +237,19 @@ func SortAndCapEntries(found []Entry, limit int) []Entry {
 // working directory and disappeared from the picker.
 // JSONLTail uses a strict size comparison.
 func JSONLHead(path string, maxBytes int64) (lines [][]byte, atEOF bool, err error) {
-	f, err := os.Open(path)
+	f, err := openJSONLHead(path)
 	if err != nil {
 		return nil, false, err
 	}
 	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, false, &os.PathError{Op: "read session header", Path: path, Err: errors.New("the selected session is not a regular file")}
+	}
 
 	buf := make([]byte, maxBytes+1)
 	n, err := io.ReadFull(f, buf)

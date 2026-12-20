@@ -880,7 +880,6 @@ export const DOM_SHARED_TEST_FILES = [
   'src/components/browser/browserCanvas.test.ts',
   'src/components/chat/AgentInputQueue.test.tsx',
   'src/components/chat/AgentInputQueuePauseBanner.test.tsx',
-  'src/components/chat/AgentRestartDialog.test.tsx',
   'src/components/chat/AgentStartupPromptDialog.test.tsx',
   'src/components/chat/AttachmentStrip.test.tsx',
   'src/components/chat/CarouselBlock.test.tsx',
