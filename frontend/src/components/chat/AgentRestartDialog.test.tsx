@@ -166,6 +166,18 @@ describe('AgentRestartDialog', () => {
     }, expect.objectContaining({ retryUnavailable: false }))
   })
 
+  it('explains login eligibility above the scopes and lists only affected tabs in the disclosure', async () => {
+    const { review } = mount('login')
+    await waitFor(() => expect(review.check('worker').targets).toHaveLength(2))
+    await choose(/This Worker/)
+    expect(screen.getByText(/Only tabs with login issues are included\./)).toBeVisible()
+    const summary = within(disclosure()).getByText('View affected tabs')
+    await fireEvent.click(summary)
+    const list = within(disclosure()).getByRole('list')
+    expect(within(list).getAllByRole('checkbox')).toHaveLength(2)
+    expect(disclosure().textContent).toBe(`${summary.textContent}${list.textContent}`)
+  })
+
   it('recovers the original login only and keeps the warning until a confirmed response', async () => {
     const pending = deferred<void>()
     rpc.recoverAgentInputProcess.mockImplementation(async () => {

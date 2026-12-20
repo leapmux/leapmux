@@ -1010,6 +1010,19 @@ codexTest.describe('login recovery on a phone', () => {
       await dialog.getByText('View affected tabs').tap()
       const boxes = dialog.getByRole('checkbox')
       await expect(boxes).toHaveCount(ids.length)
+      const spacing = await dialog.locator('details').evaluate(async (details) => {
+        const targets = details.querySelector('ul')!
+        // Oat translates the list while the disclosure opens.
+        await Promise.all(targets.getAnimations().map(animation => animation.finished))
+        const summary = details.querySelector('summary')!.getBoundingClientRect()
+        const list = targets.getBoundingClientRect()
+        return {
+          above: list.top - summary.bottom,
+          below: details.getBoundingClientRect().bottom - Number.parseFloat(getComputedStyle(details).borderBottomWidth) - list.bottom,
+        }
+      })
+      expect(spacing.below).toBeGreaterThan(0)
+      expect(Math.abs(spacing.below - spacing.above)).toBeLessThanOrEqual(1)
       const body = dialog.locator('section')
       await expect(boxes.last()).not.toBeInViewport({ ratio: 1 })
       const area = await body.boundingBox()

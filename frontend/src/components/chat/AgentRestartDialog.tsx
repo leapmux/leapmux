@@ -333,7 +333,6 @@ export const AgentRestartDialog: Component<{ review: RestartReview }> = (props) 
                 )}
               </For>
             </ul>
-            <Show when={login}>Healthy tabs and later login issues are excluded.</Show>
           </details>
           <div class={styles.muted}>
             <Show
