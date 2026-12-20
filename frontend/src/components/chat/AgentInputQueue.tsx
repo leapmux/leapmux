@@ -15,7 +15,7 @@ import Trash from 'lucide-solid/icons/trash'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import UserPen from 'lucide-solid/icons/user-pen'
 import Zap from 'lucide-solid/icons/zap'
-import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js'
 import { AgentProviderIcon } from '~/components/common/AgentProviderIcon'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { DragHandle } from '~/components/common/DragHandle'
@@ -559,6 +559,32 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
     )
   }
 
+  const QueueRows = () => {
+    let queue!: HTMLDivElement
+    // Solid can replace one child before reinserting the displaced row. A layout
+    // read between those writes gives the chat a taller viewport and the browser
+    // clamps its scrollTop. ResizeObserver sees only the final, unchanged size.
+    // Hold the height before KeyedFor receives the new order. A separate render
+    // effect can run after the DOM moves, when the chat has already scrolled.
+    const rowKeys = createMemo(on(keys, (next, previous) => {
+      if (previous?.length === next.length) {
+        queue.style.minHeight = `${queue.getBoundingClientRect().height}px`
+        queueMicrotask(() => {
+          queue.style.minHeight = ''
+        })
+      }
+      return next
+    }))
+
+    return (
+      <div ref={queue} class={styles.root} data-testid="agent-input-queue">
+        <KeyedFor each={rowKeys()} lookup={key => byKey().get(key)} rowSetup={setupRowDnd}>
+          {renderRow}
+        </KeyedFor>
+      </div>
+    )
+  }
+
   return (
     <Show when={items().length > 0}>
       {/*
@@ -576,11 +602,7 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
             scrolls it. See ~/components/shell/guardedPointerSensor.ts. */}
         <GuardedPointerSensor />
         <SortableProvider ids={keys()}>
-          <div class={styles.root} data-testid="agent-input-queue">
-            <KeyedFor each={keys()} lookup={key => byKey().get(key)} rowSetup={setupRowDnd}>
-              {renderRow}
-            </KeyedFor>
-          </div>
+          <QueueRows />
         </SortableProvider>
       </DragDropProvider>
     </Show>

@@ -50,7 +50,7 @@ test.describe('Workspace Context Menu', () => {
   test('sidebar row actions use a 24px button without changing the row height', async ({ page, authenticatedWorkspace }) => {
     const workspaceItem = workspaceRow(page, authenticatedWorkspace.workspaceId)
     await expect(workspaceItem).toBeVisible()
-    const count = workspaceItem.getByText('(1)', { exact: true })
+    const count = workspaceItem.locator('.badge[data-variant="secondary"][data-tab-count="1"]')
     await expect(count).toHaveCSS('opacity', '1')
     await expect(workspaceItem.getByTestId('workspace-title')).toHaveCSS('font-weight', '600')
     await workspaceItem.hover()
@@ -109,6 +109,26 @@ test.describe('Workspace Context Menu', () => {
     ]
     expect(new Set(rhythm.map(row => row.height)), `every sidebar row must measure the same: ${JSON.stringify(rhythm)}`)
       .toEqual(new Set([workspaceHeight]))
+  })
+
+  test('shows the full branch beside a short repository when the row has space', async ({ page, leapmuxServer }, testInfo) => {
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const { workspaceId } = await createWorkspaceWithWorktreeViaAPI(
+      hubUrl,
+      adminToken,
+      workerId,
+      'Workspaces',
+      createGitRepo(dataDir, 'vms'),
+      'trustin/ram-2',
+    )
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+    const row = branchGroupRow(workspaceChildren(page, workspaceId))
+    const label = row.getByTestId('checkout-label')
+    await expect(label).toHaveText('vms · trustin/ram-2')
+    await testInfo.attach('short-repository', { body: await row.screenshot(), contentType: 'image/png' })
+    expect(await label.locator('span').evaluateAll(parts => parts.map(part => part.scrollWidth > part.clientWidth)))
+      .toEqual([false, false])
   })
 
   test('truncates a long repository before the branch and preserves the full checkout label', async ({ page, leapmuxServer }) => {

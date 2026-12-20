@@ -128,24 +128,9 @@ export const switchCell = style({
   gap: 'var(--space-2)',
 })
 
-export const okBadge = style({
-  color: 'var(--success-text)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 600,
-})
-
 export const noteBadge = style({
   border: 'none',
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  padding: '1px 6px',
-  borderRadius: 'var(--radius-small)',
-  background: 'color-mix(in srgb, var(--warning) 14%, transparent)',
-  color: 'var(--warning-text)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 500,
-  whiteSpace: 'nowrap',
+  cursor: 'pointer',
 })
 
 export const mutedState = style({
@@ -329,14 +314,6 @@ export const diffFallback = style({
 })
 
 export const mobileLabel = style({ display: 'none' })
-export const pill = style({
-  padding: 'var(--space-1) var(--space-2)',
-  borderRadius: 'var(--radius-medium)',
-  background: 'var(--muted)',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
-})
-
 globalStyle(`${panel} button`, {
   maxWidth: '100%',
   whiteSpace: 'normal',

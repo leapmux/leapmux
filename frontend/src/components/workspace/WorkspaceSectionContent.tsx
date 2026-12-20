@@ -266,10 +266,11 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                 if (!open && row?.nextElementSibling?.contains(document.activeElement))
                   row.querySelector<HTMLElement>('[aria-expanded]')?.focus()
               }))
+              const tabCount = () => tabs().length || undefined
               const tabSummary = createMemo(() => {
-                const count = tabs().length
-                if (count > 0)
-                  return `(${count})`
+                const count = tabCount()
+                if (count)
+                  return String(count)
                 if (!pins?.known(id))
                   return undefined
                 return expandable()
@@ -448,7 +449,18 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                     <Show when={tabSummary() || isLoading()}>
                       <div class={styles.trailingMeta}>
                         <Show when={tabSummary()}>
-                          {summary => <span class={styles.itemHint} data-tab-count={tabs().length || undefined}>{summary()}</span>}
+                          {summary => (
+                            <span
+                              class={styles.itemHint}
+                              classList={{ 'badge compact': !!tabCount() }}
+                              data-variant={tabCount()
+                                ? 'secondary'
+                                : undefined}
+                              data-tab-count={tabCount()}
+                            >
+                              {summary()}
+                            </span>
+                          )}
                         </Show>
                         <Show when={isLoading()}>
                           <Spinner size="xs" />

@@ -162,31 +162,9 @@ export const libraryMobileCardMeta = style({
   fontVariantNumeric: 'tabular-nums',
 })
 
-const catalogPillBadgeBase = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  borderRadius: 'var(--radius-full)',
-  fontSize: 'var(--text-8)',
-  flexShrink: 0,
+export const libraryStatus = style({
+  marginLeft: 'var(--space-1)',
 })
-
-const catalogStatusBadge = style([
-  catalogPillBadgeBase,
-  { whiteSpace: 'nowrap' },
-])
-
-export const libraryOpenBadge = style([
-  catalogStatusBadge,
-  {
-    gap: 'var(--space-1)',
-    height: '18px',
-    padding: '0 6px',
-    backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
-    color: 'var(--primary)',
-    fontWeight: 500,
-    marginLeft: 'var(--space-1)',
-  },
-])
 
 export const libraryWorkerLabel = style({
   ':focus-visible': {
@@ -195,23 +173,14 @@ export const libraryWorkerLabel = style({
   },
 })
 
-export const libraryWorkerBadge = style([
-  catalogPillBadgeBase,
-  {
-    boxSizing: 'border-box',
-    minHeight: '18px',
-    minWidth: 0,
-    maxWidth: '100%',
-    flexShrink: 1,
-    whiteSpace: 'normal',
-    overflowWrap: 'anywhere',
-    lineHeight: 1.25,
-    padding: 'calc(var(--space-1) / 2) 6px',
-    borderRadius: 'var(--radius-medium)',
-    backgroundColor: 'var(--muted)',
-    color: 'var(--muted-foreground)',
-  },
-])
+export const libraryWorkerBadge = style({
+  minHeight: '18px',
+  minWidth: 0,
+  maxWidth: '100%',
+  flexShrink: 1,
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+})
 
 export const previewDialogBody = style({
   display: 'flex',
@@ -282,18 +251,6 @@ export const libraryFooter = style({
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
 })
-
-export const libraryHiddenBadge = style([
-  catalogStatusBadge,
-  {
-    height: '18px',
-    padding: '0 6px',
-    backgroundColor: 'var(--faint)',
-    border: '1px solid var(--border)',
-    color: 'var(--muted-foreground)',
-    marginLeft: 'var(--space-1)',
-  },
-])
 
 // Compact sidebar section styles
 export const sectionRoot = style({
@@ -432,31 +389,11 @@ export const sectionRowLocated = style({
   },
 })
 
-export const sectionRowOpenBadge = style([
-  catalogStatusBadge,
-  {
-    height: '16px',
-    padding: '0 5px',
-    backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
-    color: 'var(--primary)',
-    fontWeight: 600,
-  },
-])
-
-export const sectionRowWorkerBadge = style([
-  catalogPillBadgeBase,
-  {
-    display: 'inline-block',
-    flexShrink: 1,
-    minWidth: 0,
-    maxWidth: '40%',
-    lineHeight: '16px',
-    height: '16px',
-    padding: '0 5px',
-    backgroundColor: 'var(--muted)',
-    color: 'var(--muted-foreground)',
-  },
-])
+export const sectionRowWorkerBadge = style({
+  flexShrink: 1,
+  minWidth: 0,
+  maxWidth: '40%',
+})
 
 export const sectionRowMeta = style({
   fontSize: 'var(--text-8)',

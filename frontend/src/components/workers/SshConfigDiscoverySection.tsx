@@ -185,7 +185,7 @@ export const SshConfigDiscoverySection: Component<SshConfigDiscoverySectionProps
                       <span>{`via ${host.proxyJump}`}</span>
                     </Show>
                     <Show when={host.alreadySaved}>
-                      <span class={styles.savedBadge}>Saved</span>
+                      <span class={`badge compact ${styles.savedBadge}`} data-variant="secondary">Saved</span>
                     </Show>
                   </span>
                 </button>

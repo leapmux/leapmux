@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/leapmux/leapmux/internal/util/userid"
 
@@ -147,7 +148,7 @@ func (op *creationOperation) runCreationPhase0(ctx context.Context) (gitModeResu
 				result.Rollback.CreatedWorktree = nil
 				return result, err
 			}
-			if !pin.Identity.Git.sameRepository(result.CreatedGitIdentity) {
+			if !pin.Identity.Git.sameRepository(result.CreatedGitIdentity.CommonDir) {
 				result.Rollback.CreatedWorktree = nil
 				return result, errPinChanged
 			}
@@ -161,7 +162,21 @@ func (op *creationOperation) runCreationPhase0(ctx context.Context) (gitModeResu
 	return result, nil
 }
 
-func (svc *Service) readCreatedWorktreeGitIdentity(ctx context.Context, workingDir, commonGitDir string) (*pinGitIdentity, error) {
+// A tab startup checkpoint identifies the worktree it just created. It must
+// reject a different destination even when the source pin still resolves.
+type createdWorktreeGitIdentity struct {
+	pinGitPaths
+	GitDirID    worktreeDirectoryID `json:"gitDirID"`
+	CommonDirID worktreeDirectoryID `json:"commonDirID"`
+}
+
+func (saved *createdWorktreeGitIdentity) matches(current *createdWorktreeGitIdentity) bool {
+	return saved.GitDirID.known() && saved.CommonDirID.known() &&
+		saved.compare(&current.pinGitPaths) == nil &&
+		saved.GitDirID.matches(current.GitDirID) && saved.CommonDirID.matches(current.CommonDirID)
+}
+
+func (svc *Service) readCreatedWorktreeGitIdentity(ctx context.Context, workingDir, commonGitDir string) (*createdWorktreeGitIdentity, error) {
 	defer svc.lockGitIndex(commonGitDir)()
 	info, err := queryGitPathInfo(ctx, workingDir)
 	if err != nil {
@@ -170,15 +185,22 @@ func (svc *Service) readCreatedWorktreeGitIdentity(ctx context.Context, workingD
 	return captureCreatedWorktreeGitIdentity(workingDir, info)
 }
 
-func captureCreatedWorktreeGitIdentity(workingDir string, info *gitPathInfo) (*pinGitIdentity, error) {
-	if !info.IsWorktree || !pathutil.SamePath(workingDir, info.TopLevel) {
+func captureCreatedWorktreeGitIdentity(workingDir string, info *gitPathInfo) (*createdWorktreeGitIdentity, error) {
+	if !info.IsWorktree || !pathutil.SamePath(workingDir, info.TopLevel) || !utf8.ValidString(info.GitDir) || !utf8.ValidString(info.CommonDir) {
 		return nil, errSelectedWorktreeChanged
 	}
-	identity, err := capturePinGitIdentity(info)
+	gitDirID, err := knownDirectory(info.GitDir)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errSelectedWorktreeChanged, err)
 	}
-	return identity, nil
+	commonDirID, err := knownDirectory(info.CommonDir)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errSelectedWorktreeChanged, err)
+	}
+	return &createdWorktreeGitIdentity{
+		pinGitPaths: pinGitPaths{GitDir: info.GitDir, CommonDir: info.CommonDir},
+		GitDirID:    gitDirID, CommonDirID: commonDirID,
+	}, nil
 }
 
 func (svc *Service) verifyCreatedGitBeforeLaunch(ctx context.Context, result gitModeResult) error {
@@ -678,7 +700,7 @@ func (op *creationOperation) validateSavedCheckpoint(ctx context.Context, intent
 	pin := plan.sourcePinForWorkingDir(result.WorkingDir)
 	switch {
 	case plan.Mode == gitModeCreateWorktree && plan.PinnedSource != nil:
-		if result.CreatedGitIdentity == nil || !plan.PinnedSource.Identity.Git.sameRepository(result.CreatedGitIdentity) {
+		if result.CreatedGitIdentity == nil || !plan.PinnedSource.Identity.Git.sameRepository(result.CreatedGitIdentity.CommonDir) {
 			return errSelectedWorktreeChanged
 		}
 		defer op.coordinator.svc.lockGitIndex(result.CreatedGitIdentity.CommonDir)()

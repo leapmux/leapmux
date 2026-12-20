@@ -105,11 +105,17 @@ export const AccountEmail: Component = () => {
         Current Email
         <div class={styles.emailValue}>
           {auth.user()?.email || 'Not set'}
-          <Show when={auth.user()?.email && auth.user()?.emailVerified}>
-            <span class={styles.verifiedBadge}>(verified)</span>
-          </Show>
-          <Show when={auth.user()?.email && !auth.user()?.emailVerified}>
-            <span class={styles.unverifiedBadge}>(unverified)</span>
+          <Show when={auth.user()?.email}>
+            <span
+              class="badge compact"
+              data-variant={auth.user()?.emailVerified
+                ? 'success'
+                : 'warning'}
+            >
+              {auth.user()?.emailVerified
+                ? 'verified'
+                : 'unverified'}
+            </span>
           </Show>
         </div>
       </label>

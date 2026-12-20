@@ -241,32 +241,6 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		assert.ErrorIs(t, err, store.ErrNotFound)
 	})
 
-	t.Run("delete by section", func(t *testing.T) {
-		st := s.NewStore(t)
-		user := SeedUser(t, st, "wsi-dbs-user")
-		secID := seedSection(t, st, user.ID, "Section", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
-		ws1 := SeedWorkspace(t, st, user.ID, "WS 1")
-		ws2 := SeedWorkspace(t, st, user.ID, "WS 2")
-
-		for _, wsID := range []string{ws1, ws2} {
-			err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
-				UserID:      userid.MustNew(user.ID),
-				WorkspaceID: wsID,
-				SectionID:   secID,
-				Position:    "a0",
-			})
-			require.NoError(t, err)
-		}
-
-		err := st.WorkspaceSectionItems().DeleteBySection(ctx, secID)
-		require.NoError(t, err)
-
-		items, err := st.WorkspaceSectionItems().ListByUser(ctx, userid.MustNew(user.ID))
-		require.NoError(t, err)
-		require.NotNil(t, items)
-		assert.Empty(t, items)
-	})
-
 	t.Run("is in archived section", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsi-arch-user")
@@ -335,26 +309,22 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsi-overwrite-user")
 		wsID := SeedWorkspace(t, st, user.ID, "Overwrite WS")
-		// Two CUSTOM sections, which is what a user moving a workspace between
-		// their own sections actually has. One user cannot hold two sections of
-		// the same DEFAULT type -- the schema forbids it -- and the pair only
-		// has to be two distinct sections for this test to mean anything.
-		sec1 := seedSection(t, st, user.ID, "Section A", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM)
-		sec2 := seedSection(t, st, user.ID, "Section B", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM)
+		sec1 := seedSection(t, st, user.ID, "Workspaces", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
+		sec2 := seedSection(t, st, user.ID, "Archived", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED)
 
-		// Assign workspace to section A.
+		// Place the workspace in Workspaces.
 		err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID: userid.MustNew(user.ID), WorkspaceID: wsID, SectionID: sec1, Position: "a0",
 		})
 		require.NoError(t, err)
 
-		// Reassign to section B.
+		// Archive the workspace.
 		err = st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID: userid.MustNew(user.ID), WorkspaceID: wsID, SectionID: sec2, Position: "b0",
 		})
 		require.NoError(t, err)
 
-		// Should be in section B now.
+		// The new placement replaces the active one.
 		item, err := st.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{
 			UserID: userid.MustNew(user.ID), WorkspaceID: wsID,
 		})
@@ -394,22 +364,13 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		assert.Equal(t, "b0", item.Position)
 		assert.Equal(t, secID, item.SectionID)
 
-		// DeleteBySection should still find and delete the item
-		// (proves section lookup table is intact after position-only update).
-		err = st.WorkspaceSectionItems().DeleteBySection(ctx, secID)
-		require.NoError(t, err)
-
-		_, err = st.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{
-			UserID: userid.MustNew(user.ID), WorkspaceID: wsID,
-		})
-		assert.ErrorIs(t, err, store.ErrNotFound)
 	})
 
 	t.Run("refuses a new placement whose user does not own the workspace", func(t *testing.T) {
 		st := s.NewStore(t)
 		owner := SeedUser(t, st, "wsi-own-a")
 		other := SeedUser(t, st, "wsi-own-b")
-		ownerSection := seedSection(t, st, owner.ID, "A's", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM)
+		ownerSection := seedSection(t, st, owner.ID, "A's", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
 		wsID := SeedWorkspace(t, st, owner.ID, "A's WS")
 
 		err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
@@ -431,7 +392,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		st := s.NewStore(t)
 		owner := SeedUser(t, st, "wsi-rewrite-a")
 		other := SeedUser(t, st, "wsi-rewrite-b")
-		ownerSection := seedSection(t, st, owner.ID, "A's", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM)
+		ownerSection := seedSection(t, st, owner.ID, "A's", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
 		wsID := SeedWorkspace(t, st, owner.ID, "A's WS")
 		require.NoError(t, st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID: userid.MustNew(owner.ID), WorkspaceID: wsID, SectionID: ownerSection, Position: "old",
@@ -454,7 +415,7 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		st := s.NewStore(t)
 		owner := SeedUser(t, st, "wsi-foreign-sec-a")
 		other := SeedUser(t, st, "wsi-foreign-sec-b")
-		otherSection := seedSection(t, st, other.ID, "B's", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM)
+		otherSection := seedSection(t, st, other.ID, "B's", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
 		wsID := SeedWorkspace(t, st, owner.ID, "A's WS")
 
 		err := st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
@@ -462,16 +423,16 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		})
 		require.Error(t, err, "a workspace must not be placed in another user's section")
 
-		has, err := st.WorkspaceSectionItems().HasItemsBySection(ctx, otherSection)
+		items, err := st.WorkspaceSectionItems().ListByUser(ctx, userid.MustNew(owner.ID))
 		require.NoError(t, err)
-		assert.False(t, has)
+		assert.Empty(t, items)
 	})
 
 	t.Run("a workspace has one placement", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsi-one-placement")
-		first := seedSection(t, st, user.ID, "First", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM)
-		second := seedSection(t, st, user.ID, "Second", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM)
+		first := seedSection(t, st, user.ID, "First", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
+		second := seedSection(t, st, user.ID, "Archived", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED)
 		wsID := SeedWorkspace(t, st, user.ID, "WS")
 
 		for _, sectionID := range []string{first, second} {
@@ -484,52 +445,6 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, items, 1)
 		assert.Equal(t, second, items[0].SectionID)
-		hasFirst, err := st.WorkspaceSectionItems().HasItemsBySection(ctx, first)
-		require.NoError(t, err)
-		assert.False(t, hasFirst)
-	})
-
-	t.Run("HasItemsBySection ignores a soft-deleted workspace", func(t *testing.T) {
-		st := s.NewStore(t)
-		user := SeedUser(t, st, "wsi-has-deleted")
-		secID := seedSection(t, st, user.ID, "Section", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM)
-		wsID := SeedWorkspace(t, st, user.ID, "Gone")
-		require.NoError(t, st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
-			UserID: userid.MustNew(user.ID), WorkspaceID: wsID, SectionID: secID, Position: "a0",
-		}))
-		has, err := st.WorkspaceSectionItems().HasItemsBySection(ctx, secID)
-		require.NoError(t, err)
-		require.True(t, has, "precondition: a live workspace's item counts")
-
-		require.NoError(t, st.Workspaces().SoftDeleteAllByUser(ctx, userid.MustNew(user.ID)))
-
-		has, err = st.WorkspaceSectionItems().HasItemsBySection(ctx, secID)
-		require.NoError(t, err)
-		assert.False(t, has)
-	})
-
-	t.Run("deleting a section cascades its placements away", func(t *testing.T) {
-		st := s.NewStore(t)
-		user := SeedUser(t, st, "wsi-section-cascade")
-		secID := seedSection(t, st, user.ID, "Doomed", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM)
-		wsID := SeedWorkspace(t, st, user.ID, "Gone")
-		require.NoError(t, st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
-			UserID: userid.MustNew(user.ID), WorkspaceID: wsID, SectionID: secID, Position: "a0",
-		}))
-		// A soft-deleted workspace keeps its placement, which no reader sees;
-		// the section delete must still remove it rather than fail on it.
-		require.NoError(t, st.Workspaces().SoftDeleteAllByUser(ctx, userid.MustNew(user.ID)))
-
-		rows, err := st.WorkspaceSections().Delete(ctx, store.DeleteWorkspaceSectionParams{
-			ID: secID, UserID: userid.MustNew(user.ID),
-		})
-		require.NoError(t, err)
-		require.Equal(t, int64(1), rows)
-
-		_, err = st.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{
-			UserID: userid.MustNew(user.ID), WorkspaceID: wsID,
-		})
-		assert.ErrorIs(t, err, store.ErrNotFound)
 	})
 
 	t.Run("is in archived section not found", func(t *testing.T) {

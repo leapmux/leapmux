@@ -1239,7 +1239,7 @@ function responseItems(step: MockModelStep, responseID: string): Record<string, 
         { type: 'summary_text', text: step.reasoning },
       ],
       content: [
-        { type: 'reasoning_text', text: step.reasoning },
+        { type: 'reasoning_text', text: step.fullReasoning ?? step.reasoning },
       ],
       encrypted_content: null,
     })

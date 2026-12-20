@@ -7,27 +7,27 @@ export const diffStats = style({
   marginTop: '1px',
   color: 'var(--muted-foreground)',
   marginLeft: 'var(--space-1)',
-  paddingRight: 'var(--space-1)',
+  fontVariantNumeric: 'tabular-nums',
   flexShrink: 0,
   whiteSpace: 'nowrap',
 })
 
 export const diffStatsAdded = style({
-  color: 'var(--success)',
+  color: 'var(--success-text)',
   selectors: {
     [`:is(${node}, ${flatListItem}) &`]: { color: 'var(--sidebar-added)' },
   },
 })
 
 export const diffStatsDeleted = style({
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
   selectors: {
     [`:is(${node}, ${flatListItem}) &`]: { color: 'var(--sidebar-deleted)' },
   },
 })
 
 export const diffStatsUntracked = style({
-  color: 'var(--warning)',
+  color: 'var(--warning-text)',
   selectors: {
     [`:is(${node}, ${flatListItem}) &`]: { color: 'var(--sidebar-untracked)' },
   },

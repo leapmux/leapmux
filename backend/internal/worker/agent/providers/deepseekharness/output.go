@@ -631,7 +631,7 @@ func (a *Agent) finishPendingTools(stream *sessionStream, completion agent.Messa
 	return nil
 }
 
-// Only model text can be previewed. Tool arguments contribute to the counter alone.
+// Model text and tool arguments contribute only to the counter until the native block arrives.
 func (a *Agent) handleAssistantStream(stream *sessionStream, raw []byte) error {
 	var frame struct {
 		Type      string `json:"type"`
@@ -653,16 +653,7 @@ func (a *Agent) handleAssistantStream(stream *sessionStream, raw []byte) error {
 		text = frame.Chunk.Arguments
 	}
 	if text != "" {
-		update := agent.ModelTextProgress(frame.AttemptID, text)
-		if frame.Chunk.Text != "" {
-			switch frame.Chunk.Type {
-			case "text-delta":
-				update.PreviewKind = agent.AssembledMessageKindText
-			case "reasoning-delta":
-				update.PreviewKind = agent.AssembledMessageKindReasoning
-			}
-		}
-		a.streamSink(stream).ReportProgress(update)
+		a.streamSink(stream).ReportProgress(agent.ModelTextProgress(frame.AttemptID, text))
 	}
 	return nil
 }

@@ -512,7 +512,7 @@ export function DropdownMenuCheckableItem(props: DropdownMenuCheckableItemProps)
           </ClippedText>
         </Show>
         <Show when={props.tag}>
-          {tag => <span class={menuStyles.itemTag}>{tag()}</span>}
+          {tag => <span class="badge compact" data-variant="secondary">{tag()}</span>}
         </Show>
         <Show when={showRightCluster()}>
           <span class={menuStyles.itemRight}>

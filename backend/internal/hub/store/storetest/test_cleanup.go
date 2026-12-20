@@ -443,7 +443,7 @@ func (s *Suite) testCleanup(t *testing.T) {
 		secID := id.Generate()
 		require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
 			ID: secID, UserID: userid.MustNew(user.ID), Name: "Sec",
-			Position: "a0", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+			Position: "a0", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 			Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT,
 		}))
 		require.NoError(t, st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
@@ -512,7 +512,7 @@ func (s *Suite) testCleanup(t *testing.T) {
 		secID := id.Generate()
 		require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
 			ID: secID, UserID: userid.MustNew(user.ID), Name: "UserSec",
-			Position: "a0", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+			Position: "a0", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 			Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT,
 		}))
 		prov := SeedOAuthProvider(t, st, "cleanup-user-cascade-prov")

@@ -2,9 +2,7 @@ import { claudeTest } from '../claude-fixtures'
 import { exerciseTokenProgress } from '../helpers/generationProgress'
 
 /**
- * Claude's live counter is the thinking-token estimate of its `system`/`thinking_tokens` frames.
- * Claude Code 2.1.289 derives those frames from thinking deltas only, so a text-only answer carries no counter.
- * The scripted answer therefore thinks first. The two stream gates hold inside the thinking block.
+ * Hold twice inside the thinking block. The counter must advance while the thought stays hidden.
  */
 const THINKING = 'NATIVEPROGRESSTHINKING weighs the scripted answer. '.repeat(6)
 

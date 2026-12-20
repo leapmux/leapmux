@@ -12,7 +12,7 @@ import (
 
 func TestResolveSection_QualifiersAndPrefixes(t *testing.T) {
 	sections := []*leapmuxv1.Section{
-		{Id: "sec-alpha-1111", Name: "Client Work"},
+		{Id: "sec-alpha-1111", Name: "Background tasks"},
 		{Id: "sec-alpha-2222", Name: "In progress"},
 		{Id: "sec-beta-3333", Name: "Duplicate"},
 		{Id: "sec-gamma-4444", Name: "duplicate"},
@@ -50,13 +50,13 @@ func TestResolveSection_QualifiersAndPrefixes(t *testing.T) {
 		require.Error(t, err)
 		assert.Equal(t, cli.CodeNotFound, cli.FromError(err).Code)
 
-		_, err = resolveSection(sections, "id:Client Work")
+		_, err = resolveSection(sections, "id:Background tasks")
 		require.Error(t, err)
 		assert.Equal(t, cli.CodeNotFound, cli.FromError(err).Code)
 	})
 
 	t.Run("trims spaces after name: and title: qualifiers", func(t *testing.T) {
-		sec, err := resolveSection(sections, "name:  client work ")
+		sec, err := resolveSection(sections, "name:  background tasks ")
 		require.NoError(t, err)
 		assert.Equal(t, "sec-alpha-1111", sec.GetId())
 
@@ -80,7 +80,7 @@ func TestResolveSection_QualifiersAndPrefixes(t *testing.T) {
 		assert.Equal(t, cli.CodeAmbiguousTarget, e.Code)
 		assert.Len(t, e.Candidates, 2)
 
-		sec, err = resolveSection(sections, "client work")
+		sec, err = resolveSection(sections, "background tasks")
 		require.NoError(t, err)
 		assert.Equal(t, "sec-alpha-1111", sec.GetId())
 

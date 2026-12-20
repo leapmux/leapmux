@@ -396,6 +396,7 @@ test('sends an Agent launch by keyboard and retries its lost Worker reply inside
       const sheet = owner.getByRole('dialog', { name: 'Switch tab' })
       const pending = sheet.getByRole('region', { name: 'Pending launches' })
       await expect(pending).toBeVisible()
+      await expect(pending.getByRole('heading').locator('.badge[data-variant="secondary"]')).toHaveText('1')
       await expect(pending).toContainText(workspaceTitle)
       const retry = pending.getByRole('button', { name: 'Retry same launch' })
       const insets = {

@@ -119,12 +119,6 @@ function wireGenerationProgress(info: Record<string, unknown> | undefined): Live
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision <= 0)
     return null
   const progress: LiveGenerationProgress = { revision }
-  const answer = info?.[SESSION_INFO_KEY.LiveAnswer]
-  const reasoning = info?.[SESSION_INFO_KEY.LiveReasoning]
-  if (typeof answer === 'string' && answer)
-    progress.liveAnswer = answer
-  if (typeof reasoning === 'string' && reasoning)
-    progress.liveReasoning = reasoning
   const thinkingTokens = info?.[SESSION_INFO_KEY.ThinkingTokens]
   if (typeof thinkingTokens === 'number' && thinkingTokens > 0)
     progress.thinkingTokens = thinkingTokens

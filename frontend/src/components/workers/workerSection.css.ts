@@ -29,18 +29,6 @@ export const chevronSpacer = style({
   width: iconSize.sm,
 })
 
-export const sshBadge = style({
-  flexShrink: 0,
-  padding: '0 var(--space-1)',
-  borderRadius: 'var(--radius-small)',
-  backgroundColor: 'var(--muted)',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-medium)',
-  letterSpacing: '0.02em',
-  lineHeight: '1.4',
-})
-
 export const sshSubtitle = style({
   display: 'flex',
   alignItems: 'center',

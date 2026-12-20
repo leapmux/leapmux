@@ -187,14 +187,14 @@ func seedPrefixedWorkspace(t *testing.T, st store.Store, wsID, ownerID, title st
 	}))
 }
 
-func seedPrefixedSection(t *testing.T, st store.Store, secID, userID, name, pos string) {
+func seedPrefixedSection(t *testing.T, st store.Store, secID, userID, name, pos string, kind leapmuxv1.SectionType) {
 	t.Helper()
 	require.NoError(t, st.WorkspaceSections().Create(context.Background(), store.CreateWorkspaceSectionParams{
 		ID:          secID,
 		UserID:      userid.MustNew(userID),
 		Name:        name,
 		Position:    pos,
-		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+		SectionType: kind,
 		Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
 	}))
 }
@@ -1287,12 +1287,12 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		secLower := makePrefixedID(t, "pfxa", "1")
 		secNeighbor := makePrefixedID(t, "pfxB", "1")
 
-		seedPrefixedSection(t, st, sec3, alice.ID, "Sec 3", "a3")
-		seedPrefixedSection(t, st, sec1, alice.ID, "Sec 1", "a1")
-		seedPrefixedSection(t, st, sec2, alice.ID, "Sec 2", "a2")
-		seedPrefixedSection(t, st, secBob, bob.ID, "Sec Bob", "a1")
-		seedPrefixedSection(t, st, secLower, alice.ID, "Sec Lower", "a4")
-		seedPrefixedSection(t, st, secNeighbor, alice.ID, "Sec B", "a5")
+		seedPrefixedSection(t, st, sec3, alice.ID, "Sec 3", "a3", leapmuxv1.SectionType_SECTION_TYPE_FILES)
+		seedPrefixedSection(t, st, sec1, alice.ID, "Sec 1", "a1", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
+		seedPrefixedSection(t, st, sec2, alice.ID, "Sec 2", "a2", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED)
+		seedPrefixedSection(t, st, secBob, bob.ID, "Sec Bob", "a1", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
+		seedPrefixedSection(t, st, secLower, alice.ID, "Sec Lower", "a4", leapmuxv1.SectionType_SECTION_TYPE_WORKERS)
+		seedPrefixedSection(t, st, secNeighbor, alice.ID, "Sec B", "a5", leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS)
 
 		exact, err := st.WorkspaceSections().ListByIDPrefix(ctx, aliceUID, sec2)
 		require.NoError(t, err)
@@ -1405,7 +1405,7 @@ func (s *Suite) testIDPrefix(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, secsZero)
 
-		seedPrefixedSection(t, st, makePrefixedID(t, "edgA", "s1"), alice.ID, "Edge Sec", "a1")
+		seedPrefixedSection(t, st, makePrefixedID(t, "edgA", "s1"), alice.ID, "Edge Sec", "a1", leapmuxv1.SectionType_SECTION_TYPE_FILES)
 		allSecs, err := st.WorkspaceSections().ListByIDPrefix(ctx, aliceUID, "")
 		require.NoError(t, err)
 		assert.NotEmpty(t, allSecs)

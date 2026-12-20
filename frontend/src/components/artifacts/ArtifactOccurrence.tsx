@@ -14,7 +14,6 @@ import {
   artifactOccurrenceFooter,
   artifactOccurrenceFrame,
   artifactOccurrenceLabel,
-  artifactVersionBadge,
 } from './artifacts.css'
 import { parseDelimitedTable } from './parseDelimitedTable'
 
@@ -242,7 +241,7 @@ export function ArtifactOccurrence(props: {
       <span class={artifactHeaderDivider} aria-hidden="true" />
       <Show when={ordinal()}>
         {value => (
-          <span class={artifactVersionBadge}>
+          <span class="badge compact" data-variant="secondary">
             v
             {value().toString()}
           </span>
@@ -282,7 +281,7 @@ export function ArtifactOccurrence(props: {
             <div class={artifactOccurrenceBar} aria-hidden={props.measure ? 'true' : undefined}>
               <Show when={ordinal()}>
                 {value => (
-                  <span class={artifactVersionBadge}>
+                  <span class="badge compact" data-variant="secondary">
                     v
                     {value().toString()}
                   </span>
@@ -297,7 +296,7 @@ export function ArtifactOccurrence(props: {
               <span>{label()}</span>
               <Show when={ordinal()}>
                 {value => (
-                  <span class={artifactVersionBadge}>
+                  <span class="badge compact" data-variant="secondary">
                     v
                     {value().toString()}
                   </span>

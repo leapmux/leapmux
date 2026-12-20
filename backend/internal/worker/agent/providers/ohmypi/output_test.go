@@ -801,7 +801,7 @@ func TestMessageUpdateReportsProgressOnTheConversationSinkUnderTheSegmentScope(t
 	childSink := &agenttest.Sink{}
 	child := newConversation(agent.NewProviderServices(childSink), "")
 	r.agent.handleMessageUpdate(child, []byte(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":2,"delta":"Partial conversation text"}}`))
-	assert.Equal(t, []agent.ProgressUpdate{agent.VisibleModelProgress("omp:content:2", "Partial conversation text", agent.AssembledMessageKindText)}, childSink.ProgressUpdates())
+	assert.Equal(t, []agent.ProgressUpdate{agent.ModelTextProgress("omp:content:2", "Partial conversation text")}, childSink.ProgressUpdates())
 	assert.Empty(t, r.sink.ProgressUpdates())
 	r.agent.flushGeneration(child, agent.MessageCompletionInterrupted)
 	require.Len(t, childSink.Messages(), 1)

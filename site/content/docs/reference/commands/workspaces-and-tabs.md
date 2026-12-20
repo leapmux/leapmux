@@ -131,7 +131,7 @@ _Common: `<workspace>` (see [common arguments and flags](#common-arguments-and-f
 
 ```sh
 leapmux workspace unarchive 9f3kQ2aB
-leapmux workspace unarchive 9f3kQ2aB --section "Client Work"
+leapmux workspace unarchive 9f3kQ2aB --section "Workspaces"
 ```
 
 ### `leapmux workspace move`
@@ -155,7 +155,7 @@ leapmux workspace move <workspace> [flags]
 _Common: `<workspace>` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
-leapmux workspace move 9f3kQ2aB --section "Client Work" --last
+leapmux workspace move 9f3kQ2aB --section "Workspaces" --last
 leapmux workspace move 9f3kQ2aB --first
 ```
 
@@ -240,7 +240,7 @@ printf '%s\n' '{"tabs":[{"type":"agent","provider":"claude","working_dir":"/src/
 
 ## `leapmux section`
 
-List, create, rename, move, and delete sidebar sections.
+List and move built-in sidebar sections.
 
 ### `leapmux section list`
 
@@ -255,39 +255,6 @@ leapmux section list [flags]
 ```sh
 leapmux section list
 leapmux section list --json
-```
-
-### `leapmux section create`
-
-Create a custom workspace section.
-
-_Mutates state._
-
-```text
-leapmux section create <name> [flags]
-```
-
-| Flag | Description |
-|---|---|
-| `--sidebar string` | sidebar to place the section in (one of: left, right; default: left) |
-
-```sh
-leapmux section create "Client Work"
-leapmux section create "Monitoring" --sidebar right
-```
-
-### `leapmux section rename`
-
-Rename a custom section.
-
-_Mutates state._
-
-```text
-leapmux section rename <section> <name> [flags]
-```
-
-```sh
-leapmux section rename "Client Work" "Active Clients"
 ```
 
 ### `leapmux section move`
@@ -309,22 +276,8 @@ leapmux section move <section> [flags]
 | `--after string` | put the section after this section (id, prefix, or name) |
 
 ```sh
-leapmux section move "Client Work" --first
-leapmux section move "Client Work" --sidebar right --last
-```
-
-### `leapmux section delete`
-
-Delete a custom section (moves its workspaces to Workspaces).
-
-_Aliases: `rm` · Mutates state._
-
-```text
-leapmux section delete <section> [flags]
-```
-
-```sh
-leapmux section delete "Client Work"
+leapmux section move "Workspaces" --first
+leapmux section move "Workspaces" --sidebar right --last
 ```
 
 ## `leapmux tab`

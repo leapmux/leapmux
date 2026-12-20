@@ -2873,10 +2873,7 @@ func TestHandleCodexOutput_InterruptedReasoningPrefersLateSummary(t *testing.T) 
 	agent.threadID = "main-thread"
 	handleCodexOutput(agent, providerkit.ParseLine([]byte(`{"method":"item/reasoning/textDelta","params":{"threadId":"main-thread","itemId":"reason-1","delta":"raw detail"}}`)))
 	handleCodexOutput(agent, providerkit.ParseLine([]byte(`{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"main-thread","itemId":"reason-1","summaryIndex":0,"delta":"summary"}}`)))
-	updates := sink.ProgressUpdates()
-	require.NotEmpty(t, updates)
-	assert.Equal(t, "summary", updates[len(updates)-1].Text)
-	assert.Equal(t, agentapi.AssembledMessageKindReasoning, updates[len(updates)-1].PreviewKind)
+	assert.Len(t, sink.ProgressUpdates(), 1, "the summary does not report the same reasoning twice")
 	assert.Equal(t, int64(2), sink.LastThinkingTokens(), "the summary must not count the same reasoning twice")
 	handleCodexOutput(agent, providerkit.ParseLine([]byte(`{"method":"turn/completed","params":{"threadId":"main-thread","turn":{"id":"turn-1","status":"interrupted","items":[]}}}`)))
 
@@ -4375,7 +4372,7 @@ func TestCodexTimedBlockWithoutUsageKeepsOnlyValidReset(t *testing.T) {
 	}
 }
 
-func TestCodexPendingChildPreviewAppearsOnce(t *testing.T) {
+func TestCodexPendingChildProgressCountsEachFragmentOnce(t *testing.T) {
 	t.Parallel()
 	sink := &agenttest.Sink{}
 	a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
@@ -4384,11 +4381,11 @@ func TestCodexPendingChildPreviewAppearsOnce(t *testing.T) {
 	route, ok := a.lookupCodexChildRoute("child-thread")
 	require.True(t, ok)
 	a.bufferCodexModelText("msg", "child-thread", "", "files", agentapi.AssembledMessageKindText, providerkit.JoinVerbatim, true)
-	var text string
+	var characters int64
 	for _, update := range sink.Child(route.agentID).ProgressUpdates() {
-		if update.PreviewKind == agentapi.AssembledMessageKindText {
-			text += update.Text
+		if update.Operation == agentapi.ProgressModelText {
+			characters += update.Value
 		}
 	}
-	assert.Equal(t, "Reading files", text)
+	assert.Equal(t, int64(len("Reading files")), characters)
 }

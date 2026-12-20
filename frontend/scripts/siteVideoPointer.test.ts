@@ -1,5 +1,68 @@
-import { describe, expect, it } from 'vitest'
-import { samplePointerFrames } from './siteVideoPointer'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { samplePointerFrames, writePointerOverlay } from './siteVideoPointer'
+
+type RenderArgs = ConstructorParameters<typeof import('@resvg/resvg-js').Resvg>
+const renders = vi.hoisted(() => [] as RenderArgs[])
+
+vi.mock(import('@resvg/resvg-js'), async (importOriginal) => {
+  const original = await importOriginal()
+  return {
+    ...original,
+    Resvg: class extends original.Resvg {
+      constructor(...args: RenderArgs) {
+        super(...args)
+        renders.push(args)
+      }
+    },
+  }
+})
+
+describe('writePointerOverlay', () => {
+  it('renders the same cursor and ripple pixels without scanning system fonts', async () => {
+    const root = resolve(import.meta.dirname, '../../.tmp')
+    mkdirSync(root, { recursive: true })
+    const dir = mkdtempSync(join(root, 'pointer-'))
+    const { Resvg } = await vi.importActual<typeof import('@resvg/resvg-js')>('@resvg/resvg-js')
+    try {
+      const frames = samplePointerFrames([
+        {
+          kind: 'move',
+          x: 15,
+          y: 30,
+          tMs: 0,
+          glide: 0,
+        },
+        {
+          kind: 'click',
+          x: 18,
+          y: 30,
+          tMs: 100,
+          glide: 0,
+        },
+        {
+          kind: 'wheel',
+          x: 18,
+          y: 31,
+          tMs: 200,
+          glide: 0,
+        },
+      ], 300, 10)
+      const overlay = writePointerOverlay(dir, frames, 2)
+      expect(renders).toHaveLength(3)
+      for (const [index, [svg, options]] of renders.entries()) {
+        expect(options?.font?.loadSystemFonts).toBe(false)
+        const path = overlay.sequencePath.replace('%06d', String(index).padStart(6, '0'))
+        expect(readFileSync(path).equals(new Resvg(svg).render().asPng())).toBe(true)
+      }
+    }
+    finally {
+      renders.length = 0
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('samplePointerFrames', () => {
   it('eases the cursor on every output frame even when input events are sparse', () => {

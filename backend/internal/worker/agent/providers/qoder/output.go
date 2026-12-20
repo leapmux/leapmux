@@ -162,7 +162,7 @@ func (a *Agent) handleRootStreamEvent(raw []byte) {
 	a.mu.Unlock()
 	if text != "" {
 		a.notificationState("").retry.Resolve(a.sink)
-		a.sink.ReportProgress(qoderPreview(kind, event.Index, text))
+		a.sink.ReportProgress(agent.ModelTextProgress(qoderProgressScope(kind, event.Index), text))
 	}
 }
 

@@ -13,7 +13,7 @@ import (
 )
 
 func newSectionCommand() *cobra.Command {
-	return cli.Group("section", "List, create, rename, move, and delete sidebar sections",
+	return cli.Group("section", "List and move built-in sidebar sections",
 		cli.NewLeaf(cli.Leaf{
 			Use:     "list",
 			Aliases: []string{"ls"},
@@ -25,37 +25,13 @@ func newSectionCommand() *cobra.Command {
 			Run: runSectionList,
 		}),
 		cli.NewLeaf(cli.Leaf{
-			Use:     "create <name>",
-			Short:   "Create a custom workspace section",
-			Mutates: true,
-			Examples: []cli.Example{
-				{Command: `leapmux section create "Client Work"`},
-				{Command: `leapmux section create "Monitoring" --sidebar right`},
-			},
-			Flags: func(fs *pflag.FlagSet) {
-				fs.String("sidebar", "left", "sidebar to place the section in")
-				cli.SetEnum(fs, "sidebar", "left", "right")
-			},
-			Run: runSectionCreate,
-		}),
-		cli.NewLeaf(cli.Leaf{
-			Use:     "rename <section> <name>",
-			Short:   "Rename a custom section",
-			Mutates: true,
-			Examples: []cli.Example{
-				{Command: `leapmux section rename "Client Work" "Active Clients"`},
-			},
-			Complete: completeSections,
-			Run:      runSectionRename,
-		}),
-		cli.NewLeaf(cli.Leaf{
 			Use:     "move <section>",
 			Aliases: []string{"mv"},
 			Short:   "Move a section to another sidebar or reorder it",
 			Mutates: true,
 			Examples: []cli.Example{
-				{Command: `leapmux section move "Client Work" --first`},
-				{Command: `leapmux section move "Client Work" --sidebar right --last`},
+				{Command: `leapmux section move "Workspaces" --first`},
+				{Command: `leapmux section move "Workspaces" --sidebar right --last`},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("sidebar", "", "destination sidebar (default: keep current sidebar)")
@@ -71,18 +47,6 @@ func newSectionCommand() *cobra.Command {
 			},
 			Complete: completeSections,
 			Run:      runSectionMove,
-		}),
-		cli.NewLeaf(cli.Leaf{
-			Use:         "delete <section>",
-			Aliases:     []string{"rm"},
-			Short:       "Delete a custom section (moves its workspaces to Workspaces)",
-			Mutates:     true,
-			Destructive: true,
-			Examples: []cli.Example{
-				{Command: `leapmux section delete "Client Work"`},
-			},
-			Complete: completeSections,
-			Run:      runSectionDelete,
 		}),
 	)
 }
@@ -208,89 +172,11 @@ func ambiguousSectionsError(q string, matches []*leapmuxv1.Section) error {
 }
 
 func (s *session) listSections() (*leapmuxv1.ListSectionsResponse, error) {
-	return s.listSectionsWithPrefix("")
-}
-
-func (s *session) listSectionsWithPrefix(idPrefix string) (*leapmuxv1.ListSectionsResponse, error) {
 	var resp leapmuxv1.ListSectionsResponse
-	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.SectionServiceListSectionsProcedure, &leapmuxv1.ListSectionsRequest{
-		IdPrefix: idPrefix,
-	}, &resp); err != nil {
+	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.SectionServiceListSectionsProcedure, &leapmuxv1.ListSectionsRequest{}, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
-}
-
-// resolveSectionFromHub resolves raw against the Hub using a server-side
-// id_prefix query for "id:" selectors and bare ID-prefix candidates, falling
-// back to a full ListSections call only when name matching is needed.
-func (s *session) resolveSectionFromHub(raw string) (*leapmuxv1.ListSectionsResponse, *leapmuxv1.Section, error) {
-	q := strings.TrimSpace(raw)
-	if q == "" {
-		return nil, nil, cli.Usagef("section target is empty")
-	}
-	if rest, ok := strings.CutPrefix(q, "id:"); ok {
-		want := strings.TrimSpace(rest)
-		if want == "" {
-			return nil, nil, cli.Usagef(`"id:" needs a section id after the colon`)
-		}
-		list, err := s.listSectionsWithPrefix(want)
-		if err != nil {
-			return nil, nil, err
-		}
-		match, ambiguous, ok := lookupByIDPrefixMin(list.GetSections(), want, resolve.MinPrefixLength, (*leapmuxv1.Section).GetId)
-		if ok {
-			return list, match, nil
-		}
-		if len(ambiguous) > 1 {
-			return nil, nil, ambiguousSectionsError(want, ambiguous)
-		}
-		return nil, nil, cli.Newf(cli.CodeNotFound, "no section with id %q", want).
-			WithHint(`list sections with "leapmux section list"`)
-	}
-	if rest, ok := strings.CutPrefix(q, "name:"); ok {
-		want := strings.TrimSpace(rest)
-		if want == "" {
-			return nil, nil, cli.Usagef(`"name:" needs a section name after the colon`)
-		}
-		list, err := s.listSections()
-		if err != nil {
-			return nil, nil, err
-		}
-		sec, err := matchSectionByName(list.GetSections(), want)
-		return list, sec, err
-	}
-	if rest, ok := strings.CutPrefix(q, "title:"); ok {
-		want := strings.TrimSpace(rest)
-		if want == "" {
-			return nil, nil, cli.Usagef(`"title:" needs a section name after the colon`)
-		}
-		list, err := s.listSections()
-		if err != nil {
-			return nil, nil, err
-		}
-		sec, err := matchSectionByName(list.GetSections(), want)
-		return list, sec, err
-	}
-	if len(q) >= resolve.MinPrefixLength && resolve.IsBareIDPrefixCandidate(q) {
-		list, err := s.listSectionsWithPrefix(q)
-		if err != nil {
-			return nil, nil, err
-		}
-		match, ambiguous, ok := lookupByIDPrefixMin(list.GetSections(), q, resolve.MinPrefixLength, (*leapmuxv1.Section).GetId)
-		if ok {
-			return list, match, nil
-		}
-		if len(ambiguous) > 1 {
-			return nil, nil, ambiguousSectionsError(q, ambiguous)
-		}
-	}
-	list, err := s.listSections()
-	if err != nil {
-		return nil, nil, err
-	}
-	sec, err := resolveSection(list.GetSections(), q)
-	return list, sec, err
 }
 
 func runSectionList(inv *cli.Invocation) (any, error) {
@@ -303,64 +189,12 @@ func runSectionList(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	counts := map[string]int{}
-	for _, item := range resp.GetItems() {
-		counts[item.GetSectionId()]++
-	}
+	counts := indexSections(resp).workspaceCounts
 	rows := make([]sectionRow, 0, len(resp.GetSections()))
 	for _, sec := range resp.GetSections() {
 		rows = append(rows, sectionRowOf(sec, counts[sec.GetId()]))
 	}
 	return sectionListResult{Sections: rows}, nil
-}
-
-func runSectionCreate(inv *cli.Invocation) (any, error) {
-	name := strings.TrimSpace(inv.Arg("name"))
-	if name == "" {
-		return nil, cli.Usagef("section name is empty")
-	}
-	sidebar, err := parseSidebarFlag(stringFlag(inv, "sidebar"))
-	if err != nil {
-		return nil, err
-	}
-	s, err := openSession(inv)
-	if err != nil {
-		return nil, err
-	}
-	defer s.Close()
-	var resp leapmuxv1.CreateSectionResponse
-	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.SectionServiceCreateSectionProcedure, &leapmuxv1.CreateSectionRequest{
-		Name:    name,
-		Sidebar: sidebar,
-	}, &resp); err != nil {
-		return nil, err
-	}
-	return sectionRowOf(resp.GetSection(), 0), nil
-}
-
-func sectionWorkspaceCount(items []*leapmuxv1.SectionItem, sectionID string) int {
-	n := 0
-	for _, item := range items {
-		if item.GetSectionId() == sectionID {
-			n++
-		}
-	}
-	return n
-}
-
-// openSectionSession opens a CLI session and resolves the target section using
-// server-side id_prefix queries when possible. It closes the session on error.
-func openSectionSession(inv *cli.Invocation) (*session, *leapmuxv1.ListSectionsResponse, *leapmuxv1.Section, error) {
-	s, err := openSession(inv)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	list, sec, err := s.resolveSectionFromHub(inv.Arg("section"))
-	if err != nil {
-		s.Close()
-		return nil, nil, nil, err
-	}
-	return s, list, sec, nil
 }
 
 // openFullSectionSession opens a CLI session, loads every sidebar section (for
@@ -383,47 +217,6 @@ func openFullSectionSession(inv *cli.Invocation) (*session, *leapmuxv1.ListSecti
 		return nil, nil, nil, err
 	}
 	return s, list, sec, nil
-}
-
-func runSectionRename(inv *cli.Invocation) (any, error) {
-	name := strings.TrimSpace(inv.Arg("name"))
-	if name == "" {
-		return nil, cli.Usagef("section name is empty")
-	}
-	s, list, sec, err := openSectionSession(inv)
-	if err != nil {
-		return nil, err
-	}
-	defer s.Close()
-	var resp leapmuxv1.RenameSectionResponse
-	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.SectionServiceRenameSectionProcedure, &leapmuxv1.RenameSectionRequest{
-		SectionId: sec.GetId(),
-		Name:      name,
-	}, &resp); err != nil {
-		return nil, err
-	}
-	row := sectionRowOf(sec, sectionWorkspaceCount(list.GetItems(), sec.GetId()))
-	row.Name = name
-	return row, nil
-}
-
-func runSectionDelete(inv *cli.Invocation) (any, error) {
-	s, _, sec, err := openSectionSession(inv)
-	if err != nil {
-		return nil, err
-	}
-	defer s.Close()
-	var resp leapmuxv1.DeleteSectionResponse
-	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.SectionServiceDeleteSectionProcedure, &leapmuxv1.DeleteSectionRequest{
-		SectionId: sec.GetId(),
-	}, &resp); err != nil {
-		return nil, err
-	}
-	return struct {
-		ID      string `json:"id"`
-		Name    string `json:"name,omitempty"`
-		Deleted bool   `json:"deleted"`
-	}{ID: sec.GetId(), Name: sec.GetName(), Deleted: true}, nil
 }
 
 func runSectionMove(inv *cli.Invocation) (any, error) {
@@ -491,7 +284,7 @@ func runSectionMove(inv *cli.Invocation) (any, error) {
 	}, &resp); err != nil {
 		return nil, err
 	}
-	row := sectionRowOf(sec, sectionWorkspaceCount(list.GetItems(), sec.GetId()))
+	row := sectionRowOf(sec, indexSections(list).workspaceCounts[sec.GetId()])
 	row.Sidebar = enumToken(sidebar)
 	row.Position = pos
 	return row, nil

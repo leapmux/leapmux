@@ -362,7 +362,7 @@ export const AppShell: Component = () => {
   // arrive before its tab does; `tabView` joins it in.
   const tabStatuses = createTabStatusStore()
   const tabTunnels = createTabTunnelStore()
-  const tabAttentionAck = createTabAttentionAckStore()
+  const tabAttentionAck = createTabAttentionAckStore({ metadata: tabMetadata })
   onCleanup(auth.onAccountEnd(tabAttentionAck.reset))
   // The workers whose private stream this client lost. `useWorkerPrivateStreams`
   // writes it, and each surface that shows a terminal status reads it.

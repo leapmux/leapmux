@@ -28,7 +28,7 @@ export const DiffStatsBadge: Component<{ stats: DiffStats, class?: string }> = (
   const hasContent = () => hasDiffStats(props.stats)
   return (
     <Show when={hasContent()}>
-      <span class={props.class ?? gsStyles.diffStats} data-testid="git-diff-stats">
+      <span class={`badge compact ${props.class ?? gsStyles.diffStats}`} data-variant="secondary" data-testid="git-diff-stats">
         <Show when={added() > 0}>
           <span class={gsStyles.diffStatsAdded}>
             +

@@ -9,10 +9,20 @@ import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
+import { active } from '~/components/common/IconButton.css'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { buildSectionDef, SECTION_DEFAULT_SIZES } from './buildSectionDef'
+
+const sound = vi.hoisted(() => ({
+  turnEndSound: vi.fn(() => 'ding-dong'),
+  turnEndSoundVolume: vi.fn(() => 100),
+}))
+vi.mock('~/context/PreferencesContext', async importOriginal => ({
+  ...await importOriginal<typeof import('~/context/PreferencesContext')>(),
+  usePreferences: () => sound,
+}))
 
 const captured = vi.hoisted(() => ({
   todosMounts: 0,
@@ -123,7 +133,8 @@ describe('section default sizes', () => {
   // share of what the declared ones leave. A number here would over-subscribe
   // the sidebar the moment a second workspace section appeared.
   it('declares no size for a workspace section', () => {
-    expect(SECTION_DEFAULT_SIZES[SectionType.WORKSPACES_CUSTOM]).toBeUndefined()
+    expect(buildSectionDef(sectionOf(SectionType.WORKSPACES_IN_PROGRESS, 'Workspaces'), context()).defaultSize).toBeUndefined()
+    expect(buildSectionDef(sectionOf(SectionType.WORKSPACES_ARCHIVED, 'Archived'), context()).defaultSize).toBeUndefined()
   })
 
   it('renders no 0/0 rail badge for a goal-only section', () => {
@@ -164,7 +175,13 @@ describe('section default sizes', () => {
     ])
     const section = sectionOf(SectionType.WORKSPACES_IN_PROGRESS, 'Workspaces')
     const locate = vi.fn()
+    const [open, setOpen] = createSignal(true)
+    const [setting, setSetting] = createSignal('ding-dong')
+    const [volume, setVolume] = createSignal(100)
+    sound.turnEndSound.mockImplementation(setting)
+    sound.turnEndSoundVolume.mockImplementation(volume)
     const ctx = context({
+      expandSection: () => setOpen(true),
       sectionStore: {
         state: {
           sections: [section],
@@ -193,7 +210,7 @@ describe('section default sizes', () => {
     })
     const def = buildSectionDef(section, ctx)
     const rail = render(() => def.railBadge?.())
-    const actions = render(() => def.headerActions?.())
+    const actions = render(() => def.headerActions?.({ open }))
     const folded = render(() => def.foldedBadge?.())
     expect(rail.container.querySelector('[data-testid="sidebar-tab-notification"]')).toBeInTheDocument()
     expect(folded.container.querySelector('[data-testid="sidebar-tab-notification"]')).toBeInTheDocument()
@@ -205,7 +222,31 @@ describe('section default sizes', () => {
       makeAttention('a2', true),
     ])
     expect(rail.container.textContent).toBe('2')
-    expect(actions.getByTestId('needs-attention-toggle')).toHaveTextContent('2')
+    const bell = actions.getByTestId('needs-attention-toggle')
+    const checkBell = (expanded: boolean, muted: boolean) => {
+      const action = expanded ? 'Hide updates' : 'Show updates'
+      expect(bell).toHaveAccessibleName(`${action} (2)${muted ? ' · Sound muted' : ''}`)
+      expect(bell).toHaveTextContent('2')
+      expect(bell).toHaveAttribute('aria-expanded', String(expanded))
+      expect(bell.classList.contains(active)).toBe(expanded)
+      expect(bell.querySelector('svg')).toHaveClass(muted ? 'lucide-bell-off' : 'lucide-bell')
+    }
+    checkBell(true, false)
+    await fireEvent.click(bell)
+    checkBell(false, false)
+    setSetting('none')
+    checkBell(false, true)
+    await fireEvent.click(bell)
+    checkBell(true, true)
+    setVolume(0)
+    setSetting('ding-dong')
+    checkBell(true, true)
+    setVolume(1)
+    checkBell(true, false)
+    setOpen(false)
+    checkBell(false, false)
+    await fireEvent.click(bell)
+    checkBell(true, false)
     setItems([])
     expect(rail.container.textContent).toBe('')
     expect(actions.queryByTestId('needs-attention-toggle')).toBeNull()

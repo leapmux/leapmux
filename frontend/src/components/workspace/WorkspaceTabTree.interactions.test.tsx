@@ -2891,6 +2891,39 @@ it('keeps a pinned location actionable without fake children or a drop target', 
   expect(screen.queryByTestId('tab-tree-leaf')).toBeNull()
 })
 
+it('updates the explanation when the same pin fails a different identity check', () => {
+  const [mismatch, setMismatch] = createSignal('The folder is no longer a Git checkout.')
+  const pins = {
+    forWorkspace: () => [
+      {
+        workerId: 'worker',
+        pinId: 'changed',
+        path: '/docs',
+        state: 'replaced',
+        mismatch: mismatch(),
+      },
+    ],
+  } as unknown as CheckoutPinsStore
+  renderTree(() => (
+    <CheckoutPinsContext.Provider value={pins}>
+      <WorkspaceTabTree
+        tabs={[]}
+        workspaceId="ws"
+        activeTabKey={null}
+        onTabClick={vi.fn()}
+        repoGitStore={repoGitStore}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+      />
+    </CheckoutPinsContext.Provider>
+  ))
+  const row = screen.getByTestId('tab-tree-unavailable-pin')
+  expect(row).toHaveAccessibleDescription(/no longer a Git checkout/)
+  setMismatch('Shared Git directory path changed from "old" to "new".')
+  expect(row).toHaveAccessibleDescription(/Shared Git directory path changed from "old" to "new"/)
+  expect(row).not.toHaveAccessibleDescription(/no longer a Git checkout/)
+})
+
 it('opens the unavailable pin menu from the row and restores workspace focus after Unpin', async () => {
   const [retained, setRetained] = createSignal(true)
   const pins = {
@@ -2925,15 +2958,21 @@ it('opens the unavailable pin menu from the row and restores workspace focus aft
     </div>
   ))
   const row = screen.getByTestId('tab-tree-unavailable-pin')
+  expect(row).toHaveAccessibleDescription(/The Worker cannot find the pinned folder/)
+  expect(within(row).getByText('Missing')).toHaveAttribute('data-variant', 'warning')
   expect(row).toHaveAttribute('tabindex', '0')
   row.focus()
   expect(row).toHaveFocus()
-  fireEvent.keyDown(row, { key: 'F10', shiftKey: true })
-  const retry = screen.getByRole('menuitem', { name: 'Retry', hidden: true })
-  fireEvent.keyDown(retry, { key: 'Escape' })
-
   vi.useFakeTimers()
+  const show = vi.spyOn(HTMLElement.prototype, 'showPopover')
   try {
+    fireEvent.keyDown(row, { key: 'F10', shiftKey: true })
+    await vi.advanceTimersByTimeAsync(0)
+    const retry = screen.getByRole('menuitem', { name: 'Retry', hidden: true })
+    expect(show).toHaveBeenCalledTimes(1)
+    expect(show.mock.contexts[0]).toBe(retry.closest('menu'))
+    fireEvent.keyDown(retry, { key: 'Escape' })
+
     fireEvent.pointerDown(row, {
       pointerType: 'touch',
       pointerId: 1,
@@ -2954,6 +2993,7 @@ it('opens the unavailable pin menu from the row and restores workspace focus aft
     await vi.advanceTimersByTimeAsync(1000)
   }
   finally {
+    show.mockRestore()
     vi.useRealTimers()
   }
 

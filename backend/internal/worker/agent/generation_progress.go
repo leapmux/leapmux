@@ -44,13 +44,7 @@ func IsOutputProgress(op ProgressOperation) bool {
 // ProgressUpdate carries one provider observation to the Worker sink.
 type ProgressUpdate struct {
 	Operation ProgressOperation
-	// Only visible model content belongs in a live preview. Tool arguments
-	// and other counter-only observations leave this empty.
-	PreviewKind AssembledMessageKind
-	// PreviewOnly updates the displayed representation without counting
-	// the same generation a second time.
-	PreviewOnly bool
-	ScopeID     string
+	ScopeID   string
 	// PreserveModelScopes applies only to a global model reset. ScopeID takes priority.
 	PreserveModelScopes []string
 	Text                string
@@ -63,14 +57,10 @@ type ProgressUpdate struct {
 	Truncated bool
 }
 
+// Count model characters at the provider boundary. Only running tools
+// send text through the progress publisher.
 func ModelTextProgress(scopeID, text string) ProgressUpdate {
-	return ProgressUpdate{Operation: ProgressModelText, ScopeID: scopeID, Text: text}
-}
-
-func VisibleModelProgress(scopeID, text string, kind AssembledMessageKind) ProgressUpdate {
-	update := ModelTextProgress(scopeID, text)
-	update.PreviewKind = kind
-	return update
+	return ProgressUpdate{Operation: ProgressModelText, ScopeID: scopeID, Value: int64(utf8.RuneCountInString(text))}
 }
 
 func NativeTokenProgress(scopeID string, tokens int64) ProgressUpdate {
@@ -162,9 +152,6 @@ type ProgressCounter struct {
 }
 
 func (c *ProgressCounter) Apply(update ProgressUpdate) (ProgressSnapshot, bool) {
-	if update.PreviewOnly {
-		return c.last, false
-	}
 	if update.Operation == ProgressReset {
 		c.scopes = nil
 		c.outputMinimumScopes = 0
@@ -217,9 +204,9 @@ func (c *ProgressCounter) Apply(update ProgressUpdate) (ProgressSnapshot, bool) 
 	oldMinimum := scope.hasOutputMinimum()
 	switch update.Operation {
 	case ProgressModelText:
-		if update.Text != "" {
+		if update.Value > 0 {
 			scope.modelActive = true
-			scope.modelChars = SaturatingAdd(scope.modelChars, int64(utf8.RuneCountInString(update.Text)))
+			scope.modelChars = SaturatingAdd(scope.modelChars, update.Value)
 		}
 	case ProgressNativeTokens:
 		if update.Value >= 0 {

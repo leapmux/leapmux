@@ -277,33 +277,18 @@ CREATE TABLE workspace_sections (
     name         BLOB NOT NULL,
     position     TEXT NOT NULL,
     -- SectionType and Sidebar ordinals (proto/leapmux/v1/section.proto).
-    -- DEFAULT 1 is SECTION_TYPE_WORKSPACES_CUSTOM and SIDEBAR_LEFT.
     -- TestEnumColumnChecksMatchTheirProtoRanges checks both ranges.
-    section_type INT NOT NULL DEFAULT 1 CHECK (section_type BETWEEN 1 AND 8),
+    section_type INT NOT NULL CHECK (section_type BETWEEN 1 AND 7),
     sidebar      INT NOT NULL DEFAULT 1 CHECK (sidebar BETWEEN 1 AND 2),
     created_at   DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    -- NULL for a custom section, the type itself otherwise. Carries the
-    -- uniqueness below, because MySQL has no partial index: a unique index
-    -- admits any number of NULLs, so the custom rows opt out by being NULL
-    -- while every default type is unique per user. STORED rather than VIRTUAL
-    -- so it can be indexed on every supported engine.
-    default_section_type INT AS (CASE WHEN section_type <> 1 THEN section_type END) STORED,
     -- The parent key of workspace_section_items' composite foreign key.
     UNIQUE KEY uq_workspace_sections_id_user (id, user_id),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) COLLATE=utf8mb4_bin;
 CREATE INDEX idx_workspace_sections_user_id ON workspace_sections(user_id);
--- One default section of each type per user. section_type = 1 is
--- SECTION_TYPE_WORKSPACES_CUSTOM, which a user may hold any number of, so the
--- uniqueness applies to every OTHER type only -- see default_section_type above
--- for how the schema expresses that exemption without a partial index.
---
--- Structural, not procedural: CreateUser writes the defaults in the same
--- transaction as the user row, and ListSections idempotently backfills any
--- missing defaults for older accounts. This unique index keeps concurrent
--- backfill calls from producing duplicate panes of the same built-in type.
+-- Concurrent requests to seed a missing panel must create only one row.
 CREATE UNIQUE INDEX idx_workspace_sections_user_default_type
-    ON workspace_sections(user_id, default_section_type);
+    ON workspace_sections(user_id, section_type);
 
 -- Workspaces (hub-owned registry) -- must come before workspace_section_items
 CREATE TABLE workspaces (
@@ -369,7 +354,7 @@ CREATE INDEX idx_pin_expiry ON checkout_pin_reservations(expires_ms);
 CREATE TABLE workspace_section_items (
     workspace_id VARCHAR(255) NOT NULL PRIMARY KEY,
     user_id      VARCHAR(255) NOT NULL,
-    -- A workspace without a CLI section still has a shared rank.
+    -- A workspace without an explicit section still has a rank.
     section_id   VARCHAR(255),
     position     TEXT NOT NULL,
     -- The placement's user must own both the workspace and the section.

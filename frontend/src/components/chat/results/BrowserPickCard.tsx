@@ -64,11 +64,11 @@ export function BrowserPickCard(props: BrowserPickCardProps): JSX.Element {
   return (
     <div class={styles.pickCard} data-testid="browser-pick-card" data-pick-ref={props.pick.ref}>
       <div class={styles.pickCardHeader}>
-        <span class={styles.pickElementBadge}>
+        <span class={`badge compact ${styles.pickElementBadge}`} data-variant="secondary">
           <Icon icon={Crosshair} size="xs" />
           <span class={styles.pickElementLabel}>{elementLabel()}</span>
         </span>
-        <span class={styles.pickRefChip}>{`@${props.pick.ref}`}</span>
+        <span class={`badge compact ${styles.pickRefChip}`} data-variant="secondary">{`@${props.pick.ref}`}</span>
         <Show when={displayUrl()}>
           {u => (
             <span class={styles.pickUrlPill}>
@@ -142,7 +142,7 @@ export function BrowserPickCard(props: BrowserPickCardProps): JSX.Element {
       </Show>
 
       <Show when={props.pick.errors.length > 0}>
-        <div class={styles.pickErrorBadge} data-testid="browser-pick-error-count">
+        <div class={`badge compact ${styles.pickErrorBadge}`} data-variant="danger" data-testid="browser-pick-error-count">
           <Icon icon={TriangleExclamationPoint} size="xs" />
           <span>{pluralize(props.pick.errors.length, 'recent console error')}</span>
         </div>

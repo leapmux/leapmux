@@ -27,11 +27,10 @@ function workspaceList(ids: string[]) {
     workspaces: ids.map(id => ({ id, title: id })),
   })
 }
-function sectionList(workspaceId?: string, sectionId = 'progress') {
+function sectionList(workspaceId?: string, sectionId = 'target') {
   return create(ListSectionsResponseSchema, {
     sections: [
-      { id: 'progress', sectionType: SectionType.WORKSPACES_IN_PROGRESS, sidebar: Sidebar.LEFT },
-      { id: 'target', sectionType: SectionType.WORKSPACES_CUSTOM, sidebar: Sidebar.LEFT },
+      { id: 'target', sectionType: SectionType.WORKSPACES_IN_PROGRESS, sidebar: Sidebar.LEFT },
     ],
     items: workspaceId
       ? [

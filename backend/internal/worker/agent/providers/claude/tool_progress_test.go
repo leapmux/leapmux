@@ -437,7 +437,7 @@ func TestParseThinkingTokens_SanitizesThroughTheSharedClamp(t *testing.T) {
 }
 
 // An unhandled frame, an incomplete stream event or a delta for another
-// session must never appear in the live preview or the saved transcript.
+// session must never affect the counters or the saved transcript.
 func TestHandleOutput_NoUnhandledTypeReachesTheStreamingText(t *testing.T) {
 	t.Parallel()
 

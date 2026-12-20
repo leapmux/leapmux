@@ -485,10 +485,8 @@ func (a *Agent) handleDelta(raw []byte, state *sessionState) {
 	kind := item.params.Item.Kind
 	output := item.deltas[field]
 	scope := delta.ItemID
-	newPart := false
 	if kind == contracts.MuseItemKindReasoning {
 		if field != item.lastGenerationField || len(item.generationScopes) == 0 {
-			newPart = item.generationPart > 0
 			item.generationPart++
 			scope = delta.ItemID + ":summary:" + strconv.FormatUint(item.generationPart, 10)
 			item.generationScopes = append(item.generationScopes, scope)
@@ -510,11 +508,7 @@ func (a *Agent) handleDelta(raw []byte, state *sessionState) {
 		}
 		state.generation.Append(scope, assembled, delta.Delta, providerkit.JoinVerbatim)
 		if !retired {
-			text := delta.Delta
-			if newPart {
-				text = "\n\n" + text
-			}
-			state.sink.ReportProgress(agent.VisibleModelProgress(delta.ItemID, text, assembled))
+			state.sink.ReportProgress(agent.ModelTextProgress(delta.ItemID, delta.Delta))
 		}
 	case contracts.MuseItemKindToolCall, contracts.MuseItemKindUserShell:
 		if field == "output" && !retired {

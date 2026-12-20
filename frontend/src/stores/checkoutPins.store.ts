@@ -26,6 +26,7 @@ export interface ResolvedPin {
   pinId: string
   path: string
   state: 'ready' | 'missing' | 'replaced' | 'offline' | 'inaccessible' | 'unknown' | 'loading'
+  mismatch?: string
   gitToplevel?: string
   repoLabel?: string
   repoRoot?: string
@@ -187,6 +188,9 @@ export function createCheckoutPinsStore(opts: PinOptions) {
             return {
               ...base,
               state,
+              ...(state === 'replaced' && loc?.mismatch
+                ? { mismatch: loc.mismatch }
+                : {}),
             }
           }
           const git = await workerGit.getGitInfo(workerId, { path }, { signal }).catch(() => undefined)

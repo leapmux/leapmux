@@ -190,7 +190,7 @@ describe('mid with a descending pair', () => {
   // pair wrapped there instead of going negative -- the two ports disagreed on
   // the same input. Both now normalize the pair.
   const descending: readonly (readonly [string, string])[] = [
-    ['nng', 'nn'], // a custom section dragged below Archived
+    ['nng', 'nn'], // a panel dragged below Archived
     ['o', 'n'], // adjacent characters: the collision case
     ['n', 'a'],
     ['zz', 'aa'],

@@ -10,7 +10,11 @@ export function PendingLaunches(props: { launcher: Launcher }) {
   return (
     <Show when={pending().length}>
       <section aria-label="Pending launches" class={styles.card}>
-        <h3 class={styles.sectionOverline}>{`Pending launches (${pending().length})`}</h3>
+        <h3 class={styles.sectionOverline}>
+          Pending launches
+          {' '}
+          <span class="badge compact" data-variant="secondary">{pending().length}</span>
+        </h3>
         <For each={pending()}>
           {(draft) => {
             const targetId = createUniqueId()

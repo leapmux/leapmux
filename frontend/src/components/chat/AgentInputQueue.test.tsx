@@ -103,6 +103,44 @@ function renderQueue(overrides: {
 }
 
 describe('AgentInputQueue', () => {
+  it('preserves the measured queue height only while moving rows', async () => {
+    const { push } = renderQueue({
+      items: [
+        item('one'),
+        item('two'),
+        item('three'),
+      ],
+    })
+    const queue = screen.getByTestId('agent-input-queue')
+    const first = screen.getByTestId('queued-input-one')
+    const measure = vi.spyOn(queue, 'getBoundingClientRect').mockImplementation(() => {
+      expect(queue.firstElementChild).toBe(first)
+      return new DOMRect(0, 0, 400, 166.5)
+    })
+    push([
+      item('two'),
+      item('three'),
+      item('one'),
+    ])
+    expect(queue.lastElementChild).toBe(first)
+    expect(queue.style.minHeight).toBe('166.5px')
+    await flush()
+    expect(queue.style.minHeight).toBe('')
+
+    measure.mockReset()
+    push([
+      item('two'),
+      item('three'),
+      item('one', { text: 'edited' }),
+    ])
+    push([
+      item('two'),
+      item('three'),
+    ])
+    expect(measure).not.toHaveBeenCalled()
+    expect(queue.style.minHeight).toBe('')
+  })
+
   it('offers recovery for held input without retrying it', async () => {
     const handlers = renderQueue({
       recovery: true,

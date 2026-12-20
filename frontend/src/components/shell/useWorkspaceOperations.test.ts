@@ -435,8 +435,7 @@ describe('useWorkspaceOperations buildSectionGroups', () => {
   const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
   const archived = section('s-archived', SectionType.WORKSPACES_ARCHIVED)
 
-  it('consolidates custom membership and unassigned workspaces without duplicating rows', () => {
-    const custom = section('s-other', SectionType.WORKSPACES_CUSTOM)
+  it('combines explicit and implicit Workspaces placements without duplicating rows', () => {
     const groups = groupsFor(
       [
         ws('main'),
@@ -446,11 +445,10 @@ describe('useWorkspaceOperations buildSectionGroups', () => {
       ],
       [
         inProgress,
-        custom,
         archived,
       ],
       [
-        item('side', 's-other', 'a'),
+        item('side', '', 'a'),
         item('main', 's-progress', 'a'),
         item('old', 's-archived', 'a'),
       ],
@@ -707,12 +705,12 @@ describe('useWorkspaceOperations archive lifecycle', () => {
     const h = bulkHarness(['a', 'b'])
     const moving = h.ops.unarchiveAll()
     h.sectionStore.setItems([
-      item('b', 'custom', 'a'),
+      item('b', 's-progress', 'a'),
     ])
     first.resolve({})
     await moving
     expect(mockMoveWorkspace).toHaveBeenCalledOnce()
-    expect(h.sectionStore.getSectionForWorkspace('b')).toBe('custom')
+    expect(h.sectionStore.getSectionForWorkspace('b')).toBe('s-progress')
     h.dispose()
   })
 
@@ -933,41 +931,8 @@ describe('useWorkspaceOperations moveWorkspace across the archive boundary', () 
     mockMoveWorkspace.mockResolvedValue({})
   })
 
-  /** bulkHarness plus a CUSTOM section, which is the interesting destination. */
-  function harnessWithCustomSection(archivedIds: readonly string[], opts: Parameters<typeof bulkHarness>[1] = {}) {
-    const h = bulkHarness(archivedIds, opts)
-    h.sectionStore.setSections([
-      section('s-progress', SectionType.WORKSPACES_IN_PROGRESS),
-      section('s-archived', SectionType.WORKSPACES_ARCHIVED),
-      section('s-custom', SectionType.WORKSPACES_CUSTOM),
-    ])
-    return h
-  }
-
-  it('unarchives straight into a custom destination in one call', async () => {
-    const h = harnessWithCustomSection(['w1'])
-
-    await h.ops.moveWorkspace('w1', 's-custom')
-
-    // ONE call carries the destination, so the workspace lands in the custom
-    // section directly. It used to unarchive into In progress and then issue a
-    // second move, which left the workspace in the wrong section whenever that
-    // second call failed.
-    expect(mockMoveWorkspace).toHaveBeenCalledOnce()
-    expect(mockMoveWorkspace).toHaveBeenCalledWith(expect.objectContaining({
-      workspaceId: 'w1',
-      sectionId: 's-custom',
-      position: expect.any(String),
-      // The sidebar holds the workspace as archived, so the Hub refuses the
-      // move when another device unarchived it meanwhile, rather than moving
-      // it out of whatever section that device placed it in.
-      expectedArchiveState: WorkspaceArchiveState.ARCHIVED,
-    }))
-    h.dispose()
-  })
-
-  it('unarchives into In progress with one call when In progress IS the destination', async () => {
-    const h = harnessWithCustomSection(['w1'])
+  it('unarchives into Workspaces with one call', async () => {
+    const h = bulkHarness(['w1'])
 
     await h.ops.moveWorkspace('w1', 's-progress')
 
@@ -984,9 +949,9 @@ describe('useWorkspaceOperations moveWorkspace across the archive boundary', () 
   // states the flow the user started (unarchive).
   it('reports one unarchive failure once', async () => {
     mockMoveWorkspace.mockRejectedValue(new Error('hub down'))
-    const h = harnessWithCustomSection(['w1'])
+    const h = bulkHarness(['w1'])
 
-    await h.ops.moveWorkspace('w1', 's-custom')
+    await h.ops.moveWorkspace('w1', 's-progress')
 
     expect(mockMoveWorkspace).toHaveBeenCalledOnce()
     expect(mockShowWarnToast).toHaveBeenCalledOnce()
@@ -1044,33 +1009,33 @@ describe('useWorkspaceOperations moveWorkspace across the archive boundary', () 
 
   // The ordinary same-side case is a plain move with the rank the client chose.
   it('moves with one call when neither side is archived', async () => {
-    const h = harnessWithCustomSection([])
+    const h = bulkHarness([])
 
-    await h.ops.moveWorkspace('w1', 's-custom')
+    await h.ops.moveWorkspace('w1', 's-progress')
 
     expect(mockMoveWorkspace).toHaveBeenCalledOnce()
     const sent = mockMoveWorkspace.mock.calls[0]?.[0]
-    expect(sent).toMatchObject({ workspaceId: 'w1', sectionId: 's-custom', expectedArchiveState: WorkspaceArchiveState.ACTIVE })
+    expect(sent).toMatchObject({ workspaceId: 'w1', sectionId: 's-progress', expectedArchiveState: WorkspaceArchiveState.ACTIVE })
     expect(sent?.position, 'the client sends the rank it computed').not.toBe('')
-    expect(h.sectionStore.getItemsForSection('s-custom'), 'the local store files the workspace at the rank it sent').toEqual([
-      expect.objectContaining({ workspaceId: 'w1', sectionId: 's-custom', position: sent?.position }),
+    expect(h.sectionStore.getItemsForSection('s-progress'), 'the local store files the workspace at the rank it sent').toEqual([
+      expect.objectContaining({ workspaceId: 'w1', sectionId: 's-progress', position: sent?.position }),
     ])
     h.dispose()
   })
 
   it('sends the drop position of a same-side move and stores the same one', async () => {
-    const h = harnessWithCustomSection([])
+    const h = bulkHarness([])
 
-    await h.ops.moveWorkspace('w1', 's-custom', 'm-drop')
+    await h.ops.moveWorkspace('w1', 's-progress', 'm-drop')
 
     expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       workspaceId: 'w1',
-      sectionId: 's-custom',
+      sectionId: 's-progress',
       position: 'm-drop',
       expectedArchiveState: WorkspaceArchiveState.ACTIVE,
     }))
-    expect(h.sectionStore.getSectionForWorkspace('w1')).toBe('s-custom')
-    expect(h.sectionStore.getItemsForSection('s-custom')[0]?.position).toBe('m-drop')
+    expect(h.sectionStore.getSectionForWorkspace('w1')).toBe('s-progress')
+    expect(h.sectionStore.getItemsForSection('s-progress')[0]?.position).toBe('m-drop')
     h.dispose()
   })
 
@@ -1078,9 +1043,9 @@ describe('useWorkspaceOperations moveWorkspace across the archive boundary', () 
   // where it was.
   it('leaves the local store alone when the Hub refuses a same-side move', async () => {
     mockMoveWorkspace.mockRejectedValue(new Error('hub down'))
-    const h = harnessWithCustomSection([])
+    const h = bulkHarness([])
 
-    await h.ops.moveWorkspace('w1', 's-custom')
+    await h.ops.moveWorkspace('w1', 's-progress')
 
     expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to move workspace', expect.any(Error))
     expect(h.sectionStore.getSectionForWorkspace('w1')).toBeUndefined()
@@ -1088,18 +1053,18 @@ describe('useWorkspaceOperations moveWorkspace across the archive boundary', () 
   })
 
   // The refusal that matters here: another device archived the workspace,
-  // and this sidebar still lists it in a custom section. The reload shows
+  // and this sidebar still lists it in Workspaces. The reload shows
   // where the Hub holds it.
   it('reloads the sections when the hub refuses a same-side move', async () => {
     mockMoveWorkspace.mockRejectedValue(new Error('the workspace is archived'))
     let reloads = 0
-    const h = harnessWithCustomSection([], {
+    const h = bulkHarness([], {
       loadSections: async () => {
         reloads += 1
       },
     })
 
-    await h.ops.moveWorkspace('w1', 's-custom')
+    await h.ops.moveWorkspace('w1', 's-progress')
 
     expect(reloads).toBe(1)
     h.dispose()
@@ -1675,11 +1640,10 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
 
   function dragHarness(loadSections: () => Promise<void> = async () => {}) {
     const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
-    const other = section('s-other', SectionType.WORKSPACES_CUSTOM)
     const archived = section('s-archived', SectionType.WORKSPACES_ARCHIVED)
     return createRoot((dispose) => {
       const sectionStore = createSectionStore()
-      sectionStore.setSections([inProgress, other, archived])
+      sectionStore.setSections([inProgress, archived])
       // The ids are what `handleWorkspaceDragEnd` derives from a droppable:
       // it strips the `ws-` prefix, so a row whose droppable is `ws-a` IS
       // workspace `a`. They used to be stored as `ws-a`, which resolved to
@@ -1688,7 +1652,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
       sectionStore.setItems([
         item('a', 's-progress', 'a'),
         item('b', 's-progress', 'b'),
-        item('c', 's-other', 'a'),
+        item('c', '', 'c'),
         item('d', 's-archived', 'a'),
         item('e', 's-archived', 'b'),
       ])
@@ -1724,7 +1688,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     const reload = vi.fn(async () => {})
     mockMoveWorkspace.mockReturnValueOnce(held.promise)
     const h = dragHarness(reload)
-    drop(h, 'a', 's-progress', 'c', 's-other')
+    drop(h, 'a', 's-progress', 'c', 's-progress')
     expect(h.ops.isWorkspaceLoading('a')).toBe(true)
     h.sectionStore.reset()
     held.reject(new Error('old account'))
@@ -1735,7 +1699,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     h.dispose()
   })
 
-  it('places a workspace between ranked rows without assigning them to a CLI group', () => {
+  it('preserves implicit placement when reordering ranked rows', () => {
     const h = dragHarness()
     h.sectionStore.setItems([
       item('a', '', 'n'),
@@ -1753,15 +1717,15 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     h.dispose()
   })
 
-  it('never moves a workspace to an unrelated group on an unassigned drop target', () => {
+  it('ignores a drop onto a workspace with no rank', () => {
     const h = dragHarness()
     h.sectionStore.setItems([
       item('a', 's-progress', 'n'),
-      item('b', 's-other', 'n'),
-      item('c', 's-other', 't'),
+      item('b', '', 'n'),
+      item('c', '', 't'),
     ])
     drop(h, 'c', 's-progress', 'd', 's-progress')
-    expect(h.sectionStore.getSectionForWorkspace('c')).toBe('s-other')
+    expect(h.sectionStore.getSectionForWorkspace('c')).toBe('')
     expect(mockMoveWorkspace).not.toHaveBeenCalled()
     h.dispose()
   })
@@ -1789,12 +1753,12 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     }
   })
 
-  it('uses the target rank when dragging across groups in Workspaces', () => {
+  it('uses the target rank for implicit placements in Workspaces', () => {
     const h = dragHarness()
     h.sectionStore.setItems([
       item('a', 's-progress', 'n'),
-      item('c', 's-other', 'n'),
-      item('b', 's-other', 't'),
+      item('c', '', 'n'),
+      item('b', '', 't'),
     ])
     drop(h, 'a', 's-progress', 'c', 's-progress')
     const target = h.ops.buildSectionGroups(h.sectionStore.state.sections)[0]!.workspaces
@@ -1854,30 +1818,26 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     h.dispose()
   })
 
-  // The half the primitive swap silently removed: a CROSS-section drop still
-  // resolves the target ROW, so the workspace lands before it rather than at
-  // the end of whichever section body happened to be nearest.
-  it('still moves across sections onto a row while a non-manual sort is active', () => {
-    const h = dragHarness()
-    setWorkspaceSortOrder({ key: 'name', direction: 'asc' })
-    drop(h, 'a', 's-progress', 'c', 's-other')
-    expect(mockMoveWorkspace).toHaveBeenCalledOnce()
-    expect(mockMoveWorkspace.mock.calls[0]?.[0]).toMatchObject({
-      sectionId: 's-other',
-      expectedArchiveState: WorkspaceArchiveState.ACTIVE,
+  for (const mode of ['sorted', 'filtered']) {
+    it(`keeps the target row when archiving from a ${mode} list`, async () => {
+      const h = dragHarness()
+      if (mode === 'sorted') {
+        setWorkspaceSortOrder({ key: 'name', direction: 'asc' })
+      }
+      else {
+        toggleSectionFilter('s-progress')
+        setSectionFilterQuery('s-progress', 'a')
+      }
+      drop(h, 'a', 's-progress', 'd', 's-archived')
+      await settle()
+      expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        sectionId: 's-archived',
+        anchorWorkspaceId: 'd',
+        expectedArchiveState: WorkspaceArchiveState.ACTIVE,
+      }))
+      h.dispose()
     })
-    h.dispose()
-  })
-
-  it('still moves across sections onto a row while the source section is filtered', () => {
-    const h = dragHarness()
-    toggleSectionFilter('s-progress')
-    setSectionFilterQuery('s-progress', 'a')
-    drop(h, 'a', 's-progress', 'c', 's-other')
-    expect(mockMoveWorkspace).toHaveBeenCalledOnce()
-    expect(mockMoveWorkspace.mock.calls[0]?.[0].sectionId).toBe('s-other')
-    h.dispose()
-  })
+  }
 
   // A drag across the archive boundary runs the lifecycle flow, with the drop
   // position, in both directions.

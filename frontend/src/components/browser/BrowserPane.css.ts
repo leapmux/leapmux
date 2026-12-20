@@ -718,15 +718,6 @@ export const chooserArtifactSub = style([
   },
 ])
 
-export const chooserMatchBadge = style({
-  padding: '1px 6px',
-  borderRadius: 'var(--radius-small)',
-  background: 'var(--muted)',
-  color: 'var(--foreground)',
-  fontSize: 'var(--text-8)',
-  flexShrink: 0,
-})
-
 export const chooserEmpty = style({
   padding: 'var(--space-4)',
   textAlign: 'center',
@@ -740,16 +731,7 @@ export const chooserSelectionSummary = style({
 })
 
 export const offlineBadge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
   marginLeft: 'var(--space-2)',
-  padding: '1px 6px',
-  borderRadius: 'var(--radius-small)',
-  border: '1px solid var(--border)',
-  background: 'var(--muted)',
-  color: 'var(--foreground)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 600,
 })
 
 export const startArtifactsSection = style({

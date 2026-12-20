@@ -1,14 +1,50 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
+import { SLIDE_PANEL_DURATION_MS, SLIDE_PANEL_EASING, slidePanelTransition } from '~/styles/slidePanel'
 import { sidebarActionRight, sidebarRowInsetRight } from '~/styles/tokens'
 
 const titleLineHeight = '18px'
 
+export const panel = style({
+  'position': 'relative',
+  'flexShrink': 0,
+  'overflow': 'clip',
+  'transition': `height ${SLIDE_PANEL_DURATION_MS}ms ${SLIDE_PANEL_EASING}`,
+  '::after': {
+    content: '""',
+    position: 'absolute',
+    insetInline: 0,
+    bottom: 0,
+    height: '1px',
+    backgroundColor: 'var(--border)',
+    pointerEvents: 'none',
+  },
+  '@media': {
+    '(prefers-reduced-motion: reduce)': { transition: 'none' },
+  },
+})
+
+export const viewport = style({
+  'height': '100%',
+  'overflowY': 'auto',
+  'overscrollBehavior': 'contain',
+  'transform': 'translateY(calc(-1 * var(--space-4)))',
+  'transition': slidePanelTransition(),
+  'selectors': {
+    '&[data-open="true"]': { transform: 'none' },
+  },
+  '@media': {
+    '(prefers-reduced-motion: reduce)': { transition: 'none' },
+  },
+})
+
+const rowGap = '1px'
 export const list = style({
+  position: 'relative',
+  isolation: 'isolate',
   display: 'flex',
   flexDirection: 'column',
-  gap: '1px',
-  borderBottom: '1px solid var(--border)',
+  gap: rowGap,
   padding: `var(--space-1) ${sidebarRowInsetRight} var(--space-1) var(--overlay-inset)`,
 })
 
@@ -16,6 +52,7 @@ export const row = style({
   'position': 'relative',
   'display': 'flex',
   'alignItems': 'flex-start',
+  'backgroundColor': 'var(--card)',
   'borderRadius': 'var(--radius-pill)',
   '@media': {
     '(hover: hover)': {
@@ -126,6 +163,18 @@ export const footer = style({
   alignItems: 'center',
   justifyContent: 'space-between',
 })
+// Exits remain visible without contributing to the new panel height.
+globalStyle(`${list} > [inert]`, {
+  position: 'absolute',
+  left: 'var(--overlay-inset)',
+  right: sidebarRowInsetRight,
+  top: 0,
+  pointerEvents: 'none',
+})
+globalStyle(`${footer}[inert]`, {
+  top: `calc(100% - var(--space-1) + ${rowGap})`,
+})
+
 export const showMoreButton = style([
   clippedText,
   {

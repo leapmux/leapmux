@@ -6,9 +6,8 @@ import { getSectionIcon, isWorkspaceMutatable, isWorkspaceSection, sectionTypeTe
 import { SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 
 describe('isWorkspaceSection', () => {
-  it('returns true for the three workspace section types', () => {
+  it('returns true for both workspace section types', () => {
     expect(isWorkspaceSection(SectionType.WORKSPACES_IN_PROGRESS)).toBe(true)
-    expect(isWorkspaceSection(SectionType.WORKSPACES_CUSTOM)).toBe(true)
     expect(isWorkspaceSection(SectionType.WORKSPACES_ARCHIVED)).toBe(true)
   })
 
@@ -32,7 +31,6 @@ describe('sectionTypeTestId', () => {
     // Playwright selector or a `[data-testid=...]` CSS hook keeps resolving
     // after a refactor of the switch.
     expect(sectionTypeTestId(SectionType.WORKSPACES_IN_PROGRESS)).toBe('workspaces_in_progress')
-    expect(sectionTypeTestId(SectionType.WORKSPACES_CUSTOM)).toBe('workspaces_custom')
     expect(sectionTypeTestId(SectionType.WORKSPACES_ARCHIVED)).toBe('workspaces_archived')
     expect(sectionTypeTestId(SectionType.FILES)).toBe('files')
     expect(sectionTypeTestId(SectionType.TODOS)).toBe('todos')

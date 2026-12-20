@@ -3,21 +3,19 @@ import type { InspectedArtifactRaster } from './artifactRasterSource'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { Size2D, ZoomMode } from '~/components/common/panZoomMath'
 import ExternalLink from 'lucide-solid/icons/external-link'
-import Pause from 'lucide-solid/icons/pause'
-import Play from 'lucide-solid/icons/play'
-import { createEffect, createMemo, createUniqueId, onCleanup, Show } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
 import { useRenderReadiness, useReplacingReadiness } from '~/components/chat/renderReadiness'
 import { Icon } from '~/components/common/Icon'
 import { PanZoomViewport } from '~/components/common/PanZoomViewport'
 import * as panZoomStyles from '~/components/common/PanZoomViewport.css'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
-import { usePrefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { blobBytes, useManagedImageUrl } from './artifactRasterUrl'
 import { artifactPanZoomInline, artifactPanZoomTab } from './artifacts.css'
 import { createArtifactViewState } from './artifactViewState'
+import { createRasterPlayback, RasterPlaybackButton } from './RasterPlayback'
 
-export function AnimationPlaybackLimit() {
-  return <p role="status">Animation exceeds the playback limit.</p>
+export function InvalidAnimation() {
+  return <p role="status">Animation data is invalid or incomplete.</p>
 }
 
 export interface ArtifactRasterView {
@@ -37,22 +35,15 @@ export function ArtifactRaster(props: {
 }): JSX.Element {
   const localView = createArtifactViewState()
   const view = () => props.view ?? localView
-  const owner = createUniqueId()
   const documentVisible = useDocumentVisibility()
-  const reducedMotion = usePrefersReducedMotion()
   const visible = createMemo(() => props.visible && documentVisible())
   const preview = createMemo(() => visible()
     ? props.source
     : undefined)
   const animated = () => preview()?.animated === true
-  const playing = createMemo(() => preview()?.canPlay === true && !reducedMotion() && view().playback.owns(owner))
-  createEffect(() => {
-    const current = view().playback
-    const source = preview()
-    if (!source?.canPlay || reducedMotion())
-      current.release(owner)
-    onCleanup(() => current.release(owner))
-  })
+  const playback = createRasterPlayback(() => preview()?.canPlay
+    ? [view().playback]
+    : [])
   const imageRequest = createMemo(() => {
     const source = preview()
     if (!source)
@@ -61,7 +52,7 @@ export function ArtifactRaster(props: {
       blob: new Blob([
         blobBytes(source.bytes),
       ], { type: source.mediaType }),
-      posterOnly: source.animated && !playing(),
+      posterOnly: source.animated && !playback.playing(),
     }
   })
   const { url, loading, failed, setFailed } = useManagedImageUrl(imageRequest, { emptyFailed: visible })
@@ -89,30 +80,7 @@ export function ArtifactRaster(props: {
             </button>
           </Show>
           <Show when={animated()}>
-            <button
-              type="button"
-              class={panZoomStyles.toolbarTextButton}
-              disabled={!url() || failed() || !preview()?.canPlay || reducedMotion()}
-              onClick={() => {
-                if (playing())
-                  view().playback.release(owner)
-                else
-                  view().playback.claim(owner)
-              }}
-            >
-              <Icon
-                icon={playing()
-                  ? Pause
-                  : Play}
-                size="xs"
-                aria-hidden="true"
-              />
-              <span>
-                {playing()
-                  ? 'Pause'
-                  : 'Play'}
-              </span>
-            </button>
+            <RasterPlaybackButton playback={playback} disabled={!url() || failed()} />
           </Show>
         </>
       )
@@ -164,7 +132,7 @@ export function ArtifactRaster(props: {
         )}
       </Show>
       <Show when={animated() && !preview()?.canPlay}>
-        <AnimationPlaybackLimit />
+        <InvalidAnimation />
       </Show>
     </>
   )

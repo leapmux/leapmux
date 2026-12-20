@@ -187,17 +187,17 @@ func (a *Agent) applyPlannerResponse(state *cascadeState, index int, step antigr
 		state.heldErrorStep = nil
 	}
 	a.Mu.Unlock()
-	publish := func(key, previous, current string, kind agent.AssembledMessageKind) {
+	publish := func(key, previous, current string) {
 		delta, extends := strings.CutPrefix(current, previous)
 		if !extends {
 			state.sink.ReportProgress(agent.ResetModelScopeProgress(key))
 		}
 		if delta != "" {
-			state.sink.ReportProgress(agent.VisibleModelProgress(key, delta, kind))
+			state.sink.ReportProgress(agent.ModelTextProgress(key, delta))
 		}
 	}
-	publish(scope+":thinking", previousThinking, thinking, agent.AssembledMessageKindReasoning)
-	publish(scope, previous, text, agent.AssembledMessageKindText)
+	publish(scope+":thinking", previousThinking, thinking)
+	publish(scope, previous, text)
 	if resolveRetry {
 		persistCascadeNotification(state, map[string]string{contracts.NotificationFieldType: contracts.NotificationTypeApiRetryResolved})
 	}

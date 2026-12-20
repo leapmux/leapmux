@@ -158,7 +158,7 @@ async function startSecondWorker(
 async function captureCleanWorkspaceViews(
   page: Page,
   theme: 'light' | 'dark',
-  wsOAuth: string,
+  mainChildren: Locator,
   recorded: Record<string, ClipRect>,
 ): Promise<void> {
   await waitForTheme(page, theme)
@@ -170,8 +170,6 @@ async function captureCleanWorkspaceViews(
   const tile2 = await requireBox(tiles.nth(2), 'tile 2 (terminal)')
   const resizeHandles = page.locator('[data-testid="resize-handle"]')
   const leftHandle = await requireBox(resizeHandles.nth(0), 'left resize handle')
-  const oauthRow = page.locator(`[data-testid="workspace-item-${wsOAuth}"]:visible`).first()
-  const oauthBox = await requireBox(oauthRow, 'OAuth workspace row')
   const centerClip = await centerCanvasClip(page)
 
   await snap(page, 'sidebar-workspaces', theme, clampClip({
@@ -181,12 +179,19 @@ async function captureCleanWorkspaceViews(
     height: VIEWPORT.height,
   }), recorded)
 
-  await snap(page, 'sidebar-branch-tree', theme, clampClip({
-    x: 0,
-    y: 0,
-    width: leftHandle.x + leftHandle.width + 6,
-    height: oauthBox.y + oauthBox.height + 24,
-  }), recorded)
+  await snap(page, 'sidebar-branch-tree', theme, async () => {
+    const tree = await requireBox(mainChildren, 'expanded checkout tree')
+    const clip = clampClip({
+      x: 0,
+      y: 0,
+      width: leftHandle.x + leftHandle.width + 6,
+      height: tree.y + tree.height + 8,
+    })
+    const lastCheckout = await requireBox(mainChildren.locator('[data-testid="tab-tree-branch-group"]:visible').last(), 'last checkout')
+    if (lastCheckout.y + lastCheckout.height > clip.y + clip.height)
+      throw new Error('The branch tree screenshot cuts off the last checkout.')
+    return clip
+  }, recorded)
 
   await snap(page, 'terminal-pane', theme, clampClip({
     x: tile2.x - 24,
@@ -1587,18 +1592,17 @@ async function captureSshHostViews(
 
     // 3. Workers sidebar showing Local, outbound gpu-devbox, connected ml-train (SSH), and staging-box (Verify key).
     // Collapse workspace sections above Workers so all rows and the Verify key button fit without vertical clipping.
-    const collapsedAbove: string[] = []
+    const collapsedAbove: Locator[] = []
     for (const sectionId of ['section-header-workspaces_in_progress', 'section-header-workspaces_archived']) {
-      const hdr = p.locator(`[data-testid="${sectionId}"]:visible`).first()
-      if (await hdr.isVisible().catch(() => false)) {
-        const isClosed = await hdr.evaluate(el => el.hasAttribute('data-closed')).catch(() => true)
-        if (!isClosed) {
-          await hdr.locator('> [role="button"]').click()
-          collapsedAbove.push(sectionId)
-        }
-      }
+      const section = p.locator(`[data-testid="${sectionId}"]:visible`).first()
+      if (!await section.isVisible() || await section.evaluate(el => el.hasAttribute('data-closed')))
+        continue
+      // A click at the center of a narrow header can hit a header action.
+      const title = section.getByTestId(`${sectionId}-summary`).getByText(/^(Workspaces|Archived)$/)
+      await title.click()
+      await waitFor('workspace section to close', () => section.evaluate(el => el.hasAttribute('data-closed')))
+      collapsedAbove.push(title)
     }
-    await p.waitForTimeout(200)
     await waitForTheme(p, 'light')
     const headerBox = await requireBox(workersHeader, 'workers section header')
     const stagingBox = await requireBox(stagingRow, 'staging-box row')
@@ -1610,15 +1614,14 @@ async function captureSshHostViews(
       width: Math.max(headerBox.width, stagingBox.width) + 4,
       height: bottomEdge - headerBox.y + 20,
     }, VIEWPORT)
+    if (bottomEdge > sidebarClip.y + sidebarClip.height)
+      throw new Error('The Workers screenshot cuts off the Verify key button.')
     await snap(p, 'workers-sidebar-ssh', 'light', sidebarClip, recorded)
     await waitForTheme(p, 'dark')
     await snap(p, 'workers-sidebar-ssh', 'dark', sidebarClip, recorded)
     await waitForTheme(p, 'light')
-    for (const sectionId of collapsedAbove) {
-      const hdr = p.locator(`[data-testid="${sectionId}"]:visible`).first()
-      if (await hdr.isVisible().catch(() => false))
-        await hdr.locator('> [role="button"]').click()
-    }
+    for (const title of collapsedAbove)
+      await title.click()
 
     // 4. Worker selector showing online Workers (including SSH badge), SAVED SSH HOSTS inline Connect, and + Connect SSH host...
     const emptyCreateBtn = p.getByRole('button', { name: 'Create a new workspace...' }).first()
@@ -2821,8 +2824,8 @@ async function main(runDir: string): Promise<void> {
 
       if (plan.groups.has('clean-workspace')) {
         console.log('Capturing clean 3-pane workspace views (light & dark) ...')
-        await captureCleanWorkspaceViews(page, 'light', wsOAuth, recordedClips)
-        await captureCleanWorkspaceViews(page, 'dark', wsOAuth, recordedClips)
+        await captureCleanWorkspaceViews(page, 'light', mainChildren, recordedClips)
+        await captureCleanWorkspaceViews(page, 'dark', mainChildren, recordedClips)
         await waitForTheme(page, 'light')
       }
 

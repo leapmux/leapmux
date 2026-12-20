@@ -50,10 +50,14 @@ func TestPrivateCheckoutPins(t *testing.T) {
 		require.NoError(t, proto.Unmarshal(w.responsesSnapshot()[0].GetPayload(), &reply))
 		require.Len(t, reply.Locations, 1)
 		require.Equal(t, want, reply.Locations[0].State)
+		if want == pb.CheckoutPinState_CHECKOUT_PIN_STATE_REPLACED {
+			require.Contains(t, reply.Locations[0].Mismatch, "Shared Git directory path changed from")
+		} else {
+			require.Empty(t, reply.Locations[0].Mismatch)
+		}
 		return reply.Locations[0].Path
 	}
 	const ready = pb.CheckoutPinState_CHECKOUT_PIN_STATE_READY
-	const replaced = pb.CheckoutPinState_CHECKOUT_PIN_STATE_REPLACED
 	base := pathutil.Canonicalize(t.TempDir())
 	path := filepath.Join(base, "docs")
 	require.NoError(t, os.Mkdir(path, 0700))
@@ -78,9 +82,9 @@ func TestPrivateCheckoutPins(t *testing.T) {
 	require.Equal(t, path, resolve(pin, ready))
 	moved := path + "-old"
 	require.NoError(t, os.Rename(path, moved))
-	resolve(pin, pb.CheckoutPinState_CHECKOUT_PIN_STATE_MISSING)
+	require.Equal(t, path, resolve(pin, pb.CheckoutPinState_CHECKOUT_PIN_STATE_MISSING))
 	require.NoError(t, os.Mkdir(path, 0700))
-	resolve(pin, replaced)
+	require.Equal(t, path, resolve(pin, ready))
 	repo := initRepo(t)
 	checkout := prepare(repo)
 	run(t, repo, "git", "checkout", "-b", "changed")
@@ -96,6 +100,8 @@ func TestPrivateCheckoutPins(t *testing.T) {
 		}
 		run(t, repo, "git", "config", key, value)
 	}
+	resolve(checkout, ready)
+	redirectGitDirectory(t, filepath.Join(repo, ".git"))
 	for _, mutation := range []struct {
 		method  string
 		request proto.Message
@@ -109,7 +115,7 @@ func TestPrivateCheckoutPins(t *testing.T) {
 		require.Len(t, w.rejections(), 1)
 		require.Contains(t, w.rejections()[0].message, "pinned location")
 	}
-	resolve(checkout, replaced)
+	require.Equal(t, pathutil.Canonicalize(repo), resolve(checkout, pb.CheckoutPinState_CHECKOUT_PIN_STATE_REPLACED))
 	resolve(prepare(repo), ready)
 	if runtime.GOOS != "windows" {
 		alias := filepath.Join(base, "alias")
@@ -140,7 +146,7 @@ func TestPrivateCheckoutPins(t *testing.T) {
 			if err := os.Rename(swapped, swapped+"-old"); err != nil {
 				panic(err)
 			}
-			if err := os.Mkdir(swapped, 0700); err != nil {
+			if err := os.WriteFile(swapped, nil, 0600); err != nil {
 				panic(err)
 			}
 		}
@@ -165,8 +171,123 @@ func TestPrivateCheckoutPins(t *testing.T) {
 		return nil, errors.New("offline")
 	}
 	require.Error(t, svc.ReconcileCheckoutPins(t.Context()))
-	resolve(pin, replaced)
+	require.Equal(t, path, resolve(pin, ready))
 	require.DirExists(t, moved)
+}
+
+func TestCheckoutPinFollowsSavedPaths(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupBrowserService(t)
+	svc.ReserveCheckoutPin = func(context.Context) (*pb.ReserveCheckoutPinResponse, error) {
+		return &pb.ReserveCheckoutPinResponse{OwnerUserId: "user-1", PinId: id.Generate()}, nil
+	}
+	repo := pathutil.Canonicalize(initRepo(t))
+	for _, path := range []string{pathutil.Canonicalize(t.TempDir()), repo} {
+		w := newTestWriter()
+		dispatch(d, rpc.WorkerPrivateServicePrepareCheckoutPinProcedure, &pb.PrepareCheckoutPinRequest{Path: path}, w)
+		requireNoRejection(t, w)
+		var reply pb.PrepareCheckoutPinResponse
+		require.NoError(t, proto.Unmarshal(w.responsesSnapshot()[0].GetPayload(), &reply))
+		rows, err := svc.Queries.ListCheckoutPins(t.Context(), db.ListCheckoutPinsParams{OwnerUserID: "user-1", PinIds: []string{reply.PinId}})
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		row := rows[0]
+		require.Equal(t, path, row.Path)
+		var saved map[string]any
+		require.NoError(t, json.Unmarshal([]byte(row.IdentityJson), &saved))
+		if path == repo {
+			dir := filepath.Join(repo, ".git")
+			require.Equal(t, map[string]any{"git": map[string]any{"gitDir": dir, "commonDir": dir}}, saved)
+		} else {
+			require.Empty(t, saved)
+		}
+		// An existing pin may contain obsolete identifiers for all three directories.
+		stale := map[string]any{"Volume": 42, "FileIndex": 7, "CreatedAtUnixNanos": 1}
+		saved["directory"] = stale
+		saved["directoryVolume"] = "another-volume"
+		if git, ok := saved["git"].(map[string]any); ok {
+			git["gitDirID"], git["commonDirID"] = stale, stale
+			saved["gitVolume"], saved["commonVolume"] = "old", "old"
+		}
+		raw, err := json.Marshal(saved)
+		require.NoError(t, err)
+		row.IdentityJson = string(raw)
+		location, state, reason := readPin(t.Context(), row)
+		require.Equal(t, pb.CheckoutPinState_CHECKOUT_PIN_STATE_READY, state, reason)
+		require.NotNil(t, location)
+		require.NoError(t, location.verify(t.Context()))
+		if path == repo {
+			redirectGitDirectory(t, filepath.Join(repo, ".git"))
+			location, state, reason = readPin(t.Context(), row)
+			require.Nil(t, location)
+			require.Equal(t, pb.CheckoutPinState_CHECKOUT_PIN_STATE_REPLACED, state)
+			require.Contains(t, reason, "Shared Git directory path changed")
+		}
+	}
+}
+
+func TestCheckoutPinRechecksFolderTypeAndTarget(t *testing.T) {
+	t.Parallel()
+	base := pathutil.Canonicalize(t.TempDir())
+	path := filepath.Join(base, "docs")
+	row := db.CheckoutPinPayload{Path: path, IdentityJson: "{}"}
+	checkReplaced := func(reason string) {
+		t.Helper()
+		loc, state, detail := readPin(t.Context(), row)
+		require.Nil(t, loc)
+		require.Equal(t, pb.CheckoutPinState_CHECKOUT_PIN_STATE_REPLACED, state)
+		require.Equal(t, reason, detail)
+	}
+
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	checkReplaced("The saved path is no longer a folder.")
+	require.NoError(t, os.Remove(path))
+
+	if runtime.GOOS != "windows" {
+		target := filepath.Join(base, "other")
+		require.NoError(t, os.Symlink(target, path))
+		checkReplaced("The folder exists, but a linked path or Git directory is missing.")
+		require.NoError(t, os.Mkdir(target, 0o700))
+		checkReplaced(`Folder path changed from "` + path + `" to "` + target + `".`)
+		require.NoError(t, os.Remove(path))
+	}
+
+	require.NoError(t, os.CopyFS(path, os.DirFS(testutil.NewEmptyGitRepo(t))))
+	checkReplaced("The folder is now a Git checkout.")
+	require.NoError(t, os.Rename(filepath.Join(path, ".git"), filepath.Join(base, "metadata")))
+	loc, state, detail := readPin(t.Context(), row)
+	require.Equal(t, pb.CheckoutPinState_CHECKOUT_PIN_STATE_READY, state)
+	require.Empty(t, detail)
+	require.NotNil(t, loc)
+	require.Equal(t, path, loc.Path)
+	require.Nil(t, loc.Identity.Git)
+}
+
+func TestCheckoutPinRejectsInvalidDescriptor(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"", "null", "[]", `{"git":false}`} {
+		loc, state, reason := readPin(t.Context(), db.CheckoutPinPayload{Path: t.TempDir(), IdentityJson: raw})
+		require.Nil(t, loc)
+		require.Equal(t, pb.CheckoutPinState_CHECKOUT_PIN_STATE_UNKNOWN, state)
+		require.Empty(t, reason)
+	}
+}
+
+func TestCheckoutPinIdentityDetails(t *testing.T) {
+	t.Parallel()
+	var mismatch pinMismatch
+	require.ErrorAs(t, comparePinPath("Folder", "a", "b"), &mismatch)
+	require.Equal(t, pinMismatch(`Folder path changed from "a" to "b".`), mismatch)
+	var plain *pinGitPaths
+	git := &pinGitPaths{CommonDir: "repo", GitDir: "one"}
+	require.ErrorAs(t, git.compare(&pinGitPaths{CommonDir: "repo", GitDir: "two"}), &mismatch)
+	require.Equal(t, pinMismatch(`Worktree Git directory path changed from "one" to "two".`), mismatch)
+	require.ErrorAs(t, plain.compare(git), &mismatch)
+	require.Contains(t, string(mismatch), "now a Git checkout")
+	require.ErrorAs(t, git.compare(plain), &mismatch)
+	require.Contains(t, string(mismatch), "no longer a Git checkout")
+	require.ErrorIs(t, mismatch, errPinChanged)
+	require.Equal(t, errPinChanged.Error(), mismatch.Error())
 }
 
 func TestCheckoutPinsRejectUnrepresentableCanonicalPath(t *testing.T) {
@@ -204,13 +325,9 @@ func TestCheckoutPinsRejectUnrepresentableCanonicalPath(t *testing.T) {
 				svc, dispatcher, _ := setupBrowserService(t)
 				canonical, err := filepath.EvalSymlinks(invalidAlias)
 				require.NoError(t, err)
-				identity, err := knownDirectory(canonical)
-				require.NoError(t, err)
-				descriptor, err := json.Marshal(locationIdentity{Directory: identity})
-				require.NoError(t, err)
 				invalidPin := id.Generate()
 				require.NoError(t, svc.Queries.InsertCheckoutPin(t.Context(), db.InsertCheckoutPinParams{
-					OwnerUserID: "user-1", PinID: invalidPin, Path: canonical, IdentityJson: string(descriptor),
+					OwnerUserID: "user-1", PinID: invalidPin, Path: canonical, IdentityJson: "{}",
 				}))
 				valid := filepath.Join(root, "docs ")
 				require.NoError(t, os.Mkdir(valid, 0o700))
@@ -295,14 +412,23 @@ func replaceGitDirectory(t *testing.T, directory string) {
 	require.NoError(t, os.CopyFS(directory, os.DirFS(original)))
 }
 
-func TestPinnedMutationsReverifyIdentityAfterIndexLock(t *testing.T) {
+// Keep the working tree and commits intact while changing the Git directory path.
+func redirectGitDirectory(t *testing.T, directory string) {
+	t.Helper()
+	dest := filepath.Join(t.TempDir(), "relocated-git")
+	require.NoError(t, os.Rename(directory, dest))
+	require.NoError(t, os.WriteFile(directory, []byte("gitdir: "+filepath.ToSlash(dest)+"\n"), 0o600))
+}
+
+func TestPinnedMutationsReverifyPathsAfterIndexLock(t *testing.T) {
 	t.Parallel()
 	for _, operation := range []string{"checkout", "create", "delete"} {
 		t.Run(operation, func(t *testing.T) {
 			t.Parallel()
 			svc, dispatcher, writer := setupTestService(t)
 			ctx := testutil.WallClockContext(t)
-			repo := pathutil.Canonicalize(initRepo(t))
+			repo := filepath.Join(pathutil.Canonicalize(t.TempDir()), "linked")
+			run(t, initRepo(t), "git", "worktree", "add", "-b", "linked", repo)
 			main := currentBranchName(t, repo)
 			run(t, repo, "git", "checkout", "-b", "target")
 			file := filepath.Join(repo, "pin-mutation.txt")
@@ -342,7 +468,11 @@ func TestPinnedMutationsReverifyIdentityAfterIndexLock(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("mutation did not reach the repository lock")
 			}
-			replaceGitDirectory(t, info.CommonDir)
+			// Keep the common directory and its lock unchanged. Only the
+			// worktree Git directory moves while the operation waits.
+			moved := info.GitDir + "-moved"
+			require.NoError(t, os.Rename(info.GitDir, moved))
+			require.NoError(t, os.WriteFile(filepath.Join(repo, ".git"), []byte("gitdir: "+filepath.ToSlash(moved)+"\n"), 0o600))
 			unlock()
 			select {
 			case <-done:
@@ -360,9 +490,9 @@ func TestPinnedMutationsReverifyIdentityAfterIndexLock(t *testing.T) {
 	}
 }
 
-func TestPinnedLinkedCheckoutRefusesReplacementAcrossReview(t *testing.T) {
+func TestPinnedLinkedCheckoutFollowsPathsButRemovalRequiresFreshReview(t *testing.T) {
 	t.Parallel()
-	for _, replacedPart := range []string{"checkout", "common Git directory"} {
+	for _, replacedPart := range []string{"checkout", "common Git directory", "worktree Git directory"} {
 		t.Run(replacedPart, func(t *testing.T) {
 			t.Parallel()
 			svc, dispatcher, _ := setupTestService(t)
@@ -381,22 +511,25 @@ func TestPinnedLinkedCheckoutRefusesReplacementAcrossReview(t *testing.T) {
 			require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), &reviewed))
 			require.NotEmpty(t, reviewed.RemovalSelectionId, "a pin alone does not block removal")
 			preservedRef := run(t, repo, "git", "show-ref")
-			if replacedPart == "checkout" {
+			switch replacedPart {
+			case "checkout":
 				moved := path + "-old"
 				require.NoError(t, os.Rename(path, moved))
 				require.NoError(t, os.CopyFS(path, os.DirFS(moved)))
-			} else {
+			case "common Git directory":
 				replaceGitDirectory(t, info.CommonDir)
+			case "worktree Git directory":
+				replaceGitDirectory(t, info.GitDir)
 			}
 			state := newTestWriter()
 			dispatch(dispatcher, rpc.WorkerPrivateServiceResolveCheckoutPinsProcedure, &pb.ResolveCheckoutPinsRequest{PinIds: []string{pinID}}, state)
 			requireNoRejection(t, state)
 			var resolved pb.ResolveCheckoutPinsResponse
 			require.NoError(t, proto.Unmarshal(state.responsesSnapshot()[0].GetPayload(), &resolved))
-			require.Equal(t, pb.CheckoutPinState_CHECKOUT_PIN_STATE_REPLACED, resolved.GetLocations()[0].GetState())
-			refused := newTestWriter()
-			dispatch(dispatcher, rpc.WorkerGitServiceInspectBranchDeletionProcedure, request, refused)
-			require.Contains(t, requireRejection(t, refused, codes.FailedPrecondition).message, "pinned location")
+			require.Equal(t, pb.CheckoutPinState_CHECKOUT_PIN_STATE_READY, resolved.GetLocations()[0].GetState())
+			require.Empty(t, resolved.GetLocations()[0].GetMismatch())
+			// A pin follows the path. The removal approval still covers only the
+			// specific worktree that the user reviewed.
 			outcome := svc.removeReviewedWorktree(t.Context(), browserUserCaller(), &pb.RemoveReviewedWorktreeRequest{Path: path, RemovalSelectionId: reviewed.GetRemovalSelectionId(), Force: true}, path)
 			require.Equal(t, pb.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, outcome.GetOutcome())
 			require.DirExists(t, path)

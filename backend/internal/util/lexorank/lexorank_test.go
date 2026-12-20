@@ -125,12 +125,9 @@ func TestBefore(t *testing.T) {
 // none: it answered a rank on the wrong side of b, and for two adjacent
 // characters a rank EQUAL to b -- which collides with the row b identifies, and two
 // rows that share a rank are ordered by whatever the SQL planner picks.
-//
-// SectionService.CreateSection reached this whenever a user dragged a section
-// past another, because MoveSection writes any position a client asks for.
 func TestMidNormalizesADescendingPair(t *testing.T) {
 	pairs := [][2]string{
-		{"nng", "nn"}, // a custom section dragged below Archived
+		{"nng", "nn"}, // a panel dragged below Archived
 		{"o", "n"},    // adjacent characters: the collision case
 		{"n", "a"},
 		{"zz", "aa"},

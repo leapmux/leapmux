@@ -445,17 +445,17 @@ describe('useWorkspaceLoader sections lane clientSeq', () => {
     const expectedClientId = laneClientId('sections')
     const sec1 = create(SectionSchema, {
       id: 'sec-1',
-      name: 'Custom 1',
+      name: 'Workspaces',
       sidebar: Sidebar.LEFT,
       position: 'a',
-      sectionType: SectionType.WORKSPACES_CUSTOM,
+      sectionType: SectionType.WORKSPACES_IN_PROGRESS,
     })
     const sec2 = create(SectionSchema, {
       id: 'sec-2',
-      name: 'Custom 2',
+      name: 'Workers',
       sidebar: Sidebar.LEFT,
       position: 'b',
-      sectionType: SectionType.WORKSPACES_CUSTOM,
+      sectionType: SectionType.WORKERS,
     })
     const moveReply = deferred<Record<string, never>>()
     mockMoveSection.mockResolvedValueOnce({}).mockReturnValueOnce(moveReply.promise)
@@ -478,17 +478,17 @@ describe('useWorkspaceLoader sections lane clientSeq', () => {
 
       const makeSec1AtLeft = () => create(SectionSchema, {
         id: 'sec-1',
-        name: 'Custom 1',
+        name: 'Workspaces',
         sidebar: Sidebar.LEFT,
         position: 'a',
-        sectionType: SectionType.WORKSPACES_CUSTOM,
+        sectionType: SectionType.WORKSPACES_IN_PROGRESS,
       })
       const makeSec2 = () => create(SectionSchema, {
         id: 'sec-2',
-        name: 'Custom 2',
+        name: 'Workers',
         sidebar: Sidebar.LEFT,
         position: 'b',
-        sectionType: SectionType.WORKSPACES_CUSTOM,
+        sectionType: SectionType.WORKERS,
       })
       const baseSections: Section[] = [
         makeSec1AtLeft(),
@@ -506,10 +506,10 @@ describe('useWorkspaceLoader sections lane clientSeq', () => {
       await settle()
       const movedSec1 = create(SectionSchema, {
         id: 'sec-1',
-        name: 'Custom 1',
+        name: 'Workspaces',
         sidebar: Sidebar.RIGHT,
         position: 'z',
-        sectionType: SectionType.WORKSPACES_CUSTOM,
+        sectionType: SectionType.WORKSPACES_IN_PROGRESS,
       })
       loader.applySectionsDelta([
         movedSec1,

@@ -1172,7 +1172,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                       </>
                     )}
                   </Show>
-                  <span class={styles.tabChipCount} data-testid="tab-chip-count">{items().length}</span>
+                  <span class="badge compact" data-variant="secondary" data-testid="tab-chip-count">{items().length}</span>
                   <ChevronDown size={14} class={styles.tabChipChevron} />
                 </button>
               </Show>

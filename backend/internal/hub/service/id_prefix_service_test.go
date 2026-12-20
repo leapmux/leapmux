@@ -564,12 +564,12 @@ func TestIDPrefix_WorkspaceAndSectionServices(t *testing.T) {
 		secOther := idPrefixMakeID(t, "secB", "1")
 		require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
 			ID: sec1, UserID: aliceUID, Name: "Alpha", Position: "a1",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
 		}))
 		require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
 			ID: secOther, UserID: aliceUID, Name: "Beta", Position: "a2",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
 			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
 		}))
 		require.NoError(t, st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{

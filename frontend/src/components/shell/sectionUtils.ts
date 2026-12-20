@@ -13,7 +13,6 @@ import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 /** Whether the section type is a workspace section (can contain workspaces). */
 export function isWorkspaceSection(sectionType: SectionType): boolean {
   return sectionType === SectionType.WORKSPACES_IN_PROGRESS
-    || sectionType === SectionType.WORKSPACES_CUSTOM
     || sectionType === SectionType.WORKSPACES_ARCHIVED
 }
 
@@ -21,7 +20,6 @@ export function isWorkspaceSection(sectionType: SectionType): boolean {
 export function sectionTypeTestId(sectionType: SectionType): string {
   switch (sectionType) {
     case SectionType.WORKSPACES_IN_PROGRESS: return 'workspaces_in_progress'
-    case SectionType.WORKSPACES_CUSTOM: return 'workspaces_custom'
     case SectionType.WORKSPACES_ARCHIVED: return 'workspaces_archived'
     case SectionType.FILES: return 'files'
     case SectionType.TODOS: return 'todos'

@@ -418,7 +418,7 @@ func (a *Agent) replayPendingCodexChildEvents(threadID string, route codexChildR
 		a.Mu.Unlock()
 		return
 	}
-	preview := state.pendingGenerationBytes != 0
+	pendingGeneration := state.pendingGenerationBytes != 0
 	state.pendingGenerationBytes = 0
 	events := state.pendingEvents
 	dropped := state.pendingOutputDropped
@@ -466,11 +466,11 @@ func (a *Agent) replayPendingCodexChildEvents(threadID string, route codexChildR
 		}
 	}
 	// Completed and discarded items have already left the buffer.
-	if preview {
+	if pendingGeneration {
 		for _, scope := range state.generationBuffer.ScopeIDs() {
-			kind, text, ok := state.generationBuffer.ScopeSnapshot(scope)
+			_, text, ok := state.generationBuffer.ScopeSnapshot(scope)
 			if ok {
-				route.childSink.ReportProgress(agent.VisibleModelProgress(scope, text, kind))
+				route.childSink.ReportProgress(agent.ModelTextProgress(scope, text))
 			}
 		}
 	}

@@ -2536,25 +2536,30 @@ func (s *session) autoSelectSoleWorker() (string, error) {
 	}
 }
 
-// sectionIndex indexes sidebar sections by ID and maps each workspace ID to
-// its assigned section. A nil receiver is valid and reports every workspace as
-// unassigned and active.
+// sectionIndex groups ranked workspaces by their visible sidebar panel.
+// A nil receiver reports every workspace as unassigned and active.
 type sectionIndex struct {
-	byID             map[string]*leapmuxv1.Section
+	workspaceCounts  map[string]int
 	workspaceSection map[string]*leapmuxv1.Section
 }
 
 func indexSections(list *leapmuxv1.ListSectionsResponse) *sectionIndex {
 	idx := &sectionIndex{
-		byID:             make(map[string]*leapmuxv1.Section, len(list.GetSections())),
+		workspaceCounts:  make(map[string]int, len(list.GetSections())),
 		workspaceSection: make(map[string]*leapmuxv1.Section, len(list.GetItems())),
 	}
+	byID := make(map[string]*leapmuxv1.Section, len(list.GetSections())+1)
 	for _, sec := range list.GetSections() {
-		idx.byID[sec.GetId()] = sec
+		byID[sec.GetId()] = sec
+		// An empty section ID places the workspace in Workspaces.
+		if sec.GetSectionType() == leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS {
+			byID[""] = sec
+		}
 	}
 	for _, item := range list.GetItems() {
-		if sec := idx.byID[item.GetSectionId()]; sec != nil {
+		if sec := byID[item.GetSectionId()]; sec != nil {
 			idx.workspaceSection[item.GetWorkspaceId()] = sec
+			idx.workspaceCounts[sec.GetId()]++
 		}
 	}
 	return idx

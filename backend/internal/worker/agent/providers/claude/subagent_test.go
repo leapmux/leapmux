@@ -3277,13 +3277,13 @@ func TestClaudeTaskReportPrecedesTheParentReply(t *testing.T) {
 	}
 }
 
-func TestClaudeChildStreamReachesOnlyItsOwnTranscript(t *testing.T) {
+func TestClaudeChildProgressReachesOnlyItsOwnSink(t *testing.T) {
 	t.Parallel()
 	sink := &agenttest.Sink{}
 	a := newTestAgent(agentapi.NewProviderServices(sink))
 	a.HandleOutput([]byte(`{"type":"system","subtype":"task_started","task_id":"task-1","tool_use_id":"tu-spawn","task_type":"local_agent","description":"Scan"}`))
 	a.HandleOutput([]byte(`{"type":"stream_event","parent_tool_use_id":"tu-spawn","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Reading"}}}`))
-	assert.Contains(t, sink.Child("child-of-tu-spawn").ProgressUpdates(), agentapi.VisibleModelProgress("claude:text", "Reading", agentapi.AssembledMessageKindText))
+	assert.Contains(t, sink.Child("child-of-tu-spawn").ProgressUpdates(), agentapi.ModelTextProgress("claude:text", "Reading"))
 	assert.Empty(t, sink.ProgressUpdates())
 }
 
@@ -3327,7 +3327,7 @@ func TestClaudeLatePeerKeepsNewerReport(t *testing.T) {
 	require.True(t, found)
 }
 
-func TestClaudeChildPreviewFollowsOutputOrder(t *testing.T) {
+func TestClaudeChildProgressFollowsOutputOrder(t *testing.T) {
 	t.Parallel()
 	for _, delayed := range []bool{false, true} {
 		sink := &agenttest.Sink{}
@@ -3343,7 +3343,7 @@ func TestClaudeChildPreviewFollowsOutputOrder(t *testing.T) {
 		a.HandleOutput([]byte(`{"type":"stream_event","parent_tool_use_id":"spawn","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Reading"}}}`))
 		decision.resolve(true)
 		child := sink.Child("child-of-spawn")
-		assert.Contains(t, child.ProgressUpdates(), agentapi.VisibleModelProgress("claude:text", "Reading", agentapi.AssembledMessageKindText))
+		assert.Contains(t, child.ProgressUpdates(), agentapi.ModelTextProgress("claude:text", "Reading"))
 		before := len(child.ProgressUpdates())
 		a.HandleOutput(row)
 		assert.Contains(t, child.ProgressUpdates()[before:], agentapi.ResetModelProgress())

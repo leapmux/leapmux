@@ -263,25 +263,17 @@ CREATE TABLE workspace_sections (
     name         BLOB NOT NULL,
     position     TEXT NOT NULL,
     -- SectionType and Sidebar ordinals (proto/leapmux/v1/section.proto).
-    -- DEFAULT 1 is SECTION_TYPE_WORKSPACES_CUSTOM and SIDEBAR_LEFT.
     -- TestEnumColumnChecksMatchTheirProtoRanges checks both ranges.
-    section_type INTEGER NOT NULL DEFAULT 1 CHECK (typeof(section_type) = 'integer') CHECK (section_type BETWEEN 1 AND 8),
+    section_type INTEGER NOT NULL CHECK (typeof(section_type) = 'integer') CHECK (section_type BETWEEN 1 AND 7),
     sidebar      INTEGER NOT NULL DEFAULT 1 CHECK (typeof(sidebar) = 'integer') CHECK (sidebar BETWEEN 1 AND 2),
     created_at   DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     -- The parent key of workspace_section_items' composite foreign key.
     UNIQUE (id, user_id)
 );
 CREATE INDEX idx_workspace_sections_user_id ON workspace_sections(user_id);
--- One default section of each type per user. section_type = 1 is
--- SECTION_TYPE_WORKSPACES_CUSTOM, which a user may hold any number of, so the
--- uniqueness applies to every OTHER type only.
---
--- Structural, not procedural: CreateUser writes the defaults in the same
--- transaction as the user row, and ListSections idempotently backfills any
--- missing defaults for older accounts. This unique index keeps concurrent
--- backfill calls from producing duplicate panes of the same built-in type.
+-- Concurrent requests to seed a missing panel must create only one row.
 CREATE UNIQUE INDEX idx_workspace_sections_user_default_type
-    ON workspace_sections(user_id, section_type) WHERE section_type <> 1;
+    ON workspace_sections(user_id, section_type);
 
 -- Workspaces (hub-owned registry) -- must come before workspace_section_items
 CREATE TABLE workspaces (
@@ -337,7 +329,7 @@ CREATE TABLE workspace_section_items (
     -- NOT NULL: SQLite lets a non-INTEGER PRIMARY KEY column hold NULL.
     workspace_id TEXT NOT NULL PRIMARY KEY,
     user_id      TEXT NOT NULL,
-    -- A workspace without a CLI section still has a shared rank.
+    -- A workspace without an explicit section still has a rank.
     section_id   TEXT,
     position     TEXT NOT NULL,
     -- The placement's user must own both the workspace and the section.

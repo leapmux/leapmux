@@ -214,6 +214,8 @@ export interface MockModelToolSafetyCheck {
 export interface MockModelStep {
   /** The thinking the model reports before its answer. */
   reasoning?: string
+  /** Separate Responses API content when the full reasoning differs from the summary. */
+  fullReasoning?: string
   text?: string
   toolCalls?: MockModelToolCall[]
   /** Server safety verdicts for Anthropic requests that ask for dangerous_tool_use checks. */
@@ -621,6 +623,8 @@ function parseStep(value: unknown, label: string): MockModelStep {
     throw new Error(`Model ${label} text must be a string`)
   if (value.reasoning !== undefined && typeof value.reasoning !== 'string')
     throw new Error(`Model ${label} reasoning must be a string`)
+  if (value.fullReasoning !== undefined && (typeof value.fullReasoning !== 'string' || value.reasoning === undefined))
+    throw new Error(`Model ${label} fullReasoning must be a string and requires reasoning`)
   const toolCallsValue = value.toolCalls
   if (toolCallsValue !== undefined && !Array.isArray(toolCallsValue))
     throw new Error(`Model ${label} toolCalls must be an array`)
@@ -664,6 +668,9 @@ function parseStep(value: unknown, label: string): MockModelStep {
   const step: MockModelStep = {
     ...(typeof value.reasoning === 'string'
       ? { reasoning: value.reasoning }
+      : {}),
+    ...(typeof value.fullReasoning === 'string'
+      ? { fullReasoning: value.fullReasoning }
       : {}),
     ...(typeof value.text === 'string'
       ? { text: value.text }
@@ -818,6 +825,7 @@ function stepPlaceholders(step: MockModelStep): string[] {
   visitStrings([
     step.text,
     step.reasoning,
+    step.fullReasoning,
     step.toolCalls,
     Object.entries(step.toolSafety?.decisions ?? {}),
   ], (text) => {
@@ -865,6 +873,11 @@ export function resolveStepCaptures(step: MockModelStep, body: unknown): Resolve
       ? {}
       : {
           reasoning: fill(step.reasoning),
+        }),
+    ...(step.fullReasoning === undefined
+      ? {}
+      : {
+          fullReasoning: fill(step.fullReasoning),
         }),
     ...(step.toolCalls === undefined
       ? {}

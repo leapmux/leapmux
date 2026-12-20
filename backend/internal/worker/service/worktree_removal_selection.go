@@ -956,10 +956,10 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 	response.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(formatWorktreeForceReasons(policy.forceReasons))
 	selection.forceReasons = slices.Clone(policy.forceReasons)
 	if pin != nil {
-		captured := &pinnedLocation{Path: selection.identity.Path, Identity: locationIdentity{Directory: selection.identity.CheckoutID, Git: &pinGitIdentity{
-			GitDir: selection.identity.GitDir, CommonDir: selection.identity.CommonDir, GitDirID: selection.identity.GitDirID, CommonDirID: selection.commonID,
+		captured := &pinnedLocation{Path: selection.identity.Path, Identity: locationIdentity{Git: &pinGitPaths{
+			GitDir: selection.identity.GitDir, CommonDir: selection.identity.CommonDir,
 		}}}
-		if !pin.matches(captured) {
+		if pin.compare(captured) != nil {
 			return nil, errPinChanged
 		}
 		if err := pin.verify(ctx); err != nil {

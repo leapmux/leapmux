@@ -23,22 +23,6 @@ export const checkboxInput = style({
   flexShrink: 0,
 })
 
-export const itemTag = style({
-  marginLeft: 'var(--space-1)',
-  fontFamily: 'var(--font-mono)',
-  fontSize: '10px',
-  color: 'var(--muted-foreground)',
-  flexShrink: 0,
-})
-
-globalStyle(
-  `[role^="menuitem"]:is(:hover, :focus, [data-highlighted="true"]):not(:disabled, [aria-disabled="true"]) .${itemTag}`,
-  {
-    color: 'var(--primary-foreground)',
-    opacity: 0.82,
-  },
-)
-
 export const itemRight = style({
   display: 'inline-flex',
   alignItems: 'center',

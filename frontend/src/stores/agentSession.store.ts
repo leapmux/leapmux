@@ -26,8 +26,6 @@ export interface LiveModelAPIRetry {
 export interface LiveGenerationProgress {
   revision: number
   thinkingTokens?: number
-  liveAnswer?: string
-  liveReasoning?: string
   output?: { bytes: number, minimum: boolean }
 }
 
@@ -400,15 +398,9 @@ export function createAgentSessionStore() {
     },
 
     clearModelProgress(agentId: string) {
-      const progress = state.progressByAgent[agentId]
-      if (!progress || (progress.thinkingTokens === undefined && !progress.liveAnswer && !progress.liveReasoning))
+      if (state.progressByAgent[agentId]?.thinkingTokens === undefined)
         return
-      setState('progressByAgent', agentId, reconcile({
-        revision: progress.revision,
-        ...(progress.output
-          ? { output: progress.output }
-          : {}),
-      }))
+      setState('progressByAgent', agentId, 'thinkingTokens', undefined)
     },
 
     clearOutputBytes(agentId: string) {

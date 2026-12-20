@@ -26,9 +26,9 @@ func (f *fakeSectionsStore) WorkspaceSections() store.WorkspaceSectionStore {
 type fakeWorkspaceSectionStore struct {
 	store.WorkspaceSectionStore
 	created     []store.CreateWorkspaceSectionParams
-	renamed     []store.RenameWorkspaceSectionParams
+	renamed     []store.UpdateDefaultWorkspaceSectionNameParams
 	errFn       func(p store.CreateWorkspaceSectionParams) error
-	renameErrFn func(p store.RenameWorkspaceSectionParams) error
+	renameErrFn func(p store.UpdateDefaultWorkspaceSectionNameParams) error
 }
 
 func (f *fakeWorkspaceSectionStore) Create(_ context.Context, p store.CreateWorkspaceSectionParams) error {
@@ -41,7 +41,7 @@ func (f *fakeWorkspaceSectionStore) Create(_ context.Context, p store.CreateWork
 	return nil
 }
 
-func (f *fakeWorkspaceSectionStore) UpdateDefaultName(_ context.Context, p store.RenameWorkspaceSectionParams) error {
+func (f *fakeWorkspaceSectionStore) UpdateDefaultName(_ context.Context, p store.UpdateDefaultWorkspaceSectionNameParams) error {
 	if f.renameErrFn != nil {
 		if err := f.renameErrFn(p); err != nil {
 			return err
@@ -138,28 +138,22 @@ func TestEnsureDefaults_BackfillsMissingArtifactsBetweenFilesAndTodos(t *testing
 	assert.Less(t, art.Position, "nn", "Artifacts must sort before Goals & To-dos")
 }
 
-func TestEnsureDefaults_AvoidsCollisionWithCustomSectionBetweenNeighbors(t *testing.T) {
+func TestEnsureDefaults_AvoidsCollisionWithMovedSectionBetweenNeighbors(t *testing.T) {
 	t.Parallel()
 
-	owner := userid.MustNew("user-custom")
+	owner := userid.MustNew("user-moved")
+	movedPos := lexorank.Mid("n", "nnn")
 	var existing []store.WorkspaceSection
-	for _, sec := range allSeededSections("user-custom") {
+	for _, sec := range allSeededSections(owner.String()) {
 		if sec.SectionType == leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS {
 			continue
 		}
+		if sec.SectionType == leapmuxv1.SectionType_SECTION_TYPE_WORKERS {
+			sec.Sidebar = leapmuxv1.Sidebar_SIDEBAR_RIGHT
+			sec.Position = movedPos
+		}
 		existing = append(existing, sec)
 	}
-	// Place a custom section on the right sidebar at the exact midpoint between
-	// Files ("n") and Goals & To-dos ("nnn").
-	customPos := lexorank.Mid("n", "nnn")
-	existing = append(existing, store.WorkspaceSection{
-		ID:          "custom-right",
-		UserID:      "user-custom",
-		Name:        "Custom",
-		Position:    customPos,
-		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-		Sidebar:     leapmuxv1.Sidebar_SIDEBAR_RIGHT,
-	})
 
 	st, ws := newFakeSectionsStore(nil)
 	changed, err := EnsureDefaults(t.Context(), st, owner, existing)
@@ -169,8 +163,8 @@ func TestEnsureDefaults_AvoidsCollisionWithCustomSectionBetweenNeighbors(t *test
 
 	art := ws.created[0]
 	assert.Greater(t, art.Position, "n")
-	assert.NotEqual(t, customPos, art.Position, "backfilled rank must not collide with an existing custom section")
-	assert.Less(t, art.Position, customPos)
+	assert.NotEqual(t, movedPos, art.Position, "backfilled rank must not collide with an existing moved panel")
+	assert.Less(t, art.Position, movedPos)
 }
 
 func TestEnsureDefaults_BackfillsFirstSectionAndAdjacentMissingDefaults(t *testing.T) {
@@ -208,29 +202,23 @@ func TestEnsureDefaults_BackfillsFirstSectionAndAdjacentMissingDefaults(t *testi
 	assert.Less(t, todos.Position, "n", "Goals & To-dos must sort before Background tasks")
 }
 
-func TestEnsureDefaults_BackfillAnchorsAvoidCollisionsWithCustomSections(t *testing.T) {
+func TestEnsureDefaults_BackfillAnchorsAvoidCollisionsWithMovedSections(t *testing.T) {
 	t.Parallel()
 
-	t.Run("inserts between a leading custom section and nextPos without colliding", func(t *testing.T) {
+	t.Run("inserts between a leading moved panel and nextPos without colliding", func(t *testing.T) {
 		t.Parallel()
-		owner := userid.MustNew("user-leading-custom")
-		// Drop Workspaces and place a custom section before Archived.
+		owner := userid.MustNew("user-leading-workers")
+		leadingPos := lexorank.Mid("", "n")
 		var existing []store.WorkspaceSection
-		for _, sec := range allSeededSections("user-leading-custom") {
+		for _, sec := range allSeededSections(owner.String()) {
 			if sec.SectionType == leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS {
 				continue
 			}
+			if sec.SectionType == leapmuxv1.SectionType_SECTION_TYPE_WORKERS {
+				sec.Position = leadingPos
+			}
 			existing = append(existing, sec)
 		}
-		leadingPos := lexorank.Mid("", "n")
-		existing = append(existing, store.WorkspaceSection{
-			ID:          "custom-top",
-			UserID:      "user-leading-custom",
-			Name:        "Pinned",
-			Position:    leadingPos,
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		})
 
 		st, ws := newFakeSectionsStore(nil)
 		changed, err := EnsureDefaults(t.Context(), st, owner, existing)
@@ -240,31 +228,27 @@ func TestEnsureDefaults_BackfillAnchorsAvoidCollisionsWithCustomSections(t *test
 
 		workspaces := ws.created[0]
 		assert.Equal(t, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, workspaces.SectionType)
-		assert.Greater(t, workspaces.Position, leadingPos, "must not collide with leading custom section")
+		assert.Greater(t, workspaces.Position, leadingPos, "must not collide with leading moved panel")
 		assert.Less(t, workspaces.Position, "nn", "must sort before Archived")
 	})
 
-	t.Run("appends after custom sections when no default anchor remains on that sidebar", func(t *testing.T) {
+	t.Run("appends after moved panels when no default anchor remains on that sidebar", func(t *testing.T) {
 		t.Parallel()
 		owner := userid.MustNew("user-moved-all-right")
-		// Move every existing right-sidebar default to LEFT and omit Artifacts;
-		// leave only a custom section on RIGHT.
+		// Only Workers remains on the right, with no original neighbors for Artifacts.
 		var existing []store.WorkspaceSection
-		for _, sec := range allSeededSections("user-moved-all-right") {
-			if sec.SectionType == leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS {
+		for _, sec := range allSeededSections(owner.String()) {
+			switch sec.SectionType {
+			case leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS:
 				continue
+			case leapmuxv1.SectionType_SECTION_TYPE_WORKERS:
+				sec.Sidebar = leapmuxv1.Sidebar_SIDEBAR_RIGHT
+				sec.Position = "p"
+			default:
+				sec.Sidebar = leapmuxv1.Sidebar_SIDEBAR_LEFT
 			}
-			sec.Sidebar = leapmuxv1.Sidebar_SIDEBAR_LEFT
 			existing = append(existing, sec)
 		}
-		existing = append(existing, store.WorkspaceSection{
-			ID:          "custom-right-only",
-			UserID:      "user-moved-all-right",
-			Name:        "Right Custom",
-			Position:    "p",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_RIGHT,
-		})
 
 		st, ws := newFakeSectionsStore(nil)
 		changed, err := EnsureDefaults(t.Context(), st, owner, existing)
@@ -275,7 +259,7 @@ func TestEnsureDefaults_BackfillAnchorsAvoidCollisionsWithCustomSections(t *test
 		art := ws.created[0]
 		assert.Equal(t, leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS, art.SectionType)
 		assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_RIGHT, art.Sidebar)
-		assert.Greater(t, art.Position, "p", "must append after the existing custom section on that sidebar")
+		assert.Greater(t, art.Position, "p", "must append after the existing moved panel on that sidebar")
 	})
 }
 
@@ -318,7 +302,7 @@ func TestEnsureDefaults_SyncsStaleBuiltInNames(t *testing.T) {
 
 	owner := userid.MustNew("user-stale-names")
 
-	t.Run("renames only drifted built-in sections and leaves custom sections untouched", func(t *testing.T) {
+	t.Run("renames only drifted built-in sections", func(t *testing.T) {
 		t.Parallel()
 		existing := allSeededSections("user-stale-names")
 		for i := range existing {
@@ -330,14 +314,6 @@ func TestEnsureDefaults_SyncsStaleBuiltInNames(t *testing.T) {
 			default:
 			}
 		}
-		existing = append(existing, store.WorkspaceSection{
-			ID:          "custom-1",
-			UserID:      "user-stale-names",
-			Name:        "To-dos",
-			Position:    "z",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		})
 
 		st, ws := newFakeSectionsStore(nil)
 		changed, err := EnsureDefaults(t.Context(), st, owner, existing)
@@ -360,7 +336,7 @@ func TestEnsureDefaults_SyncsStaleBuiltInNames(t *testing.T) {
 
 		boom := errors.New("write failed")
 		st, ws := newFakeSectionsStore(nil)
-		ws.renameErrFn = func(store.RenameWorkspaceSectionParams) error { return boom }
+		ws.renameErrFn = func(store.UpdateDefaultWorkspaceSectionNameParams) error { return boom }
 		changed, err := EnsureDefaults(t.Context(), st, owner, existing)
 		require.ErrorIs(t, err, boom)
 		assert.False(t, changed)
@@ -374,16 +350,6 @@ func TestNeedsDefaults(t *testing.T) {
 
 	canonical := allSeededSections("user-needs-defaults")
 	assert.False(t, NeedsDefaults(canonical), "canonical defaults need no backfill")
-
-	withCustom := append(append([]store.WorkspaceSection(nil), canonical...), store.WorkspaceSection{
-		ID:          "custom-1",
-		UserID:      "user-needs-defaults",
-		Name:        "Work",
-		Position:    "z",
-		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-		Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-	})
-	assert.False(t, NeedsDefaults(withCustom), "extra custom sections must not trigger backfill")
 
 	missingOne := canonical[1:]
 	assert.True(t, NeedsDefaults(missingOne), "missing built-in default must trigger backfill")

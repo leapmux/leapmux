@@ -83,7 +83,7 @@ func newWorkspaceCommand() *cobra.Command {
 			Mutates: true,
 			Examples: []cli.Example{
 				{Command: "leapmux workspace unarchive 9f3kQ2aB"},
-				{Command: `leapmux workspace unarchive 9f3kQ2aB --section "Client Work"`},
+				{Command: `leapmux workspace unarchive 9f3kQ2aB --section "Workspaces"`},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("section", "", `destination active section (default: "Workspaces")`)
@@ -100,7 +100,7 @@ func newWorkspaceCommand() *cobra.Command {
 			Short:   "Move a workspace to another sidebar section or reorder it within a section",
 			Mutates: true,
 			Examples: []cli.Example{
-				{Command: `leapmux workspace move 9f3kQ2aB --section "Client Work" --last`},
+				{Command: `leapmux workspace move 9f3kQ2aB --section "Workspaces" --last`},
 				{Command: `leapmux workspace move 9f3kQ2aB --first`},
 			},
 			Flags: func(fs *pflag.FlagSet) {
@@ -470,7 +470,7 @@ func runWorkspaceMove(inv *cli.Invocation) (any, error) {
 	if hasPosition {
 		var peers []rankedItem
 		for _, item := range list.GetItems() {
-			if item.GetSectionId() == destSec.GetId() && item.GetWorkspaceId() != target.ID {
+			if secIdx.sectionOf(item.GetWorkspaceId()).GetId() == destSec.GetId() && item.GetWorkspaceId() != target.ID {
 				peers = append(peers, rankedItem{ID: item.GetWorkspaceId(), Position: item.GetPosition()})
 			}
 		}

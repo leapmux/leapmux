@@ -1,5 +1,3 @@
-//go:build !windows
-
 package service
 
 import "os"
@@ -13,4 +11,12 @@ func verifyWorktreeDirectory(path string) (os.FileInfo, error) {
 		return nil, errSelectedWorktreeNotDirectory
 	}
 	return info, nil
+}
+
+func knownDirectory(path string) (worktreeDirectoryID, error) {
+	dir, err := worktreeDirectoryIdentity(path)
+	if err == nil && !dir.known() {
+		err = errSelectedWorktreeUnproved
+	}
+	return dir, err
 }

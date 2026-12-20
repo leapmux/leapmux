@@ -28,8 +28,8 @@ import { assistantBubbles, chatScrollContainer, closeComposerMenus, enterMessage
 
 /**
  * The chat view keeps a reader who does not follow the tail in place while the agent's output arrives, and keeps a
- * follower at the bottom. An answer arrives as whole messages: Claude Code runs with partial messages off, so no row
- * grows while the model writes it.
+ * follower at the bottom. Claude Code sends partial messages for progress counts. Each answer row appears
+ * when the agent delivers the complete message.
  *
  * Each case holds the answer at a gate of the mock model, puts the reader where the case needs, then releases the
  * answer. A watch samples the reader's row in every frame between the release and the rest after the turn, so a jump

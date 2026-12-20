@@ -1,8 +1,10 @@
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { codexTest } from '../codex-fixtures'
+import { withCleanup } from '../helpers/cleanup'
+import { exerciseCompletedMessageRows } from '../helpers/completedMessageRows'
 import { bashToolCall } from '../helpers/providerToolCalls'
-import { assistantBubbles, bandRows, sendMessage, toolRows, waitForAgentIdle } from '../helpers/ui'
+import { assistantBubbles, bandRows, chatScrollContainer, sendMessage, toolRows, waitForAgentIdle } from '../helpers/ui'
 
 codexTest.describe('codex tool execution', () => {
   codexTest('persists completed reasoning during shell command execution', async ({ authenticatedCodexWorkspace, page, modelScript }) => {
@@ -60,4 +62,39 @@ codexTest.describe('codex tool execution', () => {
     await expect(bandRows(page, 'thought').locator('ul > li').first()).toBeVisible()
     await expect(assistantBubbles(page).filter({ hasText: 'codex-42' }).first()).toBeVisible()
   })
+})
+
+codexTest('shows the completed thought while the following answer is unfinished', async ({ native }, testInfo) => {
+  const { page, modelScript } = native
+  const reasoning = '**Updating Ledger Status**\n\nCheck the `G` groups.'
+  const answer = 'The ledger is up to date. The additional checks are complete.'
+  const pause = 'during-answer'
+  await withCleanup(async () => {
+    await modelScript.queue({
+      reasoning,
+      text: answer,
+      stream: {
+        chunkChars: reasoning.length,
+        delayMs: 0,
+        gates: [
+          { afterChunk: 2, name: pause },
+        ],
+      },
+    })
+    await sendMessage(page, modelScript.prompt('Check the groups.'))
+    await modelScript.waitForGate(pause)
+    const thought = bandRows(page, 'thought')
+    await expect(thought.locator('strong')).toHaveText('Updating Ledger Status')
+    await expect(thought.locator('code')).toHaveText('G')
+    expect(await chatScrollContainer(page).textContent()).not.toContain('The ledger is up to date.')
+    await testInfo.attach('completed-thought', { body: await thought.screenshot(), contentType: 'image/png' })
+    await modelScript.releaseGate(pause)
+    await waitForAgentIdle(page)
+    await expect(thought).toHaveCount(1)
+    await expect(bandRows(page, 'text').filter({ hasText: answer })).toHaveCount(1)
+  }, async () => { await modelScript.releaseGateIfHeld(pause) })
+})
+
+codexTest('shows completed thoughts, messages and tool results before the turn ends', async ({ native }) => {
+  await exerciseCompletedMessageRows(native)
 })

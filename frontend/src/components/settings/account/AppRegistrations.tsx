@@ -754,11 +754,11 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
                     */}
                     <Show when={app.visibility === AppVisibility.HUB_WIDE && !hubWide()}>
                       {' '}
-                      <span class="badge outline">hub-wide</span>
+                      <span class="badge" data-variant="secondary">hub-wide</span>
                     </Show>
                     <Show when={app.elevationAllowed}>
                       {' '}
-                      <span class="badge outline">step-up allowed</span>
+                      <span class="badge" data-variant="secondary">step-up allowed</span>
                     </Show>
                     <Show when={app.revokedAt}>
                       {' '}
@@ -767,9 +767,9 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
                     {' '}
                     <Show
                       when={app.clientType === AppClientType.CONFIDENTIAL}
-                      fallback={<span class="badge outline">public app</span>}
+                      fallback={<span class="badge" data-variant="secondary">public app</span>}
                     >
-                      <span class="badge outline">confidential app</span>
+                      <span class="badge" data-variant="secondary">confidential app</span>
                     </Show>
                   </span>
                   {/*

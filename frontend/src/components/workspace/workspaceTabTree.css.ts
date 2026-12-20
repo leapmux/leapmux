@@ -19,11 +19,12 @@ export const checkoutLabel = style({
   minWidth: 0,
 })
 
-// Give the branch and collision qualifier priority over the repeated repository.
-// Both may still shrink when the sidebar cannot fit them together.
+// Give the repository up to four characters first, then let it grow into
+// the space left by the branch and qualifier. A short name uses only its
+// own width, even when the label sizes itself to its content.
 export const repository = style([
   clippedText,
-  { minWidth: 'min(4ch, 25%)', flexShrink: 3 },
+  { flex: '1 0 min(4ch, 25%)', maxWidth: 'max-content' },
 ])
 export const branch = style([
   clippedText,
@@ -113,15 +114,6 @@ export const childContextPillText = style([
   },
 ])
 
-export const collapsedCountBadge = style({
-  fontSize: 'var(--text-8)',
-  color: 'var(--sidebar-meta)',
-  padding: '0 var(--space-1)',
-  borderRadius: 'var(--radius-small)',
-  backgroundColor: 'var(--secondary)',
-  flexShrink: 0,
-})
-
 globalStyle(`${leafNode}[data-active="true"] ${tabLabel}`, {
   fontWeight: 'var(--font-medium)',
 })
@@ -210,4 +202,4 @@ export const parentDropHint = style({
   fontSize: 'var(--text-8)',
 })
 
-export const pin = style({ flexShrink: 0, color: 'var(--sidebar-meta)' })
+export const pin = style({ display: 'inline-flex', flexShrink: 0, color: 'var(--sidebar-meta)' })

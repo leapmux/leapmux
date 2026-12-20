@@ -20,20 +20,13 @@ export const fieldLabel = style({
 })
 
 export const emailValue = style({
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: 'var(--space-2)',
+  overflowWrap: 'anywhere',
   fontSize: 'var(--text-6)',
   color: 'var(--foreground)',
-})
-
-export const verifiedBadge = style({
-  marginLeft: 'var(--space-2)',
-  fontSize: 'var(--text-8)',
-  color: 'var(--success)',
-})
-
-export const unverifiedBadge = style({
-  marginLeft: 'var(--space-2)',
-  fontSize: 'var(--text-8)',
-  color: 'var(--warning)',
 })
 
 /**

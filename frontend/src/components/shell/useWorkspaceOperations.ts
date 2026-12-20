@@ -107,7 +107,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   // Workspace grouping
   // ---------------------------------------------------------------------------
 
-  // A rank belongs to a workspace even when the CLI assigned no section.
+  // Workspaces includes ranked rows without an explicit section.
   // Only the archive boundary splits the manual order into separate lists.
   const listItems = (sectionId: string) => {
     if (store.getInProgressSection()?.id !== sectionId)
@@ -124,8 +124,6 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     const groups: SectionGroup[] = []
     for (const section of sections) {
       const type = section.sectionType
-      if (type === SectionType.WORKSPACES_CUSTOM)
-        continue
       const workspaces: Workspace[] = []
       if (isWorkspaceSection(type)) {
         for (const item of listItems(section.id)) {
@@ -239,8 +237,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * workspace, and the Hub refuses the move with FailedPrecondition when its
    * stored state differs. A refresh can arrive after the user acts on stale state.
    * Without the stated state, a reorder on a stale sidebar would cross the
-   * archive boundary with no confirmation, and a stale Unarchive would move a
-   * workspace out of the custom section that another device placed it in.
+   * archive boundary without confirmation or undo a change on another device.
    *
    * This function reads that state itself, when the request leaves, so no
    * caller can omit it. Call it BEFORE any local store write for the same
@@ -597,7 +594,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       return
     }
 
-    // A visual reorder preserves the source's CLI membership. The Hub
+    // A reorder preserves the source row’s section assignment. The Hub
     // checks the archive state before writing the authoritative rank.
     const current = store.captureSectionAccount()
     const { clientSeq, promise: request } = requestWorkspaceMove(wsId, { sectionId: targetSectionId, position, anchor })

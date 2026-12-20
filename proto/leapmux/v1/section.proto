@@ -13,35 +13,22 @@ service SectionService {
   rpc ListSections(ListSectionsRequest) returns (ListSectionsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
   }
-  // Create a new custom section.
-  rpc CreateSection(CreateSectionRequest) returns (CreateSectionResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
-  }
-  // Rename a custom section.
-  rpc RenameSection(RenameSectionRequest) returns (RenameSectionResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
-  }
-  // Delete a custom section (moves its workspaces to "Workspaces").
-  rpc DeleteSection(DeleteSectionRequest) returns (DeleteSectionResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
-  }
   // Move a section to a different sidebar and/or position.
   rpc MoveSection(MoveSectionRequest) returns (MoveSectionResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
 }
 
-// SectionType distinguishes built-in from user-created sections.
+// SectionType identifies one built-in sidebar panel.
 enum SectionType {
   SECTION_TYPE_UNSPECIFIED = 0;
-  SECTION_TYPE_WORKSPACES_CUSTOM = 1;
-  SECTION_TYPE_WORKSPACES_IN_PROGRESS = 2;
-  SECTION_TYPE_WORKSPACES_ARCHIVED = 3;
-  SECTION_TYPE_FILES = 4;
-  SECTION_TYPE_TODOS = 5;
-  SECTION_TYPE_WORKERS = 6;
-  SECTION_TYPE_BACKGROUND_TASKS = 7;
-  SECTION_TYPE_ARTIFACTS = 8;
+  SECTION_TYPE_WORKSPACES_IN_PROGRESS = 1;
+  SECTION_TYPE_WORKSPACES_ARCHIVED = 2;
+  SECTION_TYPE_FILES = 3;
+  SECTION_TYPE_TODOS = 4;
+  SECTION_TYPE_WORKERS = 5;
+  SECTION_TYPE_BACKGROUND_TASKS = 6;
+  SECTION_TYPE_ARTIFACTS = 7;
 }
 
 // Sidebar indicates which sidebar a section belongs to.
@@ -77,41 +64,6 @@ message ListSectionsResponse {
   repeated Section sections = 1;
   repeated SectionItem items = 2;
 }
-
-message CreateSectionRequest {
-  string name = 1;
-  // Which sidebar the new section belongs to. Must be LEFT or RIGHT --
-  // MoveSection applies the same rule, so a section cannot be created into a
-  // sidebar it could not be moved to.
-  Sidebar sidebar = 2;
-  string client_id = 3;
-  uint64 client_seq = 4;
-}
-
-message CreateSectionResponse {
-  // The created section, complete. The SERVER computes the lexorank position,
-  // so a response carrying only the id would leave the client either
-  // duplicating that rule -- a second source of truth for section order -- or
-  // refetching the whole list to learn where its own section landed.
-  Section section = 1;
-}
-
-message RenameSectionRequest {
-  string section_id = 1;
-  string name = 2;
-  string client_id = 3;
-  uint64 client_seq = 4;
-}
-
-message RenameSectionResponse {}
-
-message DeleteSectionRequest {
-  string section_id = 1;
-  string client_id = 2;
-  uint64 client_seq = 3;
-}
-
-message DeleteSectionResponse {}
 
 message MoveSectionRequest {
   string section_id = 1;

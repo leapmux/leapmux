@@ -66,7 +66,7 @@ func TestTreeCommand_RendersHierarchyAndFlatAndArchivedFooter(t *testing.T) {
 		},
 		sections: &leapmuxv1.ListSectionsResponse{
 			Sections: []*leapmuxv1.Section{
-				{Id: "sec-1", Name: "In Progress", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM},
+				{Id: "sec-1", Name: "In Progress", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS},
 				{Id: "sec-arch", Name: "Archived", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED},
 			},
 			Items: []*leapmuxv1.SectionItem{

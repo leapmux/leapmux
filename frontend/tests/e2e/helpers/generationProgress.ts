@@ -9,7 +9,7 @@ import { bashToolCall } from './providerToolCalls'
 import { uniqueMarker } from './shellArguments'
 import { createToolOutputControl } from './toolOutputControl'
 import { observeSettledReceipts, waitForIdleSoundReceipt } from './turnEndSound'
-import { answerControl, assistantBubbles, messageContents, sendMessage, visibleOnly, waitForAgentIdle, waitForControlBanner } from './ui'
+import { answerControl, assistantBubbles, chatScrollContainer, messageContents, sendMessage, waitForAgentIdle, waitForControlBanner } from './ui'
 
 /** The state of the controlled output command when one of its segments holds. */
 export interface OutputBoundary {
@@ -284,22 +284,19 @@ export async function exerciseTokenProgress(context: ManagedNativeScenarioContex
     })
     await sendMessage(context.page, context.modelScript.prompt('Stream the scripted answer, then complete the task.'))
     await context.modelScript.waitForGate(firstGate)
-    const preview = visibleOnly(context.page.getByTestId(step.reasoning ? 'live-reasoning' : 'live-answer'))
-    if (options.supported)
-      await expect(preview).toContainText((step.reasoning || text).slice(0, 24))
+    const partial = (step.reasoning || text).slice(0, 24)
     const first = options.supported
       ? await waitForIncreasingCounter(context, 'tokens')
       : 0
+    expect(await chatScrollContainer(context.page).textContent()).not.toContain(partial)
     await context.modelScript.releaseGate(firstGate)
     await context.modelScript.waitForGate(secondGate)
     if (options.supported)
       await waitForIncreasingCounter(context, 'tokens', first)
-    if (options.supported)
-      await expect(preview).toContainText((step.reasoning || text).slice(0, 48))
+    expect(await chatScrollContainer(context.page).textContent()).not.toContain(partial)
     await context.modelScript.releaseGate(secondGate)
     await context.modelScript.waitForSteps(start + 1)
     await expect(assistantBubbles(context.page).filter({ hasText: marker }).first()).toBeVisible()
-    await expect(preview).toHaveCount(0)
     return marker
   })
 }

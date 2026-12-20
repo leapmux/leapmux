@@ -389,7 +389,7 @@ export const BrowserFileChooserDialog: Component<BrowserFileChooserDialogProps> 
                         </span>
                       </span>
                       <Show when={matches()}>
-                        <span class={styles.chooserMatchBadge} data-testid="browser-file-chooser-match-badge">Matches</span>
+                        <span class="badge compact" data-variant="secondary" data-testid="browser-file-chooser-match-badge">Matches</span>
                       </Show>
                     </button>
                   )

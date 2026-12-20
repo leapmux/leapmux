@@ -3,7 +3,6 @@ package service
 import (
 	"cmp"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -57,8 +56,6 @@ type runningToolTail struct {
 type generationProgressPublisher struct {
 	mu                    sync.Mutex
 	counter               agent.ProgressCounter
-	reasoning             modelPreview
-	answer                modelPreview
 	timer                 *time.Timer
 	closed                bool
 	seen                  bool
@@ -127,7 +124,7 @@ func (p *generationProgressPublisher) reportOwned(update agent.ProgressUpdate, o
 	// which would revive the entry the browser just dropped.
 	p.dropTailsLocked(update, owner)
 	snapshot, changed := p.counter.Apply(update)
-	if !p.updatePreviews(update) && !changed {
+	if !changed {
 		if update.Operation == agent.ProgressReset {
 			select {
 			case p.wake <- struct{}{}:
@@ -175,7 +172,7 @@ func (p *generationProgressPublisher) flush() {
 
 func (p *generationProgressPublisher) queueLocked(snapshot agent.ProgressSnapshot) {
 	p.pending = &progressEmission{
-		info:          p.infoLocked(snapshot),
+		info:          progressInfo(snapshot, p.revision),
 		owner:         p.emissionOwner,
 		sessionScoped: p.emissionSessionScoped,
 	}
@@ -229,7 +226,7 @@ func (p *generationProgressPublisher) snapshotInfo() map[string]interface{} {
 	if p.closed || !p.seen {
 		return nil
 	}
-	return p.infoLocked(p.counter.Snapshot())
+	return progressInfo(p.counter.Snapshot(), p.revision)
 }
 
 // tailSnapshots returns a deterministic (sessionID, spanID)-sorted copy of all
@@ -292,8 +289,6 @@ func (p *generationProgressPublisher) close() {
 	}
 	p.tails = nil
 	p.counter.Apply(agent.ResetProgress())
-	p.reasoning = modelPreview{}
-	p.answer = modelPreview{}
 	p.pending = nil
 	p.tailQueue = nil
 	select {
@@ -301,83 +296,6 @@ func (p *generationProgressPublisher) close() {
 	default:
 	}
 	p.mu.Unlock()
-}
-
-// Each preview follows one scope. Switching owners drops the old tail.
-// Only complete provider rows belong in the durable transcript.
-type modelPreview struct {
-	scope   string
-	text    strings.Builder
-	clipped bool
-}
-
-const previewBytes = 8192
-
-func (preview *modelPreview) append(scope, text string) {
-	if preview.scope != scope {
-		*preview = modelPreview{scope: scope}
-	}
-	// Amortize clipping over an entire preview instead of copying its bytes
-	// for each token of a long response.
-	if len(text) >= previewBytes || preview.text.Len()+len(text) > 2*previewBytes {
-		tail, cut := agent.ClipTailBytes(text, previewBytes)
-		if len(text) < previewBytes {
-			prefix, _ := agent.ClipTailBytes(preview.text.String(), previewBytes-len(text))
-			tail = prefix + text
-		}
-		preview.clipped = preview.clipped || cut || preview.text.Len() != 0
-		preview.text.Reset()
-		preview.text.WriteString(tail)
-		return
-	}
-	preview.text.WriteString(text)
-}
-
-func (preview *modelPreview) value() string {
-	tail, cut := agent.ClipTailBytes(preview.text.String(), previewBytes)
-	if cut || preview.clipped {
-		return "…" + tail
-	}
-	return tail
-}
-
-func (p *generationProgressPublisher) updatePreviews(update agent.ProgressUpdate) bool {
-	if update.Operation == agent.ProgressModelText && update.Text != "" && update.ScopeID != "" {
-		switch update.PreviewKind {
-		case agent.AssembledMessageKindText, agent.AssembledMessageKindPlan:
-			p.answer.append(update.ScopeID, update.Text)
-		case agent.AssembledMessageKindReasoning:
-			p.reasoning.append(update.ScopeID, update.Text)
-		default:
-			return false
-		}
-		return true
-	}
-	changed := false
-	for _, preview := range []*modelPreview{&p.reasoning, &p.answer} {
-		if preview.scope == "" {
-			continue
-		}
-		clearScope := update.ScopeID == preview.scope
-		if update.Operation == agent.ProgressReset ||
-			update.Operation == agent.ProgressModelComplete && clearScope ||
-			update.Operation == agent.ProgressModelReset && (clearScope || update.ScopeID == "" && !slices.Contains(update.PreserveModelScopes, preview.scope)) {
-			*preview = modelPreview{}
-			changed = true
-		}
-	}
-	return changed
-}
-
-func (p *generationProgressPublisher) infoLocked(snapshot agent.ProgressSnapshot) map[string]any {
-	info := progressInfo(snapshot, p.revision)
-	if p.reasoning.scope != "" {
-		info[contracts.SessionInfoKeyLiveReasoning] = p.reasoning.value()
-	}
-	if p.answer.scope != "" {
-		info[contracts.SessionInfoKeyLiveAnswer] = p.answer.value()
-	}
-	return info
 }
 
 func progressInfo(snapshot agent.ProgressSnapshot, revision uint64) map[string]interface{} {

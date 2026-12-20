@@ -1,8 +1,9 @@
 import type { Tab } from './tab.types'
+import type { CreateTabAttentionAckStoreOpts } from './tabAttentionAck.store'
 import type { AckTabAttentionResponse } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { createRoot, createSignal } from 'solid-js'
+import { createRenderEffect, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useVisibleFocusedAttentionAutoAck } from '~/components/shell/useVisibleFocusedAttentionAutoAck'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -12,6 +13,7 @@ import { ChannelError } from '~/lib/channelError'
 import { flush } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { attentionStorageTabKey, createTabAttentionAckStore } from './tabAttentionAck.store'
+import { createTabMetadataStore } from './tabMetadata.store'
 
 useTestStorage()
 
@@ -23,6 +25,10 @@ function deferred<T>() {
     reject = rej
   })
   return { promise, resolve, reject }
+}
+
+function createTestAckStore(sendAck: NonNullable<CreateTabAttentionAckStoreOpts['sendAck']>, metadata = createTabMetadataStore()) {
+  return createTabAttentionAckStore({ metadata, sendAck })
 }
 
 function makeAckResp(tabType: TabType, tabId: string, attentionSeq: bigint, ackSeq: bigint): AckTabAttentionResponse {
@@ -63,7 +69,7 @@ describe('tabAttentionAck.store', () => {
       try {
         const rpc = deferred<AckTabAttentionResponse>()
         const sendAck = vi.fn(() => rpc.promise)
-        const store = createTabAttentionAckStore({ sendAck })
+        const store = createTestAckStore(sendAck)
 
         store.ack({ workerId: 'w1', tabType: 'agent', tabId: 'a1' }, 4)
 
@@ -87,6 +93,52 @@ describe('tabAttentionAck.store', () => {
     })
   })
 
+  it('keeps the dismissed update hidden when the RPC finishes before the private stream updates the tab', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const metadata = createTabMetadataStore()
+        const rpc = deferred<AckTabAttentionResponse>()
+        const store = createTestAckStore(() => rpc.promise, metadata)
+        metadata.applyTabAttentionState('w1', makeAckResp(TabType.AGENT, 'a1', 4n, 0n).state!)
+        const unread: boolean[] = []
+        createRenderEffect(() => {
+          const tab = metadata.get('a1')!
+          const pending = store.pendingAckSeq('w1', 'agent', 'a1')
+          unread.push(Number(tab.attentionSeq) > Math.max(Number(tab.ackSeq), pending))
+        })
+        store.ack({ workerId: 'w1', tabType: 'agent', tabId: 'a1' }, 4)
+        await flush()
+        expect(unread).toEqual([true, false])
+        const response = makeAckResp(TabType.AGENT, 'a1', 4n, 4n)
+        rpc.resolve(response)
+        await flush()
+        expect(store.pendingAckSeq('w1', 'agent', 'a1')).toBe(0)
+        metadata.applyTabAttentionState('w1', response.state!)
+        store.observeConfirmedAttention('w1', response.state!)
+        expect(unread.slice(1)).not.toContain(true)
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('preserves newer attention when the previous dismissal completes', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const metadata = createTabMetadataStore()
+        const rpc = deferred<AckTabAttentionResponse>()
+        const store = createTestAckStore(() => rpc.promise, metadata)
+        metadata.applyTabAttentionState('w1', makeAckResp(TabType.AGENT, 'a1', 4n, 0n).state!)
+        store.ack({ workerId: 'w1', tabType: 'agent', tabId: 'a1' }, 4)
+        metadata.applyTabAttentionState('w1', makeAckResp(TabType.AGENT, 'a1', 5n, 0n).state!)
+        rpc.resolve(makeAckResp(TabType.AGENT, 'a1', 4n, 4n))
+        await flush()
+        expect(metadata.get('a1')?.attentionSeq).toBe(5n)
+        expect(store.pendingAckSeq('w1', 'agent', 'a1')).toBe(0)
+      }
+      finally { dispose() }
+    })
+  })
+
   it('queues higher throughSeq while an ack is in-flight and ignores lower or non-positive seqs', async () => {
     await createRoot(async (dispose) => {
       try {
@@ -95,7 +147,7 @@ describe('tabAttentionAck.store', () => {
         const sendAck = vi.fn()
           .mockReturnValueOnce(first.promise)
           .mockReturnValueOnce(second.promise)
-        const store = createTabAttentionAckStore({ sendAck })
+        const store = createTestAckStore(sendAck)
 
         store.ack({ workerId: 'w1', tabType: 'terminal', tabId: 't1' }, 0)
         store.ack({ workerId: 'w1', tabType: 'terminal', tabId: 't1' }, -2)
@@ -137,6 +189,7 @@ describe('tabAttentionAck.store', () => {
           .mockRejectedValueOnce(new ChannelError('transport', 'socket dropped'))
           .mockResolvedValueOnce(makeAckResp(TabType.AGENT, 'a1', 3n, 3n))
         const store = createTabAttentionAckStore({
+          metadata: createTabMetadataStore(),
           sendAck,
           now: () => nowMs,
           baseBackoffMs: 2000,
@@ -237,7 +290,7 @@ describe('tabAttentionAck.store', () => {
     await createRoot(async (dispose) => {
       try {
         const sendAck = vi.fn().mockRejectedValueOnce(err)
-        const store = createTabAttentionAckStore({ sendAck })
+        const store = createTestAckStore(sendAck)
 
         store.ack({ workerId: 'w1', tabType: 'agent', tabId: 'a-perm' }, 2)
         expect(store.pendingAckSeq('w1', 'agent', 'a-perm')).toBe(2)
@@ -266,7 +319,7 @@ describe('tabAttentionAck.store', () => {
     await createRoot(async (dispose) => {
       try {
         const sendAck = vi.fn().mockResolvedValue(makeAckResp(TabType.AGENT, 'a-open-unacked', 5n, 5n))
-        const store = createTabAttentionAckStore({ sendAck })
+        const store = createTestAckStore(sendAck)
 
         // Restored synchronously from KEY_PENDING_ATTENTION_ACKS on construction.
         expect(store.pendingAckSeq('w1', 'agent', 'a-confirmed')).toBe(4)
@@ -309,7 +362,7 @@ describe('tabAttentionAck.store', () => {
     await createRoot(async (dispose) => {
       try {
         const sendAck = vi.fn().mockRejectedValueOnce(new ChannelError('transport', 'offline'))
-        const store = createTabAttentionAckStore({ sendAck })
+        const store = createTestAckStore(sendAck)
 
         store.ack({ workerId: 'w1', tabType: 'agent', tabId: 'a1' }, 4)
         await flush()
@@ -341,7 +394,7 @@ describe('tabAttentionAck.store', () => {
       try {
         const inFlightRpc = deferred<AckTabAttentionResponse>()
         const sendAck = vi.fn().mockReturnValueOnce(inFlightRpc.promise)
-        const store = createTabAttentionAckStore({ sendAck })
+        const store = createTestAckStore(sendAck)
 
         store.ack({ workerId: 'w1', tabType: 'agent', tabId: 'a-user1' }, 2)
         await flush()
@@ -401,7 +454,7 @@ describe('useVisibleFocusedAttentionAutoAck', () => {
     await createRoot(async (dispose) => {
       try {
         const sendAck = vi.fn().mockResolvedValue(makeAckResp(TabType.AGENT, 'a1', 3n, 3n))
-        const attentionAck = createTabAttentionAckStore({ sendAck })
+        const attentionAck = createTestAckStore(sendAck)
         const [tabs, setTabs] = createSignal<Tab[]>([
           makeAgentTab({
             id: 'a1',
@@ -476,7 +529,7 @@ describe('useVisibleFocusedAttentionAutoAck', () => {
     await createRoot(async (dispose) => {
       try {
         const sendAck = vi.fn().mockRejectedValue(new ChannelError('rpc', 'read only', { code: Code.PermissionDenied }))
-        const attentionAck = createTabAttentionAckStore({ sendAck })
+        const attentionAck = createTestAckStore(sendAck)
         const [tabs] = createSignal<Tab[]>([
           makeAgentTab({
             id: 'a-ro',

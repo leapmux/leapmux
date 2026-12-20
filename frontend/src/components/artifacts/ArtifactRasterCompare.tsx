@@ -10,8 +10,8 @@ import { SelectMenu } from '~/components/common/SelectMenu'
 import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { clamp } from '~/lib/clamp'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
-import { usePrefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { artifactViewAddress } from './artifactData'
+import { InvalidAnimation } from './ArtifactRaster'
 import { inspectArtifactRaster } from './artifactRasterSource'
 import { blobBytes, useManagedImageUrl } from './artifactRasterUrl'
 import {
@@ -31,6 +31,8 @@ import {
   artifactCompareSplitPane,
   artifactPanZoomTab,
 } from './artifacts.css'
+import { artifactViewState } from './artifactViewState'
+import { createRasterPlayback, RasterPlaybackButton } from './RasterPlayback'
 import { useArtifactBody } from './useArtifactBody'
 
 type CompareMode = 'swipe' | 'overlay' | 'split'
@@ -54,68 +56,51 @@ interface VisualAssetHandle {
   isSvg: () => boolean
   loading: () => boolean
   failed: () => boolean
-  playbackLimited: () => boolean
+  invalidAnimation: () => boolean
   onSvgLoad: (el: HTMLImageElement) => void
   onError: () => void
 }
 
-function useVisualAsset(
-  body: () => ArtifactBody | undefined,
-  reducedMotion: () => boolean,
-): VisualAssetHandle {
-  const prepared = createMemo(() => {
-    const loaded = body()
-    if (!loaded)
-      return undefined
-    const bytes = blobBytes(loaded.bytes)
-    if (loaded.revision.kind === ArtifactKind.SVG) {
-      return {
-        isSvg: true as const,
-        dims: undefined,
-        playbackLimited: false,
-        invalid: false,
-        request: {
-          blob: new Blob([bytes], { type: 'image/svg+xml' }),
-          posterOnly: false,
-        },
-      }
-    }
-    const inspected = inspectArtifactRaster(bytes, loaded.revision.mediaType || undefined)
-    if (!inspected) {
-      return {
-        isSvg: false as const,
-        dims: undefined,
-        playbackLimited: false,
-        invalid: true,
-        request: undefined,
-      }
-    }
-    const playbackLimited = inspected.animated && !inspected.canPlay
-    const posterOnly = inspected.animated && (!inspected.canPlay || reducedMotion())
-    return {
-      isSvg: false as const,
-      dims: inspected.dimensions,
-      playbackLimited,
-      invalid: false,
-      request: {
-        blob: new Blob([bytes], { type: inspected.mediaType }),
-        posterOnly,
-      },
-    }
-  })
+function prepareVisualAsset(body: ArtifactBody | undefined) {
+  if (!body)
+    return undefined
+  const bytes = blobBytes(body.bytes)
+  const isSvg = body.revision.kind === ArtifactKind.SVG
+  const raster = isSvg
+    ? undefined
+    : inspectArtifactRaster(bytes, body.revision.mediaType || undefined)
+  if (!isSvg && !raster)
+    return undefined
+  return {
+    isSvg,
+    raster,
+    blob: new Blob([bytes], { type: raster?.mediaType ?? 'image/svg+xml' }),
+  }
+}
 
+function useVisualAsset(
+  prepared: () => ReturnType<typeof prepareVisualAsset>,
+  playing: () => boolean,
+): VisualAssetHandle {
   const [svgDims, setSvgDims] = createSignal<{ width: number, height: number }>()
   createEffect(() => {
     prepared()
     setSvgDims(undefined)
   })
 
-  const { url, setUrl, loading, failed: mediaFailed, setFailed } = useManagedImageUrl(
-    () => prepared()?.request,
-  )
+  const { url, setUrl, loading, failed: mediaFailed, setFailed } = useManagedImageUrl(() => {
+    const current = prepared()
+    if (!current)
+      return undefined
+    const { raster, blob } = current
+    return { blob, posterOnly: !!raster?.animated && (!raster.canPlay || !playing()) }
+  })
 
-  const failed = () => (prepared()?.invalid ?? false) || mediaFailed()
-  const playbackLimited = () => prepared()?.playbackLimited ?? false
+  const failed = () => !prepared() || mediaFailed()
+  const invalidAnimation = () => {
+    const raster = prepared()?.raster
+    return !!raster?.animated && !raster.canPlay
+  }
   const isSvg = () => prepared()?.isSvg ?? false
 
   const onSvgLoad = (el: HTMLImageElement) => {
@@ -139,7 +124,7 @@ function useVisualAsset(
       return undefined
     const currentDims = isSvg()
       ? svgDims()
-      : prepared()?.dims
+      : prepared()?.raster?.dimensions
     return {
       url: currentUrl,
       width: currentDims?.width ?? 0,
@@ -152,7 +137,7 @@ function useVisualAsset(
     isSvg,
     loading,
     failed,
-    playbackLimited,
+    invalidAnimation,
     onSvgLoad,
     onError,
   }
@@ -218,7 +203,6 @@ export function ArtifactRasterCompare(props: {
   const baseAddress = createMemo(() => artifactViewAddress(baseView()))
 
   const documentVisible = useDocumentVisibility()
-  const reducedMotion = usePrefersReducedMotion()
   const visible = createMemo(() => props.visible && documentVisible())
 
   const { body: baseBody, error: baseError } = useArtifactBody(
@@ -235,23 +219,30 @@ export function ArtifactRasterCompare(props: {
   const [splitPct, setSplitPct] = createSignal(50)
   const [overlayOpacity, setOverlayOpacity] = createSignal(50)
 
-  const baseVisual = useVisualAsset(
-    () => visible()
-      ? baseBody()
-      : undefined,
-    reducedMotion,
-  )
-  const currentVisual = useVisualAsset(
-    () => visible()
-      ? props.body
-      : undefined,
-    reducedMotion,
-  )
+  const base = createMemo(() => visible()
+    ? prepareVisualAsset(baseBody())
+    : undefined)
+  const current = createMemo(() => visible()
+    ? prepareVisualAsset(props.body)
+    : undefined)
+  const animated = () => base()?.raster?.animated || current()?.raster?.animated
+  const playback = createRasterPlayback(() => {
+    if (!base() || !current())
+      return []
+    const targets = []
+    if (base()?.raster?.canPlay)
+      targets.push(artifactViewState(props.workerId, effectiveBaseId()).playback)
+    if (current()?.raster?.canPlay)
+      targets.push(artifactViewState(props.workerId, currentRefId()).playback)
+    return targets
+  })
+  const baseVisual = useVisualAsset(base, playback.playing)
+  const currentVisual = useVisualAsset(current, playback.playing)
 
-  const playbackLimited = () => baseVisual.playbackLimited() || currentVisual.playbackLimited()
+  const invalidAnimation = () => baseVisual.invalidAnimation() || currentVisual.invalidAnimation()
   const nonPlaybackFailure = () =>
-    (baseVisual.failed() && !baseVisual.playbackLimited())
-    || (currentVisual.failed() && !currentVisual.playbackLimited())
+    (baseVisual.failed() && !baseVisual.invalidAnimation())
+    || (currentVisual.failed() && !currentVisual.invalidAnimation())
 
   const stageSize = createMemo<Size2D | null>(() => {
     const base = baseVisual.asset()
@@ -365,6 +356,7 @@ export function ArtifactRasterCompare(props: {
               layerCount={mode() === 'split'
                 ? 1
                 : 2}
+              extraActions={<Show when={animated()}><RasterPlaybackButton playback={playback} /></Show>}
               class={artifactPanZoomTab}
             >
               <Switch>
@@ -478,13 +470,13 @@ export function ArtifactRasterCompare(props: {
                 </Match>
               </Switch>
             </PanZoomViewport>
-            <Show when={playbackLimited()}>
-              <p role="status">Animation exceeds the playback limit.</p>
+            <Show when={invalidAnimation()}>
+              <InvalidAnimation />
             </Show>
           </>
         </Match>
-        <Match when={playbackLimited() && !nonPlaybackFailure()}>
-          <p role="status">Animation exceeds the playback limit.</p>
+        <Match when={invalidAnimation() && !nonPlaybackFailure()}>
+          <InvalidAnimation />
         </Match>
       </Switch>
     </div>

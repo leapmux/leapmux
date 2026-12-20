@@ -43,6 +43,8 @@ export interface SidebarSectionDef {
    * inside the JSX still update fine-grainedly via SolidJS getters.
    */
   content: (ctx?: { visible: Accessor<boolean> }) => JSX.Element
+  /** Content that stays below the header while the section body scrolls. */
+  pinnedContent?: () => JSX.Element
   /** Whether section can be collapsed/expanded. Default: true. */
   collapsible?: boolean
   /** Whether the section is currently visible. Default: true. */
@@ -62,7 +64,7 @@ export interface SidebarSectionDef {
    * Solid's `JSX.Element` union excludes functions, so a producer that forgets
    * the `() =>` is a compile error rather than a menu that closes itself.
    */
-  headerActions?: (pane?: { open: Accessor<boolean>, scroller: Accessor<HTMLElement | undefined> }) => JSX.Element
+  headerActions?: (pane?: { open: Accessor<boolean> }) => JSX.Element
   /**
    * Rail-only section: no expandable content panel; only shows in the rail.
    * In the expanded sidebar it renders `content` at the bottom without a collapsible header.
@@ -257,12 +259,13 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
             const sectionVisible = () => !props.isCollapsed && sectionOpen()
             // Content is rendered once per section mount. Reactive props inside
             // the returned JSX update fine-grainedly via SolidJS prop getters.
+            const renderedPinnedContent = section().pinnedContent?.()
             const renderedContent = section().content({ visible: sectionVisible })
             // Rendered once per section mount, for the same reason as the
             // content above: a header action holds a popover trigger, and a
             // node rebuilt under an open popover takes the popover with it.
             const [contentEl, setContentEl] = createSignal<HTMLDivElement>()
-            const renderedHeaderActions = section().headerActions?.({ open: sectionOpen, scroller: contentEl })
+            const renderedHeaderActions = section().headerActions?.({ open: sectionOpen })
 
             const isStatic = () => section().collapsible === false
             const isDraggable = () => section().draggable === true
@@ -438,7 +441,8 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
                     : ''}`}
                   >
                     <div class={styles.collapsibleContentInner}>
-                      <div class={styles.sidebarContent} ref={setContentEl}>
+                      {renderedPinnedContent}
+                      <div class={styles.sidebarContent} ref={setContentEl} data-testid="sidebar-section-scroll">
                         {renderedContent}
                       </div>
                     </div>

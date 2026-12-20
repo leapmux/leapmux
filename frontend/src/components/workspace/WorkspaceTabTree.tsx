@@ -33,7 +33,7 @@ import ShieldAlert from 'lucide-solid/icons/shield-exclamation-point'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import WifiOff from 'lucide-solid/icons/wifi-off'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createMemo, createSignal, Match, on, Show, Switch, useContext } from 'solid-js'
+import { children, createEffect, createMemo, createSignal, Match, on, Show, Switch, useContext } from 'solid-js'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
@@ -65,7 +65,7 @@ import { workerInfoStore } from '~/stores/workerInfo.store'
 import { terminalStatusClassList } from '../shell/terminalStatus'
 import { RowLabelWithStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
-import { primaryAction, sidebarActions, sidebarActionsCluster } from '../tree/sidebarActions.css'
+import { actionSlot, primaryAction, sidebarActions, sidebarActionsCluster } from '../tree/sidebarActions.css'
 import { bindBranchActions, WORKER_OFFLINE_BRANCH_REASON, WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
 import { BranchContextMenu } from './BranchContextMenu'
 import { repoOriginUrlFromKey } from './branchKeys'
@@ -173,6 +173,38 @@ async function unpinLocation(pins: CheckoutPinsStore, workspaceId: string, ids: 
   }
 }
 
+function pinExplanation(pin: ResolvedPin): string {
+  switch (pin.state) {
+    case 'replaced': {
+      const reason = pin.mismatch || 'The folder or its Git metadata no longer matches this pin.'
+      return `${reason} Restore the original folder or unpin and pin the current folder again.`
+    }
+    case 'missing':
+      return 'The Worker cannot find the pinned folder. Restore it at the saved path, then retry.'
+    case 'inaccessible':
+      return 'The Worker cannot inspect this folder. Check its permissions and Git metadata, then retry.'
+    case 'offline':
+      return 'The Worker is offline. Reconnect it to verify this pin.'
+    case 'unknown':
+      return 'The Worker could not verify this pin. Check the connection and retry.'
+    case 'loading':
+      return 'The Worker is checking this pin.'
+    case 'ready':
+      return ''
+  }
+}
+
+async function retryPins(pins: CheckoutPinsStore, workspaceId: string, ids: string[]) {
+  const accountCurrent = pins.captureAccount()
+  await pins.resolvePins(ids)
+  if (!accountCurrent())
+    return
+  const requested = new Set(ids)
+  const unresolved = pins.forWorkspace(workspaceId).find(pin => requested.has(pin.pinId) && pin.state !== 'ready')
+  if (unresolved)
+    showWarnToast(pinExplanation(unresolved))
+}
+
 const LocationItems: Component<{
   workerId: string
   path: string
@@ -219,7 +251,7 @@ const LocationItems: Component<{
         <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => pins?.inspectPin(sel.workspaceId(), identity()!)}>Inspect Changes</DisabledReasonMenuItem>
       </Show>
       <Show when={needsPinRetry()}>
-        <button type="button" role="menuitem" onClick={() => props.pinIds && void pins?.resolvePins(props.pinIds)}>Retry</button>
+        <button type="button" role="menuitem" onClick={() => pins && props.pinIds && void retryPins(pins, sel.workspaceId(), props.pinIds)}>Retry</button>
       </Show>
       <DisabledReasonMenuItem
         reason={identity()
@@ -584,7 +616,7 @@ const TabLeaf: Component<{
         <Check size={14} class={css.tabIcon} aria-hidden="true" />
       </Show>
       <Show when={props.tab.type === CommonTabType.AGENT && !!props.tab.additionalDirs?.length && props.tab.additionalDirs}>
-        {dirs => <Tooltip text={dirs().join('\n')}><span class={css.collapsedCountBadge}>{`+${dirs().length}`}</span></Tooltip>}
+        {dirs => <Tooltip text={dirs().join('\n')}><span class="badge compact" data-variant="secondary">{`+${dirs().length}`}</span></Tooltip>}
       </Show>
       <Show when={props.childContext}>
         {ctx => <ChildContextPill context={ctx()} />}
@@ -807,6 +839,7 @@ const TabNodeList: Component<{ nodes: readonly TabNode[], depth: number }> = (pr
 // --- Depth-1 Place Rows ---
 
 const PlaceRowShell: Component<{
+  description?: string
   pinned?: boolean | undefined
   start?: (() => void) | undefined
   placeKey: string
@@ -819,6 +852,8 @@ const PlaceRowShell: Component<{
   actions?: JSX.Element
 }> = (props) => {
   const sel = useRowSelection()
+  // Reading the JSX prop twice creates two menus that both listen on the row.
+  const rowActions = children(() => props.actions)
   const expandable = createMemo(() => props.nodes.length > 0)
   const [row, setRow] = createSignal<HTMLElement>()
   const dragDrop = useDragDropContext()
@@ -848,6 +883,7 @@ const PlaceRowShell: Component<{
           setRow(el)
         }}
         class={`${shared.node} ${css.placeRow}`}
+        aria-description={props.description}
         data-place={props.placeKey}
         data-contains-current={containsCurrent() || undefined}
         tabIndex={!expandable() && props.pinned && props.onRowEl
@@ -890,13 +926,23 @@ const PlaceRowShell: Component<{
         </Show>
         {props.icon}
         {props.label}
-        <Show when={props.pinned}><Tooltip text="Pinned"><Pin size={13} aria-label="Pinned" class={css.pin} /></Tooltip></Show>
+        <Show when={props.pinned}>
+          <Tooltip text="Pinned">
+            <span
+              class={props.start
+                ? css.pin
+                : actionSlot}
+            >
+              <Pin size={13} aria-label="Pinned" class={css.pin} />
+            </span>
+          </Tooltip>
+        </Show>
         {props.trailing}
         <RolledUpNotificationDot
           folded={() => sel.isCollapsed(props.placeKey)}
           tabs={() => sel.liveTabs(flattenTabNodes(props.nodes))}
         />
-        <Show when={(!sel.archived() && props.start) || props.actions !== undefined}>
+        <Show when={(!sel.archived() && props.start) || rowActions() !== undefined}>
           <div class={!sel.archived() && props.start
             ? sidebarActionsCluster
             : sidebarActions}
@@ -917,7 +963,7 @@ const PlaceRowShell: Component<{
                 />
               )}
             </Show>
-            {props.actions}
+            {rowActions()}
           </div>
         </Show>
       </div>
@@ -1064,18 +1110,42 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
 const UnavailablePinRow: Component<{ place: Accessor<UnavailablePinPlace>, pins: CheckoutPinsStore }> = (props) => {
   const sel = useRowSelection()
   const [rowEl, setRowEl] = createContextMenuAnchor()
+  const description = () => {
+    const { pin } = props.place()
+    return [
+      pin.path,
+      pinExplanation(pin),
+    ].filter(Boolean).join('\n')
+  }
   return (
     <PlaceRowShell
       pinned
       placeKey={props.place().key}
       nodes={props.place().nodes}
       testId="tab-tree-unavailable-pin"
+      description={description()}
       onRowEl={setRowEl}
       icon={<Folder size={14} />}
-      label={<span class={css.tabLabel}>{props.place().displayLabel}</span>}
+      label={(
+        <Tooltip
+          content={(
+            <>
+              <Show when={props.place().pin.path}>{path => <div>{path()}</div>}</Show>
+              <div>{pinExplanation(props.place().pin)}</div>
+            </>
+          )}
+        >
+          <span class={shared.labelWithStats}>
+            <span class={css.tabLabel}>{props.place().displayLabel}</span>
+            <Show when={props.place().statusLabel}>
+              {status => <span class="badge compact" data-variant="warning">{status()}</span>}
+            </Show>
+          </span>
+        </Tooltip>
+      )}
       actions={(
         <DropdownMenu contextMenuFor={rowEl} trigger={rowContextMenuTrigger({ 'data-testid': 'unavailable-pin-menu' })}>
-          <button type="button" role="menuitem" onClick={() => void props.pins.resolvePins(props.place().pinIds)}>Retry</button>
+          <button type="button" role="menuitem" onClick={() => void retryPins(props.pins, sel.workspaceId(), props.place().pinIds)}>Retry</button>
           <Show when={!sel.archived()}>
             <button type="button" role="menuitem" onClick={() => void unpinLocation(props.pins, sel.workspaceId(), props.place().pinIds)}>Unpin</button>
           </Show>
@@ -1105,7 +1175,7 @@ const ViewersPlaceRow: Component<{ place: Accessor<ViewersPlace> }> = (props) =>
       label={<RowLabelWithStats label={props.place().displayLabel} stats={undefined} />}
       trailing={(
         <Show when={sel.isCollapsed(props.place().key)}>
-          <span class={css.collapsedCountBadge}>{count()}</span>
+          <span class="badge compact" data-variant="secondary">{count()}</span>
         </Show>
       )}
       actions={(
@@ -1258,7 +1328,7 @@ function resolvedPinsEqual(a: readonly ResolvedPin[], b: readonly ResolvedPin[])
   for (let i = 0; i < a.length; i++) {
     const x = a[i]!
     const y = b[i]!
-    if (x.pinId !== y.pinId || x.workerId !== y.workerId || x.path !== y.path || x.state !== y.state
+    if (x.pinId !== y.pinId || x.workerId !== y.workerId || x.path !== y.path || x.state !== y.state || x.mismatch !== y.mismatch
       || x.gitToplevel !== y.gitToplevel || x.repoRoot !== y.repoRoot || x.originUrl !== y.originUrl
       || x.branchName !== y.branchName || x.isWorktree !== y.isWorktree || x.repoLabel !== y.repoLabel) {
       return false

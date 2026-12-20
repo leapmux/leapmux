@@ -485,7 +485,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                             <span>{info().title}</span>
                           </button>
                           <Show when={info().openBadge}>
-                            {badge => <span class={styles.libraryOpenBadge}>{badge()}</span>}
+                            {badge => <span class={`badge compact ${styles.libraryStatus}`} data-variant="success">{badge()}</span>}
                           </Show>
                         </div>
                         <div class={styles.libraryMobileCardMeta}>
@@ -493,14 +493,14 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                           <span>{`v${info().rev?.ordinal ?? 1n}`}</span>
                           <span>{sourceLabel(entry)}</span>
                           <Show when={multiWorker()}>
-                            <span class={styles.libraryWorkerBadge}>{entry.workerName || entry.workerId}</span>
+                            <span class={`badge compact ${styles.libraryWorkerBadge}`} data-variant="secondary">{entry.workerName || entry.workerId}</span>
                           </Show>
                           <span class={styles.libraryNumeric}>
                             <RelativeTime timestamp={info().rev?.createdAt ?? ''} fallback="—" class={styles.libraryTime} />
                           </span>
                           <span class={styles.libraryNumeric}>{formatBytes(info().rev?.sourceSize ?? 0n)}</span>
                           <Show when={entry.summary.hidden}>
-                            <span class={styles.libraryHiddenBadge}>Hidden</span>
+                            <span class={`badge compact ${styles.libraryStatus}`} data-variant="secondary">Hidden</span>
                           </Show>
                         </div>
                         {renderRowActions(entry)}
@@ -581,10 +581,10 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                             <span>{info().title}</span>
                           </button>
                           <Show when={info().openBadge}>
-                            {badge => <span class={styles.libraryOpenBadge}>{badge()}</span>}
+                            {badge => <span class={`badge compact ${styles.libraryStatus}`} data-variant="success">{badge()}</span>}
                           </Show>
                           <Show when={entry.summary.hidden}>
-                            <span class={styles.libraryHiddenBadge}>Hidden</span>
+                            <span class={`badge compact ${styles.libraryStatus}`} data-variant="secondary">Hidden</span>
                           </Show>
                         </td>
                         <td class={styles.libraryTd}>{artifactKindLabel(info().rev?.kind ?? ArtifactKind.UNSPECIFIED)}</td>
@@ -592,7 +592,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                         <td class={styles.libraryTd}>{sourceLabel(entry)}</td>
                         <Show when={multiWorker()}>
                           <td class={styles.libraryWorkerCell}>
-                            <span class={styles.libraryWorkerBadge}>
+                            <span class={`badge compact ${styles.libraryWorkerBadge}`} data-variant="secondary">
                               <ClippedText text={entry.workerName || entry.workerId} focusWhenClipped class={styles.libraryWorkerLabel} />
                             </span>
                           </td>

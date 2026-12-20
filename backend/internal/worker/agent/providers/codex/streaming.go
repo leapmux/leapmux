@@ -88,10 +88,10 @@ func (a *Agent) bufferCodexModelText(
 		a.replayPendingCodexChildEvents(threadID, route)
 		sink = route.childSink
 	}
-	fragment := buffer.AppendForNativeTurn(scopeID, kind, text, join, providerkit.NativeTurnRef{SessionID: threadID, TurnID: turnID})
-	update := agent.VisibleModelProgress(scopeID, fragment, kind)
-	update.PreviewOnly = !reportProgress
-	sink.ReportProgress(update)
+	buffer.AppendForNativeTurn(scopeID, kind, text, join, providerkit.NativeTurnRef{SessionID: threadID, TurnID: turnID})
+	if reportProgress {
+		sink.ReportProgress(agent.ModelTextProgress(scopeID, text))
+	}
 }
 
 func (a *Agent) reportCodexModelProgress(scopeID, threadID, text string) {
@@ -296,13 +296,6 @@ func (a *Agent) observeReasoningText(itemID, kind, threadID, text string, summar
 
 	if resetRetained {
 		a.discardCodexModelText(itemID, threadID)
-		// The summary replaces the raw preview. Retain the count of the
-		// stream that arrived first and continue to count only that stream.
-		if sink, ok := a.codexReadyThreadSink(threadID); ok {
-			reset := agent.ResetModelScopeProgress(itemID)
-			reset.PreviewOnly = true
-			sink.ReportProgress(reset)
-		}
 	}
 	if retainText {
 		a.bufferCodexModelText(itemID, threadID, "", text, agent.AssembledMessageKindReasoning, join, countKind == kind)
