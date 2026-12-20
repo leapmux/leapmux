@@ -150,7 +150,7 @@ export const ToolRunningBadge: Component<ToolRunningBadgeProps> = (props) => {
   })
 
   // ONE span, and one Tooltip that is always mounted. The retry state changes
-  // the span's class and its text, never its identity -- a second <Show> branch
+  // the span's variant and its text, never its identity -- a second <Show> branch
   // would build a fresh span and a fresh text node when a retry starts or
   // resolves, which is exactly the node replacement that collapses a selection
   // across the badge. An empty `text` disables the Tooltip (see TooltipProps),
@@ -161,9 +161,10 @@ export const ToolRunningBadge: Component<ToolRunningBadgeProps> = (props) => {
       {view => (
         <Tooltip text={view().permissionCheck?.detail ?? view().retry?.detail ?? ''}>
           <span
-            class={view().retry && !view().permissionCheck
-              ? `${styles.root} ${styles.retry}`
-              : styles.root}
+            class={`badge compact ${styles.root}`}
+            data-variant={view().retry && !view().permissionCheck
+              ? 'warning'
+              : 'secondary'}
             data-testid="tool-running-badge"
           >
             {view().permissionCheck?.label ?? view().retry?.label ?? view().elapsedText}

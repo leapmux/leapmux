@@ -208,7 +208,7 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		UserID:      userid.MustNew(user.ID),
 		Name:        "canon-section",
 		Position:    "a0",
-		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 		Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
 	}))
 

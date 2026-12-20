@@ -86,15 +86,6 @@ func (s *workspaceSectionItemStore) Delete(ctx context.Context, p store.DeleteWo
 	}))
 }
 
-func (s *workspaceSectionItemStore) DeleteBySection(ctx context.Context, sectionID string) error {
-	return s.conn.queryError(s.conn.q.DeleteWorkspaceSectionItemsBySection(ctx, stringToNull(sectionID)))
-}
-
-func (s *workspaceSectionItemStore) HasItemsBySection(ctx context.Context, sectionID string) (bool, error) {
-	ok, err := s.conn.q.HasWorkspaceSectionItemsBySection(ctx, stringToNull(sectionID))
-	return ok, s.conn.queryError(err)
-}
-
 func (s *workspaceSectionItemStore) IsInArchivedSection(ctx context.Context, p store.IsWorkspaceInArchivedSectionParams) (bool, error) {
 	owner, ok := userid.OwnerFilter(p.UserID)
 	if !ok {

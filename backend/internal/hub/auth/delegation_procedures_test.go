@@ -133,9 +133,6 @@ var newlyDelegationReachable = map[string]string{
 	leapmuxv1connect.WorkspaceServiceMoveWorkspaceProcedure:    "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit, and the handler refuses a bearer a move across the archive boundary",
 	leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure:  "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit",
 	leapmuxv1connect.SectionServiceListSectionsProcedure:       "the sidebar is layout, which ExecuteLayoutCommands already reaches",
-	leapmuxv1connect.SectionServiceCreateSectionProcedure:      "the sidebar is layout, which ExecuteLayoutCommands already reaches",
-	leapmuxv1connect.SectionServiceRenameSectionProcedure:      "the sidebar is layout, which ExecuteLayoutCommands already reaches",
-	leapmuxv1connect.SectionServiceDeleteSectionProcedure:      "the sidebar is layout, which ExecuteLayoutCommands already reaches",
 	leapmuxv1connect.SectionServiceMoveSectionProcedure:        "the sidebar is layout, which ExecuteLayoutCommands already reaches",
 	leapmuxv1connect.LayoutServiceCloseArtifactViewerProcedure: "shares workspace:write with ExecuteLayoutCommands; the handler refuses delegation bearers (!user.Credential.IsDelegation()) and requires artifact:write",
 }

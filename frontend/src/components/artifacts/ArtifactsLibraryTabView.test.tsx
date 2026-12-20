@@ -239,6 +239,8 @@ describe('ArtifactsLibraryTabView', () => {
     await screen.findByRole('button', { name: 'Alpha Plan' })
     expect(screen.getByRole('button', { name: 'Beta Diagram' })).toBeVisible()
     expect(screen.getByText('Hidden')).toBeVisible()
+    expect(screen.getByText('Hidden')).toHaveClass('badge')
+    expect(screen.getByText('Hidden')).toHaveAttribute('data-variant', 'secondary')
 
     // Pagination via Load more retains page 1.
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }))

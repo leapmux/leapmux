@@ -580,6 +580,18 @@ test.describe('color-scheme follows the app', () => {
 test.describe('unified warm precision theme primitives', () => {
   test.use({ colorScheme: 'light' })
 
+  test('keeps Oat font smoothing on the page and inside overlays', async ({ page, leapmuxServer }) => {
+    const dialog = await openPreferencesAs(page, leapmuxServer.adminToken, 'appearance')
+    const values = await dialog.evaluate(el => [
+      getComputedStyle(document.body).getPropertyValue('-webkit-font-smoothing'),
+      getComputedStyle(el).getPropertyValue('-webkit-font-smoothing'),
+    ])
+    const expected = await page.evaluate(() => CSS.supports('-webkit-font-smoothing', 'antialiased')
+      ? 'antialiased'
+      : '')
+    expect(values).toEqual([expected, expected])
+  })
+
   test('renders flat cards, flat primary button borders, derived hover, and steady setting row headings', async ({ page, leapmuxServer }) => {
     // Visit /login first (unauthenticated, Default light) where LoginPage renders
     // an in-flow .card:not([popover]) and an unstyled primary <button type="submit">.

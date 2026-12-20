@@ -228,12 +228,11 @@ func (owner *transcriptOwner) PublishSessionInfo(info map[string]interface{}) bo
 }
 
 // The progress publisher owns replay. Caching part of a revision in the
-// scalar session fields could bring back a discarded draft on reconnect.
+// scalar session fields could restore a stale counter on reconnect.
 func isGenerationProgressKey(key string) bool {
 	switch key {
 	case contracts.SessionInfoKeyGenerationProgressRevision, contracts.SessionInfoKeyThinkingTokens,
-		contracts.SessionInfoKeyOutputBytes, contracts.SessionInfoKeyOutputBytesMinimum,
-		contracts.SessionInfoKeyLiveAnswer, contracts.SessionInfoKeyLiveReasoning:
+		contracts.SessionInfoKeyOutputBytes, contracts.SessionInfoKeyOutputBytesMinimum:
 		return true
 	}
 	return false

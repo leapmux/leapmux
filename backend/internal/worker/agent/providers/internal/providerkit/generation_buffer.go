@@ -56,18 +56,18 @@ func (b *GenerationBuffer) Append(scopeID string, kind agent.AssembledMessageKin
 	b.append(scopeID, kind, text, join, generationNativeTurn{})
 }
 
-// AppendForNativeTurn returns the appended fragment including paragraph separators.
-// It retains the turn identity when every fragment of the scope agrees.
-func (b *GenerationBuffer) AppendForNativeTurn(scopeID string, kind agent.AssembledMessageKind, text string, join TextJoin, turn NativeTurnRef) string {
+// AppendForNativeTurn retains the turn identity when every fragment of the scope agrees.
+func (b *GenerationBuffer) AppendForNativeTurn(scopeID string, kind agent.AssembledMessageKind, text string, join TextJoin, turn NativeTurnRef) {
 	if turn.SessionID == "" || turn.TurnID == "" {
-		return b.append(scopeID, kind, text, join, generationNativeTurn{})
+		b.Append(scopeID, kind, text, join)
+		return
 	}
-	return b.append(scopeID, kind, text, join, generationNativeTurn{sessionID: turn.SessionID, turnID: turn.TurnID})
+	b.append(scopeID, kind, text, join, generationNativeTurn{sessionID: turn.SessionID, turnID: turn.TurnID})
 }
 
-func (b *GenerationBuffer) append(scopeID string, kind agent.AssembledMessageKind, text string, join TextJoin, turn generationNativeTurn) string {
+func (b *GenerationBuffer) append(scopeID string, kind agent.AssembledMessageKind, text string, join TextJoin, turn generationNativeTurn) {
 	if scopeID == "" || text == "" {
-		return ""
+		return
 	}
 	b.mu.Lock()
 	if b.segments == nil {
@@ -82,13 +82,10 @@ func (b *GenerationBuffer) append(scopeID string, kind agent.AssembledMessageKin
 		segment.turn = generationNativeTurn{mixed: true}
 	}
 	segment.kind = kind
-	before := segment.text.Len()
 	AppendText(&segment.text, text, join)
-	fragment := segment.text.String()[before:]
 	snapshot := captureGenerationSnapshot(segment)
 	b.mu.Unlock()
 	traceGenerationSnapshot(scopeID, kind, snapshot)
-	return fragment
 }
 
 // ScopeSnapshot reads one open stream scope without changing its lifetime.

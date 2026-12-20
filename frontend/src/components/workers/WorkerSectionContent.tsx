@@ -907,7 +907,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   />
                   {renderTitleOrRename(renameRowKey, () => workerName() || '\u2014', 'worker-name', commitWorkerRename)}
                   <Show when={linkedSsh()}>
-                    <span class={styles.sshBadge} data-testid="worker-ssh-badge">SSH</span>
+                    <span class="badge compact" data-variant="secondary" data-testid="worker-ssh-badge">SSH</span>
                   </Show>
                   <div class={sidebarActionsSlot}>
                     {/* The dot and the three-dot trigger share one cell: the
@@ -1126,7 +1126,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     data-testid="ssh-host-chevron-spacer"
                   />
                   {renderTitleOrRename(renameRowKey, label, 'ssh-host-name', commitSshRename)}
-                  <span class={styles.sshBadge} data-testid="worker-ssh-badge">SSH</span>
+                  <span class="badge compact" data-variant="secondary" data-testid="worker-ssh-badge">SSH</span>
                   <div class={sidebarActionsSlot}>
                     <div class={actionSlot}>
                       <Show

@@ -1,5 +1,6 @@
+import type { TabMetadataStore } from './tabMetadata.store'
 import type { AckTabAttentionResponse, TabAttentionState } from '~/generated/proto/leapmux/v1/worker_private_pb'
-import { getOwner, onCleanup } from 'solid-js'
+import { batch, getOwner, onCleanup } from 'solid-js'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { workerPrivate } from '~/api/workerRpc'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -140,6 +141,7 @@ function persistPendingAcks(byWorker: PersistedPendingAttentionAcks): void {
 }
 
 export interface CreateTabAttentionAckStoreOpts {
+  metadata: Pick<TabMetadataStore, 'get' | 'applyTabAttentionState'>
   /** Override RPC sender for tests; defaults to `workerPrivate.ackTabAttention`. */
   sendAck?: (
     workerId: string,
@@ -164,7 +166,7 @@ interface BackoffState {
  * persistence (`KEY_PENDING_ATTENTION_ACKS`), per-`(workerId, tabKey)` backoff
  * on transient failures, and bootstrap/live confirmation pruning.
  */
-export function createTabAttentionAckStore(opts: CreateTabAttentionAckStoreOpts = {}) {
+export function createTabAttentionAckStore(opts: CreateTabAttentionAckStoreOpts) {
   const sendAck = opts.sendAck
     ?? ((workerId, tab, throughSeq) => workerPrivate.ackTabAttention(workerId, { tab, throughSeq }))
   const now = opts.now ?? Date.now
@@ -256,8 +258,16 @@ export function createTabAttentionAckStore(opts: CreateTabAttentionAckStoreOpts 
         }
         const confirmedAck = Number(confirmed.ackSeq)
         const confirmedAttention = Number(confirmed.attentionSeq)
-        if (confirmedAck >= latest || confirmedAck >= confirmedAttention)
+        if (confirmedAck < latest && confirmedAck < confirmedAttention)
+          return
+        // The RPC can finish before the private stream updates the tab.
+        // Retire the optimistic dismissal together with its confirmation.
+        batch(() => {
+          const current = opts.metadata.get(tabId)?.attentionSeq
+          if (current === BigInt(targetSeq))
+            opts.metadata.applyTabAttentionState(workerId, confirmed)
           pruneEntries(workerId, [tabKey])
+        })
       })
       .catch((err: unknown) => {
         if (callGeneration !== generation)

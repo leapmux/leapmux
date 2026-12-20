@@ -165,7 +165,7 @@ export const BrowserControlBanner: Component<BrowserControlBannerProps> = (props
                 ? 'Click an element to select it. Esc cancels.'
                 : userLine(props.windowShown === true)}
             <Show when={props.offline}>
-              <span class={styles.offlineBadge} data-testid="browser-offline-badge">Offline preview</span>
+              <span class={`badge compact ${styles.offlineBadge}`} data-variant="secondary" data-testid="browser-offline-badge">Offline preview</span>
             </Show>
           </span>
           <ControlButton

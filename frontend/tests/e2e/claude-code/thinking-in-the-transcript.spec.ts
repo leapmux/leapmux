@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test'
 import { claudeTest } from '../claude-fixtures'
+import { exerciseCompletedMessageRows } from '../helpers/completedMessageRows'
 import { expectContextUsage } from '../helpers/contextUsage'
 import { bandRows, sendMessage, waitForAgentIdle } from '../helpers/ui'
 
@@ -21,4 +22,8 @@ claudeTest.describe('Claude Code transcript and context', () => {
     await expect(thought).toBeVisible()
     await expectContextUsage(page, usage)
   })
+})
+
+claudeTest('shows completed thoughts, messages and tool results before the turn ends', async ({ native }) => {
+  await exerciseCompletedMessageRows(native)
 })

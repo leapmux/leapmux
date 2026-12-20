@@ -99,9 +99,7 @@ func NeedsDefaults(existing []store.WorkspaceSection) bool {
 func presentDefaults(existing []store.WorkspaceSection) map[leapmuxv1.SectionType]store.WorkspaceSection {
 	present := make(map[leapmuxv1.SectionType]store.WorkspaceSection, len(existing))
 	for _, sec := range existing {
-		if sec.SectionType != leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM {
-			present[sec.SectionType] = sec
-		}
+		present[sec.SectionType] = sec
 	}
 	return present
 }
@@ -138,7 +136,7 @@ func EnsureDefaults(
 	for i, def := range defaults {
 		if sec, ok := present[def.sectionType]; ok {
 			if sec.Name != def.name {
-				if err := st.WorkspaceSections().UpdateDefaultName(ctx, store.RenameWorkspaceSectionParams{
+				if err := st.WorkspaceSections().UpdateDefaultName(ctx, store.UpdateDefaultWorkspaceSectionNameParams{
 					ID:     sec.ID,
 					UserID: userID,
 					Name:   def.name,
@@ -194,7 +192,7 @@ func backfillPosition(
 	}
 	if prevPos != "" {
 		// Narrow to the smallest existing position strictly after prevPos so
-		// the new rank never collides with a custom or reordered section.
+		// the new rank never collides with a reordered section.
 		var upper string
 		for _, pos := range sortedPositions {
 			if pos > prevPos {

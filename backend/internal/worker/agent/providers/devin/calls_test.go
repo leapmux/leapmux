@@ -30,9 +30,8 @@ func TestDevinArgumentPreviewIsProgressOfTheModel(t *testing.T) {
 	assert.Empty(t, p.sink.Messages(), "a preview is no row")
 	updates := p.sink.ProgressUpdates()
 	require.Len(t, updates, 2, "an unchanged preview states nothing new")
-	assert.Equal(t, agent.ModelTextProgress(devinPreviewScope+"call_1", updates[0].Text), updates[0])
-	assert.Contains(t, updates[0].Text, "line one")
-	assert.NotContains(t, updates[1].Text, "line one", "the second preview counts only what the model added")
+	assert.Equal(t, agent.ModelTextProgress(devinPreviewScope+"call_1", `{"content":"line one"}`), updates[0])
+	assert.Equal(t, agent.ModelTextProgress(devinPreviewScope+"call_1", ", line two"), updates[1])
 
 	p.update(toolCall("call_1", "write", map[string]any{"file_path": "/a", "content": "line one, line two"}, nil))
 	p.agent.stateMu.Lock()

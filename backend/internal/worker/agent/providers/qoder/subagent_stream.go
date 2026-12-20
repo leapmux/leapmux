@@ -68,7 +68,7 @@ func (a *Agent) handleChildStreamFrame(childID, spawnID string, raw []byte) {
 	}
 
 	var completed []*qoderChildBlock
-	var preview agent.ProgressUpdate
+	var kind, delta string
 	a.childStreamMu.Lock()
 	if a.childStreams == nil {
 		a.childStreams = make(map[string]*qoderChildStream)
@@ -91,7 +91,7 @@ func (a *Agent) handleChildStreamFrame(childID, spawnID string, raw []byte) {
 				case "text":
 					block.truncated = appendQoderChildDelta(&block.text, start.Text)
 				}
-				preview = qoderPreview(block.kind, block.index, block.text.String())
+				kind, delta = block.kind, block.text.String()
 				stream.blocks[frame.Event.Index] = block
 			} else {
 				slog.Warn("qoder child has too many open content blocks", "agent_id", a.AgentID(), "spawn_tool_use_id", spawnID)
@@ -104,10 +104,10 @@ func (a *Agent) handleChildStreamFrame(childID, spawnID string, raw []byte) {
 			switch {
 			case block.kind == "text" && frame.Event.Delta.Type == "text_delta":
 				target, value = &block.text, frame.Event.Delta.Text
-				preview = qoderPreview(block.kind, block.index, value)
+				kind, delta = block.kind, value
 			case block.kind == "thinking" && frame.Event.Delta.Type == "thinking_delta":
 				target, value = &block.text, frame.Event.Delta.Thinking
-				preview = qoderPreview(block.kind, block.index, value)
+				kind, delta = block.kind, value
 			case block.kind == "tool_use" && frame.Event.Delta.Type == "input_json_delta":
 				target, value = &block.input, frame.Event.Delta.PartialJSON
 			}
@@ -126,8 +126,8 @@ func (a *Agent) handleChildStreamFrame(childID, spawnID string, raw []byte) {
 	}
 	a.childStreamMu.Unlock()
 
-	if preview.Text != "" {
-		sink.ReportProgress(preview)
+	if delta != "" {
+		sink.ReportProgress(agent.ModelTextProgress(qoderProgressScope(kind, frame.Event.Index), delta))
 	}
 	for _, block := range completed {
 		a.persistQoderChildBlock(childID, spawnID, block)
@@ -135,19 +135,6 @@ func (a *Agent) handleChildStreamFrame(childID, spawnID string, raw []byte) {
 			sink.ReportProgress(agent.CompleteModelProgress(qoderProgressScope(block.kind, block.index)))
 		}
 	}
-}
-
-func qoderPreview(name string, index int, text string) agent.ProgressUpdate {
-	var kind agent.AssembledMessageKind
-	switch name {
-	case "text":
-		kind = agent.AssembledMessageKindText
-	case "thinking":
-		kind = agent.AssembledMessageKindReasoning
-	default:
-		return agent.ProgressUpdate{}
-	}
-	return agent.VisibleModelProgress(qoderProgressScope(name, index), text, kind)
 }
 
 // takeBlocks retains native block order when a message ends without stop frames.

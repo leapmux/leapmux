@@ -20,11 +20,8 @@ import {
 } from './workspaceListState'
 
 /**
- * One sidebar mounts one `WorkspaceSectionContent` per workspace section, a
- * custom workspace section can sit on the other sidebar, and the section header
- * MENU is a further reader outside all of them. So every test below has two
- * readers -- a single reader agreeing with itself proves nothing about the
- * state this module exists to share.
+ * Workspaces and Archived can sit on different sidebars. Each section and
+ * its menu must see the same state, so the tests use two independent readers.
  */
 function reader() {
   return createRoot(dispose => ({

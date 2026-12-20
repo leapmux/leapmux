@@ -462,11 +462,11 @@ func TestWorkspaceMove_OptionalSectionReordersWithinCurrentSection(t *testing.T)
 			return proto.Marshal(&leapmuxv1.ListSectionsResponse{
 				Sections: []*leapmuxv1.Section{
 					{Id: "sec-prog", Name: "In progress", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS},
-					{Id: "sec-client", Name: "Client Work", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM},
+					{Id: "sec-arch", Name: "Archived", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED},
 				},
 				Items: []*leapmuxv1.SectionItem{
-					{SectionId: "sec-client", WorkspaceId: ws2, Position: "m"},
-					{SectionId: "sec-client", WorkspaceId: ws1, Position: "n"},
+					{SectionId: "sec-arch", WorkspaceId: ws2, Position: "m"},
+					{SectionId: "sec-arch", WorkspaceId: ws1, Position: "n"},
 				},
 			})
 		case leapmuxv1connect.WorkspaceServiceMoveWorkspaceProcedure:
@@ -488,13 +488,13 @@ func TestWorkspaceMove_OptionalSectionReordersWithinCurrentSection(t *testing.T)
 
 	data := runControl(t, "workspace", "move", "id:"+ws1, "--first").Data(t)
 	assert.Equal(t, ws1, data["id"])
-	assert.Equal(t, "sec-client", data["section_id"])
-	assert.Equal(t, "Client Work", data["section_name"])
+	assert.Equal(t, "sec-arch", data["section_id"])
+	assert.Equal(t, "Archived", data["section_name"])
 	assert.NotEmpty(t, data["position"])
 
 	require.Len(t, moveReqs, 1)
 	assert.Equal(t, ws1, moveReqs[0].GetWorkspaceId())
-	assert.Equal(t, "sec-client", moveReqs[0].GetSectionId())
+	assert.Equal(t, "sec-arch", moveReqs[0].GetSectionId())
 	assert.Less(t, moveReqs[0].GetPosition(), "m", "--first must rank before the existing first workspace in the same section")
 }
 

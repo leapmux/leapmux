@@ -2242,7 +2242,11 @@ describe('createMockModelServer', () => {
     const server = await startServer()
     const thinking = { reasoning: 'Weighing the options.', text: 'Done.' }
     await registerScenario(server, 'thinking', {
-      steps: [thinking, thinking, thinking],
+      steps: [
+        thinking,
+        { ...thinking, fullReasoning: 'Check both options individually.' },
+        thinking,
+      ],
     })
     const prompt = mockScenarioPrompt('thinking', 'Think first.')
 
@@ -2262,7 +2266,7 @@ describe('createMockModelServer', () => {
     // Codex reads both halves of its `Reasoning` item.
     expect(responses).toContain('"type":"reasoning"')
     expect(responses).toContain('"type":"summary_text","text":"Weighing the options."')
-    expect(responses).toContain('"type":"reasoning_text"')
+    expect(responses).toContain('"type":"reasoning_text","text":"Check both options individually."')
 
     const anthropic = await responseText(await fetch(`${server.url}/v1/messages`, {
       method: 'POST',

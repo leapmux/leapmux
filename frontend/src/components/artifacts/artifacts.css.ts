@@ -37,26 +37,6 @@ export const artifactCardMeta = style({
 export const artifactKindBadge = style({
   width: '28px',
   height: '28px',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--faint)',
-  color: 'var(--muted-foreground)',
-  border: '1px solid var(--border)',
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  flexShrink: 0,
-})
-
-export const artifactKindBadgeAccent = style({
-  width: '28px',
-  height: '28px',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--accent)',
-  color: 'var(--primary)',
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  flexShrink: 0,
 })
 
 export const artifactCardText = style({
@@ -76,21 +56,6 @@ export const artifactCardTitle = style({
   color: 'var(--foreground)',
   margin: 0,
   minWidth: 0,
-})
-
-export const artifactVersionBadge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  height: '20px',
-  padding: '0 7px',
-  borderRadius: 'var(--radius-full)',
-  backgroundColor: 'var(--faint)',
-  border: '1px solid var(--border)',
-  color: 'var(--muted-foreground)',
-  fontSize: '11px',
-  fontWeight: 500,
-  lineHeight: 1,
-  flexShrink: 0,
 })
 
 export const artifactCardSummary = style({

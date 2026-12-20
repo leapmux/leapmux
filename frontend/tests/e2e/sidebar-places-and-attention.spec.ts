@@ -1,4 +1,5 @@
-import type { Locator } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
+import type { ServerInfo } from './fixtures'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -12,7 +13,7 @@ import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { terminalXterm } from './helpers/terminal'
-import { assistantBubbles, attentionToggle, directoryGroupRow, expandWorkspaceRow, loginViaToken, needsAttentionRows, openWorkspace, selectedTabRow, sidebarSectionHeader, viewersGroupRow, workspaceChildren, workspaceRow } from './helpers/ui'
+import { assistantBubbles, attentionToggle, directoryGroupRow, expandWorkspaceRow, loginViaToken, needsAttentionRows, openWorkspace, selectedTabRow, setInitialBrowserPref, sidebarSectionHeader, viewersGroupRow, waitForWorkspaceReady, workspaceChildren, workspaceRow } from './helpers/ui'
 import { createGitRepo } from './helpers/worktree'
 
 test.describe('unified flat places and needs attention section', () => {
@@ -253,6 +254,10 @@ test.describe('unified flat places and needs attention section', () => {
         loginViaToken(peer, adminToken).then(() => openWorkspace(peer, wsB)),
       ])
 
+      // The two clients share the updates but have different sound settings.
+      await setInitialBrowserPref(peer, leapmuxServer.adminUserId, 'turnEndSound', 'none')
+      await peer.reload()
+      await waitForWorkspaceReady(peer)
       // Auto-hidden while empty (matching Goals & To-dos).
       await expect(attentionToggle(page)).toHaveCount(0)
       await expect(attentionToggle(peer)).toHaveCount(0)
@@ -267,13 +272,29 @@ test.describe('unified flat places and needs attention section', () => {
         'enter',
       ])
 
-      const bell = attentionToggle(page)
-      await expect(bell).toHaveText('1')
-      await expect(attentionToggle(peer)).toBeVisible()
-      await bell.click()
-      await expect(needsAttentionRows(page)).toHaveCount(0)
-      await bell.click()
-      await expect(sidebarSectionHeader(page, 'workspaces_in_progress').getByTestId('needs-attention-list')).toBeVisible()
+      for (const client of [page, peer]) {
+        const bell = attentionToggle(client)
+        const muted = client === peer
+        const icon = muted ? 'lucide-bell-off' : 'lucide-bell'
+        const suffix = muted ? ' · Sound muted' : ''
+        for (const expanded of [true, false]) {
+          const action = expanded ? 'Hide updates' : 'Show updates'
+          await client.mouse.move(600, 400)
+          await expect(bell).toHaveAccessibleName(`${action} (1)${suffix}`)
+          await expect(bell).toHaveAttribute('aria-expanded', String(expanded))
+          await expect(bell.locator('svg')).toContainClass(icon)
+          await expect(bell).toHaveText('1')
+          await expect(needsAttentionRows(client)).toHaveCount(expanded ? 1 : 0)
+          const transparent = 'rgba(0, 0, 0, 0)'
+          if (expanded)
+            await expect(bell).not.toHaveCSS('background-color', transparent)
+          else
+            await expect(bell).toHaveCSS('background-color', transparent)
+          await bell.hover()
+          await expect(client.getByRole('tooltip')).toHaveText(action + suffix)
+          await bell.click()
+        }
+      }
 
       const row = needsAttentionRows(page).filter({ hasText: 'Deploy shell' })
       await expect(row).toHaveCount(1)
@@ -461,9 +482,9 @@ test.describe('unified flat places and needs attention section', () => {
     const leafCloseX = await centerXOf(mainShellLeaf.getByTestId('workspace-tab-close'))
     const branchPlusX = await centerXOf(branchRow.getByRole('button', { name: 'New Tab Here' }))
     expect(Math.abs(leafCloseX - branchPlusX)).toBeLessThanOrEqual(1)
-    await expect(wsRow.getByText('(3)', { exact: true })).toHaveCSS('opacity', '1')
-    await expectCountAligned(workspaceRow(page, bgWs).getByText('(1)', { exact: true }))
-    await expectCountAligned(wsRow.getByText('(3)', { exact: true }))
+    await expect(wsRow.locator('.badge[data-variant="secondary"][data-tab-count="3"]')).toHaveCSS('opacity', '1')
+    await expectCountAligned(workspaceRow(page, bgWs).locator('.badge[data-variant="secondary"][data-tab-count="1"]'))
+    await expectCountAligned(wsRow.locator('.badge[data-variant="secondary"][data-tab-count="3"]'))
     await testInfo.attach('workspace-tabs', { body: await sidebarSectionHeader(page, 'workspaces_in_progress').screenshot(), contentType: 'image/png' })
 
     // 4. Files section (vertically scrolling DirectoryTree): verify scrollbar is active and check alignment.
@@ -538,16 +559,30 @@ test.describe('unified flat places and needs attention section', () => {
     await expect(last).toHaveAttribute('aria-current', 'true')
     const workspaces = sidebarSectionHeader(page, 'workspaces_in_progress')
     const locate = workspaces.getByTestId('workspace-locate')
-    for (let attempt = 0; attempt < 2; attempt++) {
-      await attentionToggle(page).click()
-      await expect(attentionRow).toBeInViewport({ ratio: 0.99 })
-      await expect(last).not.toBeInViewport()
-      await locate.click()
-      await expect(last).toBeFocused()
-      await expect(last).toBeInViewport({ ratio: 0.99 })
-    }
+    // Scrolling the tree to its last row must leave the updates in view.
+    const bell = attentionToggle(page)
+    await expect(attentionRow).toBeInViewport({ ratio: 0.99 })
+    await expect(last).toBeInViewport({ ratio: 0.99 })
+    await testInfo.attach('pinned-updates', { body: await workspaces.screenshot(), contentType: 'image/png' })
+    const panel = workspaces.getByTestId('needs-attention-panel')
+    const wsScroller = workspaces.getByTestId('sidebar-section-scroll')
+    const initialScroll = await wsScroller.evaluate((el) => {
+      el.scrollTop = Math.floor((el.scrollHeight - el.clientHeight) / 2)
+      return el.scrollTop
+    })
+    expect(initialScroll).toBeGreaterThan(0)
+    await bell.click()
+    await expect(panel).toHaveCSS('height', '0px')
+    await expect(last).not.toBeInViewport()
+    await bell.click()
+    await expect(attentionRow).toBeInViewport({ ratio: 0.99 })
+    expect(await wsScroller.evaluate(el => el.scrollTop)).toBe(initialScroll)
+    await locate.click()
+    await expect(last).toBeFocused()
+    await expect(last).toBeInViewport({ ratio: 0.99 })
+    await expect(attentionRow).toBeInViewport({ ratio: 0.99 })
     await testInfo.attach('located-tab', { body: await workspaces.screenshot(), contentType: 'image/png' })
-    const count = wsRow.getByText('(21)', { exact: true })
+    const count = wsRow.locator('.badge[data-variant="secondary"][data-tab-count="21"]')
     await expect(count).toBeVisible()
     await expectCountAligned(count)
     // Force a count wider than the menu without starting hundreds of terminals.
@@ -592,7 +627,6 @@ test.describe('unified flat places and needs attention section', () => {
     // narrowing the scrollport by 8px while publishing `--sidebar-scrollbar-width: 8px` must keep the button
     // centered on the header chevron without overlapping the 8px scrollbar track.
     if (wsOverflow.sb === 0) {
-      const wsScroller = page.locator('[data-testid="section-header-workspaces_in_progress"] [style*="--sidebar-scrollbar-width"]').first()
       await expect(wsScroller).toBeAttached()
       await wsScroller.evaluate((el) => {
         const htmlEl = el as HTMLElement
@@ -621,5 +655,349 @@ test.describe('unified flat places and needs attention section', () => {
         })
       }
     }
+  })
+
+  async function setupUpdateSlides(page: Page, leapmuxServer: ServerInfo, workspaceId: string) {
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const background = await createWorkspaceViaAPI(hubUrl, adminToken, 'Build checks')
+    const section = sidebarSectionHeader(page, 'workspaces_in_progress')
+    const panel = section.getByTestId('needs-attention-panel')
+    const first = workspaceRow(page, workspaceId)
+    await expect(first).toBeVisible()
+    await expect(panel).toHaveCSS('height', '0px')
+
+    // Read a real intermediate frame of each transition. Seeking the animation
+    // avoids depending on how often the host paints while running other tests.
+    const samples = await panel.evaluateHandle((el) => {
+      const result: {
+        height: number
+        gap: number
+        rowDelayMs: number
+        footerOpacity: number | undefined
+        rows: { top: number, bottom: number, opacity: number, inert: boolean }[]
+      }[] = []
+      el.addEventListener('transitionrun', (event) => {
+        if (!(event instanceof TransitionEvent) || event.target !== el || event.propertyName !== 'height')
+          return
+        const animation = el.getAnimations().find(a => a instanceof CSSTransition && a.transitionProperty === 'height')
+        if (!animation?.effect)
+          return
+        const duration = animation.effect.getComputedTiming().duration
+        if (typeof duration !== 'number')
+          return
+        const rowAnimations = el.getAnimations({ subtree: true }).filter(a => !(a instanceof CSSTransition) && a.playState === 'running')
+        const rowDelayMs = Math.max(0, ...rowAnimations.map(a => Math.abs(Number(a.currentTime) - Number(animation.currentTime))))
+        for (const motion of [animation, ...rowAnimations])
+          motion.currentTime = duration / 3
+        const box = el.getBoundingClientRect()
+        const footer = el.querySelector('[data-testid="needs-attention-footer"]')
+        result.push({
+          height: box.height,
+          rowDelayMs,
+          footerOpacity: footer
+            ? Number(getComputedStyle(footer).opacity)
+            : undefined,
+          gap: el.nextElementSibling!.getBoundingClientRect().top - box.bottom,
+          rows: Array.from(el.querySelectorAll<HTMLElement>('[data-testid="needs-attention-row"], [data-testid="needs-attention-exit"]'), (row) => {
+            const rect = row.getBoundingClientRect()
+            return {
+              top: rect.top - box.top,
+              bottom: rect.bottom - box.top,
+              opacity: Number(getComputedStyle(row).opacity),
+              inert: row.inert,
+            }
+          }).sort((a, b) => a.top - b.top),
+        })
+      })
+      return result
+    })
+    const panelHeight = () => panel.evaluate(el => el.getBoundingClientRect().height)
+    const finishSlide = async (before: number, after: number, checkFooter = false) => {
+      await expect.poll(panelHeight).toBeCloseTo(after, 0)
+      // Easing can bring the panel within half a pixel of its target while
+      // the rows are still moving. Read their resting positions only after
+      // the last animation has completed or been canceled.
+      await panel.evaluate(async (el) => {
+        const animations = el.getAnimations({ subtree: true }).filter(a => !(a instanceof CSSTransition) || ['height', 'transform'].includes(a.transitionProperty))
+        await Promise.allSettled(animations.map(a => a.finished))
+      })
+      const sample = await samples.evaluate(values => values.at(-1))
+      expect(sample?.height).toBeGreaterThan(Math.min(before, after))
+      expect(sample?.height).toBeLessThan(Math.max(before, after))
+      expect(sample?.gap).toBe(0)
+      expect(sample?.rowDelayMs).toBeLessThan(1)
+      if (checkFooter) {
+        expect(sample?.footerOpacity).toBeGreaterThan(0)
+        expect(sample?.footerOpacity).toBeLessThan(1)
+      }
+      await samples.evaluate((values) => {
+        values.length = 0
+      })
+      return sample!.rows
+    }
+    const openShell = (index: number) => runCLI(cli, [
+      'terminal',
+      'open',
+      '--workspace',
+      background,
+      '--worker',
+      workerId,
+      '--dir',
+      dataDir,
+      '--title',
+      `Build ${index}`,
+    ]) as Promise<{ id: string }>
+    const send = async (shell: { id: string }, input: string, count: number) => {
+      await runCLI(cli, [
+        'terminal',
+        'send',
+        shell.id,
+        input,
+        '--key',
+        'enter',
+      ])
+      await expect(attentionToggle(page)).toHaveText(String(count))
+    }
+    const exitShell = async (index: number, count = index) => send(await openShell(index), 'exit', count)
+    const list = panel.getByTestId('needs-attention-list')
+    const naturalHeight = () => list.evaluate(el => el.getBoundingClientRect().height)
+    const rowTop = (index: number) => list.getByTestId('needs-attention-row').nth(index).evaluate(row => row.getBoundingClientRect().top - row.parentElement!.getBoundingClientRect().top)
+    return {
+      section,
+      first,
+      panel,
+      list,
+      panelHeight,
+      samples,
+      naturalHeight,
+      rowTop,
+      finishSlide,
+      openShell,
+      send,
+      exitShell,
+    }
+  }
+
+  test('slides updates above the workspace list and scrolls an expanded queue independently', async ({ page, authenticatedWorkspace, leapmuxServer }, testInfo) => {
+    const { section, first, panel, list, panelHeight, samples, naturalHeight, rowTop, finishSlide, exitShell } = await setupUpdateSlides(page, leapmuxServer, authenticatedWorkspace.workspaceId)
+    const tree = section.getByTestId('sidebar-section-scroll')
+    await exitShell(1)
+    const one = await naturalHeight()
+    await finishSlide(0, one)
+    const firstTop = await rowTop(0)
+    await exitShell(2)
+    const two = await naturalHeight()
+    expect(two).toBeGreaterThan(one)
+    const entering = await finishSlide(one, two)
+    const secondTop = await rowTop(1)
+    const checkMovingRows = (rows: Awaited<ReturnType<typeof finishSlide>>, leaving: boolean) => {
+      expect(rows).toHaveLength(2)
+      const [changing, survivor] = rows
+      expect(changing!.opacity).toBeGreaterThan(0)
+      expect(changing!.opacity).toBeLessThan(1)
+      expect(changing!.inert).toBe(leaving)
+      expect(changing!.bottom).toBeLessThanOrEqual(survivor!.top)
+      expect(survivor!.opacity).toBe(1)
+      expect(survivor!.top).toBeGreaterThan(firstTop)
+      expect(survivor!.top).toBeLessThan(secondTop)
+    }
+    checkMovingRows(entering, false)
+    await attentionToggle(page).click()
+    await finishSlide(two, 0)
+    await expect(list).toHaveCount(0)
+    await expect(attentionToggle(page)).toHaveText('2')
+    await attentionToggle(page).click()
+    await finishSlide(0, two)
+
+    const dismiss = panel.getByTestId('needs-attention-dismiss').first()
+    await dismiss.press('Enter')
+    checkMovingRows(await finishSlide(two, one), true)
+    await expect(panel.getByTestId('needs-attention-exit')).toHaveCount(0)
+    await expect(panel.locator('[data-attention-open]')).toBeFocused()
+    await expect(attentionToggle(page)).toHaveText('1')
+    await dismiss.click()
+    expect(await finishSlide(one, 0)).toHaveLength(1)
+    await expect(list).toHaveCount(0)
+    await expect(attentionToggle(page)).toHaveCount(0)
+
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await exitShell(3, 1)
+    await exitShell(4, 2)
+    await expect(panel).toHaveCSS('height', `${two}px`)
+    const hasMotion = () => panel.evaluate(el => el.getAnimations({ subtree: true })
+      .some(a => !(a instanceof CSSTransition) || ['height', 'transform'].includes(a.transitionProperty)))
+    expect(await hasMotion()).toBe(false)
+    await dismiss.click()
+    await expect(panel).toHaveCSS('height', `${one}px`)
+    await expect(panel.getByTestId('needs-attention-exit')).toHaveCount(0)
+    expect(await hasMotion()).toBe(false)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await exitShell(5, 2)
+    await finishSlide(one, two)
+    await panel.getByTestId('needs-attention-dismiss').last().click()
+    const bottomExit = await finishSlide(two, one)
+    expect(bottomExit).toHaveLength(2)
+    expect(bottomExit[0]!.top).toBeCloseTo(firstTop, 2)
+    expect(bottomExit[0]!.opacity).toBe(1)
+    expect(bottomExit[1]!.opacity).toBeGreaterThan(0)
+    expect(bottomExit[1]!.opacity).toBeLessThan(1)
+    await expect(panel.getByTestId('needs-attention-exit')).toHaveCount(0)
+
+    for (let i = 2; i <= 7; i++)
+      await exitShell(i + 4, i)
+    const more = panel.getByTestId('needs-attention-show-more')
+    const collapsed = await naturalHeight()
+    await expect.poll(panelHeight).toBeCloseTo(collapsed, 0)
+    await more.click()
+    await expect(needsAttentionRows(page)).toHaveCount(7)
+    const half = await panel.evaluate(el => el.parentElement!.getBoundingClientRect().height / 2)
+    expect(await naturalHeight()).toBeGreaterThan(half)
+    await finishSlide(collapsed, half)
+    await expect(first).toBeInViewport({ ratio: 0.99 })
+    await testInfo.attach('expanded-updates', { body: await section.screenshot(), contentType: 'image/png' })
+    await more.scrollIntoViewIfNeeded()
+    await expect(more).toBeInViewport({ ratio: 0.99 })
+    expect(await tree.evaluate(el => el.scrollTop)).toBe(0)
+    await more.click()
+    await finishSlide(half, collapsed)
+    await attentionToggle(page).click()
+    await finishSlide(collapsed, 0)
+    await expect(list).toHaveCount(0)
+
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await attentionToggle(page).click()
+    await expect.poll(panelHeight).toBeCloseTo(collapsed, 0)
+    expect(await hasMotion()).toBe(false)
+    await attentionToggle(page).click()
+    await expect(panel).toHaveCSS('height', '0px')
+    expect(await samples.jsonValue()).toEqual([])
+  })
+
+  test('animates middle updates, overflow and reordering in the preview and expanded list', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    const { panel, list, naturalHeight, rowTop, finishSlide, openShell, send, exitShell } = await setupUpdateSlides(page, leapmuxServer, authenticatedWorkspace.workspaceId)
+    await exitShell(1)
+    const one = await naturalHeight()
+    await finishSlide(0, one)
+    const firstTop = await rowTop(0)
+
+    // An exit outranks activity. Ring two terminal bells to replace the
+    // second preview row without moving the first.
+    const older = await openShell(2)
+    const newer = await openShell(3)
+    const ring = 'printf \'\\a\''
+    const more = panel.getByTestId('needs-attention-show-more')
+    await send(older, ring, 2)
+    const two = await naturalHeight()
+    await finishSlide(one, two)
+    const secondTop = await rowTop(1)
+    await send(newer, ring, 3)
+    await expect(more).toHaveText('Show 1 More')
+    const preview = await naturalHeight()
+    const checkReplacement = (rows: Awaited<ReturnType<typeof finishSlide>>, inserting: boolean) => {
+      expect(rows).toHaveLength(3)
+      const [first, upper, lower] = rows
+      expect(first!.top).toBeCloseTo(firstTop, 2)
+      expect(first!.opacity).toBe(1)
+      expect(upper!.inert).toBe(!inserting)
+      expect(lower!.inert).toBe(inserting)
+      expect(upper!.top).toBeLessThan(secondTop)
+      expect(lower!.top).toBeGreaterThan(secondTop)
+      expect(upper!.bottom).toBeLessThanOrEqual(lower!.top)
+      for (const row of [upper!, lower!]) {
+        expect(row.opacity).toBeGreaterThan(0)
+        expect(row.opacity).toBeLessThan(1)
+      }
+    }
+    checkReplacement(await finishSlide(two, preview, true), true)
+    const middle = needsAttentionRows(page).nth(1)
+    await expect(middle).toContainText('Build 3')
+    await middle.getByTestId('needs-attention-dismiss').press('Enter')
+    checkReplacement(await finishSlide(preview, two, true), false)
+    await expect(middle).toContainText('Build 2')
+    await expect(middle.locator('[data-attention-open]')).toBeFocused()
+
+    await send(newer, ring, 3)
+    await finishSlide(two, preview, true)
+
+    // A bell can reorder existing updates without changing the panel
+    // height. Sample the crossing before the two positions settle.
+    const reorder = async (shell: { id: string }) => {
+      const swap = await list.evaluateHandle((el) => {
+        const sample = { tops: [] as number[], surface: '', front: '' }
+        const observer = new MutationObserver(() => {
+          observer.disconnect()
+          queueMicrotask(() => {
+            const rows = Array.from(el.querySelectorAll<HTMLElement>('[data-tab-id]'))
+            for (const row of rows) {
+              for (const animation of row.getAnimations()) {
+                const duration = animation.effect?.getTiming().duration
+                if (typeof duration === 'number')
+                  animation.currentTime = duration / 6
+              }
+            }
+            const box = el.getBoundingClientRect()
+            sample.tops = rows.map(row => row.getBoundingClientRect().top - box.top)
+            const crossing = rows[1]!.getBoundingClientRect()
+            const front = document.elementFromPoint(crossing.x + crossing.width / 2, crossing.y + crossing.height / 2)?.closest<HTMLElement>('[data-tab-id]')
+            if (front) {
+              sample.surface = getComputedStyle(front).backgroundColor
+              sample.front = front.dataset.tabId!
+            }
+          })
+        })
+        observer.observe(el, { childList: true })
+        return sample
+      })
+      await send(shell, ring, 3)
+      await expect(middle).toHaveAttribute('data-tab-id', shell.id)
+      const frame = await swap.jsonValue()
+      await expect.poll(() => rowTop(1)).toBeCloseTo(secondTop, 2)
+      await expect(panel.getByTestId('needs-attention-exit')).toHaveCount(0)
+      return frame
+    }
+    // Promoting a hidden update displaces the second row downwards.
+    for (const shell of [older, newer]) {
+      const frame = await reorder(shell)
+      expect(frame.tops).toHaveLength(3)
+      expect(frame.tops[0]).toBeCloseTo(firstTop, 2)
+      expect(frame.tops[1]).toBeLessThan(secondTop)
+      expect(frame.tops[2]).toBeGreaterThan(secondTop)
+    }
+
+    await more.click()
+    await expect(needsAttentionRows(page)).toHaveCount(3)
+    const full = await naturalHeight()
+    await finishSlide(preview, full)
+    const thirdTop = await rowTop(2)
+    const crossing = await reorder(older)
+    expect(crossing.tops).toHaveLength(3)
+    expect(crossing.tops[0]).toBeCloseTo(firstTop, 2)
+    for (const top of crossing.tops.slice(1)) {
+      expect(top).toBeGreaterThan(secondTop)
+      expect(top).toBeLessThan(thirdTop)
+    }
+    expect(crossing.front).toBe(older.id)
+    expect(crossing.surface).not.toBe('rgba(0, 0, 0, 0)')
+    await middle.getByTestId('needs-attention-dismiss').click()
+    const shrinking = await finishSlide(full, two, true)
+    expect(shrinking).toHaveLength(3)
+    expect(shrinking[1]!.inert).toBe(true)
+    expect(shrinking[1]!.opacity).toBeGreaterThan(0)
+    expect(shrinking[1]!.opacity).toBeLessThan(1)
+    expect(shrinking[2]!.top).toBeGreaterThan(secondTop)
+    expect(shrinking[2]!.top).toBeLessThan(thirdTop)
+    await expect(middle).toContainText('Build 3')
+    await expect(more).toHaveCount(0)
+
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await send(older, ring, 3)
+    await expect(middle).toContainText('Build 2')
+    await expect(panel).toHaveCSS('height', `${preview}px`)
+    await expect(panel.getByTestId('needs-attention-exit')).toHaveCount(0)
+    await middle.getByTestId('needs-attention-dismiss').click()
+    await expect(middle).toContainText('Build 3')
+    await expect(panel.getByTestId('needs-attention-footer')).toHaveCount(0)
+    await expect(panel.getByTestId('needs-attention-exit')).toHaveCount(0)
   })
 })

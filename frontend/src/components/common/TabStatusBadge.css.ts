@@ -1,45 +1,19 @@
-import { createVar, globalStyle, style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
 import { clippedText } from '~/styles/shared.css'
 
-/**
- * The tone's color, from the design tokens. Neutral text reads as muted, like
- * the rest of a tab's secondary text; its ring takes the primary color, as
- * the terminal's own progress bar does.
- */
-const toneColor = createVar()
-const ringColor = createVar()
-
 export const status = style({
-  vars: {
-    [toneColor]: 'var(--muted-foreground)',
-    [ringColor]: 'var(--primary)',
-  },
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  minWidth: 0,
-  // A status shares the row with the title, and the title wins: the status
-  // gives up its width first and caps it, so a long status cannot hide the
-  // name of the tab.
+  // Keep the compact badge's minimum width for the ring and its padding.
+  // The space before the text must disappear when only the ring fits.
+  gap: 0,
   flex: '0 2 auto',
   maxWidth: '96px',
-  fontSize: 'var(--text-8)',
-  color: toneColor,
-  selectors: {
-    '&[data-tone="success"]': {
-      vars: { [toneColor]: 'var(--success)', [ringColor]: 'var(--success)' },
-    },
-    '&[data-tone="warning"]': {
-      vars: { [toneColor]: 'var(--warning)', [ringColor]: 'var(--warning)' },
-    },
-    '&[data-tone="error"]': {
-      vars: { [toneColor]: 'var(--danger)', [ringColor]: 'var(--danger)' },
-    },
-  },
 })
 
-/** The text, cut with an ellipsis; the tooltip holds the whole of it. */
-export const text = style([clippedText, {}])
+/** The tooltip shows the full text when the label shrinks. */
+export const text = style([
+  clippedText,
+  { textIndent: 'var(--space-1)' },
+])
 
 /**
  * The progress, as a ring that fills clockwise: a conic gradient up to the
@@ -51,7 +25,7 @@ export const ring = style({
   width: '10px',
   height: '10px',
   borderRadius: '50%',
-  background: `conic-gradient(${ringColor} var(--tab-status-progress, 0%), var(--border) 0)`,
+  background: `conic-gradient(currentColor var(--tab-status-progress, 0%), var(--border) 0)`,
   mask: 'radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px))',
 })
 
@@ -64,7 +38,7 @@ export const dot = style({
   width: '6px',
   height: '6px',
   borderRadius: '50%',
-  backgroundColor: ringColor,
+  backgroundColor: 'currentColor',
 })
 
 // A compact tile hides the tab's title, and the status text with it: the

@@ -6,7 +6,7 @@ import type { ImageResultSource, ImageSkipReason } from '~/lib/imageBlocks'
 import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from 'solid-js'
 import { embeddedImageArtifactLocator } from '~/components/artifacts/artifactDiscovery'
 import { ArtifactOccurrence } from '~/components/artifacts/ArtifactOccurrence'
-import { AnimationPlaybackLimit, ArtifactRaster } from '~/components/artifacts/ArtifactRaster'
+import { ArtifactRaster, InvalidAnimation } from '~/components/artifacts/ArtifactRaster'
 import { isArtifactRasterMediaType, withinRasterLimits } from '~/components/artifacts/artifactRasterSource'
 import { artifactPanZoomInline } from '~/components/artifacts/artifacts.css'
 import { artifactViewState } from '~/components/artifacts/artifactViewState'
@@ -457,7 +457,8 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
   artifact?: ArtifactInlineContext | undefined
   premeasure?: boolean | undefined
 }): JSX.Element {
-  const locator = createMemo(() => embeddedImageArtifactLocator(props.source, props.index))
+  const source = createMemo(() => props.source)
+  const locator = createMemo(() => embeddedImageArtifactLocator(source(), props.index))
   const revisionId = createMemo(() => {
     const key = locator()
     if (key === undefined)
@@ -467,15 +468,16 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
       ? result.value.revision?.ref?.revisionId
       : undefined
   })
+  const workerId = createMemo(() => props.artifact?.workerId)
   const playbackView = () => {
     const revision = revisionId()
-    const worker = props.artifact?.workerId
+    const worker = workerId()
     return worker && revision
       ? artifactViewState(worker, revision)
       : undefined
   }
-  const visible = () => !props.premeasure && props.artifact?.visible() === true
-  const animation = () => rowAnimation(props.source)
+  const visible = createMemo(() => !props.premeasure && props.artifact?.visible() === true)
+  const animation = () => rowAnimation(source())
   const hiddenRaster = createMemo(() => {
     if (props.artifact === undefined || locator() === undefined || visible())
       return undefined
@@ -500,7 +502,7 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
     const playback = animation()
     if (!playback)
       return undefined
-    const image = decodeImageBytes(props.source)
+    const image = decodeImageBytes(source())
     return image
       ? { ...playback, bytes: image.content }
       : undefined
@@ -552,7 +554,7 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
             {playback => (
               <>
                 <div class={artifactPanZoomInline} aria-hidden="true" />
-                <Show when={!playback().canPlay}><AnimationPlaybackLimit /></Show>
+                <Show when={!playback().canPlay}><InvalidAnimation /></Show>
               </>
             )}
           </Show>

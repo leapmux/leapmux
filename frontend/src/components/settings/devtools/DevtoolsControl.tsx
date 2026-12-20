@@ -555,7 +555,8 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
           <Show when={count() > 0}>
             <button
               type="button"
-              class={styles.noteBadge}
+              class={`badge compact ${styles.noteBadge}`}
+              data-variant="warning"
               onClick={reveal}
               aria-controls={section()}
               aria-expanded={selectedRoute() === getMachine().route}
@@ -566,7 +567,7 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
             </button>
           </Show>
           <Show when={on() && !count() && !saving()}>
-            <span class={styles.okBadge} role="img" aria-label={`${capLabel} configured`}><Icon icon={Check} size="sm" aria-hidden="true" /></span>
+            <span class="badge compact" data-variant="success" role="img" aria-label={`${capLabel} configured`}><Icon icon={Check} size="sm" aria-hidden="true" /></span>
           </Show>
           <RepairButton
             notes={plan().notes}

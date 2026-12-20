@@ -549,7 +549,7 @@ type gitModeResult struct {
 	Rollback         gitModeRollback
 	CreatedDirectory *launchDirectorySelection `json:",omitempty"`
 	// CreatedGitIdentity verifies a new worktree from a pin independently of the source checkout.
-	CreatedGitIdentity *pinGitIdentity `json:",omitempty"`
+	CreatedGitIdentity *createdWorktreeGitIdentity `json:",omitempty"`
 }
 
 func (plan gitModePlan) sourcePinForWorkingDir(workingDir string) *pinnedLocation {

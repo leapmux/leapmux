@@ -31,7 +31,13 @@ const fakes = vi.hoisted(() => {
     waitForSecondOutput: async () => { events.push('wait-second-output') },
     releaseFinalOutput: async () => { events.push('release-final-output') },
   }
-  return { events, samples, rows, output }
+  return {
+    events,
+    samples,
+    rows,
+    output,
+    chat: '',
+  }
 })
 
 vi.mock('./nativeScenario', () => ({
@@ -61,7 +67,12 @@ vi.mock('./ui', () => ({
   answerControl: async (_page: unknown, decision: string) => { fakes.events.push(`answer:${decision}`) },
   assistantBubbles: () => fakes.rows('assistant'),
   messageContents: () => fakes.rows('content'),
-  visibleOnly: (locator: { fake: string }) => fakes.rows(`${locator.fake}:visible`),
+  chatScrollContainer: () => ({
+    textContent: async () => {
+      fakes.events.push('read-chat')
+      return fakes.chat
+    },
+  }),
   sendMessage: async () => { fakes.events.push('send') },
   waitForAgentIdle: async () => { fakes.events.push('idle') },
   waitForControlBanner: async () => { fakes.events.push('banner') },
@@ -92,6 +103,7 @@ vi.mock('@playwright/test', async (importOriginal) => {
 beforeEach(() => {
   fakes.events.length = 0
   fakes.samples.length = 0
+  fakes.chat = ''
 })
 
 afterEach(() => {
@@ -286,6 +298,16 @@ describe('verifyCompletedGenerationOutput', () => {
 })
 
 describe('exerciseTokenProgress', () => {
+  it('rejects reasoning that appears while the model is still writing it', async () => {
+    const reasoning = 'First check the values against the latest entries.'
+    fakes.chat = reasoning.slice(0, 24)
+    await expect(exerciseTokenProgress(fakeContext(0, streamingScript(0)), {
+      supported: false,
+      step: { reasoning },
+    })).rejects.toThrow(fakes.chat)
+    expect(fakes.events).not.toContain('released:progress-first')
+  })
+
   it('runs the preparation before it reads the agent', async () => {
     const failure = new Error('The first stream gate never held.')
     const context = fakeContext(0, {
@@ -336,12 +358,13 @@ describe('exerciseTokenProgress', () => {
       'queue',
       'send',
       'held:progress-first',
+      'read-chat',
       'released:progress-first',
       'held:progress-second',
+      'read-chat',
       'released:progress-second',
       'steps:6',
       `visible:assistant:${answer}`,
-      'count:live-answer:visible:0',
       'idle-receipt',
       'idle',
       'evaluate',

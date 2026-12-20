@@ -873,12 +873,9 @@ type WorkspaceSectionStore interface {
 	// (exact lookup for full generated IDs, primary-key range scan for shorter
 	// prefixes), ordered by id ASC.
 	ListByIDPrefix(ctx context.Context, userID userid.UserID, idPrefix string) ([]WorkspaceSection, error)
-	Rename(ctx context.Context, p RenameWorkspaceSectionParams) (int64, error)
-	UpdateDefaultName(ctx context.Context, p RenameWorkspaceSectionParams) error
+	UpdateDefaultName(ctx context.Context, p UpdateDefaultWorkspaceSectionNameParams) error
 	UpdatePosition(ctx context.Context, p UpdateWorkspaceSectionPositionParams) error
 	UpdateSidebarPosition(ctx context.Context, p UpdateWorkspaceSectionSidebarPositionParams) error
-	Delete(ctx context.Context, p DeleteWorkspaceSectionParams) (int64, error)
-	HasDefaultForUser(ctx context.Context, userID userid.UserID) (bool, error)
 }
 
 type WorkspaceSectionItemStore interface {
@@ -886,8 +883,6 @@ type WorkspaceSectionItemStore interface {
 	Get(ctx context.Context, p GetWorkspaceSectionItemParams) (*WorkspaceSectionItem, error)
 	ListByUser(ctx context.Context, userID userid.UserID) ([]WorkspaceSectionItem, error)
 	Delete(ctx context.Context, p DeleteWorkspaceSectionItemParams) error
-	DeleteBySection(ctx context.Context, sectionID string) error
-	HasItemsBySection(ctx context.Context, sectionID string) (bool, error)
 	IsInArchivedSection(ctx context.Context, p IsWorkspaceInArchivedSectionParams) (bool, error)
 }
 

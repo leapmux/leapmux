@@ -28,14 +28,14 @@ interface DiffState {
   error?: string | undefined
 }
 
-function commandState(state: SetupCliCommandState) {
+function commandStatus(state: SetupCliCommandState) {
   switch (state) {
-    case SetupCliCommandState.CURRENT: return 'Current'
-    case SetupCliCommandState.MISSING: return 'Missing'
-    case SetupCliCommandState.OUTDATED: return 'Outdated'
-    case SetupCliCommandState.EXTERNAL: return 'External'
-    case SetupCliCommandState.CONFLICT: return 'Conflict'
-    default: return 'Unknown'
+    case SetupCliCommandState.CURRENT: return { label: 'Current', variant: 'success' }
+    case SetupCliCommandState.MISSING: return { label: 'Missing', variant: 'warning' }
+    case SetupCliCommandState.OUTDATED: return { label: 'Outdated', variant: 'warning' }
+    case SetupCliCommandState.EXTERNAL: return { label: 'External', variant: 'secondary' }
+    case SetupCliCommandState.CONFLICT: return { label: 'Conflict', variant: 'danger' }
+    default: return { label: 'Unknown', variant: 'secondary' }
   }
 }
 
@@ -345,13 +345,16 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
                 {sectionAction('terminal')}
               </div>
               <For each={st().terminal?.cliCommands}>
-                {cmd => (
-                  <div class={styles.shellMeta}>
-                    <strong>{cmd.command}</strong>
-                    <span class={styles.pill}>{commandState(cmd.state)}</span>
-                    <code class={styles.metadata}>{short(cmd.path)}</code>
-                  </div>
-                )}
+                {(cmd) => {
+                  const status = () => commandStatus(cmd.state)
+                  return (
+                    <div class={styles.shellMeta}>
+                      <strong>{cmd.command}</strong>
+                      <span class="badge compact" data-variant={status().variant}>{status().label}</span>
+                      <code class={styles.metadata}>{short(cmd.path)}</code>
+                    </div>
+                  )
+                }}
               </For>
               <Show when={st().terminal?.cliBinDir}>
                 <div class={styles.metadata}>
@@ -372,7 +375,7 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
                           <Show when={sh.profilePath}>
                             <code class={styles.metadata}>{short(sh.profilePath)}</code>
                           </Show>
-                          <span class={sh.configured ? styles.okBadge : styles.mutedState}>
+                          <span class="badge compact" data-variant={sh.configured ? 'success' : 'secondary'}>
                             {sh.configured ? 'Configured' : 'Off'}
                           </span>
                         </div>

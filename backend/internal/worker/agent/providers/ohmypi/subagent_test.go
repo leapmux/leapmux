@@ -277,7 +277,7 @@ func TestASubagentsEventsReachItsTranscript(t *testing.T) {
 	)
 
 	child := r.sink.Child(childID)
-	assert.Contains(t, child.ProgressUpdates(), agent.VisibleModelProgress("omp:content:0", "x", agent.AssembledMessageKindText))
+	assert.Contains(t, child.ProgressUpdates(), agent.ModelTextProgress("omp:content:0", "x"))
 	messages := child.Messages()
 	require.GreaterOrEqual(t, len(messages), 5)
 	assert.JSONEq(t, `{"content":"Complete assignment thoroughly:\n\nSUBAGENT-PROBE-MARKER"}`, string(messages[0].Content),

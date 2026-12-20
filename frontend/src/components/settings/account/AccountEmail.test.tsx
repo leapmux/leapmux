@@ -217,12 +217,12 @@ describe('AccountEmail', () => {
 
   it('marks the current address verified or not', async () => {
     renderRouted()
-    expect(await screen.findByText('(verified)')).toBeInTheDocument()
+    expect(await screen.findByText('verified')).toHaveAttribute('data-variant', 'success')
 
     mockUser.mockReturnValue(unverified)
     // A second render, because `user()` is a plain mock rather than a signal.
     renderRouted()
-    expect(await screen.findByText('(unverified)')).toBeInTheDocument()
+    expect(await screen.findByText('unverified')).toHaveAttribute('data-variant', 'warning')
   })
 })
 

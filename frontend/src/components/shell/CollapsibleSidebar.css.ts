@@ -187,19 +187,10 @@ export const sidebarRailLeft = style({})
 /** Right rail variant. */
 export const sidebarRailRight = style({})
 
-/** Container for a badge section in collapsed rail (e.g. todo progress). */
-export const railBadgeSection = style({
-  display: 'flex',
-  flexDirection: 'column',
-  alignItems: 'center',
-  gap: '2px',
-})
-
-/** Small muted counter text (e.g. "3/5") in collapsed rail. */
+/** Count badge (e.g. "3/5") in collapsed rail. */
 export const railBadgeText = style({
-  fontSize: 'var(--text-8)',
-  color: 'var(--faint-foreground)',
-  lineHeight: 1,
+  maxWidth: '100%',
+  fontVariantNumeric: 'tabular-nums',
 })
 
 export const marginTopAuto = style({

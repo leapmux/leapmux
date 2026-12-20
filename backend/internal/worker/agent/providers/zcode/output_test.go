@@ -505,9 +505,9 @@ func TestHandleZCodeOutput_ModelStreaming_TextAndReasoningDeltas(t *testing.T) {
 	updates := sink.ProgressUpdates()
 	require.Len(t, updates, 2)
 	assert.Equal(t, agent.ProgressModelText, updates[0].Operation)
-	assert.Equal(t, "Hello ", updates[0].Text)
+	assert.Equal(t, int64(6), updates[0].Value)
 	assert.Equal(t, agent.ProgressModelText, updates[1].Operation)
-	assert.Equal(t, "thinking", updates[1].Text)
+	assert.Equal(t, int64(8), updates[1].Value)
 	assert.Equal(t, 0, sink.MessageCount(), "a delta persists nothing")
 }
 

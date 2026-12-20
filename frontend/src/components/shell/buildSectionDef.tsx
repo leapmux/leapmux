@@ -13,6 +13,7 @@ import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import Bell from 'lucide-solid/icons/bell'
+import BellOff from 'lucide-solid/icons/bell-off'
 import LocateFixed from 'lucide-solid/icons/locate-fixed'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
 import Plus from 'lucide-solid/icons/plus'
@@ -27,12 +28,13 @@ import { GoalsAndTodos } from '~/components/todo/GoalsAndTodos'
 import { FilesSection, FilesSectionHeaderActions } from '~/components/tree/FilesSection'
 import { WorkerSectionContent } from '~/components/workers/WorkerSectionContent'
 import { setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces'
-import { NeedsAttentionSection } from '~/components/workspace/NeedsAttentionSection'
+import { NeedsAttentionPanel } from '~/components/workspace/NeedsAttentionSection'
 import { bell } from '~/components/workspace/needsAttentionSection.css'
 import { emptySection as emptySectionStyle } from '~/components/workspace/workspaceList.css'
 import { isSectionFilterShown, toggleSectionFilter } from '~/components/workspace/workspaceListState'
 import { WorkspaceSectionContent } from '~/components/workspace/WorkspaceSectionContent'
 import { RolledUpNotificationDot } from '~/components/workspace/WorkspaceTabTree'
+import { usePreferences } from '~/context/PreferencesContext'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { flavorFromOs } from '~/lib/paths'
 import { isWorkerKnownOnline } from '~/lib/workerLiveness'
@@ -84,6 +86,32 @@ export interface SectionDefContext
   setArtifactsSectionHandle: (handle: ArtifactsSectionHandle | undefined) => void
   artifactsCount?: Accessor<number> | undefined
   setArtifactsCount?: ((count: number) => void) | undefined
+}
+
+function AttentionToggle(props: { count: number, expanded: boolean, onChange: (visible: boolean) => void }) {
+  const preferences = usePreferences()
+  const muted = () => preferences.turnEndSound() === 'none' || preferences.turnEndSoundVolume() === 0
+  const action = () => props.expanded ? 'Hide updates' : 'Show updates'
+  const soundLabel = () => muted()
+    ? ' · Sound muted'
+    : ''
+
+  return (
+    <IconButton
+      class={bell}
+      icon={muted()
+        ? BellOff
+        : Bell}
+      state={props.expanded ? IconButtonState.Active : IconButtonState.Enabled}
+      title={action() + soundLabel()}
+      aria-label={`${action()} (${props.count})${soundLabel()}`}
+      aria-expanded={props.expanded}
+      data-testid="needs-attention-toggle"
+      onClick={() => props.onChange(!props.expanded)}
+    >
+      <span class="badge compact" data-variant="secondary">{props.count}</span>
+    </IconButton>
+  )
 }
 
 function createQueueVisibility() {
@@ -178,7 +206,7 @@ export function buildSectionDef(
       railBadge: () => (
         <>
           <Show when={count()}>
-            <span class={csStyles.railBadgeText}>{count()}</span>
+            <span class={`badge compact ${csStyles.railBadgeText}`} data-variant="secondary">{count()}</span>
           </Show>
           {activityBadge()}
         </>
@@ -186,27 +214,15 @@ export function buildSectionDef(
       headerActions: pane => (
         <>
           <Show when={count() > 0}>
-            <IconButton
-              class={bell}
-              icon={Bell}
-              title="Needs attention"
-              aria-label={`Needs attention (${count()})`}
-              aria-expanded={queue().visible() && pane?.open()}
-              data-testid="needs-attention-toggle"
-              onClick={() => {
-                const scroller = pane?.scroller()
-                if (pane?.open() && queue().visible() && scroller?.scrollTop === 0) {
-                  queue().setVisible(false)
-                  return
-                }
-                ctx.expandSection?.(sectionId)
-                queue().setVisible(true)
-                if (scroller)
-                  scroller.scrollTop = 0
+            <AttentionToggle
+              count={count()}
+              expanded={queue().visible() && (pane?.open() ?? true)}
+              onChange={(visible) => {
+                if (visible)
+                  ctx.expandSection?.(sectionId)
+                queue().setVisible(visible)
               }}
-            >
-              {count()}
-            </IconButton>
+            />
           </Show>
           <Show when={ownsActive()}>
             <IconButton
@@ -244,62 +260,64 @@ export function buildSectionDef(
         </>
       ),
       testId: `section-header-${sectionTypeTestId(sectionType)}`,
-      content: () => (
-        <>
-          <Show when={count() > 0 && queue().visible()}>
-            <NeedsAttentionSection
-              items={ctx.attentionItems}
+      pinnedContent: () => archived
+        ? null
+        : (
+            <NeedsAttentionPanel
+              items={queue().visible()
+                ? ctx.attentionItems
+                : []}
               onFocusAfterEmpty={() => menuTrigger?.focus()}
               onSelect={item => ctx.onSelectAttentionItem?.(item)}
               onDismiss={item => ctx.onDismissAttentionItem?.(item)}
             />
-          </Show>
-          <WorkspaceSectionContent
-            workspaces={ctx.getWorkspacesForGroup(sectionId)}
-            sectionId={sectionId}
-            sectionName={liveSection().name}
-            activeWorkspaceId={ctx.activeWorkspaceId}
-            onSelect={ctx.onSelectWorkspace}
-            onRename={ctx.wsOps.startRename}
-            onArchive={ctx.wsOps.archiveWorkspace}
-            onUnarchive={ctx.wsOps.unarchiveWorkspace}
-            onDelete={ctx.wsOps.deleteWorkspace}
-            isArchived={ctx.wsOps.isWorkspaceArchived}
-            renamingWorkspaceId={ctx.wsOps.renamingWorkspaceId()}
-            renameValue={ctx.wsOps.renameValue()}
-            onRenameInput={ctx.wsOps.onRenameInput}
-            onRenameCommit={ctx.wsOps.commitRename}
-            onRenameCancel={ctx.wsOps.cancelRename}
-            isWorkspaceLoading={ctx.wsOps.isWorkspaceLoading}
-            getTabsForWorkspace={(wsId: string) => ctx.view?.forWorkspace(wsId) ?? []}
-            displayedTabKey={ctx.displayedTabKey ?? null}
-            getTileOrderForWorkspace={(wsId: string) => ctx.getTileOrderForWorkspace?.(wsId) ?? []}
-            onTabClick={ctx.onTabClick ?? (() => {})}
-            {...(ctx.tabItemOps !== undefined
-              ? { tabItemOps: ctx.tabItemOps }
-              : {})}
-            workerInfoFn={ctx.workerInfoFn}
-            isWorkerKnownOnline={workerId => isWorkerKnownOnline(ctx.workers, workerId)}
-            {...(ctx.resolvePendingReason !== undefined
-              ? { resolvePendingReason: ctx.resolvePendingReason }
-              : {})}
-            {...(ctx.pendingActions !== undefined
-              ? { pendingActions: ctx.pendingActions }
-              : {})}
-            // Derived here, beside the liveness predicate and exactly the same
-            // way: one line off `ctx.workers` and one flag, rather than a prop
-            // threaded down the whole sidebar chain.
-            isLocalWorkerFn={workerId => isLocalWorker(ctx.workers, workerId, ctx.localSolo, ctx.localWorkerId)}
-            isWorkerStreamOnline={ctx.isWorkerStreamOnline}
-            {...(ctx.workspaceStartActions !== undefined
-              ? { startActions: ctx.workspaceStartActions }
-              : {})}
-            {...(ctx.branchActions !== undefined
-              ? { branchActions: ctx.branchActions }
-              : {})}
-            repoGitStore={ctx.gitStatusStore}
-          />
-        </>
+          ),
+      content: () => (
+        <WorkspaceSectionContent
+          workspaces={ctx.getWorkspacesForGroup(sectionId)}
+          sectionId={sectionId}
+          sectionName={liveSection().name}
+          activeWorkspaceId={ctx.activeWorkspaceId}
+          onSelect={ctx.onSelectWorkspace}
+          onRename={ctx.wsOps.startRename}
+          onArchive={ctx.wsOps.archiveWorkspace}
+          onUnarchive={ctx.wsOps.unarchiveWorkspace}
+          onDelete={ctx.wsOps.deleteWorkspace}
+          isArchived={ctx.wsOps.isWorkspaceArchived}
+          renamingWorkspaceId={ctx.wsOps.renamingWorkspaceId()}
+          renameValue={ctx.wsOps.renameValue()}
+          onRenameInput={ctx.wsOps.onRenameInput}
+          onRenameCommit={ctx.wsOps.commitRename}
+          onRenameCancel={ctx.wsOps.cancelRename}
+          isWorkspaceLoading={ctx.wsOps.isWorkspaceLoading}
+          getTabsForWorkspace={(wsId: string) => ctx.view?.forWorkspace(wsId) ?? []}
+          displayedTabKey={ctx.displayedTabKey ?? null}
+          getTileOrderForWorkspace={(wsId: string) => ctx.getTileOrderForWorkspace?.(wsId) ?? []}
+          onTabClick={ctx.onTabClick ?? (() => {})}
+          {...(ctx.tabItemOps !== undefined
+            ? { tabItemOps: ctx.tabItemOps }
+            : {})}
+          workerInfoFn={ctx.workerInfoFn}
+          isWorkerKnownOnline={workerId => isWorkerKnownOnline(ctx.workers, workerId)}
+          {...(ctx.resolvePendingReason !== undefined
+            ? { resolvePendingReason: ctx.resolvePendingReason }
+            : {})}
+          {...(ctx.pendingActions !== undefined
+            ? { pendingActions: ctx.pendingActions }
+            : {})}
+          // Derived here, beside the liveness predicate and exactly the same
+          // way: one line off `ctx.workers` and one flag, rather than a prop
+          // threaded down the whole sidebar chain.
+          isLocalWorkerFn={workerId => isLocalWorker(ctx.workers, workerId, ctx.localSolo, ctx.localWorkerId)}
+          isWorkerStreamOnline={ctx.isWorkerStreamOnline}
+          {...(ctx.workspaceStartActions !== undefined
+            ? { startActions: ctx.workspaceStartActions }
+            : {})}
+          {...(ctx.branchActions !== undefined
+            ? { branchActions: ctx.branchActions }
+            : {})}
+          repoGitStore={ctx.gitStatusStore}
+        />
       ),
     }
   }
@@ -410,7 +428,7 @@ export function buildSectionDef(
       const count = ctx.artifactsCount?.() ?? 0
       return (
         <Show when={count > 0}>
-          <span class={csStyles.railBadgeText}>{count}</span>
+          <span class={`badge compact ${csStyles.railBadgeText}`} data-variant="secondary">{count}</span>
         </Show>
       )
     }
@@ -520,7 +538,7 @@ export function buildSectionDef(
         const { done, total } = todoProgress(ctx.activeTodos)
         return (
           <Show when={total > 0}>
-            <span class={csStyles.railBadgeText}>
+            <span class={`badge compact ${csStyles.railBadgeText}`} data-variant="secondary">
               {done}
               /
               {total}
@@ -575,7 +593,7 @@ export function buildSectionDef(
       testId: `section-header-${sectionTypeTestId(sectionType)}`,
       ...(activeCount > 0
         ? {
-            railBadge: () => <span class={csStyles.railBadgeText}>{activeCount}</span>,
+            railBadge: () => <span class={`badge compact ${csStyles.railBadgeText}`} data-variant="secondary">{activeCount}</span>,
           }
         : {}),
       content: () => (

@@ -5,6 +5,13 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { tabStatusDescription } from '~/lib/tabStatus'
 import * as styles from './TabStatusBadge.css'
 
+const statusVariants = {
+  neutral: 'secondary',
+  success: 'success',
+  warning: 'warning',
+  error: 'danger',
+} as const
+
 /**
  * The status that a process reported for a tab (`leapmux control tab status
  * set`), drawn beside the tab's title: a ring that fills with the progress, or
@@ -20,7 +27,7 @@ import * as styles from './TabStatusBadge.css'
  */
 export const TabStatusBadge: Component<{ status: TabStatusView }> = props => (
   <Tooltip text={tabStatusDescription(props.status)}>
-    <span class={styles.status} data-testid="tab-status" data-tone={props.status.tone}>
+    <span class={`badge compact ${styles.status}`} data-variant={statusVariants[props.status.tone]} data-testid="tab-status" data-tone={props.status.tone}>
       {/* Compared with undefined, not tested for truth: 0 is a progress, and
           it draws an empty ring rather than the dot. */}
       <Show

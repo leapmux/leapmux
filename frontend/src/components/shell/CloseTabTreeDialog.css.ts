@@ -64,17 +64,6 @@ export const checkoutHeading = style({
   overflowWrap: 'anywhere',
 })
 
-export const tabCountTag = style({
-  flexShrink: 0,
-  padding: 'var(--space-1) var(--space-2)',
-  borderRadius: 'var(--radius-small)',
-  backgroundColor: 'var(--muted)',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
-  lineHeight: 'var(--leading-normal)',
-  whiteSpace: 'nowrap',
-})
-
 export const path = style({
   overflowWrap: 'anywhere',
   marginBlock: 0,

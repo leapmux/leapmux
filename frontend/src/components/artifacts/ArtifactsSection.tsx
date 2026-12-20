@@ -308,10 +308,12 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                   <span class={styles.sectionRowTitleRow}>
                     <ClippedText class={styles.sectionRowTitle} text={info().title} />
                     <Show when={info().openBadge}>
-                      {badge => <span class={styles.sectionRowOpenBadge}>{badge()}</span>}
+                      {badge => <span class="badge compact" data-variant="success">{badge()}</span>}
                     </Show>
                     <Show when={multiWorker()}>
-                      <ClippedText class={styles.sectionRowWorkerBadge} text={entry.workerName || entry.workerId} />
+                      <span class={`badge compact ${styles.sectionRowWorkerBadge}`} data-variant="secondary">
+                        <ClippedText text={entry.workerName || entry.workerId} />
+                      </span>
                     </Show>
                   </span>
                   <ClippedText class={styles.sectionRowMeta} text={meta()} />

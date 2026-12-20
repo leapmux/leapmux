@@ -440,44 +440,27 @@ func TestGenerationProgressResetEmitsRunningToolNull(t *testing.T) {
 	}
 }
 
-func TestLiveModelPreviewFollowsScopeAndReset(t *testing.T) {
+func TestGenerationProgressOmitsUnfinishedModelContent(t *testing.T) {
 	t.Parallel()
-	publisher := newTestProgressPublisher(t, func(map[string]any) {}, func() string { return "session" })
+	updates := make(chan map[string]any, 1)
+	publisher := newTestProgressPublisher(t, func(info map[string]any) { updates <- info }, func() string { return "session" })
 	t.Cleanup(publisher.close)
-	const reason = contracts.SessionInfoKeyLiveReasoning
-	const answer = contracts.SessionInfoKeyLiveAnswer
-	publisher.report(agent.ModelTextProgress("tool", "private argument"))
-	assert.NotContains(t, publisher.snapshotInfo(), answer)
-	publisher.report(agent.VisibleModelProgress("a", "가", agent.AssembledMessageKindReasoning))
-	first := publisher.snapshotInfo()
-	require.Equal(t, "가", first[reason])
-	publisher.report(agent.VisibleModelProgress("a", "나", agent.AssembledMessageKindReasoning))
-	assert.Equal(t, "가나", publisher.snapshotInfo()[reason])
-	assert.Equal(t, "가", first[reason])
-	publisher.report(agent.VisibleModelProgress("b", "answer", agent.AssembledMessageKindText))
-	publisher.report(agent.ResetModelProgressPreservingScopes([]string{"a"}))
-	assert.NotContains(t, publisher.snapshotInfo(), answer)
-	assert.Equal(t, "가나", publisher.snapshotInfo()[reason])
-	publisher.report(agent.VisibleModelProgress("next", "other", agent.AssembledMessageKindReasoning))
-	publisher.report(agent.CompleteModelProgress("a"))
-	assert.Equal(t, "other", publisher.snapshotInfo()[reason])
-	publisher.report(agent.ResetModelScopeProgress("next"))
-	assert.NotContains(t, publisher.snapshotInfo(), reason)
-	publisher.report(agent.VisibleModelProgress("large", strings.Repeat("안", previewBytes), agent.AssembledMessageKindText))
-	tail := publisher.snapshotInfo()[answer].(string)
-	assert.True(t, utf8.ValidString(tail))
-	assert.True(t, strings.HasPrefix(tail, "…"))
-	assert.LessOrEqual(t, len(tail), previewBytes+len("…"))
-	publisher.report(agent.ResetProgress())
-	assert.NotContains(t, publisher.snapshotInfo(), answer)
-}
-
-func TestPlanProgressIsVisibleUntilTheDurableItem(t *testing.T) {
-	t.Parallel()
-	publisher := newTestProgressPublisher(t, func(map[string]any) {}, func() string { return "session" })
-	t.Cleanup(publisher.close)
-	publisher.report(agent.VisibleModelProgress("plan", "Plan step", agent.AssembledMessageKindPlan))
-	assert.Equal(t, "Plan step", publisher.snapshotInfo()[contracts.SessionInfoKeyLiveAnswer])
-	publisher.report(agent.CompleteModelProgress("plan"))
-	assert.NotContains(t, publisher.snapshotInfo(), contracts.SessionInfoKeyLiveAnswer)
+	update := agent.ModelTextProgress("thought", "가나다라마바사아")
+	require.Empty(t, update.Text)
+	require.Equal(t, int64(8), update.Value)
+	publisher.report(update)
+	snapshot := publisher.snapshotInfo()
+	revision := snapshot[contracts.SessionInfoKeyGenerationProgressRevision]
+	require.NotZero(t, revision)
+	require.Equal(t, map[string]any{
+		contracts.SessionInfoKeyThinkingTokens:             int64(2),
+		contracts.SessionInfoKeyOutputBytes:                int64(0),
+		contracts.SessionInfoKeyGenerationProgressRevision: revision,
+	}, snapshot)
+	select {
+	case info := <-updates:
+		require.Equal(t, snapshot, info)
+	case <-testutil.DeadlineContext(t).Done():
+		t.Fatal("no progress broadcast")
+	}
 }

@@ -7190,7 +7190,7 @@
           "version": "2.1.348",
           "verifiedOn": "2026-12-19",
           "mechanism": "stream_event",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "codex": {
@@ -7205,7 +7205,7 @@
           "version": "0.178.0",
           "verifiedOn": "2026-12-19",
           "mechanism": "item deltas",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "antigravity-cli": {
@@ -7220,7 +7220,7 @@
           "version": "1.6.1",
           "verifiedOn": "2026-12-19",
           "mechanism": "Cascade step deltas",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "grok-build": {
@@ -7235,7 +7235,7 @@
           "version": "2.0.15",
           "verifiedOn": "2026-12-19",
           "mechanism": "ACP message and thought chunks",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "muse-code": {
@@ -7250,7 +7250,7 @@
           "version": "1.5.0",
           "verifiedOn": "2026-12-19",
           "mechanism": "MSP item deltas",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "github-copilot": {
@@ -7265,7 +7265,7 @@
           "version": "1.0.127",
           "verifiedOn": "2026-12-19",
           "mechanism": "Assistant deltas",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "devin": {
@@ -7280,7 +7280,7 @@
           "version": "3000.17.20",
           "verifiedOn": "2026-12-19",
           "mechanism": "ACP message and thought chunks",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "opencode": {
@@ -7295,7 +7295,7 @@
           "version": "2.5.1",
           "verifiedOn": "2026-12-19",
           "mechanism": "Session text events",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "command-code": {
@@ -7310,7 +7310,7 @@
           "version": "1.96.3",
           "verifiedOn": "2026-12-19",
           "mechanism": "Assistant stream deltas",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "pi": {
@@ -7325,7 +7325,7 @@
           "version": "1.10.0",
           "verifiedOn": "2026-12-19",
           "mechanism": "message_update",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "oh-my-pi": {
@@ -7340,7 +7340,7 @@
           "version": "19.7.0",
           "verifiedOn": "2026-12-19",
           "mechanism": "message_update",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "hermes": {
@@ -7355,7 +7355,7 @@
           "version": "1.0.7",
           "verifiedOn": "2026-12-19",
           "mechanism": "Assistant stream deltas",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "zcode": {
@@ -7370,13 +7370,13 @@
           "version": "4.2.1",
           "verifiedOn": "2026-12-19",
           "mechanism": "model.streaming",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "qoder-cli": {
         "support": "supported",
         "userNote": "",
-        "detailNote": "Qoder CLI streams model text and thinking as native stream_event deltas, and LeapMux feeds each nonempty root delta into the estimated-token counter. Each native block stop completes its progress, and the turn result resets it. Valid child deltas and block completions update only the child transcript. Malformed deltas supply no preview. Qoder states shell output once after the command, so no live byte count exists.\n\nVerified with Qoder CLI 1.1.78. All 84 Qoder browser cases passed with zero retries in e2e-WHnAIa. Held model streams prove that the token counter advances before the answer completes. All 346 Qoder backend tests and 346 race tests passed.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/521.",
+        "detailNote": "Qoder CLI streams model text and thinking as native stream_event deltas, and LeapMux feeds each nonempty root delta into the estimated-token counter. Each native block stop completes its progress, and the turn result resets it. Valid child deltas and block completions update only the child transcript. Malformed deltas do not advance the counter. Qoder states shell output once after the command, so no live byte count exists.\n\nVerified with Qoder CLI 1.1.78. All 84 Qoder browser cases passed with zero retries in e2e-WHnAIa. Held model streams prove that the token counter advances before the answer completes. All 346 Qoder backend tests and 346 race tests passed.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/521.",
         "spec": "frontend/tests/e2e/qoder-cli/generation-progress.spec.ts",
         "audit": "source-verified",
         "verified": true,
@@ -7385,7 +7385,7 @@
           "version": "1.1.113",
           "verifiedOn": "2026-12-19",
           "mechanism": "stream_event",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       },
       "deepseek-harness": {
@@ -7400,7 +7400,7 @@
           "version": "0.3.0-rc.2",
           "verifiedOn": "2026-12-19",
           "mechanism": "Attempt deltas",
-          "negative": "Hold the model answer open and require visible text before completion."
+          "negative": "Pause after each of two chunks. Require the token count to advance while the unfinished text stays hidden."
         }
       }
     },

@@ -22,6 +22,18 @@ import (
 	"github.com/leapmux/leapmux/internal/hubrpc"
 )
 
+func TestSectionServiceOnlyListsAndMoves(t *testing.T) {
+	t.Parallel()
+	service, err := protoregistry.GlobalFiles.FindDescriptorByName("leapmux.v1.SectionService")
+	require.NoError(t, err)
+	methods := service.(protoreflect.ServiceDescriptor).Methods()
+	var names []string
+	for i := range methods.Len() {
+		names = append(names, string(methods.Get(i).Name()))
+	}
+	require.ElementsMatch(t, []string{"ListSections", "MoveSection"}, names)
+}
+
 // TestRegistry_KnowsEverySupportedMethod pins the wire surface: any
 // new hub method requires updating Registry, which both the worker
 // controlipc bridge and the CLI hubcall router read. Forgetting this
@@ -43,9 +55,6 @@ func TestRegistry_KnowsEverySupportedMethod(t *testing.T) {
 		leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure,
 		// SectionService surface.
 		leapmuxv1connect.SectionServiceListSectionsProcedure,
-		leapmuxv1connect.SectionServiceCreateSectionProcedure,
-		leapmuxv1connect.SectionServiceRenameSectionProcedure,
-		leapmuxv1connect.SectionServiceDeleteSectionProcedure,
 		leapmuxv1connect.SectionServiceMoveSectionProcedure,
 		// LayoutService surface.
 		leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure,

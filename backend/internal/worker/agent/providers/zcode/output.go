@@ -955,7 +955,7 @@ func (a *Agent) handleZCodeModelStreaming(event zcodeEventEnvelope, owner *zcode
 		textScope := zcodeTextScope(payload.AssistantMessageID)
 		a.generationBuffer.Append(textScope, agent.AssembledMessageKindText, payload.Delta, providerkit.JoinVerbatim)
 		a.recordZCodeGenerationContent(owner, textScope, payload.Delta)
-		a.sink.ReportProgress(agent.VisibleModelProgress(textScope, payload.Delta, agent.AssembledMessageKindText))
+		a.sink.ReportProgress(agent.ModelTextProgress(textScope, payload.Delta))
 	case StreamReasoningDelta:
 		if payload.Delta == "" {
 			return
@@ -963,7 +963,7 @@ func (a *Agent) handleZCodeModelStreaming(event zcodeEventEnvelope, owner *zcode
 		reasoningScope := zcodeReasoningScope(payload.AssistantMessageID)
 		a.generationBuffer.Append(reasoningScope, agent.AssembledMessageKindReasoning, payload.Delta, providerkit.JoinVerbatim)
 		a.recordZCodeGenerationContent(owner, reasoningScope, payload.Delta)
-		a.sink.ReportProgress(agent.VisibleModelProgress(reasoningScope, payload.Delta, agent.AssembledMessageKindReasoning))
+		a.sink.ReportProgress(agent.ModelTextProgress(reasoningScope, payload.Delta))
 
 	case StreamToolInputStart:
 		// The completed model response supplies assistant text after this event.

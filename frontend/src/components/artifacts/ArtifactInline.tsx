@@ -38,9 +38,7 @@ import {
   artifactCardText,
   artifactCardTitle,
   artifactKindBadge,
-  artifactKindBadgeAccent,
   artifactPanZoomInline,
-  artifactVersionBadge,
 } from './artifacts.css'
 import { peekInlinePreviewHeight, rememberInlinePreviewHeight } from './artifactViewState'
 import { useArtifactBody } from './useArtifactBody'
@@ -215,9 +213,6 @@ export function ArtifactInline(props: {
     }
   }
 
-  const isAccentKind = () => props.publication.artifactKind === ArtifactKind.HTML
-    || props.publication.artifactKind === ArtifactKind.MARKDOWN
-    || props.publication.artifactKind === ArtifactKind.PDF
   const subtitle = () => {
     const fileLabel = props.publication.fileName || props.publication.title
     const meta = `${fileLabel} · ${props.publication.mediaType} · ${formatBytes(props.publication.sourceSize)}`
@@ -254,9 +249,8 @@ export function ArtifactInline(props: {
       >
         <div class={artifactCardMeta}>
           <span
-            class={isAccentKind()
-              ? artifactKindBadgeAccent
-              : artifactKindBadge}
+            class={`badge compact ${artifactKindBadge}`}
+            data-variant="secondary"
             aria-hidden="true"
           >
             <Icon icon={kindIcon(props.publication.artifactKind)} size="sm" />
@@ -270,12 +264,12 @@ export function ArtifactInline(props: {
                 <ClippedText text={props.publication.title} focusWhenClipped />
               </Show>
               {' '}
-              <span class={artifactVersionBadge}>
+              <span class="badge compact" data-variant="secondary">
                 v
                 {props.publication.ordinal}
               </span>
               <Show when={browserProvenance()}>
-                <span class={artifactVersionBadge} data-testid="artifact-inline-browser-provenance">
+                <span class="badge compact" data-variant="secondary" data-testid="artifact-inline-browser-provenance">
                   <Icon icon={Globe} size="xs" />
                   {' '}
                   {browserHost()}

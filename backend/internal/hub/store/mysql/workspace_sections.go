@@ -3,8 +3,6 @@ package mysql
 import (
 	"context"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-
 	"github.com/leapmux/leapmux/internal/hub/store"
 	gendb "github.com/leapmux/leapmux/internal/hub/store/mysql/generated/db"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
@@ -110,30 +108,7 @@ func (s *workspaceSectionStore) ListByIDPrefix(ctx context.Context, userID useri
 	return store.MapSliceErr(rows, s.conn.fromDBWorkspaceSection)
 }
 
-func (s *workspaceSectionStore) Rename(ctx context.Context, p store.RenameWorkspaceSectionParams) (int64, error) {
-	owner, ok := userid.OwnerFilter(p.UserID)
-	if !ok {
-		// An unminted caller owns nothing; binding "" would MATCH every
-		// blank-owner row rather than none. See userid.OwnerFilter.
-		return 0, nil
-	}
-	name, err := s.conn.ks.SealString(p.Name, sqlutil.WorkspaceSectionNameAAD(p.ID))
-	if err != nil {
-		return 0, err
-	}
-	return s.conn.rowsAffected(s.conn.q.RenameWorkspaceSection(ctx, gendb.RenameWorkspaceSectionParams{
-		Name:   name,
-		ID:     p.ID,
-		UserID: owner,
-		// A built-in section has a fixed name, so the query matches custom
-		// sections only. The type is BOUND from the enum rather than spelled as
-		// a literal in the SQL: a renumber then propagates instead of silently
-		// changing which sections this matches.
-		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-	}))
-}
-
-func (s *workspaceSectionStore) UpdateDefaultName(ctx context.Context, p store.RenameWorkspaceSectionParams) error {
+func (s *workspaceSectionStore) UpdateDefaultName(ctx context.Context, p store.UpdateDefaultWorkspaceSectionNameParams) error {
 	owner, ok := userid.OwnerFilter(p.UserID)
 	if !ok {
 		return store.ErrInvalidArgument
@@ -143,10 +118,9 @@ func (s *workspaceSectionStore) UpdateDefaultName(ctx context.Context, p store.R
 		return err
 	}
 	return s.conn.queryError(s.conn.q.UpdateDefaultWorkspaceSectionName(ctx, gendb.UpdateDefaultWorkspaceSectionNameParams{
-		Name:        name,
-		ID:          p.ID,
-		UserID:      owner,
-		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+		Name:   name,
+		ID:     p.ID,
+		UserID: owner,
 	}))
 }
 
@@ -183,37 +157,4 @@ func (s *workspaceSectionStore) UpdateSidebarPosition(ctx context.Context, p sto
 		ID:       p.ID,
 		UserID:   owner,
 	}))
-}
-
-func (s *workspaceSectionStore) Delete(ctx context.Context, p store.DeleteWorkspaceSectionParams) (int64, error) {
-	owner, ok := userid.OwnerFilter(p.UserID)
-	if !ok {
-		// An unminted caller owns nothing; binding "" would MATCH every
-		// blank-owner row rather than none. See userid.OwnerFilter.
-		return 0, nil
-	}
-	return s.conn.rowsAffected(s.conn.q.DeleteWorkspaceSection(ctx, gendb.DeleteWorkspaceSectionParams{
-		ID:     p.ID,
-		UserID: owner,
-		// Custom sections only, bound from the enum. This is the dangerous one:
-		// were the literal to drift onto a built-in type, delete would start
-		// matching the very sections it exists to protect.
-		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-	}))
-}
-
-func (s *workspaceSectionStore) HasDefaultForUser(ctx context.Context, userID userid.UserID) (bool, error) {
-	owner, ok := userid.OwnerFilter(userID)
-	if !ok {
-		// An unminted caller owns nothing; binding "" would MATCH every
-		// blank-owner row rather than none. See userid.OwnerFilter.
-		return false, nil
-	}
-	exists, err := s.conn.q.HasDefaultSectionsForUser(ctx, gendb.HasDefaultSectionsForUserParams{
-		UserID: owner,
-		// "Has any NON-custom section", i.e. has the defaults been seeded.
-		// Bound from the enum for the same reason as the two above.
-		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-	})
-	return exists, s.conn.queryError(err)
 }

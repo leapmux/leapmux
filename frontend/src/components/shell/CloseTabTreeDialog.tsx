@@ -124,7 +124,7 @@ const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
         </div>
         <Show when={review().tabs.length}>
           {count => (
-            <span class={styles.tabCountTag}>
+            <span class="badge compact" data-variant="secondary">
               {count() === 1
                 ? '1 tab uses this checkout'
                 : `${count()} tabs use this checkout`}

@@ -51,9 +51,17 @@ Choose **Pin checkout** or **Pin folder** from the location's menu. A pin keeps 
 
 {{< screenshot src="checkout-pins" alt="Pinned checkout in the workspace sidebar with its location actions" caption="A pin keeps the checkout in this workspace when you close its last tab." >}}
 
-If the Worker disconnects, the row may show its last known path. A new client shows **Pinned location · Worker offline**. Reconnect and choose **Retry**. If the folder was replaced, check the replacement and pin it explicitly. **Unpin** removes the shortcut even when the Worker is offline. It leaves files and running tabs alone.
+If the Worker disconnects, the row keeps its last known path. A client that has never resolved the pin shows **Pinned location**. Reconnect the Worker to check the pin again.
 
-The Worker checks the directory's identity each time it resolves the pin. On filesystems without a directory creation time, it relies on the file ID. If the filesystem reuses that ID after deletion, the Worker may be unable to distinguish a replacement at the same path.
+Hover over an unavailable pin to see the saved path and the reason. **Retry** checks the original pin again. If the check fails, LeapMux explains why.
+
+- **Missing** means the folder is gone from the saved path. Restore it there and retry.
+- **Inaccessible** means the Worker could not inspect the folder. Check permissions and Git metadata, then retry.
+- **Replaced** means the Worker could not match the folder or its Git metadata to the saved identity. The explanation identifies the first difference, such as a change from a Git checkout to a plain folder. Check the folder before using it. If you want the current folder, open a tab there and choose **Pin checkout** or **Pin folder** on its row. Then choose **Unpin** on the old row.
+
+**Unpin** removes the shortcut even when the Worker is offline. It leaves files and running tabs alone.
+
+Pins follow the saved folder path. For a Git checkout, the Worker also checks the paths of the worktree and shared Git directories. If you recreate the folder or clone a different repository at the same paths, the pin opens the new contents. Choose **Retry** to check a restored path.
 
 Use **Retry pin change** when the Hub has not confirmed an edit. A second device can add another pin independently. Unpinning removes the pins you saw when you chose the action.
 
@@ -65,19 +73,23 @@ Click the crosshair on **Workspaces** or **Archived** to find the active tab, ev
 
 {{< screenshot src="sidebar-workspaces" alt="LeapMux left sidebar showing workspaces, git worktree branch groups, Claude Code, Codex, and Antigravity tabs, Archived section, and connected Workers" caption="The left sidebar groups workspaces into collapsible sections and organizes each workspace's tabs by repository and git branch." >}}
 
-**Workspaces** lists all non-archived workspaces together, including those assigned to custom sections through the CLI. **Archived** holds read-only workspaces and starts collapsed.
+**Workspaces** lists all active workspaces. **Archived** holds read-only workspaces and starts collapsed.
 
 ### Needs attention
 
-The bell counts tabs across all non-archived workspaces. The queue shows up to two tabs above the workspace list, in this order.
+The bell counts tabs across all non-archived workspaces. The queue stays below the Workspaces header as you scroll the workspace list. It shows up to two tabs in this order.
 
 1. Requests for permission, answers or plan approval, oldest first.
 2. Errors and terminal exits, newest first.
 3. Completed turns and new terminal output, newest first.
 
-For more than two items, click **Show N More** to see the rest. The button reports how many requests and errors are hidden. **Clear Done** appears below the expanded list when there are updates, or beside **Show N More** when only updates are hidden. It dismisses completed turns and new output. Use **×** to dismiss an individual update or error. A request stays until someone answers or cancels it.
+For more than two items, click **Show N More** to see the rest. The button reports how many requests and errors are hidden. When the queue needs more than half the section height, scroll it independently.
 
-Click an item or press `⇧⌘A` / `Ctrl+Shift+A` to visit a tab. On desktop, LeapMux reveals it in the sidebar and its tab bar. Click the bell to return to the queue. At the top of the list, click the bell to hide or show the queue. The bell disappears when the queue is empty.
+**Clear Done** appears below the expanded list when there are updates, or beside **Show N More** when only updates are hidden. It dismisses completed turns and new output. Use **×** to dismiss an individual update or error. A request stays until someone answers or cancels it.
+
+Click an item or press `⇧⌘A` / `Ctrl+Shift+A` to visit a tab. On desktop, LeapMux reveals it in the sidebar and its tab bar. Click the bell to show or hide the queue without scrolling the workspace list. The bell has a highlighted background while the queue is visible. Hiding the queue keeps the count and your sound setting. The bell disappears when the queue is empty.
+
+A crossed-out bell means the turn-end sound is set to **None** or its volume is zero. Change it in **Preferences → Notifications**.
 
 ### Find a tab
 
@@ -123,7 +135,7 @@ The number in parentheses counts all open tabs in the workspace, including child
 - **Click** a row to switch to that workspace.
 - **Double-click** an active (non-archived) workspace row to rename it inline.
 - Press **Space** to toggle disclosure, **Right** to expand or enter the tree, and **Left** to return or collapse it. Use **F2** to rename and **Shift+F10** for the menu.
-- **Drag** a workspace row in manual order to move it before or after another row. This keeps its CLI section membership. Workspaces in the same CLI section follow their relative order in the sidebar. Dragging into **Archived** opens the archive confirmation dialog.
+- **Drag** a workspace row in manual order to move it before or after another row. The order syncs across clients. Dragging into **Archived** opens the archive confirmation dialog.
 
 Clicking a tab inside an inactive workspace switches to that workspace and activates the tab.
 Hover over a tab and click **⋯** to open its menu, or right-click the tab. On a touch screen, press and hold the tab.

@@ -144,42 +144,33 @@ func TestTunnelSpecParsingAndBridging(t *testing.T) {
 	assert.Equal(t, "reply:hello", out.String())
 }
 
+func TestSectionCommandsOnlyListAndMove(t *testing.T) {
+	t.Parallel()
+	var commands []string
+	for _, command := range newSectionCommand().Commands() {
+		commands = append(commands, command.Name())
+	}
+	require.ElementsMatch(t, []string{"list", "move"}, commands)
+}
+
 func TestSectionAndWorkspaceArchiveMove(t *testing.T) {
 	sections := []*leapmuxv1.Section{
-		{Id: "sec-inprog", Name: "In progress", Position: "a", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
+		{Id: "sec-inprog", Name: "Workspaces", Position: "a", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{Id: "sec-arch", Name: "Archived", Position: "z", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
-		{Id: "sec-custom", Name: "Client Work", Position: "m", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
+		{Id: "sec-workers", Name: "Workers", Position: "m", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKERS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 	}
 	items := []*leapmuxv1.SectionItem{
-		{WorkspaceId: "ws-11111111", SectionId: "sec-inprog", Position: "a"},
+		{WorkspaceId: "ws-11111111", SectionId: "sec-inprog", Position: "n"},
+		{WorkspaceId: "ws-22222222", Position: "m"},
 	}
 
 	var lastMove *leapmuxv1.MoveWorkspaceRequest
-	var lastCreated *leapmuxv1.CreateSectionRequest
-	var lastRenamed *leapmuxv1.RenameSectionRequest
-	var lastDeleted *leapmuxv1.DeleteSectionRequest
 	var lastMovedSec *leapmuxv1.MoveSectionRequest
 
 	startPhase3BIPC(t, func(method string, body []byte) (proto.Message, error) {
 		switch method {
 		case leapmuxv1connect.SectionServiceListSectionsProcedure:
 			return &leapmuxv1.ListSectionsResponse{Sections: sections, Items: items}, nil
-		case leapmuxv1connect.SectionServiceCreateSectionProcedure:
-			var req leapmuxv1.CreateSectionRequest
-			if err := proto.Unmarshal(body, &req); !assert.NoError(t, err) {
-				return nil, err
-			}
-			lastCreated = &req
-			return &leapmuxv1.CreateSectionResponse{
-				Section: &leapmuxv1.Section{Id: "sec-new", Name: req.GetName(), Sidebar: req.GetSidebar(), Position: "n", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM},
-			}, nil
-		case leapmuxv1connect.SectionServiceRenameSectionProcedure:
-			var req leapmuxv1.RenameSectionRequest
-			if err := proto.Unmarshal(body, &req); !assert.NoError(t, err) {
-				return nil, err
-			}
-			lastRenamed = &req
-			return &leapmuxv1.RenameSectionResponse{}, nil
 		case leapmuxv1connect.SectionServiceMoveSectionProcedure:
 			var req leapmuxv1.MoveSectionRequest
 			if err := proto.Unmarshal(body, &req); !assert.NoError(t, err) {
@@ -187,13 +178,6 @@ func TestSectionAndWorkspaceArchiveMove(t *testing.T) {
 			}
 			lastMovedSec = &req
 			return &leapmuxv1.MoveSectionResponse{}, nil
-		case leapmuxv1connect.SectionServiceDeleteSectionProcedure:
-			var req leapmuxv1.DeleteSectionRequest
-			if err := proto.Unmarshal(body, &req); !assert.NoError(t, err) {
-				return nil, err
-			}
-			lastDeleted = &req
-			return &leapmuxv1.DeleteSectionResponse{}, nil
 		case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
 			return &leapmuxv1.ListWorkspacesResponse{
 				Workspaces: []*leapmuxv1.Workspace{{Id: "ws-11111111", Title: "Alpha"}},
@@ -212,26 +196,20 @@ func TestSectionAndWorkspaceArchiveMove(t *testing.T) {
 	}, nil)
 
 	listData := runControl(t, "section", "list").Data(t)
-	assert.Len(t, listData["sections"], 3)
+	require.Len(t, listData["sections"], 3)
+	rows, ok := listData["sections"].([]any)
+	require.True(t, ok)
+	active, ok := rows[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "sec-inprog", active["id"])
+	assert.EqualValues(t, 2, active["workspaces"])
+	movedPanel := runControl(t, "section", "move", "Workspaces", "--last").Data(t)
+	assert.EqualValues(t, 2, movedPanel["workspaces"])
 
-	created := runControl(t, "section", "create", "Ops", "--sidebar", "right").Data(t)
-	assert.Equal(t, "sec-new", created["id"])
-	require.NotNil(t, lastCreated)
-	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_RIGHT, lastCreated.GetSidebar())
-
-	runControl(t, "section", "rename", "Client Work", "Clients")
-	require.NotNil(t, lastRenamed)
-	assert.Equal(t, "sec-custom", lastRenamed.GetSectionId())
-	assert.Equal(t, "Clients", lastRenamed.GetName())
-
-	runControl(t, "section", "move", "Client Work", "--first")
+	runControl(t, "section", "move", "Workers", "--first")
 	require.NotNil(t, lastMovedSec)
-	assert.Equal(t, "sec-custom", lastMovedSec.GetSectionId())
+	assert.Equal(t, "sec-workers", lastMovedSec.GetSectionId())
 	assert.NotEmpty(t, lastMovedSec.GetPosition())
-
-	runControl(t, "section", "delete", "Client Work")
-	require.NotNil(t, lastDeleted)
-	assert.Equal(t, "sec-custom", lastDeleted.GetSectionId())
 
 	arch := runControl(t, "workspace", "archive", "ws-11111111").Data(t)
 	assert.Equal(t, true, arch["archived"])
@@ -246,9 +224,10 @@ func TestSectionAndWorkspaceArchiveMove(t *testing.T) {
 	assert.Equal(t, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED, lastMove.GetExpectedArchiveState())
 
 	items[0].SectionId = "sec-inprog"
-	moved := runControl(t, "workspace", "move", "ws-11111111", "--section", "Client Work", "--first").Data(t)
-	assert.Equal(t, "sec-custom", moved["section_id"])
+	moved := runControl(t, "workspace", "move", "ws-11111111", "--section", "Workspaces", "--first").Data(t)
+	assert.Equal(t, "sec-inprog", moved["section_id"])
 	assert.NotEmpty(t, lastMove.GetPosition())
+	assert.Less(t, lastMove.GetPosition(), "m", "first must precede the workspace without an explicit section")
 }
 
 func TestWindowLifecycleAndFileSet(t *testing.T) {

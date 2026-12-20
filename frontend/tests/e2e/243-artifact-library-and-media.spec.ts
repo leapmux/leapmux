@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { animatedGif, repeatedGif } from '~/test-support/gifFixture'
 import { test as base } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { settleFrames } from './helpers/frames'
@@ -86,6 +87,60 @@ const test = base.extend<{ agentWorkingDir: string }>({
     await writeFile(join(directory, 'second.md'), '# Release Notes\n\nAppended from a second file.\n')
     await use(directory)
   },
+})
+
+test('plays long GIFs on request in chat, in a tab and when comparing two revisions', async ({ page, authenticatedWorkspace, agentWorkingDir, modelScript }) => {
+  void authenticatedWorkspace
+  // Repeat both frames on a larger canvas to exercise the frame count and
+  // cumulative pixel limits that used to reject small GIF files.
+  await writeFile(join(agentWorkingDir, 'long.gif'), repeatedGif(562, 858, 160))
+  await writeFile(join(agentWorkingDir, 'short.gif'), Buffer.from(animatedGif, 'base64'))
+  await writeFile(join(agentWorkingDir, 'publish.mjs'), `
+    import { execFileSync } from 'node:child_process'
+    const publish = (...args) => JSON.parse(execFileSync(process.env.LEAPMUX_CONTROL_CLI, ['artifact', ...args, '--json'])).data
+    const first = publish('publish', 'short.gif', '--title', 'Short animation')
+    publish('revise', first.artifactId, 'long.gif', '--source-message', first.messageId, '--title', 'Long animation')
+  `)
+  const step = await modelScript.queue(
+    {
+      toolCalls: [
+        bashToolCall(AgentProvider.CLAUDE_CODE, 'publish-gifs', 'node publish.mjs'),
+      ],
+    },
+    { text: 'Published both animations.' },
+  )
+  await sendMessage(page, modelScript.prompt('Publish two animation revisions.'))
+  await approveNativeToolsUntil(page, async () => (await modelScript.status()).nextStep >= step + 2)
+  await modelScript.waitForSteps(step + 2)
+  await waitForAgentIdle(page)
+
+  const checkPlayback = async (viewer: Locator, count: number) => {
+    const images = viewer.locator('img')
+    const loadedUrls = () => images.evaluateAll(elements => elements
+      .filter((image): image is HTMLImageElement => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)
+      .map(image => image.currentSrc))
+    const play = viewer.getByRole('button', { name: 'Play', exact: true })
+    await expect.poll(loadedUrls).toHaveLength(count)
+    await expect(play).toBeEnabled()
+    const posters = await loadedUrls()
+    await play.click()
+    await settleFrames(page)
+    const pause = viewer.getByRole('button', { name: 'Pause', exact: true })
+    await expect(pause).toBeVisible()
+    await expect.poll(async () => (await loadedUrls()).filter(url => !posters.includes(url))).toHaveLength(count)
+    const playing = await loadedUrls()
+    await pause.click()
+    await expect(play).toBeEnabled()
+    await expect.poll(async () => (await loadedUrls()).filter(url => !playing.includes(url))).toHaveLength(count)
+  }
+
+  const viewer = artifactViewer(page, 'Long animation')
+  await checkPlayback(viewer, 1)
+  await viewer.getByRole('button', { name: 'Open in tab' }).click()
+  await expect(viewer.getByRole('heading', { name: 'Long animation', exact: true })).toBeVisible()
+  await checkPlayback(viewer, 1)
+  await visibleOnly(page.getByRole('radio', { name: 'Compare' })).click()
+  await checkPlayback(visibleOnly(page.getByTestId('artifact-raster-compare')), 2)
 })
 
 test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders PanZoomViewport + multi-page PDF', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -294,6 +349,7 @@ test.describe('Library metadata', () => {
       expect(await row.evaluate(el => getComputedStyle(el.closest('table')!.parentElement!).overflowX)).toBe('auto')
       geometry = { long, short }
     }
+    await expect(row.getByText('Open', { exact: true })).toHaveCSS('text-wrap-mode', 'nowrap')
     const size = row.getByText('1.5 KiB', { exact: true })
     const age = row.locator('span:has(> svg)').filter({ hasText: /^\s*\d+[sm]\s*$/u })
     await expect(age.locator('svg')).toHaveCount(1)
@@ -395,7 +451,9 @@ test.describe('Library metadata', () => {
         await expect(row.getByRole('button', {
           name: new RegExp(workerName.replace('.', '\\.')),
         })).toContainText(title)
-        await expect(row.getByText('Open', { exact: true })).toBeVisible()
+        const status = row.getByText('Open', { exact: true })
+        await expect(status).toBeVisible()
+        await expect(status).toHaveCSS('text-wrap-mode', 'nowrap')
         await expect(row.getByRole('button', { name: `Actions for ${title}` })).toBeEnabled()
         await capture(page, 'sidebar')
         await chip.hover()

@@ -19,6 +19,16 @@ import { composerEditor, expectAgentTabCount, openAgentInfoCard, openAgentViaUI,
  */
 
 test.describe('TabBar Improvements', () => {
+  test('separates the new tab buttons from the tab strip and tile actions', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    const buttons = page.getByTestId('new-tab-button').filter({ visible: true }).locator('../..')
+    const actions = page.getByTestId('make-grid').filter({ visible: true }).locator('../..')
+    await expect(actions).toHaveCSS('border-left-width', '1px')
+    const divider = await actions.evaluate(el => getComputedStyle(el).borderLeft)
+    await expect(buttons).toBeVisible()
+    expect(await buttons.evaluate(el => getComputedStyle(el).borderLeft)).toBe(divider)
+  })
+
   test('new agent tab focuses editor and surfaces session ID after first turn', async ({ page, authenticatedWorkspace, modelScript }) => {
     const local = await openLocalDraft(page, 'Leave this draft open while starting an agent')
     await tabById(page, authenticatedWorkspace.agentId).click()
@@ -168,6 +178,7 @@ test.describe('TabBar Improvements', () => {
     const compactAdd = narrowTile.locator('[data-testid="new-tab-button"]:visible')
     const compactMore = narrowTile.locator('[data-testid="collapsed-new-tab-button"]:visible')
     await expect(compactAdd).toBeVisible()
+    await expect(compactAdd.locator('../..')).toHaveCSS('border-left-width', '1px')
     await expect(compactMore).toBeVisible()
 
     // The compact dropdown exposes quick-launch providers and shells.

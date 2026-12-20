@@ -1,6 +1,7 @@
 import type { ArtifactBody } from './artifactData'
 import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import {
@@ -10,7 +11,8 @@ import {
   ArtifactRevisionViewSchema,
   GetArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { chars, pngBytes, u32be } from '~/test-support/imageBytes'
+import { animatedPng } from '~/test-support/imageBytes'
+import { stubRasterPoster } from '~/test-support/rasterPoster'
 import { ArtifactRasterCompare } from './ArtifactRasterCompare'
 
 function pngWithSize(width: number, height: number): Uint8Array<ArrayBuffer> {
@@ -34,40 +36,6 @@ function pngWithSize(width: number, height: number): Uint8Array<ArrayBuffer> {
   view.setUint32(33, 0)
   bytes.set([0x49, 0x44, 0x41, 0x54], 37)
   return bytes
-}
-
-function animatedPng(frames: number): Uint8Array<ArrayBuffer> {
-  return Uint8Array.from([
-    ...pngBytes(2, 1),
-    8,
-    6,
-    0,
-    0,
-    0, // Remaining IHDR fields.
-    0,
-    0,
-    0,
-    0, // CRC placeholder.
-    ...u32be(8),
-    ...chars('acTL'),
-    ...u32be(frames),
-    ...u32be(0),
-    0,
-    0,
-    0,
-    0,
-    ...Array.from({
-      length: Math.min(frames, 2),
-    }, () => [
-      ...u32be(26),
-      ...chars('fcTL'),
-      ...new Uint8Array(26),
-      ...u32be(0),
-    ]).flat(),
-    ...u32be(0),
-    ...chars('IEND'),
-    ...u32be(0),
-  ])
 }
 
 function makeView(revId: string, ordinal: bigint, kind: ArtifactKind, mediaType: string, size: number, artifactId = 'shot-1', title = 'Settings') {
@@ -352,30 +320,66 @@ describe('ArtifactRasterCompare', () => {
     expect(createUrl).toHaveBeenCalledTimes(1)
   })
 
-  it('draws a static poster instead of raw bytes when an animated raster exceeds the playback limit', async () => {
-    const overLimitApng = animatedPng(100_000)
+  it('plays both revisions only on request and resets when the base or visibility changes', async () => {
+    const bytes = animatedPng(121)
+    const views = ['current', 'previous', 'oldest'].map((id, i) => makeView(id, BigInt(3 - i), ArtifactKind.IMAGE, 'image/png', bytes.length, 'animation', id))
+    const body: ArtifactBody = {
+      revision: views[0]!.revision!,
+      origin: undefined,
+      bytes,
+      representation: ArtifactRepresentation.SOURCE,
+    }
+    const [visible, setVisible] = createSignal(true)
+    const createUrl = vi.spyOn(URL, 'createObjectURL')
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    stubRasterPoster()
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_worker, req) => create(GetArtifactResponseSchema, {
+      view: views.find(v => v.revision?.ref?.revisionId === req.address?.ref?.revisionId)!,
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    render(() => <ArtifactRasterCompare workerId="w" body={body} versions={views} visible={visible()} />)
+    const play = () => screen.getByRole('button', { name: 'Play' })
+    const rawUrls = () => createUrl.mock.calls.flatMap(([blob], i) => blob instanceof Blob && blob.size === bytes.length
+      ? [createUrl.mock.results[i]!.value]
+      : [])
+    await screen.findByTestId('artifact-compare-swipe')
+    expect(rawUrls()).toHaveLength(0)
+    fireEvent.click(play())
+    expect(rawUrls()).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+    await screen.findByTestId('artifact-compare-swipe')
+    for (const url of rawUrls())
+      expect(revoke).toHaveBeenCalledWith(url)
+    fireEvent.click(play())
+    fireEvent.click(screen.getByTestId('artifact-compare-base-select'))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'v1 · oldest' }))
+    await screen.findByRole('img', { name: 'v1 oldest' })
+    expect(play()).toBeEnabled()
+    expect(rawUrls()).toHaveLength(4)
+    fireEvent.click(play())
+    setVisible(false)
+    expect(screen.queryByRole('img')).toBeNull()
+    setVisible(true)
+    await screen.findByTestId('artifact-compare-swipe')
+    expect(play()).toBeEnabled()
+    expect(rawUrls()).toHaveLength(6)
+  })
+
+  it('draws a static poster instead of raw bytes for an inconsistent APNG frame count', async () => {
+    const inconsistentApng = animatedPng(2, 100_000)
     const staticBytes = pngWithSize(2, 1)
-    const v1View = makeView('rev-anim-1', 1n, ArtifactKind.IMAGE, 'image/png', overLimitApng.length, 'shot-anim')
+    const v1View = makeView('rev-anim-1', 1n, ArtifactKind.IMAGE, 'image/png', inconsistentApng.length, 'shot-anim')
     const v2View = makeView('rev-anim-2', 2n, ArtifactKind.IMAGE, 'image/png', staticBytes.length, 'shot-anim')
 
     const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:poster-compare')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const bitmap = {
-      width: 2,
-      height: 1,
-      close: vi.fn(),
-    }
-    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap))
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(new Blob([
-      Uint8Array.of(9),
-    ], { type: 'image/png' })))
+    const { bitmaps } = stubRasterPoster()
     vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
       view: v1View,
-      chunk: overLimitApng,
-      totalSize: BigInt(overLimitApng.length),
+      chunk: inconsistentApng,
+      totalSize: BigInt(inconsistentApng.length),
       representation: ArtifactRepresentation.SOURCE,
     }))
 
@@ -394,20 +398,21 @@ describe('ArtifactRasterCompare', () => {
     ))
 
     await screen.findByTestId('artifact-compare-swipe')
-    expect(screen.getByRole('status')).toHaveTextContent('Animation exceeds the playback limit.')
+    expect(screen.getByRole('status')).toHaveTextContent('Animation data is invalid or incomplete.')
     // Raw animated bytes must never be turned into an object URL; only the static v2 and 1-byte poster may be.
     const sizes = createUrl.mock.calls.map(([blob]) => blob instanceof Blob
       ? blob.size
       : undefined)
-    expect(sizes).not.toContain(overLimitApng.length)
+    expect(sizes).not.toContain(inconsistentApng.length)
     expect(sizes).toContain(1)
-    expect(bitmap.close).toHaveBeenCalledOnce()
+    expect(bitmaps).toHaveLength(1)
+    expect(bitmaps[0]!.close).toHaveBeenCalledOnce()
   })
 
-  it('shows the playback-limit message without rendering raw animated bytes when poster decoding is unavailable', async () => {
-    const overLimitApng = animatedPng(100_000)
+  it('reports invalid frames without rendering raw animated bytes when poster decoding is unavailable', async () => {
+    const inconsistentApng = animatedPng(2, 100_000)
     const staticBytes = pngWithSize(2, 1)
-    const v1View = makeView('rev-anim-fail-1', 1n, ArtifactKind.IMAGE, 'image/png', overLimitApng.length, 'shot-anim-fail')
+    const v1View = makeView('rev-anim-fail-1', 1n, ArtifactKind.IMAGE, 'image/png', inconsistentApng.length, 'shot-anim-fail')
     const v2View = makeView('rev-anim-fail-2', 2n, ArtifactKind.IMAGE, 'image/png', staticBytes.length, 'shot-anim-fail')
 
     const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:static-only')
@@ -415,8 +420,8 @@ describe('ArtifactRasterCompare', () => {
     vi.stubGlobal('createImageBitmap', undefined)
     vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
       view: v1View,
-      chunk: overLimitApng,
-      totalSize: BigInt(overLimitApng.length),
+      chunk: inconsistentApng,
+      totalSize: BigInt(inconsistentApng.length),
       representation: ArtifactRepresentation.SOURCE,
     }))
 
@@ -434,12 +439,12 @@ describe('ArtifactRasterCompare', () => {
       />
     ))
 
-    expect(await screen.findByText('Animation exceeds the playback limit.')).toHaveAttribute('role', 'status')
+    expect(await screen.findByText('Animation data is invalid or incomplete.')).toHaveAttribute('role', 'status')
     expect(screen.queryByTestId('artifact-compare-swipe')).toBeNull()
     const sizes = createUrl.mock.calls.map(([blob]) => blob instanceof Blob
       ? blob.size
       : undefined)
-    expect(sizes).not.toContain(overLimitApng.length)
+    expect(sizes).not.toContain(inconsistentApng.length)
   })
 
   it('ignores pointermove drags that did not start on the swipe divider and caches frame rect during drags', async () => {
@@ -656,7 +661,7 @@ describe('ArtifactRasterCompare', () => {
     )
   })
 
-  it('draws a static poster without a playback-limit banner when prefers-reduced-motion is active', async () => {
+  it('keeps a valid animation on its poster when reduced motion is active', async () => {
     const playableApng = animatedPng(2)
     const staticBytes = pngWithSize(2, 1)
     const v1View = makeView('rev-rm-1', 1n, ArtifactKind.IMAGE, 'image/png', playableApng.length, 'shot-rm')
@@ -669,18 +674,7 @@ describe('ArtifactRasterCompare', () => {
 
     const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:reduced-poster')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const bitmap = {
-      width: 2,
-      height: 1,
-      close: vi.fn(),
-    }
-    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap))
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(new Blob([
-      Uint8Array.of(9),
-    ], { type: 'image/png' })))
+    const { bitmaps } = stubRasterPoster()
     vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
       view: v1View,
       chunk: playableApng,
@@ -703,13 +697,27 @@ describe('ArtifactRasterCompare', () => {
     ))
 
     await screen.findByTestId('artifact-compare-swipe')
-    expect(screen.queryByText('Animation exceeds the playback limit.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
+    expect(screen.queryByText('Animation data is invalid or incomplete.')).toBeNull()
     const sizes = createUrl.mock.calls.map(([blob]) => blob instanceof Blob
       ? blob.size
       : undefined)
     expect(sizes).not.toContain(playableApng.length)
     expect(sizes).toContain(1)
-    expect(bitmap.close).toHaveBeenCalledOnce()
+    expect(bitmaps).toHaveLength(1)
+    expect(bitmaps[0]!.close).toHaveBeenCalledOnce()
+    mediaQuery.matches = false
+    mediaQuery.dispatchEvent(new Event('change'))
+    const play = screen.getByRole('button', { name: 'Play' })
+    expect(play).toBeEnabled()
+    expect(createUrl).toHaveBeenCalledTimes(2)
+    fireEvent.click(play)
+    expect(createUrl).toHaveBeenCalledTimes(3)
+    expect(createUrl.mock.lastCall?.[0]).toHaveProperty('size', playableApng.length)
+    mediaQuery.matches = true
+    mediaQuery.dispatchEvent(new Event('change'))
+    expect(await screen.findByRole('button', { name: 'Play' })).toBeDisabled()
+    expect(createUrl.mock.lastCall?.[0]).toHaveProperty('size', 1)
   })
 
   it('revokes object URLs when the document becomes hidden and restores them when visible again', async () => {

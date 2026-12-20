@@ -198,7 +198,7 @@ func (a *Agent) appendReasoning(event gatewayEvent) {
 func (a *Agent) grow(scopeID string, kind agent.AssembledMessageKind, text string) {
 	a.out.generation.AppendForNativeTurn(scopeID, kind, text, providerkit.JoinVerbatim,
 		providerkit.NativeTurnRef{SessionID: a.session(), TurnID: a.out.admissionID})
-	a.sink.ReportProgress(agent.VisibleModelProgress(scopeID, text, kind))
+	a.sink.ReportProgress(agent.ModelTextProgress(scopeID, text))
 }
 
 // sealSegment stores a text that Hermes finished before the end of the turn, for

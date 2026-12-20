@@ -625,17 +625,17 @@ describe('tool progress is cleared at every turn and agent boundary', () => {
     })
   })
 
-  it('replaces previews by revision without adding partial transcript rows', () => {
+  it('ignores model text in progress updates and rejects stale counters', () => {
     createRoot((dispose) => {
       const s = boundaryStores()
       function apply(revision: number, fields: Record<string, unknown>) {
         const msg = sessionInfoMessage({ generation_progress_revision: revision, ...fields })
         expect(handleAgentSessionInfo('a1', parseMessageContent(msg), s)).toBe(true)
       }
-      apply(2, { live_reasoning: 'Check', live_answer: 'Answer' })
-      expect(s.agentSessionStore.getProgress('a1')).toMatchObject({ liveReasoning: 'Check', liveAnswer: 'Answer' })
-      apply(3, { live_reasoning: false })
-      apply(2, { live_reasoning: 'old' })
+      apply(2, { thinking_tokens: 12, live_reasoning: 'Check', live_answer: 'Answer' })
+      expect(s.agentSessionStore.getProgress('a1')).toEqual({ revision: 2, thinkingTokens: 12 })
+      apply(3, {})
+      apply(2, { thinking_tokens: 19 })
       expect(s.agentSessionStore.getProgress('a1')).toEqual({ revision: 3 })
       expect(s.chatStore.getMessages('a1')).toHaveLength(0)
       dispose()

@@ -8,7 +8,7 @@ import { E2E_BROWSER_HOST } from '../../tests/e2e/helpers/hubTransport'
 import { deliberateWorkingDir } from '../../tests/e2e/helpers/providerWorkingDir'
 import { assistantBubbles } from '../../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../../tests/e2e/helpers/workerTabs'
-import { centerCanvasClip, hideSiteMediaTooltips, parseSessionCookie, requireBox, snap, typeComposerAndSend, VIEWPORT, waitForTheme } from '../sitePageHelpers'
+import { hideSiteMediaTooltips, parseSessionCookie, requireBox, snap, typeComposerAndSend, VIEWPORT, waitForTheme } from '../sitePageHelpers'
 
 const prompt = 'Show the release build queue and the runtimes for the last three checks.'
 const marker = 'The release build ran three checks in parallel.'
@@ -84,26 +84,32 @@ export async function captureInteractiveArtifacts(
     await reply.locator('[data-artifact-title="Mermaid diagram"]').getByRole('button', { name: 'Turn into artifact' }).click()
     const reader = page.getByRole('region', { name: 'Mermaid diagram' }).and(page.locator(':visible'))
     await reader.locator('[data-mermaid-block] svg').waitFor({ state: 'visible', timeout: 20_000 })
-    const clip = await centerCanvasClip(page)
+    // The reader fills the tile. Measure the card after the theme and
+    // viewport settle so the crop ends just below the diagram.
+    const diagramClip = async (): Promise<ClipRect> => {
+      const [pane, card] = await Promise.all([
+        requireBox(reader, 'artifact reader'),
+        requireBox(reader.locator('[data-mermaid-card]'), 'diagram card'),
+      ])
+      const bottom = Math.ceil(card.y + card.height + 12)
+      if (bottom > pane.y + pane.height)
+        throw new Error('The artifact reader cannot show the full diagram and its bottom margin.')
+      return {
+        x: pane.x,
+        y: 0,
+        width: pane.width,
+        height: bottom,
+      }
+    }
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
-      const box = await requireBox(reader, 'artifact reader')
-      const height = Math.min(clip.height, Math.ceil(box.y + box.height + 20 - clip.y))
-      await snap(page, 'interactive-artifacts', theme, { ...clip, height }, recorded)
+      await snap(page, 'interactive-artifacts', theme, diagramClip, recorded)
     }
 
-    const phoneViewport = { width: 390, height: 700 }
-    await page.setViewportSize(phoneViewport)
+    await page.setViewportSize({ width: 390, height: 700 })
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
-      const box = await requireBox(reader, 'artifact reader on a narrow screen')
-      const height = Math.min(phoneViewport.height, Math.ceil(box.y + box.height + 16))
-      await snap(page, 'interactive-artifacts-mobile', theme, {
-        x: 0,
-        y: 0,
-        width: phoneViewport.width,
-        height,
-      }, recorded)
+      await snap(page, 'interactive-artifacts-mobile', theme, diagramClip, recorded)
     }
   }
   finally {

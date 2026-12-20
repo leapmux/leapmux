@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { createToolProgressStore } from '~/stores/chatToolProgress'
 import { hoverForTooltip } from '~/test-support/clipStub'
 import { retryDetailText, ToolRunningBadge } from './ToolRunningBadge'
-import * as styles from './ToolRunningBadge.css'
 
 const RETRY = {
   attempt: 2,
@@ -95,11 +94,11 @@ describe('ToolRunningBadge', () => {
     expect(container.textContent).not.toContain('Retrying 2/5')
   })
 
-  it('keeps the retry class off while the permission check is the shown state', () => {
+  it('keeps the warning variant off while the permission check is the shown state', () => {
     const { getByTestId } = renderBadge({ elapsedSeconds: 90, retry: RETRY, permissionCheck: true })
-    expect(getByTestId('tool-running-badge').className).toBe(styles.root)
+    expect(getByTestId('tool-running-badge')).toHaveAttribute('data-variant', 'secondary')
     const { getByTestId: retryBadge } = renderBadge({ elapsedSeconds: 90, retry: RETRY })
-    expect(retryBadge('tool-running-badge').className).toBe(`${styles.root} ${styles.retry}`)
+    expect(retryBadge('tool-running-badge')).toHaveAttribute('data-variant', 'warning')
   })
 
   it('states the permission check reason in the tooltip', () => {

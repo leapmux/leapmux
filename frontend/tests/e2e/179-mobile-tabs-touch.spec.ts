@@ -338,7 +338,7 @@ test.describe('mobile drawers (phone)', () => {
     await expect(keepLeaf.getByTestId('workspace-tab-close')).toBeHidden()
 
     await expect(keepLeaf.getByTestId('workspace-tab-menu-trigger')).toHaveCSS('display', 'none')
-    await expect(workspaceRow(page, authenticatedWorkspace.workspaceId).getByText('(2)', { exact: true })).toHaveCSS('opacity', '1')
+    await expect(workspaceRow(page, authenticatedWorkspace.workspaceId).locator('.badge[data-variant="secondary"][data-tab-count="2"]')).toHaveCSS('opacity', '1')
 
     // Right-click and long-press must open the context menu without dismissing the drawer.
     await expect(keepLeaf).toBeInViewport()

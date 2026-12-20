@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { extractBalancedBlock, extractStyleCallBlock } from '~/test-support/styleSource'
+import { extractStyleCallBlock } from '~/test-support/styleSource'
 
 const source = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), 'artifacts.css.ts'),
@@ -49,16 +49,6 @@ describe('artifacts.css', () => {
     const numeric = extractStyleCallBlock(librarySource, 'libraryNumeric')
     expect(numeric).toContain('whiteSpace: \'nowrap\'')
     expect(numeric).toContain('fontVariantNumeric: \'tabular-nums\'')
-  })
-
-  it('keeps each status pill on one line', () => {
-    const start = librarySource.indexOf('const catalogStatusBadge = style(')
-    expect(start).toBeGreaterThanOrEqual(0)
-    const status = extractBalancedBlock(librarySource, librarySource.indexOf('(', start), '(', ')')
-    expect(status).toContain('catalogPillBadgeBase')
-    expect(status).toContain('whiteSpace: \'nowrap\'')
-    for (const badge of ['libraryOpenBadge', 'libraryHiddenBadge', 'sectionRowOpenBadge'])
-      expect(extractStyleCallBlock(librarySource, badge)).toContain('catalogStatusBadge')
   })
 
   it('bounds artifactReader and artifactReaderPane to the tile height with hidden overflow', () => {

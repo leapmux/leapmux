@@ -27,6 +27,6 @@ codexTest.describe('generation progress', () => {
   })
 })
 
-codexTest('shows streamed text before the native message completes', async ({ native }) => {
+codexTest('advances the token count without showing unfinished message text', async ({ native }) => {
   await exerciseTokenProgress(native, { supported: true })
 })

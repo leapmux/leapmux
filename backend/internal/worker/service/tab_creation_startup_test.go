@@ -160,7 +160,7 @@ func assertStoredCreationRuntime(t *testing.T, op *creationOperation) {
 	assert.Equal(t, op.caller.Scopes.IsUnscoped(), envelope.Unscoped)
 }
 
-func TestCreationRecoveryRejectsReplacementPin(t *testing.T) {
+func TestCreationRecoveryChecksPinPathsAndCreatedWorktree(t *testing.T) {
 	t.Parallel()
 	t.Run("started worktree mutation", func(t *testing.T) {
 		t.Parallel()
@@ -177,10 +177,7 @@ func TestCreationRecoveryRejectsReplacementPin(t *testing.T) {
 		intent.Started = true
 		run(t, repository, "git", "branch", plan.BranchName, intent.ExpectedCommit)
 		op := savedAgentCreation(t, svc, intent)
-		replacedGit := pin.Identity.Git.GitDir
-		oldGit := filepath.Join(t.TempDir(), "original-git")
-		require.NoError(t, os.Rename(replacedGit, oldGit))
-		require.NoError(t, os.CopyFS(replacedGit, os.DirFS(oldGit)))
+		redirectGitDirectory(t, pin.Identity.Git.GitDir)
 
 		_, err = op.runCreationPhase0(ctx)
 		require.ErrorIs(t, err, errPinChanged)
@@ -191,7 +188,9 @@ func TestCreationRecoveryRejectsReplacementPin(t *testing.T) {
 		svc, _, _ := setupTestService(t)
 		ctx := t.Context()
 		repository := initRepo(t)
-		pin, err := capturePin(ctx, repository)
+		source := filepath.Join(t.TempDir(), "source")
+		run(t, repository, "git", "worktree", "add", "-b", "source", source)
+		pin, err := capturePin(ctx, source)
 		require.NoError(t, err)
 		plan, err := svc.validateGitMode(ctx, pin.Path, createWorktreeSetup("interrupted-after-add", ""))
 		require.NoError(t, err)
@@ -204,7 +203,8 @@ func TestCreationRecoveryRejectsReplacementPin(t *testing.T) {
 		run(t, repository, "git", "worktree", "add", "-b", plan.BranchName, plan.WorktreePath, intent.ExpectedCommit)
 		svc.beforeGitIndexLockFn = func(gitDir string) {
 			require.Equal(t, pin.Identity.Git.CommonDir, gitDir)
-			replaceGitDirectory(t, gitDir)
+			run(t, repository, "git", "worktree", "move", source, source+"-kept")
+			run(t, repository, "git", "worktree", "add", "-b", "replacement", source)
 			require.Equal(t, intent.ExpectedCommit, strings.TrimSpace(run(t, plan.WorktreePath, "git", "rev-parse", "HEAD")))
 		}
 
@@ -227,8 +227,9 @@ func TestCreationRecoveryRejectsReplacementPin(t *testing.T) {
 		require.NoError(t, os.Rename(dir, dir+"-old"))
 		require.NoError(t, os.Mkdir(dir, 0o700))
 
-		_, err = op.runCreationPhase0(ctx)
-		require.ErrorIs(t, err, errPinChanged)
+		recovered, err := op.runCreationPhase0(ctx)
+		require.NoError(t, err)
+		require.Equal(t, pin.Path, recovered.WorkingDir)
 	})
 	t.Run("saved independent destination", func(t *testing.T) {
 		t.Parallel()
@@ -266,6 +267,19 @@ func TestCreationRecoveryRejectsReplacementPin(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, result.WorkingDir, recovered.WorkingDir)
 		require.NoError(t, svc.verifyCreatedGitBeforeLaunch(ctx, recovered))
+		// A saved path is enough for the source pin. It cannot establish
+		// ownership of a destination whose checkpoint lost either ID.
+		for _, missing := range []string{"worktree", "shared"} {
+			incomplete := recovered
+			git := *recovered.CreatedGitIdentity
+			if missing == "worktree" {
+				git.GitDirID = worktreeDirectoryID{}
+			} else {
+				git.CommonDirID = worktreeDirectoryID{}
+			}
+			incomplete.CreatedGitIdentity = &git
+			require.ErrorIs(t, svc.verifyCreatedGitBeforeLaunch(ctx, incomplete), errSelectedWorktreeChanged, missing)
+		}
 		for _, gitDir := range []string{result.CreatedGitIdentity.CommonDir, result.CreatedGitIdentity.GitDir} {
 			originalGit := filepath.Join(t.TempDir(), "original-git")
 			require.NoError(t, os.Rename(gitDir, originalGit))

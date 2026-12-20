@@ -1888,7 +1888,7 @@ func (a *Agent) handleOutput(line *providerkit.ParsedLine) {
 	a.handleClaudeOutput(line.Raw, line.Type)
 }
 
-// Partial frames only update live previews. The complete assistant envelope
+// Partial frames only advance the token count. The complete assistant envelope
 // still supplies the durable row and the identity used for retraction.
 func (a *Agent) handleClaudeStream(content []byte) {
 	var frame struct {
@@ -1909,9 +1909,9 @@ func (a *Agent) handleClaudeStream(content []byte) {
 	var update agent.ProgressUpdate
 	switch frame.Event.Delta.Type {
 	case "text_delta":
-		update = agent.VisibleModelProgress("claude:text", frame.Event.Delta.Text, agent.AssembledMessageKindText)
+		update = agent.ModelTextProgress("claude:text", frame.Event.Delta.Text)
 	case "thinking_delta":
-		update = agent.VisibleModelProgress("claude:thinking", frame.Event.Delta.Thinking, agent.AssembledMessageKindReasoning)
+		update = agent.ModelTextProgress("claude:thinking", frame.Event.Delta.Thinking)
 	default:
 		return
 	}

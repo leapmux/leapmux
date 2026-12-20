@@ -152,16 +152,14 @@ func (c *conversation) bufferChunk(updateType string, content json.RawMessage, m
 	if text == "" {
 		return
 	}
-	kind := agent.AssembledMessageKindText
 	if updateType == contracts.ACPUpdateAgentThoughtChunk {
-		kind = agent.AssembledMessageKindReasoning
 		if c.out.appendThought(text, messageID) {
 			c.sink().ReportProgress(agent.CompleteModelProgress("acp:" + contracts.ACPUpdateAgentMessageChunk))
 		}
 	} else {
 		c.out.appendAssistant(text, messageID)
 	}
-	c.sink().ReportProgress(agent.VisibleModelProgress("acp:"+updateType, text, kind))
+	c.sink().ReportProgress(agent.ModelTextProgress("acp:"+updateType, text))
 }
 
 // flushThoughtBuffer persists the buffered thought text (if any) as one assembled

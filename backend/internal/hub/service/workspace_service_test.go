@@ -306,7 +306,7 @@ func placeWorkspaceInSection(t *testing.T, st store.Store, userID, workspaceID, 
 	}))
 }
 
-// moveWorkspaceEnv is one user with the seeded sections, a custom section, and
+// moveWorkspaceEnv is one user with the seeded sections and
 // one workspace in Workspaces that hosts tabs on two workers.
 type moveWorkspaceEnv struct {
 	st           store.Store
@@ -314,7 +314,6 @@ type moveWorkspaceEnv struct {
 	workspaceID  string
 	inProgressID string
 	archivedID   string
-	customID     string
 	workerA      string
 	workerB      string
 	nudges       *nudgeRecorder
@@ -333,14 +332,8 @@ func newMoveWorkspaceEnv(t *testing.T, username string) moveWorkspaceEnv {
 		workspaceID:  storetest.SeedWorkspace(t, st, user.ID, "target"),
 		inProgressID: sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS),
 		archivedID:   sectionIDOfType(t, st, user.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED),
-		customID:     id.Generate(),
 		nudges:       &nudgeRecorder{},
 	}
-	require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-		ID: env.customID, UserID: owner, Name: "Later", Position: "z",
-		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-		Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-	}))
 	placeWorkspaceInSection(t, st, user.ID, env.workspaceID, env.inProgressID)
 
 	workerA := storetest.SeedWorker(t, st, user.ID)
@@ -399,13 +392,13 @@ func TestWorkspaceService_DeleteWorkspace_RequireArchived(t *testing.T) {
 	env := newMoveWorkspaceEnv(t, "delete-restored")
 	ctx := env.ownerCtx()
 	require.NoError(t, env.move(ctx, env.archivedID, "", expectActive))
-	require.NoError(t, env.move(ctx, env.customID, "", expectArchived))
+	require.NoError(t, env.move(ctx, env.inProgressID, "", expectArchived))
 	before, err := env.st.UserSync().GetRev(ctx, env.owner)
 	require.NoError(t, err)
 	req := &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: env.workspaceID, RequireArchived: true}
 	_, err = env.svc.DeleteWorkspace(ctx, req)
 	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
-	assert.Equal(t, env.customID, env.item(t).SectionID)
+	assert.Equal(t, env.inProgressID, env.item(t).SectionID)
 	tabs, err := env.st.Layout().ListTabsByWorkspace(ctx, env.owner, env.workspaceID)
 	require.NoError(t, err)
 	assert.Len(t, tabs, 3)
@@ -427,14 +420,13 @@ func TestWorkspaceService_MoveWorkspace_SharedOrder(t *testing.T) {
 	require.NoError(t, err)
 	last, err := env.svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{Title: "Last"})
 	require.NoError(t, err)
-	require.NoError(t, env.move(ctx, env.customID, "", expectActive))
 	req := &leapmuxv1.MoveWorkspaceRequest{
 		WorkspaceId: env.workspaceID, SectionId: env.inProgressID, ExpectedArchiveState: expectActive,
 		AnchorWorkspaceId: first.GetWorkspaceId(), AfterAnchor: true,
 	}
 	_, err = env.svc.MoveWorkspace(ctx, req)
 	require.NoError(t, err)
-	assert.Equal(t, env.customID, env.item(t).SectionID)
+	assert.Equal(t, env.inProgressID, env.item(t).SectionID)
 	placement := func(id string) *store.WorkspaceSectionItem {
 		t.Helper()
 		row, err := env.st.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{UserID: env.owner, WorkspaceID: id})
@@ -468,7 +460,7 @@ func TestWorkspaceService_MoveWorkspace_SpacesTiedRanks(t *testing.T) {
 	t.Parallel()
 	env := newMoveWorkspaceEnv(t, "tied-rank")
 	ctx := env.ownerCtx()
-	for _, section := range []string{env.customID, ""} {
+	for _, section := range []string{env.inProgressID, ""} {
 		ws := storetest.SeedWorkspace(t, env.st, env.owner.String(), "peer")
 		require.NoError(t, env.st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
 			UserID: env.owner, WorkspaceID: ws, SectionID: section, Position: "n",
@@ -557,9 +549,9 @@ func TestWorkspaceService_MoveWorkspace_SameSideSetsThePositionAndNudgesNobody(t
 	t.Parallel()
 	env := newMoveWorkspaceEnv(t, "move-same-side")
 
-	require.NoError(t, env.move(env.ownerCtx(), env.customID, "q", expectActive))
+	require.NoError(t, env.move(env.ownerCtx(), env.inProgressID, "q", expectActive))
 	item := env.item(t)
-	assert.Equal(t, env.customID, item.SectionID)
+	assert.Equal(t, env.inProgressID, item.SectionID)
 	assert.Equal(t, "q", item.Position, "an explicit rank is used verbatim, so a drop keeps its place")
 	assert.Empty(t, env.nudges.snapshot(), "a reorder costs no reconcile pass")
 
@@ -577,23 +569,21 @@ func TestWorkspaceService_MoveWorkspace_SameSideReadsNoTabs(t *testing.T) {
 	svc := service.NewWorkspaceService(archiveFailureStore{Store: env.st, failTabs: true}, env.nudges)
 
 	_, err := svc.MoveWorkspace(env.ownerCtx(), &leapmuxv1.MoveWorkspaceRequest{
-		WorkspaceId: env.workspaceID, SectionId: env.customID, Position: "q", ExpectedArchiveState: expectActive,
+		WorkspaceId: env.workspaceID, SectionId: env.inProgressID, Position: "q", ExpectedArchiveState: expectActive,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, env.customID, env.item(t).SectionID)
+	assert.Equal(t, env.inProgressID, env.item(t).SectionID)
 }
 
-// "Move to <custom section>" on an archived workspace is ONE transaction: it
-// unarchives AND lands where the user dropped it, so the workspace never rests
-// in In progress because a second call failed.
-func TestWorkspaceService_MoveWorkspace_UnarchivesStraightIntoACustomSection(t *testing.T) {
+// Restoring a workspace and setting its rank are one operation.
+func TestWorkspaceService_MoveWorkspace_UnarchivesAtRequestedPosition(t *testing.T) {
 	t.Parallel()
-	env := newMoveWorkspaceEnv(t, "move-unarchive-custom")
+	env := newMoveWorkspaceEnv(t, "move-unarchive-position")
 	placeWorkspaceInSection(t, env.st, env.owner.String(), env.workspaceID, env.archivedID)
 
-	require.NoError(t, env.move(env.ownerCtx(), env.customID, "q", expectArchived))
+	require.NoError(t, env.move(env.ownerCtx(), env.inProgressID, "q", expectArchived))
 	item := env.item(t)
-	assert.Equal(t, env.customID, item.SectionID, "the workspace lands where the caller asked, not in In progress")
+	assert.Equal(t, env.inProgressID, item.SectionID)
 	assert.Equal(t, "q", item.Position)
 }
 
@@ -604,14 +594,14 @@ func TestWorkspaceService_MoveWorkspace_RefusesADelegationBearerOnlyAcrossTheArc
 	t.Parallel()
 	env := newMoveWorkspaceEnv(t, "move-bearer")
 
-	require.NoError(t, env.move(env.bearerCtx(), env.customID, "q", expectActive), "a same-side move is allowed")
-	assert.Equal(t, env.customID, env.item(t).SectionID)
+	require.NoError(t, env.move(env.bearerCtx(), env.inProgressID, "q", expectActive), "a same-side move is allowed")
+	assert.Equal(t, env.inProgressID, env.item(t).SectionID)
 	assert.Empty(t, env.nudges.snapshot(), "a bearer's same-side move reaches no worker")
 
 	err := env.move(env.bearerCtx(), env.archivedID, "", expectActive)
 	require.Error(t, err)
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
-	assert.Equal(t, env.customID, env.item(t).SectionID, "a refused move moves nothing")
+	assert.Equal(t, env.inProgressID, env.item(t).SectionID, "a refused move moves nothing")
 	assert.Empty(t, env.nudges.snapshot(), "a refused move nudges nobody")
 }
 
@@ -665,10 +655,10 @@ func TestWorkspaceService_MoveWorkspace_RefusesAStaleArchiveState(t *testing.T) 
 	assert.Len(t, env.nudges.snapshot(), nudgesAfterArchive, "a refused move nudges nobody")
 
 	// The same holds in the other direction: a device that still shows the
-	// workspace archived cannot archive it into a custom section by a reorder.
+	// workspace archived cannot reorder it inside Archived after a restore.
 	require.NoError(t, env.move(env.ownerCtx(), env.inProgressID, "", expectArchived))
 	nudgesAfterUnarchive := len(env.nudges.snapshot())
-	err = env.move(env.ownerCtx(), env.customID, "q", expectArchived)
+	err = env.move(env.ownerCtx(), env.archivedID, "q", expectArchived)
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 	assert.Equal(t, env.inProgressID, env.item(t).SectionID, "a refused move leaves the workspace where it was")
@@ -1121,7 +1111,7 @@ func TestWorkspaceCreationReceipt(t *testing.T) {
 	e := newMoveWorkspaceEnv(t, "creation")
 	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: e.owner})
 	svc := service.NewWorkspaceService(e.st, nil)
-	req := &leapmuxv1.CreateWorkspaceRequest{Title: "  First  ", RequestId: id.Generate(), SectionId: e.customID}
+	req := &leapmuxv1.CreateWorkspaceRequest{Title: "  First  ", RequestId: id.Generate(), SectionId: e.inProgressID}
 	type result struct {
 		response *leapmuxv1.CreateWorkspaceResponse
 		err      error
@@ -1147,7 +1137,7 @@ func TestWorkspaceCreationReceipt(t *testing.T) {
 	require.Len(t, items, 2)
 	item, err := e.st.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{UserID: e.owner, WorkspaceID: ws})
 	require.NoError(t, err)
-	assert.Equal(t, e.customID, item.SectionID)
+	assert.Equal(t, e.inProgressID, item.SectionID)
 	assert.NotEmpty(t, item.Position)
 
 	wsRow, err := e.st.Workspaces().GetByID(ctx, ws)
@@ -1161,14 +1151,14 @@ func TestWorkspaceCreationReceipt(t *testing.T) {
 
 	_, err = svc.RenameWorkspace(ctx, &leapmuxv1.RenameWorkspaceRequest{WorkspaceId: ws, Title: "Later"})
 	require.NoError(t, err)
-	placeWorkspaceInSection(t, e.st, e.owner.String(), ws, e.inProgressID)
+	placeWorkspaceInSection(t, e.st, e.owner.String(), ws, e.archivedID)
 	req.Title = "First"
 	replay, err := svc.CreateWorkspace(ctx, req)
 	require.NoError(t, err)
 	assert.Equal(t, ws, replay.GetWorkspaceId())
 	for _, different := range []*leapmuxv1.CreateWorkspaceRequest{
 		{Title: "Later", RequestId: req.RequestId, SectionId: req.SectionId},
-		{Title: "First", RequestId: req.RequestId, SectionId: e.inProgressID},
+		{Title: "First", RequestId: req.RequestId},
 	} {
 		_, err = svc.CreateWorkspace(ctx, different)
 		require.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(err))

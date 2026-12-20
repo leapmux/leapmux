@@ -1251,7 +1251,7 @@ type CreateWorkspaceSectionParams struct {
 	Sidebar     leapmuxv1.Sidebar
 }
 
-type RenameWorkspaceSectionParams struct {
+type UpdateDefaultWorkspaceSectionNameParams struct {
 	ID     string
 	UserID userid.UserID
 	Name   string
@@ -1268,11 +1268,6 @@ type UpdateWorkspaceSectionSidebarPositionParams struct {
 	UserID   userid.UserID
 	Sidebar  leapmuxv1.Sidebar
 	Position string
-}
-
-type DeleteWorkspaceSectionParams struct {
-	ID     string
-	UserID userid.UserID
 }
 
 type SetWorkspaceSectionItemParams struct {

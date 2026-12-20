@@ -296,6 +296,8 @@ export interface PendingPlace {
 
 export interface UnavailablePinPlace {
   kind: 'unavailable'
+  pin: ResolvedPin
+  statusLabel: string
   workerId: string
   key: string
   pinIds: string[]
@@ -765,17 +767,18 @@ export function buildTree(
     // regular checkout/directory place (or as a plain "Pinned location" before
     // the first resolution) so row labels stay stable while a Worker is offline
     // or retrying. Only affirmative disk states (missing, replaced, inaccessible)
-    // append a status suffix.
+    // have a status badge.
     const showStatus = pin.state === 'missing' || pin.state === 'replaced' || pin.state === 'inaccessible'
     if (showStatus || !path) {
-      const locationLabel = path
+      const displayLabel = path
         ? compactDirectoryLabel(tildifyForWorker(path, workerInfoFn?.(workerId)))
-        : 'Pinned location'
-      const displayLabel = showStatus
-        ? `${locationLabel} · ${pin.state.charAt(0).toUpperCase() + pin.state.slice(1)}`
         : 'Pinned location'
       unavailable.push({
         kind: 'unavailable',
+        pin,
+        statusLabel: showStatus
+          ? pin.state.charAt(0).toUpperCase() + pin.state.slice(1)
+          : '',
         key: compositeKey('pin', pinId),
         pinIds: [pinId],
         workerId,

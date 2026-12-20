@@ -7,6 +7,7 @@ import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { getUserId } from './helpers/api'
 import { nativeUserStrings } from './helpers/attachmentModelProbe'
 import { attachFile, attachmentPills, writeAttachmentFixture } from './helpers/attachments'
+import { expectAtBottom, markedParagraphs, requireTopRow, sendLongTurn, waitForScrollRest, waitForThinkingIndicator, watchRow, wheelChatUp } from './helpers/chatScrollStability'
 import { finishCleanup, withCleanup } from './helpers/cleanup'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { withExtraClients } from './helpers/multiClient'
@@ -266,6 +267,71 @@ test.describe('agent input queue', () => {
     await expect(row).toHaveCount(1)
     await expect(row).not.toHaveClass(/itemDraggable/)
     await expect(row.getByTestId(/^queue-drag-handle-/)).toHaveClass(/dragHandleInert/)
+  })
+
+  test('keeps the chat in place when inputs move during a running turn', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    await sendLongTurn(page, modelScript, 'Write a long answer.', markedParagraphs('Queue', 48, 'A paragraph in the earlier answer.'), 'Queue47')
+    const gate = 'reorder-during-turn'
+    const rows = page.getByTestId(QUEUED_INPUT_ROW_TESTID)
+    const moveFirstToEnd = async (label: string) => {
+      const source = queuedInputRow(page, label)
+      const watch = await watchRow(page, (await requireTopRow(page)).seq)
+      await mouseDragOnto(page, {
+        from: await boxCenter(source),
+        to: await boxCenter(rows.last()),
+        dragged: { row: source, draggingClass: /itemDragging/ },
+      })
+      await expect(rows.last()).toContainText(label)
+      await waitForScrollRest(page)
+      await watch.expectStill('moving an input to the end of the queue')
+    }
+
+    await withCleanup(async () => {
+      await modelScript.queue({
+        gate,
+        text: markedParagraphs('Result', 20, 'The report is ready.'),
+      })
+      await sendMessage(page, modelScript.prompt('Write the report.'))
+      await modelScript.waitForGate(gate)
+      await waitForThinkingIndicator(page)
+      for (const label of ['first queued', 'second queued', 'third queued'])
+        await sendMessage(page, label)
+      await expect(rows).toHaveCount(3)
+      await expectAtBottom(page, 'before moving an input')
+
+      // Moving the first of three rows to the end lets Solid replace a child before
+      // it reinserts the displaced row. Force layout at that point, before the
+      // browser can combine both writes. Leave both DOM operations unchanged.
+      await inputQueue(page).evaluate((queue) => {
+        const replace = queue.replaceChild.bind(queue)
+        queue.replaceChild = (node, child) => {
+          const removed = replace(node, child)
+          queue.getBoundingClientRect()
+          return removed
+        }
+      })
+
+      const watch = await watchRow(page, (await requireTopRow(page)).seq)
+      const first = queuedInputRow(page, 'first queued')
+      await first.getByRole('button', { name: 'Move Down' }).click()
+      await expect(rows.nth(1)).toContainText('first queued')
+      await first.getByRole('button', { name: 'Move Up' }).click()
+      await expect(rows.first()).toContainText('first queued')
+      await watch.expectStill('moving an input down and up')
+      await moveFirstToEnd('first queued')
+      await expectAtBottom(page, 'after reordering during the turn')
+
+      // Keep the queued inputs for the reading check. No new send should
+      // force the transcript to the bottom when the held answer arrives.
+      await pauseQueue(page)
+      await modelScript.releaseGate(gate)
+      await expect(assistantBubbles(page).filter({ hasText: 'Result19' })).toBeVisible()
+      await waitForAgentIdle(page)
+      await expectAtBottom(page, 'after the answer arrives')
+      await wheelChatUp(page, 350)
+      await moveFirstToEnd('second queued')
+    }, async () => { await modelScript.releaseGateIfHeld(gate) })
   })
 
   test('reorders a queued input by dragging its row', async ({ page, authenticatedWorkspace }) => {

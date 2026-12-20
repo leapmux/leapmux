@@ -297,7 +297,11 @@ export function writePointerOverlay(workDir: string, frames: readonly PointerFra
         <defs><filter id="shadow" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dy="2" stdDeviation="3" flood-opacity="0.38"/></filter></defs>
         ${markup}
       </svg>`
-      writeFileSync(imagePath, new Resvg(svg).render().asPng())
+      // The cursor and ripples contain only paths and circles. Resvg scans
+      // all installed fonts for each new frame unless we disable that scan.
+      writeFileSync(imagePath, new Resvg(svg, {
+        font: { loadSystemFonts: false },
+      }).render().asPng())
       previousMarkup = markup
       previousImage = imagePath
     }

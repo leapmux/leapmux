@@ -123,11 +123,6 @@ export const discoveryMeta = style({
 })
 
 export const savedBadge = style({
-  padding: '0 var(--space-1)',
-  borderRadius: 'var(--radius-small)',
-  backgroundColor: 'var(--muted)',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
   fontFamily: 'var(--font-sans)',
 })
 
@@ -258,11 +253,8 @@ export const testAgents = style({
 })
 
 export const parkedReadyBadge = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-  fontWeight: 'var(--font-medium)',
-  color: 'var(--success-text)',
+  alignSelf: 'flex-start',
+  whiteSpace: 'normal',
 })
 
 export const agentHintBox = style({

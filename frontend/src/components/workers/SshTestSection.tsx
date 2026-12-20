@@ -73,7 +73,7 @@ export const SshTestSection: Component<SshTestSectionProps> = (props) => {
                 </div>
               )}
             >
-              <div class={styles.parkedReadyBadge} data-testid="ssh-host-parked-ready">
+              <div class={`badge compact ${styles.parkedReadyBadge}`} data-variant="success" data-testid="ssh-host-parked-ready">
                 <Icon icon={CircleCheck} size="sm" aria-hidden="true" />
                 <span>{`Test passed \u00B7 Ready to connect (${props.controller.parkedRemainingSec()}s)`}</span>
               </div>

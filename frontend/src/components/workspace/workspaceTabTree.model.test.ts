@@ -899,7 +899,8 @@ describe('pinned places', () => {
       kind: 'unavailable',
       nodes: [],
       pinIds: ['c'],
-      displayLabel: '/repo · Replaced',
+      displayLabel: '/repo',
+      statusLabel: 'Replaced',
     })
   })
 
@@ -962,11 +963,11 @@ describe('pinned places', () => {
         { ...dirPin, state },
         { ...unresolvedPin, state },
       ])
-      expect(tree.places.map(p => ({ kind: p.kind, displayLabel: p.displayLabel }))).toEqual([
-        { kind: 'unavailable', displayLabel: `~/app · ${suffix}` },
-        { kind: 'unavailable', displayLabel: `~ · ${suffix}` },
-        { kind: 'unavailable', displayLabel: `~/notes · ${suffix}` },
-        { kind: 'unavailable', displayLabel: `Pinned location · ${suffix}` },
+      expect(tree.places).toMatchObject([
+        { kind: 'unavailable', displayLabel: '~/app', statusLabel: suffix },
+        { kind: 'unavailable', displayLabel: '~', statusLabel: suffix },
+        { kind: 'unavailable', displayLabel: '~/notes', statusLabel: suffix },
+        { kind: 'unavailable', displayLabel: 'Pinned location', statusLabel: suffix },
       ])
     }
   })

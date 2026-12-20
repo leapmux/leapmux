@@ -586,8 +586,9 @@ func TestUserEvents_UnifiedBootstrapAndCoalescedDeltas(t *testing.T) {
 
 	// Mutate sections with lane-scoped client_id and client_seq -> UserSyncDelta echoes ack.
 	secSvc := service.NewSectionService(st).WithBroadcaster(broadcaster)
-	_, err = secSvc.CreateSection(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateSectionRequest{
-		Name:      "Pinned",
+	_, err = secSvc.MoveSection(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.MoveSectionRequest{
+		SectionId: boot.GetSections().GetSections()[0].GetId(),
+		Position:  "x",
 		Sidebar:   leapmuxv1.Sidebar_SIDEBAR_LEFT,
 		ClientId:  "tab-sync-1:sections",
 		ClientSeq: 4,
@@ -866,22 +867,6 @@ func TestUserEvents_AccountSettingsAndSectionsSync(t *testing.T) {
 		})
 		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "ResetUserSetting %s", tc.name)
 
-		_, err = secSvc.CreateSection(ownerCtx, &leapmuxv1.CreateSectionRequest{
-			Name:      "Rejected",
-			Sidebar:   leapmuxv1.Sidebar_SIDEBAR_LEFT,
-			ClientId:  tc.clientID,
-			ClientSeq: tc.clientSeq,
-		})
-		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "CreateSection %s", tc.name)
-
-		_, err = secSvc.RenameSection(ownerCtx, &leapmuxv1.RenameSectionRequest{
-			SectionId: "nonexistent",
-			Name:      "Rejected",
-			ClientId:  tc.clientID,
-			ClientSeq: tc.clientSeq,
-		})
-		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "RenameSection %s", tc.name)
-
 		_, err = secSvc.MoveSection(ownerCtx, &leapmuxv1.MoveSectionRequest{
 			SectionId: "nonexistent",
 			Sidebar:   leapmuxv1.Sidebar_SIDEBAR_RIGHT,
@@ -891,12 +876,6 @@ func TestUserEvents_AccountSettingsAndSectionsSync(t *testing.T) {
 		})
 		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "MoveSection %s", tc.name)
 
-		_, err = secSvc.DeleteSection(ownerCtx, &leapmuxv1.DeleteSectionRequest{
-			SectionId: "nonexistent",
-			ClientId:  tc.clientID,
-			ClientSeq: tc.clientSeq,
-		})
-		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "DeleteSection %s", tc.name)
 	}
 
 	// Client A subscribes with client_id="tabA"; Client B subscribes with empty client_id.
@@ -952,50 +931,9 @@ func TestUserEvents_AccountSettingsAndSectionsSync(t *testing.T) {
 	assert.True(t, valB.GetCustomized())
 	assert.JSONEq(t, "true", valB.GetEffectiveJson())
 
-	// 2. CreateSection on independent lane "tabA:sections" seq=5.
-	createdSec, err := secSvc.CreateSection(ownerCtx, &leapmuxv1.CreateSectionRequest{
-		Name:      "Sprint",
-		Sidebar:   leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		ClientId:  "tabA:sections",
-		ClientSeq: 5,
-	})
-	require.NoError(t, err)
-	secID := createdSec.GetSection().GetId()
-
-	deltaA = readWatchUserEvent(t, ctx, connA).GetDelta()
-	deltaB = readWatchUserEvent(t, ctx, connB).GetDelta()
-	require.NotNil(t, deltaA)
-	require.NotNil(t, deltaB)
-	assert.Greater(t, deltaA.GetRev(), prevRev)
-	prevRev = deltaA.GetRev()
-	assert.Equal(t, map[string]uint64{"prefs": 2, "sections": 5}, deltaA.GetAckedClientSeqs())
-	assert.Empty(t, deltaB.GetAckedClientSeqs())
-	gotSecB := findSection(deltaB.GetSections().GetSections(), secID)
-	require.NotNil(t, gotSecB)
-	assert.Equal(t, "Sprint", gotSecB.GetName())
-	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, gotSecB.GetSidebar())
-
-	// 3. RenameSection on lane "tabA:sections" seq=6.
-	_, err = secSvc.RenameSection(ownerCtx, &leapmuxv1.RenameSectionRequest{
-		SectionId: secID,
-		Name:      "Sprint Renamed",
-		ClientId:  "tabA:sections",
-		ClientSeq: 6,
-	})
-	require.NoError(t, err)
-
-	deltaA = readWatchUserEvent(t, ctx, connA).GetDelta()
-	deltaB = readWatchUserEvent(t, ctx, connB).GetDelta()
-	require.NotNil(t, deltaA)
-	require.NotNil(t, deltaB)
-	assert.Greater(t, deltaA.GetRev(), prevRev)
-	prevRev = deltaA.GetRev()
-	assert.Equal(t, map[string]uint64{"prefs": 2, "sections": 6}, deltaA.GetAckedClientSeqs())
-	gotSecB = findSection(deltaB.GetSections().GetSections(), secID)
-	require.NotNil(t, gotSecB)
-	assert.Equal(t, "Sprint Renamed", gotSecB.GetName())
-
-	// 4. MoveSection on lane "tabA:sections" seq=7.
+	// Move a built-in panel on the independent sections lane.
+	require.NotEmpty(t, bootA.GetSections().GetSections())
+	secID := bootA.GetSections().GetSections()[0].GetId()
 	_, err = secSvc.MoveSection(ownerCtx, &leapmuxv1.MoveSectionRequest{
 		SectionId: secID,
 		Sidebar:   leapmuxv1.Sidebar_SIDEBAR_RIGHT,
@@ -1012,29 +950,12 @@ func TestUserEvents_AccountSettingsAndSectionsSync(t *testing.T) {
 	assert.Greater(t, deltaA.GetRev(), prevRev)
 	prevRev = deltaA.GetRev()
 	assert.Equal(t, map[string]uint64{"prefs": 2, "sections": 7}, deltaA.GetAckedClientSeqs())
-	gotSecB = findSection(deltaB.GetSections().GetSections(), secID)
+	gotSecB := findSection(deltaB.GetSections().GetSections(), secID)
 	require.NotNil(t, gotSecB)
 	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_RIGHT, gotSecB.GetSidebar())
 	assert.Equal(t, "z", gotSecB.GetPosition())
 
-	// 5. DeleteSection on lane "tabA:sections" seq=8.
-	_, err = secSvc.DeleteSection(ownerCtx, &leapmuxv1.DeleteSectionRequest{
-		SectionId: secID,
-		ClientId:  "tabA:sections",
-		ClientSeq: 8,
-	})
-	require.NoError(t, err)
-
-	deltaA = readWatchUserEvent(t, ctx, connA).GetDelta()
-	deltaB = readWatchUserEvent(t, ctx, connB).GetDelta()
-	require.NotNil(t, deltaA)
-	require.NotNil(t, deltaB)
-	assert.Greater(t, deltaA.GetRev(), prevRev)
-	prevRev = deltaA.GetRev()
-	assert.Equal(t, map[string]uint64{"prefs": 2, "sections": 8}, deltaA.GetAckedClientSeqs())
-	assert.Nil(t, findSection(deltaB.GetSections().GetSections(), secID))
-
-	// 6. ResetUserSetting on lane "tabA:prefs" seq=3 advances prefs independently of sections.
+	// Reset the preference without advancing the sections lane.
 	_, err = userSvc.ResetUserSetting(ownerCtx, &leapmuxv1.ResetUserSettingRequest{
 		Key:       contracts.SettingKeyExpandAgentThoughts,
 		ClientId:  "tabA:prefs",
@@ -1047,7 +968,7 @@ func TestUserEvents_AccountSettingsAndSectionsSync(t *testing.T) {
 	require.NotNil(t, deltaA)
 	require.NotNil(t, deltaB)
 	assert.Greater(t, deltaA.GetRev(), prevRev)
-	assert.Equal(t, map[string]uint64{"prefs": 3, "sections": 8}, deltaA.GetAckedClientSeqs())
+	assert.Equal(t, map[string]uint64{"prefs": 3, "sections": 7}, deltaA.GetAckedClientSeqs())
 	assert.Empty(t, deltaB.GetAckedClientSeqs())
 	valB = findSetting(deltaB.GetUserSettings().GetValues(), contracts.SettingKeyExpandAgentThoughts)
 	require.NotNil(t, valB)
@@ -1696,7 +1617,7 @@ func (s *postgresTxAbortSectionStore) Create(ctx context.Context, p store.Create
 	})
 }
 
-func (s *postgresTxAbortSectionStore) UpdateDefaultName(ctx context.Context, p store.RenameWorkspaceSectionParams) error {
+func (s *postgresTxAbortSectionStore) UpdateDefaultName(ctx context.Context, p store.UpdateDefaultWorkspaceSectionNameParams) error {
 	if s.parent.inTx {
 		s.parent.txSectionWrites.Add(1)
 	}
@@ -1854,7 +1775,7 @@ func TestUserEvents_SectionDefaultsBackfillRunsOutsideTransaction(t *testing.T) 
 		}
 	}
 	require.NotEmpty(t, archivedID)
-	require.NoError(t, rawStore.WorkspaceSections().UpdateDefaultName(ctx, store.RenameWorkspaceSectionParams{
+	require.NoError(t, rawStore.WorkspaceSections().UpdateDefaultName(ctx, store.UpdateDefaultWorkspaceSectionNameParams{
 		ID:     archivedID,
 		UserID: ownerUID,
 		Name:   "Stale Archived Label",

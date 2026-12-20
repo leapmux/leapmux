@@ -13,6 +13,7 @@ import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { tabById, waitForWorkspaceReady, workspaceChildren } from './helpers/ui'
+import { showWorkspaceWithAgents } from './helpers/workspace'
 
 /** The sidebar row of one tab, below the visible row of its workspace. */
 function sidebarLeaf(page: Page, workspaceId: string, tabId: string) {
@@ -20,6 +21,47 @@ function sidebarLeaf(page: Page, workspaceId: string, tabId: string) {
 }
 
 test.describe('control CLI tab status', () => {
+  test('keeps the progress ring inside the badge beside a long title and the close button', async ({ page, leapmuxServer }) => {
+    const { agentIds } = await showWorkspaceWithAgents(page, leapmuxServer, 'Tab progress', {
+      agentTitles: [
+        '#783 feat(agent): Restore the workspace after a long interruption',
+        'CI Fix Loop',
+        'Agent Wyatt',
+        'Workspaces, badges and completed messages',
+        'Smart watch UI',
+      ],
+    })
+    const agentId = agentIds[0]!
+    const tab = tabById(page, agentId)
+    await tab.click()
+    await page.mouse.move(0, 0)
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    await runCLI(cli, [
+      'tab',
+      'status',
+      'set',
+      agentId,
+      'Running the tests',
+      '--progress',
+      '60',
+    ])
+    const ring = tab.getByTestId('tab-status-progress')
+    await expect(ring).toBeVisible()
+    const row = page.getByTestId('tab-bar').filter({ has: tab }).locator('../..')
+    for (const width of [1280, 1645]) {
+      await page.setViewportSize({ width, height: 800 })
+      await test.info().attach(`tab-strip-${width}`, { body: await row.screenshot(), contentType: 'image/png' })
+      const badge = await tab.getByTestId('tab-status').boundingBox()
+      const progress = await ring.boundingBox()
+      const close = await tab.getByTestId('tab-close').boundingBox()
+      if (!badge || !progress || !close)
+        throw new Error('The tab must show its badge, progress and close button.')
+      expect(progress.x).toBeGreaterThan(badge.x)
+      expect(progress.x + progress.width).toBeLessThan(badge.x + badge.width)
+      expect(badge.x + badge.width).toBeLessThan(close.x)
+    }
+  })
+
   test('shows the status and its progress on the tab, and clear removes it', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const { workspaceId, agentId } = authenticatedWorkspace
@@ -43,6 +85,10 @@ test.describe('control CLI tab status', () => {
       const status = row.getByTestId('tab-status')
       await expect(status.getByTestId('tab-status-text')).toHaveText('Running the tests')
       await expect(status).toHaveAttribute('data-tone', 'warning')
+      await expect(status).toHaveAttribute('data-variant', 'warning')
+      await test.info().attach(row === tab
+        ? 'status-tab'
+        : 'status-leaf', { body: await row.screenshot(), contentType: 'image/png' })
       await expect(status.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40')
     }
 

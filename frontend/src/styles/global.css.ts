@@ -153,9 +153,6 @@ globalStyle('body', {
   // platform; the hook only sets it when it's actually non-zero.
   transform: 'translateY(var(--vv-shift, 0px))',
   willChange: 'transform',
-  // Restore CoreText default font smoothing on macOS (Oat's 00-base.css sets
-  // `-webkit-font-smoothing: antialiased` on body, thinning SF Pro strokes).
-  WebkitFontSmoothing: DESIGN_TOKENS.typography.fontSmoothing,
 })
 
 // Kill iOS Safari's rubber-band overscroll on the page itself.
@@ -719,6 +716,27 @@ globalStyle('[aria-busy="true"]::before', {
     },
   },
 })
+
+// Oat badges in dense rows share the same height as the small text line.
+globalStyle('.badge.compact', {
+  '@layer': {
+    [oatOverride]: {
+      padding: '0 var(--space-1)',
+      minWidth: '1lh',
+      minHeight: '1lh',
+      flexShrink: 0,
+      lineHeight: 'var(--leading-normal)',
+    },
+  },
+})
+
+for (const variant of ['success', 'warning', 'danger']) {
+  globalStyle(`.badge.compact[data-variant="${variant}"]`, {
+    '@layer': {
+      [oatOverride]: { color: `var(--${variant}-text)` },
+    },
+  })
+}
 
 // Unified flat buttons (Warm Precision): remove Oat's 3-sided bevel and
 // `:active` translate shift, replace Oat's light-washing hover with the shared

@@ -158,7 +158,9 @@ When another agent sends a message via `leapmux agent send`, the Worker derives 
 Click any subagent in the Background tasks sidebar to inspect its live transcript without interrupting it.
 {{< /tip-of-the-day >}}
 
-As an agent works, the transcript streams assistant text, optional thinking blocks, and paired tool calls and results — file reads, inline diffs (with a **split / unified** toggle), shell commands, searches, web fetches, and Model Context Protocol (MCP) tool calls. Long outputs collapse behind **Expand**, and row headers offer **Copy**, **Quote** (inserts a quoted reply into the composer), **Copy Markdown**, and **Copy Raw JSON**.
+While an agent writes a message, the progress indicator shows the available token and byte counts. Each completed thought or assistant message appears in the transcript as soon as the provider delivers it. A single turn can produce several rows before it ends.
+
+The transcript also shows paired tool calls and results for file reads, inline diffs (with a **split / unified** toggle), shell commands, searches, web fetches, and Model Context Protocol (MCP) tools. Long outputs collapse behind **Expand**, and row headers offer **Copy**, **Quote** (inserts a quoted reply into the composer), **Copy Markdown**, and **Copy Raw JSON**.
 
 ### Images in tool results
 

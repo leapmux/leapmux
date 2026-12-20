@@ -56,18 +56,8 @@ func TestRejectBlankTargets_PositionalAndScopeFlagsBeforeDialing(t *testing.T) {
 			wantMsg: "the window is empty",
 		},
 		{
-			name:    "blank section on rename",
-			args:    []string{"section", "rename", "", "New Name"},
-			wantMsg: "the section is empty",
-		},
-		{
 			name:    "whitespace section on move",
 			args:    []string{"section", "move", "  ", "--first"},
-			wantMsg: "the section is empty",
-		},
-		{
-			name:    "blank section on delete",
-			args:    []string{"section", "delete", ""},
 			wantMsg: "the section is empty",
 		},
 		{

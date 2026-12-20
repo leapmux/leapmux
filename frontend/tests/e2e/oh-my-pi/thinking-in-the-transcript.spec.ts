@@ -1,3 +1,4 @@
+import { exerciseCompletedMessageRows } from '../helpers/completedMessageRows'
 import { exerciseThinkingRows } from '../helpers/thinkingRows'
 import { ohMyPiTest } from '../ohmypi-fixtures'
 
@@ -13,4 +14,8 @@ ohMyPiTest.describe('Oh My Pi basic chat', () => {
     // thinking as a row of its own, so the saved transcript keeps it.
     await exerciseThinkingRows(native)
   })
+})
+
+ohMyPiTest('shows completed thoughts, messages and tool results before the turn ends', async ({ native }) => {
+  await exerciseCompletedMessageRows(native)
 })

@@ -1033,6 +1033,19 @@ describe('parseScenarioSpec stream', () => {
     }).steps[0]?.stream).toEqual(stream)
   })
 
+  it('requires a summary and string content for full reasoning', () => {
+    expect(() => parseScenarioSpec({
+      steps: [
+        { text: 'Answer', fullReasoning: 'Details' },
+      ],
+    })).toThrow('fullReasoning')
+    expect(() => parseScenarioSpec({
+      steps: [
+        { reasoning: 'Summary', fullReasoning: 12 },
+      ],
+    })).toThrow('fullReasoning')
+  })
+
   it('accepts a stream with reasoning and no text', () => {
     const stream = {
       chunkChars: 2,
@@ -1552,6 +1565,7 @@ describe('resolveStepCaptures', () => {
   it('fills text, reasoning, and every tool-call string from the last match', () => {
     const resolved = resolveStepCaptures({
       reasoning: 'Write to {{planFile}}.',
+      fullReasoning: 'Check {{planFile}} first.',
       text: 'The plan lives at {{planFile}}.',
       toolCalls: [
         {
@@ -1572,6 +1586,7 @@ describe('resolveStepCaptures', () => {
     expect(resolved).toEqual({
       step: {
         reasoning: 'Write to /home/a/plans/new-plan.md.',
+        fullReasoning: 'Check /home/a/plans/new-plan.md first.',
         text: 'The plan lives at /home/a/plans/new-plan.md.',
         toolCalls: [
           {

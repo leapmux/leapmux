@@ -471,7 +471,7 @@ func (c *conversation) appendMessageDelta(env messageUpdateEnvelope) {
 		return
 	}
 	scopeID := fmt.Sprintf("omp:content:%d", event.ContentIndex)
-	c.sink.ReportProgress(agent.VisibleModelProgress(scopeID, event.Delta, kind))
+	c.sink.ReportProgress(agent.ModelTextProgress(scopeID, event.Delta))
 	c.generation.Append(scopeID, kind, event.Delta, providerkit.JoinVerbatim)
 }
 

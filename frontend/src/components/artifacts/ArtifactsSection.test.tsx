@@ -336,6 +336,8 @@ describe('ArtifactsSection', () => {
     const openBtn = await screen.findByRole('button', { name: /^Open Report/u })
     expect(openBtn.closest('[data-artifact-sidebar-row]')?.getAttribute('data-active')).toBe('true')
     expect(screen.getByText('Open')).toBeVisible()
+    expect(screen.getByText('Open')).toHaveClass('badge')
+    expect(screen.getByText('Open')).toHaveAttribute('data-variant', 'success')
 
     // Clicking an already-open artifact in an archived workspace delegates to onOpenArtifact.
     fireEvent.click(openBtn)

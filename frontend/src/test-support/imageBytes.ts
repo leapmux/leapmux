@@ -91,3 +91,38 @@ export function fullBox(type: string, version: number, flags: number, ...content
 export function ispeBox(width: number, height: number): number[] {
   return fullBox('ispe', 0, 0, u32be(width), u32be(height))
 }
+
+/** APNG chunk structure for the animation scanner. Tests stub pixel decoding. */
+export function animatedPng(frames: number, declared = frames) {
+  return Uint8Array.from([
+    ...pngBytes(2, 1),
+    8,
+    6,
+    0,
+    0,
+    0, // Remaining IHDR fields.
+    0,
+    0,
+    0,
+    0, // CRC placeholder.
+    ...u32be(8),
+    ...chars('acTL'),
+    ...u32be(declared),
+    ...u32be(0),
+    0,
+    0,
+    0,
+    0,
+    ...Array.from({
+      length: frames,
+    }, () => [
+      ...u32be(26),
+      ...chars('fcTL'),
+      ...new Uint8Array(26),
+      ...u32be(0),
+    ]).flat(),
+    ...u32be(0),
+    ...chars('IEND'),
+    ...u32be(0),
+  ])
+}

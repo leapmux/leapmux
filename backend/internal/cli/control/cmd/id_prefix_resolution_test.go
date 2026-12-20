@@ -12,7 +12,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 )
 
-func TestServerSideIDPrefixResolution_WorkspacesTabsWorkersAndSections(t *testing.T) {
+func TestServerSideIDPrefixResolution_WorkspacesTabsAndWorkers(t *testing.T) {
 	t.Run("workspace prefix and id: send ListWorkspaces with IdPrefix and fall back for bare title", func(t *testing.T) {
 		wsA := fullTestID("ws-alpha")
 		wsB := fullTestID("ws-bravo")
@@ -184,51 +184,5 @@ func TestServerSideIDPrefixResolution_WorkspacesTabsWorkersAndSections(t *testin
 			idPrefix:  wrkB[:8],
 			limit:     prefixResolutionLimit,
 		}, calls[0])
-	})
-
-	t.Run("section resolution uses server-side id_prefix for id: and bare prefixes and falls back for bare names", func(t *testing.T) {
-		secA := fullTestID("sec-one1")
-		secB := fullTestID("sec-two2")
-		hub := &recordingHub{
-			sections: &leapmuxv1.ListSectionsResponse{
-				Sections: []*leapmuxv1.Section{
-					{Id: secA, Name: "Client Work", Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
-					{Id: secB, Name: "Monitoring", Sidebar: leapmuxv1.Sidebar_SIDEBAR_RIGHT},
-				},
-			},
-		}
-		startSpawnIPC(t, hub, nil)
-
-		s, err := openSession(&cli.Invocation{Command: NewCommand(), Context: t.Context()})
-		require.NoError(t, err)
-		defer s.Close()
-
-		// Full generated ID with id: sends id_prefix=fullID.
-		_, sec, err := s.resolveSectionFromHub("id:" + secA)
-		require.NoError(t, err)
-		assert.Equal(t, secA, sec.GetId())
-
-		// Bare ID prefix sends id_prefix=prefix and skips full list.
-		_, sec, err = s.resolveSectionFromHub(secB[:8])
-		require.NoError(t, err)
-		assert.Equal(t, secB, sec.GetId())
-
-		// Multi-word bare name skips id_prefix and goes straight to full list.
-		_, sec, err = s.resolveSectionFromHub("Client Work")
-		require.NoError(t, err)
-		assert.Equal(t, secA, sec.GetId())
-
-		// Single-word bare name tries id_prefix first, then falls back to full list.
-		_, sec, err = s.resolveSectionFromHub("Monitoring")
-		require.NoError(t, err)
-		assert.Equal(t, secB, sec.GetId())
-
-		calls := hub.recordedListCalls()
-		require.Len(t, calls, 5)
-		assert.Equal(t, secA, calls[0].idPrefix)
-		assert.Equal(t, secB[:8], calls[1].idPrefix)
-		assert.Equal(t, "", calls[2].idPrefix)
-		assert.Equal(t, "Monitoring", calls[3].idPrefix)
-		assert.Equal(t, "", calls[4].idPrefix)
 	})
 }

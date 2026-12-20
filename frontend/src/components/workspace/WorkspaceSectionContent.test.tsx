@@ -244,14 +244,15 @@ describe('WorkspaceSectionContent', () => {
     })
     const row = screen.getByTestId('workspace-item-ws-1')
     expect(row).toHaveAttribute('data-expanded', 'false')
-    expect(within(row).getByText('(1)').closest(`.${listStyles.trailingMeta}`)).not.toBeNull()
+    expect(within(row).getByText('1').closest(`.${listStyles.trailingMeta}`)).not.toBeNull()
     tabs.replace('ws-1', [
       parent,
       child,
       agentTab('third', 'ws-1'),
     ])
-    expect(within(row).getByText('(3)')).toBeInTheDocument()
-    expect(within(screen.getByTestId('workspace-item-ws-2')).getByText('(1)')).toBeInTheDocument()
+    expect(within(row).getByText('3')).toHaveClass('badge')
+    expect(within(row).getByText('3')).toHaveAttribute('data-variant', 'secondary')
+    expect(within(screen.getByTestId('workspace-item-ws-2')).getByText('1')).toBeInTheDocument()
     tabs.replace('ws-1', [])
     expect(row.querySelector(`.${listStyles.trailingMeta}`)).toBeNull()
   })

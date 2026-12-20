@@ -1,44 +1,14 @@
+import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { chars, pngBytes, u32be } from '~/test-support/imageBytes'
+import { ArtifactKind, ArtifactRepresentation, ArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { animatedPng, pngBytes } from '~/test-support/imageBytes'
+import { stubRasterPoster } from '~/test-support/rasterPoster'
+import { ArtifactDocument, readArtifactDocument } from './ArtifactDocument'
 import { ArtifactRaster } from './ArtifactRaster'
 import { inspectArtifactRaster } from './artifactRasterSource'
 import { artifactViewState } from './artifactViewState'
-
-function animatedPng(frames: number) {
-  return Uint8Array.from([
-    ...pngBytes(2, 1),
-    8,
-    6,
-    0,
-    0,
-    0, // Remaining IHDR fields.
-    0,
-    0,
-    0,
-    0, // CRC placeholders. Pixel decoding is replaced below.
-    ...u32be(8),
-    ...chars('acTL'),
-    ...u32be(frames),
-    ...u32be(0),
-    0,
-    0,
-    0,
-    0,
-    ...Array.from({
-      length: Math.min(frames, 2),
-    }, () => [
-      ...u32be(26),
-      ...chars('fcTL'),
-      ...new Uint8Array(26),
-      ...u32be(0),
-    ]).flat(),
-    ...u32be(0),
-    ...chars('IEND'),
-    ...u32be(0),
-  ])
-}
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -66,18 +36,7 @@ describe('ArtifactRaster', () => {
       .mockReturnValueOnce('blob:poster')
       .mockReturnValueOnce('blob:playing')
     const revokeUrl = vi.spyOn(URL, 'revokeObjectURL')
-    const bitmap = {
-      width: 2,
-      height: 1,
-      close: vi.fn(),
-    }
-    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap))
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(new Blob([
-      Uint8Array.of(9),
-    ], { type: 'image/png' })))
+    const { bitmaps } = stubRasterPoster()
     const [visible, setVisible] = createSignal(true)
     const mediaQuery = new class extends EventTarget {
       matches = false
@@ -103,24 +62,53 @@ describe('ArtifactRaster', () => {
     setVisible(false)
     expect(screen.queryByRole('img')).toBeNull()
     expect(revokeUrl).toHaveBeenCalledWith('blob:playing')
-    expect(bitmap.close).toHaveBeenCalledTimes(2)
+    expect(bitmaps).toHaveLength(2)
+    for (const bitmap of bitmaps)
+      expect(bitmap.close).toHaveBeenCalledOnce()
+  })
+
+  it('keeps playing the same inline revision when its viewport position changes', async () => {
+    const bytes = animatedPng(2)
+    const body = {
+      revision: create(ArtifactRevisionSchema, {
+        ref: { revisionId: 'inline-animation', artifactId: 'animation' },
+        kind: ArtifactKind.IMAGE,
+        mediaType: 'image/png',
+        title: 'Inline animation',
+      }),
+      origin: undefined,
+      bytes,
+      representation: ArtifactRepresentation.SOURCE,
+    }
+    const createUrl = vi.spyOn(URL, 'createObjectURL')
+    const [position, setPosition] = createSignal(1)
+    stubRasterPoster()
+    render(() => (
+      <ArtifactDocument
+        body={body}
+        document={readArtifactDocument(body)}
+        workerId="worker"
+        visible={position() >= 0}
+        inline
+      />
+    ))
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }))
+    const url = screen.getByRole('img').getAttribute('src')
+    setPosition(20)
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled()
+    expect(screen.getByRole('img')).toHaveAttribute('src', url)
+    expect(createUrl).toHaveBeenCalledTimes(2)
+    setPosition(-1)
+    expect(screen.queryByRole('img')).toBeNull()
+    setPosition(1)
+    expect(await screen.findByRole('button', { name: 'Play' })).toBeEnabled()
   })
 
   it('retains the zoom and gives playback to one view of a revision', async () => {
     const animated = animatedPng(2)
     const source = inspectArtifactRaster(animated, 'image/png')
     const view = artifactViewState('test-worker', 'shared-raster')
-    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({
-      width: 2,
-      height: 1,
-      close: vi.fn(),
-    }))
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(new Blob([
-      Uint8Array.of(9),
-    ])))
+    stubRasterPoster()
     const first = render(() => <ArtifactRaster source={source} title="Inline" visible inline view={view} />)
     await screen.findByRole('img', { name: 'Inline' })
     expect(screen.getByRole('button', { name: 'Fit to view' })).toBeInTheDocument()
@@ -142,25 +130,15 @@ describe('ArtifactRaster', () => {
     expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled()
   })
 
-  it('shows a poster but refuses animation above the frame work limit', async () => {
-    const animated = animatedPng(100_000)
+  it('shows only a poster for an inconsistent APNG frame count', async () => {
+    const animated = animatedPng(2, 100_000)
     const source = inspectArtifactRaster(animated, 'image/png')
     const createUrl = vi.spyOn(URL, 'createObjectURL')
-    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({
-      width: 2,
-      height: 1,
-      close: vi.fn(),
-    }))
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(new Blob([
-      Uint8Array.of(9),
-    ])))
+    stubRasterPoster()
     render(() => <ArtifactRaster source={source} title="Large animation" visible />)
     await screen.findByRole('img', { name: 'Large animation' })
     expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
-    expect(screen.getByRole('status')).toHaveTextContent('Animation exceeds the playback limit')
+    expect(screen.getByRole('status')).toHaveTextContent('Animation data is invalid or incomplete')
     expect(createUrl.mock.calls.map(([blob]) => blob instanceof Blob
       ? blob.size
       : undefined)).toEqual([1])

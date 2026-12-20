@@ -21,29 +21,15 @@ export const pickCardHeader = style({
 })
 
 export const pickElementBadge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  fontWeight: 'var(--font-semibold)',
-  color: 'var(--foreground)',
   minWidth: 0,
   maxWidth: '100%',
   overflow: 'hidden',
-  whiteSpace: 'nowrap',
 })
 
 export const pickElementLabel = clippedText
 
 export const pickRefChip = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  padding: '1px 6px',
-  borderRadius: 'var(--radius-small)',
-  background: 'var(--muted)',
-  color: 'var(--muted-foreground)',
   fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--text-8)',
-  flexShrink: 0,
 })
 
 export const pickUrlPill = style([
@@ -117,11 +103,8 @@ export const pickSourceText = style({
 })
 
 export const pickErrorBadge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  fontSize: 'var(--text-8)',
-  color: 'var(--danger-text)',
+  alignSelf: 'flex-start',
+  whiteSpace: 'normal',
 })
 
 export const pickDetails = style({

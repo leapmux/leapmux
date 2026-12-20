@@ -134,9 +134,15 @@ export function ArtifactDocument(props: {
       playback: revision.playback,
     }
   })
-  const raster = createMemo(() => props.visible && props.body.revision.kind === ArtifactKind.IMAGE
-    ? inspectArtifactRaster(props.body.bytes, props.body.revision.mediaType)
+  // Chat can recompute visibility while this same revision stays on screen.
+  // Only a different body should restart inspection and playback.
+  const visibleRaster = createMemo(() => props.visible && props.body.revision.kind === ArtifactKind.IMAGE
+    ? props.body
     : undefined)
+  const raster = createMemo(() => {
+    const body = visibleRaster()
+    return body && inspectArtifactRaster(body.bytes, body.revision.mediaType)
+  })
   const chartDocument = () => {
     const current = props.document
     return current?.kind === 'chart'

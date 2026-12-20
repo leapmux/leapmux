@@ -190,19 +190,43 @@ describe('checkoutPins', () => {
     })
     await settle()
     const retry = pins.retryPin(pinId)
-    later.resolve(response(CheckoutPinState.REPLACED))
+    const replacement = response(CheckoutPinState.REPLACED)
+    replacement.locations[0]!.mismatch = 'Shared Git directory path changed from "old" to "new".'
+    later.resolve(replacement)
     await retry
     earlier.resolve(response(CheckoutPinState.READY))
     await settle()
-    expect(pins.forWorkspace(workspaceId)[0]?.state).toBe('replaced')
-
+    const expected = {
+      workerId,
+      pinId,
+      path: '/repo',
+      state: 'replaced',
+      mismatch: 'Shared Git directory path changed from "old" to "new".',
+    }
+    expect(pins.forWorkspace(workspaceId)).toEqual([expected])
+    expect(pins.ready(pinId)).toBe(false)
     const collapsed = deferred<ReturnType<typeof response>>()
     vi.mocked(workerPrivate.resolveCheckoutPins).mockReturnValueOnce(collapsed.promise)
     const pending = pins.retryPin(pinId)
     setVisible(false)
     collapsed.resolve(response(CheckoutPinState.READY))
     await pending
-    expect(pins.forWorkspace(workspaceId)[0]?.state).toBe('replaced')
+    expect(pins.forWorkspace(workspaceId)).toEqual([expected])
+
+    // Only a fresh resolution after expanding the workspace can clear the
+    // warning. A delayed response from the collapsed row cannot do it.
+    vi.mocked(workerPrivate.resolveCheckoutPins).mockResolvedValueOnce(response(CheckoutPinState.READY))
+    vi.mocked(workerGit.getGitInfo).mockResolvedValueOnce(create(GetGitInfoResponseSchema, {
+      isGitRepo: true,
+      repoRoot: '/repo',
+      currentBranch: 'restored',
+    }))
+    setVisible(true)
+    await settle()
+    const [restored] = pins.forWorkspace(workspaceId)
+    expect(restored).toMatchObject({ state: 'ready', path: '/repo', branchName: 'restored' })
+    expect(restored).not.toHaveProperty('mismatch')
+    expect(pins.ready(pinId)).toBe(true)
   }))
 
   it('requires a fresh checkout verification after reconnect or stream replacement', () => withTestLayoutBridge(async (harness) => {

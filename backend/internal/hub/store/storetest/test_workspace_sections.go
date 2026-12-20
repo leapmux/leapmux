@@ -65,7 +65,7 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 			UserID:      userid.MustNew(user.ID),
 			Name:        "Nowhere",
 			Position:    "a0",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_UNSPECIFIED,
 		})
 		assert.Error(t, err)
@@ -81,13 +81,13 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsec-list-user")
 
-		for i, name := range []string{"Sec A", "Sec B"} {
+		for i, sectionType := range []leapmuxv1.SectionType{leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED} {
 			err := st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
 				ID:          id.Generate(),
 				UserID:      userid.MustNew(user.ID),
-				Name:        name,
+				Name:        sectionType.String(),
 				Position:    string(rune('a'+i)) + "0",
-				SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+				SectionType: sectionType,
 				Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
 			})
 			require.NoError(t, err)
@@ -96,58 +96,6 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 		sections, err := st.WorkspaceSections().ListByUserID(ctx, userid.MustNew(user.ID))
 		require.NoError(t, err)
 		assert.Len(t, sections, 2)
-	})
-
-	t.Run("rename", func(t *testing.T) {
-		st := s.NewStore(t)
-		user := SeedUser(t, st, "wsec-rename-user")
-
-		secID := id.Generate()
-		err := st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-			ID:          secID,
-			UserID:      userid.MustNew(user.ID),
-			Name:        "Old Name",
-			Position:    "a0",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		})
-		require.NoError(t, err)
-
-		n, err := st.WorkspaceSections().Rename(ctx, store.RenameWorkspaceSectionParams{
-			ID:     secID,
-			UserID: userid.MustNew(user.ID),
-			Name:   "New Name",
-		})
-		require.NoError(t, err)
-		assert.Equal(t, int64(1), n)
-
-		sec, err := st.WorkspaceSections().GetByID(ctx, secID)
-		require.NoError(t, err)
-		assert.Equal(t, "New Name", sec.Name)
-	})
-
-	t.Run("rename wrong user", func(t *testing.T) {
-		st := s.NewStore(t)
-		user := SeedUser(t, st, "wsec-rename-wrong")
-
-		secID := id.Generate()
-		err := st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-			ID:          secID,
-			UserID:      userid.MustNew(user.ID),
-			Name:        "Name",
-			Position:    "a0",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		})
-		require.NoError(t, err)
-
-		n, err := st.WorkspaceSections().Rename(ctx, store.RenameWorkspaceSectionParams{
-			ID:     secID,
-			UserID: userid.MustNew("other-user"),
-			Name:   "Hacked",
-		})
-		require.NoError(t, err)
-		assert.Equal(t, int64(0), n)
 	})
 
 	t.Run("update default name", func(t *testing.T) {
@@ -165,18 +113,8 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_RIGHT,
 		}))
 
-		customID := id.Generate()
-		require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-			ID:          customID,
-			UserID:      owner,
-			Name:        "My Custom",
-			Position:    "b0",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		}))
-
 		// Updates a built-in section's name.
-		require.NoError(t, st.WorkspaceSections().UpdateDefaultName(ctx, store.RenameWorkspaceSectionParams{
+		require.NoError(t, st.WorkspaceSections().UpdateDefaultName(ctx, store.UpdateDefaultWorkspaceSectionNameParams{
 			ID:     builtInID,
 			UserID: owner,
 			Name:   "Goals & To-dos",
@@ -185,18 +123,8 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "Goals & To-dos", sec.Name)
 
-		// Must not touch a custom section.
-		require.NoError(t, st.WorkspaceSections().UpdateDefaultName(ctx, store.RenameWorkspaceSectionParams{
-			ID:     customID,
-			UserID: owner,
-			Name:   "Overwritten",
-		}))
-		custom, err := st.WorkspaceSections().GetByID(ctx, customID)
-		require.NoError(t, err)
-		assert.Equal(t, "My Custom", custom.Name)
-
 		// Wrong user is a no-op.
-		require.NoError(t, st.WorkspaceSections().UpdateDefaultName(ctx, store.RenameWorkspaceSectionParams{
+		require.NoError(t, st.WorkspaceSections().UpdateDefaultName(ctx, store.UpdateDefaultWorkspaceSectionNameParams{
 			ID:     builtInID,
 			UserID: userid.MustNew("other-user"),
 			Name:   "Hacked",
@@ -206,7 +134,7 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 		assert.Equal(t, "Goals & To-dos", sec.Name)
 
 		// Unminted user ID is rejected.
-		err = st.WorkspaceSections().UpdateDefaultName(ctx, store.RenameWorkspaceSectionParams{
+		err = st.WorkspaceSections().UpdateDefaultName(ctx, store.UpdateDefaultWorkspaceSectionNameParams{
 			ID:     builtInID,
 			UserID: userid.UserID{},
 			Name:   "Rejected",
@@ -224,7 +152,7 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 			UserID:      userid.MustNew(user.ID),
 			Name:        "Movable",
 			Position:    "a0",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
 		})
 		require.NoError(t, err)
@@ -251,7 +179,7 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 			UserID:      userid.MustNew(user.ID),
 			Name:        "Sidebar Move",
 			Position:    "a0",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
 		})
 		require.NoError(t, err)
@@ -268,111 +196,6 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_RIGHT, sec.Sidebar)
 		assert.Equal(t, "m0", sec.Position)
-	})
-
-	t.Run("delete", func(t *testing.T) {
-		st := s.NewStore(t)
-		user := SeedUser(t, st, "wsec-del-user")
-
-		secID := id.Generate()
-		err := st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-			ID:          secID,
-			UserID:      userid.MustNew(user.ID),
-			Name:        "Delete Me",
-			Position:    "a0",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		})
-		require.NoError(t, err)
-
-		n, err := st.WorkspaceSections().Delete(ctx, store.DeleteWorkspaceSectionParams{
-			ID:     secID,
-			UserID: userid.MustNew(user.ID),
-		})
-		require.NoError(t, err)
-		assert.Equal(t, int64(1), n)
-
-		_, err = st.WorkspaceSections().GetByID(ctx, secID)
-		assert.ErrorIs(t, err, store.ErrNotFound)
-	})
-
-	t.Run("delete section with items succeeds at store level", func(t *testing.T) {
-		st := s.NewStore(t)
-		user := SeedUser(t, st, "wsec-notempty-user")
-		wsID := SeedWorkspace(t, st, user.ID, "ws-notempty")
-
-		secID := id.Generate()
-		err := st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-			ID:          secID,
-			UserID:      userid.MustNew(user.ID),
-			Name:        "Has Items",
-			Position:    "a0",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		})
-		require.NoError(t, err)
-
-		err = st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
-			UserID:      userid.MustNew(user.ID),
-			WorkspaceID: wsID,
-			SectionID:   secID,
-			Position:    "a0",
-		})
-		require.NoError(t, err)
-
-		// Store-level delete succeeds even with items (business rule is
-		// enforced at the service layer, not the store layer).
-		n, err := st.WorkspaceSections().Delete(ctx, store.DeleteWorkspaceSectionParams{
-			ID:     secID,
-			UserID: userid.MustNew(user.ID),
-		})
-		require.NoError(t, err)
-		assert.Equal(t, int64(1), n)
-
-		_, err = st.WorkspaceSections().GetByID(ctx, secID)
-		assert.ErrorIs(t, err, store.ErrNotFound)
-	})
-
-	t.Run("has default for user", func(t *testing.T) {
-		st := s.NewStore(t)
-		user := SeedUser(t, st, "wsec-count-user")
-
-		// Create an in-progress section (default type).
-		err := st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-			ID:          id.Generate(),
-			UserID:      userid.MustNew(user.ID),
-			Name:        "In Progress",
-			Position:    "a0",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		})
-		require.NoError(t, err)
-
-		// Create an archived section (default type).
-		err = st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-			ID:          id.Generate(),
-			UserID:      userid.MustNew(user.ID),
-			Name:        "Archived",
-			Position:    "b0",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		})
-		require.NoError(t, err)
-
-		// Create a custom section (not default).
-		err = st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-			ID:          id.Generate(),
-			UserID:      userid.MustNew(user.ID),
-			Name:        "Custom",
-			Position:    "c0",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		})
-		require.NoError(t, err)
-
-		has, err := st.WorkspaceSections().HasDefaultForUser(ctx, userid.MustNew(user.ID))
-		require.NoError(t, err)
-		assert.True(t, has)
 	})
 
 	t.Run("list by user id empty", func(t *testing.T) {
@@ -395,7 +218,7 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 			UserID:      userid.MustNew(user.ID),
 			Name:        "SB Wrong",
 			Position:    "a0",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
+			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
 		})
 		require.NoError(t, err)
@@ -416,42 +239,6 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 		assert.Equal(t, "a0", sec.Position)
 	})
 
-	t.Run("delete non custom type fails", func(t *testing.T) {
-		st := s.NewStore(t)
-		user := SeedUser(t, st, "wsec-delnc-user")
-
-		secID := id.Generate()
-		err := st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-			ID:          secID,
-			UserID:      userid.MustNew(user.ID),
-			Name:        "In Progress",
-			Position:    "a0",
-			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
-			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-		})
-		require.NoError(t, err)
-
-		// Deleting a non-custom section should return 0 rows affected (no-op).
-		n, err := st.WorkspaceSections().Delete(ctx, store.DeleteWorkspaceSectionParams{
-			ID:     secID,
-			UserID: userid.MustNew(user.ID),
-		})
-		require.NoError(t, err)
-		assert.Equal(t, int64(0), n)
-
-		// Section should still exist.
-		_, err = st.WorkspaceSections().GetByID(ctx, secID)
-		require.NoError(t, err)
-	})
-
-	// One default section of each type per user, enforced by the SCHEMA rather
-	// than by "only one code path writes them". A read path that seeded on the
-	// fly used to give a concurrent pair of callers two of every pane, and the
-	// duplicates agreed on every field, so no locator could pick between them.
-	//
-	// Expressed differently per dialect -- a partial unique index on
-	// sqlite/postgres, a NULL-yielding generated column on MySQL -- so it is
-	// worth asserting on every one.
 	t.Run("a default section type cannot be duplicated for one user", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsec-dupe-user")
@@ -483,37 +270,5 @@ func (s *Suite) testWorkspaceSections(t *testing.T) {
 			SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 			Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
 		}))
-	})
-
-	// CUSTOM is exempt: a user may hold any number of custom sections, which is
-	// why the constraint cannot be a plain UNIQUE(user_id, section_type).
-	t.Run("custom sections are exempt from the uniqueness", func(t *testing.T) {
-		st := s.NewStore(t)
-		user := SeedUser(t, st, "wsec-custom-user")
-		owner := userid.MustNew(user.ID)
-
-		for _, id := range []string{"wsec-custom-1", "wsec-custom-2", "wsec-custom-3"} {
-			require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
-				ID:          id,
-				UserID:      owner,
-				Name:        "My section",
-				Position:    "n",
-				SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_CUSTOM,
-				Sidebar:     leapmuxv1.Sidebar_SIDEBAR_LEFT,
-			}))
-		}
-
-		sections, err := st.WorkspaceSections().ListByUserID(ctx, owner)
-		require.NoError(t, err)
-		assert.Len(t, sections, 3)
-	})
-
-	t.Run("has default for user false", func(t *testing.T) {
-		st := s.NewStore(t)
-		user := SeedUser(t, st, "wsec-countzero-user")
-
-		has, err := st.WorkspaceSections().HasDefaultForUser(ctx, userid.MustNew(user.ID))
-		require.NoError(t, err)
-		assert.False(t, has)
 	})
 }

@@ -8,7 +8,7 @@ import { SHOW_DELAY_MS } from '~/components/common/Tooltip'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { formatLocalDateTime } from '~/lib/dateFormat'
 import { motion } from '~/styles/tokens'
-import { NEEDS_ATTENTION_SOFT_CAP, NeedsAttentionSection } from './NeedsAttentionSection'
+import { NEEDS_ATTENTION_SOFT_CAP, NeedsAttentionPanel, NeedsAttentionSection } from './NeedsAttentionSection'
 
 function makeItem(id: string, overrides: Partial<AttentionItem> = {}): AttentionItem {
   const tab = {
@@ -74,6 +74,132 @@ describe('NeedsAttentionSection', () => {
     clear.focus()
     clear.click()
     await vi.waitFor(() => expect(screen.getByRole('button', { name: /Agent request/ })).toHaveFocus())
+  })
+
+  it('keeps the same survivor focused while the dismissed row fades and retires', async () => {
+    vi.useFakeTimers()
+    const one = makeItem('one')
+    const two = makeItem('two')
+    const [items, setItems] = createSignal([one, two])
+    const view = render(() => (
+      <NeedsAttentionSection items={items()} onSelect={() => {}} onDismiss={() => setItems([two])} />
+    ))
+    try {
+      const survivor = screen.getByRole('button', { name: /Agent two/ })
+      const dismiss = screen.getAllByTestId('needs-attention-dismiss')[0]!
+      dismiss.focus()
+      dismiss.click()
+      await Promise.resolve()
+      expect(survivor).toHaveFocus()
+      expect(dismiss.closest('[inert]')).toHaveAttribute('aria-hidden', 'true')
+      expect(screen.getAllByTestId('needs-attention-row')).toHaveLength(1)
+      vi.advanceTimersByTime(1000)
+      expect(dismiss).not.toBeInTheDocument()
+      expect(survivor).toHaveFocus()
+    }
+    finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels a pending exit on a quick return and keeps the latest row data', () => {
+    vi.useFakeTimers()
+    const one = makeItem('one')
+    const two = makeItem('two')
+    const [items, setItems] = createSignal([one])
+    const view = render(() => <NeedsAttentionSection items={items()} onSelect={() => {}} onDismiss={() => {}} />)
+    try {
+      const survivor = screen.getByText('Agent one')
+      setItems([one, two])
+      const second = screen.getByText('Agent two')
+      setItems([one])
+      expect(second.closest('[inert]')).toBeInTheDocument()
+      setItems([
+        one,
+        { ...two, reasonLabel: 'Finished again' },
+      ])
+      vi.advanceTimersByTime(1000)
+      expect(second.closest('[inert]')).toBeNull()
+      expect(survivor).toBeInTheDocument()
+      expect(screen.getAllByTestId('needs-attention-row')).toHaveLength(2)
+      expect(screen.getByText('Finished again')).toBeVisible()
+    }
+    finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('retains displaced rows and the previous footer only until the slide ends', async () => {
+    vi.useFakeTimers()
+    const first = makeItem('first')
+    const middle = makeItem('middle')
+    const last = makeItem('last')
+    const [items, setItems] = createSignal([first, last])
+    const view = render(() => (
+      <NeedsAttentionSection items={items()} onSelect={() => {}} onDismiss={() => setItems([first, last])} />
+    ))
+    try {
+      const oldLast = screen.getByText('Agent last')
+      setItems([first, middle, last])
+      expect(oldLast.closest('[inert]')).toHaveAttribute('aria-hidden', 'true')
+      expect(screen.getByTestId('needs-attention-show-more')).toHaveTextContent('Show 1 More')
+      vi.advanceTimersByTime(1000)
+      expect(oldLast).not.toBeInTheDocument()
+
+      const dismiss = screen.getAllByTestId('needs-attention-dismiss')[1]!
+      dismiss.focus()
+      dismiss.click()
+      await Promise.resolve()
+      expect(screen.getByRole('button', { name: /Agent last/ })).toHaveFocus()
+      expect(dismiss.closest('[inert]')).toBeInTheDocument()
+      const footer = screen.getByText('Show 1 More')
+      expect(footer.closest('[inert]')).toBeInTheDocument()
+      expect(screen.queryByTestId('needs-attention-show-more')).toBeNull()
+      vi.advanceTimersByTime(1000)
+      expect(footer).not.toBeInTheDocument()
+      expect(dismiss).not.toBeInTheDocument()
+    }
+    finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('preserves keyed rows through reorders, multiple removals and a new arrival during an exit', () => {
+    vi.useFakeTimers()
+    const first = makeItem('first')
+    const second = makeItem('second')
+    const third = makeItem('third')
+    const fourth = makeItem('fourth')
+    const [items, setItems] = createSignal([first, second, third, fourth])
+    const view = render(() => <NeedsAttentionSection items={items()} onSelect={() => {}} onDismiss={() => {}} />)
+    try {
+      screen.getByTestId('needs-attention-show-more').click()
+      const rows = () => screen.getAllByTestId('needs-attention-row')
+      const original = rows()
+      setItems([fourth, second, first, third])
+      expect(rows()).toEqual([
+        original[3],
+        original[1],
+        original[0],
+        original[2],
+      ])
+      setItems([fourth, third])
+      expect(rows()).toEqual([original[3], original[2]])
+      expect(screen.getAllByTestId('needs-attention-exit')).toHaveLength(2)
+      expect(screen.getByText('Show Less').closest('[inert]')).toBeInTheDocument()
+      setItems([second, fourth, third])
+      vi.advanceTimersByTime(1000)
+      expect(rows()).toEqual([original[1], original[3]])
+      expect(screen.queryByTestId('needs-attention-exit')).toBeNull()
+      expect(screen.getByTestId('needs-attention-show-more')).toHaveTextContent('Show 1 More')
+    }
+    finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
   })
 
   it('shows a compact clock with the event time and removes it when the same tab loses its timestamp', () => {
@@ -189,7 +315,9 @@ describe('NeedsAttentionSection', () => {
     expect(screen.getByText('Agent older')).toBeVisible()
     setItems([older])
     setItems([request, newest, older])
-    expect(screen.queryByText('Agent older')).toBeNull()
+    expect(screen.getByText('Agent older').closest('[inert]')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Agent older/ })).toBeNull()
+    await vi.waitFor(() => expect(screen.queryByText('Agent older')).toBeNull())
     setItems([])
     expect(screen.queryByTestId('needs-attention-row')).toBeNull()
   })
@@ -329,6 +457,35 @@ describe('NeedsAttentionSection', () => {
     }
     finally {
       nowSpy.mockRestore()
+    }
+  })
+})
+
+describe('NeedsAttentionPanel', () => {
+  it('keeps the outgoing rows inert and cancels their removal when updates return', () => {
+    vi.useFakeTimers()
+    const [items, setItems] = createSignal([
+      makeItem('first'),
+    ])
+    const view = render(() => <NeedsAttentionPanel items={items()} onSelect={() => {}} onDismiss={() => {}} />)
+    try {
+      const first = screen.getByText('Agent first')
+      setItems([])
+      expect(first.closest('[inert]')).toHaveAttribute('aria-hidden', 'true')
+      setItems([
+        makeItem('second'),
+      ])
+      expect(first.closest('[inert]')).toHaveAttribute('aria-hidden', 'true')
+      vi.advanceTimersByTime(1000)
+      expect(first).not.toBeInTheDocument()
+      expect(screen.getByText('Agent second').closest('[inert]')).toBeNull()
+      setItems([])
+      vi.advanceTimersByTime(1000)
+      expect(screen.queryByTestId('needs-attention-list')).toBeNull()
+    }
+    finally {
+      view.unmount()
+      vi.useRealTimers()
     }
   })
 })

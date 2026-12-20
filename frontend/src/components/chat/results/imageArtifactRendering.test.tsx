@@ -1,6 +1,6 @@
 import type { DiscoveredArtifactRevision } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create } from '@bufbuild/protobuf'
-import { render, screen, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { batch, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as rasterSource from '~/components/artifacts/artifactRasterSource'
@@ -15,6 +15,7 @@ import { classSelector } from '~/test-support/composedClass'
 import { animatedGif, stillGif } from '~/test-support/gifFixture'
 import { testImageActions } from '~/test-support/imageActions'
 import { jpegBytes } from '~/test-support/imageBytes'
+import { stubRasterPoster } from '~/test-support/rasterPoster'
 import { createMessageRenderCacheStore } from '../messageRenderCache'
 import { resolveMessageForRendering } from '../providers/registry'
 import { extractedRow } from '../rowExtraction'
@@ -142,21 +143,9 @@ describe('ArtifactImageResultView', () => {
     const readAnimation = gifRevision(animatedGif)
     const source = readAnimation()
     expect(readAnimation()).toBe(source)
-    const [visible, setVisible] = createSignal(true)
+    const [position, setPosition] = createSignal(0)
     const [premeasure, setPremeasure] = createSignal(true)
-    const pngPoster = new Blob([
-      Uint8Array.of(1),
-    ], { type: 'image/png' })
-    const bitmap = vi.fn().mockResolvedValue({
-      width: 1,
-      height: 1,
-      close: vi.fn(),
-    })
-    vi.stubGlobal('createImageBitmap', bitmap)
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D)
-    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(pngPoster))
+    const { bitmaps, poster } = stubRasterPoster()
     const url = vi.spyOn(URL, 'createObjectURL')
     const decode = vi.spyOn(imageBlocks, 'decodeImageBytes')
     const inspectFrames = vi.spyOn(rasterSource, 'inspectArtifactRaster')
@@ -176,7 +165,7 @@ describe('ArtifactImageResultView', () => {
           lookup: () => undefined,
           retry: vi.fn(),
           failed: () => false,
-          visible,
+          visible: () => position() >= 0,
         }}
       />
     ))
@@ -185,22 +174,28 @@ describe('ArtifactImageResultView', () => {
       expect(inspectFrames).not.toHaveBeenCalled()
       expect(container.querySelector(classSelector(artifactPanZoomInline))).toHaveAttribute('aria-hidden', 'true')
       expect(screen.queryByRole('img')).toBeNull()
-      expect(bitmap).not.toHaveBeenCalled()
+      expect(bitmaps).toHaveLength(0)
       expect(url).not.toHaveBeenCalled()
     }
     expectHiddenRaster()
     batch(() => {
-      setVisible(false)
+      setPosition(-1)
       setPremeasure(false)
     })
     expectHiddenRaster()
-    setVisible(true)
-    await waitFor(() => expect(url).toHaveBeenCalledWith(pngPoster))
+    setPosition(0)
+    await waitFor(() => expect(url).toHaveBeenCalledWith(poster))
     expect(decode).toHaveBeenCalledWith(source)
     expect(inspectFrames).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Open image' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled()
     expect(screen.getByRole('img')).not.toHaveAttribute('src', expect.stringContaining('data:image/gif'))
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+    const playing = screen.getByRole('img').getAttribute('src')
+    setPosition(3)
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled()
+    expect(screen.getByRole('img')).toHaveAttribute('src', playing)
+    expect(decode).toHaveBeenCalledOnce()
   })
 
   it('inspects each GIF revision once and keeps still images compact', () => {
@@ -236,7 +231,7 @@ describe('ArtifactImageResultView', () => {
     expect(inspect).toHaveBeenCalledTimes(2)
   })
 
-  it('reserves the playback warning when the GIF frame stream is incomplete', () => {
+  it('reserves the invalid animation warning when the GIF frame stream is incomplete', () => {
     const source = gifRevision(animatedGif.slice(0, -4))()
     const { container } = render(() => (
       <ArtifactImageResultView
@@ -256,7 +251,7 @@ describe('ArtifactImageResultView', () => {
       />
     ))
     expect(container.querySelector(classSelector(artifactPanZoomInline))).toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveTextContent('Animation exceeds the playback limit.')
+    expect(screen.getByRole('status')).toHaveTextContent('Animation data is invalid or incomplete.')
   })
 
   it('reserves stated hidden raster dimensions without inspecting the header', () => {

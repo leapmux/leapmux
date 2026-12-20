@@ -163,10 +163,15 @@ export const tabEditInput = style({
 // `~/components/common/NewTabMenuItems.css.ts`, shared by the tab bar's
 // dropdown menu and the branch/repository context menus.
 
-// --- Collapsed new-tab button (visible at minimal/micro) ---
+// The narrow, compact and minimal layouts share the collapsed buttons.
 export const collapsedNewTab = style({
   display: 'none',
   alignItems: 'center',
+})
+
+globalStyle(`${newTabWrapper}, ${collapsedNewTab}`, {
+  borderLeft: '1px solid var(--border)',
+  paddingLeft: 'var(--space-1)',
 })
 
 // --- Collapsed overflow button with tile actions (visible at micro) ---
@@ -351,20 +356,6 @@ export const mobileBarSpacer = style({
  * trick as `tabText` above.
  */
 export const mobileClippedLabel = style([clippedText, {}])
-
-export const tabChipCount = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  flexShrink: 0,
-  minWidth: '18px',
-  height: '18px',
-  padding: '0 5px',
-  borderRadius: '9px',
-  backgroundColor: 'var(--secondary)',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
-})
 
 export const tabChipChevron = style({
   flexShrink: 0,
