@@ -453,3 +453,42 @@ func TestFileTransferInputCancel(t *testing.T) {
 	}
 }
 func (s *stalledInput) SetReadDeadline(d time.Time) error { return s.File.SetReadDeadline(d) }
+
+func TestWorkerExecJoinsInput(t *testing.T) {
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() { _ = r.Close(); _ = w.Close() }()
+	if err := r.SetReadDeadline(time.Time{}); err != nil {
+		t.Skipf("this pipe does not support read cancellation: %v", err)
+	}
+	input := &stalledInput{File: r, entered: make(chan struct{})}
+	dispatcher := funcDispatcher(func(ctx context.Context, caller channel.Caller, req *pb.InnerRpcRequest, writer channel.ResponseWriter) {
+		var frame pb.ExecuteProcessRequest
+		if err := proto.Unmarshal(req.Payload, &frame); err != nil {
+			t.Error(err)
+			return
+		}
+		if frame.Start == nil {
+			select {
+			case <-input.entered:
+			case <-ctx.Done():
+				return
+			}
+		}
+		execResultFixture{result: &pb.ExecuteProcessResponse{ExitCode: proto.Int32(0)}}.DispatchWith(ctx, caller, req, writer)
+	})
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatcher)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	ctx := testutil.DeadlineContext(t)
+	done := make(chan int, 1)
+	go func() {
+		done <- cli.Execute(ctx, leapmuxRoot(NewCommand()), []string{"wk", "exec", "self", "--stdin", "--", "program"}, input, io.Discard, io.Discard)
+	}()
+	require.Equal(t, cli.ExitOK, receive(t, ctx, done))
+	_, err = w.WriteString("z")
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	data, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.Equal(t, "z", string(data), "a completed exec must not consume another command's input")
+}

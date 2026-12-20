@@ -178,6 +178,11 @@ func TestIntegrationCommandLifecycle(t *testing.T) {
 			}
 			expected := bytes.Repeat([]byte{0, 255, 15}, 400000)
 			require.Equal(t, expected[:1<<20], data)
+			tail, err := target.VerifyIntegration(t.Context(), caller, &pb.VerifyIntegrationRequest{Action: "status", Id: run.Id, LogTail: true}, verificationBudget)
+			require.NoError(t, err)
+			require.True(t, tail.Truncated)
+			require.True(t, tail.Eof)
+			require.Equal(t, data[len(data)-2048:], tail.Logs)
 		})
 	}
 }

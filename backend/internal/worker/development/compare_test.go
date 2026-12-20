@@ -594,3 +594,15 @@ func TestIntegrationExecutable(t *testing.T) {
 	require.NoError(t, err)
 	require.ErrorContains(t, g.checkoutCandidate(t.Context(), other, files), "executable")
 }
+
+func TestWorktreeMergeMessageValidation(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"", "tree\x00", "tree\x00file\x00", "tree\x00\x00-1\x00type\x00detail\x00", "tree\x00\x0099999999999999999999999999\x00", "tree\x00\x000\x00Auto-merging\x00invalid\x00", "tree\x00\x00\xff"} {
+		_, err := parseMergeResult(raw, false)
+		require.Error(t, err, "%q", raw)
+	}
+	raw := "tree\x00file\x00\x001\x00file\x00Auto-merging\x00message\n\x00"
+	parsed, err := parseMergeResult(raw, true)
+	require.NoError(t, err)
+	require.Equal(t, mergeResult{tree: "tree", conflicts: []string{"file"}, candidates: []string{"file"}, detail: "message"}, parsed)
+}
