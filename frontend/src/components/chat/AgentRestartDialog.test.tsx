@@ -293,6 +293,42 @@ describe('AgentRestartDialog', () => {
     expect(rpc.recoverAgentInputProcess).not.toHaveBeenCalled()
   })
 
+  it.each(['gateway', 'process'] as const)('removes a stale %s selection without permitting reuse', async (kind) => {
+    const { patch, review } = mount(kind)
+    const gateway = kind === 'gateway'
+    await waitFor(() => expect(review.check('all').checking).toBe(false))
+    await choose(/All Workers/)
+    await fireEvent.click(screen.getByText(gateway ? 'View affected gateways' : 'View affected tabs'))
+    const moved = screen.getByRole('checkbox', {
+      name: gateway ? /Worker b/ : /Tab 3/,
+    })
+    patch('3', { tileId: 'moved' })
+    expect(review.canSubmit()).toBe(false)
+    expect(moved).toBeEnabled()
+    await fireEvent.click(moved)
+    expect(moved).not.toBeChecked()
+    expect(moved).toBeDisabled()
+    expect(review.canSubmit()).toBe(true)
+    patch('3', { tileId: 'tile' })
+    await choose(/This Worker/)
+    await choose(/All Workers/)
+    const removed = screen.getByRole('checkbox', {
+      name: gateway ? /Worker b/ : /Tab 3/,
+    })
+    expect(removed).not.toBeChecked()
+    expect(removed).toBeDisabled()
+    const target = review.check().targets.find(t => t.kind === 'gateway'
+      ? t.primary.workerId === 'b'
+      : t.placement.agentId === '3')!
+    review.toggle(target.key)
+    expect(review.selected()).not.toContain(target)
+    await review.submit()
+    if (gateway)
+      expect(rpc.restartHermesGateway.mock.calls.map(([worker]) => worker)).toEqual(['a', 'c'])
+    else
+      expect(rpc.restartAgent.mock.calls.map(([, request]) => request.agentId)).toEqual(['0', '1', '2', '4', '5'])
+  })
+
   it('keeps service exclusions on collapse and updates cleanup before consent', async () => {
     const { review } = mount('gateway')
     await waitFor(() => expect(review.check('all').targets).toHaveLength(3))

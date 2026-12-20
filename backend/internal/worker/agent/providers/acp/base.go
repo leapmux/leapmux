@@ -94,6 +94,7 @@ const (
 // shares. The package documentation lists the ACP providers.
 type Base struct {
 	resumeOutput         *agentapi.ResumeOutput
+	resumeFrames         *providerkit.ResumeFrames
 	additionalDirs       []string
 	additionalDirsInArgs bool
 	rootCallbacks        rootTranscriptCallbacks
@@ -2038,6 +2039,10 @@ func (b *Base) startACPHandshake(
 	sessionCfg SessionConfig,
 ) (*SessionResult, error) {
 	b.resumeOutput = opts.ResumeOutput
+	b.resumeFrames = providerkit.NewResumeFrames(opts.ResumeOutput)
+	// The reader can receive history even during initialize. The matching
+	// load reply ends this window before the next line is read.
+	b.sessionUpdates.loadingHistory = opts.ResumeOutput != nil && opts.Session.IsResume() && sessionCfg.ResumeMethod == MethodSessionLoad
 	initResp, err := b.initializeACP(stdout, stderr, initParams, opts.EffectiveStartupTimeout())
 	if err != nil {
 		return nil, err
@@ -2116,9 +2121,6 @@ func (b *Base) startACPHandshake(
 		//
 		// session/resume sends no replay, so every update before its reply is live output.
 		if resumeID != "" && sessionMethod == MethodSessionLoad {
-			b.sessionUpdates.mu.Lock()
-			b.sessionUpdates.loadingHistory = b.sessionUpdates.resuming
-			b.sessionUpdates.mu.Unlock()
 			observeReply = func(json.RawMessage, error) { b.markSessionReplayCutoff() }
 		}
 	}
@@ -3931,35 +3933,15 @@ func (b *Base) HandleOutput(content []byte) {
 // It routes session updates and permission requests. It offers every other
 // method to the provider's extraMethod, and persists what that leaves.
 func (b *Base) handleACPOutput(line *providerkit.ParsedLine) {
-	if b.resumeOutput != nil {
-		updates := &b.sessionUpdates
-		updates.mu.Lock()
-		// The correlated load reply ends history on this reader. Discard
-		// known replay before it can exhaust the live notification budget.
-		if updates.loadingHistory && !line.HasID() && line.Method == acpMethodSessionUpdate && isConversationReplay(line.Params) {
-			updates.mu.Unlock()
-			return
-		}
-		if updates.resuming && !b.resumeOutput.OutputAdmitted() &&
-			(len(updates.pending) >= providerkit.MaxResumeFrames || len(line.Raw) > contracts.MaxMessageSize-updates.resumeBytes || line.HasID()) {
-			updates.mu.Unlock()
-			b.resumeOutput.Reject(agentapi.ErrResumeUnverified)
-			updates.mu.Lock()
-			if !b.resumeOutput.OutputAdmitted() {
-				updates.pending = nil
-				updates.resumeBytes = 0
-				updates.mu.Unlock()
+	if frames := b.resumeFrames; frames != nil {
+		if line.HasID() {
+			if frames.RejectIfUnadmitted(agentapi.ErrResumeUnverified) {
 				return
 			}
-		}
-		if updates.resuming {
-			updates.pending = append(updates.pending, bufferedSessionUpdate{raw: slices.Clone(line.Raw), startup: true})
-			updates.resumeBytes += len(line.Raw)
-			updates.mu.Unlock()
+		} else if line.Method == acpMethodSessionUpdate && b.sessionUpdates.loadingHistory && isConversationReplay(line.Params) {
 			return
 		}
-		updates.mu.Unlock()
-		if !b.resumeOutput.OutputAdmitted() {
+		if frames.Hold(line.Raw, func(raw []byte) { b.dispatchACPOutput(providerkit.ParseLine(raw)) }) {
 			return
 		}
 	}

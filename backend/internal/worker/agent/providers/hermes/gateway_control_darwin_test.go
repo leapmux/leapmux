@@ -176,25 +176,25 @@ func TestGatewayStockLaunchAgent(t *testing.T) {
 			assert.Zero(t, fixture.signals)
 			switch scenario {
 			case "changed launcher":
-				require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_REVIEWED, receipt.Outcome)
+				require.NotNil(t, receipt.GetReviewed())
 				writeLauncher("python3.14")
-				assert.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_STALE, submit(receipt.ReviewId))
+				assert.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_STALE, submit(receipt.GetReviewed().GetReviewId()))
 				assert.Zero(t, fixture.signals)
 			case "stock", "quoted path":
-				require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_REVIEWED, receipt.Outcome)
-				require.NotEmpty(t, receipt.ReviewId)
-				assert.NotEmpty(t, receipt.InstanceKey)
-				assert.False(t, receipt.HasSharedCleanup)
+				require.NotNil(t, receipt.GetReviewed())
+				require.NotEmpty(t, receipt.GetReviewed().GetReviewId())
+				assert.NotEmpty(t, receipt.GetReviewed().GetInstanceKey())
+				assert.False(t, receipt.GetReviewed().GetHasSharedCleanup())
 				assert.Equal(t, probes, printed)
 				assert.Equal(t, []int{123, 122}, parents)
-				require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_READY, submit(receipt.ReviewId))
+				require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_READY, submit(receipt.GetReviewed().GetReviewId()))
 				assert.Equal(t, 1, fixture.signals)
 				assert.Equal(t, []int{123, 122, 123, 122, 123, 122, 124, 123}, parents)
 				assert.Equal(t, slices.Repeat(probes, 4), printed)
 			default:
-				require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_UNSUPPORTED, receipt.Outcome)
-				assert.Empty(t, receipt.ReviewId)
-				assert.Empty(t, receipt.InstanceKey)
+				require.Equal(t, leapmuxv1.GatewayReviewRefusal_GATEWAY_REVIEW_REFUSAL_UNSUPPORTED, receipt.GetRefusal())
+				assert.Empty(t, receipt.GetReviewed().GetReviewId())
+				assert.Empty(t, receipt.GetReviewed().GetInstanceKey())
 				assert.Zero(t, fixture.signals)
 				switch scenario {
 				case "temporary", "no respawn":

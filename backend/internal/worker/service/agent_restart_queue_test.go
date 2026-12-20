@@ -115,7 +115,7 @@ func TestRestartAgentQueuePublicGuard(t *testing.T) {
 			unblock()
 			testutil.Receive(t, done, "restart completion")
 			require.Empty(t, restart.errors)
-			require.NotNil(t, decodeQueueResponse(t, restart, &leapmuxv1.RestartAgentResponse{}).GetRestarted())
+			require.NotNil(t, decodeQueueResponse(t, restart, &leapmuxv1.RestartAgentResponse{}).GetRestarted().GetActiveStatus())
 			if state == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED {
 				waitForMessageCount(t, svc, id, 1)
 				sent, _ := starts.fake(1).sent()
@@ -340,8 +340,8 @@ func TestRestartAgentChildReadinessEchoAdmission(t *testing.T) {
 			testutil.Receive(t, done, "restart RPC result")
 			require.Empty(t, restart.errors)
 			reply := decodeQueueResponse(t, restart, &leapmuxv1.RestartAgentResponse{})
-			require.NotNil(t, reply.GetRestarted())
-			assert.Equal(t, []string{child}, reply.GetPausedChildIds())
+			require.NotNil(t, reply.GetRestarted().GetActiveStatus())
+			assert.Equal(t, []string{child}, reply.GetRestarted().GetPausedChildIds())
 			after, err := svc.InputQueue.Snapshot(ctx, child)
 			require.NoError(t, err)
 			require.Len(t, after.Items, 1)
@@ -461,7 +461,7 @@ func TestRestartAgentChildReadinessDispatchThroughHandoff(t *testing.T) {
 				_, err = svc.DB.ExecContext(ctx, "DROP TRIGGER fail_late_child_requeue")
 				require.NoError(t, err)
 				reply := restartRPC(t, d, root.ID, nil)
-				assert.Empty(t, reply.GetPausedChildIds())
+				assert.Empty(t, reply.GetRestarted().GetPausedChildIds())
 				waitForMessageCount(t, svc, child, 2)
 				assert.Equal(t, []string{"late-route:continue", "late-route:continue"}, replacement.children.sentChildInputs())
 				return
@@ -507,18 +507,18 @@ func TestRestartAgentChildReadinessDispatchThroughHandoff(t *testing.T) {
 					assert.Empty(t, replacement.children.sentChildInputs())
 					return
 				}
-				require.NotNil(t, restartRPC(t, d, root.ID, nil).GetRestarted())
+				require.NotNil(t, restartRPC(t, d, root.ID, nil).GetRestarted().GetActiveStatus())
 				waitForMessageCount(t, svc, child, 2)
 				assert.Equal(t, []string{"late-route:continue", "late-route:continue"}, replacement.children.sentChildInputs())
 				return
 			}
 			require.Empty(t, restart.errors)
 			reply := decodeQueueResponse(t, restart, &leapmuxv1.RestartAgentResponse{})
-			require.NotNil(t, reply.GetRestarted())
+			require.NotNil(t, reply.GetRestarted().GetActiveStatus())
 			if mode == "ready" {
 				waitForMessageCount(t, svc, child, 2)
 				assert.Equal(t, []string{"late-route:continue", "late-route:continue"}, replacement.children.sentChildInputs())
-				assert.Empty(t, reply.GetPausedChildIds())
+				assert.Empty(t, reply.GetRestarted().GetPausedChildIds())
 				rows, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: child})
 				require.NoError(t, err)
 				require.Len(t, rows, 2)
@@ -535,10 +535,10 @@ func TestRestartAgentChildReadinessDispatchThroughHandoff(t *testing.T) {
 			assert.Empty(t, replacement.children.sentChildInputs())
 			if mode == "changed route" {
 				assert.Equal(t, pauseStopped, s.PauseReason)
-				assert.Equal(t, []string{child}, reply.GetPausedChildIds())
+				assert.Equal(t, []string{child}, reply.GetRestarted().GetPausedChildIds())
 			} else {
 				assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_MANUAL, s.PauseReason)
-				assert.Empty(t, reply.GetPausedChildIds())
+				assert.Empty(t, reply.GetRestarted().GetPausedChildIds())
 			}
 		})
 	}
@@ -602,7 +602,7 @@ func TestRestartAgentChildReadinessEnqueueAtFinalInventory(t *testing.T) {
 	testutil.Receive(t, enqueueDone, "enqueue result")
 	require.Empty(t, restart.errors)
 	require.Empty(t, enqueued.errors)
-	assert.Empty(t, decodeQueueResponse(t, restart, &leapmuxv1.RestartAgentResponse{}).GetPausedChildIds())
+	assert.Empty(t, decodeQueueResponse(t, restart, &leapmuxv1.RestartAgentResponse{}).GetRestarted().GetPausedChildIds())
 	waitForMessageCount(t, svc, child, 1)
 	assert.Equal(t, []string{"late-route:after readiness"}, replacement.children.sentChildInputs())
 	rows, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: child})
@@ -749,7 +749,7 @@ func TestRestartAgentChildReadinessAfterOwnerCrashAndFailedLaunch(t *testing.T) 
 	assert.Equal(t, pauseStopped, after.PauseReason)
 	assert.Empty(t, owner.children.sentChildInputs())
 	svc.startAgentFn = launch
-	require.NotNil(t, restartRPC(t, d, root.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, root.ID, nil).GetRestarted().GetActiveStatus())
 	rows := waitForMessageCount(t, svc, child, 2)
 	assert.Equal(t, "before-crash", rows[0].ID)
 	assert.Equal(t, "after-failure", rows[1].ID)

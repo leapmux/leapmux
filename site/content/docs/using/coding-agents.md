@@ -69,7 +69,7 @@ After changing a CLI, login or MCP configuration, choose **Restart Agent…** to
 
 1. Review **This Tab**, the default. The dialog keeps the tab you chose even if another workspace is active.
 2. To restart more agents of the same provider, choose **This Worker** or **All Workers**. Counts include eligible roots across writable workspaces. You can select healthy roots, including after a CLI or MCP change. If some checks fail, manual restart can proceed with the verified subset. Review the exclusions.
-3. Expand **View affected tabs** to exclude individual tabs. Check the selected count and active work. Restart can interrupt turns, prompts, background work and subagents, including work that starts before shutdown.
+3. Expand **View affected tabs** to exclude individual tabs. If another tab becomes unavailable, uncheck it to continue with the remaining tabs. Choose **Retry checks** to include it again. Check the selected count and active work. Restart can interrupt turns, prompts, background work and subagents, including work that starts before shutdown.
 4. Choose **Restart Tab**, the button showing the selected count, or **Stop Work and Restart**. If the provider requests instructions, use **Review instructions**. For a group, use **View Results**.
 
 The tab keeps its placement, directories, settings, draft, transcript and queue. LeapMux asks the provider to resume the saved conversation. Some providers verify it only on your next message. A tab whose state changed can be skipped. **Review Again** starts a fresh check. A confirmed failure on one tab leaves the others eligible to proceed. If a reply is lost, check that tab first. Later tabs are **Not attempted** and reconnecting does not restart them.

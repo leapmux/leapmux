@@ -38,8 +38,8 @@ type coordinator struct {
 	// request before it stops, and the request dies with the read that answers
 	// it.
 	drainAgain bool
-	// plannedRestarts is zero or one. A restart refuses another restart until
-	// its guard finishes, so one guard owns the temporary pause.
+	// restart identifies the guard that owns the temporary pause.
+	// The queue refuses another restart until the guard finishes.
 	//
 	// This replaces a mutex that BeginPlannedRestart held until Finish. That
 	// mutex deadlocked the Worker: Finish runs only after StopAndWaitAgent
@@ -47,9 +47,8 @@ type coordinator struct {
 	// process makes that goroutine call Pause, which took the same mutex. The
 	// durable pause_owner column now carries what the mutex protected, so no
 	// lock spans a process stop.
-	plannedRestarts int
-	manualRestart   bool
-	preempting      int
+	restart    *restartGuard
+	preempting int
 	// A native fork reads the current session until its startup handshake
 	// completes. Inputs can queue during that interval but cannot start a turn.
 	forkReaders      int
@@ -219,13 +218,28 @@ func (m *Manager) ReconcileProviderTurn(ctx context.Context, agentID string, adm
 // Automatic drains stay blocked by the durable pause that BeginPlannedRestart
 // creates.
 type PlannedRestart struct {
+	*restartGuard
+	resumeQueue bool
+}
+
+// InputRecoveryRestart restores the prior pause or settles the replacement
+// without clearing a turn the new provider has already started.
+type InputRecoveryRestart struct {
+	*restartGuard
+	previous inputRecoveryPause
+}
+
+type restartGuard struct {
 	manager     *Manager
 	coordinator *coordinator
 	agentID     string
-	resumeQueue bool
-	recovery    *inputRecoveryPause
+	kind        restartKind
 	once        sync.Once
 	err         error
+}
+
+func (g *restartGuard) manual() bool {
+	return g != nil && g.kind.manual()
 }
 
 type Manager struct {
@@ -582,7 +596,7 @@ func (m *Manager) HoldForkSource(ctx context.Context, agentID string) (func(), e
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.plannedRestarts != 0 || c.advancing {
+	if c.restart != nil || c.advancing {
 		return nil, ErrConflict
 	}
 	// A dispatch may have started while we acquired the coordinator.
@@ -704,11 +718,11 @@ func (m *Manager) SetPaused(ctx context.Context, agentID string, paused bool) (S
 	c.mu.Lock()
 	var snapshot Snapshot
 	var err error
-	if !paused && c.manualRestart {
+	if !paused && c.restart.manual() {
 		c.mu.Unlock()
 		return Snapshot{}, ErrPlannedRestart
 	}
-	if !paused && c.plannedRestarts == 0 {
+	if !paused && c.restart == nil {
 		snapshot, err = m.store.resumeWithNoRestart(ctx, agentID)
 	} else {
 		snapshot, err = m.store.SetPaused(ctx, agentID, paused, reason)
@@ -824,7 +838,7 @@ func (m *Manager) Retry(ctx context.Context, agentID, inputID string, confirmUnc
 	defer m.endActivity()
 	c := m.coordinator(agentID)
 	check := func() error {
-		if c.plannedRestarts != 0 {
+		if c.restart != nil {
 			return ErrPlannedRestart
 		}
 		if c.retired || c.forkReaders != 0 {
@@ -962,7 +976,7 @@ func (m *Manager) finishPreparedBypassLocked(
 func (c *coordinator) manualRestartActive() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.manualRestart
+	return c.restart.manual()
 }
 
 // Steer prepares output ordering, delivers one input, and applies the provider's echo policy.
@@ -977,7 +991,7 @@ func (m *Manager) Steer(ctx context.Context, agentID, inputID string) (Snapshot,
 	}
 	supported := m.dispatcher != nil && m.dispatcher.SupportsSteering(agentID)
 	c.mu.Lock()
-	if c.manualRestart {
+	if c.restart.manual() {
 		c.mu.Unlock()
 		return Snapshot{}, ErrPlannedRestart
 	}
@@ -1021,7 +1035,7 @@ func (m *Manager) steerLocked(c *coordinator, ctx context.Context, agentID, inpu
 		m.unlockAndPublish(c)
 		return Snapshot{}, ErrConflict
 	}
-	if c.manualRestart {
+	if c.restart.manual() {
 		m.unlockAndPublish(c)
 		return Snapshot{}, ErrPlannedRestart
 	}
@@ -1355,7 +1369,7 @@ func (m *Manager) Preempt(ctx context.Context, agentID, inputID string) (Preempt
 	}
 	supported := m.dispatcher != nil && m.dispatcher.SupportsPreemption(agentID)
 	c.mu.Lock()
-	if c.manualRestart {
+	if c.restart.manual() {
 		c.mu.Unlock()
 		return PreemptResult{}, ErrPlannedRestart
 	}
@@ -1504,7 +1518,7 @@ func (m *Manager) Advance(ctx context.Context, agentID string, hasRecovery func(
 
 	c := m.coordinator(agentID)
 	c.mu.Lock()
-	if c.retired || c.manualRestart || c.advancing || c.forkReaders != 0 {
+	if c.retired || c.restart.manual() || c.advancing || c.forkReaders != 0 {
 		snapshot, err := m.store.Snapshot(ctx, agentID)
 		c.applyForkHold(snapshot)
 		c.mu.Unlock()
@@ -1532,7 +1546,7 @@ func (m *Manager) resumeBeforeAdvance(ctx context.Context, agentID string, c *co
 		return false, nil
 	}
 	c.mu.Lock()
-	if c.retired || c.plannedRestarts > 0 {
+	if c.retired || c.restart != nil {
 		c.mu.Unlock()
 		return false, nil
 	}
@@ -1573,7 +1587,7 @@ func (m *Manager) advanceClaimed(ctx context.Context, agentID string, c *coordin
 	}
 	if supportsSteer {
 		c.mu.Lock()
-		skipPeek := c.retired || c.plannedRestarts > 0
+		skipPeek := c.retired || c.restart != nil
 		var peek Snapshot
 		if !skipPeek {
 			peek, err = m.store.Snapshot(ctx, agentID)
@@ -1597,7 +1611,7 @@ func (m *Manager) advanceClaimed(ctx context.Context, agentID string, c *coordin
 		return Snapshot{}, err
 	}
 	m.rearmMaturityLocked(c, snapshot)
-	if c.retired || c.plannedRestarts > 0 || hasDispatchingItem(snapshot) {
+	if c.retired || c.restart != nil || hasDispatchingItem(snapshot) {
 		c.mu.Unlock()
 		return snapshot, nil
 	}
@@ -1621,13 +1635,23 @@ func (m *Manager) advanceClaimed(ctx context.Context, agentID string, c *coordin
 // exit goroutine calls Pause, Pause took the guard's lock, and the stop waits
 // for that same exit goroutine.
 func (m *Manager) BeginPlannedRestart(ctx context.Context, agentID string) (*PlannedRestart, error) {
-	return m.beginPlannedRestart(ctx, agentID, restartPlanned)
+	r := &PlannedRestart{}
+	guard, err := m.beginRestart(ctx, agentID, restartPlanned, func() (Snapshot, bool, error) {
+		snapshot, resume, err := m.store.pauseForPlannedRestart(ctx, agentID)
+		r.resumeQueue = resume
+		return snapshot, resume, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	r.restartGuard = guard
+	return r, nil
 }
 
 // BeginInputRecovery keeps recovery's pause authority until the replacement
 // prepares. A crash or a user pause takes that authority before finalization.
-func (m *Manager) BeginInputRecovery(ctx context.Context, agentID string) (*PlannedRestart, error) {
-	return m.beginPlannedRestart(ctx, agentID, restartRecovery)
+func (m *Manager) BeginInputRecovery(ctx context.Context, agentID string) (*InputRecoveryRestart, error) {
+	return m.beginRecovery(ctx, agentID, restartRecovery)
 }
 
 type restartKind uint8
@@ -1639,12 +1663,12 @@ const (
 	restartLateChild
 )
 
-func (m *Manager) BeginLateChildRestart(ctx context.Context, agentID string) (*PlannedRestart, error) {
-	return m.beginPlannedRestart(ctx, agentID, restartLateChild)
+func (m *Manager) BeginLateChildRestart(ctx context.Context, agentID string) (*InputRecoveryRestart, error) {
+	return m.beginRecovery(ctx, agentID, restartLateChild)
 }
 
 // The guard prevents new dispatches before we sample the counter.
-func (r *PlannedRestart) WaitForRestartDispatch(ctx context.Context) error {
+func (r *InputRecoveryRestart) WaitForRestartDispatch(ctx context.Context) error {
 	select {
 	case <-r.coordinator.dispatches.DoneChan():
 		return nil
@@ -1655,11 +1679,29 @@ func (r *PlannedRestart) WaitForRestartDispatch(ctx context.Context) error {
 
 func (kind restartKind) manual() bool { return kind == restartManual || kind == restartLateChild }
 
-func (m *Manager) BeginManualRestart(ctx context.Context, agentID string) (*PlannedRestart, error) {
-	return m.beginPlannedRestart(ctx, agentID, restartManual)
+func (m *Manager) BeginManualRestart(ctx context.Context, agentID string) (*InputRecoveryRestart, error) {
+	return m.beginRecovery(ctx, agentID, restartManual)
 }
 
-func (m *Manager) beginPlannedRestart(ctx context.Context, agentID string, kind restartKind) (*PlannedRestart, error) {
+func (m *Manager) beginRecovery(ctx context.Context, agentID string, kind restartKind) (*InputRecoveryRestart, error) {
+	reason := leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY
+	if kind.manual() {
+		reason = leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_AGENT_STOPPED
+	}
+	r := &InputRecoveryRestart{}
+	guard, err := m.beginRestart(ctx, agentID, kind, func() (Snapshot, bool, error) {
+		snapshot, previous, err := m.store.pauseForInputRecovery(ctx, agentID, reason)
+		r.previous = previous
+		return snapshot, true, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	r.restartGuard = guard
+	return r, nil
+}
+
+func (m *Manager) beginRestart(ctx context.Context, agentID string, kind restartKind, pause func() (Snapshot, bool, error)) (*restartGuard, error) {
 	if !m.beginActivity() {
 		return nil, ErrManagerStopped
 	}
@@ -1669,7 +1711,7 @@ func (m *Manager) beginPlannedRestart(ctx context.Context, agentID string, kind 
 	switch {
 	case c.forkReaders != 0:
 		refusal = ErrConflict
-	case c.plannedRestarts != 0:
+	case c.restart != nil:
 		refusal = ErrPlannedRestart
 	case kind == restartLateChild && c.retired:
 		refusal = ErrConflict
@@ -1690,42 +1732,28 @@ func (m *Manager) beginPlannedRestart(ctx context.Context, agentID string, kind 
 		m.endActivity()
 		return nil, refusal
 	}
-	var snapshot Snapshot
-	var resumeQueue bool
-	var recovery *inputRecoveryPause
-	var err error
-	if kind != restartPlanned {
-		reason := leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY
-		if kind.manual() {
-			reason = leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_AGENT_STOPPED
-		}
-		var previous inputRecoveryPause
-		snapshot, previous, err = m.store.pauseForInputRecovery(ctx, agentID, reason)
-		recovery = &previous
-	} else {
-		snapshot, resumeQueue, err = m.store.pauseForPlannedRestart(ctx, agentID)
-	}
-	if err == nil {
-		c.plannedRestarts++
-		c.manualRestart = kind.manual()
-		if resumeQueue || recovery != nil {
-			m.enqueueSnapshotLocked(c, snapshot)
-		}
-	}
-	m.unlockAndPublish(c)
+	snapshot, changed, err := pause()
 	if err != nil {
+		m.unlockAndPublish(c)
 		m.endActivity()
 		return nil, err
 	}
-	return &PlannedRestart{
-		manager: m, coordinator: c, agentID: agentID, resumeQueue: resumeQueue, recovery: recovery,
-	}, nil
+	guard := &restartGuard{manager: m, coordinator: c, agentID: agentID, kind: kind}
+	c.restart = guard
+	if changed {
+		m.enqueueSnapshotLocked(c, snapshot)
+	}
+	m.unlockAndPublish(c)
+	return guard, nil
 }
 
 // Finish clears an old turn that cannot send another end signal. A process
 // replacement or an already observed native turn end makes oldTurnEnded true.
 // A successful replacement restores only this guard's temporary pause.
 func (r *PlannedRestart) Finish(ctx context.Context, oldTurnEnded, restartSucceeded bool) error {
+	if r == nil {
+		return nil
+	}
 	return r.finish(func() (Snapshot, bool, error) {
 		resumeQueue := r.resumeQueue && (!oldTurnEnded || restartSucceeded)
 		return r.manager.store.finishPlannedRestart(ctx, r.agentID, oldTurnEnded, resumeQueue)
@@ -1734,28 +1762,21 @@ func (r *PlannedRestart) Finish(ctx context.Context, oldTurnEnded, restartSuccee
 
 // FinishInputRecovery preserves current turn state and releases only the
 // recovery's own pause. An unspecified failure reason means success.
-func (r *PlannedRestart) FinishInputRecovery(ctx context.Context, oldProcessEnded bool, failureReason leapmuxv1.AgentInputQueuePauseReason) error {
+func (r *InputRecoveryRestart) FinishInputRecovery(ctx context.Context, oldProcessEnded bool, failureReason leapmuxv1.AgentInputQueuePauseReason) error {
 	if r == nil {
 		return nil
 	}
-	if r.recovery == nil {
-		return fmt.Errorf("%w: this restart does not own input recovery", ErrConflict)
-	}
 	return r.finish(func() (Snapshot, bool, error) {
-		return r.manager.store.finishInputRecovery(ctx, r.agentID, *r.recovery, oldProcessEnded, failureReason)
+		return r.manager.store.finishInputRecovery(ctx, r.agentID, r.previous, oldProcessEnded, failureReason)
 	})
 }
 
-func (r *PlannedRestart) finish(mutate func() (Snapshot, bool, error)) error {
-	if r == nil {
-		return nil
-	}
+func (r *restartGuard) finish(mutate func() (Snapshot, bool, error)) error {
 	var snapshot Snapshot
 	var shouldDrain, finished bool
 	r.once.Do(func() {
 		r.coordinator.mu.Lock()
-		r.coordinator.plannedRestarts--
-		r.coordinator.manualRestart = false
+		r.coordinator.restart = nil
 		// A failed transaction can leave the durable marker behind. The guard
 		// still ended; explicit resume or a new recovery can repair that marker.
 		var changed bool
@@ -1947,7 +1968,7 @@ func (m *Manager) scheduleDrainFrom(agentID string, admission agent.InputReadine
 	}
 	c := m.coordinator(agentID)
 	c.mu.Lock()
-	if c.retired || c.manualRestart {
+	if c.retired || c.restart.manual() {
 		c.mu.Unlock()
 		m.endActivity()
 		return

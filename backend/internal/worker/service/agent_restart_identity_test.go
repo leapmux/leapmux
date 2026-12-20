@@ -310,7 +310,7 @@ func TestRestartAgentContinuityRollsBackFailedIdentityWrite(t *testing.T) {
 	assert.Equal(t, native, row.PendingResumeSessionID)
 	_, err = svc.DB.ExecContext(t.Context(), "DROP TRIGGER refuse_saved_identity")
 	require.NoError(t, err)
-	require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted().GetActiveStatus())
 	assert.Equal(t, native, requireAgentRow(t, svc, id).AgentSessionID)
 	assert.Equal(t, []string{native}, starts.launches())
 }
@@ -464,7 +464,7 @@ func TestRestartAgentDeferredSettingsSurfaces(t *testing.T) {
 			assertCatalog(t, "saved")
 			releasePreparation()
 			require.NoError(t, testutil.Receive(t, errs, "restart response"))
-			assert.True(t, testutil.Receive(t, reply, "readiness without proof").GetIdentityPending())
+			assert.True(t, testutil.Receive(t, reply, "readiness without proof").GetRestarted().GetIdentityPending())
 			assertRefuses(t)
 			assertCatalog(t, "saved")
 			if fail {
@@ -571,7 +571,7 @@ func TestRestartAgentContinuityDoesNotReplayUncertainFirstInput(t *testing.T) {
 			return process, nil
 		})
 	}
-	require.True(t, restartRPC(t, d, row.ID, nil).GetIdentityPending())
+	require.True(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetIdentityPending())
 	root := requireRootOutputSink(t, svc.Output, row.ID)
 	enqueue := func(id, text string) {
 		t.Helper()
@@ -620,7 +620,7 @@ func TestRestartAgentContinuityDoesNotReplayUncertainFirstInput(t *testing.T) {
 	assert.Equal(t, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, queue.GetItems()[1].GetState())
 
 	svc.startAgentFn = nextStart
-	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus())
 	after, err := svc.InputQueue.Snapshot(t.Context(), row.ID)
 	require.NoError(t, err)
 	require.Len(t, after.Items, 2)
@@ -652,7 +652,7 @@ func TestRestartAgentContinuityRetiresObsoleteDecisions(t *testing.T) {
 					return agenttest.NewRunningAgent(row.ID), nil
 				})
 			}
-			require.True(t, restartRPC(t, d, row.ID, nil).GetIdentityPending())
+			require.True(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetIdentityPending())
 			oldRoot := requireRootOutputSink(t, svc.Output, row.ID)
 			if operation == "close before proof" {
 				closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(row.ID)})
@@ -665,7 +665,7 @@ func TestRestartAgentContinuityRetiresObsoleteDecisions(t *testing.T) {
 					require.ErrorIs(t, original.Confirm(agent.ResumeProof{ExpectedID: "thread", ObservedID: "foreign"}), agent.ErrResumeUnverified)
 				}
 				svc.startAgentFn = nextStart
-				require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+				require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus())
 				assert.NotSame(t, oldRoot, requireRootOutputSink(t, svc.Output, row.ID))
 				require.ErrorIs(t, original.Confirm(agent.ResumeProof{ExpectedID: "thread", ObservedID: "thread"}), agent.ErrResumeUnverified)
 			}
@@ -753,7 +753,7 @@ func TestRestartAgentContinuityInstallsVerifiedMovedHandle(t *testing.T) {
 			return starts.start(ctx, opts, destination)
 		})
 	}
-	require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted().GetActiveStatus())
 	after := requireAgentRow(t, svc, id)
 	assert.Equal(t, native, after.AgentSessionID)
 	assert.Equal(t, moved, after.ResumeHandle)
@@ -787,7 +787,7 @@ func TestRestartAgentContinuityLaunchesFreshOrResumesCompletedFork(t *testing.T)
 				assert.Equal(t, forked, opts.ResumeOutput != nil)
 				return start(ctx, opts, sink)
 			}
-			require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted())
+			require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted().GetActiveStatus())
 			assert.Equal(t, []string{native}, starts.launches())
 			assert.Equal(t, forkedFrom, requireAgentRow(t, svc, id).ForkedFromAgentID)
 		})
@@ -890,7 +890,7 @@ func TestRestartAgentOrdersRawInterruptBookkeeping(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	svc.Output.WaitActivityRefreshes()
-	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus())
 	assert.Equal(t, 2, starts.count())
 }
 
@@ -917,7 +917,7 @@ func TestRestartAgentRejectsRetiredPermissionPublisher(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); old.UpdatePermissionMode("untrusted") }()
 	testutil.Receive(t, started, "the old permission callback reads its row")
-	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus())
 	replacement := requireRootOutputSink(t, svc.Output, row.ID)
 	require.NotSame(t, old, replacement)
 	const mode = "never"

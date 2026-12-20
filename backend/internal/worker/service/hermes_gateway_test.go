@@ -38,6 +38,7 @@ func defaultGatewayViewer() gatewayTestViewer {
 }
 
 type testGatewayOperator struct {
+	reviewErr                      error
 	reviews, submitCalls, restarts int
 	shared                         bool
 	beforeReview, beforeAdmission  func()
@@ -47,6 +48,9 @@ type testGatewayOperator struct {
 
 func (o *testGatewayOperator) Review(context.Context, agent.Options) (agent.GatewayReview, error) {
 	o.reviews++
+	if o.reviewErr != nil {
+		return agent.GatewayReview{}, o.reviewErr
+	}
 	if o.beforeReview != nil {
 		o.beforeReview()
 	}
@@ -124,64 +128,70 @@ func TestHermesGatewayRestart(t *testing.T) {
 	submit := func(c channel.Caller, id string) leapmuxv1.GatewayRestartOutcome {
 		return decodeQueueResponse(t, send(c, mutate, &leapmuxv1.RestartHermesGatewayRequest{ReviewId: id}), &leapmuxv1.RestartHermesGatewayResponse{}).Outcome
 	}
+	op.reviewErr = agent.ErrGatewayUnconfirmed
+	refused := get()
+	assert.Equal(t, reviewUnverified, refused.GetRefusal())
+	assert.Empty(t, refused.GetReviewed().GetReviewId())
+	assert.Zero(t, op.submitCalls)
+	op.reviewErr = nil
 	first := get()
-	require.NotEmpty(t, first.ReviewId)
-	assert.True(t, first.HasSharedCleanup)
-	assert.Empty(t, first.Profiles[0].AgentIds)
+	require.NotEmpty(t, first.GetReviewed().GetReviewId())
+	assert.True(t, first.GetReviewed().GetHasSharedCleanup())
+	assert.Empty(t, first.GetReviewed().GetProfiles()[0].AgentIds)
 	assert.NotContains(t, first.String(), "private-path")
-	assert.Equal(t, gatewayStale, submit(other, first.ReviewId))
+	assert.Equal(t, gatewayStale, submit(other, first.GetReviewed().GetReviewId()))
 	assert.Zero(t, op.restarts)
-	assert.Equal(t, gatewayReady, submit(caller, first.ReviewId))
-	assert.Equal(t, gatewayStale, submit(caller, first.ReviewId))
+	assert.Equal(t, gatewayReady, submit(caller, first.GetReviewed().GetReviewId()))
+	assert.Equal(t, gatewayStale, submit(caller, first.GetReviewed().GetReviewId()))
 	expired := get()
 	clock.Advance(60 * time.Second).MustWait(t.Context())
-	assert.Equal(t, gatewayStale, submit(caller, expired.ReviewId))
+	assert.Equal(t, gatewayStale, submit(caller, expired.GetReviewed().GetReviewId()))
 	changed := get()
 	op.shared = false
-	assert.Equal(t, gatewayStale, submit(caller, changed.ReviewId))
+	assert.Equal(t, gatewayStale, submit(caller, changed.GetReviewed().GetReviewId()))
 	review = &leapmuxv1.ReviewHermesGatewayRestartRequest{CandidateAgentIds: []string{"v", "other"}, OriginAgentId: "v"}
-	require.Equal(t, gatewayUnmatched, get().Outcome)
+	require.Equal(t, reviewUnmatched, get().GetRefusal())
 	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{ID: "v", WorkingDir: t.TempDir(), AgentProvider: provider}))
 	svc.Agents.PutAgentForTest("v", defaultGatewayViewer())
 	bound := get()
-	require.Equal(t, gatewayReviewed, bound.Outcome)
-	assert.Equal(t, []string{"v"}, bound.Profiles[0].AgentIds)
+	require.NotNil(t, bound.GetReviewed())
+	assert.Equal(t, []string{"v"}, bound.GetReviewed().GetProfiles()[0].AgentIds)
 	svc.Agents.PutAgentForTest("v", defaultGatewayViewer())
-	assert.Equal(t, gatewayStale, submit(caller, bound.ReviewId))
+	assert.Equal(t, gatewayStale, submit(caller, bound.GetReviewed().GetReviewId()))
 	assert.Equal(t, 1, op.restarts)
-	assert.Equal(t, gatewayReady, submit(caller, get().ReviewId))
+	assert.Equal(t, gatewayReady, submit(caller, get().GetReviewed().GetReviewId()))
 	require.Equal(t, 2, op.restarts)
 
 	replace := func() { svc.Agents.PutAgentForTest("v", defaultGatewayViewer()) }
 	op.beforeReview = replace
 	stale := get()
-	assert.Equal(t, gatewayStale, stale.Outcome)
-	assert.Empty(t, stale.ReviewId)
+	assert.Equal(t, reviewStale, stale.GetRefusal())
+	assert.Empty(t, stale.GetReviewed().GetReviewId())
 	op.beforeReview = nil
 	op.beforeAdmission = replace
-	assert.Equal(t, gatewayStale, submit(caller, get().ReviewId))
+	assert.Equal(t, gatewayStale, submit(caller, get().GetReviewed().GetReviewId()))
 	owner := svc.RegisteredBy()
 	op.beforeAdmission = func() { svc.SetRegisteredBy(userid.MustNew("replacement")) }
-	assert.Equal(t, gatewayStale, submit(caller, get().ReviewId))
+	assert.Equal(t, gatewayStale, submit(caller, get().GetReviewed().GetReviewId()))
 	svc.SetRegisteredBy(owner)
 	op.beforeAdmission = func() { clock.Advance(time.Minute).MustWait(t.Context()) }
-	assert.Equal(t, gatewayStale, submit(caller, get().ReviewId))
+	assert.Equal(t, gatewayStale, submit(caller, get().GetReviewed().GetReviewId()))
 	op.beforeAdmission = nil
 	assert.Equal(t, 2, op.restarts)
 
 	recent := get()
 	clock.Advance(time.Minute - time.Nanosecond).MustWait(t.Context())
 	op.beforeAdmission = func() {
-		assert.Equal(t, gatewayBusy, get().Outcome)
-		assert.Equal(t, gatewayBusy, submit(caller, recent.ReviewId))
+		assert.Equal(t, reviewBusy, get().GetRefusal())
+		assert.Equal(t, gatewayBusy, submit(caller, recent.GetReviewed().GetReviewId()))
 	}
-	require.Equal(t, gatewayReady, submit(caller, recent.ReviewId))
+	require.Equal(t, gatewayReady, submit(caller, recent.GetReviewed().GetReviewId()))
 	op.beforeAdmission = nil
 
 	lifetime, cancel := context.WithCancel(t.Context())
 	caller.ChannelLifetime = channel.NewChannelLifetime(lifetime)
 	op.beforeAdmission = cancel
-	assert.Equal(t, gatewayStale, submit(caller, get().ReviewId))
+	assert.Equal(t, gatewayStale, submit(caller, get().GetReviewed().GetReviewId()))
 	assert.Equal(t, 3, op.restarts)
 	op.beforeAdmission = nil
 	lifetime, cancel = context.WithCancel(t.Context())
@@ -190,12 +200,12 @@ func TestHermesGatewayRestart(t *testing.T) {
 		cancel()
 		assert.NoError(t, ctx.Err(), "the Worker owns verification after delivery")
 	}
-	assert.Equal(t, gatewayReady, submit(caller, get().ReviewId))
+	assert.Equal(t, gatewayReady, submit(caller, get().GetReviewed().GetReviewId()))
 	assert.Equal(t, 4, op.restarts)
 
 	caller = other
 	ctx, _, finish, refusal := svc.gatewayOperation(caller, "")
-	require.Zero(t, refusal)
+	require.NoError(t, refusal)
 	defer finish()
 	svc.Shutdown()
 	assert.ErrorIs(t, ctx.Err(), context.Canceled)
@@ -221,7 +231,7 @@ func TestHermesGatewayCancelsReinspection(t *testing.T) {
 			w := newTestWriter()
 			svc.handleReviewHermesGatewayRestart(t.Context(), caller, &leapmuxv1.ReviewHermesGatewayRestartRequest{WorkerShortcut: true}, w)
 			review := decodeQueueResponse(t, w, &leapmuxv1.ReviewHermesGatewayRestartResponse{})
-			require.NotEmpty(t, review.ReviewId)
+			require.NotEmpty(t, review.GetReviewed().GetReviewId())
 			entered, finished, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			defer close(release)
 			op.inspectRestart = func(ctx context.Context) error {
@@ -237,7 +247,7 @@ func TestHermesGatewayCancelsReinspection(t *testing.T) {
 			defer loseRequest()
 			go func() {
 				defer close(finished)
-				svc.handleRestartHermesGateway(request, caller, &leapmuxv1.RestartHermesGatewayRequest{ReviewId: review.ReviewId}, newTestWriter())
+				svc.handleRestartHermesGateway(request, caller, &leapmuxv1.RestartHermesGatewayRequest{ReviewId: review.GetReviewed().GetReviewId()}, newTestWriter())
 			}()
 			testutil.Receive(t, entered, "startup inspection")
 			if source == "channel" {
@@ -251,7 +261,7 @@ func TestHermesGatewayCancelsReinspection(t *testing.T) {
 			next.ChannelLifetime = channel.NewChannelLifetime(t.Context())
 			w = newTestWriter()
 			svc.handleReviewHermesGatewayRestart(t.Context(), next, &leapmuxv1.ReviewHermesGatewayRestartRequest{WorkerShortcut: true}, w)
-			assert.Equal(t, gatewayReviewed, decodeQueueResponse(t, w, &leapmuxv1.ReviewHermesGatewayRestartResponse{}).Outcome)
+			assert.NotNil(t, decodeQueueResponse(t, w, &leapmuxv1.ReviewHermesGatewayRestartResponse{}).GetReviewed())
 		})
 	}
 }
@@ -335,32 +345,32 @@ func TestHermesGatewayViewerInventory(t *testing.T) {
 	}
 	for _, rejected := range []string{"missing", "archived", "closed", "unready", "elsewhere", "wrong-provider", "child", "alias", "other-instance", "unknown-profile"} {
 		miss := review(dispatcher, caller, rejected, rejected, defaultTab)
-		assert.Equal(t, gatewayUnmatched, miss.Outcome, rejected)
-		assert.Empty(t, miss.ReviewId, rejected)
-		assert.Empty(t, miss.Profiles, rejected)
+		assert.Equal(t, reviewUnmatched, miss.GetRefusal(), rejected)
+		assert.Empty(t, miss.GetReviewed().GetReviewId(), rejected)
+		assert.Empty(t, miss.GetReviewed().GetProfiles(), rejected)
 	}
 	assert.Equal(t, 2, op.reviews, "only live origins can trigger independent service discovery")
 	assert.Zero(t, op.submitCalls)
 	receipt := review(dispatcher, caller, defaultTab, "other-instance", defaultTab, "child", "unknown-profile", opsTab, secondTab, "elsewhere")
-	require.Equal(t, gatewayReviewed, receipt.Outcome)
-	require.Len(t, receipt.Profiles, 2)
-	assert.Equal(t, "default", receipt.Profiles[0].Label)
-	assert.Equal(t, []string{secondTab, defaultTab}, receipt.Profiles[0].AgentIds)
-	assert.Equal(t, "ops", receipt.Profiles[1].Label)
-	assert.Equal(t, []string{opsTab}, receipt.Profiles[1].AgentIds)
+	require.NotNil(t, receipt.GetReviewed())
+	require.Len(t, receipt.GetReviewed().GetProfiles(), 2)
+	assert.Equal(t, "default", receipt.GetReviewed().GetProfiles()[0].Label)
+	assert.Equal(t, []string{secondTab, defaultTab}, receipt.GetReviewed().GetProfiles()[0].AgentIds)
+	assert.Equal(t, "ops", receipt.GetReviewed().GetProfiles()[1].Label)
+	assert.Equal(t, []string{opsTab}, receipt.GetReviewed().GetProfiles()[1].AgentIds)
 	assert.NotContains(t, receipt.String(), "private-")
 	aliasReceipt := review(aliasDispatcher, aliasCaller, "alias", "alias")
-	require.Equal(t, gatewayReviewed, aliasReceipt.Outcome)
-	assert.Equal(t, receipt.InstanceKey, aliasReceipt.InstanceKey)
-	assert.Equal(t, gatewayStale, submit(aliasDispatcher, aliasCaller, receipt.ReviewId))
-	assert.Equal(t, gatewayStale, submit(dispatcher, caller, aliasReceipt.ReviewId))
+	require.NotNil(t, aliasReceipt.GetReviewed())
+	assert.Equal(t, receipt.GetReviewed().GetInstanceKey(), aliasReceipt.GetReviewed().GetInstanceKey())
+	assert.Equal(t, gatewayStale, submit(aliasDispatcher, aliasCaller, receipt.GetReviewed().GetReviewId()))
+	assert.Equal(t, gatewayStale, submit(dispatcher, caller, aliasReceipt.GetReviewed().GetReviewId()))
 	assert.Zero(t, op.submitCalls)
 	assert.Zero(t, aliasOp.submitCalls)
 	differentChannel := caller
 	differentChannel.ChannelLifetime = channel.NewChannelLifetime(ctx)
-	assert.Equal(t, gatewayStale, submit(dispatcher, differentChannel, receipt.ReviewId))
+	assert.Equal(t, gatewayStale, submit(dispatcher, differentChannel, receipt.GetReviewed().GetReviewId()))
 	assert.Zero(t, op.submitCalls)
-	require.Equal(t, gatewayReady, submit(dispatcher, caller, receipt.ReviewId))
+	require.Equal(t, gatewayReady, submit(dispatcher, caller, receipt.GetReviewed().GetReviewId()))
 	assert.Equal(t, 1, op.submitCalls)
 	assert.Equal(t, 1, op.restarts)
 	assert.Zero(t, aliasOp.restarts)
@@ -388,11 +398,11 @@ func TestHermesGatewaySerializesAdmissionWithOwnerChange(t *testing.T) {
 	review := request(leapmuxv1connect.WorkerSystemServiceReviewHermesGatewayRestartProcedure, &leapmuxv1.ReviewHermesGatewayRestartRequest{WorkerShortcut: true})
 	dispatchTestRequest(dispatcher, t.Context(), caller, review, w)
 	receipt := decodeQueueResponse(t, w, &leapmuxv1.ReviewHermesGatewayRestartResponse{})
-	require.Equal(t, gatewayReviewed, receipt.Outcome)
+	require.NotNil(t, receipt.GetReviewed())
 
 	traps := make(chan *quartz.Trap, 1)
 	op.beforeAdmission = func() { traps <- clock.Trap().Now() }
-	restart := request(leapmuxv1connect.WorkerSystemServiceRestartHermesGatewayProcedure, &leapmuxv1.RestartHermesGatewayRequest{ReviewId: receipt.ReviewId})
+	restart := request(leapmuxv1connect.WorkerSystemServiceRestartHermesGatewayProcedure, &leapmuxv1.RestartHermesGatewayRequest{ReviewId: receipt.GetReviewed().GetReviewId()})
 	done := make(chan *testResponseWriter, 1)
 	go func() {
 		w := newTestWriter()

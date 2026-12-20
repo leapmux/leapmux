@@ -51,7 +51,7 @@ func (m *Manager) RestartSnapshot(ctx context.Context, agentID string, rejectGua
 	if c := m.existingCoordinator(agentID); c != nil {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if rejectGuard && c.plannedRestarts != 0 {
+		if rejectGuard && c.restart != nil {
 			return RestartState{}, ErrPlannedRestart
 		}
 	}

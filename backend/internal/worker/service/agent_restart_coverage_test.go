@@ -75,7 +75,7 @@ func TestRestartAgentPendingFork(t *testing.T) {
 				assert.Contains(t, w.errors[0].message, "source conversation changed")
 				assert.Zero(t, starts.count())
 			} else {
-				require.NotNil(t, restartRPC(t, d, target, nil).GetRestarted())
+				require.NotNil(t, restartRPC(t, d, target, nil).GetRestarted().GetActiveStatus())
 				assert.Equal(t, 1, starts.count())
 			}
 			contents, err := os.ReadFile(exclude)
@@ -127,7 +127,7 @@ func TestRestartAgentDurableFailurePreservesTranscript(t *testing.T) {
 	assert.Equal(t, 1, attempts)
 	assert.Empty(t, starts.launches())
 	svc.startAgentFn = start
-	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus())
 	assert.Equal(t, before, list())
 	assert.EqualValues(t, 3, requireAgentRow(t, svc, row.ID).MessageSeqHwm)
 	assert.Equal(t, []string{"thread"}, starts.launches())
@@ -267,7 +267,7 @@ func TestRestartAgentOrdersExitAndControlIPC(t *testing.T) {
 		environments = append(environments, slices.Clone(opts.ExtraEnv))
 		return start(ctx, opts, sink)
 	}
-	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus())
 	done := make(chan error, 1)
 	go func() {
 		_, err := svc.restartAgent(ctx, &leapmuxv1.RestartAgentRequest{AgentId: row.ID})
@@ -338,7 +338,7 @@ func TestRestartAgentAppliesAndRehydratesCurrentOptions(t *testing.T) {
 	t.Parallel()
 	svc, d, starts := manualRestartFixture(t)
 	row := seedRecoveryAgent(t, svc, "restart-options", "thread")
-	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus())
 	requested := OptionMap{
 		agent.OptionIDModel: "gpt-5.6-sol", agent.OptionIDEffort: "medium",
 		agent.OptionIDPermissionMode: "on-request", "service_tier": "fast", "fixture-option": "unsurfaced",
@@ -359,7 +359,7 @@ func TestRestartAgentAppliesAndRehydratesCurrentOptions(t *testing.T) {
 		confirmed[agent.OptionIDModel] = "gpt-5.6-terra"
 		return confirmed, nil
 	}
-	reply := restartRPC(t, d, row.ID, nil).GetRestarted()
+	reply := restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus()
 	require.NotNil(t, reply)
 	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, reply.Status)
 	assert.Equal(t, "gpt-5.6-terra", optionids.CurrentValue(reply.OptionGroups, agent.OptionIDModel))
@@ -610,7 +610,7 @@ func TestRestartAgentScratchUsesAllocatedDirectory(t *testing.T) {
 		assert.Equal(t, agent.FreshSession(), opts.Session)
 		return start(ctx, opts, sink)
 	}
-	require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted().GetActiveStatus())
 	assert.Equal(t, row.ScratchID, requireAgentRow(t, svc, id).ScratchID)
 	assert.Equal(t, []string{"", ""}, starts.launches())
 }
@@ -638,7 +638,7 @@ func TestRestartAgentRejectsChangedWorktreeBeforeStop(t *testing.T) {
 		require.NoError(t, err)
 	}
 	writeIdentity(encoded)
-	require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted().GetActiveStatus())
 	refused := func() {
 		t.Helper()
 		w := newTestWriter()
@@ -847,7 +847,7 @@ func TestRestartAgentKeepsConcurrentCatalogAtConfirmation(t *testing.T) {
 		_, err := start(ctx, opts, sink)
 		return OptionMap{agent.OptionIDModel: "gpt-5.6-terra"}, err
 	}
-	reply := restartRPC(t, d, row.ID, nil).GetRestarted()
+	reply := restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus()
 	require.True(t, changed.Load())
 	assert.Equal(t, richer, requireAgentRow(t, svc, row.ID).OptionGroups)
 	assert.Equal(t, "gpt-5.6-terra", optionids.CurrentValue(reply.GetOptionGroups(), agent.OptionIDModel))
@@ -874,8 +874,8 @@ func TestRestartAgentAdmitsPendingSessionSelection(t *testing.T) {
 		})
 	}
 	reply := restartRPC(t, d, id, nil)
-	require.NotNil(t, reply.GetRestarted())
-	assert.False(t, reply.IdentityPending)
+	require.NotNil(t, reply.GetRestarted().GetActiveStatus())
+	assert.False(t, reply.GetRestarted().GetIdentityPending())
 	assert.Equal(t, []string{file}, starts.launches())
 	after := requireAgentRow(t, svc, id)
 	assert.Equal(t, session, after.AgentSessionID)
@@ -901,7 +901,7 @@ func TestRestartAgentFailsBeforeMintWhenWorkerHasNoOwner(t *testing.T) {
 	ipc := &restartOwnerCheckingIPC{}
 	svc.ControlIPC = ipc
 	owner := svc.RegisteredBy()
-	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus())
 	svc.Agents.SetOnExit(func(exit agent.ProcessExit) {
 		svc.HandleAgentProcessExit(exit)
 		svc.owner.Store(nil)
@@ -946,7 +946,7 @@ func TestRestartAgentRefusesLaunchWhenControlRetirementCannotEnumerate(t *testin
 	row := seedRecoveryAgent(t, svc, "retirement-fault", "thread")
 	ipc := &agentIPCRecorder{}
 	svc.ControlIPC = ipc
-	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus())
 	old := starts.sinkOf(1)
 	require.NoError(t, old.PublishControlRequest(agent.ControlRequest{RequestID: "blocking", Payload: []byte("{}")}))
 	require.NoError(t, old.PublishControlRequest(agent.ControlRequest{RequestID: "question", NonBlocking: true, Payload: []byte("{}")}))
@@ -975,7 +975,7 @@ func TestRestartAgentRetainsQuestionAndReplacesBlockingControl(t *testing.T) {
 	svc, d, starts := manualRestartFixture(t)
 	row := seedRecoveryAgent(t, svc, "restart-controls", "thread")
 	ctx := testutil.DeadlineContext(t)
-	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus())
 	old := starts.sinkOf(1)
 	require.NoError(t, old.PublishControlRequest(agent.ControlRequest{RequestID: "blocking", Payload: []byte(`{"old":true}`)}))
 	require.NoError(t, old.PublishControlRequest(agent.ControlRequest{
@@ -991,7 +991,7 @@ func TestRestartAgentRetainsQuestionAndReplacesBlockingControl(t *testing.T) {
 			return starts.sinkOf(2).PublishControlRequest(agent.ControlRequest{RequestID: "blocking", Payload: []byte(`{"replacement":true}`)})
 		}
 	}
-	require.NotNil(t, restartRPC(t, d, row.ID, review.Snapshot).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, review.Snapshot).GetRestarted().GetActiveStatus())
 	current := requireLookupControlRequest(t, ctx, svc.Output, row.ID, "blocking")
 	assert.NotEqual(t, original.ClaimToken, current.ClaimToken)
 	assert.JSONEq(t, `{"replacement":true}`, string(current.Payload))
@@ -1009,7 +1009,7 @@ func TestRestartAgentDoesNotModifyGitExclude(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(edited), 0600))
 			id := "restart-exclude-" + session
 			seedTranscriptSource(t, svc, id, repo, session, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, false)
-			require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted())
+			require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted().GetActiveStatus())
 			contents, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, edited, string(contents))

@@ -222,7 +222,7 @@ export const AgentRestartDialog: Component<{ review: RestartReview }> = (props) 
     if (done())
       finish.focus()
   })
-  const canRefresh = () => stale() || (!check().unsupported && check().errors.length > 0)
+  const canRefresh = () => check().targets.some(review.stale) || (!check().unsupported && check().errors.length > 0)
   return (
     <Dialog
       title={title()}
@@ -316,10 +316,17 @@ export const AgentRestartDialog: Component<{ review: RestartReview }> = (props) 
                         <input
                           type="checkbox"
                           checked={!review.excluded().has(target.key)}
-                          disabled={review.stale(target)}
+                          disabled={!review.canToggle(target)}
                           onChange={() => review.toggle(target.key)}
                         />
                         {targetLabel(target, false, duplicates().has(targetTitle(target)))}
+                        <Show when={review.stale(target)}>
+                          <span>
+                            Unavailable. Check again to include this
+                            {noun}
+                            .
+                          </span>
+                        </Show>
                       </label>
                     </Show>
                   </li>

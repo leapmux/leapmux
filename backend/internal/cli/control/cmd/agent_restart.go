@@ -194,19 +194,20 @@ func restartOneAgent(s *session, target tabTarget, provider leapmuxv1.AgentProvi
 			}
 			return agentRestartResult{}, err
 		}
-		if status := reply.GetRestarted(); status != nil {
-			if status.Status != leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE || status.AgentProvider != provider {
+		if success := reply.GetRestarted(); success != nil {
+			status := success.ActiveStatus
+			if status == nil || status.Status != leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE || status.AgentProvider != provider {
 				return agentRestartResult{}, unknown()
 			}
-			for i, id := range reply.PausedChildIds {
-				if id == "" || id == target.ID || i > 0 && id <= reply.PausedChildIds[i-1] {
+			for i, id := range success.PausedChildIds {
+				if id == "" || id == target.ID || i > 0 && id <= success.PausedChildIds[i-1] {
 					return agentRestartResult{}, unknown()
 				}
 			}
-			return agentRestartResult{ID: target.ID, IdentityPending: reply.IdentityPending, PausedChildIDs: reply.PausedChildIds}, nil
+			return agentRestartResult{ID: target.ID, IdentityPending: success.IdentityPending, PausedChildIDs: success.PausedChildIds}, nil
 		}
 		a := reply.GetConfirmationRequired()
-		if a == nil || reply.IdentityPending || len(reply.PausedChildIds) > 0 || a.Stopped || a.AgentId != target.ID || a.AgentProvider != provider || a.ProcessInstanceId == "" || a.OutputGeneration <= 0 || a.SessionLifetimeId == "" {
+		if a == nil || a.Stopped || a.AgentId != target.ID || a.AgentProvider != provider || a.ProcessInstanceId == "" || a.OutputGeneration <= 0 || a.SessionLifetimeId == "" {
 			return agentRestartResult{}, unknown()
 		}
 		var work []string

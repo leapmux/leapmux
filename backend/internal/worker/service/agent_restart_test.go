@@ -58,14 +58,25 @@ func restartRPC(t *testing.T, d testRPCDispatcher, id string, approval *leapmuxv
 	return decodeQueueResponse(t, w, &leapmuxv1.RestartAgentResponse{})
 }
 
+func TestRestartAgentWarningsBelongToSuccess(t *testing.T) {
+	t.Parallel()
+	desc := (&leapmuxv1.RestartAgentResponse{}).ProtoReflect().Descriptor()
+	require.Equal(t, 2, desc.Fields().Len())
+	require.Equal(t, 2, desc.Oneofs().ByName("result").Fields().Len())
+	success := desc.Fields().ByName("restarted").Message()
+	require.NotNil(t, success.Fields().ByName("active_status"))
+	require.NotNil(t, success.Fields().ByName("identity_pending"))
+	require.NotNil(t, success.Fields().ByName("paused_child_ids"))
+}
+
 func TestRestartAgentSession(t *testing.T) {
 	t.Parallel()
 	svc, d, starts := manualRestartFixture(t)
 	row := seedRecoveryAgent(t, svc, "empty", "thread-a")
 	for i := range 2 {
 		reply := restartRPC(t, d, row.ID, nil)
-		require.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, reply.GetRestarted().GetStatus())
-		assert.False(t, reply.IdentityPending)
+		require.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, reply.GetRestarted().GetActiveStatus().GetStatus())
+		assert.False(t, reply.GetRestarted().GetIdentityPending())
 		assert.Equal(t, "thread-a", starts.launches()[i])
 	}
 	assert.True(t, starts.fake(0).wasStopped())
@@ -97,7 +108,7 @@ func TestRestartAgentRetry(t *testing.T) {
 	assert.Equal(t, row.MessageSeqHwm, after.MessageSeqHwm)
 	svc.startAgentFn = start
 	reply := restartRPC(t, d, row.ID, nil)
-	require.NotNil(t, reply.GetRestarted())
+	require.NotNil(t, reply.GetRestarted().GetActiveStatus())
 	assert.Equal(t, []string{"thread-a"}, starts.launches())
 	after, err = svc.Queries.GetAgentByID(t.Context(), row.ID)
 	require.NoError(t, err)
@@ -170,7 +181,7 @@ func TestRestartAgentConfirmation(t *testing.T) {
 	assert.Zero(t, starts.fake(0).stopCalls.Load())
 	next := restartRPC(t, d, row.ID, nil).GetConfirmationRequired()
 	require.NotNil(t, next)
-	require.NotNil(t, restartRPC(t, d, row.ID, next).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, next).GetRestarted().GetActiveStatus())
 	assert.True(t, starts.fake(0).wasStopped())
 	old.AdoptNativeSession("late")
 	old.UpdateSessionHandle("late-file")
@@ -390,7 +401,7 @@ func TestRestartAgentOptions(t *testing.T) {
 		assert.Equal(t, []string{additional}, opts.AdditionalDirs)
 		return start(ctx, opts, sink)
 	}
-	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus())
 	_, err = svc.Queries.SetAgentDirectories(t.Context(), db.SetAgentDirectoriesParams{ID: row.ID, AdditionalDirs: "[1]"})
 	require.NoError(t, err)
 	_, err = svc.restartAgent(t.Context(), &leapmuxv1.RestartAgentRequest{AgentId: row.ID})
@@ -457,7 +468,7 @@ func TestRestartAgentLateProof(t *testing.T) {
 	exited := make(chan struct{})
 	svc.Agents.SetOnExit(func(exit agent.ProcessExit) { svc.HandleAgentProcessExit(exit); close(exited) })
 	reply := restartRPC(t, d, id, nil)
-	require.True(t, reply.IdentityPending)
+	require.True(t, reply.GetRestarted().GetIdentityPending())
 	require.False(t, proof.SettingsReady())
 	require.Error(t, proof.Confirm(agent.ResumeProof{ExpectedID: "thread", ObservedID: "wrong"}))
 	starts.fake(0).Stop()
@@ -561,7 +572,7 @@ func TestRestartAgentSemanticStatus(t *testing.T) {
 	}
 	reply, err := svc.restartAgent(t.Context(), &leapmuxv1.RestartAgentRequest{AgentId: id})
 	require.NoError(t, err)
-	require.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, reply.GetRestarted().GetStatus())
+	require.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, reply.GetRestarted().GetActiveStatus().GetStatus())
 }
 
 func TestRestartAgentChildReadiness(t *testing.T) {
@@ -578,7 +589,7 @@ func TestRestartAgentChildReadiness(t *testing.T) {
 	_, err = store.Enqueue(t.Context(), inputqueue.NewItem{AgentID: child, ID: "queued", Text: "child", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
 	require.NoError(t, err)
 	reply := restartRPC(t, d, id, nil)
-	assert.Equal(t, []string{child}, reply.PausedChildIds)
+	assert.Equal(t, []string{child}, reply.GetRestarted().GetPausedChildIds())
 	snapshot, err := svc.InputQueue.Snapshot(t.Context(), child)
 	require.NoError(t, err)
 	assert.Equal(t, pauseStopped, snapshot.PauseReason)
@@ -768,7 +779,7 @@ func TestRestartAgentChildReadinessLateRoutes(t *testing.T) {
 	reply := restartRPC(t, d, row.ID, nil)
 	want := []string{children["late"], children["missing"]}
 	slices.Sort(want)
-	assert.Equal(t, want, reply.PausedChildIds)
+	assert.Equal(t, want, reply.GetRestarted().GetPausedChildIds())
 	testutil.AssertEventually(t, func() bool { return len(provider.sentChildInputs()) != 0 }, "the restored route receives its input")
 	assert.Equal(t, []string{"available:continue"}, provider.sentChildInputs())
 	for _, key := range []string{"late", "missing", "manual", "empty"} {
@@ -860,7 +871,7 @@ func TestRestartAgentLateActivity(t *testing.T) {
 					} else {
 						require.NoError(t, err)
 						require.NotNil(t, result.GetConfirmationRequired())
-						assert.Empty(t, result.PausedChildIds)
+						assert.Empty(t, result.GetRestarted().GetPausedChildIds())
 					}
 				}
 				assert.Equal(t, 1, starts.count())

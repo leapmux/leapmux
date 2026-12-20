@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -360,12 +361,6 @@ func bufferedSessionUpdates(b *Base) int {
 	return len(b.sessionUpdates.pending)
 }
 
-// A chunk that the agent writes right after its session/load reply is live
-// output. The reader can buffer it before the handshake goroutine wakes from the
-// reply. So the mark that separates the replay from live output cannot wait for
-// that goroutine. The trap on the timer of the load request parks the goroutine
-// as it leaves the request, with the chunk already buffered. The case with no
-// replay puts the live chunk first in the buffer.
 func TestRestartDiscardsLoadReplayBeforeBuffering(t *testing.T) {
 	t.Parallel()
 	chunk := func(text string) string {
@@ -378,7 +373,7 @@ func TestRestartDiscardsLoadReplayBeforeBuffering(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			peer := &handshakePeer{
-				linesBefore: map[string][]string{MethodSessionLoad: history, MethodSessionPrompt: {chunk("NEW")}},
+				linesBefore: map[string][]string{MethodInitialize: {chunk("EARLY")}, MethodSessionLoad: history, MethodSessionPrompt: {chunk("NEW")}},
 				linesAfter:  map[string][]string{MethodSessionLoad: {chunk("LIVE")}},
 			}
 			var proof *agent.ResumeOutput
@@ -398,6 +393,10 @@ func TestRestartDiscardsLoadReplayBeforeBuffering(t *testing.T) {
 					}
 				})
 			require.True(t, proof.OutputAdmitted())
+			// The peer writes LIVE after the load reply. A later reply proves
+			// that the reader staged it before the next prompt starts.
+			_, err := b.SendRequest("test/barrier", nil, 30*time.Second)
+			require.NoError(t, err)
 			b.finishSessionUpdates()
 			require.NoError(t, agenttest.SendInput(b, "NEXT", nil))
 			testutil.RequireEventually(t, func() bool { return !b.PromptActive() })
@@ -406,6 +405,12 @@ func TestRestartDiscardsLoadReplayBeforeBuffering(t *testing.T) {
 	}
 }
 
+// A chunk that the agent writes right after its session/load reply is live
+// output. The reader can buffer it before the handshake goroutine wakes from the
+// reply. So the mark that separates the replay from live output cannot wait for
+// that goroutine. The trap on the timer of the load request parks the goroutine
+// as it leaves the request, with the chunk already buffered. The case with no
+// replay puts the live chunk first in the buffer.
 func TestLiveTextRightAfterTheLoadReplyIsKept(t *testing.T) {
 	t.Parallel()
 	for name, replay := range map[string][]string{

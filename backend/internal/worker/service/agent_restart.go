@@ -480,7 +480,7 @@ func (o *restartObservation) checkApproval(approval *leapmuxv1.AgentRestartConfi
 
 type restartQueue struct {
 	id, key string
-	guard   *inputqueue.PlannedRestart
+	guard   *inputqueue.InputRecoveryRestart
 	ready   bool
 }
 
@@ -1092,7 +1092,8 @@ func (op *manualRestart) finishManualRestart(id string) (*leapmuxv1.RestartAgent
 			if preparation != nil {
 				return nil, nil, preparation
 			}
-			return nil, &leapmuxv1.RestartAgentResponse{Result: &leapmuxv1.RestartAgentResponse_Restarted{Restarted: active}, IdentityPending: !prepared.SettingsReady(), PausedChildIds: paused}, nil
+			success := &leapmuxv1.AgentRestartSuccess{ActiveStatus: active, IdentityPending: !prepared.SettingsReady(), PausedChildIds: paused}
+			return nil, &leapmuxv1.RestartAgentResponse{Result: &leapmuxv1.RestartAgentResponse_Restarted{Restarted: success}}, nil
 		}()
 		if len(missing) == 0 || err != nil {
 			finalUnlock := unlock

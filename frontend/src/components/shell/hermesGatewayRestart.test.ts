@@ -1,6 +1,6 @@
 import type { GatewayCheck, GatewayRoute } from './hermesGatewayRestart'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { GatewayRestartService, GatewayRestartOutcome as Outcome } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { GatewayRestartService, GatewayReviewRefusal, GatewayRestartOutcome as Outcome } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { deferred } from '~/test-support/async'
 import { receipt } from './agentRestart.test-support'
 import { groupGatewayReviews, restartGateway, reviewGateways } from './hermesGatewayRestart'
@@ -54,14 +54,15 @@ describe('gateway review for Hermes', () => {
   }
   it('freezes cleanup, membership and the receipt before the caller can modify a reply', async () => {
     const response = receipt('a', ['a'])
+    const original = response.result.value
     rpc.reviewHermesGatewayRestart.mockImplementationOnce(async (_worker, _req, options) => {
       options.assertBeforeSend(channel.signal)
       return response
     })
     const [group] = groupGatewayReviews(await review(), 'a', true).groups
-    response.reviewId = 'substitute'
-    response.hasSharedCleanup = false
-    response.profiles[0]!.agentIds = []
+    original.reviewId = 'substitute'
+    original.hasSharedCleanup = false
+    original.profiles[0]!.agentIds = []
     expect(group!.primary.receipt.hasSharedCleanup).toBe(true)
     expect(group!.primary.receipt.profiles[0]!.agentIds).toEqual(['a'])
     await restartGateway(group!, account.signal)
@@ -108,7 +109,8 @@ describe('gateway review for Hermes', () => {
     'instance',
     'token',
   ])('rejects %s evidence', async (kind) => {
-    const reply = receipt('a', ['a'])
+    const response = receipt('a', ['a'])
+    const reply = response.result.value
     switch (kind) {
       case 'foreign': reply.profiles[0]!.agentIds.push('unrelated')
         break
@@ -131,12 +133,43 @@ describe('gateway review for Hermes', () => {
     }
     rpc.reviewHermesGatewayRestart.mockImplementationOnce(async (_id, _req, opts) => {
       opts.assertBeforeSend(channel.signal)
-      return reply
+      return response
     })
     const checks = await review()
     expect(checks[0]?.error).toBe('Could not verify activity.')
     expect(groupGatewayReviews(checks, 'a', false).groups).toEqual([])
     expect(rpc.restartHermesGateway).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [GatewayReviewRefusal.BUSY, 'Gateway is busy.'],
+    [GatewayReviewRefusal.UNVERIFIED, 'Could not verify activity.'],
+    [GatewayReviewRefusal.STALE, 'Review expired or changed.'],
+  ])('keeps refusal %s out of the selection', async (reason, message) => {
+    rpc.reviewHermesGatewayRestart.mockImplementationOnce(async (_id, _req, opts) => {
+      opts.assertBeforeSend(channel.signal)
+      return {
+        result: { case: 'refusal', value: reason },
+      }
+    })
+    const [check] = await review()
+    expect(check?.error).toBe(message)
+    expect(check?.verified).toBeUndefined()
+    expect(rpc.restartHermesGateway).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [Outcome.STALE, 'skipped', 'Review expired or changed.'],
+    [Outcome.UNSUPPORTED, 'refused', 'A verified Hermes user service is required.'],
+    [Outcome.UNVERIFIED, 'refused', 'Could not verify activity.'],
+  ])('reports a refused execution separately from review (%s)', async (outcome, status, message) => {
+    rpc.restartHermesGateway.mockImplementationOnce(async (_id, _req, opts) => {
+      opts.assertBeforeSend(channel.signal)
+      return { outcome }
+    })
+    const [group] = groupGatewayReviews(await review(), 'a', false).groups
+    expect(await restartGateway(group!, account.signal)).toEqual({ status, message })
+    expect(rpc.restartHermesGateway).toHaveBeenCalledOnce()
   })
 
   it('discards a reply from a retired channel', async () => {

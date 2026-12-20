@@ -65,7 +65,7 @@ func TestRestartAgentOwnerChangesDuringStop(t *testing.T) {
 	row := seedRecoveryAgent(t, svc, "owner-stop", "thread")
 	ipc := &agentIPCRecorder{}
 	svc.ControlIPC = ipc
-	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus())
 	published := watchOtherRestartOwner(t, svc, row.ID)
 	svc.Agents.SetOnExit(func(exit agent.ProcessExit) {
 		svc.HandleAgentProcessExit(exit)
@@ -131,7 +131,7 @@ func TestRestartAgentUnpublishedAcceptedTurn(t *testing.T) {
 	require.True(t, challenge.GetOtherWork())
 	assert.Equal(t, 1, starts.count())
 	assert.Zero(t, starts.fake(0).stopCalls.Load())
-	require.NotNil(t, restartRPC(t, d, row.ID, challenge).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, challenge).GetRestarted().GetActiveStatus())
 }
 
 func TestRestartAgentRefusesGuardBeforeChallenge(t *testing.T) {
@@ -215,7 +215,7 @@ func TestRestartAgentReturnsLatestHandle(t *testing.T) {
 			return nil
 		}
 	}
-	reply := restartRPC(t, d, row.ID, nil).GetRestarted()
+	reply := restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus()
 	require.NotNil(t, reply)
 	assert.Equal(t, "thread", reply.AgentSessionId)
 	assert.Equal(t, "current-handle", requireAgentRow(t, svc, row.ID).ResumeHandle)

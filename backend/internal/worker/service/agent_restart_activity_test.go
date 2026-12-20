@@ -220,7 +220,7 @@ func TestRestartAgentCallerDisconnectDoesNotEndClaim(t *testing.T) {
 	states := agentStatesAll(replay, row.ID)
 	require.NotEmpty(t, states)
 	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, states[len(states)-1].Status)
-	require.NotNil(t, restartRPC(t, d, other.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, other.ID, nil).GetRestarted().GetActiveStatus())
 	release()
 	select {
 	case err := <-done:

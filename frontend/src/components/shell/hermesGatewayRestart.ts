@@ -1,8 +1,8 @@
-import type { ReviewHermesGatewayRestartResponse } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import type { GatewayRestartReceipt } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { clone } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { workerSystem } from '~/api/workerRpc'
-import { GatewayRestartOutcome as Outcome, ReviewHermesGatewayRestartResponseSchema, GatewayRestartService as Service } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { GatewayRestartReceiptSchema, GatewayRestartOutcome as Outcome, GatewayReviewRefusal as Refusal, GatewayRestartService as Service } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { ChannelError } from '~/lib/channelError'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
 import { REQUEST_CONCURRENCY } from './agentInputRecoveryOperations'
@@ -17,7 +17,7 @@ export interface GatewayRoute {
 }
 
 interface ReviewedRoute extends GatewayRoute {
-  receipt: ReviewHermesGatewayRestartResponse
+  receipt: GatewayRestartReceipt
   channel: AbortSignal
   expires: number
 }
@@ -36,17 +36,17 @@ export interface GatewayCheck {
   unsupported?: boolean
 }
 
-function reviewError(outcome: Outcome) {
+function reviewError(outcome: Refusal) {
   switch (outcome) {
-    case Outcome.BUSY: return 'Gateway is busy.'
-    case Outcome.UNSUPPORTED: return 'A verified Hermes user service is required.'
-    case Outcome.UNMATCHED: return 'Could not match this tab to the verified service.'
-    case Outcome.STALE: return 'Review expired or changed.'
+    case Refusal.BUSY: return 'Gateway is busy.'
+    case Refusal.UNSUPPORTED: return 'A verified Hermes user service is required.'
+    case Refusal.UNMATCHED: return 'Could not match this tab to the verified service.'
+    case Refusal.STALE: return 'Review expired or changed.'
     default: return 'Could not verify activity.'
   }
 }
 
-function validReceipt(route: GatewayRoute, receipt: ReviewHermesGatewayRestartResponse) {
+function validReceipt(route: GatewayRoute, receipt: GatewayRestartReceipt) {
   if (!receipt.reviewId.trim() || !/^[0-9a-f]{32}$/.test(receipt.instanceKey) || !receipt.profiles.length
     || (receipt.service !== Service.SYSTEMD_USER && receipt.service !== Service.LAUNCH_AGENT)
     || (receipt.service === Service.LAUNCH_AGENT && receipt.hasSharedCleanup)) {
@@ -83,10 +83,10 @@ export async function reviewGateways(routes: readonly GatewayRoute[], signal: Ab
       if (!current()) {
         return {
           route,
-          error: reviewError(Outcome.STALE),
+          error: reviewError(Refusal.STALE),
         }
       }
-      const receipt = await workerSystem.reviewHermesGatewayRestart(route.workerId, {
+      const { result } = await workerSystem.reviewHermesGatewayRestart(route.workerId, {
         candidateAgentIds: Array.from(route.candidates.keys()),
         originAgentId: route.originAgentId,
         workerShortcut: route.workerShortcut,
@@ -102,20 +102,22 @@ export async function reviewGateways(routes: readonly GatewayRoute[], signal: Ab
       if (!current() || !channel || channel.aborted) {
         return {
           route,
-          error: reviewError(Outcome.STALE),
+          error: reviewError(Refusal.STALE),
         }
       }
-      if (receipt.outcome !== Outcome.REVIEWED) {
+      if (result.case !== 'reviewed') {
+        const reason = result.value ?? Refusal.UNVERIFIED
         return {
           route,
-          error: reviewError(receipt.outcome),
-          unsupported: receipt.outcome === Outcome.UNSUPPORTED,
+          error: reviewError(reason),
+          unsupported: reason === Refusal.UNSUPPORTED,
         }
       }
+      const receipt = result.value
       if (ids.has(receipt.reviewId) || !validReceipt(route, receipt)) {
         return {
           route,
-          error: reviewError(Outcome.UNVERIFIED),
+          error: reviewError(Refusal.UNVERIFIED),
         }
       }
       ids.add(receipt.reviewId)
@@ -125,7 +127,7 @@ export async function reviewGateways(routes: readonly GatewayRoute[], signal: Ab
         verified: {
           ...route,
           current: () => route.current(members),
-          receipt: clone(ReviewHermesGatewayRestartResponseSchema, receipt),
+          receipt: clone(GatewayRestartReceiptSchema, receipt),
           channel,
           expires,
         },
@@ -133,7 +135,7 @@ export async function reviewGateways(routes: readonly GatewayRoute[], signal: Ab
     }
     const result = await check().catch(() => ({
       route,
-      error: reviewError(Outcome.UNVERIFIED),
+      error: reviewError(Refusal.UNVERIFIED),
     }))
     if (!signal.aborted)
       publish(result)
@@ -198,7 +200,7 @@ export async function restartGateway(group: GatewayGroup, signal: AbortSignal): 
   if (!current()) {
     return {
       status: 'not attempted',
-      message: reviewError(Outcome.STALE),
+      message: reviewError(Refusal.STALE),
     }
   }
   let sent = false
@@ -217,7 +219,7 @@ export async function restartGateway(group: GatewayGroup, signal: AbortSignal): 
     if (!sent) {
       return {
         status: 'refused',
-        message: reviewError(Outcome.STALE),
+        message: reviewError(Refusal.STALE),
       }
     }
     switch (outcome) {
@@ -225,13 +227,14 @@ export async function restartGateway(group: GatewayGroup, signal: AbortSignal): 
       case Outcome.BUSY: return { status: 'busy', message: 'Active work started. No signal sent.' }
       case Outcome.STALE: return {
         status: 'skipped',
-        message: reviewError(outcome),
+        message: reviewError(Refusal.STALE),
       }
       case Outcome.UNSUPPORTED:
-      case Outcome.UNMATCHED:
       case Outcome.UNVERIFIED: return {
         status: 'refused',
-        message: reviewError(outcome),
+        message: reviewError(outcome === Outcome.UNSUPPORTED
+          ? Refusal.UNSUPPORTED
+          : Refusal.UNVERIFIED),
       }
     }
   }

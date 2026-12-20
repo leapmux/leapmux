@@ -159,7 +159,7 @@ As the owner of an online Worker, choose **Restart Hermes Gateway…** in its **
 
 1. Review **This Worker**. The Worker menu can verify a gateway even when no LeapMux tab is attached. An empty list of verified tabs says nothing about external clients.
 2. Choose **All Workers** to include your other online Workers with verified connected Hermes tabs. This requirement also applies to the originating Worker. Two Workers that reach the same gateway share one entry.
-3. Expand **View affected gateways** to see the Worker routes, services, profiles and verified tabs. The list starts collapsed. You can exclude entire gateways in **All Workers**. Each selected gateway includes every profile, even profiles without a visible tab.
+3. Expand **View affected gateways** to see the Worker routes, services, profiles and verified tabs. The list starts collapsed. You can exclude entire gateways in **All Workers**. If another gateway becomes unavailable, uncheck it to continue with the remaining gateways. Choose **Check Again** to include it or use another Worker for that gateway. Each selected gateway includes every profile, even profiles without a visible tab.
 4. Check the impact and cleanup warnings above the list. **Restart Gateway** or **Restart N Gateways** confirms the displayed selection and cleanup in one step. A review expires after 60 seconds. Use **Check Again** if the review expires or a connection changes.
 
 LeapMux requires a verified `hermes-gateway.service` user unit on Linux or an installed `ai.hermes.gateway` LaunchAgent on macOS. It refuses unmanaged services. On macOS 26 the loaded restart policy may be unavailable, in which case verification fails. LeapMux leaves the service configuration intact.

@@ -315,7 +315,9 @@ export function createAgentRestart(deps: Dependencies) {
     const [scope, setScope] = createSignal<RestartScope>(kind === 'gateway'
       ? 'worker'
       : 'tab')
-    const [excluded, setExcluded] = createSignal(new Set<string>())
+    const [omitted, setOmitted] = createSignal(new Set<string>())
+    // Restoring a placement or changing scope cannot renew a withdrawn approval.
+    const [withdrawn, setWithdrawn] = createSignal(new Set<string>())
     const [phase, setPhase] = createSignal<'review' | 'pending' | 'results'>('review')
     const [completed, setCompleted] = createSignal(0)
     const [results, setResults] = createSignal<readonly RestartResult[]>([])
@@ -371,6 +373,14 @@ export function createAgentRestart(deps: Dependencies) {
       },
     }
     const check = (choice = scope()) => checks()[choice]
+    const excluded = createMemo(() => {
+      const keys = new Set(omitted())
+      for (const target of check().targets) {
+        if (withdrawn().has(target.key))
+          keys.add(target.key)
+      }
+      return keys
+    })
     const selected = () => phase() === 'review'
       ? check().targets.filter(target => !excluded().has(target.key))
       : frozen()
@@ -384,9 +394,19 @@ export function createAgentRestart(deps: Dependencies) {
         ? !sameRecovery(snapshot.processRecovery, target.recovery)
         : !!previous?.processRecovery || previous?.revision !== snapshot?.revision
     }
-    const stale = (target: RestartTarget) => target.kind === 'gateway'
+    const stale = (target: RestartTarget) => withdrawn().has(target.key) || (target.kind === 'gateway'
       ? target.routes.some(route => expired().has(route.workerId)) || !gatewayCurrent(target)
-      : !valid(target.placement) || (target.kind === 'login' && loginChanged(target.proposal))
+      : !valid(target.placement) || (target.kind === 'login' && loginChanged(target.proposal)))
+    const canToggle = (target: RestartTarget) => {
+      if (phase() !== 'review' || scope() === 'tab' || (kind === 'gateway' && scope() === 'worker'))
+        return false
+      if (!stale(target))
+        return true
+      const isOrigin = target.kind === 'gateway'
+        ? target.routes.some(route => route.workerId === workerId)
+        : target.placement.agentId === origin?.agentId
+      return !isOrigin && !excluded().has(target.key)
+    }
     const canSubmit = () => phase() === 'review' && originCurrent() && !check().checking && !check().incomplete
       && selected().length > 0 && selected().every(target => !stale(target))
 
@@ -398,6 +418,7 @@ export function createAgentRestart(deps: Dependencies) {
       scope,
       chooseScope,
       toggle,
+      canToggle,
       excluded,
       check,
       selected,
@@ -420,17 +441,22 @@ export function createAgentRestart(deps: Dependencies) {
         return
       batch(() => {
         setScope(choice)
-        setExcluded(new Set<string>())
+        setOmitted(new Set<string>())
       })
     }
 
     function toggle(key: string) {
-      if (phase() !== 'review' || scope() === 'tab' || (kind === 'gateway' && scope() === 'worker'))
+      const target = check().targets.find(t => t.key === key)
+      if (!target || !canToggle(target))
         return
-      const next = new Set(excluded())
+      if (stale(target)) {
+        setWithdrawn(previous => new Set(previous).add(key))
+        return
+      }
+      const next = new Set(omitted())
       if (!next.delete(key))
         next.add(key)
-      setExcluded(next)
+      setOmitted(next)
     }
 
     function discoverServices() {
@@ -726,18 +752,19 @@ export function createAgentRestart(deps: Dependencies) {
         if (reply.result.case === 'confirmationRequired') {
           const challenge = reply.result.value
           if (!validObservation(challenge, agentId) || challenge.agentProvider !== provider || challenge.stopped
-            || !(challenge.turnActive || challenge.promptPending || challenge.backgroundWork || challenge.otherWork)
-            || reply.identityPending || reply.pausedChildIds.length) {
+            || !(challenge.turnActive || challenge.promptPending || challenge.backgroundWork || challenge.otherWork)) {
             return uncertain(target)
           }
           return changed(target)
         }
-        if (reply.result.case !== 'restarted' || reply.result.value.status !== AgentStatus.ACTIVE
-          || reply.result.value.agentProvider !== provider
-          || reply.pausedChildIds.some((id, index, ids) => !id || id === agentId || (index > 0 && id <= ids[index - 1]!))) {
+        if (reply.result.case !== 'restarted')
+          return uncertain(target)
+        const { activeStatus, identityPending, pausedChildIds } = reply.result.value
+        if (activeStatus?.status !== AgentStatus.ACTIVE || activeStatus.agentProvider !== provider
+          || pausedChildIds.some((id, index, ids) => !id || id === agentId || (index > 0 && id <= ids[index - 1]!))) {
           return uncertain(target)
         }
-        const children = reply.pausedChildIds.map((id) => {
+        const children = pausedChildIds.map((id) => {
           const title = deps.view.getAgentTab(id)?.title
           return title
             ? `${title} (${id})`
@@ -745,14 +772,14 @@ export function createAgentRestart(deps: Dependencies) {
         })
         const message = [
           children.length && `Child input remains paused. Check ${children.join(', ')} before resuming.`,
-          reply.identityPending && 'The next message will verify the saved session.',
+          identityPending && 'The next message will verify the saved session.',
         ].filter(Boolean).join(' ')
         return {
           target,
           status: 'restarted',
           message,
-          pausedChildIds: [...reply.pausedChildIds],
-          identityPending: reply.identityPending,
+          pausedChildIds: [...pausedChildIds],
+          identityPending,
         }
       }
       catch (error) {

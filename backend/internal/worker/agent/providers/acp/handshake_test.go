@@ -791,6 +791,7 @@ func TestStartACPHandshake_RestartOrdering(t *testing.T) {
 	b.resumeOutput = agent.NewResumeOutput("root", "root", func(agent.ResumeProof) error {
 		return b.resumeOutput.CommitIfPending(func() error { return nil })
 	}, nil)
+	b.resumeFrames = providerkit.NewResumeFrames(b.resumeOutput)
 	b.beginSessionUpdates()
 	var order []string
 	emit := func(method string) {
@@ -816,6 +817,7 @@ func TestStartACPHandshake_RestartOverflow(t *testing.T) {
 	t.Parallel()
 	b, _ := newACPTurnBase(t, agenttest.NopStdin(io.Discard))
 	b.resumeOutput = agent.NewResumeOutput("root", "root", nil, nil)
+	b.resumeFrames = providerkit.NewResumeFrames(b.resumeOutput)
 	b.beginSessionUpdates()
 	for range providerkit.MaxResumeFrames + 1 {
 		b.handleACPOutput(providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"root","update":{}}}`)))
@@ -823,6 +825,7 @@ func TestStartACPHandshake_RestartOverflow(t *testing.T) {
 	_, _, err := b.resumeOutput.Decision()
 	require.Error(t, err)
 	assert.Empty(t, b.sessionUpdates.pending)
+	testutil.Receive(t, b.resumeFrames.Done(), "discarded resume frames")
 }
 
 func TestStartACPHandshake_RestartAdmittedBurst(t *testing.T) {
@@ -840,6 +843,7 @@ func TestStartACPHandshake_RestartAdmittedBurst(t *testing.T) {
 			b.resumeOutput = agent.NewResumeOutput("root", "root", func(agent.ResumeProof) error {
 				return b.resumeOutput.CommitIfPending(func() error { return nil })
 			}, nil)
+			b.resumeFrames = providerkit.NewResumeFrames(b.resumeOutput)
 			b.beginSessionUpdates()
 			entered, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			unblock := sync.OnceFunc(func() { close(resume) })

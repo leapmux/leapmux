@@ -132,7 +132,7 @@ func TestRestartAgentRefusesSettingsUpdateBetweenWriteAndLiveApply(t *testing.T)
 	svc, d, starts := manualRestartFixture(t)
 	row := seedRecoveryAgent(t, svc, "settings-admission-gap", "thread")
 	ctx := testutil.DeadlineContext(t)
-	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted().GetActiveStatus())
 	_, err := svc.DB.ExecContext(ctx, "UPDATE agents SET pending_permission_preset = ? WHERE id = ?",
 		leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_SMART, row.ID)
 	require.NoError(t, err)

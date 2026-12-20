@@ -18,8 +18,11 @@ import (
 
 const (
 	gatewayProvider    = leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES
-	gatewayReviewed    = leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_REVIEWED
-	gatewayUnmatched   = leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_UNMATCHED
+	reviewUnmatched    = leapmuxv1.GatewayReviewRefusal_GATEWAY_REVIEW_REFUSAL_UNMATCHED
+	reviewUnverified   = leapmuxv1.GatewayReviewRefusal_GATEWAY_REVIEW_REFUSAL_UNVERIFIED
+	reviewUnsupported  = leapmuxv1.GatewayReviewRefusal_GATEWAY_REVIEW_REFUSAL_UNSUPPORTED
+	reviewBusy         = leapmuxv1.GatewayReviewRefusal_GATEWAY_REVIEW_REFUSAL_BUSY
+	reviewStale        = leapmuxv1.GatewayReviewRefusal_GATEWAY_REVIEW_REFUSAL_STALE
 	gatewayStale       = leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_STALE
 	gatewayBusy        = leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_BUSY
 	gatewayUnverified  = leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_UNVERIFIED
@@ -51,20 +54,20 @@ func (svc *Service) gatewayOwner(c channel.Caller) bool {
 	return c.IsLiveDirectAccount() && c.Allows(leapmuxv1.Scope_SCOPE_WORKER_ADMIN) && !svc.EphemeralSetup && !svc.shuttingDown.Load() && svc.WorkerID != "" && c.UserID.MatchesUser(svc.RegisteredBy())
 }
 
-func (svc *Service) gatewayOperation(c channel.Caller, token string) (context.Context, *gatewayRestartReview, func(), leapmuxv1.GatewayRestartOutcome) {
+func (svc *Service) gatewayOperation(c channel.Caller, token string) (context.Context, *gatewayRestartReview, func(), error) {
 	state := &svc.gatewayRestart
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if state.cancel != nil || svc.shuttingDown.Load() {
-		return nil, nil, nil, gatewayBusy
+		return nil, nil, nil, agent.ErrGatewayBusy
 	}
 	current := state.pending
 	if token != "" && (current == nil || current.token != token || current.channel != c.ChannelLifetime || current.worker != svc.WorkerID || current.owner != c.UserID.String()) {
-		return nil, nil, nil, gatewayStale
+		return nil, nil, nil, agent.ErrGatewayStale
 	}
 	state.pending = nil
 	if token != "" && !svc.Clock.Now().Before(current.expires) {
-		return nil, nil, nil, gatewayStale
+		return nil, nil, nil, agent.ErrGatewayStale
 	}
 	ctx, cancel := svc.clockTimeout(bgCtx(), svc.agentStartupTimeout(), "gateway restart")
 	state.cancel = cancel
@@ -73,7 +76,7 @@ func (svc *Service) gatewayOperation(c channel.Caller, token string) (context.Co
 		state.mu.Lock()
 		state.cancel = nil
 		state.mu.Unlock()
-	}, 0
+	}, nil
 }
 
 func (state *gatewayRestartState) shutdown() {
@@ -83,6 +86,19 @@ func (state *gatewayRestartState) shutdown() {
 	state.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+}
+
+func gatewayReviewFailure(err error) leapmuxv1.GatewayReviewRefusal {
+	switch {
+	case errors.Is(err, agent.ErrGatewayBusy):
+		return reviewBusy
+	case errors.Is(err, agent.ErrGatewayStale):
+		return reviewStale
+	case errors.Is(err, agent.ErrGatewayUnsupported):
+		return reviewUnsupported
+	default:
+		return reviewUnverified
 	}
 }
 
@@ -155,12 +171,12 @@ func (svc *Service) handleReviewHermesGatewayRestart(ctx context.Context, c chan
 		sendInvalidArgument(w, "gateway candidates must identify distinct tabs and include the originating tab")
 		return
 	}
-	refuse := func(outcome leapmuxv1.GatewayRestartOutcome) {
-		sendProtoResponse(w, &leapmuxv1.ReviewHermesGatewayRestartResponse{Outcome: outcome})
+	refuse := func(reason leapmuxv1.GatewayReviewRefusal) {
+		sendProtoResponse(w, &leapmuxv1.ReviewHermesGatewayRestartResponse{Result: &leapmuxv1.ReviewHermesGatewayRestartResponse_Refusal{Refusal: reason}})
 	}
 	operation, _, finish, refusal := svc.gatewayOperation(c, "")
-	if refusal != 0 {
-		refuse(refusal)
+	if refusal != nil {
+		refuse(gatewayReviewFailure(refusal))
 		return
 	}
 	defer finish()
@@ -170,29 +186,29 @@ func (svc *Service) handleReviewHermesGatewayRestart(ctx context.Context, c chan
 	defer context.AfterFunc(c.ChannelLifetime.Context(), cancel)()
 	viewers, err := svc.reviewGatewayViewers(read, candidates)
 	if err != nil {
-		refuse(gatewayUnverified)
+		refuse(reviewUnverified)
 		return
 	}
 	if !r.WorkerShortcut && (len(viewers) == 0 || r.OriginAgentId != "" && viewers[r.OriginAgentId].registration == "") {
-		refuse(gatewayUnmatched)
+		refuse(reviewUnmatched)
 		return
 	}
 	reg, _ := svc.Agents.Registry().Registration(gatewayProvider)
 	if reg.SharedGateway == nil {
-		refuse(gatewayUnsupported)
+		refuse(reviewUnsupported)
 		return
 	}
 	review, err := reg.SharedGateway.Review(read, svc.baseAgentOptions("", svc.HomeDir, gatewayProvider))
 	if err != nil {
-		refuse(gatewayOutcome(err))
+		refuse(gatewayReviewFailure(err))
 		return
 	}
 	receipt := &gatewayRestartReview{token: id.Generate(), owner: c.UserID.String(), worker: svc.WorkerID, channel: c.ChannelLifetime, expires: svc.Clock.Now().Add(time.Minute), review: review, members: make(map[string]gatewayViewerEvidence)}
-	response := &leapmuxv1.ReviewHermesGatewayRestartResponse{ReviewId: receipt.token, Service: review.Service, HasSharedCleanup: review.SharedCleanup, InstanceKey: review.InstanceKey, Outcome: gatewayReviewed}
+	response := &leapmuxv1.GatewayRestartReceipt{ReviewId: receipt.token, Service: review.Service, HasSharedCleanup: review.SharedCleanup, InstanceKey: review.InstanceKey}
 	profiles := make(map[string]*leapmuxv1.GatewayRestartProfile)
 	for _, p := range review.Profiles {
 		if profiles[p.ProfileID] != nil || p.ProfileID == "" || p.Label == "" {
-			refuse(gatewayUnverified)
+			refuse(reviewUnverified)
 			return
 		}
 		profile := &leapmuxv1.GatewayRestartProfile{Label: p.Label}
@@ -208,24 +224,24 @@ func (svc *Service) handleReviewHermesGatewayRestart(ctx context.Context, c chan
 		profile.AgentIds = append(profile.AgentIds, id)
 	}
 	if !r.WorkerShortcut && (len(receipt.members) == 0 || r.OriginAgentId != "" && receipt.members[r.OriginAgentId].registration == "") {
-		refuse(gatewayUnmatched)
+		refuse(reviewUnmatched)
 		return
 	}
 	for _, profile := range response.Profiles {
 		slices.Sort(profile.AgentIds)
 	}
 	if err = svc.verifyGatewayViewers(read, receipt); err != nil {
-		refuse(gatewayOutcome(err))
+		refuse(gatewayReviewFailure(err))
 		return
 	}
 	if !svc.gatewayOwner(c) || read.Err() != nil {
-		refuse(gatewayStale)
+		refuse(reviewStale)
 		return
 	}
 	svc.gatewayRestart.mu.Lock()
 	svc.gatewayRestart.pending = receipt
 	svc.gatewayRestart.mu.Unlock()
-	sendProtoResponse(w, response)
+	sendProtoResponse(w, &leapmuxv1.ReviewHermesGatewayRestartResponse{Result: &leapmuxv1.ReviewHermesGatewayRestartResponse_Reviewed{Reviewed: response}})
 }
 
 func (svc *Service) handleRestartHermesGateway(ctx context.Context, c channel.Caller, r *leapmuxv1.RestartHermesGatewayRequest, w channel.ResponseWriter) {
@@ -241,8 +257,8 @@ func (svc *Service) handleRestartHermesGateway(ctx context.Context, c channel.Ca
 		sendProtoResponse(w, &leapmuxv1.RestartHermesGatewayResponse{Outcome: outcome})
 	}
 	operation, receipt, finish, refusal := svc.gatewayOperation(c, r.ReviewId)
-	if refusal != 0 {
-		reply(refusal)
+	if refusal != nil {
+		reply(gatewayOutcome(refusal))
 		return
 	}
 	defer finish()

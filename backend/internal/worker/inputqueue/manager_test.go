@@ -3769,7 +3769,7 @@ func TestManagerRetryLoginAdmission(t *testing.T) {
 			require.NotNil(t, prepared)
 			before, err := store.FailDispatch(ctx, id, "retry", assert.AnError, true)
 			require.NoError(t, err)
-			var guard *PlannedRestart
+			var guard *InputRecoveryRestart
 			d.loginRecoveryRequired = func(id string) bool {
 				_, err := m.Snapshot(ctx, id)
 				require.NoError(t, err)

@@ -175,7 +175,7 @@ func (svc *Service) recoverAgentInputProcess(agentID string, approved *leapmuxv1
 			returnErr = errors.Join(returnErr, fmt.Errorf("refresh input after login recovery: %w", err))
 		}
 	}()
-	var restart *inputqueue.PlannedRestart
+	var restart *inputqueue.InputRecoveryRestart
 	var preparedTarget agent.StopTarget
 	oldProcessEnded := false
 	defer func() {

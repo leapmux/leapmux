@@ -14,33 +14,46 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRestartCompletionTypes(t *testing.T) {
+	t.Parallel()
+	_, store := newStoreFixture(t)
+	m := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
+	defer m.StopAndWait()
+	guard, err := m.BeginInputRecovery(t.Context(), "agent-1")
+	require.NoError(t, err)
+	defer func() { _ = guard.FinishInputRecovery(t.Context(), false, 0) }()
+	_, wrong := any(guard).(interface {
+		Finish(context.Context, bool, bool) error
+	})
+	assert.False(t, wrong, "recovery must not expose ordinary completion")
+}
+
 type queueRestartTestMode struct {
-	name   string
-	begin  func(context.Context, *Manager) (*PlannedRestart, error)
-	finish func(context.Context, *PlannedRestart) error
+	name  string
+	begin func(context.Context, *Manager) (func(context.Context) error, error)
 }
 
 func queueRestartTestModes() []queueRestartTestMode {
 	return []queueRestartTestMode{
-		{
-			name: "planned restart",
-			begin: func(ctx context.Context, manager *Manager) (*PlannedRestart, error) {
-				return manager.BeginPlannedRestart(ctx, "agent-1")
-			},
-			finish: func(ctx context.Context, restart *PlannedRestart) error {
-				return restart.Finish(ctx, true, true)
-			},
-		},
-		{
-			name: "input recovery",
-			begin: func(ctx context.Context, manager *Manager) (*PlannedRestart, error) {
-				return manager.BeginInputRecovery(ctx, "agent-1")
-			},
-			finish: func(ctx context.Context, restart *PlannedRestart) error {
-				return restart.FinishInputRecovery(ctx, true, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_UNSPECIFIED)
-			},
-		},
+		{"planned restart", func(ctx context.Context, m *Manager) (func(context.Context) error, error) {
+			r, err := m.BeginPlannedRestart(ctx, "agent-1")
+			if err != nil {
+				return nil, err
+			}
+			return func(ctx context.Context) error { return r.Finish(ctx, true, true) }, nil
+		}},
+		recoveryTestMode("input recovery", (*Manager).BeginInputRecovery),
 	}
+}
+
+func recoveryTestMode(name string, begin func(*Manager, context.Context, string) (*InputRecoveryRestart, error)) queueRestartTestMode {
+	return queueRestartTestMode{name, func(ctx context.Context, m *Manager) (func(context.Context) error, error) {
+		r, err := begin(m, ctx, "agent-1")
+		if err != nil {
+			return nil, err
+		}
+		return func(ctx context.Context) error { return r.FinishInputRecovery(ctx, true, 0) }, nil
+	}}
 }
 
 func readQueueRestarting(t *testing.T, store *Store) bool {
@@ -76,8 +89,11 @@ func rejectRestartFinalization(t *testing.T, store *Store) func() {
 }
 
 func TestManagerRejectsOverlappingRestartGuards(t *testing.T) {
-	for _, firstMode := range queueRestartTestModes() {
-		for _, secondMode := range queueRestartTestModes() {
+	modes := append(queueRestartTestModes(),
+		recoveryTestMode("manual restart", (*Manager).BeginManualRestart),
+		recoveryTestMode("late child", (*Manager).BeginLateChildRestart))
+	for _, firstMode := range modes {
+		for _, secondMode := range modes {
 			t.Run(firstMode.name+" then "+secondMode.name, func(t *testing.T) {
 				t.Parallel()
 				_, store := newStoreFixture(t)
@@ -85,13 +101,13 @@ func TestManagerRejectsOverlappingRestartGuards(t *testing.T) {
 				t.Cleanup(manager.StopAndWait)
 				first, err := firstMode.begin(t.Context(), manager)
 				require.NoError(t, err)
-				t.Cleanup(func() { _ = firstMode.finish(context.Background(), first) })
+				t.Cleanup(func() { _ = first(context.Background()) })
 				before, err := manager.Snapshot(t.Context(), "agent-1")
 				require.NoError(t, err)
 				require.True(t, readQueueRestarting(t, store))
 				second, err := secondMode.begin(t.Context(), manager)
 				if second != nil {
-					t.Cleanup(func() { _ = secondMode.finish(context.Background(), second) })
+					t.Cleanup(func() { _ = second(context.Background()) })
 				}
 				require.ErrorIs(t, err, ErrPlannedRestart)
 				assert.Nil(t, second)
@@ -99,11 +115,16 @@ func TestManagerRejectsOverlappingRestartGuards(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, before, during, "a refused restart cannot change the first guard's pause or revision")
 				assert.True(t, readQueueRestarting(t, store))
-				require.NoError(t, firstMode.finish(t.Context(), first))
+				require.NoError(t, first(t.Context()))
 				after, err := manager.Snapshot(t.Context(), "agent-1")
 				require.NoError(t, err)
 				assert.False(t, after.Paused)
 				assert.False(t, readQueueRestarting(t, store))
+				newer, err := secondMode.begin(t.Context(), manager)
+				require.NoError(t, err)
+				defer func() { _ = newer(t.Context()) }()
+				require.NoError(t, first(t.Context()))
+				assert.True(t, readQueueRestarting(t, store), "a repeated finish must not release a later guard")
 			})
 		}
 	}
@@ -120,16 +141,16 @@ func TestManagerResumeRepairsACompletedRestartMarkerAfterFinishFailure(t *testin
 			seedFailedRestartInput(t, store)
 			restart, err := mode.begin(t.Context(), manager)
 			require.NoError(t, err)
-			t.Cleanup(func() { _ = mode.finish(context.Background(), restart) })
+			t.Cleanup(func() { _ = restart(context.Background()) })
 			restore := rejectRestartFinalization(t, store)
-			err = mode.finish(t.Context(), restart)
+			err = restart(t.Context())
 			require.ErrorContains(t, err, "restart finalization failed")
 			require.True(t, readQueueRestarting(t, store), "the failed transaction keeps the restart marker")
 			coordinator := manager.coordinator("agent-1")
 			coordinator.mu.Lock()
-			activeRestarts := coordinator.plannedRestarts
+			activeRestart := coordinator.restart
 			coordinator.mu.Unlock()
-			assert.Zero(t, activeRestarts, "the completed guard no longer owns a native restart")
+			assert.Nil(t, activeRestart, "the completed guard no longer owns a native restart")
 			restore()
 			_, err = store.SetPaused(t.Context(), "agent-1", false, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_UNSPECIFIED)
 			require.NoError(t, err)
@@ -158,13 +179,13 @@ func TestManagerResumePreservesAnActiveRestartMarker(t *testing.T) {
 			seedFailedRestartInput(t, store)
 			restart, err := mode.begin(t.Context(), manager)
 			require.NoError(t, err)
-			t.Cleanup(func() { _ = mode.finish(context.Background(), restart) })
+			t.Cleanup(func() { _ = restart(context.Background()) })
 			_, err = manager.SetPaused(t.Context(), "agent-1", false)
 			require.NoError(t, err)
 			assert.True(t, readQueueRestarting(t, store), "resume cannot remove an active guard's delivery barrier")
 			_, err = manager.Retry(t.Context(), "agent-1", "failed", false)
 			require.ErrorIs(t, err, ErrPlannedRestart)
-			require.NoError(t, mode.finish(t.Context(), restart))
+			require.NoError(t, restart(t.Context()))
 			assert.False(t, readQueueRestarting(t, store))
 		})
 	}
@@ -181,9 +202,9 @@ func TestManagerInputRecoveryAdoptsAnOrphanedRestartMarker(t *testing.T) {
 				t.Cleanup(manager.StopAndWait)
 				first, err := firstMode.begin(t.Context(), manager)
 				require.NoError(t, err)
-				t.Cleanup(func() { _ = firstMode.finish(context.Background(), first) })
+				t.Cleanup(func() { _ = first(context.Background()) })
 				restore := rejectRestartFinalization(t, store)
-				require.ErrorContains(t, firstMode.finish(t.Context(), first), "restart finalization failed")
+				require.ErrorContains(t, first(t.Context()), "restart finalization failed")
 				orphan := readQueuePauseState(t, database)
 				require.Equal(t, pauseOwnerPlannedRestart, orphan.owner)
 				require.True(t, readQueueRestarting(t, store))

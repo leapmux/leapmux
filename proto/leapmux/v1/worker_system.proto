@@ -49,16 +49,23 @@ service WorkerSystemService {
   }
 }
 
+enum GatewayReviewRefusal {
+  GATEWAY_REVIEW_REFUSAL_UNSPECIFIED = 0;
+  GATEWAY_REVIEW_REFUSAL_BUSY = 1;
+  GATEWAY_REVIEW_REFUSAL_UNVERIFIED = 2;
+  GATEWAY_REVIEW_REFUSAL_UNSUPPORTED = 3;
+  GATEWAY_REVIEW_REFUSAL_STALE = 4;
+  GATEWAY_REVIEW_REFUSAL_UNMATCHED = 5;
+}
+
 enum GatewayRestartOutcome {
   GATEWAY_RESTART_OUTCOME_UNSPECIFIED = 0;
-  GATEWAY_RESTART_OUTCOME_REVIEWED = 1;
-  GATEWAY_RESTART_OUTCOME_BUSY = 2;
-  GATEWAY_RESTART_OUTCOME_UNVERIFIED = 3;
-  GATEWAY_RESTART_OUTCOME_UNSUPPORTED = 4;
-  GATEWAY_RESTART_OUTCOME_STALE = 5;
-  GATEWAY_RESTART_OUTCOME_READY = 6;
-  GATEWAY_RESTART_OUTCOME_UNMATCHED = 8;
-  GATEWAY_RESTART_OUTCOME_UNCONFIRMED = 7;
+  GATEWAY_RESTART_OUTCOME_BUSY = 1;
+  GATEWAY_RESTART_OUTCOME_UNVERIFIED = 2;
+  GATEWAY_RESTART_OUTCOME_UNSUPPORTED = 3;
+  GATEWAY_RESTART_OUTCOME_STALE = 4;
+  GATEWAY_RESTART_OUTCOME_READY = 5;
+  GATEWAY_RESTART_OUTCOME_UNCONFIRMED = 6;
 }
 
 enum GatewayRestartService {
@@ -79,12 +86,18 @@ message GatewayRestartProfile {
 }
 
 message ReviewHermesGatewayRestartResponse {
+  oneof result {
+    GatewayRestartReceipt reviewed = 1;
+    GatewayReviewRefusal refusal = 2;
+  }
+}
+
+message GatewayRestartReceipt {
   string review_id = 1;
   repeated GatewayRestartProfile profiles = 2;
-  GatewayRestartOutcome outcome = 3;
-  GatewayRestartService service = 4;
-  bool has_shared_cleanup = 5;
-  string instance_key = 6;
+  GatewayRestartService service = 3;
+  bool has_shared_cleanup = 4;
+  string instance_key = 5;
 }
 
 message RestartHermesGatewayRequest {

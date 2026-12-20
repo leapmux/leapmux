@@ -342,24 +342,24 @@ func TestGatewaySystemdLoadedServiceConsent(t *testing.T) {
 			switch scenario {
 			case "unknown hook", "wrong cgroup", "owner lost":
 				if scenario == "owner lost" {
-					require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_STALE, receipt.Outcome)
+					require.Equal(t, leapmuxv1.GatewayReviewRefusal_GATEWAY_REVIEW_REFUSAL_STALE, receipt.GetRefusal())
 					wantCalls = wantCalls[:9]
 				} else {
-					require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_UNSUPPORTED, receipt.Outcome)
+					require.Equal(t, leapmuxv1.GatewayReviewRefusal_GATEWAY_REVIEW_REFUSAL_UNSUPPORTED, receipt.GetRefusal())
 				}
 				if scenario == "wrong cgroup" {
 					wantCalls = wantCalls[:5]
 				}
-				assert.Empty(t, receipt.InstanceKey)
-				assert.Empty(t, receipt.ReviewId)
+				assert.Empty(t, receipt.GetReviewed().GetInstanceKey())
+				assert.Empty(t, receipt.GetReviewed().GetReviewId())
 				assert.Zero(t, fixture.signals)
 				assert.Equal(t, wantCalls, calls)
 				assert.Equal(t, before, scope)
 				return
 			}
-			require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_REVIEWED, receipt.Outcome)
-			require.NotEmpty(t, receipt.ReviewId)
-			assert.Equal(t, cleanup, receipt.HasSharedCleanup)
+			require.NotNil(t, receipt.GetReviewed())
+			require.NotEmpty(t, receipt.GetReviewed().GetReviewId())
+			assert.Equal(t, cleanup, receipt.GetReviewed().GetHasSharedCleanup())
 			assert.Zero(t, fixture.signals)
 			assert.Equal(t, wantCalls, calls)
 			assert.Equal(t, before, scope)
@@ -372,7 +372,7 @@ func TestGatewaySystemdLoadedServiceConsent(t *testing.T) {
 			if scenario == "bus replaced" {
 				manager.bus = "abcdef1234567890abcdef1234567890"
 			}
-			outcome := submit(receipt.ReviewId)
+			outcome := submit(receipt.GetReviewed().GetReviewId())
 			if scenario == "shadowed" || scenario == "reload" || scenario == "bus replaced" {
 				require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_STALE, outcome)
 				assert.Zero(t, fixture.signals)
@@ -455,7 +455,7 @@ func TestGatewaySystemdManagedLauncherChanges(t *testing.T) {
 			}
 			review, submit := newGatewayRPCFixture(t, opRoot, op)
 			receipt := review()
-			require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_REVIEWED, receipt.Outcome)
+			require.NotNil(t, receipt.GetReviewed())
 			switch scenario {
 			case "symlink":
 				require.NoError(t, os.Remove(launcher))
@@ -463,9 +463,9 @@ func TestGatewaySystemdManagedLauncherChanges(t *testing.T) {
 			case "same path":
 				testutil.WriteExecutable(t, launcher, "#!/bin/sh\nexit 1\n")
 			}
-			require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_STALE, submit(receipt.ReviewId))
+			require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_STALE, submit(receipt.GetReviewed().GetReviewId()))
 			assert.Zero(t, fixture.signals)
-			require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_UNSUPPORTED, review().Outcome)
+			require.Equal(t, leapmuxv1.GatewayReviewRefusal_GATEWAY_REVIEW_REFUSAL_UNSUPPORTED, review().GetRefusal())
 		})
 	}
 }

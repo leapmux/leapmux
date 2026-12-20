@@ -139,7 +139,12 @@ describe('createAgentRestart', () => {
     expect(rpc.recoverAgentInputProcess).not.toHaveBeenCalled()
   })
 
-  it.each(['order', 'challenge', 'reason'])('stops on a malformed %s reply without reusing consent', async (mode) => {
+  it.each([
+    'order',
+    'challenge',
+    'missing status',
+    'reason',
+  ])('stops on a malformed %s reply without reusing consent', async (mode) => {
     const f = restartFixture()
     const review = f.open()
     review.chooseScope('worker')
@@ -147,13 +152,24 @@ describe('createAgentRestart', () => {
     if (mode === 'order') {
       rpc.restartAgent.mockResolvedValueOnce(success(AgentProvider.CODEX, ['z', 'a']))
     }
+    else if (mode === 'missing status') {
+      rpc.restartAgent.mockResolvedValueOnce({
+        result: {
+          case: 'restarted',
+          value: { pausedChildIds: [] },
+        },
+      })
+    }
     else if (mode === 'challenge') {
       rpc.restartAgent.mockResolvedValueOnce({
         result: {
           case: 'confirmationRequired',
-          value: observation('0'),
+          value: {
+            ...observation('0'),
+            turnActive: true,
+            sessionLifetimeId: '',
+          },
         },
-        identityPending: true,
       })
     }
     else {
@@ -369,7 +385,6 @@ describe('createAgentRestart', () => {
             promptPending: true,
           },
         },
-        pausedChildIds: [],
       })
         break
       case 'disconnect': reply.reject(new ChannelError('transport', 'lost'))

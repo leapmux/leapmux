@@ -5,7 +5,7 @@ import { createRoot, createSignal } from 'solid-js'
 import { onTestFinished, vi } from 'vitest'
 import { AgentInputProcessRecoverySchema, AgentInputQueueSnapshotSchema, AgentProvider, AgentRestartConfirmationSchema, AgentStatus, RestartAgentResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { GatewayRestartOutcome, GatewayRestartService, ReviewHermesGatewayRestartResponseSchema } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { GatewayRestartReceiptSchema, GatewayRestartService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
 import { createAgentRestart } from './agentRestart'
@@ -34,18 +34,19 @@ export function success(provider = AgentProvider.CODEX, pausedChildIds: string[]
   return create(RestartAgentResponseSchema, {
     result: {
       case: 'restarted',
-      value: { status: AgentStatus.ACTIVE, agentProvider: provider },
+      value: {
+        activeStatus: { status: AgentStatus.ACTIVE, agentProvider: provider },
+        identityPending,
+        pausedChildIds,
+      },
     },
-    identityPending,
-    pausedChildIds,
   })
 }
 
 export function receipt(worker: string, ids: string[], instance = worker, cleanup = true) {
-  return create(ReviewHermesGatewayRestartResponseSchema, {
+  const value = create(GatewayRestartReceiptSchema, {
     reviewId: `review-${worker}`,
     instanceKey: instance.repeat(32),
-    outcome: GatewayRestartOutcome.REVIEWED,
     service: cleanup ? GatewayRestartService.SYSTEMD_USER : GatewayRestartService.LAUNCH_AGENT,
     hasSharedCleanup: cleanup,
     profiles: [
@@ -53,6 +54,9 @@ export function receipt(worker: string, ids: string[], instance = worker, cleanu
       { label: 'ops' },
     ],
   })
+  return {
+    result: { case: 'reviewed' as const, value },
+  }
 }
 
 export function restartFixture(provider = AgentProvider.CODEX, label?: string) {

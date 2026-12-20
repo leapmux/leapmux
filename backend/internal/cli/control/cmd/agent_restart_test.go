@@ -21,14 +21,14 @@ import (
 )
 
 func restartSuccess() *leapmuxv1.RestartAgentResponse {
-	return &leapmuxv1.RestartAgentResponse{Result: &leapmuxv1.RestartAgentResponse_Restarted{Restarted: &leapmuxv1.AgentStatusChange{Status: leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}}}
+	return &leapmuxv1.RestartAgentResponse{Result: &leapmuxv1.RestartAgentResponse_Restarted{Restarted: &leapmuxv1.AgentRestartSuccess{ActiveStatus: &leapmuxv1.AgentStatusChange{Status: leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}}}}
 }
 
 func restartSuccessWithWarnings() *leapmuxv1.RestartAgentResponse {
 	reply := restartSuccess()
-	reply.GetRestarted().AgentProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
-	reply.IdentityPending = true
-	reply.PausedChildIds = []string{"child1", "child2"}
+	reply.GetRestarted().ActiveStatus.AgentProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+	reply.GetRestarted().IdentityPending = true
+	reply.GetRestarted().PausedChildIds = []string{"child1", "child2"}
 	return reply
 }
 
@@ -143,7 +143,7 @@ func TestAgentRestartDeferredIdentity(t *testing.T) {
 	d, _ := restartCLI(t)
 	d.respond = func(req *leapmuxv1.RestartAgentRequest, w channel.ResponseWriter) {
 		result := restartSuccess()
-		result.IdentityPending = req.AgentId == "ag-aaaa1111"
+		result.GetRestarted().IdentityPending = req.AgentId == "ag-aaaa1111"
 		writeProtoResponse(w, result)
 	}
 	out := runControl(t, "agent", "restart", "ag-aaaa1111", "ag-bbbb2222")
@@ -394,7 +394,7 @@ func TestAgentRestartTargetsAcrossWorkers(t *testing.T) {
 }
 
 func TestAgentRestartResultsInvalidReply(t *testing.T) {
-	for _, mode := range []string{"empty", "inactive", "unsorted", "duplicate", "root", "stale", "repeated challenge"} {
+	for _, mode := range []string{"empty", "missing status", "inactive", "unsorted", "duplicate", "root", "stale", "repeated challenge"} {
 		t.Run(mode, func(t *testing.T) {
 			d, _ := restartCLI(t)
 			d.respond = func(req *leapmuxv1.RestartAgentRequest, w channel.ResponseWriter) {
@@ -404,12 +404,17 @@ func TestAgentRestartResultsInvalidReply(t *testing.T) {
 					return
 				case "unsorted", "duplicate", "root":
 					result := restartSuccess()
-					result.PausedChildIds = map[string][]string{"unsorted": {"z", "a"}, "duplicate": {"a", "a"}, "root": {req.AgentId}}[mode]
+					result.GetRestarted().PausedChildIds = map[string][]string{"unsorted": {"z", "a"}, "duplicate": {"a", "a"}, "root": {req.AgentId}}[mode]
+					writeProtoResponse(w, result)
+					return
+				case "missing status":
+					result := restartSuccess()
+					result.GetRestarted().ActiveStatus = nil
 					writeProtoResponse(w, result)
 					return
 				case "inactive":
 					result := restartSuccess()
-					result.GetRestarted().Status = leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE
+					result.GetRestarted().ActiveStatus.Status = leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE
 					writeProtoResponse(w, result)
 					return
 				case "stale":
@@ -434,7 +439,7 @@ func TestAgentRestartResultsInvalidReply(t *testing.T) {
 }
 
 func TestAgentRestartRejectsMalformedChallenge(t *testing.T) {
-	for _, fault := range []string{"foreign agent", "provider", "stopped", "process", "generation", "lifetime", "idle", "pending", "children"} {
+	for _, fault := range []string{"foreign agent", "provider", "stopped", "process", "generation", "lifetime", "idle"} {
 		t.Run(fault, func(t *testing.T) {
 			d, _ := restartCLI(t)
 			d.respond = func(req *leapmuxv1.RestartAgentRequest, w channel.ResponseWriter) {
@@ -461,10 +466,7 @@ func TestAgentRestartRejectsMalformedChallenge(t *testing.T) {
 					challenge.SessionLifetimeId = ""
 				case "idle":
 					challenge.TurnActive = false
-				case "pending":
-					result.IdentityPending = true
-				case "children":
-					result.PausedChildIds = []string{"child"}
+
 				}
 				writeProtoResponse(w, result)
 			}

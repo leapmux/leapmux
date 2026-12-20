@@ -1833,10 +1833,14 @@ message AgentRestartConfirmation {
 message RestartAgentResponse {
   oneof result {
     AgentRestartConfirmation confirmation_required = 1;
-    AgentStatusChange restarted = 2;
+    AgentRestartSuccess restarted = 2;
   }
-  bool identity_pending = 3;
-  repeated string paused_child_ids = 4;
+}
+
+message AgentRestartSuccess {
+  AgentStatusChange active_status = 1;
+  bool identity_pending = 2;
+  repeated string paused_child_ids = 3;
 }
 
 // UpdateAgentGoal sets, clears, pauses, or resumes the session goal. The worker
