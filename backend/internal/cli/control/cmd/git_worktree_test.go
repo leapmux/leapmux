@@ -696,3 +696,39 @@ func TestWorktreeInspectReportsForceReasonsInJSONAndText(t *testing.T) {
 	assert.Contains(t, text.Stdout, reasons[0])
 	assert.Contains(t, text.Stdout, reasons[1])
 }
+
+func TestGitWorktreeInspectVerboseSharesOneChannel(t *testing.T) {
+	for _, activityError := range []bool{false, true} {
+		t.Run(map[bool]string{false: "activity", true: "warning"}[activityError], func(t *testing.T) {
+			const path = "~/checkout with spaces"
+			disp := &worktreeTestDispatcher{}
+			hub := &recordingHub{workers: workerRows("worker-A")}
+			h := startHubChannelHarness(t, hub, disp)
+			h.dispatcher.Handle(leapmuxv1connect.WorkerGitServiceInspectWorktreeRemovalProcedure, channel.Registration{}, disp.DispatchWith)
+			h.dispatcher.Handle(leapmuxv1connect.WorkerGitServiceInspectBranchDeletionProcedure, channel.Registration{}, disp.DispatchWith)
+			h.dispatcher.Handle(leapmuxv1connect.WorkerDevelopmentServiceInspectWorktreeActivityProcedure, channel.Registration{},
+				func(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+					var in leapmuxv1.InspectWorktreeActivityRequest
+					if err := proto.Unmarshal(req.GetPayload(), &in); err != nil || in.Path != path {
+						_ = w.SendError(int32(codes.InvalidArgument), "incorrect activity path")
+						return
+					}
+					if activityError {
+						_ = w.SendError(int32(codes.Unavailable), "activity temporarily unavailable")
+						return
+					}
+					writeProtoResponse(w, &leapmuxv1.InspectWorktreeActivityResponse{Processes: []string{"42 worker-process"}})
+				})
+			data := runControl(t, "worktree", "inspect", "--verbose", "--dir", path, "--hub", h.url, "--worker", "id:worker-A").Data(t)
+			require.Equal(t, 1, h.channelOpens())
+			require.Equal(t, path, data["path"])
+			activity, ok := data["activity"].(map[string]any)
+			require.True(t, ok, "%v", data)
+			if activityError {
+				require.Contains(t, activity["warnings"].([]any)[0], "activity temporarily unavailable")
+			} else {
+				require.Equal(t, []any{"42 worker-process"}, activity["processes"])
+			}
+		})
+	}
+}

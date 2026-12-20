@@ -32,16 +32,19 @@ func TestOAuthScopeRequiresExplicitConsent(t *testing.T) {
 	}()
 	require.NotEmpty(t, adminTokens)
 
-	for _, requested := range []string{"", "worker:setup"} {
+	for _, requested := range []string{"", "worker:setup", "terminal:write", "terminal:read", "worker:exec"} {
 		assertGrant := func(t *testing.T, raw string) {
 			t.Helper()
 			granted := strings.Fields(raw)
 			require.Contains(t, granted, "worker:read")
-			if requested == "" {
+			switch requested {
+			case "":
 				assert.NotContains(t, granted, "worker:setup")
 				assert.Contains(t, granted, "workspace:read")
-			} else {
-				assert.ElementsMatch(t, []string{"worker:setup", "worker:read"}, granted)
+			case "terminal:write":
+				assert.ElementsMatch(t, []string{"worker:read", "worker:exec", "terminal:read", "terminal:write"}, granted)
+			default:
+				assert.ElementsMatch(t, []string{requested, "worker:read"}, granted)
 			}
 			for _, token := range adminTokens {
 				assert.NotContains(t, granted, token)

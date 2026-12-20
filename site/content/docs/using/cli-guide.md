@@ -15,7 +15,10 @@ For every command's complete argument and flag table, see the **[Control Command
 | --- | --- | --- |
 | Run a quick action or inspect state | Standard `leapmux <group> <cmd>` | Short aliases, `--json`/`--quiet`, and automatic Hub or tab discovery. |
 | Send a prompt and get a structured, retry-safe answer | `leapmux agent send --wait --output-schema --request-id` | Event-driven wait with automatic schema validation retries and idempotent deduplication. |
-| Run shell commands and wait for output or exit | `leapmux terminal open/run/wait --regex\|--change\|--exit` | Zero-polling waits over live output streams with offset tracking (`--after-offset`). |
+| Check parallel work | `leapmux worktree overlap`, `preview`, `verify` | [Check shared edits and verify an isolated candidate](/docs/recipes/parallel-agents/). |
+| Run one remote process | `leapmux worker exec self -- uname -m` | Preserves separate byte streams and the child exit status. Use a new `--status-file` to distinguish transport errors. |
+| Transfer files | `leapmux file put` or `leapmux file get` | Use an absolute Worker path and an exact destination. A directory needs `-r` and a new destination. |
+| Run interactive commands and wait for output or exit | `leapmux terminal open/run/wait --regex\|--change\|--exit` | Zero-polling waits over live output streams with offset tracking (`--after-offset`). |
 | Open or drive a page on a Worker | [`leapmux browser`](/docs/using/browser/#how-agents-use-a-browser-tab) | Read page snapshots, use element refs, and take screenshots. |
 | React to activity across workspaces without missing events | `leapmux events --checkpoint <file>` | Unified Hub + Worker event stream with durable replay across disconnects. |
 | Let coding agents orchestrate other agents automatically | [Agent Skills](/docs/using/agent-skills/) (`leapmux skill install --all`) | Curated playbooks for parallel delegation, cross-provider review, councils, and handoffs. |
@@ -152,8 +155,47 @@ How `--ssh <target>` executes depends on your environment:
 | --- | --- | --- | --- | --- |
 | **Gateway Worker** | Hub has an online SSH-capable Worker (`--via-worker` selects one if several are online) | Gateway Worker | Gateway `worker.db` | Auto uses SSH bridge; supports all Worker-scoped and `leapmux ssh` commands |
 | **Zero-gateway CLI** | Remote Hub has no online SSH gateway | Local `leapmux` CLI | `<ConfigDir>/ssh-hosts.json` (`0600`) | `ssh connect`/`reconnect` force **Direct** under `--transport auto` and reject `--transport bridge` (exit `2`); run `leapmux ssh bridge <target>` for a foreground bridge; pass `--stop-worker` to `ssh disconnect` |
-| **Standalone no-Hub** | Outside a tab with `--ssh <target>`, no `--hub`, no `--via-worker`, and zero stored Hub credentials | Local `leapmux` CLI (starts a temporary private local Hub) | Ephemeral remote dir (`~/.local/share/leapmux/ssh-worker/ephemeral/<run-id>/`, deleted on exit) | Supports `file` (except `open`/`set`), `git`, `worktree`, `tunnel`, read-only/dry-run `skill` commands, `worker list\|get\|info\|ping`, Worker `rpc`, and `--wait` launches (`agent open --wait`, `terminal open --wait`). The CLI refuses Hub-persistent commands (`tree`, `workspace *`, `tab *`, `agent list`, `ssh *`, `agent open` without `--wait`, and `setup`/skill writes) |
+| **Standalone no-Hub** | Outside a tab with `--ssh <target>`, no `--hub`, no `--via-worker`, and zero stored Hub credentials | Local `leapmux` CLI (starts a temporary private local Hub) | Ephemeral remote dir (`~/.local/share/leapmux/ssh-worker/ephemeral/<run-id>/`, deleted on exit) | Supports `file` (except `open`/`set`), `git`, `worktree` (except saved integrations), `worker exec`, `tunnel`, read-only/dry-run `skill` commands, `worker list\|get\|info\|ping`, Worker `rpc`, and `--wait` launches (`agent open --wait`, `terminal open --wait`). The CLI refuses Hub-persistent commands (`tree`, `workspace *`, `tab *`, `agent list`, `ssh *`, `agent open` without `--wait`, and `setup`/skill writes) |
 | **Inside a managed tab** | `LEAPMUX_CONTROL_SOCK` is set | Existing gateway Worker | Existing Hub/gateway state | Resolves `--ssh` only against already-connected SSH hosts; only `leapmux ssh list` and `leapmux ssh get` run, and the CLI refuses every other `leapmux ssh` subcommand (including `test` and `config list`) |
+
+For GitHub.com pull request and check details in `leapmux worktree inspect --verbose`, set `LEAPMUX_WORKTREE_GH_CONFIG_DIR` on the Worker to an absolute GitHub CLI profile directory that you authorize for these lookups. The Worker ignores ambient GitHub token variables. Without a profile, the lookup uses an empty configuration.
+
+## Verify the same inputs remotely
+
+Set `SOURCE_WORKER` to the ID of the Worker that created the snapshot, `SNAP` to the snapshot ID, and `EXECUTION_WORKER` to the destination Worker ID. The source owns the snapshot and run records. A tab on the source Worker can supply the source implicitly. Snapshots normally expire after 24 hours.
+
+Review the complete manifest before authorizing transfer to a trusted machine. A dry run sends no candidate bytes. The command runs with the execution account's permissions.
+
+```sh
+leapmux worktree status --worker "id:$SOURCE_WORKER" "$SNAP" --files
+leapmux worktree verify --worker "id:$SOURCE_WORKER" --snapshot "$SNAP" \
+  --on "id:$EXECUTION_WORKER" --dry-run -- task lint-backend
+leapmux worktree verify --worker "id:$SOURCE_WORKER" --snapshot "$SNAP" \
+  --on "id:$EXECUTION_WORKER" --allow-transfer -- task lint-backend
+```
+
+The CLI relays the same candidate to each target in chunks of up to 64 KiB. Both the pack and the total file contents must fit within 2 GiB each. Each target must accept its start request within 15 minutes of reservation. All targets must finish preparation before the first command starts. Keep the CLI connected until submission finishes, even with `--detach`.
+
+A large pack can miss that deadline on a high-latency link. For example, a 1 GiB pack takes at least 16,384 reads and 16,384 writes per target. At 30 ms per round trip that takes more than 16 minutes, even before checkout. Increasing `--timeout` only extends the command's execution time.
+
+Ctrl-C detaches from a verification run. Set `RUN` to the recorded run ID. Use the same source Worker to resume watching or to cancel the run.
+
+```sh
+leapmux worktree status --worker "id:$SOURCE_WORKER" "$RUN" --follow
+leapmux worktree cancel --worker "id:$SOURCE_WORKER" "$RUN"
+```
+
+Check target outcomes and freshness separately. A lost response does not establish that a command failed to start. Repeating the same `--request-id` and inputs retrieves an existing run without starting or resuming dispatch. A `reserved` result confirms the source saved the run. It does not confirm launch. If submission stopped, check every target and cancel the reservation before using a new ID. Investigate unknown results before trying again.
+
+### Interpret cleanup and remote exit status
+
+On Unix, `cleanup=complete` covers removal of the disposable checkout and cleanup of the command and its observed descendants. A child that detaches and closes both output streams between observations can keep running. Avoid commands that start daemons. If cleanup is `unconfirmed`, inspect the execution Worker. LeapMux refuses to forget a run while process exit remains unconfirmed.
+
+For `worker exec`, the child exit code describes the invoked command. The raw streams preserve the program's bytes. Use `--status-file` with a fresh path to separate a child exit from a transport failure. If a tab or relay loses the start reply while the shared connection survives, the Worker requests termination after 60 seconds without activity.
+
+### Transfer limits
+
+`file put` and `file get` accept a single file or a directory archive of up to 2 GiB. A directory can contain at most 100,000 entries, and archive headers count toward the size limit. Both endpoints need staging space. A dry run can read and stage the entire source, including stdin. If the final acknowledgement is lost, inspect the exact destination before retrying. With `--overwrite`, the final check requires a regular file if the destination exists. A concurrent replacement after that check can itself be replaced. LeapMux never follows that link.
 
 ## Output, exit codes, and safety guards
 

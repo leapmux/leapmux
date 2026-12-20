@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -48,9 +49,12 @@ func ParseFormat(raw string) (Format, error) {
 // Printer writes the results, the stream events and the failure of one
 // command in the format that the command line selected.
 type Printer struct {
-	Out    io.Writer
-	Err    io.Writer
-	Format Format
+	// NoticeOut receives notices when they must use a separate destination.
+	// A nil writer uses Err.
+	NoticeOut io.Writer
+	Out       io.Writer
+	Err       io.Writer
+	Format    Format
 	// Wide disables table cell truncation.
 	Wide bool
 	// NoHeader omits the header row from table and TSV output.
@@ -168,15 +172,21 @@ func (p *Printer) Event(v any) error {
 	}
 }
 
-// Notice prints one line of prose for a person on stderr: progress, or a
-// warning. It never reaches stdout, so it cannot corrupt a result that a
-// script parses.
+// Notice writes progress or a warning to the notice writer. It defaults to
+// stderr so that a script can parse stdout.
 func (p *Printer) Notice(format string, args ...any) error {
-	if p == nil || p.Err == nil {
+	if p == nil {
+		return nil
+	}
+	out := p.NoticeOut
+	if out == nil {
+		out = p.Err
+	}
+	if out == nil {
 		return nil
 	}
 	msg := termsanitize.Text(fmt.Sprintf(format, args...))
-	_, err := fmt.Fprintln(completeWriter{w: p.Err}, msg)
+	_, err := fmt.Fprintln(completeWriter{w: out}, msg)
 	return err
 }
 
@@ -194,14 +204,7 @@ func (p *Printer) Failure(e *Error) {
 	}
 	_, _ = fmt.Fprintf(p.Err, "%s %s: %s\n", st.errorPrefix(), termsanitize.SingleLine(string(e.Code)), termsanitize.Text(e.Message))
 	if p.Format == FormatJSON || p.Format == FormatNDJSON {
-		_ = writeEnvelope(p.Out, "error", errorEnvelope{
-			Code:       e.Code,
-			Message:    e.Message,
-			Hints:      e.Hints,
-			Retryable:  e.Retryable(),
-			Candidates: e.Candidates,
-			Receipt:    e.Receipt,
-		})
+		_ = writeEnvelope(p.Out, "error", newErrorEnvelope(e))
 		return
 	}
 	if len(e.Candidates) > 0 {
@@ -210,6 +213,39 @@ func (p *Printer) Failure(e *Error) {
 	}
 	for _, hint := range e.Hints {
 		_, _ = fmt.Fprintf(p.Err, "%s %s\n", st.hintPrefix(), termsanitize.Text(hint))
+	}
+}
+
+// PartialResult emits preflight details before reporting why the operation failed.
+func (p *Printer) PartialResult(result any, err error) error {
+	if printErr := p.Result(result); printErr != nil {
+		return errors.Join(err, printErr)
+	}
+	if p.Format != FormatNDJSON {
+		return err
+	}
+	e := FromError(err)
+	if printErr := p.failureRecord(e); printErr != nil {
+		return errors.Join(err, printErr)
+	}
+	return &ExitStatus{Code: e.ExitCode()}
+}
+
+func (p *Printer) failureRecord(e *Error) error {
+	return writeJSONLine(completeWriter{w: p.Out}, struct {
+		Kind string `json:"kind"`
+		errorEnvelope
+	}{Kind: "error", errorEnvelope: newErrorEnvelope(e)})
+}
+
+func newErrorEnvelope(e *Error) errorEnvelope {
+	return errorEnvelope{
+		Code:       e.Code,
+		Message:    e.Message,
+		Hints:      e.Hints,
+		Retryable:  e.Retryable(),
+		Candidates: e.Candidates,
+		Receipt:    e.Receipt,
 	}
 }
 

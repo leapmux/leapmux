@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -194,17 +195,17 @@ func wrapRetryReceipt(err error, stage retryStage, r retryReceipt) error {
 }
 
 func buildAgentRequestStatusCmd(agentID, requestID string) string {
-	return fmt.Sprintf("leapmux agent request-status %s %s", shellquote.POSIX.Arg(agentID), shellquote.POSIX.Arg(requestID))
+	return fmt.Sprintf("leapmux agent request-status %s %s", shellquote.ForOS(runtime.GOOS).Arg(agentID), shellquote.ForOS(runtime.GOOS).Arg(requestID))
 }
 
 func buildAgentSendRetryCmd(inv *cli.Invocation, agentID, text string, wait bool, requestID string) string {
-	parts := []string{"leapmux", "agent", "send", shellquote.POSIX.Arg(agentID)}
+	parts := []string{"leapmux", "agent", "send", shellquote.ForOS(runtime.GOOS).Arg(agentID)}
 	if inv != nil {
 		for _, path := range inv.StringArray("attach") {
-			parts = append(parts, "--attach", shellquote.POSIX.Arg(path))
+			parts = append(parts, "--attach", shellquote.ForOS(runtime.GOOS).Arg(path))
 		}
 		if inv.Changed("at") {
-			parts = append(parts, "--at", shellquote.POSIX.Arg(stringFlag(inv, "at")))
+			parts = append(parts, "--at", shellquote.ForOS(runtime.GOOS).Arg(stringFlag(inv, "at")))
 		}
 		if boolFlag(inv, "steer") {
 			parts = append(parts, "--steer")
@@ -220,12 +221,12 @@ func buildAgentSendRetryCmd(inv *cli.Invocation, agentID, text string, wait bool
 	if wait {
 		parts = append(parts, "--wait")
 	}
-	parts = append(parts, "--request-id", shellquote.POSIX.Arg(requestID))
+	parts = append(parts, "--request-id", shellquote.ForOS(runtime.GOOS).Arg(requestID))
 	if text != "" {
 		if strings.HasPrefix(text, "-") {
 			parts = append(parts, "--")
 		}
-		parts = append(parts, shellquote.POSIX.Arg(text))
+		parts = append(parts, shellquote.ForOS(runtime.GOOS).Arg(text))
 	}
 	return strings.Join(parts, " ")
 }
@@ -254,8 +255,12 @@ type agentLaunchReceipt struct {
 	// workerID is the Worker that receives the attempt.
 	workerID     string
 	retryCommand string
-	hubURL       string
-	socketURL    string
+	commandRoute
+}
+
+type commandRoute struct {
+	hubURL    string
+	socketURL string
 	// ephemeral is true when the session started a temporary Hub that closes
 	// when the command exits.
 	ephemeral bool
@@ -268,7 +273,11 @@ const launchRouteEnded = "this command started a temporary Hub and closes it whe
 // The session states the transport that a recovery command must use, and
 // whether that transport survives the command.
 func newAgentLaunchReceipt(s *session) agentLaunchReceipt {
-	r := agentLaunchReceipt{ephemeral: s.ephemeral}
+	return agentLaunchReceipt{commandRoute: sessionRoute(s)}
+}
+
+func sessionRoute(s *session) commandRoute {
+	r := commandRoute{ephemeral: s.ephemeral}
 	switch c := s.c.(type) {
 	case *control.HubClient:
 		r.hubURL = c.HubURL
@@ -283,15 +292,20 @@ func newAgentLaunchReceipt(s *session) agentLaunchReceipt {
 // token in its environment. Never copy the token into a receipt. The result is
 // empty when the route does not survive the command, because the temporary Hub
 // of an ephemeral session closes when the command exits.
-func (r agentLaunchReceipt) routeCommand(command string) string {
+func (r commandRoute) routeCommand(command string) string {
 	if r.ephemeral {
 		return ""
 	}
 	if r.hubURL != "" {
-		return "leapmux --hub " + shellquote.POSIX.Arg(r.hubURL) + " " + strings.TrimPrefix(command, "leapmux ")
+		return "leapmux --hub " + shellquote.ForOS(runtime.GOOS).Arg(r.hubURL) + " " + strings.TrimPrefix(command, "leapmux ")
+	}
+	if strings.HasPrefix(r.socketURL, "npipe:") {
+		// A token belongs to the original IPC session. Stop before the
+		// command can fall back to a different pipe or stored Hub.
+		return "if ($env:" + controlenv.SocketVariable + " -cne " + shellquote.PowerShell.Quote(r.socketURL) + ") { throw 'Run this command in the original LeapMux tab' }; " + command
 	}
 	if r.socketURL != "" {
-		return controlenv.SocketVariable + "=" + shellquote.POSIX.Arg(r.socketURL) + " " + command
+		return controlenv.SocketVariable + "=" + shellquote.ForOS(runtime.GOOS).Arg(r.socketURL) + " " + command
 	}
 	return command
 }
@@ -402,13 +416,13 @@ func agentLaunchCanReplay(inv *cli.Invocation) bool {
 
 func appendWaitRetryFlags(inv *cli.Invocation, parts []string, includeOutputSchema bool) []string {
 	if inv.Changed("timeout") {
-		parts = append(parts, "--timeout", shellquote.POSIX.Arg(inv.Command.Flags().Lookup("timeout").Value.String()))
+		parts = append(parts, "--timeout", shellquote.ForOS(runtime.GOOS).Arg(inv.Command.Flags().Lookup("timeout").Value.String()))
 	}
 	if includeOutputSchema && inv.Changed(outputSchemaFlag) {
-		parts = append(parts, "--"+outputSchemaFlag, shellquote.POSIX.Arg(stringFlag(inv, outputSchemaFlag)))
+		parts = append(parts, "--"+outputSchemaFlag, shellquote.ForOS(runtime.GOOS).Arg(stringFlag(inv, outputSchemaFlag)))
 	}
 	if inv.Changed(schemaRetriesFlag) {
-		parts = append(parts, "--"+schemaRetriesFlag, shellquote.POSIX.Arg(inv.Command.Flags().Lookup(schemaRetriesFlag).Value.String()))
+		parts = append(parts, "--"+schemaRetriesFlag, shellquote.ForOS(runtime.GOOS).Arg(inv.Command.Flags().Lookup(schemaRetriesFlag).Value.String()))
 	}
 	return parts
 }
@@ -419,35 +433,35 @@ func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags
 	}
 	for _, flagName := range stringFlags {
 		if inv.Changed(flagName) {
-			parts = append(parts, "--"+flagName, shellquote.POSIX.Arg(stringFlag(inv, flagName)))
+			parts = append(parts, "--"+flagName, shellquote.ForOS(runtime.GOOS).Arg(stringFlag(inv, flagName)))
 		}
 	}
 	p := frozen.placement
-	parts = append(parts, "--worker", shellquote.POSIX.Arg("id:"+p.WorkerID), "--workspace", shellquote.POSIX.Arg("id:"+p.WorkspaceID))
+	parts = append(parts, "--worker", shellquote.ForOS(runtime.GOOS).Arg("id:"+p.WorkerID), "--workspace", shellquote.ForOS(runtime.GOOS).Arg("id:"+p.WorkspaceID))
 	if p.TileID != "" {
-		parts = append(parts, "--tile", shellquote.POSIX.Arg("id:"+p.TileID))
+		parts = append(parts, "--tile", shellquote.ForOS(runtime.GOOS).Arg("id:"+p.TileID))
 	}
 	if p.ParentTabID == "" {
 		parts = append(parts, "--top-level")
 	} else {
-		parts = append(parts, "--parent", shellquote.POSIX.Arg("id:"+p.ParentTabID))
+		parts = append(parts, "--parent", shellquote.ForOS(runtime.GOOS).Arg("id:"+p.ParentTabID))
 	}
 	if p.Position.refID != "" {
-		parts = append(parts, flagLabelForPositionKind(p.Position.kind), shellquote.POSIX.Arg("id:"+p.Position.refID))
+		parts = append(parts, flagLabelForPositionKind(p.Position.kind), shellquote.ForOS(runtime.GOOS).Arg("id:"+p.Position.refID))
 	}
 	if frozen.scratch {
 		parts = append(parts, "--scratch")
 	} else if frozen.dir != "" {
-		parts = append(parts, "--dir", shellquote.POSIX.Arg(frozen.dir))
+		parts = append(parts, "--dir", shellquote.ForOS(runtime.GOOS).Arg(frozen.dir))
 		for _, dir := range frozen.additionalDirs {
-			parts = append(parts, "--add-dir", shellquote.POSIX.Arg(dir))
+			parts = append(parts, "--add-dir", shellquote.ForOS(runtime.GOOS).Arg(dir))
 		}
 	} else {
 		parts = append(parts, "--dir=")
 	}
 	parts = append(parts, "--"+launchReplayHashFlag, frozen.hash)
 	for _, opt := range inv.StringArray("option") {
-		parts = append(parts, "--option", shellquote.POSIX.Arg(opt))
+		parts = append(parts, "--option", shellquote.ForOS(runtime.GOOS).Arg(opt))
 	}
 	for _, boolName := range []string{"first", "last", "focus", "no-focus", "wait", "all"} {
 		if inv.Changed(boolName) && boolFlag(inv, boolName) {
@@ -465,20 +479,20 @@ func appendRetryPositionalPrompt(inv *cli.Invocation, parts []string) []string {
 	if strings.HasPrefix(prompt, "-") {
 		parts = append(parts, "--")
 	}
-	return append(parts, shellquote.POSIX.Arg(prompt))
+	return append(parts, shellquote.ForOS(runtime.GOOS).Arg(prompt))
 }
 
 func formatAgentOpenRetryCmd(inv *cli.Invocation, requestID string, frozen *launchReplayPlacement) string {
 	parts := []string{"leapmux", "agent", "open"}
 	if frozen != nil && frozen.provider != "" {
-		parts = append(parts, "--provider", shellquote.POSIX.Arg(frozen.provider))
+		parts = append(parts, "--provider", shellquote.ForOS(runtime.GOOS).Arg(frozen.provider))
 	}
 	parts = appendSharedOpenRetryFlags(inv, parts, []string{
 		"model", "effort", "permission-mode", permissionsFlag, preferPermissionsFlag, "title",
 		"message", "resume", "worktree", "use-worktree",
 		"checkout", "new-branch", "base",
 	}, frozen)
-	parts = append(parts, "--request-id", shellquote.POSIX.Arg(requestID))
+	parts = append(parts, "--request-id", shellquote.ForOS(runtime.GOOS).Arg(requestID))
 	parts = appendRetryPositionalPrompt(inv, parts)
 	return strings.Join(parts, " ")
 }
@@ -486,7 +500,7 @@ func formatAgentOpenRetryCmd(inv *cli.Invocation, requestID string, frozen *laun
 func formatAgentForkRetryCmd(inv *cli.Invocation, requestID string, frozen *launchReplayPlacement) string {
 	parts := []string{"leapmux", "agent", "fork"}
 	if inv != nil {
-		parts = append(parts, shellquote.POSIX.Arg("id:"+frozen.sourceID))
+		parts = append(parts, shellquote.ForOS(runtime.GOOS).Arg("id:"+frozen.sourceID))
 		parts = appendSharedOpenRetryFlags(inv, parts, []string{
 			"model", "effort", "permission-mode", "permissions", "title",
 			"message", "worktree", "use-worktree",
@@ -496,13 +510,13 @@ func formatAgentForkRetryCmd(inv *cli.Invocation, requestID string, frozen *laun
 			parts = append(parts, "--fresh")
 		}
 	}
-	parts = append(parts, "--request-id", shellquote.POSIX.Arg(requestID))
+	parts = append(parts, "--request-id", shellquote.ForOS(runtime.GOOS).Arg(requestID))
 	parts = appendRetryPositionalPrompt(inv, parts)
 	return strings.Join(parts, " ")
 }
 
 func buildTerminalRunRetryCmd(inv *cli.Invocation, terminalID, command string, wait bool, requestID string) string {
-	parts := []string{"leapmux", "terminal", "run", shellquote.POSIX.Arg(terminalID)}
+	parts := []string{"leapmux", "terminal", "run", shellquote.ForOS(runtime.GOOS).Arg(terminalID)}
 	if wait {
 		parts = append(parts, "--wait")
 	}
@@ -511,31 +525,31 @@ func buildTerminalRunRetryCmd(inv *cli.Invocation, terminalID, command string, w
 			parts = append(parts, "--exit")
 		}
 		if inv.Changed("text") {
-			parts = append(parts, "--text", shellquote.POSIX.Arg(stringFlag(inv, "text")))
+			parts = append(parts, "--text", shellquote.ForOS(runtime.GOOS).Arg(stringFlag(inv, "text")))
 		}
 		if inv.Changed("regex") {
-			parts = append(parts, "--regex", shellquote.POSIX.Arg(stringFlag(inv, "regex")))
+			parts = append(parts, "--regex", shellquote.ForOS(runtime.GOOS).Arg(stringFlag(inv, "regex")))
 		}
 		if boolFlag(inv, "change") {
 			parts = append(parts, "--change")
 		}
 		if inv.Changed("after-offset") {
-			parts = append(parts, "--after-offset", shellquote.POSIX.Arg(inv.Command.Flags().Lookup("after-offset").Value.String()))
+			parts = append(parts, "--after-offset", shellquote.ForOS(runtime.GOOS).Arg(inv.Command.Flags().Lookup("after-offset").Value.String()))
 		}
 		if boolFlag(inv, "scrollback") {
 			parts = append(parts, "--scrollback")
 		}
 		if inv.Changed("timeout") {
-			parts = append(parts, "--timeout", shellquote.POSIX.Arg(inv.Command.Flags().Lookup("timeout").Value.String()))
+			parts = append(parts, "--timeout", shellquote.ForOS(runtime.GOOS).Arg(inv.Command.Flags().Lookup("timeout").Value.String()))
 		}
 		if inv.Changed("workspace") {
-			parts = append(parts, "--workspace", shellquote.POSIX.Arg(stringFlag(inv, "workspace")))
+			parts = append(parts, "--workspace", shellquote.ForOS(runtime.GOOS).Arg(stringFlag(inv, "workspace")))
 		}
 	}
-	parts = append(parts, "--request-id", shellquote.POSIX.Arg(requestID))
+	parts = append(parts, "--request-id", shellquote.ForOS(runtime.GOOS).Arg(requestID))
 	if strings.HasPrefix(command, "-") {
 		parts = append(parts, "--")
 	}
-	parts = append(parts, shellquote.POSIX.Arg(command))
+	parts = append(parts, shellquote.ForOS(runtime.GOOS).Arg(command))
 	return strings.Join(parts, " ")
 }

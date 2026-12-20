@@ -55,7 +55,7 @@ One account's active authorization of an **app** across all machines where it ru
 
 ### Consent screen
 
-The Hub page displayed when an app requests access. It shows the app's name, warns when no administrator has verified it, and describes every requested permission in plain language (for example, *Type into your terminals, which runs any command on your machine*). Approving requires a recently proven factor. See [Accounts & Connected Apps](/docs/using/accounts-and-apps/).
+The Hub page displayed when an app requests access. It shows the app's name, warns when no administrator has verified it, and describes every requested permission in plain language (for example, *Open and control your terminal sessions, including running arbitrary commands*). Approving requires a recently proven factor. See [Accounts & Connected Apps](/docs/using/accounts-and-apps/).
 
 ### Control CLI
 

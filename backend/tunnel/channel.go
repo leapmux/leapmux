@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"slices"
@@ -24,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/logging"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/util/ctxutil"
@@ -483,7 +483,7 @@ func OpenChannel(ctx context.Context, hubURL, workerID string, opts *OpenChannel
 	defer func() {
 		if rollback {
 			hs.Clear()
-			rollbackRegisteredChannel(channelClient, opts, channelID)
+			rollbackRegisteredChannel(ctx, channelClient, opts, channelID)
 		}
 	}()
 	// The Hub establishes channel identity and names it here; this end never
@@ -656,7 +656,7 @@ func OpenChannel(ctx context.Context, hubURL, workerID string, opts *OpenChannel
 		return nil, errors.New("open channel: channel closed before handout")
 	}
 
-	slog.Info("tunnel E2EE channel opened", "channel_id", channelID, "worker_id", workerID)
+	logging.FromContext(ctx).Debug("tunnel E2EE channel opened", "channel_id", channelID, "worker_id", workerID)
 	rollback = false
 	return ch, nil
 }
@@ -669,12 +669,12 @@ func checkOpenCanceled(ctx, lifetimeCtx context.Context) error {
 	return lifetimeCtx.Err()
 }
 
-func rollbackRegisteredChannel(client leapmuxv1connect.ChannelServiceClient, opts *OpenChannelOptions, channelID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func rollbackRegisteredChannel(parent context.Context, client leapmuxv1connect.ChannelServiceClient, opts *OpenChannelOptions, channelID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 	defer cancel()
 	req := &leapmuxv1.CloseChannelRequest{ChannelId: channelID}
 	if _, err := client.CloseChannel(opts.authedCtx(ctx), req); err != nil {
-		slog.Warn("failed to roll back registered channel", "channel_id", channelID, "error", err)
+		logging.FromContext(ctx).Warn("failed to roll back registered channel", "channel_id", channelID, "error", err)
 	}
 }
 
@@ -690,8 +690,13 @@ func (ch *Channel) Closed() bool {
 	return ch.closed.Load() || ch.ctx.Err() != nil
 }
 
-// recordCloseErr records the first transport error that ended the channel's
-// receive loop so callers waking on ch.ctx.Done() receive the underlying
+// TransportClosedError reports a peer or relay closure and retains its cause.
+type TransportClosedError struct{ cause error }
+
+func (e *TransportClosedError) Error() string { return e.cause.Error() }
+func (e *TransportClosedError) Unwrap() error { return e.cause }
+
+// recordCloseErr records the first transport error that ended the channel so callers waking on ch.ctx.Done() receive the underlying
 // failure (such as a WebSocket CloseError) instead of context.Canceled.
 func (ch *Channel) recordCloseErr(err error) {
 	if err == nil {
@@ -699,7 +704,7 @@ func (ch *Channel) recordCloseErr(err error) {
 	}
 	ch.closeErrMu.Lock()
 	if ch.closeErr == nil {
-		ch.closeErr = err
+		ch.closeErr = &TransportClosedError{cause: err}
 	}
 	ch.closeErrMu.Unlock()
 }
@@ -771,9 +776,8 @@ func (ch *Channel) CloseDone() <-chan struct{} {
 // ensureRekeyed before the wait starts. CallRequest preserves an explicit
 // caller deadline (including budgets longer than 30s, such as SSH bootstrap)
 // and applies defaultCallRPCTimeout (30s) to ordinary calls with no deadline.
-// Setup Apply and Resume wait until the caller or channel ends. A
-// cancelled ctx no longer tears down the shared channel mid-rekey (the Ack wait
-// relies on the channel lifetime and Ack timer).
+// A process input write waits for acknowledgement, caller cancellation, or
+// channel closure. The rekey Ack wait uses the channel lifetime and Ack timer.
 func (ch *Channel) CallRPC(ctx context.Context, method string, payload []byte) (*leapmuxv1.InnerRpcResponse, error) {
 	return ch.CallRequest(ctx, &leapmuxv1.InnerRpcRequest{Method: method, Payload: payload})
 }
@@ -794,33 +798,39 @@ func (ch *Channel) CallRequest(ctx context.Context, req *leapmuxv1.InnerRpcReque
 	defer func() {
 		ch.UnregisterPending(reqID)
 	}()
-	return ch.waitForRPCResponse(ctx, respCh)
+	return ch.waitForRPCResponse(ctx, respCh, channelwire.IsProcessInputWrite(req.GetMethod(), req.GetPayload()))
 }
 
-func (ch *Channel) waitForRPCResponse(ctx context.Context, respCh <-chan *leapmuxv1.InnerRpcResponse) (*leapmuxv1.InnerRpcResponse, error) {
+func (ch *Channel) waitForRPCResponse(ctx context.Context, respCh <-chan *leapmuxv1.InnerRpcResponse, processInputWrite bool) (*leapmuxv1.InnerRpcResponse, error) {
 	var fallbackCh <-chan time.Time
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline && !processInputWrite {
 		fallbackTimer := ch.callTimeoutClock().NewTimer(defaultCallRPCTimeout, callRequestTimeoutTag)
 		defer fallbackTimer.Stop(callRequestTimeoutTag)
 		fallbackCh = fallbackTimer.C
 	}
+	// The receiver never closes respCh. A peer can close the channel
+	// immediately after sending a complete response.
+	var resp *leapmuxv1.InnerRpcResponse
 	select {
-	case resp := <-respCh:
-		// No closed/nil arm: respCh is never closed and recvLoop never delivers nil
-		// (see Close). A close-time wake-up arrives on ch.ctx.Done() below instead --
-		// an arm here claiming otherwise would tell the next reader that a bare
-		// receive is safe, which is the one thing that would hang forever.
-		if err := channelwire.ErrorOf(resp.GetError()); err != nil {
-			return nil, err
-		}
-		return resp, nil
+	case resp = <-respCh:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-fallbackCh:
 		return nil, fmt.Errorf("rpc timeout: %w", context.DeadlineExceeded)
 	case <-ch.ctx.Done():
-		return nil, ch.closedErr()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		select {
+		case resp = <-respCh:
+		default:
+			return nil, ch.closedErr()
+		}
 	}
+	if err := channelwire.ErrorOf(resp.GetError()); err != nil {
+		return nil, err
+	}
+	return resp, nil
 }
 
 // SendRPCNoWait sends an inner RPC after atomically installing all handlers.
@@ -1063,7 +1073,7 @@ func (ch *Channel) rekeyIdleLoop() {
 			return
 		case <-ticker.C:
 			if err := ch.ensureRekeyed(ch.ctx); err != nil && ch.ctx.Err() == nil {
-				slog.Warn("idle rekey failed", "channel_id", ch.channelID, "error", err)
+				logging.FromContext(ch.ctx).Warn("idle rekey failed", "channel_id", ch.channelID, "error", err)
 			}
 		}
 	}
@@ -1118,7 +1128,11 @@ func (ch *Channel) sendInnerRaw(ctx context.Context, correlationID uint64, msg *
 			}
 			writeCtx, cancelWrite := context.WithTimeout(ch.ctx, channelFrameWriteTimeout)
 			defer cancelWrite()
-			return channelwire.WriteChannelMessage(writeCtx, ch.ws, frame)
+			err = channelwire.WriteChannelMessage(writeCtx, ch.ws, frame)
+			if err != nil && !ch.Closed() {
+				ch.recordCloseErr(err)
+			}
+			return err
 		}); err != nil {
 		// An encrypt failure (nonce exhaustion) abandons this message BETWEEN
 		// chunks and a write failure means the transport is broken: either way
@@ -1311,7 +1325,7 @@ func (ch *Channel) reassemble(correlationID uint64, flags leapmuxv1.ChannelMessa
 	// recvLoop, so dropping it does not desync the session.
 	more, validFlags := channelwire.ChunkContinuation(flags)
 	if !validFlags {
-		slog.Warn("tunnel channel dropped message with out-of-spec flags",
+		logging.FromContext(ch.ctx).Warn("tunnel channel dropped message with out-of-spec flags",
 			"channel_id", ch.channelID, "correlation_id", correlationID, "flags", flags)
 		return nil, false
 	}
@@ -1321,11 +1335,11 @@ func (ch *Channel) reassemble(correlationID uint64, flags leapmuxv1.ChannelMessa
 	case reassembleActBuffered:
 		return nil, false
 	case reassembleActDropRetiredID:
-		slog.Debug("tunnel channel dropped a late chunk for a retired correlation id",
+		logging.FromContext(ch.ctx).Debug("tunnel channel dropped a late chunk for a retired correlation id",
 			"channel_id", ch.channelID, "correlation_id", correlationID)
 		return nil, false
 	case reassembleActDropUnknownID:
-		slog.Warn("tunnel channel dropped a chunk for a correlation id that it never allocated",
+		logging.FromContext(ch.ctx).Warn("tunnel channel dropped a chunk for a correlation id that it never allocated",
 			"channel_id", ch.channelID, "correlation_id", correlationID)
 		return nil, false
 	case reassembleActTooLarge:
@@ -1363,24 +1377,25 @@ func (ch *Channel) recvLoop() {
 				ch.recordCloseErr(err)
 			}
 			if !closing {
-				slog.Error("tunnel channel recv error", "channel_id", ch.channelID, "error", err)
+				logging.FromContext(ch.ctx).Error("tunnel channel recv error", "channel_id", ch.channelID, "error", err)
 			}
 			return
 		}
 
 		if chMsg.GetChannelId() != ch.channelID {
-			slog.Error("tunnel frame belongs to a different channel",
+			logging.FromContext(ch.ctx).Error("tunnel frame belongs to a different channel",
 				"channel_id", ch.channelID, "received_channel_id", chMsg.GetChannelId())
 			return
 		}
 		if channelwire.IsCloseNotification(chMsg) {
-			slog.Debug("tunnel channel received close frame", "channel_id", ch.channelID)
+			ch.recordCloseErr(errors.New("worker channel closed"))
+			logging.FromContext(ch.ctx).Debug("tunnel channel received close frame", "channel_id", ch.channelID)
 			return
 		}
 		correlationID := chMsg.GetCorrelationId()
 		plaintext, decErr := channelwire.OpenChannelMessage(ch.session, chMsg)
 		if decErr != nil {
-			slog.Error("tunnel channel decrypt error", "channel_id", ch.channelID, "error", decErr)
+			logging.FromContext(ch.ctx).Error("tunnel channel decrypt error", "channel_id", ch.channelID, "error", decErr)
 			return
 		}
 
@@ -1392,7 +1407,7 @@ func (ch *Channel) recvLoop() {
 
 		var inner leapmuxv1.InnerMessage
 		if err := proto.Unmarshal(plaintext, &inner); err != nil {
-			slog.Error("tunnel channel unmarshal error", "channel_id", ch.channelID, "error", err)
+			logging.FromContext(ch.ctx).Error("tunnel channel unmarshal error", "channel_id", ch.channelID, "error", err)
 			continue
 		}
 
@@ -1412,7 +1427,7 @@ func (ch *Channel) recvLoop() {
 
 		case *leapmuxv1.InnerMessage_RekeyRequest:
 			// Clients initiate; workers never send Request to us.
-			slog.Warn("tunnel channel ignored unexpected rekey request",
+			logging.FromContext(ch.ctx).Warn("tunnel channel ignored unexpected rekey request",
 				"channel_id", ch.channelID, "correlation_id", correlationID)
 		}
 	}
@@ -1462,7 +1477,7 @@ func (ch *Channel) deliverResponse(correlationID uint64, resp *leapmuxv1.InnerRp
 		// Unreachable for a correct handler: a one-shot registration is
 		// consumed above, and the tunnel's shared ack channel is sized so it
 		// cannot fill (see Conn.acks). Logged as the anomaly it would be.
-		slog.Warn("tunnel channel dropped response for correlation id: handler buffer full",
+		logging.FromContext(ch.ctx).Warn("tunnel channel dropped response for correlation id: handler buffer full",
 			"channel_id", ch.channelID, "correlation_id", correlationID)
 	}
 	return true
@@ -1521,7 +1536,7 @@ func (ch *Channel) routeResponse(correlationID uint64, resp *leapmuxv1.InnerRpcR
 // own request via deliverRPCError, mirroring the worker's per-request sendError,
 // so one bad frame never tears down the shared channel.
 func (ch *Channel) deliverTooLarge(correlationID uint64, message string) {
-	slog.Warn("tunnel channel frame rejected; erroring request",
+	logging.FromContext(ch.ctx).Warn("tunnel channel rejected the frame and failed the request",
 		"channel_id", ch.channelID, "correlation_id", correlationID, "reason", message)
 	ch.deliverRPCError(correlationID, errCodeResourceExhausted, message)
 }

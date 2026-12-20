@@ -1306,7 +1306,12 @@ async function captureSecurityAndLauncherViews(
       clientName: 'Deploy Bot',
       clientUri: 'https://deploy.acme.dev',
       redirectUris: [LOOPBACK_REDIRECT_URI],
-      scopes: [Scope.WORKSPACE_READ, Scope.AGENT_READ, Scope.AGENT_WRITE],
+      scopes: [
+        Scope.WORKSPACE_READ,
+        Scope.AGENT_READ,
+        Scope.AGENT_WRITE,
+        Scope.TERMINAL_WRITE,
+      ],
       visibility: AppVisibility.PRIVATE,
       clientType: AppClientType.PUBLIC,
     })
@@ -1333,7 +1338,7 @@ async function captureSecurityAndLauncherViews(
       await consentPage.goto(authorizeURL(hubUrl, {
         clientId,
         extra: {
-          scope: 'workspace:read agent:read agent:write',
+          scope: 'workspace:read agent:read agent:write terminal:write',
           installation_name: 'ci-runner-01',
         },
       }), { waitUntil: 'domcontentloaded' })

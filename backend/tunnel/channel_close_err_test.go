@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -213,54 +214,61 @@ func TestSendInnerRaw_WriteFailureWithRecordedTransportCloseErr(t *testing.T) {
 		},
 	}
 
-	t.Run("live caller ctx wraps transportCloseErr on write failure", func(t *testing.T) {
-		opCtx := testutil.DeadlineContext(t)
+	for _, recorded := range []bool{false, true} {
+		t.Run("live caller ctx handles write failure", func(t *testing.T) {
+			opCtx := testutil.DeadlineContext(t)
 
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			conn, err := websocket.Accept(w, r, nil)
-			if err != nil {
-				return
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				_ = conn.CloseNow()
+			}))
+			t.Cleanup(srv.Close)
+
+			wsConn, _, err := websocket.Dial(opCtx, "ws"+srv.URL[len("http"):], &websocket.DialOptions{
+				HTTPClient: srv.Client(),
+			})
+			require.NoError(t, err)
+			require.NoError(t, wsConn.CloseNow())
+
+			key, err := noiseutil.GenerateCompositeKeypair()
+			require.NoError(t, err)
+			keys := workerKeysOf(t, key)
+			initHS, msg1, err := noiseutil.InitiatorHandshake1("worker-write-fail", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, keys.GetP521(), keys.GetMlkem(), keys.GetSlhdsa())
+			require.NoError(t, err)
+			defer initHS.Clear()
+			msg2, respSession, err := noiseutil.ResponderHandshake(key, "worker-write-fail", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, msg1)
+			require.NoError(t, err)
+			defer respSession.Zero()
+			initSession, err := initHS.Finish(msg2)
+			require.NoError(t, err)
+			defer initSession.Zero()
+
+			chCtx, chCancel := context.WithCancel(t.Context())
+			defer chCancel()
+			ch := &Channel{
+				channelID:      "ch-write-fail",
+				session:        initSession,
+				ws:             wsConn,
+				ctx:            chCtx,
+				cancel:         chCancel,
+				maxReassembled: contracts.MaxMessageSize,
 			}
-			_ = conn.CloseNow()
-		}))
-		t.Cleanup(srv.Close)
-
-		wsConn, _, err := websocket.Dial(opCtx, "ws"+srv.URL[len("http"):], &websocket.DialOptions{
-			HTTPClient: srv.Client(),
+			if recorded {
+				ch.recordCloseErr(policyErr)
+			}
+			err = ch.sendInnerRaw(opCtx, 1, msg)
+			require.ErrorAs(t, err, new(*TransportClosedError))
+			require.ErrorAs(t, ch.closedErr(), new(*TransportClosedError))
+			if recorded {
+				assertPolicyCloseError(t, err)
+			}
+			assert.ErrorIs(t, ch.Context().Err(), context.Canceled, "a transport write failure must cancel the channel")
 		})
-		require.NoError(t, err)
-		require.NoError(t, wsConn.CloseNow())
 
-		key, err := noiseutil.GenerateCompositeKeypair()
-		require.NoError(t, err)
-		keys := workerKeysOf(t, key)
-		initHS, msg1, err := noiseutil.InitiatorHandshake1("worker-write-fail", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, keys.GetP521(), keys.GetMlkem(), keys.GetSlhdsa())
-		require.NoError(t, err)
-		defer initHS.Clear()
-		msg2, respSession, err := noiseutil.ResponderHandshake(key, "worker-write-fail", leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, msg1)
-		require.NoError(t, err)
-		defer respSession.Zero()
-		initSession, err := initHS.Finish(msg2)
-		require.NoError(t, err)
-		defer initSession.Zero()
-
-		chCtx, chCancel := context.WithCancel(t.Context())
-		defer chCancel()
-		ch := &Channel{
-			channelID:      "ch-write-fail",
-			session:        initSession,
-			ws:             wsConn,
-			ctx:            chCtx,
-			cancel:         chCancel,
-			maxReassembled: contracts.MaxMessageSize,
-		}
-		ch.recordCloseErr(policyErr)
-
-		err = ch.sendInnerRaw(opCtx, 1, msg)
-		assertPolicyCloseError(t, err)
-		assert.ErrorIs(t, ch.Context().Err(), context.Canceled, "a transport write failure must cancel the channel")
-	})
-
+	}
 	t.Run("canceled caller ctx preserves context.Canceled despite recorded transportCloseErr", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			chCtx, chCancel := context.WithCancel(context.Background())
@@ -331,4 +339,40 @@ func TestOpenChannelPreHandoutPolicyCloseAfterPinPublicationPreservesCloseError(
 	assertPolicyCloseError(t, got.err)
 	assert.True(t, pin.wasPublished(), "a published pin must remain after a pre-handout close")
 	assert.Equal(t, pinHubChannelID, hub.closedChannelID(), "the failed open must roll the registration back")
+}
+
+func TestCallRPCKeepsCallerCancellationDistinctFromPeerClose(t *testing.T) {
+	ch, peer, peerWS, _ := pairedRekeyChannel(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := ch.CallRPC(ctx, leapmuxv1connect.WorkerSystemServicePingProcedure, nil)
+		done <- err
+	}()
+	_, _ = readPeerRequest(t, peer, peerWS)
+	cancel()
+	require.NoError(t, channelwire.WriteChannelMessage(t.Context(), peerWS, channelwire.CloseNotification(ch.channelID)))
+	err := testutil.Receive(t, done, "the canceled RPC")
+	require.ErrorIs(t, err, context.Canceled)
+	var closed *TransportClosedError
+	require.False(t, errors.As(err, &closed))
+}
+
+func TestChannelBufferedPeerResponse(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	ch := &Channel{ctx: ctx}
+	ch.recordCloseErr(errors.New("peer closed after responding"))
+	cancel()
+	// Both cases are ready before the waiter starts. Exercise both choices
+	// of the select without depending on the scheduling of the receive loop.
+	for range 128 {
+		responses := make(chan *leapmuxv1.InnerRpcResponse, 1)
+		response := channelwire.NewPayloadResponse([]byte("finished"))
+		responses <- response
+		got, err := ch.waitForRPCResponse(t.Context(), responses, true)
+		require.NoError(t, err)
+		require.Same(t, response, got)
+	}
 }

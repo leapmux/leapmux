@@ -1,4 +1,4 @@
 interface:
   display_name: "LeapMux Handoff"
-  short_description: "Transfer an in-progress task cleanly to another LeapMux agent"
-  default_prompt: "Use the leapmux-handoff skill to prepare a complete briefing and transfer this task cleanly to another LeapMux agent."
+  short_description: "Hand off tasks with exact revisions and verification evidence"
+  default_prompt: "Use the leapmux-handoff skill to transfer responsibility with the source revisions and verification results."

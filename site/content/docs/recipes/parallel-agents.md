@@ -60,7 +60,7 @@ The skill starts or reuses the coordinator's request watcher before opening the 
 Run `leapmux agent wait children --any` to wake as soon as a child settles or asks for input.
 {{< /tip-of-the-day >}}
 
-You can also drive all three agents from a shell or script inside your repository root. First create `$LEAPMUX_DIR/tmp/` and write each assignment to a file so multiline briefs never break shell quoting. LeapMux sets `LEAPMUX_DIR` in each agent and terminal that it starts, and adds the `.leapmux` categories, `tmp` among them, to `.git/info/exclude`:
+You can also drive all three agents from an external shell or script. Run the following from your local copy of the repository. First create `$LEAPMUX_DIR/tmp/` and write each assignment to a file so multiline briefs never break shell quoting. LeapMux sets `LEAPMUX_DIR` in each agent and terminal that it starts, and adds the `.leapmux` categories, `tmp` among them, to `.git/info/exclude`:
 
 ```sh
 # LeapMux sets LEAPMUX_DIR in each agent and terminal. Elsewhere, use the repository's .leapmux.
@@ -80,22 +80,24 @@ Document the rate-limit configuration and examples in docs/config.md.
 EOF
 ```
 
-Set `WORKER` to the Worker ID from `leapmux worker list`. Check its provider aliases and registered `permission_presets` before launching the agents.
+Replace the example values with the ID from `leapmux worker list` and the absolute repository path on that Worker. Check its provider aliases and registered `permission_presets` before launching the agents.
 
 ```sh
-leapmux agent providers --worker "$WORKER" --json
+WORKER=your-worker-id
+WORKER_REPO=/absolute/path/to/repo
+leapmux agent providers --worker "id:$WORKER" --json
 ```
 
 Launch three agents in isolated git worktrees branched off `main`. Each launch prefers Smart permissions. The Worker uses the ordinary launch settings if the provider cannot apply the complete Smart preset. Use `--permissions bypass` in place of the preference only when the user explicitly authorizes Bypass for the work.
 
 ```sh
-A1=$(leapmux agent open --dir . --worker "$WORKER" --provider claude --prefer-permissions smart \
+A1=$(leapmux agent open --dir "$WORKER_REPO" --worker "id:$WORKER" --provider claude --prefer-permissions smart \
   --worktree feat/backend-api --base main \
   --title backend-api --no-focus --file "$LEAPMUX_DIR/tmp/brief-api.md" -q)
-A2=$(leapmux agent open --dir . --worker "$WORKER" --provider codex --prefer-permissions smart \
+A2=$(leapmux agent open --dir "$WORKER_REPO" --worker "id:$WORKER" --provider codex --prefer-permissions smart \
   --worktree feat/cli-flags --base main \
   --title cli-flags --no-focus --file "$LEAPMUX_DIR/tmp/brief-cli.md" -q)
-A3=$(leapmux agent open --dir . --worker "$WORKER" --provider gemini --prefer-permissions smart \
+A3=$(leapmux agent open --dir "$WORKER_REPO" --worker "id:$WORKER" --provider agy --prefer-permissions smart \
   --worktree feat/docs-update --base main \
   --title docs-update --no-focus --file "$LEAPMUX_DIR/tmp/brief-docs.md" -q)
 ```
@@ -126,13 +128,23 @@ Never merge based on an agent's summary alone. Review each worktree's changes in
 {{< screenshot src="file-browser-diff" alt="LeapMux file browser with Changed git filter and inline syntax-highlighted unified diff viewer" caption="Inspect each worktree's changed files and inline diffs in the Files sidebar before merging." >}}
 
 ```sh
-leapmux worktree list
-WT=$(leapmux worktree get branch:feat/backend-api -q)
-leapmux git diff --base main --dir "$WT"
-leapmux worktree inspect "$WT"
+leapmux worktree list --worker "id:$WORKER" --dir "$WORKER_REPO"
+WT=$(leapmux worktree get --worker "id:$WORKER" --dir "$WORKER_REPO" branch:feat/backend-api -q)
+leapmux git diff --worker "id:$WORKER" --base main --dir "$WT"
+leapmux worktree inspect --worker "id:$WORKER" "$WT"
 ```
 
-Merge or cherry-pick the verified commits into your target branch and run the full test suite yourself. Once integrated, close the finished agent tabs and choose what happens to each worktree:
+Check for overlap and test the proposed combination before integration. Replace the sample check with a trusted command for your project. A disposable checkout has no original history and does not restrict what the command can do.
+
+```sh
+leapmux worktree overlap --worker "id:$WORKER" --dir "$WORKER_REPO" --base main --check-merge
+SNAP=$(leapmux worktree preview --worker "id:$WORKER" --dir "$WORKER_REPO" --base main \
+  branch:feat/backend-api branch:feat/cli-flags branch:feat/docs-update -q)
+leapmux worktree status --worker "id:$WORKER" "$SNAP" --files
+leapmux worktree verify --worker "id:$WORKER" --snapshot "$SNAP" --require-current -- task lint-backend
+```
+
+Stop on failure. Review any excluded work. The preview leaves the source checkouts intact. Merge or cherry-pick the verified commits only after checking their revisions and confirming the result is current. Run the checks again on the integrated branch. A merge resolution, a new base commit or a test that reads Git history can change the result. After the checks pass, close the finished agent tabs and choose what happens to each worktree:
 
 ```sh
 # Discard temporary worktrees whose commits are already merged (or rejected attempts)

@@ -92,13 +92,6 @@ enum Scope {
   // --- File ----------------------------------------------------------------
 
   // Browse directories and read files on a worker.
-  //
-  // There is no file:write scope, because the Worker registers no file-write
-  // handler. An unused scope on a consent screen is a lie; a future write
-  // handler adds its own. The one destructive path the tab-payload verbs can
-  // reach -- CloseTab of a FILE or IMAGE tab with WORKTREE_ACTION_REMOVE, which runs
-  // `git worktree remove` -- requires SCOPE_GIT_WRITE at the action,
-  // so file:read alone stays read-only.
   SCOPE_FILE_READ = 13;
 
   // --- Git -----------------------------------------------------------------
@@ -166,4 +159,9 @@ enum Scope {
   // another Worker's network (network_worker_id) also requires
   // SCOPE_TUNNEL_OPEN.
   SCOPE_BROWSER_WRITE = 26;
+
+  // Run arbitrary commands without opening a terminal.
+  SCOPE_WORKER_EXEC = 27;
+  // Create or replace files and upload directories on the Worker.
+  SCOPE_FILE_WRITE = 28;
 }

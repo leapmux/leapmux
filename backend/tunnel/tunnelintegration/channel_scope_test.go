@@ -107,7 +107,8 @@ func TestChannelScopeBindsInsideTheNoiseSession(t *testing.T) {
 	// credential that holds terminal:write reaches the handler and fails on the
 	// id instead. Without this the assertion above would pass for an
 	// unimplemented method.
-	wide, _ := authorizeScopedCredential(t, httpClient, hubURL, "file:read terminal:write")
+	wide, controlGrant := authorizeScopedCredential(t, httpClient, hubURL, "terminal:write")
+	assert.ElementsMatch(t, []string{"worker:read", "worker:exec", "terminal:read", "terminal:write"}, controlGrant)
 	wideCh, err := tunnel.OpenChannel(channelOpenContext(t), hubURL, workerID, &tunnel.OpenChannelOptions{
 		LifetimeContext: ctx,
 		BearerToken:     wide,
@@ -119,6 +120,27 @@ func TestChannelScopeBindsInsideTheNoiseSession(t *testing.T) {
 	require.Error(t, err, "the terminal id is still bogus")
 	assert.NotContains(t, err.Error(), "terminal:write",
 		"a granted credential must reach the handler and fail on its own arguments")
+
+	// Check the actual Worker permission without launching a command.
+	preflight, err := proto.Marshal(&leapmuxv1.VerifyIntegrationRequest{Action: "preflight"})
+	require.NoError(t, err)
+	const verify = leapmuxv1connect.WorkerDevelopmentServiceVerifyIntegrationProcedure
+	_, err = wideCh.CallRPC(ctx, verify, preflight)
+	require.NoError(t, err)
+	_, err = ch.CallRPC(ctx, verify, preflight)
+	require.ErrorContains(t, err, "worker:exec")
+
+	execOnly, execGrant := authorizeScopedCredential(t, httpClient, hubURL, "worker:exec")
+	require.ElementsMatch(t, []string{"worker:read", "worker:exec"}, execGrant)
+	execCh, err := tunnel.OpenChannel(channelOpenContext(t), hubURL, workerID, &tunnel.OpenChannelOptions{LifetimeContext: ctx, BearerToken: execOnly})
+	require.NoError(t, err)
+	t.Cleanup(execCh.Close)
+	_, err = execCh.CallRPC(ctx, verify, preflight)
+	require.NoError(t, err)
+	_, err = execCh.CallRPC(ctx, leapmuxv1connect.WorkerTerminalServiceSendInputProcedure, inputPayload)
+	require.ErrorContains(t, err, "terminal:write")
+	_, err = execCh.CallRPC(ctx, leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure, nil)
+	require.ErrorContains(t, err, "terminal:read")
 }
 
 // authorizeScopedCredential runs the device-code flow against a solo hub and

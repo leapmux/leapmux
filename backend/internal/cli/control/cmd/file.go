@@ -120,6 +120,8 @@ func newFileCommand() *cobra.Command {
 			Complete: completeTargets,
 			Run:      runFileSet,
 		}),
+		newFileTransferCommand(true),
+		newFileTransferCommand(false),
 		newFileSearchCommand(),
 		newFileGlobCommand(),
 	)

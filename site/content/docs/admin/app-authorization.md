@@ -54,9 +54,11 @@ Every grant is a set of scopes rendered as plain-language sentences on the conse
 | `agent:write` | Send prompts to your coding agents and answer their permission requests. |
 | `artifact:read` | Read your saved artifacts and their revision history. |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. |
-| `terminal:read` | Read the output of your terminals. |
-| `terminal:write` | Type into your terminals, which runs any command on your machine. |
+| `terminal:read` | Read the output of your terminal sessions. |
+| `terminal:write` | Open and control your terminal sessions, including running arbitrary commands. |
 | `file:read` | Browse and read files on your machines. |
+| `file:write` | Create and replace files on your machines. |
+| `worker:exec` | Run arbitrary commands on your machines without opening a terminal. |
 | `git:read` | Read the git state of your repositories: status, branches, diffs, and history. |
 | `git:write` | Commit, push, and create or delete branches in your repositories. |
 | `tunnel:open` | Open network connections from inside your private network to any address it can reach. |
@@ -69,6 +71,8 @@ Every grant is a set of scopes rendered as plain-language sentences on the conse
 | `browser:write` | Take control of your browser tabs, open pages, click, type, upload files, and run scripts in them. |
 
 A connected app can inspect Browser tabs with `browser:read`. With `browser:write`, it can also act in the browser, take control, and hand control back. Uploading files from a Worker's filesystem additionally requires `file:read`, and opening or driving a browser tab routed through another Worker's network additionally requires `tunnel:open`. See [Browser tab permissions](/docs/using/browser/#who-counts-as-the-user).
+
+An app that only runs non-interactive commands should request `worker:exec`. This includes `worker:read` and grants no terminal API access. An app that controls terminals should request `terminal:write`. It includes `terminal:read`, `worker:exec`, and `worker:read`. Both execution paths allow arbitrary commands with the Worker account's operating system permissions.
 
 Four rules govern all grants:
 

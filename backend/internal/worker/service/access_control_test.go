@@ -369,6 +369,7 @@ type ownerGuardedProbe struct {
 // terminalHandlerCases; the residue is hand-written.
 var ownerGuardedProbes = func() []ownerGuardedProbe {
 	var probes []ownerGuardedProbe
+	probes = append(probes, developmentProbes...)
 	for _, tc := range setupProcedureRequests() {
 		probes = append(probes, ownerGuardedProbe{tc.method, tc.method, func() proto.Message { return tc.request }})
 	}

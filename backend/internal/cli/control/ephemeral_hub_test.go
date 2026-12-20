@@ -1,6 +1,7 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -166,4 +167,20 @@ func TestStartEphemeralSshHub_PropagatesPinStoreErrorAndCleansUp(t *testing.T) {
 	require.NotEmpty(t, capturedDir)
 	_, statErr := os.Stat(capturedDir)
 	assert.True(t, os.IsNotExist(statErr), "ephemeral temp dir %q must be removed on pin store failure", capturedDir)
+}
+
+func TestEphemeralSSHReceiptLogs(t *testing.T) {
+	t.Setenv("LEAPMUX_LOG_LEVEL", "info")
+	old := slog.Default()
+	var stderr, receipt bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&stderr, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	ctx := logging.WithLogger(t.Context(), slog.New(slog.NewTextHandler(&receipt, nil)))
+	hub, err := StartEphemeralSshHub(ctx)
+	require.NoError(t, err)
+	require.NoError(t, hub.Close())
+	require.Empty(t, stderr.String())
+	require.Contains(t, receipt.String(), "hub listening")
+	slog.Info("after hub close")
+	require.Contains(t, stderr.String(), "after hub close")
 }

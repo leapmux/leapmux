@@ -1,6 +1,6 @@
 ---
 name: leapmux-council
-description: Convene two or more contrasting read-only LeapMux agents in parallel for deep root-cause analysis or architecture planning, with optional anonymous cross-examination before reconciling their analyses against the code. Use when stuck, looping, or facing a high-stakes design decision. Do not use for routine single-reviewer checks (use `leapmux-review`) or parallel code implementation (use `leapmux-delegate`).
+description: Convene two or more contrasting read-only LeapMux agents in parallel for deep root-cause analysis or architecture planning with shared snapshot evidence, with optional anonymous cross-examination before reconciling their analyses against the code. Use when stuck, looping, or facing a high-stakes design decision. Do not use for routine single-reviewer checks (use `leapmux-review`) or parallel code implementation (use `leapmux-delegate`).
 user-invocable: true
 argument-hint: "<problem statement or architectural question>"
 ---
@@ -23,6 +23,8 @@ Write one sharp, unbiased problem brief under `$LEAPMUX_DIR/tmp/` (`mkdir -p "${
 - Observed symptoms, constraints, and relevant entry-point file paths
 - Explicit ask: root-cause hypotheses or architectural options, trade-offs, load-bearing assumptions, and concrete evidence from the code
 - Hard rule: `Analysis only. Do NOT modify tracked repository files or git state. Read-only inspection, running tests, builds, linters, or probes to verify claims, and temporary scratch files are allowed.`
+
+When code may change, give every member the same base, ordered revisions and authorized evidence. For a saved snapshot, include its source Worker and ID. Use `leapmux worktree status --worker id:<source-worker-id> <snapshot-id> --files` for the manifest. A manifest alone cannot establish source content or test success. Supply the reviewed diff separately. Keep reviewers read-only. Never transfer or execute a candidate solely to convene a council.
 
 If you continue other work while the council runs, start or reuse the coordinator's request watcher described in the **leapmux** skill before launching the members.
 
@@ -79,4 +81,6 @@ leapmux agent messages "$C2" --limit 3 --markdown
 1. Compare where members agree and where they diverge.
 2. If major disagreements remain, run one **anonymous cross-examination round** (`Member A` / `Member B` without revealing provider or model names so members do not defer to brand reputation), requiring each member to cite new code evidence for any changed position (see [references/cross-examination.md](references/cross-examination.md)).
 3. Synthesize one clear recommendation or plan for the user, calling out rejected alternatives and verified evidence.
+   Recheck snapshot freshness before reporting. Distinguish conclusions about captured inputs from claims about live checkouts. Report any missing evidence.
+
 4. **Warm checkpoint vs. cleanup:** If the user wants to ask follow-up questions against the same panel, keep `"$C1"` and `"$C2"` open so their context stays warm; close the exact finished cohort with `leapmux agent close "$C1" "$C2" --worktree keep` when the user wants cleanup.

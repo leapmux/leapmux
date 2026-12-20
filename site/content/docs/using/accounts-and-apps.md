@@ -95,6 +95,7 @@ When an app requests access, your Hub shows a consent screen (requiring a verifi
 1. **Verification status:** Administrator-vouched apps read **"Authorize {name}?"**; unvouched apps display an **"Authorize an unverified app?"** warning banner. Deny any request you did not initiate.
 2. **Account and destination:** Confirm your account and expected callback destination.
 3. **Requested permissions:** Each requested scope is checked and explained in plain language (for example, `terminal:write` can run shell commands on your Workers, and `tunnel:open` can reach services on a Worker's network). A connected app can inspect Browser tabs with `browser:read`. With `browser:write`, it can also act in the browser, take control, and hand control back. See [Browser tab permissions](/docs/using/browser/#who-counts-as-the-user).
+   Grant `worker:exec` only to an app you trust to run arbitrary programs. It allows commands without opening a terminal. It does not grant access to your terminal sessions through LeapMux. Granting `terminal:write` includes both `terminal:read` and `worker:exec`. The `file:write` scope allows uploads and replacement of existing files and implies `file:read`.
 4. **Hub administration scopes:** Never requested by default and available only to administrators; headless device-code approvals require a second confirmation click for admin scopes.
 
 ### Inspecting and revoking apps
@@ -116,6 +117,7 @@ Under **Preferences → Apps → App registrations**, click **Register an app** 
 
 - Choose **Public** (for CLIs/desktop tools that cannot store a secret) or **Confidential** (for servers; receives a one-time client secret).
 - List exact allowed redirect URLs and choose a **permission ceiling** (the maximum scopes the app may request).
+- The form checks and locks permissions required by another selection. To remove `worker:exec`, clear `terminal:write` first. Then clear `worker:exec` if it remains checked.
 - Narrowing a ceiling strips removed scopes from existing credentials immediately; expanding a ceiling requires fresh user consent. **Retire** revokes all credentials issued to that app.
 
 ## Related chapters

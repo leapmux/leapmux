@@ -184,6 +184,20 @@ type workerCall struct {
 	untimedIPC bool
 }
 
+// Bulk operations stage or materialize the complete payload before replying.
+// Keep the caller's earlier deadline and allow the Worker to finish disk I/O.
+func bulkRequest(in proto.Message) bool {
+	switch r := in.(type) {
+	case *leapmuxv1.DownloadFilesRequest:
+		return r.Open != nil
+	case *leapmuxv1.UploadFilesRequest:
+		return r.Finish
+	case *leapmuxv1.VerifyIntegrationRequest:
+		return r.Action == "ready" || r.Action == "start"
+	}
+	return false
+}
+
 // Call invokes method and returns errors with their original codes for callers that combine operation results.
 func (w workerCall) Call(ctx context.Context, method string, in, out proto.Message) error {
 	if w.openErr != nil {
@@ -192,6 +206,12 @@ func (w workerCall) Call(ctx context.Context, method string, in, out proto.Messa
 	payload, err := proto.Marshal(in)
 	if err != nil {
 		return &codedRPCError{Code: stageMarshalFailed, Cause: err}
+	}
+	if bulkRequest(in) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		untimedIPCLane(&w)
 	}
 	return w.callPayloadWithVersion(ctx, method, payload, out)
 }
@@ -238,7 +258,8 @@ func (w workerCall) callPayload(ctx context.Context, method string, payload []by
 		return w.openErr
 	}
 	if w.ipc != nil {
-		return localIPCCallInnerBest(ctx, w.ipc, w.untimedIPC, w.workerID, method, payload, out)
+		untimed := w.untimedIPC || channelwire.IsProcessInputWrite(method, payload)
+		return localIPCCallInnerBest(ctx, w.ipc, untimed, w.workerID, method, payload, out)
 	}
 	if w.ch == nil {
 		return &codedRPCError{Code: stageInvalidRequest, Cause: errors.New("worker_id is required")}
@@ -271,6 +292,10 @@ func (w workerCall) callPayload(ctx context.Context, method string, payload []by
 func channelRPCError(err error) *codedRPCError {
 	if errors.As(err, new(*channelwire.RPCError)) {
 		return &codedRPCError{Code: stageRPCError, Cause: inBandError(err)}
+	}
+	var closed *tunnel.TransportClosedError
+	if errors.As(err, &closed) {
+		err = connect.NewError(connect.CodeUnavailable, err.Error()).WithCause(err)
 	}
 	return &codedRPCError{Code: stageRPCFailed, Cause: err}
 }
@@ -380,6 +405,9 @@ func localIPCCallInnerBest(ctx context.Context, c *control.WorkerIPCClient, unti
 		return &codedRPCError{Code: stageRPCFailed, Cause: err}
 	}
 	if err := channelwire.ErrorOf(resp.GetError()); err != nil {
+		if resp.GetError().GetReason() == leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED {
+			return &codedRPCError{Code: stageRPCFailed, Cause: inBandError(err)}
+		}
 		// The worker answers a refusal in-band, with its code: the local
 		// worker through dispatchLocal, and a sibling worker through
 		// Router.CallInner, which keeps the sibling's in-band error. Report

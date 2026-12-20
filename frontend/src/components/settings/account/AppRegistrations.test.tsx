@@ -403,6 +403,33 @@ describe('accountAppRegistrations', () => {
       expect(screen.getByLabelText('workspace:read')).toBeEnabled()
     })
 
+    it('locks execution while terminal control requires it and keeps an independent selection', async () => {
+      render(() => <AppRegistrations />)
+      await screen.findByText('My integration')
+      fireEvent.click(screen.getByRole('button', { name: 'Register an app' }))
+      const control = screen.getByLabelText('terminal:write')
+      const execute = screen.getByLabelText('worker:exec')
+      const read = screen.getByLabelText('terminal:read')
+
+      fireEvent.click(control)
+      expect(execute).toBeChecked()
+      expect(execute).toBeDisabled()
+      expect(read).toBeChecked()
+      expect(read).toBeDisabled()
+      fireEvent.click(control)
+      expect(execute).not.toBeChecked()
+      expect(execute).toBeEnabled()
+
+      fireEvent.click(execute)
+      expect(read).not.toBeChecked()
+      expect(control).not.toBeChecked()
+      fireEvent.click(control)
+      expect(execute).toBeDisabled()
+      fireEvent.click(control)
+      expect(execute).toBeEnabled()
+      expect(execute).toBeChecked()
+    })
+
     // The catalogue groups by the families scope.proto itself sections into,
     // and the checkbox's accessible name stays the bare token -- the name a
     // consent screen and a stored grant both read.

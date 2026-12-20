@@ -1,6 +1,6 @@
 ---
 name: leapmux-help
-description: Answer questions about installing, configuring, using, or troubleshooting LeapMux (Hub, Workers, E2EE, tunnels, agent providers, workspaces, CLI, and settings) by consulting live LeapMux Markdown docs (`https://leapmux.dev/llms.txt`) and running minimal read-only diagnostics. Do not activate when the user asks you to drive LeapMux tabs, publish artifacts, or spawn agents (use `leapmux`, `leapmux-artifacts`, `leapmux-delegate`, `leapmux-review`, `leapmux-council`, or `leapmux-handoff`).
+description: Answer questions about installing, configuring, using, or troubleshooting LeapMux (Hub, Workers, E2EE, tunnels, agent providers, workspaces, integration verification, remote execution, file transfer, CLI, and settings) by consulting live LeapMux Markdown docs (`https://leapmux.dev/llms.txt`) and running minimal read-only diagnostics. Do not activate when the user asks you to drive LeapMux tabs, publish artifacts, or spawn agents (use `leapmux`, `leapmux-artifacts`, `leapmux-delegate`, `leapmux-review`, `leapmux-council`, or `leapmux-handoff`).
 user-invocable: true
 argument-hint: "<question, setup goal, or troubleshooting issue>"
 ---
@@ -54,6 +54,11 @@ Compare CLI, Hub, and Worker versions when flags or RPCs fail unexpectedly. Then
 | Skills missing or drifted on a Worker | `leapmux skill status`, `leapmux skill diff`, or `leapmux skill status --worker <worker>` | Target directory (`~/.agents/skills`, `~/.claude/skills`, etc.) and `modified`/`outdated` state |
 | Artifact publication is unavailable | Check whether `LEAPMUX_CONTROL_SOCK` is set in the affected agent, then run `leapmux artifact --help`. | The agent uses the current launch's CLI and scoped socket during its active turn. Check the tool result for a permission refusal. |
 | Invalid CSV or TSV, unavailable revision, or static HTML preview | Read the viewer's diagnostic and open [artifact troubleshooting](https://leapmux.dev/docs/reference/troubleshooting/artifacts/index.md). | Match the displayed error to the input format, the saved version and its source, or the preview profile. |
+| Overlap coverage incomplete | `leapmux worktree list` and `leapmux worker list` | Check the selected repository, missing checkouts and whether the pinned base moved. A gap loses intermediate changes. |
+| Verification stale, interrupted or unknown | `leapmux worktree status --worker id:<source-worker-id> <id> --json` | Compare snapshot ID, freshness, target outcomes and cleanup. Never relaunch as a diagnostic. |
+| Remote command failed | `leapmux worker exec --help` and the existing status receipt | Check worker:exec, the argument delimiter and whether the child or transport returned the status. |
+| Upload refused or disconnected | `leapmux file stat <remote-destination> --worker <worker>` | Check `file:write` and whether the exact Worker destination exists. |
+| Download refused or disconnected | `leapmux file stat <remote-source> --worker <worker>` and local `ls -ld -- <destination>` or `Get-Item -LiteralPath <destination>` | Check `file:read` and the Worker source. Inspect the destination on the machine running the CLI when it is a path. |
 | Version skew between CLI and Hub/Worker | `leapmux version` | Compare against Hub/Worker build version |
 
 ## 4. Strict Safety & Privacy Guardrails

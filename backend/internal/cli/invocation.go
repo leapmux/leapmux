@@ -42,6 +42,11 @@ func ParseArgSpecs(use string) []ArgSpec {
 	}
 	var out []ArgSpec
 	for _, f := range fields[1:] {
+		// Cobra appends [flags] after the child arguments unless Use places it
+		// explicitly before the delimiter. It is never a positional argument.
+		if f == "[flags]" {
+			continue
+		}
 		spec := ArgSpec{}
 		// The repetition mark stands outside the brackets ("<agent>...") or
 		// inside them ("[text...]"); both forms are common.

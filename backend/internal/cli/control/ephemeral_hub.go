@@ -107,6 +107,14 @@ func StartEphemeralSshHub(ctx context.Context) (*EphemeralSshHub, error) {
 
 	// Suppress info-level Hub startup chatter on stderr unless the caller
 	// explicitly set LEAPMUX_LOG_LEVEL.
+	// Standalone SSH owns the CLI process for the entire lifetime of the
+	// temporary server. Hub startup, background loops and shutdown log through
+	// slog.Default, including before Serve receives its context.
+	previousLogger := slog.Default()
+	diagnosticLogger := logging.FromContext(ctx)
+	if diagnosticLogger != previousLogger {
+		slog.SetDefault(diagnosticLogger)
+	}
 	prevLevel := logging.GetLevel()
 	levelSuppressed := false
 	if prevLevel < slog.LevelError && strings.TrimSpace(os.Getenv("LEAPMUX_LOG_LEVEL")) == "" {
@@ -114,6 +122,9 @@ func StartEphemeralSshHub(ctx context.Context) (*EphemeralSshHub, error) {
 		levelSuppressed = true
 	}
 	restoreLogLevel := func() {
+		if diagnosticLogger != previousLogger {
+			slog.SetDefault(previousLogger)
+		}
 		if levelSuppressed {
 			logging.SetLevel(prevLevel)
 		}
@@ -152,7 +163,7 @@ func StartEphemeralSshHub(ctx context.Context) (*EphemeralSshHub, error) {
 		return nil, fmt.Errorf("create ephemeral SSH Hub: %w", err)
 	}
 
-	serveCtx, cancelServe := context.WithCancel(context.Background())
+	serveCtx, cancelServe := context.WithCancel(context.WithoutCancel(ctx))
 	serveDone := make(chan error, 1)
 	go func() {
 		serveDone <- srv.Serve(serveCtx)

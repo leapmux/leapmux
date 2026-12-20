@@ -26,7 +26,8 @@ const Package protoreflect.FullName = "leapmux.v1"
 // MetadataOnlyLogging identifies procedures whose request contents, results,
 // and error diagnostics may contain private source bytes or paths.
 func MetadataOnlyLogging(procedure string) bool {
-	return strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerArtifactServiceName+"/") ||
+	return strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerDevelopmentServiceName+"/") ||
+		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerArtifactServiceName+"/") ||
 		procedure == leapmuxv1connect.WorkerFileServiceReadFileProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceReadGitFileProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure ||

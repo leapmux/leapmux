@@ -232,6 +232,9 @@ func TestGlobalSsh_CommandAllowsTemporarySshMatrix(t *testing.T) {
 	check([]string{"file", "open", "/etc/hosts"}, false, false)
 	check([]string{"git", "status"}, true, false)
 	check([]string{"worktree", "list"}, true, false)
+	for _, verb := range []string{"preview", "verify", "status", "cancel", "forget"} {
+		check([]string{"worktree", verb}, false, false)
+	}
 	check([]string{"tunnel", "forward", "8080:127.0.0.1:8080"}, true, false)
 	check([]string{"skill", "list"}, true, false)
 	check([]string{"worker", "info"}, true, false)

@@ -202,6 +202,8 @@ test.describe('app consent needs an elevated session', () => {
     // Ticked = exactly the closed grant: workspace:read, worker:read,
     // file:read. The ungranted siblings carry no tick.
     await expect(scopes.locator('li.granted')).toHaveCount(3)
+    for (const token of ['worker:exec', 'file:write'])
+      await expect(scopes.locator('li.not-granted').filter({ hasText: token })).toHaveCount(1)
     const workspaceWrite = scopes.locator('li.not-granted').filter({ hasText: 'workspace:write' })
     await expect(workspaceWrite).toHaveCount(1)
     // The tick is PAINTED in the primary colour -- asserted on the mark's
@@ -224,6 +226,23 @@ test.describe('app consent needs an elevated session', () => {
       .boundingBox()
     expect(sentenceBox).toBeTruthy()
     expect(Math.abs(sentenceBox!.y - tokenBox!.y)).toBeLessThan(2)
+  })
+
+  test('shows command execution and file writes with their implied reads', async ({ page, leapmuxServer }) => {
+    const cookie = await elevatedAdminSessionViaAPI(leapmuxServer.hubUrl)
+    await loginViaToken(page, cookie)
+    await page.goto(authorizeURL(leapmuxServer.hubUrl, {
+      extra: { scope: 'worker:exec file:write' },
+    }))
+    const grants = page.locator('.scopes li.granted')
+    await expect(grants).toHaveCount(4)
+    for (const token of [
+      'worker:read',
+      'worker:exec',
+      'file:read',
+      'file:write',
+    ])
+      await expect(grants.filter({ hasText: token })).toHaveCount(1)
   })
 
   // DENY returns to the app immediately, with the standard error.

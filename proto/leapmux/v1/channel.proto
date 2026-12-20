@@ -294,6 +294,10 @@ enum RpcErrorReason {
   RPC_ERROR_REASON_NO_DEFAULT_BROWSER = 1;
   RPC_ERROR_REASON_BROWSER_ARCHIVED = 2;
   RPC_ERROR_REASON_TAB_CREATION_REFUSED = 3;
+  RPC_ERROR_REASON_AMBIGUOUS_WORKTREE = 4;
+  RPC_ERROR_REASON_INTEGRATION_REFUSED = 5;
+  // The relay lost an established channel. The call may have reached its Worker.
+  RPC_ERROR_REASON_RELAY_DISCONNECTED = 6;
 }
 
 // The error an inner RPC answered with. `code` is a google.rpc.Code value;

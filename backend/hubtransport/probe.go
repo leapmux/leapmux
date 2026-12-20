@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/net/http2"
+
+	"github.com/leapmux/leapmux/internal/logging"
 )
 
 // verdict is what the prober knows about one cleartext endpoint.
@@ -127,7 +129,7 @@ func (p *prober) supportsH2C(ctx context.Context) verdict {
 	if started {
 		wait = make(chan struct{})
 		p.inflight = wait
-		go p.runProbe(wait)
+		go p.runProbe(wait, logging.FromContext(ctx))
 	}
 	p.mu.Unlock()
 
@@ -149,7 +151,7 @@ func (p *prober) supportsH2C(ctx context.Context) verdict {
 
 // runProbe runs one probe and publishes its verdict.
 // It owns and closes the completion channel, including when the probe reaches no verdict.
-func (p *prober) runProbe(done chan struct{}) {
+func (p *prober) runProbe(done chan struct{}, logger *slog.Logger) {
 	result := p.probe()
 
 	p.mu.Lock()
@@ -165,7 +167,7 @@ func (p *prober) runProbe(done chan struct{}) {
 
 	if result == verdictUnsupported {
 		p.logNoH2COnce.Do(func() {
-			slog.Info("endpoint does not support cleartext HTTP/2 (h2c). Unary calls use HTTP/1.1.",
+			logger.Info("endpoint does not support cleartext HTTP/2 (h2c). Unary calls use HTTP/1.1.",
 				"endpoint", p.endpointURL)
 		})
 	}

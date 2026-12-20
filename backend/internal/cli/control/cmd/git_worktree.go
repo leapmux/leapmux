@@ -23,7 +23,7 @@ func newWorktreeCommand() *cobra.Command {
 		addWorkingDirFlag(fs, "a directory inside the git working tree")
 		addWorkerFlag(fs)
 	}
-	return withSshPolicy(cli.SetAliases(cli.Group("worktree", "List, inspect, create, and remove git worktrees on a worker",
+	group := cli.Group("worktree", "Compare, verify and manage Git worktrees on a Worker",
 		cli.NewLeaf(cli.Leaf{
 			Use:     "list",
 			Aliases: []string{"ls"},
@@ -106,9 +106,14 @@ filters, and deletes an unmerged branch. Locked worktrees still require
 				{Command: "leapmux worktree inspect"},
 				{Command: "leapmux worktree inspect ~/wt/cli-v2"},
 			},
-			Flags: workingDirFlags,
-			Run:   runGitWorktreeInspect,
-		})), "wt"), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})
+			Flags: func(fs *pflag.FlagSet) {
+				workingDirFlags(fs)
+				fs.Bool("verbose", false, "show processes, TCP listeners and GitHub pull request checks")
+			},
+			Run: runGitWorktreeInspect,
+		}))
+	group.AddCommand(newWorktreeCommands()...)
+	return withSshPolicy(cli.SetAliases(group, "wt"), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})
 }
 
 // gitWorktreeList is the result of `worktree list`.
@@ -402,18 +407,19 @@ func resolveWorktreeSelectorPath(s *session, w workerCall, selector *leapmuxv1.G
 }
 
 type worktreeInspectResult struct {
-	Path                  string   `json:"path"`
-	IsWorktree            bool     `json:"is_worktree"`
-	WorktreePath          string   `json:"worktree_path,omitempty"`
-	WorktreeID            string   `json:"worktree_id,omitempty"`
-	BranchName            string   `json:"branch_name,omitempty"`
-	DetachedHeadCommit    string   `json:"detached_head_commit,omitempty"`
-	RemovalBlockedReason  string   `json:"removal_blocked_reason,omitempty"`
-	RemovalForceReasons   []string `json:"removal_force_reasons,omitempty"`
-	HasUncommittedChanges bool     `json:"has_uncommitted_changes"`
-	DiffAdded             int32    `json:"diff_added,omitempty"`
-	DiffDeleted           int32    `json:"diff_deleted,omitempty"`
-	DiffUntracked         int32    `json:"diff_untracked,omitempty"`
+	Activity              *leapmuxv1.InspectWorktreeActivityResponse `json:"activity,omitempty"`
+	Path                  string                                     `json:"path"`
+	IsWorktree            bool                                       `json:"is_worktree"`
+	WorktreePath          string                                     `json:"worktree_path,omitempty"`
+	WorktreeID            string                                     `json:"worktree_id,omitempty"`
+	BranchName            string                                     `json:"branch_name,omitempty"`
+	DetachedHeadCommit    string                                     `json:"detached_head_commit,omitempty"`
+	RemovalBlockedReason  string                                     `json:"removal_blocked_reason,omitempty"`
+	RemovalForceReasons   []string                                   `json:"removal_force_reasons,omitempty"`
+	HasUncommittedChanges bool                                       `json:"has_uncommitted_changes"`
+	DiffAdded             int32                                      `json:"diff_added,omitempty"`
+	DiffDeleted           int32                                      `json:"diff_deleted,omitempty"`
+	DiffUntracked         int32                                      `json:"diff_untracked,omitempty"`
 	gitInspectionFacts
 	ErrorHint string `json:"error_hint,omitempty"`
 }
@@ -473,6 +479,7 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 	path := raw
 	var rmResp leapmuxv1.InspectWorktreeRemovalResponse
 	var brResp leapmuxv1.InspectBranchDeletionResponse
+	var activity *leapmuxv1.InspectWorktreeActivityResponse
 	if err := withWorkerChannel(s.ctx, s.c, workerID, func(w workerCall) error {
 		if selector != nil {
 			var rerr error
@@ -488,7 +495,17 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 		g.Go(func() error {
 			return w.Call(gctx, leapmuxv1connect.WorkerGitServiceInspectBranchDeletionProcedure, &leapmuxv1.InspectBranchDeletionRequest{Path: path}, &brResp)
 		})
-		return g.Wait()
+		if err := g.Wait(); err != nil {
+			return err
+		}
+		if boolFlag(inv, "verbose") {
+			activity = &leapmuxv1.InspectWorktreeActivityResponse{}
+			req := &leapmuxv1.InspectWorktreeActivityRequest{Path: path}
+			if err := w.Call(s.ctx, leapmuxv1connect.WorkerDevelopmentServiceInspectWorktreeActivityProcedure, req, activity); err != nil {
+				activity.Warnings = []string{err.Error()}
+			}
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -501,7 +518,7 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 		forceReasons = brResp.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons()
 	}
 	gs := brResp.GetGitState()
-	return worktreeInspectResult{
+	return worktreeInspectResult{Activity: activity,
 		Path:                  path,
 		IsWorktree:            brResp.GetIsWorktree(),
 		WorktreePath:          brResp.GetWorktreePath(),

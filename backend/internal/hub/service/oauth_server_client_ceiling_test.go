@@ -302,3 +302,65 @@ func TestClientCeiling_TheGraceRetryReportsTheReachableGrantToo(t *testing.T) {
 		"the retry response must name what the credential reaches, not what the column keeps")
 	assert.Contains(t, strings.Fields(reported), "workspace:read")
 }
+
+func TestClientCeiling_TerminalControlDoesNotExpandStoredConsent(t *testing.T) {
+	t.Parallel()
+	env := setupAPIAuth(t)
+	clientID := seedTestApp(t, env, store.CreateOAuthClientParams{ClientName: "Terminal app", Scopes: "worker:read terminal:read terminal:write worker:exec"})
+	bearer := mintAppCredentialWithGrant(t, env, clientID, "worker:read terminal:read terminal:write")
+	user, err := env.validator.ValidateBearer(t.Context(), bearer)
+	require.NoError(t, err)
+	require.True(t, user.Scopes.Allows(leapmuxv1.Scope_SCOPE_TERMINAL_WRITE))
+	require.False(t, user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKER_EXEC))
+}
+
+// A terminal grant that excludes worker:exec cannot acquire it through
+// refresh, including a retry with the previous secret during the grace period.
+func TestClientCeiling_RefreshCannotAddImpliedExecution(t *testing.T) {
+	t.Parallel()
+	env := setupAPIAuth(t)
+	const consent = "worker:read terminal:read terminal:write"
+	clientID := seedTestApp(t, env, store.CreateOAuthClientParams{
+		ClientName: "Terminal controller", Scopes: consent + " worker:exec",
+	})
+	tokenID := id.Generate()
+	secret := auth.MintAccessSecret()
+	originalHash := env.validator.HashSecret(secret)
+	require.NoError(t, env.store.APITokens().Create(t.Context(), store.CreateAPITokenParams{
+		Issuance: store.APITokenIssuanceAuthorizationCode,
+		ID:       tokenID, UserID: userid.MustNew(env.userID), ClientID: clientID,
+		InstallationName: "laptop", GrantedScopes: consent,
+		SecretHash:  env.validator.HashSecret(auth.MintAccessSecret()),
+		RefreshHash: originalHash,
+	}))
+
+	form := url.Values{
+		"grant_type":    {service.GrantTypeRefreshToken},
+		"client_id":     {clientID},
+		"refresh_token": {auth.FormatBearer(auth.BearerKindAPI, tokenID, secret)},
+	}
+	assertRefused := func(wantHash []byte) {
+		t.Helper()
+		form.Set("scope", "terminal:write")
+		status, body := postTokenForm(t, env, form)
+		require.Equal(t, http.StatusBadRequest, status)
+		require.Equal(t, "invalid_scope", body["error"])
+		require.NotContains(t, body, "access_token")
+		require.NotContains(t, body, "refresh_token")
+		row, err := env.store.APITokens().GetByID(t.Context(), tokenID)
+		require.NoError(t, err)
+		require.Equal(t, consent, row.GrantedScopes)
+		require.Equal(t, wantHash, row.RefreshHash)
+	}
+	assertRefused(originalHash)
+
+	// Omitting scope preserves the actual consent and rotates the same token.
+	form.Del("scope")
+	status, body := postTokenForm(t, env, form)
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, consent, body["scope"])
+	rotated, err := env.store.APITokens().GetByID(t.Context(), tokenID)
+	require.NoError(t, err)
+	require.NotEqual(t, originalHash, rotated.RefreshHash)
+	assertRefused(rotated.RefreshHash)
+}

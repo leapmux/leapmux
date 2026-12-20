@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
@@ -287,6 +289,12 @@ func (c *Client) CallInner(ctx context.Context, targetWorkerID string, userID us
 	}
 	resp, err := ch.CallRequest(ctx, req)
 	if err != nil {
+		var closed *tunnel.TransportClosedError
+		if errors.As(err, &closed) {
+			// Preserve the dispatch phase across IPC. A Connect failure here
+			// would let tab close treat a lost reply as an offline Worker.
+			return nil, &channelwire.RPCError{Code: int32(connect.CodeUnavailable), Message: err.Error(), Reason: leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_RELAY_DISCONNECTED}
+		}
 		return nil, err
 	}
 	return resp.GetPayload(), nil

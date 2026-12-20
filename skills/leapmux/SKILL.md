@@ -1,6 +1,6 @@
 ---
 name: leapmux
-description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktrees, Workers, and artifacts via the `leapmux` CLI. Activate when running inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) or when the user explicitly asks to inspect or control LeapMux. For plans, Markdown documents, screenshots, images, UI mockups, visualizations, animations, charts, interactive HTML previews, or multi-section reports, use `leapmux-artifacts`. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
+description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktree coordination, integration verification, Worker execution, file transfer, and artifacts via the `leapmux` CLI. Activate when running inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) or when the user explicitly asks to inspect or control LeapMux. For plans, Markdown documents, screenshots, images, UI mockups, visualizations, animations, charts, interactive HTML previews, or multi-section reports, use `leapmux-artifacts`. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
 ---
 
 # LeapMux Control Reference
@@ -8,6 +8,21 @@ description: Foundational reference for driving LeapMux tabs, workspaces, coding
 Use `leapmux` (short alias `lmx`) to inspect and drive workspaces, coding agents, terminals, git worktrees, files, tunnels, artifacts, and events across every Worker connected to your Hub.
 
 Run `leapmux guide` (or `leapmux guide <topic>`) for full flag details, `leapmux commands <group> --json` for machine-readable schemas, or `leapmux skill show <skill> --references` for companion playbook templates.
+
+## Choose an operation
+
+| Goal | Command |
+|---|---|
+| Check proposed edits or monitor active agents | `worktree overlap --path` or `worktree overlap --follow --check-merge` |
+| Inspect processes, ports and GitHub checks | `worktree inspect --verbose` |
+| Capture and test combined changes | `worktree preview`, `worktree verify --snapshot` |
+| Recover a run | `worktree status --follow` |
+| Run one remote process without a PTY | `worker exec` |
+| Transfer files or directories | `file put` and `file get` |
+
+Prefer a local shell for local work and a terminal for interactive programs. Check coverage before claiming independence. Review exact inputs and obtain authorization before transferring source or running commands remotely. A stale result covers only its snapshot. Investigate unknown outcomes before retrying.
+
+Read [worktree coordination](references/worktree-coordination.md), [integration verification](references/integration-verification.md) or [remote execution and transfer](references/remote-execution.md) for the relevant operation.
 
 ## Publish a report, document, or file
 

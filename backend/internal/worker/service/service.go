@@ -35,6 +35,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/config"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
+	"github.com/leapmux/leapmux/internal/worker/development"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
@@ -59,6 +60,7 @@ type SendFunc func(msg *leapmuxv1.ConnectRequest) error
 type Service struct {
 	nativeForkMu       sync.Mutex
 	nativeForkReaders  map[nativeSessionKey]int
+	development        *development.Manager
 	setupLifecycle     sync.Mutex
 	setupRefresh       drain.Counter
 	setupStartupArmed  atomic.Bool
@@ -898,7 +900,7 @@ func New(cfg Config) *Service {
 	output := NewOutputHandler(cfg.DB, queries, watchers, cfg.Agents, cfg.WakeLock, cfg.Clock)
 	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
 	setupContext, cancelSetup := context.WithCancel(context.Background())
-	svc := &Service{setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}),
+	svc := &Service{development: development.New(cfg.DataDir, cfg.HomeDir, cfg.Clock), setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}),
 		Config:                  cfg,
 		displayName:             cfg.Name,
 		Queries:                 queries,
@@ -1517,6 +1519,11 @@ func (svc *Service) shutdown() {
 	// what the screen bytes happen to end with. See broadcastTerminalsDisconnected.
 	notified := make(map[string]struct{})
 	svc.broadcastTerminalsDisconnected(notified)
+	developmentDone := make(chan struct{})
+	go func() {
+		defer close(developmentDone)
+		svc.development.Close()
+	}()
 	svc.ShutdownDeadline.Wait(svc.setupRefresh.DoneChan(), "skill refresh did not finish before Worker shutdown")
 	// Cancel startups waiting on interactive user confirmation prompts before
 	// stopping creations, background loops, or waiting on inputQueueIdle so
@@ -1723,6 +1730,7 @@ func (svc *Service) shutdown() {
 	// one reads the registry and broadcasts, so both must finish while the
 	// context below is still live and before the caller closes the database.
 	// After StopAll, which is what produces the exits that spawn them.
+	svc.ShutdownDeadline.Wait(developmentDone, "development operations still ran at Worker shutdown")
 	activityFinished := svc.Output.waitActivityRefreshesUntil(svc.ShutdownDeadline)
 	svc.stopSemanticEventReaders(inputQueueFinished && nativeRestartsFinished && closesFinished && outputFinished && activityFinished &&
 		len(agentStartups) == 0 && len(terminalStartups) == 0 && len(agentExits) == 0 && len(terminalExits) == 0)
@@ -2188,6 +2196,7 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	// Every other family is owner-only by construction: it receives only the
 	// owner gate (see ownerOnlyRegistrar).
 	ownerOnly := r.ownerOnly()
+	registerDevelopmentHandlers(ownerOnly, svc)
 	registerFileHandlers(ownerOnly, svc)
 	registerGitHandlers(ownerOnly, svc)
 	registerTerminalHandlers(ownerOnly, svc)

@@ -1,6 +1,6 @@
 import type { GrantableScope } from '~/generated/contracts/scopes'
 import type { Scope } from '~/generated/proto/leapmux/v1/scope_pb'
-import { SCOPE_CATEGORIES as GENERATED_CATEGORIES, IMPLIED_BY, SCOPE_DESCRIPTIONS } from '~/generated/contracts/scopes'
+import { SCOPE_CATEGORIES as GENERATED_CATEGORIES, IMPLIED_BY, isGrantableScope, SCOPE_DESCRIPTIONS } from '~/generated/contracts/scopes'
 
 /**
  * The grantable vocabulary as a person reads it: grouped the way scope.proto's
@@ -31,76 +31,30 @@ export const SCOPE_CATEGORIES: readonly ScopeCategory[] = GENERATED_CATEGORIES.m
 }))
 
 /**
- * What a grant EXPANDS to: each key carries the scopes the hub adds to any
- * grant that includes it.
- *
- * Generated from contracts/scopes.json -- the same table the hub's
- * `impliedBy` in internal/authscope expands a grant at the mint with -- so
- * the form shows the closure the hub will perform: an implied scope renders
- * checked and disabled, and the submitted set carries it, so what the owner
- * ticked is exactly what the next ListApps reads back.
- *
- * Three families, each a case where granting one scope without the other
- * would promise something the hub cannot deliver: every worker-surface scope
- * needs the channel worker:read opens; every write implies its own read; and
- * every admin:* scope implies admin:read, because administering a thing
- * starts with listing it.
- */
-// Object.entries(IMPLIED_BY) returns numeric enum keys as STRINGS, and a Set
-// of numbers would never match one -- so each key is parsed once, here,
-// rather than on every walk of the table.
-const IMPLIED_BY_ENTRIES = Object.entries(IMPLIED_BY)
-  .map(([key, implied]) => [
-    Number(key) as Scope,
-    implied,
-  ] as const)
-
-/**
- * The closure of `selected`: the ticked scopes plus everything they imply,
- * transitively -- the same fixed point the hub's ScopeSet.Close computes,
- * iterated rather than assumed one pass deep so a future two-step
- * implication is correct with no edit here.
- *
- * The one primitive both derived views read: what the form LOCKS is this
- * closure minus the ticked set, and what it SUBMITS is the closure itself.
- */
-function closure(selected: readonly Scope[]): Set<Scope> {
-  const closed = new Set(selected)
-  for (let added = true; added;) {
-    added = false
-    for (const [scope, implied] of IMPLIED_BY_ENTRIES) {
-      if (!closed.has(scope))
-        continue
-      for (const target of implied) {
-        if (!closed.has(target)) {
-          closed.add(target)
-          added = true
-        }
-      }
-    }
-  }
-  return closed
-}
-
-/**
- * The scopes `selected` implies: the closure minus the ticked scopes
- * themselves.
+ * A required checkbox stays locked even if the user had already selected it,
+ * or the form opened with a saved grant that includes all implied scopes.
+ * Explicit choices remain selected when their last dependency disappears.
  */
 export function impliedScopes(selected: readonly Scope[]): Set<Scope> {
-  const closed = closure(selected)
+  const implied = new Set<Scope>()
+  function includeDependencies(scope: Scope) {
+    if (!isGrantableScope(scope))
+      return
+    for (const dependency of IMPLIED_BY[scope] ?? [])
+      implied.add(dependency)
+  }
   for (const scope of selected)
-    closed.delete(scope)
-  return closed
+    includeDependencies(scope)
+  // Set iteration also visits newly added dependencies, matching ScopeSet.Close.
+  for (const scope of implied)
+    includeDependencies(scope)
+  return implied
 }
 
-/**
- * The set to SUBMIT: what was ticked, plus what the hub would add anyway.
- *
- * Sorted in enum order, the canonical order the hub sorts by, so the request
- * reads the same as the stored ceiling it becomes.
- */
+/** Submit the same set the Hub stores, in canonical enum order. */
 export function closeScopes(selected: readonly Scope[]): Scope[] {
-  return [
-    ...closure(selected),
-  ].sort((a, b) => a - b)
+  const closed = impliedScopes(selected)
+  for (const scope of selected)
+    closed.add(scope)
+  return [...closed].sort((a, b) => a - b)
 }
