@@ -63,15 +63,15 @@ Use `--permissions smart` in place of the preference when Smart is required and 
 Any command accepting `<agent>`, `<tab>`, `<terminal>`, `<workspace>`, or `<worker>` resolves:
 
 - `self` — the calling tab, tile, workspace, or Worker (read-only commands default to `self`)
-- `parent` — the spawning parent of the calling agent (on `agent` or `tab` commands), whether a provider subagent parent or the tab that opened or forked this agent (`spawned_by_agent_id`)
-- `children` — all direct child agents of the calling agent, including both provider subagents and agents opened or forked by this tab (`spawned_by_agent_id`), on multi-agent commands (`agent wait`, `agent requests`, `agent interrupt`, `agent restart`, and `agent close`)
+- `parent` — on `agent` or `tab`, the caller’s provider parent or the tab that opened or forked it (`spawned_by_agent_id`)
+- `children` — all direct provider subagents and agents this tab opened or forked (`spawned_by_agent_id`). Supported by `agent wait`, `agent requests`, `agent interrupt`, `agent restart` and `agent close`.
 - Full ID or a unique ID prefix of at least 4 characters (3+ characters for request/queue handles)
 - `id:<id>` — exact ID (any length) or unique 4+ character ID prefix, without matching titles or names
 - `name:<name>` — Worker name
 - `title:<title>` — tab or workspace title (bare case-insensitive title or Worker name also works when unique)
 - `--workspace <ws>` / `--worker <wk>` — narrow ambiguous selectors
 
-Tabs open at the top level by default. `--child` uses the tab that ran the command. `--parent <tab>` sets an explicit parent in the same workspace. A child can use its own checkout or Worker. Run `leapmux tab set-parent <tab> <parent>` to attach a tab. Run `leapmux tab set-parent <tab> --top-level` to detach it. Closing a parent closes its descendants. Detach any subtree you intend to keep and use `--worktree keep` for cascade closes.
+Tabs default to top level. `--child` selects the calling tab as parent. `--parent <tab>` selects a parent in the same workspace. Children can use separate checkouts or Workers. Attach with `leapmux tab set-parent <tab> <parent>` or detach with `leapmux tab set-parent <tab> --top-level`. Closing a parent closes its descendants. First detach any subtree you want to keep. Use `--worktree keep` for cascade closes.
 
 ## 3. Event-Driven Waits (Never Poll)
 
@@ -159,8 +159,8 @@ leapmux agent send "$A" "The API moved to /v2/users. Use it in the client." --st
 
 - Open supervised helper tabs with `--child --no-focus` inside a managed tab. From an external shell, pass `--parent id:<coordinator> --no-focus`. Use `--top-level` for handoff.
 - Pass `--permissions bypass` to `leapmux agent open`, `leapmux agent fork`, or `leapmux agent set` only when the user explicitly authorizes Bypass for the work. On `agent open`, use it in place of `--prefer-permissions smart`. Bypass skips routine approval prompts. Provider rules still apply.
-- Run `leapmux agent restart <agent>...` only with explicit consent and only for independent roots. A mixed `children` selection that includes a provider-managed child fails before restart. Use the app for a shared Hermes gateway. For login recovery, use `agent recover` only after sign-in and approval.
-- Restarting active work requires `--allow-busy`. Replacing the caller requires separate consent with `--allow-self` and can end the command before its reply. Check the tab before trying again if the result is unknown.
+- `leapmux agent restart <agent>...` requires explicit consent and independent roots. Selecting a provider-managed child blocks the entire batch before any restart. Use the app for shared Hermes gateways. Run `agent recover` only after sign-in and approval.
+- Restarting active work requires `--allow-busy`. Restarting the caller requires separate consent with `--allow-self` and may prevent a reply. Check the tab before retrying an uncertain restart.
 - Destructive commands enforce safety guards; never pass an override unless the user explicitly asks:
   - Self-target operations refuse `self` unless `--allow-self` is passed.
   - `agent close`, `tab close`, and `terminal close` require `--worktree keep|push|discard` when closing the last tab on a git worktree, and refuse active turns unless `--allow-busy` is passed.

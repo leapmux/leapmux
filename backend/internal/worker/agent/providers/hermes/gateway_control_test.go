@@ -97,6 +97,8 @@ func TestGatewayControlProfileProof(t *testing.T) {
 		"empty":         "",
 		"unsafe":        first + "," + strings.ReplaceAll(second, "ops", `a\nb`),
 		"outside":       first + "," + strings.ReplaceAll(second, "profiles/ops", "other/ops"),
+		"unclean":       first + "," + strings.ReplaceAll(second, "profiles/ops", "profiles/./ops"),
+		"backslash":     first + "," + strings.ReplaceAll(second, "ops", `ops\\work`),
 		"dot-prefixed":  first + "," + strings.ReplaceAll(second, "ops", ".ops"),
 		"ambiguous":     first + "," + strings.ReplaceAll(second, "ops", "default"),
 	} {

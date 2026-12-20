@@ -4,10 +4,10 @@ import { realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { WS_CHANNEL_ROUTE } from '../../src/generated/contracts/wire'
+import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { WorkerFileService } from '../../src/generated/proto/leapmux/v1/file_pb'
 import { procedureOf } from '../../src/lib/rpcProcedure'
 import { deferred } from '../../src/test-support/async'
-import { CODEX_AGENT, nativeContext } from './codex/scenarios'
 import { test } from './fixtures'
 import { openAgentViaAPI } from './helpers/api'
 import { CODEX_AUTH_OTHER_ACCOUNT, withCodexAuthEnvironment } from './helpers/codexAuthEnvironment'
@@ -18,7 +18,7 @@ import { withExtraClients } from './helpers/multiClient'
 import { sendNativeAnswer } from './helpers/nativeConversation'
 import { readNativeQueueState } from './helpers/nativeInputQueueIdle'
 import { readAllAgentMessages } from './helpers/nativeMessages'
-import { nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
+import { managedNativeContext, nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { composerRestart, observeRestartAttempts, restartDialog } from './helpers/restart'
 import { createTestDirectory } from './helpers/runDirectory'
@@ -123,13 +123,14 @@ test('requires an explicit owner decision for the reviewed service', setupFixtur
         dataDirPrefix: 'gateway-login-review',
         env: auth.workerEnvironment,
       }, async ({ server }) => {
-        const context = await nativeContext({
+        const loginAgent = { provider: AgentProvider.CODEX, prefix: 'gateway-login' }
+        const context = managedNativeContext({
           page,
           modelScript,
           leapmuxServer: server,
           workspaceId,
-        })
-        const { agentId } = await openProviderAgent(server, workspaceId, CODEX_AGENT, { title: 'Codex login task' })
+        }, loginAgent)
+        const { agentId } = await openProviderAgent(server, workspaceId, loginAgent, { title: 'Codex login task' })
         await tabById(page, agentId).click()
         await sendNativeAnswer(context, 'Save the login conversation.', 'Saved.')
         auth.login(CODEX_AUTH_OTHER_ACCOUNT)

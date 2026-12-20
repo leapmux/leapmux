@@ -160,14 +160,15 @@ func (r restartRegistration) verify(svc *Service) error {
 // A restart can still be settling its queues after the Hub changes the
 // Worker owner. Never publish the previous registration's state to its successor.
 func (svc *Service) agentPublicationOwner(id string) userid.UserID {
-	owner := svc.RegisteredBy()
-	if value, ok := svc.restartOwners.Load(id); ok {
-		r := value.(restartRegistration)
-		if r.workerID != svc.WorkerID || !r.owner.MatchesUser(owner) {
-			return userid.UserID{}
-		}
+	value, ok := svc.restartOwners.Load(id)
+	if !ok {
+		return svc.RegisteredBy()
 	}
-	return owner
+	registration := value.(restartRegistration)
+	if registration.verify(svc) != nil {
+		return userid.UserID{}
+	}
+	return registration.owner
 }
 
 func (svc *Service) requireCommittedAgentCreation(ctx context.Context, id string) error {

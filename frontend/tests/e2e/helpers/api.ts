@@ -696,15 +696,16 @@ export async function mintRegistrationKeyViaAPI(
   hubUrl: string,
   cookie: string,
 ): Promise<string> {
-  const data = await callHub<{ registrationKey?: string }>(
+  const { registrationKey } = await callHub<{ registrationKey?: unknown }>(
     hubUrl,
     'WorkerManagementService/CreateRegistrationKey',
     {},
     { cookie, operation: 'mintRegistrationKeyViaAPI' },
   )
-  if (!data.registrationKey)
-    throw new Error('mintRegistrationKeyViaAPI: empty key in response')
-  return data.registrationKey
+  // Match id.Generate before passing the Hub response to the Worker CLI.
+  if (typeof registrationKey !== 'string' || !/^[A-Z0-9]{48}$/i.test(registrationKey))
+    throw new Error('The Hub returned an invalid Worker registration key.')
+  return registrationKey
 }
 
 /**

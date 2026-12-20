@@ -21,6 +21,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+type controlPeer struct {
+	pid   int
+	uid   uint32
+	token [8]uint32
+}
+
 func gatewayPeer(fd int) (controlPeer, error) {
 	uid, err := unix.GetsockoptXucred(fd, unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
 	if err != nil {

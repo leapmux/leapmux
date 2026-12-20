@@ -17,6 +17,7 @@ import { createNativeStartupWrapper } from '../helpers/nativeStartupWrapper'
 import { isAlive } from '../helpers/processTree'
 import { codexEscalatedCommandToolCall } from '../helpers/providerToolCalls'
 import { composerRestart, inspectRoot, observeRestartAttempts, restartDialog } from '../helpers/restart'
+import { retryUntilPass } from '../helpers/retryUntilPass'
 import { createTestDirectory } from '../helpers/runDirectory'
 import { clearRecordedToasts, expectToastRecorded } from '../helpers/toast'
 import { assistantBubbles, expectNoControlBanner, openWorkspace, queuePauseButton, sendMessage, tabById, visibleOnly, waitForAgentIdle, waitForControlBanner } from '../helpers/ui'
@@ -74,8 +75,11 @@ codexTest('keeps the thread through a failed replacement and banner retry', asyn
     const queued = 'Use the copper thread.'
     await sendMessage(page, modelScript.prompt(queued))
     const queue = () => readNativeInputQueue(server, agentId)
-    await expect.poll(async () => (await queue()).items.length).toBe(1)
-    const retained = (await queue()).items[0]!.id
+    const retained = await retryUntilPass(async () => {
+      const { items } = await queue()
+      expect(items).toHaveLength(1)
+      return items[0]!.id
+    })
     const failure = visibleOnly(page.getByTestId('agent-startup-error'))
     await withRestartLaunch(first.directory, launch, true, async (second) => {
       const dialog = await composerRestart(page)
@@ -86,9 +90,10 @@ codexTest('keeps the thread through a failed replacement and banner retry', asyn
       expect(entry.pid).not.toBe((await first.entry).pid)
       expect(isAlive(pid)).toBe(false)
       await second.release()
-      await expect.poll(async () => (await nativeAgentById(context, agentId))?.status).toBe(AgentStatus.STARTUP_FAILED)
+      await retryUntilPass(async () => {
+        expect(await nativeAgentById(context, agentId)).toMatchObject({ ...directories, status: AgentStatus.STARTUP_FAILED })
+      })
       await expect(failure).toBeVisible()
-      expect(await nativeAgentById(context, agentId)).toMatchObject(directories)
       expect(second.launchAttempts()).toBe(1)
     })
     await page.reload()

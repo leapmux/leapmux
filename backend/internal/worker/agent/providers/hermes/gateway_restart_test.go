@@ -32,6 +32,16 @@ func TestGatewayReview(t *testing.T) {
 	assert.False(t, target.SameTarget(other))
 }
 
+func TestGatewayReviewRequiresUnixHome(t *testing.T) {
+	t.Parallel()
+	for _, home := range []string{"", "account", `C:\Users\account`} {
+		op, fixture := newOperatorFixture(t)
+		_, err := op.Review(t.Context(), agent.Options{HomeDir: home})
+		require.ErrorIs(t, err, agent.ErrGatewayUnsupported, home)
+		assert.Zero(t, fixture.dials, home)
+	}
+}
+
 func TestGatewayRestart(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"busy", "stale", "stale and busy", "cancel", "success", "unknown", "added", "lost", "new work", "changed service", "changed profile", "swapped peer", "unsupported reload"} {

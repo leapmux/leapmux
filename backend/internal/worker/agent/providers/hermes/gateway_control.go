@@ -9,7 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"path/filepath"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -20,11 +20,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
 
-type controlPeer struct {
-	pid   int
-	uid   uint32
-	token [8]uint32
-}
 type gatewayControl func(context.Context, string) (net.Conn, controlPeer, error)
 
 const maxGatewayReply = 512 << 10
@@ -106,13 +101,13 @@ func readGatewayIdentity(raw []byte, peer controlPeer, home string) (gatewayInst
 	instance := gatewayInstance{peer: peer, id: result.Instance, epoch: result.Epoch, supervisor: result.Supervisor, origin: result.Origin}
 	labels := make(map[string]bool)
 	for _, p := range result.Profiles {
-		if p.ID != p.Home || filepath.Clean(p.Home) != p.Home {
+		if p.ID != p.Home || path.Clean(p.Home) != p.Home {
 			return gatewayInstance{}, invalid
 		}
 		label := "default"
 		if p.Home != home {
-			label = filepath.Base(p.Home)
-			if filepath.Dir(p.Home) != filepath.Join(home, "profiles") || label == "default" || strings.HasPrefix(label, ".") || strings.TrimSpace(label) != label || strings.ContainsAny(label, "/\\") || strings.IndexFunc(label, unicode.IsControl) >= 0 {
+			label = path.Base(p.Home)
+			if path.Dir(p.Home) != path.Join(home, "profiles") || label == "default" || strings.HasPrefix(label, ".") || strings.TrimSpace(label) != label || strings.ContainsAny(label, "/\\") || strings.IndexFunc(label, unicode.IsControl) >= 0 {
 				return gatewayInstance{}, invalid
 			}
 		}

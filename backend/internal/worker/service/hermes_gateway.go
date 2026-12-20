@@ -51,7 +51,7 @@ type gatewayRestartReview struct {
 }
 
 func (svc *Service) gatewayOwner(c channel.Caller) bool {
-	return c.IsLiveDirectAccount() && c.Allows(leapmuxv1.Scope_SCOPE_WORKER_ADMIN) && !svc.EphemeralSetup && !svc.shuttingDown.Load() && svc.WorkerID != "" && c.UserID.MatchesUser(svc.RegisteredBy())
+	return c.IsLiveDirectAccount() && c.Allows(leapmuxv1.Scope_SCOPE_WORKER_ADMIN) && !svc.EphemeralSetup && !svc.shuttingDown.Load() && svc.WorkerID != "" && callerIsWorkerOwner(svc, c.UserID)
 }
 
 func (svc *Service) gatewayOperation(c channel.Caller, token string) (context.Context, *gatewayRestartReview, func(), error) {

@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"path/filepath"
+	"path"
 	"slices"
 	"time"
 
@@ -102,10 +102,12 @@ type gatewayOperator struct {
 
 func (o gatewayOperator) inspectGateway(ctx context.Context, opts agent.Options, previous agent.GatewayTarget, requireIdle bool) (gatewayTarget, signalTarget, error) {
 	var empty gatewayTarget
-	if !filepath.IsAbs(opts.HomeDir) {
+	// Both supported supervisors use Unix paths, regardless of the OS
+	// that runs the gateway protocol tests.
+	if !path.IsAbs(opts.HomeDir) {
 		return empty, nil, agent.ErrGatewayUnsupported
 	}
-	home := filepath.Join(opts.HomeDir, ".hermes")
+	home := path.Join(opts.HomeDir, ".hermes")
 	query := func(verb string) ([]byte, controlPeer, error) {
 		return o.dial.query(ctx, home, verb, opts.EffectiveAPITimeout())
 	}

@@ -161,6 +161,12 @@ async function sendRecoveredAnswer(
   await expect(queuePauseButton(context.page)).toHaveAttribute('aria-label', 'Pause Queue')
 }
 
+async function expectEmptyQueue(server: ManagedNativeScenarioContext['leapmuxServer'], agentId: string) {
+  await retryUntilPass(async () => {
+    expect((await readNativeInputQueue(server, agentId)).items).toEqual([])
+  })
+}
+
 /** Require that unsubmitted input waits for approval of its current physical process. */
 async function expectRecoveryInput(context: ManagedNativeScenarioContext) {
   const agent = await currentNativeAgent(context)
@@ -823,7 +829,6 @@ codexTest('preserves the queued prompt when a restart still needs login', async 
     const review = await composerRestart(page)
     await review.getByRole('button', { name: 'Restart Tab' }).click()
     await expect.poll(() => isAlive(old)).toBe(false)
-    await expect.poll(async () => (await readNativeInputQueue(server, agentId)).processRecovery?.processInstanceId).toBeTruthy()
     expect((await expectRecoveryInput(context)).id).toBe(held.id)
     const signedOut = singleCodexPid(worker.dataDir, wrapper.directory)
     expect(signedOut).not.toBe(old)
@@ -835,7 +840,7 @@ codexTest('preserves the queued prompt when a restart still needs login', async 
     await modelScript.waitForSteps(index + 1)
     await waitForAgentIdle(page)
     expect(isAlive(signedOut)).toBe(false)
-    await expect.poll(async () => (await readNativeInputQueue(server, agentId)).items).toEqual([])
+    await expectEmptyQueue(server, agentId)
     const delivered = (await modelScript.status()).requests.slice(alreadyDelivered)
     expect(delivered).toHaveLength(1)
     const turns = nativeModelConversationTurns(delivered[0]!)
@@ -929,7 +934,7 @@ codexTest('recovers login on this Worker from the queue warning', async ({ authe
         expect(isAlive(pid)).toBe(false)
       const warning = visibleOnly(page.getByTestId('queue-pause-banner'))
       for (const id of first) {
-        await expect.poll(async () => (await readNativeInputQueue(local.server, id)).items).toEqual([])
+        await expectEmptyQueue(local.server, id)
         await selectAgent(local.context, id)
         await expect(warning).toBeHidden()
       }
@@ -980,7 +985,7 @@ codexTest('recovers login on this Worker from the queue warning', async ({ authe
       expect(await recoveryRequests()).toBe(4)
       expect(isAlive(signedOutPid)).toBe(false)
       await expect(assistantBubbles(page).filter({ hasText: reply }).first()).toBeVisible()
-      await expect.poll(async () => (await remoteQueue()).items).toEqual([])
+      await expectEmptyQueue(remote.server, remoteId)
       await expect(warning).toBeHidden()
       expect(isAlive(healthy)).toBe(true)
       await modelScript.releaseGate(gate)

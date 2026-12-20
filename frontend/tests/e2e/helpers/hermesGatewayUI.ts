@@ -10,6 +10,7 @@ import { boxCenter } from './drag'
 import { nativeAgentById } from './nativeScenario'
 import { deliberateWorkingDir } from './providerWorkingDir'
 import { restartDialog } from './restart'
+import { retryUntilPass } from './retryUntilPass'
 import { touchDown } from './touch'
 import { expandSidebarSection, loginViaToken, openWorkspace, sidebarSectionHeader, visibleOnly } from './ui'
 
@@ -68,10 +69,12 @@ export async function prepareGatewayFleet(page: Page, server: ServerInfo, worksp
       agentProvider: AgentProvider.HERMES,
       title: `${worker.name} ${profile}`,
     })
-    await expect.poll(async () => (await nativeAgentById({ leapmuxServer }, id))?.status)
-      .toBe(profile === 'failed'
-        ? AgentStatus.STARTUP_FAILED
-        : AgentStatus.ACTIVE)
+    const expected = profile === 'failed'
+      ? AgentStatus.STARTUP_FAILED
+      : AgentStatus.ACTIVE
+    await retryUntilPass(async () => {
+      expect((await nativeAgentById({ leapmuxServer }, id))?.status).toBe(expected)
+    })
     return id
   }
 }

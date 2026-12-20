@@ -1,6 +1,7 @@
 import type { NativeWorkerOptions } from './nativeWorker'
 import { describe, expect, it, vi } from 'vitest'
 import { deferred } from '../../../src/test-support/async'
+import { connectionResult } from './echoServer'
 import { fixtureService, gatewayController, hasIsolatedGatewaySuite, withHermesGatewayFixture } from './hermesGatewayFixture'
 
 const fixture = vi.hoisted(() => ({
@@ -57,7 +58,8 @@ describe('isolated Hermes gateway fixture', () => {
       await controller.dispose()
       await pending
     }
-    await expect(send(first.env.LEAPMUX_E2E_HERMES_GATEWAY_TOKEN, 'review')).rejects.toThrow()
+    const port = Number(new URL(first.env.LEAPMUX_E2E_HERMES_GATEWAY_URL).port)
+    expect(await connectionResult(port)).toBe('ECONNREFUSED')
   })
 
   it.each([false, true])('releases its listener after a failed Worker launch (disconnect %s)', async (disconnect) => {
@@ -92,8 +94,8 @@ describe('isolated Hermes gateway fixture', () => {
         },
       ], use)).rejects.toThrow(failure)
       expect(use).not.toHaveBeenCalled()
-      expect(endpoint).toBeTruthy()
-      await expect(fetch(`${endpoint}/review`)).rejects.toThrow()
+      expect(endpoint).toBeDefined()
+      expect(await connectionResult(Number(new URL(endpoint!).port))).toBe('ECONNREFUSED')
     }
     finally {
       vi.unstubAllEnvs()

@@ -1,7 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
-import { CODEX_AGENT } from './codex/scenarios'
 import { test } from './fixtures'
 import { openAgentViaAPI } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
@@ -12,7 +11,6 @@ import { nativeMessagesHoldingText, readNativeMessageSnapshot } from './helpers/
 import { nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { spawnSubagentToolCall } from './helpers/providerToolCalls'
-import { newProviderWorkingDir } from './helpers/providerWorkingDir'
 import { composerRestart, expectRestartThemes, inspectRoot, observeRestartAttempts, restartDialog } from './helpers/restart'
 import { sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
 import { expectRowBecomesFinal, openChildTabFromRow, requireRegistryRow } from './helpers/subagentRegistry'
@@ -20,7 +18,7 @@ import { tabIdSelector } from './helpers/tabSelectors'
 import { expectToastRecorded } from './helpers/toast'
 import { archiveWorkspaceViaUI, composerEditor, expandSidebarSection, expandWorkspaceRow, expectAgentTabCount, fillComposer, openRowMenu, openWorkspace, queuePauseButton, sendMessage, sidebarLeaves, sidebarSectionHeader, tabById, visibleOnly, waitForAgentIdle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
-import { withTestWorkspace } from './helpers/workspace'
+import { openProviderAgent, withTestWorkspace } from './helpers/workspace'
 
 async function stripRestart(page: Page, id: string) {
   const button = tabById(page, id).getByRole('tab')
@@ -181,10 +179,10 @@ test('widens a single restart by Worker and fleet', async ({ page, authenticated
   await withNativeWorker(leapmuxServer, { workerName: 'Laptop', dataDirPrefix: 'restart-laptop' }, async (remote) => {
     await withTestWorkspace(leapmuxServer, 'other', async (other) => {
       const local = await openAgentViaAPI(leapmuxServer, other.workspaceId, undefined, { title: 'Second local' })
-      const otherProvider = await openAgentViaAPI(leapmuxServer, other.workspaceId, newProviderWorkingDir(CODEX_AGENT), {
-        title: 'Other provider',
-        agentProvider: AgentProvider.CODEX,
-      })
+      const { agentId: otherProvider } = await openProviderAgent(leapmuxServer, other.workspaceId, {
+        provider: AgentProvider.CODEX,
+        prefix: 'restart-other-provider',
+      }, { title: 'Other provider' })
       const far = await openAgentViaAPI(remote.server, workspaceId, undefined, { title: 'Remote task' })
       await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, other.workspaceId, 2)
       await waitForAgentStartupViaAPI(hubUrl, adminToken, remote.workerId, workspaceId)

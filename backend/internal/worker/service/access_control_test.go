@@ -1369,6 +1369,38 @@ func TestRegisteredByConcurrentSetAndGate(t *testing.T) {
 	assert.Equal(t, "user-1", svc.RegisteredBy().String(), "the owner must survive concurrent access")
 }
 
+func TestRestartRequiresMatchingOwners(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, caller, owner, worker string
+		allowed                     bool
+	}{
+		{"matching owner", "user", "user", "worker", true},
+		{"different owner", "other", "user", "worker", false},
+		{"missing caller", "", "user", "worker", false},
+		{"missing owner", "user", "", "worker", false},
+		{"both missing", "", "", "worker", false},
+		{"missing Worker", "user", "user", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc := &Service{WorkerID: tc.worker}
+			svc.SetRegisteredBy(useridFromTest(tc.owner))
+			caller := channel.LocalAgentCaller(useridFromTest(tc.caller))
+			caller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+			svc.restartOwners.Store("agent", restartRegistration{owner: caller.UserID, workerID: tc.worker})
+
+			assert.Equal(t, tc.allowed, svc.gatewayOwner(caller))
+			if tc.allowed {
+				assert.Equal(t, caller.UserID, svc.agentPublicationOwner("agent"))
+			} else {
+				assert.True(t, svc.agentPublicationOwner("agent").IsZero())
+			}
+		})
+	}
+}
+
 // An empty caller id must NOT match an empty RegisteredBy.
 //
 // MatchesUser fails closed when either identity is zero. The standalone worker
