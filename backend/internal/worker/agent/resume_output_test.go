@@ -58,6 +58,7 @@ func TestResumeOutputDecision(t *testing.T) {
 				require.NoError(t, err)
 				r.Reject(assert.AnError)
 				require.True(t, r.OutputAdmitted())
+				assert.True(t, r.SettingsReady())
 				assert.Equal(t, 1, writes)
 				assert.NoError(t, ctx.Err())
 			} else {
@@ -99,6 +100,16 @@ func TestResumeOutputDeferredSettlement(t *testing.T) {
 			require.True(t, delayed)
 			require.NoError(t, decision.Confirm(ResumeProof{ExpectedID: "thread", ObservedID: "thread"}))
 			<-started
+			select {
+			case <-decision.Done():
+			default:
+				t.Error("identity admission did not finish")
+			}
+			select {
+			case <-decision.Settled():
+				t.Error("settings finished before the handler returned")
+			default:
+			}
 			decision.Reject(context.Canceled)
 			assert.NoError(t, ctx.Err())
 			assert.False(t, decision.SettingsReady())
@@ -115,5 +126,37 @@ func TestResumeOutputDeferredSettlement(t *testing.T) {
 				assert.NoError(t, failure)
 			}
 		})
+	}
+}
+
+func TestConfirmOpenedFile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		reported, path, header string
+		valid                  bool
+	}{
+		{"saved", "file", "saved", true}, {"", "file", "saved", true}, {"saved", "", "", true},
+		{"foreign", "file", "saved", false}, {"saved", "file", "foreign", false}, {"saved", "file", "", false},
+	} {
+		var decision *ResumeOutput
+		decision = NewResumeOutput("file", "saved", func(p ResumeProof) error {
+			assert.Equal(t, tc.path, p.VerifiedHandle)
+			return decision.CommitIfPending(func() error { return nil })
+		}, nil)
+		id, err := decision.ConfirmOpenedFile(tc.reported, tc.path, func(path string) (string, error) {
+			assert.Equal(t, "file", path)
+			if tc.header == "" {
+				return "", assert.AnError
+			}
+			return tc.header, nil
+		})
+		assert.Equal(t, tc.valid, decision.OutputAdmitted())
+		if tc.valid {
+			require.NoError(t, err)
+			assert.Equal(t, "saved", id)
+		} else {
+			require.Error(t, err)
+			assert.Empty(t, id)
+		}
 	}
 }

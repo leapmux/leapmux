@@ -139,7 +139,7 @@ type HubBridge interface {
 // exported entrypoints project their service-package input into this
 // shape so the listen/acquire/cleanup wiring is in one place.
 type spawnCommon struct {
-	ResumeAuthority interface{ OutputAdmitted() bool } `json:"-"`
+	ResumeAuthority service.ResumeAuthority `json:"-"`
 	UserID          userid.UserID
 	WorkerID        string
 	// SocketID identifies the spawned entity's socket. A quake terminal has

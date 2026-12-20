@@ -47,6 +47,12 @@ type ControlIPCFactory interface {
 	HoldDelegation(userID userid.UserID) (release func())
 }
 
+// ResumeAuthority permits control requests only after the provider proves
+// that this process owns the saved session.
+type ResumeAuthority interface {
+	OutputAdmitted() bool
+}
+
 // AgentSpawnInfo identifies a spawning agent so the IPC factory can
 // scope its bearer / socket name appropriately. UserID / WorkerID /
 // TabID / WorkingDir / AgentProvider feed into LEAPMUX_CONTROL_* env
@@ -55,7 +61,7 @@ type ControlIPCFactory interface {
 // workspace id nor tile id is here -- the CLI derives both from the tab
 // id at command time via the hub's LocateTab RPC.
 type AgentSpawnInfo struct {
-	ResumeAuthority interface{ OutputAdmitted() bool } `json:"-"`
+	ResumeAuthority ResumeAuthority `json:"-"`
 	// UserID is already minted: the identity descends from the channel
 	// session, whose HandleOpen refuses a blank one. Carrying the type here
 	// rather than a string removes a String()/re-mint round-trip and makes a

@@ -3,7 +3,6 @@ package ohmypi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/jsonfield"
@@ -134,14 +133,5 @@ func (ompProvider) ResumeFileIdentity(handle string) (string, bool, error) {
 }
 
 func restartFileIdentity(path string) (string, error) {
-	lines, _, err := sessionstore.JSONLHead(path, sessionstore.JSONLProbeBytes)
-	if err != nil {
-		return "", err
-	}
-	if len(lines) > 0 {
-		if id := ohMyPiHeaderSessionID(lines); id != "" {
-			return id, nil
-		}
-	}
-	return "", errors.New("the selected file has no valid session ID")
+	return sessionstore.ReadJSONLSessionID(path, ohMyPiHeaderSessionID)
 }

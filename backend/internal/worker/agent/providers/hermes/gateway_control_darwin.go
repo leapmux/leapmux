@@ -6,6 +6,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -283,6 +284,23 @@ func (r launchAgentReader) binding(ctx context.Context, home string, peer contro
 			return serviceBinding{}, invalid
 		}
 	}
+	// A managed Python update can replace the launcher without changing
+	// the job arguments. Verify the same stock script used on Linux.
+	root, err := filepath.EvalSymlinks(filepath.Join(home, "hermes-agent"))
+	if err != nil {
+		return serviceBinding{}, invalid
+	}
+	launcher := verifyGatewayLauncher(filepath.Join(root, ".hermes/bin/hermes"), gatewayDeployment{
+		root: root, resolveExecutable: filepath.EvalSymlinks,
+		readLauncher: func(path string) ([]byte, error) {
+			return readOwnedGatewayFile(path, 64<<10, 0022, 0100)
+		},
+	})
+	info, err := os.Stat(launcher.resolvedInterpreter)
+	if !launcher.verified || err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return serviceBinding{definition: launcher.path}, invalid
+	}
+	stat := info.Sys().(*syscall.Stat_t)
 	owner := ""
 	main := 0
 	var configuration [32]byte
@@ -298,10 +316,14 @@ func (r launchAgentReader) binding(ctx context.Context, home string, peer contro
 		}
 		identity := serviceBinding{definition: loaded.fields["path"]}
 		config, err := gatewayConfigurationDigest(struct {
+			Deployment                                             [3]string
+			Device                                                 int32
+			Inode                                                  uint64
 			Plist                                                  launchAgentDefinition
 			Arguments, Environment, KeepAlive                      []string
 			Program, WorkingDirectory, MinimumRuntime, ExitTimeout string
 		}{
+			[3]string{root, launcher.interpreter, launcher.resolvedInterpreter}, stat.Dev, stat.Ino,
 			job, loaded.blocks["arguments"], sortedCopy(loaded.blocks["environment"]), loaded.blocks["keepalive"],
 			loaded.fields["program"], loaded.fields["working directory"], loaded.fields["minimum runtime"], loaded.fields["exit timeout"],
 		})

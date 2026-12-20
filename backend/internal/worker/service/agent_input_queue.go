@@ -573,16 +573,16 @@ func (a *agentInputQueueAdapter) SupportsSteering(agentID string) bool {
 	return a.svc.agentSupportsSteering(&dbAgent)
 }
 
-// Interrupt cancels the agent's active turn for Preempt. It is the provider
-// call alone: the queue pause, stop notices and control withdrawal that the
-// InterruptAgent RPC applies belong to a user STOP, and a stop-pause would hold
-// the very dispatch Preempt exists to unblock.
-func (a *agentInputQueueAdapter) Interrupt(agentID string) error {
-	err := a.svc.Agents.Interrupt(agentID, agent.StopContext{})
-	if errors.Is(err, agent.ErrAgentNotFound) {
-		return fmt.Errorf("agent is not running: %w", err)
+// CaptureInterrupt pins the process for preemption. A user stop would
+// pause the very queue that preemption needs to release.
+func (a *agentInputQueueAdapter) CaptureInterrupt(agentID string) func() error {
+	target, err := a.svc.Agents.CaptureStopTarget(agentID)
+	return func() error {
+		if err != nil {
+			return fmt.Errorf("agent is not running: %w", err)
+		}
+		return target.Interrupt(agent.StopContext{})
 	}
-	return err
 }
 
 // SupportsPreemption answers whether Preempt may be offered. It fetches the row
@@ -661,7 +661,7 @@ func (a *agentInputQueueAdapter) QueueChanged(snapshot inputqueue.Snapshot) {
 	})
 	a.svc.Watchers.DrainAgentEvents(snapshot.AgentID)
 	if a.svc.PrivateEvents != nil {
-		a.svc.PrivateEvents.PublishAgentInputQueueRevision(a.svc.RegisteredBy(), snapshot.AgentID, uint64(snapshot.Revision))
+		a.svc.PrivateEvents.PublishAgentInputQueueRevision(a.svc.agentPublicationOwner(snapshot.AgentID), snapshot.AgentID, uint64(snapshot.Revision))
 	}
 }
 

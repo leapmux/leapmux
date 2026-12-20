@@ -512,12 +512,13 @@ type Dispatcher interface {
 	PrepareSteer(agentID string)
 	SteerPolicy(agentID string) (agent.SteerPolicy, error)
 	SupportsSteering(agentID string) bool
-	// Interrupt cancels the agent's active turn without any of the stop-side
+	// CaptureInterrupt pins the current process without calling it. Invoke
+	// the returned function outside the queue lock. It skips the stop-side
 	// bookkeeping the InterruptAgent RPC applies (queue pause, control
 	// withdrawal). Preempt is its only caller: the queued item it unblocks
 	// dispatches through the ordinary turn-end drain, and that drain must not
 	// find a stop-pause holding it.
-	Interrupt(agentID string) error
+	CaptureInterrupt(agentID string) func() error
 	// SupportsPreemption answers whether Preempt may be offered for this agent:
 	// a running provider that cannot steer but can interrupt.
 	SupportsPreemption(agentID string) bool

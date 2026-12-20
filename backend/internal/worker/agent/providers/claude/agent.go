@@ -723,44 +723,19 @@ func (a *Agent) sendClaudeInput(expected *string, content string, attachments []
 		defer timer.Stop("Claude resume proof")
 		written, err := a.EnqueueStdin(data)
 		unlock()
+		if err == nil {
+			err = a.awaitResumeDelivery(written, timer.C)
+		}
 		if err != nil {
 			a.Mu.Lock()
 			if a.inputReply == reply {
 				a.inputReply = nil
 			}
-			a.awaitedInputRevision = 0
+			if a.awaitedInputRevision == a.turnInputRevision {
+				a.awaitedInputRevision = 0
+			}
 			a.Mu.Unlock()
 			return agent.NativeInputReceipt{}, err
-		}
-		drained := a.resumeFrames.Done()
-		expired, canceled := timer.C, a.Context().Done()
-		for written != nil || drained != nil {
-			select {
-			case err := <-written:
-				if err != nil {
-					a.resumeOutput.Reject(err)
-					return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
-				}
-				written = nil
-			case <-drained:
-				if !a.resumeOutput.SettingsReady() {
-					return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
-				}
-				drained = nil
-			case <-expired:
-				a.resumeOutput.Reject(agent.ErrResumeUnverified)
-				if !a.resumeOutput.SettingsReady() {
-					return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
-				}
-				expired = nil
-			case <-canceled:
-				a.resumeOutput.Reject(a.Context().Err())
-				if !a.resumeOutput.SettingsReady() {
-					return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
-				}
-				// EOF can end the process after it sent valid first-turn output.
-				canceled = nil
-			}
 		}
 	}
 	var writeErr error
@@ -789,6 +764,42 @@ func (a *Agent) sendClaudeInput(expected *string, content string, attachments []
 		return agent.NativeInputReceipt{}, fmt.Errorf("write stdin: %w", writeErr)
 	}
 	return receipt, nil
+}
+
+func (a *Agent) awaitResumeDelivery(written <-chan error, expired <-chan time.Time) error {
+	drained, canceled := a.resumeFrames.Done(), a.Context().Done()
+	for written != nil || drained != nil {
+		select {
+		case err := <-written:
+			if err != nil {
+				a.resumeOutput.Reject(err)
+				return err
+			}
+			written = nil
+			continue
+		case <-drained:
+			drained = nil
+		case <-expired:
+			a.resumeOutput.Reject(agent.ErrResumeUnverified)
+			expired = nil
+		case <-canceled:
+			a.resumeOutput.Reject(a.Context().Err())
+			canceled = nil
+		}
+		if !a.resumeOutput.SettingsReady() {
+			// A completed write can prove that zero bytes reached the pipe.
+			// Never wait for a blocked writer after cancellation or timeout.
+			select {
+			case err := <-written:
+				if err != nil {
+					return err
+				}
+			default:
+			}
+			return agent.ErrDeliveryUncertain
+		}
+	}
+	return nil
 }
 
 func (a *Agent) checkClaudeSteerStateLocked() error {

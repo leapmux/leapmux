@@ -132,6 +132,7 @@ func (claudeProvider) Classify(raw json.RawMessage) agent.NotificationClassifica
 
 func (claudeProvider) IsInterrupt(content string) bool {
 	var msg struct {
+		Type    string `json:"type"`
 		Request struct {
 			Subtype string `json:"subtype"`
 		} `json:"request"`
@@ -139,7 +140,7 @@ func (claudeProvider) IsInterrupt(content string) bool {
 	if err := json.Unmarshal([]byte(content), &msg); err != nil {
 		return false
 	}
-	return msg.Request.Subtype == "interrupt"
+	return msg.Type == "control_request" && msg.Request.Subtype == "interrupt"
 }
 
 // Claude re-emits AskUserQuestion / ExitPlanMode answers as a user-envelope

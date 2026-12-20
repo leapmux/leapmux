@@ -25,6 +25,30 @@ describe('agent input queue store', () => {
     expect(store.get('a1')?.revision).toBe(accepted ? revision : 2n)
   })
 
+  it.each([true, false])('orders conflicting login observations at one queue revision (required %s)', (required) => {
+    const store = createAgentInputQueueStore()
+    const recovery = create(AgentInputProcessRecoverySchema, {
+      outputGeneration: 4n,
+      agentSessionId: 'session-4',
+      agentProvider: AgentProvider.CODEX,
+      processInstanceId: 'process-4',
+    })
+    const observation = (active: boolean, sequence: bigint, boot = 'worker') => ({
+      ...create(AgentInputQueueSnapshotSchema, {
+        revision: 2n,
+        ...(active && { processRecovery: recovery }),
+      }),
+      workerBootId: boot,
+      observationSequence: sequence,
+    })
+    const delayed = observation(!required, 1n)
+    const fresh = observation(required, 2n)
+    expect(store.apply('a1', fresh)).toBe(true)
+    expect(store.apply('a1', delayed)).toBe(false)
+    expect(store.get('a1')).toStrictEqual(fresh)
+    expect(store.apply('a1', observation(false, 1n, 'new-boot'))).toBe(true)
+  })
+
   it('ignores an older authoritative snapshot', () => {
     const store = createAgentInputQueueStore()
     const newer = create(AgentInputQueueSnapshotSchema, { revision: 5n, pauseReason: AgentInputQueuePauseReason.MANUAL })

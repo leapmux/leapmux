@@ -141,17 +141,17 @@ func (svc *Service) remintControlIPC(
 // a socket that no longer answers. The caller reports the failure and keeps the
 // agent on its current settings; the next relaunch mints again.
 func (svc *Service) remintAgentControlIPC(opts agent.Options, phase string) ([]string, error) {
-	envs, _, err := svc.mintAgentControlResource(opts, phase)
+	envs, _, err := svc.mintAgentControlResource(opts, phase, restartRegistration{svc.RegisteredBy(), svc.WorkerID})
 	return envs, err
 }
 
-func (svc *Service) mintAgentControlResource(opts agent.Options, phase string) ([]string, bool, error) {
-	owner := svc.RegisteredBy()
+func (svc *Service) mintAgentControlResource(opts agent.Options, phase string, registration restartRegistration) ([]string, bool, error) {
+	owner := registration.owner
 	launchID := id.Generate()
 	return svc.remintControlIPC(tabKindAgent, opts.AgentID, phase, owner, launchID, func() ([]string, func(), error) {
 		info := AgentSpawnInfo{
 			UserID:          owner,
-			WorkerID:        svc.WorkerID,
+			WorkerID:        registration.workerID,
 			TabID:           opts.AgentID,
 			ControlLaunchID: launchID,
 			WorkingDir:      opts.WorkingDir,
@@ -163,13 +163,6 @@ func (svc *Service) mintAgentControlResource(opts agent.Options, phase string) (
 		return svc.ControlIPC.AgentSpawning(info)
 	})
 }
-
-type controlRequirement uint8
-
-const (
-	controlBestEffort controlRequirement = iota
-	controlRequired
-)
 
 // agentLauncher is the shape of the ways a relaunch reaches a process:
 // startAgent for a tab with no live process, restartAgentLocked for one that
@@ -247,7 +240,7 @@ func (svc *Service) mintAndLaunch(
 	sink agent.ProviderServices,
 	launch agentLauncher,
 ) (map[string]string, error) {
-	confirmed, _, err := svc.mintAndLaunchReportingStep(ctx, phase, opts, sink, launch, controlBestEffort)
+	confirmed, _, err := svc.mintAndLaunchReportingStep(ctx, phase, opts, sink, launch, nil)
 	return confirmed, err
 }
 
@@ -261,12 +254,21 @@ func (svc *Service) mintAndLaunchReportingStep(
 	phase string,
 	opts agent.Options,
 	sink agent.ProviderServices,
-	launch agentLauncher, requirement controlRequirement,
+	launch agentLauncher,
+	required *restartRegistration,
 ) (confirmed map[string]string, launched bool, err error) {
 	var remoteEnvs []string
-	if requirement == controlRequired {
+	if required != nil {
+		// Pin the token to the admitted account. A mint can wait on IPC,
+		// so check the registration on both sides without locking over I/O.
+		if err = required.verify(svc); err != nil {
+			return nil, false, err
+		}
 		var owned bool
-		remoteEnvs, owned, err = svc.mintAgentControlResource(opts, phase)
+		remoteEnvs, owned, err = svc.mintAgentControlResource(opts, phase, *required)
+		if err == nil {
+			err = required.verify(svc)
+		}
 		if err == nil && svc.ControlIPC != nil && !owned {
 			return nil, false, errors.New("the Worker could not create a control socket for the replacement")
 		}

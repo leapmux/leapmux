@@ -80,10 +80,17 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	go a.refreshUsageLoop()
 	a.requestUsageRefresh()
 
-	if a.sessionID != "" {
-		a.sink.UpdateSessionID(a.sessionID)
-	}
+	a.finishStartup()
 	return a, nil
+}
+
+func (a *Agent) finishStartup() {
+	a.outputMu.Lock()
+	defer a.outputMu.Unlock()
+	if id := a.nativeSessionID(); id != "" {
+		a.sink.UpdateSessionID(id)
+	}
+	a.startupComplete = true
 }
 
 func spawnQoder(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (_ *Agent, _ []string, retErr error) {

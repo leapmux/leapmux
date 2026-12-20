@@ -307,7 +307,7 @@ func (svc *Service) publishAgentControls(ctx context.Context, agentID string) {
 	if svc == nil || svc.PrivateEvents == nil || svc.Queries == nil || agentID == "" {
 		return
 	}
-	owner := svc.RegisteredBy()
+	owner := svc.agentPublicationOwner(agentID)
 	if owner.IsZero() {
 		return
 	}
@@ -516,7 +516,7 @@ func (svc *Service) publishAgentState(ctx context.Context, agentID, clientID str
 	if svc == nil || svc.PrivateEvents == nil || svc.Queries == nil || agentID == "" {
 		return
 	}
-	owner := svc.RegisteredBy()
+	owner := svc.agentPublicationOwner(agentID)
 	if owner.IsZero() {
 		return
 	}

@@ -5,7 +5,10 @@ package hermes
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"os"
 	"os/user"
 	"path/filepath"
 	"reflect"
@@ -46,8 +49,9 @@ var emptyUnitLists = []string{
 
 var systemdPython = regexp.MustCompile(`^python(w|[0-9]+(\.[0-9]+)*)?$`)
 
-type systemdDeployment struct {
+type gatewayDeployment struct {
 	root, peerExecutable string
+	cleanupPath          func(home, root, path string) (string, error)
 	resolveExecutable    func(string) (string, error)
 	readLauncher         func(string) ([]byte, error)
 }
@@ -66,7 +70,7 @@ type systemdReader struct {
 	unitByPID   func(context.Context, string, uint32) (dbus.ObjectPath, error)
 	properties  func(context.Context, string, dbus.ObjectPath, string) (map[string]dbus.Variant, error)
 	environment func(context.Context, string) ([]string, error)
-	deployment  func(string, int) (systemdDeployment, error)
+	deployment  func(string, int) (gatewayDeployment, error)
 }
 
 const systemdService = "org.freedesktop.systemd1"
@@ -156,16 +160,57 @@ var stockOptionalSystemdProperties = map[string]any{
 	"PrivateNetwork": false, "NetworkNamespacePath": "", "MountNamespacePath": "",
 }
 
-func verifySystemd(props map[string]dbus.Variant, home string, peer controlPeer, manager systemdManagerIdentity, deployment systemdDeployment) (serviceBinding, error) {
+type configuredCommand struct {
+	Path        string
+	Args, Flags []string
+}
+
+type unitPolicy struct {
+	Exits    map[string]exitPolicy
+	Commands map[string][]configuredCommand
+}
+
+func readUnitPolicy(props map[string]dbus.Variant) unitPolicy {
+	policy := unitPolicy{make(map[string]exitPolicy), make(map[string][]configuredCommand)}
+	for _, key := range []string{"SuccessExitStatus", "RestartForceExitStatus", "RestartPreventExitStatus"} {
+		if value, ok := property[exitPolicy](props, key); ok {
+			policy.Exits[key] = exitPolicy{Codes: sortedCopy(value.Codes), Signals: sortedCopy(value.Signals)}
+		}
+	}
+	for _, key := range []string{"ExecStart", "ExecStop", "ExecStopPost", "ExecCondition", "ExecStartPre", "ExecStartPost"} {
+		if commands, ok := property[[]systemdCommand](props, key); ok {
+			list := make([]configuredCommand, 0, len(commands))
+			for _, command := range commands {
+				var flags []string
+				if command.IgnoreFailure {
+					flags = []string{"ignore-failure"}
+				}
+				list = append(list, configuredCommand{command.Path, command.Args, flags})
+			}
+			policy.Commands[key] = list
+		}
+		if commands, ok := property[[]systemdExtendedCommand](props, key+"Ex"); ok {
+			list := make([]configuredCommand, 0, len(commands))
+			for _, command := range commands {
+				list = append(list, configuredCommand{command.Path, command.Args, sortedCopy(command.Flags)})
+			}
+			policy.Commands[key+"Ex"] = list
+		}
+	}
+	return policy
+}
+
+func verifySystemd(props map[string]dbus.Variant, home string, peer controlPeer, manager systemdManagerIdentity, deployment gatewayDeployment) (serviceBinding, error) {
 	invalid := agent.ErrGatewayUnsupported
 	binding := serviceBinding{service: systemdUser, uid: peer.uid, home: home, domain: manager.owner, manager: manager.key(), key: systemdKey}
 	binding.definition, _ = property[string](props, "FragmentPath")
-	launcher := systemdLauncher{}
-	if commands, ok := property[[]systemdCommand](props, "ExecStart"); ok && len(commands) == 1 &&
+	observed := readUnitPolicy(props)
+	launcher := gatewayLauncher{}
+	if commands, ok := observed.Commands["ExecStart"]; ok && len(commands) == 1 &&
 		commands[0].Path == filepath.Join(deployment.root, ".hermes/bin/hermes") {
-		launcher = verifySystemdLauncher(commands[0].Path, deployment)
+		launcher = verifyGatewayLauncher(commands[0].Path, deployment)
 	}
-	binding.configuration = systemdConfigurationDigest(props, deployment, manager, launcher)
+	binding.configuration = systemdConfigurationDigest(props, deployment, manager, launcher, observed)
 	fragment := filepath.Join(filepath.Dir(home), ".config/systemd/user", systemdKey)
 	for key, want := range stockSystemdProperties {
 		if props[key].Value() != want {
@@ -240,14 +285,14 @@ func verifySystemd(props map[string]dbus.Variant, home string, peer controlPeer,
 		return binding, invalid
 	}
 	for key, code := range map[string]int32{"SuccessExitStatus": 75, "RestartForceExitStatus": 75, "RestartPreventExitStatus": 78} {
-		policy, ok := property[exitPolicy](props, key)
+		policy, ok := observed.Exits[key]
 		if !ok || len(policy.Signals) != 0 || !slices.Equal(policy.Codes, []int32{code}) {
 			return binding, invalid
 		}
 	}
 	for _, key := range []string{"ExecCondition", "ExecStartPre", "ExecStartPost"} {
-		commands, ok := property[[]systemdCommand](props, key)
-		extended, extendedOK := property[[]systemdExtendedCommand](props, key+"Ex")
+		commands, ok := observed.Commands[key]
+		extended, extendedOK := observed.Commands[key+"Ex"]
 		if !ok || !extendedOK || len(commands) != 0 || len(extended) != 0 {
 			return binding, invalid
 		}
@@ -255,12 +300,12 @@ func verifySystemd(props map[string]dbus.Variant, home string, peer controlPeer,
 	var executable string
 	shared := false
 	for _, key := range []string{"ExecStart", "ExecStop", "ExecStopPost"} {
-		commands, ok := property[[]systemdCommand](props, key)
+		commands, ok := observed.Commands[key]
 		if !ok || len(commands) > 1 {
 			return binding, invalid
 		}
 		if len(commands) == 0 && key != "ExecStart" {
-			if extended, ok := property[[]systemdExtendedCommand](props, key+"Ex"); !ok || len(extended) != 0 {
+			if extended, ok := observed.Commands[key+"Ex"]; !ok || len(extended) != 0 {
 				return binding, invalid
 			}
 			continue
@@ -271,16 +316,16 @@ func verifySystemd(props map[string]dbus.Variant, home string, peer controlPeer,
 		cmd := commands[0]
 		root := deployment.root
 		// The installed unit ignores failures only for its two cleanup commands.
-		extended, ok := property[[]systemdExtendedCommand](props, key+"Ex")
+		extended, ok := observed.Commands[key+"Ex"]
 		if !ok || len(extended) != 1 || extended[0].Path != cmd.Path || !slices.Equal(extended[0].Args, cmd.Args) ||
-			cmd.IgnoreFailure != (key != "ExecStart") || !filepath.IsAbs(cmd.Path) || len(cmd.Args) == 0 || cmd.Args[0] != cmd.Path {
+			!filepath.IsAbs(cmd.Path) || len(cmd.Args) == 0 || cmd.Args[0] != cmd.Path {
 			return binding, invalid
 		}
 		var flags []string
-		if cmd.IgnoreFailure {
+		if key != "ExecStart" {
 			flags = []string{"ignore-failure"}
 		}
-		if !slices.Equal(extended[0].Flags, flags) {
+		if !slices.Equal(cmd.Flags, flags) || !slices.Equal(extended[0].Flags, flags) {
 			return binding, invalid
 		}
 		var args []string
@@ -304,7 +349,7 @@ func verifySystemd(props map[string]dbus.Variant, home string, peer controlPeer,
 			}
 		} else if systemdPython.MatchString(filepath.Base(cmd.Path)) && !strings.ContainsAny(home+root, "'\\$%\r\n") {
 			interpreter, err := deployment.resolveExecutable(cmd.Path)
-			if err != nil || interpreter != deployment.peerExecutable {
+			if err != nil || (deployment.peerExecutable == "" || interpreter != deployment.peerExecutable) {
 				return binding, invalid
 			}
 			boot := "import os, sys, runpy; os.environ.pop('PYTHONHOME', None); os.environ.pop('PYTHONPATH', None); os.environ.pop('VIRTUAL_ENV', None); sys.path.insert(0, '" + root + "'); os.environ['HERMES_HOME'] = os.environ.get('HERMES_HOME') or '" + home + "'; import hermes_bootstrap; runpy.run_module('" + module + "', run_name='__main__', alter_sys=True)"
@@ -317,14 +362,26 @@ func verifySystemd(props map[string]dbus.Variant, home string, peer controlPeer,
 		}
 		executable = cmd.Path
 	}
-	if shared && !systemdCleanupUsesLocalManager(manager.environment, unitEnvironment, peer.uid) {
-		return binding, invalid
+	if shared {
+		inherited, ok := systemdEnvironment(manager.environment)
+		if !ok || !systemdCleanupUsesLocalManager(inherited, unitEnvironment, peer.uid) {
+			return binding, invalid
+		}
+		path, set := unitEnvironment["PATH"]
+		if !set {
+			path = inherited["PATH"]
+		}
+		var err error
+		binding.cleanupTool, err = deployment.cleanupPath(home, deployment.root, path)
+		if err != nil || binding.cleanupTool != "/usr/bin/systemctl" && binding.cleanupTool != "/bin/systemctl" {
+			return binding, invalid
+		}
 	}
 	binding.sharedCleanup = shared
 	return binding, nil
 }
 
-func systemdConfigurationDigest(props map[string]dbus.Variant, deployment systemdDeployment, manager systemdManagerIdentity, launcher systemdLauncher) [32]byte {
+func systemdConfigurationDigest(props map[string]dbus.Variant, deployment gatewayDeployment, manager systemdManagerIdentity, launcher gatewayLauncher, policy unitPolicy) [32]byte {
 	// GetAll includes runtime counters and unclassified fields. Compare the
 	// configuration this verifier understands. Preserve only its digest.
 	configuration := make(map[string]any)
@@ -347,41 +404,13 @@ func systemdConfigurationDigest(props map[string]dbus.Variant, deployment system
 			configuration[key] = sortedCopy(values)
 		}
 	}
-	for _, key := range []string{"SuccessExitStatus", "RestartForceExitStatus", "RestartPreventExitStatus"} {
-		if policy, ok := property[exitPolicy](props, key); ok {
-			configuration[key] = exitPolicy{Codes: sortedCopy(policy.Codes), Signals: sortedCopy(policy.Signals)}
-		}
-	}
-	type configuredCommand struct {
-		Path        string
-		Args, Flags []string
-	}
-	for _, key := range []string{"ExecStart", "ExecStop", "ExecStopPost", "ExecCondition", "ExecStartPre", "ExecStartPost"} {
-		if commands, ok := property[[]systemdCommand](props, key); ok {
-			configured := make([]configuredCommand, 0, len(commands))
-			for _, command := range commands {
-				var flags []string
-				if command.IgnoreFailure {
-					flags = []string{"ignore-failure"}
-				}
-				configured = append(configured, configuredCommand{command.Path, command.Args, flags})
-			}
-			configuration[key] = configured
-		}
-		if commands, ok := property[[]systemdExtendedCommand](props, key+"Ex"); ok {
-			configured := make([]configuredCommand, 0, len(commands))
-			for _, command := range commands {
-				configured = append(configured, configuredCommand{command.Path, command.Args, sortedCopy(command.Flags)})
-			}
-			configuration[key+"Ex"] = configured
-		}
-	}
+	configuration["policy"] = policy
 	configuration["deployment"] = []string{deployment.root, deployment.peerExecutable, launcher.path, launcher.interpreter}
 	configuration["launcherVerified"] = launcher.verified
 	for _, entry := range manager.environment {
 		key, value, _ := strings.Cut(entry, "=")
 		switch key {
-		case "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS":
+		case "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "PATH":
 			configuration["managerEnvironment:"+key] = value
 		}
 	}
@@ -412,11 +441,7 @@ func systemdEnvironment(entries []string) (map[string]string, bool) {
 	return values, true
 }
 
-func systemdCleanupUsesLocalManager(inherited []string, unit map[string]string, uid uint32) bool {
-	env, ok := systemdEnvironment(inherited)
-	if !ok {
-		return false
-	}
+func systemdCleanupUsesLocalManager(env, unit map[string]string, uid uint32) bool {
 	runtimeDir := systemdRuntimeDir(uid)
 	for key, verified := range map[string]string{
 		"XDG_RUNTIME_DIR":          runtimeDir,
@@ -435,19 +460,73 @@ func systemdCleanupUsesLocalManager(inherited []string, unit map[string]string, 
 	return true
 }
 
-type systemdLauncher struct {
-	path, interpreter string
-	verified          bool
+// The stock cleanup hook looks up systemctl after Hermes prepends its
+// checkout and selected dependency environment to PATH. Never run the
+// hook or its interpreter to discover that selection.
+func resolveCleanupTool(home, root, path string) (string, error) {
+	invalid := agent.ErrGatewayUnsupported
+	// A sealed payload can supply a different command directory.
+	for _, dir := range []string{root, filepath.Dir(root)} {
+		if _, err := os.Lstat(filepath.Join(dir, "manifest.json")); !errors.Is(err, os.ErrNotExist) {
+			return "", invalid
+		}
+	}
+	dirs := []string{filepath.Join(root, ".hermes/bin")}
+	// pm.environments.install_key uses the first eight digest bytes.
+	key := sha256.Sum256([]byte(root))
+	state := filepath.Join(home, "installs", fmt.Sprintf("%x", key[:8]))
+	facts := filepath.Join(state, "facts.json")
+	if _, err := os.Lstat(facts); err == nil {
+		data, err := readOwnedGatewayFile(facts, 1<<20, 0022, 0)
+		var config struct {
+			Packages struct {
+				Venv struct {
+					Environment string `json:"environment"`
+				} `json:"venv"`
+			} `json:"packages"`
+		}
+		if err != nil || json.Unmarshal(data, &config) != nil {
+			return "", invalid
+		}
+		if venv := config.Packages.Venv.Environment; venv != "" {
+			if !filepath.IsAbs(venv) {
+				return "", invalid
+			}
+			dirs = append(dirs, filepath.Join(venv, "bin"))
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", invalid
+	}
+	for _, dir := range append(dirs, filepath.SplitList(path)...) {
+		if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || strings.Contains(dir, ":") {
+			return "", invalid
+		}
+		candidate := filepath.Join(dir, "systemctl")
+		info, err := os.Stat(candidate)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+			return "", invalid
+		}
+		return filepath.EvalSymlinks(candidate)
+	}
+	return "", invalid
+}
+
+type gatewayLauncher struct {
+	path, interpreter, resolvedInterpreter string
+	verified                               bool
 }
 
 // This digest identifies the exact POSIX launcher minted by the pinned
 // Hermes commit 364f6582025d4c9c85690e1030924699f175b02d. The test fixture
 // uses /fixture/bin/python3 and /fixture/checkout as the only substitutions.
-const stockSystemdLauncherDigest = "9ec20bf8848ddd52f21ef6da058b4f377aa66aa4c322fa85378769587aefd057"
+const stockGatewayLauncherDigest = "9ec20bf8848ddd52f21ef6da058b4f377aa66aa4c322fa85378769587aefd057"
 
-func verifySystemdLauncher(path string, deployment systemdDeployment) systemdLauncher {
+func verifyGatewayLauncher(path string, deployment gatewayDeployment) gatewayLauncher {
 	resolved, err := deployment.resolveExecutable(path)
-	launcher := systemdLauncher{path: resolved}
+	launcher := gatewayLauncher{path: resolved}
 	if err != nil || resolved != path {
 		return launcher
 	}
@@ -468,8 +547,8 @@ func verifySystemdLauncher(path string, deployment systemdDeployment) systemdLau
 		return launcher
 	}
 	launcher.interpreter = interpreter
-	resolvedInterpreter, err := deployment.resolveExecutable(interpreter)
-	if err != nil || resolvedInterpreter != deployment.peerExecutable {
+	launcher.resolvedInterpreter, err = deployment.resolveExecutable(interpreter)
+	if err != nil || !filepath.IsAbs(launcher.resolvedInterpreter) || deployment.peerExecutable != "" && launcher.resolvedInterpreter != deployment.peerExecutable {
 		return launcher
 	}
 	root := deployment.root
@@ -484,7 +563,7 @@ func verifySystemdLauncher(path string, deployment systemdDeployment) systemdLau
 	}
 	script = strings.ReplaceAll(script, literal, launcherRootLiteral("/fixture/checkout"))
 	normalized := prefix + "/fixture/bin/python3 -I -c " + script
-	launcher.verified = fmt.Sprintf("%x", sha256.Sum256([]byte(normalized))) == stockSystemdLauncherDigest
+	launcher.verified = fmt.Sprintf("%x", sha256.Sum256([]byte(normalized))) == stockGatewayLauncherDigest
 	return launcher
 }
 

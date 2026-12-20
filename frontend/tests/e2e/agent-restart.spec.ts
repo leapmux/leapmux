@@ -1,24 +1,20 @@
 import type { Page } from '@playwright/test'
-import { rm } from 'node:fs/promises'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { CODEX_AGENT } from './codex/scenarios'
 import { test } from './fixtures'
-import { deregisterWorkerViaAPI, openAgentViaAPI } from './helpers/api'
-import { finishCleanupInOrder, withCleanup } from './helpers/cleanup'
+import { openAgentViaAPI } from './helpers/api'
+import { withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
-import { readNativeInputQueue, waitForNativeInputQueueIdle } from './helpers/nativeInputQueueIdle'
+import { readNativeQueueState, waitForNativeInputQueueIdle } from './helpers/nativeInputQueueIdle'
 import { nativeMessagesHoldingText, readNativeMessageSnapshot } from './helpers/nativeMessages'
 import { nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
-import { spawnRegisteredWorker, withNativeWorker } from './helpers/nativeWorker'
-import { stopProcess } from './helpers/process'
+import { withNativeWorker } from './helpers/nativeWorker'
 import { spawnSubagentToolCall } from './helpers/providerToolCalls'
 import { newProviderWorkingDir } from './helpers/providerWorkingDir'
 import { composerRestart, expectRestartThemes, inspectRoot, observeRestartAttempts, restartDialog } from './helpers/restart'
-import { createTestDirectory } from './helpers/runDirectory'
 import { sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
-import { createServerOutput } from './helpers/serverOutput'
 import { expectRowBecomesFinal, openChildTabFromRow, requireRegistryRow } from './helpers/subagentRegistry'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { expectToastRecorded } from './helpers/toast'
@@ -153,40 +149,30 @@ test('restarts the clicked sidebar agent without switching workspaces', setupFix
 })
 
 test('hides restart on a sidebar row for a stopped Worker', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
-  const dataDir = createTestDirectory('restart-offline-')
-  await withCleanup(async () => {
-    const worker = await spawnRegisteredWorker(leapmuxServer, {
-      dataDir,
-      name: 'Offline restart fixture',
-      env: leapmuxServer.agentEnv,
-      output: createServerOutput(),
+  await withNativeWorker(leapmuxServer, {
+    workerName: 'Offline restart fixture',
+    dataDirPrefix: 'restart-offline',
+  }, async ({ server }, stop) => {
+    await withTestWorkspace(server, 'offline-restart', async ({ workspaceId }) => {
+      const id = await openAgentViaAPI(server, workspaceId)
+      await waitForAgentStartupViaAPI(server.hubUrl, server.adminToken, server.workerId, workspaceId)
+      await expandWorkspaceRow(page, workspaceId)
+      const leaf = sidebarLeaves(page, workspaceId).and(page.locator(tabIdSelector(id)))
+      const menu = page.locator('menu:popover-open')
+      const open = () => openRowMenu(leaf, leaf.getByTestId('workspace-tab-menu-trigger'), menu)
+      await open()
+      await expect(menu.getByRole('menuitem', { name: 'Restart Agent…' })).toHaveCount(1)
+      await page.keyboard.press('Escape')
+      await stop()
+      const workers = sidebarSectionHeader(page, 'workers')
+      await expandSidebarSection(workers)
+      const row = workers.getByTestId('worker-row').filter({ hasText: 'Offline restart fixture' })
+      await expect(row.locator('[data-status="disconnected"]')).toBeVisible()
+      await open()
+      await expect(menu.getByRole('menuitem', { name: 'Restart Agent…' })).toHaveCount(0)
+      expect(await selectedAgentTabId(page)).toBe(authenticatedWorkspace.agentId)
     })
-    const server = { ...leapmuxServer, workerId: worker.workerId }
-    await withCleanup(async () => {
-      await withTestWorkspace(server, 'offline-restart', async ({ workspaceId }) => {
-        const id = await openAgentViaAPI(server, workspaceId)
-        await waitForAgentStartupViaAPI(server.hubUrl, server.adminToken, server.workerId, workspaceId)
-        await expandWorkspaceRow(page, workspaceId)
-        const leaf = sidebarLeaves(page, workspaceId).and(page.locator(tabIdSelector(id)))
-        const menu = page.locator('menu:popover-open')
-        const open = () => openRowMenu(leaf, leaf.getByTestId('workspace-tab-menu-trigger'), menu)
-        await open()
-        await expect(menu.getByRole('menuitem', { name: 'Restart Agent…' })).toHaveCount(1)
-        await page.keyboard.press('Escape')
-        await stopProcess(worker.proc)
-        const workers = sidebarSectionHeader(page, 'workers')
-        await expandSidebarSection(workers)
-        const row = workers.getByTestId('worker-row').filter({ hasText: 'Offline restart fixture' })
-        await expect(row.locator('[data-status="disconnected"]')).toBeVisible()
-        await open()
-        await expect(menu.getByRole('menuitem', { name: 'Restart Agent…' })).toHaveCount(0)
-        expect(await selectedAgentTabId(page)).toBe(authenticatedWorkspace.agentId)
-      })
-    }, () => finishCleanupInOrder([
-      () => stopProcess(worker.proc),
-      () => deregisterWorkerViaAPI(server.hubUrl, server.adminToken, worker.workerId),
-    ]))
-  }, () => rm(dataDir, { recursive: true, force: true }))
+  })
 })
 
 test('widens a single restart by Worker and fleet', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
@@ -244,7 +230,7 @@ test('widens a single restart by Worker and fleet', async ({ page, authenticated
         [leapmuxServer, otherProvider],
       ] as const
       const readState = () => Promise.all(placements.map(async ([server, id]) => ({
-        queue: await readNativeInputQueue(server, id),
+        queue: await readNativeQueueState(server, id),
         history: await readNativeMessageSnapshot({ leapmuxServer: server }, id),
       })))
       const stateBefore = await readState()

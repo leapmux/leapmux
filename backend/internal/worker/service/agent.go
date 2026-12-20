@@ -129,7 +129,11 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			target, err := func() (agent.StopTarget, error) {
 				unlock := svc.Agents.LockAgent(agentID)
 				defer unlock()
-				target, err := svc.admitRestartMutation(agentID)
+				mutation := changeSettings
+				if isInterrupt {
+					mutation = interruptProcess
+				}
+				target, err := svc.admitRestartMutation(agentID, mutation)
 				if err != nil || !isInterrupt {
 					return target, err
 				}
@@ -160,7 +164,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 					unlock := svc.Agents.LockAgent(agentID)
 					defer unlock()
 					var err error
-					target, err = svc.admitRestartMutation(agentID)
+					target, err = svc.admitRestartMutation(agentID, changeSettings)
 					if err != nil {
 						return err
 					}
@@ -2419,7 +2423,7 @@ func (svc *Service) relaunchForStartupSettingsChange(agentID string, provider le
 		if sourceErr != nil {
 			return nil, false, sourceErr
 		}
-		confirmed, launched, launchErr := svc.mintAndLaunchReportingStep(hold.launchContext(), "restart", opts, sink, svc.restartAgentLocked, controlBestEffort)
+		confirmed, launched, launchErr := svc.mintAndLaunchReportingStep(hold.launchContext(), "restart", opts, sink, svc.restartAgentLocked, nil)
 		if launchErr == nil {
 			hold.keepContext()
 		}
@@ -3489,7 +3493,7 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 		if sourceErr != nil {
 			return nil, false, sourceErr
 		}
-		confirmed, launched, launchErr := svc.mintAndLaunchReportingStep(hold.launchContext(), "restart", agentOpts, sink, svc.restartAgentLocked, controlBestEffort)
+		confirmed, launched, launchErr := svc.mintAndLaunchReportingStep(hold.launchContext(), "restart", agentOpts, sink, svc.restartAgentLocked, nil)
 		if launchErr != nil {
 			launchErr = svc.classifyHoldLaunchError(hold.handle, launchErr)
 			rowUnavailable = isLaunchRowUnavailableError(launchErr)
@@ -4618,7 +4622,7 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 func (svc *Service) sendRawPermissionMode(agentID, mode, content string) error {
 	unlock := svc.Agents.LockAgent(agentID)
 	defer unlock()
-	target, err := svc.admitRestartMutation(agentID)
+	target, err := svc.admitRestartMutation(agentID, changePermission)
 	if err != nil {
 		return err
 	}

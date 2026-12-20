@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js'
 import type { PillOptions } from '~/components/common/pillOptions'
 import type { RestartReview, RestartScope, RestartTarget } from '~/components/shell/agentRestart'
-import { createMemo, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, For, Show, untrack } from 'solid-js'
 import { Dialog } from '~/components/common/Dialog'
 import { PillGroup } from '~/components/common/PillGroup'
 import { targetTitle } from '~/components/shell/agentRestart'
@@ -218,6 +218,10 @@ export const AgentRestartDialog: Component<{ review: RestartReview }> = (props) 
   }
   let cancel!: HTMLButtonElement
   let finish!: HTMLButtonElement
+  createEffect(() => {
+    if (done())
+      finish.focus()
+  })
   const canRefresh = () => stale() || (!check().unsupported && check().errors.length > 0)
   return (
     <Dialog

@@ -41,6 +41,44 @@ func TestRestartAgentOwnerChangesDuringInspection(t *testing.T) {
 	assert.False(t, requireAgentRow(t, svc, row.ID).RestartResume)
 }
 
+func watchOtherRestartOwner(t *testing.T, svc *Service, id string) *atomic.Int32 {
+	t.Helper()
+	var published atomic.Int32
+	ctx, cancel := context.WithCancel(t.Context())
+	done := subscribeReady(t, ctx, svc.PrivateEvents, "new-owner", PrivateSubscribeOptions{
+		ClientID: "new-owner-watcher",
+		Visible: func(event *leapmuxv1.WorkerPrivateEvent) bool {
+			if update := event.GetStateUpdate(); update != nil &&
+				(update.GetAgentState().GetAgentId() == id || update.GetAgentInputQueueRevision().GetAgentId() == id || update.GetTabAttention().GetTab().GetTabId() == id) {
+				published.Add(1)
+			}
+			return true
+		},
+	}, func(*leapmuxv1.WorkerPrivateEvent) error { return nil })
+	t.Cleanup(func() { cancel(); <-done })
+	return &published
+}
+
+func TestRestartAgentOwnerChangesDuringStop(t *testing.T) {
+	t.Parallel()
+	svc, d, starts := manualRestartFixture(t)
+	row := seedRecoveryAgent(t, svc, "owner-stop", "thread")
+	ipc := &agentIPCRecorder{}
+	svc.ControlIPC = ipc
+	require.NotNil(t, restartRPC(t, d, row.ID, nil).GetRestarted())
+	published := watchOtherRestartOwner(t, svc, row.ID)
+	svc.Agents.SetOnExit(func(exit agent.ProcessExit) {
+		svc.HandleAgentProcessExit(exit)
+		svc.SetRegisteredBy(userid.MustNew("new-owner"))
+	})
+	_, err := svc.restartAgent(t.Context(), &leapmuxv1.RestartAgentRequest{AgentId: row.ID})
+	assert.ErrorIs(t, err, errAgentNotHosted)
+	assert.Equal(t, 1, starts.count())
+	assert.Equal(t, []string{"mint:token-1", "cleanup:token-1"}, ipc.log())
+	assert.Zero(t, published.Load())
+	assert.Equal(t, row.AgentSessionID, requireAgentRow(t, svc, row.ID).AgentSessionID)
+}
+
 func TestRestartAgentOwnerChangesDuringAdmission(t *testing.T) {
 	t.Parallel()
 	svc, d, starts := manualRestartFixture(t)
@@ -51,6 +89,7 @@ func TestRestartAgentOwnerChangesDuringAdmission(t *testing.T) {
 	require.NoError(t, err)
 	ipc := &agentIPCRecorder{}
 	svc.ControlIPC = ipc
+	published := watchOtherRestartOwner(t, svc, row.ID)
 	svc.Output.queries = db.New(&restartActivityRead{DBTX: svc.DB, finalRead: func() {
 		svc.SetRegisteredBy(userid.MustNew("new-owner"))
 	}})
@@ -61,6 +100,7 @@ func TestRestartAgentOwnerChangesDuringAdmission(t *testing.T) {
 	assert.Equal(t, codeFailedPrecondition, w.errors[0].code)
 	assert.Equal(t, 1, starts.count())
 	assert.Zero(t, starts.fake(0).stopCalls.Load())
+	assert.Zero(t, published.Load())
 	assert.Zero(t, ipc.mints)
 	assert.False(t, requireAgentRow(t, svc, row.ID).RestartResume)
 }

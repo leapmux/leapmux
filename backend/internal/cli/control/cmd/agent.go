@@ -678,9 +678,7 @@ func groupAgentsByWorker(targets []tabTarget) (groups []workerAgents, agentIDs [
 // agentResult is the result of a command that acted on an agent and has
 // nothing else to report.
 type agentResult struct {
-	ID              string   `json:"id"`
-	IdentityPending bool     `json:"identity_pending,omitempty"`
-	PausedChildIDs  []string `json:"paused_child_ids,omitempty"`
+	ID string `json:"id"`
 	// InputID is the id of the input that the agent queued.
 	InputID string `json:"input_id,omitempty"`
 	// RequestID is the explicit or auto-generated idempotency key for safe retry.

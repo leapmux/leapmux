@@ -17,6 +17,16 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 )
 
+type agentRestartResult struct {
+	ID              string   `json:"id"`
+	IdentityPending bool     `json:"identity_pending,omitempty"`
+	PausedChildIDs  []string `json:"paused_child_ids,omitempty"`
+}
+
+type agentRestartBatchResult struct {
+	Agents []agentRestartResult `json:"agents"`
+}
+
 func newAgentRestartCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:   "restart <agent>...",
@@ -122,7 +132,7 @@ func runAgentRestart(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	results := make([]agentResult, len(targets))
+	results := make([]agentRestartResult, len(targets))
 	var warnings, completed []string
 	for pos, index := range order {
 		target := targets[index]
@@ -164,10 +174,10 @@ func runAgentRestart(inv *cli.Invocation) (any, error) {
 	if len(results) == 1 {
 		return results[0], nil
 	}
-	return agentBatchResult{Agents: results}, nil
+	return agentRestartBatchResult{Agents: results}, nil
 }
 
-func restartOneAgent(s *session, target tabTarget, provider leapmuxv1.AgentProvider, allowBusy bool) (agentResult, error) {
+func restartOneAgent(s *session, target tabTarget, provider leapmuxv1.AgentProvider, allowBusy bool) (agentRestartResult, error) {
 	request := &leapmuxv1.RestartAgentRequest{AgentId: target.ID, AllowSelf: target.Self}
 	unknown := func() error { return cli.Newf(cli.CodeInternal, "the restart outcome for %s is unknown", target.ID) }
 	for {
@@ -180,25 +190,24 @@ func restartOneAgent(s *session, target tabTarget, provider leapmuxv1.AgentProvi
 			_, ipc := s.c.(*control.WorkerIPCClient)
 			if !errors.As(err, &rpc) || rpc.Code == stageRPCFailed || rpc.Code == stageUnmarshalFailed ||
 				ipc && rpc.Code == stageChannelOpenFailed && connect.CodeOf(rpc.Cause) == connect.CodeUnavailable {
-				return agentResult{}, cli.FromError(err).WithHint("the restart outcome for %s is unknown", target.ID)
+				return agentRestartResult{}, cli.FromError(err).WithHint("the restart outcome for %s is unknown", target.ID)
 			}
-			return agentResult{}, err
+			return agentRestartResult{}, err
 		}
 		if status := reply.GetRestarted(); status != nil {
-			if status.Status != leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE || status.AgentProvider != provider ||
-				reply.IdentityPending && provider != leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE {
-				return agentResult{}, unknown()
+			if status.Status != leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE || status.AgentProvider != provider {
+				return agentRestartResult{}, unknown()
 			}
 			for i, id := range reply.PausedChildIds {
 				if id == "" || id == target.ID || i > 0 && id <= reply.PausedChildIds[i-1] {
-					return agentResult{}, unknown()
+					return agentRestartResult{}, unknown()
 				}
 			}
-			return agentResult{ID: target.ID, IdentityPending: reply.IdentityPending, PausedChildIDs: reply.PausedChildIds}, nil
+			return agentRestartResult{ID: target.ID, IdentityPending: reply.IdentityPending, PausedChildIDs: reply.PausedChildIds}, nil
 		}
 		a := reply.GetConfirmationRequired()
 		if a == nil || reply.IdentityPending || len(reply.PausedChildIds) > 0 || a.Stopped || a.AgentId != target.ID || a.AgentProvider != provider || a.ProcessInstanceId == "" || a.OutputGeneration <= 0 || a.SessionLifetimeId == "" {
-			return agentResult{}, unknown()
+			return agentRestartResult{}, unknown()
 		}
 		var work []string
 		if a.TurnActive {
@@ -214,13 +223,13 @@ func restartOneAgent(s *session, target tabTarget, provider leapmuxv1.AgentProvi
 			work = append(work, "other work is in progress")
 		}
 		if len(work) == 0 {
-			return agentResult{}, unknown()
+			return agentRestartResult{}, unknown()
 		}
 		if request.Approval != nil {
-			return agentResult{}, cli.Newf(cli.CodeConflict, "agent %s changed during restart approval", target.ID)
+			return agentRestartResult{}, cli.Newf(cli.CodeConflict, "agent %s changed during restart approval", target.ID)
 		}
 		if !allowBusy {
-			return agentResult{}, restartBusy(target.ID, strings.Join(work, ", "))
+			return agentRestartResult{}, restartBusy(target.ID, strings.Join(work, ", "))
 		}
 		request.Approval = a
 	}

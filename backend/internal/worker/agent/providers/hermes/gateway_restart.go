@@ -24,12 +24,14 @@ type serviceBinding struct {
 	uid                           uint32
 	domain, key, home, definition string
 	sharedCleanup                 bool
+	cleanupTool                   string
 	manager                       string
 	configuration                 [32]byte
 }
 
 func (observed serviceBinding) provesChange(reviewed serviceBinding) bool {
-	return observed.manager != "" && observed.manager != reviewed.manager ||
+	return observed.cleanupTool != "" && observed.cleanupTool != reviewed.cleanupTool ||
+		observed.manager != "" && observed.manager != reviewed.manager ||
 		observed.definition != "" && observed.definition != reviewed.definition ||
 		observed.configuration != [32]byte{} && observed.configuration != reviewed.configuration
 }

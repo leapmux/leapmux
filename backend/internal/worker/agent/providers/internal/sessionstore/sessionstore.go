@@ -662,3 +662,17 @@ func TrimTitle(title string) string {
 // maxStoredSessionTitleRunes limits titles from foreign stores. A menu row holds much less text.
 // The limit controls response size, not layout.
 const maxStoredSessionTitleRunes = 120
+
+// ReadJSONLSessionID leaves the header format to the provider.
+func ReadJSONLSessionID(path string, decode func([][]byte) string) (string, error) {
+	lines, _, err := JSONLHead(path, JSONLProbeBytes)
+	if err != nil {
+		return "", err
+	}
+	if len(lines) > 0 {
+		if id := decode(lines); id != "" {
+			return id, nil
+		}
+	}
+	return "", errors.New("the selected file has no valid session ID")
+}

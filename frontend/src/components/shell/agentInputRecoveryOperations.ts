@@ -1,5 +1,5 @@
 import type { AgentInputProcessRecovery, AgentInputQueueSnapshot } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { InputRecoveryActions, InputRecoveryDiscovery, InputRecoveryResult, InputRecoveryTarget, InputRecoveryWorkerFailure } from '~/models/agentInputRecovery'
+import type { InputRecoveryActions, InputRecoveryResult, InputRecoveryTarget } from '~/models/agentInputRecovery'
 import type { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import type { TabView } from '~/stores/tabView'
 import { clone } from '@bufbuild/protobuf'
@@ -13,7 +13,6 @@ import { ChannelError } from '~/lib/channelError'
 import { formatErrorMessage } from '~/lib/errors'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
 import { inputRecoveryTargetKey, sameRecovery, validRecovery } from '~/models/agentInputRecovery'
-import { isAgentTab } from '~/stores/tab.types'
 
 export const REQUEST_CONCURRENCY = 4
 
@@ -24,14 +23,16 @@ export function sameRecoverySnapshot(current: AgentInputQueueSnapshot | undefine
     && (current.pauseReason === AgentInputQueuePauseReason.PROCESS_RECOVERY) === (reply.pauseReason === AgentInputQueuePauseReason.PROCESS_RECOVERY)
 }
 
-// The Worker samples the process separately from the persisted queue revision.
-// Two replies at the same revision cannot order a change in process identity.
+// A single observation must agree across carriers. The queue store
+// orders distinct observations even when no queue item changed.
 export function applyRecoverySnapshot(store: QueueStore, id: string, reply: AgentInputQueueSnapshot | undefined): reply is AgentInputQueueSnapshot {
   if (!reply || reply.revision < 0n || !Array.isArray(reply.items) || (reply.processRecovery && !validRecovery(reply.processRecovery)))
     return false
   const current = store.get(id)
-  if (current?.revision === reply.revision && !sameRecoverySnapshot(current, reply))
+  if (current?.revision === reply.revision && current.workerBootId === reply.workerBootId
+    && current.observationSequence === reply.observationSequence && !sameRecoverySnapshot(current, reply)) {
     return false
+  }
   return store.apply(id, reply) && sameRecoverySnapshot(store.get(id), reply)
 }
 
@@ -77,17 +78,8 @@ function copyTarget(target: InputRecoveryTarget): InputRecoveryTarget {
   }
 }
 
-type WorkerDiscovery = {
-  kind: 'targets'
-  targets: readonly InputRecoveryTarget[]
-  originChanged: boolean
-} | {
-  kind: 'failure'
-  failure: InputRecoveryWorkerFailure
-}
-
 export function createAgentInputRecoveryOperations(deps: {
-  view: Pick<TabView, 'all' | 'getAgentTab'>
+  view: Pick<TabView, 'getAgentTab'>
   store: QueueStore
   workerName: (workerId: string) => string
 }): InputRecoveryActions {
@@ -105,96 +97,43 @@ export function createAgentInputRecoveryOperations(deps: {
     }
   }
 
-  const discoverTargets: InputRecoveryActions['discoverTargets'] = async (current, placements, guard): Promise<InputRecoveryDiscovery> => {
+  const discoverWorkerTargets: InputRecoveryActions['discoverWorkerTargets'] = async (current, workerId, agentIds, guard) => {
     const captured = copyTarget(current)
-    const currentKey = inputRecoveryTargetKey(captured)
-    // Capture placement once. Tabs created after discovery are not approved by
-    // an already open dialog, and tabs on other workers retain their channels.
-    const knownTabs = placements ?? deps.view.all().filter(isAgentTab).flatMap(tab => tab.workerId
-      ? [
-          { workerId: tab.workerId, agentId: tab.id },
-        ]
-      : [])
-    const knownKeys = new Set(knownTabs.map(inputRecoveryTargetKey))
-    if (!placements)
-      knownKeys.add(currentKey)
-    const workerIds = [
-      ...new Set([
-        ...(!placements
-          ? [captured.workerId]
-          : []),
-        ...knownTabs.map(tab => tab.workerId),
-      ]),
-    ]
-    const readings = await mapWithConcurrency<string, WorkerDiscovery>(workerIds, REQUEST_CONCURRENCY, async (workerId) => {
-      const workerName = deps.workerName(workerId)
-      try {
-        const assertBeforeSend = () => {
-          if (guard && (guard.signal.aborted || !knownTabs.some(tab => tab.workerId === workerId && guard.current(tab.agentId, workerId))))
-            throw new Error('The Worker is unavailable.')
-        }
-        assertBeforeSend()
-        const request = { agentProvider: captured.recovery.agentProvider }
-        const response = guard
-          ? await workerAgentInput.listAgentInputRecoveries(workerId, request, { signal: guard.signal, assertBeforeSend, retryUnavailable: false })
-          : await workerAgentInput.listAgentInputRecoveries(workerId, request)
-        assertBeforeSend()
-        const targets: InputRecoveryTarget[] = []
-        const seen = new Set<string>()
-        for (const record of response.targets) {
-          if (!record.agentId)
-            throw new Error('The worker returned an invalid recovery target. Retry the checks.')
-          const key = inputRecoveryTargetKey({ workerId, agentId: record.agentId })
-          if (!knownKeys.has(key))
-            continue
-          if (!record.recovery || record.recovery.agentProvider !== captured.recovery.agentProvider || seen.has(key))
-            throw new Error('The worker returned an invalid recovery target. Retry the checks.')
-          seen.add(key)
-          const target: InputRecoveryTarget = {
-            workerId,
-            workerName,
-            agentId: record.agentId,
-            title: record.title,
-            recovery: copyRecovery(record.recovery),
-          }
-          if (key === currentKey && !sameRecovery(captured.recovery, target.recovery))
-            return { kind: 'targets', targets: [], originChanged: true }
-          if (key !== currentKey)
-            targets.push(target)
-        }
-        return { kind: 'targets', targets, originChanged: workerId === captured.workerId && !seen.has(currentKey) }
-      }
-      catch (error) {
-        return {
-          kind: 'failure',
-          failure: {
-            workerId,
-            workerName,
-            message: formatErrorMessage(error, 'The worker could not be checked.'),
-          },
-        }
-      }
+    const assertBeforeSend = () => {
+      if (guard.signal.aborted || !Array.from(agentIds).some(id => guard.current(id, workerId)))
+        throw new Error('The Worker is unavailable.')
+    }
+    assertBeforeSend()
+    const agentProvider = captured.recovery.agentProvider
+    const response = await workerAgentInput.listAgentInputRecoveries(workerId, { agentProvider }, {
+      signal: guard.signal,
+      assertBeforeSend,
+      retryUnavailable: false,
     })
-    const related: InputRecoveryTarget[] = []
-    const failures: InputRecoveryWorkerFailure[] = []
-    for (const reading of readings) {
-      if (reading.kind === 'failure')
-        failures.push(reading.failure)
-      else
-        related.push(...reading.targets)
+    assertBeforeSend()
+    const targets = new Map<string, InputRecoveryTarget>()
+    const workerName = deps.workerName(workerId)
+    for (const { agentId, recovery, title } of response.targets) {
+      if (!agentId)
+        throw new Error('The worker returned an invalid recovery target. Retry the checks.')
+      if (!agentIds.has(agentId))
+        continue
+      if (!recovery || recovery.agentProvider !== agentProvider || targets.has(agentId))
+        throw new Error('The worker returned an invalid recovery target. Retry the checks.')
+      targets.set(agentId, {
+        agentId,
+        workerId,
+        workerName,
+        title,
+        recovery: copyRecovery(recovery),
+      })
     }
-    related.sort((left, right) => left.workerName.localeCompare(right.workerName) || left.title.localeCompare(right.title) || left.agentId.localeCompare(right.agentId))
-    const originChanged = readings.some(reading => reading.kind === 'targets' && reading.originChanged)
-    return {
-      current: captured,
-      originChanged,
-      targets: originChanged
-        ? []
-        : knownKeys.has(currentKey)
-          ? [captured, ...related]
-          : related,
-      failures,
+    if (workerId === captured.workerId) {
+      if (!sameRecovery(captured.recovery, targets.get(captured.agentId)?.recovery))
+        return
+      targets.set(captured.agentId, captured)
     }
+    return targets
   }
 
   const reconcileLogin: InputRecoveryActions['reconcileLogin'] = async (target, guard) => {
@@ -229,7 +168,7 @@ export function createAgentInputRecoveryOperations(deps: {
     if (new Set(keys).size !== keys.length)
       throw new Error('Each tab can occur only once in a recovery approval.')
     const current = (id: string, worker: string) => deps.view.getAgentTab(id)?.workerId === worker
-      && (!guard || (!guard.signal.aborted && guard.current(id, worker)))
+      && !guard.signal.aborted && guard.current(id, worker)
     const previous = new Map(captured.map(target => [
       target.agentId,
       deps.store.get(target.agentId),
@@ -244,7 +183,7 @@ export function createAgentInputRecoveryOperations(deps: {
         const changed = proposal
           ? !sameRecovery(proposal, recovery)
           : !!previous.get(agentId)?.processRecovery || previous.get(agentId)?.revision !== snapshot?.revision
-        if (changed || !current(agentId, workerId) || guard?.canSend?.(agentId) === false) {
+        if (changed || !current(agentId, workerId) || guard.canSend?.(agentId) === false) {
           refused = true
           throw new Error('The tab or login issue changed.')
         }
@@ -258,7 +197,7 @@ export function createAgentInputRecoveryOperations(deps: {
             assertCurrent()
             sendAccepted = true
           },
-          ...(guard && { signal: guard.signal }),
+          signal: guard.signal,
         })
         if (!current(agentId, workerId) || !applyRecoverySnapshot(deps.store, agentId, snapshot))
           return { target, status: 'unconfirmed', message: 'Check this tab before trying again.' }
@@ -285,7 +224,7 @@ export function createAgentInputRecoveryOperations(deps: {
           ? 'skipped'
           : replacementFailure(error)
         if (status === 'login') {
-          const message = await reconcileLogin(target, { current, signal: guard?.signal ?? new AbortController().signal })
+          const message = await reconcileLogin(target, { current, signal: guard.signal })
           return { target, status: 'failed', message }
         }
         return {
@@ -305,7 +244,7 @@ export function createAgentInputRecoveryOperations(deps: {
   }
   return {
     captureTarget,
-    discoverTargets,
+    discoverWorkerTargets,
     recoverTargets,
     reconcileLogin,
   }

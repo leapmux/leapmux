@@ -4,6 +4,8 @@ package hermes
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,8 +21,14 @@ import (
 
 const systemdTestHome = "/home/user/.hermes"
 
-var systemdTestManager = systemdManagerIdentity{bus: "1234567890abcdef1234567890abcdef", owner: ":1.1", unit: "/org/freedesktop/systemd1/unit/hermes"}
-var systemdTestDeployment = systemdDeployment{
+var systemdTestManager = systemdManagerIdentity{bus: "1234567890abcdef1234567890abcdef", owner: ":1.1", unit: "/org/freedesktop/systemd1/unit/hermes", environment: []string{"PATH=/usr/bin"}}
+var systemdTestDeployment = gatewayDeployment{
+	cleanupPath: func(_, _, path string) (string, error) {
+		if path == "/usr/bin" || path == "/usr/bin:/extra" {
+			return "/usr/bin/systemctl", nil
+		}
+		return "/different/systemctl", nil
+	},
 	root:              systemdTestHome + "/hermes-agent",
 	peerExecutable:    "/opt/python/bin/python3.13",
 	resolveExecutable: func(path string) (string, error) { return filepath.Clean(path), nil },
@@ -107,6 +115,63 @@ func TestGatewaySystemdSupervisor(t *testing.T) {
 	}
 }
 
+func TestGatewaySystemdRejectsShadowedCleanup(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{"manager", "unit", "empty", "relative"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+			peer := controlPeer{pid: 42, uid: 1000}
+			props := stockSystemdFixture(systemdTestHome, peer.pid)
+			manager := systemdTestManager
+			path := "/different:/usr/bin"
+			switch source {
+			case "empty":
+				path = ""
+			case "relative":
+				path = ".:/usr/bin"
+			}
+			if source == "manager" {
+				manager.environment = []string{"PATH=" + path}
+			} else {
+				props["Environment"] = dbus.MakeVariant([]string{"HERMES_HOME=" + systemdTestHome, "HERMES_SUPERVISED_CHILD=1", "PATH=" + path})
+			}
+			_, err := verifySystemd(props, systemdTestHome, peer, manager, systemdTestDeployment)
+			require.Error(t, err)
+			putSystemdCommand(props, "ExecStopPost")
+			_, err = verifySystemd(props, systemdTestHome, peer, manager, systemdTestDeployment)
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestGatewayCleanupSearch(t *testing.T) {
+	t.Parallel()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	root := filepath.Join(home, "hermes-agent")
+	venv := filepath.Join(home, "env")
+	bin := filepath.Join(home, "bin")
+	for _, dir := range []string{root, bin, filepath.Join(root, ".hermes/bin"), filepath.Join(venv, "bin")} {
+		require.NoError(t, os.MkdirAll(dir, 0700))
+	}
+	for _, dir := range []string{bin, filepath.Join(venv, "bin"), filepath.Join(root, ".hermes/bin")} {
+		if dir == filepath.Join(venv, "bin") {
+			key := sha256.Sum256([]byte(root))
+			state := filepath.Join(home, "installs", fmt.Sprintf("%x", key[:8]))
+			require.NoError(t, os.MkdirAll(state, 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(state, "facts.json"), []byte(fmt.Sprintf(`{"packages":{"venv":{"environment":%q}}}`, venv)), 0600))
+		}
+		path := filepath.Join(dir, "systemctl")
+		testutil.WriteExecutable(t, path, "#!/bin/sh\nexit 1\n")
+		got, err := resolveCleanupTool(home, root, bin)
+		require.NoError(t, err)
+		assert.Equal(t, path, got)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "manifest.json"), []byte("{}"), 0600))
+	_, err = resolveCleanupTool(home, root, bin)
+	require.Error(t, err)
+}
+
 func TestGatewaySystemdReload(t *testing.T) {
 	t.Parallel()
 	home := systemdTestHome
@@ -114,7 +179,19 @@ func TestGatewaySystemdReload(t *testing.T) {
 	props := stockSystemdFixture(home, peer.pid)
 	before, err := verifySystemd(props, home, peer, systemdTestManager, systemdTestDeployment)
 	require.NoError(t, err)
-	props["Environment"] = dbus.MakeVariant([]string{"HERMES_HOME=" + home, "HERMES_SUPERVISED_CHILD=1", "PATH=/different"})
+	cmd, ok := property[[]systemdCommand](props, "ExecStart")
+	require.True(t, ok)
+	cmd[0].PID, cmd[0].Started = 350, 12345
+	props["ExecStart"] = dbus.MakeVariant(cmd)
+	current, err := verifySystemd(props, home, peer, systemdTestManager, systemdTestDeployment)
+	require.NoError(t, err)
+	assert.Equal(t, before, current)
+	delete(props, "ExecStartEx")
+	incomplete, err := verifySystemd(props, home, peer, systemdTestManager, systemdTestDeployment)
+	require.Error(t, err)
+	assert.True(t, incomplete.provesChange(before))
+	putSystemdCommand(props, "ExecStart", cmd...)
+	props["Environment"] = dbus.MakeVariant([]string{"HERMES_HOME=" + home, "HERMES_SUPERVISED_CHILD=1", "PATH=/usr/bin:/extra"})
 	after, err := verifySystemd(props, home, peer, systemdTestManager, systemdTestDeployment)
 	require.NoError(t, err)
 	assert.NotEqual(t, before, after)
@@ -165,7 +242,7 @@ func TestGatewaySystemdPythonBootstrap(t *testing.T) {
 
 func TestGatewaySystemdLoadedServiceConsent(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"shared", "private", "unknown hook", "reload", "bus replaced", "wrong cgroup", "owner lost"} {
+	for _, scenario := range []string{"shared", "private", "unknown hook", "reload", "bus replaced", "shadowed", "wrong cgroup", "owner lost"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			op, fixture := newOperatorFixture(t)
@@ -237,9 +314,9 @@ func TestGatewaySystemdLoadedServiceConsent(t *testing.T) {
 				environment: func(_ context.Context, owner string) ([]string, error) {
 					assert.Equal(t, manager.owner, owner)
 					calls = append(calls, "environment")
-					return nil, nil
+					return manager.environment, nil
 				},
-				deployment: func(home string, pid int) (systemdDeployment, error) {
+				deployment: func(home string, pid int) (gatewayDeployment, error) {
 					assert.Equal(t, fixture.home, home)
 					assert.Equal(t, int(inspectedPID), pid)
 					calls = append(calls, "deployment")
@@ -289,11 +366,14 @@ func TestGatewaySystemdLoadedServiceConsent(t *testing.T) {
 			if scenario == "reload" {
 				cleanup = false
 			}
+			if scenario == "shadowed" {
+				manager.environment = []string{"PATH=/different:/usr/bin"}
+			}
 			if scenario == "bus replaced" {
 				manager.bus = "abcdef1234567890abcdef1234567890"
 			}
 			outcome := submit(receipt.ReviewId)
-			if scenario == "reload" || scenario == "bus replaced" {
+			if scenario == "shadowed" || scenario == "reload" || scenario == "bus replaced" {
 				require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_STALE, outcome)
 				assert.Zero(t, fixture.signals)
 				assert.EqualValues(t, 123, inspectedPID)
@@ -328,7 +408,7 @@ func TestGatewaySystemdCleanupManager(t *testing.T) {
 
 			props = stockSystemdFixture(home, peer.pid)
 			manager := systemdTestManager
-			manager.environment = []string{entry}
+			manager.environment = []string{entry, "PATH=/usr/bin"}
 			_, err = verifySystemd(props, home, peer, manager, systemdTestDeployment)
 			require.Error(t, err)
 
@@ -423,9 +503,9 @@ func TestGatewaySystemdQuotedLauncherRoot(t *testing.T) {
 			script := strings.ReplaceAll(string(template), plain, tc.literal)
 			deployment.readLauncher = func(string) ([]byte, error) { return []byte(script), nil }
 			path := filepath.Join(deployment.root, ".hermes/bin/hermes")
-			require.True(t, verifySystemdLauncher(path, deployment).verified)
+			require.True(t, verifyGatewayLauncher(path, deployment).verified)
 			script = strings.Replace(script, tc.literal, plain, 1)
-			assert.False(t, verifySystemdLauncher(path, deployment).verified)
+			assert.False(t, verifyGatewayLauncher(path, deployment).verified)
 		})
 	}
 }

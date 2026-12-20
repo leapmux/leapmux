@@ -71,6 +71,61 @@ describe('createAgentRestart', () => {
     expect(rpc.listAgents).not.toHaveBeenCalled()
   })
 
+  it('checks local login targets concurrently and publishes each completed scope once', async () => {
+    const f = restartFixture()
+    f.update(tabs => tabs.map(tab => ({ ...tab, workerId: 'a' })))
+    rpc.listAgentInputRecoveries.mockResolvedValue({
+      targets: f.tabs().map(tab => ({
+        agentId: tab.id,
+        recovery: recoveryFor(tab.id),
+      })),
+    })
+    const holds = f.tabs().map(() => deferred<void>())
+    rpc.inspectAgentRestart.mockImplementation(async (_worker, { agentId }) => {
+      await holds[Number(agentId)]!.promise
+      return {
+        snapshot: observation(agentId),
+      }
+    })
+    const review = f.open('login')
+    try {
+      await settle()
+      expect(rpc.inspectAgentRestart).toHaveBeenCalledTimes(4)
+      holds[0]!.resolve()
+      await waitFor(() => expect(review.canSubmit()).toBe(true))
+      const local = review.check('tab')
+      expect(review.check('worker').checking).toBe(true)
+      for (const h of holds.slice(1).reverse())
+        h.resolve()
+      await waitFor(() => expect(review.check('all').checking).toBe(false))
+      expect(review.check('tab')).toBe(local)
+      expect(review.check('worker').targets.map(t => t.kind !== 'gateway' && t.placement.agentId)).toEqual(f.tabs().map(t => t.id))
+    }
+    finally {
+      for (const h of holds)
+        h.resolve()
+    }
+  })
+
+  it('keeps the completed local gateway review stable while other Workers reply', async () => {
+    const f = restartFixture(AgentProvider.HERMES)
+    const remote = deferred<void>()
+    rpc.reviewHermesGatewayRestart.mockImplementation(async (worker, req, opts) => {
+      opts.assertBeforeSend(channel.signal)
+      if (worker !== 'a')
+        await remote.promise
+      return receipt(worker, req.candidateAgentIds)
+    })
+    const r = f.open('gateway')
+    await waitFor(() => expect(r.canSubmit()).toBe(true))
+    const local = r.check('worker')
+    expect(r.check('all').checking).toBe(true)
+    remote.resolve()
+    await waitFor(() => expect(r.check('all').checking).toBe(false))
+    expect(r.check('worker')).toBe(local)
+    expect(r.check('all').targets).toHaveLength(3)
+  })
+
   it('keeps an incomplete local login inventory from enabling This Worker', async () => {
     const f = restartFixture()
     f.patch('2', { agentStatus: AgentStatus.STARTING })
@@ -390,6 +445,17 @@ describe('createAgentRestart', () => {
     expect(rpc.restartAgent).toHaveBeenCalledOnce()
   })
 
+  it('continues after a matching provider defers identity verification', async () => {
+    const f = restartFixture()
+    const r = f.open()
+    r.chooseScope('worker')
+    await waitFor(() => expect(r.canSubmit()).toBe(true))
+    rpc.restartAgent.mockResolvedValueOnce(success(AgentProvider.CODEX, [], true))
+    await r.submit()
+    expect(r.results()[0]?.message).toContain('next message')
+    expect(r.results().map(row => row.status)).toEqual(['restarted', 'restarted', 'restarted'])
+  })
+
   it('continues a manual batch after channel setup fails before the send hook', async () => {
     const f = restartFixture()
     const review = f.open()
@@ -576,6 +642,22 @@ describe('createAgentRestart', () => {
     expect(r.results()).toEqual([])
   })
 
+  it.each(['1', '2'])('checks only the verified gateway viewers after moving tab %s', async (id) => {
+    const f = restartFixture(AgentProvider.HERMES)
+    rpc.reviewHermesGatewayRestart.mockImplementationOnce(async (worker, _req, opts) => {
+      opts.assertBeforeSend(channel.signal)
+      return receipt(worker, ['0', '1'])
+    })
+    const r = f.open('gateway')
+    await waitFor(() => expect(r.canSubmit()).toBe(true))
+    f.patch(id, { tileId: 'moved' })
+    expect(r.canSubmit()).toBe(id === '2')
+    await r.submit()
+    expect(rpc.restartHermesGateway).toHaveBeenCalledTimes(id === '2'
+      ? 1
+      : 0)
+  })
+
   it('rejects an expired or disconnected gateway and starts a new review only on request', async () => {
     const f = restartFixture(AgentProvider.HERMES)
     const r = f.open('gateway')
@@ -619,7 +701,10 @@ describe('createAgentRestart', () => {
     vi.useFakeTimers()
     const pending = r.submit()
     r.cancel()
+    f.restart.requestGatewayRestart('a')
+    await r.submit()
     expect(f.restart.review()).toBeUndefined()
+    expect(rpc.restartHermesGateway).toHaveBeenCalledOnce()
     if (mode === 'expire')
       vi.advanceTimersByTime(60001)
     if (mode === 'owner')

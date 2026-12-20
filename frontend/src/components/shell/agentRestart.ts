@@ -130,7 +130,6 @@ export function createAgentRestart(deps: Dependencies) {
   const rendered = createMemo(() => new Map(deps.renderedTabs().map(tab => [tab.tabId, tab])))
   const [review, setReview] = createSignal<ReturnType<typeof openReview>>()
   const [running, setRunning] = createSignal<ReturnType<typeof openReview>>()
-  const [claims, setClaims] = createSignal(new Set<string>())
   const [progress, setProgress] = createSignal<{ target: RestartTarget, index: number, total: number }>()
   let notice: (() => void) | undefined
   let sequence = 0
@@ -389,7 +388,7 @@ export function createAgentRestart(deps: Dependencies) {
       ? target.routes.some(route => expired().has(route.workerId)) || !gatewayCurrent(target)
       : !valid(target.placement) || (target.kind === 'login' && loginChanged(target.proposal))
     const canSubmit = () => phase() === 'review' && originCurrent() && !check().checking && !check().incomplete
-      && selected().length > 0 && selected().every(target => !stale(target) && !claims().has(target.key))
+      && selected().length > 0 && selected().every(target => !stale(target))
 
     const model = {
       kind,
@@ -462,7 +461,8 @@ export function createAgentRestart(deps: Dependencies) {
           ? origin?.agentId ?? ''
           : '',
         workerShortcut: id === workerId && !origin,
-        current: () => live() && owner(id) && deps.online(id) && group.every(p => valid(p)),
+        current: members => live() && owner(id) && deps.online(id)
+          && group.every(p => (members && !members.has(p.agentId)) || valid(p)),
       }))
       const replies: GatewayCheck[] = []
       void reviewGateways(requests, readSignal, (reply) => {
@@ -474,26 +474,25 @@ export function createAgentRestart(deps: Dependencies) {
           route.channel.addEventListener('abort', invalidate, { once: true, signal: readSignal })
           readSignal.addEventListener('abort', () => clearTimeout(timer), { once: true })
         }
-        const services = (all: boolean): Discovery => {
-          const { groups, errors } = groupGatewayReviews(replies, workerId, all)
-          return {
+        const publish = (scope: 'worker' | 'all', checks: GatewayCheck[]) => {
+          const all = scope === 'all'
+          const { groups, errors } = groupGatewayReviews(checks, workerId, all)
+          const result: Discovery = {
             targets: groups,
             incomplete: false,
-            unsupported: !all && replies.some(reply => reply.route.workerId === workerId && reply.unsupported),
-            checking: all
-              ? replies.length !== routes.size
-              : !replies.some(r => r.route.workerId === workerId),
+            unsupported: !all && reply.unsupported === true,
+            checking: false,
             errors: [
               ...errors,
               ...issues(all ? undefined : workerId),
             ],
           }
+          setChecks(previous => ({ ...previous, [scope]: result }))
         }
-        setChecks({
-          worker: services(false),
-          all: services(true),
-          tab: loading,
-        })
+        if (reply.route.workerId === workerId)
+          publish('worker', [reply])
+        if (replies.length === routes.size)
+          publish('all', replies)
       })
     }
 
@@ -518,56 +517,81 @@ export function createAgentRestart(deps: Dependencies) {
     async function discoverAgents() {
       if (!origin || intent.kind === 'gateway')
         return
-      const pending = new Set(ordered)
       const found = new Map<string, RestartTarget>()
-      const proposals = new Map<string, InputRecoveryTarget>()
-      const workers = new Set(ordered.map(p => p.workerId))
-      const listing = new Set(kind === 'login'
-        ? workers
-        : [])
-      const refresh = () => {
+      const byWorker = new Map<string, Placement[]>()
+      for (const p of ordered) {
+        const group = byWorker.get(p.workerId) ?? []
+        group.push(p)
+        byWorker.set(p.workerId, group)
+        if (kind === 'login')
+          loginWatches.set(p.agentId, deps.queues.get(p.agentId))
+      }
+
+      function publish(choice: RestartScope, placements: Placement[]) {
         if (readSignal.aborted)
           return
-        const targets = ordered.flatMap(p => found.get(p.agentId) ?? [])
-        const local = targets.filter(t => t.kind !== 'gateway' && t.placement.workerId === workerId)
-        const first = local.filter(t => t.kind !== 'gateway' && t.placement.agentId === origin.agentId)
-        const checking = Array.from(pending)
-        setChecks({
-          tab: {
-            targets: first,
-            checking: checking.some(p => p.agentId === origin.agentId),
-            errors: first.length
-              ? []
-              : issues(workerId),
-            incomplete: false,
-          },
-          worker: {
-            targets: local,
-            checking: listing.has(workerId) || checking.some(p => p.workerId === workerId),
-            errors: issues(workerId),
-            incomplete: kind === 'login' && unavailable.has(workerId),
-          },
-          all: {
-            targets,
-            checking: listing.size > 0 || pending.size > 0,
-            errors: issues(),
-            incomplete: kind === 'login' && unavailable.size > 0,
-          },
-        })
+        const targets = placements.flatMap(p => found.get(p.agentId) ?? [])
+        const errors = choice === 'tab' && targets.length
+          ? []
+          : issues(choice === 'all'
+              ? undefined
+              : workerId)
+        const result: Discovery = {
+          targets,
+          errors,
+          checking: false,
+          incomplete: kind === 'login' && choice !== 'tab' && errors.length > 0,
+        }
+        setChecks(previous => ({ ...previous, [choice]: result }))
       }
-      const read = async (p: Placement) => {
+
+      // Share one listing per Worker. Both listing and inspection use the
+      // same request slots, with the originating placement first.
+      const listings = new Map<string, Promise<ReadonlyMap<string, InputRecoveryTarget>>>()
+      async function list(id: string, proposal: InputRecoveryTarget): Promise<ReadonlyMap<string, InputRecoveryTarget>> {
         try {
+          const ids = new Set(byWorker.get(id)!.map(p => p.agentId))
+          const targets = await deps.recovery.discoverWorkerTargets(proposal, id, ids, { ...guard, signal: readSignal })
+          if (targets)
+            return targets
+          if (!readSignal.aborted)
+            cancelWithWarning('The login issue changed. Check the current queue.')
+          return new Map()
+        }
+        catch {
+          warnings(id).add(`Could not check ${deps.workerName(id)}.`)
+          return id === workerId
+            ? new Map([
+                [proposal.agentId, proposal],
+              ])
+            : new Map()
+        }
+      }
+
+      const local = byWorker.get(workerId) ?? []
+      let localPending = local.length
+      await mapWithConcurrency(ordered, REQUEST_CONCURRENCY, async (p) => {
+        if (readSignal.aborted)
+          return
+        try {
+          let proposal: InputRecoveryTarget | undefined
+          if (intent.kind === 'login') {
+            const listing = listings.get(p.workerId) ?? list(p.workerId, intent.proposal)
+            listings.set(p.workerId, listing)
+            proposal = (await listing).get(p.agentId)
+            if (!proposal || readSignal.aborted)
+              return
+          }
           const { snapshot, title } = await inspect(p, readSignal)
           const target = {
             placement: { ...p, title },
             snapshot,
             key: inputRecoveryTargetKey(p),
           }
-          if (kind === 'login') {
-            const proposal = proposals.get(p.agentId)
-            if (!proposal || loginChanged(proposal) || !matchesLogin(snapshot, proposal.recovery))
+          if (proposal) {
+            if (loginChanged(proposal) || !matchesLogin(snapshot, proposal.recovery))
               throw new Error('The login issue changed.')
-            found.set(p.agentId, { ...target, kind, proposal })
+            found.set(p.agentId, { ...target, kind: 'login', proposal })
           }
           else if (snapshot.agentProvider === provider) {
             found.set(p.agentId, { ...target, kind: 'process' })
@@ -577,54 +601,13 @@ export function createAgentRestart(deps: Dependencies) {
           warnings(p.workerId).add(`Could not check ${p.title} on ${p.workerName}.`)
         }
         finally {
-          pending.delete(p)
-          refresh()
-        }
-      }
-      if (intent.kind === 'process') {
-        await mapWithConcurrency(ordered, REQUEST_CONCURRENCY, read)
-        refresh()
-        return
-      }
-      // A Worker listing and its activity checks share a slot. The origin
-      // uses the first slot so narrower scopes can finish independently.
-      const proposal = intent.proposal
-      for (const p of ordered)
-        loginWatches.set(p.agentId, deps.queues.get(p.agentId))
-      await mapWithConcurrency([...workers], REQUEST_CONCURRENCY, async (id) => {
-        const local = ordered.filter(p => p.workerId === id)
-        try {
-          const listing = await deps.recovery.discoverTargets(proposal, local, { ...guard, signal: readSignal })
-          if (readSignal.aborted)
-            return
-          if (listing.originChanged) {
-            cancelWithWarning('The login issue changed. Check the current queue.')
-            return
-          }
-          if (listing.failures.length)
-            throw new Error('Worker unavailable.')
-          for (const target of listing.targets) {
-            if (target.workerId === id)
-              proposals.set(target.agentId, target)
-          }
-        }
-        catch {
-          warnings(id).add(`Could not check ${deps.workerName(id)}.`)
-          if (id === workerId)
-            proposals.set(proposal.agentId, proposal)
-        }
-        listing.delete(id)
-        for (const placement of local) {
-          if (!proposals.has(placement.agentId))
-            pending.delete(placement)
-        }
-        refresh()
-        for (const placement of local) {
-          if (!readSignal.aborted && proposals.has(placement.agentId))
-            await read(placement)
+          if (p.agentId === origin.agentId)
+            publish('tab', [p])
+          if (p.workerId === workerId && --localPending === 0)
+            publish('worker', local)
         }
       })
-      refresh()
+      publish('all', ordered)
     }
 
     function discover(): void {
@@ -750,7 +733,7 @@ export function createAgentRestart(deps: Dependencies) {
           return changed(target)
         }
         if (reply.result.case !== 'restarted' || reply.result.value.status !== AgentStatus.ACTIVE
-          || reply.result.value.agentProvider !== provider || (reply.identityPending && provider !== AgentProvider.CLAUDE_CODE)
+          || reply.result.value.agentProvider !== provider
           || reply.pausedChildIds.some((id, index, ids) => !id || id === agentId || (index > 0 && id <= ids[index - 1]!))) {
           return uncertain(target)
         }
@@ -916,7 +899,6 @@ export function createAgentRestart(deps: Dependencies) {
       const approved = selected()
       reads.abort()
       batch(() => {
-        setClaims(new Set(approved.map(target => target.key)))
         setFrozen(approved)
         setPhase('pending')
         setRunning(model)
@@ -938,7 +920,6 @@ export function createAgentRestart(deps: Dependencies) {
         if (running() === model) {
           setProgress(undefined)
           setRunning(undefined)
-          setClaims(new Set<string>())
         }
       }
     }
@@ -952,7 +933,6 @@ export function createAgentRestart(deps: Dependencies) {
     setReview(undefined)
     setRunning(undefined)
     setProgress(undefined)
-    setClaims(new Set<string>())
     clearNotice()
   }
 

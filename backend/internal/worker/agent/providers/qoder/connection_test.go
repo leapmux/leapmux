@@ -51,6 +51,7 @@ type daemonHandshakeStdin struct {
 	failure     string
 	directories string
 	beforeOpen  []string
+	initFrame   string
 	output      func([]byte)
 }
 
@@ -100,6 +101,9 @@ func (s *daemonHandshakeStdin) Write(raw []byte) (int, error) {
 	output := s.output
 	if output == nil {
 		output = s.agent.HandleOutput
+	}
+	if request.Subtype == "initialize" && s.initFrame != "" {
+		output([]byte(s.initFrame))
 	}
 	if request.Subtype == "daemon.open_session" {
 		for _, early := range s.beforeOpen {

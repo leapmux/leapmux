@@ -2,6 +2,7 @@ package zcode
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -77,34 +78,45 @@ func (s *resumeControlSink) PublishControlRequest(request agent.ControlRequest) 
 
 func TestManualResumeControlFollowsStagedInvocation(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ method, params, id string }{
-		{contracts.ZCodeMethodRequestPermission, zcodePermissionParams, "req-1"},
-		{contracts.ZCodeMethodRequestUserInput, strings.ReplaceAll(zcodeQuestionParams, "call-q", "call-1"), "req-q"},
-	} {
-		t.Run(tc.method, func(t *testing.T) {
-			t.Parallel()
-			sink := &resumeControlSink{published: make(chan agent.ControlRequest, 1)}
-			a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
-			zcodeStartTestTurn(t, a, `{"turnNumber":1}`)
-			proof := agent.NewResumeOutput("sess-1", "sess-1", func(agent.ResumeProof) error {
-				return a.resumeOutput.CommitIfPending(func() error { return nil })
-			}, nil)
-			a.resumeOutput = proof
-			a.resumeFrames = providerkit.NewResumeFrames(proof)
-			a.HandleOutput(zcodeEventLine(t, 1, contracts.ZCodeEventToolUpdated, `{"kind":"scheduled","toolCallId":"call-1","toolName":"Bash","inputOmitted":true}`))
-			require.NoError(t, proof.Confirm(agent.ResumeProof{ExpectedID: "sess-1", ObservedID: "sess-1"}))
-			// The subscription has proved its identity but has yet to release its snapshot.
-			line := providerkit.ParseLine(zcodeRequestLine(t, 7, tc.method, tc.params))
-			require.True(t, a.interceptResponse(line))
-			a.Mu.Lock()
-			reserved := a.pendingControls[tc.id] != nil
-			a.Mu.Unlock()
-			assert.False(t, reserved, "the preceding invocation must be dispatched before control admission")
-			a.resumeFrames.Release()
-			request := testutil.Receive(t, sink.published, "resumed control")
-			assert.Equal(t, tc.id, request.RequestID)
-			assert.Equal(t, zcodeTestSpanID(t, sink, "call-1"), request.SpanID)
-			assert.Equal(t, 1, sink.PublishedControlCount())
-		})
+	for _, seq := range []int64{1, 6} {
+		for _, tc := range []struct{ method, params, id string }{
+			{contracts.ZCodeMethodRequestPermission, zcodePermissionParams, "req-1"},
+			{contracts.ZCodeMethodRequestUserInput, strings.ReplaceAll(zcodeQuestionParams, "call-q", "call-1"), "req-q"},
+		} {
+			t.Run(fmt.Sprintf("%s/seq%d", tc.method, seq), func(t *testing.T) {
+				t.Parallel()
+				sink := &resumeControlSink{published: make(chan agent.ControlRequest, 1)}
+				a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
+				zcodeStartTestTurn(t, a, `{"turnNumber":1}`)
+				proof := agent.NewResumeOutput("sess-1", "sess-1", func(agent.ResumeProof) error {
+					return a.resumeOutput.CommitIfPending(func() error { return nil })
+				}, nil)
+				a.resumeOutput = proof
+				a.resumeFrames = providerkit.NewResumeFrames(proof)
+				if seq > 1 {
+					a.lastSeq = 3
+					zcodeRespondToRequestsForTest(t, a, func(r zcodeSentRequest) json.RawMessage {
+						assert.Equal(t, MethodSessionEvents, r.Method)
+						assert.Empty(t, sink.published)
+						return zcodeEventsReply(t, seq, []json.RawMessage{}...)
+					})
+				}
+				a.HandleOutput(zcodeEventLine(t, seq, contracts.ZCodeEventToolUpdated, `{"kind":"scheduled","toolCallId":"call-1","toolName":"Bash","inputOmitted":true}`))
+				require.NoError(t, proof.Confirm(agent.ResumeProof{ExpectedID: "sess-1", ObservedID: "sess-1"}))
+				// The subscription has proved its identity but has yet to release its snapshot.
+				line := providerkit.ParseLine(zcodeRequestLine(t, 7, tc.method, tc.params))
+				require.True(t, a.interceptResponse(line))
+				a.Mu.Lock()
+				reserved := a.pendingControls[tc.id] != nil
+				a.Mu.Unlock()
+				assert.False(t, reserved, "the preceding invocation must be dispatched before control admission")
+				a.resumeFrames.Release()
+				request := testutil.Receive(t, sink.published, "resumed control")
+				assert.Equal(t, tc.id, request.RequestID)
+				require.NotEmpty(t, request.SpanID)
+				assert.Equal(t, zcodeTestSpanID(t, sink, "call-1"), request.SpanID)
+				assert.Equal(t, 1, sink.PublishedControlCount())
+			})
+		}
 	}
 }

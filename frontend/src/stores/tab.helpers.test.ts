@@ -263,8 +263,6 @@ describe('protoToAgentTabFields git status', () => {
   })
 })
 
-// The worker states what a child tab may do. The tab keeps both answers, so the
-// composer and the Interrupt control read the worker's decision.
 describe('agent restart capability', () => {
   it.each([false, true])('round trips supportsAgentRestart=%s', (supportsAgentRestart) => {
     const info = create(AgentInfoSchema, { supportsAgentRestart })
@@ -274,6 +272,8 @@ describe('agent restart capability', () => {
   })
 })
 
+// The worker states what a child tab may do. The tab keeps both answers, so the
+// composer and the Interrupt control read the worker's decision.
 describe('protoToAgentTabFields child capabilities', () => {
   it('carries accepts_messages and accepts_interrupt onto the tab', () => {
     const child = create(AgentInfoSchema, {

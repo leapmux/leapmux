@@ -3,7 +3,6 @@ package pi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -107,15 +106,11 @@ func (piProvider) ResumeFileIdentity(handle string) (string, bool, error) {
 }
 
 func restartFileIdentity(path string) (string, error) {
-	lines, _, err := sessionstore.JSONLHead(path, sessionstore.JSONLProbeBytes)
-	if err != nil {
-		return "", err
-	}
-	if len(lines) > 0 {
+	return sessionstore.ReadJSONLSessionID(path, func(lines [][]byte) string {
 		var header piSessionHeader
 		if json.Unmarshal(lines[0], &header) == nil && header.Type == "session" && strings.TrimSpace(header.ID) != "" {
-			return header.ID, nil
+			return header.ID
 		}
-	}
-	return "", errors.New("the selected file has no valid session ID")
+		return ""
+	})
 }

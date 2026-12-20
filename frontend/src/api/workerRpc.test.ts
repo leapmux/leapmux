@@ -225,7 +225,6 @@ describe('callWorker retries an Unavailable reply', () => {
     } as const
     const operations = createAgentInputRecoveryOperations({
       view: {
-        all: () => [tab],
         getAgentTab: () => tab,
       },
       workerName: id => id,
@@ -241,7 +240,10 @@ describe('callWorker retries an Unavailable reply', () => {
       options.assertBeforeSend(new AbortController().signal)
       throw unavailable()
     })
-    expect(await operations.recoverTargets([target])).toMatchObject([
+    expect(await operations.recoverTargets([target], {
+      signal: new AbortController().signal,
+      current: () => true,
+    })).toMatchObject([
       { status: 'unconfirmed' },
     ])
     expect(callWorkerMock).toHaveBeenCalledOnce()

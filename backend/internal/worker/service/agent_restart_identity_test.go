@@ -61,6 +61,37 @@ func TestRestartAgentLivenessDuringRegistrationReplacement(t *testing.T) {
 	assert.False(t, svc.agentLivenessOf(&row).running)
 }
 
+func TestRestartPermissionDuringOrdinaryExit(t *testing.T) {
+	t.Parallel()
+	svc, d, starts := manualRestartFixture(t)
+	const id = "permission-exit"
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID: id, WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Options: marshalOptions(OptionMap{agent.OptionIDPermissionMode: "default"}),
+	}))
+	require.NoError(t, svc.ensureAgentRunning(id, resumeStoredSession, interactiveStart))
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	svc.Agents.SetOnExit(func(exit agent.ProcessExit) {
+		close(entered)
+		<-release
+		svc.HandleAgentProcessExit(exit)
+	})
+	done := make(chan bool, 1)
+	go func() { done <- svc.Agents.StopAndWaitAgent(id) }()
+	testutil.Receive(t, entered, "ordinary exit")
+	w := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceSendAgentRawMessageProcedure, &leapmuxv1.SendAgentRawMessageRequest{
+		AgentId: id, Content: `{"type":"control_request","request_id":"mode","request":{"subtype":"set_permission_mode","mode":"plan"}}`,
+	}, w)
+	assert.Empty(t, w.errors)
+	assert.Equal(t, 1, starts.count())
+	unblock()
+	require.True(t, testutil.Receive(t, done, "exit cleanup"))
+	assert.Equal(t, "plan", parseOptions(requireAgentRow(t, svc, id).Options)[agent.OptionIDPermissionMode])
+}
+
 type pausedPermissionParser struct {
 	agent.Provider
 	entered, resume chan struct{}
@@ -376,7 +407,7 @@ func TestRestartAgentDeferredSettingsSurfaces(t *testing.T) {
 			const rawPermission = `{"type":"control_request","request_id":"mode","request":{"subtype":"set_permission_mode","mode":"plan"}}`
 			assertRefuses := func(t *testing.T) {
 				t.Helper()
-				for _, raw := range []string{rawUser, rawPermission} {
+				for _, raw := range []string{rawUser, rawPermission, `{"type":"user","request":{"subtype":"interrupt"}}`} {
 					w := newTestWriter()
 					dispatch(d, leapmuxv1connect.WorkerAgentServiceSendAgentRawMessageProcedure, &leapmuxv1.SendAgentRawMessageRequest{AgentId: id, Content: raw}, w)
 					require.Len(t, w.errors, 1)
@@ -442,6 +473,14 @@ func TestRestartAgentDeferredSettingsSurfaces(t *testing.T) {
 			}
 			assertRefuses(t)
 			assertCatalog(t, "saved")
+			const interrupt = `{"type":"control_request","request_id":"stop","request":{"subtype":"interrupt"}}`
+			stop := newTestWriter()
+			dispatch(d, leapmuxv1connect.WorkerAgentServiceSendAgentRawMessageProcedure, &leapmuxv1.SendAgentRawMessageRequest{AgentId: id, Content: interrupt}, stop)
+			require.Empty(t, stop.errors)
+			assert.Equal(t, interrupt, testutil.Receive(t, probe.raw, "raw interrupt"))
+			queue, err := svc.InputQueue.Snapshot(t.Context(), id)
+			require.NoError(t, err)
+			assert.True(t, queue.Paused)
 			releaseSettings()
 			testutil.Receive(t, proof.Settled(), "completed settings settlement")
 			if fail {

@@ -806,6 +806,10 @@ message AgentInputQueueSnapshot {
   repeated QueuedAgentInput items = 4;
   bool active_turn_steerable = 5;
   AgentInputProcessRecovery process_recovery = 6;
+  // Process health can change independently of the persisted queue.
+  // Order observations at the same revision within this Worker boot.
+  string worker_boot_id = 7;
+  uint64 observation_sequence = 8;
 }
 
 // Approval identifies one physical process and its current conversation.

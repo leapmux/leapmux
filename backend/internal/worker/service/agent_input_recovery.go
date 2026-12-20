@@ -105,6 +105,10 @@ func (svc *Service) inputProcessRecovery(agentID string) *leapmuxv1.AgentInputPr
 
 func (svc *Service) queueSnapshotProto(snapshot inputqueue.Snapshot) *leapmuxv1.AgentInputQueueSnapshot {
 	result := queueSnapshotProto(snapshot)
+	// Allocate before sampling. A slow earlier read must not supersede
+	// a later health check just because its response arrives last.
+	result.WorkerBootId = svc.PrivateEvents.BootID()
+	result.ObservationSequence = svc.queueObservation.Add(1)
 	result.ProcessRecovery = svc.inputProcessRecovery(snapshot.AgentID)
 	if result.ProcessRecovery != nil {
 		for _, item := range result.Items {

@@ -18,8 +18,9 @@ type acpSessionUpdates struct {
 	buffering bool
 	// During a manual resume, stage every notification in the same FIFO.
 	// An extension hook can reenter this buffer while it drains.
-	resuming    bool
-	resumeBytes int
+	resuming       bool
+	loadingHistory bool
+	resumeBytes    int
 	// pending keeps standard and provider notifications in received order.
 	pending []bufferedSessionUpdate
 	// replayCutoff is the length of pending at the moment the reader routed the
@@ -131,6 +132,7 @@ func (b *Base) beginSessionUpdates() {
 func (b *Base) markSessionReplayCutoff() {
 	b.sessionUpdates.mu.Lock()
 	if b.sessionUpdates.buffering && b.sessionUpdates.replayCutoff < 0 {
+		b.sessionUpdates.loadingHistory = false
 		b.sessionUpdates.replayCutoff = len(b.sessionUpdates.pending)
 	}
 	b.sessionUpdates.mu.Unlock()

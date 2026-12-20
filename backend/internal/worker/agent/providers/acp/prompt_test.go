@@ -3,6 +3,7 @@ package acp
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -365,6 +366,46 @@ func bufferedSessionUpdates(b *Base) int {
 // that goroutine. The trap on the timer of the load request parks the goroutine
 // as it leaves the request, with the chunk already buffered. The case with no
 // replay puts the live chunk first in the buffer.
+func TestRestartDiscardsLoadReplayBeforeBuffering(t *testing.T) {
+	t.Parallel()
+	chunk := func(text string) string {
+		return string(acptest.Chunk("stored-1", contracts.ACPUpdateAgentMessageChunk, text))
+	}
+	for name, history := range map[string][]string{
+		"many":  slices.Repeat([]string{chunk("OLD")}, providerkit.MaxResumeFrames+1),
+		"large": slices.Repeat([]string{chunk(strings.Repeat("x", contracts.MaxMessageSize/32))}, 32),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			peer := &handshakePeer{
+				linesBefore: map[string][]string{MethodSessionLoad: history, MethodSessionPrompt: {chunk("NEW")}},
+				linesAfter:  map[string][]string{MethodSessionLoad: {chunk("LIVE")}},
+			}
+			var proof *agent.ResumeOutput
+			proof = agent.NewResumeOutput("stored-1", "", func(agent.ResumeProof) error {
+				return proof.CommitIfPending(func() error { return nil })
+			}, nil)
+			b, sink, _ := runHandshakeForTest(t, peer, Hooks{},
+				agent.Options{WorkingDir: "/work", Session: agent.ResumeSession("stored-1"), ResumeOutput: proof},
+				acpDefaultSessionConfig, func(method string) json.RawMessage {
+					switch method {
+					case MethodInitialize:
+						return json.RawMessage(`{"protocolVersion":1}`)
+					case MethodSessionPrompt:
+						return json.RawMessage(`{"stopReason":"end_turn"}`)
+					default:
+						return json.RawMessage(`{}`)
+					}
+				})
+			require.True(t, proof.OutputAdmitted())
+			b.finishSessionUpdates()
+			require.NoError(t, agenttest.SendInput(b, "NEXT", nil))
+			testutil.RequireEventually(t, func() bool { return !b.PromptActive() })
+			assert.Equal(t, []string{"text:LIVE", "text:NEW"}, assembledTexts(t, sink.Messages()))
+		})
+	}
+}
+
 func TestLiveTextRightAfterTheLoadReplyIsKept(t *testing.T) {
 	t.Parallel()
 	for name, replay := range map[string][]string{

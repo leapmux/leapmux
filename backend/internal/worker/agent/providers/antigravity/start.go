@@ -243,7 +243,7 @@ func (a *Agent) probeAutoAndLoadCatalog(ctx context.Context) (autoCapability, er
 
 func (a *Agent) seedStepCount(ctx context.Context, root *cascadeState) error {
 	err := a.retryLanguageServerRead(ctx, func(ctx context.Context) error {
-		count, err := a.rpc.readStepCount(ctx, root.id)
+		count, err := a.rpc.readStepProjection(ctx, root.id, a.resumeOutput != nil && !a.resumeOutput.OutputAdmitted())
 		if err != nil {
 			return err
 		}

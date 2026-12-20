@@ -212,24 +212,94 @@ func TestManagerInputRecoveryAdoptsAnOrphanedRestartMarker(t *testing.T) {
 	}
 }
 
+func TestRestartSkipsUnusedChildCoordinator(t *testing.T) {
+	t.Parallel()
+	_, store := newStoreFixture(t)
+	m := NewManager(store, &recordingDispatcher{}, &recordingObserver{})
+	defer m.StopAndWait()
+	require.NoError(t, m.SettleUnsentChild(t.Context(), "agent-1"))
+	_, err := m.RestartSnapshot(t.Context(), "agent-1", true)
+	require.NoError(t, err)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	assert.Empty(t, m.coordinators)
+}
+
+func TestRestartStateTracksAdmissionFacts(t *testing.T) {
+	t.Parallel()
+	_, store := newStoreFixture(t)
+	ctx := t.Context()
+	const id = "agent-1"
+	read := func() RestartState {
+		state, err := store.restartState(ctx, id)
+		require.NoError(t, err)
+		return state
+	}
+	assert.Empty(t, read())
+	_, err := store.Enqueue(ctx, NewItem{ID: "next", AgentID: id, Text: "queued", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
+	require.NoError(t, err)
+	assert.Equal(t, RestartState{HasItems: true}, read())
+	_, _, err = store.PrepareDispatch(ctx, id, false)
+	require.NoError(t, err)
+	assert.True(t, read().Dispatching)
+	const reason = leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY
+	_, err = store.RequeueAndPause(ctx, id, "next", assert.AnError, reason)
+	require.NoError(t, err)
+	assert.Equal(t, RestartState{HasItems: true, PauseReason: reason}, read())
+	_, _, err = store.TurnStarted(ctx, id, true)
+	require.NoError(t, err)
+	assert.True(t, read().ActiveTurn)
+}
+
+type replacementDispatcher struct {
+	recordingDispatcher
+	current *recordingDispatcher
+}
+
+func (d *replacementDispatcher) CaptureInterrupt(id string) func() error {
+	return d.current.CaptureInterrupt(id)
+}
+
+func TestPreemptKeepsRegistrationAcrossPublication(t *testing.T) {
+	t.Parallel()
+	const id = "agent-1"
+	ctx := t.Context()
+	_, store := newStoreFixture(t)
+	old, next := &recordingDispatcher{}, &recordingDispatcher{}
+	d := &replacementDispatcher{recordingDispatcher: recordingDispatcher{preemption: true}, current: old}
+	observer := &reentryQueueObserver{changed: func(Snapshot) { d.current = next }}
+	m := NewManager(store, d, observer)
+	defer m.StopAndWait()
+	_, _, err := store.TurnStarted(ctx, id, false)
+	require.NoError(t, err)
+	_, err = store.Enqueue(ctx, NewItem{ID: "next", AgentID: id, Text: "queued", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
+	require.NoError(t, err)
+	_, err = m.Preempt(ctx, id, "next")
+	require.NoError(t, err)
+	assert.Equal(t, []string{id}, old.interrupts())
+	assert.Empty(t, next.interrupts())
+}
+
 type heldInterruptDispatcher struct {
 	recordingDispatcher
 	entered chan chan error
 	ctx     context.Context
 }
 
-func (d *heldInterruptDispatcher) Interrupt(string) error {
-	result := make(chan error, 1)
-	select {
-	case d.entered <- result:
-	case <-d.ctx.Done():
-		return d.ctx.Err()
-	}
-	select {
-	case err := <-result:
-		return err
-	case <-d.ctx.Done():
-		return d.ctx.Err()
+func (d *heldInterruptDispatcher) CaptureInterrupt(string) func() error {
+	return func() error {
+		result := make(chan error, 1)
+		select {
+		case d.entered <- result:
+		case <-d.ctx.Done():
+			return d.ctx.Err()
+		}
+		select {
+		case err := <-result:
+			return err
+		case <-d.ctx.Done():
+			return d.ctx.Err()
+		}
 	}
 }
 

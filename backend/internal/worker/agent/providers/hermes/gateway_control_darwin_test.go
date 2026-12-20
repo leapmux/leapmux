@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -73,14 +74,25 @@ func pinnedQuotedLaunchAgentFixture(home string) []string {
 
 func TestGatewayStockLaunchAgent(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"stock", "quoted path", "unquoted path", "temporary", "group writable", "other writable", "no respawn", "null plist policy", "conflicting plist program", "configured account", "configured root", "ambiguous", "failed domains", "unrelated child"} {
+	for _, scenario := range []string{"stock", "changed launcher", "quoted path", "unquoted path", "temporary", "group writable", "other writable", "no respawn", "null plist policy", "conflicting plist program", "configured account", "configured root", "ambiguous", "failed domains", "unrelated child"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
-			baseHome := t.TempDir()
+			baseHome, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
 			if scenario == "quoted path" || scenario == "unquoted path" {
 				baseHome = filepath.Join(baseHome, "Account's $data & é")
 			}
 			home := filepath.Join(baseHome, ".hermes")
+			root := filepath.Join(home, "hermes-agent")
+			launcher := filepath.Join(root, ".hermes/bin/hermes")
+			require.NoError(t, os.MkdirAll(filepath.Dir(launcher), 0700))
+			writeLauncher := func(version string) {
+				interpreter := filepath.Join(t.TempDir(), version)
+				testutil.WriteExecutable(t, interpreter, "#!/bin/sh\nexit 1\n")
+				data := stockSystemdLauncherFixture(t, "/fixture/checkout", hermesShellQuote(interpreter))
+				testutil.WriteExecutable(t, launcher, strings.ReplaceAll(string(data), launcherRootLiteral("/fixture/checkout"), launcherRootLiteral(root)))
+			}
+			writeLauncher("python3")
 			path := launchAgentPath(home)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
 			permission := os.FileMode(0644)
@@ -163,6 +175,11 @@ func TestGatewayStockLaunchAgent(t *testing.T) {
 			probes := []string{gui + "/" + launchAgentKey, user + "/" + launchAgentKey}
 			assert.Zero(t, fixture.signals)
 			switch scenario {
+			case "changed launcher":
+				require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_REVIEWED, receipt.Outcome)
+				writeLauncher("python3.14")
+				assert.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_STALE, submit(receipt.ReviewId))
+				assert.Zero(t, fixture.signals)
 			case "stock", "quoted path":
 				require.Equal(t, leapmuxv1.GatewayRestartOutcome_GATEWAY_RESTART_OUTCOME_REVIEWED, receipt.Outcome)
 				require.NotEmpty(t, receipt.ReviewId)

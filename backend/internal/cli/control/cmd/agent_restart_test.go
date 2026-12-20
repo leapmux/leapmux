@@ -139,6 +139,33 @@ func TestAgentRestartBusy(t *testing.T) {
 	assert.True(t, proto.Equal(approval, d.calls[2].Approval))
 }
 
+func TestAgentRestartDeferredIdentity(t *testing.T) {
+	d, _ := restartCLI(t)
+	d.respond = func(req *leapmuxv1.RestartAgentRequest, w channel.ResponseWriter) {
+		result := restartSuccess()
+		result.IdentityPending = req.AgentId == "ag-aaaa1111"
+		writeProtoResponse(w, result)
+	}
+	out := runControl(t, "agent", "restart", "ag-aaaa1111", "ag-bbbb2222")
+	assert.Equal(t, map[string]any{"agents": []any{
+		map[string]any{"id": "ag-aaaa1111", "identity_pending": true},
+		map[string]any{"id": "ag-bbbb2222"},
+	}}, out.Data(t))
+}
+
+func TestAgentRestartSingleWarnings(t *testing.T) {
+	const first = "ag-aaaa1111"
+	d, _ := restartCLI(t)
+	d.agents[1].AgentProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+	d.respond = func(_ *leapmuxv1.RestartAgentRequest, w channel.ResponseWriter) {
+		writeProtoResponse(w, restartSuccessWithWarnings())
+	}
+	single := runControl(t, "agent", "restart", first)
+	assert.Equal(t, map[string]any{"id": first, "identity_pending": true, "paused_child_ids": []any{"child1", "child2"}}, single.Data(t))
+	quiet := runControlText(t, "agent", "restart", first, "--quiet")
+	assert.Equal(t, first+"\n", quiet.Stdout)
+}
+
 func TestAgentRestartResultsWarnings(t *testing.T) {
 	const first, second = "ag-aaaa1111", "ag-bbbb2222"
 	for _, format := range []string{"json", "text", "quiet"} {
@@ -367,18 +394,13 @@ func TestAgentRestartTargetsAcrossWorkers(t *testing.T) {
 }
 
 func TestAgentRestartResultsInvalidReply(t *testing.T) {
-	for _, mode := range []string{"empty", "inactive", "unexpected pending", "unsorted", "duplicate", "root", "stale", "repeated challenge"} {
+	for _, mode := range []string{"empty", "inactive", "unsorted", "duplicate", "root", "stale", "repeated challenge"} {
 		t.Run(mode, func(t *testing.T) {
 			d, _ := restartCLI(t)
 			d.respond = func(req *leapmuxv1.RestartAgentRequest, w channel.ResponseWriter) {
 				switch mode {
 				case "empty":
 					writeProtoResponse(w, &leapmuxv1.RestartAgentResponse{})
-					return
-				case "unexpected pending":
-					result := restartSuccess()
-					result.IdentityPending = true
-					writeProtoResponse(w, result)
 					return
 				case "unsorted", "duplicate", "root":
 					result := restartSuccess()

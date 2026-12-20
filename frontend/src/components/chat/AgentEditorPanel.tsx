@@ -143,11 +143,11 @@ export interface AgentEditorPanelProps {
   onControlAnswer?: ControlAnswerHandler
   /** Single dispatcher for all settings panel changes (model/effort/permissionMode/optionGroup). */
   onSettingChange?: ProviderSettingChangeHandler
+  restartAction?: AgentRestartAction | undefined
   /**
    * Requests interruption and settles after the owner reports any delivery
    * failure. The panel keeps its loading state for this complete interval.
    */
-  restartAction?: AgentRestartAction | undefined
   onInterrupt?: () => void | Promise<void>
   /**
    * Whether Interrupt can target this agent alone. Omit (or pass true) for a

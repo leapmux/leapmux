@@ -22,19 +22,6 @@ export interface InputRecoveryTarget {
   readonly recovery: AgentInputProcessRecovery
 }
 
-export interface InputRecoveryWorkerFailure {
-  readonly workerId: string
-  readonly workerName: string
-  readonly message: string
-}
-
-export interface InputRecoveryDiscovery {
-  readonly originChanged: boolean
-  readonly current: InputRecoveryTarget
-  readonly targets: readonly InputRecoveryTarget[]
-  readonly failures: readonly InputRecoveryWorkerFailure[]
-}
-
 export type InputRecoveryResult = {
   readonly target: InputRecoveryTarget
   readonly status: 'recovered'
@@ -52,8 +39,9 @@ export interface RecoveryGuard {
 
 export interface InputRecoveryActions {
   captureTarget: (agentId: string, recovery: AgentInputProcessRecovery) => InputRecoveryTarget
-  discoverTargets: (current: InputRecoveryTarget, placements?: readonly Pick<InputRecoveryTarget, 'workerId' | 'agentId'>[], guard?: RecoveryGuard) => Promise<InputRecoveryDiscovery>
-  recoverTargets: (targets: readonly InputRecoveryTarget[], guard?: RecoveryGuard, completed?: (result: InputRecoveryResult) => void) => Promise<readonly InputRecoveryResult[]>
+  /** An absent result means the originating process changed. */
+  discoverWorkerTargets: (current: InputRecoveryTarget, workerId: string, agentIds: ReadonlySet<string>, guard: RecoveryGuard) => Promise<ReadonlyMap<string, InputRecoveryTarget> | undefined>
+  recoverTargets: (targets: readonly InputRecoveryTarget[], guard: RecoveryGuard, completed?: (result: InputRecoveryResult) => void) => Promise<readonly InputRecoveryResult[]>
   reconcileLogin: (target: Pick<InputRecoveryTarget, 'workerId' | 'agentId' | 'workerName'>, guard: RecoveryGuard) => Promise<string>
 }
 

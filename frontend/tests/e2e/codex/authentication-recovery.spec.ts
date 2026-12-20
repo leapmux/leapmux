@@ -12,7 +12,7 @@ import { withCleanup } from '../helpers/cleanup'
 import { CODEX_AUTH_OTHER_ACCOUNT, CODEX_AUTH_SAME_ACCOUNT, withCodexAuthEnvironment } from '../helpers/codexAuthEnvironment'
 import { ruleRequest } from '../helpers/mockModelScript'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { readNativeInputQueue } from '../helpers/nativeInputQueueIdle'
+import { readNativeInputQueue, readNativeQueueState } from '../helpers/nativeInputQueueIdle'
 import { currentNativeAgent, nativeModelConversationTurns, nativeScenarioModelContextText, nativeTextStep } from '../helpers/nativeScenario'
 import { withNativeStartupWorker } from '../helpers/nativeStartupWorker'
 import { isAlive, listProcesses } from '../helpers/processTree'
@@ -203,7 +203,8 @@ async function approveRecovery(dialog: Locator, recovered = 1, total = 1): Promi
   await expect(dialog.getByTestId('input-recovery-result-summary')).toHaveText(`Recovered ${recovered} of ${total} Codex ${total === 1
     ? 'tab'
     : 'tabs'}.`)
-  await dialog.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'Done', exact: true })).toBeFocused()
+  await dialog.page().keyboard.press('Enter')
   await expect(dialog).not.toBeVisible()
 }
 
@@ -937,7 +938,7 @@ codexTest('recovers login on this Worker from the queue warning', async ({ authe
       const remoteId = second[0]!
       await selectAgent(remote.context, remoteId)
       const retained = await expectRecoveryInput(remote.context)
-      const remoteQueue = () => readNativeInputQueue(remote.server, remoteId)
+      const remoteQueue = () => readNativeQueueState(remote.server, remoteId)
       const queueBefore = await remoteQueue()
       const editor = composerEditor(page)
       await expect(editor).toHaveText('')

@@ -4042,7 +4042,7 @@ func TestRestartClaudeInit(t *testing.T) {
 
 func TestRestartClaudeInitFirstDelivery(t *testing.T) {
 	t.Parallel()
-	for _, result := range []string{"match", "mismatch", "early result", "cancel", "timeout", "EOF"} {
+	for _, result := range []string{"match", "mismatch", "early result", "cancel", "timeout", "EOF", "zero write", "partial write"} {
 		t.Run(result, func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
@@ -4052,6 +4052,12 @@ func TestRestartClaudeInitFirstDelivery(t *testing.T) {
 			input := make(chan []byte, 2)
 			writer := agenttest.NopStdin(agenttest.WriterFunc(func(data []byte) (int, error) {
 				input <- bytes.Clone(data)
+				switch result {
+				case "zero write":
+					return 0, io.ErrClosedPipe
+				case "partial write":
+					return 1, io.ErrClosedPipe
+				}
 				return len(data), nil
 			}))
 			done := make(chan struct{})
@@ -4082,6 +4088,17 @@ func TestRestartClaudeInitFirstDelivery(t *testing.T) {
 			case line = <-input:
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
+			}
+			if result == "zero write" || result == "partial write" {
+				got := testutil.Receive(t, reply, "write result")
+				assert.Empty(t, got.receipt)
+				assert.ErrorIs(t, got.err, io.ErrClosedPipe)
+				assert.Equal(t, result == "partial write", errors.Is(got.err, agent.ErrDeliveryUncertain))
+				if result == "zero write" {
+					assert.Nil(t, a.inputReply)
+					assert.Zero(t, a.awaitedInputRevision)
+				}
+				return
 			}
 			_, err := a.SendInputForSession("saved", "second", nil)
 			require.ErrorIs(t, err, agent.ErrAgentBusy)

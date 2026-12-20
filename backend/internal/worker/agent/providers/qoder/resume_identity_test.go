@@ -21,9 +21,11 @@ func TestManualResumeIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name, selected, failure string
 		before                  []string
+		initFrame               string
 		valid                   bool
 	}{
 		{name: "matching reply", selected: id, valid: true},
+		{name: "foreign init during initialize", selected: id, valid: true, initFrame: `{"type":"system","subtype":"init","session_id":"foreign"}`},
 		{name: "foreign reply", selected: "other"},
 		{name: "missing reply identity", selected: id, failure: "missing session"},
 		{name: "foreign init before reply", selected: id, before: []string{
@@ -44,7 +46,7 @@ func TestManualResumeIdentity(t *testing.T) {
 			a.opts.ResumeOutput, a.resumeOutput = proof, proof
 			a.resumeFrames = providerkit.NewResumeFrames(proof)
 			early := []string{`{"type":"system","subtype":"hook_diagnostics","text":"staged notice"}`}
-			peer := &daemonHandshakeStdin{agent: a, failure: tc.failure, beforeOpen: append(early, tc.before...), directories: `{"directories":["/work"]}`}
+			peer := &daemonHandshakeStdin{agent: a, failure: tc.failure, initFrame: tc.initFrame, beforeOpen: append(early, tc.before...), directories: `{"directories":["/work"]}`}
 			a.SetStdinForTest(peer)
 			err := a.openDaemonSession([]string{"--resume", tc.selected})
 			if !tc.valid {
@@ -58,7 +60,12 @@ func TestManualResumeIdentity(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.True(t, proof.OutputAdmitted())
+			assert.NotContains(t, sink.SessionIDs(), "foreign")
+			assert.JSONEq(t, `"opened-session"`, string(peer.frames[len(peer.frames)-1]["session_id"]))
 			assert.Equal(t, id, a.nativeSessionID())
+			a.finishStartup()
+			a.HandleOutput([]byte(`{"type":"system","subtype":"init","session_id":"new-session"}`))
+			assert.Equal(t, "new-session", a.nativeSessionID())
 			require.Len(t, sink.PersistedNotifications(), 1)
 			assert.Contains(t, string(sink.PersistedNotifications()[0].Content), "staged notice")
 		})

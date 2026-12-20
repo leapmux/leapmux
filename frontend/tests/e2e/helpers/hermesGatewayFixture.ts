@@ -1,11 +1,8 @@
 import type { ServerInfo } from '../fixtures'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { join } from 'node:path'
 import process from 'node:process'
-import { isObject } from '../../../src/lib/jsonPick'
 import { deferred } from '../../../src/test-support/async'
 import { withCleanup } from './cleanup'
 
@@ -104,23 +101,6 @@ export interface GatewayWorker extends FixtureRoute {
   stop?: () => Promise<void>
 }
 
-// A registered Worker can exit before the Hub reports it online. Read only
-// the identity from the private fixture registration to deregister it.
-async function readFixtureWorkerID(dataDir: string, hubUrl: string): Promise<string | undefined> {
-  let record: unknown
-  try {
-    record = JSON.parse(await readFile(join(dataDir, 'credentials.json'), 'utf8'))
-  }
-  catch (error) {
-    if (isObject(error) && error.code === 'ENOENT')
-      return
-    throw error
-  }
-  if (!isObject(record) || record.hub_url !== hubUrl || typeof record.worker_id !== 'string' || !record.worker_id)
-    throw new Error('The isolated Worker registration has an invalid identity.')
-  return record.worker_id
-}
-
 export async function withHermesGatewayFixture(server: ServerInfo, workers: { name: string, service: FixtureService, disconnect?: boolean }[], use: (fleet: GatewayWorker[]) => Promise<void>) {
   if (!hasIsolatedGatewaySuite())
     throw new Error(gatewayCommand)
@@ -130,8 +110,8 @@ export async function withHermesGatewayFixture(server: ServerInfo, workers: { na
   if (!state.setupEnv?.HOME)
     throw new Error('The isolated setup binary is required.')
   await verifyFixtureRoots(state.binaryPath, state.runRoot, hubSpawnEnv(state.setupEnv))
-  const { withNativeWorker, spawnRegisteredWorker } = await import('./nativeWorker')
-  const { getTestChannel, deregisterWorkerViaAPI } = await import('./api')
+  const { withNativeWorker } = await import('./nativeWorker')
+  const { getTestChannel } = await import('./api')
   const { AgentProvider, WorkerAgentService } = await import('../../../src/generated/proto/leapmux/v1/agent_pb')
   const channel = await getTestChannel(server.hubUrl, server.adminToken)
   const verify = async (id: string, expected: boolean) => {
@@ -149,47 +129,20 @@ export async function withHermesGatewayFixture(server: ServerInfo, workers: { na
       return
     }
     const { route, env } = controller.register(spec.name, spec.service)
-    if (!spec.disconnect) {
-      await withNativeWorker(server, { workerName: spec.name, dataDirPrefix: 'hermes-fixture', env }, async ({ workerId, dataDir }) => {
-        await verify(workerId, true)
-        fleet.push(Object.assign(route, { workerId, dataDir }))
-        await start()
-      })
-      return
-    }
-    const { createTestDirectory } = await import('./runDirectory')
-    const { createServerOutput } = await import('./serverOutput')
-    const { stopProcess } = await import('./process')
-    const dataDir = createTestDirectory('hermes-isolated-')
-    let registered: Awaited<ReturnType<typeof spawnRegisteredWorker>> | undefined
-    let stopping: Promise<void> | undefined
-    const stop = async () => {
-      if (registered)
-        await (stopping ??= stopProcess(registered.proc))
-    }
-    await withCleanup(async () => {
-      registered = await spawnRegisteredWorker(server, {
-        dataDir,
-        name: spec.name,
-        env: {
-          ...server.agentEnv,
-          ...env,
-        },
-        output: createServerOutput(),
-      })
-      const { setupEnv, workerId } = registered
-      if (!setupEnv?.HOME)
+    await withNativeWorker(server, {
+      workerName: spec.name,
+      dataDirPrefix: 'hermes-fixture',
+      env,
+    }, async ({ workerId, dataDir, server: privateServer }, stop) => {
+      if (!privateServer.agentEnv.HOME || privateServer.agentEnv.HOME === server.agentEnv.HOME)
         throw new Error('Missing isolated Worker home.')
       await verify(workerId, true)
-      fleet.push(Object.assign(route, { dataDir, workerId, stop }))
+      fleet.push(Object.assign(route, {
+        workerId,
+        dataDir,
+        ...(spec.disconnect && { stop }),
+      }))
       await start()
-    }, async () => {
-      await stop()
-      await withCleanup(async () => {
-        const workerId = registered?.workerId ?? await readFixtureWorkerID(dataDir, server.hubUrl)
-        if (workerId)
-          await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, workerId)
-      }, () => rm(dataDir, { recursive: true, force: true }))
     })
   }
   await withCleanup(start, controller.dispose)

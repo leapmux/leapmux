@@ -1588,6 +1588,7 @@ func TestRestartChildRoute(t *testing.T) {
 	assert.False(t, a.ChildRouteReady("missing"))
 	assert.False(t, a.ChildRouteReady("child"))
 	child.descriptor.Mode = "continuable"
+	child.active = true
 	assert.True(t, a.ChildRouteReady("child"))
 	a.streamFailure = assert.AnError
 	assert.False(t, a.ChildRouteReady("child"))

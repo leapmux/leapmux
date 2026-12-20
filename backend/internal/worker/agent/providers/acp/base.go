@@ -2116,6 +2116,9 @@ func (b *Base) startACPHandshake(
 		//
 		// session/resume sends no replay, so every update before its reply is live output.
 		if resumeID != "" && sessionMethod == MethodSessionLoad {
+			b.sessionUpdates.mu.Lock()
+			b.sessionUpdates.loadingHistory = b.sessionUpdates.resuming
+			b.sessionUpdates.mu.Unlock()
 			observeReply = func(json.RawMessage, error) { b.markSessionReplayCutoff() }
 		}
 	}
@@ -3931,6 +3934,12 @@ func (b *Base) handleACPOutput(line *providerkit.ParsedLine) {
 	if b.resumeOutput != nil {
 		updates := &b.sessionUpdates
 		updates.mu.Lock()
+		// The correlated load reply ends history on this reader. Discard
+		// known replay before it can exhaust the live notification budget.
+		if updates.loadingHistory && !line.HasID() && line.Method == acpMethodSessionUpdate && isConversationReplay(line.Params) {
+			updates.mu.Unlock()
+			return
+		}
 		if updates.resuming && !b.resumeOutput.OutputAdmitted() &&
 			(len(updates.pending) >= providerkit.MaxResumeFrames || len(line.Raw) > contracts.MaxMessageSize-updates.resumeBytes || line.HasID()) {
 			updates.mu.Unlock()

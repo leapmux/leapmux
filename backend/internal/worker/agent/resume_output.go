@@ -17,25 +17,27 @@ type resumeDecision uint8
 
 const (
 	resumePending resumeDecision = iota
-	resumeAdmitted
+	resumeVerifying
 	resumeRejected
+	resumeSettling
+	resumeReady
+	resumeSettingsFailed
 )
 
 // ResumeOutput belongs to one physical launch. The service owns the commit
 // and the provider supplies the native observation.
 type ResumeOutput struct {
-	mu                 sync.Mutex
-	handle, expected   string
-	commit             func(ResumeProof) error
-	cancel             context.CancelFunc
-	state              resumeDecision
-	verifying, delayed bool
-	failure            error
-	done, settled      chan struct{}
-	settle             func(map[string]string, []*leapmuxv1.AvailableOptionGroup) error
-	continuation       func() error
-	settingsReady      bool
-	settingsDeferred   bool
+	mu               sync.Mutex
+	handle, expected string
+	commit           func(ResumeProof) error
+	cancel           context.CancelFunc
+	state            resumeDecision
+	delayed          bool
+	failure          error
+	done, settled    chan struct{}
+	settle           func(map[string]string, []*leapmuxv1.AvailableOptionGroup) error
+	continuation     func() error
+	settingsDeferred bool
 }
 
 func NewResumeOutput(handle, confirmedID string, commit func(ResumeProof) error, cancel context.CancelFunc) *ResumeOutput {
@@ -48,10 +50,18 @@ func NewResumeOutput(handle, confirmedID string, commit func(ResumeProof) error,
 func (r *ResumeOutput) Done() <-chan struct{}    { return r.done }
 func (r *ResumeOutput) Settled() <-chan struct{} { return r.settled }
 
+func (s resumeDecision) pending() bool {
+	return s == resumePending || s == resumeVerifying
+}
+
+func (s resumeDecision) admitted() bool {
+	return s == resumeSettling || s == resumeReady || s == resumeSettingsFailed
+}
+
 func (r *ResumeOutput) AwaitFirstInput() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.state == resumePending {
+	if r.state.pending() {
 		r.delayed = true
 	}
 }
@@ -59,7 +69,7 @@ func (r *ResumeOutput) AwaitFirstInput() {
 func (r *ResumeOutput) Decision() (admitted, delayed bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.state == resumeAdmitted, r.delayed && r.state == resumePending, r.failure
+	return r.state.admitted(), r.delayed && r.state.pending(), r.failure
 }
 
 // SettingsDeferred reports which path owns startup settings settlement.
@@ -75,7 +85,7 @@ func (r *ResumeOutput) SettingsReady() bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.settingsReady
+	return r.state == resumeReady
 }
 
 func (r *ResumeOutput) OutputAdmitted() bool {
@@ -85,7 +95,7 @@ func (r *ResumeOutput) OutputAdmitted() bool {
 
 func (r *ResumeOutput) Reject(err error) {
 	r.mu.Lock()
-	if r.state != resumePending {
+	if !r.state.pending() {
 		r.mu.Unlock()
 		return
 	}
@@ -108,24 +118,26 @@ func (r *ResumeOutput) Reject(err error) {
 func (r *ResumeOutput) CommitIfPending(store func() error) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.verifying || r.state != resumePending {
+	if r.state != resumeVerifying {
 		return ErrResumeUnverified
 	}
 	if err := store(); err != nil {
 		return err
 	}
-	r.state = resumeAdmitted
-	r.settingsReady = !r.settingsDeferred
+	r.state = resumeReady
+	if r.settingsDeferred {
+		r.state = resumeSettling
+	}
 	return nil
 }
 
 func (r *ResumeOutput) Confirm(proof ResumeProof) error {
 	r.mu.Lock()
-	if r.state != resumePending || r.verifying {
+	if r.state != resumePending {
 		r.mu.Unlock()
 		return ErrResumeUnverified
 	}
-	r.verifying = true
+	r.state = resumeVerifying
 	commit := r.commit
 	r.mu.Unlock()
 	if commit == nil || r.expected == "" || r.handle == "" || proof.ObservedID != r.expected || proof.ExpectedID != r.expected {
@@ -137,7 +149,7 @@ func (r *ResumeOutput) Confirm(proof ResumeProof) error {
 		return err
 	}
 	r.mu.Lock()
-	if r.state != resumeAdmitted {
+	if !r.state.admitted() {
 		r.mu.Unlock()
 		r.Reject(ErrResumeUnverified)
 		return ErrResumeUnverified
@@ -154,7 +166,10 @@ func (r *ResumeOutput) Confirm(proof ResumeProof) error {
 	go func() {
 		err := continuation()
 		r.mu.Lock()
-		r.settingsReady, r.failure = err == nil, err
+		r.state = resumeReady
+		if err != nil {
+			r.state, r.failure = resumeSettingsFailed, err
+		}
 		r.mu.Unlock()
 		close(r.settled)
 		if err != nil && cancel != nil {
@@ -176,9 +191,9 @@ func (r *ResumeOutput) deferSettings(options map[string]string, groups []*leapmu
 	switch r.state {
 	case resumeRejected:
 		return false, r.failure
-	case resumeAdmitted:
+	case resumeSettling, resumeReady, resumeSettingsFailed:
 		return false, nil
-	case resumePending:
+	case resumePending, resumeVerifying:
 		if !r.delayed {
 			return false, ErrResumeUnverified
 		}
@@ -191,6 +206,25 @@ func (r *ResumeOutput) deferSettings(options map[string]string, groups []*leapmu
 		return true, nil
 	}
 	return false, ErrResumeUnverified
+}
+
+// ConfirmOpenedFile reconciles a provider's reported ID with the file
+// it actually opened. The provider owns the header format.
+func (r *ResumeOutput) ConfirmOpenedFile(id, path string, readID func(string) (string, error)) (string, error) {
+	if path != "" {
+		observed, err := readID(path)
+		if err != nil {
+			return "", err
+		}
+		if id != "" && id != observed {
+			return "", ErrResumeUnverified
+		}
+		id = observed
+	}
+	if err := r.Confirm(ResumeProof{ExpectedID: id, ObservedID: id, VerifiedHandle: path}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // CheckFileArgument compares the exact resolved argument and the header

@@ -13,7 +13,7 @@ export interface GatewayRoute {
   candidates: ReadonlyMap<string, string>
   originAgentId: string
   workerShortcut: boolean
-  current: () => boolean
+  current: (members?: ReadonlySet<string>) => boolean
 }
 
 interface ReviewedRoute extends GatewayRoute {
@@ -119,10 +119,12 @@ export async function reviewGateways(routes: readonly GatewayRoute[], signal: Ab
         }
       }
       ids.add(receipt.reviewId)
+      const members = new Set(receipt.profiles.flatMap(profile => profile.agentIds))
       return {
         route,
         verified: {
           ...route,
+          current: () => route.current(members),
           receipt: clone(ReviewHermesGatewayRestartResponseSchema, receipt),
           channel,
           expires,

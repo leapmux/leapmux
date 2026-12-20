@@ -16,7 +16,7 @@ import { fixtureService, gatewayCommand, hasIsolatedGatewaySuite, withHermesGate
 import { gatewayShortcut, gatewayWorkerRow, prepareGatewayFleet } from './helpers/hermesGatewayUI'
 import { withExtraClients } from './helpers/multiClient'
 import { sendNativeAnswer } from './helpers/nativeConversation'
-import { readNativeInputQueue } from './helpers/nativeInputQueueIdle'
+import { readNativeQueueState } from './helpers/nativeInputQueueIdle'
 import { readAllAgentMessages } from './helpers/nativeMessages'
 import { nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
 import { withNativeWorker } from './helpers/nativeWorker'
@@ -87,10 +87,12 @@ test('requires an explicit owner decision for the reviewed service', setupFixtur
     await gatewayShortcut(page, worker!)
     await expect(primary).toBeEnabled()
     await expect(dialog).not.toContainText('Shared cleanup')
-    await primary.click()
+    await primary.press('Enter')
     await expect(dialog.getByTestId('agent-restart-results')).toContainText('Skipped')
     expect(worker!.restarts).toBe(2)
-    await dialog.getByRole('button', { name: 'Done' }).click()
+    await expect(dialog.getByRole('button', { name: 'Done' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(dialog).toBeHidden()
     service.restart = 'READY'
     await gatewayShortcut(page, worker!)
     await expect(dialog.getByText('All profiles are affected. Chats, bots and jobs may stop, even outside LeapMux.')).toBeVisible()
@@ -208,7 +210,7 @@ test('uses the same owner decision from every Hermes launch point', setupFixture
     const unsent = 'Hold this input in the Hermes viewer.'
     await sendMessage(page, unsent)
     await expect(page.getByTestId('agent-input-queue')).toContainText(unsent)
-    const queue = await readNativeInputQueue(context.leapmuxServer, id)
+    const queue = await readNativeQueueState(context.leapmuxServer, id)
     const viewer = await nativeAgentById(context, id)
     expect(viewer?.agentSessionId).toBeTruthy()
     const history = await readAllAgentMessages(context, id)
@@ -220,7 +222,7 @@ test('uses the same owner decision from every Hermes launch point', setupFixture
     expect(await selectedAgentTabId(page)).toBe(id)
     expect(await readAllAgentMessages(context, id)).toEqual(history)
     expect((await nativeAgentById(context, id))?.agentSessionId).toBe(viewer!.agentSessionId)
-    expect(await readNativeInputQueue(context.leapmuxServer, id)).toEqual(queue)
+    expect(await readNativeQueueState(context.leapmuxServer, id)).toEqual(queue)
     await expect(current).toBeVisible()
     expect(await attempts()).toBe(0)
     for (const profile of ['unmatched', 'failed']) {

@@ -995,7 +995,19 @@ type zcodeControlIngress struct {
 
 func (a *Agent) beginZCodeControlWork(requestID string, ingress zcodeControlIngress) bool {
 	if ingress.prepares {
-		return a.zcodeControlRequestCurrent(requestID, ingress.record)
+		// The startup FIFO can dispatch a tool event into a replay gap.
+		// Resolve its span only after the ordered stream catches up. This
+		// handler runs off the reader so it can wait for session/events.
+		record := ingress.record
+		if a.resumeOutput != nil && a.zcodeControlRequestCurrent(requestID, record) {
+			if err := a.ensureZCodeReplayThrough(a.Context(), record.ownerSessionID, 0, record.epoch); err != nil {
+				if a.zcodeControlRequestCurrent(requestID, record) {
+					a.replyZCodeControlFailure(record.wireID, "LeapMux could not recover earlier session events.")
+				}
+				return false
+			}
+		}
+		return a.zcodeControlRequestCurrent(requestID, record)
 	}
 	a.publishRegisteredControl(requestID, ingress.record)
 	return false

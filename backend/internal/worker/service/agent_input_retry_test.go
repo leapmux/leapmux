@@ -116,7 +116,7 @@ func TestEnqueueAgentInput_RequiresARecordedRequest(t *testing.T) {
 	require.Len(t, added.GetSnapshot().GetItems(), 1)
 	retry := send(request)
 	assert.False(t, retry.GetExistingInputMissing())
-	assert.True(t, proto.Equal(added.GetSnapshot(), retry.GetSnapshot()))
+	assertQueueUnchanged(t, added.GetSnapshot(), retry.GetSnapshot())
 
 	conflict := proto.CloneOf(request)
 	conflict.Text = "Run the linter"

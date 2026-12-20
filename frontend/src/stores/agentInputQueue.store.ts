@@ -78,8 +78,11 @@ export function createAgentInputQueueStore(isLiveAgent: (agentId: string) => boo
       if (!isLiveAgent(agentId))
         return false
       const current = state.byAgent[agentId]
-      if (current && current.revision > snapshot.revision)
+      if (current && (current.revision > snapshot.revision
+        || (current.revision === snapshot.revision && current.workerBootId === snapshot.workerBootId
+          && current.observationSequence > snapshot.observationSequence))) {
         return false
+      }
       const held = nextHeldBackRows(current, state.heldBackByAgent[agentId], snapshot, performance.now())
       // Solid merges object values passed to a path setter. Replace the nodes
       // through a producer so omitted optional fields clear earlier values.

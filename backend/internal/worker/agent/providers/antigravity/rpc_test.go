@@ -212,6 +212,19 @@ func TestAntigravityFrameEndError(t *testing.T) {
 	assert.True(t, isStreamNotFound(err), "%v", err)
 }
 
+func TestOrdinaryResumeAcceptsStatusOnly(t *testing.T) {
+	t.Parallel()
+	rpc := testAntigravityRPC(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", connectJSONContentType)
+		_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"RUNNING"}}`)))
+	})
+	count, err := rpc.readStepCount(t.Context(), "cascade")
+	require.NoError(t, err)
+	assert.Zero(t, count)
+	_, err = rpc.forkConversation(t.Context(), "cascade")
+	require.ErrorContains(t, err, "no steps to fork")
+}
+
 func TestAntigravityReadStepCount(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, connectJSONContentType, r.Header.Get("Content-Type"))

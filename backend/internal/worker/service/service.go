@@ -187,6 +187,7 @@ type Service struct {
 	// so a reader never pairs one owner's id with another owner's username.
 	owner         atomic.Pointer[workerOwner]
 	ownerChangeMu sync.Mutex
+	restartOwners sync.Map // agent ID to restartRegistration while a manual restart owns publication
 
 	// AgentStartup / TerminalStartup track in-flight startups — the
 	// window between OpenAgent/OpenTerminal returning and the subprocess
@@ -291,6 +292,7 @@ type Service struct {
 	// protects publication, and every later shutdown caller joins this signal.
 	shutdownDone       chan struct{}
 	settingsUpdates    map[string]int
+	queueObservation   atomic.Uint64
 	nativeTurnRestarts map[string]struct{}
 	// nativeTurnRestartsInFlight counts the restart goroutines that
 	// reserveNativeTurnRestart admitted, so Shutdown can wait for them until
@@ -1050,7 +1052,7 @@ func New(cfg Config) *Service {
 		}
 		return err
 	})
-	svc.startAgentFn = svc.Agents.StartAgent
+	svc.startAgentFn = svc.initialAgentLauncher()
 	svc.startBackgroundAgentFn = svc.Agents.StartBackgroundAgent
 	// startTerminalProcess, not Terminals.StartTerminal: a creation that
 	// resumes a terminal whose stopped shell the manager still holds must

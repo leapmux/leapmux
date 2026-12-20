@@ -1664,14 +1664,6 @@ describe('TileRenderer close-tile flow', () => {
 // The branch-action guard and the ref it produces are one function now, tested
 // beside it in `~/components/workspace/branchActions.test.ts`.
 
-/**
- * A send must move the transcript to the live tail.
- *
- * `useChatScroll` only auto-scrolls a reader who already sits at the bottom, so
- * nothing else moves a reader who scrolled up into old history. The composer's
- * enqueue handler owns this, and it must scroll BEFORE the RPC: a slow or a
- * failed enqueue must still land the reader on the tail.
- */
 describe('createTileRenderer recovery dialog', () => {
   it('keeps the confirmation and mixed results across responsive editor remounts', async () => {
     const s = createSetup()
@@ -1725,7 +1717,9 @@ describe('createTileRenderer recovery dialog', () => {
     expect(screen.getByTestId('input-recovery-dialog')).toBe(dialog)
     setComposerShown(true)
     await fireEvent.click(within(dialog).getByRole('radio', { name: /All Workers/ }))
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Recover login' }))
+    const confirm = within(dialog).getByRole('button', { name: 'Recover login' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    await fireEvent.click(confirm)
     expect(recoverAgentInputProcess).toHaveBeenCalledTimes(2)
     expect(recoverAgentInputProcess).toHaveBeenCalledWith(
       'worker-1',
@@ -1769,6 +1763,14 @@ describe('createTileRenderer recovery dialog', () => {
   })
 })
 
+/**
+ * A send must move the transcript to the live tail.
+ *
+ * `useChatScroll` only auto-scrolls a reader who already sits at the bottom, so
+ * nothing else moves a reader who scrolled up into old history. The composer's
+ * enqueue handler owns this, and it must scroll BEFORE the RPC: a slow or a
+ * failed enqueue must still land the reader on the tail.
+ */
 describe('TileRenderer composer send', () => {
   it('keeps both scroll callbacks on the focused tile when another chat mounts', () => {
     const s = createSetup()

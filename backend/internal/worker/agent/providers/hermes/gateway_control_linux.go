@@ -99,17 +99,17 @@ func readServiceBinding(ctx context.Context, home string, peer controlPeer) (ser
 	return reader.binding(ctx, home, peer)
 }
 
-func readSystemdDeployment(home string, pid int) (systemdDeployment, error) {
+func readSystemdDeployment(home string, pid int) (gatewayDeployment, error) {
 	root, err := filepath.EvalSymlinks(filepath.Join(home, "hermes-agent"))
 	if err != nil {
-		return systemdDeployment{}, err
+		return gatewayDeployment{}, err
 	}
 	executable, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
 	if err != nil || !filepath.IsAbs(executable) || strings.HasSuffix(executable, " (deleted)") {
-		return systemdDeployment{}, agent.ErrGatewayUnsupported
+		return gatewayDeployment{}, agent.ErrGatewayUnsupported
 	}
-	return systemdDeployment{
-		root: root, peerExecutable: executable, resolveExecutable: filepath.EvalSymlinks,
+	return gatewayDeployment{
+		root: root, peerExecutable: executable, cleanupPath: resolveCleanupTool, resolveExecutable: filepath.EvalSymlinks,
 		readLauncher: func(path string) ([]byte, error) {
 			return readOwnedGatewayFile(path, 64<<10, 0022, 0100)
 		},

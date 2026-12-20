@@ -354,17 +354,8 @@ func (a *Agent) verifyResumeFile() error {
 	a.Mu.Lock()
 	id, path := a.sessionID, a.sessionFile
 	a.Mu.Unlock()
-	if path != "" {
-		observed, err := restartFileIdentity(path)
-		if err != nil {
-			return err
-		}
-		if id != "" && id != observed {
-			return agent.ErrResumeUnverified
-		}
-		id = observed
-	}
-	if err := a.resumeOutput.Confirm(agent.ResumeProof{ExpectedID: id, ObservedID: id, VerifiedHandle: path}); err != nil {
+	id, err := a.resumeOutput.ConfirmOpenedFile(id, path, restartFileIdentity)
+	if err != nil {
 		return err
 	}
 	a.Mu.Lock()

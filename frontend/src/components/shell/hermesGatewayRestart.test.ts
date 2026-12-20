@@ -11,7 +11,7 @@ const rpc = vi.hoisted(() => ({
 }))
 vi.mock('~/api/workerRpc', () => ({ workerSystem: rpc }))
 
-describe('Hermes gateway review', () => {
+describe('gateway review for Hermes', () => {
   let channel: AbortController
   let account: AbortController
   let owned: boolean

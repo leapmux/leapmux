@@ -824,7 +824,7 @@ func TestAgentInputQueueRetryAfterAnEditMatchesTheFirstRequest(t *testing.T) {
 	retryWriter := enqueue(firstText)
 	require.Empty(t, retryWriter.errors, "a retry of the first request matches the edited input")
 	retried := decodeQueueResponse(t, retryWriter, &leapmuxv1.EnqueueAgentInputResponse{})
-	assert.True(t, proto.Equal(edited.GetSnapshot(), retried.GetSnapshot()), "the retry changes nothing:\nedited  %v\nretried %v", edited.GetSnapshot(), retried.GetSnapshot())
+	assertQueueUnchanged(t, edited.GetSnapshot(), retried.GetSnapshot())
 	require.Len(t, retried.GetSnapshot().GetItems(), 1)
 	assert.Equal(t, editedText, retried.GetSnapshot().GetItems()[0].GetText(), "the queue keeps the edit")
 
@@ -3828,4 +3828,14 @@ func TestQueuedClearResetFailure(t *testing.T) {
 	_, err = svc.prepareClearContext(row.ID)
 	require.NoError(t, err)
 	assert.Equal(t, []string{""}, starts.launches())
+}
+
+func assertQueueUnchanged(t *testing.T, first, second *leapmuxv1.AgentInputQueueSnapshot) {
+	t.Helper()
+	require.NotNil(t, first)
+	require.NotNil(t, second)
+	assert.Greater(t, second.ObservationSequence, first.ObservationSequence)
+	expected := proto.CloneOf(first)
+	expected.ObservationSequence = second.ObservationSequence
+	assert.True(t, proto.Equal(expected, second), "queue changed from %v to %v", first, second)
 }

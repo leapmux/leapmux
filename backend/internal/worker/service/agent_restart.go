@@ -84,17 +84,29 @@ func (svc *Service) claimFailedResume(ctx context.Context, row db.Agent) error {
 }
 
 func (svc *Service) checkRestartMutation(agentID string) error {
-	_, err := svc.admitRestartMutation(agentID)
+	_, err := svc.admitRestartMutation(agentID, changeSettings)
 	return err
 }
 
+type restartMutation uint8
+
+const (
+	changeSettings restartMutation = iota
+	changePermission
+	interruptProcess
+)
+
 // The caller holds the lifecycle lock through admission.
-func (svc *Service) admitRestartMutation(agentID string) (agent.StopTarget, error) {
-	target, stopped, err := svc.Agents.RestartTarget(agentID)
+func (svc *Service) admitRestartMutation(agentID string, mutation restartMutation) (agent.StopTarget, error) {
+	capture := svc.Agents.RestartTarget
+	if mutation == changePermission {
+		capture = svc.Agents.PermissionTarget
+	}
+	target, stopped, err := capture(agentID)
 	if err != nil {
 		return agent.StopTarget{}, err
 	}
-	if !stopped && !target.SettingsReady() {
+	if mutation != interruptProcess && !stopped && !target.SettingsReady() {
 		return agent.StopTarget{}, errors.New("send a message to verify the saved session before changing settings")
 	}
 	if snap, ok := svc.AgentStartup.readSnapshot(agentID); ok && snap.manualRestart {
@@ -143,6 +155,19 @@ func (r restartRegistration) verify(svc *Service) error {
 		return errAgentNotHosted
 	}
 	return nil
+}
+
+// A restart can still be settling its queues after the Hub changes the
+// Worker owner. Never publish the previous registration's state to its successor.
+func (svc *Service) agentPublicationOwner(id string) userid.UserID {
+	owner := svc.RegisteredBy()
+	if value, ok := svc.restartOwners.Load(id); ok {
+		r := value.(restartRegistration)
+		if r.workerID != svc.WorkerID || !r.owner.MatchesUser(owner) {
+			return userid.UserID{}
+		}
+	}
+	return owner
 }
 
 func (svc *Service) requireCommittedAgentCreation(ctx context.Context, id string) error {
@@ -461,6 +486,7 @@ type restartQueue struct {
 
 type manualRestart struct {
 	svc              *Service
+	registration     restartRegistration
 	original         *restartObservation
 	claim            *startupEntry
 	ctx              context.Context
@@ -478,20 +504,18 @@ const (
 	pauseLogin   = leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY
 )
 
-func (svc *Service) restartQueueSnapshot(ctx context.Context, id, root string, rejectGuard bool) (inputqueue.Snapshot, error) {
+func (svc *Service) restartQueueSnapshot(ctx context.Context, id, root string, rejectGuard bool) (inputqueue.RestartState, error) {
 	if id != root {
 		if err := svc.InputQueue.SettleUnsentChild(ctx, id); err != nil {
-			return inputqueue.Snapshot{}, err
+			return inputqueue.RestartState{}, err
 		}
 	}
 	snapshot, err := svc.InputQueue.RestartSnapshot(ctx, id, rejectGuard)
 	if err != nil {
 		return snapshot, err
 	}
-	for _, item := range snapshot.Items {
-		if item.State == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING {
-			return snapshot, fmt.Errorf("%w: an input is being delivered", inputqueue.ErrConflict)
-		}
+	if snapshot.Dispatching {
+		return snapshot, fmt.Errorf("%w: an input is being delivered", inputqueue.ErrConflict)
 	}
 	return snapshot, nil
 }
@@ -512,7 +536,7 @@ func (op *manualRestart) holdRestartQueues(ctx context.Context, acquire bool) er
 		if !acquire || op.held[id] {
 			continue
 		}
-		if id != root && len(snapshot.Items) == 0 && !snapshot.ActiveTurn && snapshot.PauseReason != pauseStopped && snapshot.PauseReason != pauseLogin {
+		if id != root && !snapshot.HasItems && !snapshot.ActiveTurn && snapshot.PauseReason != pauseStopped && snapshot.PauseReason != pauseLogin {
 			continue
 		}
 		if err = op.holdQueue(ctx, id, false); err != nil {
@@ -534,6 +558,12 @@ func (op *manualRestart) holdQueue(ctx context.Context, id string, late bool) er
 		if route.OwnerAgentID == root && route.ChildAgentID == id {
 			q.key = route.RowKey
 		}
+		svc.restartOwners.Store(id, op.registration)
+		defer func() {
+			if !op.held[id] {
+				svc.restartOwners.Delete(id)
+			}
+		}()
 	}
 	var err error
 	if late {
@@ -643,7 +673,7 @@ func (svc *Service) restartAgentForRegistration(ctx context.Context, r *leapmuxv
 	if err != nil {
 		return nil, err
 	}
-	op := &manualRestart{svc: svc, original: original, held: make(map[string]bool), priorFailure: row.StartupError}
+	op := &manualRestart{svc: svc, registration: registration, original: original, held: make(map[string]bool), priorFailure: row.StartupError}
 	if err = op.holdRestartQueues(ctx, false); err != nil {
 		return nil, err
 	}
@@ -675,6 +705,15 @@ func (svc *Service) restartAgentForRegistration(ctx context.Context, r *leapmuxv
 		op.cancel()
 		return nil, errRestartActivity
 	}
+	svc.restartOwners.Store(id, registration)
+	defer func() {
+		for child := range op.held {
+			if child != id {
+				svc.restartOwners.Delete(child)
+			}
+		}
+		svc.restartOwners.Delete(id)
+	}()
 	defer svc.AgentStartup.finishEntry(op.claim)
 	defer func() {
 		if !op.settled {
@@ -765,9 +804,6 @@ func (op *manualRestart) launch() (db.Agent, error) {
 	}
 	opts.SkipGitExclude = true
 	opts.ConfirmStartupPrompt = svc.relaunchStartupPromptConfirmer(id, op.claim)
-	if err := restartFixturePrompt(op.ctx, row.Title, opts.ConfirmStartupPrompt); err != nil {
-		return row, err
-	}
 	op.sink, err = svc.Output.newRootSink(id, row.AgentProvider, true)
 	if err != nil {
 		return row, restartStoreFailure("the Worker could not read the saved session", err)
@@ -775,7 +811,7 @@ func (op *manualRestart) launch() (db.Agent, error) {
 	if opts.Session.IsResume() {
 		opts.ResumeOutput = svc.resumeDecision(op.ctx, op.cancel, op.sink, row)
 	}
-	confirmed, _, err := svc.mintAndLaunchReportingStep(op.ctx, "restart", opts, agent.NewProviderServices(op.sink), svc.startAgent, controlRequired)
+	confirmed, _, err := svc.mintAndLaunchReportingStep(op.ctx, "restart", opts, agent.NewProviderServices(op.sink), svc.startAgent, &op.registration)
 	if err != nil {
 		return row, err
 	}
@@ -864,7 +900,9 @@ func (op *manualRestart) rollback(cause error) error {
 			return errors.Join(interruption, queueErr)
 		}
 		if svc.AgentStartup.recordFailure(op.claim, diagnostic) {
-			svc.broadcastAgentFailed(&row, diagnostic, nil)
+			if op.registration.verify(svc) == nil {
+				svc.broadcastAgentFailed(&row, diagnostic, nil)
+			}
 		} else if interruption := op.interruption(nil); interruption != nil {
 			return errors.Join(interruption, queueErr)
 		}
@@ -877,11 +915,14 @@ func (op *manualRestart) rollback(cause error) error {
 		op.original.sink.holdRestartStatus(false)
 	}
 	if op.priorFailure != "" {
-		if svc.AgentStartup.recordFailure(op.claim, op.priorFailure) {
+		if svc.AgentStartup.recordFailure(op.claim, op.priorFailure) && op.registration.verify(svc) == nil {
 			svc.broadcastAgentFailed(&row, op.priorFailure, nil)
 		}
 	} else {
 		svc.AgentStartup.succeed(id, op.claim)
+		if op.registration.verify(svc) != nil {
+			return errors.Join(cause, queueErr)
+		}
 		if svc.Agents.AgentAlive(id) {
 			svc.broadcastAgentActive(&row, nil)
 		} else {
@@ -952,6 +993,9 @@ func (op *manualRestart) interruption(cause error) error {
 func (op *manualRestart) requireCurrentReplacement() error {
 	if interruption := op.interruption(nil); interruption != nil {
 		return interruption
+	}
+	if err := op.registration.verify(op.svc); err != nil {
+		return err
 	}
 	if op.ctx.Err() != nil {
 		return op.ctx.Err()

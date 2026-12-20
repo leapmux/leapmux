@@ -19,16 +19,19 @@ import (
 )
 
 type resumeRecorder struct {
-	calls           []string
-	capturedMessage agent.MessageContent
-	capturedSpan    agent.SpanInfo
-	steerCount      int
-	steerOutcome    agent.SteerOutcome
-	retired         bool
-	preparedSource  leapmuxv1.MessageSource
-	preparedPayload []byte
-	childID         string
-	retryPayload    []byte
+	spanID, sessionID string
+	queue             *agent.OutputQueue
+	writes            []agent.OutputWrite
+	calls             []string
+	capturedMessage   agent.MessageContent
+	capturedSpan      agent.SpanInfo
+	steerCount        int
+	steerOutcome      agent.SteerOutcome
+	retired           bool
+	preparedSource    leapmuxv1.MessageSource
+	preparedPayload   []byte
+	childID           string
+	retryPayload      []byte
 }
 
 func (r *resumeRecorder) record(method string) { r.calls = append(r.calls, method) }
@@ -61,6 +64,7 @@ func (r *resumeRecorder) ReportSteersDropped(count int)   { r.record("ReportStee
 func (r *resumeRecorder) ReportSteersUncertain(count int) { r.record("ReportSteersUncertain") }
 func (r *resumeRecorder) ReserveTranscriptOutput(queue *agent.OutputQueue, writes ...agent.OutputWrite) ([]*agent.OutputTicket, error) {
 	r.record("ReserveTranscriptOutput")
+	r.queue, r.writes = queue, writes
 	return nil, assert.AnError
 }
 func (r *resumeRecorder) ValidateTranscriptOutput(ticket *agent.OutputTicket) error {
@@ -110,6 +114,7 @@ func (r *resumeRecorder) ReadToolResultBySeq(seq int64) (*agent.StoredMessage, e
 }
 func (r *resumeRecorder) ReadToolResultForSession(spanID, sessionID string) (*agent.StoredMessage, error) {
 	r.record("ReadToolResultForSession")
+	r.spanID, r.sessionID = spanID, sessionID
 	return nil, assert.AnError
 }
 func (r *resumeRecorder) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
@@ -374,6 +379,21 @@ func TestResumeServicesCoverage(t *testing.T) {
 			})
 		require.ErrorIs(t, err, assert.AnError)
 	}
+	t.Run("admitted argument order", func(t *testing.T) {
+		recorder := &resumeRecorder{}
+		start(t, recorder, "admitted", func(sink agent.ProviderServices, _ *agent.ResumeOutput) {
+			_, err := sink.ReadToolResultForSession("tool-span", "saved-session")
+			require.ErrorIs(t, err, assert.AnError)
+			assert.Equal(t, "tool-span", recorder.spanID)
+			assert.Equal(t, "saved-session", recorder.sessionID)
+			queue := &agent.OutputQueue{}
+			writes := []agent.OutputWrite{{ScopeID: "first", RetainedBytes: 7}, {ScopeID: "second", RetainedBytes: 12}}
+			_, err = sink.ReserveTranscriptOutput(queue, writes...)
+			require.ErrorIs(t, err, assert.AnError)
+			assert.Same(t, queue, recorder.queue)
+			assert.Equal(t, writes, recorder.writes)
+		})
+	})
 	facets := reflect.TypeFor[agent.ServiceFacets]()
 	for _, state := range []string{"pending", "rejected", "admitted"} {
 		t.Run(state, func(t *testing.T) {

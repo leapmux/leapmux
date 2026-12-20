@@ -330,12 +330,15 @@ func TestManagerSteerPreparesTheProviderBeforeItReservesTheSequence(t *testing.T
 	assert.Equal(t, []string{"agent-1"}, dispatcher.prepared)
 }
 
-func (d *recordingDispatcher) Interrupt(agentID string) error {
-	d.mu.Lock()
-	d.interrupted = append(d.interrupted, agentID)
-	err := d.interruptFail
-	d.mu.Unlock()
-	return err
+func (d *recordingDispatcher) CaptureInterrupt(agentID string) func() error {
+	return func() error {
+
+		d.mu.Lock()
+		d.interrupted = append(d.interrupted, agentID)
+		err := d.interruptFail
+		d.mu.Unlock()
+		return err
+	}
 }
 
 func (d *recordingDispatcher) SupportsPreemption(string) bool { return d.preemption }

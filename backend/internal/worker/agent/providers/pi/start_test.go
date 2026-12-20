@@ -95,6 +95,7 @@ func TestRestartFileIdentity(t *testing.T) {
 	for _, entry := range []struct{ contents, want string }{
 		{"", ""}, {"{", ""}, {`{"type":"title"}`, ""}, {`{"type":"session","id":" "}`, ""},
 		{`{"type":"session","version":2,"id":"a"}`, "a"},
+		{`{"type":"session","version":2,"id":" a "}`, " a "},
 		{`{"type":"session","version":3,"id":"b"}`, "b"},
 		{`{"type":"title"}
 {"type":"session","version":2,"id":"c"}`, ""},

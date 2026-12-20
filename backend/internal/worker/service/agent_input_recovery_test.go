@@ -334,6 +334,27 @@ func TestInputRecoveryReplacesStaleProcessAndDeliversOnce(t *testing.T) {
 	assert.Nil(t, svc.inputProcessRecovery(id), "healthy replacement input needs no further approval")
 }
 
+func TestInputRecoveryObservationOrder(t *testing.T) {
+	t.Parallel()
+	svc, _, starts := manualRestartFixture(t)
+	row := seedRecoveryAgent(t, svc, "login-order", "session")
+	require.NoError(t, svc.ensureAgentRunning(row.ID, resumeStoredSession, interactiveStart))
+	snapshot, err := svc.InputQueue.Snapshot(t.Context(), row.ID)
+	require.NoError(t, err)
+	before := svc.queueSnapshotProto(snapshot)
+	require.Nil(t, before.ProcessRecovery)
+	process := starts.fake(0)
+	process.mu.Lock()
+	process.recoveryRequired = true
+	process.mu.Unlock()
+	after := svc.queueSnapshotProto(snapshot)
+	require.NotNil(t, after.ProcessRecovery)
+	assert.Equal(t, before.Revision, after.Revision)
+	assert.NotEmpty(t, after.WorkerBootId)
+	assert.Equal(t, before.WorkerBootId, after.WorkerBootId)
+	assert.Greater(t, after.ObservationSequence, before.ObservationSequence)
+}
+
 func TestInputRecoveryStillSignedOutRetainsInputAndThread(t *testing.T) {
 	t.Parallel()
 	signedOut := errors.New("codex requires sign-in; log in and approve recovery again")

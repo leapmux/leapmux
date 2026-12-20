@@ -767,11 +767,15 @@ func TestStartACPHandshake_RestartMixedTraffic(t *testing.T) {
 				if method == MethodInitialize {
 					return json.RawMessage(`{"protocolVersion":1}`)
 				}
-				return json.RawMessage(`{"sessionId":"foreign"}`)
+				return json.RawMessage(`{"sessionId":"expected"}`)
 			})
-			proof := agent.NewResumeOutput("expected", "expected", nil, nil)
-			_, err := rig.handshake(agent.Options{WorkingDir: "/work", Session: agent.ResumeSession("expected"), ResumeOutput: proof}, acpDefaultSessionConfig)
+			var proof *agent.ResumeOutput
+			proof = agent.NewResumeOutput("expected", "expected", func(agent.ResumeProof) error {
+				return proof.CommitIfPending(func() error { return nil })
+			}, nil)
+			_, err := rig.handshake(agent.Options{WorkingDir: "/work", Session: agent.ResumeSession("expected"), ResumeOutput: proof}, SessionConfig{NewMethod: MethodSessionNew, ResumeMethod: MethodSessionResume})
 			require.ErrorIs(t, err, agent.ErrResumeUnverified)
+			assert.False(t, proof.OutputAdmitted())
 			rig.base.Stop()
 			require.Empty(t, rig.sink.PublishedControls())
 			require.Empty(t, rig.sink.Messages())

@@ -61,10 +61,20 @@ func (m *Manager) CaptureStopTarget(agentID string) (StopTarget, error) {
 
 // RestartTarget distinguishes an absent process from an unfinished exit.
 func (m *Manager) RestartTarget(agentID string) (StopTarget, bool, error) {
+	return m.captureRegistration(agentID, false)
+}
+
+// PermissionTarget treats a settled process in exit cleanup as stopped.
+// Its next launch reads the persisted mode without a write to the dead pipe.
+func (m *Manager) PermissionTarget(agentID string) (StopTarget, bool, error) {
+	return m.captureRegistration(agentID, true)
+}
+
+func (m *Manager) captureRegistration(agentID string, permission bool) (StopTarget, bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	entry := m.agents[agentID]
-	if entry == nil {
+	if entry == nil || permission && entry.exiting && entry.resumeOutput.SettingsReady() {
 		return StopTarget{}, true, nil
 	}
 	if entry.exiting {

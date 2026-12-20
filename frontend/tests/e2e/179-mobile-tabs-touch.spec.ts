@@ -11,7 +11,7 @@ import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { fixtureService, gatewayCommand, hasIsolatedGatewaySuite, withHermesGatewayFixture } from './helpers/hermesGatewayFixture'
 import { prepareGatewayFleet } from './helpers/hermesGatewayUI'
-import { readNativeInputQueue } from './helpers/nativeInputQueueIdle'
+import { readNativeQueueState } from './helpers/nativeInputQueueIdle'
 import { expectRestartFits, expectRestartThemes, inspectRoot, observeRestartAttempts, restartDialog } from './helpers/restart'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { sayExactly, sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
@@ -263,7 +263,7 @@ test.describe('mobile tab sheet (phone)', () => {
     await expect(queuePauseButton(page)).toHaveAttribute('aria-label', 'Resume Queue')
     await sendMessage(page, pending)
     await expect(page.getByTestId('agent-input-queue')).toContainText(pending)
-    return readNativeInputQueue(server, agentId)
+    return readNativeQueueState(server, agentId)
   }
 
   async function expectPhoneSelection(page: Page, agentId: string) {
@@ -300,7 +300,7 @@ test.describe('mobile tab sheet (phone)', () => {
     await expectRestartFits(dialog)
     await dialog.getByRole('button', { name: 'Cancel' }).tap()
     await expectCanceledReview(page, agentId)
-    expect(await readNativeInputQueue(leapmuxServer, agentId)).toEqual(queue)
+    expect(await readNativeQueueState(leapmuxServer, agentId)).toEqual(queue)
     expect(await inspectRoot(leapmuxServer, agentId)).toEqual(before)
     expect(await attempts()).toBe(0)
     const chip = page.getByTestId('tab-chip')
@@ -313,7 +313,7 @@ test.describe('mobile tab sheet (phone)', () => {
     expect((await inspectRoot(leapmuxServer, agentId)).processInstanceId).not.toBe(before.processInstanceId)
     await expect(chip).toHaveAttribute('aria-expanded', 'false')
     await expectPhoneSelection(page, agentId)
-    expect((await readNativeInputQueue(leapmuxServer, agentId)).items).toEqual(queue.items)
+    expect((await readNativeQueueState(leapmuxServer, agentId)).items).toEqual(queue.items)
     expect(await attempts()).toBe(1)
   })
 
@@ -336,7 +336,7 @@ test.describe('mobile tab sheet (phone)', () => {
     await expectRestartThemes(dialog)
     await dialog.getByRole('button', { name: 'Cancel' }).tap()
     await expectCanceledReview(page, agentId)
-    expect(await readNativeInputQueue(leapmuxServer, agentId)).toEqual(queue)
+    expect(await readNativeQueueState(leapmuxServer, agentId)).toEqual(queue)
     expect(await observe()).toEqual(original)
     expect(await attempts()).toBe(0)
   })

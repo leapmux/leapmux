@@ -105,7 +105,7 @@ func TestRestartAgentQueuePublicGuard(t *testing.T) {
 			dispatch(d, leapmuxv1connect.WorkerAgentInputServiceAdvanceAgentInputQueueProcedure, &leapmuxv1.AdvanceAgentInputQueueRequest{AgentId: id}, advance)
 			require.Empty(t, advance.errors)
 			advanced := decodeQueueResponse(t, advance, &leapmuxv1.AdvanceAgentInputQueueResponse{}).GetSnapshot()
-			assert.True(t, proto.Equal(svc.queueSnapshotProto(before), advanced))
+			assertQueueUnchanged(t, advanced, svc.queueSnapshotProto(before))
 			after, err := svc.InputQueue.Snapshot(ctx, id)
 			require.NoError(t, err)
 			assert.Equal(t, before, after)

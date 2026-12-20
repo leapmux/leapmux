@@ -1402,25 +1402,22 @@ func (m *Manager) finishPreparedPreemptLocked(
 	if prepared != nil {
 		return m.finishPreparedBypassLocked(c, ctx, agentID, *prepared, snapshot, alwaysDrain)
 	}
-	// The interrupt resolves its target by ID outside this lock. Keep a
-	// replacement from taking that ID until every interrupt returns.
+	// Publication can run a replacement before the interrupt returns.
+	// Pin the process now and keep manual restarts excluded until delivery.
+	interrupt := m.dispatcher.CaptureInterrupt(agentID)
 	c.preempting++
 	defer func() { c.mu.Lock(); c.preempting--; c.mu.Unlock() }()
 	m.enqueueSnapshotLocked(c, snapshot)
 	m.unlockAndPublish(c)
-	return m.finishPreemptInterrupt(ctx, agentID, c, snapshot, alwaysDrain, inputID)
-}
-
-func (m *Manager) finishPreemptInterrupt(ctx context.Context, agentID string, c *coordinator, fallback Snapshot, alwaysDrain bool, bypassInputID string) (Snapshot, error) {
-	interruptErr := m.dispatcher.Interrupt(agentID)
+	interruptErr := interrupt()
 
 	// Whatever the cancel did, the queue's own drain owns the delivery: a
 	// cancel that already ended the turn is caught by the drain below, and one
 	// still settling is reported by the provider's turn-end publish. The
 	// answer must reflect the world AFTER the interrupt, not before it.
 	c.mu.Lock()
-	if interruptErr != nil && bypassInputID != "" {
-		cleared, clearErr := m.store.ClearPreemptBypass(ctx, agentID, bypassInputID)
+	if interruptErr != nil && inputID != "" {
+		cleared, clearErr := m.store.ClearPreemptBypass(ctx, agentID, inputID)
 		if clearErr == nil {
 			m.enqueueSnapshotLocked(c, cleared)
 			m.unlockAndPublish(c)
@@ -1431,12 +1428,12 @@ func (m *Manager) finishPreemptInterrupt(ctx context.Context, agentID string, c 
 			}
 			return cleared, interruptErr
 		}
-		m.enqueueFailureLocked(c, "agent input queue clear preempt bypass failed", "agent_id", agentID, "input_id", bypassInputID, "error", clearErr)
+		m.enqueueFailureLocked(c, "agent input queue clear preempt bypass failed", "agent_id", agentID, "input_id", inputID, "error", clearErr)
 	}
 	current, snapshotErr := m.store.Snapshot(ctx, agentID)
 	m.unlockAndPublish(c)
 	if snapshotErr != nil {
-		return fallback, interruptErr
+		return snapshot, interruptErr
 	}
 	if alwaysDrain {
 		m.scheduleDrain(agentID)
@@ -1681,10 +1678,10 @@ func (m *Manager) beginPlannedRestart(ctx context.Context, agentID string, kind 
 			refusal = ErrConflict
 			break
 		}
-		snapshot, err := m.store.Snapshot(ctx, agentID)
+		snapshot, err := m.store.restartState(ctx, agentID)
 		if err != nil {
 			refusal = err
-		} else if hasDispatchingItem(snapshot) {
+		} else if snapshot.Dispatching {
 			refusal = ErrConflict
 		}
 	}
@@ -2183,7 +2180,10 @@ func (m *Manager) SettleUnsentChild(ctx context.Context, agentID string) error {
 		return ErrManagerStopped
 	}
 	defer m.endActivity()
-	c := m.coordinator(agentID)
+	c := m.existingCoordinator(agentID)
+	if c == nil {
+		return nil
+	}
 	c.mu.Lock()
 	if c.retired || c.unsentChild == nil {
 		c.unsentChild = nil

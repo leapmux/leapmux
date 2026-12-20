@@ -47,14 +47,27 @@ function fixture(initial = [
   const tabs = [...initial]
   const store = createAgentInputQueueStore()
   const apply = vi.spyOn(store, 'apply')
-  const actions = createAgentInputRecoveryOperations({
+  const operations = createAgentInputRecoveryOperations({
     view: {
-      all: () => tabs,
       getAgentTab: id => tabs.find(candidate => candidate.id === id),
     },
     store,
     workerName: id => `Host ${id}`,
   })
+  const guard = {
+    signal: new AbortController().signal,
+    current: () => true,
+  }
+  const actions = {
+    ...operations,
+    recoverTargets: (targets: InputRecoveryTarget[]) => operations.recoverTargets(targets, guard),
+    discover: (target: InputRecoveryTarget, worker = target.workerId) => operations.discoverWorkerTargets(
+      target,
+      worker,
+      new Set(tabs.filter(t => t.workerId === worker).map(t => t.id)),
+      guard,
+    ),
+  }
   return { tabs, actions, apply, store }
 }
 
@@ -121,6 +134,22 @@ describe('createAgentInputRecoveryOperations', () => {
       message: expect.stringMatching(/Check the tab/),
     })
     expect(store.get('current')?.processRecovery).toBeUndefined()
+  })
+
+  it('accepts a newer Worker observation at the same queue revision', () => {
+    const { store } = fixture()
+    const observation = {
+      ...create(AgentInputQueueSnapshotSchema, { revision: 2n }),
+      workerBootId: 'worker',
+      observationSequence: 1n,
+    }
+    store.apply('current', observation)
+    expect(applyRecoverySnapshot(store, 'current', {
+      ...observation,
+      observationSequence: 2n,
+      processRecovery: recovery(),
+    })).toBe(true)
+    expect(store.get('current')?.processRecovery).toEqual(recovery())
   })
 
   it('compares the process instance at equal revision and checks the stored result after listeners run', () => {
@@ -209,6 +238,7 @@ describe('createAgentInputRecoveryOperations', () => {
         }),
       },
       {
+        signal: expect.any(AbortSignal),
         timeoutMs: workspaceBootstrapTimeoutMs(),
         retryUnavailable: false,
         assertBeforeSend: expect.any(Function),
@@ -237,9 +267,8 @@ describe('createAgentInputRecoveryOperations', () => {
             candidate('current', 'worker-a', 2n),
           ],
     })
-    const found = await actions.discoverTargets(actions.captureTarget('current', recovery()))
-    expect(found.targets).toEqual([])
-    expect(found.originChanged).toBe(true)
+    const found = await actions.discover(actions.captureTarget('current', recovery()))
+    expect(found).toBeUndefined()
   })
 
   it('keeps a new watch proposal when an equal revision success arrives', async () => {
@@ -284,20 +313,19 @@ describe('createAgentInputRecoveryOperations', () => {
             }),
           ],
     }))
-    const found = await actions.discoverTargets(current)
+    const local = await actions.discover(current)
+    const remote = await actions.discover(current, 'worker-b')
     otherRecord.recovery!.agentSessionId = 'mutated-after-discovery'
     otherRecord.recovery!.processInstanceId = 'mutated-process-after-discovery'
-    expect(rpc.listAgentInputRecoveries).toHaveBeenCalledWith('worker-a', { agentProvider: AgentProvider.CODEX })
-    expect(rpc.listAgentInputRecoveries).toHaveBeenCalledWith('worker-b', { agentProvider: AgentProvider.CODEX })
-    expect(found.failures).toEqual([])
-    expect(found.targets.map(target => [target.workerId, target.agentId])).toEqual([
-      ['worker-a', 'current'],
-      ['worker-b', 'other'],
-    ])
-    expect(found.current.recovery.outputGeneration).toBe(1n)
-    expect(found.current.recovery.processInstanceId).toBe('process-1')
-    expect(found.targets[1]?.recovery.agentSessionId).toBe('session-2')
-    expect(found.targets[1]?.recovery.processInstanceId).toBe('process-2')
+    for (const id of ['worker-a', 'worker-b'])
+      expect(rpc.listAgentInputRecoveries).toHaveBeenCalledWith(id, { agentProvider: AgentProvider.CODEX }, expect.objectContaining({ retryUnavailable: false }))
+    expect(rpc.listAgentInputRecoveries).toHaveBeenCalledTimes(2)
+    expect(Array.from(local!.keys())).toEqual(['current'])
+    expect(Array.from(remote!.keys())).toEqual(['other'])
+    expect(local!.get('current')!.recovery.outputGeneration).toBe(1n)
+    expect(local!.get('current')!.recovery.processInstanceId).toBe('process-1')
+    expect(remote!.get('other')!.recovery.agentSessionId).toBe('session-2')
+    expect(remote!.get('other')!.recovery.processInstanceId).toBe('process-2')
   })
 
   it('excludes tabs that appear after the discovery snapshot', async () => {
@@ -306,7 +334,7 @@ describe('createAgentInputRecoveryOperations', () => {
     ])
     const response = deferred<{ targets: AgentInputRecoveryTarget[] }>()
     rpc.listAgentInputRecoveries.mockReturnValue(response.promise)
-    const pending = actions.discoverTargets(actions.captureTarget('current', recovery()))
+    const pending = actions.discover(actions.captureTarget('current', recovery()))
     tabs.push(tab('late', 'worker-a'))
     response.resolve({
       targets: [
@@ -321,7 +349,7 @@ describe('createAgentInputRecoveryOperations', () => {
       ],
     })
     const found = await pending
-    expect(found.targets.map(target => target.agentId)).toEqual(['current'])
+    expect(Array.from(found!.keys())).toEqual(['current'])
   })
 
   it('reports failed and invalid worker discovery without losing the current target', async () => {
@@ -335,11 +363,10 @@ describe('createAgentInputRecoveryOperations', () => {
         ],
       }
     })
-    const found = await actions.discoverTargets(actions.captureTarget('current', recovery()))
-    expect(found.targets).toHaveLength(1)
-    expect(found.failures.map(failure => failure.workerId)).toEqual(['worker-a', 'worker-b'])
-    expect(found.failures[0]?.message).toContain('invalid recovery target')
-    expect(found.failures[1]?.message).toBe('Worker disconnected')
+    const original = actions.captureTarget('current', recovery())
+    await expect(actions.discover(original)).rejects.toThrow('invalid recovery target')
+    await expect(actions.discover(original, 'worker-b')).rejects.toThrow('Worker disconnected')
+    expect(original.recovery).toEqual(recovery())
     expect(rpc.recoverAgentInputProcess).not.toHaveBeenCalled()
   })
 

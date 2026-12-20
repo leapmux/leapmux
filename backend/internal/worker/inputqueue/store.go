@@ -3419,8 +3419,8 @@ func (s *Store) Recover(ctx context.Context, beforeRecover func(context.Context,
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_input_queue_items WHERE agent_id = ? AND state IN (?, ?)`, agentID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO).Scan(&unconfirmed); err != nil {
 			return nil, err
 		}
-		var active bool
-		if err := tx.QueryRowContext(ctx, `SELECT active_turn FROM agent_input_queue_state WHERE agent_id = ?`, agentID).Scan(&active); err != nil {
+		state, _, err := readQueueStateRow(ctx, tx, agentID)
+		if err != nil {
 			return nil, err
 		}
 		recoveredItems, err := readOrderingRows(ctx, tx, agentID, &staged)
@@ -3445,7 +3445,13 @@ func (s *Store) Recover(ctx context.Context, beforeRecover func(context.Context,
 			}
 			reason = leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_DELIVERY_UNCERTAIN
 		}
-		if unconfirmed > 0 || active || activeBackgroundWork {
+		// A login proposal belongs to the previous process. Keep idle input
+		// paused, but let the user resume it after the Worker starts again.
+		login := workerdb.StorageEnumValue(state.reason) == leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY
+		if unconfirmed == 0 && !state.activeTurn && !activeBackgroundWork && login {
+			reason = leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_AGENT_STOPPED
+		}
+		if unconfirmed > 0 || state.activeTurn || activeBackgroundWork || login {
 			if err := replacePauseAndEndTurn(ctx, tx, agentID, reason, pauseOwnerRecovery, &staged, now); err != nil {
 				return nil, err
 			}

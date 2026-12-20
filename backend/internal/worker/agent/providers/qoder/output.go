@@ -58,15 +58,11 @@ func (a *Agent) handleOutput(line *providerkit.ParsedLine) {
 				return
 			}
 		}
-		foreignRootInit := a.isForeignResumeInit(line)
-		if foreignRootInit && a.resumeFrames.RejectIfUnadmitted(agent.ErrResumeUnverified) {
+		if a.isForeignResumeInit(line) && a.resumeFrames.RejectIfUnadmitted(agent.ErrResumeUnverified) {
 			return
 		}
 		if a.resumeFrames.Hold(line.Raw, func(raw []byte) {
-			// A root init in the startup FIFO cannot change the verified identity.
-			if !foreignRootInit {
-				a.dispatchResumeFrame(providerkit.ParseLine(raw))
-			}
+			a.dispatchResumeFrame(providerkit.ParseLine(raw))
 		}) {
 			return
 		}
@@ -86,6 +82,11 @@ func (a *Agent) isForeignResumeInit(line *providerkit.ParsedLine) bool {
 func (a *Agent) dispatchResumeFrame(line *providerkit.ParsedLine) {
 	a.outputMu.Lock()
 	defer a.outputMu.Unlock()
+	// Stream initialization can emit another init after the FIFO drains.
+	// Only a later conversation change can replace the verified session.
+	if !a.startupComplete && a.resumeOutput != nil && a.isForeignResumeInit(line) {
+		return
+	}
 	if a.routeChildFrame(line.Raw) {
 		return
 	}
