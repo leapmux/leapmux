@@ -15,6 +15,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -29,6 +30,37 @@ func (f *heldRestartMint) AgentSpawning(info AgentSpawnInfo) ([]string, func(), 
 	close(f.entered)
 	<-f.release
 	return f.agentIPCRecorder.AgentSpawning(info)
+}
+
+func TestRestartAgentOwnerChangesDuringMint(t *testing.T) {
+	t.Parallel()
+	svc, _, starts := manualRestartFixture(t)
+	row := seedRecoveryAgent(t, svc, "changing-owner", "thread")
+	owner := svc.RegisteredBy()
+	published := watchOtherRestartOwner(t, svc, row.ID)
+	ipc := &heldRestartMint{entered: make(chan struct{}), release: make(chan struct{})}
+	svc.ControlIPC = ipc
+	release := sync.OnceFunc(func() { close(ipc.release) })
+	defer release()
+	result := make(chan error, 1)
+	go func() {
+		_, err := svc.restartAgent(t.Context(), &leapmuxv1.RestartAgentRequest{AgentId: row.ID})
+		result <- err
+	}()
+	testutil.Receive(t, ipc.entered, "mint for the admitted Worker owner")
+	svc.SetRegisteredBy(userid.MustNew("new-owner"))
+	release()
+	require.ErrorIs(t, testutil.Receive(t, result, "restart refusal"), errAgentNotHosted)
+	assert.Zero(t, starts.count())
+	assert.Equal(t, []userid.UserID{owner}, ipc.owners)
+	assert.Equal(t, []string{"mint:token-1", "cleanup:token-1"}, ipc.log())
+	assert.Zero(t, published.Load())
+	assert.False(t, svc.AgentStartup.hasUnfinishedClaim(row.ID))
+	_, held := svc.restartOwners.Load(row.ID)
+	assert.False(t, held)
+	queue, err := svc.InputQueue.Snapshot(t.Context(), row.ID)
+	require.NoError(t, err)
+	assert.Equal(t, pauseStopped, queue.PauseReason)
 }
 
 func TestRestartAgentOwnsColdStartWhileMintIsHeld(t *testing.T) {

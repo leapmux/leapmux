@@ -282,6 +282,34 @@ describe('withNativeWorker', () => {
     expect(existsSync(directory)).toBe(false)
   })
 
+  it.each([
+    { hub_url: 'http://foreign.invalid', worker_id: 'foreign' },
+    { hub_url: server.hubUrl, worker_id: '' },
+  ])('refuses an invalid saved identity on failed startup (%j)', async (record) => {
+    calls.online.mockImplementation(async () => {
+      writeFileSync(join(directory, 'credentials.json'), JSON.stringify(record))
+      throw new Error('online wait failed')
+    })
+    const use = vi.fn()
+    await expect(withNativeWorker(server, options, use)).rejects.toMatchObject({
+      cause: {
+        errors: [
+          expect.objectContaining({ message: 'online wait failed' }),
+          expect.objectContaining({
+            errors: [
+              expect.objectContaining({
+                message: expect.stringContaining('invalid identity'),
+              }),
+            ],
+          }),
+        ],
+      },
+    })
+    expect(use).not.toHaveBeenCalled()
+    expect(calls.deregister).not.toHaveBeenCalled()
+    expect(existsSync(directory)).toBe(false)
+  })
+
   it('deregisters the private identity on exit before the online reply', async () => {
     calls.online.mockImplementation(async () => {
       writeFileSync(join(directory, 'credentials.json'), JSON.stringify({
