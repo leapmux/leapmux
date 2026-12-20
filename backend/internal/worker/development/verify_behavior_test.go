@@ -347,3 +347,37 @@ func TestIntegrationUnobservedOutput(t *testing.T) {
 	require.Contains(t, job.Detail, "process output did not drain")
 	require.Nil(t, job.ExitCode)
 }
+
+func TestIntegrationDetachedChild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows Job Objects keep ownership of descendants")
+	}
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	root := t.TempDir()
+	m := New(root, root, clock)
+	defer m.Close()
+	job := &pb.VerifyIntegrationResponse{Directory: filepath.Join(root, "checkout"), Run: isolatedVerificationRun("a", clock.Now()), Cleanup: "pending"}
+	require.NoError(t, os.Mkdir(job.Directory, 0700))
+	job.Run.Command = &pb.ProcessSpec{Argv: []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"}, Env: []string{"LM_EXEC_LIFETIME=parent-detached"}}
+	_, err := m.launch(root, job, verificationBudget)
+	require.NoError(t, err)
+	// No clock tick or EOF handoff lets the Worker observe this descendant.
+	m.jobs.Wait()
+	output, err := os.ReadFile(filepath.Join(root, "output"))
+	require.NoError(t, err)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(output)))
+	require.NoError(t, err)
+	child, ok := procutil.IdentifyProcess(pid)
+	require.True(t, ok)
+	defer func() { _, _ = child.Kill() }()
+	require.True(t, child.Runs())
+	var saved pb.VerifyIntegrationResponse
+	require.NoError(t, load(root, &saved))
+	require.Equal(t, "passed", saved.State)
+	require.NotNil(t, saved.ExitCode)
+	require.Zero(t, *saved.ExitCode)
+	require.NoDirExists(t, job.Directory)
+	require.Equal(t, "complete", saved.Cleanup)
+	require.Contains(t, saved.Detail, "observed descendants")
+}

@@ -62,6 +62,7 @@ func TestDevelopmentCLI(t *testing.T) {
 	saved, err := os.ReadFile(receipt)
 	require.NoError(t, err)
 	require.Contains(t, string(saved), `"origin":"child"`)
+	require.Contains(t, string(saved), "observed descendants")
 	out = runControlText(t, "wk", "exec", "self", "--status-file", receipt, "--", os.Args[0], "-test.run=^TestWorkerExecChildFixture$", "--", "mark", receipt+".marker")
 	require.Equal(t, cli.ExitRefused, out.Code)
 	require.NoFileExists(t, receipt+".marker")
@@ -74,6 +75,7 @@ func TestDevelopmentCLI(t *testing.T) {
 	require.Len(t, events, 3, out.Stdout)
 	require.Equal(t, "aW5wdXQ=", events[1]["bytes"])
 	require.EqualValues(t, 7, events[2]["exit_code"])
+	require.Contains(t, events[2]["message"], "observed descendants")
 }
 func TestDevelopmentCLIOverlap(t *testing.T) {
 	t.Parallel()
@@ -152,5 +154,26 @@ func TestDevelopmentCommandDiscovery(t *testing.T) {
 				require.NotEqual(t, "flags", arg.Name)
 			}
 		}
+	}
+}
+
+func TestDevelopmentOperatorHelp(t *testing.T) {
+	for _, tc := range []struct {
+		group, verb string
+		terms       []string
+	}{
+		{"worker", "exec", []string{"observed descendants", "60 seconds"}},
+		{"worktree", "verify", []string{"15 minutes", "64 KiB", "same request ID"}},
+		{"worktree", "status", []string{"observed descendants", "unconfirmed"}},
+		{"file", "put", []string{"2 GiB", "100,000"}},
+		{"file", "get", []string{"2 GiB", "100,000"}},
+	} {
+		t.Run(tc.group+" "+tc.verb, func(t *testing.T) {
+			out := runControlText(t, tc.group, tc.verb, "--help")
+			require.Zero(t, out.Code, out.Stderr)
+			for _, term := range tc.terms {
+				require.Contains(t, out.Stdout, term)
+			}
+		})
 	}
 }

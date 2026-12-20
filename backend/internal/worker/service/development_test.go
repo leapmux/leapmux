@@ -81,7 +81,7 @@ func TestDevelopmentAccess(t *testing.T) {
 	require.NotEmpty(t, snapshot.Id)
 
 	run := &pb.VerificationRun{
-		Source: svc.WorkerID, Targets: []string{svc.WorkerID}, SnapshotId: snapshot.Id,
+		Source: svc.WorkerID, Targets: []string{svc.WorkerID}, SnapshotId: snapshot.Id, SnapshotSelector: snapshot.Id,
 		RequestId: "development-access", Command: &pb.ProcessSpec{Argv: []string{"git", "--version"}},
 	}
 	reserve := &pb.VerifyIntegrationRequest{Action: "reserve", Run: run}

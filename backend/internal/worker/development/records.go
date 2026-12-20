@@ -186,7 +186,7 @@ func finished(state string) bool {
 }
 func inactiveRun(run *pb.VerificationRun) bool {
 	for _, target := range run.Targets {
-		if !finished(run.Dispatch[target].GetState()) {
+		if !finished(run.Dispatch[target].GetState()) || run.Dispatch[target].GetCleanup() == "unconfirmed" {
 			return false
 		}
 	}
@@ -299,7 +299,7 @@ func (m *Manager) sweepOwner(dir string) {
 					job.State = "skipped"
 					job.Detail = "launch deadline expired"
 				case "running":
-					job.State = "interrupted"
+					job.State, job.Cleanup = "interrupted", "unconfirmed"
 					job.Detail = "Worker restarted during verification"
 				}
 				_ = finishJob(path, &job)

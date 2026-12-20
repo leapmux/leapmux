@@ -404,7 +404,7 @@ leapmux worktree preview --base main branch:api branch:cli
 
 ### `leapmux worktree verify`
 
-Specify `--base` and ordered inputs for a source-only run, or `--snapshot` for a saved candidate. Each `--on` replaces the default source target. Only run trusted programs. The temporary checkout does not sandbox the command. Ctrl-C detaches the viewer.
+Specify `--base` and ordered inputs for a source-only run, or `--snapshot` for a saved candidate. Each `--on` replaces the default source target. Only run trusted programs. The temporary checkout does not sandbox the command. Ctrl-C detaches the viewer. Repeating the same request ID and inputs retrieves the existing run without launching more work. Every target must accept the start request within 15 minutes of reservation. The CLI relays the pack in chunks of up to 64 KiB. Allow time for transfer and checkout on every target.
 
 _Mutates state._
 
@@ -436,7 +436,7 @@ leapmux worktree verify --base main branch:api branch:cli -- task lint-backend
 
 ### `leapmux worktree status`
 
-Inspect a snapshot or verification run.
+Check each target and the source freshness separately. On Unix, complete cleanup covers the checkout, the command and its observed descendants. A detached child can escape observation. If cleanup is unconfirmed, inspect the Worker before retrying. LeapMux refuses to forget an unconfirmed run.
 
 _Does not support `-q` / `--quiet`._
 
@@ -624,7 +624,7 @@ leapmux file set 11aa22bb --display-mode split
 
 ### `leapmux file put`
 
-Provide an explicit Worker and absolute remote path. Use - for one local byte stream. A directory requires a new destination. A trailing slash never adds another directory level.
+Provide an explicit Worker and absolute remote path. Use - for one local byte stream. A directory requires a new destination. Transfer up to 2 GiB per file or archive, including archive headers. A directory can contain up to 100,000 entries. A trailing slash never adds another directory level. If the destination changes after the final check, overwrite can remove the new entry. It never follows a symbolic link.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -635,7 +635,7 @@ leapmux file put <local> <remote> [flags]
 | Flag | Description |
 |---|---|
 | `-r, --recursive` | copy a directory including nested files |
-| `--overwrite` | replace a regular file at the destination |
+| `--overwrite` | allow replacement at the destination if the final check finds a regular file |
 | `--mkdir` | create missing parent directories |
 | `--dry-run` | check both paths without publishing files |
 
@@ -647,7 +647,7 @@ leapmux file put --worker name:build ./input /srv/input
 
 ### `leapmux file get`
 
-Provide an explicit Worker and absolute remote path. Use - for one local byte stream. A directory requires a new destination. A trailing slash never adds another directory level.
+Provide an explicit Worker and absolute remote path. Use - for one local byte stream. A directory requires a new destination. Transfer up to 2 GiB per file or archive, including archive headers. A directory can contain up to 100,000 entries. A trailing slash never adds another directory level. If the destination changes after the final check, overwrite can remove the new entry. It never follows a symbolic link.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -658,7 +658,7 @@ leapmux file get <remote> <local> [flags]
 | Flag | Description |
 |---|---|
 | `-r, --recursive` | copy a directory including nested files |
-| `--overwrite` | replace a regular file at the destination |
+| `--overwrite` | allow replacement at the destination if the final check finds a regular file |
 | `--mkdir` | create missing parent directories |
 | `--dry-run` | check both paths without publishing files |
 

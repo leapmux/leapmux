@@ -999,12 +999,12 @@ func (i integrations) forgetTargets(run *pb.VerificationRun) error {
 	for _, worker := range run.Targets {
 		res, err := i.action(i.s.ctx, worker, &pb.VerifyIntegrationRequest{Action: "status", Id: run.Id, Offset: -1})
 		if err != nil {
-			if cli.FromError(err).Code == cli.CodeNotFound && isCompletedCheck(run.Dispatch[worker].GetState()) {
+			if cli.FromError(err).Code == cli.CodeNotFound && isCompletedCheck(run.Dispatch[worker].GetState()) && run.Dispatch[worker].GetCleanup() != "unconfirmed" {
 				continue
 			}
 			return err
 		}
-		if !isCompletedCheck(res.State) {
+		if !isCompletedCheck(res.State) || res.Cleanup == "unconfirmed" {
 			return cli.Newf(cli.CodeConflict, "run %s is %s on Worker %s", run.Id, res.State, worker).
 				WithExitCode(cli.ExitRefused).
 				WithHint("inspect the run with %s", i.command("status", run.Id))
@@ -1013,7 +1013,7 @@ func (i integrations) forgetTargets(run *pb.VerificationRun) error {
 		if err != nil {
 			return err
 		}
-		if !isCompletedCheck(row.State) {
+		if !isCompletedCheck(row.State) || row.Cleanup == "unconfirmed" {
 			return cli.Newf(cli.CodeConflict, "source could not confirm inactivity of run %s on Worker %s", run.Id, worker).
 				WithExitCode(cli.ExitRefused)
 		}

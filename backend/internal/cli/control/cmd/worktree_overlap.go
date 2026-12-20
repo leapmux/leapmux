@@ -66,7 +66,7 @@ func newWorktreeCommands() []*cobra.Command {
 			Examples: []cli.Example{{Command: "leapmux worktree preview --base main branch:api branch:cli"}},
 			Next:     []string{"leapmux worktree status <snapshot> --files", "leapmux worktree verify --snapshot <snapshot> -- task lint-backend"}, Run: runPreview}),
 		cli.NewLeaf(cli.Leaf{Use: "verify [selector...] [flags] -- <program> [arg...]", Mutates: true, Short: "Check a snapshot in a disposable checkout on one or more Workers",
-			Long: "Specify --base and ordered inputs for a source-only run, or --snapshot for a saved candidate. Each --on replaces the default source target. Only run trusted programs. The temporary checkout does not sandbox the command. Ctrl-C detaches the viewer.",
+			Long: "Specify --base and ordered inputs for a source-only run, or --snapshot for a saved candidate. Each --on replaces the default source target. Only run trusted programs. The temporary checkout does not sandbox the command. Ctrl-C detaches the viewer. Repeating the same request ID and inputs retrieves the existing run without launching more work. Every target must accept the start request within 15 minutes of reservation. The CLI relays the pack in chunks of up to 64 KiB. Allow time for transfer and checkout on every target.",
 			Flags: func(f *pflag.FlagSet) {
 				capture(f)
 				addRequestIDFlag(f)
@@ -78,7 +78,7 @@ func newWorktreeCommands() []*cobra.Command {
 				f.Bool("dry-run", false, "check target access and show what would transfer without running the command")
 				f.Duration("timeout", 0, "execution time per Worker (default and maximum 24h)")
 			}, Next: []string{"leapmux worktree status <run> --worker <source> --follow", "leapmux worktree cancel <run> --worker <source>"}, FlagComplete: verifyRefs, Complete: complete, Examples: []cli.Example{{Command: "leapmux worktree verify --base main branch:api branch:cli -- task lint-backend"}}, Run: runVerify}),
-		cli.NewLeaf(cli.Leaf{Use: "status <id>", Short: "Inspect a snapshot or verification run", QuietUnsupported: true, Flags: func(f *pflag.FlagSet) {
+		cli.NewLeaf(cli.Leaf{Use: "status <id>", Short: "Inspect a snapshot or verification run", Long: "Check each target and the source freshness separately. On Unix, complete cleanup covers the checkout, the command and its observed descendants. A detached child can escape observation. If cleanup is unconfirmed, inspect the Worker before retrying. LeapMux refuses to forget an unconfirmed run.", QuietUnsupported: true, Flags: func(f *pflag.FlagSet) {
 			addWorkerFlag(f)
 			f.Bool("files", false, "show the full snapshot manifest")
 			f.Bool("logs", false, "include retained command output")

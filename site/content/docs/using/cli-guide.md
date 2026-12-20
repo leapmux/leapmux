@@ -174,6 +174,10 @@ leapmux worktree verify --worker "id:$SOURCE_WORKER" --snapshot "$SNAP" \
   --on "id:$EXECUTION_WORKER" --allow-transfer -- task lint-backend
 ```
 
+The CLI relays the same candidate to each target in chunks of up to 64 KiB. Both the pack and the total file contents must fit within 2 GiB each. Each target must accept its start request within 15 minutes of reservation. All targets must finish preparation before the first command starts. Keep the CLI connected until submission finishes, even with `--detach`.
+
+A large pack can miss that deadline on a high-latency link. For example, a 1 GiB pack takes at least 16,384 reads and 16,384 writes per target. At 30 ms per round trip that takes more than 16 minutes, even before checkout. Increasing `--timeout` only extends the command's execution time.
+
 Ctrl-C detaches from a verification run. Set `RUN` to the recorded run ID. Use the same source Worker to resume watching or to cancel the run.
 
 ```sh
@@ -181,7 +185,17 @@ leapmux worktree status --worker "id:$SOURCE_WORKER" "$RUN" --follow
 leapmux worktree cancel --worker "id:$SOURCE_WORKER" "$RUN"
 ```
 
-Check target outcomes and freshness separately. A lost response does not establish that a command failed to start.
+Check target outcomes and freshness separately. A lost response does not establish that a command failed to start. Repeating the same `--request-id` and inputs retrieves an existing run without starting or resuming dispatch. A `reserved` result confirms the source saved the run. It does not confirm launch. If submission stopped, check every target and cancel the reservation before using a new ID. Investigate unknown results before trying again.
+
+### Interpret cleanup and remote exit status
+
+On Unix, `cleanup=complete` covers removal of the disposable checkout and cleanup of the command and its observed descendants. A child that detaches and closes both output streams between observations can keep running. Avoid commands that start daemons. If cleanup is `unconfirmed`, inspect the execution Worker. LeapMux refuses to forget a run while process exit remains unconfirmed.
+
+For `worker exec`, the child exit code describes the invoked command. The raw streams preserve the program's bytes. Use `--status-file` with a fresh path to separate a child exit from a transport failure. If a tab or relay loses the start reply while the shared connection survives, the Worker requests termination after 60 seconds without activity.
+
+### Transfer limits
+
+`file put` and `file get` accept a single file or a directory archive of up to 2 GiB. A directory can contain at most 100,000 entries, and archive headers count toward the size limit. Both endpoints need staging space. A dry run can read and stage the entire source, including stdin. If the final acknowledgement is lost, inspect the exact destination before retrying. With `--overwrite`, the final check requires a regular file if the destination exists. A concurrent replacement after that check can itself be replaced. LeapMux never follows that link.
 
 ## Output, exit codes, and safety guards
 

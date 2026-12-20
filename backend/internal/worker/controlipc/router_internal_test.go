@@ -195,7 +195,7 @@ func TestStreamCollector_SendResponseWithAnErrorFinishesWithIt(t *testing.T) {
 // a Connect error already starts with its code, and connect.NewError adds the
 // code again, so the local-IPC output read "not_found: not_found: worker not
 // found". A wrapper's context stays, because it says which step of the relay
-// failed. A plain error has no code, so it becomes Internal.
+// failed. Unclassified errors become Internal unless they wrap a deadline.
 func TestRelayError(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -204,7 +204,7 @@ func TestRelayError(t *testing.T) {
 		message string
 	}{
 		{
-			name:    "connect error",
+			name: "wrapped deadline", err: fmt.Errorf("rpc timeout: %w", context.DeadlineExceeded), code: connect.CodeDeadlineExceeded, message: "rpc timeout: context deadline exceeded"}, {name: "connect error",
 			err:     connect.NewError(connect.CodeNotFound, "worker not found"),
 			code:    connect.CodeNotFound,
 			message: "worker not found",

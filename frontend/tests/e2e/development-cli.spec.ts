@@ -46,7 +46,11 @@ test('preserves binary streams and refuses accidental replacement', async ({ lea
   expect(result.code, result.stderr.toString()).toBe(7)
   expect(result.stdout).toEqual(input)
   expect(result.stderr).toEqual(Buffer.from([255, 0]))
-  expect(JSON.parse(readFileSync(receipt, 'utf8')).data).toMatchObject({ origin: 'child', exit_code: 7 })
+  expect(JSON.parse(readFileSync(receipt, 'utf8')).data).toMatchObject({
+    origin: 'child',
+    exit_code: 7,
+    message: expect.stringContaining('observed descendants'),
+  })
 })
 
 test('verifies reviewed bytes on a second Worker while the source moves', async ({ leapmuxServer }) => {
@@ -138,10 +142,12 @@ test('verifies reviewed bytes on a second Worker while the source moves', async 
       ...args,
       '--allow-transfer',
       ...program,
-    ]) as { outcome: string, freshness: string, results: Record<string, { cleanup: string }> }
+    ]) as { outcome: string, freshness: string, results: Record<string, { cleanup: string, detail?: string }> }
     expect(result.outcome).toBe('passed')
     expect(result.freshness).toBe('stale')
     expect(result.results[workerId]?.cleanup).toBe('complete')
+    if (process.platform !== 'win32')
+      expect(result.results[workerId]?.detail).toContain('observed descendants')
     expect(readFileSync(marker, 'utf8')).toBe('only-on-target')
   })
   expect(git(repo, ['status', '--porcelain'])).toBe('')

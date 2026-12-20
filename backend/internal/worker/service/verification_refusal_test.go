@@ -31,7 +31,7 @@ func TestDevelopmentVerificationSafetyRefusals(t *testing.T) {
 			require.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), &snapshot))
 			require.NotEmpty(t, snapshot.Id)
 			run := &pb.VerificationRun{
-				Source: svc.WorkerID, Targets: []string{svc.WorkerID}, SnapshotId: snapshot.Id,
+				Source: svc.WorkerID, Targets: []string{svc.WorkerID}, SnapshotId: snapshot.Id, SnapshotSelector: snapshot.Id,
 				RequestId: "verify-refusal", RequireCurrent: true, Command: &pb.ProcessSpec{Argv: []string{"git", "--version"}},
 			}
 			reserve := &pb.VerifyIntegrationRequest{Action: "reserve", Run: run}

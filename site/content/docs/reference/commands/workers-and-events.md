@@ -134,7 +134,7 @@ leapmux worker shell --keep
 
 ### `leapmux worker exec`
 
-Provide a Worker or `--ssh`. Pass literal arguments after --. Use sh -c explicitly for shell syntax. Redirection is local. Raw output preserves both byte streams. With `--json`, each output chunk uses base64 and the last record gives the process outcome.
+Provide a Worker or `--ssh`. Pass literal arguments after --. Use sh -c explicitly for shell syntax. Redirection is local. Raw output preserves both byte streams. With `--json`, each output chunk uses base64 and the last record gives the process outcome. On Unix, cleanup covers only the command and its observed descendants. If a tab or relay loses the start reply, the Worker requests termination after 60 seconds of inactivity. Check before retrying.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 

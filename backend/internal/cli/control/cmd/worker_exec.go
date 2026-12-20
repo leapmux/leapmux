@@ -24,10 +24,12 @@ import (
 	"github.com/spf13/pflag"
 )
 
+const execCleanupScope = "On Unix, cleanup covers only the command and its observed descendants."
+
 func newWorkerExecCommand() *cobra.Command {
 	cmd := cli.NewLeaf(cli.Leaf{
 		Use: "exec [worker] [flags] -- <program> [arg...]", Short: "Run a command without a terminal and return its exit status",
-		Long:    "Provide a Worker or --ssh. Pass literal arguments after --. Use sh -c explicitly for shell syntax. Redirection is local. Raw output preserves both byte streams. With --json, each output chunk uses base64 and the last record gives the process outcome.",
+		Long:    "Provide a Worker or --ssh. Pass literal arguments after --. Use sh -c explicitly for shell syntax. Redirection is local. Raw output preserves both byte streams. With --json, each output chunk uses base64 and the last record gives the process outcome. " + execCleanupScope + " If a tab or relay loses the start reply, the Worker requests termination after 60 seconds of inactivity. Check before retrying.",
 		Mutates: true, QuietUnsupported: true,
 		Examples: []cli.Example{{Command: "leapmux worker exec self -- uname -m"}, {Command: "leapmux worker exec name:build --stdin -- gzip -c < data > data.gz"}},
 		Flags: func(f *pflag.FlagSet) {
@@ -193,7 +195,7 @@ func executeWorkerProcess(inv *cli.Invocation, spec *pb.ProcessSpec) (workerExec
 			err = cli.Newf(cli.CodeInternal, "%s", last.Failure)
 		}
 	}
-	result := workerExecResult{Origin: "child", Outcome: "exited", ExitCode: last.ExitCode, Signal: last.Signal}
+	result := workerExecResult{Origin: "child", Outcome: "exited", Message: execCleanupScope, ExitCode: last.ExitCode, Signal: last.Signal}
 	code := int(last.GetExitCode())
 	if err != nil {
 		problem := cli.FromError(err)

@@ -22,12 +22,12 @@ func newFileTransferCommand(put bool) *cobra.Command {
 		use, short, example = "put <local> <remote>", "Upload a file or directory to an exact Worker path", "leapmux file put --worker name:build ./input /srv/input"
 	}
 	return withSshPolicy(cli.NewLeaf(cli.Leaf{Use: use, Short: short, Mutates: true, QuietUnsupported: true,
-		Long:     "Provide an explicit Worker and absolute remote path. Use - for one local byte stream. A directory requires a new destination. A trailing slash never adds another directory level.",
+		Long:     "Provide an explicit Worker and absolute remote path. Use - for one local byte stream. A directory requires a new destination. Transfer up to 2 GiB per file or archive, including archive headers. A directory can contain up to 100,000 entries. A trailing slash never adds another directory level. If the destination changes after the final check, overwrite can remove the new entry. It never follows a symbolic link.",
 		Examples: []cli.Example{{Command: example}},
 		Flags: func(f *pflag.FlagSet) {
 			addWorkerFlag(f)
 			f.BoolP("recursive", "r", false, "copy a directory including nested files")
-			f.Bool("overwrite", false, "replace a regular file at the destination")
+			f.Bool("overwrite", false, "allow replacement at the destination if the final check finds a regular file")
 			f.Bool("mkdir", false, "create missing parent directories")
 			f.Bool("dry-run", false, "check both paths without publishing files")
 		}, Run: func(inv *cli.Invocation) (any, error) { return runTransfer(inv, put) }}), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})

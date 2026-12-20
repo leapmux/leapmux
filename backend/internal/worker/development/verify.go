@@ -42,12 +42,27 @@ func sameTargetRun(a, b *pb.VerificationRun) bool {
 		a.ObjectFormat == b.ObjectFormat && a.Expires == b.Expires
 }
 
-func originalInputs(run *pb.VerificationRun) bool {
-	return run.SnapshotSelector != "" || run.CaptureInputs != nil || len(run.TargetSelectors) > 0
+// Reservation checks the resolution as well as the original input key.
+// A repeated direct capture can produce a new unused snapshot ID.
+func existingReservation(dir string, req *pb.VerifyIntegrationRequest, budget int64) (*pb.VerifyIntegrationResponse, error) {
+	run := req.Run
+	if run == nil || (run.CaptureInputs == nil) == (run.SnapshotSelector == "") {
+		return nil, fmt.Errorf("%w: select either capture inputs or a saved snapshot", ErrRefused)
+	}
+	if run.CaptureInputs == nil && (len(run.SnapshotSelector) < 6 || !strings.HasPrefix(run.SnapshotId, run.SnapshotSelector)) {
+		return nil, fmt.Errorf("%w: snapshot ID does not match the selector", ErrRefused)
+	}
+	reply, err := lookupRun(dir, run, budget)
+	if err != nil || reply.Run == nil {
+		return reply, err
+	}
+	if !slices.Equal(reply.Run.Targets, run.Targets) || run.CaptureInputs == nil && reply.Run.SnapshotId != run.SnapshotId {
+		return nil, fmt.Errorf("%w: request ID resolved to different inputs", ErrRefused)
+	}
+	return reply, nil
 }
 
-func lookupRun(dir string, req *pb.VerifyIntegrationRequest, budget int64) (*pb.VerifyIntegrationResponse, error) {
-	run := req.Run
+func lookupRun(dir string, run *pb.VerificationRun, budget int64) (*pb.VerifyIntegrationResponse, error) {
 	if run == nil || run.RequestId == "" || len(run.RequestId) > 512 || run.Source == "" {
 		return nil, errors.New("incomplete verification request")
 	}
@@ -67,16 +82,6 @@ func lookupRun(dir string, req *pb.VerifyIntegrationRequest, budget int64) (*pb.
 			continue
 		}
 		same := sameOriginalInputs(old, run)
-		if !originalInputs(old) && !originalInputs(run) {
-			same = sameRequest(old, run) && slices.Equal(old.Targets, run.Targets) &&
-				len(run.SnapshotId) >= 6 && strings.HasPrefix(old.SnapshotId, run.SnapshotId)
-		}
-		if req.Action == "reserve" {
-			same = same && slices.Equal(old.Targets, run.Targets)
-			if run.CaptureInputs == nil {
-				same = same && len(run.SnapshotId) >= 6 && strings.HasPrefix(old.SnapshotId, run.SnapshotId)
-			}
-		}
 		if !same {
 			return nil, fmt.Errorf("%w: request ID has different inputs", ErrRefused)
 		}
@@ -95,7 +100,7 @@ func lookupRun(dir string, req *pb.VerifyIntegrationRequest, budget int64) (*pb.
 }
 
 func (m *Manager) reserve(ctx context.Context, dir string, req *pb.VerifyIntegrationRequest, budget int64) (*pb.VerifyIntegrationResponse, error) {
-	reply, err := lookupRun(dir, req, budget)
+	reply, err := existingReservation(dir, req, budget)
 	if err != nil || reply.Run != nil {
 		return reply, err
 	}
@@ -127,7 +132,7 @@ func (m *Manager) reserve(ctx context.Context, dir string, req *pb.VerifyIntegra
 		if m.ctx.Err() != nil {
 			return nil, context.Canceled
 		}
-		if replay, err := lookupRun(dir, req, budget); err != nil || replay.Run != nil {
+		if replay, err := existingReservation(dir, req, budget); err != nil || replay.Run != nil {
 			return replay, err
 		}
 		if current != "current" || snapshot.Expires <= m.clock.Now().Unix() {
@@ -328,7 +333,7 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 		reply := &pb.VerifyIntegrationResponse{ChunkLimit: limit, Platform: runtime.GOOS + "/" + runtime.GOARCH}
 		return reply, checkBudget(reply, budget)
 	case "lookup":
-		return lookupRun(dir, r, budget)
+		return lookupRun(dir, r.Run, budget)
 	case "reserve":
 		return m.reserve(ctx, dir, r, budget)
 	}
@@ -375,7 +380,7 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 		if _, err = command(ctx, run.Command, path); err != nil {
 			return nil, err
 		}
-		if run.Expires > m.clock.Now().Add(launchWindow+skew).Unix() || run.Expires <= m.clock.Now().Unix() {
+		if run.Expires > m.clock.Now().Add(launchWindow+skew).Unix() || r.Action == "prepare" && run.Expires <= m.clock.Now().Unix() {
 			return nil, errors.New("launch deadline expired or Worker clocks differ")
 		}
 		job = &pb.VerifyIntegrationResponse{Run: proto.CloneOf(run), State: "preparing", Platform: runtime.GOOS + "/" + runtime.GOARCH, Cleanup: "pending", Directory: filepath.Join(path, "checkout")}
@@ -411,15 +416,14 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 			return nil, err
 		}
 	}
-	if r.Action == "status" && job.Detail != "" {
-		setJobDetail(job, job.Detail, budget)
-	}
-	if err = checkBudget(job, budget); err != nil {
-		return nil, err
+	if r.Action != "status" && r.Action != "forget" {
+		if err = checkBudget(job, budget); err != nil {
+			return nil, err
+		}
 	}
 	restarted := job.State == "running" && m.running[path] == nil
 	if restarted {
-		job.State = "interrupted"
+		job.State, job.Cleanup = "interrupted", "unconfirmed"
 		setJobDetail(job, "Worker restarted with an unconfirmed outcome", budget)
 	}
 	if r.Action == "status" && job.Run.Expires <= m.clock.Now().Unix() && (job.State == "preparing" || job.State == "ready") {
@@ -427,28 +431,27 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 		delete(m.ready, path)
 		setJobDetail(job, "launch deadline expired", budget)
 	}
-	var logLimit int32
-	if r.Action == "status" && r.Offset >= 0 {
-		reply := proto.CloneOf(job)
-		reply.Eof = true
-		if reply.Cleanup == "pending" {
-			reply.Cleanup = "complete"
-		}
-		logLimit = verificationChunkLimit(reply, budget)
-		if logLimit == 0 {
-			return nil, errors.New("verification log metadata exceeds channel budget")
-		}
-	}
-	if restarted || r.Action == "status" && job.Cleanup != "complete" && (finished(job.State) || job.State == "interrupted") {
-		if err = checkBudget(job, budget); err != nil {
-			return nil, err
-		}
+	if restarted || r.Action == "status" && job.Cleanup == "pending" && finished(job.State) {
 		if err = finishJob(path, job); err != nil {
 			return nil, err
 		}
 	}
 	if r.Action == "status" {
+		// Project only after any receipt update. Status and log readers need
+		// no copy of the launch arguments, even on a smaller channel.
+		job.Run = nil
+		if job.Detail != "" {
+			setJobDetail(job, job.Detail, budget)
+		}
+		if err = checkBudget(job, budget); err != nil {
+			return nil, err
+		}
 		if r.Offset >= 0 {
+			job.Eof = true
+			logLimit := verificationChunkLimit(job, budget)
+			if logLimit == 0 {
+				return nil, errors.New("verification log metadata exceeds channel budget")
+			}
 			output := filepath.Join(path, "output")
 			offset := r.Offset
 			if r.LogTail {
@@ -464,7 +467,7 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 		return job, err
 	}
 	if r.Action == "forget" {
-		if !finished(job.State) {
+		if !finished(job.State) || job.Cleanup == "unconfirmed" {
 			return nil, ErrRefused
 		}
 		receipt := &pb.VerifyIntegrationResponse{
@@ -779,6 +782,9 @@ func (m *Manager) launch(path string, job *pb.VerifyIntegrationResponse, budget 
 		detail := result.Failure
 		if owned.cleanupUnconfirmed {
 			job.Cleanup = "unconfirmed"
+		} else if runtime.GOOS != "windows" {
+			// A detached child can leave the process tree between observations.
+			detail = strings.TrimSpace(detail + " Process cleanup covers only the command and its observed descendants.")
 		}
 		if closeErr != nil {
 			detail = strings.TrimSpace(detail + " Cannot close verification log: " + closeErr.Error())

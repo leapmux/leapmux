@@ -63,7 +63,7 @@ func TestIntegration(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(b, "shared"), []byte("other"), 0600))
 	require.Equal(t, "stale", inspectSnap(&pb.InspectIntegrationRequest{Id: s.Id}).Freshness)
 	require.Empty(t, preview().Id)
-	req := &pb.VerifyIntegrationRequest{Action: "reserve", Run: &pb.VerificationRun{SnapshotId: s.Id, Source: "source", Targets: []string{"dest"}, RequestId: "req", Command: &pb.ProcessSpec{Argv: []string{"git", "rev-parse", "HEAD"}}}}
+	req := &pb.VerifyIntegrationRequest{Action: "reserve", Run: &pb.VerificationRun{SnapshotId: s.Id, SnapshotSelector: s.Id, Source: "source", Targets: []string{"dest"}, RequestId: "req", Command: &pb.ProcessSpec{Argv: []string{"git", "rev-parse", "HEAD"}}}}
 	verify := func(m *Manager, r *pb.VerifyIntegrationRequest) *pb.VerifyIntegrationResponse {
 		t.Helper()
 		res, err := m.VerifyIntegration(ctx, who, r, 16384)
@@ -201,7 +201,7 @@ func TestIntegrationUncommittedChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, s.Id)
 	require.NoError(t, os.WriteFile(filepath.Join(a, "shared"), []byte("newer"), 0600))
-	req := &pb.VerifyIntegrationRequest{Action: "reserve", Run: &pb.VerificationRun{SnapshotId: s.Id, Source: "source", Targets: []string{"source"}, RequestId: "one", RequireCurrent: true, Command: &pb.ProcessSpec{Argv: []string{"git", "version"}}}}
+	req := &pb.VerifyIntegrationRequest{Action: "reserve", Run: &pb.VerificationRun{SnapshotId: s.Id, SnapshotSelector: s.Id, Source: "source", Targets: []string{"source"}, RequestId: "one", RequireCurrent: true, Command: &pb.ProcessSpec{Argv: []string{"git", "version"}}}}
 	_, err = m.VerifyIntegration(ctx, c, req, 16384)
 	require.ErrorIs(t, err, ErrRefused)
 	req.Run.RequireCurrent = false

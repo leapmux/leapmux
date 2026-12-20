@@ -183,7 +183,7 @@ func TestProcessLifetimeFixture(t *testing.T) {
 	case "descendant":
 		time.Sleep(time.Minute)
 		os.Exit(0)
-	case "parent", "parent-fast", "parent-with-writer":
+	case "parent", "parent-fast", "parent-with-writer", "parent-detached":
 		child := exec.Command(os.Args[0], "-test.run=^TestProcessLifetimeFixture$")
 		child.Env = append(os.Environ(), "LM_EXEC_LIFETIME=descendant")
 		procutil.DetachFromTerminal(child)
@@ -194,6 +194,9 @@ func TestProcessLifetimeFixture(t *testing.T) {
 			os.Exit(21)
 		}
 		_, _ = fmt.Fprintln(os.Stdout, child.Process.Pid)
+		if mode == "parent-detached" {
+			os.Exit(0)
+		}
 		if mode == "parent-with-writer" {
 			os.Exit(7)
 		}

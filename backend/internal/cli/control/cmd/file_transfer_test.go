@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,8 +15,10 @@ import (
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/internal/worker/controlipc"
 	"github.com/leapmux/leapmux/internal/worker/development"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -155,4 +158,48 @@ func TestFileTransferLostFinish(t *testing.T) {
 	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
 	out := runControl(t, "file", "put", "--worker", "worker-A", path, "/destination")
 	require.Contains(t, out.Failure(t).Message, "upload outcome unknown")
+}
+
+func TestFileTransferOverwriteHelp(t *testing.T) {
+	for _, verb := range []string{"put", "get"} {
+		out := runControlText(t, "file", verb, "--help")
+		require.Contains(t, out.Stdout, "final check")
+		require.Contains(t, out.Stdout, "never follows")
+	}
+}
+
+func TestFileTransferRelayedFinishDeadline(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	source, dest := filepath.Join(dir, "source"), filepath.Join(dir, "dest")
+	require.NoError(t, os.WriteFile(source, []byte("published"), 0600))
+	m := development.New(dir, dir, quartz.NewReal())
+	defer m.Close()
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A", verifyWorkerB)}, fileTransferIPC{m}, func(r *controlipc.Router) {
+		r.CrossWorker = &terminalPSCrossWorker{call: func(ctx context.Context, _ string, _ userid.UserID, req *pb.InnerRpcRequest) ([]byte, error) {
+			var upload pb.UploadFilesRequest
+			if err := proto.Unmarshal(req.Payload, &upload); err != nil {
+				return nil, err
+			}
+			if upload.Abort {
+				return nil, nil
+			}
+			result, err := m.UploadFiles(ctx, verifyFixtureCaller(), &upload, 16384)
+			if err != nil {
+				return nil, err
+			}
+			if upload.Finish {
+				return nil, fmt.Errorf("rpc timeout: %w", context.DeadlineExceeded)
+			}
+			return proto.Marshal(result)
+		}}
+	})
+	t.Setenv(controlenv.WorkerIDVariable, verifyTestSource)
+	result := runControl(t, "file", "put", "--worker", "id:"+verifyWorkerB, source, dest)
+	data, err := os.ReadFile(dest)
+	require.NoError(t, err)
+	require.Equal(t, "published", string(data))
+	require.Equal(t, cli.CodeUnavailable, result.Failure(t).Code)
+	require.Equal(t, cli.ExitUnavailable, result.Code)
+	require.Contains(t, result.Failure(t).Message, "upload outcome unknown")
 }

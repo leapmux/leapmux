@@ -233,7 +233,7 @@ func TestIntegrationReconnectCleanup(t *testing.T) {
 	got, err := m.VerifyIntegration(t.Context(), caller, req, verificationBudget)
 	require.NoError(t, err)
 	require.Equal(t, "interrupted", got.State)
-	require.Equal(t, "complete", got.Cleanup)
+	require.Equal(t, "unconfirmed", got.Cleanup)
 	require.NoDirExists(t, res.Directory)
 	require.NoFileExists(t, filepath.Join(path, packName))
 	req.Action = "forget"
@@ -722,4 +722,88 @@ func TestIntegrationSweepDetail(t *testing.T) {
 	got, err := m.VerifyIntegration(t.Context(), c, &pb.VerifyIntegrationRequest{Action: "status", Offset: -1, Id: run.Id}, budget)
 	require.NoError(t, err)
 	require.Equal(t, "interrupted", got.State)
+	require.Equal(t, "unconfirmed", got.Cleanup)
+}
+
+func TestIntegrationReservationIdentity(t *testing.T) {
+	t.Parallel()
+	m, c, a := verificationFixture(t)
+	b, err := m.PreviewIntegration(t.Context(), c, &pb.PreviewIntegrationRequest{Inputs: a.Inputs}, verificationBudget)
+	require.NoError(t, err)
+	for _, mode := range []string{"mismatched", "omitted", "both"} {
+		t.Run(mode, func(t *testing.T) {
+			req := verificationRequest(a)
+			switch mode {
+			case "mismatched":
+				req.Run.SnapshotId = b.Id
+			case "omitted":
+				req.Run.SnapshotSelector = ""
+			case "both":
+				req.Run.CaptureInputs = a.Inputs
+			}
+			_, err := m.VerifyIntegration(t.Context(), c, req, verificationBudget)
+			require.ErrorIs(t, err, ErrRefused)
+		})
+	}
+	req := verificationRequest(a)
+	req.Run.SnapshotSelector = a.Id[:12]
+	got, err := m.VerifyIntegration(t.Context(), c, req, verificationBudget)
+	require.NoError(t, err)
+	require.Equal(t, a.Id, got.Run.SnapshotId)
+}
+func TestIntegrationCancelExpired(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	m := New(t.TempDir(), t.TempDir(), clock)
+	defer m.Close()
+	c := channel.LocalAgentCaller(userid.MustNew("u"))
+	run := isolatedVerificationRun("m", clock.Now())
+	clock.Advance(launchWindow).MustWait(t.Context())
+	req := &pb.VerifyIntegrationRequest{Action: "cancel", Id: run.Id, Run: run}
+	got, err := m.VerifyIntegration(t.Context(), c, req, verificationBudget)
+	require.NoError(t, err)
+	require.Equal(t, "cancelled", got.State)
+	require.Equal(t, "complete", got.Cleanup)
+	req.Action = "prepare"
+	_, err = m.VerifyIntegration(t.Context(), c, req, verificationBudget)
+	require.Error(t, err)
+}
+func TestIntegrationSmallerStatus(t *testing.T) {
+	t.Parallel()
+	m, c, _ := verificationFixture(t)
+	run := isolatedVerificationRun("m", m.clock.Now())
+	run.Command.Argv = append(run.Command.Argv, strings.Repeat("x", 20000))
+	req := &pb.VerifyIntegrationRequest{Action: "prepare", Id: run.Id, Run: run}
+	job, err := m.VerifyIntegration(t.Context(), c, req, verificationBudget*4)
+	require.NoError(t, err)
+	dir := filepath.Dir(job.Directory)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "output"), []byte("test"), 0600))
+	got, err := m.VerifyIntegration(t.Context(), c, &pb.VerifyIntegrationRequest{Action: "status", Id: run.Id}, verificationBudget)
+	require.NoError(t, err)
+	require.Nil(t, got.Run)
+	require.Equal(t, "test", string(got.Logs))
+	var disk pb.VerifyIntegrationResponse
+	require.NoError(t, load(dir, &disk))
+	require.True(t, proto.Equal(run, disk.Run))
+}
+func TestIntegrationForgetUnconfirmed(t *testing.T) {
+	t.Parallel()
+	m, c, s := verificationFixture(t)
+	reply, err := m.VerifyIntegration(t.Context(), c, verificationRequest(s), verificationBudget)
+	require.NoError(t, err)
+	run := reply.Run
+	dir, err := m.storage(c)
+	require.NoError(t, err)
+	req := &pb.VerifyIntegrationRequest{Action: "record", Id: run.Id, Target: "source", Observation: &pb.TargetResult{State: "failed", Cleanup: "unconfirmed"}}
+	_, err = m.VerifyIntegration(t.Context(), c, req, verificationBudget)
+	require.NoError(t, err)
+	require.NoError(t, saveNew(filepath.Join(dir, "job_"+run.Id), &pb.VerifyIntegrationResponse{Run: run, State: "failed", Cleanup: "unconfirmed"}))
+	t.Run("target", func(t *testing.T) {
+		_, err := m.VerifyIntegration(t.Context(), c, &pb.VerifyIntegrationRequest{Action: "forget", Id: run.Id}, verificationBudget)
+		require.ErrorIs(t, err, ErrRefused)
+	})
+	t.Run("source", func(t *testing.T) {
+		_, err := m.InspectIntegration(t.Context(), c, &pb.InspectIntegrationRequest{Id: run.Id, Forget: true}, verificationBudget)
+		require.ErrorIs(t, err, ErrRefused)
+	})
 }

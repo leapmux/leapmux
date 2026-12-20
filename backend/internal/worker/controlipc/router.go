@@ -218,10 +218,13 @@ func (r *Router) relayRequest(ctx context.Context, info TokenInfo, method string
 // errors and worker handler errors stay in-band on CallInner instead, so the
 // CLI reads them the same way as a direct call.
 func relayError(err error) *connect.Error {
-	// Preserve upstream codes. A plain error has CodeUnknown and maps to CodeInternal.
+	// An established sibling channel can return a wrapped context deadline without a Connect code.
 	code := connect.CodeOf(err)
 	if code == connect.CodeUnknown {
 		code = connect.CodeInternal
+		if errors.Is(err, context.DeadlineExceeded) {
+			code = connect.CodeDeadlineExceeded
+		}
 	}
 	return connect.NewError(code, relayMessage(err)).WithCause(err)
 }

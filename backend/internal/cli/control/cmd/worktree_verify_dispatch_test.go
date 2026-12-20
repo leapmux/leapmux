@@ -691,3 +691,37 @@ func TestVerifyParallel(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifyLostReservationReply(t *testing.T) {
+	f := newVerifyDispatchFixture(t, verifyWorkerB)
+	f.ipc(t, verifyWorkerB)
+	var savedID atomic.Pointer[string]
+	var replayed atomic.Bool
+	f.verifyHook = func(_ context.Context, _ string, in *pb.VerifyIntegrationRequest, next func() (*pb.VerifyIntegrationResponse, error)) (*pb.VerifyIntegrationResponse, error) {
+		if savedID.Load() != nil {
+			if in.Action != "lookup" {
+				return nil, errors.New("retry must only retrieve the original reservation")
+			}
+			replayed.Store(true)
+		}
+		reply, err := next()
+		if err == nil && in.Action == "reserve" {
+			savedID.Store(&reply.Run.Id)
+			return nil, &channelwire.RPCError{Code: int32(codes.Unavailable), Message: "lost reservation acknowledgement"}
+		}
+		return reply, err
+	}
+	args := f.args("--json", "--allow-transfer", "--detach", "--on", "id:"+verifyWorkerB)
+	initial := runControlIn(t, "", args...)
+	require.Equal(t, cli.ExitUnavailable, initial.Code, initial.Stderr)
+	require.NotNil(t, savedID.Load())
+	retry := runControlIn(t, "", args...)
+	require.Equal(t, cli.ExitOK, retry.Code, retry.Stderr)
+	data := retry.Data(t)
+	require.True(t, replayed.Load())
+	require.Equal(t, *savedID.Load(), data["run_id"])
+	require.Equal(t, "reserved", data["outcome"])
+	_, err := f.managers[verifyWorkerB].VerifyIntegration(t.Context(), verifyFixtureCaller(), &pb.VerifyIntegrationRequest{Action: "status", Id: *savedID.Load(), Offset: -1}, verifyBudget)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.NoFileExists(t, f.marker)
+}

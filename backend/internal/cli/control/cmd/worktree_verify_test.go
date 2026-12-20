@@ -549,3 +549,13 @@ func TestVerifyForgetAcceptsAlreadyRemovedTarget(t *testing.T) {
 	require.Equal(t, "inspect", <-calls)
 	require.Equal(t, "forget source", <-calls)
 }
+
+func TestVerifyForgetUnconfirmed(t *testing.T) {
+	run := verifyTestRun(verifyTestSource)
+	run.Dispatch[verifyTestSource] = &pb.TargetResult{State: "failed", Cleanup: "unconfirmed"}
+	startVerifyTestIPC(t, verifyTestRPC{inspect: verifyRunInspection(run, "current"), verify: func(_ context.Context, in *pb.VerifyIntegrationRequest) (*pb.VerifyIntegrationResponse, codes.Code) {
+		return &pb.VerifyIntegrationResponse{State: "failed", Cleanup: "unconfirmed", Run: run}, codes.OK
+	}})
+	out := runControl(t, "wt", "forget", run.Id)
+	require.Equal(t, cli.ExitRefused, out.Code)
+}
