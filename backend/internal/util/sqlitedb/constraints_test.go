@@ -16,7 +16,9 @@ func TestIsUniqueConstraint(t *testing.T) {
 	assert.False(t, IsUniqueConstraint(nil))
 	assert.False(t, IsUniqueConstraint((*sqlite.Error)(nil)))
 	assert.False(t, IsUniqueConstraint(errors.New("plain error")))
-	assert.False(t, IsUniqueConstraint(fmt.Errorf("wrapped nil sqlite error: %w", (*sqlite.Error)(nil))))
+	// fmt.Errorf calls Error on the nil pointer. Windows can exhaust the
+	// goroutine stack while handling the exception, before fmt recovers.
+	assert.False(t, IsUniqueConstraint(errors.Join((*sqlite.Error)(nil))))
 
 	db, err := Open(":memory:", Config{})
 	require.NoError(t, err)
@@ -49,6 +51,7 @@ func TestIsUniqueConstraint(t *testing.T) {
 		require.Error(t, execErr)
 		assert.True(t, IsUniqueConstraint(execErr))
 		assert.True(t, IsUniqueConstraint(fmt.Errorf("insert item: %w", execErr)))
+		assert.True(t, IsUniqueConstraint(errors.Join(errors.New("another failure"), execErr)))
 	})
 
 	t.Run("other sqlite constraint violations are false", func(t *testing.T) {
