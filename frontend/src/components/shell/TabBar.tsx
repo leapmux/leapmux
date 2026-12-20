@@ -27,9 +27,9 @@ import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { browserUnavailableReason, NewTabMenuItems } from '~/components/common/NewTabMenuItems'
 import { NotificationDot } from '~/components/common/NotificationDot'
 import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
+import { TabProgressWash } from '~/components/common/TabProgressWash'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
 import { TabTypeIcon } from '~/components/common/TabTypeIcon'
-import { TerminalProgressBar } from '~/components/common/TerminalProgressBar'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
@@ -39,7 +39,7 @@ import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { optionalProp } from '~/lib/optionalProp'
 import { getPrimaryShortcutHintText, shortcutHint } from '~/lib/shortcuts/display'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
-import { canCloseTab, canRenameTab, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus, terminalProgressVisible } from '~/stores/tab.helpers'
+import { canCloseTab, canRenameTab, isTabWorking, tabDisplayLabel, tabKey, tabProgressView, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus } from '~/stores/tab.helpers'
 import { menuSectionHeader } from '~/styles/shared.css'
 import { LAUNCH_MODE_ICONS } from './launcherHelpers'
 import { PendingLaunches } from './PendingLaunches'
@@ -623,7 +623,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   void closeReal(event.currentTarget, tab())
               })}
             >
-              <span class={styles.tabIcon}><TabTypeIcon tab={tab()} /></span>
+              <span class={styles.tabIcon}>
+                <TabTypeIcon tab={tab()} working={!props.archived && isTabWorking(tab(), props.isWorkerStreamOnline)} />
+              </span>
               {surface.renderLabel()}
             </button>
           )}
@@ -633,30 +635,35 @@ export const TabBar: Component<TabBarProps> = (props) => {
         <Show when={tab().tabStatus}>
           {status => <TabStatusBadge status={status()} />}
         </Show>
-        <Show when={tab().hasNotification}>
-          <NotificationDot testId="tab-notification" />
+        <Show when={tabProgressView(tab())}>
+          {progress => <TabProgressWash progress={progress()} />}
         </Show>
-        <Show when={terminalProgressVisible(tab())}>
-          <TerminalProgressBar tab={tab()} />
-        </Show>
-        <Show when={canCloseTab(props.archived)}>
-          <IconButton
-            icon={X}
-            class={styles.tabClose}
-            state={isClosing()
-              ? IconButtonState.Loading
-              : IconButtonState.Enabled}
-            data-testid="tab-close"
-            title="Close tab"
-            onPointerDown={e => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation()
-              recordStripClick('__close__')
-              if (isClosing())
-                return
-              void closeReal(e.currentTarget, tab())
-            }}
-          />
+        <Show when={tab().hasNotification || canCloseTab(props.archived)}>
+          <span class={styles.tabTrailingSlot}>
+            <Show when={tab().hasNotification}>
+              <NotificationDot testId="tab-notification" class={styles.tabTrailingResting} />
+            </Show>
+            <Show when={canCloseTab(props.archived)}>
+              <IconButton
+                icon={X}
+                class={styles.tabClose}
+                state={isClosing()
+                  ? IconButtonState.Loading
+                  : IconButtonState.Enabled}
+                data-testid="tab-close"
+                data-closing={isClosing() || undefined}
+                title="Close tab"
+                onPointerDown={e => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  recordStripClick('__close__')
+                  if (isClosing())
+                    return
+                  void closeReal(e.currentTarget, tab())
+                }}
+              />
+            </Show>
+          </span>
         </Show>
         {/* Outside the close block: a tab that cannot be closed can still be
             renamed or popped out. The menu host collapses to `display: contents`,
@@ -1162,8 +1169,11 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   >
                     {tab => (
                       <>
+                        <Show when={tabProgressView(tab())}>
+                          {progress => <TabProgressWash progress={progress()} />}
+                        </Show>
                         <span class={styles.tabIcon}>
-                          <TabTypeIcon tab={tab()} />
+                          <TabTypeIcon tab={tab()} working={!props.archived && isTabWorking(tab(), props.isWorkerStreamOnline)} />
                         </span>
                         <span class={styles.mobileClippedLabel}>{tabDisplayLabel(tab())}</span>
                         <Show when={tab().hasNotification}>

@@ -38,6 +38,8 @@ hideNativeScrollbar(tabList)
 
 export const tab = style({
   'all': 'unset',
+  'position': 'relative',
+  'isolation': 'isolate',
   'display': 'flex',
   'alignItems': 'center',
   'gap': '6px',
@@ -66,6 +68,29 @@ export const tab = style({
   },
 })
 
+/**
+ * Shared trailing cell for a tab's notification dot and close button.
+ * On the desktop strip (`tab`), both occupy the same 16px square so hovering
+ * or focusing swaps the dot for `X` without shifting tab width. On touch
+ * surfaces (`sheetRow`, and the coarse-pointer active tab), both stay in flow
+ * side by side so the enlarged close button never overlaps the dot.
+ */
+export const tabTrailingSlot = style({
+  position: 'relative',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flexShrink: 0,
+  width: '16px',
+  height: '16px',
+  marginTop: '2px',
+})
+
+export const tabTrailingResting = style({
+  transition: 'opacity var(--transition)',
+  pointerEvents: 'none',
+})
+
 export const tabClose = style({
   width: '16px',
   height: '16px',
@@ -73,7 +98,59 @@ export const tabClose = style({
   borderRadius: '3px',
   color: 'var(--faint-foreground)',
   marginTop: '2px',
+  transition: 'opacity var(--transition)',
 })
+
+// `tabTrailingSlot` carries the 2px vertical offset for the desktop strip's
+// bottom border, so reset `tabClose`'s own offset when inside the slot.
+globalStyle(`${tabTrailingSlot} ${tabClose}`, {
+  marginTop: 0,
+})
+
+// When a desktop strip tab carries a notification dot, center `tabClose` over
+// the dot and hide it at rest so the dot occupies the exact close-button slot
+// without changing tab width. Hovering, focusing `tabClose`, or closing swaps
+// them cleanly in place.
+globalStyle(`${tab} ${tabTrailingSlot}:has(${tabTrailingResting}) ${tabClose}`, {
+  position: 'absolute',
+  top: '50%',
+  left: '50%',
+  marginTop: '-8px',
+  marginLeft: '-8px',
+  opacity: 0,
+  pointerEvents: 'none',
+  zIndex: 1,
+})
+
+globalStyle(`${tab}:hover ${tabTrailingSlot}:has(${tabClose}) ${tabTrailingResting}`, {
+  '@media': {
+    '(hover: hover)': {
+      opacity: 0,
+    },
+  },
+})
+
+globalStyle(`${tab}:hover ${tabTrailingSlot}:has(${tabTrailingResting}) ${tabClose}`, {
+  '@media': {
+    '(hover: hover)': {
+      opacity: 1,
+      pointerEvents: 'auto',
+    },
+  },
+})
+
+globalStyle(
+  `${tab} ${tabTrailingSlot}:has(${tabClose}:is(:focus-visible, [data-closing="true"])) ${tabTrailingResting}`,
+  { opacity: 0 },
+)
+
+globalStyle(
+  `${tab} ${tabTrailingSlot}:has(${tabTrailingResting}) ${tabClose}:is(:focus-visible, [data-closing="true"])`,
+  {
+    opacity: 1,
+    pointerEvents: 'auto',
+  },
+)
 
 // On coarse pointers (touch tablets showing the horizontal tab strip), hide
 // close buttons on inactive tabs so tapping to switch tabs cannot close them
@@ -86,6 +163,25 @@ globalStyle(`${tab}:not([data-selected="true"]) ${tabClose}`, {
   },
 })
 
+globalStyle(`${tab}:not([data-selected="true"]) ${tabTrailingSlot}:not(:has(${tabTrailingResting}))`, {
+  '@media': {
+    '(pointer: coarse)': {
+      display: 'none',
+    },
+  },
+})
+
+globalStyle(`${tab}[data-selected="true"] ${tabTrailingSlot}`, {
+  '@media': {
+    '(pointer: coarse)': {
+      width: 'auto',
+      height: 'auto',
+      marginTop: 0,
+      gap: 'var(--space-1)',
+    },
+  },
+})
+
 globalStyle(`${tab}[data-selected="true"] ${tabClose}`, {
   '@media': {
     '(pointer: coarse)': {
@@ -94,6 +190,20 @@ globalStyle(`${tab}[data-selected="true"] ${tabClose}`, {
       minWidth: '28px',
       marginTop: 0,
       borderRadius: 'var(--radius-medium)',
+    },
+  },
+})
+
+globalStyle(`${tab}[data-selected="true"] ${tabTrailingSlot}:has(${tabTrailingResting}) ${tabClose}`, {
+  '@media': {
+    '(pointer: coarse)': {
+      position: 'static',
+      top: 'auto',
+      left: 'auto',
+      marginTop: 0,
+      marginLeft: 0,
+      opacity: 1,
+      pointerEvents: 'auto',
     },
   },
 })
@@ -171,7 +281,9 @@ export const collapsedNewTab = style({
 
 globalStyle(`${newTabWrapper}, ${collapsedNewTab}`, {
   borderLeft: '1px solid var(--border)',
-  paddingLeft: 'var(--space-1)',
+  // Match `tabBar`'s `var(--space-2)` right padding so the button group sits
+  // symmetrically between its left divider and `splitActions`'s left divider.
+  paddingLeft: 'var(--space-2)',
 })
 
 // --- Collapsed overflow button with tile actions (visible at micro) ---
@@ -209,6 +321,30 @@ globalStyle(`[data-tile-size="compact"] ${tabText}`, {
   display: 'none',
 })
 
+globalStyle(`[data-tile-size="compact"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}))`, {
+  display: 'none',
+})
+
+globalStyle(`[data-tile-size="compact"] ${tab}:hover ${tabTrailingSlot}`, {
+  '@media': {
+    '(hover: hover)': {
+      display: 'inline-flex',
+    },
+  },
+})
+
+globalStyle(`[data-tile-size="compact"] ${tab}:has(${tabClose}:is(:focus-visible, [data-closing="true"])) ${tabTrailingSlot}`, {
+  display: 'inline-flex',
+})
+
+globalStyle(`[data-tile-size="compact"] ${tab}[data-selected="true"] ${tabTrailingSlot}`, {
+  '@media': {
+    '(pointer: coarse)': {
+      display: 'inline-flex',
+    },
+  },
+})
+
 globalStyle(`[data-tile-size="compact"] ${tabClose}`, {
   display: 'none',
 })
@@ -219,6 +355,10 @@ globalStyle(`[data-tile-size="compact"] ${tab}:hover ${tabClose}`, {
       display: 'inline-flex',
     },
   },
+})
+
+globalStyle(`[data-tile-size="compact"] ${tab} ${tabClose}:is(:focus-visible, [data-closing="true"])`, {
+  display: 'inline-flex',
 })
 
 globalStyle(`[data-tile-size="compact"] ${tab}[data-selected="true"] ${tabClose}`, {
@@ -235,6 +375,7 @@ globalStyle(`[data-tile-size="compact"] ${newTabWrapper}`, {
 
 globalStyle(`[data-tile-size="compact"] ${collapsedNewTab}`, {
   display: 'flex',
+  paddingLeft: 'var(--space-1)',
 })
 
 // --- Minimal (140-239px): also icon-only tabs + collapse new-tab buttons ---
@@ -253,6 +394,22 @@ globalStyle(`[data-tile-size="minimal"] ${tabText}`, {
   display: 'none',
 })
 
+globalStyle(`[data-tile-size="minimal"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}))`, {
+  display: 'none',
+})
+
+globalStyle(`[data-tile-size="minimal"] ${tab}:hover ${tabTrailingSlot}`, {
+  '@media': {
+    '(hover: hover)': {
+      display: 'inline-flex',
+    },
+  },
+})
+
+globalStyle(`[data-tile-size="minimal"] ${tab}:has(${tabClose}:is(:focus-visible, [data-closing="true"])) ${tabTrailingSlot}`, {
+  display: 'inline-flex',
+})
+
 globalStyle(`[data-tile-size="minimal"] ${tabClose}`, {
   display: 'none',
 })
@@ -265,12 +422,17 @@ globalStyle(`[data-tile-size="minimal"] ${tab}:hover ${tabClose}`, {
   },
 })
 
+globalStyle(`[data-tile-size="minimal"] ${tab} ${tabClose}:is(:focus-visible, [data-closing="true"])`, {
+  display: 'inline-flex',
+})
+
 globalStyle(`[data-tile-size="minimal"] ${newTabWrapper}`, {
   display: 'none',
 })
 
 globalStyle(`[data-tile-size="minimal"] ${collapsedNewTab}`, {
   display: 'flex',
+  paddingLeft: 'var(--space-1)',
 })
 
 // --- Micro (<140px): everything collapses into overflow ---
@@ -289,8 +451,21 @@ globalStyle(`[data-tile-size="micro"] ${tabText}`, {
   display: 'none',
 })
 
+globalStyle(`[data-tile-size="micro"] ${tab} ${tabTrailingSlot}:not(:has(${tabTrailingResting}))`, {
+  display: 'none',
+})
+
 globalStyle(`[data-tile-size="micro"] ${tabClose}`, {
   display: 'none',
+})
+
+// `micro` keeps `tabClose` hidden even on hover, so keep the resting dot visible.
+globalStyle(`[data-tile-size="micro"] ${tab}:hover ${tabTrailingSlot}:has(${tabClose}) ${tabTrailingResting}`, {
+  '@media': {
+    '(hover: hover)': {
+      opacity: 1,
+    },
+  },
 })
 
 globalStyle(`[data-tile-size="micro"] ${newTabWrapper}`, {
@@ -322,6 +497,8 @@ globalStyle(`[data-tile-height="short"] ${tab}`, {
 // of the active tab and opens the sheet that lists them all.
 export const tabChip = style({
   'all': 'unset',
+  'position': 'relative',
+  'isolation': 'isolate',
   'display': 'flex',
   'alignItems': 'center',
   'gap': 'var(--space-2)',
@@ -471,6 +648,8 @@ export const sheetRow = style({
   // globally (inline-flex, centered content, its own padding and font) — the
   // same conflict the strip's `tab` style settles the same way.
   all: 'unset',
+  position: 'relative',
+  isolation: 'isolate',
   display: 'flex',
   alignItems: 'center',
   gap: 'var(--space-2)',
@@ -498,6 +677,13 @@ export const sheetRowLabel = style([
     flex: 1,
   },
 ])
+
+globalStyle(`${sheetRow} ${tabTrailingSlot}`, {
+  width: 'auto',
+  height: 'auto',
+  marginTop: 0,
+  gap: 'var(--space-2)',
+})
 
 // Give the sheet close button a full 36px touch target inside the 44px row
 // (36px + 2 * 4px vertical padding = 44px) instead of the 16px desktop icon.

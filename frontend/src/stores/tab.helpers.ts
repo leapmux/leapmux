@@ -3,9 +3,10 @@ import type { AgentTab, Tab, TerminalDisplayStatus, TerminalTab } from './tab.ty
 import type { TabMetadata, TerminalMeta } from './tabMetadata.store'
 import type { workerTerminal } from '~/api/workerRpc'
 import type { AgentInfo, AgentProvider, AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { TabStatusToneName } from '~/lib/tabStatus'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { effectiveCurrent, OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
-import { AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { assignDefined } from '~/lib/jsonPick'
@@ -744,6 +745,40 @@ export function terminalDisplayStatus(
     : tab.status
 }
 
+/**
+ * Whether a tab is actively working and should animate its tab icon in the
+ * tab bar and workspaces sidebar.
+ *
+ * Agents work while their Worker-published activity is `WORKING`, or while
+ * their subprocess is `STARTING` without a blocking startup prompt. Terminals
+ * work while `STARTING` or reporting active OSC 9;4 progress (`NORMAL` or
+ * `INDETERMINATE`). Neither animates when its worker watch stream is offline
+ * or the tab has failed or exited.
+ */
+export function isTabWorking(
+  tab: Tab,
+  isOnline: (workerId: string) => boolean,
+): boolean {
+  if (!isOnline(tab.workerId ?? ''))
+    return false
+  if (isAgentTab(tab)) {
+    if (tab.agentStatus === AgentStatus.STARTUP_FAILED || tab.agentStatus === AgentStatus.INACTIVE)
+      return false
+    if (tab.agentStatus === AgentStatus.STARTING)
+      return !tab.startupPrompt
+    return tab.agentActivityState === AgentActivityState.WORKING
+  }
+  if (isTerminalTab(tab)) {
+    if (tab.status === TerminalStatus.EXITED || tab.status === TerminalStatus.STARTUP_FAILED)
+      return false
+    if (tab.status === TerminalStatus.STARTING)
+      return true
+    return tab.progressState === TerminalProgress_State.NORMAL
+      || tab.progressState === TerminalProgress_State.INDETERMINATE
+  }
+  return false
+}
+
 export function tabKey(tab: { type: TabType, id: string }): string {
   return `${tab.type}:${tab.id}`
 }
@@ -808,41 +843,65 @@ export function tabTooltipShowWhen(tab: Tab): 'always' | 'clipped' {
     : 'always'
 }
 
-/** Whether a terminal tab should show the OSC 9;4 progress affordance. */
-export function terminalProgressVisible(tab: Tab): boolean {
-  if (!isTerminalTab(tab) || tab.progressState === undefined)
-    return false
-  return tab.progressState !== TerminalProgress_State.UNSPECIFIED
-}
-
-export function terminalProgressPercent(tab: Tab): number {
-  return isTerminalTab(tab)
-    ? (tab.progressPercent ?? 0)
-    : 0
-}
-
-export function terminalProgressIndeterminate(tab: Tab): boolean {
-  return isTerminalTab(tab) && tab.progressState === TerminalProgress_State.INDETERMINATE
-}
-
-/** The OSC 9;4 progress of a terminal tab, as its progress bar draws and states it. */
-export interface TerminalProgressView {
-  /** How far the bar fills, from 0 to 100. */
-  percent: number
-  /** True when the terminal reports work of no known percent. */
+/**
+ * Unified progress of a tab, shared by the tab bar and the workspaces sidebar.
+ *
+ * Merges the two progress sources into one model: explicit `tabStatus`
+ * (`leapmux control tab status set`) takes precedence when it reports a
+ * percentage, falling back to terminal OSC 9;4 progress (`progressState` and
+ * `progressPercent`).
+ */
+export interface TabProgressView {
+  /** How far the work is, from 0 to 100, or undefined when indeterminate. */
+  percent: number | undefined
+  /** True when the reporter indicates ongoing work of no known percent. */
   indeterminate: boolean
-  /** The progress in words: the percent, or "In progress". */
+  /** Semantic tone that colors the translucent row wash. */
+  tone: TabStatusToneName
+  /** Accessible name for the progressbar (`tabStatus.text`, or `'Terminal progress'`). */
   label: string
+  /** Human-readable value text (`'42%'`, or `'In progress'`). */
+  valueText: string
 }
 
-/** The progress that the tab's OSC progress bar draws and states. */
-export function terminalProgressView(tab: Tab): TerminalProgressView {
-  const percent = Math.max(0, Math.min(100, terminalProgressPercent(tab)))
-  const indeterminate = terminalProgressIndeterminate(tab)
+function terminalProgressTone(state: TerminalProgress_State): TabStatusToneName {
+  switch (state) {
+    case TerminalProgress_State.ERROR:
+      return 'error'
+    case TerminalProgress_State.PAUSED:
+      return 'warning'
+    default:
+      return 'neutral'
+  }
+}
+
+/**
+ * Derive the unified progress wash for `tab`, or `undefined` when neither
+ * `tabStatus` nor terminal OSC 9;4 reports progress.
+ */
+export function tabProgressView(tab: Tab): TabProgressView | undefined {
+  if (tab.tabStatus?.progressPercent !== undefined) {
+    const percent = Math.max(0, Math.min(100, tab.tabStatus.progressPercent))
+    return {
+      percent,
+      indeterminate: false,
+      tone: tab.tabStatus.tone,
+      label: tab.tabStatus.text,
+      valueText: `${percent}%`,
+    }
+  }
+  if (!isTerminalTab(tab) || tab.progressState === undefined || tab.progressState === TerminalProgress_State.UNSPECIFIED)
+    return undefined
+  const indeterminate = tab.progressState === TerminalProgress_State.INDETERMINATE
+  const percent = indeterminate
+    ? undefined
+    : Math.max(0, Math.min(100, tab.progressPercent ?? 0))
   return {
     percent,
     indeterminate,
-    label: indeterminate
+    tone: terminalProgressTone(tab.progressState),
+    label: 'Terminal progress',
+    valueText: indeterminate
       ? 'In progress'
       : `${percent}%`,
   }

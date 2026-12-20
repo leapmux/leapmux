@@ -1,6 +1,6 @@
 import type { CssNode, Rule, Selector } from 'css-tree'
 import type { DefaultTreeAdapterTypes } from 'parse5'
-import type { AllowedDeclaration, PreviewDiagnostic, PreviewTreePayload, ProjectionKeyframes, ProjectionNode, ProjectionStyle } from './artifactHtmlProtocol'
+import type { AllowedDeclaration, AttributeValue, PreviewDiagnostic, PreviewTreePayload, ProjectionKeyframes, ProjectionNode, ProjectionStyle } from './artifactHtmlProtocol'
 import generate from 'css-tree/generator'
 import parseCSS from 'css-tree/parser'
 import { tokenize, tokenTypes } from 'css-tree/tokenizer'
@@ -9,6 +9,7 @@ import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { snapUtf16CutBackward } from '~/lib/utf16Cut'
 import { allowProjectionDeclaration, allowProjectionImportant, allowProjectionMediaQuery, isKnownProjectionProperty, maxStyleValueLength } from './artifactHtmlCss'
 import {
+  allowBodyAttribute,
   allowProjectionAttribute,
   booleanAttributes,
   hasBlockingDiagnostic,
@@ -16,16 +17,18 @@ import {
   isGeometryAttribute,
   isProjectionTag,
   isSvgProjectionTag,
+  rasterSource,
   SvgGeometryBudget,
 } from './artifactHtmlProtocol'
 import { allowProjectionSelector } from './artifactHtmlSelectors'
-import { identityToken } from './artifactHtmlSyntax'
+import { dataAttributeName, identityToken } from './artifactHtmlSyntax'
 
 type ParseNode = DefaultTreeAdapterTypes.ChildNode
 
 interface ArtifactScript { line: number, source: string }
 export interface ParsedArtifactHtml {
   nodes: ProjectionNode[]
+  bodyAttributes: AttributeValue[]
   style: ProjectionStyle[]
   keyframes: ProjectionKeyframes[]
   scripts: ArtifactScript[]
@@ -36,6 +39,9 @@ export interface ParsedArtifactHtml {
 export function toPreviewTreePayload(parsed: ParsedArtifactHtml): PreviewTreePayload {
   return {
     nodes: parsed.nodes,
+    ...(parsed.bodyAttributes.length > 0
+      ? { bodyAttributes: parsed.bodyAttributes }
+      : {}),
     style: parsed.style,
     keyframes: parsed.keyframes,
     scripts: parsed.scripts.length > 0,
@@ -122,6 +128,44 @@ function isRootSelectorPart(node: CssNode): boolean {
     && node.children === null
 }
 
+function isBodyTypeSelector(node: CssNode): boolean {
+  return node.type === 'TypeSelector' && node.name.toLowerCase() === 'body'
+}
+
+function isBodyQualifier(node: CssNode, allowFunctional: boolean): boolean {
+  if (node.type === 'ClassSelector')
+    return true
+  if (node.type === 'AttributeSelector')
+    return dataAttributeName.test(node.name.name.toLowerCase())
+  if (allowFunctional && node.type === 'PseudoClassSelector' && node.children !== null) {
+    const name = node.name.toLowerCase()
+    if (name !== 'not' && name !== 'is' && name !== 'where')
+      return false
+    let hasSelector = false
+    for (const child of node.children) {
+      if (child.type !== 'SelectorList')
+        return false
+      for (const sel of child.children) {
+        if (sel.type !== 'Selector')
+          return false
+        let hasPart = false
+        for (const part of sel.children) {
+          if (part.type === 'WhiteSpace')
+            continue
+          if (!isBodyQualifier(part, false))
+            return false
+          hasPart = true
+        }
+        if (!hasPart)
+          return false
+        hasSelector = true
+      }
+    }
+    return hasSelector
+  }
+  return false
+}
+
 /**
  * Normalize a parsed CSS `Selector` AST for Shadow DOM projection:
  * - Bare leading `html`/`body`/`:root` chains (`html`, `body`, `:root`,
@@ -129,8 +173,11 @@ function isRootSelectorPart(node: CssNode): boolean {
  * - A child combinator immediately after the folded root (`body > X`,
  *   `html > body > X`) maps across the Shadow DOM surface `<div>` as
  *   `:host > div > X`.
- * - Qualified root selectors (`html.dark`, `body.dark`, `:root.dark`, etc.)
- *   and root sibling combinators (`body + X`, `body ~ X`) are dropped
+ * - Qualified `body` selectors matching forwarded `class`/`data-*` attributes
+ *   (`body.dark`, `body[data-theme="dark"] > X`, `body:not(.dark) X`) map onto
+ *   the Shadow DOM surface `<div>` as `:host > div.dark ...`.
+ * - Other qualified root selectors (`html.dark`, `:root.dark`, `body:hover`,
+ *   etc.) and root sibling combinators (`body + X`, `body ~ X`) are dropped
  *   uniformly without blocking the preview.
  */
 function normalizeProjectionSelector(selected: Selector): { kind: 'keep', selector: string, original: string } | { kind: 'drop' } {
@@ -177,22 +224,34 @@ function normalizeProjectionSelector(selected: Selector): { kind: 'keep', select
   }
 
   let idx = 0
+  let bodyQualifiers = ''
   while (idx < compounds.length && compounds[idx]!.some(isRootSelectorPart)) {
     const compound = compounds[idx]!
-    if (compound.length !== 1 || !isRootSelectorPart(compound[0]!))
-      return { kind: 'drop' }
     if (idx > 0) {
       const comb = combinators[idx - 1]!
       if (comb !== ' ' && comb !== '>')
         return { kind: 'drop' }
     }
-    idx++
+    if (compound.length === 1 && isRootSelectorPart(compound[0]!)) {
+      idx++
+      continue
+    }
+    if (isBodyTypeSelector(compound[0]!) && compound.slice(1).every(part => isBodyQualifier(part, true))) {
+      bodyQualifiers = compound.slice(1).map(part => generate(part)).join('').trim()
+      idx++
+      if (idx < compounds.length && compounds[idx]!.some(isRootSelectorPart))
+        return { kind: 'drop' }
+      break
+    }
+    return { kind: 'drop' }
   }
 
   if (idx === compounds.length) {
     return {
       kind: 'keep',
-      selector: ':host',
+      selector: bodyQualifiers
+        ? `:host > div${bodyQualifiers}`
+        : ':host',
       original: formatCssSelector(selected),
     }
   }
@@ -212,6 +271,15 @@ function normalizeProjectionSelector(selected: Selector): { kind: 'keep', select
     tail += compounds[i]!.map(part => generate(part)).join('').trim()
   }
   const normalizedTail = tail.trim().replaceAll(styleSpace, ' ')
+  if (bodyQualifiers) {
+    return {
+      kind: 'keep',
+      selector: joinComb === '>'
+        ? `:host > div${bodyQualifiers} > ${normalizedTail}`
+        : `:host > div${bodyQualifiers} ${normalizedTail}`,
+      original: formatCssSelector(selected),
+    }
+  }
   return {
     kind: 'keep',
     selector: joinComb === '>'
@@ -388,6 +456,7 @@ const cssNewline = /[\n\r\f]/u
 export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
   const result: ParsedArtifactHtml = {
     nodes: [],
+    bodyAttributes: [],
     style: [],
     keyframes: [],
     scripts: [],
@@ -595,11 +664,8 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
             diagnostic(ruleLine, `Duplicate @keyframes "${nameSnippet}".`)
             continue
           }
-          if (rule.block.children.size > 12) {
-            diagnostic(ruleLine, `@keyframes "${nameSnippet}" exceeds the 12-step limit.`)
-            continue
-          }
           const steps: ProjectionKeyframes['steps'] = []
+          let exceededStepLimit = false
           for (const frame of rule.block.children) {
             const frameLine = cssLine(baseLine, frame)
             if (frame.type !== 'Rule') {
@@ -607,22 +673,44 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
               continue
             }
             const selector = generate(frame.prelude)
-            const percentage = /^(\d{1,3})%$/u.exec(selector)?.[1]
-            const percent = selector === 'from'
-              ? 0
-              : selector === 'to'
-                ? 100
-                : Number(percentage)
-            if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
-              diagnostic(frameLine, `Unsupported keyframe step "${diagnosticSnippet(selector, 32)}" in @keyframes "${nameSnippet}". Use one percentage for each step.`)
+            const rawSteps = selector.split(',')
+            const percents: number[] = []
+            let validSteps = rawSteps.length > 0
+            for (const rawStep of rawSteps) {
+              const token = rawStep.trim().toLowerCase()
+              const percentage = /^(\d{1,3})%$/u.exec(token)?.[1]
+              const percent = token === 'from'
+                ? 0
+                : token === 'to'
+                  ? 100
+                  : percentage !== undefined
+                    ? Number(percentage)
+                    : Number.NaN
+              if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
+                validSteps = false
+                break
+              }
+              percents.push(percent)
+            }
+            if (!validSteps) {
+              diagnostic(frameLine, `Unsupported keyframe step "${diagnosticSnippet(selector, 32)}" in @keyframes "${nameSnippet}". Use percentages from 0% to 100%, "from", or "to".`)
               continue
             }
-            steps.push({
-              percent,
-              declarations: declarations(frame.block.children, baseLine, true, () => `@keyframes ${name}`),
-            })
+            if (steps.length + percents.length > 12) {
+              exceededStepLimit = true
+              diagnostic(ruleLine, `@keyframes "${nameSnippet}" exceeds the 12-step limit.`)
+              break
+            }
+            const frameDeclarations = declarations(frame.block.children, baseLine, true, () => `@keyframes ${name}`)
+            for (const percent of percents) {
+              steps.push({
+                percent,
+                declarations: [...frameDeclarations],
+              })
+            }
           }
-          result.keyframes.push({ name, steps })
+          if (!exceededStepLimit)
+            result.keyframes.push({ name, steps })
           continue
         }
         if (rule.type === 'Atrule')
@@ -688,7 +776,20 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
     if (node.namespaceURI === htmlNamespace && transparentTags.has(tag)) {
       if (node.attrs.length > 24)
         diagnostic(line, 'An element exceeds the attribute limit.')
+      const seenBodyAttrs = new Set(result.bodyAttributes.map(attr => attr.name))
       for (const { name, namespace, value } of node.attrs.slice(0, 24)) {
+        if (namespace === undefined && tag === 'body' && (name === 'class' || name.startsWith('data-'))) {
+          if (allowBodyAttribute(name, value)) {
+            if (!seenBodyAttrs.has(name) && result.bodyAttributes.length < 24) {
+              seenBodyAttrs.add(name)
+              result.bodyAttributes.push({ name, value })
+            }
+            continue
+          }
+          const attributeLine = node.sourceCodeLocation?.attrs?.[name]?.startLine ?? lineNumber
+          diagnostic(attributeLine, `Unsupported ${name.slice(0, 64)} attribute on <${tag}>.`)
+          continue
+        }
         if (namespace !== undefined || !allowedWrapperAttribute(tag, name, value)) {
           const attributeLine = node.sourceCodeLocation?.attrs?.[name]?.startLine ?? lineNumber
           diagnostic(attributeLine, `Unsupported ${name.slice(0, 64)} attribute on <${tag}>.`)
@@ -764,6 +865,10 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
       }
       if (isGeometryAttribute(name) && typeof value === 'string' && value.length > HTML_PREVIEW_LIMITS.svgGeometryLength) {
         diagnostic(attributeLine, `The SVG ${name} attribute exceeds the ${HTML_PREVIEW_LIMITS.svgGeometryLength}-character limit.`)
+        continue
+      }
+      if (tag === 'img' && name === 'src' && typeof value === 'string' && value.length > HTML_PREVIEW_LIMITS.maxImageCharacters && rasterSource.test(value)) {
+        diagnostic(attributeLine, `The embedded image src attribute on <img> exceeds the ${HTML_PREVIEW_LIMITS.maxImageCharacters}-character limit.`)
         continue
       }
       if (!allowProjectionAttribute(tag, name, value)) {

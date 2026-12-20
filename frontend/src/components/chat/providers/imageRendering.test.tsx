@@ -873,3 +873,42 @@ describe('opening a tool-result image', () => {
     expect(onOpenImage).toHaveBeenCalledWith(expect.objectContaining({ index: 1 }))
   })
 })
+
+describe('antigravity generic read_file on an image', () => {
+  it('loads and renders a file-backed image instead of the binary notice text', async () => {
+    const step = {
+      type: 'CORTEX_STEP_TYPE_GENERIC',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: {
+        toolCall: {
+          id: 'read-ag-img',
+          name: 'read_file',
+          argumentsJson: JSON.stringify({ Path: '/repo/shot.png' }),
+        },
+      },
+      generic: {
+        result: {
+          result: 'Created At: 2026-12-20T22:56:44+09:00\nCompleted At: 2026-12-20T22:56:46+09:00\nShowing binary file of type image/png (MediaResolution=high)',
+        },
+      },
+    }
+    const resolved = parsed(step, AgentProvider.ANTIGRAVITY_CLI)
+    const fileImage = vi.fn(async () => ({ filePath: '/repo/shot.png', mimeType: 'image/png', data: PNG }))
+    const images = testImageActions({
+      files: { load: fileImage },
+    })
+    const { container } = render(() => renderMessageContent(resolved.parentObject, {
+      sources: testMessageSources({
+        current: () => resolved,
+        role: () => 'result',
+        fileImages: images.files,
+      }),
+      images,
+    }, { kind: 'tool_result' }, AgentProvider.ANTIGRAVITY_CLI))
+
+    await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe(PNG_DATA_URL))
+    expect(fileImage).toHaveBeenCalledWith('/repo/shot.png')
+    expect(container.textContent ?? '').not.toContain('Showing binary file')
+    expect(container.textContent ?? '').not.toContain('[no output]')
+  })
+})

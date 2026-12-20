@@ -1070,4 +1070,71 @@ describe('createArtifactHtmlGuest', () => {
       guest.dispose()
     }
   })
+
+  it('exposes document.body for reading and toggling class and data-* attributes while rejecting textContent writes', async () => {
+    const parsed = parseArtifactHtml(`
+      <body class="show-guide" data-mode="light">
+        <button id="toggle">Toggle</button>
+        <p id="status"></p>
+        <script>
+          const status = document.getElementById('status')
+          status.textContent = document.body.getAttribute('class') + '|' + document.body.getAttribute('data-mode')
+          document.getElementById('toggle').addEventListener('click', () => {
+            document.body.classList.toggle('dark')
+            document.body.setAttribute('data-mode', 'dark')
+          })
+        </script>
+      </body>
+    `)
+    expect(parsed.diagnostics).toEqual([])
+    const guest = await createArtifactHtmlGuest(parsed, {
+      now: () => 0,
+    })
+    try {
+      const statusId = parsed.nodes.find(node => node.attributes.some(a => a.name === 'id' && a.value === 'status'))!.id
+      const toggleId = parsed.nodes.find(node => node.attributes.some(a => a.name === 'id' && a.value === 'toggle'))!.id
+      expect(guest.run({ ...identity, type: 'start' })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { nodeId: statusId, text: 'show-guide|light' },
+          ],
+        },
+        { type: 'done' },
+      ])
+      expect(guest.run({
+        ...identity,
+        requestId: 2,
+        type: 'input',
+        nodeId: toggleId,
+        event: 'click',
+      })).toMatchObject([
+        {
+          type: 'patch',
+          ops: [
+            { nodeId: 'body', attribute: 'class', value: 'show-guide dark' },
+            { nodeId: 'body', attribute: 'data-mode', value: 'dark' },
+          ],
+        },
+        { type: 'done' },
+      ])
+    }
+    finally {
+      guest.dispose()
+    }
+
+    const blockedText = parseArtifactHtml('<body><script>document.body.textContent = "wiped"</script></body>')
+    const blockedGuest = await createArtifactHtmlGuest(blockedText, {
+      now: () => 0,
+    })
+    try {
+      expect(blockedGuest.run({ ...identity, type: 'start' })[0]).toMatchObject({
+        type: 'failure',
+        reason: 'The script requested a change outside the preview profile.',
+      })
+    }
+    finally {
+      blockedGuest.dispose()
+    }
+  })
 })

@@ -1,11 +1,10 @@
 import type { HtmlPreviewAnchorHandle, HtmlPreviewProps } from './ArtifactHtmlPreview'
 import type { PreviewDiagnostic } from '~/lib/artifactHtmlProtocol'
 import type { readPreviewTree } from '~/lib/artifactHtmlValidation'
-import { batch, createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { batch, createEffect, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
-import { isMotionProperty } from '~/lib/artifactHtmlCss'
 import { hasBlockingDiagnostic } from '~/lib/artifactHtmlProtocol'
 import { createArtifactHtmlWorkerClient } from '~/lib/artifactHtmlWorkerClient'
 import { escapeCssSelector, scrollElementIntoViewWithClearance } from '~/lib/linkFragments'
@@ -108,6 +107,8 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
       return
     }
     const shadow = element.shadowRoot ?? element.attachShadow({ mode: 'open' })
+    const query = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
+    const isReducedMotion = () => query?.matches ?? prefersReducedMotion()
     function showTree(value: Tree) {
       disposeProjection()
       projection = mountArtifactHtmlProjection(
@@ -118,12 +119,13 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
         {
           confirmExternal: confirmLink,
           localLinks: untrack(() => localLinks),
+          reducedMotion: isReducedMotion(),
         },
       )
       setImageUnavailable(projection.imageUnavailable)
     }
     try {
-      client = createArtifactHtmlWorkerClient(identity, ++generation, markup, prefersReducedMotion(), {
+      client = createArtifactHtmlWorkerClient(identity, ++generation, markup, isReducedMotion(), {
         onTree(value) {
           batch(() => {
             showTree(value)
@@ -152,7 +154,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
         onStarted() {
           projection?.setPreparing(false)
           setPhase('running')
-          projection?.setMotion(true, prefersReducedMotion())
+          projection?.setRunning(true)
         },
         onFailure(problem) {
           batch(() => {
@@ -180,10 +182,9 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
       })
       emitAnchorHandle(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
     }
-    const query = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
     const updateMotion = () => {
-      const reduced = query?.matches ?? prefersReducedMotion()
-      projection?.setMotion(phase() === 'running', reduced)
+      const reduced = isReducedMotion()
+      projection?.setReducedMotion(reduced)
       client?.motion(reduced)
     }
     query?.addEventListener('change', updateMotion)
@@ -207,27 +208,13 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
   const firstDiagnostic = () => diagnosticState().items[0]
   const extraDiagnosticCount = () => Math.max(0, diagnosticState().items.length - 1 + diagnosticState().omitted)
 
-  const hasMotionOrScripts = createMemo(() => {
-    const document = tree()
-    return document !== undefined && (document.scripts || document.keyframes.length > 0
-      || document.style.some(rule => rule.declarations.some(declaration => isMotionProperty(declaration.property)))
-      || document.nodes.some(node => node.declarations.some(declaration => isMotionProperty(declaration.property))))
-  })
-
-  const canRun = () => phase() === 'static' && hasMotionOrScripts() && !hasBlockingDiagnostic(diagnosticState().items)
+  const canRun = () => phase() === 'static' && tree()?.scripts === true && !hasBlockingDiagnostic(diagnosticState().items)
   const run = () => {
-    const document = tree()
-    if (!canRun() || !client || !projection || !document)
+    if (!canRun() || !client || !projection)
       return
-    if (document.scripts) {
-      setPhase('starting')
-      projection.setPreparing(true)
-      client.start(projection.controlValues())
-    }
-    else {
-      setPhase('running')
-      projection?.setMotion(true, prefersReducedMotion())
-    }
+    setPhase('starting')
+    projection.setPreparing(true)
+    client.start(projection.controlValues())
   }
   const canControl = () => phase() === 'starting' || phase() === 'running' || phase() === 'stopped'
     || canRun()

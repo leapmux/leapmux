@@ -202,7 +202,7 @@ function isPaintOrVar(value: string): boolean {
   return isPaintValue(value, true)
 }
 
-const gradientDirections = new Set([
+const linearGradientDirections = new Set([
   'to top',
   'to bottom',
   'to left',
@@ -211,22 +211,45 @@ const gradientDirections = new Set([
   'to top right',
   'to bottom left',
   'to bottom right',
+])
+const radialGradientShapes = new Set([
   'circle',
   'ellipse',
 ])
+// Match the alphabetic color regex but are gradient keywords, not CSS colors.
+const nonColorGradientKeywords = new Set([
+  'circle',
+  'ellipse',
+  'from',
+  'at',
+  'to',
+])
 const gradientAngle = /^-?\d{1,3}(?:\.\d{1,2})?(?:deg|turn|rad)$/u
+const radialGradientPosition = /^(?:(?:circle|ellipse) )?at (?:center|left|right|top|bottom)$/u
+const conicGradientPrelude = /^(?:from -?\d{1,3}(?:\.\d{1,2})?(?:deg|turn|rad)(?: at (?:center|left|right|top|bottom))?|at (?:center|left|right|top|bottom))$/u
+const conicStopPosition = /^(?:0|-?(?:\d{1,3}(?:\.\d{1,2})?|\.\d{1,2})(?:%|deg|turn|rad))$/u
 
 function isGradientValue(value: string, allowVars: boolean): boolean {
   const lower = value.toLowerCase()
   if (lower.includes('url('))
     return false
+  let kind: 'linear' | 'radial' | 'conic'
   let prefixLength = 0
-  if (lower.startsWith('linear-gradient('))
+  if (lower.startsWith('linear-gradient(')) {
+    kind = 'linear'
     prefixLength = 'linear-gradient('.length
-  else if (lower.startsWith('radial-gradient('))
+  }
+  else if (lower.startsWith('radial-gradient(')) {
+    kind = 'radial'
     prefixLength = 'radial-gradient('.length
-  else
+  }
+  else if (lower.startsWith('conic-gradient(')) {
+    kind = 'conic'
+    prefixLength = 'conic-gradient('.length
+  }
+  else {
     return false
+  }
   if (!value.endsWith(')'))
     return false
   const stops = splitCssArgs(value.slice(prefixLength, -1), ',')
@@ -234,19 +257,26 @@ function isGradientValue(value: string, allowVars: boolean): boolean {
     return false
   let startIndex = 0
   const first = stops[0]!.toLowerCase()
-  const radialPosition = lower.startsWith('radial-gradient(') && /^(?:(?:circle|ellipse) )?at (?:center|left|right|top|bottom)$/u.test(first)
-  if (radialPosition || gradientAngle.test(first) || gradientDirections.has(first))
+  const hasPrelude = kind === 'linear'
+    ? gradientAngle.test(first) || linearGradientDirections.has(first)
+    : kind === 'radial'
+      ? radialGradientShapes.has(first) || radialGradientPosition.test(first)
+      : conicGradientPrelude.test(first)
+  if (hasPrelude)
     startIndex = 1
   if (stops.length - startIndex < 2)
     return false
+  const stopPosition = kind === 'conic'
+    ? conicStopPosition
+    : lengthValue
   for (let i = startIndex; i < stops.length; i++) {
     const tokens = splitCssArgs(stops[i]!, ' ')
     if (!tokens || tokens.length < 1 || tokens.length > 3)
       return false
-    if (!isPaintValue(tokens[0]!, allowVars))
+    if (nonColorGradientKeywords.has(tokens[0]!.toLowerCase()) || !isPaintValue(tokens[0]!, allowVars))
       return false
     for (let j = 1; j < tokens.length; j++) {
-      if (!lengthValue.test(tokens[j]!))
+      if (!stopPosition.test(tokens[j]!))
         return false
     }
   }

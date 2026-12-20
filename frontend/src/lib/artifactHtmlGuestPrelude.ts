@@ -1,8 +1,9 @@
 /** QuickJS runs this before the document scripts. The host retains the returned dispatch function. */
 export const guestPrelude = String.raw`
-(input, emit, schedule, cancel, config) => {
+(input, emit, schedule, cancel, config, bodyAttrs) => {
   'use strict'
   const nodes = new Map(input.map(node => [node.id, node]))
+  const bodyNode = { id: config.bodyNodeId, parentId: null, tag: 'body', attributes: Array.isArray(bodyAttrs) ? bodyAttrs : [] }
   const elements = new Map()
   const byId = new Map()
   const listeners = new Map()
@@ -346,8 +347,8 @@ export const guestPrelude = String.raw`
           }
           return null
         },
-        querySelector(selector) { return queryNodes(selector, node.id, true) },
-        querySelectorAll(selector) { return queryNodes(selector, node.id, false) },
+        querySelector(selector) { return queryNodes(selector, node.id === bodyNode.id ? null : node.id, true) },
+        querySelectorAll(selector) { return queryNodes(selector, node.id === bodyNode.id ? null : node.id, false) },
         addEventListener(event, callback) { addListener(node.id, event, callback) },
       })
       elements.set(node.id, dom)
@@ -359,6 +360,7 @@ export const guestPrelude = String.raw`
     if (typeof id === 'string') byId.set(id, node)
   }
   const document = Object.freeze({
+    body: element(bodyNode),
     getElementById(id) { const node = byId.get(String(id)); return node ? element(node) : null },
     querySelector(selector) { return queryNodes(selector, null, true) },
     querySelectorAll(selector) { return queryNodes(selector, null, false) },
@@ -404,6 +406,11 @@ export const guestPrelude = String.raw`
       const currentTarget = element(current)
       const message = Object.freeze({ type: event, target, currentTarget, stopPropagation })
       for (const listener of listeners.get(current.id + ':' + event) || []) listener.call(currentTarget, message)
+    }
+    if (!stopped) {
+      const bodyTarget = element(bodyNode)
+      const message = Object.freeze({ type: event, target, currentTarget: bodyTarget, stopPropagation })
+      for (const listener of listeners.get(bodyNode.id + ':' + event) || []) listener.call(bodyTarget, message)
     }
     if (!stopped) {
       const message = Object.freeze({ type: event, target, currentTarget: document, stopPropagation })

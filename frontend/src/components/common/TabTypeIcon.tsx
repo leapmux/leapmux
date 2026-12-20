@@ -21,6 +21,8 @@ export interface TabTypeIconProps {
   tab: Tab
   size?: IconSizeName
   class?: string
+  /** Applies the repeating vertical float animation on agent and terminal icons. */
+  working?: boolean
 }
 
 // Shared per-tab-type icon. Used by TabBar (tab strip) and
@@ -55,7 +57,13 @@ export const TabTypeIcon: Component<TabTypeIconProps> = (props) => {
               : {}
           }
           return (
-            <span class={styles.wrapper}>
+            <span
+              class={styles.wrapper}
+              classList={{ [styles.working]: props.working }}
+              data-working={props.working
+                ? 'true'
+                : undefined}
+            >
               <AgentProviderIcon
                 {...providerProps()}
                 size={iconSize[tokenSize()]}
@@ -83,7 +91,15 @@ export const TabTypeIcon: Component<TabTypeIconProps> = (props) => {
         <Icon icon={Library} size={tokenSize()} {...classProps()} />
       </Match>
       <Match when={props.tab.type === TabType.TERMINAL}>
-        <Icon icon={Terminal} size={tokenSize()} {...classProps()} />
+        <span
+          class={styles.wrapper}
+          classList={{ [styles.working]: props.working }}
+          data-working={props.working
+            ? 'true'
+            : undefined}
+        >
+          <Icon icon={Terminal} size={tokenSize()} {...classProps()} />
+        </span>
       </Match>
       <Match when={props.tab.type === TabType.BROWSER}>
         <Icon icon={Globe} size={tokenSize()} {...classProps()} />

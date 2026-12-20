@@ -416,6 +416,11 @@ export const AppShell: Component = () => {
     // command, so the Control CLI cannot answer differently.
     isWorkspaceMutatable: isWorkspaceMutatableById,
   })
+  // The Worker's answer to "is this agent working", pushed on change and seeded
+  // on hydration. Replaced a client-side derivation over six inputs; see the
+  // store's own header. Declared before `createTabView` so `tabView` can join
+  // each agent's live activity level onto its `AgentTab`.
+  const agentActivityStore = createAgentActivityStore()
   const tabView = createTabView({
     projection,
     state: layoutState,
@@ -426,6 +431,7 @@ export const AppShell: Component = () => {
     // for exactly this kind of earlier caller.
     isWorkspaceMutatable: isWorkspaceMutatableById,
     pendingAckSeq: tabAttentionAck.pendingAckSeq,
+    agentActivity: agentActivityStore,
   })
   tabViewRef = tabView
   // What the Workers section lists and stops: the tunnels that processes in
@@ -446,10 +452,6 @@ export const AppShell: Component = () => {
   const agentInputQueueStore = createAgentInputQueueStore(agentId => tabView.getAgentTab(agentId) !== undefined)
   const controlStore = createControlStore()
   const agentSessionStore = createAgentSessionStore()
-  // The Worker's answer to "is this agent working", pushed on change and seeded
-  // on hydration. Replaced a client-side derivation over six inputs; see the
-  // store's own header.
-  const agentActivityStore = createAgentActivityStore()
   const layoutStore = createLayoutStore({
     drafts,
     getWorkspaceId: () => workspace.activeWorkspaceId(),

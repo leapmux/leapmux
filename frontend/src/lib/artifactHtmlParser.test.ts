@@ -27,14 +27,41 @@ describe('parseArtifactHtml', () => {
     expect(document.nodes.some(node => node.attributes.some(attribute => attribute.name === 'href'))).toBe(false)
   })
 
-  it('validates attributes on transparent wrappers at their source lines', () => {
-    const parsed = parseArtifactHtml('<!doctype html>\n<html lang="en">\n<head><title>Report</title></head>\n<body\n  data-layout="compact"><p>Summary</p></body></html>')
-    expect(parsed.diagnostics).toEqual([
-      { line: 5, reason: 'Unsupported data-layout attribute on <body>.' },
+  it('validates attributes on transparent wrappers at their source lines and forwards body class and data-* attributes', () => {
+    const rejected = parseArtifactHtml('<!doctype html>\n<html lang="en">\n<head><title>Report</title></head>\n<body\n  role="main"><p>Summary</p></body></html>')
+    expect(rejected.diagnostics).toEqual([
+      { line: 5, reason: 'Unsupported role attribute on <body>.' },
     ])
-    expect(parsed.nodes.slice(-2)).toMatchObject([
+    expect(rejected.nodes.slice(-2)).toMatchObject([
       { tag: 'p' },
       { tag: '#text', text: 'Summary' },
+    ])
+
+    const forwarded = parseArtifactHtml('<!doctype html>\n<html lang="en">\n<head><title>Report</title></head>\n<body class="dark show-guide" data-layout="compact"><p>Summary</p></body></html>')
+    expect(forwarded.diagnostics).toEqual([])
+    expect(forwarded.bodyAttributes).toEqual([
+      { name: 'class', value: 'dark show-guide' },
+      { name: 'data-layout', value: 'compact' },
+    ])
+    expect(toPreviewTreePayload(forwarded).bodyAttributes).toEqual([
+      { name: 'class', value: 'dark show-guide' },
+      { name: 'data-layout', value: 'compact' },
+    ])
+    expect(readPreviewTree(toPreviewTreePayload(forwarded))?.bodyAttributes).toEqual([
+      { name: 'class', value: 'dark show-guide' },
+      { name: 'data-layout', value: 'compact' },
+    ])
+
+    const invalidBodyData = parseArtifactHtml('<body class="bad@class" data-1bad="x"><p>Hi</p></body>')
+    expect(invalidBodyData.diagnostics).toEqual([
+      { line: 1, reason: 'Unsupported class attribute on <body>.' },
+      { line: 1, reason: 'Unsupported data-1bad attribute on <body>.' },
+    ])
+    expect(invalidBodyData.bodyAttributes).toEqual([])
+
+    const htmlRejected = parseArtifactHtml('<html class="dark"><head></head><body><p>Hi</p></body></html>')
+    expect(htmlRejected.diagnostics).toEqual([
+      { line: 1, reason: 'Unsupported class attribute on <html>.' },
     ])
   })
 
@@ -277,7 +304,11 @@ describe('parseArtifactHtml', () => {
         body > .card { border-radius: 6px; }
         html > body > .card { opacity: 0.9; }
         html.dark { background: #000; }
+        body.dark { color: #eee; }
         body.dark .card { background: #222; }
+        body[data-theme="dark"] > .card { border-color: #444; }
+        body:not(.dark) .title { color: #222; }
+        html > body.dark .card { padding: 4px; }
         :root.dark { --accent: #f90; }
         html[data-theme="dark"] > body { color: #fff; }
         body + .sibling { display: none; }
@@ -302,6 +333,11 @@ describe('parseArtifactHtml', () => {
       ':host .title',
       ':host > div > .card',
       ':host > div > .card',
+      ':host > div.dark',
+      ':host > div.dark .card',
+      ':host > div[data-theme="dark"] > .card',
+      ':host > div:not(.dark) .title',
+      ':host > div.dark .card',
       ':host > div > .Upper',
       '.kept',
     ])
@@ -618,7 +654,7 @@ describe('parseArtifactHtml', () => {
     expect(multilineAndKeyframes.diagnostics).toEqual([
       { line: 3, reason: 'Unsupported value for "position": "fixed".' },
       { line: 4, reason: 'Unsupported @keyframes name "1bad".' },
-      { line: 5, reason: 'Unsupported keyframe step "150%" in @keyframes "spin". Use one percentage for each step.' },
+      { line: 5, reason: 'Unsupported keyframe step "150%" in @keyframes "spin". Use percentages from 0% to 100%, "from", or "to".' },
       { line: 6, reason: 'Duplicate @keyframes "spin".' },
       { line: 8, reason: '!important is not supported on "transition" ("transition: opacity 1s !important").' },
     ])
@@ -1011,6 +1047,173 @@ describe('parseArtifactHtml', () => {
       `<path title="${path}"/>`,
     ]) {
       expect(parseArtifactHtml(`<svg>${markup}</svg>`).diagnostics.some(item => !item.warning)).toBe(true)
+    }
+  })
+
+  it('expands comma-separated @keyframes step lists and enforces the 12-step limit', () => {
+    const valid = parseArtifactHtml(`
+      <style>
+        @keyframes pulse {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.35; }
+        }
+        @keyframes ends {
+          FROM, 50%, TO { transform: scale(1); }
+        }
+      </style>
+      <div class="dot"></div>
+    `)
+    expect(valid.diagnostics).toEqual([])
+    expect(valid.keyframes).toEqual([
+      {
+        name: 'pulse',
+        steps: [
+          {
+            percent: 0,
+            declarations: [
+              { property: 'opacity', value: '1' },
+            ],
+          },
+          {
+            percent: 100,
+            declarations: [
+              { property: 'opacity', value: '1' },
+            ],
+          },
+          {
+            percent: 50,
+            declarations: [
+              { property: 'opacity', value: '0.35' },
+            ],
+          },
+        ],
+      },
+      {
+        name: 'ends',
+        steps: [
+          {
+            percent: 0,
+            declarations: [
+              { property: 'transform', value: 'scale(1)' },
+            ],
+          },
+          {
+            percent: 50,
+            declarations: [
+              { property: 'transform', value: 'scale(1)' },
+            ],
+          },
+          {
+            percent: 100,
+            declarations: [
+              { property: 'transform', value: 'scale(1)' },
+            ],
+          },
+        ],
+      },
+    ])
+    expect(readPreviewTree(toPreviewTreePayload(valid))).toBeDefined()
+
+    const invalidStep = parseArtifactHtml('<style>@keyframes bad { 0%, 150% { opacity: 1; } 50% { opacity: 0.5; } }</style>')
+    expect(invalidStep.diagnostics).toEqual([
+      { line: 1, reason: 'Unsupported keyframe step "0%,150%" in @keyframes "bad". Use percentages from 0% to 100%, "from", or "to".' },
+    ])
+    expect(invalidStep.keyframes[0]?.steps.map(step => step.percent)).toEqual([50])
+
+    for (const badStep of [
+      '0%, ',
+      ', 100%',
+      '0%, , 100%',
+      '-10%, 50%',
+      '12.5%, 50%',
+    ]) {
+      const parsedBad = parseArtifactHtml(`<style>@keyframes b { ${badStep} { opacity: 1; } }</style>`)
+      expect(parsedBad.diagnostics.length, badStep).toBeGreaterThan(0)
+      expect(parsedBad.keyframes[0]?.steps ?? [], badStep).toEqual([])
+    }
+
+    // Declaration diagnostics inside a comma-separated step are reported once, not per percentage.
+    const singleDeclDiag = parseArtifactHtml('<style>@keyframes once { 0%, 100% { position: fixed; } }</style>')
+    expect(singleDeclDiag.diagnostics).toEqual([
+      { line: 1, reason: 'Unsupported value for "position": "fixed".' },
+    ])
+
+    // Exactly 12 expanded steps succeeds; 13 expanded steps trips the limit.
+    const atLimit = parseArtifactHtml(`
+      <style>
+        @keyframes exact12 {
+          0%, 10%, 20%, 30%, 40%, 50% { opacity: 1; }
+          60%, 70%, 80%, 90%, 95%, 100% { opacity: 0; }
+        }
+      </style>
+    `)
+    expect(atLimit.diagnostics).toEqual([])
+    expect(atLimit.keyframes[0]?.steps).toHaveLength(12)
+    expect(readPreviewTree(toPreviewTreePayload(atLimit))).toBeDefined()
+
+    const tooMany = parseArtifactHtml(`
+      <style>
+        @keyframes overflow {
+          0%, 10%, 20%, 30%, 40%, 50%, 60% { opacity: 1; }
+          70%, 80%, 90%, 95%, 98%, 100% { opacity: 0; }
+        }
+      </style>
+    `)
+    expect(tooMany.diagnostics).toEqual([
+      { line: 3, reason: '@keyframes "overflow" exceeds the 12-step limit.' },
+    ])
+    expect(tooMany.keyframes).toEqual([])
+    expect(readPreviewTree(toPreviewTreePayload(tooMany))).toBeDefined()
+  })
+
+  it('accepts embedded PNG, JPEG, GIF, and WebP data URIs up to maxImageCharacters and reports a size diagnostic when exceeded', () => {
+    const mediumPayload = 'A'.repeat(150_000)
+    for (const mime of [
+      'image/png',
+      'image/jpeg',
+      'image/gif',
+      'image/webp',
+    ]) {
+      const uri = `data:${mime};base64,${mediumPayload}`
+      const parsed = parseArtifactHtml(`<img src="${uri}" alt="shot" />`)
+      expect(parsed.diagnostics, mime).toEqual([])
+      const tree = readPreviewTree(toPreviewTreePayload(parsed))
+      expect(tree?.nodes[0]?.attributes, mime).toContainEqual({ name: 'src', value: uri })
+    }
+
+    const prefix = 'data:image/png;base64,'
+    const exactLimit = `${prefix}${'A'.repeat(HTML_PREVIEW_LIMITS.maxImageCharacters - prefix.length)}`
+    const parsedExact = parseArtifactHtml(`<img src="${exactLimit}" alt="exact" />`)
+    expect(parsedExact.diagnostics).toEqual([])
+    expect(readPreviewTree(toPreviewTreePayload(parsedExact))?.nodes[0]?.attributes).toContainEqual({ name: 'src', value: exactLimit })
+
+    const oversized = `${exactLimit}A`
+    const parsedOversized = parseArtifactHtml(`<img src="${oversized}" alt="huge" />`)
+    expect(parsedOversized.diagnostics).toEqual([
+      {
+        line: 1,
+        reason: `The embedded image src attribute on <img> exceeds the ${HTML_PREVIEW_LIMITS.maxImageCharacters}-character limit.`,
+      },
+    ])
+    expect(parsedOversized.nodes[0]?.attributes).toEqual([
+      { name: 'alt', value: 'huge' },
+    ])
+
+    // Worker output with an oversized image src is also rejected by the host protocol validator.
+    const tamperedTree = toPreviewTreePayload(parsedExact)
+    tamperedTree.nodes[0]!.attributes = [
+      { name: 'src', value: oversized },
+    ]
+    expect(readPreviewTree(tamperedTree)).toBeUndefined()
+
+    // Disallowed schemes and MIME types still report the unsupported-attribute diagnostic even when long.
+    for (const badSrc of [
+      `data:image/svg+xml;base64,${'A'.repeat(HTML_PREVIEW_LIMITS.maxImageCharacters)}`,
+      `data:image/bmp;base64,${mediumPayload}`,
+      'https://example.com/shot.png',
+    ]) {
+      const parsedBad = parseArtifactHtml(`<img src="${badSrc}" />`)
+      expect(parsedBad.diagnostics[0]?.reason, badSrc.slice(0, 32)).toContain('Unsupported src attribute')
     }
   })
 })

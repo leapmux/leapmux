@@ -419,9 +419,11 @@ test.describe('unified flat places and needs attention section', () => {
       return box!.x + box!.width / 2
     }
 
-    // 1. Workers section (Worker row actionSlot button).
+    // 1. Workers section (Worker row actionSlot button and resting StatusDot).
     const workersHeaderX = await headerChevronCenterX('section-header-workers')
     const workerRow = page.locator('[data-testid="section-header-workers"] [data-testid="worker-row"]:visible').first()
+    const workerDotX = await centerXOf(workerRow.locator('[data-status]').first())
+    expect(Math.abs(workerDotX - workersHeaderX), `Workers dot (${workerDotX}) vs header (${workersHeaderX})`).toBeLessThanOrEqual(1)
     await workerRow.hover()
     const workerMenuBtn = workerRow.locator('[data-dropdown-trigger]').first()
     const workerMenuX = await centerXOf(workerMenuBtn)
@@ -485,6 +487,29 @@ test.describe('unified flat places and needs attention section', () => {
     await expect(wsRow.locator('.badge[data-variant="secondary"][data-tab-count="3"]')).toHaveCSS('opacity', '1')
     await expectCountAligned(workspaceRow(page, bgWs).locator('.badge[data-variant="secondary"][data-tab-count="1"]'))
     await expectCountAligned(wsRow.locator('.badge[data-variant="secondary"][data-tab-count="3"]'))
+
+    // Align tab-row and collapsed place-row notification dots with Workers' StatusDot and header chevron.
+    await expandWorkspaceRow(page, bgWs)
+    const bgSubtree = workspaceChildren(page, bgWs)
+    const bgLeaf = bgSubtree.locator('[data-testid="tab-tree-leaf"]:visible').filter({ hasText: 'Finished shell' }).first()
+    const bgLeafDot = bgLeaf.getByTestId('sidebar-tab-notification')
+    await expect(bgLeafDot).toBeVisible()
+    await expect(bgLeafDot).toHaveCSS('opacity', '1')
+    const bgLeafDotX = await centerXOf(bgLeafDot)
+    expect(Math.abs(bgLeafDotX - workerDotX), `Sidebar notification dot (${bgLeafDotX}) vs worker dot (${workerDotX})`).toBeLessThanOrEqual(1)
+    expect(Math.abs(bgLeafDotX - wsHeaderX), `Sidebar notification dot (${bgLeafDotX}) vs header (${wsHeaderX})`).toBeLessThanOrEqual(1)
+    await bgLeaf.hover()
+    await expect(bgLeafDot).toHaveCSS('opacity', '0')
+    await expect(bgLeaf.getByTestId('workspace-tab-menu-trigger')).toHaveCSS('opacity', '1')
+
+    const bgPlaceRow = bgSubtree.locator('[data-place]:visible').first()
+    await bgPlaceRow.click()
+    const bgPlaceDot = bgPlaceRow.getByTestId('sidebar-tab-notification')
+    await expect(bgPlaceDot).toBeVisible()
+    await mainShellLeaf.hover()
+    await expect(bgPlaceDot).toHaveCSS('opacity', '1')
+    const bgPlaceDotX = await centerXOf(bgPlaceDot)
+    expect(Math.abs(bgPlaceDotX - workerDotX), `Collapsed place dot (${bgPlaceDotX}) vs worker dot (${workerDotX})`).toBeLessThanOrEqual(1)
     await testInfo.attach('workspace-tabs', { body: await sidebarSectionHeader(page, 'workspaces_in_progress').screenshot(), contentType: 'image/png' })
 
     // 4. Files section (vertically scrolling DirectoryTree): verify scrollbar is active and check alignment.

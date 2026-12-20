@@ -4,6 +4,7 @@ import { iconSize, sidebarActionRight, sidebarRowInsetRight, sidebarRowSurface }
 
 export const node = style({
   'position': 'relative',
+  'isolation': 'isolate',
   'display': 'flex',
   'alignItems': 'center',
   'gap': 'var(--space-1)',

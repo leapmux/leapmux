@@ -5,9 +5,9 @@ import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, onCleanup, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentProvider, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import { onStorageAccountChange, setStorageAccountForTests } from '~/lib/browserStorage'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
@@ -25,6 +25,13 @@ import * as iconButtonStyles from '../common/IconButton.css'
 import { label as workingTreeLabel } from '../common/WorkingTree.css'
 import * as terminalStatusStyles from '../shell/terminalStatus.css'
 import { labelWithStats } from '../tree/sharedTree.css'
+import {
+  actionSlot,
+  actionSlotResting,
+  rowWithRestingAction,
+  rowWithRestingClusterAction,
+  sidebarActions,
+} from '../tree/sidebarActions.css'
 import { WorkspaceTabTree } from './WorkspaceTabTree'
 import { buildTree } from './workspaceTabTree.model'
 
@@ -261,7 +268,8 @@ describe('WorkspaceTabTree interactions', () => {
 
     const close = screen.getByTestId('workspace-tab-close')
     const trigger = screen.getByTestId('workspace-tab-menu-trigger')
-    expect(trigger.closest('div')).toBe(close.closest('div'))
+    expect(trigger.closest(`.${sidebarActions}`)).toBe(close.closest(`.${sidebarActions}`))
+    expect(trigger.closest(`.${actionSlot}`)).not.toBeNull()
     await fireEvent.click(trigger)
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
     expect(onClose).not.toHaveBeenCalled()
@@ -2358,8 +2366,11 @@ describe('WorkspaceTabTree tab status', () => {
     const status = within(builder).getByTestId('tab-status')
     expect(status).toHaveAttribute('data-tone', 'success')
     expect(within(status).getByTestId('tab-status-text')).toHaveTextContent('Migrating rows')
-    expect(within(status).getByRole('progressbar'), 'a progress of 0 is an empty ring').toHaveAttribute('aria-valuenow', '0')
+    const progress = within(builder).getByRole('progressbar', { name: 'Migrating rows' })
+    expect(progress, 'a progress of 0 still draws the wash').toHaveAttribute('aria-valuenow', '0')
+    expect(progress).toHaveAttribute('data-tone', 'success')
     expect(within(quiet).queryByTestId('tab-status')).toBeNull()
+    expect(within(quiet).queryByRole('progressbar')).toBeNull()
   })
 
   // A status changes without changing the tree's structure, so the row must
@@ -2445,8 +2456,17 @@ describe('WorkspaceTabTree activity marker', () => {
     const [marked, quiet] = screen.getAllByTestId('tab-tree-leaf')
     if (marked === undefined || quiet === undefined)
       throw new Error('expected two leaf rows')
-    expect(within(marked).getByTestId(MARKER)).toBeInTheDocument()
+    const dot = within(marked).getByTestId(MARKER)
+    const menuTrigger = within(marked).getByTestId('workspace-tab-menu-trigger')
+    const slot = dot.closest(`.${actionSlot}`)
+    expect(slot).not.toBeNull()
+    expect(slot!.closest(`.${sidebarActions}`)).not.toBeNull()
+    expect(menuTrigger.closest(`.${actionSlot}`)).toBe(slot)
+    expect(dot.className).toContain(actionSlotResting)
+    expect(marked.className).toContain(rowWithRestingAction)
+
     expect(within(quiet).queryByTestId(MARKER)).not.toBeInTheDocument()
+    expect(quiet.className).not.toContain(rowWithRestingAction)
   })
 
   it('leaves the group header unmarked while it is expanded', async () => {
@@ -2460,14 +2480,34 @@ describe('WorkspaceTabTree activity marker', () => {
     expect(within(branchRow()).queryByTestId(MARKER)).not.toBeInTheDocument()
   })
 
-  it('rolls the marker up to a collapsed branch header', async () => {
-    renderTabs(() => [
-      repoTab('a1', true),
-    ], 'ws-marker-branch')
+  it('rolls the marker up to a collapsed branch header inside its actionSlot', async () => {
+    const startActions = stubWorkspaceStartActions()
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[
+          repoTab('a1', true),
+        ]}
+        activeTabKey={null}
+        onTabClick={() => {}}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-marker-branch"
+        startActions={startActions}
+        branchActions={stubBranchRefActions()}
+      />
+    ))
 
-    await fireEvent.click(branchRow())
+    const group = branchRow()
+    expect(group.className).not.toContain(rowWithRestingClusterAction)
+    await fireEvent.click(group)
 
-    expect(within(branchRow()).getByTestId(MARKER)).toBeInTheDocument()
+    const dot = within(group).getByTestId(MARKER)
+    const slot = dot.closest(`.${actionSlot}`)
+    expect(slot).not.toBeNull()
+    expect(dot.className).toContain(actionSlotResting)
+    expect(group.className).toContain(rowWithRestingClusterAction)
+    expect(group.querySelector('[data-dropdown-trigger]')?.closest(`.${actionSlot}`)).toBe(slot)
   })
 
   it('leaves a collapsed header unmarked when nothing under it is marked', async () => {
@@ -3203,8 +3243,9 @@ it('targets each checkout and folder action with its own Worker and pin', () => 
     const menuBtn = rowEl.querySelector<HTMLButtonElement>('[data-dropdown-trigger]')!
     // `+` and `⋯` share one trailing action container in order (`+` before `⋯`)
     // so hovering the row reveals both side by side without overlap.
-    const tray = newTabBtn.closest('div')!
-    expect(tray).toBe(menuBtn.closest('div'))
+    const tray = newTabBtn.closest(`.${sidebarActions}`)!
+    expect(tray).toBe(menuBtn.closest(`.${sidebarActions}`))
+    expect(menuBtn.closest(`.${actionSlot}`)).not.toBeNull()
     expect(newTabBtn.compareDocumentPosition(menuBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     fireEvent.click(newTabBtn)
     expect(startActions.onNewAgentAt).toHaveBeenLastCalledWith({
@@ -3539,4 +3580,102 @@ it('keeps pinned home and directory labels tildified and stable across offline a
   expect(retryItems).toHaveLength(2)
   fireEvent.click(retryItems[1]!)
   expect(resolvePins).toHaveBeenCalledExactlyOnceWith(['pin-notes'])
+})
+
+it('marks working agent and terminal icons in WorkspaceTabTree and updates in place without animating notification-only tabs', () => {
+  const workerOnline = createWorkerOnlineStore()
+  const baseAgent: Tab = {
+    type: TabType.AGENT,
+    id: 'a-work',
+    workspaceId: 'ws-work',
+    workerId: 'w1',
+    title: 'Working agent',
+    workingDir: '/tmp/work',
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    agentStatus: AgentStatus.ACTIVE,
+    agentActivityState: AgentActivityState.WORKING,
+  }
+  const attentionAgent: Tab = {
+    type: TabType.AGENT,
+    id: 'a-attn',
+    workspaceId: 'ws-work',
+    workerId: 'w1',
+    title: 'Waiting agent',
+    workingDir: '/tmp/work',
+    agentProvider: AgentProvider.CODEX,
+    agentStatus: AgentStatus.ACTIVE,
+    agentActivityState: AgentActivityState.WAITING_FOR_USER,
+    hasNotification: true,
+  }
+  const startingTerminal: Tab = {
+    type: TabType.TERMINAL,
+    id: 't-start',
+    workspaceId: 'ws-work',
+    workerId: 'w1',
+    title: 'Starting shell',
+    workingDir: '/tmp/work',
+    status: TerminalStatus.STARTING,
+  }
+  const progressTerminal: Tab = {
+    type: TabType.TERMINAL,
+    id: 't-prog',
+    workspaceId: 'ws-work',
+    workerId: 'w1',
+    title: 'Progress shell',
+    workingDir: '/tmp/work',
+    status: TerminalStatus.READY,
+    progressState: TerminalProgress_State.INDETERMINATE,
+  }
+
+  const [tabs, setTabs] = createSignal<Tab[]>([
+    baseAgent,
+    attentionAgent,
+    startingTerminal,
+    progressTerminal,
+  ])
+  const [archived, setArchived] = createSignal(false)
+  renderTree(() => (
+    <WorkspaceTabTree
+      repoGitStore={repoGitStore}
+      tabs={tabs()}
+      activeTabKey={null}
+      onTabClick={() => {}}
+      archived={archived()}
+      isLocalWorkerFn={() => false}
+      isWorkerStreamOnline={workerOnline.isOnline}
+      workspaceId="ws-work"
+    />
+  ))
+
+  const rowFor = (id: string) => screen.getAllByTestId('tab-tree-leaf').find(el => el.getAttribute('data-tab-id') === id)!
+
+  expect(rowFor('a-work').querySelector('[data-working="true"]')).not.toBeNull()
+  expect(rowFor('a-attn').querySelector('[data-working="true"]')).toBeNull()
+  expect(within(rowFor('a-attn')).getByTestId('sidebar-tab-notification')).toBeInTheDocument()
+  expect(rowFor('t-start').querySelector('[data-working="true"]')).not.toBeNull()
+  expect(rowFor('t-prog').querySelector('[data-working="true"]')).not.toBeNull()
+  const oscProgress = within(rowFor('t-prog')).getByRole('progressbar', { name: 'Terminal progress' })
+  expect(oscProgress).toHaveAttribute('data-indeterminate', 'true')
+  expect(oscProgress).not.toHaveAttribute('aria-valuenow')
+
+  // Transitioning agent from WORKING to IDLE clears the animation in place.
+  setTabs([
+    { ...baseAgent, agentActivityState: AgentActivityState.IDLE },
+    attentionAgent,
+    startingTerminal,
+    progressTerminal,
+  ])
+  expect(rowFor('a-work').querySelector('[data-working="true"]')).toBeNull()
+
+  // Worker stream going offline clears remaining working icons.
+  workerOnline.setOnline('w1', false)
+  expect(rowFor('t-start').querySelector('[data-working="true"]')).toBeNull()
+  expect(rowFor('t-prog').querySelector('[data-working="true"]')).toBeNull()
+
+  // Archived workspace suppresses working icons even when online.
+  workerOnline.setOnline('w1', true)
+  expect(rowFor('t-start').querySelector('[data-working="true"]')).not.toBeNull()
+  setArchived(true)
+  expect(rowFor('t-start').querySelector('[data-working="true"]')).toBeNull()
+  expect(rowFor('t-prog').querySelector('[data-working="true"]')).toBeNull()
 })

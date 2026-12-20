@@ -11,6 +11,7 @@ import { HTML_PREVIEW_LIMITS, isControlProjectionTag } from '~/lib/artifactHtmlP
 import { LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
 import { isTypingContext } from '~/lib/textInputBehavior'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
+import { animatedPng } from '~/test-support/imageBytes'
 import { ArtifactHtmlPreview } from './ArtifactHtmlPreview'
 import { ArtifactHtmlPreviewSurface } from './ArtifactHtmlPreviewSurface'
 
@@ -121,23 +122,33 @@ describe('ArtifactHtmlPreview', () => {
     expect(input.closest('[inert]')).toBeNull()
   })
 
-  it('lets the user run and stop a standalone transition', async () => {
+  it('plays standalone CSS transitions immediately without Run preview and pauses them under prefers-reduced-motion', async () => {
     vi.stubGlobal('Worker', PreviewWorker)
+    let matchesReduced = false
+    const listeners = new Set<() => void>()
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      get matches() {
+        return matchesReduced
+      },
+      addEventListener: (_type: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_type: string, fn: () => void) => listeners.delete(fn),
+    })))
     render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode('<p style="transition-property: opacity; transition-duration: 1s">Ready</p>')} visible />)
 
     await waitFor(() => expect(previewRoot().textContent).toContain('Ready'))
-    const run = await screen.findByRole('button', { name: 'Run preview' })
-    expect(previewRoot().textContent).toContain('transition: none !important')
-    fireEvent.click(run)
+    expect(screen.queryByRole('button', { name: 'Run preview' })).toBeNull()
     expect(previewRoot().textContent).not.toContain('transition: none !important')
     expect(PreviewWorker.instances[0]?.requests.map(request => request.type)).toEqual(['init'])
 
-    fireEvent.click(screen.getByRole('button', { name: 'Stop preview' }))
-    await waitFor(() => {
-      expect(PreviewWorker.instances[0]?.terminate).toHaveBeenCalledOnce()
-      expect(screen.getByRole('button', { name: 'Run preview' })).toBeInTheDocument()
-      expect(previewRoot().textContent).toContain('transition: none !important')
-    })
+    matchesReduced = true
+    for (const listener of listeners)
+      listener()
+    expect(previewRoot().textContent).toContain('transition: none !important')
+
+    matchesReduced = false
+    for (const listener of listeners)
+      listener()
+    expect(previewRoot().textContent).not.toContain('transition: none !important')
   })
 
   it('contains focus and rejects protected style changes and stale generation frames', async () => {
@@ -652,6 +663,60 @@ describe('ArtifactHtmlPreview', () => {
     expect(surface?.firstElementChild?.className).toBe('card')
   })
 
+  it('forwards body class and data-* attributes onto the Shadow DOM surface container and updates them from patches', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const markup = `
+      <!doctype html>
+      <html lang="en">
+      <head>
+        <style>
+          body.dark .card { color: rgb(240, 240, 240); }
+          body[data-layout="compact"] > .card { padding: 4px; }
+        </style>
+      </head>
+      <body class="show-guide" data-layout="compact">
+        <div class="card">Body surface</div>
+        <button id="toggle">Toggle</button>
+        <script>void 0</script>
+      </body>
+      </html>
+    `
+    render(() => (
+      <ArtifactHtmlPreviewSurface
+        bytes={new TextEncoder().encode(markup)}
+        visible
+      />
+    ))
+
+    await waitFor(() => expect(previewRoot().querySelector('.card')).not.toBeNull())
+    expect(screen.queryByTestId('artifact-html-diagnostic')).toBeNull()
+    const surface = Array.from(previewRoot().children).find(el => el.tagName === 'DIV')
+    expect(surface?.className).toBe('show-guide')
+    expect(surface?.getAttribute('data-layout')).toBe('compact')
+    const stylesheet = previewRoot().querySelector('style')?.textContent ?? ''
+    expect(stylesheet).toContain(':host > div.dark .card{color:rgb(240, 240, 240)}')
+    expect(stylesheet).toContain(':host > div[data-layout="compact"] > .card{padding:4px}')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Run preview' }))
+    await screen.findByText('Preview running.')
+    fireEvent.click(previewRoot().querySelector('button')!)
+
+    const active = PreviewWorker.instances.at(-1)!
+    await waitFor(() => expect(active.inputRequests).toHaveLength(1))
+    const req = active.inputRequests[0]!
+    active.port!.postMessage({
+      ...req,
+      type: 'patch',
+      ops: [
+        { nodeId: 'body', attribute: 'class', value: 'show-guide dark' },
+        { nodeId: 'body', attribute: 'data-layout', value: null },
+      ],
+    })
+    active.port!.postMessage({ ...req, type: 'done' })
+    await waitFor(() => expect(surface?.className).toBe('show-guide dark'))
+    expect(surface?.hasAttribute('data-layout')).toBe(false)
+  })
+
   it('offers Open in offline Browser tab on diagnostic when callback is provided, and omits it when unset', async () => {
     const onOpenInOfflineBrowserTab = vi.fn()
     // Invalid UTF-8 bytes trigger an immediate diagnostic without starting a worker.
@@ -794,14 +859,18 @@ describe('ArtifactHtmlPreview', () => {
     expect(screen.getByTestId('artifact-html-diagnostic-list')).toHaveTextContent('… and 3 more.')
   })
 
-  it('enables Run preview when motion declarations live inside @media rules', async () => {
+  it('plays CSS motion inside @media rules immediately without Run preview and respects initial reduced motion', async () => {
     vi.stubGlobal('Worker', PreviewWorker)
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
     const markup = '<style>@media (prefers-reduced-motion: no-preference) { .box { transition: opacity 200ms ease; } }</style><div class="box">Box</div>'
     render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode(markup)} visible />)
-    const run = await screen.findByRole('button', { name: 'Run preview' })
+    await waitFor(() => expect(previewRoot().querySelector('.box')).not.toBeNull())
+    expect(screen.queryByRole('button', { name: 'Run preview' })).toBeNull()
     expect(previewRoot().textContent).toContain('transition: none !important')
-    fireEvent.click(run)
-    expect(previewRoot().textContent).not.toContain('transition: none !important')
   })
 
   it('keeps the previous shadow DOM mounted while the next HTML revision worker initializes', async () => {
@@ -829,17 +898,203 @@ describe('ArtifactHtmlPreview', () => {
     view.unmount()
   })
 
-  it('allows motion with a style warning and blocks it when the same document requests a resource', async () => {
+  it('allows scripts with a style warning and blocks Run preview when the same document requests a resource', async () => {
     vi.stubGlobal('Worker', PreviewWorker)
     const encoder = new TextEncoder()
-    const markup = '<p style="transition: opacity 1s; backdrop-filter: blur(4px)">Hi</p>'
+    const markup = '<p style="transition: opacity 1s; backdrop-filter: blur(4px)">Hi</p><script>console.log("ok")</script>'
     const [bytes, setBytes] = createSignal(encoder.encode(markup))
     render(() => <ArtifactHtmlPreviewSurface bytes={bytes()} visible />)
     expect(await screen.findByTestId('artifact-html-diagnostic')).toHaveTextContent('Preview may look different')
-    fireEvent.click(screen.getByRole('button', { name: 'Run preview' }))
     expect(previewRoot().textContent).not.toContain('transition: none !important')
+    fireEvent.click(screen.getByRole('button', { name: 'Run preview' }))
+    await screen.findByText('Preview running.')
     setBytes(encoder.encode(`${markup}<script src="remote.js"></script>`))
     await waitFor(() => expect(screen.getByTestId('artifact-html-diagnostic')).toHaveTextContent('Only inline'))
     expect(screen.queryByRole('button', { name: 'Run preview' })).toBeNull()
+  })
+
+  it('projects static and animated PNG, GIF, and WebP data URIs as blob URLs and rejects malformed containers', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    let urlIndex = 0
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:raster-${++urlIndex}`)
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const toDataUrl = (mime: string, bytes: Iterable<number>) => `data:${mime};base64,${btoa(String.fromCharCode(...bytes))}`
+
+    // Minimal valid 1x1 lossless static WebP (VP8L, RIFF size = 18).
+    const staticVp8l = toDataUrl('image/webp', [
+      0x52,
+      0x49,
+      0x46,
+      0x46,
+      18,
+      0,
+      0,
+      0,
+      0x57,
+      0x45,
+      0x42,
+      0x50,
+      0x56,
+      0x50,
+      0x38,
+      0x4C,
+      6,
+      0,
+      0,
+      0,
+      0x2F,
+      0,
+      0,
+      0,
+      0,
+      0,
+    ])
+    // Valid animated WebP: VP8X (anim flag 0x02) + 24-byte ANMF chunk (16-byte header + 8-byte payload).
+    const animatedWebp = toDataUrl('image/webp', [
+      0x52,
+      0x49,
+      0x46,
+      0x46,
+      54,
+      0,
+      0,
+      0,
+      0x57,
+      0x45,
+      0x42,
+      0x50,
+      0x56,
+      0x50,
+      0x38,
+      0x58,
+      10,
+      0,
+      0,
+      0,
+      0x02,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0x41,
+      0x4E,
+      0x4D,
+      0x46,
+      24,
+      0,
+      0,
+      0,
+      ...new Uint8Array(24),
+    ])
+    // Valid 2-frame animated PNG (APNG).
+    const validApng = toDataUrl('image/png', animatedPng(2))
+    // Valid 2-frame animated GIF (GIF89a, 1x1, two image descriptors, trailer 0x3B).
+    const animatedGif = toDataUrl('image/gif', [
+      0x47,
+      0x49,
+      0x46,
+      0x38,
+      0x39,
+      0x61,
+      1,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0x2C,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      2,
+      0,
+      0x2C,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      2,
+      0,
+      0x3B,
+    ])
+    // Inconsistent APNG (declares 2 frames but holds only 1 fcTL) and malformed WebP (bad RIFF length).
+    const inconsistentApng = toDataUrl('image/png', animatedPng(1, 2))
+    const malformedWebp = toDataUrl('image/webp', [
+      0x52,
+      0x49,
+      0x46,
+      0x46,
+      99,
+      0,
+      0,
+      0,
+      0x57,
+      0x45,
+      0x42,
+      0x50,
+      0x56,
+      0x50,
+      0x38,
+      0x4C,
+      6,
+      0,
+      0,
+      0,
+      0x2F,
+      0,
+      0,
+      0,
+      0,
+      0,
+    ])
+
+    const encoder = new TextEncoder()
+    const [bytes, setBytes] = createSignal(encoder.encode(`<img alt="static-vp8l" src="${staticVp8l}" />`))
+    const view = render(() => <ArtifactHtmlPreviewSurface bytes={bytes()} visible />)
+
+    await waitFor(() => expect(previewRoot().querySelector('img')?.getAttribute('src')).toBe('blob:raster-1'))
+    expect(screen.queryByTestId('artifact-html-diagnostic')).toBeNull()
+
+    setBytes(encoder.encode(`<img alt="animated-webp" src="${animatedWebp}" />`))
+    await waitFor(() => expect(previewRoot().querySelector('img')?.getAttribute('src')).toBe('blob:raster-2'))
+
+    setBytes(encoder.encode(`<img alt="valid-apng" src="${validApng}" />`))
+    await waitFor(() => expect(previewRoot().querySelector('img')?.getAttribute('src')).toBe('blob:raster-3'))
+
+    setBytes(encoder.encode(`<img alt="animated-gif" src="${animatedGif}" />`))
+    await waitFor(() => expect(previewRoot().querySelector('img')?.getAttribute('src')).toBe('blob:raster-4'))
+    expect(createObjectURL).toHaveBeenCalledTimes(4)
+
+    setBytes(encoder.encode(`<img alt="inconsistent-apng" src="${inconsistentApng}" />`))
+    await waitFor(() => expect(previewRoot().querySelector('img')?.getAttribute('alt')).toBe('inconsistent-apng'))
+    expect(previewRoot().querySelector('img')?.hasAttribute('src')).toBe(false)
+
+    setBytes(encoder.encode(`<img alt="malformed-webp" src="${malformedWebp}" />`))
+    await waitFor(() => expect(previewRoot().querySelector('img')?.getAttribute('alt')).toBe('malformed-webp'))
+    expect(previewRoot().querySelector('img')?.hasAttribute('src')).toBe(false)
+    expect(createObjectURL).toHaveBeenCalledTimes(4)
+
+    view.unmount()
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:raster-1')
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:raster-2')
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:raster-3')
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:raster-4')
   })
 })

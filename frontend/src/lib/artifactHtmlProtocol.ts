@@ -24,7 +24,7 @@ export const HTML_PREVIEW_LIMITS = {
   nodeDepth: 48,
   maxPatches: 256,
   maxQueryMatches: 256,
-  maxImageCharacters: 96 * 1024,
+  maxImageCharacters: 2 * 1024 * 1024,
 } as const
 
 const allowedHtml = [
@@ -138,7 +138,8 @@ const dimensionList = /^[-\d.,\s]{1,1600}$/u
 const pathData = /^[mlhvcsqtaz0-9e+.,\s-]+$/iu
 const pointData = /^[-\d.,\s]+$/u
 
-export const rasterSource = /^data:image\/(?:png|jpeg);base64,[a-z\d+/]+={0,2}$/iu
+export const rasterSource = /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z\d+/]+={0,2}$/iu
+export const BODY_PROJECTION_NODE_ID = 'body'
 const projectionNodeId = /^n\d{1,4}$/u
 
 const textAttributes = new Set([
@@ -379,6 +380,7 @@ export function isGeometryAttribute(name: string | undefined): boolean {
 interface ProjectionUpdateTarget {
   tag: Exclude<AllowedTag, '#text'>
   acceptsText: boolean
+  isBody?: true
 }
 
 /** Text updates may change text inside an element but must preserve its element descendants. */
@@ -388,6 +390,11 @@ export function projectionUpdateTargets(nodes: readonly ProjectionNode[]) {
     ? []
     : [node.parentId]))
   const elements = new Map<string, ProjectionUpdateTarget>()
+  elements.set(BODY_PROJECTION_NODE_ID, {
+    tag: 'div',
+    acceptsText: false,
+    isBody: true,
+  })
   for (const { id, tag, attributes } of nodes) {
     for (const { name, value } of attributes)
       geometry.tryApply(id, name, value)
@@ -430,7 +437,15 @@ export type PreviewRequest = PreviewRequestIdentity & (
 )
 
 export type PreviewResponse = PreviewRequestIdentity & (
-  | { type: 'tree', nodes: ProjectionNode[], style: ProjectionStyle[], keyframes: ProjectionKeyframes[], scripts: boolean, diagnostics?: PreviewDiagnosticsSummary | undefined }
+  | {
+    type: 'tree'
+    nodes: ProjectionNode[]
+    bodyAttributes?: AttributeValue[] | undefined
+    style: ProjectionStyle[]
+    keyframes: ProjectionKeyframes[]
+    scripts: boolean
+    diagnostics?: PreviewDiagnosticsSummary | undefined
+  }
   | { type: 'patch', ops: ProjectionPatch[] }
   | { type: 'timerScheduled', timerId: string, delayMs: number, frame: boolean }
   | { type: 'timerCancelled', timerId: string }
@@ -442,7 +457,7 @@ export type PreviewResponse = PreviewRequestIdentity & (
 export interface ProjectionKeyframes { name: string, steps: { percent: number, declarations: AllowedDeclaration[] }[] }
 export interface PreviewDiagnostic { line?: number | undefined, reason: string, warning?: true }
 export interface PreviewDiagnosticsSummary { items: PreviewDiagnostic[], omitted: number }
-export type PreviewTreePayload = Pick<Extract<PreviewResponse, { type: 'tree' }>, 'nodes' | 'style' | 'keyframes' | 'scripts' | 'diagnostics'>
+export type PreviewTreePayload = Pick<Extract<PreviewResponse, { type: 'tree' }>, 'nodes' | 'bodyAttributes' | 'style' | 'keyframes' | 'scripts' | 'diagnostics'>
 
 export function hasBlockingDiagnostic(items: readonly PreviewDiagnostic[]): boolean {
   return items.some(item => item.warning !== true)
@@ -535,6 +550,24 @@ export function allowProjectionAttribute(tag: AllowedTag, name: string, value: s
   return Object.hasOwn(enumAttributes, name) && enumAttributes[name]!.includes(value)
 }
 
+/** Forwarded `<body>` attributes are restricted to `class` and `data-*`. */
+export function allowBodyAttribute(name: string, value: string): boolean {
+  return (name === 'class' || dataAttributeName.test(name)) && allowProjectionAttribute('div', name, value)
+}
+
+/** Guest writes on `document.body` may only add, update, or remove `class` and `data-*`. */
+export function allowBodyPatch(name: string, value: string | number | boolean | null): boolean {
+  if (name !== 'class' && !dataAttributeName.test(name))
+    return false
+  if (value === null)
+    return true
+  if (typeof value === 'boolean')
+    return false
+  return allowBodyAttribute(name, typeof value === 'number'
+    ? String(value)
+    : value)
+}
+
 /** Guest writes cannot change an element identity, resource, style, or control type. */
 export function allowProjectionPatch(tag: AllowedTag, name: string, value: string | number | boolean | null): boolean {
   const allowedName = name === 'class'
@@ -570,6 +603,7 @@ export interface GuestRegexSpec {
 }
 
 export interface GuestProtocolConfig {
+  bodyNodeId: string
   boolAttrs: readonly string[]
   safeAttrNames: readonly string[]
   controlTags: readonly string[]
@@ -592,6 +626,7 @@ function regexSpec(re: RegExp): GuestRegexSpec {
  * selector/attribute allowlists, regexes, and limits stay single-sourced.
  */
 export const GUEST_PROTOCOL_CONFIG: GuestProtocolConfig = {
+  bodyNodeId: BODY_PROJECTION_NODE_ID,
   boolAttrs: [...booleanAttributes],
   safeAttrNames: [...selectorSafeAttributes],
   controlTags: [...controlProjectionTags],
@@ -611,4 +646,8 @@ export function matchesPreviewIdentity(value: unknown, identity: PreviewRequestI
 
 export function isProjectionNodeID(value: unknown): value is string {
   return typeof value === 'string' && projectionNodeId.test(value)
+}
+
+export function isProjectionPatchNodeID(value: unknown): value is string {
+  return value === BODY_PROJECTION_NODE_ID || isProjectionNodeID(value)
 }

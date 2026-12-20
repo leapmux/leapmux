@@ -1,18 +1,17 @@
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
-import type { AllowedDeclaration, ProjectionControlValue, ProjectionEvent, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle } from '~/lib/artifactHtmlProtocol'
+import type { AllowedDeclaration, AttributeValue, ProjectionControlValue, ProjectionEvent, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle } from '~/lib/artifactHtmlProtocol'
 import type { UntrustedLinkConfirm } from '~/lib/untrustedLinks'
-import { MAX_ARTIFACT_RASTER_DIMENSION, MAX_ARTIFACT_RASTER_PIXELS } from '~/generated/contracts/artifacts'
+import { MAX_ARTIFACT_RASTER_PIXELS } from '~/generated/contracts/artifacts'
 import { isAnimationKeyword } from '~/lib/artifactHtmlCss'
-import { classifyArtifactHtmlHref, HTML_PREVIEW_LIMITS, isSvgProjectionTag, rasterSource } from '~/lib/artifactHtmlProtocol'
+import { BODY_PROJECTION_NODE_ID, classifyArtifactHtmlHref, HTML_PREVIEW_LIMITS, isSvgProjectionTag, rasterSource } from '~/lib/artifactHtmlProtocol'
 import { base64ToUint8Array } from '~/lib/base64'
-import { sniffImageDimensionsFromBytes } from '~/lib/imageDimensions'
 import { LOCAL_LINK_ATTRIBUTE, tooltipPathForLocalLink } from '~/lib/localLinks'
 import { composedContains, getSelectionComposedRanges, isShadowRoot } from '~/lib/shadowDomSelection'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import { activateUntrustedLink, classifyUntrustedLink, linkLabelFromText } from '~/lib/untrustedLinks'
+import { inspectArtifactRaster } from './artifactRasterSource'
 
 const namespace = 'http://www.w3.org/2000/svg'
-const pngHeader = [137, 80, 78, 71, 13, 10, 26, 10]
 const projectionEvents = ['click', 'input', 'change'] as const
 const pausedAnimations = '* { animation-play-state: paused !important; transition: none !important; }'
 const ARTIFACT_FRAGMENT_ATTRIBUTE = 'data-artifact-fragment'
@@ -23,9 +22,10 @@ const baseProjectionStyles = [
 
 type InputHandler = (nodeId: string, event: ProjectionEvent, value?: string, checked?: boolean) => void
 
-export interface ArtifactHtmlProjectionLinks {
+export interface ArtifactHtmlProjectionOptions {
   confirmExternal?: UntrustedLinkConfirm | undefined
   localLinks?: MarkdownLocalLinkContextValue | undefined
+  reducedMotion?: boolean | undefined
 }
 
 const denyExternalLink: UntrustedLinkConfirm = async () => false
@@ -65,37 +65,14 @@ function readLocalRaster(source: string): { blob: Blob, pixels: number } | undef
   catch {
     return undefined
   }
-  if (mediaType === 'image/png') {
-    if (!pngHeader.every((value, index) => bytes[index] === value))
-      return undefined
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    let imageData = false
-    for (let cursor = 8; cursor + 12 <= view.byteLength;) {
-      const tag = view.getUint32(cursor + 4)
-      const following = cursor + 12 + view.getUint32(cursor)
-      if (following > view.byteLength || tag === 0x6163_544C)
-        return undefined
-      if (tag === 0x4944_4154)
-        imageData = true
-      cursor = following
-    }
-    if (!imageData)
-      return undefined
-  }
-  else if (mediaType !== 'image/jpeg' || bytes[0] !== 255 || bytes[1] !== 216) {
-    return undefined
-  }
-  const dimensions = sniffImageDimensionsFromBytes(bytes)
-  if (dimensions === null || dimensions.width < 1 || dimensions.height < 1 || dimensions.width > MAX_ARTIFACT_RASTER_DIMENSION || dimensions.height > MAX_ARTIFACT_RASTER_DIMENSION)
-    return undefined
-  const pixels = dimensions.width * dimensions.height
-  if (pixels > MAX_ARTIFACT_RASTER_PIXELS)
+  const inspected = inspectArtifactRaster(bytes, mediaType)
+  if (!inspected || (inspected.animated && !inspected.canPlay))
     return undefined
   return {
     blob: new Blob([
       Uint8Array.from(bytes),
-    ], { type: mediaType }),
-    pixels,
+    ], { type: inspected.mediaType }),
+    pixels: inspected.dimensions.width * inspected.dimensions.height,
   }
 }
 
@@ -130,21 +107,25 @@ function writeStaticAttribute(node: Element, name: string, value: string | numbe
 
 export function mountArtifactHtmlProjection(
   shadow: ShadowRoot,
-  tree: { nodes: readonly ProjectionNode[], style: readonly ProjectionStyle[], keyframes: readonly ProjectionKeyframes[] },
+  tree: { nodes: readonly ProjectionNode[], bodyAttributes?: readonly AttributeValue[] | undefined, style: readonly ProjectionStyle[], keyframes: readonly ProjectionKeyframes[] },
   scope: string,
   sendInput: InputHandler,
-  links: ArtifactHtmlProjectionLinks = {},
+  options: ArtifactHtmlProjectionOptions = {},
 ) {
   const surface = document.createElement('div')
+  for (const attribute of tree.bodyAttributes ?? [])
+    writeStaticAttribute(surface, attribute.name, attribute.value)
   const stylesheet = document.createElement('style')
   const motion = document.createElement('style')
-  const nodes = new Map<string, Node>()
+  const nodes = new Map<string, Node>([
+    [BODY_PROJECTION_NODE_ID, surface],
+  ])
   const elementIds = new WeakMap<Element, string>()
   const elementsByAuthoredId = new Map<string, Element>()
   const localAnchors: Array<{ element: HTMLAnchorElement, href: string, authoredTitle: boolean }> = []
   const urls: string[] = []
-  const confirmExternal = links.confirmExternal ?? denyExternalLink
-  let currentLocalLinks = links.localLinks
+  const confirmExternal = options.confirmExternal ?? denyExternalLink
+  let currentLocalLinks = options.localLinks
   const keyframes = new Map(tree.keyframes.map(frame => [frame.name, `${scope}-${frame.name}`]))
   const cssValue = ({ property, value }: AllowedDeclaration) => {
     if (property === 'animation-name')
@@ -185,7 +166,9 @@ export function mountArtifactHtmlProjection(
   flushMedia()
   const steps = tree.keyframes.map(rule => `@keyframes ${keyframes.get(rule.name)}{${rule.steps.map(step => `${step.percent}%{${cssDeclarations(step.declarations)}}`).join('')}}`)
   stylesheet.textContent = `${baseProjectionStyles}\n${cssRules.join('\n')}\n${steps.join('\n')}`
-  motion.textContent = pausedAnimations
+  motion.textContent = options.reducedMotion
+    ? pausedAnimations
+    : ''
   let imagePixels = 0
   let imageUnavailable = false
   let scriptsRunning = false
@@ -435,7 +418,7 @@ export function mountArtifactHtmlProjection(
         if (!(element instanceof Element) || !surface.contains(element))
           continue
         if ('text' in patch) {
-          if (element.childElementCount > 0)
+          if (patch.nodeId === BODY_PROJECTION_NODE_ID || element.childElementCount > 0)
             continue
           const first = element.firstChild
           if (first === null) {
@@ -452,11 +435,13 @@ export function mountArtifactHtmlProjection(
         }
       }
     },
-    setMotion(running: boolean, reduced: boolean) {
+    setRunning(running: boolean) {
       scriptsRunning = running
-      motion.textContent = running && !reduced
-        ? ''
-        : pausedAnimations
+    },
+    setReducedMotion(reduced: boolean) {
+      motion.textContent = reduced
+        ? pausedAnimations
+        : ''
     },
     dispose() {
       surface.removeEventListener('click', onLinkClick)

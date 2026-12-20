@@ -21,7 +21,7 @@ function sidebarLeaf(page: Page, workspaceId: string, tabId: string) {
 }
 
 test.describe('control CLI tab status', () => {
-  test('keeps the progress ring inside the badge beside a long title and the close button', async ({ page, leapmuxServer }) => {
+  test('keeps the progress wash across the tab and the status badge beside a long title and the close button', async ({ page, leapmuxServer }) => {
     const { agentIds } = await showWorkspaceWithAgents(page, leapmuxServer, 'Tab progress', {
       agentTitles: [
         '#783 feat(agent): Restore the workspace after a long interruption',
@@ -45,19 +45,21 @@ test.describe('control CLI tab status', () => {
       '--progress',
       '60',
     ])
-    const ring = tab.getByTestId('tab-status-progress')
-    await expect(ring).toBeVisible()
+    const wash = tab.getByRole('progressbar')
+    await expect(wash).toBeVisible()
+    await expect(wash).toHaveAttribute('aria-valuenow', '60')
     const row = page.getByTestId('tab-bar').filter({ has: tab }).locator('../..')
     for (const width of [1280, 1645]) {
       await page.setViewportSize({ width, height: 800 })
       await test.info().attach(`tab-strip-${width}`, { body: await row.screenshot(), contentType: 'image/png' })
+      const tabBox = await tab.boundingBox()
       const badge = await tab.getByTestId('tab-status').boundingBox()
-      const progress = await ring.boundingBox()
+      const progress = await wash.boundingBox()
       const close = await tab.getByTestId('tab-close').boundingBox()
-      if (!badge || !progress || !close)
+      if (!tabBox || !badge || !progress || !close)
         throw new Error('The tab must show its badge, progress and close button.')
-      expect(progress.x).toBeGreaterThan(badge.x)
-      expect(progress.x + progress.width).toBeLessThan(badge.x + badge.width)
+      expect(progress.x).toBeGreaterThanOrEqual(tabBox.x - 1)
+      expect(progress.x + progress.width).toBeLessThanOrEqual(tabBox.x + tabBox.width + 1)
       expect(badge.x + badge.width).toBeLessThan(close.x)
     }
   })
@@ -89,7 +91,9 @@ test.describe('control CLI tab status', () => {
       await test.info().attach(row === tab
         ? 'status-tab'
         : 'status-leaf', { body: await row.screenshot(), contentType: 'image/png' })
-      await expect(status.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40')
+      const progress = row.getByRole('progressbar')
+      await expect(progress).toHaveAttribute('aria-valuenow', '40')
+      await expect(progress).toHaveAttribute('data-tone', 'warning')
     }
 
     // A window that opens later shows the status too: the Worker replays each

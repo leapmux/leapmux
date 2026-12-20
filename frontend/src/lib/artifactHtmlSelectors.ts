@@ -216,12 +216,13 @@ function splitSelectorParts(value: string): string[] | undefined {
 
 const combinators = new Set(['>', '+', '~'])
 
-const hostChildPrefix = ':host > div > '
+const hostSurfacePrefix = /^:host > div(?=$|[ .[:])/u
+const hostWrapperOverhead = ':host > div > '.length
 
 export function allowProjectionSelector(value: string): boolean {
-  const hasHostWrapper = value.startsWith(hostChildPrefix)
+  const hasHostWrapper = hostSurfacePrefix.test(value)
   const maxLength = SELECTOR_LIMITS.maxLength + (hasHostWrapper
-    ? hostChildPrefix.length
+    ? hostWrapperOverhead
     : 0)
   const maxSegments = SELECTOR_LIMITS.maxSegments + (hasHostWrapper
     ? 1
