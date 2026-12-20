@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SESSION_COOKIE_NAME } from '~/generated/contracts/headers'
+import { generateId } from '~/lib/sync/id'
 import { createProcessStub } from '~/test-support/childProcess'
 import { startMultiWorkerHarness } from './multiWorker'
 import { spawnTestProcess } from './processRegistry'
@@ -117,7 +118,11 @@ beforeEach(() => {
           user: { id: 'user' },
         },
       })
-      case 'CreateRegistrationKey': return Response.json({ registrationKey: 'registration' })
+      case 'CreateRegistrationKey': return Response.json({
+        registrationKey: failure === 'invalid key'
+          ? 'registration'
+          : generateId(),
+      })
       case 'ListWorkers': return Response.json({
         workers: workerIDs.map(id => ({ id, online: true })),
       })
@@ -159,6 +164,14 @@ describe('multi-worker lifetime', () => {
     expect(children.length).toBeGreaterThan(0)
     for (const child of children)
       expect(child.emitter.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM')
+    expect(readdirSync(root)).toEqual([])
+  })
+
+  it('stops the Hub without spawning a Worker when the registration key is invalid', async () => {
+    failure = 'invalid key'
+    await expect(startMultiWorkerHarness(1)).rejects.toThrow('The Hub returned an invalid Worker registration key.')
+    expect(spawnTestProcess).toHaveBeenCalledOnce()
+    expect(childAt(0).emitter.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM')
     expect(readdirSync(root)).toEqual([])
   })
 
