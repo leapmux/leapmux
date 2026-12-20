@@ -33,12 +33,12 @@ func (d developmentIPC) DispatchWith(ctx context.Context, c channel.Caller, req 
 		_ = w.SendError(int32(codes.InvalidArgument), err.Error())
 		return
 	}
-	err := d.manager.ExecuteProcess(ctx, c, &r, 16384, func(res *pb.ExecuteProcessResponse) {
-		writeProtoResponse(w, res)
-	})
+	res, err := d.manager.ExecuteProcess(ctx, c, &r, 16384)
 	if err != nil {
 		_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+		return
 	}
+	writeProtoResponse(w, res)
 }
 func TestDevelopmentCLI(t *testing.T) {
 	for _, args := range [][]string{
@@ -97,12 +97,36 @@ func (d *execFrames) DispatchWith(_ context.Context, _ channel.Caller, _ *pb.Inn
 }
 
 func TestDevelopmentCLIIdleFrame(t *testing.T) {
-	dispatcher := &execFrames{frames: []*pb.ExecuteProcessResponse{{Id: "session", ChunkLimit: 16384}, {Stdout: []byte("once")}, {}, {ExitCode: proto.Int32(0)}}}
+	dispatcher := &execFrames{frames: []*pb.ExecuteProcessResponse{
+		{Id: "session", ChunkLimit: 16384},
+		{Stdout: []byte("once"), NextReadToken: "first"},
+		{NextReadToken: "second"},
+		{ExitCode: proto.Int32(0)},
+	}}
 	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatcher)
 	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
 	out := runControlText(t, "worker", "exec", "self", "--", "program")
 	require.Equal(t, 0, out.Code, out.Stderr)
 	require.Equal(t, "once", out.Stdout)
+}
+
+func TestDevelopmentCLIInvalidReadToken(t *testing.T) {
+	for _, token := range []string{"", "first"} {
+		t.Run("token="+token, func(t *testing.T) {
+			dispatcher := &execFrames{frames: []*pb.ExecuteProcessResponse{
+				{Id: "session", ChunkLimit: 16384},
+				{Stdout: []byte("once"), NextReadToken: "first"},
+				{Stdout: []byte("invalid"), NextReadToken: token},
+				{ExitCode: proto.Int32(0)},
+			}}
+			startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatcher)
+			t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+			out := runControlText(t, "worker", "exec", "self", "--", "program")
+			require.Equal(t, cli.ExitFailure, out.Code)
+			require.Contains(t, out.Stderr, "invalid process output token")
+			require.Equal(t, "once", out.Stdout)
+		})
+	}
 }
 
 type overlapSequence struct {

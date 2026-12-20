@@ -2,6 +2,7 @@ package development
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -23,12 +24,13 @@ import (
 )
 
 type process struct {
-	owner  *procutil.ProcessOwner
-	input  sync.Mutex
-	read   sync.Mutex
-	stdin  io.WriteCloser
-	output chan *pb.ExecuteProcessResponse
-	ctx    context.Context
+	owner     *procutil.ProcessOwner
+	input     sync.Mutex
+	read      sync.Mutex
+	readToken string
+	stdin     io.WriteCloser
+	output    chan *pb.ExecuteProcessResponse
+	ctx       context.Context
 }
 
 type processWriter struct {
@@ -347,65 +349,65 @@ func (m *Manager) startProcess(c channel.Caller, spec *pb.ProcessSpec, limit int
 	return &pb.ExecuteProcessResponse{Id: s.id, ChunkLimit: limit}, nil
 }
 
-// ExecuteProcess holds read ownership until send returns. Input can proceed
-// while a read waits for output or sends a response.
-func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, r *pb.ExecuteProcessRequest, budget int64, send func(*pb.ExecuteProcessResponse)) error {
+// ExecuteProcess lets input proceed while a read waits for output.
+func (m *Manager) ExecuteProcess(ctx context.Context, c channel.Caller, r *pb.ExecuteProcessRequest, budget int64) (*pb.ExecuteProcessResponse, error) {
 	limit := chunkLimit(budget)
 	if limit == 0 || len(r.Input) > int(limit) {
-		return errors.New("invalid process chunk size")
+		return nil, errors.New("invalid process chunk size")
+	}
+	if r.ReadToken != "" && (r.Start != nil || r.Cancel || r.Eof || len(r.Input) > 0) {
+		return nil, errors.New("only process output reads accept a read token")
 	}
 	if r.Start != nil {
 		if r.Id != "" || r.Cancel || r.Eof || len(r.Input) > 0 {
-			return errors.New("invalid process start")
+			return nil, errors.New("invalid process start")
 		}
 		if int64(proto.Size(r)) > budget {
-			return errors.New("process metadata exceeds channel budget")
+			return nil, errors.New("process metadata exceeds channel budget")
 		}
-		result, err := m.startProcess(c, r.Start, limit)
-		if err != nil {
-			return err
-		}
-		send(result)
-		return nil
+		return m.startProcess(c, r.Start, limit)
 	}
 	s, p, err := lookup[process](m, c, r.Id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if r.Cancel {
 		m.retire(s, 0)
-		send(&pb.ExecuteProcessResponse{})
-		return nil
+		return &pb.ExecuteProcessResponse{}, nil
 	}
 	if r.Eof || len(r.Input) > 0 {
-		result, err := p.writeInput(r)
-		if err != nil {
-			return err
-		}
-		send(result)
-		return nil
+		return p.writeInput(r)
 	}
 	if !p.read.TryLock() {
-		return fmt.Errorf("%w: a process output read is already in progress", ErrRefused)
+		return nil, fmt.Errorf("%w: a process output read is already in progress", ErrRefused)
 	}
 	defer p.read.Unlock()
+	if r.ReadToken != p.readToken {
+		return nil, fmt.Errorf("%w: invalid process output token", ErrRefused)
+	}
 	timer := m.clock.NewTimer(10 * time.Second)
 	defer timer.Stop()
+	var result *pb.ExecuteProcessResponse
 	select {
 	case msg, ok := <-p.output:
 		if !ok {
-			return errors.New("process output is closed")
+			return nil, errors.New("process output is closed")
 		}
 		if msg.ExitCode != nil || msg.Failure != "" || msg.TimedOut {
 			m.retire(s, 0)
+			return msg, nil
 		}
-		send(msg)
+		result = msg
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	case <-timer.C:
-		send(&pb.ExecuteProcessResponse{})
+		result = &pb.ExecuteProcessResponse{}
 	}
-	return nil
+	// The client can receive a reply before the transport returns from
+	// sending it. Only that reply gives the client the next read token.
+	p.readToken = rand.Text()
+	result.NextReadToken = p.readToken
+	return result, nil
 }
 
 func (p *process) writeInput(r *pb.ExecuteProcessRequest) (*pb.ExecuteProcessResponse, error) {

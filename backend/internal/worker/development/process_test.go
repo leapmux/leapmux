@@ -54,12 +54,6 @@ func TestProcessFixture(t *testing.T) {
 	os.Exit(7)
 }
 
-func executeProcess(m *Manager, ctx context.Context, c channel.Caller, req *pb.ExecuteProcessRequest, budget int64) (*pb.ExecuteProcessResponse, error) {
-	var res *pb.ExecuteProcessResponse
-	err := m.ExecuteProcess(ctx, c, req, budget, func(out *pb.ExecuteProcessResponse) { res = out })
-	return res, err
-}
-
 func TestExecuteProcess(t *testing.T) {
 	t.Parallel()
 	clock := testutil.NewQuartzMock(t)
@@ -68,12 +62,12 @@ func TestExecuteProcess(t *testing.T) {
 	ctx := testutil.WallClockContext(t)
 	c := channel.LocalIPCCaller(userid.MustNew("alice"))
 	call := func(req *pb.ExecuteProcessRequest) *pb.ExecuteProcessResponse {
-		res, err := executeProcess(m, ctx, c, req, 16384)
+		res, err := m.ExecuteProcess(ctx, c, req, 16384)
 		require.NoError(t, err)
 		return res
 	}
 	for _, spec := range []*pb.ProcessSpec{{}, {Argv: []string{"no-such-command-xy"}}, {Argv: []string{"git"}, TimeoutMs: -1}, {Argv: []string{"git"}, Env: []string{"LEAPMUX_CONTROL_SOCK=fixture"}}} {
-		_, err := executeProcess(m, ctx, c, &pb.ExecuteProcessRequest{Start: spec}, 16384)
+		_, err := m.ExecuteProcess(ctx, c, &pb.ExecuteProcessRequest{Start: spec}, 16384)
 		require.Error(t, err)
 	}
 	exe, err := os.Executable()
@@ -83,8 +77,10 @@ func TestExecuteProcess(t *testing.T) {
 	data := []byte{0, 255, 'a'}
 	call(&pb.ExecuteProcessRequest{Id: id, Input: data, Eof: true})
 	var out, diagnostics []byte
+	read := &pb.ExecuteProcessRequest{Id: id}
 	for {
-		res := call(&pb.ExecuteProcessRequest{Id: id})
+		res := call(read)
+		read.ReadToken = res.NextReadToken
 		require.Empty(t, res.Failure)
 		out = append(out, res.Stdout...)
 		diagnostics = append(diagnostics, res.Stderr...)
@@ -104,9 +100,69 @@ func TestExecuteProcess(t *testing.T) {
 	ready := call(&pb.ExecuteProcessRequest{Id: id})
 	require.NotEmpty(t, ready.Stdout)
 	advanceProcessClock(ctx, clock, time.Second)
-	result := call(&pb.ExecuteProcessRequest{Id: id})
+	result := call(&pb.ExecuteProcessRequest{Id: id, ReadToken: ready.NextReadToken})
 	require.True(t, result.TimedOut, "%v", result)
 	require.Nil(t, result.ExitCode)
+}
+
+func TestProcessReadToken(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	clock := testutil.NewQuartzMock(t)
+	m := New(t.TempDir(), t.TempDir(), clock)
+	defer m.Close()
+	caller := channel.LocalIPCCaller(userid.MustNew("alice"))
+	p := &process{output: make(chan *pb.ExecuteProcessResponse, 1)}
+	s, err := m.admit(caller, p, func() {})
+	require.NoError(t, err)
+	read := &pb.ExecuteProcessRequest{Id: s.id}
+	timer := clock.Trap().NewTimer()
+	var idle *pb.ExecuteProcessResponse
+	var idleErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		idle, idleErr = m.ExecuteProcess(ctx, caller, read, 16384)
+	}()
+	delay := testutil.WaitForTimer(t, ctx, timer)
+	timer.Close()
+	_, err = m.ExecuteProcess(ctx, caller, read, 16384)
+	require.ErrorIs(t, err, ErrRefused)
+	require.ErrorContains(t, err, "already in progress")
+	clock.Advance(delay).MustWait(ctx)
+	<-done
+	require.NoError(t, idleErr)
+	require.NotEmpty(t, idle.NextReadToken)
+	require.Empty(t, idle.Stdout)
+	require.Nil(t, idle.ExitCode)
+
+	p.output <- &pb.ExecuteProcessResponse{Stdout: []byte("first")}
+	for _, token := range []string{"", "unrelated"} {
+		_, err = m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Id: s.id, ReadToken: token}, 16384)
+		require.ErrorIs(t, err, ErrRefused)
+	}
+	read.ReadToken = idle.NextReadToken
+	frame, err := m.ExecuteProcess(ctx, caller, read, 16384)
+	require.NoError(t, err)
+	require.Equal(t, "first", string(frame.Stdout))
+	require.NotEmpty(t, frame.NextReadToken)
+	require.NotEqual(t, idle.NextReadToken, frame.NextReadToken)
+	_, err = m.ExecuteProcess(ctx, caller, read, 16384)
+	require.ErrorIs(t, err, ErrRefused)
+}
+
+func TestProcessReadTokenRequiresRead(t *testing.T) {
+	t.Parallel()
+	m := New(t.TempDir(), t.TempDir(), testutil.NewQuartzMock(t))
+	defer m.Close()
+	caller := channel.LocalIPCCaller(userid.MustNew("alice"))
+	for _, req := range []*pb.ExecuteProcessRequest{
+		{Start: &pb.ProcessSpec{}}, {Cancel: true}, {Eof: true}, {Input: []byte("data")},
+	} {
+		req.ReadToken = "token"
+		_, err := m.ExecuteProcess(t.Context(), caller, req, 16384)
+		require.ErrorContains(t, err, "only process output reads accept a read token")
+	}
 }
 
 func TestCommandEnvironment(t *testing.T) {
@@ -130,17 +186,17 @@ func TestProcessLease(t *testing.T) {
 	caller.Origin = channel.CallerOriginRelay
 	caller.RelayWorkerID = "sibling"
 	caller.ChannelLifetime = channel.NewChannelLifetime(ctx)
-	r, err := executeProcess(m, ctx, caller, &pb.ExecuteProcessRequest{Start: &pb.ProcessSpec{Argv: []string{exe, "-test.run=^TestProcessFixture$"}, Env: []string{"LM_EXEC_FIXTURE=child"}, Stdin: true}}, 16384)
+	r, err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Start: &pb.ProcessSpec{Argv: []string{exe, "-test.run=^TestProcessFixture$"}, Env: []string{"LM_EXEC_FIXTURE=child"}, Stdin: true}}, 16384)
 	require.NoError(t, err)
 	other := caller
 	other.RelayWorkerID = "unrelated"
 	for _, req := range []*pb.ExecuteProcessRequest{{Id: r.Id, Input: []byte("x")}, {Id: r.Id}, {Id: r.Id, Cancel: true}} {
-		_, err = executeProcess(m, ctx, other, req, 16384)
+		_, err = m.ExecuteProcess(ctx, other, req, 16384)
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	}
 	advanceProcessClock(ctx, clock, lease)
 	m.jobs.Wait()
-	_, err = executeProcess(m, ctx, caller, &pb.ExecuteProcessRequest{Id: r.Id}, 16384)
+	_, err = m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Id: r.Id}, 16384)
 	require.ErrorIs(t, err, fs.ErrNotExist)
 	require.NoError(t, ctx.Err())
 }
@@ -221,7 +277,7 @@ func TestProcessStartRejectsOversizedMetadata(t *testing.T) {
 			"LM_EXEC_FILL=" + strings.Repeat("x", 16<<10),
 		},
 	}
-	_, err := executeProcess(m, testutil.WallClockContext(t), caller, &pb.ExecuteProcessRequest{Start: spec}, 16<<10)
+	_, err := m.ExecuteProcess(testutil.WallClockContext(t), caller, &pb.ExecuteProcessRequest{Start: spec}, 16<<10)
 	m.jobs.Wait()
 	require.NoFileExists(t, marker)
 	require.ErrorContains(t, err, "metadata exceeds channel budget")
@@ -240,7 +296,7 @@ func TestProcessFinishesAfterParent(t *testing.T) {
 			defer m.Close()
 			caller := channel.LocalIPCCaller(userid.MustNew("alice"))
 			call := func(req *pb.ExecuteProcessRequest) *pb.ExecuteProcessResponse {
-				res, err := executeProcess(m, ctx, caller, req, 16<<10)
+				res, err := m.ExecuteProcess(ctx, caller, req, 16<<10)
 				require.NoError(t, err)
 				return res
 			}
@@ -264,7 +320,7 @@ func TestProcessFinishesAfterParent(t *testing.T) {
 			if mode != "parent-with-writer" {
 				call(&pb.ExecuteProcessRequest{Id: first.Id, Eof: true})
 			}
-			result := call(&pb.ExecuteProcessRequest{Id: first.Id})
+			result := call(&pb.ExecuteProcessRequest{Id: first.Id, ReadToken: output.NextReadToken})
 			if mode == "parent-with-writer" {
 				require.Contains(t, result.Failure, "process output did not drain")
 				require.Nil(t, result.ExitCode)
@@ -286,15 +342,15 @@ func TestProcessInputClosesIndependently(t *testing.T) {
 	m := New(t.TempDir(), t.TempDir(), clock)
 	defer m.Close()
 	caller := channel.LocalIPCCaller(userid.MustNew("alice"))
-	start, err := executeProcess(m, ctx, caller, &pb.ExecuteProcessRequest{Start: &pb.ProcessSpec{
+	start, err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Start: &pb.ProcessSpec{
 		Argv: []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"},
 		Env:  []string{"LM_EXEC_LIFETIME=closed-input"}, Stdin: true,
 	}}, 16<<10)
 	require.NoError(t, err)
-	frame, err := executeProcess(m, ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id}, 16<<10)
+	frame, err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id}, 16<<10)
 	require.NoError(t, err)
 	require.Equal(t, "input closed\n", string(frame.Stdout))
-	ack, err := executeProcess(m, ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id, Input: []byte("unused")}, 16<<10)
+	ack, err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id, Input: []byte("unused")}, 16<<10)
 	require.NoError(t, err)
 	require.Equal(t, "process input is closed", ack.Failure)
 }
@@ -309,7 +365,7 @@ func TestProcessInterleavedBackpressure(t *testing.T) {
 	caller := channel.LocalIPCCaller(userid.MustNew("alice"))
 	marker := filepath.Join(t.TempDir(), "drained")
 	call := func(req *pb.ExecuteProcessRequest) *pb.ExecuteProcessResponse {
-		res, err := executeProcess(m, ctx, caller, req, 16<<10)
+		res, err := m.ExecuteProcess(ctx, caller, req, 16<<10)
 		require.NoError(t, err)
 		return res
 	}
@@ -322,8 +378,10 @@ func TestProcessInterleavedBackpressure(t *testing.T) {
 	require.Eventually(t, func() bool { return len(active.output) == cap(active.output) }, 5*time.Second, time.Millisecond)
 	require.NoFileExists(t, marker)
 	var stdout, stderr []byte
+	read := &pb.ExecuteProcessRequest{Id: start.Id}
 	for {
-		frame := call(&pb.ExecuteProcessRequest{Id: start.Id})
+		frame := call(read)
+		read.ReadToken = frame.NextReadToken
 		require.Empty(t, frame.Failure)
 		require.LessOrEqual(t, len(frame.Stdout)+len(frame.Stderr), int(start.ChunkLimit))
 		stdout = append(stdout, frame.Stdout...)
@@ -355,12 +413,12 @@ func TestProcessCancellationReleasesBlockedInput(t *testing.T) {
 				caller = channel.LocalAgentCaller(user)
 				caller.ChannelLifetime = channel.NewChannelLifetime(lifetime)
 			}
-			start, err := executeProcess(m, ctx, caller, &pb.ExecuteProcessRequest{Start: &pb.ProcessSpec{
+			start, err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Start: &pb.ProcessSpec{
 				Argv: []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"},
 				Env:  []string{"LM_EXEC_LIFETIME=blocked-input"}, Stdin: true,
 			}}, 16<<10)
 			require.NoError(t, err)
-			ready, err := executeProcess(m, ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id}, 16<<10)
+			ready, err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id}, 16<<10)
 			require.NoError(t, err)
 			pid, err := strconv.Atoi(strings.TrimSpace(string(ready.Stdout)))
 			require.NoError(t, err)
@@ -375,10 +433,10 @@ func TestProcessCancellationReleasesBlockedInput(t *testing.T) {
 			for _, req := range []*pb.ExecuteProcessRequest{
 				{Id: start.Id}, {Id: start.Id, Input: []byte("input")}, {Id: start.Id, Cancel: true},
 			} {
-				_, err := executeProcess(m, ctx, wrongOrigin, req, 16<<10)
+				_, err := m.ExecuteProcess(ctx, wrongOrigin, req, 16<<10)
 				require.ErrorIs(t, err, fs.ErrNotExist)
 				if caller.IsDirectAccount() {
-					_, err = executeProcess(m, ctx, changedChannel, req, 16<<10)
+					_, err = m.ExecuteProcess(ctx, changedChannel, req, 16<<10)
 					require.ErrorIs(t, err, fs.ErrNotExist)
 				}
 			}
@@ -407,7 +465,7 @@ func TestProcessCancellationReleasesBlockedInput(t *testing.T) {
 			case "IPC lease":
 				advanceProcessClock(ctx, clock, lease)
 			default:
-				_, err = executeProcess(m, ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id, Cancel: true}, 16<<10)
+				_, err = m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id, Cancel: true}, 16<<10)
 				require.NoError(t, err)
 			}
 			select {
@@ -418,7 +476,7 @@ func TestProcessCancellationReleasesBlockedInput(t *testing.T) {
 			}
 			m.jobs.Wait()
 			require.False(t, child.Runs())
-			_, err = executeProcess(m, ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id}, 16<<10)
+			_, err = m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id}, 16<<10)
 			require.ErrorIs(t, err, fs.ErrNotExist)
 		})
 	}
@@ -442,12 +500,12 @@ func TestProcessReportsSignal(t *testing.T) {
 	m := New(t.TempDir(), t.TempDir(), testutil.NewQuartzMock(t))
 	defer m.Close()
 	caller := channel.LocalIPCCaller(userid.MustNew("alice"))
-	start, err := executeProcess(m, ctx, caller, &pb.ExecuteProcessRequest{Start: &pb.ProcessSpec{
+	start, err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Start: &pb.ProcessSpec{
 		Argv: []string{os.Args[0], "-test.run=^TestProcessLifetimeFixture$"},
 		Env:  []string{"LM_EXEC_LIFETIME=blocked-input"}, Stdin: true,
 	}}, 16<<10)
 	require.NoError(t, err)
-	ready, err := executeProcess(m, ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id}, 16<<10)
+	ready, err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id}, 16<<10)
 	require.NoError(t, err)
 	pid, err := strconv.Atoi(strings.TrimSpace(string(ready.Stdout)))
 	require.NoError(t, err)
@@ -456,7 +514,7 @@ func TestProcessReportsSignal(t *testing.T) {
 	sent, err := child.Signal(syscall.SIGTERM)
 	require.NoError(t, err)
 	require.True(t, sent)
-	result, err := executeProcess(m, ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id}, 16<<10)
+	result, err := m.ExecuteProcess(ctx, caller, &pb.ExecuteProcessRequest{Id: start.Id, ReadToken: ready.NextReadToken}, 16<<10)
 	require.NoError(t, err)
 	require.Empty(t, result.Failure)
 	require.EqualValues(t, syscall.SIGTERM, result.Signal)

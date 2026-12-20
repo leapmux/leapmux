@@ -304,15 +304,18 @@ func TestDevelopmentRejectsOverlappingProcessReads(t *testing.T) {
 			call(read, second)
 			require.Len(t, second.errors, 1, "a concurrent reader consumed a process response")
 			require.EqualValues(t, codes.FailedPrecondition, second.errors[0].code)
-			require.Contains(t, second.errors[0].message, "output read is already in progress")
+			require.Contains(t, second.errors[0].message, "invalid process output token")
 			close(release)
 			release = nil
 			<-done
-			require.Equal(t, "output tail", string(response(first.testResponseWriter).Stdout))
+			tail := response(first.testResponseWriter)
+			require.Equal(t, "output tail", string(tail.Stdout))
+			require.NotEmpty(t, tail.NextReadToken)
 
 			last := newTestWriter()
-			call(read, last)
+			call(request(&pb.ExecuteProcessRequest{Id: id, ReadToken: tail.NextReadToken}), last)
 			exit := response(last)
+			require.Empty(t, exit.NextReadToken)
 			require.Empty(t, exit.Failure)
 			require.NotNil(t, exit.ExitCode)
 			require.Zero(t, exit.GetExitCode())

@@ -300,6 +300,17 @@ func TestWorkerExecStatusDestinationPreflight(t *testing.T) {
 	require.NoFileExists(t, receipt)
 }
 
+type deliveredProcessResponse struct {
+	channel.ResponseWriter
+	release <-chan struct{}
+}
+
+func (w deliveredProcessResponse) SendResponse(res *pb.InnerRpcResponse) error {
+	err := w.ResponseWriter.SendResponse(res)
+	<-w.release
+	return err
+}
+
 func TestWorkerExecStatusSeparatesConnectionNotices(t *testing.T) {
 	for _, transport := range []string{"discovered Hub", "tab socket"} {
 		t.Run(transport, func(t *testing.T) {
@@ -314,7 +325,14 @@ func TestWorkerExecStatusSeparatesConnectionNotices(t *testing.T) {
 					t.Skip("uses Unix domain socket discovery")
 				}
 				notice = "using discovered local Hub"
-				startHubChannelHarnessWithMode(t, hub, dispatch, true, func(handler http.Handler) string {
+				// The client can receive a reply before the Worker's send returns.
+				// Keep the sends open until the client has read the exit status.
+				release := make(chan struct{})
+				defer close(release)
+				delayed := funcDispatcher(func(ctx context.Context, c channel.Caller, req *pb.InnerRpcRequest, w channel.ResponseWriter) {
+					dispatch.DispatchWith(ctx, c, req, deliveredProcessResponse{w, release})
+				})
+				startHubChannelHarnessWithMode(t, hub, delayed, true, func(handler http.Handler) string {
 					root := controltest.IsolateLocalDataRoot(t)
 					path := locallisten.DefaultHubSocketPath(filepath.Join(root, "solo", "hub"))
 					require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
@@ -334,11 +352,11 @@ func TestWorkerExecStatusSeparatesConnectionNotices(t *testing.T) {
 			}
 			status := filepath.Join(t.TempDir(), "exec.json")
 			out := runControlText(t, "worker", "exec", "worker-A", "--status-file", status, "--", os.Args[0], "-test.run=^TestWorkerExecChildFixture$", "--", "close-stdin")
-			require.Equal(t, 7, out.Code, out.Stderr)
+			data, err := os.ReadFile(status)
+			require.NoError(t, err, out.Stderr)
+			require.Equal(t, 7, out.Code, "%s\n%s", out.Stderr, data)
 			require.Equal(t, []byte{255, 0, 'a'}, []byte(out.Stdout))
 			require.Equal(t, []byte{0, 255, 'b'}, []byte(out.Stderr))
-			data, err := os.ReadFile(status)
-			require.NoError(t, err)
 			require.Contains(t, string(data), notice)
 		})
 	}

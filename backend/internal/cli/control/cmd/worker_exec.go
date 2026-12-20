@@ -289,10 +289,10 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 			}
 		}()
 	}
+	read := &pb.ExecuteProcessRequest{Id: first.Id}
 	for {
-		// An idle read has an empty protobuf payload. WorkerCall skips decoding it.
 		last.Reset()
-		if err := w.Call(ctx, method, &pb.ExecuteProcessRequest{Id: first.Id}, last); err != nil {
+		if err := w.Call(ctx, method, read, last); err != nil {
 			if cause := context.Cause(ctx); cause != nil {
 				return cause
 			}
@@ -301,6 +301,10 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 		if last.ExitCode != nil || last.TimedOut || last.Failure != "" {
 			return nil
 		}
+		if last.NextReadToken == "" || last.NextReadToken == read.ReadToken {
+			return errors.New("invalid process output token")
+		}
+		read.ReadToken = last.NextReadToken
 		data, out, kind := last.Stdout, invocationOutWriter(inv), "stdout"
 		if len(last.Stderr) > 0 {
 			data, out, kind = last.Stderr, invocationErrWriter(inv), "stderr"

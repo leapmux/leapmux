@@ -44,6 +44,8 @@ message ExecuteProcessRequest {
   bytes input = 3;
   bool eof = 4;
   bool cancel = 5;
+  // Empty for the first output read. Echo next_read_token on each later read.
+  string read_token = 6;
 }
 message ExecuteProcessResponse {
   string id = 1;
@@ -54,6 +56,8 @@ message ExecuteProcessResponse {
   bool timed_out = 6;
   int32 signal = 7;
   int32 chunk_limit = 8;
+  // Only output and idle replies carry a token for the next read.
+  string next_read_token = 9;
 }
 message TransferOptions {
   string path = 1;
