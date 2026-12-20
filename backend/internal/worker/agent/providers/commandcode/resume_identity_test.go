@@ -35,6 +35,7 @@ func TestManualResumeIdentity(t *testing.T) {
 			proofs := 0
 			proof = agent.NewResumeOutput("expected", "expected", func(agent.ResumeProof) error {
 				require.Empty(t, sink.ProgressUpdates())
+				require.Empty(t, a.generation.ScopeIDs())
 				proofs++
 				return proof.CommitIfPending(func() error { return nil })
 			}, nil)
@@ -46,6 +47,7 @@ func TestManualResumeIdentity(t *testing.T) {
 				a.resumeFrames.Discard()
 				a.resumeFrames.Release()
 				assert.Empty(t, sink.ProgressUpdates())
+				assert.Empty(t, a.generation.ScopeIDs())
 				assert.Zero(t, proofs)
 				return
 			}
@@ -53,9 +55,13 @@ func TestManualResumeIdentity(t *testing.T) {
 			assert.Equal(t, 1, proofs)
 			a.resumeFrames.Release()
 			assert.Equal(t, []agent.ProgressUpdate{
-				agent.VisibleModelProgress("text", "first", agent.AssembledMessageKindText),
-				agent.VisibleModelProgress("text", "second", agent.AssembledMessageKindText),
+				agent.ModelTextProgress("text", "first"),
+				agent.ModelTextProgress("text", "second"),
 			}, sink.ProgressUpdates())
+			kind, text, open := a.generation.ScopeSnapshot("text")
+			require.True(t, open)
+			assert.Equal(t, agent.AssembledMessageKindText, kind)
+			assert.Equal(t, "firstsecond", text)
 		})
 	}
 }
